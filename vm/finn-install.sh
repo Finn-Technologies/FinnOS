@@ -1299,7 +1299,26 @@ if [ -n "$OFFLINE_IMAGE_KIND" ]; then
                 fi
             done
         else
-            cp -a "$EXTRACT_SRC/." "$MNT/" || die "offline copy from $EXTRACT_SRC to $MNT failed"
+            for item in "$EXTRACT_SRC"/* "$EXTRACT_SRC"/.[!.]* "$EXTRACT_SRC"/..?*; do
+                [ -e "$item" ] || [ -L "$item" ] || continue
+                base_name="$(basename "$item")"
+                case "$base_name" in
+                    dev|proc|sys|run|tmp) continue ;;
+                    boot)
+                        mkdir -p "$MNT/boot"
+                        if [ -d "$item" ]; then
+                            for bitem in "$item"/*; do
+                                [ -e "$bitem" ] || continue
+                                cp -R "$bitem" "$MNT/boot/" ||
+                                    die "offline copy of boot file $(basename "$bitem") failed"
+                            done
+                        fi
+                        ;;
+                    *)
+                        cp -a "$item" "$MNT/" || die "offline copy of $base_name from $EXTRACT_SRC to $MNT failed"
+                        ;;
+                esac
+            done
         fi
         if [ -n "$EXTRACT_TMP_DIR" ] && [ -d "$EXTRACT_TMP_DIR" ]; then
             rm -rf "$EXTRACT_TMP_DIR"

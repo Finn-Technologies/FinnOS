@@ -145,10 +145,27 @@ if [ "$REPAIR_ONLY" != 1 ]; then
 
     step "accounts"
     mkdir -p /etc/sudoers.d
+    getent group finn >/dev/null 2>&1 || groupadd finn
+    SUPP_GROUPS=""
+    for grp in wheel input video render seat; do
+        getent group "$grp" >/dev/null 2>&1 || groupadd -f "$grp" 2>/dev/null || true
+        if getent group "$grp" >/dev/null 2>&1; then
+            SUPP_GROUPS="${SUPP_GROUPS:+$SUPP_GROUPS,}$grp"
+        fi
+    done
     if [ "$REINSTALL" = 1 ] && id finn >/dev/null 2>&1; then
         echo "reinstall: preserving existing user accounts and passwords"
+        [ -n "$SUPP_GROUPS" ] && usermod -aG "$SUPP_GROUPS" finn
     else
-        id finn >/dev/null 2>&1 || useradd -m -G wheel,input,video,render,seat -s /bin/bash finn
+        if id finn >/dev/null 2>&1; then
+            [ -n "$SUPP_GROUPS" ] && usermod -aG "$SUPP_GROUPS" finn
+            mkdir -p /home/finn
+            chown finn:finn /home/finn
+        elif [ -n "$SUPP_GROUPS" ]; then
+            useradd -m -g finn -G "$SUPP_GROUPS" -s /bin/bash finn
+        else
+            useradd -m -g finn -s /bin/bash finn
+        fi
         PW="${FINN_PASSWORD:-}"
         if [ -z "$PW" ]; then
             PW="$(head -c 12 /dev/urandom | base64 | tr -d '\n')"
@@ -201,6 +218,7 @@ if [ "$REPAIR_ONLY" != 1 ]; then
     ldconfig 2>/dev/null || true
     if compgen -G "$SRC/assets/icons/shell/*.svg" >/dev/null 2>&1; then
         for f in "$SRC"/assets/icons/shell/*.svg "$SRC"/assets/icons/apps/*.svg; do
+            [ -f "$f" ] || continue
             install -D -m644 "$f" "/usr/share/finn/icons/$(basename "$f")"
         done
     else
@@ -269,8 +287,19 @@ if [ "$REPAIR_ONLY" != 1 ]; then
         echo "SHELL=prebuilt-installed"
     elif [ -d /opt/finnos ]; then
         cd /opt/finnos
+        rm -rf build
+        JOBS="$(nproc 2>/dev/null || echo 2)"
+        MEM_KB="$(awk '/MemTotal:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)"
+        if [ "${MEM_KB:-0}" -gt 0 ]; then
+            MAX_MEM_JOBS=$(( MEM_KB / 1500000 ))
+            [ "$MAX_MEM_JOBS" -lt 1 ] && MAX_MEM_JOBS=1
+            [ "$JOBS" -gt "$MAX_MEM_JOBS" ] && JOBS="$MAX_MEM_JOBS"
+        fi
+        echo "building FinnOS from /opt/finnos with $JOBS parallel job(s)..."
         rc=0
-        make -j"$(nproc 2>/dev/null || echo 2)" >/tmp/finn-build.log 2>&1 || rc=$?
+        make -j"$JOBS" \
+            CMAKE_FLAGS="-DCMAKE_BUILD_TYPE=Release -DQT_NO_PRIVATE_MODULE_WARNING=ON -DFINN_STRICT_WARNINGS=OFF" \
+            >/tmp/finn-build.log 2>&1 || rc=$?
         if [ "$rc" -eq 0 ]; then
             make install >>/tmp/finn-build.log 2>&1 || rc=$?
         fi
@@ -412,7 +441,9 @@ EFI_TARGET=x86_64-efi
 [ "$(uname -m)" = 'aarch64' ] && EFI_TARGET=arm64-efi
 
 if [ "$ESP_MOUNT" = "/boot" ] && [ "$PT_TYPE" != "dos" ] &&
-   command -v bootctl >/dev/null 2>&1 && bootctl --esp-path=/boot install 2>&1 | tail -5; then
+   command -v bootctl >/dev/null 2>&1 &&
+   { bootctl --esp-path=/boot install 2>&1 | tail -5 ||
+     bootctl --esp-path=/boot --no-variables install 2>&1 | tail -5; }; then
     if [ -f /usr/share/finn/boot/finn-bootx64.efi ]; then
         install -Dm644 /usr/share/finn/boot/finn-bootx64.efi /boot/EFI/BOOT/BOOTX64.EFI
         install -Dm644 /usr/share/finn/boot/finn-bootx64.efi /boot/EFI/systemd/systemd-bootx64.efi

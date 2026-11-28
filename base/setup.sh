@@ -119,7 +119,21 @@ fi
 #    By default wheel members authenticate with their password; set
 #    FINN_DEV_VM=1 only on a local dev VM where vm/deploy.sh drives sudo
 #    non-interactively over SSH.
-id finn 2>/dev/null || useradd -m -G wheel,input,video,seat,render -s /bin/bash finn
+getent group finn >/dev/null 2>&1 || groupadd finn
+SUPP_GROUPS=""
+for grp in wheel input video seat render; do
+    getent group "$grp" >/dev/null 2>&1 || groupadd -f "$grp" 2>/dev/null || true
+    if getent group "$grp" >/dev/null 2>&1; then
+        SUPP_GROUPS="${SUPP_GROUPS:+$SUPP_GROUPS,}$grp"
+    fi
+done
+if id finn >/dev/null 2>&1; then
+    [ -n "$SUPP_GROUPS" ] && usermod -aG "$SUPP_GROUPS" finn
+elif [ -n "$SUPP_GROUPS" ]; then
+    useradd -m -g finn -G "$SUPP_GROUPS" -s /bin/bash finn
+else
+    useradd -m -g finn -s /bin/bash finn
+fi
 install -d -m755 /etc/sudoers.d
 if [ "${FINN_DEV_VM:-0}" = "1" ]; then
     printf 'finn ALL=(ALL:ALL) NOPASSWD: ALL\n' > /etc/sudoers.d/finn

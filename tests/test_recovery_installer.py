@@ -710,6 +710,99 @@ class RecoveryInstallerEndToEndTest(unittest.TestCase):
         self.assertIn("finn-recovery.service", text)
         self.assertIn("reinstall: preserving existing user accounts", text)
         self.assertIn("SHELL=prebuilt-installed", text)
+        self.assertIn("--no-variables install", text)
+        self.assertIn("FINN_STRICT_WARNINGS=OFF", text)
+        self.assertIn("useradd -m -g finn", text)
+
+    def test_chroot_accounts_reuses_preexisting_finn_group_from_live_iso(self):
+        """Regression test for live ISO sysusers.d/finn.conf pre-creating group finn.
+
+        Real shadow `useradd` exits 9 if group `finn` already exists unless `-g finn`
+        is passed. Extract and execute the real accounts block from vm/finn-chroot.sh
+        against a strict mock `useradd` that enforces this exact rule.
+        """
+        chroot_path = os.path.join(ROOT, "vm", "finn-chroot.sh")
+        with open(chroot_path, encoding="utf-8") as f:
+            src = f.read()
+        start = src.index('    step "accounts"')
+        end = src.index('    step "services"', start)
+        accounts_block = src[start:end]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = os.path.join(tmp, "bin")
+            os.makedirs(bin_dir)
+            calls_log = os.path.join(tmp, "calls.log")
+            open(calls_log, "w", encoding="utf-8").close()
+
+            def write_mock(name, body):
+                p = os.path.join(bin_dir, name)
+                with open(p, "w", encoding="utf-8") as fh:
+                    fh.write("#!/bin/bash\nset -euo pipefail\n" + body + "\n")
+                os.chmod(p, 0o755)
+
+            # Simulate live ISO: group `finn` + standard groups exist, user `finn` does NOT.
+            write_mock("getent", """
+if [ "$1" = "group" ]; then
+    case "$2" in
+        finn|wheel|input|video|render|seat) echo "$2:x:1000:"; exit 0 ;;
+        *) exit 2 ;;
+    esac
+fi
+exit 2
+""")
+            write_mock("id", "exit 1")
+            write_mock("groupadd", f'echo "groupadd $*" >> "{calls_log}"')
+            write_mock("usermod", f'echo "usermod $*" >> "{calls_log}"')
+            write_mock("useradd", f"""
+echo "useradd $*" >> "{calls_log}"
+has_g=0
+prev=""
+for a in "$@"; do
+    if [ "$prev" = "-g" ] && [ "$a" = "finn" ]; then has_g=1; fi
+    prev="$a"
+done
+if [ "$has_g" != 1 ]; then
+    echo "useradd: group finn exists - if you want to add this user to that group, use -g." >&2
+    exit 9
+fi
+""")
+            write_mock("chpasswd", f'cat >/dev/null; echo "chpasswd" >> "{calls_log}"')
+            write_mock("passwd", f'echo "passwd $*" >> "{calls_log}"')
+
+            etc_sudoers = os.path.join(tmp, "etc", "sudoers.d")
+            var_finn = os.path.join(tmp, "var", "lib", "finn")
+            os.makedirs(etc_sudoers)
+            os.makedirs(var_finn)
+            rewritten = (
+                accounts_block
+                .replace("/etc/sudoers.d", etc_sudoers)
+                .replace("/var/lib/finn", var_finn)
+                .replace("/home/finn", os.path.join(tmp, "home", "finn"))
+            )
+            harness_script = (
+                "set -euo pipefail\n"
+                "REINSTALL=0\n"
+                "FINN_PASSWORD='test-pass-123'\n"
+                "step() { :; }\n"
+                + rewritten
+            )
+            env = os.environ.copy()
+            env["PATH"] = bin_dir + os.pathsep + env.get("PATH", "")
+            res = subprocess.run(
+                ["bash", "-c", harness_script],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            with open(calls_log, encoding="utf-8") as fh:
+                calls = fh.read()
+            self.assertIn("useradd -m -g finn -G wheel,input,video,render,seat -s /bin/bash finn", calls)
+            self.assertIn("chpasswd", calls)
+            self.assertIn("passwd -l root", calls)
+
+        # Verify base/setup.sh also uses -g finn.
+        with open(os.path.join(ROOT, "base", "setup.sh"), encoding="utf-8") as f:
+            setup_src = f.read()
+        self.assertIn("useradd -m -g finn", setup_src)
 
 
 if __name__ == "__main__":
