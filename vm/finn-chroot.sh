@@ -280,6 +280,9 @@ if [ "$REPAIR_ONLY" != 1 ]; then
 
     # Fast offline path: if FinnOS session binaries are already pre-built in the
     # offline image, skip the multi-minute chroot compilation!
+    for binpath in /usr/local/bin/* /usr/local/libexec/*; do
+        [ -f "$binpath" ] && [ ! -L "$binpath" ] && chmod 755 "$binpath" 2>/dev/null || true
+    done
     SHELL_STATE=missing
     if [ -x /usr/local/bin/finn-comp ] && [ -x /usr/local/bin/finn-session ] &&
        [ -x /usr/local/bin/finn-shell ] && [ -x /usr/local/bin/finn-wallpaper ]; then

@@ -146,6 +146,8 @@ jobs:
             opt/finnos/base/airootfs/usr/lib/tmpfiles.d/finn.conf \
             opt/finnos/base/airootfs/usr/local/bin/finn-install \
             usr/local/bin/finn-install usr/local/bin/recovery-mode \
+            usr/local/bin/finn-comp usr/local/bin/finn-session \
+            usr/local/bin/finn-shell usr/local/bin/finn-wallpaper \
             etc/os-release etc/issue etc/motd etc/hostname \
             etc/mkinitcpio.conf \
             etc/plymouth/plymouthd.conf \
@@ -158,6 +160,9 @@ jobs:
             root/.zprofile root/.bash_profile
           # The installer is run, not read, so the mode is part of it.
           test -x /tmp/live/opt/finnos/vm/finn-install.sh
+          for b in finn-install recovery-mode finn-comp finn-session finn-shell finn-wallpaper; do
+            test -x "/tmp/live/usr/local/bin/$b" || { echo "not executable in airootfs.sfs: /usr/local/bin/$b" >&2; exit 1; }
+          done
           test -x /tmp/live/opt/finnos/vm/finn-chroot.sh
           test -x /tmp/live/opt/finnos/base/mkfinniso
           test -x /tmp/live/usr/local/bin/finn-install

@@ -585,6 +585,20 @@ build_native() {
   stage_boot_menus "$profile"
   stage_sources "$profile/airootfs/opt/finnos"
   stage_live_recovery "$profile/airootfs"
+  # mkarchiso copies profile/airootfs with --no-preserve=mode, resetting
+  # permissions to 0644 unless listed in profiledef.sh's file_permissions.
+  # Register every staged executable in /usr/local/{bin,libexec} so prebuilt
+  # FinnOS binaries keep 0755 inside airootfs.sfs.
+  local bindir binpath relpath
+  for bindir in usr/local/bin usr/local/libexec; do
+    [ -d "$profile/airootfs/$bindir" ] || continue
+    for binpath in "$profile/airootfs/$bindir"/*; do
+      [ -f "$binpath" ] && [ ! -L "$binpath" ] && [ -x "$binpath" ] || continue
+      relpath="/$bindir/$(basename "$binpath")"
+      grep -qF "[\"$relpath\"]=" "$profile/profiledef.sh" ||
+        printf 'file_permissions["%s"]="0:0:755"\n' "$relpath" >> "$profile/profiledef.sh"
+    done
+  done
 
   mkdir -p "$WORK/out"
   say "running mkarchiso"
