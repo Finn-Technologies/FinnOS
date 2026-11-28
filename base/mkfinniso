@@ -447,15 +447,23 @@ stage_sources() {
   rm -f "$files"
 }
 
-# Build and install FinnOS Recovery Mode (recovery-mode + libfinnui + assets)
-# into the live ISO root so booting "Install FinnOS" opens the graphical
-# recovery/installer UI directly on KMS/framebuffer.
+# Build and install FinnOS binaries (full desktop + recovery-mode when the full
+# Qt6 stack is present on the build host, or recovery-mode-only as a fallback)
+# into the live ISO root so:
+#   1. Booting "Install FinnOS" opens graphical Recovery Mode immediately.
+#   2. Offline disk installs hit SHELL=prebuilt-installed and finish in ~60s
+#      with zero chroot compilation on the target machine.
 stage_live_recovery() {
   local dest="$1"
   local have_qt=0
+  local have_full_qt=0
   if [ "$ARCH" = "$(uname -m)" ] && command -v cmake >/dev/null 2>&1 &&
      [ -f /usr/lib/cmake/Qt6Core/Qt6CoreConfig.cmake ]; then
     have_qt=1
+    if [ -f /usr/lib/cmake/Qt6Quick/Qt6QuickConfig.cmake ] &&
+       [ -f /usr/lib/cmake/Qt6WaylandCompositor/Qt6WaylandCompositorConfig.cmake ]; then
+      have_full_qt=1
+    fi
   fi
   if [ "$have_qt" = 0 ]; then
     if [ "${FINN_REQUIRE_LIVE_RECOVERY:-0}" = 1 ]; then
@@ -463,6 +471,22 @@ stage_live_recovery() {
     fi
     return 0
   fi
+
+  if [ "$have_full_qt" = 1 ] && [ -d "$dest/opt/finnos" ]; then
+    say "building full FinnOS suite (compositor, shell, apps, recovery-mode) for the live ISO"
+    local src_copy="$WORK/live-finnos-src"
+    rm -rf "$src_copy"
+    cp -a "$dest/opt/finnos" "$src_copy"
+    make -C "$src_copy" -j"$(nproc 2>/dev/null || echo 2)" \
+      CMAKE_FLAGS="-DCMAKE_BUILD_TYPE=Release -DQT_NO_PRIVATE_MODULE_WARNING=ON -DFINN_STRICT_WARNINGS=OFF"
+    make -C "$src_copy" install DESTDIR="$dest"
+    ln -sf recovery-mode "$dest/usr/local/bin/finn-recovery"
+    install -d "$dest/etc/ld.so.conf.d"
+    printf '%s\n' '/usr/local/lib' > "$dest/etc/ld.so.conf.d/finn.conf"
+    rm -rf "$src_copy"
+    return 0
+  fi
+
   say "building FinnOS Recovery Mode (recovery-mode) for the live ISO"
   local bdir="$WORK/live-recovery-build"
   local gen=()

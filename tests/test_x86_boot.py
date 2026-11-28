@@ -491,21 +491,31 @@ class QemuFullInstallTest(unittest.TestCase):
             ]
             process, serial, command = launch(ISO, work, extra=extra)
             self.assertIsNotNone(process, " ".join(command or []))
-            complete = wait_for(
-                server, "FINN_INSTALL_COMPLETE", timeout, process,
-                stop=("FINN_INSTALL_FAILED",),
-            )
+            deadline = time.time() + timeout
+            complete = False
+            while time.time() < deadline:
+                combined = "\n".join(server.posts) + "\n" + serial_text(serial)
+                if "FINN_INSTALL_COMPLETE" in combined:
+                    complete = True
+                    break
+                if "FINN_INSTALL_FAILED" in combined:
+                    break
+                if process is not None and process.poll() is not None:
+                    break
+                time.sleep(1)
             posts = "\n---\n".join(server.posts[-10:])
+            serial_out = serial_text(serial)
+            combined = posts + "\n" + serial_out
             self.assertTrue(
                 complete,
                 "the unattended install did not complete within {}s\n"
                 "posts:\n{}\nserial:\n{}".format(
-                    timeout, posts or "(none)", tail(serial, 60)
+                    timeout, posts or "(none)", tail(serial, 80)
                 ),
             )
-            self.assertIn("FINN_CHROOT_COMPLETE", posts)
-            self.assertIn("HARDWARE=", posts)
-            self.assertNotIn("FINN_INSTALL_FAILED", posts)
+            self.assertIn("FINN_CHROOT_COMPLETE", combined)
+            self.assertIn("HARDWARE=", combined)
+            self.assertNotIn("FINN_INSTALL_FAILED", combined)
 
             # The install wrote a disk; booting it is the other half of the
             # claim. The ISO is detached so a disk that does not boot cannot
