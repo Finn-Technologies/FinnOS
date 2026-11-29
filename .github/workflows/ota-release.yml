@@ -95,7 +95,11 @@ jobs:
             gh run download "$ISO_RUN" -n finnos-iso -D /tmp/ota-inputs
             iso="$(find /tmp/ota-inputs -maxdepth 2 -name '*.iso' | head -1)"
             [ -n "$iso" ] || { echo "error: run $ISO_RUN has no finnos-iso artifact" >&2; exit 1; }
-            ./ota/build-slot-image "$iso" /tmp/ota-inputs/target.img
+            # unsquashfs restores the image's root-owned modes and capability
+            # xattrs, so the scratch tree can only be written and deleted by
+            # root; mkfs.ext4 then reads it back as root.
+            sudo ./ota/build-slot-image "$iso" /tmp/ota-inputs/target.img
+            sudo chown -R "$(id -u):$(id -g)" /tmp/ota-inputs
             ls -lh /tmp/ota-inputs/target.img.zst
           elif [ -n "$IMAGE_URL" ]; then
             curl -fL "$IMAGE_URL" -o /tmp/ota-inputs/target.img.zst

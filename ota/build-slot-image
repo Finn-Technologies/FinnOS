@@ -48,7 +48,13 @@ done
 
 ARCH="$(uname -m)"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/finn-slot.XXXXXX")"
-trap 'rm -rf "$WORK"' EXIT
+cleanup() {
+    # The tree may be root-owned or read-only; a scratch directory that
+    # cannot be deleted must not turn a successful build into a failure.
+    chmod -R u+w "$WORK" 2>/dev/null || true
+    rm -rf "$WORK" 2>/dev/null || true
+}
+trap cleanup EXIT
 
 echo "==> extracting the live root from $ISO"
 xorriso -osirrox on -indev "$ISO" \
@@ -57,6 +63,11 @@ xorriso -osirrox on -indev "$ISO" \
 
 echo "==> unsquashing"
 unsquashfs -q -d "$WORK/root" "$WORK/airootfs.sfs" >/dev/null
+
+# squashfs records the real ownership and modes, so the extracted tree is
+# root-owned and read-only. mkfs.ext4 -d only needs to read it, and the
+# scratch copy is deleted at the end, so make it writable for cleanup.
+chmod -R u+w "$WORK/root" 2>/dev/null || true
 
 # The live root carries the live medium's own wiring: the archiso initramfs
 # hooks, the installer entry and the squashfs payload itself. A slot image is
