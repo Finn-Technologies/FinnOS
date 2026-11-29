@@ -180,10 +180,8 @@ STORE_SRCS = ../../apps/store/providers/protobuf_wire.cpp \
 test_store: test_store.cpp $(STORE_SRCS)
 	$(CXX) $(CXXFLAGS) $(SAN) -I../../apps/store -I../../src -o $@ test_store.cpp $(STORE_SRCS)
 
-# LeakSanitizer checks every test. lsan.supp only excludes the process-lifetime
-# runtime caches, which are retained by design rather than freed.
 run: $(BINS)
-	LSAN_OPTIONS="suppressions=$(CURDIR)/lsan.supp:print_suppressions=0" ./test_app_registry
+	./test_app_registry
 	./test_animation
 	./test_spring
 	./test_compositor
