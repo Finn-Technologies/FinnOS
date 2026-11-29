@@ -77,7 +77,14 @@ rm -rf "$WORK/root/opt/finnos" "$WORK/root/run/archiso" 2>/dev/null || true
 echo "==> writing $OUT"
 mkdir -p "$(dirname "$OUT")"
 rm -f "$OUT"
-mkfs.ext4 -q -F -L FINNOS_A -d "$WORK/root" "$OUT"
+# mkfs.ext4 refuses to size a filesystem from -d, and a slot image has to be
+# large enough for the tree with room to grow. Round the in-use size up to
+# whole MiB and add a quarter, then let e2fsck confirm it holds everything.
+tree_kb="$(du -sk "$WORK/root" | awk '{print $1}')"
+img_mb=$(( (tree_kb + 1023) / 1024 ))
+img_mb=$(( img_mb + img_mb / 4 + 32 ))
+echo "    tree ${tree_kb} KiB, image ${img_mb} MiB"
+mkfs.ext4 -q -F -L FINNOS_A -d "$WORK/root" "$OUT" "${img_mb}M"
 
 echo "==> checking the filesystem"
 e2fsck -fn "$OUT" >/dev/null 2>&1 || { echo "error: e2fsck rejected the image" >&2; exit 1; }
