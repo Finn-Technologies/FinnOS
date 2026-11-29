@@ -91,7 +91,10 @@ e2fsck -fn "$OUT" >/dev/null 2>&1 || { echo "error: e2fsck rejected the image" >
 
 if [ -n "${FINN_SLOT_COMPRESS:-1}" ] && [ "${FINN_SLOT_COMPRESS:-1}" != 0 ]; then
     echo "==> compressing"
-    zstd -19 -f -q "$OUT" -o "$OUT.zst"
+    # -19 is worth it for a delta, not for a gigabytes-large root: the extra
+    # levels cost many minutes per artifact for a few percent. The level is
+    # overridable for a release that wants the smaller file.
+    zstd -"${FINN_SLOT_ZSTD_LEVEL:-12}" -f -q "$OUT" -o "$OUT.zst"
     rm -f "$OUT"
     echo "$OUT.zst"
 else
