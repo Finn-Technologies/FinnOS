@@ -1568,10 +1568,22 @@ void ShellCorona::startSuAuth(const QString& user, const QString& password) {
                     pfd.events = POLLIN;
                     char buf[256];
                     if (::poll(&pfd, 1, 600) > 0 && (pfd.revents & POLLIN)) {
-                        (void)::read(master_fd, buf, sizeof(buf));
+                        // The prompt is drained for its side effect only.
+                        const ssize_t drained = ::read(master_fd, buf, sizeof(buf));
+                        (void)drained;
                     }
+                    // A short PTY write would truncate the password and fail
+                    // an unlock that should have succeeded, so the whole line
+                    // goes out, retrying what the kernel did not take.
                     const std::string line = pw + "\n";
-                    (void)::write(master_fd, line.data(), line.size());
+                    const char* data = line.data();
+                    std::size_t left = line.size();
+                    while (left > 0) {
+                        const ssize_t n = ::write(master_fd, data, left);
+                        if (n <= 0) break;
+                        data += n;
+                        left -= static_cast<std::size_t>(n);
+                    }
                     // Drain PTY until child exits (bounded to 4 seconds).
                     int status = 0;
                     for (int i = 0; i < 40; ++i) {

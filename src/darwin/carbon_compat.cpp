@@ -637,7 +637,16 @@ void* shim_CFUUIDCreate(void*) {
     auto* bytes = static_cast<std::uint8_t*>(std::calloc(16, 1));
     if (!bytes) return nullptr;
     std::FILE* f = std::fopen("/dev/urandom", "rb");
-    if (f) { (void)std::fread(bytes, 1, 16, f); std::fclose(f); }
+    // A short read cannot be filled in afterwards without inventing
+    // randomness, so it refuses rather than returning a half-random UUID.
+    if (f) {
+        const std::size_t got = std::fread(bytes, 1, 16, f);
+        std::fclose(f);
+        if (got != 16) {
+            std::free(bytes);
+            return nullptr;
+        }
+    }
     bytes[6] = static_cast<std::uint8_t>((bytes[6] & 0x0f) | 0x40);
     bytes[8] = static_cast<std::uint8_t>((bytes[8] & 0x3f) | 0x80);
     return bytes;
