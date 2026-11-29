@@ -886,7 +886,8 @@ QPixmap FinnIconProvider::requestPixmap(const QString& id, QSize* size,
         name.endsWith(QStringLiteral(".webp"), Qt::CaseInsensitive);
     const bool is_app_icon =
         is_raster ||
-        resolved.contains(QStringLiteral("/apps/")) ||
+        (resolved.contains(QStringLiteral("/apps/")) &&
+         name != QLatin1String("chevron-left")) ||
         resolved.contains(QStringLiteral("/icons/hicolor/")) ||
         name.endsWith(QStringLiteral("-app")) ||
         name == QLatin1String("files") || name == QLatin1String("terminal") ||

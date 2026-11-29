@@ -6,27 +6,125 @@ Item {
     id: root
     property bool shown: false
     property string activeCategory: ""
+    property string displayedCategory: ""
+
+    readonly property int folderPageSize: 6
+    readonly property color hoverClear: FinnTheme.withAlpha(FinnTheme.surfaceHover, 0.0)
+    readonly property color folderTileBase: FinnTheme.withAlpha(FinnTheme.tile, FinnTheme.dark ? 0.72 : 0.85)
+    readonly property color folderTileHover: FinnTheme.dark
+        ? FinnTheme.withAlpha("#2C3240", 0.84)
+        : FinnTheme.withAlpha("#E4E7EC", 0.90)
+    readonly property color folderTilePressed: FinnTheme.dark
+        ? FinnTheme.withAlpha("#373E4F", 0.90)
+        : FinnTheme.withAlpha("#D5DAE2", 0.94)
 
     width: 585
     height: 460
+    focus: shown
     visible: openSpring.value > 0.01
     opacity: Math.max(0.0, Math.min(1.0, openSpring.value))
     transform: Translate { y: (1.0 - openSpring.value) * 8 }
     scale: 0.985 + 0.015 * openSpring.value
 
+    function prevFolderPage() {
+        if (root.activeCategory.length === 0 || folderPager.count <= 1) return false
+        if (folderPager.currentIndex > 0) {
+            folderPager.currentIndex -= 1
+            return true
+        }
+        return false
+    }
+
+    function nextFolderPage() {
+        if (root.activeCategory.length === 0 || folderPager.count <= 1) return false
+        if (folderPager.currentIndex < folderPager.count - 1) {
+            folderPager.currentIndex += 1
+            return true
+        }
+        return false
+    }
+
+    Keys.onLeftPressed: function(event) {
+        if (root.activeCategory.length > 0 && folderPager.count > 1) {
+            root.prevFolderPage()
+            event.accepted = true
+        }
+    }
+    Keys.onRightPressed: function(event) {
+        if (root.activeCategory.length > 0 && folderPager.count > 1) {
+            root.nextFolderPage()
+            event.accepted = true
+        }
+    }
+    Keys.onEscapePressed: function(event) {
+        if (root.activeCategory.length > 0) {
+            root.activeCategory = ""
+        } else {
+            ShellCorona.closePanels()
+        }
+        event.accepted = true
+    }
+    Keys.onPressed: function(event) {
+        if (root.activeCategory.length > 0 && folderPager.count > 1) {
+            if (event.key === Qt.Key_PageUp) {
+                root.prevFolderPage()
+                event.accepted = true
+            } else if (event.key === Qt.Key_PageDown) {
+                root.nextFolderPage()
+                event.accepted = true
+            }
+        }
+    }
+
     FinnSpring {
         id: openSpring
         preset: "snappy"
     }
-    Component.onCompleted: openSpring.snap(shown ? 1.0 : 0.0)
+    FinnSpring {
+        id: folderSpring
+        preset: "snappy"
+    }
+    Component.onCompleted: {
+        openSpring.snap(shown ? 1.0 : 0.0)
+        folderSpring.snap(0.0)
+    }
     onShownChanged: {
-        if (!shown) activeCategory = ""
+        if (!shown) {
+            activeCategory = ""
+        } else {
+            root.forceActiveFocus()
+        }
         openSpring.target = shown ? 1.0 : 0.0
+    }
+    onActiveCategoryChanged: {
+        folderWheelH.accum = 0
+        wheelResetTimer.stop()
+        if (activeCategory.length > 0) {
+            displayedCategory = activeCategory
+            folderPager.currentIndex = 0
+            folderPager.positionViewAtBeginning()
+            folderSpring.target = 1.0
+            root.forceActiveFocus()
+        } else {
+            folderSpring.target = 0.0
+        }
     }
 
     readonly property var favorites: ShellApps.favoriteApps(10)
     readonly property var folders: ShellApps.categoryFolders()
     readonly property var recents: ShellApps.recentApps(8)
+    readonly property var activeCategoryApps: root.displayedCategory.length > 0
+        ? ShellApps.appsInCategory(root.displayedCategory)
+        : []
+    readonly property var activeCategoryPages: {
+        var apps = root.activeCategoryApps
+        if (!apps || apps.length === 0) return []
+        var pages = []
+        for (var i = 0; i < apps.length; i += root.folderPageSize) {
+            pages.push(apps.slice(i, i + root.folderPageSize))
+        }
+        return pages
+    }
 
     FinnGlassPanel {
         anchors.fill: parent
@@ -71,8 +169,16 @@ Item {
                         FinnSquircle {
                             anchors.fill: parent
                             radius: FinnTheme.radiusMd
-                            color: favMa.containsPress ? FinnTheme.surfacePressed : (favMa.containsMouse ? FinnTheme.surfaceHover : "transparent")
+                            color: favMa.containsPress ? FinnTheme.surfacePressed : (favMa.containsMouse ? FinnTheme.surfaceHover : root.hoverClear)
                             borderWidth: 0
+
+                            Behavior on color {
+                                enabled: !FinnTheme.reducedMotion
+                                ColorAnimation {
+                                    duration: favMa.containsMouse ? FinnTheme.motionHoverIn : 180
+                                    easing.type: Easing.OutCubic
+                                }
+                            }
                         }
 
                         Row {
@@ -122,13 +228,15 @@ Item {
             Row {
                 x: 310
                 y: 16
-                spacing: 8
+                height: 22
+                spacing: 6
 
                 FinnIconButton {
                     visible: root.activeCategory.length > 0
                     iconName: "chevron-left"
                     buttonSize: 22
                     iconSize: 14
+                    anchors.verticalCenter: parent.verticalCenter
                     onClicked: root.activeCategory = ""
                 }
 
@@ -138,12 +246,22 @@ Item {
                     font.family: FinnTheme.fontFamily
                     font.pixelSize: 15
                     anchors.verticalCenter: parent.verticalCenter
+
+                    MouseArea {
+                        anchors.fill: parent
+                        enabled: root.activeCategory.length > 0
+                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        onClicked: root.activeCategory = ""
+                    }
                 }
             }
 
             // Folder grid (3x2, 80x80 tiles r=14, Figma 4:132)
             Grid {
-                visible: root.activeCategory.length === 0
+                visible: folderSpring.value < 0.99
+                enabled: root.activeCategory.length === 0
+                opacity: Math.max(0.0, Math.min(1.0, 1.0 - folderSpring.value))
+                scale: 1.0 + 0.04 * folderSpring.value
                 x: 310
                 y: 44
                 columns: 3
@@ -166,11 +284,19 @@ Item {
                             FinnSquircle {
                                 anchors.fill: parent
                                 radius: FinnTheme.radiusFolder
-                                color: fMa.containsMouse
-                                    ? FinnTheme.tileOn
-                                    : FinnTheme.withAlpha(FinnTheme.tile, FinnTheme.dark ? 0.72 : 0.85)
+                                color: fMa.containsPress
+                                    ? root.folderTilePressed
+                                    : (fMa.containsMouse ? root.folderTileHover : root.folderTileBase)
                                 borderWidth: 0
                                 specularRim: false
+
+                                Behavior on color {
+                                    enabled: !FinnTheme.reducedMotion
+                                    ColorAnimation {
+                                        duration: fMa.containsMouse ? FinnTheme.motionHoverIn : 180
+                                        easing.type: Easing.OutCubic
+                                    }
+                                }
                             }
 
                             // Empty category subtle glyph (never fake/pad unrelated app icons)
@@ -232,54 +358,239 @@ Item {
                 }
             }
 
-            // Category drill-down list
-            Column {
-                visible: root.activeCategory.length > 0
+            // Enlarged gridded folder with horizontally paged apps (3x2 per page, clipped inside bounds)
+            Item {
+                id: enlargedFolder
+                visible: folderSpring.value > 0.01
+                enabled: root.activeCategory.length > 0
+                opacity: Math.max(0.0, Math.min(1.0, folderSpring.value))
+                scale: 0.92 + 0.08 * folderSpring.value
                 x: 310
-                y: 46
+                y: 44
                 width: 260
-                spacing: 6
+                height: 208
 
-                Repeater {
-                    model: root.activeCategory.length > 0 ? ShellApps.appsInCategory(root.activeCategory) : []
-                    delegate: Item {
-                        width: 260
-                        height: 36
+                FinnSquircle {
+                    anchors.fill: parent
+                    radius: FinnTheme.radiusFolder
+                    color: root.folderTileBase
+                    borderColor: FinnTheme.hairSoft
+                    borderWidth: 0.5
+                    specularRim: false
+                }
 
-                        FinnSquircle {
-                            anchors.fill: parent
-                            radius: FinnTheme.radiusMd
-                            color: catMa.containsMouse ? FinnTheme.surfaceHover : "transparent"
-                            borderWidth: 0
+                Item {
+                    anchors.fill: parent
+                    clip: true
+
+                    Timer {
+                        id: wheelCooldown
+                        interval: 220
+                    }
+
+                    Timer {
+                        id: wheelResetTimer
+                        interval: 180
+                        onTriggered: folderWheelH.accum = 0
+                    }
+
+                    // Overlay horizontal trackpad gesture handler above ListView.
+                    // Qt 6 WheelHandler defaults to Qt.Vertical, so setting
+                    // orientation: Qt.Horizontal explicitly captures two-finger
+                    // left/right trackpad swipes (pixelDelta.x / angleDelta.x)
+                    // without reacting to vertical up/down scrolling or blocking clicks.
+                    Item {
+                        anchors.fill: parent
+                        z: 10
+
+                        WheelHandler {
+                            id: folderWheelH
+                            orientation: Qt.Horizontal
+                            enabled: root.activeCategory.length > 0 && folderPager.count > 1
+                            acceptedDevices: PointerDevice.AllDevices
+                            property real accum: 0
+                            onWheel: function(event) {
+                                var usePixel = Math.abs(event.pixelDelta.x) > 0
+                                var delta = usePixel ? event.pixelDelta.x : event.angleDelta.x
+                                if (delta === 0) return
+
+                                wheelResetTimer.restart()
+                                if (wheelCooldown.running) {
+                                    event.accepted = true
+                                    return
+                                }
+
+                                if ((accum > 0 && delta < 0) || (accum < 0 && delta > 0)) {
+                                    accum = 0
+                                }
+                                accum += delta
+
+                                var threshold = usePixel ? 24 : 45
+                                if (accum <= -threshold) {
+                                    accum = 0
+                                    if (root.nextFolderPage()) wheelCooldown.restart()
+                                } else if (accum >= threshold) {
+                                    accum = 0
+                                    if (root.prevFolderPage()) wheelCooldown.restart()
+                                }
+                                event.accepted = true
+                            }
+                        }
+                    }
+
+                    // Empty category state
+                    Column {
+                        visible: root.activeCategoryPages.length === 0
+                        anchors.centerIn: parent
+                        spacing: 8
+
+                        FinnIcon {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            size: 28
+                            name: root.displayedCategory === "Internet" ? "globe" : "grid"
+                            tint: FinnTheme.mute
+                            opacity: 0.5
                         }
 
-                        Row {
-                            anchors.fill: parent
-                            anchors.leftMargin: 6
-                            spacing: 10
+                        Text {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: "No apps in " + root.displayedCategory
+                            color: FinnTheme.mute
+                            font.family: FinnTheme.fontFamily
+                            font.pixelSize: 12
+                        }
+                    }
 
-                            FinnIcon {
-                                name: modelData.icon
-                                size: 28
-                                monochrome: false
-                                anchors.verticalCenter: parent.verticalCenter
-                            }
+                    // Horizontally scrollable pages of 3x2 app tiles
+                    ListView {
+                        id: folderPager
+                        visible: root.activeCategoryPages.length > 0
+                        anchors.top: parent.top
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        anchors.topMargin: 8
+                        anchors.bottomMargin: count > 1 ? 22 : 8
+                        clip: true
+                        orientation: ListView.Horizontal
+                        snapMode: ListView.SnapOneItem
+                        highlightRangeMode: ListView.StrictlyEnforceRange
+                        highlightMoveDuration: FinnTheme.reducedMotion ? 0 : 220
+                        boundsBehavior: Flickable.DragOverBounds
+                        interactive: count > 1
+                        model: root.activeCategoryPages
 
-                            Text {
-                                text: modelData.name
-                                color: FinnTheme.ink
-                                font.family: FinnTheme.fontFamily
-                                font.pixelSize: 14
-                                anchors.verticalCenter: parent.verticalCenter
+                        delegate: Item {
+                            width: folderPager.width
+                            height: folderPager.height
+
+                            Grid {
+                                anchors.left: parent.left
+                                anchors.leftMargin: 10
+                                anchors.right: parent.right
+                                anchors.rightMargin: 10
+                                anchors.top: parent.top
+                                columns: 3
+                                columnSpacing: 4
+                                rowSpacing: 6
+
+                                Repeater {
+                                    model: modelData
+                                    delegate: Item {
+                                        width: 77
+                                        height: 84
+
+                                        FinnSquircle {
+                                            anchors.fill: parent
+                                            radius: FinnTheme.radiusMd
+                                            color: catAppMa.containsPress
+                                                ? FinnTheme.surfacePressed
+                                                : (catAppMa.containsMouse ? FinnTheme.surfaceHover : root.hoverClear)
+                                            borderWidth: 0
+                                            specularRim: false
+
+                                            Behavior on color {
+                                                enabled: !FinnTheme.reducedMotion
+                                                ColorAnimation {
+                                                    duration: catAppMa.containsMouse ? FinnTheme.motionHoverIn : 180
+                                                    easing.type: Easing.OutCubic
+                                                }
+                                            }
+                                        }
+
+                                        Column {
+                                            anchors.centerIn: parent
+                                            width: parent.width - 6
+                                            spacing: 5
+
+                                            FinnIcon {
+                                                name: modelData.icon
+                                                size: 38
+                                                monochrome: false
+                                                anchors.horizontalCenter: parent.horizontalCenter
+                                            }
+
+                                            Text {
+                                                width: parent.width
+                                                horizontalAlignment: Text.AlignHCenter
+                                                text: modelData.name
+                                                color: FinnTheme.ink
+                                                font.family: FinnTheme.fontFamily
+                                                font.pixelSize: 11
+                                                elide: Text.ElideRight
+                                                maximumLineCount: 1
+                                            }
+                                        }
+
+                                        MouseArea {
+                                            id: catAppMa
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: ShellCorona.launchApp(modelData.appId)
+                                        }
+                                    }
+                                }
                             }
                         }
+                    }
 
-                        MouseArea {
-                            id: catMa
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: ShellCorona.launchApp(modelData.appId)
+                    // Page indicator pills (shown when a category spans multiple pages)
+                    Row {
+                        id: pageDots
+                        visible: folderPager.count > 1
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: 8
+                        spacing: 6
+
+                        Repeater {
+                            model: folderPager.count
+                            delegate: Rectangle {
+                                readonly property bool isCurrent: index === folderPager.currentIndex
+                                width: isCurrent ? 14 : 6
+                                height: 6
+                                radius: 3
+                                color: isCurrent
+                                    ? FinnTheme.withAlpha(FinnTheme.ink, 0.55)
+                                    : FinnTheme.withAlpha(FinnTheme.mute, 0.35)
+
+                                Behavior on width {
+                                    enabled: !FinnTheme.reducedMotion
+                                    NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+                                }
+                                Behavior on color {
+                                    enabled: !FinnTheme.reducedMotion
+                                    ColorAnimation { duration: 160; easing.type: Easing.OutCubic }
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    anchors.margins: -4
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: folderPager.currentIndex = index
+                                }
+                            }
                         }
                     }
                 }
@@ -312,8 +623,16 @@ Item {
                         FinnSquircle {
                             anchors.fill: parent
                             radius: FinnTheme.radiusMd
-                            color: recMa.containsMouse ? FinnTheme.surfaceHover : "transparent"
+                            color: recMa.containsPress ? FinnTheme.surfacePressed : (recMa.containsMouse ? FinnTheme.surfaceHover : root.hoverClear)
                             borderWidth: 0
+
+                            Behavior on color {
+                                enabled: !FinnTheme.reducedMotion
+                                ColorAnimation {
+                                    duration: recMa.containsMouse ? FinnTheme.motionHoverIn : 180
+                                    easing.type: Easing.OutCubic
+                                }
+                            }
                         }
 
                         Row {
