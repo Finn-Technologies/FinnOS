@@ -607,16 +607,42 @@ void handle_client(int fd) {
 
     if (line.rfind("POWER.ACTION ", 0) == 0) {
         const std::string action = line.substr(13);
+        if (action != "reboot" && action != "poweroff" && action != "suspend") {
+            (void)write_all(fd, "ERR unsupported power action: " + sanitize(action) + "\n");
+            return;
+        }
+        // Run synchronously with --no-ask-password so a polkit denial or missing
+        // logind permission is reported honestly instead of returning OK done.
+        auto run_sync = [](const std::vector<std::string>& argv, std::string* err_out) -> bool {
+            std::vector<char*> ptrs;
+            ptrs.reserve(argv.size() + 1);
+            for (const std::string& a : argv) ptrs.push_back(const_cast<char*>(a.c_str()));
+            ptrs.push_back(nullptr);
+            pid_t pid = 0;
+            const int rc = ::posix_spawnp(&pid, argv[0].c_str(), nullptr, nullptr,
+                                          ptrs.data(), environ);
+            if (rc != 0) {
+                if (err_out) *err_out = std::string("spawn failed: ") + std::strerror(rc);
+                return false;
+            }
+            int status = 0;
+            while (::waitpid(pid, &status, 0) < 0) {
+                if (errno != EINTR) break;
+            }
+            if (WIFEXITED(status) && WEXITSTATUS(status) == 0) return true;
+            if (err_out) {
+                *err_out = argv[0] + " exited with code " +
+                           std::to_string(WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+            }
+            return false;
+        };
+
         std::string err;
-        bool ok = false;
-        if (action == "reboot") {
-            ok = spawn_argv({"systemctl", "reboot"}, {}, &err);
-        } else if (action == "poweroff") {
-            ok = spawn_argv({"systemctl", "poweroff"}, {}, &err);
-        } else if (action == "suspend") {
-            ok = spawn_argv({"systemctl", "suspend"}, {}, &err);
-        } else {
-            err = "unsupported power action: " + action;
+        bool ok = run_sync({"systemctl", "--no-ask-password", action}, &err);
+        if (!ok) {
+            std::string err2;
+            ok = run_sync({"loginctl", "--no-ask-password", action}, &err2);
+            if (!ok && !err2.empty()) err += "; " + err2;
         }
         if (!ok) {
             (void)write_all(fd, "ERR " + sanitize(err) + "\n");

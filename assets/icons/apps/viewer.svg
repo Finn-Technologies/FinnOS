@@ -1,12 +1,47 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+<svg width="256" height="256" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <g clip-path="url(#clip_viewer)">
+    <path d="M0 25.6C0 16.64 0 12.16 1.744 8.736C3.278 5.725 5.725 3.278 8.736 1.744C12.16 0 16.64 0 25.6 0H38.4C47.36 0 51.84 0 55.264 1.744C58.275 3.278 60.722 5.725 62.256 8.736C64 12.16 64 16.64 64 25.6V38.4C64 47.36 64 51.84 62.256 55.264C60.722 58.275 58.275 60.722 55.264 62.256C51.84 64 47.36 64 38.4 64H25.6C16.64 64 12.16 64 8.736 62.256C5.725 60.722 3.278 58.275 1.744 55.264C0 51.84 0 47.36 0 38.4V25.6Z" fill="url(#bg_viewer)"/>
+    <rect x="6" y="6" width="52" height="52" rx="11" fill="url(#vw_sky)"/>
+    <circle cx="43" cy="20" r="6.2" fill="#FFF3B0"/>
+    <path d="M24 58H47C53.1 58 58 53.1 58 47V46.5L43.5 31.5C42.5 30.5 40.9 30.5 40 31.6L24 58Z" fill="url(#vw_mtn2)"/>
+    <path d="M17 58H43.5L24.2 27.6C23.3 26.2 21.2 26.2 20.3 27.6L6 49.5C6.8 54.4 11.3 58 17 58Z" fill="url(#vw_mtn1)"/>
+    <rect x="6" y="6" width="52" height="52" rx="11" stroke="#000000" stroke-opacity="0.06" stroke-width="1"/>
+    <g filter="url(#shs_viewer)" opacity="0.32">
+      <circle cx="42" cy="42" r="10" fill="#0F172A"/>
+    </g>
+    <circle cx="41.5" cy="41" r="9.5" fill="#FFFFFF" fill-opacity="0.36" stroke="#FFFFFF" stroke-width="2.6"/>
+    <path d="M48.5 48L53.5 53" stroke="#E2E8F0" stroke-width="4" stroke-linecap="round"/>
+  </g>
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#38BDF8"/>
-      <stop offset="100%" stop-color="#6366F1"/>
+    <clipPath id="clip_viewer">
+      <path d="M0 25.6C0 16.64 0 12.16 1.744 8.736C3.278 5.725 5.725 3.278 8.736 1.744C12.16 0 16.64 0 25.6 0H38.4C47.36 0 51.84 0 55.264 1.744C58.275 3.278 60.722 5.725 62.256 8.736C64 12.16 64 16.64 64 25.6V38.4C64 47.36 64 51.84 62.256 55.264C60.722 58.275 58.275 60.722 55.264 62.256C51.84 64 47.36 64 38.4 64H25.6C16.64 64 12.16 64 8.736 62.256C5.725 60.722 3.278 58.275 1.744 55.264C0 51.84 0 47.36 0 38.4V25.6Z"/>
+    </clipPath>
+    <linearGradient id="sheen_viewer" x1="32" y1="0" x2="32" y2="26" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="sh_viewer" x="-10" y="-6" width="84" height="84" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="3.2"/>
+    </filter>
+    <filter id="shs_viewer" x="-8" y="-4" width="80" height="80" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="1.8"/>
+    </filter>
+    <linearGradient id="bg_viewer" x1="32" y1="0" x2="32" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#EAEFF6"/>
+    </linearGradient>
+    <linearGradient id="vw_sky" x1="32" y1="6" x2="32" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4A90E2"/>
+      <stop offset="55%" stop-color="#9B7EDE"/>
+      <stop offset="100%" stop-color="#FF9A76"/>
+    </linearGradient>
+    <linearGradient id="vw_mtn1" x1="22" y1="26" x2="22" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2B3A67"/>
+      <stop offset="100%" stop-color="#171E38"/>
+    </linearGradient>
+    <linearGradient id="vw_mtn2" x1="44" y1="31" x2="44" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#485B94"/>
+      <stop offset="100%" stop-color="#263159"/>
     </linearGradient>
   </defs>
-  <rect x="0" y="0" width="64" height="64" rx="16" ry="16" fill="url(#bg)"/>
-  <rect x="14" y="16" width="36" height="32" rx="8" ry="8" fill="#FFFFFF" fill-opacity="0.24"/>
-  <circle cx="40.5" cy="24.5" r="3.8" fill="#FFFFFF"/>
-  <path d="M16 44.5C16 46.4 17.6 48 19.5 48H44.5C46.4 48 48 46.4 48 44.5V43L43.2 36.8C42.3 35.6 40.5 35.6 39.6 36.8L35.8 41.5L29.5 32.5C28.5 31.1 26.5 31.1 25.5 32.5L16 44.5Z" fill="#FFFFFF"/>
 </svg>

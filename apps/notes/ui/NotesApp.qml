@@ -1,14 +1,14 @@
 import QtQuick
 import FinnUI 1.0
 
-// Finn Notes — Kate-grade native FinnOS text & Markdown editor:
+// Notes — Kate-grade native FinnOS text & Markdown editor:
 // frosted notes sidebar, line numbers gutter, Find & Replace bar,
 // Monospace Code / Prose toggle, live Markdown preview, and instant local save.
 FinnApplicationWindow {
     id: win
     width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 940
     height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 590
-    appTitle: "Finn Notes"
+    appTitle: "Notes"
     pageTitle: NotesCtrl.activeTitle.length > 0 ? (NotesCtrl.activeTitle + (NotesCtrl.dirty ? " •" : "")) : "Untitled Note"
     navItems: NotesCtrl.notesList
     activeNavId: NotesCtrl.activeId

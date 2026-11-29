@@ -11,11 +11,11 @@ Item {
     property bool shown: false
 
     width: 444
-    height: 300
+    height: 256
     visible: openSpring.value > 0.01
     opacity: Math.max(0.0, Math.min(1.0, openSpring.value))
-    transform: Translate { y: (1.0 - openSpring.value) * 14 }
-    scale: 0.97 + 0.03 * openSpring.value
+    transform: Translate { y: (1.0 - openSpring.value) * 8 }
+    scale: 0.985 + 0.015 * openSpring.value
 
     FinnSpring {
         id: openSpring
@@ -39,12 +39,12 @@ Item {
             width: 432
             height: 94
 
-            // Wi-Fi Card (Figma 11:250: 211x42, r=6, borderless)
+            // Network Card (Wi-Fi or Ethernet — expands cleanly if Bluetooth hardware is absent)
             FinnSquircle {
                 x: 0
                 y: 0
                 width: 211
-                height: 42
+                height: ShellCorona.bluetoothAvailable ? 42 : 94
                 radius: FinnTheme.radiusSm
                 color: FinnTheme.withAlpha(FinnTheme.tile, FinnTheme.dark ? 0.72 : 0.72)
                 borderWidth: 0
@@ -52,42 +52,43 @@ Item {
 
                 Row {
                     anchors.fill: parent
-                    anchors.leftMargin: 5
-                    anchors.rightMargin: 8
-                    spacing: 10
+                    anchors.leftMargin: ShellCorona.bluetoothAvailable ? 6 : 14
+                    anchors.rightMargin: 12
+                    spacing: ShellCorona.bluetoothAvailable ? 10 : 12
 
                     Rectangle {
-                        width: 32
-                        height: 32
-                        radius: 16
+                        width: ShellCorona.bluetoothAvailable ? 32 : 42
+                        height: ShellCorona.bluetoothAvailable ? 32 : 42
+                        radius: width / 2
                         anchors.verticalCenter: parent.verticalCenter
-                        color: ShellCorona.wifiAvailable && ShellCorona.wifiEnabled
+                        color: ShellCorona.networkActive
                             ? FinnTheme.accent
                             : FinnTheme.mute
 
                         FinnIcon {
                             anchors.centerIn: parent
-                            name: "wifi"
-                            size: 18
+                            name: ShellCorona.networkIcon
+                            size: ShellCorona.bluetoothAvailable ? 18 : 22
                             tint: "#FFFFFF"
                         }
                     }
 
                     Column {
                         anchors.verticalCenter: parent.verticalCenter
-                        width: 152
-                        spacing: 1
+                        width: ShellCorona.bluetoothAvailable ? 150 : 132
+                        spacing: ShellCorona.bluetoothAvailable ? 1 : 3
                         Text {
-                            text: "Wi-Fi"
+                            text: ShellCorona.networkTitle
                             color: FinnTheme.ink
                             font.family: FinnTheme.fontFamily
-                            font.pixelSize: 13
+                            font.pixelSize: ShellCorona.bluetoothAvailable ? 13 : 14
+                            font.weight: Font.Medium
                         }
                         Text {
-                            text: ShellCorona.wifiSsid
+                            text: ShellCorona.networkSubtitle
                             color: FinnTheme.dim
                             font.family: FinnTheme.fontFamily
-                            font.pixelSize: 11
+                            font.pixelSize: ShellCorona.bluetoothAvailable ? 11 : 12
                             elide: Text.ElideRight
                             width: parent.width
                         }
@@ -96,14 +97,14 @@ Item {
 
                 MouseArea {
                     anchors.fill: parent
-                    enabled: ShellCorona.wifiAvailable
-                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                    onClicked: ShellCorona.toggleWifi()
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: ShellCorona.handleNetworkTileClick()
                 }
             }
 
-            // Bluetooth Card (Figma 11:258: 211x42, r=6, borderless)
+            // Bluetooth Card — hidden completely when no Bluetooth adapter is present
             FinnSquircle {
+                visible: ShellCorona.bluetoothAvailable
                 x: 0
                 y: 52
                 width: 211
@@ -263,12 +264,12 @@ Item {
             }
         }
 
-        // Brightness Pill Slider (Figma 17:30: x=6, y=110, 432x36)
+        // Brightness Pill Slider (x=6, y=110, 432x38)
         FinnSlider {
             x: 6
             y: 110
             width: 432
-            height: 36
+            height: 38
             mode: "pill"
             iconName: "sun-dim"
             enabled: ShellCorona.brightnessAvailable
@@ -276,26 +277,88 @@ Item {
             onMoved: (v) => ShellCorona.setBrightness(v)
         }
 
-        // Volume Pill Slider (Figma 17:24: x=6, y=156, 432x36)
-        FinnSlider {
+        // Volume Pill Slider (x=6, y=158, 432x38) with live mute/level icon
+        Item {
             x: 6
-            y: 156
+            y: 158
             width: 432
-            height: 36
-            mode: "pill"
-            iconName: "volume-02"
-            enabled: ShellCorona.audioAvailable
-            value: ShellCorona.audioAvailable ? ShellCorona.volumeLevel : 0.0
-            onMoved: (v) => ShellCorona.setVolume(v)
+            height: 38
+
+            FinnSlider {
+                anchors.fill: parent
+                mode: "pill"
+                iconName: ShellCorona.volumeIcon
+                enabled: ShellCorona.audioAvailable
+                value: (ShellCorona.audioAvailable && !ShellCorona.audioMuted) ? ShellCorona.volumeLevel : 0.0
+                onMoved: (v) => ShellCorona.setVolume(v)
+            }
+
+            // Clicking the speaker icon on the left edge toggles PipeWire mute
+            MouseArea {
+                x: 0
+                y: 0
+                width: 38
+                height: 38
+                enabled: ShellCorona.audioAvailable
+                cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                onClicked: ShellCorona.toggleMute()
+            }
         }
 
-        // Exact 50px Bottom Bar at y=250 (Figma 17:42: edit-01 + settings-03, no divider line)
+        // Exact 50px Bottom Bar at y=206: live Battery / AC Power status on left, Appearance & Settings on right
         Rectangle {
             x: 0
-            y: 250
+            y: 206
             width: 444
             height: 50
             color: FinnTheme.glassFooter
+
+            // Live Battery / Plugged-in status pill
+            Item {
+                anchors.left: parent.left
+                anchors.leftMargin: 10
+                anchors.verticalCenter: parent.verticalCenter
+                width: batStatusRow.implicitWidth + 16
+                height: 32
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: 8
+                    color: batFooterMa.containsMouse ? FinnTheme.surfaceHover : "transparent"
+                }
+
+                Row {
+                    id: batStatusRow
+                    anchors.centerIn: parent
+                    spacing: 8
+
+                    FinnIcon {
+                        name: ShellCorona.batteryIcon
+                        size: 20
+                        tint: (ShellCorona.batteryAvailable && !ShellCorona.batteryCharging && ShellCorona.batteryPercent <= 15)
+                            ? FinnTheme.danger
+                            : FinnTheme.ink
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+
+                    Text {
+                        text: ShellCorona.batteryText
+                        color: FinnTheme.ink
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 13
+                        font.weight: Font.Medium
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                }
+
+                MouseArea {
+                    id: batFooterMa
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: ShellCorona.openSettings("power")
+                }
+            }
 
             Row {
                 anchors.right: parent.right

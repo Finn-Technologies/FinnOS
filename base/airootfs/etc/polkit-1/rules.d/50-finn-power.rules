@@ -1,0 +1,16 @@
+/* Allow the FinnOS desktop user and wheel administrators to power off,
+ * reboot, suspend, or hibernate via systemd-logind even when the compositor
+ * manages the seat via seatd instead of a logind graphical session. */
+polkit.addRule(function(action, subject) {
+    if ((action.id == "org.freedesktop.login1.reboot" ||
+         action.id == "org.freedesktop.login1.reboot-multiple-sessions" ||
+         action.id == "org.freedesktop.login1.power-off" ||
+         action.id == "org.freedesktop.login1.power-off-multiple-sessions" ||
+         action.id == "org.freedesktop.login1.suspend" ||
+         action.id == "org.freedesktop.login1.suspend-multiple-sessions" ||
+         action.id == "org.freedesktop.login1.hibernate" ||
+         action.id == "org.freedesktop.login1.hibernate-multiple-sessions") &&
+        (subject.user == "finn" || subject.isInGroup("wheel"))) {
+        return polkit.Result.YES;
+    }
+});

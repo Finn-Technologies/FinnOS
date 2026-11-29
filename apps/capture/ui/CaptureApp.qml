@@ -1,13 +1,13 @@
 import QtQuick
 import FinnUI 1.0
 
-// Finn Capture — Spectacle-grade native screenshot tool with delay timer,
+// Capture — Spectacle-grade native screenshot tool with delay timer,
 // live preview stage, clipboard copy, and instant save to ~/Pictures/Screenshots.
 FinnApplicationWindow {
     id: win
     width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 880
     height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 560
-    appTitle: "Finn Capture"
+    appTitle: "Capture"
     pageTitle: "Screenshot"
     activeNavId: "screen"
     showSidebarSearch: false

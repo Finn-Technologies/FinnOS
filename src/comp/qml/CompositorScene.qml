@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Window
 import FinnUI 1.0
+import FinnComp 1.0
 
 // GPU-accelerated Qt Quick Scene Graph for finn-comp.
 // Maintains the strict 8-layer Plasma/FinnOS stacking order:
@@ -152,5 +153,63 @@ Window {
                 }
             }
         }
+    }
+
+    // Preview pointer-morph showcase bar (hover any chip to watch smooth Figma pointer morphs)
+    FinnGlassPanel {
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 16
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: pointerRow.implicitWidth + 24
+        height: 40
+        radius: FinnTheme.radiusPill
+        z: 6200
+
+        Row {
+            id: pointerRow
+            anchors.centerIn: parent
+            spacing: 6
+            Repeater {
+                model: [
+                    "default", "pointer", "loading", "text", "cross",
+                    "zoom-in", "zoom-out", "resize-ew", "resize-ns",
+                    "resize-nwse", "resize-nesw", "move", "forbidden"
+                ]
+                delegate: Rectangle {
+                    readonly property bool active: FinnComp.cursorShapeName === modelData
+                    width: lbl.implicitWidth + 14
+                    height: 26
+                    radius: 13
+                    color: active ? FinnTheme.accent : "transparent"
+                    Text {
+                        id: lbl
+                        anchors.centerIn: parent
+                        text: modelData
+                        color: active ? "#FFFFFF" : FinnTheme.ink
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 11
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onEntered: FinnComp.setCursorShape(modelData)
+                        onClicked: FinnComp.setCursorShape(modelData)
+                    }
+                }
+            }
+        }
+    }
+
+    // Topmost compositor-rendered Figma morphing pointer (above SessionLock at 7000)
+    CompositorCursor {
+        visible: FinnComp.cursorVisible
+        x: Math.round(FinnComp.cursorX - FinnComp.cursorHotspotX)
+        y: Math.round(FinnComp.cursorY - FinnComp.cursorHotspotY)
+        width: FinnComp.cursorSize
+        height: FinnComp.cursorSize
+        z: 9000
+        server: FinnComp
+        darkTheme: FinnComp.darkTheme
+        cursorVersion: FinnComp.cursorVersion
     }
 }

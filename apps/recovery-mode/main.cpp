@@ -117,7 +117,7 @@ void set_wrapped_label_text(QLabel* lbl, const QString& text) {
 }
 
 // Exact OOBE box blur helper.
-QImage box_blur_image(const QImage& src, int radius) {
+[[maybe_unused]] QImage box_blur_image(const QImage& src, int radius) {
     if (radius <= 0 || src.isNull()) return src;
     QImage a = src.convertToFormat(QImage::Format_ARGB32_Premultiplied);
     QImage b(a.size(), QImage::Format_ARGB32_Premultiplied);
@@ -647,7 +647,7 @@ protected:
     void resizeEvent(QResizeEvent* event) override { QWidget::resizeEvent(event); cache_dirty_ = true; }
 
     void paintEvent(QPaintEvent*) override {
-        if (!target_ || height() < 40 || in_capture_) return;
+        if (!target_ || height() < 40) return;
         const auto& t = FinnThemeManager::instance().tokens();
         const QColor bg = t.bone;
 
@@ -655,52 +655,12 @@ protected:
         const int blur_h = height() - blur_top;
         if (blur_h <= 8) return;
 
-        const int scroll_y = target_->scrollOffset();
-        if (cache_dirty_ || cached_comp_.isNull() || cached_size_ != size() ||
-            cached_dark_ != t.dark || cached_scroll_ != scroll_y) {
-            in_capture_ = true;
-            QImage snap(width(), blur_h, QImage::Format_ARGB32_Premultiplied);
-            snap.fill(bg);
-            target_->render(&snap, QPoint(0, 0), QRegion(0, blur_top, width(), blur_h),
-                            QWidget::DrawChildren);
-            in_capture_ = false;
-
-            const QImage b1 = box_blur_image(snap, 2);
-            const QImage b2 = box_blur_image(b1, 4);
-            const QImage b3 = box_blur_image(b2, 6);
-
-            const int band = blur_h / 4;
-            const int feather = std::max(12, blur_h / 5);
-
-            QImage comp(width(), blur_h, QImage::Format_ARGB32_Premultiplied);
-            comp.fill(Qt::transparent);
-            {
-                QPainter cp(&comp);
-                cp.setRenderHint(QPainter::Antialiasing, true);
-                cp.drawImage(0, 0, b1, 0, 0, width(), band * 2);
-                cp.drawImage(0, band, b2, 0, band, width(), band * 2);
-                cp.drawImage(0, band * 2, b3, 0, band * 2, width(), blur_h - band * 2);
-
-                QLinearGradient mask(0, 0, 0, feather);
-                mask.setColorAt(0.0, QColor(0, 0, 0, 0));
-                mask.setColorAt(1.0, QColor(0, 0, 0, 255));
-                cp.setCompositionMode(QPainter::CompositionMode_DestinationIn);
-                cp.fillRect(QRect(0, 0, width(), feather), mask);
-            }
-            cached_comp_ = std::move(comp);
-            cached_size_ = size();
-            cached_dark_ = t.dark;
-            cached_scroll_ = scroll_y;
-            cache_dirty_ = false;
-        }
-
+        // Lightweight smooth surface fade without per-scroll 6-pass CPU blur
+        // so scrolling stays at full frame rate even on linuxfb.
         QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing, true);
-        p.drawImage(0, blur_top, cached_comp_);
-
         QLinearGradient fade(0, blur_top, 0, height());
         QColor c0 = bg; c0.setAlpha(0);
-        QColor c1 = bg; c1.setAlpha(110);
+        QColor c1 = bg; c1.setAlpha(155);
         QColor c2 = bg; c2.setAlpha(255);
         fade.setColorAt(0.0, c0);
         fade.setColorAt(0.55, c1);
@@ -737,11 +697,9 @@ public:
         } else if (parent) {
             setGeometry(parent->rect());
         }
-        old_blur_ = makeWhisperBlur(old_snap_);
-        new_blur_ = makeWhisperBlur(new_snap_);
         elapsed_.start();
         timer_ = new QTimer(this);
-        timer_->setInterval(8);
+        timer_->setInterval(16);
         connect(timer_, &QTimer::timeout, this, [this]() {
             if (stack_widget_ && geometry() != stack_widget_->geometry()) {
                 setGeometry(stack_widget_->geometry());
@@ -781,52 +739,30 @@ public:
 protected:
     void paintEvent(QPaintEvent*) override {
         const double t = std::clamp((elapsed_.nsecsElapsed() / 1e9) / kDurationSec, 0.0, 1.0);
-        constexpr qreal kDrift = 36.0;
+        constexpr qreal kDrift = 28.0;
         const qreal dir = forward_ ? 1.0 : -1.0;
 
         QPainter p(this);
         p.setRenderHint(QPainter::SmoothPixmapTransform, true);
 
-        if (t < 0.40) {
-            const double u = std::clamp(t / 0.40, 0.0, 1.0);
-            const double ease_in = u * u * (2.0 - u) * u;
-            const double alpha = 1.0 - (u * u * (3.0 - 2.0 * u));
-            const double blur_mix = u * u;
+        if (t < 0.38) {
+            const double u = std::clamp(t / 0.38, 0.0, 1.0);
+            const double ease_in = u * u * (3.0 - 2.0 * u);
+            const double alpha = 1.0 - ease_in;
             const QPointF off(-dir * kDrift * ease_in, 0.0);
-            const double sharp_a = alpha * (1.0 - blur_mix);
-            const double blur_a = alpha * blur_mix;
-            if (sharp_a > 0.002) { p.setOpacity(sharp_a); p.drawPixmap(off, old_snap_); }
-            if (blur_a > 0.002 && !old_blur_.isNull()) {
-                p.setOpacity(blur_a);
-                p.drawPixmap(QRectF(off, QSizeF(size())), old_blur_, QRectF(old_blur_.rect()));
-            }
-        } else if (t >= 0.44) {
-            const double u = std::clamp((t - 0.44) / 0.56, 0.0, 1.0);
+            if (alpha > 0.01) { p.setOpacity(alpha); p.drawPixmap(off, old_snap_); }
+        } else {
+            const double u = std::clamp((t - 0.38) / 0.62, 0.0, 1.0);
             const double inv = 1.0 - u;
-            const double ease_out = 1.0 - inv * inv * inv * inv;
-            const double alpha = 1.0 - inv * inv * inv;
-            const double blur_mix = inv * inv;
+            const double ease_out = 1.0 - inv * inv * inv;
             const QPointF off(dir * kDrift * (1.0 - ease_out), 0.0);
-            const double blur_a = alpha * blur_mix;
-            const double sharp_a = alpha * (1.0 - blur_mix);
-            if (blur_a > 0.002 && !new_blur_.isNull()) {
-                p.setOpacity(blur_a);
-                p.drawPixmap(QRectF(off, QSizeF(size())), new_blur_, QRectF(new_blur_.rect()));
-            }
-            if (sharp_a > 0.002) { p.setOpacity(sharp_a); p.drawPixmap(off, new_snap_); }
+            if (ease_out > 0.01) { p.setOpacity(ease_out); p.drawPixmap(off, new_snap_); }
         }
         p.setOpacity(1.0);
     }
 
 private:
-    static QPixmap makeWhisperBlur(const QPixmap& src) {
-        if (src.isNull()) return {};
-        QImage img = src.toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
-        const QSize half(std::max(1, img.width() / 2), std::max(1, img.height() / 2));
-        QImage small = img.scaled(half, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-        return QPixmap::fromImage(box_blur_image(small, 2));
-    }
-    static constexpr double kDurationSec = 0.52;
+    static constexpr double kDurationSec = 0.28;
     QPointer<QWidget> stack_widget_;
     QPixmap old_snap_;
     QPixmap new_snap_;
@@ -981,7 +917,7 @@ private:
     DiskInfo disk_;
 };
 
-// Embedded interactive draggable & resizable Finn Terminal floating window
+// Embedded interactive draggable & resizable Terminal floating window
 // backed by a real POSIX PTY + VT100/ANSI emulator (FinnTerminalWidget).
 class RecoveryTerminalWindow final : public QWidget {
     Q_OBJECT
@@ -1002,7 +938,7 @@ public:
         tb->setContentsMargins(14, 0, 10, 0);
         tb->setSpacing(8);
 
-        title_lbl_ = new QLabel(QStringLiteral("Finn Terminal"), titlebar_);
+        title_lbl_ = new QLabel(QStringLiteral("Terminal"), titlebar_);
         title_lbl_->setFont(oobe_font(13, QFont::Medium));
         title_lbl_->setStyleSheet(QStringLiteral("color: #EAEAEA; background: transparent;"));
         tb->addWidget(title_lbl_);

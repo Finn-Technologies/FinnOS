@@ -445,11 +445,13 @@ public:
 protected:
     void resizeEvent(QResizeEvent* event) override {
         QWidget::resizeEvent(event);
-        const int w = std::max(1, width());
-        const int h = std::max(1, height());
-        if (frame_img_.width() != w || frame_img_.height() != h) {
-            frame_img_ = QImage(w, h, QImage::Format_ARGB32_Premultiplied);
-            zbuf_.assign(static_cast<size_t>(w) * static_cast<size_t>(h), 1e9f);
+        // Rasterize the CPU 3D lamp at half resolution (capped at 480x360) and
+        // upscale smoothly in paintEvent so dragging stays 60 fps on dual-core CPUs.
+        const int rw = std::clamp(width() / 2, 1, 480);
+        const int rh = std::clamp(height() / 2, 1, 360);
+        if (frame_img_.width() != rw || frame_img_.height() != rh) {
+            frame_img_ = QImage(rw, rh, QImage::Format_ARGB32_Premultiplied);
+            zbuf_.assign(static_cast<size_t>(rw) * static_cast<size_t>(rh), 1e9f);
         }
     }
 
@@ -950,6 +952,7 @@ protected:
             p.restore();
         }
 
+        p.setRenderHint(QPainter::SmoothPixmapTransform, true);
         p.drawImage(rect(), frame_img_);
     }
 
@@ -998,7 +1001,7 @@ protected:
             toggled_on_drag_ = true;
             toggleThemeWithRecoil();
         }
-        update();
+        ensureAnimating();
     }
 
     void mouseReleaseEvent(QMouseEvent* event) override {

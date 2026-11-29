@@ -13,8 +13,10 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QHostAddress>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QNetworkInterface>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QScreen>
@@ -102,7 +104,9 @@ SettingsController::SettingsController(QObject* parent)
             });
 
     services_.refreshAll();
+    update_key_provisioned_ = QFileInfo::exists(QStringLiteral("/etc/finn/ota/pubkey.pem"));
     update_status_ = QStringLiteral("Not checked yet");
+    probeUpdateStatus();
 }
 
 void SettingsController::probeHardwareStatic() {
@@ -299,6 +303,82 @@ void SettingsController::loadPersistedSettings() {
     auto_lock_minutes_ = merged.auto_lock_minutes;
 }
 
+QString SettingsController::dnsSummary() const {
+    QStringList servers;
+    QFile f(QStringLiteral("/etc/resolv.conf"));
+    if (f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        while (!f.atEnd()) {
+            const QString line = QString::fromUtf8(f.readLine()).trimmed();
+            if (line.startsWith(QLatin1String("nameserver "))) {
+                const QString ip = line.mid(11).trimmed().section(QLatin1Char(' '), 0, 0);
+                if (!ip.isEmpty() && !servers.contains(ip)) servers.append(ip);
+            }
+        }
+    }
+    return servers.isEmpty() ? QStringLiteral("Automatic") : servers.join(QStringLiteral(", "));
+}
+
+QVariantList SettingsController::networkInterfaces() const {
+    QVariantList out;
+    const auto ifaces = QNetworkInterface::allInterfaces();
+    for (const QNetworkInterface& iface : ifaces) {
+        if (!iface.isValid()) continue;
+        if (iface.flags().testFlag(QNetworkInterface::IsLoopBack)) continue;
+        const QString name = iface.name();
+        if (name.startsWith(QLatin1String("lo"))) continue;
+
+        const bool up = iface.flags().testFlag(QNetworkInterface::IsUp);
+        const bool running = iface.flags().testFlag(QNetworkInterface::IsRunning);
+        QString ipv4;
+        QString ipv6;
+        for (const QNetworkAddressEntry& entry : iface.addressEntries()) {
+            const QHostAddress addr = entry.ip();
+            if (addr.isLoopback()) continue;
+            if (addr.protocol() == QAbstractSocket::IPv4Protocol && ipv4.isEmpty()) {
+                ipv4 = addr.toString();
+            } else if (addr.protocol() == QAbstractSocket::IPv6Protocol &&
+                       !addr.isLinkLocal() && ipv6.isEmpty()) {
+                ipv6 = addr.toString();
+            }
+        }
+
+        QString kind = QStringLiteral("Network");
+        switch (iface.type()) {
+            case QNetworkInterface::Ethernet: kind = QStringLiteral("Ethernet"); break;
+            case QNetworkInterface::Wifi:     kind = QStringLiteral("Wi-Fi"); break;
+            case QNetworkInterface::Virtual:  kind = QStringLiteral("Virtual"); break;
+            default:
+                if (name.startsWith(QLatin1String("wl"))) kind = QStringLiteral("Wi-Fi");
+                else if (name.startsWith(QLatin1String("en")) || name.startsWith(QLatin1String("eth")))
+                    kind = QStringLiteral("Ethernet");
+                break;
+        }
+
+        QString speed;
+        const QString speed_raw = read_first_line(
+            QStringLiteral("/sys/class/net/%1/speed").arg(name));
+        bool ok_spd = false;
+        const int mbps = speed_raw.toInt(&ok_spd);
+        if (ok_spd && mbps > 0) {
+            speed = mbps >= 1000
+                        ? QStringLiteral("%1 Gb/s").arg(mbps / 1000.0, 0, 'f', (mbps % 1000) == 0 ? 0 : 1)
+                        : QStringLiteral("%1 Mb/s").arg(mbps);
+        }
+
+        QVariantMap m;
+        m.insert(QStringLiteral("name"), name);
+        m.insert(QStringLiteral("type"), kind);
+        m.insert(QStringLiteral("connected"), up && running && (!ipv4.isEmpty() || !ipv6.isEmpty()));
+        m.insert(QStringLiteral("up"), up && running);
+        m.insert(QStringLiteral("ipv4"), ipv4);
+        m.insert(QStringLiteral("ipv6"), ipv6);
+        m.insert(QStringLiteral("mac"), iface.hardwareAddress());
+        m.insert(QStringLiteral("speed"), speed);
+        out.append(m);
+    }
+    return out;
+}
+
 QString SettingsController::wifiSsid() const {
     const auto& n = services_.network();
     if (!n.wifi_hardware) return QStringLiteral("No Wi-Fi hardware detected");
@@ -324,13 +404,69 @@ QString SettingsController::bluetoothSubtitle() const {
     const auto& bt = services_.bluetooth();
     if (!bt.available) return QStringLiteral("No Bluetooth adapter detected");
     if (!bt.powered) return QStringLiteral("Off");
-    return QStringLiteral("Discoverable");
+    if (!bt.controller_name.isEmpty()) return bt.controller_name;
+    return QStringLiteral("On");
+}
+
+QVariantList SettingsController::bluetoothDevices() const {
+    QVariantList out;
+    for (const auto& dev : services_.bluetooth().devices) {
+        QVariantMap m;
+        m.insert(QStringLiteral("address"), dev.address);
+        m.insert(QStringLiteral("name"), dev.name);
+        m.insert(QStringLiteral("connected"), dev.connected);
+        m.insert(QStringLiteral("paired"), dev.paired);
+        out.append(m);
+    }
+    return out;
+}
+
+QString SettingsController::volumeIcon() const {
+    const auto& a = services_.audio();
+    if (!a.available || a.muted || a.volume_percent <= 0) {
+        return QStringLiteral("volume-mute");
+    }
+    if (a.volume_percent < 34) return QStringLiteral("volume-min");
+    if (a.volume_percent < 67) return QStringLiteral("volume-02");
+    return QStringLiteral("volume-max");
 }
 
 QString SettingsController::audioDeviceName() const {
     const auto& a = services_.audio();
     if (!a.available) return QStringLiteral("No audio backend detected");
     return a.sink_name.isEmpty() ? QStringLiteral("Default Output") : a.sink_name;
+}
+
+QVariantList SettingsController::audioSinks() const {
+    QVariantList out;
+    for (const auto& s : services_.audio().sinks) {
+        QVariantMap m;
+        m.insert(QStringLiteral("id"), s.id);
+        m.insert(QStringLiteral("name"), s.name);
+        m.insert(QStringLiteral("isDefault"), s.is_default);
+        out.append(m);
+    }
+    return out;
+}
+
+QString SettingsController::batteryIcon() const {
+    const auto& b = services_.battery();
+    if (!b.available) return QStringLiteral("plug");
+    if (b.charging) return QStringLiteral("battery-charging");
+    if (b.capacity_percent <= 15) return QStringLiteral("battery-empty");
+    if (b.capacity_percent <= 35) return QStringLiteral("battery-low");
+    if (b.capacity_percent <= 75) return QStringLiteral("battery-medium");
+    return QStringLiteral("battery-full");
+}
+
+QString SettingsController::networkIcon() const {
+    const auto& n = services_.network();
+    if (n.wifi_hardware && n.wifi_enabled && !n.active_wifi_ssid.isEmpty()) {
+        return QStringLiteral("wifi");
+    }
+    if (n.wired_connected) return QStringLiteral("ethernet");
+    if (n.wifi_hardware && n.wifi_enabled) return QStringLiteral("wifi");
+    return QStringLiteral("wifi-off");
 }
 
 QStringList SettingsController::alertSoundChoices() const {
@@ -413,9 +549,20 @@ void SettingsController::scanWifi() {
     emit toastRequested(QStringLiteral("Scanning for Wi-Fi networks"), QStringLiteral("info"));
 }
 
+void SettingsController::connectWifi(const QString& ssid, const QString& password) {
+    if (!services_.network().wifi_hardware || ssid.trimmed().isEmpty()) return;
+    services_.connectWifi(ssid.trimmed(), password);
+    emit toastRequested(QStringLiteral("Connecting to %1...").arg(ssid.trimmed()), QStringLiteral("info"));
+}
+
 void SettingsController::toggleBluetooth() {
     if (!services_.bluetooth().available) return;
     services_.setBluetoothPowered(!services_.bluetooth().powered);
+}
+
+void SettingsController::toggleBluetoothDevice(const QString& address, bool connect_dev) {
+    if (!services_.bluetooth().available || address.trimmed().isEmpty()) return;
+    services_.toggleBluetoothDevice(address.trimmed(), connect_dev);
 }
 
 void SettingsController::setOutputVolume(double v) {
@@ -425,16 +572,74 @@ void SettingsController::setOutputVolume(double v) {
 
 void SettingsController::setAudioMuted(bool m) {
     if (!services_.audio().available) return;
-    if (services_.audio().muted != m) services_.toggleMute();
+    services_.setMuted(m);
+}
+
+void SettingsController::setDefaultAudioSink(int sinkId) {
+    if (!services_.audio().available) return;
+    services_.setDefaultAudioSink(sinkId);
 }
 
 void SettingsController::setBrightnessLevel(double v) {
     if (!services_.backlight().available) return;
-    services_.setBrightnessPercent(qRound(std::clamp(v, 0.05, 1.0) * 100.0));
+    services_.setBrightnessPercent(qRound(std::clamp(v, 0.01, 1.0) * 100.0));
 }
 
 void SettingsController::probeDisplayModes() {
     QStringList found;
+    resolution_refresh_rates_.clear();
+
+    auto record_rate = [this](const QString& res, int hz) {
+        if (res.isEmpty() || hz < 24 || hz > 480) return;
+        QList<int>& list = resolution_refresh_rates_[res];
+        if (!list.contains(hz)) {
+            list.append(hz);
+            std::sort(list.begin(), list.end());
+        }
+    };
+
+    auto parse_edid_rates = [&](const QByteArray& edid) {
+        if (edid.size() < 128) return;
+        const auto* b = reinterpret_cast<const unsigned char*>(edid.constData());
+        // Verify standard 8-byte EDID header (00 FF FF FF FF FF FF 00).
+        if (b[0] != 0x00 || b[1] != 0xFF || b[6] != 0xFF || b[7] != 0x00) return;
+
+        // Standard Timings (bytes 38..53, 8 × 2-byte entries)
+        for (int i = 38; i + 1 <= 53; i += 2) {
+            if (b[i] == 0x01 && b[i + 1] == 0x01) continue;
+            const int w = (static_cast<int>(b[i]) + 31) * 8;
+            int h = 0;
+            switch ((b[i + 1] >> 6) & 0x03) {
+                case 0: h = (w * 10) / 16; break;
+                case 1: h = (w * 3) / 4; break;
+                case 2: h = (w * 4) / 5; break;
+                case 3: h = (w * 9) / 16; break;
+            }
+            const int hz = (b[i + 1] & 0x3F) + 60;
+            if (w >= 640 && h >= 480) {
+                record_rate(QStringLiteral("%1x%2").arg(w).arg(h), hz);
+            }
+        }
+
+        // Detailed Timing Descriptors (bytes 54..125, 4 × 18-byte entries)
+        for (int off = 54; off + 18 <= 126; off += 18) {
+            const int pclk_10khz = b[off] | (b[off + 1] << 8);
+            if (pclk_10khz == 0) continue;  // display descriptor, not timing
+            const int h_active = b[off + 2] | ((b[off + 4] & 0xF0) << 4);
+            const int h_blank  = b[off + 3] | ((b[off + 4] & 0x0F) << 8);
+            const int v_active = b[off + 5] | ((b[off + 7] & 0xF0) << 4);
+            const int v_blank  = b[off + 6] | ((b[off + 7] & 0x0F) << 8);
+            const int h_total = h_active + h_blank;
+            const int v_total = v_active + v_blank;
+            if (h_active >= 640 && v_active >= 480 && h_total > 0 && v_total > 0) {
+                const double hz_f = (static_cast<double>(pclk_10khz) * 10000.0) /
+                                    (static_cast<double>(h_total) * static_cast<double>(v_total));
+                record_rate(QStringLiteral("%1x%2").arg(h_active).arg(v_active),
+                            static_cast<int>(std::lround(hz_f)));
+            }
+        }
+    };
+
     QDir drm_dir(QStringLiteral("/sys/class/drm"));
     if (drm_dir.exists()) {
         for (const QString& entry : drm_dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
@@ -453,11 +658,15 @@ void SettingsController::probeDisplayModes() {
                     }
                 }
             }
+            QFile ef(drm_dir.filePath(entry + QStringLiteral("/edid")));
+            if (ef.open(QIODevice::ReadOnly)) {
+                parse_edid_rates(ef.readAll());
+            }
             if (!found.isEmpty()) break;
         }
     }
 
-    // Prioritize common Mac / 16:10 / 16:9 desktop presets first
+    // Prioritize common desktop presets first
     const QStringList preferred = {
         QStringLiteral("1280x800"),  QStringLiteral("1440x900"),
         QStringLiteral("1680x1050"), QStringLiteral("1920x1080"),
@@ -490,20 +699,72 @@ void SettingsController::probeDisplayModes() {
         }
     }
     if (current_resolution_.isEmpty()) {
+        if (QScreen* s = QGuiApplication::primaryScreen()) {
+            const QSize sz = s->size();
+            if (sz.width() > 0 && sz.height() > 0) {
+                current_resolution_ = QStringLiteral("%1x%2").arg(sz.width()).arg(sz.height());
+            }
+        }
+    }
+    if (current_resolution_.isEmpty()) {
         current_resolution_ = ordered.isEmpty() ? QStringLiteral("1280x800") : ordered.first();
     }
+
+    int live_hz = 60;
+    if (QScreen* s = QGuiApplication::primaryScreen()) {
+        const int r = qRound(s->refreshRate());
+        if (r >= 24 && r <= 480) live_hz = r;
+    }
+    current_refresh_rate_ = live_hz;
+    record_rate(current_resolution_, live_hz);
+
+    // Ensure every listed resolution has at least the live refresh rate recorded
+    // if EDID did not expose a timing block for it.
+    for (const QString& res : available_resolutions_) {
+        if (!resolution_refresh_rates_.contains(res) || resolution_refresh_rates_[res].isEmpty()) {
+            record_rate(res, live_hz);
+        }
+    }
+
+    display_summary_ = QStringLiteral("%1 @ %2 Hz").arg(current_resolution_).arg(current_refresh_rate_);
     emit displayChanged();
 }
 
+QVariantList SettingsController::availableRefreshRates() const {
+    QVariantList out;
+    const QList<int> rates = resolution_refresh_rates_.value(current_resolution_);
+    if (rates.isEmpty()) {
+        out.append(current_refresh_rate_);
+    } else {
+        for (int hz : rates) out.append(hz);
+    }
+    return out;
+}
+
 void SettingsController::applyResolution(const QString& resolution) {
+    applyDisplayMode(resolution, current_refresh_rate_);
+}
+
+void SettingsController::applyRefreshRate(int refreshRate) {
+    applyDisplayMode(current_resolution_, refreshRate);
+}
+
+void SettingsController::applyDisplayMode(const QString& resolution, int refreshRate) {
     const QString res = resolution.trimmed();
     if (res.isEmpty() || !res.contains(QLatin1Char('x'))) return;
+    int hz = refreshRate;
+    if (hz < 24 || hz > 480) hz = current_refresh_rate_;
     current_resolution_ = res;
+    current_refresh_rate_ = hz;
+    display_summary_ = QStringLiteral("%1 @ %2 Hz").arg(current_resolution_).arg(current_refresh_rate_);
     emit displayChanged();
-    emit toastRequested(QStringLiteral("Switching display to %1...").arg(res), QStringLiteral("info"));
+
+    const QString mode_arg = QStringLiteral("%1@%2").arg(res).arg(hz);
+    emit toastRequested(QStringLiteral("Switching display to %1 @ %2 Hz...").arg(res).arg(hz),
+                        QStringLiteral("info"));
     QString bin = QStandardPaths::findExecutable(QStringLiteral("finn-display"));
     if (bin.isEmpty()) bin = QStringLiteral("/usr/local/bin/finn-display");
-    QProcess::startDetached(bin, {res});
+    QProcess::startDetached(bin, {mode_arg});
 }
 
 void SettingsController::previewAlertSound() {
@@ -531,6 +792,44 @@ void SettingsController::applyLockWallpaper(const QString& path) {
     emit toastRequested(QStringLiteral("Lock Screen Wallpaper updated"), QStringLiteral("success"));
 }
 
+void SettingsController::probeUpdateStatus() {
+    QString updater = QStandardPaths::findExecutable(QStringLiteral("finn-update"));
+    if (updater.isEmpty() && QFileInfo::exists(QStringLiteral("/usr/local/bin/finn-update"))) {
+        updater = QStringLiteral("/usr/local/bin/finn-update");
+    }
+    if (updater.isEmpty()) {
+        update_status_ = QStringLiteral("OTA updater not installed");
+        update_detail_ = QStringLiteral("finn-update binary was not found on this machine");
+        emit updateChanged();
+        return;
+    }
+
+    auto* proc = new QProcess(this);
+    connect(proc, &QProcess::finished, this, [this, proc](int code, QProcess::ExitStatus) {
+        const QByteArray raw = proc->readAllStandardOutput().trimmed();
+        proc->deleteLater();
+        const QJsonDocument doc = QJsonDocument::fromJson(raw);
+        if (code == 0 && doc.isObject()) {
+            const QJsonObject obj = doc.object();
+            const QString ch = obj.value(QStringLiteral("channel")).toString();
+            if (!ch.isEmpty()) update_channel_ = ch;
+            const QString pubkey = obj.value(QStringLiteral("pubkey_path")).toString();
+            if (!pubkey.isEmpty()) {
+                update_key_provisioned_ = QFileInfo::exists(pubkey);
+            }
+            if (!update_key_provisioned_) {
+                update_status_ = QStringLiteral("Up to date (local build)");
+                update_detail_ = QStringLiteral("No OTA signing key provisioned yet (/etc/finn/ota/pubkey.pem)");
+            } else {
+                update_status_ = QStringLiteral("Ready to check (%1 channel)").arg(update_channel_);
+                update_detail_.clear();
+            }
+            emit updateChanged();
+        }
+    });
+    proc->start(updater, {QStringLiteral("--json"), QStringLiteral("status")});
+}
+
 void SettingsController::checkForUpdates() {
     if (update_checking_ || update_applying_) return;
     QString updater = QStandardPaths::findExecutable(QStringLiteral("finn-update"));
@@ -538,14 +837,16 @@ void SettingsController::checkForUpdates() {
         updater = QStringLiteral("/usr/local/bin/finn-update");
     }
     if (updater.isEmpty()) {
-        update_status_ = QStringLiteral("finn-update tool is not installed on this host");
+        update_status_ = QStringLiteral("OTA updater not installed");
+        update_detail_ = QStringLiteral("finn-update binary was not found on this machine");
         emit updateChanged();
         return;
     }
     update_checking_ = true;
     update_available_ = false;
     available_version_.clear();
-    update_status_ = QStringLiteral("Checking FinnOS OTA channel...");
+    update_status_ = QStringLiteral("Checking FinnOS %1 channel...").arg(update_channel_);
+    update_detail_.clear();
     emit updateChanged();
 
     auto* proc = new QProcess(this);
@@ -556,24 +857,54 @@ void SettingsController::checkForUpdates() {
         proc->deleteLater();
 
         const QJsonDocument doc = QJsonDocument::fromJson(raw);
-        if (code == 0 && doc.isObject()) {
+        if (doc.isObject()) {
             const QJsonObject obj = doc.object();
-            const bool avail = obj.value(QStringLiteral("available")).toBool(false);
-            const QString target_ver = obj.value(QStringLiteral("target_version")).toString();
-            const QString reason = obj.value(QStringLiteral("reason")).toString();
-            update_available_ = avail;
-            available_version_ = target_ver;
-            if (avail && !target_ver.isEmpty()) {
-                update_status_ = QStringLiteral("FinnOS %1 is available").arg(target_ver);
-            } else if (!reason.isEmpty()) {
-                update_status_ = reason;
+            const QString ch = obj.value(QStringLiteral("channel")).toString();
+            if (!ch.isEmpty()) update_channel_ = ch;
+
+            if (code == 0) {
+                const bool avail = obj.contains(QStringLiteral("update_available"))
+                                       ? obj.value(QStringLiteral("update_available")).toBool(false)
+                                       : obj.value(QStringLiteral("available")).toBool(false);
+                const QString target_ver = obj.value(QStringLiteral("target_version")).toString();
+                const QString reason = obj.value(QStringLiteral("reason")).toString();
+                update_available_ = avail;
+                available_version_ = target_ver;
+                if (avail && !target_ver.isEmpty()) {
+                    update_status_ = QStringLiteral("FinnOS %1 is available").arg(target_ver);
+                    update_detail_ = reason;
+                } else if (!reason.isEmpty()) {
+                    update_status_ = reason;
+                    update_detail_.clear();
+                } else {
+                    update_status_ = QStringLiteral("FinnOS is up to date");
+                    update_detail_ = QStringLiteral("Running %1 on %2 channel").arg(os_version_, update_channel_);
+                }
             } else {
-                update_status_ = QStringLiteral("FinnOS is up to date");
+                const QString err_code = obj.value(QStringLiteral("code")).toString();
+                const QString err_msg = obj.value(QStringLiteral("error")).toString();
+                if (err_code == QLatin1String("verification_error") ||
+                    err_msg.contains(QLatin1String("pubkey"), Qt::CaseInsensitive) ||
+                    err_msg.contains(QLatin1String("public key"), Qt::CaseInsensitive)) {
+                    update_status_ = QStringLiteral("OTA signing key not configured");
+                    update_detail_ = err_msg;
+                } else if (err_msg.contains(QLatin1String("404"))) {
+                    update_status_ = QStringLiteral("No published release on %1 channel").arg(update_channel_);
+                    update_detail_ = err_msg;
+                } else if (!err_msg.isEmpty()) {
+                    update_status_ = QStringLiteral("Update check failed");
+                    update_detail_ = err_msg;
+                } else {
+                    update_status_ = QStringLiteral("Update check failed (exit %1)").arg(code);
+                    update_detail_.clear();
+                }
             }
         } else if (!err.isEmpty()) {
-            update_status_ = err.section(QLatin1Char('\n'), 0, 0);
+            update_status_ = QStringLiteral("Update check failed");
+            update_detail_ = err.section(QLatin1Char('\n'), 0, 0);
         } else {
             update_status_ = QStringLiteral("Unable to reach update channel");
+            update_detail_ = QStringLiteral("Check your internet connection and try again");
         }
         emit updateChanged();
     });

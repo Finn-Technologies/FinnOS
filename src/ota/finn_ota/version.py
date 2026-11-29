@@ -9,7 +9,7 @@ from typing import Tuple, Union
 
 _SEMVER_RE = re.compile(
     r"^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
-    r"(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
+    r"(?:([A-Z])|-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
     r"(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$"
 )
 
@@ -36,7 +36,14 @@ class SemVer:
         if not m:
             raise ValueError(f"invalid semantic version: {value!r}")
         major, minor, patch = int(m.group(1)), int(m.group(2)), int(m.group(3))
-        pre = tuple(m.group(4).split(".")) if m.group(4) else ()
+        letter_suffix = m.group(4)
+        hyphen_pre = m.group(5)
+        if letter_suffix:
+            pre = (letter_suffix,)
+        elif hyphen_pre:
+            pre = tuple(hyphen_pre.split("."))
+        else:
+            pre = ()
         return cls(major=major, minor=minor, patch=patch, prerelease=pre, raw=text)
 
     def _cmp_tuple(self) -> Tuple[int, int, int, int, Tuple[Tuple[int, Union[int, str]], ...]]:
@@ -58,5 +65,7 @@ class SemVer:
     def __str__(self) -> str:
         base = f"{self.major}.{self.minor}.{self.patch}"
         if self.prerelease:
+            if len(self.prerelease) == 1 and len(self.prerelease[0]) == 1 and self.prerelease[0].isupper() and self.prerelease[0].isalpha():
+                return f"{base}{self.prerelease[0]}"
             return f"{base}-{'.'.join(self.prerelease)}"
         return base

@@ -10,7 +10,8 @@ Item {
     height: 300 + 12
     visible: openSpring.value > 0.01
     opacity: Math.max(0.0, Math.min(1.0, openSpring.value))
-    transform: Translate { y: (1.0 - openSpring.value) * 14 }
+    transform: Translate { y: (1.0 - openSpring.value) * 8 }
+    scale: 0.985 + 0.015 * openSpring.value
 
     FinnSpring { id: openSpring; preset: "snappy" }
     Component.onCompleted: openSpring.snap(shown ? 1.0 : 0.0)

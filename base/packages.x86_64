@@ -97,7 +97,9 @@ alsa-ucm-conf
 # is not a sound server and does not pretend to be one.
 pipewire
 pipewire-pulse
+pipewire-alsa
 wireplumber
+brightnessctl
 
 # Bluetooth. bluez is the daemon and bluez-utils is bluetoothctl. The
 # reference desktop has no radio of its own; a USB dongle is what makes these do

@@ -1,5 +1,31 @@
-<svg width="22" height="22" viewBox="0 0 22 22" fill="none" xmlns="http://www.w3.org/2000/svg">
-<path d="M3.75 7.25H18.25V17.25C18.25 18.08 17.58 18.75 16.75 18.75H5.25C4.42 18.75 3.75 18.08 3.75 17.25V7.25Z" stroke="black" stroke-width="1.6" stroke-linejoin="round"/>
-<path d="M2.75 4.25H19.25V7.25H2.75V4.25Z" stroke="black" stroke-width="1.6" stroke-linejoin="round"/>
-<path d="M9 10.75H13" stroke="black" stroke-width="1.6" stroke-linecap="round"/>
+<svg width="256" height="256" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <g clip-path="url(#clip_library)">
+    <path d="M0 25.6C0 16.64 0 12.16 1.744 8.736C3.278 5.725 5.725 3.278 8.736 1.744C12.16 0 16.64 0 25.6 0H38.4C47.36 0 51.84 0 55.264 1.744C58.275 3.278 60.722 5.725 62.256 8.736C64 12.16 64 16.64 64 25.6V38.4C64 47.36 64 51.84 62.256 55.264C60.722 58.275 58.275 60.722 55.264 62.256C51.84 64 47.36 64 38.4 64H25.6C16.64 64 12.16 64 8.736 62.256C5.725 60.722 3.278 58.275 1.744 55.264C0 51.84 0 47.36 0 38.4V25.6Z" fill="url(#bg_library)"/>
+    <path d="M0 25.6C0 16.64 0 12.16 1.744 8.736C3.278 5.725 5.725 3.278 8.736 1.744C12.16 0 16.64 0 25.6 0H38.4C47.36 0 51.84 0 55.264 1.744C58.275 3.278 60.722 5.725 62.256 8.736C64 12.16 64 16.64 64 25.6V38.4C64 47.36 64 51.84 62.256 55.264C60.722 58.275 58.275 60.722 55.264 62.256C51.84 64 47.36 64 38.4 64H25.6C16.64 64 12.16 64 8.736 62.256C5.725 60.722 3.278 58.275 1.744 55.264C0 51.84 0 47.36 0 38.4V25.6Z" fill="url(#sheen_library)" fill-opacity="0.18"/>
+    <g filter="url(#sh_library)" opacity="0.26">
+      <rect x="13" y="23" width="38" height="29" rx="6.5" fill="#5C1808"/>
+    </g>
+    <rect x="18" y="13" width="28" height="7" rx="3.5" fill="#FFFFFF" fill-opacity="0.68"/>
+    <rect x="14" y="22" width="36" height="28.5" rx="6.5" fill="#FFF8F5"/>
+    <rect x="24" y="33.5" width="16" height="4" rx="2" fill="#C83E1B" fill-opacity="0.68"/>
+  </g>
+  <defs>
+    <clipPath id="clip_library">
+      <path d="M0 25.6C0 16.64 0 12.16 1.744 8.736C3.278 5.725 5.725 3.278 8.736 1.744C12.16 0 16.64 0 25.6 0H38.4C47.36 0 51.84 0 55.264 1.744C58.275 3.278 60.722 5.725 62.256 8.736C64 12.16 64 16.64 64 25.6V38.4C64 47.36 64 51.84 62.256 55.264C60.722 58.275 58.275 60.722 55.264 62.256C51.84 64 47.36 64 38.4 64H25.6C16.64 64 12.16 64 8.736 62.256C5.725 60.722 3.278 58.275 1.744 55.264C0 51.84 0 47.36 0 38.4V25.6Z"/>
+    </clipPath>
+    <linearGradient id="sheen_library" x1="32" y1="0" x2="32" y2="26" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="sh_library" x="-10" y="-6" width="84" height="84" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="3.2"/>
+    </filter>
+    <filter id="shs_library" x="-8" y="-4" width="80" height="80" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="1.8"/>
+    </filter>
+    <linearGradient id="bg_library" x1="32" y1="0" x2="32" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF7F50"/>
+      <stop offset="100%" stop-color="#C83E1B"/>
+    </linearGradient>
+  </defs>
 </svg>

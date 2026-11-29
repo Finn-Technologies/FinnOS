@@ -8,6 +8,7 @@
 
 #include "common/paths.hpp"
 #include "comp/backdrop_item.hpp"
+#include "comp/cursor_item.hpp"
 #include "system/sys_files.hpp"
 
 #include <QCoreApplication>
@@ -17,6 +18,8 @@
 #include <QEvent>
 #include <QFile>
 #include <QFileInfo>
+#include <QHoverEvent>
+#include <QMouseEvent>
 #include <QNativeGestureEvent>
 #include <QPainter>
 #include <QQmlApplicationEngine>
@@ -177,16 +180,15 @@ CompositorServer::CompositorServer(QObject* parent)
       window_model_(new CompositorWindowListModel(&workspace_, this)),
       socket_path_(QString::fromLatin1(finn::kWaylandPath)),
       last_activity_msec_(monotonic_now_ms()) {
-    const bool sw_backend =
-        qEnvironmentVariable("QT_QUICK_BACKEND").compare(QStringLiteral("software"), Qt::CaseInsensitive) == 0;
-    frame_timer_.setInterval(sw_backend ? 16 : 8);  // 60Hz on software fb, 120Hz on GPU
+    frame_timer_.setTimerType(Qt::PreciseTimer);
+    frame_timer_.setInterval(16);  // Synchronized to display refresh (updated in setOutputSize)
     connect(&frame_timer_, &QTimer::timeout, this, &CompositorServer::stepFrame);
 
-    settings_timer_.setInterval(1000);
+    settings_timer_.setInterval(1500);
     connect(&settings_timer_, &QTimer::timeout, this,
             &CompositorServer::pollSettingsAndIdle);
 
-    capture_timer_.setInterval(200);
+    capture_timer_.setInterval(120);
     connect(&capture_timer_, &QTimer::timeout, this,
             &CompositorServer::pollCaptureRequests);
 
@@ -197,16 +199,40 @@ CompositorServer::CompositorServer(QObject* parent)
 #endif
     });
 
-    window_cmd_timer_.setInterval(60);
+    // React immediately to /run/finn/state IPC changes (window-cmd, blur-rects)
+    // instead of waiting for the fallback poll timer.
+    const QString state_dir = QString::fromLatin1(finn::kCompositorStateDir);
+    if (QDir(state_dir).exists()) {
+        state_watcher_.addPath(state_dir);
+    }
+    connect(&state_watcher_, &QFileSystemWatcher::directoryChanged, this,
+            [this](const QString&) {
+                pollWindowCommands();
+                pollOverlayBlurRects();
+            });
+
+    window_cmd_timer_.setInterval(200);
     connect(&window_cmd_timer_, &QTimer::timeout, this, [this]() {
+        const QString dir = QString::fromLatin1(finn::kCompositorStateDir);
+        if (state_watcher_.directories().isEmpty() && QDir(dir).exists()) {
+            state_watcher_.addPath(dir);
+        }
         pollWindowCommands();
         pollOverlayBlurRects();
     });
 
+    // Coalesce backdrop blur refreshes tightly so glass surfaces stay crisp
+    // without triggering redundant CPU readbacks on rapid client redraws.
     backdrop_timer_.setSingleShot(true);
-    backdrop_timer_.setInterval(16);
+    backdrop_timer_.setInterval(32);
     connect(&backdrop_timer_, &QTimer::timeout, this,
             &CompositorServer::flushBackdropRefresh);
+
+    // Debounce windows.tsv disk writes during continuous window drags.
+    window_state_flush_timer_.setSingleShot(true);
+    window_state_flush_timer_.setInterval(35);
+    connect(&window_state_flush_timer_, &QTimer::timeout, this,
+            &CompositorServer::writeWindowStateFile);
 }
 
 CompositorServer::~CompositorServer() {
@@ -338,10 +364,17 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                     }
 
                     if (auto* surf = xdg_surface->surface()) {
-                        connect(surf, &QWaylandSurface::redraw, this,
-                                [this, wid]() { scheduleBackdropRefresh(wid); });
-                        connect(surf, &QWaylandSurface::hasContentChanged, this,
-                                [this, wid]() { scheduleBackdropRefresh(wid); });
+                        auto maybe_refresh_backdrop = [this, wid]() {
+                            // Fullscreen/overlay surfaces (e.g. the shell overlay) do not sit
+                            // behind app windows; skipping their redraws avoids full-screen
+                            // GPU-to-CPU readbacks on every dock hover or clock tick.
+                            if (const auto* w = workspace_.find_window(wid)) {
+                                if (w->fullscreen || w->scene_layer() >= SceneLayer::LayerTop) return;
+                            }
+                            scheduleBackdropRefresh(wid);
+                        };
+                        connect(surf, &QWaylandSurface::redraw, this, maybe_refresh_backdrop);
+                        connect(surf, &QWaylandSurface::hasContentChanged, this, maybe_refresh_backdrop);
                         connect(surf, &QWaylandSurface::destinationSizeChanged, this,
                                 [this, wid, toplevel, surf]() {
                                     const QSize sz = surf->destinationSize();
@@ -458,6 +491,14 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                 km->setLayout(QString::fromStdString(kb_layout_.empty() ? "us" : kb_layout_));
                 km->setVariant(QString::fromStdString(kb_variant_));
             }
+            connect(seat, &QWaylandSeat::cursorSurfaceRequest, this,
+                    &CompositorServer::handleCursorSurfaceRequest);
+            connect(seat, &QWaylandSeat::mouseFocusChanged, this,
+                    [this](QWaylandView* newFocus, QWaylandView*) {
+                        if (!newFocus) {
+                            applyCursorShape(PointerShape::Default);
+                        }
+                    });
         }
         ensureWaylandSocketPermissions();
         startXwaylandIfEnabled();
@@ -475,6 +516,7 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
 
     if (engine) {
         qmlRegisterType<CompositorBackdropItem>("FinnComp", 1, 0, "CompositorBackdrop");
+        qmlRegisterType<CompositorCursorItem>("FinnComp", 1, 0, "CompositorCursor");
         engine->rootContext()->setContextProperty(QStringLiteral("FinnComp"), this);
         engine->rootContext()->setContextProperty(QStringLiteral("FinnCompWindows"), window_model_);
     }
@@ -494,10 +536,16 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
 void CompositorServer::attachOutputWindow(QQuickWindow* window) {
     output_window_ = window;
     if (!output_window_) return;
+    // Hide the underlying QPA/hardware cursor so the compositor-rendered Figma
+    // vector morphing cursor is the single authoritative pointer on screen.
+    output_window_->setCursor(Qt::BlankCursor);
     output_window_->installEventFilter(this);
     startLibinputGestures();
     if (output_window_->width() > 0 && output_window_->height() > 0) {
         setOutputSize(output_window_->width(), output_window_->height());
+        cursor_x_ = static_cast<double>(output_window_->width()) * 0.5;
+        cursor_y_ = static_cast<double>(output_window_->height()) * 0.5;
+        emit cursorPositionChanged();
     }
 #ifdef FINN_HAVE_QT_WAYLAND_COMPOSITOR
     if (wayland_compositor_ && !wayland_output_) {
@@ -518,6 +566,11 @@ void CompositorServer::setOutputSize(int width, int height) {
     out.name = "primary";
     out.geometry = RectI{0, 0, width, height};
     out.usable_area = RectI{0, 0, width, std::max(100, height - 59)};
+    if (output_window_ && output_window_->screen() && output_window_->screen()->refreshRate() > 1.0) {
+        out.refresh_mhz = static_cast<int>(std::lround(output_window_->screen()->refreshRate() * 1000.0));
+        const int interval_ms = std::clamp(1000000 / std::max(24000, out.refresh_mhz), 8, 33);
+        frame_timer_.setInterval(interval_ms);
+    }
     out.primary = true;
     workspace_.set_outputs({out});
     if (size_changed) {
@@ -646,15 +699,22 @@ void CompositorServer::pollSettingsAndIdle() {
         backdrop_dirty = true;
     }
     const QString configured_wp = QString::fromStdString(s.wallpaper);
-    if (!configured_wp.isEmpty() && configured_wp != wallpaper_path_cache_ &&
-        QFileInfo::exists(configured_wp)) {
+    if (configured_wp != configured_wallpaper_path_) {
+        configured_wallpaper_path_ = configured_wp;
         backdrop_dirty = true;
     }
     if (workspace_.reduced_motion() != s.reduced_motion) {
         workspace_.set_reduced_motion(s.reduced_motion);
+        pointer_morph_.set_reduced_motion(s.reduced_motion);
         dirty = true;
     }
-    auto_lock_minutes_ = read_auto_lock_minutes();
+    const int clamped_cursor = std::clamp(s.cursor_size, 16, 96);
+    if (cursor_size_ != clamped_cursor) {
+        cursor_size_ = clamped_cursor;
+        ++cursor_version_;
+        emit cursorChanged();
+    }
+    auto_lock_minutes_ = s.auto_lock_minutes;
     const auto prev_ff = workspace_.form_factor();
     workspace_.set_form_factor_override(s.form_factor);
     if (workspace_.form_factor() != prev_ff) {
@@ -690,17 +750,28 @@ void CompositorServer::stepFrame() {
     const qint64 ns = frame_clock_.nsecsElapsed();
     frame_clock_.restart();
     const double dt = std::clamp(static_cast<double>(ns) * 1e-9, 0.001, 0.05);
-    if (workspace_.step_animations(dt)) {
+
+    const bool win_anim = workspace_.step_animations(dt);
+    const bool cursor_was_anim = pointer_morph_.is_animating();
+    const bool cursor_anim = pointer_morph_.step(dt);
+
+    if (win_anim) {
         window_model_->syncGeometryFrames();
-        // Throttle CPU backdrop blur during active window motion so animations stay silky smooth
+        // Coalesce CPU backdrop blur during active window motion to keep 60-120 fps smooth
         if (!backdrop_timer_.isActive()) {
             backdrop_timer_.setInterval(48);
             backdrop_timer_.start();
         }
-    } else {
+    }
+    if (cursor_anim || cursor_was_anim) {
+        ++cursor_version_;
+        emit cursorChanged();
+    }
+
+    if (!win_anim && !cursor_anim) {
         frame_timer_.stop();
         writeWindowStateFile();
-        backdrop_timer_.setInterval(16);
+        backdrop_timer_.setInterval(32);
         scheduleBackdropRefresh();
     }
 }
@@ -715,7 +786,9 @@ void CompositorServer::reportWindowMoved(quint64 id, int x, int y) {
             w->saved_geometry.y = y;
             w->spring_x.set(static_cast<double>(x), 0.0);
             w->spring_y.set(static_cast<double>(y), 0.0);
-            writeWindowStateFile();
+            if (!window_state_flush_timer_.isActive()) {
+                window_state_flush_timer_.start();
+            }
             scheduleBackdropRefresh();
         }
     }
@@ -890,7 +963,34 @@ void CompositorServer::executeShortcutAction(ShortcutAction act) {
 
 bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
     if (watched == output_window_ && event) {
-        if (event->type() == QEvent::NativeGesture) {
+        if (event->type() == QEvent::MouseMove ||
+            event->type() == QEvent::MouseButtonPress ||
+            event->type() == QEvent::MouseButtonRelease) {
+            auto* me = static_cast<QMouseEvent*>(event);
+            const QPointF pos = me->position();
+            if (std::abs(pos.x() - cursor_x_) > 0.01 || std::abs(pos.y() - cursor_y_) > 0.01) {
+                cursor_x_ = pos.x();
+                cursor_y_ = pos.y();
+                emit cursorPositionChanged();
+            }
+            if (!cursor_visible_) {
+                cursor_visible_ = true;
+                emit cursorChanged();
+            }
+            noteUserActivity();
+        } else if (event->type() == QEvent::HoverMove) {
+            auto* he = static_cast<QHoverEvent*>(event);
+            const QPointF pos = he->position();
+            if (std::abs(pos.x() - cursor_x_) > 0.01 || std::abs(pos.y() - cursor_y_) > 0.01) {
+                cursor_x_ = pos.x();
+                cursor_y_ = pos.y();
+                emit cursorPositionChanged();
+            }
+            if (!cursor_visible_) {
+                cursor_visible_ = true;
+                emit cursorChanged();
+            }
+        } else if (event->type() == QEvent::NativeGesture) {
             auto* ng = static_cast<QNativeGestureEvent*>(event);
             switch (ng->gestureType()) {
                 case Qt::BeginNativeGesture:
@@ -1063,9 +1163,12 @@ void CompositorServer::reloadWallpaperQuarter() {
                          ? RectI{0, 0, 1280, 800}
                          : workspace_.outputs().front().geometry;
     const QSize out_sz(std::max(64, out.width), std::max(64, out.height));
-    const auto st = finn::sys::load_merged_settings();
-    QString wp = QString::fromStdString(st.wallpaper);
+    QString wp = configured_wallpaper_path_;
     if (wp.isEmpty() || !QFileInfo::exists(wp)) {
+        if (!wallpaper_quarter_.isNull() && wallpaper_output_size_ == out_sz &&
+            wallpaper_dark_cache_ == dark_theme_) {
+            return;
+        }
         for (const QString& cand : {
                  QString::fromLatin1(finn::kWallpaperDir) + QStringLiteral("/default.webp"),
                  QStringLiteral("/usr/share/finn/wallpaper/default.webp"),
@@ -1298,5 +1401,195 @@ QImage CompositorServer::sampleBlurredBackdrop(quint64 excludeWindowId,
     box_blur_pass(crop, 2);
     return crop.copy(kMargin, kMargin, qw, qh);
 }
+
+double CompositorServer::cursorHotspotX() const {
+    const double scale = static_cast<double>(cursor_size_) / kPointerCanonicalSize;
+    const double vec_hx = pointer_morph_.evaluate().hot_x * scale;
+    const double cb = pointer_morph_.custom_blend();
+    return vec_hx + (custom_hot_x_ - vec_hx) * cb;
+}
+
+double CompositorServer::cursorHotspotY() const {
+    const double scale = static_cast<double>(cursor_size_) / kPointerCanonicalSize;
+    const double vec_hy = pointer_morph_.evaluate().hot_y * scale;
+    const double cb = pointer_morph_.custom_blend();
+    return vec_hy + (custom_hot_y_ - vec_hy) * cb;
+}
+
+QString CompositorServer::cursorShapeName() const {
+    return QString::fromLatin1(pointer_shape_name(pointer_morph_.target_shape()));
+}
+
+void CompositorServer::ensureFrameTimerRunning() {
+    if (!frame_timer_.isActive()) {
+        frame_clock_.restart();
+        frame_timer_.start();
+    }
+}
+
+void CompositorServer::applyCursorShape(PointerShape shape) {
+    pointer_morph_.set_custom_active(false);
+    pointer_morph_.set_target(shape);
+    if (!cursor_visible_) {
+        cursor_visible_ = true;
+    }
+    ++cursor_version_;
+    emit cursorChanged();
+    if (pointer_morph_.is_animating()) {
+        ensureFrameTimerRunning();
+    }
+}
+
+void CompositorServer::setCursorShape(const QString& shapeName) {
+    applyCursorShape(pointer_shape_from_name(shapeName.toStdString()));
+}
+
+void CompositorServer::ensureCursorTemplates() {
+    if (!cursor_templates_.empty()) return;
+
+    auto extract_template = [](PointerShape shape, const QImage& img, double hot_x_28, double hot_y_28) {
+        CursorTemplate tmpl;
+        tmpl.shape = shape;
+        tmpl.hot_nx = hot_x_28 / kPointerCanonicalSize;
+        tmpl.hot_ny = hot_y_28 / kPointerCanonicalSize;
+        const QImage small = img.scaled(16, 16, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                                .convertToFormat(QImage::Format_ARGB32);
+        double sum_sq = 0.0;
+        for (int y = 0; y < 16; ++y) {
+            const auto* row = reinterpret_cast<const QRgb*>(small.constScanLine(y));
+            for (int x = 0; x < 16; ++x) {
+                const float a = static_cast<float>(qAlpha(row[x])) / 255.0f;
+                tmpl.alpha[static_cast<std::size_t>(y * 16 + x)] = a;
+                sum_sq += static_cast<double>(a) * static_cast<double>(a);
+            }
+        }
+        tmpl.norm = std::sqrt(sum_sq);
+        return tmpl;
+    };
+
+    for (int i = 0; i < kPointerShapeCount; ++i) {
+        const auto shape = static_cast<PointerShape>(i);
+        const auto frame = build_pointer_frame(shape, 0.0);
+        if (shape == PointerShape::Loading) {
+            // Register 4 rotational phases so any animated XCursor loading frame matches cleanly.
+            for (int k = 0; k < 4; ++k) {
+                const double ang = static_cast<double>(k) * (3.14159265358979323846 * 0.25);
+                cursor_templates_.push_back(extract_template(
+                    shape, render_pointer_shape_image(shape, 28, false, ang), frame.hot_x, frame.hot_y));
+            }
+        } else {
+            cursor_templates_.push_back(extract_template(
+                shape, render_pointer_shape_image(shape, 28, false, 0.0), frame.hot_x, frame.hot_y));
+        }
+    }
+}
+
+bool CompositorServer::classifyCursorImage(const QImage& img, int hot_x, int hot_y,
+                                           PointerShape* out_shape) {
+    if (img.isNull() || img.width() <= 0 || img.height() <= 0 || !out_shape) return false;
+    ensureCursorTemplates();
+
+    const QImage small = img.scaled(16, 16, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                            .convertToFormat(QImage::Format_ARGB32);
+    std::array<float, 16 * 16> sample{};
+    double sample_sq = 0.0;
+    for (int y = 0; y < 16; ++y) {
+        const auto* row = reinterpret_cast<const QRgb*>(small.constScanLine(y));
+        for (int x = 0; x < 16; ++x) {
+            const float a = static_cast<float>(qAlpha(row[x])) / 255.0f;
+            sample[static_cast<std::size_t>(y * 16 + x)] = a;
+            sample_sq += static_cast<double>(a) * static_cast<double>(a);
+        }
+    }
+    const double sample_norm = std::sqrt(sample_sq);
+    if (sample_norm < 1e-4) return false;
+
+    const double hnx = static_cast<double>(hot_x) / static_cast<double>(img.width());
+    const double hny = static_cast<double>(hot_y) / static_cast<double>(img.height());
+
+    double best_score = -1.0;
+    PointerShape best_shape = PointerShape::Default;
+    for (const auto& tmpl : cursor_templates_) {
+        if (tmpl.norm < 1e-4) continue;
+        double dot = 0.0;
+        for (std::size_t k = 0; k < sample.size(); ++k) {
+            dot += static_cast<double>(sample[k]) * static_cast<double>(tmpl.alpha[k]);
+        }
+        const double cosine = dot / (sample_norm * tmpl.norm);
+        const double hot_dist = std::hypot(hnx - tmpl.hot_nx, hny - tmpl.hot_ny);
+        const double hot_bonus = std::exp(-hot_dist * 4.5);
+        const double score = 0.82 * cosine + 0.18 * hot_bonus;
+        if (score > best_score) {
+            best_score = score;
+            best_shape = tmpl.shape;
+        }
+    }
+
+    if (best_score >= 0.70) {
+        *out_shape = best_shape;
+        return true;
+    }
+    return false;
+}
+
+#ifdef FINN_HAVE_QT_WAYLAND_COMPOSITOR
+void CompositorServer::handleCursorSurfaceRequest(QWaylandSurface* surface,
+                                                  int hotspot_x,
+                                                  int hotspot_y) {
+    if (cursor_surface_ && cursor_surface_ != surface) {
+        disconnect(cursor_surface_, nullptr, this, nullptr);
+    }
+    cursor_surface_ = surface;
+    cursor_surface_hot_x_ = hotspot_x;
+    cursor_surface_hot_y_ = hotspot_y;
+
+    if (!surface) {
+        if (cursor_visible_) {
+            cursor_visible_ = false;
+            ++cursor_version_;
+            emit cursorChanged();
+        }
+        return;
+    }
+
+    if (!cursor_visible_) {
+        cursor_visible_ = true;
+    }
+
+    connect(surface, &QWaylandSurface::redraw, this,
+            &CompositorServer::syncWaylandCursorBuffer, Qt::UniqueConnection);
+    connect(surface, &QWaylandSurface::hasContentChanged, this,
+            &CompositorServer::syncWaylandCursorBuffer, Qt::UniqueConnection);
+    syncWaylandCursorBuffer();
+}
+
+void CompositorServer::syncWaylandCursorBuffer() {
+    if (!cursor_surface_) return;
+    QWaylandView* view = cursor_surface_->primaryView();
+    if (!view) return;
+    QWaylandBufferRef buf = view->currentBuffer();
+    if (!buf.hasContent()) return;
+    const QImage img = buf.image();
+    if (img.isNull()) return;
+
+    PointerShape matched = PointerShape::Default;
+    if (classifyCursorImage(img, cursor_surface_hot_x_, cursor_surface_hot_y_, &matched)) {
+        applyCursorShape(matched);
+    } else {
+        // Custom third-party cursor surface: cross-morph smoothly to client buffer.
+        custom_cursor_image_ = img.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        const double sx = static_cast<double>(cursor_size_) / std::max(1, img.width());
+        const double sy = static_cast<double>(cursor_size_) / std::max(1, img.height());
+        custom_hot_x_ = static_cast<double>(cursor_surface_hot_x_) * sx;
+        custom_hot_y_ = static_cast<double>(cursor_surface_hot_y_) * sy;
+        pointer_morph_.set_custom_active(true);
+        ++cursor_version_;
+        emit cursorChanged();
+        if (pointer_morph_.is_animating()) {
+            ensureFrameTimerRunning();
+        }
+    }
+}
+#endif
 
 }  // namespace finn::comp

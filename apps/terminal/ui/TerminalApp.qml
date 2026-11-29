@@ -2,14 +2,14 @@ import QtQuick
 import FinnUI 1.0
 import FinnTerminal 1.0
 
-// Finn Terminal — Full-space KDE Konsole-style tabbed terminal (NO sidebar).
+// Terminal — Full-space KDE Konsole-style tabbed terminal (NO sidebar).
 // Translucent obsidian glass window over real-time compositor backdrop blur,
 // with multi-tab persistent PTY sessions and integrated top tab strip.
 FinnApplicationWindow {
     id: win
     width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 880
     height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 540
-    appTitle: "Finn Terminal"
+    appTitle: "Terminal"
     pageTitle: ""
     navItems: []
     showSidebarSearch: false

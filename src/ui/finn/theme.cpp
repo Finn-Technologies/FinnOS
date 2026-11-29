@@ -46,7 +46,8 @@ bool svg_is_monochrome(const QString& path) {
                 colours.insert(v);
         }
         mono = colours.size() <= 1 && !text.contains(QLatin1String("<linearGradient")) &&
-               !text.contains(QLatin1String("<radialGradient"));
+               !text.contains(QLatin1String("<radialGradient")) &&
+               !text.contains(QLatin1String("<image"));
     }
     memo.insert(path, mono);
     return mono;
@@ -200,11 +201,18 @@ void FinnThemeManager::reload() {
         next_settings.dock_pins == settings_.dock_pins;
     if (same) return;
 
+    const bool palette_changed =
+        next_settings.dark != settings_.dark ||
+        next_settings.high_contrast != settings_.high_contrast ||
+        next_settings.accent != settings_.accent;
+
     settings_ = next_settings;
     tokens_ = tokens_from_settings(settings_);
     set_active_text_scale(tokens_.text_scale);
     set_reduced_motion_override(tokens_.reduced_motion);
-    QPixmapCache::clear();
+    if (palette_changed) {
+        QPixmapCache::clear();
+    }
     emit themeChanged(tokens_);
 }
 
@@ -218,11 +226,17 @@ QStringList FinnThemeManager::dockPins() const {
 
 bool FinnThemeManager::saveUpdated(const finn::sys::SettingsData& next) {
     if (!finn::sys::save_settings(next)) return false;
+    const bool palette_changed =
+        next.dark != settings_.dark ||
+        next.high_contrast != settings_.high_contrast ||
+        next.accent != settings_.accent;
     settings_ = next;
     tokens_ = tokens_from_settings(settings_);
     set_active_text_scale(tokens_.text_scale);
     set_reduced_motion_override(tokens_.reduced_motion);
-    QPixmapCache::clear();
+    if (palette_changed) {
+        QPixmapCache::clear();
+    }
     emit themeChanged(tokens_);
     return true;
 }

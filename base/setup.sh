@@ -121,7 +121,7 @@ fi
 #    non-interactively over SSH.
 getent group finn >/dev/null 2>&1 || groupadd finn
 SUPP_GROUPS=""
-for grp in wheel input video seat render; do
+for grp in wheel input video audio seat render; do
     getent group "$grp" >/dev/null 2>&1 || groupadd -f "$grp" 2>/dev/null || true
     if getent group "$grp" >/dev/null 2>&1; then
         SUPP_GROUPS="${SUPP_GROUPS:+$SUPP_GROUPS,}$grp"
@@ -188,6 +188,10 @@ install -Dm644 "$HERE/finn-update-check.service" /etc/systemd/system/finn-update
 install -Dm644 "$HERE/finn-update-check.timer" /etc/systemd/system/finn-update-check.timer
 install -Dm644 "$HERE/finn-boot-health.service" /etc/systemd/system/finn-boot-health.service
 install -Dm644 "$HERE/finn-tmpfiles.conf"   /usr/lib/tmpfiles.d/finn.conf
+if [ -f "$HERE/airootfs/etc/polkit-1/rules.d/50-finn-power.rules" ]; then
+    install -Dm644 "$HERE/airootfs/etc/polkit-1/rules.d/50-finn-power.rules" \
+        /etc/polkit-1/rules.d/50-finn-power.rules
+fi
 if [ -x "$ROOT/src/ota/finn-update" ] && [ -d "$ROOT/src/ota/finn_ota" ]; then
     install -Dm755 "$ROOT/src/ota/finn-update" /usr/local/bin/finn-update
     install -d /usr/local/bin/finn_ota
@@ -216,6 +220,17 @@ if [ -z "$missing" ]; then
     # units start; linger is what tells logind to create it without a login.
     loginctl enable-linger finn 2>/dev/null ||
         echo "WARN: could not enable linger for finn; the session needs /run/user/1000"
+    # Enable PipeWire & WirePlumber globally for all user sessions so audio
+    # works out of the box without manual activation.
+    systemctl --global enable pipewire.socket pipewire-pulse.socket wireplumber.service 2>/dev/null || true
+    # Install udev rule granting video-group write access to hardware backlights.
+    if [ -f "$ROOT/base/airootfs/etc/udev/rules.d/90-finn-backlight.rules" ]; then
+        install -d -m755 /etc/udev/rules.d
+        install -m644 "$ROOT/base/airootfs/etc/udev/rules.d/90-finn-backlight.rules" \
+            /etc/udev/rules.d/90-finn-backlight.rules
+        udevadm control --reload-rules 2>/dev/null || true
+        udevadm trigger --subsystem-match=backlight 2>/dev/null || true
+    fi
     systemctl enable finn-comp finn-session finn-shell
     if [ -x /usr/local/bin/finn-wallpaper ]; then
         systemctl enable finn-wallpaper

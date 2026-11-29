@@ -1,5 +1,31 @@
-<svg width="22" height="22" viewBox="0 0 22 22" fill="none" xmlns="http://www.w3.org/2000/svg">
-<path d="M11 2.75L18.75 7V15L11 19.25L3.25 15V7L11 2.75Z" stroke="black" stroke-width="1.6" stroke-linejoin="round"/>
-<path d="M3.5 7.1L11 11.25L18.5 7.1" stroke="black" stroke-width="1.6" stroke-linejoin="round"/>
-<path d="M11 11.25V19" stroke="black" stroke-width="1.6" stroke-linejoin="round"/>
+<svg width="256" height="256" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <g clip-path="url(#clip_native)">
+    <path d="M0 25.6C0 16.64 0 12.16 1.744 8.736C3.278 5.725 5.725 3.278 8.736 1.744C12.16 0 16.64 0 25.6 0H38.4C47.36 0 51.84 0 55.264 1.744C58.275 3.278 60.722 5.725 62.256 8.736C64 12.16 64 16.64 64 25.6V38.4C64 47.36 64 51.84 62.256 55.264C60.722 58.275 58.275 60.722 55.264 62.256C51.84 64 47.36 64 38.4 64H25.6C16.64 64 12.16 64 8.736 62.256C5.725 60.722 3.278 58.275 1.744 55.264C0 51.84 0 47.36 0 38.4V25.6Z" fill="url(#bg_native)"/>
+    <path d="M0 25.6C0 16.64 0 12.16 1.744 8.736C3.278 5.725 5.725 3.278 8.736 1.744C12.16 0 16.64 0 25.6 0H38.4C47.36 0 51.84 0 55.264 1.744C58.275 3.278 60.722 5.725 62.256 8.736C64 12.16 64 16.64 64 25.6V38.4C64 47.36 64 51.84 62.256 55.264C60.722 58.275 58.275 60.722 55.264 62.256C51.84 64 47.36 64 38.4 64H25.6C16.64 64 12.16 64 8.736 62.256C5.725 60.722 3.278 58.275 1.744 55.264C0 51.84 0 47.36 0 38.4V25.6Z" fill="url(#sheen_native)" fill-opacity="0.2"/>
+    <g filter="url(#sh_native)" opacity="0.28">
+      <path d="M32 13L50 23.2V43.6L32 53.8L14 43.6V23.2L32 13Z" fill="#23124D"/>
+    </g>
+    <path d="M32 11.5L50 21.7L32 32L14 21.7L32 11.5Z" fill="#FFFFFF"/>
+    <path d="M14 21.7L32 32V52.5L14 42.2V21.7Z" fill="#FFFFFF" fill-opacity="0.82"/>
+    <path d="M50 21.7L32 32V52.5L50 42.2V21.7Z" fill="#FFFFFF" fill-opacity="0.60"/>
+  </g>
+  <defs>
+    <clipPath id="clip_native">
+      <path d="M0 25.6C0 16.64 0 12.16 1.744 8.736C3.278 5.725 5.725 3.278 8.736 1.744C12.16 0 16.64 0 25.6 0H38.4C47.36 0 51.84 0 55.264 1.744C58.275 3.278 60.722 5.725 62.256 8.736C64 12.16 64 16.64 64 25.6V38.4C64 47.36 64 51.84 62.256 55.264C60.722 58.275 58.275 60.722 55.264 62.256C51.84 64 47.36 64 38.4 64H25.6C16.64 64 12.16 64 8.736 62.256C5.725 60.722 3.278 58.275 1.744 55.264C0 51.84 0 47.36 0 38.4V25.6Z"/>
+    </clipPath>
+    <linearGradient id="sheen_native" x1="32" y1="0" x2="32" y2="26" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="sh_native" x="-10" y="-6" width="84" height="84" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="3.2"/>
+    </filter>
+    <filter id="shs_native" x="-8" y="-4" width="80" height="80" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="1.8"/>
+    </filter>
+    <linearGradient id="bg_native" x1="32" y1="0" x2="32" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#9F7AEA"/>
+      <stop offset="100%" stop-color="#553C9A"/>
+    </linearGradient>
+  </defs>
 </svg>

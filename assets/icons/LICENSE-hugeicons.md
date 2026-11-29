@@ -15,9 +15,12 @@ the set reads as one family. `shell/internet.svg`, `shell/paint-brush.svg`
 and `shell/info.svg` are exported from the FinnOS Figma file's Settings frame. Every stroke is black: `libfinnui` recolours an
 icon through its palette, so an icon never carries a colour of its own.
 
-`apps/settings-app.svg` and `apps/files.svg` are app tiles rather than glyphs:
-a rounded square with the app's own gradient and a white mark, because an app
-icon is the one icon that is allowed to be a picture.
+App tiles under `apps/*.svg` (all 11 first-party system apps plus compatibility
+and fallback app tiles, excluding the `apps/chevron-left.svg` UI glyph) follow
+the FinnOS Figma Icons page style: a 64×64 smooth squircle with luminous
+gradients, soft diffused depth shadows, and sculpted frosted foreground glyphs.
+`apps/calculator.svg` and `apps/notes.svg` are exported directly from the
+FinnOS Figma Icons page.
 
 ---
 

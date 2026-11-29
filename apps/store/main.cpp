@@ -34,7 +34,7 @@ int main(int argc, char** argv) {
 
     finn::ui::qml::FinnQmlApp app(argc, argv,
                                   QStringLiteral("finn-store"),
-                                  QStringLiteral("Finn Store"),
+                                  QStringLiteral("Store"),
                                   QStringLiteral("2.0.0"));
 
     auto* ctrl = new finn::apps::StoreController(&app.engine());

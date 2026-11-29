@@ -206,4 +206,17 @@ Window {
             backdropVersion: FinnComp.backdropVersion
         }
     }
+
+    // Topmost compositor-rendered Figma morphing pointer (above SessionLock at 7000)
+    CompositorCursor {
+        visible: FinnComp.cursorVisible
+        x: Math.round(FinnComp.cursorX - FinnComp.cursorHotspotX)
+        y: Math.round(FinnComp.cursorY - FinnComp.cursorHotspotY)
+        width: FinnComp.cursorSize
+        height: FinnComp.cursorSize
+        z: 9000
+        server: FinnComp
+        darkTheme: FinnComp.darkTheme
+        cursorVersion: FinnComp.cursorVersion
+    }
 }

@@ -69,7 +69,9 @@ rsh "$HOST" "
         libxkbcommon freetype2 fontconfig libwebp libdrm libinput mesa seatd \
         grim qt6-base qt6-wayland qt6-svg qt6-imageformats qt6-tools qt6-declarative \
         qt6-shadertools qt6-webengine layer-shell-qt xorg-xwayland ttf-dejavu \
+        pipewire pipewire-pulse wireplumber \
         flatpak fuse3 aria2
+    $SUDO pacman -S --needed --noconfirm pipewire-alsa brightnessctl 2>/dev/null || true
     if [ \"\$(uname -m)\" = \"x86_64\" ]; then
         $SUDO pacman -S --needed --noconfirm wine winetricks wine-mono wine-gecko 2>/dev/null || true
     elif [ \"\$(uname -m)\" = \"aarch64\" ] && [ ! -x /opt/hangover/usr/bin/wine ]; then
@@ -95,7 +97,9 @@ rsh "$HOST" "
         printf 'finn ALL=(root) NOPASSWD: /usr/local/libexec/finn-oobe-apply\n' | $SUDO tee /etc/sudoers.d/finn-oobe >/dev/null
         $SUDO chmod 0440 /etc/sudoers.d/finn-oobe
     fi
+    $SUDO usermod -aG audio finn 2>/dev/null || true
     $SUDO loginctl enable-linger finn 2>/dev/null || true
+    $SUDO systemctl --global enable pipewire.socket pipewire-pulse.socket wireplumber.service 2>/dev/null || true
     $SUDO -u finn flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo 2>/dev/null || true
 "
 
@@ -127,13 +131,17 @@ rsh "$HOST" "cd $REMOTE && \
              $SUDO install -Dm644 base/finn-wallpaper.service /etc/systemd/system/finn-wallpaper.service && \
              $SUDO install -Dm644 base/finn-failure.service /etc/systemd/system/finn-failure.service && \
              $SUDO install -Dm644 base/finn-tmpfiles.conf /usr/lib/tmpfiles.d/finn.conf && \
+             $SUDO install -Dm644 base/airootfs/etc/polkit-1/rules.d/50-finn-power.rules /etc/polkit-1/rules.d/50-finn-power.rules && \
+             $SUDO install -Dm644 base/airootfs/etc/udev/rules.d/90-finn-backlight.rules /etc/udev/rules.d/90-finn-backlight.rules && \
+             $SUDO udevadm control --reload-rules 2>/dev/null || true && \
+             $SUDO udevadm trigger --subsystem-match=backlight 2>/dev/null || true && \
              if [ -e /dev/fb0 ] && $SUDO grep -q 'virgl.*: no' /sys/kernel/debug/dri/0/virtio-gpu-features 2>/dev/null; then \
                  $SUDO install -d -m755 /etc/finn /etc/systemd/system/finn-comp.service.d && \
                  $SUDO rm -f /etc/systemd/system/finn-comp.service.d/10-qemu-fb.conf && \
                  if [ ! -f /etc/finn/kms.json ]; then \
                      printf '{\n  \"device\": \"/dev/dri/card0\",\n  \"outputs\": [\n    { \"name\": \"Virtual1\", \"mode\": \"1440x900\" },\n    { \"name\": \"Virtual-1\", \"mode\": \"1440x900\" }\n  ]\n}\n' | $SUDO tee /etc/finn/kms.json >/dev/null; \
                  fi && \
-                 printf '[Service]\nEnvironment=QT_QPA_PLATFORM=linuxfb\nEnvironment=QT_QPA_FB_DRM=1\nEnvironment=QT_QPA_KMS_CONFIG=/etc/finn/kms.json\nEnvironment=QT_QPA_EGLFS_KMS_CONFIG=/etc/finn/kms.json\nEnvironment=QT_QUICK_BACKEND=software\n' | $SUDO tee /etc/systemd/system/finn-comp.service.d/renderer.conf >/dev/null; \
+                 printf '[Service]\nEnvironment=QT_QPA_PLATFORM=linuxfb\nEnvironment=QT_QPA_FB_DRM=1\nEnvironment=QT_QPA_FB_HIDECURSOR=1\nEnvironment=QT_QPA_KMS_CONFIG=/etc/finn/kms.json\nEnvironment=QT_QPA_EGLFS_KMS_CONFIG=/etc/finn/kms.json\nEnvironment=QT_QUICK_BACKEND=software\n' | $SUDO tee /etc/systemd/system/finn-comp.service.d/renderer.conf >/dev/null; \
              fi && \
              $SUDO systemd-tmpfiles --create /usr/lib/tmpfiles.d/finn.conf && \
              $SUDO systemctl daemon-reload && \
@@ -142,7 +150,13 @@ rsh "$HOST" "cd $REMOTE && \
 
 if [ "$RESTART" = "1" ]; then
     echo "==> restarting the session"
-    rsh "$HOST" "$SUDO systemctl start seatd && \
+    rsh "$HOST" "PRIMARY_USER=\$(cat /var/lib/finn/primary_user 2>/dev/null | tr -d '[:space:]'); \
+                 [ -n \"\$PRIMARY_USER\" ] && id -u \"\$PRIMARY_USER\" >/dev/null 2>&1 || PRIMARY_USER=finn; \
+                 PRIMARY_UID=\$(id -u \"\$PRIMARY_USER\"); \
+                 $SUDO usermod -aG audio \"\$PRIMARY_USER\" 2>/dev/null || true; \
+                 $SUDO loginctl enable-linger \"\$PRIMARY_USER\" 2>/dev/null || true; \
+                 $SUDO systemctl start seatd \"user@\${PRIMARY_UID}.service\" && \
+                 $SUDO -u \"\$PRIMARY_USER\" XDG_RUNTIME_DIR=\"/run/user/\${PRIMARY_UID}\" DBUS_SESSION_BUS_ADDRESS=\"unix:path=/run/user/\${PRIMARY_UID}/bus\" systemctl --user restart pipewire.socket pipewire-pulse.socket pipewire.service pipewire-pulse.service wireplumber.service 2>/dev/null || true && \
                  $SUDO systemctl stop getty@tty1.service finn-failure.service 2>/dev/null || true && \
                  $SUDO systemctl reset-failed finn-comp finn-session finn-shell finn-wallpaper 2>/dev/null || true && \
                  $SUDO systemctl restart finn-comp && sleep 2 && \

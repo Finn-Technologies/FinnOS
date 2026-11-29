@@ -53,7 +53,9 @@ struct BatteryInfo {
     std::string name;
     int capacity_percent = 0;
     bool charging = false;
+    bool discharging = false;
     bool ac_online = false;
+    std::string state;
     std::string status_text;
 };
 

@@ -25,7 +25,9 @@
 
 namespace {
 
-constexpr int kSizes[3] = {24, 32, 48};
+constexpr int kSizes[4] = {24, 28, 32, 48};
+constexpr int kLoadingFrames = 16;
+constexpr std::uint32_t kLoadingFrameDelayMs = 50u;  // 16 * 50ms = 800ms/rev
 
 struct ThemePalette {
     QString id;
@@ -125,44 +127,37 @@ void renderSvgLayer(QPainter& p, const QString& svg_xml, int size, qreal rotatio
 void renderDefaultArrow(QPainter& p, const QString& default_svg, int size,
                         const ThemePalette& pal, bool with_hand_badge) {
     const qreal scale = static_cast<qreal>(size) / 28.0;
+    const bool is_dark_theme = pal.body.lightness() > 128;
 
-    // 1. Subtle drop shadow for depth over any surface
+    // 1. Whisper-soft drop shadow for legibility over any surface
     QString shadow_svg = default_svg;
     shadow_svg.replace(
         QStringLiteral("fill=\"black\" fill-opacity=\"0.5\""),
-        QStringLiteral("fill=\"#000000\" fill-opacity=\"0.20\" stroke=\"#000000\" "
-                       "stroke-opacity=\"0.18\" stroke-width=\"2.6\" stroke-linejoin=\"round\""));
+        QStringLiteral("fill=\"#000000\" fill-opacity=\"0.14\" stroke=\"#000000\" "
+                       "stroke-opacity=\"0.12\" stroke-width=\"1.4\" stroke-linejoin=\"round\""));
     p.save();
     p.translate(0.0, 0.55 * scale);
     renderSvgLayer(p, shadow_svg, size);
     p.restore();
 
-    // 2. Crisp 1.2px outer outline (2.4px centered stroke behind the fill)
-    QString outline_svg = default_svg;
-    outline_svg.replace(
-        QStringLiteral("fill=\"black\" fill-opacity=\"0.5\""),
-        QStringLiteral("fill=\"%1\" fill-opacity=\"1.0\" stroke=\"%1\" "
-                       "stroke-width=\"2.4\" stroke-linejoin=\"round\" stroke-linecap=\"round\"")
-            .arg(pal.outline.name()));
-    renderSvgLayer(p, outline_svg, size);
-
-    // 3. Crisp high-contrast interior fill
+    // 2. Crisp translucent Figma teardrop fill (#000000@0.56 on light, #F4F6FA@0.62 on dark)
+    //    with a delicate 0.9px contrast rim so the translucent Figma look stays legible everywhere.
     QString body_svg = default_svg;
     body_svg.replace(
         QStringLiteral("fill=\"black\" fill-opacity=\"0.5\""),
-        QStringLiteral("fill=\"%1\" fill-opacity=\"1.0\"").arg(pal.body.name()));
+        QStringLiteral("fill=\"%1\" fill-opacity=\"%2\" stroke=\"%3\" "
+                       "stroke-opacity=\"0.72\" stroke-width=\"0.9\" "
+                       "stroke-linejoin=\"round\" stroke-linecap=\"round\"")
+            .arg(pal.body.name(),
+                 is_dark_theme ? QStringLiteral("0.62") : QStringLiteral("0.56"),
+                 pal.outline.name()));
     renderSvgLayer(p, body_svg, size);
 
     if (with_hand_badge) {
-        const QRectF badge(16.0 * scale, 16.0 * scale, 7.6 * scale, 7.6 * scale);
-        p.setPen(QPen(pal.outline, std::max<qreal>(1.1, 1.2 * scale)));
+        const QPointF center(19.6 * scale, 19.6 * scale);
+        const qreal r = 2.7 * scale;
+        p.setPen(QPen(pal.outline, std::max<qreal>(0.9, 1.0 * scale)));
         p.setBrush(pal.accent);
-        p.drawEllipse(badge);
-
-        p.setPen(Qt::NoPen);
-        p.setBrush(Qt::white);
-        const QPointF center = badge.center();
-        const qreal r = 1.35 * scale;
         p.drawEllipse(center, r, r);
     }
 }
@@ -184,7 +179,8 @@ void renderForbiddenCursor(QPainter& p, int size, const ThemePalette& pal) {
     p.drawLine(slash_a, slash_b);
 }
 
-QByteArray serializeXCursor(const std::vector<QImage>& images, qreal hot_x_28, qreal hot_y_28) {
+QByteArray serializeXCursor(const std::vector<QImage>& images, qreal hot_x_28, qreal hot_y_28,
+                            std::uint32_t delay_ms = 50u) {
     const std::uint32_t ntoc = static_cast<std::uint32_t>(images.size());
     QByteArray out;
     out.reserve(8192);
@@ -224,7 +220,7 @@ QByteArray serializeXCursor(const std::vector<QImage>& images, qreal hot_x_28, q
         appendU32LE(out, h);
         appendU32LE(out, xhot);
         appendU32LE(out, yhot);
-        appendU32LE(out, 50u);
+        appendU32LE(out, delay_ms);
 
         for (std::uint32_t y = 0; y < h; ++y) {
             const auto* row = reinterpret_cast<const QRgb*>(img.constScanLine(static_cast<int>(y)));
@@ -341,7 +337,7 @@ int main(int argc, char** argv) {
 
         auto buildImages = [&](const std::function<void(QPainter&, int)>& paint_fn) {
             std::vector<QImage> imgs;
-            imgs.reserve(3);
+            imgs.reserve(std::size(kSizes));
             for (int sz : kSizes) {
                 QImage img(sz, sz, QImage::Format_ARGB32_Premultiplied);
                 img.fill(Qt::transparent);
@@ -356,7 +352,7 @@ int main(int argc, char** argv) {
         };
 
         auto buildStrokeImages = [&](const QString& svg, qreal rot_deg = 0.0) {
-            const QString halo = makeHaloSvg(svg, pal.outline, 2.2);
+            const QString halo = makeHaloSvg(svg, pal.outline, 1.6);
             const QString fg = makeForegroundStrokeSvg(svg, pal.body);
             return buildImages([&](QPainter& p, int sz) {
                 renderSvgLayer(p, halo, sz, rot_deg);
@@ -436,7 +432,7 @@ int main(int argc, char** argv) {
             }
         }
 
-        // 5. Loading / wait (Figma loading.svg, hotspot 14, 14)
+        // 5. Loading / wait (Figma loading.svg, hotspot 14, 14) — 16-frame animated XCursor
         {
             const CursorSpec spec{
                 QStringLiteral("watch"),
@@ -445,9 +441,28 @@ int main(int argc, char** argv) {
                 14.0,
                 14.0,
             };
-            const auto imgs = buildStrokeImages(loading_svg);
-            if (!writeCursorWithAliases(cursors_dir, spec,
-                                        serializeXCursor(imgs, spec.hot_x_28, spec.hot_y_28))) {
+            const QString halo = makeHaloSvg(loading_svg, pal.outline, 1.4);
+            const QString fg = makeForegroundStrokeSvg(loading_svg, pal.body);
+            std::vector<QImage> imgs;
+            imgs.reserve(std::size(kSizes) * static_cast<std::size_t>(kLoadingFrames));
+            for (int sz : kSizes) {
+                for (int frame = 0; frame < kLoadingFrames; ++frame) {
+                    const qreal rot_deg = (360.0 * static_cast<qreal>(frame)) /
+                                          static_cast<qreal>(kLoadingFrames);
+                    QImage img(sz, sz, QImage::Format_ARGB32_Premultiplied);
+                    img.fill(Qt::transparent);
+                    QPainter p(&img);
+                    p.setRenderHint(QPainter::Antialiasing, true);
+                    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+                    renderSvgLayer(p, halo, sz, rot_deg);
+                    renderSvgLayer(p, fg, sz, rot_deg);
+                    p.end();
+                    imgs.push_back(std::move(img));
+                }
+            }
+            if (!writeCursorWithAliases(
+                    cursors_dir, spec,
+                    serializeXCursor(imgs, spec.hot_x_28, spec.hot_y_28, kLoadingFrameDelayMs))) {
                 return 1;
             }
         }
@@ -565,7 +580,7 @@ int main(int argc, char** argv) {
                 14.0,
                 14.0,
             };
-            const QString halo = makeHaloSvg(resize_ew_svg, pal.outline, 2.2);
+            const QString halo = makeHaloSvg(resize_ew_svg, pal.outline, 1.6);
             const QString fg = makeForegroundStrokeSvg(resize_ew_svg, pal.body);
             const auto imgs = buildImages([&](QPainter& p, int sz) {
                 renderSvgLayer(p, halo, sz, 0.0);

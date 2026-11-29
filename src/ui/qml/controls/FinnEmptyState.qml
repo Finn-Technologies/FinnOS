@@ -19,18 +19,18 @@ Item {
         spacing: 10
 
         Rectangle {
-            width: 48
-            height: 48
-            radius: FinnTheme.radiusMd
+            width: 40
+            height: 40
+            radius: FinnTheme.radiusSm
             color: FinnTheme.surfaceInput
-            border.color: FinnTheme.hair
-            border.width: 1
+            border.color: FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.08) : "#0D000000"
+            border.width: 0.5
             anchors.horizontalCenter: parent.horizontalCenter
 
             FinnIcon {
                 anchors.centerIn: parent
                 name: root.iconName
-                size: 24
+                size: 20
                 tint: FinnTheme.mute
             }
         }
@@ -39,8 +39,8 @@ Item {
             text: root.headline
             color: FinnTheme.ink
             font.family: FinnTheme.fontFamily
-            font.pixelSize: 15
-            font.weight: Font.Medium
+            font.pixelSize: 14
+            font.weight: Font.Normal
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap
             width: parent.width
@@ -49,9 +49,10 @@ Item {
         Text {
             visible: root.description.length > 0
             text: root.description
-            color: FinnTheme.dim
+            color: FinnTheme.mute
             font.family: FinnTheme.fontFamily
-            font.pixelSize: 13
+            font.pixelSize: 12
+            font.weight: Font.Normal
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap
             width: parent.width

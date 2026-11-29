@@ -77,12 +77,15 @@ test_compositor: test_compositor.cpp ../../src/comp/core/workspace_model.cpp \
 		../../src/comp/core/workspace_model.hpp \
 		../../src/comp/core/input_router.cpp \
 		../../src/comp/core/input_router.hpp \
+		../../src/comp/core/pointer_morph.cpp \
+		../../src/comp/core/pointer_morph.hpp \
 		../../src/comp/core/scene_stack.hpp \
 		../../src/ui/finn/form_factor.hpp \
 		../../src/ui/generated_tokens.hpp
 	$(CXX) $(CXXFLAGS) $(SAN) -I../../src -o $@ test_compositor.cpp \
 		../../src/comp/core/workspace_model.cpp \
-		../../src/comp/core/input_router.cpp
+		../../src/comp/core/input_router.cpp \
+		../../src/comp/core/pointer_morph.cpp
 
 test_session_client: test_session_client.cpp ../../src/session/client.cpp \
 		../../src/session/client.hpp ../../src/common/paths.hpp

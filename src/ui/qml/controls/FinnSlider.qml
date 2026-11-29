@@ -16,7 +16,7 @@ Item {
     implicitWidth: mode === "pill" ? 432 : 150
     implicitHeight: mode === "pill" ? 36 : 18
     activeFocusOnTab: enabled && interactive
-    opacity: 1.0
+    opacity: enabled ? 1.0 : 0.45
 
     FinnSpring {
         id: fillSpring
@@ -59,7 +59,7 @@ Item {
             size: 20
             tint: "#0F141A"
             anchors.left: parent.left
-            anchors.leftMargin: 8
+            anchors.leftMargin: Math.round((root.height - 20) / 2)
             anchors.verticalCenter: parent.verticalCenter
         }
     }

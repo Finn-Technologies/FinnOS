@@ -11,8 +11,8 @@ Item {
     height: 460
     visible: openSpring.value > 0.01
     opacity: Math.max(0.0, Math.min(1.0, openSpring.value))
-    transform: Translate { y: (1.0 - openSpring.value) * 14 }
-    scale: 0.97 + 0.03 * openSpring.value
+    transform: Translate { y: (1.0 - openSpring.value) * 8 }
+    scale: 0.985 + 0.015 * openSpring.value
 
     FinnSpring {
         id: openSpring

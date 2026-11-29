@@ -340,28 +340,45 @@ bool record_recent_app(std::string_view id, const std::string& path,
 }
 
 BacklightInfo read_backlight(const std::string& sysfs_base) {
-    BacklightInfo info;
+    BacklightInfo best;
+    int best_rank = -1;
     std::error_code ec;
-    if (!fs::is_directory(sysfs_base, ec)) return info;
+    if (!fs::is_directory(sysfs_base, ec)) return best;
     std::vector<fs::path> entries;
     for (const auto& e : fs::directory_iterator(sysfs_base, ec)) entries.push_back(e.path());
     std::sort(entries.begin(), entries.end());
 
+    // Prefer native GPU raw backlight drivers (intel_backlight, amdgpu_bl*, apple-panel-bl)
+    // over platform/firmware ACPI fallbacks, breaking ties by higher granularity.
     for (const fs::path& dir : entries) {
         std::string cur_s, max_s;
-        if (!read_file_text(dir / "brightness", &cur_s)) continue;
+        if (!read_file_text(dir / "actual_brightness", &cur_s) &&
+            !read_file_text(dir / "brightness", &cur_s)) {
+            continue;
+        }
         if (!read_file_text(dir / "max_brightness", &max_s)) continue;
         int cur = 0, max_v = 0;
         if (!parse_int(cur_s, &cur) || !parse_int(max_s, &max_v) || max_v <= 0) continue;
-        info.available = true;
-        info.device = dir.filename().string();
-        info.brightness = cur;
-        info.max_brightness = max_v;
-        info.percent = std::clamp(static_cast<int>(std::lround(100.0 * cur / max_v)), 0, 100);
-        info.sysfs_path = dir.string();
-        return info;
+
+        std::string type_s;
+        (void)read_file_text(dir / "type", &type_s);
+        type_s = trim(type_s);
+        int rank = 1;
+        if (type_s == "raw") rank = 3;
+        else if (type_s == "platform") rank = 2;
+
+        if (!best.available || rank > best_rank ||
+            (rank == best_rank && max_v > best.max_brightness)) {
+            best.available = true;
+            best.device = dir.filename().string();
+            best.brightness = cur;
+            best.max_brightness = max_v;
+            best.percent = std::clamp(static_cast<int>(std::lround(100.0 * cur / max_v)), 0, 100);
+            best.sysfs_path = dir.string();
+            best_rank = rank;
+        }
     }
-    return info;
+    return best;
 }
 
 bool write_backlight_percent(int percent, const std::string& sysfs_base,
@@ -371,7 +388,7 @@ bool write_backlight_percent(int percent, const std::string& sysfs_base,
         if (error) *error = "no backlight hardware available";
         return false;
     }
-    const int clamped = std::clamp(percent, 5, 100);
+    const int clamped = std::clamp(percent, 1, 100);
     const int raw = std::clamp(
         static_cast<int>(std::lround(clamped * info.max_brightness / 100.0)), 1,
         info.max_brightness);
@@ -392,18 +409,22 @@ BatteryInfo read_battery(const std::string& sysfs_base) {
     BatteryInfo info;
     std::error_code ec;
     if (!fs::is_directory(sysfs_base, ec)) {
-        info.status_text = "No battery";
+        info.ac_online = true;
+        info.state = "Plugged in";
+        info.status_text = "Plugged in";
         return info;
     }
     std::vector<fs::path> entries;
     for (const auto& e : fs::directory_iterator(sysfs_base, ec)) entries.push_back(e.path());
     std::sort(entries.begin(), entries.end());
 
+    bool saw_mains = false;
     for (const fs::path& dir : entries) {
         std::string type;
         if (!read_file_text(dir / "type", &type)) continue;
         type = trim(type);
         if (type == "Mains") {
+            saw_mains = true;
             std::string online;
             if (read_file_text(dir / "online", &online)) info.ac_online = parse_bool(online);
             continue;
@@ -420,11 +441,15 @@ BatteryInfo read_battery(const std::string& sysfs_base) {
         info.name = dir.filename().string();
         info.capacity_percent = std::clamp(cap, 0, 100);
         info.charging = (status_s == "Charging" || status_s == "Full");
-        info.status_text = std::to_string(info.capacity_percent) + "% · " +
-                           (status_s.empty() ? "Unknown" : status_s);
+        info.discharging = (status_s == "Discharging");
+        info.state = status_s.empty() ? "Unknown" : status_s;
+        info.status_text = std::to_string(info.capacity_percent) + "% · " + info.state;
         return info;
     }
-    info.status_text = info.ac_online ? "AC Power" : "No battery";
+    // No battery present (desktop or VM): report as plugged into AC power.
+    if (!saw_mains) info.ac_online = true;
+    info.state = info.ac_online ? "Plugged in" : "AC Power";
+    info.status_text = info.state;
     return info;
 }
 

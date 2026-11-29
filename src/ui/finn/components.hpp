@@ -96,7 +96,7 @@ class FinnCard : public QWidget {
     Q_OBJECT
 
 public:
-    explicit FinnCard(qreal radius = kRadiusLg, bool clickable = false,
+    explicit FinnCard(qreal radius = kRadiusSm, bool clickable = false,
                       QWidget* parent = nullptr);
 
     void setClickable(bool clickable);

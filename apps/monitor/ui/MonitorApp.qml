@@ -2,13 +2,13 @@ import QtQuick
 import FinnUI 1.0
 import FinnMonitor 1.0
 
-// Finn Monitor — Cohesive FinnOS split-pane with real-time frosted sidebar,
+// Monitor — Cohesive FinnOS split-pane with real-time frosted sidebar,
 // Emerald-Teal telemetry identity, Bento stat cards, live CPU sparkline, and process table.
 FinnApplicationWindow {
     id: win
     width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 940
     height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 590
-    appTitle: "Finn Monitor"
+    appTitle: "Monitor"
     pageTitle: activeNavId === "overview" ? "System Overview" : "Running Processes"
     activeNavId: "overview"
     mobileDetailOpen: true

@@ -25,6 +25,8 @@ add_library(finncomp_core STATIC
     core/workspace_model.hpp
     core/input_router.cpp
     core/input_router.hpp
+    core/pointer_morph.cpp
+    core/pointer_morph.hpp
 )
 target_include_directories(finncomp_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/..
@@ -47,6 +49,8 @@ endif()
 qt_add_executable(finn-comp
     backdrop_item.cpp
     backdrop_item.hpp
+    cursor_item.cpp
+    cursor_item.hpp
     main.cpp
     server.cpp
     server.hpp

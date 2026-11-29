@@ -1,4 +1,4 @@
-// Finn Store — Native Qt 6 / FinnUI Software Center.
+// Store — Native Qt 6 / FinnUI Software Center.
 // Restrained, editorial native macOS/FinnOS aesthetic: borderless hairline-separated
 // shelves and grids, accurate cross-OS tags, and a full-space animated App Listing view.
 
@@ -10,7 +10,7 @@ FinnApplicationWindow {
     id: win
     width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 1080
     height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 700
-    appTitle: "Finn Store"
+    appTitle: "Store"
     pageTitle: StoreCtrl.detailOpen
         ? ""
         : (StoreCtrl.searchQuery.trim().length > 0
@@ -1131,7 +1131,7 @@ FinnApplicationWindow {
             }
         }
 
-        // ── Local Package Sideload Sheet (--install <path> via Finn Files) ──
+        // ── Local Package Sideload Sheet (--install <path> via Files) ──
         Rectangle {
             anchors.fill: parent
             visible: StoreCtrl.localPackageOpen

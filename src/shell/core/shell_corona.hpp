@@ -8,6 +8,7 @@
 
 #include "session/app_registry.hpp"
 #include "shell/search.hpp"
+#include "system/desktop_services.hpp"
 #include "system/sys_files.hpp"
 #include "ui/finn/form_factor.hpp"
 
@@ -147,17 +148,28 @@ class ShellCorona final : public QObject {
     Q_PROPERTY(bool wifiAvailable READ wifiAvailable NOTIFY statusChanged)
     Q_PROPERTY(bool wifiEnabled READ wifiEnabled NOTIFY statusChanged)
     Q_PROPERTY(QString wifiSsid READ wifiSsid NOTIFY statusChanged)
+    Q_PROPERTY(bool wiredConnected READ wiredConnected NOTIFY statusChanged)
+    Q_PROPERTY(QString wiredLabel READ wiredLabel NOTIFY statusChanged)
+    Q_PROPERTY(QString networkIcon READ networkIcon NOTIFY statusChanged)
+    Q_PROPERTY(QString networkTitle READ networkTitle NOTIFY statusChanged)
+    Q_PROPERTY(QString networkSubtitle READ networkSubtitle NOTIFY statusChanged)
+    Q_PROPERTY(bool networkActive READ networkActive NOTIFY statusChanged)
     Q_PROPERTY(bool bluetoothAvailable READ bluetoothAvailable NOTIFY statusChanged)
     Q_PROPERTY(bool bluetoothEnabled READ bluetoothEnabled NOTIFY statusChanged)
     Q_PROPERTY(QString bluetoothSubtitle READ bluetoothSubtitle NOTIFY statusChanged)
     Q_PROPERTY(bool audioAvailable READ audioAvailable NOTIFY statusChanged)
     Q_PROPERTY(double volumeLevel READ volumeLevel NOTIFY statusChanged)
     Q_PROPERTY(bool audioMuted READ audioMuted NOTIFY statusChanged)
+    Q_PROPERTY(QString volumeIcon READ volumeIcon NOTIFY statusChanged)
+    Q_PROPERTY(QString audioDeviceName READ audioDeviceName NOTIFY statusChanged)
     Q_PROPERTY(bool brightnessAvailable READ brightnessAvailable NOTIFY statusChanged)
     Q_PROPERTY(double brightnessLevel READ brightnessLevel NOTIFY statusChanged)
     Q_PROPERTY(bool batteryAvailable READ batteryAvailable NOTIFY statusChanged)
     Q_PROPERTY(int batteryPercent READ batteryPercent NOTIFY statusChanged)
     Q_PROPERTY(bool batteryCharging READ batteryCharging NOTIFY statusChanged)
+    Q_PROPERTY(bool batteryDischarging READ batteryDischarging NOTIFY statusChanged)
+    Q_PROPERTY(bool acOnline READ acOnline NOTIFY statusChanged)
+    Q_PROPERTY(QString batteryIcon READ batteryIcon NOTIFY statusChanged)
     Q_PROPERTY(QString batteryText READ batteryText NOTIFY statusChanged)
     Q_PROPERTY(bool mediaAvailable READ mediaAvailable NOTIFY statusChanged)
     Q_PROPERTY(bool mediaPlaying READ mediaPlaying NOTIFY statusChanged)
@@ -200,17 +212,28 @@ public:
     bool wifiAvailable() const { return wifi_available_; }
     bool wifiEnabled() const { return wifi_enabled_; }
     QString wifiSsid() const { return wifi_ssid_; }
+    bool wiredConnected() const { return wired_connected_; }
+    QString wiredLabel() const { return wired_label_; }
+    QString networkIcon() const;
+    QString networkTitle() const;
+    QString networkSubtitle() const;
+    bool networkActive() const;
     bool bluetoothAvailable() const { return bt_available_; }
     bool bluetoothEnabled() const { return bt_enabled_; }
     QString bluetoothSubtitle() const { return bt_subtitle_; }
     bool audioAvailable() const { return audio_available_; }
     double volumeLevel() const { return volume_level_; }
     bool audioMuted() const { return audio_muted_; }
+    QString volumeIcon() const;
+    QString audioDeviceName() const { return audio_device_name_; }
     bool brightnessAvailable() const { return brightness_available_; }
     double brightnessLevel() const { return brightness_level_; }
     bool batteryAvailable() const { return battery_available_; }
     int batteryPercent() const { return battery_percent_; }
     bool batteryCharging() const { return battery_charging_; }
+    bool batteryDischarging() const { return battery_discharging_; }
+    bool acOnline() const { return ac_online_; }
+    QString batteryIcon() const;
     QString batteryText() const { return battery_text_; }
     bool mediaAvailable() const { return media_available_; }
     bool mediaPlaying() const { return media_playing_; }
@@ -237,8 +260,10 @@ public:
     Q_INVOKABLE void closeWindow(const QString& windowId);
 
     Q_INVOKABLE void toggleWifi();
+    Q_INVOKABLE void handleNetworkTileClick();
     Q_INVOKABLE void toggleBluetooth();
     Q_INVOKABLE void setVolume(double level01);
+    Q_INVOKABLE void toggleMute();
     Q_INVOKABLE void setBrightness(double level01);
     Q_INVOKABLE void mediaPrev();
     Q_INVOKABLE void mediaPlayPause();
@@ -265,6 +290,7 @@ signals:
 private:
     void updateClock();
     void refreshHardwareStatus();
+    void syncFromDesktopServices();
     void pollOpenWindows();
     void sendWindowCommand(const QString& verb, const QString& windowId);
     void loadUsers();
@@ -295,21 +321,28 @@ private:
     QString lock_date_text_;
     QString lock_time_text_;
 
+    finn::sys::FinnDesktopServices services_;
+
     bool wifi_available_ = false;
     bool wifi_enabled_ = false;
     QString wifi_ssid_ = QStringLiteral("Unavailable");
+    bool wired_connected_ = false;
+    QString wired_label_;
     bool bt_available_ = false;
     bool bt_enabled_ = false;
     QString bt_subtitle_ = QStringLiteral("Unavailable");
     bool audio_available_ = false;
     double volume_level_ = 0.0;
     bool audio_muted_ = false;
+    QString audio_device_name_;
     bool brightness_available_ = false;
     double brightness_level_ = 0.0;
     bool battery_available_ = false;
     int battery_percent_ = 0;
     bool battery_charging_ = false;
-    QString battery_text_ = QStringLiteral("No battery");
+    bool battery_discharging_ = false;
+    bool ac_online_ = true;
+    QString battery_text_ = QStringLiteral("Plugged in");
     bool media_available_ = false;
     bool media_playing_ = false;
     QString media_title_ = QStringLiteral("No media playing");

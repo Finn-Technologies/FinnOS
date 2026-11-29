@@ -17,11 +17,19 @@ class QTimer;
 
 namespace finn::sys {
 
+struct AudioSink {
+    int id = -1;
+    QString name;
+    bool is_default = false;
+};
+
 struct AudioState {
     bool available = false;
     bool muted = false;
     int volume_percent = 0;
+    int default_sink_id = -1;
     QString sink_name;
+    QVector<AudioSink> sinks;
 };
 
 struct WifiNetwork {
@@ -63,6 +71,7 @@ struct MediaState {
     QString player_identity;
     QString title;
     QString artist;
+    double progress = 0.0;
 };
 
 class FinnDesktopServices final : public QObject {
@@ -88,7 +97,9 @@ public slots:
     void refreshMedia();
 
     void setVolumePercent(int percent);
+    void setMuted(bool muted);
     void toggleMute();
+    void setDefaultAudioSink(int sinkId);
     void setBrightnessPercent(int percent);
     void setWifiEnabled(bool enabled);
     void connectWifi(const QString& ssid, const QString& password = {});
@@ -109,6 +120,9 @@ private:
                   const QStringList& args,
                   std::function<void(int exit_code, const QString& out)> on_done);
 
+    void flushPendingVolume();
+    void flushPendingBrightness();
+
     AudioState audio_;
     BacklightInfo backlight_;
     BatteryInfo battery_;
@@ -117,6 +131,10 @@ private:
     MediaState media_;
 
     QTimer* poll_timer_ = nullptr;
+    QTimer* volume_debounce_ = nullptr;
+    QTimer* brightness_debounce_ = nullptr;
+    int pending_volume_ = -1;
+    int pending_brightness_ = -1;
     QStringList in_flight_;
 };
 

@@ -73,16 +73,21 @@ def _load_cache(state_dir: str) -> dict:
 
 
 def _save_cache(state_dir: str, data: dict) -> None:
-    os.makedirs(state_dir, mode=0o755, exist_ok=True)
-    p = os.path.join(state_dir, "status_cache.json")
-    tmp = p + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, sort_keys=True)
-        f.write("\n")
-        f.flush()
-        os.fsync(f.fileno())
-    os.chmod(tmp, 0o644)
-    os.replace(tmp, p)
+    try:
+        os.makedirs(state_dir, mode=0o755, exist_ok=True)
+        p = os.path.join(state_dir, "status_cache.json")
+        tmp = p + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, sort_keys=True)
+            f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, p)
+    except PermissionError:
+        # Read-only status/check runs invoked by the unprivileged desktop user
+        # must still return their result even when /var/lib/finn/ota is root-owned.
+        return
 
 
 def _status_payload(

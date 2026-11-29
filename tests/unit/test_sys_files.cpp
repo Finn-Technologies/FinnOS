@@ -92,13 +92,23 @@ bool test_math_eval() {
 bool test_honest_sysfs_readers() {
     const TempDir empty_sys;
     CHECK(!finn::sys::read_backlight(empty_sys.dir_str()).available);
-    CHECK(!finn::sys::read_battery(empty_sys.dir_str()).available);
+    const auto empty_bat = finn::sys::read_battery(empty_sys.dir_str());
+    CHECK(!empty_bat.available);
+    CHECK(empty_bat.ac_online);
+    CHECK(empty_bat.status_text == "Plugged in");
 
     const TempDir real_sys;
+    // Firmware backlight vs raw GPU backlight: read_backlight must prefer raw.
+    real_sys.write("acpi_video0/brightness", "5\n");
+    real_sys.write("acpi_video0/max_brightness", "10\n");
+    real_sys.write("acpi_video0/type", "firmware\n");
+    real_sys.write("intel_backlight/actual_brightness", "400\n");
     real_sys.write("intel_backlight/brightness", "400\n");
     real_sys.write("intel_backlight/max_brightness", "800\n");
+    real_sys.write("intel_backlight/type", "raw\n");
     const auto bl = finn::sys::read_backlight(real_sys.dir_str());
     CHECK(bl.available);
+    CHECK(bl.device == "intel_backlight");
     CHECK(bl.percent == 50);
 
     real_sys.write("BAT0/type", "Battery\n");
@@ -108,6 +118,8 @@ bool test_honest_sysfs_readers() {
     CHECK(bat.available);
     CHECK(bat.capacity_percent == 84);
     CHECK(!bat.charging);
+    CHECK(bat.discharging);
+    CHECK(bat.state == "Discharging");
     return true;
 }
 

@@ -1,12 +1,42 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+<svg width="256" height="256" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <g clip-path="url(#clip_term)">
+    <path d="M0 25.6C0 16.64 0 12.16 1.744 8.736C3.278 5.725 5.725 3.278 8.736 1.744C12.16 0 16.64 0 25.6 0H38.4C47.36 0 51.84 0 55.264 1.744C58.275 3.278 60.722 5.725 62.256 8.736C64 12.16 64 16.64 64 25.6V38.4C64 47.36 64 51.84 62.256 55.264C60.722 58.275 58.275 60.722 55.264 62.256C51.84 64 47.36 64 38.4 64H25.6C16.64 64 12.16 64 8.736 62.256C5.725 60.722 3.278 58.275 1.744 55.264C0 51.84 0 47.36 0 38.4V25.6Z" fill="url(#bg_term)"/>
+    <path d="M0 25.6C0 16.64 0 12.16 1.744 8.736C3.278 5.725 5.725 3.278 8.736 1.744C12.16 0 16.64 0 25.6 0H38.4C47.36 0 51.84 0 55.264 1.744C58.275 3.278 60.722 5.725 62.256 8.736C64 12.16 64 16.64 64 25.6V38.4C64 47.36 64 51.84 62.256 55.264C60.722 58.275 58.275 60.722 55.264 62.256C51.84 64 47.36 64 38.4 64H25.6C16.64 64 12.16 64 8.736 62.256C5.725 60.722 3.278 58.275 1.744 55.264C0 51.84 0 47.36 0 38.4V25.6Z" fill="url(#sheen_term)" fill-opacity="0.22"/>
+    <rect x="4.5" y="4.5" width="55" height="55" rx="11.8" fill="url(#term_screen)" stroke="#0B0E14" stroke-width="1"/>
+    <rect x="5.5" y="5.5" width="53" height="53" rx="10.8" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="1"/>
+    <g filter="url(#shs_term)" opacity="0.5">
+      <path d="M16.5 21.5L26 29.5L16.5 37.5" stroke="#000000" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="29.5" y="34.5" width="13" height="4.2" rx="2.1" fill="#000000"/>
+    </g>
+    <path d="M16.5 20.5L26 28.5L16.5 36.5" stroke="url(#term_fg)" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="29.5" y="33.5" width="13" height="4" rx="2" fill="url(#term_fg)"/>
+  </g>
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#2B3240"/>
-      <stop offset="100%" stop-color="#12161F"/>
+    <clipPath id="clip_term">
+      <path d="M0 25.6C0 16.64 0 12.16 1.744 8.736C3.278 5.725 5.725 3.278 8.736 1.744C12.16 0 16.64 0 25.6 0H38.4C47.36 0 51.84 0 55.264 1.744C58.275 3.278 60.722 5.725 62.256 8.736C64 12.16 64 16.64 64 25.6V38.4C64 47.36 64 51.84 62.256 55.264C60.722 58.275 58.275 60.722 55.264 62.256C51.84 64 47.36 64 38.4 64H25.6C16.64 64 12.16 64 8.736 62.256C5.725 60.722 3.278 58.275 1.744 55.264C0 51.84 0 47.36 0 38.4V25.6Z"/>
+    </clipPath>
+    <linearGradient id="sheen_term" x1="32" y1="0" x2="32" y2="26" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="sh_term" x="-10" y="-6" width="84" height="84" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="3.2"/>
+    </filter>
+    <filter id="shs_term" x="-8" y="-4" width="80" height="80" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="1.8"/>
+    </filter>
+    <linearGradient id="bg_term" x1="32" y1="0" x2="32" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E6EAF0"/>
+      <stop offset="50%" stop-color="#B9C1CE"/>
+      <stop offset="100%" stop-color="#8A94A6"/>
+    </linearGradient>
+    <linearGradient id="term_screen" x1="32" y1="4.5" x2="32" y2="59.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#272C36"/>
+      <stop offset="100%" stop-color="#101319"/>
+    </linearGradient>
+    <linearGradient id="term_fg" x1="18" y1="20" x2="36" y2="42" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#CBD5E1"/>
     </linearGradient>
   </defs>
-  <rect x="0" y="0" width="64" height="64" rx="16" ry="16" fill="url(#bg)"/>
-  <rect x="14" y="16" width="36" height="32" rx="8" ry="8" fill="#FFFFFF" fill-opacity="0.12"/>
-  <path d="M21.5 25.5L29 32L21.5 38.5" fill="none" stroke="#34D399" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
-  <line x1="33" y1="38.5" x2="42.5" y2="38.5" stroke="#FFFFFF" stroke-width="4.2" stroke-linecap="round"/>
 </svg>

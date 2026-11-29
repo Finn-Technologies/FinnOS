@@ -88,18 +88,22 @@ FinnQmlApp::FinnQmlApp(int& argc, char** argv,
     QGuiApplication::setOrganizationName(QStringLiteral("FinnOS"));
     QGuiApplication::setDesktopFileName(app_id);
 
-    // Load Fixel Display font family from local repo assets or /usr/share/fonts/OTF
-    const QStringList font_dirs = {
-        QDir::currentPath() + QStringLiteral("/assets/fonts/FixelDisplay"),
-        QCoreApplication::applicationDirPath() + QStringLiteral("/../assets/fonts/FixelDisplay"),
-        QCoreApplication::applicationDirPath() + QStringLiteral("/../../assets/fonts/FixelDisplay"),
-        QStringLiteral("/usr/share/fonts/OTF"),
-    };
-    for (const QString& fd : font_dirs) {
-        const QDir dir(fd);
-        if (!dir.exists()) continue;
-        for (const QString& otf : dir.entryList({QStringLiteral("*.otf")}, QDir::Files)) {
-            QFontDatabase::addApplicationFont(dir.filePath(otf));
+    // Load Fixel Display font family only if fontconfig / platformtheme has not already provided it
+    if (!QFontDatabase::families().contains(QStringLiteral("Fixel Display"), Qt::CaseInsensitive)) {
+        const QStringList font_dirs = {
+            QDir::currentPath() + QStringLiteral("/assets/fonts/FixelDisplay"),
+            QCoreApplication::applicationDirPath() + QStringLiteral("/../assets/fonts/FixelDisplay"),
+            QCoreApplication::applicationDirPath() + QStringLiteral("/../../assets/fonts/FixelDisplay"),
+            QStringLiteral("/usr/share/fonts/OTF"),
+        };
+        for (const QString& fd : font_dirs) {
+            const QDir dir(fd);
+            if (!dir.exists()) continue;
+            const QStringList otfs = dir.entryList({QStringLiteral("FixelDisplay*.otf")}, QDir::Files);
+            for (const QString& otf : otfs) {
+                QFontDatabase::addApplicationFont(dir.filePath(otf));
+            }
+            if (!otfs.isEmpty()) break;
         }
     }
     QGuiApplication::setFont(finn::ui::finn_font(12.0));

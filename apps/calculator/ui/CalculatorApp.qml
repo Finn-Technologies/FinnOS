@@ -1,13 +1,13 @@
 import QtQuick
 import FinnUI 1.0
 
-// Finn Calculator — KCalc-grade Standard & Scientific calculator with frosted
+// Calculator — KCalc-grade Standard & Scientific calculator with frosted
 // sidebar mode switcher, memory register, keyboard entry, and expression history.
 FinnApplicationWindow {
     id: win
     width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 680
     height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 540
-    appTitle: "Finn Calculator"
+    appTitle: "Calculator"
     pageTitle: activeNavId === "scientific" ? "Scientific" : (activeNavId === "history" ? "History" : "Standard")
     activeNavId: "standard"
     showSidebarSearch: false

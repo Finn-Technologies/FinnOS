@@ -21,7 +21,7 @@ int main(int argc, char** argv) {
 
     finn::ui::qml::FinnQmlApp app(argc, argv,
                                   QStringLiteral("finn-viewer"),
-                                  QStringLiteral("Finn Viewer"),
+                                  QStringLiteral("Viewer"),
                                   QStringLiteral("1.0.0"));
 
     auto* ctrl = new finn::apps::ViewerController(&app.engine());

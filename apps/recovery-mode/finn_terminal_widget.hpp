@@ -1,5 +1,5 @@
 // Native POSIX PTY + VT100/ANSI QWidget terminal renderer for recovery-mode.
-// Reuses the Finn Terminal PTY/VT100 architecture (apps/terminal/terminal_view.*)
+// Reuses the Terminal PTY/VT100 architecture (apps/terminal/terminal_view.*)
 // as a pure Qt6::Widgets surface so it works identically on linuxfb, eglfs,
 // Wayland, and offscreen without QML/OpenGL dependencies.
 
@@ -112,7 +112,7 @@ private:
     int alt_saved_y_ = 0;
     QVector<QVector<Cell>> scrollback_;
     int scroll_offset_ = 0;
-    QString title_ = QStringLiteral("Finn Terminal");
+    QString title_ = QStringLiteral("Terminal");
 };
 
 }  // namespace finn::recovery

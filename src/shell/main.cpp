@@ -53,7 +53,7 @@ int main(int argc, char** argv) {
     // Seed sample notifications when explicitly requested for visual verification.
     if (qEnvironmentVariableIntValue("FINN_DEMO_NOTIFICATIONS") == 1) {
         corona->notificationModel()->push(
-            QStringLiteral("Finn Files"), 0, QStringLiteral("files"),
+            QStringLiteral("Files"), 0, QStringLiteral("files"),
             QStringLiteral("Transfer complete"),
             QStringLiteral("Copied 14 items to Documents."), 0);
         corona->notificationModel()->push(
@@ -61,7 +61,7 @@ int main(int argc, char** argv) {
             QStringLiteral("FinnOS 1.0 Ready"),
             QStringLiteral("System update verified and staged."), 0);
         corona->notificationModel()->push(
-            QStringLiteral("Finn Notes"), 0, QStringLiteral("notes"),
+            QStringLiteral("Notes"), 0, QStringLiteral("notes"),
             QStringLiteral("Saved workspace"),
             QStringLiteral("Design notes synced locally."), 0);
     }

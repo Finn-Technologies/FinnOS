@@ -1,14 +1,14 @@
 import QtQuick
 import FinnUI 1.0
 
-// Finn Files — Settings-consistent FinnUI file manager with flat-edge Liquid Glass
+// Files — Settings-consistent FinnUI file manager with flat-edge Liquid Glass
 // sidebar, WindowControls-aligned top toolbar (y=6, h=28, r=6), Hugeicons filled
 // folders (empty vs non-empty), custom folder colors & emblems via Properties.
 FinnApplicationWindow {
     id: win
     width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 980
     height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 620
-    appTitle: "Finn Files"
+    appTitle: "Files"
     pageTitle: ""
     activeNavId: "home"
     mobileDetailOpen: true

@@ -81,6 +81,11 @@ void CompositorBackdropItem::geometryChange(const QRectF& newGeometry,
                                             const QRectF& oldGeometry) {
     QQuickPaintedItem::geometryChange(newGeometry, oldGeometry);
     if (newGeometry.size() != oldGeometry.size()) {
+        // Backing a frosted blur at half resolution cuts CPU rasterization and
+        // GPU texture upload bandwidth by 4x with zero visible softness loss.
+        const int tw = std::max(2, static_cast<int>(std::lround(newGeometry.width() * 0.5)));
+        const int th = std::max(2, static_cast<int>(std::lround(newGeometry.height() * 0.5)));
+        setTextureSize(QSize(tw, th));
         update();
     }
 }
@@ -101,17 +106,23 @@ void CompositorBackdropItem::paint(QPainter* p) {
     const QRectF body(0.0, 0.0, w, h);
     const QPainterPath outer_path = rounded_backdrop_path(body, radius_);
 
-    // Render continuous SDF Liquid Glass refraction at half resolution for fast real-time compositing
-    const int rw = std::max(2, static_cast<int>(std::lround(w * 0.5)));
-    const int rh = std::max(2, static_cast<int>(std::lround(h * 0.5)));
-    const QImage refracted = finn::glass::render_liquid_glass(
-        blur, QRectF(0.0, 0.0, blur.width(), blur.height()),
-        rw, rh, radius_ * 0.5, srv->darkTheme());
-
+    // Draw the pre-blurred backdrop directly for large app windows; keep
+    // quarter-res SDF liquid-glass refraction only on compact shell pills so
+    // integrated GPUs and dual-core CPUs stay at full 60 fps.
+    const bool use_liquid_glass = (window_id_ == 0 && w * h <= 420.0 * 140.0);
     p->save();
     p->setClipPath(outer_path);
-    if (!refracted.isNull()) {
-        p->drawImage(body, refracted);
+    if (use_liquid_glass) {
+        const int rw = std::max(2, static_cast<int>(std::lround(w * 0.35)));
+        const int rh = std::max(2, static_cast<int>(std::lround(h * 0.35)));
+        const QImage refracted = finn::glass::render_liquid_glass(
+            blur, QRectF(0.0, 0.0, blur.width(), blur.height()),
+            rw, rh, radius_ * 0.35, srv->darkTheme());
+        if (!refracted.isNull()) {
+            p->drawImage(body, refracted);
+        } else {
+            p->drawImage(body, blur, QRectF(0.0, 0.0, blur.width(), blur.height()));
+        }
     } else {
         p->drawImage(body, blur, QRectF(0.0, 0.0, blur.width(), blur.height()));
     }

@@ -22,7 +22,7 @@ int main(int argc, char** argv) {
 
     finn::ui::qml::FinnQmlApp app(argc, argv,
                                   QStringLiteral("finn-files"),
-                                  QStringLiteral("Finn Files"),
+                                  QStringLiteral("Files"),
                                   QStringLiteral("1.0.0"));
 
     auto* ctrl = new finn::apps::FilesController(&app.engine());

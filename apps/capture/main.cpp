@@ -17,7 +17,7 @@ int main(int argc, char** argv) {
 
     finn::ui::qml::FinnQmlApp app(argc, argv,
                                   QStringLiteral("finn-capture"),
-                                  QStringLiteral("Finn Capture"),
+                                  QStringLiteral("Capture"),
                                   QStringLiteral("1.0.0"));
 
     auto* ctrl = new finn::apps::CaptureController(&app.engine());

@@ -1,8 +1,8 @@
 [Unit]
 Description=FinnOS Shell (finn-shell)
 Documentation=man:finn-shell(1)
-After=finn-comp.service finn-session.service
-Wants=finn-comp.service finn-session.service
+After=finn-comp.service finn-session.service user@1000.service
+Wants=finn-comp.service finn-session.service user@1000.service
 OnFailure=finn-failure.service
 
 [Service]

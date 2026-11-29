@@ -78,7 +78,9 @@ noto-fonts-emoji
 # named; a machine that has one can add it.
 pipewire
 pipewire-pulse
+pipewire-alsa
 wireplumber
+brightnessctl
 bluez
 bluez-utils
 

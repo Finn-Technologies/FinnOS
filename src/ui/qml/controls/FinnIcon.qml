@@ -20,10 +20,10 @@ Item {
             ? root.fallbackName
             : root.name
         source: root.name.length > 0
-            ? FinnTheme.iconUrl(root.name, root.monochrome ? root.tint : "#00000000", Math.max(16, Math.round(root.size * 2)))
+            ? FinnTheme.iconUrl(root.name, root.monochrome ? root.tint : "#00000000", Math.min(512, Math.max(64, Math.round(root.size * 4))))
             : ""
-        sourceSize.width: Math.max(16, Math.round(root.size * 2))
-        sourceSize.height: Math.max(16, Math.round(root.size * 2))
+        sourceSize.width: Math.min(512, Math.max(64, Math.round(root.size * 4)))
+        sourceSize.height: Math.min(512, Math.max(64, Math.round(root.size * 4)))
         fillMode: Image.PreserveAspectFit
         smooth: true
         mipmap: true
@@ -35,10 +35,10 @@ Item {
         anchors.fill: parent
         visible: img.status === Image.Error && root.fallbackName.length > 0
         source: (img.status === Image.Error && root.fallbackName.length > 0)
-            ? FinnTheme.iconUrl(root.fallbackName, root.monochrome ? root.tint : "#00000000", Math.max(16, Math.round(root.size * 2)))
+            ? FinnTheme.iconUrl(root.fallbackName, root.monochrome ? root.tint : "#00000000", Math.min(512, Math.max(64, Math.round(root.size * 4))))
             : ""
-        sourceSize.width: Math.max(16, Math.round(root.size * 2))
-        sourceSize.height: Math.max(16, Math.round(root.size * 2))
+        sourceSize.width: Math.min(512, Math.max(64, Math.round(root.size * 4)))
+        sourceSize.height: Math.min(512, Math.max(64, Math.round(root.size * 4)))
         fillMode: Image.PreserveAspectFit
         smooth: true
         mipmap: true

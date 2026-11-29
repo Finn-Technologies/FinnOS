@@ -1,13 +1,34 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none">
+<svg width="256" height="256" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <g clip-path="url(#clip_lxapp)">
+    <path d="M0 25.6C0 16.64 0 12.16 1.744 8.736C3.278 5.725 5.725 3.278 8.736 1.744C12.16 0 16.64 0 25.6 0H38.4C47.36 0 51.84 0 55.264 1.744C58.275 3.278 60.722 5.725 62.256 8.736C64 12.16 64 16.64 64 25.6V38.4C64 47.36 64 51.84 62.256 55.264C60.722 58.275 58.275 60.722 55.264 62.256C51.84 64 47.36 64 38.4 64H25.6C16.64 64 12.16 64 8.736 62.256C5.725 60.722 3.278 58.275 1.744 55.264C0 51.84 0 47.36 0 38.4V25.6Z" fill="url(#bg_lxapp)"/>
+    <g filter="url(#sh_lxapp)" opacity="0.24">
+      <rect x="10" y="16" width="44" height="36" rx="7.5" fill="#1E293B"/>
+    </g>
+    <rect x="10" y="14" width="44" height="36" rx="7.5" fill="#FFFFFF"/>
+    <path d="M10 21.5C10 17.4 13.4 14 17.5 14H46.5C50.6 14 54 17.4 54 21.5V24H10V21.5Z" fill="#E2E8F0"/>
+    <circle cx="16.5" cy="19" r="2" fill="#FF5F56"/>
+    <circle cx="22.8" cy="19" r="2" fill="#FFBD2E"/>
+    <circle cx="29.1" cy="19" r="2" fill="#27C93F"/>
+    <rect x="16" y="30.5" width="18" height="3.2" rx="1.6" fill="#007AFF" fill-opacity="0.45"/>
+    <rect x="16" y="37.5" width="28" height="3.2" rx="1.6" fill="#94A3B8" fill-opacity="0.45"/>
+  </g>
   <defs>
-    <linearGradient id="lx_bg" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#64748B"/>
-      <stop offset="100%" stop-color="#334155"/>
+    <clipPath id="clip_lxapp">
+      <path d="M0 25.6C0 16.64 0 12.16 1.744 8.736C3.278 5.725 5.725 3.278 8.736 1.744C12.16 0 16.64 0 25.6 0H38.4C47.36 0 51.84 0 55.264 1.744C58.275 3.278 60.722 5.725 62.256 8.736C64 12.16 64 16.64 64 25.6V38.4C64 47.36 64 51.84 62.256 55.264C60.722 58.275 58.275 60.722 55.264 62.256C51.84 64 47.36 64 38.4 64H25.6C16.64 64 12.16 64 8.736 62.256C5.725 60.722 3.278 58.275 1.744 55.264C0 51.84 0 47.36 0 38.4V25.6Z"/>
+    </clipPath>
+    <linearGradient id="sheen_lxapp" x1="32" y1="0" x2="32" y2="26" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="sh_lxapp" x="-10" y="-6" width="84" height="84" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="3.2"/>
+    </filter>
+    <filter id="shs_lxapp" x="-8" y="-4" width="80" height="80" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="1.8"/>
+    </filter>
+    <linearGradient id="bg_lxapp" x1="32" y1="0" x2="32" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F2F5FA"/>
+      <stop offset="100%" stop-color="#D5DCE8"/>
     </linearGradient>
   </defs>
-  <rect width="32" height="32" rx="8" fill="url(#lx_bg)"/>
-  <rect x="7" y="8" width="18" height="16" rx="3" stroke="#FFFFFF" stroke-width="1.8"/>
-  <path d="M7 12.5H25" stroke="#FFFFFF" stroke-width="1.6"/>
-  <circle cx="10.2" cy="10.2" r="0.9" fill="#FFFFFF"/>
-  <circle cx="13" cy="10.2" r="0.9" fill="#FFFFFF"/>
 </svg>

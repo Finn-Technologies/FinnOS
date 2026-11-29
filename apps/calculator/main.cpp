@@ -16,7 +16,7 @@ int main(int argc, char** argv) {
 
     finn::ui::qml::FinnQmlApp app(argc, argv,
                                   QStringLiteral("finn-calculator"),
-                                  QStringLiteral("Finn Calculator"),
+                                  QStringLiteral("Calculator"),
                                   QStringLiteral("1.0.0"));
 
     if (!app.load(QUrl(QStringLiteral("qrc:/qt/qml/FinnCalculator/CalculatorApp.qml")))) {

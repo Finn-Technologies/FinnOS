@@ -8,7 +8,9 @@ on:
         type: boolean
         default: false
   push:
-    tags: ['v*']
+    tags:
+      - 'v*'
+      - '!v0.0.1[A-E]'
 
 # The ISO is the thing the USB stick is written from, so a tag publishes
 # it to the same GitHub Release the runtime package goes to. The OTA

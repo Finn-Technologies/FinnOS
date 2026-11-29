@@ -21,7 +21,7 @@ int main(int argc, char** argv) {
 
     finn::ui::qml::FinnQmlApp app(argc, argv,
                                   QStringLiteral("finn-archive"),
-                                  QStringLiteral("Finn Archive"),
+                                  QStringLiteral("Archive"),
                                   QStringLiteral("1.0.0"));
 
     auto* ctrl = new finn::apps::ArchiveController(&app.engine());

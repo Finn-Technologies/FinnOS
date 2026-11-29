@@ -15,7 +15,8 @@ Column {
     width: 350
     visible: openSpring.value > 0.01
     opacity: Math.max(0.0, Math.min(1.0, openSpring.value))
-    transform: Translate { y: (1.0 - openSpring.value) * -10 }
+    transform: Translate { y: (1.0 - openSpring.value) * -6 }
+    scale: 0.988 + 0.012 * openSpring.value
 
     FinnSpring {
         id: openSpring

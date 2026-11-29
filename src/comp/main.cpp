@@ -3,6 +3,9 @@
 #include "comp/server.hpp"
 #include "ui/qml/finn_qml_app.hpp"
 
+#include <QCursor>
+#include <QFileInfo>
+#include <QGuiApplication>
 #include <QQuickWindow>
 #include <QString>
 #include <QUrl>
@@ -10,6 +13,16 @@
 #include <cstring>
 
 int main(int argc, char** argv) {
+    // Wire persisted KMS display mode (resolution + refresh rate) written by
+    // finn-display into Qt's eglfs_kms backend before QGuiApplication starts.
+    if (qEnvironmentVariableIsEmpty("QT_QPA_EGLFS_KMS_CONFIG") &&
+        QFileInfo::exists(QStringLiteral("/etc/finn/kms.json"))) {
+        qputenv("QT_QPA_EGLFS_KMS_CONFIG", "/etc/finn/kms.json");
+    }
+    // Always disable Qt's built-in QPA cursor (both eglfs and linuxfb) so the
+    // compositor-rendered Figma morphing pointer is the single cursor on screen.
+    qputenv("QT_QPA_EGLFS_HIDECURSOR", "1");
+    qputenv("QT_QPA_FB_HIDECURSOR", "1");
     bool preview_mode = false;
     QString socket_override;
     for (int i = 1; i < argc; ++i) {
@@ -37,6 +50,7 @@ int main(int argc, char** argv) {
                                   QStringLiteral("finn-comp"),
                                   QStringLiteral("FinnOS Compositor"),
                                   QStringLiteral("1.0.0"));
+    QGuiApplication::setOverrideCursor(Qt::BlankCursor);
 
     auto* server = new finn::comp::CompositorServer(&app.engine());
     if (!server->start(&app.engine(), socket_override, preview_mode)) {

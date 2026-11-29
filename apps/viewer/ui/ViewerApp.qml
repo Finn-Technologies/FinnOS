@@ -1,13 +1,13 @@
 import QtQuick
 import FinnUI 1.0
 
-// Finn Viewer — Cohesive FinnOS split-pane with real-time frosted sidebar,
+// Viewer — Cohesive FinnOS split-pane with real-time frosted sidebar,
 // spacious gallery lightbox canvas, floating glass controls, and image inspector.
 FinnApplicationWindow {
     id: win
     width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 940
     height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 590
-    appTitle: "Finn Viewer"
+    appTitle: "Viewer"
     pageTitle: activeNavId === "gallery"
         ? (ViewerCtrl.currentName.length > 0 ? ViewerCtrl.currentName : "Gallery")
         : "Image Details"
@@ -106,7 +106,7 @@ FinnApplicationWindow {
                 anchors.fill: parent
                 iconName: "image"
                 headline: "No images found"
-                description: "Open an image or folder to inspect it in Finn Viewer."
+                description: "Open an image or folder to inspect it in Viewer."
             }
 
             // Floating Glass Controls Pill at Bottom Center

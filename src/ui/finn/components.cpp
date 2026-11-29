@@ -413,7 +413,7 @@ void FinnCard::paintEvent(QPaintEvent*) {
     const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
 
     QColor bg = t.tile;
-    QColor border = t.hair;
+    QColor border = t.dark ? QColor(255, 255, 255, 20) : QColor(0, 0, 0, 13);
     if (selected_) {
         bg = t.tile_on;
         border = t.accent;
@@ -425,16 +425,9 @@ void FinnCard::paintEvent(QPaintEvent*) {
     }
 
     p.setBrush(bg);
-    p.setPen(QPen(border, selected_ ? 1.4 : 1.0));
+    p.setPen(QPen(border, selected_ ? 1.0 : 0.5));
     p.drawPath(finn_rounded_path(r, radius_));
 
-    if (!selected_) {
-        p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(token_fill_alpha(t.dark ? 10 : 140), 1.0));
-        p.drawRoundedRect(r.adjusted(1.0, 1.0, -1.0, -1.0),
-                          std::max(1.0, radius_ - 1.0),
-                          std::max(1.0, radius_ - 1.0));
-    }
     if (clickable_) draw_focus_ring(p, this, radius_, t);
 }
 
@@ -549,7 +542,7 @@ void FinnLabel::applyTypographyAndColor() {
         // Figma 20:64: 16px page header, 14px values, 11-12px meta. Hierarchy
         // comes from size and ink, not from a heavier cut of the face.
         case Role::TitleLarge:
-            setFont(finn_font_px(18, QFont::Medium));
+            setFont(finn_font_px(18, QFont::Normal));
             break;
         case Role::Title:
             // Figma 20:64 / 21:118: 16 px Regular. Selection and hierarchy
@@ -557,7 +550,7 @@ void FinnLabel::applyTypographyAndColor() {
             setFont(finn_font_px(16, QFont::Normal));
             break;
         case Role::Headline:
-            setFont(finn_font_px(14, QFont::Medium));
+            setFont(finn_font_px(14, QFont::Normal));
             break;
         case Role::Body:
             setFont(finn_font_px(14, QFont::Normal));
@@ -940,8 +933,8 @@ FinnToggle::FinnToggle(bool checked, QWidget* parent)
 }
 
 QSize FinnToggle::sizeHint() const {
-    const int h = touch_target_height(22, resolve_form_factor());
-    return QSize(std::max(38, h), h);
+    const int h = touch_target_height(18, resolve_form_factor());
+    return QSize(std::max(30, h), h);
 }
 
 void FinnToggle::nextCheckState() {
@@ -964,8 +957,8 @@ void FinnToggle::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
 
-    const QRectF pill_r(std::max(0.0, (width() - 38.0) * 0.5),
-                        std::max(0.0, (height() - 22.0) * 0.5), 38.0, 22.0);
+    const QRectF pill_r(std::max(0.0, (width() - 30.0) * 0.5),
+                        std::max(0.0, (height() - 18.0) * 0.5), 30.0, 18.0);
     const QRectF track_r = pill_r.adjusted(1.0, 1.0, -1.0, -1.0);
     QColor off_col = t.track;
     QColor on_col = isEnabled() ? t.accent : t.mute;
@@ -1784,10 +1777,10 @@ void FinnStatCard::paintEvent(QPaintEvent*) {
 
     const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
     p.setBrush(t.tile);
-    p.setPen(QPen(t.hair, 1.0));
-    p.drawPath(finn_rounded_path(r, kRadiusMd));
+    p.setPen(QPen(t.dark ? QColor(255, 255, 255, 20) : QColor(0, 0, 0, 13), 0.5));
+    p.drawPath(finn_rounded_path(r, kRadiusSm));
 
-    const QColor muted_half = t.dim;
+    const QColor muted_half = t.mute;
 
     QFont cap_font = finn_font(9.5, QFont::Normal);
     cap_font.setPixelSize(12);
@@ -1867,8 +1860,8 @@ void FinnHeroCard::paintEvent(QPaintEvent*) {
     // The identity card is the one tinted surface on the screen. Keep the tint
     // solid: a white-to-green gradient made the chrome look like a landing page.
     p.setBrush(t.hero_tint);
-    p.setPen(QPen(t.hair, 1.0));
-    p.drawPath(finn_rounded_path(r, kRadiusMd));
+    p.setPen(QPen(t.dark ? QColor(255, 255, 255, 20) : QColor(0, 0, 0, 13), 0.5));
+    p.drawPath(finn_rounded_path(r, kRadiusSm));
 
     QFont f = finn_font(12.0, QFont::Normal);
     f.setPixelSize(16);
@@ -2003,22 +1996,23 @@ void FinnNavRail::setCurrentId(const QString& id) {
 FinnSettingRow::FinnSettingRow(const QString& title, const QString& subtitle,
                                const QString& icon_name, QWidget* trailing,
                                QWidget* parent)
-    : FinnCard(kRadiusMd, false, parent) {
+    : FinnCard(kRadiusSm, false, parent) {
     row_layout_ = new QHBoxLayout(this);
-    row_layout_->setContentsMargins(14, 12, 14, 12);
-    row_layout_->setSpacing(12);
+    row_layout_->setContentsMargins(10, 8, 10, 8);
+    row_layout_->setSpacing(10);
 
-    icon_box_ = new DynamicIconWidget(icon_name, 30, 16, true, false, this);
+    icon_box_ = new DynamicIconWidget(icon_name, 26, 15, true, false, this);
+    icon_box_->setVisible(!icon_name.isEmpty());
     row_layout_->addWidget(icon_box_, 0, Qt::AlignVCenter);
     setAccessibleName(title);
     if (!subtitle.isEmpty()) setAccessibleDescription(subtitle);
 
     auto* text_col = new QVBoxLayout();
     text_col->setContentsMargins(0, 0, 0, 0);
-    text_col->setSpacing(2);
-    auto* title_lbl = new FinnLabel(title, FinnLabel::Role::Body,
+    text_col->setSpacing(1);
+    auto* title_lbl = new FinnLabel(title, FinnLabel::Role::Caption,
                                     FinnLabel::Tone::Ink, this);
-    title_lbl->setFont(finn_font(10.5, QFont::Medium));
+    title_lbl->setFont(finn_font_px(12, QFont::Normal));
     // A long title with trailing controls (guest-tools rows) must be able to
     // wrap and shrink, otherwise it steals the controls' width.
     title_lbl->setWordWrap(true);
@@ -2073,8 +2067,8 @@ void FinnSettingRow::setIconBadgeColor(const QColor& color) {
 
 FinnBadge::FinnBadge(const QString& text, Tone tone, QWidget* parent)
     : QWidget(parent), text_(text), tone_(tone) {
-    setFont(finn_font(8.8, QFont::DemiBold));
-    setFixedHeight(22);
+    setFont(finn_font_px(11, QFont::Normal));
+    setFixedHeight(20);
     connect(&FinnThemeManager::instance(), &FinnThemeManager::themeChanged,
             this, qOverload<>(&QWidget::update));
 }
@@ -2128,7 +2122,7 @@ void FinnBadge::paintEvent(QPaintEvent*) {
 
     p.setBrush(bg);
     p.setPen(Qt::NoPen);
-    p.drawRoundedRect(rect(), 11.0, 11.0);
+    p.drawRoundedRect(rect(), kRadiusSm, kRadiusSm);
     p.setFont(font());
     p.setPen(fg);
     p.drawText(rect(), Qt::AlignCenter, text_);
@@ -2150,7 +2144,7 @@ FinnDivider::FinnDivider(Qt::Orientation orientation, QWidget* parent)
 void FinnDivider::paintEvent(QPaintEvent*) {
     const auto& t = FinnThemeManager::instance().tokens();
     QPainter p(this);
-    p.fillRect(rect(), t.hair);
+    p.fillRect(rect(), t.dark ? QColor(255, 255, 255, 20) : QColor(0, 0, 0, 13));
 }
 
 // ---- FinnTabBar ----

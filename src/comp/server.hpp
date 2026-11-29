@@ -9,14 +9,17 @@
 #define FINN_COMP_SERVER_HPP
 
 #include "comp/core/input_router.hpp"
+#include "comp/core/pointer_morph.hpp"
 #include "comp/core/scene_stack.hpp"
 #include "comp/core/workspace_model.hpp"
 
 #include <QAbstractListModel>
 #include <QElapsedTimer>
+#include <QFileSystemWatcher>
 #include <QHash>
 #include <QImage>
 #include <QObject>
+#include <QPointer>
 #include <QProcess>
 #include <QRectF>
 #include <QSet>
@@ -24,6 +27,7 @@
 #include <QString>
 #include <QTimer>
 #include <QVariantList>
+#include <array>
 #include <cstdint>
 #include <memory>
 
@@ -104,6 +108,14 @@ class CompositorServer final : public QObject {
     Q_PROPERTY(bool waylandActive READ waylandActive CONSTANT)
     Q_PROPERTY(int backdropVersion READ backdropVersion NOTIFY backdropChanged)
     Q_PROPERTY(QVariantList overlayBlurRects READ overlayBlurRects NOTIFY overlayBlurRectsChanged)
+    Q_PROPERTY(double cursorX READ cursorX NOTIFY cursorPositionChanged)
+    Q_PROPERTY(double cursorY READ cursorY NOTIFY cursorPositionChanged)
+    Q_PROPERTY(double cursorHotspotX READ cursorHotspotX NOTIFY cursorChanged)
+    Q_PROPERTY(double cursorHotspotY READ cursorHotspotY NOTIFY cursorChanged)
+    Q_PROPERTY(int cursorSize READ cursorSize NOTIFY cursorChanged)
+    Q_PROPERTY(bool cursorVisible READ cursorVisible NOTIFY cursorChanged)
+    Q_PROPERTY(int cursorVersion READ cursorVersion NOTIFY cursorChanged)
+    Q_PROPERTY(QString cursorShapeName READ cursorShapeName NOTIFY cursorChanged)
 
 public:
     explicit CompositorServer(QObject* parent = nullptr);
@@ -128,6 +140,19 @@ public:
     int backdropVersion() const { return backdrop_version_; }
     QVariantList overlayBlurRects() const { return overlay_blur_rects_; }
     QImage sampleBlurredBackdrop(quint64 excludeWindowId, const QRectF& screenRect) const;
+
+    double cursorX() const { return cursor_x_; }
+    double cursorY() const { return cursor_y_; }
+    double cursorHotspotX() const;
+    double cursorHotspotY() const;
+    int cursorSize() const { return cursor_size_; }
+    bool cursorVisible() const { return cursor_visible_; }
+    int cursorVersion() const { return cursor_version_; }
+    QString cursorShapeName() const;
+    PointerMorphFrame evaluateCursorFrame() const { return pointer_morph_.evaluate(); }
+    double cursorCustomBlend() const { return pointer_morph_.custom_blend(); }
+    QImage customCursorImage() const { return custom_cursor_image_; }
+    Q_INVOKABLE void setCursorShape(const QString& shapeName);
 
     WorkspaceModel& workspace() { return workspace_; }
     CompositorWindowListModel* windowModel() const { return window_model_; }
@@ -157,6 +182,8 @@ signals:
     void shellActionRequested(const QString& action);
     void backdropChanged();
     void overlayBlurRectsChanged();
+    void cursorPositionChanged();
+    void cursorChanged();
 
 private:
     void pollSettingsAndIdle();
@@ -175,6 +202,14 @@ private:
     void startLibinputGestures();
     void stopLibinputGestures();
     void handleLibinputEvents();
+    void ensureCursorTemplates();
+    bool classifyCursorImage(const QImage& img, int hot_x, int hot_y, PointerShape* out_shape);
+    void applyCursorShape(PointerShape shape);
+    void ensureFrameTimerRunning();
+#ifdef FINN_HAVE_QT_WAYLAND_COMPOSITOR
+    void handleCursorSurfaceRequest(QWaylandSurface* surface, int hotspot_x, int hotspot_y);
+    void syncWaylandCursorBuffer();
+#endif
 
     WorkspaceModel workspace_;
     InputRouter input_router_;
@@ -195,7 +230,10 @@ private:
     QTimer capture_timer_;
     QTimer watchdog_timer_;
     QTimer window_cmd_timer_;
+    QFileSystemWatcher state_watcher_;
     QTimer backdrop_timer_;
+    QTimer window_state_flush_timer_;
+    QString configured_wallpaper_path_;
     QProcess* xwayland_proc_ = nullptr;
 
     QImage wallpaper_quarter_;
@@ -222,6 +260,25 @@ private:
     void* udev_ctx_ = nullptr;
     QSocketNotifier* libinput_notifier_ = nullptr;
 
+    // Compositor-managed Figma morphing pointer state
+    PointerMorphController pointer_morph_;
+    double cursor_x_ = 640.0;
+    double cursor_y_ = 416.0;
+    int cursor_size_ = 28;
+    bool cursor_visible_ = true;
+    int cursor_version_ = 0;
+    QImage custom_cursor_image_;
+    double custom_hot_x_ = 0.0;
+    double custom_hot_y_ = 0.0;
+    struct CursorTemplate {
+        PointerShape shape = PointerShape::Default;
+        std::array<float, 16 * 16> alpha{};
+        double norm = 0.0;
+        double hot_nx = 0.5;
+        double hot_ny = 0.5;
+    };
+    std::vector<CursorTemplate> cursor_templates_;
+
 #ifdef FINN_HAVE_QT_WAYLAND_COMPOSITOR
     QWaylandQuickCompositor* wayland_compositor_ = nullptr;
     QWaylandQuickOutput* wayland_output_ = nullptr;
@@ -230,6 +287,9 @@ private:
     QWaylandTextInputManagerV3* text_input_ = nullptr;
     QWaylandViewporter* viewporter_ = nullptr;
     QHash<std::uint64_t, QWaylandXdgToplevel*> toplevel_map_;
+    QPointer<QWaylandSurface> cursor_surface_;
+    int cursor_surface_hot_x_ = 0;
+    int cursor_surface_hot_y_ = 0;
 #endif
 };
 

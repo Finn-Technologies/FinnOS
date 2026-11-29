@@ -3,7 +3,7 @@
 ## Rules
 1. **One "Finn" root.** Every first-party product carries the `Finn` prefix.
 2. **Platform names are one word, CamelCase:** `FinnOS`, `FinnUX`, `FinnUI`, `FinnSDK`, `FinnAI`. The suffix is a layer, not a product.
-3. **Apps read as "Finn" + a plain English noun:** `Finn Files`, `Finn Terminal`, `Finn Notes`, `Finn Store`, `Finn Viewer`, `Finn Monitor`, `Finn Calculator`, `Finn Archive`, `Finn Capture`. Only **Settings** and **Flourish** stand alone.
+3. **Apps use plain English nouns:** `Settings`, `Files`, `Terminal`, `Notes`, `Store`, `Viewer`, `Monitor`, `Calculator`, `Archive`, `Capture`, and `Flourish`. Do not prefix first-party app names with `Finn`.
 4. **Daemons and binaries are lowercase and hyphenated:** `finn-comp`, `finn-session`, `finn-shell`, `finn-boot`, `finn-open`, `finn-sdk`, `finn-update`. A binary name is never shown to a user.
 5. **The libraries are `libfinnui` and `libfinnui_qml`;** the custom Qt 6 UI framework and design language are **FinnUI** / **FinnSDK**.
 6. **A system surface is named for what it renders:** `finn-shell` renders the shell; `finn-comp` composites.
@@ -29,16 +29,16 @@
 | `finn-session` | The user broker: unified catalogue across 7 sources, `.desktop`/Flatpak/AppImage/Wine/macOS/OHOS/Android launch & uninstall, compat probe |
 | `finn-shell` | The Qt Quick System UI: 4-pill dock, Home Menu, Spotlight search, Control Center, notifications, workspace overview, lock screen, and first-boot OOBE launch |
 | `finn-wallpaper` | Standalone background WebP wallpaper surface (`background` layer; `finn-comp` renders the wallpaper directly on Wayland unless `FINN_WALLPAPER_STANDALONE=1`) |
-| `finn-files` | Finn Files |
+| `finn-files` | Files |
 | `finn-settings` | Settings |
-| `finn-terminal` | Finn Terminal (native POSIX PTY VT100/ANSI terminal) |
-| `finn-notes` | Finn Notes (Markdown/plain-text editor) |
-| `finn-store` | Finn Store (Curated, Flathub/Flatpak, Aurora/Play/F-Droid Android APKs, `winget-pkgs` Windows, local package sideloading) |
-| `finn-viewer` | Finn Viewer (raster and SVG image viewer) |
-| `finn-monitor` | Finn Monitor (CPU sparkline, memory, live process manager) |
-| `finn-calculator` | Finn Calculator (standard & scientific calculator with history tape) |
-| `finn-archive` | Finn Archive (browse, extract, and create `.zip` / `.tar*` archives) |
-| `finn-capture` | Finn Capture (full-screen screenshot capture via compositor IPC) |
+| `finn-terminal` | Terminal (native POSIX PTY VT100/ANSI terminal) |
+| `finn-notes` | Notes (Markdown/plain-text editor) |
+| `finn-store` | Store (Curated, Flathub/Flatpak, Aurora/Play/F-Droid Android APKs, `winget-pkgs` Windows, local package sideloading) |
+| `finn-viewer` | Viewer (raster and SVG image viewer) |
+| `finn-monitor` | Monitor (CPU sparkline, memory, live process manager) |
+| `finn-calculator` | Calculator (standard & scientific calculator with history tape) |
+| `finn-archive` | Archive (browse, extract, and create `.zip` / `.tar*` archives) |
+| `finn-capture` | Capture (full-screen screenshot capture via compositor IPC) |
 | `finn-flourish` | Flourish (optional multi-tab Chromium web browser via `Qt6::WebEngineQuick`) |
 | `recovery-mode` | FinnOS Recovery Mode (100% offline squashfs installer, GPT/MBR & UEFI/BIOS dual-boot, Disk Utility, Bootloader Repair, System Logs, World Keyboards, Network, embedded PTY terminal) |
 | `finn-oobe` | First-Time Setup (10-step onboarding: `hi.`, language, region, keyboard, Wi-Fi, account, appearance + 3D lamp, accessibility, privacy, complete) |
@@ -81,15 +81,15 @@
 | Name | Binary | Role |
 |---|---|---|
 | **Settings** | `finn-settings` | System settings, appearance, hardware, accounts, guest tools, compatibility & OTA updates |
-| **Finn Files** | `finn-files` | Native file manager with `.finnapp` inspection, folder emblems & app integration |
-| **Finn Terminal** | `finn-terminal` | Native POSIX PTY terminal emulator with scrollback & VT100/ANSI grid |
-| **Finn Notes** | `finn-notes` | Markdown & plain-text editor |
-| **Finn Store** | `finn-store` | Unified Curated, Flathub/Flatpak, Android (Aurora/Play/F-Droid), Windows (`winget`), and local package sideloading hub |
-| **Finn Viewer** | `finn-viewer` | Raster & SVG image viewer with folder gallery |
-| **Finn Monitor** | `finn-monitor` | System CPU sparkline, RAM telemetry & process control |
-| **Finn Calculator** | `finn-calculator` | Standard & scientific calculator with history tape |
-| **Finn Archive** | `finn-archive` | `.zip` and `.tar*` archive viewer, extractor & creator |
-| **Finn Capture** | `finn-capture` | Full-screen screenshot capture & clipboard utility |
+| **Files** | `finn-files` | Native file manager with `.finnapp` inspection, folder emblems & app integration |
+| **Terminal** | `finn-terminal` | Native POSIX PTY terminal emulator with scrollback & VT100/ANSI grid |
+| **Notes** | `finn-notes` | Markdown & plain-text editor |
+| **Store** | `finn-store` | Unified Curated, Flathub/Flatpak, Android (Aurora/Play/F-Droid), Windows (`winget`), and local package sideloading hub |
+| **Viewer** | `finn-viewer` | Raster & SVG image viewer with folder gallery |
+| **Monitor** | `finn-monitor` | System CPU sparkline, RAM telemetry & process control |
+| **Calculator** | `finn-calculator` | Standard & scientific calculator with history tape |
+| **Archive** | `finn-archive` | `.zip` and `.tar*` archive viewer, extractor & creator |
+| **Capture** | `finn-capture` | Full-screen screenshot capture & clipboard utility |
 | **Flourish** | `finn-flourish` | Optional multi-tab Chromium web browser (`Qt6::WebEngineQuick`) |
 
 All eleven entries live in `assets/apps.registry`. Reserved future names: **Finn Code**, **Finn Vault**, **Finn Studio**, **Finn Sync**.

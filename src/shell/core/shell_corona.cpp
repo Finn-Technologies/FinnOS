@@ -36,6 +36,8 @@
 
 #ifdef FINN_HAVE_QT_DBUS
 #include <QDBusConnection>
+#include <QDBusInterface>
+#include <QDBusReply>
 #endif
 
 namespace finn::shell {
@@ -440,19 +442,24 @@ void NotificationListModel::clearAll() {
 ShellCorona::ShellCorona(QObject* parent)
     : QObject(parent),
       app_model_(new AppCatalogModel(this)),
-      notif_model_(new NotificationListModel(this)) {
+      notif_model_(new NotificationListModel(this)),
+      services_(this) {
     loadUsers();
     updateClock();
-    refreshHardwareStatus();
+    connect(&services_, &finn::sys::FinnDesktopServices::stateUpdated, this,
+            &ShellCorona::syncFromDesktopServices);
+    syncFromDesktopServices();
 
     clock_timer_.setInterval(1000);
     connect(&clock_timer_, &QTimer::timeout, this, &ShellCorona::updateClock);
     clock_timer_.start();
 
-    status_timer_.setInterval(5000);
+    status_timer_.setInterval(12000);
     connect(&status_timer_, &QTimer::timeout, this, &ShellCorona::refreshHardwareStatus);
     status_timer_.start();
 
+    // Instant updates come from QFileSystemWatcher on /run/finn/state; keep
+    // this timer as a low-overhead fallback.
     windows_timer_.setInterval(250);
     connect(&windows_timer_, &QTimer::timeout, this, &ShellCorona::pollOpenWindows);
     windows_timer_.start();
@@ -498,7 +505,7 @@ void ShellCorona::updateInputRegion() {
     }
     const int apps_pill_w = std::max(60, 12 + n_items * 32 + std::max(0, n_items - 1) * 10 + (has_sep ? 11 : 0));
     constexpr int kHomeW = 130;
-    constexpr int kHwW = 130;
+    const int kHwW = battery_available_ ? 164 : 130;
     constexpr int kTimeW = 154;
     constexpr int kGap = 15;
     constexpr int kDockH = 44;
@@ -511,11 +518,17 @@ void ShellCorona::updateInputRegion() {
     // so finn-comp blurs windows + wallpaper behind every glass surface in real time.
     {
         QByteArray out;
-        auto addRect = [&out](int rx, int ry, int rw, int rh, int rr) {
+        const qreal dpr = std::max(1.0, shell_window_->devicePixelRatio());
+        auto addRect = [&out, dpr](int rx, int ry, int rw, int rh, int rr) {
             if (rw <= 0 || rh <= 0) return;
-            out += QByteArray::number(rx) + '\t' + QByteArray::number(ry) + '\t' +
-                   QByteArray::number(rw) + '\t' + QByteArray::number(rh) + '\t' +
-                   QByteArray::number(rr) + '\n';
+            const int px = static_cast<int>(std::lround(rx * dpr));
+            const int py = static_cast<int>(std::lround(ry * dpr));
+            const int pw = static_cast<int>(std::lround(rw * dpr));
+            const int ph = static_cast<int>(std::lround(rh * dpr));
+            const int pr = static_cast<int>(std::lround(rr * dpr));
+            out += QByteArray::number(px) + '\t' + QByteArray::number(py) + '\t' +
+                   QByteArray::number(pw) + '\t' + QByteArray::number(ph) + '\t' +
+                   QByteArray::number(pr) + '\n';
         };
         if (!locked_ && !oobe_active_) {
             // 1. DesktopDock 4 frosted glass pills (radiusLg = 12)
@@ -535,9 +548,9 @@ void ShellCorona::updateInputRegion() {
                 addRect((w - 300) / 2, spot_y, 300, 44, 22);
                 addRect((w - 350) / 2, spot_y + 44 + 14, 350, 228, 12);
             } else if (active_panel_ == QLatin1String("control")) {
-                // ControlCenterPopover.qml: 444x300, aligned to dock right edge, 15px above dock, r=12
+                // ControlCenterPopover.qml: 444x256, aligned to dock right edge, 15px above dock, r=12
                 const int cc_x = std::min(w - 444 - 16, std::max(16, dock_x + dock_total_w - 444));
-                addRect(cc_x, std::max(0, dock_y - 15 - 300), 444, 300, 12);
+                addRect(cc_x, std::max(0, dock_y - 15 - 256), 444, 256, 12);
             } else if (active_panel_ == QLatin1String("notifications")) {
                 // NotificationCenterPopover.qml: 380x440, aligned to dock right edge, 15px above dock, r=12
                 const int nc_x = std::min(w - 380 - 16, std::max(16, dock_x + dock_total_w - 380));
@@ -744,93 +757,226 @@ void ShellCorona::updateClock() {
     }
 }
 
+QString ShellCorona::networkIcon() const {
+    if (wifi_available_ && wifi_enabled_ && !wifi_ssid_.isEmpty() &&
+        wifi_ssid_ != QLatin1String("Off") && wifi_ssid_ != QLatin1String("Not connected") &&
+        wifi_ssid_ != QLatin1String("Unavailable")) {
+        return QStringLiteral("wifi");
+    }
+    if (wired_connected_) {
+        return QStringLiteral("ethernet");
+    }
+    if (wifi_available_ && wifi_enabled_) {
+        return QStringLiteral("wifi");
+    }
+    return QStringLiteral("wifi-off");
+}
+
+QString ShellCorona::networkTitle() const {
+    if (wifi_available_) {
+        const bool wifi_connected = wifi_enabled_ && !wifi_ssid_.isEmpty() &&
+                                    wifi_ssid_ != QLatin1String("Off") &&
+                                    wifi_ssid_ != QLatin1String("Not connected") &&
+                                    wifi_ssid_ != QLatin1String("Unavailable");
+        if (wifi_connected || !wired_connected_) {
+            return QStringLiteral("Wi-Fi");
+        }
+        return QStringLiteral("Ethernet");
+    }
+    if (wired_connected_) {
+        return QStringLiteral("Ethernet");
+    }
+    return QStringLiteral("Network");
+}
+
+QString ShellCorona::networkSubtitle() const {
+    if (wifi_available_) {
+        const bool wifi_connected = wifi_enabled_ && !wifi_ssid_.isEmpty() &&
+                                    wifi_ssid_ != QLatin1String("Off") &&
+                                    wifi_ssid_ != QLatin1String("Not connected") &&
+                                    wifi_ssid_ != QLatin1String("Unavailable");
+        if (wifi_connected) return wifi_ssid_;
+        if (wired_connected_) return QStringLiteral("Connected");
+        return wifi_enabled_ ? QStringLiteral("Not connected") : QStringLiteral("Off");
+    }
+    if (wired_connected_) {
+        return wired_label_.isEmpty() ? QStringLiteral("Connected") : QStringLiteral("Connected");
+    }
+    return QStringLiteral("Not connected");
+}
+
+bool ShellCorona::networkActive() const {
+    return (wifi_available_ && wifi_enabled_) || wired_connected_;
+}
+
+QString ShellCorona::volumeIcon() const {
+    if (!audio_available_ || audio_muted_ || volume_level_ <= 0.005) {
+        return QStringLiteral("volume-mute");
+    }
+    if (volume_level_ < 0.34) {
+        return QStringLiteral("volume-min");
+    }
+    if (volume_level_ < 0.67) {
+        return QStringLiteral("volume-02");
+    }
+    return QStringLiteral("volume-max");
+}
+
+QString ShellCorona::batteryIcon() const {
+    if (!battery_available_) {
+        return QStringLiteral("plug");
+    }
+    if (battery_charging_) {
+        return QStringLiteral("battery-charging");
+    }
+    if (battery_percent_ <= 15) {
+        return QStringLiteral("battery-empty");
+    }
+    if (battery_percent_ <= 35) {
+        return QStringLiteral("battery-low");
+    }
+    if (battery_percent_ <= 75) {
+        return QStringLiteral("battery-medium");
+    }
+    return QStringLiteral("battery-full");
+}
+
 void ShellCorona::refreshHardwareStatus() {
-    // Strictly honest hardware probes — missing devices stay available=false!
-    const bool prev_bl_avail = brightness_available_;
-    const double prev_bl = brightness_level_;
+    services_.refreshAll();
+}
+
+void ShellCorona::syncFromDesktopServices() {
+    const auto& net = services_.network();
+    const auto& bt = services_.bluetooth();
+    const auto& aud = services_.audio();
+    const auto& bl = services_.backlight();
+    const auto& bat = services_.battery();
+    const auto& med = services_.media();
+
     const bool prev_bat_avail = battery_available_;
-    const int prev_bat_pct = battery_percent_;
-    const bool prev_bat_chg = battery_charging_;
-    const QString prev_bat_txt = battery_text_;
 
-    const auto bl = finn::sys::read_backlight();
-    brightness_available_ = bl.available;
-    brightness_level_ = bl.available ? (bl.percent / 100.0) : 0.0;
-
-    const auto bat = finn::sys::read_battery();
-    battery_available_ = bat.available;
-    battery_percent_ = bat.available ? bat.capacity_percent : 0;
-    battery_charging_ = bat.charging;
-    battery_text_ = QString::fromStdString(bat.status_text);
-
-    bool dirty = (prev_bl_avail != brightness_available_) ||
-                 !qFuzzyCompare(prev_bl + 1.0, brightness_level_ + 1.0) ||
-                 (prev_bat_avail != battery_available_) ||
-                 (prev_bat_pct != battery_percent_) ||
-                 (prev_bat_chg != battery_charging_) ||
-                 (prev_bat_txt != battery_text_);
-
-    // Probe real Linux tools asynchronously only when installed (never fake)
-    const bool has_nmcli = !QStandardPaths::findExecutable(QStringLiteral("nmcli")).isEmpty();
-    if (!has_nmcli) {
-        wifi_available_ = false;
-        wifi_enabled_ = false;
-        wifi_ssid_ = QStringLiteral("Unavailable");
+    const bool next_wifi_avail = net.wifi_hardware;
+    const bool next_wifi_en = net.wifi_hardware && net.wifi_enabled;
+    QString next_wifi_ssid;
+    if (!net.wifi_hardware) {
+        next_wifi_ssid = QStringLiteral("Unavailable");
+    } else if (!net.wifi_enabled) {
+        next_wifi_ssid = QStringLiteral("Off");
+    } else if (!net.active_wifi_ssid.isEmpty()) {
+        next_wifi_ssid = net.active_wifi_ssid;
     } else {
-        auto* p = new QProcess(this);
-        connect(p, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
-                [this, p](int code, QProcess::ExitStatus st) {
-                    const QString out = QString::fromUtf8(p->readAllStandardOutput()).trimmed();
-                    p->deleteLater();
-                    if (st != QProcess::NormalExit || code != 0) return;
-                    wifi_available_ = true;
-                    wifi_enabled_ = out.contains(QLatin1String("enabled"), Qt::CaseInsensitive) ||
-                                    out.contains(QLatin1String("connected"), Qt::CaseInsensitive);
-                    wifi_ssid_ = wifi_enabled_ ? QStringLiteral("Connected") : QStringLiteral("Off");
-                    emit statusChanged();
-                });
-        p->start(QStringLiteral("nmcli"), {QStringLiteral("radio"), QStringLiteral("wifi")});
+        next_wifi_ssid = QStringLiteral("Not connected");
     }
 
-    const bool has_wpctl = !QStandardPaths::findExecutable(QStringLiteral("wpctl")).isEmpty();
-    if (!has_wpctl) {
-        audio_available_ = false;
-        volume_level_ = 0.0;
-        audio_muted_ = false;
-    } else {
-        auto* p = new QProcess(this);
-        connect(p, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
-                [this, p](int code, QProcess::ExitStatus st) {
-                    const QString out = QString::fromUtf8(p->readAllStandardOutput()).trimmed();
-                    p->deleteLater();
-                    if (st != QProcess::NormalExit || code != 0) return;
-                    // Format: "Volume: 0.72" or "Volume: 0.72 [MUTED]"
-                    const QStringList parts = out.split(QLatin1Char(' '), Qt::SkipEmptyParts);
-                    if (parts.size() >= 2) {
-                        bool ok = false;
-                        const double v = parts[1].toDouble(&ok);
-                        if (ok) {
-                            audio_available_ = true;
-                            volume_level_ = std::clamp(v, 0.0, 1.0);
-                            audio_muted_ = out.contains(QLatin1String("MUTED"));
-                            emit statusChanged();
-                        }
-                    }
-                });
-        p->start(QStringLiteral("wpctl"), {QStringLiteral("get-volume"), QStringLiteral("@DEFAULT_AUDIO_SINK@")});
-    }
+    const bool next_wired = net.wired_connected;
+    const QString next_wired_label = net.wired_label;
 
-    const bool has_bt = !QStandardPaths::findExecutable(QStringLiteral("bluetoothctl")).isEmpty();
-    if (!has_bt) {
-        if (bt_available_ || bt_enabled_ || bt_subtitle_ != QLatin1String("Unavailable")) {
-            bt_available_ = false;
-            bt_enabled_ = false;
-            bt_subtitle_ = QStringLiteral("Unavailable");
-            dirty = true;
+    const bool next_bt_avail = bt.available;
+    const bool next_bt_en = bt.available && bt.powered;
+    QString next_bt_sub;
+    if (!bt.available) {
+        next_bt_sub = QStringLiteral("Unavailable");
+    } else if (!bt.powered) {
+        next_bt_sub = QStringLiteral("Off");
+    } else {
+        int connected_count = 0;
+        QString connected_name;
+        for (const auto& d : bt.devices) {
+            if (d.connected) {
+                ++connected_count;
+                if (connected_name.isEmpty()) connected_name = d.name;
+            }
+        }
+        if (connected_count == 1 && !connected_name.isEmpty()) {
+            next_bt_sub = connected_name;
+        } else if (connected_count > 1) {
+            next_bt_sub = QStringLiteral("%1 connected").arg(connected_count);
+        } else {
+            next_bt_sub = QStringLiteral("On");
         }
     }
 
-    if (dirty) emit statusChanged();
+    const bool next_aud_avail = aud.available;
+    const double next_vol = aud.available ? std::clamp(aud.volume_percent / 100.0, 0.0, 1.0) : 0.0;
+    const bool next_muted = aud.available ? aud.muted : false;
+    const QString next_aud_dev = aud.sink_name;
+
+    const bool next_bl_avail = bl.available;
+    const double next_bl = bl.available ? std::clamp(bl.percent / 100.0, 0.0, 1.0) : 0.0;
+
+    const bool next_bat_avail = bat.available;
+    const int next_bat_pct = bat.available ? bat.capacity_percent : 0;
+    const bool next_bat_chg = bat.charging;
+    const bool next_bat_dis = bat.discharging;
+    const bool next_ac = bat.ac_online;
+    const QString next_bat_txt = QString::fromStdString(bat.status_text);
+
+    const bool next_med_avail = med.active;
+    const bool next_med_play = med.playing;
+    const QString next_med_title = med.active && !med.title.isEmpty()
+        ? med.title : QStringLiteral("No media playing");
+    const QString next_med_artist = med.active ? med.artist : QString();
+    const double next_med_prog = med.active ? med.progress : 0.0;
+
+    const bool dirty =
+        wifi_available_ != next_wifi_avail ||
+        wifi_enabled_ != next_wifi_en ||
+        wifi_ssid_ != next_wifi_ssid ||
+        wired_connected_ != next_wired ||
+        wired_label_ != next_wired_label ||
+        bt_available_ != next_bt_avail ||
+        bt_enabled_ != next_bt_en ||
+        bt_subtitle_ != next_bt_sub ||
+        audio_available_ != next_aud_avail ||
+        !qFuzzyCompare(volume_level_ + 1.0, next_vol + 1.0) ||
+        audio_muted_ != next_muted ||
+        audio_device_name_ != next_aud_dev ||
+        brightness_available_ != next_bl_avail ||
+        !qFuzzyCompare(brightness_level_ + 1.0, next_bl + 1.0) ||
+        battery_available_ != next_bat_avail ||
+        battery_percent_ != next_bat_pct ||
+        battery_charging_ != next_bat_chg ||
+        battery_discharging_ != next_bat_dis ||
+        ac_online_ != next_ac ||
+        battery_text_ != next_bat_txt ||
+        media_available_ != next_med_avail ||
+        media_playing_ != next_med_play ||
+        media_title_ != next_med_title ||
+        media_artist_ != next_med_artist ||
+        !qFuzzyCompare(media_progress_ + 1.0, next_med_prog + 1.0);
+
+    wifi_available_ = next_wifi_avail;
+    wifi_enabled_ = next_wifi_en;
+    wifi_ssid_ = next_wifi_ssid;
+    wired_connected_ = next_wired;
+    wired_label_ = next_wired_label;
+    bt_available_ = next_bt_avail;
+    bt_enabled_ = next_bt_en;
+    bt_subtitle_ = next_bt_sub;
+    audio_available_ = next_aud_avail;
+    volume_level_ = next_vol;
+    audio_muted_ = next_muted;
+    audio_device_name_ = next_aud_dev;
+    brightness_available_ = next_bl_avail;
+    brightness_level_ = next_bl;
+    battery_available_ = next_bat_avail;
+    battery_percent_ = next_bat_pct;
+    battery_charging_ = next_bat_chg;
+    battery_discharging_ = next_bat_dis;
+    ac_online_ = next_ac;
+    battery_text_ = next_bat_txt;
+    media_available_ = next_med_avail;
+    media_playing_ = next_med_play;
+    media_title_ = next_med_title;
+    media_artist_ = next_med_artist;
+    media_progress_ = next_med_prog;
+
+    if (dirty) {
+        emit statusChanged();
+        if (prev_bat_avail != battery_available_) {
+            updateInputRegion();
+        }
+    }
 }
 
 void ShellCorona::loadUsers() {
@@ -912,7 +1058,10 @@ void ShellCorona::setupLockWatchers() {
         consumeLockRequest();
     }
     connect(&lock_watcher_, &QFileSystemWatcher::directoryChanged, this,
-            [this](const QString&) { consumeLockRequest(); });
+            [this](const QString&) {
+                consumeLockRequest();
+                pollOpenWindows();
+            });
 
 #ifdef FINN_HAVE_QT_DBUS
     if (finn::sys::load_merged_settings().lock_on_sleep) {
@@ -1195,7 +1344,23 @@ void ShellCorona::openTarget(const QString& target) {
 }
 
 void ShellCorona::openSettings(const QString& pageId) {
-    Q_UNUSED(pageId);
+    const QString cleaned = pageId.trimmed().toLower();
+    if (cleaned.isEmpty()) {
+        launchApp(QStringLiteral("settings"));
+        return;
+    }
+    closePanels();
+    QString settings_bin = QStandardPaths::findExecutable(QStringLiteral("finn-settings"));
+    if (settings_bin.isEmpty()) {
+        const QString sibling = QCoreApplication::applicationDirPath() +
+                                QStringLiteral("/../../apps/settings/finn-settings");
+        if (QFileInfo::exists(sibling)) settings_bin = sibling;
+    }
+    if (!settings_bin.isEmpty()) {
+        QProcess::startDetached(settings_bin, {QStringLiteral("--page"), cleaned});
+        finn::sys::record_recent_app("settings");
+        return;
+    }
     launchApp(QStringLiteral("settings"));
 }
 
@@ -1210,51 +1375,54 @@ void ShellCorona::closeWindow(const QString& windowId) {
 
 void ShellCorona::toggleWifi() {
     if (!wifi_available_) return;
-    const QString next = wifi_enabled_ ? QStringLiteral("off") : QStringLiteral("on");
-    QProcess::startDetached(QStringLiteral("nmcli"),
-                            {QStringLiteral("radio"), QStringLiteral("wifi"), next});
-    QTimer::singleShot(500, this, &ShellCorona::refreshHardwareStatus);
+    services_.setWifiEnabled(!wifi_enabled_);
+}
+
+void ShellCorona::handleNetworkTileClick() {
+    if (wifi_available_) {
+        services_.setWifiEnabled(!wifi_enabled_);
+    } else {
+        openSettings(QStringLiteral("network"));
+    }
 }
 
 void ShellCorona::toggleBluetooth() {
     if (!bt_available_) return;
-    const QString next = bt_enabled_ ? QStringLiteral("off") : QStringLiteral("on");
-    QProcess::startDetached(QStringLiteral("bluetoothctl"),
-                            {QStringLiteral("power"), next});
-    QTimer::singleShot(500, this, &ShellCorona::refreshHardwareStatus);
+    services_.setBluetoothPowered(!bt_enabled_);
 }
 
 void ShellCorona::setVolume(double level01) {
     if (!audio_available_) return;
-    volume_level_ = std::clamp(level01, 0.0, 1.0);
-    const QString pct = QStringLiteral("%1%").arg(static_cast<int>(std::lround(volume_level_ * 100.0)));
-    QProcess::startDetached(QStringLiteral("wpctl"),
-                            {QStringLiteral("set-volume"), QStringLiteral("@DEFAULT_AUDIO_SINK@"), pct});
-    emit statusChanged();
+    const double clamped = std::clamp(level01, 0.0, 1.0);
+    volume_level_ = clamped;
+    services_.setVolumePercent(static_cast<int>(std::lround(clamped * 100.0)));
+}
+
+void ShellCorona::toggleMute() {
+    if (!audio_available_) return;
+    services_.toggleMute();
 }
 
 void ShellCorona::setBrightness(double level01) {
     if (!brightness_available_) return;
-    brightness_level_ = std::clamp(level01, 0.05, 1.0);
-    std::string err;
-    finn::sys::write_backlight_percent(static_cast<int>(std::lround(brightness_level_ * 100.0)),
-                                       "/sys/class/backlight", &err);
-    emit statusChanged();
+    const double clamped = std::clamp(level01, 0.01, 1.0);
+    brightness_level_ = clamped;
+    services_.setBrightnessPercent(static_cast<int>(std::lround(clamped * 100.0)));
 }
 
 void ShellCorona::mediaPrev() {
     if (!media_available_) return;
-    QProcess::startDetached(QStringLiteral("playerctl"), {QStringLiteral("previous")});
+    services_.mediaPrevious();
 }
 
 void ShellCorona::mediaPlayPause() {
     if (!media_available_) return;
-    QProcess::startDetached(QStringLiteral("playerctl"), {QStringLiteral("play-pause")});
+    services_.mediaPlayPause();
 }
 
 void ShellCorona::mediaNext() {
     if (!media_available_) return;
-    QProcess::startDetached(QStringLiteral("playerctl"), {QStringLiteral("next")});
+    services_.mediaNext();
 }
 
 void ShellCorona::lockNow() {
@@ -1449,16 +1617,45 @@ void ShellCorona::finishUnlockFailure(const QString& reason) {
     emit unlockFailedShake();
 }
 
+namespace {
+
+bool request_logind_power_action(const QString& method_name) {
+#ifdef FINN_HAVE_QT_DBUS
+    QDBusInterface logind(QStringLiteral("org.freedesktop.login1"),
+                          QStringLiteral("/org/freedesktop/login1"),
+                          QStringLiteral("org.freedesktop.login1.Manager"),
+                          QDBusConnection::systemBus());
+    if (logind.isValid()) {
+        QDBusReply<void> reply = logind.call(method_name, false);
+        if (reply.isValid()) return true;
+        qWarning("finn-shell: logind %s failed: %s",
+                 qPrintable(method_name),
+                 qPrintable(reply.error().message()));
+    }
+#else
+    Q_UNUSED(method_name);
+#endif
+    return false;
+}
+
+}  // namespace
+
 void ShellCorona::reboot() {
+    if (request_logind_power_action(QStringLiteral("Reboot"))) return;
     finn::SessionClient client;
     std::string err;
-    (void)client.power_action("reboot", &err);
+    if (!client.power_action("reboot", &err)) {
+        qWarning("finn-shell: reboot failed: %s", err.c_str());
+    }
 }
 
 void ShellCorona::powerOff() {
+    if (request_logind_power_action(QStringLiteral("PowerOff"))) return;
     finn::SessionClient client;
     std::string err;
-    (void)client.power_action("poweroff", &err);
+    if (!client.power_action("poweroff", &err)) {
+        qWarning("finn-shell: powerOff failed: %s", err.c_str());
+    }
 }
 
 }  // namespace finn::shell

@@ -443,7 +443,17 @@ void FinnThemeBridge::setRuntimeDarkOverride(bool enabled, bool dark) {
 // ---- FinnSpringValue ----
 
 FinnSpringValue::FinnSpringValue(QObject* parent) : QObject(parent) {
-    timer_.setInterval(8);  // 120 Hz analytic stepping
+    // Match the primary display's refresh rate with a precise timer so
+    // animations run smoothly without Qt CoarseTimer 5% jitter.
+    int interval_ms = 16;
+    if (QScreen* screen = QGuiApplication::primaryScreen()) {
+        const qreal hz = screen->refreshRate();
+        if (hz >= 30.0 && hz <= 240.0) {
+            interval_ms = std::clamp(static_cast<int>(std::floor(1000.0 / hz)), 6, 16);
+        }
+    }
+    timer_.setTimerType(Qt::PreciseTimer);
+    timer_.setInterval(interval_ms);
     connect(&timer_, &QTimer::timeout, this, &FinnSpringValue::tick);
 }
 
@@ -479,6 +489,14 @@ void FinnSpringValue::setTarget(double target) {
     }
     if (!timer_.isActive()) {
         clock_.restart();
+        // Advance a small initial step immediately so the first frame responds
+        // with zero input-to-photon dead frame.
+        spring_.step(0.004);
+        emit valueChanged();
+        if (spring_.settled()) {
+            emit settled();
+            return;
+        }
         timer_.start();
         emit runningChanged();
     }
@@ -504,6 +522,14 @@ void FinnSpringValue::impulse(double velocityDelta, double newTarget) {
     }
     if (!timer_.isActive()) {
         clock_.restart();
+        // Advance a small initial step immediately so the first frame responds
+        // with zero input-to-photon dead frame.
+        spring_.step(0.004);
+        emit valueChanged();
+        if (spring_.settled()) {
+            emit settled();
+            return;
+        }
         timer_.start();
         emit runningChanged();
     }
@@ -868,13 +894,25 @@ QPixmap FinnIconProvider::requestPixmap(const QString& id, QSize* size,
         name == QLatin1String("viewer") || name == QLatin1String("monitor") ||
         name == QLatin1String("calculator") || name == QLatin1String("archive") ||
         name == QLatin1String("capture") || name == QLatin1String("flourish") ||
-        name == QLatin1String("settings-app") || name == QLatin1String("browser");
+        name == QLatin1String("settings-app") || name == QLatin1String("browser") ||
+        name == QLatin1String("android") || name == QLatin1String("darwin") ||
+        name == QLatin1String("ohos") || name == QLatin1String("windows") ||
+        name == QLatin1String("win-notepad") || name == QLatin1String("win-settings") ||
+        name == QLatin1String("linux") || name == QLatin1String("linux-app") ||
+        name == QLatin1String("app-grid") || name == QLatin1String("native-apps") ||
+        name == QLatin1String("library") || name == QLatin1String("installer");
 
     const QColor effective_tint = is_app_icon ? QColor() : tint;
-    const QPixmap pm = FinnThemeManager::instance().iconPixmap(
-        name, QSize(px, px), effective_tint, 2.0);
+    // Request the full supersampled pixel dimensions directly at dpr=1.0 so QQuickImage
+    // uploads the exact high-resolution texture without DPR downscaling.
+    const int render_px = std::clamp(px, 32, 512);
+    QPixmap pm = FinnThemeManager::instance().iconPixmap(
+        name, QSize(render_px, render_px), effective_tint, 1.0);
+    if (!pm.isNull()) {
+        pm.setDevicePixelRatio(1.0);
+    }
     if (size) {
-        *size = pm.isNull() ? QSize(px, px) : QSize(px, px);
+        *size = pm.isNull() ? QSize(render_px, render_px) : pm.size();
     }
     return pm;
 }

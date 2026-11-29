@@ -24,10 +24,10 @@ if [ $# -eq 0 ]; then
     echo "======================"
     echo "Connector: $(detect_connector)"
     echo "Current settings in $SETTING_FILE:"
-    grep -E '^(resolution|scale)=' "$SETTING_FILE" 2>/dev/null || echo "  (default: 1280x800 @ 1.0x)"
+    grep -E '^(resolution|refresh_rate|scale)=' "$SETTING_FILE" 2>/dev/null || echo "  (default: auto)"
     echo ""
-    echo "Usage: finn-display <WIDTHxHEIGHT> [SCALE]"
-    echo "   or: finn-display <WIDTH> <HEIGHT> [SCALE]"
+    echo "Usage: finn-display <WIDTHxHEIGHT[@HZ]> [SCALE]"
+    echo "   or: finn-display <WIDTH> <HEIGHT> [HZ] [SCALE]"
     echo ""
     echo "Available modes:"
     for m in /sys/class/drm/card*-*/modes; do
@@ -37,9 +37,15 @@ if [ $# -eq 0 ]; then
 fi
 
 RES=""
+HZ=""
 SCALE=""
 
 case "$1" in
+    *x*@*)
+        RES="${1%@*}"
+        HZ="${1#*@}"
+        SCALE="${2:-1.0}"
+        ;;
     *x*)
         RES="$1"
         SCALE="${2:-1.0}"
@@ -47,31 +53,45 @@ case "$1" in
     *)
         if [ -n "$2" ]; then
             RES="${1}x${2}"
-            SCALE="${3:-1.0}"
+            if [ -n "$3" ] && [ -n "$4" ]; then
+                HZ="$3"
+                SCALE="$4"
+            else
+                SCALE="${3:-1.0}"
+            fi
         else
-            echo "Error: invalid resolution format '$1'. Use WIDTHxHEIGHT or WIDTH HEIGHT." >&2
+            echo "Error: invalid resolution format '$1'. Use WIDTHxHEIGHT[@HZ] or WIDTH HEIGHT." >&2
             exit 1
         fi
         ;;
 esac
 
+# Strip any trailing "Hz" suffix and validate refresh rate if supplied.
+HZ="$(echo "$HZ" | sed -E 's/[Hh][Zz]$//')"
+MODE_STR="$RES"
+if [ -n "$HZ" ]; then
+    MODE_STR="${RES}@${HZ}"
+fi
+
 TMP_FILE="$(mktemp "${SETTING_FILE}.tmp.XXXXXX")"
-grep -v -E '^(resolution|scale)=' "$SETTING_FILE" 2>/dev/null > "$TMP_FILE" || true
+grep -v -E '^(resolution|refresh_rate|scale)=' "$SETTING_FILE" 2>/dev/null > "$TMP_FILE" || true
 echo "resolution=$RES" >> "$TMP_FILE"
+if [ -n "$HZ" ]; then
+    echo "refresh_rate=$HZ" >> "$TMP_FILE"
+fi
 echo "scale=$SCALE" >> "$TMP_FILE"
 mv -f "$TMP_FILE" "$SETTING_FILE"
 
 CONN="$(detect_connector)"
-QT_CONN="$(echo "$CONN" | sed -E 's/^Virtual-([0-9]+)$/Virtual\1/; s/^HDMI-A-([0-9]+)$/HDMI\1/; s/^eDP-([0-9]+)$/eDP\1/; s/^DP-([0-9]+)$/DP\1/')"
-KMS_JSON="$(printf '{\n  "device": "/dev/dri/card0",\n  "outputs": [\n    { "name": "%s", "mode": "%s" },\n    { "name": "%s", "mode": "%s" }\n  ]\n}\n' "$QT_CONN" "$RES" "$CONN" "$RES")"
+QT_CONN="$(echo "$CONN" | sed -E 's/^Virtual-([0-9]+)$/Virtual\1/; s/^HDMI-A-([0-9]+)$/HDMI\1/; s/^eDP-([0-9]+)$/eDP\1/; s/^DP-([0-9]+)$/DP\1/; s/^VGA-([0-9]+)$/VGA\1/; s/^DVI-([A-Z])-([0-9]+)$/DVI\1\2/')"
+KMS_JSON="$(printf '{\n  "device": "/dev/dri/card0",\n  "outputs": [\n    { "name": "%s", "mode": "%s" },\n    { "name": "%s", "mode": "%s" }\n  ]\n}\n' "$QT_CONN" "$MODE_STR" "$CONN" "$MODE_STR")"
 
 SUDO=""
 if [ "$(id -u)" -ne 0 ]; then
     SUDO="sudo -n"
 fi
 
-if $SUDO mkdir -p /etc/finn 2>/dev/null; then
-    printf '%s\n' "$KMS_JSON" | $SUDO tee /etc/finn/kms.json >/dev/null
+if $SUDO mkdir -p /etc/finn 2>/dev/null && printf '%s\n' "$KMS_JSON" | $SUDO tee /etc/finn/kms.json >/dev/null 2>&1; then
     if command -v systemctl >/dev/null 2>&1; then
         $SUDO systemctl restart finn-comp 2>/dev/null || true
         sleep 2
@@ -79,4 +99,4 @@ if $SUDO mkdir -p /etc/finn 2>/dev/null; then
     fi
 fi
 
-echo "Display updated to $RES @ ${SCALE}x on $CONN"
+echo "Display updated to $MODE_STR @ ${SCALE}x on $CONN"

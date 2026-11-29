@@ -113,9 +113,10 @@ implemented.
 
 ### Naming
 
-Follow [`NAMING.md`](NAMING.md). A binary is lowercase-hyphenated; an app is
-"Finn" plus a plain noun except **Settings** and **Flourish**; the libraries
-are `libfinnui` and `libfinnui_qml`.
+Follow [`NAMING.md`](NAMING.md). A binary is lowercase-hyphenated; first-party
+apps use plain nouns (`Settings`, `Files`, `Terminal`, `Notes`, `Store`,
+`Viewer`, `Monitor`, `Calculator`, `Archive`, `Capture`, `Flourish`); the
+libraries are `libfinnui` and `libfinnui_qml`.
 
 ### Documentation is the product
 

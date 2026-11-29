@@ -84,8 +84,9 @@ url="https://github.com/Finn-Technologies/FinnOS"
 license=('MIT')
 source=('finnos-runtime.tar.gz')
 sha256sums=('SKIP')
-depends=('glibc' 'wlroots0.20' 'systemd-libs' 'freetype2' 'fontconfig' 'libwebp'
+depends=('glibc' 'systemd-libs' 'freetype2' 'fontconfig' 'libwebp'
          'libdrm' 'libinput' 'libxkbcommon' 'wayland' 'mesa' 'libglvnd' 'seatd'
+         'pipewire' 'pipewire-pulse' 'wireplumber'
          'qt6-base' 'qt6-wayland' 'qt6-svg' 'layer-shell-qt' 'xorg-xwayland')
 makedepends=('base-devel' 'cmake' 'ninja' 'pkgconf' 'wayland' 'wayland-protocols'
              'qt6-tools' 'qt6-declarative')
@@ -116,6 +117,10 @@ package() {
         "\$pkgdir/usr/lib/sysusers.d/finn.conf"
     install -Dm644 base/airootfs/usr/lib/tmpfiles.d/finn.conf \\
         "\$pkgdir/usr/lib/tmpfiles.d/finn.conf"
+    install -Dm644 base/airootfs/etc/polkit-1/rules.d/50-finn-power.rules \\
+        "\$pkgdir/etc/polkit-1/rules.d/50-finn-power.rules"
+    install -Dm644 base/airootfs/etc/udev/rules.d/90-finn-backlight.rules \\
+        "\$pkgdir/etc/udev/rules.d/90-finn-backlight.rules"
 }
 EOF
 

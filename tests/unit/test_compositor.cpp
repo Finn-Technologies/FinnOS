@@ -4,6 +4,7 @@
 // edge gestures, auto-lock, and session-lock security gating).
 
 #include "comp/core/input_router.hpp"
+#include "comp/core/pointer_morph.hpp"
 #include "comp/core/scene_stack.hpp"
 #include "comp/core/workspace_model.hpp"
 
@@ -159,6 +160,111 @@ bool test_input_router_and_lock_security() {
     return true;
 }
 
+bool test_pointer_morph_and_loading_animation() {
+    using namespace finn::comp;
+
+    // 1. Canonical name round-trip & XCursor aliases
+    CHECK(pointer_shape_from_name("left_ptr") == PointerShape::Default);
+    CHECK(pointer_shape_from_name("hand2") == PointerShape::Pointer);
+    CHECK(pointer_shape_from_name("watch") == PointerShape::Loading);
+    CHECK(pointer_shape_from_name("progress") == PointerShape::Loading);
+    CHECK(pointer_shape_from_name("xterm") == PointerShape::Text);
+    CHECK(pointer_shape_from_name("crosshair") == PointerShape::Cross);
+    CHECK(pointer_shape_from_name("zoom-in") == PointerShape::ZoomIn);
+    CHECK(pointer_shape_from_name("zoom-out") == PointerShape::ZoomOut);
+    CHECK(pointer_shape_from_name("ew-resize") == PointerShape::ResizeEW);
+    CHECK(pointer_shape_from_name("ns-resize") == PointerShape::ResizeNS);
+    CHECK(pointer_shape_from_name("nwse-resize") == PointerShape::ResizeNWSE);
+    CHECK(pointer_shape_from_name("nesw-resize") == PointerShape::ResizeNESW);
+    CHECK(pointer_shape_from_name("fleur") == PointerShape::Move);
+    CHECK(pointer_shape_from_name("not-allowed") == PointerShape::Forbidden);
+
+    for (int i = 0; i < kPointerShapeCount; ++i) {
+        const auto s = static_cast<PointerShape>(i);
+        CHECK(pointer_shape_from_name(pointer_shape_name(s)) == s);
+    }
+
+    // 2. Canonical Figma frame geometry checks
+    const auto def = build_pointer_frame(PointerShape::Default, 0.0);
+    CHECK(def.fill_alpha > 0.99);
+    CHECK(std::fabs(def.hot_x - 5.0) < 1e-6);
+    CHECK(std::fabs(def.hot_y - 5.0) < 1e-6);
+
+    const auto txt = build_pointer_frame(PointerShape::Text, 0.0);
+    CHECK(txt.fill_alpha < 0.01);
+    CHECK(txt.strokes[0].opacity > 0.99);
+    CHECK(std::fabs(txt.strokes[0].width - 1.25) < 1e-6);
+    CHECK(std::fabs(txt.hot_x - 14.0) < 1e-6);
+
+    const auto load0 = build_pointer_frame(PointerShape::Loading, 0.0);
+    const auto load1 = build_pointer_frame(PointerShape::Loading, 0.785398);  // 45 deg
+    // All 8 Figma radial ticks must be visible with graduated widths/opacities
+    for (int i = 0; i < 8; ++i) {
+        CHECK(load0.strokes[i].opacity > 0.25);
+        CHECK(load0.strokes[i].width >= 0.89);
+    }
+    CHECK(load0.strokes[0].width > load0.strokes[7].width);
+    CHECK(load0.strokes[0].opacity > load0.strokes[7].opacity);
+    // Rotating Loading moves tick endpoints
+    CHECK(std::hypot(load1.strokes[0].pts[0].x - load0.strokes[0].pts[0].x,
+                     load1.strokes[0].pts[0].y - load0.strokes[0].pts[0].y) > 2.0);
+
+    // 3. Spring morph controller: Default -> Text
+    PointerMorphController ctrl;
+    CHECK(!ctrl.is_animating());
+    ctrl.set_target(PointerShape::Text);
+    CHECK(ctrl.is_animating());
+    CHECK(ctrl.target_shape() == PointerShape::Text);
+
+    // Step mid-morph (~50ms): hotspot & fill_alpha must be strictly between Default and Text
+    for (int i = 0; i < 4; ++i) ctrl.step(0.016);
+    const auto mid = ctrl.evaluate();
+    CHECK(mid.hot_x > 5.2 && mid.hot_x < 13.8);
+    CHECK(mid.fill_alpha > 0.02 && mid.fill_alpha < 0.98);
+    CHECK(mid.strokes[0].opacity > 0.02 && mid.strokes[0].opacity < 0.98);
+
+    // Mid-flight C1 retarget to ZoomIn: immediate evaluate() must stay continuous with `mid`
+    ctrl.set_target(PointerShape::ZoomIn);
+    const auto retargeted = ctrl.evaluate();
+    CHECK(std::fabs(retargeted.hot_x - mid.hot_x) < 1e-4);
+    CHECK(std::fabs(retargeted.fill_alpha - mid.fill_alpha) < 1e-4);
+
+    // Settle ZoomIn
+    for (int i = 0; i < 120; ++i) ctrl.step(0.016);
+    CHECK(!ctrl.is_animating());
+    const auto zoom = ctrl.evaluate();
+    CHECK(std::fabs(zoom.hot_x - 13.0) < 0.05);
+    CHECK(zoom.strokes[0].opacity > 0.99);  // '+' vertical bar present
+
+    // 4. Self-animating Loading pointer stays animating indefinitely and rotates smoothly
+    ctrl.set_target(PointerShape::Loading);
+    for (int i = 0; i < 120; ++i) ctrl.step(0.016);
+    CHECK(ctrl.is_animating());  // Loading MUST stay animating even after morph settles!
+    const double ang_a = ctrl.loading_angle_rad();
+    ctrl.step(0.05);
+    const double ang_b = ctrl.loading_angle_rad();
+    CHECK(std::fabs(ang_b - ang_a) > 0.1);
+
+    // Switching back to Default stops animation once settled
+    ctrl.set_target(PointerShape::Default);
+    for (int i = 0; i < 120; ++i) ctrl.step(0.016);
+    CHECK(!ctrl.is_animating());
+
+    // 5. Reduced motion snaps switches immediately while Loading still rotates gently
+    ctrl.set_reduced_motion(true);
+    ctrl.set_target(PointerShape::Cross);
+    CHECK(!ctrl.is_animating());
+    CHECK(ctrl.evaluate().strokes[1].opacity > 0.99);
+
+    ctrl.set_target(PointerShape::Loading);
+    CHECK(ctrl.is_animating());
+    const double rm_a = ctrl.loading_angle_rad();
+    ctrl.step(0.1);
+    CHECK(std::fabs(ctrl.loading_angle_rad() - rm_a) > 0.05);
+
+    return true;
+}
+
 }  // namespace
 
 int main() {
@@ -167,6 +273,7 @@ int main() {
     ok &= test_workspace_desktop_and_virtual_desktops();
     ok &= test_workspace_adaptive_form_factors();
     ok &= test_input_router_and_lock_security();
+    ok &= test_pointer_morph_and_loading_animation();
     if (!ok) return 1;
     std::puts("test_compositor: ok");
     return 0;

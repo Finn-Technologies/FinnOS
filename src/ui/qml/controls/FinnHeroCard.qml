@@ -20,9 +20,9 @@ Item {
 
     FinnSquircle {
         anchors.fill: parent
-        radius: bannerMode ? FinnTheme.radiusLg : FinnTheme.radiusSm
+        radius: FinnTheme.radiusSm
         color: FinnTheme.tile
-        borderColor: FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.08) : "#0E000000"
+        borderColor: FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.08) : "#0D000000"
         borderWidth: 0.5
         specularRim: false
     }
@@ -30,7 +30,7 @@ Item {
     Rectangle {
         anchors.fill: parent
         anchors.margins: 1
-        radius: (bannerMode ? FinnTheme.radiusLg : FinnTheme.radiusSm) - 1
+        radius: FinnTheme.radiusSm - 1
         opacity: 0.90
         gradient: Gradient {
             GradientStop { position: 0.0; color: FinnTheme.tile }
@@ -107,7 +107,7 @@ Item {
                 color: FinnTheme.ink
                 font.family: FinnTheme.fontFamily
                 font.pixelSize: root.tvMode ? 22 : 16
-                font.weight: Font.DemiBold
+                font.weight: Font.Normal
                 elide: Text.ElideRight
                 width: parent.width
             }

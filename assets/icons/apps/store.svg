@@ -1,13 +1,46 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+<svg width="256" height="256" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <g clip-path="url(#clip_store)">
+    <path d="M0 25.6C0 16.64 0 12.16 1.744 8.736C3.278 5.725 5.725 3.278 8.736 1.744C12.16 0 16.64 0 25.6 0H38.4C47.36 0 51.84 0 55.264 1.744C58.275 3.278 60.722 5.725 62.256 8.736C64 12.16 64 16.64 64 25.6V38.4C64 47.36 64 51.84 62.256 55.264C60.722 58.275 58.275 60.722 55.264 62.256C51.84 64 47.36 64 38.4 64H25.6C16.64 64 12.16 64 8.736 62.256C5.725 60.722 3.278 58.275 1.744 55.264C0 51.84 0 47.36 0 38.4V25.6Z" fill="url(#bg_store)"/>
+    <path d="M0 25.6C0 16.64 0 12.16 1.744 8.736C3.278 5.725 5.725 3.278 8.736 1.744C12.16 0 16.64 0 25.6 0H38.4C47.36 0 51.84 0 55.264 1.744C58.275 3.278 60.722 5.725 62.256 8.736C64 12.16 64 16.64 64 25.6V38.4C64 47.36 64 51.84 62.256 55.264C60.722 58.275 58.275 60.722 55.264 62.256C51.84 64 47.36 64 38.4 64H25.6C16.64 64 12.16 64 8.736 62.256C5.725 60.722 3.278 58.275 1.744 55.264C0 51.84 0 47.36 0 38.4V25.6Z" fill="url(#sheen_store)" fill-opacity="0.2"/>
+    <g filter="url(#sh_store)" opacity="0.34">
+      <path d="M13.5 22.5C13.5 17.8 17.3 14 22 14H42C46.7 14 50.5 17.8 50.5 22.5V43.5C50.5 48.2 46.7 52 42 52H22C17.3 52 13.5 48.2 13.5 43.5V22.5Z" fill="#5E0414"/>
+    </g>
+    <path d="M13.5 21C13.5 16.3 17.3 12.5 22 12.5H42C46.7 12.5 50.5 16.3 50.5 21V42.5C50.5 47.2 46.7 51 42 51H22C17.3 51 13.5 47.2 13.5 42.5V21Z" fill="url(#bag_card)"/>
+    <path d="M22 12.5H42C46.7 12.5 50.5 16.3 50.5 21V22.2C50.5 17.5 46.7 13.7 42 13.7H22C17.3 13.7 13.5 17.5 13.5 22.2V21C13.5 16.3 17.3 12.5 22 12.5Z" fill="#FFFFFF" fill-opacity="0.92"/>
+    <g filter="url(#shs_store)" opacity="0.22">
+      <path d="M21.5 24.5C21.5 31.2 26.2 36.2 32 36.2C37.8 36.2 42.5 31.2 42.5 24.5" stroke="#8C0820" stroke-width="5" stroke-linecap="round"/>
+    </g>
+    <path d="M21.5 23.5C21.5 30.2 26.2 35.2 32 35.2C37.8 35.2 42.5 30.2 42.5 23.5" stroke="url(#bag_arch)" stroke-width="4.8" stroke-linecap="round"/>
+    <circle cx="21.5" cy="23.5" r="2.4" fill="#FF6B7B"/>
+    <circle cx="42.5" cy="23.5" r="2.4" fill="#FF6B7B"/>
+    <rect x="24" y="41.8" width="16" height="3.2" rx="1.6" fill="#E61E3C" fill-opacity="0.18"/>
+  </g>
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#6084FF"/>
-      <stop offset="100%" stop-color="#2557EB"/>
+    <clipPath id="clip_store">
+      <path d="M0 25.6C0 16.64 0 12.16 1.744 8.736C3.278 5.725 5.725 3.278 8.736 1.744C12.16 0 16.64 0 25.6 0H38.4C47.36 0 51.84 0 55.264 1.744C58.275 3.278 60.722 5.725 62.256 8.736C64 12.16 64 16.64 64 25.6V38.4C64 47.36 64 51.84 62.256 55.264C60.722 58.275 58.275 60.722 55.264 62.256C51.84 64 47.36 64 38.4 64H25.6C16.64 64 12.16 64 8.736 62.256C5.725 60.722 3.278 58.275 1.744 55.264C0 51.84 0 47.36 0 38.4V25.6Z"/>
+    </clipPath>
+    <linearGradient id="sheen_store" x1="32" y1="0" x2="32" y2="26" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="sh_store" x="-10" y="-6" width="84" height="84" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="3.2"/>
+    </filter>
+    <filter id="shs_store" x="-8" y="-4" width="80" height="80" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="1.8"/>
+    </filter>
+    <linearGradient id="bg_store" x1="32" y1="0" x2="32" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF5E6C"/>
+      <stop offset="52%" stop-color="#E61E3C"/>
+      <stop offset="100%" stop-color="#B80D2B"/>
+    </linearGradient>
+    <linearGradient id="bag_card" x1="20" y1="14" x2="44" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#FFE6EA"/>
+    </linearGradient>
+    <linearGradient id="bag_arch" x1="32" y1="22" x2="32" y2="38" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF5468"/>
+      <stop offset="100%" stop-color="#C8102E"/>
     </linearGradient>
   </defs>
-  <rect x="0" y="0" width="64" height="64" rx="16" ry="16" fill="url(#bg)"/>
-  <path d="M24.5 24V20.5C24.5 16.36 27.86 13 32 13C36.14 13 39.5 16.36 39.5 20.5V24" fill="none" stroke="#FFFFFF" stroke-width="3.8" stroke-linecap="round"/>
-  <path d="M17.2 26.5C17.6 23.9 19.83 22 22.46 22H41.54C44.17 22 46.4 23.9 46.8 26.5L48.6 38.5C49.32 43.3 45.6 47.6 40.75 47.6H23.25C18.4 47.6 14.68 43.3 15.4 38.5L17.2 26.5Z" fill="#FFFFFF"/>
-  <circle cx="26.5" cy="30.5" r="2.2" fill="#2557EB"/>
-  <circle cx="37.5" cy="30.5" r="2.2" fill="#2557EB"/>
 </svg>

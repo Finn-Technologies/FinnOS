@@ -18,7 +18,7 @@ int main(int argc, char** argv) {
 
     finn::ui::qml::FinnQmlApp app(argc, argv,
                                   QStringLiteral("finn-terminal"),
-                                  QStringLiteral("Finn Terminal"),
+                                  QStringLiteral("Terminal"),
                                   QStringLiteral("1.0.0"));
 
     qmlRegisterType<finn::apps::FinnTerminalView>("FinnTerminal", 1, 0, "FinnTerminalView");

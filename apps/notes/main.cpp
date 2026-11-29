@@ -17,7 +17,7 @@ int main(int argc, char** argv) {
 
     finn::ui::qml::FinnQmlApp app(argc, argv,
                                   QStringLiteral("finn-notes"),
-                                  QStringLiteral("Finn Notes"),
+                                  QStringLiteral("Notes"),
                                   QStringLiteral("1.0.0"));
 
     auto* ctrl = new finn::apps::NotesController(&app.engine());

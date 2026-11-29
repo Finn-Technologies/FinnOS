@@ -173,7 +173,7 @@ void FinnTerminalWidget::startShell(const QString& workdir) {
     const QString sh_name = sh_env
         ? QString::fromLocal8Bit(sh_env).section(QLatin1Char('/'), -1)
         : QStringLiteral("bash");
-    title_ = QStringLiteral("Finn Terminal (%1)").arg(sh_name);
+    title_ = QStringLiteral("Terminal (%1)").arg(sh_name);
     emit titleChanged(title_);
     emit runningChanged(true);
 }

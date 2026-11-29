@@ -12,8 +12,8 @@ Item {
 
     signal clicked()
 
-    implicitHeight: tvMode ? 52 : 34
-    implicitWidth: Math.max(tvMode ? 120 : 72, row.implicitWidth + (tvMode ? 36 : 24))
+    implicitHeight: tvMode ? 44 : 26
+    implicitWidth: Math.max(tvMode ? 96 : 56, row.implicitWidth + (tvMode ? 28 : 18))
     activeFocusOnTab: enabled
     opacity: enabled ? 1.0 : 0.45
 
@@ -57,8 +57,9 @@ Item {
     FinnSquircle {
         anchors.fill: parent
         color: root.bgColor
-        borderColor: root.checked ? FinnTheme.accent : (root.variant === "ghost" ? "transparent" : FinnTheme.hair)
-        borderWidth: root.variant === "primary" || root.variant === "danger" ? 0 : 1
+        borderColor: root.checked ? FinnTheme.accent : (root.variant === "ghost" ? "transparent" : (FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.08) : "#0D000000"))
+        borderWidth: root.variant === "primary" || root.variant === "danger" ? 0 : 0.5
+        specularRim: false
         radius: root.radius
     }
 
@@ -86,8 +87,8 @@ Item {
             text: root.text
             color: root.fgColor
             font.family: FinnTheme.fontFamily
-            font.pixelSize: root.tvMode ? 20 : 13
-            font.weight: root.variant === "primary" ? Font.Medium : Font.Normal
+            font.pixelSize: root.tvMode ? 18 : 12
+            font.weight: Font.Normal
             anchors.verticalCenter: parent.verticalCenter
         }
     }

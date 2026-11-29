@@ -26,7 +26,7 @@ class RuntimeReleaseTest(unittest.TestCase):
 
     def test_version_is_a_pacman_version(self):
         version = self.read("VERSION").strip()
-        self.assertRegex(version, r"^[0-9]+(\.[0-9]+)+([._+~-][0-9A-Za-z]+)*$")
+        self.assertRegex(version, r"^[0-9]+(\.[0-9]+)+([A-Z]|([._+~-][0-9A-Za-z]+)*)$")
 
     def test_builder_is_executable_and_names_the_release_asset(self):
         path = os.path.join(ROOT, "scripts", "build-runtime-pkg.sh")

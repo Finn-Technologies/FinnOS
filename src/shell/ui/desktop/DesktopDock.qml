@@ -54,9 +54,6 @@ Row {
                         height: 36
                         anchors.verticalCenter: parent.verticalCenter
 
-                        FinnSpring { id: scaleSpring; preset: "bouncy" }
-                        Component.onCompleted: scaleSpring.snap(1.0)
-
                         readonly property bool showTooltip: iconMa.containsMouse && ShellCorona.activePanel.length === 0 && (modelData.name || "").length > 0
 
                         onShowTooltipChanged: {
@@ -111,15 +108,20 @@ Row {
                             }
                         }
 
-                        // Subtle hover highlight when not active
+                        // Subtle hover highlight when not active (no icon morphing on hover)
                         Rectangle {
-                            visible: iconMa.containsMouse && modelData.active !== true
                             x: -3
                             y: 0
                             width: 38
                             height: 36
                             radius: 9
-                            color: FinnTheme.surfaceHover
+                            color: iconMa.containsPress ? FinnTheme.surfacePressed : FinnTheme.surfaceHover
+                            opacity: (iconMa.containsMouse && modelData.active !== true) ? 1.0 : 0.0
+
+                            Behavior on opacity {
+                                enabled: !FinnTheme.reducedMotion
+                                NumberAnimation { duration: 90; easing.type: Easing.OutCubic }
+                            }
                         }
 
                         // Active focused window luminous pill highlight behind icon
@@ -144,12 +146,11 @@ Row {
                             height: 32
                             anchors.horizontalCenter: parent.horizontalCenter
                             y: 1
-                            scale: scaleSpring.value
                             opacity: modelData.minimized === true ? 0.52 : 1.0
 
                             Behavior on opacity {
                                 enabled: !FinnTheme.reducedMotion
-                                NumberAnimation { duration: 150 }
+                                NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
                             }
 
                             FinnIcon {
@@ -180,7 +181,7 @@ Row {
 
                             Behavior on width {
                                 enabled: !FinnTheme.reducedMotion
-                                NumberAnimation { duration: 150; easing.type: Easing.OutCubic }
+                                NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
                             }
                         }
 
@@ -189,10 +190,6 @@ Row {
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onEntered: { if (!pressed) { scaleSpring.preset = "snappy"; scaleSpring.target = 1.07 } }
-                            onExited: { if (!pressed) { scaleSpring.preset = "snappy"; scaleSpring.target = 1.0 } }
-                            onPressed: { scaleSpring.preset = "snappy"; scaleSpring.target = 0.92 }
-                            onReleased: { scaleSpring.preset = "snappy"; scaleSpring.target = containsMouse ? 1.07 : 1.0 }
                             onClicked: {
                                 ShellCorona.handleDockAppClick(modelData.appId, modelData.windowId || "")
                             }
@@ -273,17 +270,17 @@ Row {
         }
     }
 
-    // 3. Hardware Options Pill (Figma 11:23: 130x44: Volume, Wi-Fi, Battery -> Control Center)
+    // 3. Hardware Options Pill (Figma 11:23: Live Volume, Network/Ethernet/Wi-Fi, Battery/AC -> Control Center)
     FinnGlassPanel {
         id: hwPill
-        width: 130
+        width: ShellCorona.batteryAvailable ? 164 : 130
         height: 44
         anchors.verticalCenter: parent.verticalCenter
         radius: FinnTheme.radiusLg
         shadow: false
         backdropBlur: !ShellCorona.waylandSession
 
-        // Selected highlight inset (Figma 11:204: 124x38 at 3,3, r=9)
+        // Selected highlight inset (Figma 11:204)
         FinnSquircle {
             visible: ShellCorona.activePanel === "control"
             anchors.fill: parent
@@ -297,24 +294,46 @@ Row {
 
         Row {
             anchors.centerIn: parent
-            spacing: 15
+            spacing: ShellCorona.batteryAvailable ? 13 : 15
 
             FinnIcon {
-                name: "volume-02"
+                name: ShellCorona.volumeIcon
                 size: 24
                 tint: FinnTheme.ink
+                opacity: (!ShellCorona.audioAvailable || ShellCorona.audioMuted) ? 0.50 : 1.0
+                anchors.verticalCenter: parent.verticalCenter
             }
 
             FinnIcon {
-                name: "wifi"
+                name: ShellCorona.networkIcon
                 size: 24
                 tint: FinnTheme.ink
+                opacity: ShellCorona.networkActive ? 1.0 : 0.50
+                anchors.verticalCenter: parent.verticalCenter
             }
 
-            FinnIcon {
-                name: "battery"
-                size: 24
-                tint: FinnTheme.ink
+            Row {
+                spacing: 4
+                anchors.verticalCenter: parent.verticalCenter
+
+                FinnIcon {
+                    name: ShellCorona.batteryIcon
+                    size: 24
+                    tint: (ShellCorona.batteryAvailable && !ShellCorona.batteryCharging && ShellCorona.batteryPercent <= 15)
+                        ? FinnTheme.danger
+                        : FinnTheme.ink
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+
+                Text {
+                    visible: ShellCorona.batteryAvailable
+                    text: ShellCorona.batteryPercent + "%"
+                    color: FinnTheme.ink
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 13
+                    font.weight: Font.Medium
+                    anchors.verticalCenter: parent.verticalCenter
+                }
             }
         }
 

@@ -6,8 +6,8 @@ import FinnUI 1.0
 Item {
     id: root
     property bool checked: false
-    property int trackWidth: 34
-    property int trackHeight: 20
+    property int trackWidth: 30
+    property int trackHeight: 18
 
     signal toggled(bool checked)
 

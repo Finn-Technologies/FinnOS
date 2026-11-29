@@ -40,6 +40,8 @@ qt_add_executable(finn-shell
     core/shell_corona.hpp
     search.cpp
     search.hpp
+    ../system/desktop_services.cpp
+    ../system/desktop_services.hpp
     ../session/app_registry.cpp
     ../compat/android_runner.cpp
     ../compat/appimage_runner.cpp

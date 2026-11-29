@@ -5,6 +5,7 @@
 #ifndef FINN_APPS_SETTINGS_CONTROLLER_HPP
 #define FINN_APPS_SETTINGS_CONTROLLER_HPP
 
+#include <QHash>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -32,13 +33,22 @@ class SettingsController : public QObject {
     Q_PROPERTY(QString memorySuffix READ memorySuffix CONSTANT)
     Q_PROPERTY(QString storagePrimary READ storagePrimary CONSTANT)
     Q_PROPERTY(QString storageSuffix READ storageSuffix CONSTANT)
-    Q_PROPERTY(QString displaySummary READ displaySummary CONSTANT)
+    Q_PROPERTY(QString displaySummary READ displaySummary NOTIFY displayChanged)
     Q_PROPERTY(QString currentResolution READ currentResolution NOTIFY displayChanged)
     Q_PROPERTY(QStringList availableResolutions READ availableResolutions NOTIFY displayChanged)
+    Q_PROPERTY(int currentRefreshRate READ currentRefreshRate NOTIFY displayChanged)
+    Q_PROPERTY(QVariantList availableRefreshRates READ availableRefreshRates NOTIFY displayChanged)
     Q_PROPERTY(QString currentUser READ currentUser CONSTANT)
     Q_PROPERTY(QString hostname READ hostname CONSTANT)
 
     // Network & Hardware (honest availability)
+    Q_PROPERTY(bool nmRunning READ nmRunning NOTIFY hardwareChanged)
+    Q_PROPERTY(bool wiredConnected READ wiredConnected NOTIFY hardwareChanged)
+    Q_PROPERTY(QString wiredLabel READ wiredLabel NOTIFY hardwareChanged)
+    Q_PROPERTY(QString ipv4Summary READ ipv4Summary NOTIFY hardwareChanged)
+    Q_PROPERTY(QString dnsSummary READ dnsSummary NOTIFY hardwareChanged)
+    Q_PROPERTY(QVariantList networkInterfaces READ networkInterfaces NOTIFY hardwareChanged)
+
     Q_PROPERTY(bool wifiAvailable READ wifiAvailable NOTIFY hardwareChanged)
     Q_PROPERTY(bool wifiEnabled READ wifiEnabled NOTIFY hardwareChanged)
     Q_PROPERTY(QString wifiSsid READ wifiSsid NOTIFY hardwareChanged)
@@ -47,14 +57,29 @@ class SettingsController : public QObject {
     Q_PROPERTY(bool bluetoothAvailable READ bluetoothAvailable NOTIFY hardwareChanged)
     Q_PROPERTY(bool bluetoothEnabled READ bluetoothEnabled NOTIFY hardwareChanged)
     Q_PROPERTY(QString bluetoothSubtitle READ bluetoothSubtitle NOTIFY hardwareChanged)
+    Q_PROPERTY(QString bluetoothControllerName READ bluetoothControllerName NOTIFY hardwareChanged)
+    Q_PROPERTY(QVariantList bluetoothDevices READ bluetoothDevices NOTIFY hardwareChanged)
 
     Q_PROPERTY(bool audioAvailable READ audioAvailable NOTIFY hardwareChanged)
     Q_PROPERTY(double outputVolume READ outputVolume NOTIFY hardwareChanged)
     Q_PROPERTY(bool audioMuted READ audioMuted NOTIFY hardwareChanged)
+    Q_PROPERTY(QString volumeIcon READ volumeIcon NOTIFY hardwareChanged)
     Q_PROPERTY(QString audioDeviceName READ audioDeviceName NOTIFY hardwareChanged)
+    Q_PROPERTY(QVariantList audioSinks READ audioSinks NOTIFY hardwareChanged)
 
     Q_PROPERTY(bool brightnessAvailable READ brightnessAvailable NOTIFY hardwareChanged)
     Q_PROPERTY(double brightness READ brightness NOTIFY hardwareChanged)
+    Q_PROPERTY(QString brightnessDevice READ brightnessDevice NOTIFY hardwareChanged)
+
+    Q_PROPERTY(bool batteryAvailable READ batteryAvailable NOTIFY hardwareChanged)
+    Q_PROPERTY(int batteryPercent READ batteryPercent NOTIFY hardwareChanged)
+    Q_PROPERTY(bool batteryCharging READ batteryCharging NOTIFY hardwareChanged)
+    Q_PROPERTY(bool batteryDischarging READ batteryDischarging NOTIFY hardwareChanged)
+    Q_PROPERTY(bool acOnline READ acOnline NOTIFY hardwareChanged)
+    Q_PROPERTY(QString batteryState READ batteryState NOTIFY hardwareChanged)
+    Q_PROPERTY(QString batteryText READ batteryText NOTIFY hardwareChanged)
+    Q_PROPERTY(QString batteryIcon READ batteryIcon NOTIFY hardwareChanged)
+    Q_PROPERTY(QString networkIcon READ networkIcon NOTIFY hardwareChanged)
 
     // Sound (Figma 71:54)
     Q_PROPERTY(QString alertSound READ alertSound WRITE setAlertSound NOTIFY soundChanged)
@@ -80,6 +105,9 @@ class SettingsController : public QObject {
     // Compatibility runtimes & Updates
     Q_PROPERTY(QVariantList compatRuntimes READ compatRuntimes CONSTANT)
     Q_PROPERTY(QString updateStatus READ updateStatus NOTIFY updateChanged)
+    Q_PROPERTY(QString updateDetail READ updateDetail NOTIFY updateChanged)
+    Q_PROPERTY(QString updateChannel READ updateChannel NOTIFY updateChanged)
+    Q_PROPERTY(bool updateKeyProvisioned READ updateKeyProvisioned NOTIFY updateChanged)
     Q_PROPERTY(bool updateChecking READ updateChecking NOTIFY updateChanged)
     Q_PROPERTY(bool updateAvailable READ updateAvailable NOTIFY updateChanged)
     Q_PROPERTY(bool updateApplying READ updateApplying NOTIFY updateChanged)
@@ -104,8 +132,17 @@ public:
     QString displaySummary() const { return display_summary_; }
     QString currentResolution() const { return current_resolution_; }
     QStringList availableResolutions() const { return available_resolutions_; }
+    int currentRefreshRate() const { return current_refresh_rate_; }
+    QVariantList availableRefreshRates() const;
     QString currentUser() const { return current_user_; }
     QString hostname() const { return hostname_; }
+
+    bool nmRunning() const { return services_.network().nm_running; }
+    bool wiredConnected() const { return services_.network().wired_connected; }
+    QString wiredLabel() const { return services_.network().wired_label; }
+    QString ipv4Summary() const { return services_.network().ipv4_summary; }
+    QString dnsSummary() const;
+    QVariantList networkInterfaces() const;
 
     bool wifiAvailable() const { return services_.network().wifi_hardware; }
     bool wifiEnabled() const { return services_.network().wifi_enabled; }
@@ -115,14 +152,35 @@ public:
     bool bluetoothAvailable() const { return services_.bluetooth().available; }
     bool bluetoothEnabled() const { return services_.bluetooth().powered; }
     QString bluetoothSubtitle() const;
+    QString bluetoothControllerName() const { return services_.bluetooth().controller_name; }
+    QVariantList bluetoothDevices() const;
 
     bool audioAvailable() const { return services_.audio().available; }
     double outputVolume() const { return services_.audio().volume_percent / 100.0; }
     bool audioMuted() const { return services_.audio().muted; }
+    QString volumeIcon() const;
     QString audioDeviceName() const;
+    QVariantList audioSinks() const;
 
     bool brightnessAvailable() const { return services_.backlight().available; }
     double brightness() const { return services_.backlight().percent / 100.0; }
+    QString brightnessDevice() const {
+        return QString::fromStdString(services_.backlight().device);
+    }
+
+    bool batteryAvailable() const { return services_.battery().available; }
+    int batteryPercent() const { return services_.battery().capacity_percent; }
+    bool batteryCharging() const { return services_.battery().charging; }
+    bool batteryDischarging() const { return services_.battery().discharging; }
+    bool acOnline() const { return services_.battery().ac_online; }
+    QString batteryState() const {
+        return QString::fromStdString(services_.battery().state);
+    }
+    QString batteryText() const {
+        return QString::fromStdString(services_.battery().status_text);
+    }
+    QString batteryIcon() const;
+    QString networkIcon() const;
 
     QString alertSound() const { return alert_sound_; }
     void setAlertSound(const QString& sound);
@@ -149,6 +207,9 @@ public:
 
     QVariantList compatRuntimes() const { return compat_runtimes_; }
     QString updateStatus() const { return update_status_; }
+    QString updateDetail() const { return update_detail_; }
+    QString updateChannel() const { return update_channel_; }
+    bool updateKeyProvisioned() const { return update_key_provisioned_; }
     bool updateChecking() const { return update_checking_; }
     bool updateAvailable() const { return update_available_; }
     bool updateApplying() const { return update_applying_; }
@@ -157,11 +218,16 @@ public:
     Q_INVOKABLE void refreshHardware();
     Q_INVOKABLE void toggleWifi();
     Q_INVOKABLE void scanWifi();
+    Q_INVOKABLE void connectWifi(const QString& ssid, const QString& password = QString());
     Q_INVOKABLE void toggleBluetooth();
+    Q_INVOKABLE void toggleBluetoothDevice(const QString& address, bool connect);
     Q_INVOKABLE void setOutputVolume(double v);
     Q_INVOKABLE void setAudioMuted(bool m);
+    Q_INVOKABLE void setDefaultAudioSink(int sinkId);
     Q_INVOKABLE void setBrightnessLevel(double v);
     Q_INVOKABLE void applyResolution(const QString& resolution);
+    Q_INVOKABLE void applyRefreshRate(int refreshRate);
+    Q_INVOKABLE void applyDisplayMode(const QString& resolution, int refreshRate);
     Q_INVOKABLE void previewAlertSound();
     Q_INVOKABLE void applyWallpaper(const QString& path);
     Q_INVOKABLE void applyLockWallpaper(const QString& path);
@@ -199,6 +265,7 @@ private:
     void probeDisplayModes();
     void probeWallpapers();
     void probeCompatRuntimes();
+    void probeUpdateStatus();
     void loadPersistedSettings();
     void probeSystemUsers();
     void runPrivilegedUserScript(const QString& script,
@@ -225,6 +292,8 @@ private:
     QString display_summary_;
     QString current_resolution_;
     QStringList available_resolutions_;
+    int current_refresh_rate_ = 60;
+    QHash<QString, QList<int>> resolution_refresh_rates_;
     QString current_user_;
     QString hostname_;
 
@@ -241,6 +310,9 @@ private:
     bool user_action_busy_ = false;
     bool sudo_password_required_ = true;
     QString update_status_;
+    QString update_detail_;
+    QString update_channel_ = QStringLiteral("stable");
+    bool update_key_provisioned_ = false;
     bool update_checking_ = false;
     bool update_available_ = false;
     bool update_applying_ = false;

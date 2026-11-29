@@ -30,8 +30,8 @@ void NotesController::ensureDefaultNote() {
     }
     QFile f(dir.filePath(QStringLiteral("Welcome.md")));
     if (f.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        f.write("# Welcome to Finn Notes\n\n"
-                "Finn Notes stores plain UTF-8 Markdown files directly in `~/Documents/FinnNotes`.\n\n"
+        f.write("# Welcome to Notes\n\n"
+                "Notes stores plain UTF-8 Markdown files directly in `~/Documents/FinnNotes`.\n\n"
                 "- Adaptive across Desktop, Tablet, Mobile, and TV\n"
                 "- Instant local save with zero cloud lock-in\n"
                 "- Live word and line counters\n");

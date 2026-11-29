@@ -1,12 +1,12 @@
 import QtQuick
 import FinnUI 1.0
 
-// Finn Archive — Ark-grade native archive inspector, extractor, and creator.
+// Archive — Ark-grade native archive inspector, extractor, and creator.
 FinnApplicationWindow {
     id: win
     width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 880
     height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 560
-    appTitle: "Finn Archive"
+    appTitle: "Archive"
     pageTitle: activeNavId === "contents" ? ArchiveCtrl.archiveName : "Local Archives"
     activeNavId: "local"
     showSidebarSearch: false

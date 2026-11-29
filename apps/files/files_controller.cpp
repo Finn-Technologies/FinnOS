@@ -259,7 +259,7 @@ void FilesController::activateIndex(int idx) {
                 emit toastRequested(QStringLiteral("Launching Windows installer for %1...").arg(fi.fileName()),
                                     QStringLiteral("info"));
             } else if (is_store_package) {
-                emit toastRequested(QStringLiteral("Opening %1 in Finn Store...").arg(fi.fileName()),
+                emit toastRequested(QStringLiteral("Opening %1 in Store...").arg(fi.fileName()),
                                     QStringLiteral("info"));
             }
             return;
@@ -294,7 +294,7 @@ void FilesController::activateIndex(int idx) {
         QString store_bin = QStandardPaths::findExecutable(QStringLiteral("finn-store"));
         if (store_bin.isEmpty()) store_bin = QStringLiteral("/usr/local/bin/finn-store");
         if (QProcess::startDetached(store_bin, {QStringLiteral("--install"), abs})) {
-            emit toastRequested(QStringLiteral("Opening %1 in Finn Store...").arg(fi.fileName()),
+            emit toastRequested(QStringLiteral("Opening %1 in Store...").arg(fi.fileName()),
                                 QStringLiteral("info"));
             return;
         }

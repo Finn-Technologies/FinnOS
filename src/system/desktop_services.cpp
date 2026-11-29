@@ -60,7 +60,22 @@ FinnDesktopServices::FinnDesktopServices(QObject* parent) : QObject(parent) {
     poll_timer_->setInterval(3000);
     connect(poll_timer_, &QTimer::timeout, this, &FinnDesktopServices::refreshAll);
     poll_timer_->start();
-    QTimer::singleShot(100, this, &FinnDesktopServices::refreshAll);
+
+    // Coalesce continuous slider drags so PipeWire / backlight writes stay
+    // smooth and never spawn a storm of child processes.
+    volume_debounce_ = new QTimer(this);
+    volume_debounce_->setSingleShot(true);
+    volume_debounce_->setInterval(25);
+    connect(volume_debounce_, &QTimer::timeout, this,
+            &FinnDesktopServices::flushPendingVolume);
+
+    brightness_debounce_ = new QTimer(this);
+    brightness_debounce_->setSingleShot(true);
+    brightness_debounce_->setInterval(20);
+    connect(brightness_debounce_, &QTimer::timeout, this,
+            &FinnDesktopServices::flushPendingBrightness);
+
+    QTimer::singleShot(50, this, &FinnDesktopServices::refreshAll);
 }
 
 void FinnDesktopServices::runProbe(
@@ -103,40 +118,175 @@ void FinnDesktopServices::refreshAll() {
 }
 
 void FinnDesktopServices::refreshAudio() {
-    runProbe(QStringLiteral("wpctl_vol"), QStringLiteral("wpctl"),
-             {QStringLiteral("get-volume"), QStringLiteral("@DEFAULT_AUDIO_SINK@")},
-             [this](int code, const QString& out) {
-                 AudioState next;
-                 if (code == 0 && out.contains(QStringLiteral("Volume:"))) {
-                     static const QRegularExpression re(
-                         QStringLiteral("Volume:\\s*([0-9]+(?:\\.[0-9]+)?)"));
-                     const auto m = re.match(out);
-                     if (m.hasMatch()) {
-                         next.available = true;
-                         next.volume_percent = std::clamp(
-                             qRound(m.captured(1).toDouble() * 100.0), 0, 100);
-                         next.muted = out.contains(QStringLiteral("MUTED"),
-                                                   Qt::CaseInsensitive);
+    auto parse_wpctl_status = [this](int code, const QString& out) {
+        if (code != 0 || out.isEmpty()) return;
+        QVector<AudioSink> sinks;
+        QString default_name;
+        int default_id = -1;
+        bool in_audio = false;
+        bool in_sinks = false;
+
+        static const QRegularExpression sink_re(
+            QStringLiteral("^[^0-9*]*(\\*?)\\s*(\\d+)\\.\\s+(.+?)(?:\\s*\\[vol:.*\\])?$"));
+
+        for (const QString& raw_line : out.split(QLatin1Char('\n'))) {
+            const QString trimmed = raw_line.trimmed();
+            if (trimmed == QLatin1String("Audio")) {
+                in_audio = true;
+                in_sinks = false;
+                continue;
+            }
+            if (trimmed == QLatin1String("Video") || trimmed == QLatin1String("Settings")) {
+                in_audio = false;
+                in_sinks = false;
+                continue;
+            }
+            if (!in_audio) continue;
+            if (trimmed.contains(QStringLiteral("Sinks:"))) {
+                in_sinks = true;
+                continue;
+            }
+            if (trimmed.contains(QStringLiteral("Sources:")) ||
+                trimmed.contains(QStringLiteral("Filters:")) ||
+                trimmed.contains(QStringLiteral("Streams:")) ||
+                trimmed.contains(QStringLiteral("Devices:"))) {
+                in_sinks = false;
+                continue;
+            }
+            if (!in_sinks) continue;
+            const auto m = sink_re.match(raw_line);
+            if (!m.hasMatch()) continue;
+            AudioSink sink;
+            sink.is_default = (m.captured(1) == QLatin1String("*"));
+            sink.id = m.captured(2).toInt();
+            sink.name = m.captured(3).trimmed();
+            if (sink.is_default) {
+                default_id = sink.id;
+                default_name = sink.name;
+            }
+            sinks.push_back(std::move(sink));
+        }
+
+        if (!sinks.isEmpty()) {
+            audio_.sinks = std::move(sinks);
+            if (default_id >= 0) {
+                audio_.default_sink_id = default_id;
+                audio_.sink_name = default_name;
+            } else if (audio_.sink_name.isEmpty()) {
+                audio_.sink_name = audio_.sinks.first().name;
+                audio_.default_sink_id = audio_.sinks.first().id;
+            }
+            emit stateUpdated();
+        }
+    };
+
+    if (has_binary(QStringLiteral("wpctl"))) {
+        runProbe(QStringLiteral("wpctl_vol"), QStringLiteral("wpctl"),
+                 {QStringLiteral("get-volume"), QStringLiteral("@DEFAULT_AUDIO_SINK@")},
+                 [this, parse_wpctl_status](int code, const QString& out) {
+                     AudioState next = audio_;
+                     next.available = false;
+                     if (code == 0 && out.contains(QStringLiteral("Volume:"))) {
+                         static const QRegularExpression re(
+                             QStringLiteral("Volume:\\s*([0-9]+(?:\\.[0-9]+)?)"));
+                         const auto m = re.match(out);
+                         if (m.hasMatch()) {
+                             next.available = true;
+                             next.volume_percent = std::clamp(
+                                 qRound(m.captured(1).toDouble() * 100.0), 0, 100);
+                             next.muted = out.contains(QStringLiteral("MUTED"),
+                                                       Qt::CaseInsensitive);
+                         }
                      }
-                 }
-                 audio_ = next;
-                 emit stateUpdated();
-             });
+                     if (!next.available) {
+                         next.sinks.clear();
+                         next.sink_name.clear();
+                         next.default_sink_id = -1;
+                     }
+                     audio_ = next;
+                     emit stateUpdated();
+
+                     if (audio_.available) {
+                         runProbe(QStringLiteral("wpctl_status"),
+                                  QStringLiteral("wpctl"),
+                                  {QStringLiteral("status")},
+                                  parse_wpctl_status);
+                     }
+                 });
+        return;
+    }
+
+    // Fallback to pactl (pipewire-pulse) when wpctl is unavailable.
+    if (has_binary(QStringLiteral("pactl"))) {
+        runProbe(QStringLiteral("pactl_vol"), QStringLiteral("pactl"),
+                 {QStringLiteral("get-sink-volume"), QStringLiteral("@DEFAULT_SINK@")},
+                 [this](int code, const QString& out) {
+                     AudioState next = audio_;
+                     next.available = false;
+                     if (code == 0) {
+                         static const QRegularExpression re(QStringLiteral("(\\d+)%"));
+                         const auto m = re.match(out);
+                         if (m.hasMatch()) {
+                             next.available = true;
+                             next.volume_percent = std::clamp(m.captured(1).toInt(), 0, 100);
+                         }
+                     }
+                     audio_ = next;
+                     emit stateUpdated();
+                     if (audio_.available) {
+                         runProbe(QStringLiteral("pactl_mute"), QStringLiteral("pactl"),
+                                  {QStringLiteral("get-sink-mute"), QStringLiteral("@DEFAULT_SINK@")},
+                                  [this](int mcode, const QString& mout) {
+                                      if (mcode == 0) {
+                                          audio_.muted = mout.contains(QStringLiteral("yes"),
+                                                                       Qt::CaseInsensitive);
+                                          emit stateUpdated();
+                                      }
+                                  });
+                     }
+                 });
+        return;
+    }
+
+    audio_ = AudioState{};
+    emit stateUpdated();
 }
 
 void FinnDesktopServices::refreshNetwork() {
-    // Immediate local IPv4 summary fallback
+    // Immediate local IPv4 summary and direct interface detection fallback
+    // (works even when NetworkManager is not running, e.g. systemd-networkd / VM DHCP).
     QStringList ips;
+    bool iface_wired_connected = false;
+    QString iface_wired_label;
+    bool iface_wifi_hw = false;
+
     for (const QNetworkInterface& iface : QNetworkInterface::allInterfaces()) {
-        if ((iface.flags() & QNetworkInterface::IsLoopBack) ||
-            !(iface.flags() & QNetworkInterface::IsUp)) {
+        if (!iface.isValid() ||
+            (iface.flags() & QNetworkInterface::IsLoopBack)) {
             continue;
         }
+        const QString name = iface.name();
+        const bool is_wifi = (iface.type() == QNetworkInterface::Wifi) ||
+                             name.startsWith(QLatin1String("wl"));
+        const bool is_eth = (iface.type() == QNetworkInterface::Ethernet) ||
+                            name.startsWith(QLatin1String("en")) ||
+                            name.startsWith(QLatin1String("eth"));
+        if (is_wifi) iface_wifi_hw = true;
+
+        if (!(iface.flags() & QNetworkInterface::IsUp)) continue;
+        bool has_addr = false;
         for (const QNetworkAddressEntry& entry : iface.addressEntries()) {
             if (entry.ip().protocol() == QAbstractSocket::IPv4Protocol) {
-                ips << QStringLiteral("%1 (%2)").arg(entry.ip().toString(),
-                                                     iface.name());
+                has_addr = true;
+                ips << QStringLiteral("%1 (%2)").arg(entry.ip().toString(), name);
+            } else if (entry.ip().protocol() == QAbstractSocket::IPv6Protocol &&
+                       !entry.ip().isLinkLocal()) {
+                has_addr = true;
             }
+        }
+        if (is_eth && (iface.flags() & QNetworkInterface::IsRunning) && has_addr) {
+            iface_wired_connected = true;
+            if (iface_wired_label.isEmpty()) iface_wired_label = name;
         }
     }
     network_.ipv4_summary = ips.join(QStringLiteral(", "));
@@ -145,7 +295,7 @@ void FinnDesktopServices::refreshNetwork() {
         QStringLiteral("nmcli_dev"), QStringLiteral("nmcli"),
         {QStringLiteral("-t"), QStringLiteral("-f"),
          QStringLiteral("DEVICE,TYPE,STATE,CONNECTION"), QStringLiteral("dev")},
-        [this](int code, const QString& out) {
+        [this, iface_wired_connected, iface_wired_label, iface_wifi_hw](int code, const QString& out) {
             NetworkState next = network_;
             next.wifi_hardware = false;
             next.wired_connected = false;
@@ -153,6 +303,9 @@ void FinnDesktopServices::refreshNetwork() {
             next.active_wifi_ssid.clear();
             if (code != 0) {
                 next.nm_running = false;
+                next.wifi_hardware = iface_wifi_hw;
+                next.wired_connected = iface_wired_connected;
+                next.wired_label = iface_wired_label;
                 network_ = next;
                 emit stateUpdated();
                 return;
@@ -176,6 +329,12 @@ void FinnDesktopServices::refreshNetwork() {
                     next.wired_label =
                         conn.isEmpty() ? dev : QStringLiteral("%1 (%2)").arg(conn, dev);
                 }
+            }
+            // If NetworkManager reports ethernet as unmanaged (e.g. systemd-networkd),
+            // preserve the kernel interface check so Ethernet status is never lost.
+            if (!next.wired_connected && iface_wired_connected) {
+                next.wired_connected = true;
+                next.wired_label = iface_wired_label;
             }
             network_ = next;
             emit stateUpdated();
@@ -300,48 +459,151 @@ void FinnDesktopServices::refreshMedia() {
             meta.value(QStringLiteral("xesam:artist")).toStringList();
         next.artist = artists.join(QStringLiteral(", "));
         if (next.title.isEmpty()) next.title = next.player_identity;
+        const qlonglong length_us = meta.value(QStringLiteral("mpris:length")).toLongLong();
+        const qlonglong pos_us = player.property("Position").toLongLong();
+        if (length_us > 0 && pos_us >= 0) {
+            next.progress = std::clamp(static_cast<double>(pos_us) / static_cast<double>(length_us),
+                                       0.0, 1.0);
+        }
         break;
     }
     media_ = next;
 }
 
 void FinnDesktopServices::setVolumePercent(int percent) {
-    if (!has_binary(QStringLiteral("wpctl"))) return;
     const int p = std::clamp(percent, 0, 100);
-    const QString arg = QString::number(p / 100.0, 'f', 2);
-    QProcess::startDetached(
-        QStringLiteral("wpctl"),
-        {QStringLiteral("set-volume"), QStringLiteral("-l"),
-         QStringLiteral("1.0"), QStringLiteral("@DEFAULT_AUDIO_SINK@"), arg});
     audio_.volume_percent = p;
+    if (p > 0 && audio_.muted) {
+        audio_.muted = false;
+    }
     emit stateUpdated();
-    QTimer::singleShot(180, this, &FinnDesktopServices::refreshAudio);
+    pending_volume_ = p;
+    if (!volume_debounce_->isActive()) {
+        volume_debounce_->start();
+    }
+}
+
+void FinnDesktopServices::flushPendingVolume() {
+    if (pending_volume_ < 0) return;
+    const int p = pending_volume_;
+    pending_volume_ = -1;
+
+    if (has_binary(QStringLiteral("wpctl"))) {
+        if (p > 0) {
+            QProcess::startDetached(
+                QStringLiteral("wpctl"),
+                {QStringLiteral("set-mute"), QStringLiteral("@DEFAULT_AUDIO_SINK@"),
+                 QStringLiteral("0")});
+        }
+        const QString arg = QString::number(p / 100.0, 'f', 2);
+        QProcess::startDetached(
+            QStringLiteral("wpctl"),
+            {QStringLiteral("set-volume"), QStringLiteral("-l"),
+             QStringLiteral("1.0"), QStringLiteral("@DEFAULT_AUDIO_SINK@"), arg});
+        QTimer::singleShot(120, this, &FinnDesktopServices::refreshAudio);
+        return;
+    }
+    if (has_binary(QStringLiteral("pactl"))) {
+        QProcess::startDetached(
+            QStringLiteral("pactl"),
+            {QStringLiteral("set-sink-volume"), QStringLiteral("@DEFAULT_SINK@"),
+             QStringLiteral("%1%").arg(p)});
+        QTimer::singleShot(120, this, &FinnDesktopServices::refreshAudio);
+    }
+}
+
+void FinnDesktopServices::setMuted(bool muted) {
+    audio_.muted = muted;
+    emit stateUpdated();
+    if (has_binary(QStringLiteral("wpctl"))) {
+        QProcess::startDetached(
+            QStringLiteral("wpctl"),
+            {QStringLiteral("set-mute"), QStringLiteral("@DEFAULT_AUDIO_SINK@"),
+             muted ? QStringLiteral("1") : QStringLiteral("0")});
+        QTimer::singleShot(120, this, &FinnDesktopServices::refreshAudio);
+        return;
+    }
+    if (has_binary(QStringLiteral("pactl"))) {
+        QProcess::startDetached(
+            QStringLiteral("pactl"),
+            {QStringLiteral("set-sink-mute"), QStringLiteral("@DEFAULT_SINK@"),
+             muted ? QStringLiteral("1") : QStringLiteral("0")});
+        QTimer::singleShot(120, this, &FinnDesktopServices::refreshAudio);
+    }
 }
 
 void FinnDesktopServices::toggleMute() {
-    if (!has_binary(QStringLiteral("wpctl"))) return;
+    setMuted(!audio_.muted);
+}
+
+void FinnDesktopServices::setDefaultAudioSink(int sinkId) {
+    if (sinkId < 0 || !has_binary(QStringLiteral("wpctl"))) return;
     QProcess::startDetached(
         QStringLiteral("wpctl"),
-        {QStringLiteral("set-mute"), QStringLiteral("@DEFAULT_AUDIO_SINK@"),
-         QStringLiteral("toggle")});
-    audio_.muted = !audio_.muted;
+        {QStringLiteral("set-default"), QString::number(sinkId)});
+    audio_.default_sink_id = sinkId;
+    for (auto& s : audio_.sinks) {
+        s.is_default = (s.id == sinkId);
+        if (s.is_default) audio_.sink_name = s.name;
+    }
     emit stateUpdated();
-    QTimer::singleShot(180, this, &FinnDesktopServices::refreshAudio);
+    QTimer::singleShot(150, this, &FinnDesktopServices::refreshAudio);
 }
 
 void FinnDesktopServices::setBrightnessPercent(int percent) {
-    const int p = std::clamp(percent, 5, 100);
+    if (!backlight_.available) return;
+    const int p = std::clamp(percent, 1, 100);
+    backlight_.percent = p;
+    emit stateUpdated();
+    pending_brightness_ = p;
+    if (!brightness_debounce_->isActive()) {
+        brightness_debounce_->start();
+    }
+}
+
+void FinnDesktopServices::flushPendingBrightness() {
+    if (pending_brightness_ < 0) return;
+    const int p = pending_brightness_;
+    pending_brightness_ = -1;
+
     std::string err;
     if (write_backlight_percent(p, "/sys/class/backlight", &err)) {
         backlight_ = read_backlight();
         emit stateUpdated();
         return;
     }
+
+    // Standard unprivileged Linux backlight API: systemd-logind Session.SetBrightness
+    // works without root or custom setuid helpers when running in a logind session.
+    const BacklightInfo info = read_backlight();
+    if (info.available && info.max_brightness > 0) {
+        const quint32 raw = static_cast<quint32>(std::clamp(
+            static_cast<int>(std::lround(p * info.max_brightness / 100.0)),
+            1, info.max_brightness));
+        QDBusInterface session(
+            QStringLiteral("org.freedesktop.login1"),
+            QStringLiteral("/org/freedesktop/login1/session/auto"),
+            QStringLiteral("org.freedesktop.login1.Session"),
+            QDBusConnection::systemBus());
+        if (session.isValid()) {
+            const QDBusReply<void> reply = session.call(
+                QStringLiteral("SetBrightness"),
+                QStringLiteral("backlight"),
+                QString::fromStdString(info.device),
+                raw);
+            if (reply.isValid()) {
+                backlight_ = read_backlight();
+                emit stateUpdated();
+                return;
+            }
+        }
+    }
+
     if (has_binary(QStringLiteral("brightnessctl"))) {
         QProcess::startDetached(QStringLiteral("brightnessctl"),
                                 {QStringLiteral("set"),
                                  QStringLiteral("%1%").arg(p)});
-        QTimer::singleShot(180, this, [this]() {
+        QTimer::singleShot(120, this, [this]() {
             backlight_ = read_backlight();
             emit stateUpdated();
         });

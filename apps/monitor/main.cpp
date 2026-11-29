@@ -18,7 +18,7 @@ int main(int argc, char** argv) {
 
     finn::ui::qml::FinnQmlApp app(argc, argv,
                                   QStringLiteral("finn-monitor"),
-                                  QStringLiteral("Finn Monitor"),
+                                  QStringLiteral("Monitor"),
                                   QStringLiteral("1.0.0"));
 
     qmlRegisterType<finn::apps::CpuSparklineItem>("FinnMonitor", 1, 0, "CpuSparkline");

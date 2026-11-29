@@ -1,13 +1,35 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none">
+<svg width="256" height="256" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <g clip-path="url(#clip_windows)">
+    <path d="M0 25.6C0 16.64 0 12.16 1.744 8.736C3.278 5.725 5.725 3.278 8.736 1.744C12.16 0 16.64 0 25.6 0H38.4C47.36 0 51.84 0 55.264 1.744C58.275 3.278 60.722 5.725 62.256 8.736C64 12.16 64 16.64 64 25.6V38.4C64 47.36 64 51.84 62.256 55.264C60.722 58.275 58.275 60.722 55.264 62.256C51.84 64 47.36 64 38.4 64H25.6C16.64 64 12.16 64 8.736 62.256C5.725 60.722 3.278 58.275 1.744 55.264C0 51.84 0 47.36 0 38.4V25.6Z" fill="url(#bg_windows)"/>
+    <g filter="url(#sh_windows)" opacity="0.22">
+      <rect x="13.5" y="15" width="37" height="37" rx="5" fill="#003580"/>
+    </g>
+    <rect x="13.5" y="13.5" width="16.8" height="16.8" rx="3.4" fill="url(#win_pane)"/>
+    <rect x="33.7" y="13.5" width="16.8" height="16.8" rx="3.4" fill="url(#win_pane)" fill-opacity="0.90"/>
+    <rect x="13.5" y="33.7" width="16.8" height="16.8" rx="3.4" fill="url(#win_pane)" fill-opacity="0.90"/>
+    <rect x="33.7" y="33.7" width="16.8" height="16.8" rx="3.4" fill="url(#win_pane)" fill-opacity="0.78"/>
+  </g>
   <defs>
-    <linearGradient id="win_bg" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#2B95FF"/>
-      <stop offset="100%" stop-color="#0067C0"/>
+    <clipPath id="clip_windows">
+      <path d="M0 25.6C0 16.64 0 12.16 1.744 8.736C3.278 5.725 5.725 3.278 8.736 1.744C12.16 0 16.64 0 25.6 0H38.4C47.36 0 51.84 0 55.264 1.744C58.275 3.278 60.722 5.725 62.256 8.736C64 12.16 64 16.64 64 25.6V38.4C64 47.36 64 51.84 62.256 55.264C60.722 58.275 58.275 60.722 55.264 62.256C51.84 64 47.36 64 38.4 64H25.6C16.64 64 12.16 64 8.736 62.256C5.725 60.722 3.278 58.275 1.744 55.264C0 51.84 0 47.36 0 38.4V25.6Z"/>
+    </clipPath>
+    <linearGradient id="sheen_windows" x1="32" y1="0" x2="32" y2="26" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="sh_windows" x="-10" y="-6" width="84" height="84" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="3.2"/>
+    </filter>
+    <filter id="shs_windows" x="-8" y="-4" width="80" height="80" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="1.8"/>
+    </filter>
+    <linearGradient id="bg_windows" x1="32" y1="0" x2="32" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#EAF0F8"/>
+    </linearGradient>
+    <linearGradient id="win_pane" x1="13" y1="13" x2="51" y2="51" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#48B8FF"/>
+      <stop offset="100%" stop-color="#0060E6"/>
     </linearGradient>
   </defs>
-  <rect width="32" height="32" rx="8" fill="url(#win_bg)"/>
-  <rect x="7.5" y="7.5" width="7.75" height="7.75" rx="1.4" fill="#FFFFFF"/>
-  <rect x="16.75" y="7.5" width="7.75" height="7.75" rx="1.4" fill="#FFFFFF" fill-opacity="0.92"/>
-  <rect x="7.5" y="16.75" width="7.75" height="7.75" rx="1.4" fill="#FFFFFF" fill-opacity="0.92"/>
-  <rect x="16.75" y="16.75" width="7.75" height="7.75" rx="1.4" fill="#FFFFFF" fill-opacity="0.82"/>
 </svg>
