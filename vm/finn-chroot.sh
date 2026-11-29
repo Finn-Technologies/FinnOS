@@ -262,6 +262,19 @@ if [ "$REPAIR_ONLY" != 1 ]; then
     get /etc/systemd/system/finn-update-check.timer base/finn-update-check.timer
     get /etc/systemd/system/finn-boot-health.service base/finn-boot-health.service
     get /usr/share/finn/ota/grub-ab.cfg ota/grub-ab.cfg
+    # The OTA trust anchor. finn-update-check.service is disabled by its own
+    # ConditionPathExists=/etc/finn/ota/pubkey.pem, so without this file the
+    # installed machine never checks a channel. A disc built with no key has
+    # neither file and stays honestly unprovisioned.
+    if [ -f "$SRC/ota/install-trust-key" ] || [ -f "/opt/finnos/ota/install-trust-key" ]; then
+        if [ -f "$SRC/ota/finnos-ota-pubkey.pem" ]; then
+            install -Dm644 "$SRC/ota/finnos-ota-pubkey.pem" /etc/finn/ota/pubkey.pem
+        elif [ -f /opt/finnos/ota/finnos-ota-pubkey.pem ]; then
+            install -Dm644 /opt/finnos/ota/finnos-ota-pubkey.pem /etc/finn/ota/pubkey.pem
+        else
+            echo "WARN: no OTA public key on this medium; finn-update-check stays disabled"
+        fi
+    fi
     get /usr/lib/tmpfiles.d/finn.conf base/finn-tmpfiles.conf
     systemctl daemon-reload 2>/dev/null || true
 

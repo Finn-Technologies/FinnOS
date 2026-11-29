@@ -1,0 +1,65 @@
+#!/bin/bash
+# Install the FinnOS OTA trust anchor on an image or on a running machine.
+#
+#   ota/install-trust-key /path/to/image/root
+#   ota/install-trust-key                      # the machine it runs on
+#
+# The key is the Ed25519 SPKI public PEM a release is signed with. It is a
+# public key only: the private half never belongs on a machine or in a tree.
+# Without it finn-update-check.service is disabled by its own
+# ConditionPathExists=/etc/finn/ota/pubkey.pem, which is why a build with no
+# key reports "Up to date (local build)" and never checks a channel.
+#
+# The key is taken from, in order:
+#   --key <pem>              an explicit path
+#   $FINN_OTA_PUBKEY         the same, from the environment (CI sets it)
+#   ota/finnos-ota-pubkey.pem  checked into the tree once a key exists
+#
+# A machine with no key installed is left exactly as it was: this script
+# reports the absence and exits 0, it does not invent a trust anchor.
+set -euo pipefail
+
+ROOT=""
+KEY_SRC="${FINN_OTA_PUBKEY:-}"
+
+usage() {
+    cat <<'EOF'
+usage: ota/install-trust-key [root] [--key <public.pem>]
+
+  root            image root to install into (default: /)
+  --key <pem>     Ed25519 SPKI public key PEM to trust
+EOF
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --key)      [ $# -ge 2 ] || { usage >&2; exit 2; }; KEY_SRC="$2"; shift 2 ;;
+        --key=*)    KEY_SRC="${1#*=}"; shift ;;
+        -h|--help)  usage; exit 0 ;;
+        *)          [ -z "$ROOT" ] || { usage >&2; exit 2; }; ROOT="$1"; shift ;;
+    esac
+done
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="${ROOT:-/}"
+DEST="$ROOT/etc/finn/ota"
+
+if [ -z "$KEY_SRC" ] && [ -f "$HERE/finnos-ota-pubkey.pem" ]; then
+    KEY_SRC="$HERE/finnos-ota-pubkey.pem"
+fi
+
+if [ -z "$KEY_SRC" ] || [ ! -f "$KEY_SRC" ]; then
+    echo "no OTA public key: finn-update-check stays disabled (no trust anchor)"
+    exit 0
+fi
+
+if ! grep -q 'BEGIN PUBLIC KEY' "$KEY_SRC"; then
+    echo "error: $KEY_SRC is not an SPKI public key PEM" >&2
+    exit 1
+fi
+
+# Key rotation trusts every *.pem in the directory, so the file is installed
+# under its own name rather than overwriting a rotating pair.
+install -d -m 0755 "$DEST"
+install -m 0644 "$KEY_SRC" "$DEST/pubkey.pem"
+echo "OTA trust anchor installed: $DEST/pubkey.pem"

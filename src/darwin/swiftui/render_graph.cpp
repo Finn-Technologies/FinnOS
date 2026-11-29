@@ -320,7 +320,21 @@ struct NominalBlock {
 };
 static_assert(offsetof(SwiftNominalTypeDescriptor, name) == 0x08);
 
+// Descriptor blocks are handed out as pointer identities and must stay valid
+// for the process lifetime: the runtime registers once, and the self-test
+// registers again over a second table while the first table may still be
+// reachable.  Memoising them keeps the pointers stable and stops a
+// re-registration from leaking a fresh set.
+std::unordered_map<std::string, void*>& block_cache() {
+    static std::unordered_map<std::string, void*> cache;
+    return cache;
+}
+
 const void* make_nominal(const char* symbol, unsigned discriminator) {
+    const std::string key = "N" + std::to_string(discriminator) + ":" + symbol;
+    if (auto it = block_cache().find(key); it != block_cache().end()) {
+        return it->second;
+    }
     auto* block = static_cast<NominalBlock*>(std::calloc(1, sizeof(NominalBlock)));
     if (!block) return nullptr;
     std::strncpy(block->name, symbol + 1, sizeof(block->name) - 1);
@@ -328,6 +342,7 @@ const void* make_nominal(const char* symbol, unsigned discriminator) {
     block->desc.name = static_cast<RelativePointer>(
         reinterpret_cast<char*>(block->name) -
         reinterpret_cast<char*>(&block->desc.name));
+    block_cache()[key] = &block->desc;
     return &block->desc;
 }
 
@@ -337,6 +352,10 @@ struct ProtocolBlock {
 };
 
 const void* make_protocol(const char* symbol) {
+    const std::string key = std::string("P:") + symbol;
+    if (auto it = block_cache().find(key); it != block_cache().end()) {
+        return it->second;
+    }
     auto* block = static_cast<ProtocolBlock*>(std::calloc(1, sizeof(ProtocolBlock)));
     if (!block) return nullptr;
     std::strncpy(block->name, symbol + 1, sizeof(block->name) - 1);
@@ -345,6 +364,7 @@ const void* make_protocol(const char* symbol) {
     block->desc.name = static_cast<RelativePointer>(
         reinterpret_cast<char*>(block->name) -
         reinterpret_cast<char*>(&block->desc.name));
+    block_cache()[key] = &block->desc;
     return &block->desc;
 }
 
@@ -356,6 +376,10 @@ struct MethodBlock {
 };
 
 const void* make_method(const char* symbol) {
+    const std::string key = std::string("M:") + symbol;
+    if (auto it = block_cache().find(key); it != block_cache().end()) {
+        return it->second;
+    }
     auto* block = static_cast<MethodBlock*>(std::calloc(1, sizeof(MethodBlock)));
     if (!block) return nullptr;
     std::strncpy(block->bytes, symbol + 1, sizeof(block->bytes) - 1);
@@ -363,6 +387,7 @@ const void* make_method(const char* symbol) {
     block->name = static_cast<RelativePointer>(
         reinterpret_cast<char*>(block->bytes) -
         reinterpret_cast<char*>(&block->name));
+    block_cache()[key] = block;
     return block;
 }
 
@@ -400,6 +425,10 @@ struct MetadataBlock {
 };
 
 const void* make_metadata(const char* symbol) {
+    const std::string key = std::string("T:") + symbol;
+    if (auto it = block_cache().find(key); it != block_cache().end()) {
+        return it->second;
+    }
     auto* box = static_cast<MetadataBlock*>(std::calloc(1, sizeof(MetadataBlock)));
     if (!box) return nullptr;
     auto* desc_block = static_cast<NominalBlock*>(
@@ -411,6 +440,7 @@ const void* make_metadata(const char* symbol) {
     box->vwt = &rg_vwt();
     box->meta.kind = static_cast<std::uintptr_t>(MetadataKind::Struct);
     box->meta.desc = &desc_block->desc;
+    block_cache()[key] = &box->meta;
     return &box->meta;
 }
 
@@ -717,6 +747,10 @@ extern "C" void rg_witness_nsview_dismantle(void*, void* nsview) {
 // plausible-looking no-op that would claim a capability we lack.
 // ---------------------------------------------------------------------------
 SwiftWitnessTable* make_witness_table(const char* symbol) {
+    const std::string key = std::string("W:") + symbol;
+    if (auto it = block_cache().find(key); it != block_cache().end()) {
+        return static_cast<SwiftWitnessTable*>(it->second);
+    }
     auto* wt = static_cast<SwiftWitnessTable*>(std::calloc(1, sizeof(SwiftWitnessTable)));
     if (!wt) return nullptr;
 
@@ -749,6 +783,7 @@ SwiftWitnessTable* make_witness_table(const char* symbol) {
     // subscription and delivering combines are not implemented here, and a
     // plausible-looking empty function would claim a capability we lack.
     // Every other witness slot stays null: no fake capability.
+    block_cache()[key] = wt;
     return wt;
 }
 
@@ -918,6 +953,10 @@ void* make_conformance(const char* symbol,
 
                 // Real conformance record pointing at a real conformance
                 // descriptor and, where available, a real witness table.
+                const std::string ckey = std::string("C:") + row_symbol;
+                if (auto it = block_cache().find(ckey); it != block_cache().end()) {
+                    return it->second;
+                }
                 auto* desc = static_cast<SwiftConformanceDescriptor*>(
                     std::calloc(1, sizeof(SwiftConformanceDescriptor)));
                 auto* record = static_cast<SwiftConformanceRecord*>(
@@ -976,6 +1015,7 @@ void* make_conformance(const char* symbol,
                               reinterpret_cast<char*>(wt) -
                               reinterpret_cast<char*>(&record->witnessTable))
                         : 0;
+                    block_cache()[ckey] = record;
                     return record;
                 }
     return nullptr;
@@ -989,6 +1029,8 @@ void register_swiftui_render_graph(SymbolTable* table) {
 
     // Registration is idempotent: clear counters and objects from any earlier
     // call (the harness registers once and the self-test registers again).
+    // The descriptor blocks themselves are memoised in block_cache(), so the
+    // pointers a previous table holds stay valid across this second call.
     {
         std::lock_guard<std::mutex> lk(registration().mu);
         registration().objects.clear();

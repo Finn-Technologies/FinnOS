@@ -115,6 +115,11 @@ install: all
 		update-desktop-database -q /usr/share/applications $(PREFIX)/share/applications 2>/dev/null || true; \
 	fi
 	install -m755 src/ota/finn-update $(DESTDIR)$(PREFIX)/bin/finn-update
+	install -m755 ota/install-trust-key $(DESTDIR)$(PREFIX)/bin/finn-ota-trust-key
+	@if [ -f ota/finnos-ota-pubkey.pem ]; then \
+		install -d -m755 $(DESTDIR)/etc/finn/ota; \
+		install -m644 ota/finnos-ota-pubkey.pem $(DESTDIR)/etc/finn/ota/pubkey.pem; \
+	fi
 	install -d $(DESTDIR)$(PREFIX)/bin/finn_ota
 	install -m644 src/ota/finn_ota/*.py $(DESTDIR)$(PREFIX)/bin/finn_ota/
 	install -d $(DESTDIR)/usr/share/finn/ota

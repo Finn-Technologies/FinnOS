@@ -3,6 +3,14 @@
 The shape of this file is the shape of the project: the system is small,
 and the changes to it are worth reading.
 
+## Unreleased
+
+- **OTA trust anchor (`ota/install-trust-key`, `ota/finnos-ota-pubkey.pem`, `base/setup.sh`, `vm/finn-chroot.sh`, `base/mkfinniso`, `Makefile`)**: `finn-update-check.service` is gated on `ConditionPathExists=/etc/finn/ota/pubkey.pem`, and nothing installed that file, so every machine reported `Up to date (local build)` and never checked a channel. The Ed25519 SPKI public key is now part of the tree and is staged into the live root, the installed machine and `make install`. A build with no key still says so rather than inventing a trust anchor.
+- **Slot image builder (`ota/build-slot-image`, `.github/workflows/ota-release.yml`)**: `ota/publish` signs a root slot image and nothing produced one, so `ota-release.yml` required a hand-supplied `image_url` and the channel never had an artifact. `ota/build-slot-image` unsquashes the ISO's live root into a fresh ext4 filesystem with `mkfs.ext4 -d`, and the OTA workflow can now take `iso_artifact_run` to build the slot from a published ISO artifact.
+- **Runtime package builds again (`apps/recovery-mode/finn_terminal_widget.cpp`)**: `-Werror=unused-result` under `_FORTIFY_SOURCE=3` rejected `(void)::chdir(...)` and `(void)::write(...)`, which failed the `v0.0.1A` tag build before it could publish anything. The `chdir` result is tested, and `writePty` now writes the whole buffer, retrying on `EINTR` and keeping the remainder of a short PTY write instead of dropping keystrokes.
+- **SwiftUI descriptor blocks no longer leak (`src/darwin/swiftui/render_graph.cpp`)**: LeakSanitizer failed `test_darwin` on every re-registration, because `objects.clear()` abandoned the `calloc`'d nominal/protocol/method/metadata/witness/conformance blocks. They are memoised now, so a second registration reuses the first set and the pointers a previous symbol table holds stay valid.
+- **Stale tests and a stale page (`tests/test_release.py`, `docs/hardware.md`)**: Three assertions described code that had moved on (`/mnt` before the installer used `$MNT`, a `readyReadStandardError` connection that is now a merged channel, and a hardware page that had dropped the development-VM reference). The assertions and the page now match the code.
+
 ## 0.0.1A (Private Alpha — OTA Runtime Only)
 
 - **Version Reset to `0.0.1A` (`VERSION`, `src/ota/finn_ota/version.py`, `scripts/build-runtime-pkg.sh`, `.github/workflows/{runtime,iso}.yml`, `tests/test_release.py`)**: Reset versioning to `0.0.1A` (private alpha; OTA runtime package only, no public installer ISO until `0.0.1F`/`0.0.1G`, followed by `0.0.2+`). Added letter-suffix SemVer parsing/ordering (`0.0.1A < ... < 0.0.1G < 0.0.1 < 0.0.2`), updated `runtime.yml` & `build-runtime-pkg.sh` for the Qt 6 + PipeWire + polkit/backlight stack, and excluded `v0.0.1[A-E]` from public ISO builds.

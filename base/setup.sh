@@ -200,6 +200,12 @@ fi
 if [ -f "$ROOT/ota/grub-ab.cfg" ]; then
     install -Dm644 "$ROOT/ota/grub-ab.cfg" /usr/share/finn/ota/grub-ab.cfg
 fi
+# The OTA trust anchor: finn-update-check.service refuses to run without it.
+if [ -f "$ROOT/ota/finnos-ota-pubkey.pem" ]; then
+    install -Dm644 "$ROOT/ota/finnos-ota-pubkey.pem" /etc/finn/ota/pubkey.pem
+else
+    echo "OTA: no public key in the tree; finn-update-check stays disabled"
+fi
 systemctl daemon-reload
 
 # tty2 is the rescue console: the compositor owns tty1, so tty1 is not a way

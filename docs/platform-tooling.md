@@ -19,7 +19,7 @@ may be substituted).
 |---|---|---|---|---|
 | Linux x86_64 (GitHub runner, pinned base-devel CI container) | native runtime, compositor, session, shell, apps | native `make -j` | **shipped** | `.github/workflows/ci.yml:27-53`; `make test`, `make test-unit`, `make lint`, `check-branding.sh` |
 | Linux x86_64 | install ISO + installer, BIOS and UEFI boot | QEMU (`qemu-system-x86_64`, OVMF), `tests/test_x86_boot.py` | **shipped** | `.github/workflows/iso.yml:63-284`; `vm/create-dev-vm.sh` targets VMware Workstation x86_64 |
-| Linux x86_64 | x86_64 OTA slot image + signed manifest | `ota/publish --arch x86_64` | **shipped (publisher)**; no CI builds the image | `ota/publish:65-66`, `.github/workflows/ota-release.yml:19-26` |
+| Linux x86_64 | x86_64 OTA slot image + signed manifest | `ota/build-slot-image`, `ota/publish --arch x86_64` | **shipped**: the OTA workflow derives the slot image from the ISO artifact (`iso_artifact_run`) and signs it | `ota/build-slot-image`, `ota/publish:65-66`, `.github/workflows/ota-release.yml` |
 | Linux x86_64 | aarch64 cross-built image | — | **absent** | no cross toolchain or image job in CI; only `base/mkfinniso --check --arch=aarch64` (`iso.yml:43`) validates the ARM profile tree |
 | Apple Silicon (Darwin arm64) | aarch64 Linux dev VM | Lima + QEMU (HVF), `virtio-gpu` DRM, Qt 6 `finn-comp` | **shipped (dev VM only)** | `vm/lima.yaml:8-28`, `vm/README.md`, `vm/lima-setup.sh`, `vm/deploy.sh` |
 | Apple Silicon / Linux ARM64 | aarch64 install ISO | `base/mkfinniso --arch=aarch64` profile | **partial** | profile and `--check` exist (`base/mkfinniso`); no CI image build or boot test |

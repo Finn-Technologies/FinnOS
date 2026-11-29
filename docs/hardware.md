@@ -5,7 +5,7 @@ Verified virtualized environments and honest bare-metal hardware limits.
 ## Supported architectures
 
 - **`x86_64`** — Primary target: live ISO (`bios.syslinux` + `uefi.systemd-boot`), `finn-bootx64.efi`, Wine/Proton/DXVK/VKD3D, VMware/VirtualBox/QEMU guest tools, and GitHub Actions runtime/ISO builds.
-- **`aarch64`** — Secondary target: live ISO (`uefi.systemd-boot`), `finn-bootaa64.efi`, Apple Silicon Lima/QEMU dev VM, and optional Hangover ARM64 WoW64 (`scripts/install-hangover-arm64.sh`).
+- **`aarch64`** — Secondary target: live ISO (`uefi.systemd-boot`), `finn-bootaa64.efi`, the aarch64 development VM (Apple Silicon Lima/QEMU), and optional Hangover ARM64 WoW64 (`scripts/install-hangover-arm64.sh`).
 
 32-bit `x86` and 32-bit `arm` are not supported (`base/packages.x86` and `base/packages.arm` are compatibility symlinks only).
 
@@ -19,6 +19,9 @@ Verified virtualized environments and honest bare-metal hardware limits.
 | **macOS Host (preview / offscreen)** | Qt 6 offscreen (`--preview`) | Runs host Python tests, C++20 ASan/UBSan unit tests, and QML visual verification |
 
 ## Honest bare-metal & hardware limits
+
+**Not verified** is the state of every row below: these are untested claims, not
+supported configurations.
 
 - **Bare-metal GPUs (Intel, AMD, NVIDIA)**: Not broadly verified on physical machines yet. `finn-comp` relies on Qt 6 QPA (`eglfs` / `linuxfb`); proprietary NVIDIA GBM/EGLStreams quirks are untested.
 - **Multi-monitor & mixed HiDPI**: No graphical display arrangement editor or mixed per-output fractional scaling yet.

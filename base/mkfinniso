@@ -515,6 +515,21 @@ stage_live_recovery() {
                 "$dest/usr/share/finn/wallpaper/"
 }
 
+# The OTA trust anchor travels with the image: finn-update refuses to check a
+# channel without a pinned public key, and a key that is not on the disc
+# cannot be installed by anything the disc runs.
+stage_ota_trust_key() {
+  local dest="$1"
+  local key="$HERE/../ota/finnos-ota-pubkey.pem"
+  if [ ! -f "$key" ]; then
+    say "OTA: no public key in ota/, so the image ships finn-update with no trust anchor"
+    return 0
+  fi
+  install -d -m 0755 "$dest/etc/finn/ota"
+  install -m 0644 "$key" "$dest/etc/finn/ota/pubkey.pem"
+  say "OTA: pinned $(basename "$key") as /etc/finn/ota/pubkey.pem"
+}
+
 # The boot menus live under boot/ so that the three of them sit together;
 # archiso reads grub/, syslinux/ and efiboot/ from the profile directory, so
 # the staged copy is arranged the way it expects. syslinux only exists for
@@ -584,6 +599,7 @@ build_native() {
   cp -a "$HERE/airootfs" "$profile/airootfs"
   stage_boot_menus "$profile"
   stage_sources "$profile/airootfs/opt/finnos"
+  stage_ota_trust_key "$profile/airootfs"
   stage_live_recovery "$profile/airootfs"
   # mkarchiso copies profile/airootfs with --no-preserve=mode, resetting
   # permissions to 0644 unless listed in profiledef.sh's file_permissions.
@@ -646,6 +662,7 @@ build_assemble() {
   mkdir -p "$iso/finn/$ARCH" "$iso/finn/boot/$ARCH" "$iso/boot/syslinux" "$iso/loader/entries"
   cp -a "$HERE/airootfs/." "$live/"
   stage_sources "$live/opt/finnos"
+  stage_ota_trust_key "$live"
   cp "$KERNEL" "$iso/finn/boot/$ARCH/vmlinuz-linux"
   cp "$INITRAMFS" "$iso/finn/boot/$ARCH/initramfs-linux.img"
 

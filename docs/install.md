@@ -60,6 +60,6 @@ Both copies are compared by `base/mkfinniso --check` and must never drift:
 
 ## A/B OTA updates & first-party repository
 
-- **A/B OTA updates** are implemented in `src/ota/finn-update` (`docs/ota.md`), supporting `systemd-boot` and `GRUB` slot switching with Ed25519 manifest verification and `zstd` deltas. Production OTA signing keys are not yet provisioned in-tree.
+- **A/B OTA updates** are implemented in `src/ota/finn-update` (`docs/ota.md`), supporting `systemd-boot` and `GRUB` slot switching with Ed25519 manifest verification and `zstd` deltas. The release public key ships as `ota/finnos-ota-pubkey.pem` and is installed to `/etc/finn/ota/pubkey.pem`; `finn-update-check.service` is disabled without it, so a build with no key says so and checks no channel. The private half is held outside the tree and is only present as the `FINN_OTA_SIGNING_KEY` repository secret.
 - **First-party `[finnos]` repo tooling** lives in `repo/` and `base/pkgbuilds/` (`docs/repo.md`). `https://repo.finnos.org` and `base/pkgbuilds/finnos-keyring/finnos.gpg` are placeholders until hosted infrastructure and production GPG keys are provisioned.
 - **Verified boot**: UEFI Secure Boot, `dm-verity`, and TPM2 sealing are not yet implemented.

@@ -1,0 +1,81 @@
+#!/bin/bash
+# Build a FinnOS A/B root slot image from a built install ISO.
+#
+#   ota/build-slot-image finnos.iso out/finnos-0.0.1A-x86_64.img
+#
+# finn-update applies the manifest's artifact onto an inactive ext4 slot, and
+# ota/publish signs whatever image it is handed. Nothing in the tree used to
+# produce that image, so the publisher had no input and the channel had no
+# artifact. This is that step: the ISO's live root is exactly the tree the
+# installer lays down, so unsquashing it into a fresh ext4 filesystem yields
+# the same slot the installer writes byte-for-byte in layout.
+#
+# The image is created with mkfs.ext4 -d, which populates the filesystem from
+# a directory without mounting it, so this runs unprivileged in CI.
+set -euo pipefail
+
+ISO=""
+OUT=""
+
+usage() {
+    cat <<'EOF'
+usage: ota/build-slot-image <finnos.iso> <out.img>
+
+  finnos.iso   a disc written by base/mkfinniso
+  out.img      the ext4 slot image to create
+EOF
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -h|--help) usage; exit 0 ;;
+        *)  if [ -z "$ISO" ]; then ISO="$1"
+            elif [ -z "$OUT" ]; then OUT="$1"
+            else usage >&2; exit 2; fi
+            shift ;;
+    esac
+done
+
+[ -n "$ISO" ] && [ -n "$OUT" ] || { usage >&2; exit 2; }
+[ -f "$ISO" ] || { echo "error: no such ISO: $ISO" >&2; exit 1; }
+
+for tool in xorriso unsquashfs mkfs.ext4 zstd; do
+    command -v "$tool" >/dev/null 2>&1 || {
+        echo "error: $tool is required" >&2
+        exit 1
+    }
+done
+
+ARCH="$(uname -m)"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/finn-slot.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+
+echo "==> extracting the live root from $ISO"
+xorriso -osirrox on -indev "$ISO" \
+    -extract "/finn/$ARCH/airootfs.sfs" "$WORK/airootfs.sfs" 2>/dev/null
+[ -s "$WORK/airootfs.sfs" ] || { echo "error: no /finn/$ARCH/airootfs.sfs in $ISO" >&2; exit 1; }
+
+echo "==> unsquashing"
+unsquashfs -q -d "$WORK/root" "$WORK/airootfs.sfs" >/dev/null
+
+# The live root carries the live medium's own wiring: the archiso initramfs
+# hooks, the installer entry and the squashfs payload itself. A slot image is
+# an installed machine, so those are removed rather than shipped inside it.
+rm -rf "$WORK/root/opt/finnos" "$WORK/root/run/archiso" 2>/dev/null || true
+
+echo "==> writing $OUT"
+mkdir -p "$(dirname "$OUT")"
+rm -f "$OUT"
+mkfs.ext4 -q -F -L FINNOS_A -d "$WORK/root" "$OUT"
+
+echo "==> checking the filesystem"
+e2fsck -fn "$OUT" >/dev/null 2>&1 || { echo "error: e2fsck rejected the image" >&2; exit 1; }
+
+if [ -n "${FINN_SLOT_COMPRESS:-1}" ] && [ "${FINN_SLOT_COMPRESS:-1}" != 0 ]; then
+    echo "==> compressing"
+    zstd -19 -f -q "$OUT" -o "$OUT.zst"
+    rm -f "$OUT"
+    echo "$OUT.zst"
+else
+    echo "$OUT"
+fi

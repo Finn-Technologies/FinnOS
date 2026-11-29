@@ -35,8 +35,14 @@ on:
         default: "0.1.0"
         type: string
       image_url:
-        description: "URL or path to root slot image (.img or .img.zst)"
-        required: true
+        description: "URL or path to root slot image (.img or .img.zst). Leave empty when iso_artifact_run is set."
+        required: false
+        default: ""
+        type: string
+      iso_artifact_run:
+        description: "Build the slot image from the ISO artifact of this ISO workflow run id (preferred over image_url)"
+        required: false
+        default: ""
         type: string
       prev_image_url:
         description: "Optional previous version image URL for zstd delta generation"
@@ -67,7 +73,7 @@ jobs:
       - name: Install publishing tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y zstd openssl curl
+          sudo apt-get install -y zstd openssl curl xorriso squashfs-tools e2fsprogs
 
       - name: Run OTA unit tests before publishing
         run: python3 -m unittest -v tests/test_ota.py
@@ -76,9 +82,27 @@ jobs:
         env:
           IMAGE_URL: ${{ inputs.image_url }}
           PREV_IMAGE_URL: ${{ inputs.prev_image_url }}
+          ISO_RUN: ${{ inputs.iso_artifact_run }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p /tmp/ota-inputs /tmp/ota-out
-          curl -fL "$IMAGE_URL" -o /tmp/ota-inputs/target.img.zst
+          if [ -n "$ISO_RUN" ]; then
+            # The ISO is the artifact; the slot image is derived from it.
+            # ota/build-slot-image unsquashes the live root into ext4 with
+            # mkfs.ext4 -d, which is the same tree the installer lays down.
+            # This is the step that did not exist, which is why the channel
+            # had a publisher and no artifact to publish.
+            gh run download "$ISO_RUN" -n finnos-iso -D /tmp/ota-inputs
+            iso="$(find /tmp/ota-inputs -maxdepth 2 -name '*.iso' | head -1)"
+            [ -n "$iso" ] || { echo "error: run $ISO_RUN has no finnos-iso artifact" >&2; exit 1; }
+            ./ota/build-slot-image "$iso" /tmp/ota-inputs/target.img
+            ls -lh /tmp/ota-inputs/target.img.zst
+          elif [ -n "$IMAGE_URL" ]; then
+            curl -fL "$IMAGE_URL" -o /tmp/ota-inputs/target.img.zst
+          else
+            echo "error: set iso_artifact_run or image_url" >&2
+            exit 1
+          fi
           if [ -n "$PREV_IMAGE_URL" ]; then
             curl -fL "$PREV_IMAGE_URL" -o /tmp/ota-inputs/prev.img.zst
           fi

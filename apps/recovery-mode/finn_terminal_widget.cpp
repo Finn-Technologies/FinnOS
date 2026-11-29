@@ -16,6 +16,7 @@
 #include <QResizeEvent>
 #include <QWheelEvent>
 #include <algorithm>
+#include <cerrno>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
@@ -152,7 +153,12 @@ void FinnTerminalWidget::startShell(const QString& workdir) {
         ::setenv("TERM", "xterm-256color", 1);
         ::setenv("COLORTERM", "truecolor", 1);
         const QString dir = workdir.isEmpty() ? QDir::homePath() : workdir;
-        (void)::chdir(dir.toLocal8Bit().constData());
+        // A failed chdir is not fatal: the shell starts in whatever the
+        // default directory is. Testing the result keeps glibc's
+        // warn_unused_result quiet without pretending the call succeeded.
+        if (::chdir(dir.toLocal8Bit().constData()) != 0) {
+            // Stay in the inherited working directory.
+        }
         const char* sh = std::getenv("SHELL");
         if (!sh || !*sh) {
             sh = QFile::exists(QStringLiteral("/bin/bash")) ? "/bin/bash" : "/bin/sh";
@@ -210,7 +216,20 @@ void FinnTerminalWidget::readFromPty() {
 
 void FinnTerminalWidget::writePty(const QByteArray& bytes) {
     if (pty_fd_ < 0 || bytes.isEmpty()) return;
-    (void)::write(pty_fd_, bytes.constData(), static_cast<size_t>(bytes.size()));
+    // A PTY write can accept fewer bytes than asked for. Dropping the rest
+    // would silently lose keystrokes, so keep writing until it is all out;
+    // EINTR is retried and a real error ends the loop.
+    const char* data = bytes.constData();
+    std::size_t left = static_cast<std::size_t>(bytes.size());
+    while (left > 0) {
+        const ssize_t n = ::write(pty_fd_, data, left);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        data += n;
+        left -= static_cast<std::size_t>(n);
+    }
 }
 
 void FinnTerminalWidget::sendText(const QString& text) {

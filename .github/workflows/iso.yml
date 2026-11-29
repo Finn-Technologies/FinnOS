@@ -15,6 +15,10 @@ on:
 # The ISO is the thing the USB stick is written from, so a tag publishes
 # it to the same GitHub Release the runtime package goes to. The OTA
 # frontend reads that release; the OptiPlex install reads this asset.
+#
+# The 0.0.1 alpha tags are excluded on purpose: 0.0.1A is a private alpha
+# that is installed by hand from a locally built ISO, not a published
+# release. Drop the exclusion when that version is meant to ship.
 permissions:
   contents: write
 

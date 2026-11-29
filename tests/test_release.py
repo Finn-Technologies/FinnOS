@@ -191,7 +191,7 @@ class FinnRepoToolingTest(unittest.TestCase):
         installer = self.read("vm", "finn-install.sh")
         self.assertNotIn("geo.mirror.pkgbuild.com", installer)
         self.assertIn("/etc/pacman.d/finnos-mirrorlist", installer)
-        self.assertIn("/mnt/etc/pacman.d/finnos-mirrorlist", installer)
+        self.assertIn("$MNT/etc/pacman.d/finnos-mirrorlist", installer)
         self.assertIn("fallback", installer.lower())
 
         setup = self.read("base", "setup.sh")
@@ -230,6 +230,33 @@ class FinnRepoToolingTest(unittest.TestCase):
                 unit,
             )
 
+    def test_ota_trust_anchor_ships_in_the_image(self):
+        # finn-update-check.service is gated on /etc/finn/ota/pubkey.pem. If
+        # nothing stages that file the unit never runs and every machine
+        # reports "Up to date (local build)" forever, so the anchor is part
+        # of the wiring, not a deployment detail.
+        walrus = self.read("base", "setup.sh")
+        self.assertIn("ota/finnos-ota-pubkey.pem", walrus)
+        self.assertIn("/etc/finn/ota/pubkey.pem", walrus)
+
+        chroot = self.read("vm", "finn-chroot.sh")
+        self.assertIn("ota/finnos-ota-pubkey.pem", chroot)
+        self.assertIn("/etc/finn/ota/pubkey.pem", chroot)
+
+        mkfinniso = self.read("base", "mkfinniso")
+        self.assertIn("stage_ota_trust_key", mkfinniso)
+        self.assertIn("/etc/finn/ota/pubkey.pem", mkfinniso)
+
+        makefile = self.read("Makefile")
+        self.assertIn("ota/finnos-ota-pubkey.pem", makefile)
+        self.assertIn("/etc/finn/ota/pubkey.pem", makefile)
+
+    def test_ota_public_key_is_an_spki_pem(self):
+        body = self.read("ota", "finnos-ota-pubkey.pem")
+        self.assertIn("BEGIN PUBLIC KEY", body)
+        self.assertIn("END PUBLIC KEY", body)
+        self.assertNotIn("PRIVATE KEY", body)
+
     def test_installer_and_chroot_support_ab_slots_and_security_defaults(self):
         installer_sh = self.read("vm", "finn-install.sh")
         for flag in ("--hostname", "--timezone", "--ab-slots", "FINNOS_A", "FINNOS_B", "FINNOS_DATA"):
@@ -257,7 +284,7 @@ class FinnRepoToolingTest(unittest.TestCase):
         # Pillar A: user/hostname/timezone configuration belongs strictly to OOBE, never USB Recovery install.
         self.assertNotIn('"--hostname"', cpp)
         self.assertNotIn('"--timezone"', cpp)
-        self.assertIn("readyReadStandardError", cpp)
+        self.assertIn("QProcess::MergedChannels", cpp)
         self.assertIn("QProcess::NormalExit", cpp)
         self.assertIn("PageInstallProgress", cpp)
         self.assertIn("FinnTerminalWidget", cpp)
