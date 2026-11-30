@@ -645,6 +645,38 @@ class BootBackendsAndUnitsTest(unittest.TestCase):
             self.assertEqual(env.get("finn_pending_slot"), "")
             self.assertEqual(env.get("finn_active_slot"), "b")
 
+    def test_menu_loads_its_environment_and_follows_the_armed_slot(self):
+        """The menu boots whichever slot an update armed, and only that way.
+
+        Two GRUB traps were live here. `load_env` given an explicit path where
+        $root is "hd0" (no parentheses) loads nothing, so every slot variable
+        came up empty and the menu always booted slot A -- an update staged to
+        B was silently ignored. And the per-slot entries used to be written
+        unconditionally, pointing at /boot/vmlinuz, which does not exist.
+        """
+        from finn_ota.bootmenu import MENU_CFG
+
+        with open(os.path.join(ROOT, "ota", "grub-ab.cfg"), encoding="utf-8") as f:
+            on_disk = f.read()
+        self.assertEqual(on_disk, MENU_CFG, "ota/grub-ab.cfg and the updater's template diverged")
+
+        # Bare load_env: GRUB reads the block it located, no path arithmetic.
+        self.assertIn("\nload_env\n", MENU_CFG)
+        self.assertNotIn("load_env (", MENU_CFG)
+        self.assertNotIn("load_env $prefix", MENU_CFG)
+
+        # The single daily entry resolves its root from finn_boot_slot, so it
+        # boots the armed slot without a second entry being selected.
+        self.assertIn('menuentry "FinnOS Linux" --id finnos-active', MENU_CFG)
+        self.assertIn('root=PARTLABEL=$finnos_root_slot rw finn.slot=$finnos_slot_letter', MENU_CFG)
+        # Slot entries are gated, and never name /boot/vmlinuz.
+        guard = MENU_CFG.index('if [ "$finn_show_slots" = "1" ]; then')
+        for entry in ('menuentry "FinnOS (Slot A)"', 'menuentry "FinnOS (Slot B)"'):
+            self.assertGreater(MENU_CFG.index(entry), guard, entry)
+        self.assertNotIn("/boot/vmlinuz root=", MENU_CFG)
+        self.assertIn("/finnos/a/vmlinuz", MENU_CFG)
+        self.assertIn("/finnos/b/vmlinuz", MENU_CFG)
+
     def test_systemd_boot_backend_and_grub_backend_with_temp_boot(self):
         with tempfile.TemporaryDirectory() as d:
             boot_dir = os.path.join(d, "boot")

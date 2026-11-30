@@ -17,6 +17,8 @@ import subprocess
 from dataclasses import asdict, dataclass, field
 from typing import Dict, List, Optional
 
+from .bootmenu import install_menu, seed_slot_boot_files
+
 DEFAULT_SLOT_A = "/dev/disk/by-partlabel/FINNOS_A"
 DEFAULT_SLOT_B = "/dev/disk/by-partlabel/FINNOS_B"
 _BLS_TRIES_RE = re.compile(r"^finnos-([ab])(?:\+(\d+)(?:-(\d+))?)?\.conf$")
@@ -700,22 +702,19 @@ class GrubBootBackend(BootBackend):
     def _stage_slot_boot_files(self, slot: str) -> None:
         """Put the kernel and initramfs where the slot menu entry reads them.
 
-        The slot image is a root filesystem only, so the kernel and initramfs
-        for a slot live on the ESP under /finnos/<slot>/. A slot whose entry
-        points at a kernel that is not there is an entry that panics when
-        selected, which is what the visible "Slot A"/"Slot B" entries used to
-        do. Seed the inactive slot from the running one before an update, so
-        selecting either slot boots something real.
+        A slot is a root filesystem, so its kernel and initramfs live on the
+        ESP under /finnos/<slot>/. An update has to leave the slot it armed
+        with a real kernel, and leave the slot it did not touch bootable, or
+        the entry that is shown panics. Seed both from the running slot.
         """
-        source = os.path.join(self.boot_dir, "finnos", self._booted_or_active())
-        target = os.path.join(self.boot_dir, "finnos", slot)
-        if not os.path.isdir(source) or os.path.realpath(source) == os.path.realpath(target):
-            return
-        os.makedirs(target, exist_ok=True)
-        for name in ("vmlinuz", "initramfs.img"):
-            src = os.path.join(source, name)
-            if os.path.isfile(src):
-                shutil.copyfile(src, os.path.join(target, name))
+        source = self._booted_or_active()
+        for s in ("a", "b"):
+            seeded = seed_slot_boot_files(self.boot_dir, s, source)
+            if s == slot and not seeded:
+                raise BackendError(
+                    f"no kernel to seed slot {s!r} with: {self.boot_dir}/finnos/{source} "
+                    f"and {self.boot_dir} hold no vmlinuz/initramfs.img"
+                )
 
     def _booted_or_active(self) -> str:
         slot = read_booted_slot_from_cmdline(self.cmdline_path)
@@ -743,6 +742,10 @@ class GrubBootBackend(BootBackend):
         if version is not None:
             updates[f"finn_staged_version_{slot}"] = version
         self._write_grubenv_vars(updates)
+        # The menu lives on the ESP and the install-time one is rooted at the
+        # install slot's UUID, so an update has to replace it or the next boot
+        # ignores the slot it just armed.
+        install_menu(self.boot_dir)
 
     def commit_booted_slot(self) -> str:
         st = self.get_status()
@@ -761,6 +764,7 @@ class GrubBootBackend(BootBackend):
             updates[f"finn_version_{booted}"] = staged_ver
             updates[f"finn_staged_version_{booted}"] = ""
         self._write_grubenv_vars(updates)
+        install_menu(self.boot_dir)
         return booted
 
     def rollback(self, reason: str = "") -> str:
