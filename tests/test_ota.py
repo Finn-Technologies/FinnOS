@@ -577,6 +577,74 @@ class OtaEndToEndTest(unittest.TestCase):
 
 
 class BootBackendsAndUnitsTest(unittest.TestCase):
+    def test_grub_slot_menu_only_shows_while_an_update_is_in_flight(self):
+        """A normal boot shows one entry; the slot entries exist to watch a trial boot.
+
+        The slot entries used to be written unconditionally, so every machine
+        showed "Slot A"/"Slot B" next to the daily entry and selecting one
+        booted a kernel that was never staged. The ESP is the only place a slot
+        kernel can live (a slot is a root filesystem), so staging seeds it and
+        arms finn_show_slots; commit/rollback clear it again.
+        """
+        with tempfile.TemporaryDirectory() as d:
+            boot_dir = os.path.join(d, "boot")
+            os.makedirs(os.path.join(boot_dir, "grub"))
+            os.makedirs(os.path.join(boot_dir, "finnos", "a"))
+            for name, data in (("vmlinuz", b"KERNEL-A"), ("initramfs.img", b"INITRD-A")):
+                with open(os.path.join(boot_dir, "finnos", "a", name), "wb") as f:
+                    f.write(data)
+
+            cmdline = os.path.join(d, "cmdline")
+            ver = os.path.join(d, "version")
+            slot_a = os.path.join(d, "slot_a.img")
+            slot_b = os.path.join(d, "slot_b.img")
+            img_new = os.path.join(d, "new.img")
+            with open(cmdline, "w", encoding="utf-8") as f:
+                f.write("root=PARTLABEL=FINNOS_A rw finn.slot=a quiet splash\n")
+            with open(ver, "w", encoding="utf-8") as f:
+                f.write("0.0.1A\n")
+            with open(slot_a, "wb") as f:
+                f.write(b"slot-a")
+            with open(slot_b, "wb") as f:
+                f.write(b"")
+            with open(img_new, "wb") as f:
+                f.write(b"slot-b-0.0.1B")
+
+            gb = GrubBootBackend(
+                boot_dir=boot_dir,
+                cmdline_path=cmdline,
+                version_path=ver,
+                slot_a=slot_a,
+                slot_b=slot_b,
+                grub_editenv_bin="/nonexistent/grub-editenv",
+            )
+            gb._write_grubenv_vars(
+                {"finn_active_slot": "a", "finn_tries_left": "0", "finn_show_slots": "0"}
+            )
+            self.assertEqual(gb._read_grubenv().get("finn_show_slots"), "0")
+
+            gb.stage_image("b", img_new, "0.0.1B")
+            gb.mark_bootable_once("b", tries=3, version="0.0.1B")
+            env = gb._read_grubenv()
+            self.assertEqual(env.get("finn_show_slots"), "1")
+            self.assertEqual(env.get("finn_pending_slot"), "b")
+
+            # The slot menu reads /finnos/<slot>/{vmlinuz,initramfs.img}, so
+            # staging B must leave a real kernel and initramfs there.
+            for name, want in (("vmlinuz", b"KERNEL-A"), ("initramfs.img", b"INITRD-A")):
+                path = os.path.join(boot_dir, "finnos", "b", name)
+                self.assertTrue(os.path.isfile(path), path)
+                with open(path, "rb") as f:
+                    self.assertEqual(f.read(), want)
+
+            with open(cmdline, "w", encoding="utf-8") as f:
+                f.write("root=PARTLABEL=FINNOS_B rw finn.slot=b quiet splash\n")
+            self.assertEqual(gb.commit_booted_slot(), "b")
+            env = gb._read_grubenv()
+            self.assertEqual(env.get("finn_show_slots"), "0")
+            self.assertEqual(env.get("finn_pending_slot"), "")
+            self.assertEqual(env.get("finn_active_slot"), "b")
+
     def test_systemd_boot_backend_and_grub_backend_with_temp_boot(self):
         with tempfile.TemporaryDirectory() as d:
             boot_dir = os.path.join(d, "boot")
@@ -701,6 +769,16 @@ class BootBackendsAndUnitsTest(unittest.TestCase):
         self.assertIn("--commit", health_svc)
         self.assertIn("finn_tries_left", grub_cfg)
         self.assertIn("finn_pending_slot", grub_cfg)
+        # The slot entries are opt-in: a normal boot shows the single installed
+        # "FinnOS Linux" entry, and the slots appear only for a trial boot or
+        # when Recovery Mode asks for them.
+        self.assertIn("finn_show_slots", grub_cfg)
+        self.assertIn('menuentry "FinnOS (Slot A)"', grub_cfg)
+        self.assertIn('menuentry "FinnOS (Slot B)"', grub_cfg)
+        # A slot is a root filesystem, so both kernels live on the ESP.
+        self.assertIn("/finnos/a/vmlinuz", grub_cfg)
+        self.assertIn("/finnos/b/vmlinuz", grub_cfg)
+        self.assertNotIn("/boot/vmlinuz root=", grub_cfg)
 
     def test_github_releases_default_urls_and_publish_layout(self):
         from finn_ota.config import DEFAULT_GITHUB_REPO, OtaConfig

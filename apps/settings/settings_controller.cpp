@@ -911,7 +911,7 @@ void SettingsController::checkForUpdates() {
     proc->start(updater, {QStringLiteral("--json"), QStringLiteral("check")});
 }
 
-void SettingsController::applyUpdate() {
+void SettingsController::applyUpdate(const QString& adminPassword) {
     if (update_applying_ || update_checking_) return;
     QString updater = QStandardPaths::findExecutable(QStringLiteral("finn-update"));
     if (updater.isEmpty() && QFileInfo::exists(QStringLiteral("/usr/local/bin/finn-update"))) {
@@ -921,6 +921,36 @@ void SettingsController::applyUpdate() {
         emit toastRequested(QStringLiteral("finn-update is not installed"), QStringLiteral("warning"));
         return;
     }
+
+    // `finn-update apply` decompresses the verified slot image and writes it to
+    // /dev/disk/by-partlabel/FINNOS_<inactive>, so it needs root. Running it
+    // unprivileged is what made every install fail with exit 1 here, even
+    // though the same command succeeds from a root shell.
+    QString program = updater;
+    QStringList full_args = {QStringLiteral("--json"), QStringLiteral("apply")};
+    bool write_sudo_pw = false;
+    if (::geteuid() != 0) {
+        const QString sudo_bin = QStandardPaths::findExecutable(QStringLiteral("sudo"));
+        if (sudo_bin.isEmpty()) {
+            emit toastRequested(QStringLiteral("sudo is not available on this system"), QStringLiteral("error"));
+            return;
+        }
+        program = sudo_bin;
+        if (!sudo_password_required_) {
+            full_args.prepend(QStringLiteral("-n"));
+        } else if (!adminPassword.isEmpty()) {
+            full_args.prepend(QStringLiteral("-p"));
+            full_args.prepend(QString());
+            full_args.prepend(QStringLiteral("-S"));
+            write_sudo_pw = true;
+        } else {
+            emit toastRequested(QStringLiteral("Enter your administrator password to install updates"),
+                                QStringLiteral("warning"));
+            return;
+        }
+        full_args.append(updater);
+    }
+
     update_applying_ = true;
     update_status_ = QStringLiteral("Downloading and staging A/B update...");
     emit updateChanged();
@@ -928,6 +958,7 @@ void SettingsController::applyUpdate() {
     auto* proc = new QProcess(this);
     connect(proc, &QProcess::finished, this, [this, proc](int code, QProcess::ExitStatus) {
         update_applying_ = false;
+        const QByteArray raw = proc->readAllStandardOutput().trimmed();
         const QString err = QString::fromUtf8(proc->readAllStandardError()).trimmed();
         proc->deleteLater();
         if (code == 0) {
@@ -935,13 +966,25 @@ void SettingsController::applyUpdate() {
             update_status_ = QStringLiteral("Update staged to inactive slot — restart to apply");
             emit toastRequested(update_status_, QStringLiteral("success"));
         } else {
-            update_status_ = err.isEmpty() ? QStringLiteral("Update failed (exit %1)").arg(code)
-                                           : err.section(QLatin1Char('\n'), -1);
-            emit toastRequested(update_status_, QStringLiteral("error"));
+            // finn-update reports the reason as JSON on stdout and exits
+            // non-zero; prefer that over an empty stderr line.
+            const QJsonDocument doc = QJsonDocument::fromJson(raw);
+            const QString json_err =
+                doc.isObject() ? doc.object().value(QStringLiteral("error")).toString() : QString();
+            const QString msg = !json_err.isEmpty()
+                                    ? json_err
+                                    : (err.isEmpty() ? QStringLiteral("Update failed (exit %1)").arg(code)
+                                                     : err.section(QLatin1Char('\n'), -1));
+            update_status_ = msg;
+            emit toastRequested(msg, QStringLiteral("error"));
         }
         emit updateChanged();
     });
-    proc->start(updater, {QStringLiteral("--json"), QStringLiteral("apply")});
+    proc->start(program, full_args);
+    if (write_sudo_pw) {
+        proc->write((adminPassword + QLatin1Char('\n')).toUtf8());
+        proc->closeWriteChannel();
+    }
 }
 
 void SettingsController::copySystemSummary() {

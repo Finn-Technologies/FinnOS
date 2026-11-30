@@ -207,6 +207,21 @@ class FinnRepoToolingTest(unittest.TestCase):
         self.assertIn("finnos-keyring", doc)
         self.assertIn("SigLevel = Required", doc)
 
+    def test_settings_update_runs_finn_update_as_root(self):
+        # `finn-update apply` writes /dev/disk/by-partlabel/FINNOS_<slot>, so an
+        # unprivileged QProcess is exit 1 every time (the "Update failed (exit
+        # 1)" the Settings page used to show). It has to go through sudo, and
+        # the page has to offer the password when one is needed.
+        ctrl = self.read("apps", "settings", "settings_controller.cpp")
+        self.assertIn("void SettingsController::applyUpdate(const QString& adminPassword)", ctrl)
+        self.assertIn("QStringLiteral(\"sudo\")", ctrl)
+        self.assertIn("geteuid() != 0", ctrl)
+        self.assertIn('QStringLiteral("-S")', ctrl)
+
+        qml = self.read("apps", "settings", "ui", "SettingsApp.qml")
+        self.assertIn("SettingsCtrl.applyUpdate(updAdminPw.text)", qml)
+        self.assertIn("SettingsCtrl.sudoPasswordRequired", qml)
+
     def test_ota_units_and_makefile_install_are_wired(self):
         makefile = self.read("Makefile")
         for needle in (

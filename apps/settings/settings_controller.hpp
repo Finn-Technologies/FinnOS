@@ -232,7 +232,7 @@ public:
     Q_INVOKABLE void applyWallpaper(const QString& path);
     Q_INVOKABLE void applyLockWallpaper(const QString& path);
     Q_INVOKABLE void checkForUpdates();
-    Q_INVOKABLE void applyUpdate();
+    Q_INVOKABLE void applyUpdate(const QString& adminPassword = QString());
     QVariantList systemUsers() const { return system_users_; }
     bool userActionBusy() const { return user_action_busy_; }
     bool sudoPasswordRequired() const { return sudo_password_required_; }

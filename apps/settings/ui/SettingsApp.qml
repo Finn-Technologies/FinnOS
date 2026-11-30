@@ -2382,6 +2382,7 @@ FinnApplicationWindow {
                         }
 
                         Item {
+                            id: updInstallRow
                             visible: SettingsCtrl.updateAvailable
                             width: parent.width; height: 32
 
@@ -2397,8 +2398,40 @@ FinnApplicationWindow {
                                 variant: "primary"
                                 implicitHeight: 22; implicitWidth: 68
                                 enabled: !SettingsCtrl.updateApplying
-                                onClicked: SettingsCtrl.applyUpdate()
+                                onClicked: {
+                                    if (SettingsCtrl.sudoPasswordRequired && updAdminPw.text.length === 0) {
+                                        updumsg.visible = true
+                                    } else {
+                                        updumsg.visible = false
+                                        SettingsCtrl.applyUpdate(updAdminPw.text)
+                                        updAdminPw.text = ""
+                                    }
+                                }
                             }
+                        }
+
+                        Item {
+                            visible: SettingsCtrl.updateAvailable && SettingsCtrl.sudoPasswordRequired
+                            width: parent.width; height: 32
+                            Text { x: 10; anchors.verticalCenter: parent.verticalCenter; text: "Admin password"; color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
+                            TextInput {
+                                id: updAdminPw
+                                anchors.right: parent.right; anchors.rightMargin: 10
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: Math.min(260, parent.width * 0.55)
+                                horizontalAlignment: TextInput.AlignRight
+                                echoMode: TextInput.Password
+                                color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; clip: true
+                                Text { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: "Required to install"; color: FinnTheme.mute; font: parent.font; visible: parent.text.length === 0 }
+                            }
+                            FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
+                        }
+
+                        Item {
+                            id: updumsg
+                            visible: false
+                            width: parent.width; height: 32
+                            Text { x: 10; anchors.verticalCenter: parent.verticalCenter; text: "Enter your administrator password above to install"; color: FinnTheme.mute; font.family: FinnTheme.fontFamily; font.pixelSize: 11; font.weight: Font.Normal }
                         }
                     }
                 }

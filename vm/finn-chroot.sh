@@ -394,6 +394,10 @@ EOF
 
 if [ "${FINN_AB_SLOTS:-0}" = 1 ]; then
     install -d /etc/grub.d /boot/grub /boot/finnos/a
+    # The slot menu entries read the kernel from the ESP at /finnos/<slot>/,
+    # because a slot is a root filesystem and nothing else. Seed slot A from
+    # the kernel this install just built; finn-update seeds B from A before
+    # an update, so either slot boots a real kernel.
     cp /boot/vmlinuz-linux /boot/finnos/a/vmlinuz
     cp /boot/initramfs-linux.img /boot/finnos/a/initramfs.img
     if [ -f /usr/share/finn/ota/grub-ab.cfg ]; then
@@ -406,7 +410,10 @@ ABEOF
     if command -v grub-editenv >/dev/null 2>&1; then
         [ -f /boot/grub/grubenv ] || grub-editenv /boot/grub/grubenv create
         SLOT_VER="$(cat /usr/share/finn/version 2>/dev/null || echo 0.2.0)"
-        grub-editenv /boot/grub/grubenv set finn_active_slot=a finn_tries_left=0 "finn_version_a=$SLOT_VER"
+        # finn_show_slots=0: a normal boot shows one "FinnOS Linux" entry. The
+        # slot entries appear while a trial boot is in flight, or when asked
+        # for from Recovery Mode.
+        grub-editenv /boot/grub/grubenv set finn_active_slot=a finn_tries_left=0 finn_show_slots=0 "finn_version_a=$SLOT_VER"
     fi
 fi
 

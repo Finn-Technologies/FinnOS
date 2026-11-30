@@ -694,7 +694,36 @@ class GrubBootBackend(BootBackend):
         if not dev:
             raise BackendError(f"slot {slot!r} block device not found")
         _write_slot_image(dev, image_path)
+        self._stage_slot_boot_files(slot)
         self._write_grubenv_vars({f"finn_staged_version_{slot}": version})
+
+    def _stage_slot_boot_files(self, slot: str) -> None:
+        """Put the kernel and initramfs where the slot menu entry reads them.
+
+        The slot image is a root filesystem only, so the kernel and initramfs
+        for a slot live on the ESP under /finnos/<slot>/. A slot whose entry
+        points at a kernel that is not there is an entry that panics when
+        selected, which is what the visible "Slot A"/"Slot B" entries used to
+        do. Seed the inactive slot from the running one before an update, so
+        selecting either slot boots something real.
+        """
+        source = os.path.join(self.boot_dir, "finnos", self._booted_or_active())
+        target = os.path.join(self.boot_dir, "finnos", slot)
+        if not os.path.isdir(source) or os.path.realpath(source) == os.path.realpath(target):
+            return
+        os.makedirs(target, exist_ok=True)
+        for name in ("vmlinuz", "initramfs.img"):
+            src = os.path.join(source, name)
+            if os.path.isfile(src):
+                shutil.copyfile(src, os.path.join(target, name))
+
+    def _booted_or_active(self) -> str:
+        slot = read_booted_slot_from_cmdline(self.cmdline_path)
+        if slot in ("a", "b"):
+            return slot
+        env = self._read_grubenv()
+        active = env.get("finn_active_slot") or "a"
+        return active if active in ("a", "b") else "a"
 
     def mark_bootable_once(self, slot: str, tries: int = 3, version: Optional[str] = None) -> None:
         st = self.get_status()
@@ -708,6 +737,8 @@ class GrubBootBackend(BootBackend):
             "finn_active_slot": st.active_slot or st.booted_slot or "a",
             "finn_pending_slot": slot,
             "finn_tries_left": str(tries),
+            # The slot entries only exist while a trial boot is in flight.
+            "finn_show_slots": "1",
         }
         if version is not None:
             updates[f"finn_staged_version_{slot}"] = version
@@ -723,6 +754,7 @@ class GrubBootBackend(BootBackend):
             "finn_active_slot": booted,
             "finn_pending_slot": "",
             "finn_tries_left": "0",
+            "finn_show_slots": "0",
         }
         staged_ver = env.get(f"finn_staged_version_{booted}") or _read_version_file(self.version_path)
         if staged_ver:
@@ -748,6 +780,7 @@ class GrubBootBackend(BootBackend):
                 "finn_active_slot": target,
                 "finn_pending_slot": "",
                 "finn_tries_left": "0",
+                "finn_show_slots": "0",
             }
         )
         return target
