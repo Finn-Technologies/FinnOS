@@ -193,7 +193,7 @@ run: $(BINS)
 	./test_search
 	./test_compat
 	./test_windows_modules
-	./test_darwin
+	LSAN_OPTIONS="suppressions=$(CURDIR)/lsan.supp:print_suppressions=0" ./test_darwin
 	./test_ohos
 	./test_android
 	./test_sys_files

@@ -1,0 +1,49 @@
+# LeakSanitizer suppressions for the C++ unit tests.
+#
+# The finn-darwin runtime builds a representation that is process-lifetime by
+# design: nominal/protocol/method descriptors, ObjC class pairs, interned
+# selectors and metadata boxes are constructed once and handed out as stable
+# pointer identities for as long as the process runs. Freeing them at the end
+# of a test would break every later test in the same process, because the
+# symbol tables still reference them.
+#
+# That is a retention decision, not a leak, so these allocation sites are
+# suppressed by name. The names are the runtime functions that appear in the
+# stack, not the helpers they call through: LeakSanitizer matches the frame
+# that names the allocation, and the allocation is often several frames below
+# the registration entry point. Everything else is still checked.
+
+# src/darwin/swiftui/render_graph.hpp: "The representation is process-lifetime
+# and immutable once constructed." Registration happens once per process.
+leak:make_nominal
+leak:make_full_nominal
+leak:make_metadata
+leak:make_conformance
+leak:make_overlay_conformance
+leak:make_witness_table
+leak:make_integer_vwt
+leak:make_protocol
+leak:alloc_zero
+
+# ObjC runtime: class pairs, selectors and objects interned for the process.
+leak:finn_sel_registerName
+leak:finn_objc_alloc_object
+leak:finn_objc_allocateClassPair
+leak:ensure_class
+
+# The per-framework class tables, registered once from the Mach-O loader.
+leak:register_carbon_classes
+leak:register_late_classes
+leak:register_status_item_classes
+leak:attach_macho_diagnoses
+
+# Foundation value factories. These hand out valid Objective-C objects; on the
+# guest runtime the caller owns a reference, and the unit tests that use them
+# are not written against an autorelease pool for every temporary.
+leak:make_nsstring
+leak:make_nsarray
+leak:make_nsdict
+leak:make_nsurl_parsed
+leak:make_path_array
+leak:nsurl_URLWithString
+leak:nsurl_byAppendingPathComponent
