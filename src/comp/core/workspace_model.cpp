@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace finn::comp {
 
@@ -278,6 +279,31 @@ void WorkspaceModel::focus_window(std::uint64_t id) {
             retarget_window_springs(*w, true);
         }
     }
+}
+
+std::uint64_t WorkspaceModel::topmost_window_at(int x, int y) const {
+    std::uint64_t hit = 0;
+    int best_z = std::numeric_limits<int>::min();
+    for (std::size_t i = 0; i < windows_.size(); ++i) {
+        const auto& w = windows_[i];
+        if (!w.mapped || w.minimized) continue;
+        if (w.desktop_index >= 0 && w.desktop_index != current_desktop_) continue;
+        const RectI& g = w.target_geometry;
+        if (x < g.x || y < g.y || x >= g.x + g.width || y >= g.y + g.height) continue;
+        const int z = w.z_index(static_cast<int>(i) + (w.focused ? 500 : 0));
+        if (z > best_z) {
+            best_z = z;
+            hit = w.id;
+        }
+    }
+    return hit;
+}
+
+bool WorkspaceModel::raise_window_at(int x, int y) {
+    const std::uint64_t id = topmost_window_at(x, y);
+    if (id == 0 || id == focused_id_) return false;
+    focus_window(id);
+    return true;
 }
 
 void WorkspaceModel::cycle_focus(bool forward) {

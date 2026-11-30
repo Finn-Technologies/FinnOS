@@ -8,6 +8,7 @@
 
 #include "common/paths.hpp"
 #include "comp/backdrop_item.hpp"
+#include "comp/core/backdrop_crop.hpp"
 #include "comp/cursor_item.hpp"
 #include "system/sys_files.hpp"
 
@@ -221,10 +222,11 @@ CompositorServer::CompositorServer(QObject* parent)
         pollOverlayBlurRects();
     });
 
-    // Coalesce backdrop blur refreshes tightly so glass surfaces stay crisp
-    // without triggering redundant CPU readbacks on rapid client redraws.
+    // Coalesce backdrop blur refreshes by one display frame so live content
+    // behind glass (video, scrolling, cursor) is never more than a frame
+    // behind. Window motion bypasses this timer and refreshes per frame.
     backdrop_timer_.setSingleShot(true);
-    backdrop_timer_.setInterval(32);
+    backdrop_timer_.setInterval(16);
     connect(&backdrop_timer_, &QTimer::timeout, this,
             &CompositorServer::flushBackdropRefresh);
 
@@ -757,11 +759,10 @@ void CompositorServer::stepFrame() {
 
     if (win_anim) {
         window_model_->syncGeometryFrames();
-        // Coalesce CPU backdrop blur during active window motion to keep 60-120 fps smooth
-        if (!backdrop_timer_.isActive()) {
-            backdrop_timer_.setInterval(48);
-            backdrop_timer_.start();
-        }
+        // Refresh the backdrop on the same frame as the geometry that moved.
+        // Deferring it to the coalescing timer made glass show the window's
+        // previous position while it slid past (e.g. behind the taskbar).
+        flushBackdropRefresh();
     }
     if (cursor_anim || cursor_was_anim) {
         ++cursor_version_;
@@ -771,7 +772,6 @@ void CompositorServer::stepFrame() {
     if (!win_anim && !cursor_anim) {
         frame_timer_.stop();
         writeWindowStateFile();
-        backdrop_timer_.setInterval(32);
         scheduleBackdropRefresh();
     }
 }
@@ -978,6 +978,20 @@ bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
                 emit cursorChanged();
             }
             noteUserActivity();
+            // Interacting with a window puts it above every other window. The
+            // Wayland client surface consumes the press before the QML
+            // hit-target behind it runs, so the raise is decided here, on the
+            // output window, from the committed window geometry.
+            if (event->type() == QEvent::MouseButtonPress &&
+                me->button() == Qt::LeftButton && !session_locked_ &&
+                !workspace_.overview_active()) {
+                if (workspace_.raise_window_at(static_cast<int>(pos.x()),
+                                               static_cast<int>(pos.y()))) {
+                    window_model_->syncGeometryFrames();
+                    writeWindowStateFile();
+                    scheduleBackdropRefresh();
+                }
+            }
         } else if (event->type() == QEvent::HoverMove) {
             auto* he = static_cast<QHoverEvent*>(event);
             const QPointF pos = he->position();
@@ -1043,6 +1057,14 @@ bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
                 if (event->type() == QEvent::TouchBegin || pts.size() > touch_max_fingers_) {
                     touch_start_center_ = center;
                     touch_max_fingers_ = static_cast<int>(pts.size());
+                }
+                if (event->type() == QEvent::TouchBegin && !session_locked_ &&
+                    !workspace_.overview_active() &&
+                    workspace_.raise_window_at(static_cast<int>(center.x()),
+                                               static_cast<int>(center.y()))) {
+                    window_model_->syncGeometryFrames();
+                    writeWindowStateFile();
+                    scheduleBackdropRefresh();
                 }
                 if (event->type() == QEvent::TouchEnd) {
                     if (touch_max_fingers_ >= 3) {
@@ -1288,22 +1310,22 @@ QImage CompositorServer::sampleBlurredBackdrop(quint64 excludeWindowId,
     if (screenRect.width() <= 0.0 || screenRect.height() <= 0.0) return {};
     if (wallpaper_quarter_.isNull()) return {};
 
-    constexpr double kScale = 0.25;
-    constexpr int kMargin = 6;
-    const int qx = static_cast<int>(std::floor(screenRect.x() * kScale));
-    const int qy = static_cast<int>(std::floor(screenRect.y() * kScale));
-    const int qw = std::max(2, static_cast<int>(std::ceil(screenRect.width() * kScale)));
-    const int qh = std::max(2, static_cast<int>(std::ceil(screenRect.height() * kScale)));
+    const BackdropCrop geom = backdrop_crop(screenRect.x(), screenRect.y(),
+                                            screenRect.width(), screenRect.height());
 
-    const int cw = qw + 2 * kMargin;
-    const int ch = qh + 2 * kMargin;
-    QImage crop(cw, ch, QImage::Format_ARGB32_Premultiplied);
+    QImage crop(geom.canvas_width, geom.canvas_height, QImage::Format_ARGB32_Premultiplied);
     crop.fill(dark_theme_ ? QColor(11, 14, 20) : QColor(232, 238, 247));
 
     QPainter cp(&crop);
-    cp.setRenderHint(QPainter::SmoothPixmapTransform, false);
+    // The crop starts on whole sampled pixels, where the wallpaper blit is
+    // exact: QPainter snaps a 1:1 image to a whole pixel, so a fractional
+    // origin here would move the scene sideways instead of sampling it. The
+    // surface's own sub-pixel offset travels in geom.residual_* and is applied
+    // when CompositorBackdropItem scales the sample back up.
+    cp.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    cp.translate(kBackdropMarginPx - geom.origin_x, kBackdropMarginPx - geom.origin_y);
     // 1. Draw the quarter-res wallpaper behind the crop
-    cp.drawImage(QPointF(-(qx - kMargin), -(qy - kMargin)), wallpaper_quarter_);
+    cp.drawImage(QPointF(0.0, 0.0), wallpaper_quarter_);
 
     // 2. Find target z-index (0 = fullscreen shell overlay above all normal windows)
     int target_z = std::numeric_limits<int>::max();
@@ -1344,10 +1366,10 @@ QImage CompositorServer::sampleBlurredBackdrop(quint64 excludeWindowId,
     for (const auto& dw : lower) {
         const QImage thumb = surface_thumbs_.value(dw.node->id);
         if (thumb.isNull()) continue;
-        const QRectF dst(dw.node->spring_x.value() * kScale - (qx - kMargin),
-                         dw.node->spring_y.value() * kScale - (qy - kMargin),
-                         dw.node->spring_w.value() * kScale,
-                         dw.node->spring_h.value() * kScale);
+        const QRectF dst(dw.node->spring_x.value() * kBackdropScale + kBackdropMarginPx - geom.origin_x,
+                         dw.node->spring_y.value() * kBackdropScale + kBackdropMarginPx - geom.origin_y,
+                         dw.node->spring_w.value() * kBackdropScale,
+                         dw.node->spring_h.value() * kBackdropScale);
         cp.setOpacity(dw.node->spring_opacity.value());
         cp.drawImage(dst, thumb);
     }
@@ -1399,7 +1421,7 @@ QImage CompositorServer::sampleBlurredBackdrop(quint64 excludeWindowId,
     // Crisp 2-pass separable box blur (radius=2 at 1/4 res == ~9-10px spatial optical blur)
     box_blur_pass(crop, 2);
     box_blur_pass(crop, 2);
-    return crop.copy(kMargin, kMargin, qw, qh);
+    return crop.copy(kBackdropMarginPx, kBackdropMarginPx, geom.width, geom.height);
 }
 
 double CompositorServer::cursorHotspotX() const {

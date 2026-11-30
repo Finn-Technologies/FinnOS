@@ -13,6 +13,7 @@
 #include "ui/finn/spring.hpp"
 
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -118,6 +119,13 @@ public:
     std::uint64_t focused_window_id() const { return focused_id_; }
     void focus_window(std::uint64_t id);
     void cycle_focus(bool forward = true);
+
+    // Raise-on-interaction: the id of the topmost visible window whose
+    // geometry contains the point, or 0 when the point is empty desktop.
+    // raise_window_at() focuses that window, which puts it above every other
+    // toplevel in the scene stack.
+    std::uint64_t topmost_window_at(int x, int y) const;
+    bool raise_window_at(int x, int y);
 
     void move_window(std::uint64_t id, int x, int y, bool animate = false);
     void resize_window(std::uint64_t id, int w, int h, bool animate = false);

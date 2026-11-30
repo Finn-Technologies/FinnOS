@@ -57,7 +57,7 @@ ANDROID_SRCS  = ../../src/android/zip_reader.cpp ../../src/android/android_forma
 BINS          = test_app_registry test_animation test_spring test_compositor \
                 test_session_client test_search test_compat test_windows_modules \
                 test_darwin test_ohos test_android test_sys_files test_oobe \
-                test_recovery test_bootloader test_store
+                test_recovery test_bootloader test_store test_shell_dock
 
 all: $(BINS)
 
@@ -73,7 +73,11 @@ test_spring: test_spring.cpp ../../src/ui/finn/spring.hpp \
 		../../src/ui/finn/animation.hpp ../../src/common/paths.hpp
 	$(CXX) $(CXXFLAGS) $(SAN) -I../../src/ui -o $@ test_spring.cpp
 
-test_compositor: test_compositor.cpp ../../src/comp/core/workspace_model.cpp \
+test_shell_dock: test_shell_dock.cpp ../../src/shell/dock_rule.hpp
+	$(CXX) $(CXXFLAGS) $(SAN) -I../../src -o $@ test_shell_dock.cpp
+
+test_compositor: test_compositor.cpp ../../src/comp/core/backdrop_crop.hpp \
+		../../src/comp/core/workspace_model.cpp \
 		../../src/comp/core/workspace_model.hpp \
 		../../src/comp/core/input_router.cpp \
 		../../src/comp/core/input_router.hpp \
@@ -197,6 +201,7 @@ run: $(BINS)
 	./test_recovery
 	./test_bootloader
 	./test_store
+	./test_shell_dock
 	python3 test_tokens.py
 
 clean:

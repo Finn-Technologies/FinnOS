@@ -3,6 +3,7 @@
 #include "comp/backdrop_item.hpp"
 
 #include "common/liquid_glass.hpp"
+#include "comp/core/backdrop_crop.hpp"
 #include "comp/server.hpp"
 
 #include <QPainter>
@@ -105,6 +106,17 @@ void CompositorBackdropItem::paint(QPainter* p) {
     p->setRenderHint(QPainter::SmoothPixmapTransform, true);
     const QRectF body(0.0, 0.0, w, h);
     const QPainterPath outer_path = rounded_backdrop_path(body, radius_);
+    // The sample is quarter resolution and starts on whole sampled pixels: draw
+    // it back at exactly four screen pixels per sampled pixel, offset by the
+    // fraction between that grid and this item's own position. Stretching it to
+    // the item's width instead made the scene drift sideways on any surface
+    // whose size was not a multiple of four, and snapping the grid to the item
+    // moved it up to two pixels.
+    const BackdropCrop geom = backdrop_crop(screen_x_, screen_y_, w, h);
+    const QRectF sampled(-geom.residual_x, -geom.residual_y,
+                         backdrop_sample_extent(blur.width()),
+                         backdrop_sample_extent(blur.height()));
+    const QRectF blur_src(0.0, 0.0, blur.width(), blur.height());
 
     // Draw the pre-blurred backdrop directly for large app windows; keep
     // quarter-res SDF liquid-glass refraction only on compact shell pills so
@@ -119,12 +131,12 @@ void CompositorBackdropItem::paint(QPainter* p) {
             blur, QRectF(0.0, 0.0, blur.width(), blur.height()),
             rw, rh, radius_ * 0.35, srv->darkTheme());
         if (!refracted.isNull()) {
-            p->drawImage(body, refracted);
+            p->drawImage(sampled, refracted);
         } else {
-            p->drawImage(body, blur, QRectF(0.0, 0.0, blur.width(), blur.height()));
+            p->drawImage(sampled, blur, blur_src);
         }
     } else {
-        p->drawImage(body, blur, QRectF(0.0, 0.0, blur.width(), blur.height()));
+        p->drawImage(sampled, blur, blur_src);
     }
     p->restore();
 }

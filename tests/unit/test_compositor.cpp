@@ -3,6 +3,7 @@
 // desktops, snapping, Overview, spring physics), and InputRouter (shortcuts,
 // edge gestures, auto-lock, and session-lock security gating).
 
+#include "comp/core/backdrop_crop.hpp"
 #include "comp/core/input_router.hpp"
 #include "comp/core/pointer_morph.hpp"
 #include "comp/core/scene_stack.hpp"
@@ -265,6 +266,87 @@ bool test_pointer_morph_and_loading_animation() {
     return true;
 }
 
+bool test_raise_on_interaction() {
+    finn::comp::WorkspaceModel ws;
+    const auto w1 = ws.add_window("Editor", 400, 300);
+    const auto w2 = ws.add_window("Browser", 400, 300);
+    ws.move_window(w1, 100, 100, false);
+    ws.move_window(w2, 200, 200, false);
+
+    // The newest window is on top and receives the point first.
+    CHECK(ws.topmost_window_at(250, 250) == w2);
+    // A point only the lower window covers still resolves to that window.
+    CHECK(ws.topmost_window_at(110, 110) == w1);
+    // Empty desktop resolves to nothing.
+    CHECK(ws.topmost_window_at(1200, 700) == 0);
+
+    // Interacting with the lower window raises it above every other window.
+    CHECK(ws.raise_window_at(110, 110));
+    CHECK(ws.focused_window_id() == w1);
+    CHECK(ws.topmost_window_at(250, 250) == w1);
+    // Pressing the already-focused window is a no-op, not a restack.
+    CHECK(!ws.raise_window_at(150, 150));
+
+    // Minimized windows are not interactable and never win the hit test.
+    ws.set_minimized(w1, true);
+    CHECK(ws.topmost_window_at(250, 250) == w2);
+    CHECK(ws.topmost_window_at(110, 110) == 0);
+
+    // Windows on another virtual desktop are not reachable either.
+    ws.set_minimized(w1, false);
+    ws.move_window(w1, 100, 100, false);
+    ws.switch_desktop(1);
+    CHECK(ws.topmost_window_at(110, 110) == 0);
+    ws.switch_desktop(0);
+    CHECK(ws.topmost_window_at(110, 110) == w1);
+    return true;
+}
+
+// The frost has to sample the pixels it is covering: the crop starts on whole
+// sampled pixels, the surface's offset from that grid is kept as a residual for
+// the upscale, and one sampled pixel covers exactly four screen pixels.
+bool test_backdrop_crop_alignment() {
+    using finn::comp::BackdropCrop;
+    using finn::comp::backdrop_crop;
+    using finn::comp::backdrop_sample_extent;
+    using finn::comp::kBackdropMarginPx;
+
+    // Real glass positions: a docked bar at 0, pills and popovers at arbitrary
+    // places, and a full-width overlay.
+    for (const double x : {0.0, 1.0, 2.0, 3.0, 61.0, 1234.0, 1237.0, 1279.0}) {
+        for (const double w : {52.0, 160.0, 322.0, 421.0, 1280.0}) {
+            const BackdropCrop c = backdrop_crop(x, 780.0, w, 52.0);
+            // Grid origin plus the residual is the surface's own x, exactly.
+            CHECK(std::abs(static_cast<double>(c.origin_x) * 4.0 + c.residual_x - x) < 1e-9);
+            CHECK(std::abs(static_cast<double>(c.origin_y) * 4.0 + c.residual_y - 780.0) < 1e-9);
+            // The residual never reaches a whole sampled pixel, so the crop
+            // cannot fall a pixel behind the surface.
+            CHECK(c.residual_x >= 0.0 && c.residual_x < 4.0);
+            CHECK(c.residual_y >= 0.0 && c.residual_y < 4.0);
+            // The sample covers the surface from the grid origin, offset too.
+            CHECK(backdrop_sample_extent(c.width) >= w + c.residual_x);
+            CHECK(backdrop_sample_extent(c.height) >= 52.0 + c.residual_y);
+            CHECK(c.canvas_width == c.width + 2 * kBackdropMarginPx);
+            CHECK(c.canvas_height == c.height + 2 * kBackdropMarginPx);
+        }
+    }
+
+    const BackdropCrop whole = backdrop_crop(1024.0, 512.0, 320.0, 44.0);
+    CHECK(whole.origin_x == 256 && whole.origin_y == 128);
+    CHECK(whole.residual_x == 0.0 && whole.residual_y == 0.0);
+    CHECK(whole.width == 80 && whole.height == 11);
+    CHECK(std::abs(backdrop_sample_extent(80) - 320.0) < 1e-9);
+
+    // A surface off the grid keeps its offset as a residual that the item
+    // subtracts when it scales the sample up, instead of snapping the crop.
+    const BackdropCrop partial = backdrop_crop(1025.0, 513.0, 320.0, 44.0);
+    CHECK(partial.origin_x == 256 && partial.origin_y == 128);
+    CHECK(std::abs(partial.residual_x - 1.0) < 1e-9);
+    CHECK(std::abs(partial.residual_y - 1.0) < 1e-9);
+    CHECK(partial.width == 81 && partial.height == 12);  // ceil((w + residual) / 4)
+    return true;
+}
+
 }  // namespace
 
 int main() {
@@ -274,6 +356,8 @@ int main() {
     ok &= test_workspace_adaptive_form_factors();
     ok &= test_input_router_and_lock_security();
     ok &= test_pointer_morph_and_loading_animation();
+    ok &= test_raise_on_interaction();
+    ok &= test_backdrop_crop_alignment();
     if (!ok) return 1;
     std::puts("test_compositor: ok");
     return 0;
