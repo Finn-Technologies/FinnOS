@@ -66,12 +66,39 @@ Item {
         z: 20
     }
 
-    // Exact 4-Pill Glass Dock (Figma 4:58: 713x44 at bottom-center, 15px margin)
+    // Unified taskbar surface: while the dock is docked, this single glass
+    // panel spans the display edge to edge, behind the dock items (whose own
+    // pill backgrounds fade out in that state). Its height is the pill row
+    // plus 4px of breathing room above and below, and it slides down with the
+    // row, so the items are always inside the glass and its bottom edge lands
+    // flush on the display edge.
+    FinnGlassPanel {
+        id: unifiedTaskbar
+        anchors.left: parent.left
+        anchors.right: parent.right
+        y: dock.y - dock.dockInset
+        height: dock.height + 2 * dock.dockInset
+        radius: 0
+        shadow: false
+        borderWidth: 0.5
+        backdropBlur: !ShellCorona.waylandSession
+        z: 29
+        visible: opacity > 0.01
+        opacity: dock.unifyProgress
+    }
+
+    // Exact 4-Pill Glass Dock (Figma 4:58: 713x44 at bottom-center, 15px margin).
+    // Docked, it slides down to a 4px tuck-in inside the unified bar so its
+    // bottom edge meets the display.
     DesktopDock {
         id: dock
         anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: 15
+        y: parent.height - height - (unified ? dockInset : 15)
         z: 30
+
+        Behavior on y {
+            enabled: !FinnTheme.reducedMotion
+            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+        }
     }
 }

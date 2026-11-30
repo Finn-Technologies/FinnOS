@@ -469,6 +469,7 @@ ShellCorona::ShellCorona(QObject* parent)
     connect(this, &ShellCorona::lockStateChanged, this, &ShellCorona::updateInputRegion);
     connect(this, &ShellCorona::oobeActiveChanged, this, &ShellCorona::updateInputRegion);
     connect(this, &ShellCorona::windowsChanged, this, &ShellCorona::updateInputRegion);
+    connect(this, &ShellCorona::dockDockedChanged, this, &ShellCorona::updateInputRegion);
     connect(notif_model_, &NotificationListModel::countChanged, this,
             &ShellCorona::updateInputRegion);
 }
@@ -482,9 +483,9 @@ void ShellCorona::attachWindow(QQuickWindow* window) {
     shell_window_ = window;
     if (!shell_window_) return;
     connect(shell_window_, &QWindow::widthChanged, this,
-            [this](int) { updateInputRegion(); });
+            [this](int) { emit dockDockedChanged(); updateInputRegion(); });
     connect(shell_window_, &QWindow::heightChanged, this,
-            [this](int) { updateInputRegion(); });
+            [this](int) { emit dockDockedChanged(); updateInputRegion(); });
     updateInputRegion();
 }
 
@@ -508,11 +509,15 @@ void ShellCorona::updateInputRegion() {
     const int kHwW = battery_available_ ? 164 : 130;
     constexpr int kTimeW = 154;
     constexpr int kGap = 15;
-    constexpr int kDockH = 44;
-    constexpr int kDockBottomMargin = 15;
+    constexpr int kDockH = kDockHeightPx;
     const int dock_total_w = apps_pill_w + kGap + kHomeW + kGap + kHwW + kGap + kTimeW;
     const int dock_x = std::max(0, (w - dock_total_w) / 2);
-    const int dock_y = std::max(0, h - kDockBottomMargin - kDockH);
+    const bool docked = dockDocked();
+    // Docked: one full-width bar flush on the bottom edge, with the pill row
+    // tucked inside it. Resting: the four pills keep their 15 px bottom margin.
+    const int dock_surface_h = dock_surface_height(docked);
+    const int dock_bar_y = std::max(0, dock_bar_top(h, docked));
+    const int dock_y = std::max(0, dock_items_top(h, docked));
 
     // Publish exact frosted-glass rects matching DesktopShell.qml / popover QML geometry
     // so finn-comp blurs windows + wallpaper behind every glass surface in real time.
@@ -531,11 +536,17 @@ void ShellCorona::updateInputRegion() {
                    QByteArray::number(pr) + '\n';
         };
         if (!locked_ && !oobe_active_) {
-            // 1. DesktopDock 4 frosted glass pills (radiusLg = 12)
-            addRect(dock_x, dock_y, apps_pill_w, kDockH, 12);
-            addRect(dock_x + apps_pill_w + kGap, dock_y, kHomeW, kDockH, 12);
-            addRect(dock_x + apps_pill_w + kGap + kHomeW + kGap, dock_y, kHwW, kDockH, 12);
-            addRect(dock_x + apps_pill_w + kGap + kHomeW + kGap + kHwW + kGap, dock_y, kTimeW, kDockH, 12);
+            // 1. Desktop taskbar. Docked: one unified glass surface, edge to
+            // edge, flush with the bottom of the display. Resting: the four
+            // frosted glass pills (radiusLg = 12).
+            if (docked) {
+                addRect(0, dock_bar_y, w, dock_surface_h, 0);
+            } else {
+                addRect(dock_x, dock_y, apps_pill_w, kDockH, 12);
+                addRect(dock_x + apps_pill_w + kGap, dock_y, kHomeW, kDockH, 12);
+                addRect(dock_x + apps_pill_w + kGap + kHomeW + kGap, dock_y, kHwW, kDockH, 12);
+                addRect(dock_x + apps_pill_w + kGap + kHomeW + kGap + kHwW + kGap, dock_y, kTimeW, kDockH, 12);
+            }
 
             // 2. Active desktop popover (exact QML positions, sizes, and radii)
             if (active_panel_ == QLatin1String("home")) {
@@ -600,8 +611,12 @@ void ShellCorona::updateInputRegion() {
         return;
     }
     QRegion reg;
-    reg |= QRect(std::max(0, dock_x - 8), std::max(0, dock_y - 8),
-                 dock_total_w + 16, kDockH + 16);
+    if (docked) {
+        reg |= QRect(0, std::max(0, dock_bar_y - 8), w, dock_surface_h + 8);
+    } else {
+        reg |= QRect(std::max(0, dock_x - 8), std::max(0, dock_y - 8),
+                     dock_total_w + 16, kDockH + 16);
+    }
     if (notif_model_ && notif_model_->count() > 0) {
         reg |= QRect(std::max(0, w - 364), 12, 352, 160);
     }
@@ -1118,9 +1133,23 @@ QVariantList ShellCorona::openWindows() const {
         m.insert(QStringLiteral("appId"), w.app_id);
         m.insert(QStringLiteral("activated"), w.activated);
         m.insert(QStringLiteral("minimized"), w.minimized);
+        m.insert(QStringLiteral("x"), w.x);
+        m.insert(QStringLiteral("y"), w.y);
+        m.insert(QStringLiteral("width"), w.width);
+        m.insert(QStringLiteral("height"), w.height);
         out.append(m);
     }
     return out;
+}
+
+bool ShellCorona::dockDocked() const {
+    if (!shell_window_) return false;
+    std::vector<DockWindowRect> rects;
+    rects.reserve(open_windows_.size());
+    for (const auto& w : open_windows_) {
+        rects.push_back(DockWindowRect{w.y, w.height, w.minimized});
+    }
+    return taskbar_docked(rects, shell_window_->height());
 }
 
 void ShellCorona::pollOpenWindows() {
@@ -1156,6 +1185,10 @@ void ShellCorona::pollOpenWindows() {
             item.title = cols[2];
             item.activated = (cols[7] == QLatin1String("1"));
             item.minimized = (cols[8] == QLatin1String("1"));
+            item.x = cols[3].toInt();
+            item.y = cols[4].toInt();
+            item.width = cols[5].toInt();
+            item.height = cols[6].toInt();
             next.push_back(std::move(item));
         }
     }
@@ -1164,13 +1197,16 @@ void ShellCorona::pollOpenWindows() {
         const auto& a = next[i];
         const auto& b = open_windows_[i];
         if (a.id != b.id || a.app_id != b.app_id || a.title != b.title ||
-            a.activated != b.activated || a.minimized != b.minimized) {
+            a.activated != b.activated || a.minimized != b.minimized ||
+            a.x != b.x || a.y != b.y || a.width != b.width || a.height != b.height) {
             same = false;
         }
     }
     if (!same) {
+        const bool was_docked = dockDocked();
         open_windows_ = std::move(next);
         emit windowsChanged();
+        if (dockDocked() != was_docked) emit dockDockedChanged();
     }
 }
 

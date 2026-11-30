@@ -27,6 +27,11 @@ OOBE frames are:
 
 ## Measurements taken from the file
 
+- Docked taskbar: when a window reaches the resting dock, the glass unifies into
+  one full-width bar `52 px` high, flush with the bottom display edge, with the
+  `44 px` pill row centred inside it (a `4 px` inset above and below); the bar
+  and the row slide down together. The resting state keeps the four `44 px`
+  pills below.
 - Dock and status pills: `44 px` high, `12 px` radius (`0.6` smoothing in Figma),
   translucent `glass` surface (`#FFFFFF@70%` in Figma; tokenized `bone`/`glass`
   in `ui/_tokens.fui`), `32×32` (`r=8`) app tiles, `130 px` Home/Hardware pills,

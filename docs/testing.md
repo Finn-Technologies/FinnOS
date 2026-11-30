@@ -25,7 +25,7 @@ Built and executed under `-fsanitize=address,undefined` in `tests/unit/`:
 - `test_darwin` — Mach-O loader, ObjC runtime, plist, Foundation/AppKit/Swift shims
 - `test_ohos` — `.hap` ZIP reader, `module.json`, Panda `.abc` VM, ArkUI/NAPI
 - `test_android` — APK/AXML/`resources.arsc` parser, DEX verifier/disassembler, installer
-- `test_spring`, `test_animation`, `test_search`, `test_sys_files`, plus `test_tokens.py`
+- `test_spring`, `test_animation`, `test_search`, `test_sys_files`, `test_shell_dock` (the pure taskbar docking rule), plus `test_tokens.py`
 
 ## Lint & ISO checks
 

@@ -7,6 +7,7 @@
 #define FINN_SHELL_CORE_SHELL_CORONA_HPP
 
 #include "session/app_registry.hpp"
+#include "shell/dock_rule.hpp"
 #include "shell/search.hpp"
 #include "system/desktop_services.hpp"
 #include "system/sys_files.hpp"
@@ -45,6 +46,10 @@ struct TrackedWindowItem {
     QString app_id;
     bool activated = false;
     bool minimized = false;
+    int x = 0;
+    int y = 0;
+    int width = 0;
+    int height = 0;
 };
 
 class AppCatalogModel final : public QAbstractListModel {
@@ -181,6 +186,9 @@ class ShellCorona final : public QObject {
     // Open windows (foreign-toplevel) & live Dock taskbar items (pinned + unpinned open apps)
     Q_PROPERTY(QVariantList openWindows READ openWindows NOTIFY windowsChanged)
     Q_PROPERTY(QVariantList dockItems READ dockItems NOTIFY windowsChanged)
+    // True when a window reaches the taskbar: the dock then slides down to the
+    // bottom edge and its glass surfaces unify into one full-width bar.
+    Q_PROPERTY(bool dockDocked READ dockDocked NOTIFY dockDockedChanged)
     Q_PROPERTY(bool oobeActive READ oobeActive NOTIFY oobeActiveChanged)
 
 public:
@@ -244,6 +252,7 @@ public:
 
     QVariantList openWindows() const;
     QVariantList dockItems() const;
+    bool dockDocked() const;
 
     // Shell actions callable from SystemUI QML across Desktop/Tablet/Mobile/TV
     Q_INVOKABLE void togglePanel(const QString& panelName);
@@ -285,6 +294,7 @@ signals:
     void clockChanged();
     void statusChanged();
     void windowsChanged();
+    void dockDockedChanged();
     void oobeActiveChanged();
 
 private:

@@ -12,6 +12,32 @@ Row {
     readonly property var dockList: ShellCorona.dockItems
     property var hoveredTile: null
 
+    // When a window reaches the taskbar, the dock slides down to the display
+    // edge and its four frosted pills give up their own backgrounds so the
+    // single full-width taskbar surface in DesktopShell can carry them.
+    readonly property bool unified: ShellCorona.dockDocked
+    // Space the unified bar keeps above and below the pill row.
+    readonly property int dockInset: 4
+    // 0 = four separate pills, 1 = one unified bar. Animated so the pill
+    // backgrounds cross-fade into the bar instead of blinking out.
+    property real unifyProgress: unified ? 1.0 : 0.0
+
+    Behavior on unifyProgress {
+        enabled: !FinnTheme.reducedMotion
+        NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+    }
+
+    readonly property color pillBase: FinnTheme.dark ? "#78101520" : "#78FFFFFF"
+    readonly property color pillBorderBase: FinnTheme.dark
+        ? FinnTheme.withAlpha("#FFFFFF", 0.14) : "#18000000"
+    readonly property color pillFill: Qt.rgba(pillBase.r, pillBase.g, pillBase.b,
+                                              pillBase.a * (1.0 - unifyProgress))
+    readonly property color pillBorder: Qt.rgba(pillBorderBase.r, pillBorderBase.g,
+                                                pillBorderBase.b,
+                                                pillBorderBase.a * (1.0 - unifyProgress))
+    readonly property real pillBorderWidth: 0.75 * (1.0 - unifyProgress)
+    readonly property bool pillBackdropBlur: !ShellCorona.waylandSession && !unified
+
     // 1. Pinned & Live Open/Minimized Apps Taskbar Pill (Figma 11:46: 254x44 base, expands smoothly for unpinned open apps)
     FinnGlassPanel {
         id: appsPill
@@ -20,7 +46,10 @@ Row {
         anchors.verticalCenter: parent.verticalCenter
         radius: FinnTheme.radiusLg
         shadow: false
-        backdropBlur: !ShellCorona.waylandSession
+        fillColor: root.pillFill
+        borderColor: root.pillBorder
+        borderWidth: root.pillBorderWidth
+        backdropBlur: root.pillBackdropBlur
 
         Behavior on width {
             enabled: !FinnTheme.reducedMotion
@@ -208,7 +237,10 @@ Row {
         anchors.verticalCenter: parent.verticalCenter
         radius: FinnTheme.radiusLg
         shadow: false
-        backdropBlur: !ShellCorona.waylandSession
+        fillColor: root.pillFill
+        borderColor: root.pillBorder
+        borderWidth: root.pillBorderWidth
+        backdropBlur: root.pillBackdropBlur
 
         readonly property int activeNavIdx: {
             if (ShellCorona.activePanel === "search") return 0
@@ -278,7 +310,10 @@ Row {
         anchors.verticalCenter: parent.verticalCenter
         radius: FinnTheme.radiusLg
         shadow: false
-        backdropBlur: !ShellCorona.waylandSession
+        fillColor: root.pillFill
+        borderColor: root.pillBorder
+        borderWidth: root.pillBorderWidth
+        backdropBlur: root.pillBackdropBlur
 
         // Selected highlight inset (Figma 11:204)
         FinnSquircle {
@@ -352,7 +387,10 @@ Row {
         anchors.verticalCenter: parent.verticalCenter
         radius: FinnTheme.radiusLg
         shadow: false
-        backdropBlur: !ShellCorona.waylandSession
+        fillColor: root.pillFill
+        borderColor: root.pillBorder
+        borderWidth: root.pillBorderWidth
+        backdropBlur: root.pillBackdropBlur
 
         // Selected highlight inset when Notification Center is open
         FinnSquircle {
