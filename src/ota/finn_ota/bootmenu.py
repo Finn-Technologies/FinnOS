@@ -132,11 +132,16 @@ def install_menu(
 ) -> bool:
     """Install this menu and regenerate grub.cfg on the ESP.
 
-    Only touches a real installed machine: boot_dir must be the mounted ESP
-    and /etc/grub.d must exist. Returns True when grub.cfg was regenerated,
-    False when this is a test tree or the machine has no grub-mkconfig.
+    Returns True when grub.cfg was regenerated, False when this machine is not
+    one this can act on (no /etc/grub.d, no grub-mkconfig, not writable).
+    Never raises: an update that has already verified and written a slot must
+    not be reported as failed because the menu could not be refreshed, and a
+    host that is not the installed machine (a test tree, a dev box) must not
+    be modified.
     """
     if not os.path.isdir("/etc/grub.d") or not os.path.isdir(boot_dir):
+        return False
+    if hasattr(os, "geteuid") and os.geteuid() != 0:
         return False
     mkconfig = shutil.which(grub_mkconfig_bin) or (
         grub_mkconfig_bin if os.path.isabs(grub_mkconfig_bin) and os.path.isfile(grub_mkconfig_bin) else None
@@ -144,24 +149,27 @@ def install_menu(
     if not mkconfig:
         return False
 
-    _write("/usr/share/finn/ota/grub-ab.cfg", MENU_CFG, 0o644)
-    _write("/etc/grub.d/09_finnos_ab", _DROP_IN, 0o755)
+    try:
+        _write("/usr/share/finn/ota/grub-ab.cfg", MENU_CFG, 0o644)
+        _write("/etc/grub.d/09_finnos_ab", _DROP_IN, 0o755)
 
-    # 10_linux would add a second "FinnOS Linux" entry rooted at the install
-    # slot's fixed UUID, which boots A no matter what the slots say. The menu
-    # above is the only FinnOS entry on an A/B machine.
-    ten_linux = "/etc/grub.d/10_linux"
-    if os.path.isfile(ten_linux):
-        mode = os.stat(ten_linux).st_mode
-        if mode & stat.S_IXUSR:
-            os.chmod(ten_linux, mode & ~0o111)
+        # 10_linux would add a second "FinnOS Linux" entry rooted at the
+        # install slot's fixed UUID, which boots A no matter what the slots
+        # say. The menu above is the only FinnOS entry on an A/B machine.
+        ten_linux = "/etc/grub.d/10_linux"
+        if os.path.isfile(ten_linux):
+            mode = os.stat(ten_linux).st_mode
+            if mode & stat.S_IXUSR:
+                os.chmod(ten_linux, mode & ~0o111)
 
-    proc = subprocess.run(
-        [mkconfig, "-o", os.path.join(boot_dir, "grub", "grub.cfg")],
-        capture_output=True,
-        text=True,
-    )
-    return proc.returncode == 0
+        proc = subprocess.run(
+            [mkconfig, "-o", os.path.join(boot_dir, "grub", "grub.cfg")],
+            capture_output=True,
+            text=True,
+        )
+        return proc.returncode == 0
+    except OSError:
+        return False
 
 
 def boot_files_dir(boot_dir: str, slot: str) -> str:

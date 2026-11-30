@@ -677,6 +677,24 @@ class BootBackendsAndUnitsTest(unittest.TestCase):
         self.assertIn("/finnos/a/vmlinuz", MENU_CFG)
         self.assertIn("/finnos/b/vmlinuz", MENU_CFG)
 
+    def test_install_menu_never_raises_off_the_installed_machine(self):
+        """Refreshing the menu must not fail an update that already succeeded.
+
+        This machine may have /etc/grub.d and not be the installed system (a
+        CI runner, a dev box). install_menu writes to /usr/share/finn and
+        /etc/grub.d, so on a host that is not ours it has to decline quietly
+        rather than raise out of `finn-update apply`, which has already
+        verified and written the slot by then.
+        """
+        from finn_ota.bootmenu import install_menu
+
+        with tempfile.TemporaryDirectory() as d:
+            # Must not raise, whatever this host looks like.
+            result = install_menu(d)
+            self.assertIn(result, (True, False))
+        # A directory that is not an ESP must be declined outright.
+        self.assertFalse(install_menu("/nonexistent-boot-dir"))
+
     def test_systemd_boot_backend_and_grub_backend_with_temp_boot(self):
         with tempfile.TemporaryDirectory() as d:
             boot_dir = os.path.join(d, "boot")
