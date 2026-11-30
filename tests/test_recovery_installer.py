@@ -705,7 +705,10 @@ class RecoveryInstallerEndToEndTest(unittest.TestCase):
         self.assertIn("GRUB_DISABLE_OS_PROBER=false", text)
         self.assertIn("40_finnos_dualboot", text)
         self.assertIn("Windows Boot Manager", text)
-        self.assertIn("FinnOS Recovery", text)
+        # GRUB is a hidden chainloader: the visible recovery session is
+        # FinnOS Recovery Mode, reached from the "Recovery" entry.
+        self.assertIn('GRUB_TIMEOUT_STYLE=hidden', text)
+        self.assertIn('menuentry "Recovery"', text)
         self.assertIn("finn.recovery", text)
         self.assertIn("finn-recovery.service", text)
         self.assertIn("reinstall: preserving existing user accounts", text)

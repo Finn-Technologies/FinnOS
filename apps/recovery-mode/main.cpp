@@ -48,6 +48,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSlider>
+#include <QTime>
 #include <QStandardPaths>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -813,6 +814,68 @@ private:
     bool hovered_ = false;
 };
 
+// macOS-inspired recovery chrome: one top menu bar carries the session title,
+// the recovery actions, and the clock, instead of scattered footer links.
+class RecoveryMenuBar final : public QWidget {
+    Q_OBJECT
+public:
+    explicit RecoveryMenuBar(QWidget* parent = nullptr) : QWidget(parent) {
+        setFixedHeight(30);
+        setAccessibleName(QStringLiteral("Recovery menu bar"));
+        auto* row = new QHBoxLayout(this);
+        row->setContentsMargins(18, 0, 18, 0);
+        row->setSpacing(2);
+        actions_row_ = row;
+        title_ = new QLabel(QStringLiteral("FinnOS Recovery"), this);
+        title_->setFont(oobe_font(13, QFont::DemiBold));
+        row->addWidget(title_);
+        row->addSpacing(20);
+        row->addStretch(1);
+        clock_ = new QLabel(this);
+        clock_->setFont(oobe_font(13, QFont::Normal));
+        clock_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        row->addWidget(clock_);
+
+        clock_timer_.setInterval(15000);
+        connect(&clock_timer_, &QTimer::timeout, this, &RecoveryMenuBar::updateClock);
+        clock_timer_.start();
+        connect(&FinnThemeManager::instance(), &FinnThemeManager::themeChanged,
+                this, [this]() { applyTheme(); update(); });
+        updateClock();
+        applyTheme();
+    }
+
+    // Recovery actions sit beside the title, before the trailing clock.
+    void addAction(QWidget* action) {
+        if (!action) return;
+        actions_row_->insertWidget(actions_row_->count() - 2, action);
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        const auto& t = FinnThemeManager::instance().tokens();
+        QPainter p(this);
+        p.fillRect(rect(), t.dark ? QColor(11, 14, 20, 214) : QColor(244, 246, 250, 224));
+        p.setPen(QPen(t.hair, 1.0));
+        p.drawLine(0, height() - 1, width(), height() - 1);
+    }
+
+private:
+    void updateClock() {
+        clock_->setText(QTime::currentTime().toString(QStringLiteral("h:mm AP")));
+    }
+    void applyTheme() {
+        const auto& t = FinnThemeManager::instance().tokens();
+        title_->setStyleSheet(QStringLiteral("color:%1;").arg(t.ink.name()));
+        clock_->setStyleSheet(QStringLiteral("color:%1;").arg(t.dim.name()));
+    }
+
+    QLabel* title_ = nullptr;
+    QLabel* clock_ = nullptr;
+    QHBoxLayout* actions_row_ = nullptr;
+    QTimer clock_timer_;
+};
+
 // Rounded pill progress bar matching the FinnOS boot splash progress bar.
 // Advances ONLY on real reported steps (never invents fake percentages).
 class OobeProgressBar final : public QWidget {
@@ -1288,14 +1351,18 @@ public:
             core->installEventFilter(xkb_filter_);
         }
 
-        // Default to Dual-Boot (Free Space if available, else Resize) whenever an
-        // existing OS is detected so nobody accidentally erases Windows/macOS/Linux.
-        if (!detected_oses_.empty()) {
-            selected_mode_ = chooseDefaultDualBootMode();
+        // A fresh install erases the disk into an A/B layout by default: the
+        // rollback slots are what the OTA updater needs to undo a bad boot.
+        // Multi boot stays one choice away and never wipes an existing OS.
+        selected_mode_ = InstallMode::CleanEraseAB;
+        // Legacy BIOS machines boot from an MBR table; UEFI machines use GPT.
+        if (host_env_.firmware == FirmwareMode::LegacyBios) {
+            preferred_table_ = PartitionTableKind::MBR;
         }
 
         auto* root = new QVBoxLayout(this);
-        root->setContentsMargins(0, 0, 0, 0);
+        // Leave the top strip to the recovery menu bar.
+        root->setContentsMargins(0, 30, 0, 0);
         root->setSpacing(0);
 
         stack_ = new FinnPageStack(this);
@@ -1327,16 +1394,14 @@ public:
         nav_row->addWidget(nav_next_);
         shared_nav_box_->raise();
 
-        // Unobtrusive bottom-left utility bar (Terminal, Network, Keyboard, Restart, Shut Down).
-        footer_links_ = new QWidget(this);
-        auto* fl = new QHBoxLayout(footer_links_);
-        fl->setContentsMargins(0, 0, 0, 0);
-        fl->setSpacing(10);
-        auto* l_term = new QuietLink(QStringLiteral("Terminal"), false, footer_links_);
-        net_link_ = new QuietLink(QStringLiteral("Network"), false, footer_links_);
-        kb_link_ = new QuietLink(QStringLiteral("Keyboard: US"), false, footer_links_);
-        auto* l_reb = new QuietLink(QStringLiteral("Restart"), false, footer_links_);
-        auto* l_off = new QuietLink(QStringLiteral("Shut Down"), false, footer_links_);
+        // macOS-inspired recovery chrome: the session's actions live in one
+        // top menu bar with the clock, not in a footer.
+        menu_bar_ = new RecoveryMenuBar(this);
+        auto* l_term = new QuietLink(QStringLiteral("Terminal"), false, menu_bar_);
+        net_link_ = new QuietLink(QStringLiteral("Network"), false, menu_bar_);
+        kb_link_ = new QuietLink(QStringLiteral("Keyboard: US"), false, menu_bar_);
+        auto* l_reb = new QuietLink(QStringLiteral("Restart"), false, menu_bar_);
+        auto* l_off = new QuietLink(QStringLiteral("Shut Down"), false, menu_bar_);
 
         connect(l_term, &QAbstractButton::clicked, this, &RecoveryWindow::toggleTerminalWindow);
         connect(net_link_, &QAbstractButton::clicked, this, [this]() {
@@ -1356,12 +1421,12 @@ public:
         connect(l_off, &QAbstractButton::clicked, this, []() {
             QProcess::startDetached(QStringLiteral("systemctl"), {QStringLiteral("poweroff")});
         });
-        fl->addWidget(l_term);
-        fl->addWidget(net_link_);
-        fl->addWidget(kb_link_);
-        fl->addWidget(l_reb);
-        fl->addWidget(l_off);
-        footer_links_->raise();
+        menu_bar_->addAction(l_term);
+        menu_bar_->addAction(net_link_);
+        menu_bar_->addAction(kb_link_);
+        menu_bar_->addAction(l_reb);
+        menu_bar_->addAction(l_off);
+        menu_bar_->raise();
 
         connect(&FinnThemeManager::instance(), &FinnThemeManager::themeChanged,
                 this, qOverload<>(&QWidget::update));
@@ -1444,6 +1509,21 @@ protected:
     }
 
 private:
+    static bool is_dual_boot_mode(InstallMode mode) {
+        return mode == InstallMode::DualBootResize ||
+               mode == InstallMode::DualBootFreeSpace;
+    }
+
+    void refreshModeRows() {
+        for (int j = 0; j < static_cast<int>(mode_rows_.size()); ++j) {
+            const bool erase_row = (j == 0);
+            mode_rows_[static_cast<std::size_t>(j)]->setSelected(
+                erase_row ? (selected_mode_ == InstallMode::CleanEraseAB ||
+                             selected_mode_ == InstallMode::CleanErase)
+                          : is_dual_boot_mode(selected_mode_));
+        }
+    }
+
     InstallMode chooseDefaultDualBootMode() const {
         if (!disks_.empty() && selected_disk_idx_ >= 0 &&
             selected_disk_idx_ < static_cast<int>(disks_.size())) {
@@ -1462,10 +1542,9 @@ private:
             shared_nav_box_->move(x, y);
             shared_nav_box_->raise();
         }
-        if (footer_links_) {
-            footer_links_->adjustSize();
-            footer_links_->move(oobe_gutter(), height() - 44);
-            footer_links_->raise();
+        if (menu_bar_) {
+            menu_bar_->setGeometry(0, 0, width(), menu_bar_->height());
+            menu_bar_->raise();
         }
         if (terminal_win_ && terminal_win_->isVisible()) terminal_win_->raise();
     }
@@ -1488,7 +1567,6 @@ private:
         kb_idx_ = idx;
         const auto& kb = world_kb_layouts_[static_cast<std::size_t>(idx)];
         kb_link_->setLabelText(QStringLiteral("Keyboard: %1").arg(kb.code_badge));
-        footer_links_->adjustSize();
         for (const auto& pair : kb_rows_) pair.second->setSelected(pair.first == idx);
         if (kb_blur_ov_) kb_blur_ov_->invalidateCache();
         QProcess::startDetached(QStringLiteral("loadkeys"), {kb.loadkeys_name});
@@ -1689,7 +1767,7 @@ private:
             sub_parts << (QStringLiteral("Found: ") + names.join(QStringLiteral(", ")));
         }
         return create_oobe_split_page(QStringLiteral("boot-mark"),
-                                      QStringLiteral("What do you need?"),
+                                      QStringLiteral("FinnOS Recovery"),
                                       sub_parts.join(QLatin1Char('\n')), list_wrap);
     }
 
@@ -1707,24 +1785,24 @@ private:
         stack_lay->addWidget(prog_list, 0, 0);
         stack_lay->addWidget(blur_ov, 0, 0);
 
-        struct Opt { InstallMode mode; const char* title; const char* meta; };
+        // Two choices, no manual partitioning detour: erase the disk (A/B by
+        // default) or install alongside what is already there.
+        struct Opt { const char* title; const char* meta; };
         const Opt opts[] = {
-            {InstallMode::DualBootResize, "Alongside existing OS", "Shrink & dual-boot"},
-            {InstallMode::DualBootFreeSpace, "Use free space", "Dual-boot gap"},
-            {InstallMode::CleanErase, "Erase disk", "GPT or MBR"},
-            {InstallMode::CleanEraseAB, "Erase disk (A/B)", "Rollback OTA"},
-            {InstallMode::TargetPartition, "Specific partition", "Manual"},
+            {"Erase disk", "Wipes the drive \u00b7 A/B rollback slots"},
+            {"Multi boot", "Alongside Windows, macOS or Linux"},
         };
-        for (int i = 0; i < 5; ++i) {
-            const InstallMode m = opts[i].mode;
+        for (int i = 0; i < 2; ++i) {
+            const bool erase = (i == 0);
+            const bool selected = erase ? (selected_mode_ == InstallMode::CleanEraseAB)
+                                        : is_dual_boot_mode(selected_mode_);
             auto* row = new OobeOptionRow(QString::fromUtf8(opts[i].title),
                                           QString::fromUtf8(opts[i].meta),
-                                          m == selected_mode_, prog_list->hostWidget());
-            connect(row, &OobeOptionRow::clicked, this, [this, i, m, blur_ov]() {
-                selected_mode_ = m;
-                for (int j = 0; j < static_cast<int>(mode_rows_.size()); ++j) {
-                    mode_rows_[static_cast<std::size_t>(j)]->setSelected(j == i);
-                }
+                                          selected, prog_list->hostWidget());
+            connect(row, &OobeOptionRow::clicked, this, [this, erase, blur_ov]() {
+                selected_mode_ = erase ? InstallMode::CleanEraseAB
+                                       : chooseDefaultDualBootMode();
+                refreshModeRows();
                 blur_ov->invalidateCache();
             });
             mode_rows_.push_back(row);
@@ -1755,20 +1833,16 @@ private:
         target_bar_ = new SlimPartitionBar(host);
         col->addWidget(target_bar_);
 
-        // Clean Erase options (GPT vs MBR toggle + Offline Recovery Partition toggle)
+        // Erase options: the table follows the firmware automatically (GPT on
+        // UEFI, MBR on Legacy BIOS), so only the offline Recovery copy is a choice.
         clean_opts_host_ = new QWidget(host);
         auto* cl = new QVBoxLayout(clean_opts_host_);
         cl->setContentsMargins(0, 4, 0, 0);
         cl->setSpacing(6);
-        mbr_toggle_row_ = new OobeToggleRow(QStringLiteral("Use MBR table (Legacy)"), false, clean_opts_host_);
-        connect(mbr_toggle_row_, &OobeToggleRow::toggled, this, [this](bool on) {
-            preferred_table_ = on ? PartitionTableKind::MBR : PartitionTableKind::GPT;
-        });
         recovery_part_toggle_row_ = new OobeToggleRow(QStringLiteral("Save offline Recovery partition"), true, clean_opts_host_);
         connect(recovery_part_toggle_row_, &OobeToggleRow::toggled, this, [this](bool on) {
             create_recovery_part_ = on;
         });
-        cl->addWidget(mbr_toggle_row_);
         cl->addWidget(recovery_part_toggle_row_);
         clean_opts_host_->setVisible(false);
         col->addWidget(clean_opts_host_);
@@ -1935,9 +2009,6 @@ private:
         const bool is_dual_free = (selected_mode_ == InstallMode::DualBootFreeSpace);
 
         clean_opts_host_->setVisible(is_clean);
-        if (mbr_toggle_row_) {
-            mbr_toggle_row_->setVisible(selected_mode_ == InstallMode::CleanErase);
-        }
         if (recovery_part_toggle_row_) {
             const bool can_rec = (d.size_bytes == 0 || d.size_bytes >= 24ULL * 1024ULL * 1024ULL * 1024ULL);
             recovery_part_toggle_row_->setEnabled(can_rec);
@@ -3111,8 +3182,7 @@ private:
                     if (net_link_) {
                         if (!active_ssid.isEmpty()) net_link_->setLabelText(QStringLiteral("Wi-Fi: %1").arg(active_ssid));
                         else if (wired_ok) net_link_->setLabelText(QStringLiteral("Network: Ethernet"));
-                        else net_link_->setLabelText(QStringLiteral("Network"));
-                        footer_links_->adjustSize();
+                        else                         net_link_->setLabelText(QStringLiteral("Network"));
                     }
                     if (net_status_lbl_) {
                         net_status_lbl_->setText(
@@ -3141,7 +3211,7 @@ private:
     QWidget* shared_nav_box_ = nullptr;
     OobeCircleNavButton* nav_back_ = nullptr;
     OobeCircleNavButton* nav_next_ = nullptr;
-    QWidget* footer_links_ = nullptr;
+    RecoveryMenuBar* menu_bar_ = nullptr;
     QuietLink* net_link_ = nullptr;
     QuietLink* kb_link_ = nullptr;
     int kb_idx_ = 0;
@@ -3175,7 +3245,6 @@ private:
     std::vector<std::string> target_part_paths_;
     SlimPartitionBar* target_bar_ = nullptr;
     QWidget* clean_opts_host_ = nullptr;
-    OobeToggleRow* mbr_toggle_row_ = nullptr;
     OobeToggleRow* recovery_part_toggle_row_ = nullptr;
     QWidget* resize_host_ = nullptr;
     QLabel* resize_label_ = nullptr;

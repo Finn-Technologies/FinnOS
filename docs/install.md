@@ -11,13 +11,12 @@ FinnOS supports **`x86_64`** and **`aarch64`** only (`base/packages.x86` and `ba
 The live ISO boots directly into graphical **FinnOS Recovery Mode** (`finn-recovery.service` on `tty1`, `apps/recovery-mode/`), backed by the pure C++20 `recovery_engine` (`src/recovery/`) and `vm/finn-install.sh` + `vm/finn-chroot.sh`.
 
 - **100% offline installation**: Installs from local unpacked live `airootfs`, `airootfs.sfs` (`unsquashfs`), an on-disk `FINNOS_RECOVERY` partition, or a `.tar.zst` rootfs with FIPS 180-4 SHA-512 sidecar verification and zero network calls (`--offline-only`).
-- **Partition tables & firmware**: Supports **UEFI** (`finn-boot` / `systemd-boot` or GRUB UEFI) and **Legacy BIOS** (GRUB BIOS, auto-carving `bios_grub` on GPT), on both **GPT** and **MBR** disks (automatically creating extended + logical partitions when 3 MBR primaries exist).
-- **Install modes**:
-  - Clean Erase (single root) or Clean Erase with **A/B OTA slots** (`--ab-slots`: `FINNOS_A`, `FINNOS_B`, `FINNOS_DATA`)
-  - Dual-Boot in free space or non-destructive **Dual-Boot Resize** (NTFS/ext4/btrfs, protecting trailing Windows Recovery partitions and handling 100 MiB Windows ESPs by switching to GRUB UEFI at `/boot/efi`)
-  - Target Partition install & data-preserving Reinstall
-  - Optional on-disk `FINNOS_RECOVERY` partition creation
-  - Bootloader Repair, Visual Disk Utility, System Logs, World Keyboards, Wi-Fi, and an embedded PTY terminal
+- **Partition tables & firmware**: Supports **UEFI** (`finn-boot` / `systemd-boot` or GRUB UEFI) and **Legacy BIOS** (GRUB BIOS, auto-carving `bios_grub` on GPT), on both **GPT** and **MBR** disks (automatically creating extended + logical partitions when 3 MBR primaries exist). The table follows the firmware: GPT on UEFI, MBR on Legacy BIOS.
+- **Recovery session**: a macOS-inspired menu bar carries the session actions (Terminal, Network, Keyboard, Restart, Shut Down) and the clock on every page. On a GRUB-backed machine GRUB is only a hidden chainloader (`GRUB_TIMEOUT_STYLE=hidden`), so the machine boots straight into FinnOS like macOS does; holding Shift at power-on reveals the menu, whose `Recovery` entry starts this session (`finn.recovery`). `finn-boot`/`systemd-boot` machines get the same `Recovery` entry.
+- **Install modes** — two choices:
+  - **Erase disk** (selected by default): wipes the chosen drive into the **A/B OTA layout** (`FINNOS_A`, `FINNOS_B`, `FINNOS_DATA`, `--ab-slots`) so a bad update can roll back. The only erase-time option is keeping the offline `FINNOS_RECOVERY` partition.
+  - **Multi boot**: non-destructive install alongside Windows/macOS/Linux, using unallocated space or shrinking an existing NTFS/ext4/btrfs partition (protecting trailing Windows Recovery partitions and handling 100 MiB Windows ESPs by switching to GRUB UEFI at `/boot/efi`).
+  - Target Partition install, data-preserving Reinstall, Bootloader Repair, Visual Disk Utility, System Logs, World Keyboards, Wi-Fi, and an embedded PTY terminal remain available from the recovery hub and `finn-install.sh --mode`.
 - **First-boot OOBE separation**: Recovery Mode collects zero personal user/hostname/timezone details — those are handled once on the first normal boot by `finn-oobe` (`tools/finn-oobe-apply`).
 
 ## Building the live ISO (`base/mkfinniso`)

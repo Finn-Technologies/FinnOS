@@ -376,11 +376,17 @@ else
 fi
 
 mkdir -p /etc/default /etc/grub.d
+# On a GRUB-backed machine GRUB is only the low-level chainloader. Its menu is
+# hidden so the machine boots straight into FinnOS, the way macOS boots without
+# a boot menu; holding Shift at power-on reveals the menu when Recovery is
+# needed. The visible recovery environment is FinnOS Recovery Mode (the
+# macOS-inspired recovery session), reached from the Recovery entry below.
 # Enable os-prober so dual-booting with Windows, macOS, or any Linux distro
 # automatically registers their entries in GRUB as well!
 cat > /etc/default/grub <<EOF
 GRUB_DEFAULT=0
-GRUB_TIMEOUT=3
+GRUB_TIMEOUT=1
+GRUB_TIMEOUT_STYLE=hidden
 GRUB_DISTRIBUTOR="FinnOS"
 GRUB_CMDLINE_LINUX_DEFAULT="quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles loglevel=3$serial_args"
 GRUB_DISABLE_OS_PROBER=false
@@ -423,7 +429,7 @@ exec tail -n +3 $0
 EOF
 chmod 755 /etc/grub.d/40_finnos_dualboot
 cat >> /etc/grub.d/40_finnos_dualboot <<EOF
-menuentry "FinnOS Recovery" {
+menuentry "Recovery" {
     search --no-floppy --fs-uuid --set=root $ROOTUUID
     linux /boot/vmlinuz-linux root=UUID=$ROOTUUID rw finn.recovery quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles loglevel=3$serial_args
     initrd /boot/initramfs-linux.img
@@ -480,7 +486,7 @@ if [ "$ESP_MOUNT" = "/boot" ] && [ "$PT_TYPE" != "dos" ] &&
         printf 'title FinnOS\nlinux /vmlinuz-linux\ninitrd /initramfs-linux.img\noptions root=UUID=%s rw quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles loglevel=3%s\n' \
             "$ROOTUUID" "$serial_args" > /boot/loader/entries/finnos.conf
     fi
-    printf 'title FinnOS Recovery\nlinux /vmlinuz-linux\ninitrd /initramfs-linux.img\noptions root=UUID=%s rw finn.recovery quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles loglevel=3%s\n' \
+    printf 'title Recovery\nlinux /vmlinuz-linux\ninitrd /initramfs-linux.img\noptions root=UUID=%s rw finn.recovery quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles loglevel=3%s\n' \
         "$ROOTUUID" "$serial_args" > /boot/loader/entries/finnos-recovery.conf
     efi=1
     echo "BOOTLOADER=systemd-boot"
