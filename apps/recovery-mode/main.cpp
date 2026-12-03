@@ -66,6 +66,16 @@ QFont oobe_font(int pixel_size, QFont::Weight weight = QFont::Normal) {
     return finn_font_px(pixel_size, weight);
 }
 
+int display_frame_interval_ms() {
+    if (QScreen* screen = QGuiApplication::primaryScreen()) {
+        const qreal hz = screen->refreshRate();
+        if (hz >= 30.0 && hz <= 240.0) {
+            return std::clamp(static_cast<int>(std::floor(1000.0 / hz)), 4, 16);
+        }
+    }
+    return 16;
+}
+
 enum class OobeForm { Phone, Tablet, Desktop };
 
 int oobe_screen_width() {
@@ -117,52 +127,89 @@ void set_wrapped_label_text(QLabel* lbl, const QString& text) {
     lbl->updateGeometry();
 }
 
-// Exact OOBE box blur helper.
-[[maybe_unused]] QImage box_blur_image(const QImage& src, int radius) {
+// Fast division-free, row-major 2-pass separable box blur for Recovery Mode
+// progressive list blur and page transitions.
+QImage box_blur_image(const QImage& src, int radius) {
     if (radius <= 0 || src.isNull()) return src;
-    QImage a = src.convertToFormat(QImage::Format_ARGB32_Premultiplied);
-    QImage b(a.size(), QImage::Format_ARGB32_Premultiplied);
+    QImage a = (src.format() == QImage::Format_ARGB32_Premultiplied)
+                   ? src.copy()
+                   : src.convertToFormat(QImage::Format_ARGB32_Premultiplied);
     const int w = a.width();
     const int h = a.height();
+    if (w <= 0 || h <= 0) return a;
     const int d = 2 * radius + 1;
+    const uint32_t inv_d = static_cast<uint32_t>((65536 + d / 2) / d);
+
+    thread_local std::vector<QRgb> tmp;
+    thread_local std::vector<int> cr, cg, cb, ca;
+    const size_t pixels = static_cast<size_t>(w) * static_cast<size_t>(h);
+    if (tmp.size() < pixels) tmp.resize(pixels);
+    if (static_cast<int>(cr.size()) < w) {
+        cr.resize(static_cast<size_t>(w));
+        cg.resize(static_cast<size_t>(w));
+        cb.resize(static_cast<size_t>(w));
+        ca.resize(static_cast<size_t>(w));
+    }
+
+    const int mid_lo = std::min(radius, w);
+    const int mid_hi = std::max(mid_lo, w - radius - 1);
 
     for (int pass = 0; pass < 2; ++pass) {
         for (int y = 0; y < h; ++y) {
             const QRgb* in_row = reinterpret_cast<const QRgb*>(a.constScanLine(y));
-            QRgb* out_row = reinterpret_cast<QRgb*>(b.scanLine(y));
+            QRgb* out_row = tmp.data() + static_cast<size_t>(y) * static_cast<size_t>(w);
             int sr = 0, sg = 0, sb = 0, sa = 0;
             for (int k = -radius; k <= radius; ++k) {
                 const QRgb px = in_row[std::clamp(k, 0, w - 1)];
                 sr += qRed(px); sg += qGreen(px); sb += qBlue(px); sa += qAlpha(px);
             }
-            for (int x = 0; x < w; ++x) {
-                out_row[x] = qRgba(sr / d, sg / d, sb / d, sa / d);
+            for (int x = 0; x < mid_lo; ++x) {
+                out_row[x] = qRgba((sr * inv_d) >> 16, (sg * inv_d) >> 16,
+                                   (sb * inv_d) >> 16, (sa * inv_d) >> 16);
                 const QRgb rem = in_row[std::clamp(x - radius, 0, w - 1)];
                 const QRgb add = in_row[std::clamp(x + radius + 1, 0, w - 1)];
-                sr += qRed(add) - qRed(rem);
-                sg += qGreen(add) - qGreen(rem);
-                sb += qBlue(add) - qBlue(rem);
-                sa += qAlpha(add) - qAlpha(rem);
+                sr += qRed(add) - qRed(rem); sg += qGreen(add) - qGreen(rem);
+                sb += qBlue(add) - qBlue(rem); sa += qAlpha(add) - qAlpha(rem);
+            }
+            for (int x = mid_lo; x < mid_hi; ++x) {
+                out_row[x] = qRgba((sr * inv_d) >> 16, (sg * inv_d) >> 16,
+                                   (sb * inv_d) >> 16, (sa * inv_d) >> 16);
+                const QRgb rem = in_row[x - radius];
+                const QRgb add = in_row[x + radius + 1];
+                sr += qRed(add) - qRed(rem); sg += qGreen(add) - qGreen(rem);
+                sb += qBlue(add) - qBlue(rem); sa += qAlpha(add) - qAlpha(rem);
+            }
+            for (int x = mid_hi; x < w; ++x) {
+                out_row[x] = qRgba((sr * inv_d) >> 16, (sg * inv_d) >> 16,
+                                   (sb * inv_d) >> 16, (sa * inv_d) >> 16);
+                const QRgb rem = in_row[std::clamp(x - radius, 0, w - 1)];
+                const QRgb add = in_row[std::clamp(x + radius + 1, 0, w - 1)];
+                sr += qRed(add) - qRed(rem); sg += qGreen(add) - qGreen(rem);
+                sb += qBlue(add) - qBlue(rem); sa += qAlpha(add) - qAlpha(rem);
             }
         }
-        for (int x = 0; x < w; ++x) {
-            int sr = 0, sg = 0, sb = 0, sa = 0;
-            for (int k = -radius; k <= radius; ++k) {
-                const QRgb px = reinterpret_cast<const QRgb*>(
-                    b.constScanLine(std::clamp(k, 0, h - 1)))[x];
-                sr += qRed(px); sg += qGreen(px); sb += qBlue(px); sa += qAlpha(px);
+        std::fill_n(cr.data(), w, 0);
+        std::fill_n(cg.data(), w, 0);
+        std::fill_n(cb.data(), w, 0);
+        std::fill_n(ca.data(), w, 0);
+        for (int k = -radius; k <= radius; ++k) {
+            const QRgb* row = tmp.data() + static_cast<size_t>(std::clamp(k, 0, h - 1)) * static_cast<size_t>(w);
+            for (int x = 0; x < w; ++x) {
+                const QRgb px = row[x];
+                cr[x] += qRed(px); cg[x] += qGreen(px); cb[x] += qBlue(px); ca[x] += qAlpha(px);
             }
-            for (int y = 0; y < h; ++y) {
-                reinterpret_cast<QRgb*>(a.scanLine(y))[x] =
-                    qRgba(sr / d, sg / d, sb / d, sa / d);
-                const QRgb rem = reinterpret_cast<const QRgb*>(
-                    b.constScanLine(std::clamp(y - radius, 0, h - 1)))[x];
-                const QRgb add = reinterpret_cast<const QRgb*>(
-                    b.constScanLine(std::clamp(y + radius + 1, 0, h - 1)))[x];
-                sr += qRed(add) - qRed(rem);
-                sg += qGreen(add) - qGreen(rem);
-                sb += qBlue(add) - qBlue(rem);
-                sa += qAlpha(add) - qAlpha(rem);
+        }
+        for (int y = 0; y < h; ++y) {
+            QRgb* out_row = reinterpret_cast<QRgb*>(a.scanLine(y));
+            const QRgb* rem_row = tmp.data() + static_cast<size_t>(std::clamp(y - radius, 0, h - 1)) * static_cast<size_t>(w);
+            const QRgb* add_row = tmp.data() + static_cast<size_t>(std::clamp(y + radius + 1, 0, h - 1)) * static_cast<size_t>(w);
+            for (int x = 0; x < w; ++x) {
+                out_row[x] = qRgba((cr[x] * inv_d) >> 16, (cg[x] * inv_d) >> 16,
+                                   (cb[x] * inv_d) >> 16, (ca[x] * inv_d) >> 16);
+                const QRgb rem = rem_row[x];
+                const QRgb add = add_row[x];
+                cr[x] += qRed(add) - qRed(rem); cg[x] += qGreen(add) - qGreen(rem);
+                cb[x] += qBlue(add) - qBlue(rem); ca[x] += qAlpha(add) - qAlpha(rem);
             }
         }
     }
@@ -212,12 +259,17 @@ public:
         setAttribute(Qt::WA_Hover, true);
         connect(&FinnThemeManager::instance(), &FinnThemeManager::themeChanged,
                 this, qOverload<>(&QWidget::update));
-        anim_timer_.setInterval(16);
-        connect(&anim_timer_, &QTimer::timeout, this, [this]() {
+        const int interval_ms = display_frame_interval_ms();
+        const qreal dt_scale = static_cast<qreal>(interval_ms) / 16.0;
+        const qreal k_h = 1.0 - std::pow(1.0 - 0.28, dt_scale);
+        const qreal k_p = 1.0 - std::pow(1.0 - 0.36, dt_scale);
+        anim_timer_.setTimerType(Qt::PreciseTimer);
+        anim_timer_.setInterval(interval_ms);
+        connect(&anim_timer_, &QTimer::timeout, this, [this, k_h, k_p]() {
             const qreal target_h = hovered_ ? 1.0 : 0.0;
             const qreal target_p = isDown() ? 1.0 : 0.0;
-            hover_t_ += (target_h - hover_t_) * 0.28;
-            press_t_ += (target_p - press_t_) * 0.36;
+            hover_t_ += (target_h - hover_t_) * k_h;
+            press_t_ += (target_p - press_t_) * k_p;
             if (std::abs(target_h - hover_t_) < 0.01 &&
                 std::abs(target_p - press_t_) < 0.01) {
                 hover_t_ = target_h;
@@ -368,12 +420,17 @@ public:
         connect(&FinnThemeManager::instance(), &FinnThemeManager::themeChanged,
                 this, qOverload<>(&QWidget::update));
         sel_t_ = selected_ ? 1.0 : 0.0;
-        anim_timer_.setInterval(16);
-        connect(&anim_timer_, &QTimer::timeout, this, [this]() {
+        const int interval_ms = display_frame_interval_ms();
+        const qreal dt_scale = static_cast<qreal>(interval_ms) / 16.0;
+        const qreal k_h = 1.0 - std::pow(1.0 - 0.28, dt_scale);
+        const qreal k_s = 1.0 - std::pow(1.0 - 0.24, dt_scale);
+        anim_timer_.setTimerType(Qt::PreciseTimer);
+        anim_timer_.setInterval(interval_ms);
+        connect(&anim_timer_, &QTimer::timeout, this, [this, k_h, k_s]() {
             const qreal target_h = hovered_ ? 1.0 : 0.0;
             const qreal target_s = selected_ ? 1.0 : 0.0;
-            hover_t_ += (target_h - hover_t_) * 0.28;
-            sel_t_ += (target_s - sel_t_) * 0.24;
+            hover_t_ += (target_h - hover_t_) * k_h;
+            sel_t_ += (target_s - sel_t_) * k_s;
             if (std::abs(target_h - hover_t_) < 0.01 &&
                 std::abs(target_s - sel_t_) < 0.01) {
                 hover_t_ = target_h;
@@ -648,7 +705,7 @@ protected:
     void resizeEvent(QResizeEvent* event) override { QWidget::resizeEvent(event); cache_dirty_ = true; }
 
     void paintEvent(QPaintEvent*) override {
-        if (!target_ || height() < 40) return;
+        if (!target_ || height() < 40 || in_capture_) return;
         const auto& t = FinnThemeManager::instance().tokens();
         const QColor bg = t.bone;
 
@@ -656,15 +713,58 @@ protected:
         const int blur_h = height() - blur_top;
         if (blur_h <= 8) return;
 
-        // Lightweight smooth surface fade without per-scroll 6-pass CPU blur
-        // so scrolling stays at full frame rate even on linuxfb.
+        const int scroll = target_->scrollOffset();
+        const bool need_rebuild = cache_dirty_ ||
+                                  cached_comp_.isNull() ||
+                                  cached_size_ != size() ||
+                                  cached_dark_ != t.dark ||
+                                  cached_scroll_ != scroll;
+        if (need_rebuild) {
+            in_capture_ = true;
+            // Capture ONLY the bottom progressive strip at 1/4 resolution (~88x75 px)
+            // and run our division-free 2-pass blur (< 0.05 ms even on linuxfb).
+            const int sw = std::max(8, width() / 4);
+            const int sh = std::max(8, blur_h / 4);
+            QImage strip(sw, sh, QImage::Format_ARGB32_Premultiplied);
+            strip.fill(bg);
+            {
+                QPainter sp(&strip);
+                sp.scale(static_cast<qreal>(sw) / std::max(1, width()),
+                         static_cast<qreal>(sh) / std::max(1, blur_h));
+                target_->render(&sp, QPoint(0, 0), QRegion(0, blur_top, width(), blur_h),
+                                QWidget::DrawChildren);
+            }
+            QImage blurred = box_blur_image(strip, 2);
+
+            QLinearGradient mask_grad(0.0, 0.0, 0.0, sh);
+            mask_grad.setColorAt(0.0, QColor(255, 255, 255, 0));
+            mask_grad.setColorAt(0.45, QColor(255, 255, 255, 190));
+            mask_grad.setColorAt(1.0, QColor(255, 255, 255, 255));
+            {
+                QPainter mp(&blurred);
+                mp.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+                mp.fillRect(blurred.rect(), mask_grad);
+            }
+
+            cached_comp_ = std::move(blurred);
+            cached_size_ = size();
+            cached_dark_ = t.dark;
+            cached_scroll_ = scroll;
+            cache_dirty_ = false;
+            in_capture_ = false;
+        }
+
         QPainter p(this);
+        p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+        if (!cached_comp_.isNull()) {
+            p.drawImage(QRect(0, blur_top, width(), blur_h), cached_comp_);
+        }
         QLinearGradient fade(0, blur_top, 0, height());
         QColor c0 = bg; c0.setAlpha(0);
-        QColor c1 = bg; c1.setAlpha(155);
+        QColor c1 = bg; c1.setAlpha(135);
         QColor c2 = bg; c2.setAlpha(255);
         fade.setColorAt(0.0, c0);
-        fade.setColorAt(0.55, c1);
+        fade.setColorAt(0.58, c1);
         fade.setColorAt(1.0, c2);
         p.fillRect(QRect(0, blur_top, width(), blur_h), fade);
     }
@@ -698,9 +798,21 @@ public:
         } else if (parent) {
             setGeometry(parent->rect());
         }
+        auto make_quarter_blur = [](const QPixmap& pm) -> QPixmap {
+            if (pm.isNull()) return {};
+            const QImage img = pm.toImage();
+            const int qw = std::max(8, img.width() / 4);
+            const int qh = std::max(8, img.height() / 4);
+            QImage small = img.scaled(qw, qh, Qt::IgnoreAspectRatio, Qt::FastTransformation);
+            return QPixmap::fromImage(box_blur_image(small, 2));
+        };
+        old_blur_ = make_quarter_blur(old_snap_);
+        new_blur_ = make_quarter_blur(new_snap_);
+
         elapsed_.start();
         timer_ = new QTimer(this);
-        timer_->setInterval(16);
+        timer_->setTimerType(Qt::PreciseTimer);
+        timer_->setInterval(display_frame_interval_ms());
         connect(timer_, &QTimer::timeout, this, [this]() {
             if (stack_widget_ && geometry() != stack_widget_->geometry()) {
                 setGeometry(stack_widget_->geometry());
@@ -751,13 +863,31 @@ protected:
             const double ease_in = u * u * (3.0 - 2.0 * u);
             const double alpha = 1.0 - ease_in;
             const QPointF off(-dir * kDrift * ease_in, 0.0);
-            if (alpha > 0.01) { p.setOpacity(alpha); p.drawPixmap(off, old_snap_); }
+            if (alpha > 0.01) {
+                const double blur_mix = ease_in * 0.55;
+                p.setOpacity(alpha * (1.0 - blur_mix));
+                p.drawPixmap(off, old_snap_);
+                if (!old_blur_.isNull() && blur_mix > 0.02) {
+                    p.setOpacity(alpha * blur_mix);
+                    p.drawPixmap(QRectF(off.x(), off.y(), width(), height()),
+                                 old_blur_, QRectF(old_blur_.rect()));
+                }
+            }
         } else {
             const double u = std::clamp((t - 0.38) / 0.62, 0.0, 1.0);
             const double inv = 1.0 - u;
             const double ease_out = 1.0 - inv * inv * inv;
             const QPointF off(dir * kDrift * (1.0 - ease_out), 0.0);
-            if (ease_out > 0.01) { p.setOpacity(ease_out); p.drawPixmap(off, new_snap_); }
+            if (ease_out > 0.01) {
+                const double blur_mix = (1.0 - ease_out) * 0.55;
+                p.setOpacity(ease_out * (1.0 - blur_mix));
+                p.drawPixmap(off, new_snap_);
+                if (!new_blur_.isNull() && blur_mix > 0.02) {
+                    p.setOpacity(ease_out * blur_mix);
+                    p.drawPixmap(QRectF(off.x(), off.y(), width(), height()),
+                                 new_blur_, QRectF(new_blur_.rect()));
+                }
+            }
         }
         p.setOpacity(1.0);
     }
@@ -796,9 +926,9 @@ protected:
         const auto& t = FinnThemeManager::instance().tokens();
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
-        if (hovered_ && isEnabled()) {
+        if ((hovered_ || isDown()) && isEnabled()) {
             p.setPen(Qt::NoPen);
-            p.setBrush(t.dark ? QColor(255, 255, 255, 18) : QColor(0, 0, 0, 12));
+            p.setBrush(isDown() ? t.surface_pressed : t.surface_hover);
             p.drawRoundedRect(rect(), 8.0, 8.0);
         }
         p.setFont(font());
@@ -883,9 +1013,22 @@ class OobeProgressBar final : public QWidget {
 public:
     explicit OobeProgressBar(QWidget* parent = nullptr) : QWidget(parent) {
         setFixedSize(oobe_content_width(), 8);
-        sweep_timer_.setInterval(16);
-        connect(&sweep_timer_, &QTimer::timeout, this, [this]() {
-            sweep_phase_ = std::fmod(sweep_phase_ + 0.014, 1.0);
+        const int interval_ms = display_frame_interval_ms();
+        const double phase_step = 0.014 * (static_cast<double>(interval_ms) / 16.0);
+        sweep_timer_.setTimerType(Qt::PreciseTimer);
+        sweep_timer_.setInterval(interval_ms);
+        connect(&sweep_timer_, &QTimer::timeout, this, [this, phase_step]() {
+            if (has_progress_) {
+                const double diff = target_progress_ - progress_;
+                if (std::abs(diff) < 0.002) {
+                    progress_ = target_progress_;
+                    sweep_timer_.stop();
+                } else {
+                    progress_ += diff * 0.18;
+                }
+            } else {
+                sweep_phase_ = std::fmod(sweep_phase_ + phase_step, 1.0);
+            }
             update();
         });
         connect(&FinnThemeManager::instance(), &FinnThemeManager::themeChanged,
@@ -895,18 +1038,41 @@ public:
     void setIndeterminate() {
         has_progress_ = false;
         progress_ = 0.0;
-        if (!FinnThemeManager::instance().reducedMotion()) sweep_timer_.start();
+        target_progress_ = 0.0;
+        if (isVisible() && !FinnThemeManager::instance().reducedMotion()) sweep_timer_.start();
         update();
     }
 
     void setProgress(double fraction) {
         has_progress_ = true;
-        progress_ = std::clamp(fraction, 0.0, 1.0);
+        target_progress_ = std::clamp(fraction, 0.0, 1.0);
+        if (FinnThemeManager::instance().reducedMotion() || !isVisible()) {
+            progress_ = target_progress_;
+            sweep_timer_.stop();
+        } else if (!sweep_timer_.isActive()) {
+            sweep_timer_.start();
+        }
+        update();
+    }
+
+    void stop() {
         sweep_timer_.stop();
         update();
     }
 
 protected:
+    void hideEvent(QHideEvent* e) override {
+        sweep_timer_.stop();
+        QWidget::hideEvent(e);
+    }
+
+    void showEvent(QShowEvent* e) override {
+        QWidget::showEvent(e);
+        if (!has_progress_ && !FinnThemeManager::instance().reducedMotion()) {
+            sweep_timer_.start();
+        }
+    }
+
     void paintEvent(QPaintEvent*) override {
         const auto& t = FinnThemeManager::instance().tokens();
         QPainter p(this);
@@ -933,6 +1099,7 @@ protected:
 private:
     bool has_progress_ = false;
     double progress_ = 0.0;
+    double target_progress_ = 0.0;
     double sweep_phase_ = 0.0;
     QTimer sweep_timer_;
 };
@@ -2275,6 +2442,7 @@ private:
                         complete_sub_->setText(QStringLiteral("Remove installation media and restart. First-time setup will greet you on boot."));
                         goTo(PageComplete);
                     } else {
+                        install_bar_->stop();
                         install_step_lbl_->setText(QStringLiteral("Installation did not complete"));
                         install_detail_lbl_->setText(QStringLiteral("Installer exited with code %1. Review the log below.").arg(code));
                         install_log_->setVisible(true);

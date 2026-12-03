@@ -73,6 +73,11 @@ class OobeApplyHelperTest(unittest.TestCase):
 
             self.assertTrue(os.path.isfile(os.path.join(tmp, "var", "lib", "finn", "oobe_complete")))
             self.assertFalse(os.path.exists(sudoers_file))
+            wheel_file = os.path.join(tmp, "etc", "sudoers.d", "10-wheel")
+            self.assertTrue(os.path.isfile(wheel_file))
+            with open(wheel_file, "r", encoding="utf-8") as f:
+                self.assertEqual(f.read(), "%wheel ALL=(ALL:ALL) ALL\n")
+            self.assertEqual(stat.S_IMODE(os.stat(wheel_file).st_mode), 0o440)
 
             # Second invocation MUST be rejected once oobe_complete exists.
             second = subprocess.run(
@@ -141,6 +146,53 @@ class OobeApplyHelperTest(unittest.TestCase):
             corona_text = f.read()
         self.assertIn("kPrimaryUserPath", corona_text)
         self.assertIn("loadUsers();", corona_text)
+
+    def test_single_sudoers_policy_and_admin_password_requirement(self):
+        # Every installer and user-provisioning path agrees on /etc/sudoers.d/10-wheel.
+        for rel in (
+            "base/setup.sh",
+            "vm/finn-chroot.sh",
+            "vm/deploy.sh",
+            "tools/finn-oobe-apply",
+            "apps/settings/settings_controller.cpp",
+        ):
+            with open(os.path.join(ROOT, rel), encoding="utf-8") as f:
+                text = f.read()
+            self.assertIn("/etc/sudoers.d/10-wheel", text, rel)
+            self.assertIn("%wheel ALL=(ALL:ALL) ALL", text, rel)
+
+        # Admin accounts require a password so sudo authentication is possible.
+        with open(os.path.join(ROOT, "apps", "settings", "settings_controller.cpp"), encoding="utf-8") as f:
+            ctrl = f.read()
+        self.assertIn("if (isAdmin && password.isEmpty())", ctrl)
+        self.assertIn("Administrator accounts require a password", ctrl)
+
+        with open(os.path.join(ROOT, "apps", "oobe", "main.cpp"), encoding="utf-8") as f:
+            oobe_src = f.read()
+        self.assertIn("if (pw1.isEmpty())", oobe_src)
+        self.assertIn("Administrator accounts require a password", oobe_src)
+
+    def test_oobe_transfers_homebrew_ownership_to_primary_user(self):
+        with open(HELPER, encoding="utf-8") as f:
+            helper_text = f.read()
+        self.assertIn('chown -R "$USERNAME_VAL:$USER_GRP" /home/linuxbrew', helper_text)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "home", "linuxbrew", ".linuxbrew"), exist_ok=True)
+            env = os.environ.copy()
+            env["FINN_OOBE_TEST_ROOT"] = tmp
+            res = subprocess.run(
+                [HELPER],
+                input="hostname=workstation\nusername=ada\nfull_name=Ada\npassword=s3cr3tPass!\n",
+                text=True,
+                env=env,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            with open(os.path.join(tmp, "var", "lib", "finn", "provisioned_account"), encoding="utf-8") as f:
+                rec = f.read()
+            self.assertIn("homebrew_owner=ada\n", rec)
 
 
 if __name__ == "__main__":

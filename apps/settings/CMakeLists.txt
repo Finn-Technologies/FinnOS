@@ -25,12 +25,14 @@ qt_add_executable(finn-settings
 )
 
 set_source_files_properties(ui/SettingsApp.qml PROPERTIES QT_RESOURCE_ALIAS SettingsApp.qml)
+set_source_files_properties(ui/UpdatePage.qml PROPERTIES QT_RESOURCE_ALIAS UpdatePage.qml)
 qt_add_qml_module(finn-settings
     URI FinnSettings
     VERSION 1.0
     RESOURCE_PREFIX /qt/qml
     QML_FILES
         ui/SettingsApp.qml
+        ui/UpdatePage.qml
 )
 
 target_include_directories(finn-settings PRIVATE

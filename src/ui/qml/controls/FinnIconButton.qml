@@ -57,7 +57,7 @@ Item {
         size: root.iconSize
         monochrome: root.monochrome
         tint: (root.dangerHover && (ma.containsMouse || ma.containsPress))
-            ? "#FFFFFF"
+            ? FinnTheme.fill
             : root.iconColor
     }
 
@@ -78,7 +78,7 @@ Item {
         enabled: root.enabled
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
-        onPressed: { pressSpring.preset = "snappy"; pressSpring.target = 0.96 }
+        onPressed: { pressSpring.preset = "snappy"; pressSpring.target = 0.97 }
         onReleased: { pressSpring.preset = "snappy"; pressSpring.target = 1.0 }
         onCanceled: { pressSpring.preset = "snappy"; pressSpring.target = 1.0 }
         onClicked: root.clicked()

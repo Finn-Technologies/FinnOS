@@ -18,18 +18,18 @@ inline constexpr std::uint32_t hair_soft_light = 0x0D000000u;
 inline constexpr std::uint32_t hair_soft_dark = 0x12FFFFFFu;
 inline constexpr std::uint32_t ink_light = 0xFF0F141Au;
 inline constexpr std::uint32_t ink_dark = 0xFFF5F7FAu;
-inline constexpr std::uint32_t mute_light = 0xFF868E9Bu;
+inline constexpr std::uint32_t mute_light = 0xFF646D7Au;
 inline constexpr std::uint32_t mute_dark = 0xFF949DAEu;
-inline constexpr std::uint32_t dim_light = 0xFF525866u;
+inline constexpr std::uint32_t dim_light = 0xFF4B5260u;
 inline constexpr std::uint32_t dim_dark = 0xFFB4BCCBu;
-inline constexpr std::uint32_t accent_light = 0xFF007BFFu;
-inline constexpr std::uint32_t accent_dark = 0xFF007BFFu;
+inline constexpr std::uint32_t accent_light = 0xFF0066DBu;
+inline constexpr std::uint32_t accent_dark = 0xFF0066DBu;
 inline constexpr std::uint32_t track_light = 0x80000000u;
 inline constexpr std::uint32_t track_dark = 0x33FFFFFFu;
 inline constexpr std::uint32_t knob_light = 0xFFFFFFFFu;
 inline constexpr std::uint32_t knob_dark = 0xFFFFFFFFu;
-inline constexpr std::uint32_t on_light = 0xFF007BFFu;
-inline constexpr std::uint32_t on_dark = 0xFF0A84FFu;
+inline constexpr std::uint32_t on_light = 0xFF0066DBu;
+inline constexpr std::uint32_t on_dark = 0xFF5CAEFFu;
 inline constexpr std::uint32_t fill_light = 0xFFFFFFFFu;
 inline constexpr std::uint32_t fill_dark = 0xFFFFFFFFu;
 inline constexpr std::uint32_t glass_light = 0xFFFBFBFDu;
@@ -52,13 +52,13 @@ inline constexpr std::uint32_t surface_hover_light = 0x0E000000u;
 inline constexpr std::uint32_t surface_hover_dark = 0x14FFFFFFu;
 inline constexpr std::uint32_t surface_pressed_light = 0x18000000u;
 inline constexpr std::uint32_t surface_pressed_dark = 0x22FFFFFFu;
-inline constexpr std::uint32_t danger_light = 0xFFEF4444u;
-inline constexpr std::uint32_t danger_dark = 0xFFF87171u;
-inline constexpr std::uint32_t danger_hover_light = 0xFFFF0202u;
-inline constexpr std::uint32_t danger_hover_dark = 0xFFFF0202u;
-inline constexpr std::uint32_t success_light = 0xFF16A34Au;
+inline constexpr std::uint32_t danger_light = 0xFFDC2626u;
+inline constexpr std::uint32_t danger_dark = 0xFFE03E42u;
+inline constexpr std::uint32_t danger_hover_light = 0xFFB91C1Cu;
+inline constexpr std::uint32_t danger_hover_dark = 0xFFC8282Cu;
+inline constexpr std::uint32_t success_light = 0xFF15803Du;
 inline constexpr std::uint32_t success_dark = 0xFF22C55Eu;
-inline constexpr std::uint32_t warning_light = 0xFFD97706u;
+inline constexpr std::uint32_t warning_light = 0xFFB45309u;
 inline constexpr std::uint32_t warning_dark = 0xFFF59E0Bu;
 
 }  // namespace finn::ui::colors
@@ -144,8 +144,8 @@ inline constexpr double wash_press = 0.09;
 
 namespace finn::ui::motion {
 
-inline constexpr int surface_open_ms = 280;
-inline constexpr int surface_close_ms = 180;
+inline constexpr int surface_open_ms = 240;
+inline constexpr int surface_close_ms = 160;
 inline constexpr int scrim_in_ms = 200;
 inline constexpr int scrim_out_ms = 140;
 inline constexpr int hover_in_ms = 110;

@@ -7,7 +7,7 @@ import FinnUI 1.0
 Item {
     id: root
     property alias text: input.text
-    property string placeholderText: "Search anything"
+    property string placeholderText: "Search"
     property int fontSize: 12
     property bool glassStyle: true
     property bool backdropBlur: false
@@ -23,18 +23,27 @@ Item {
         input.forceActiveFocus()
     }
 
+    HoverHandler {
+        id: searchHover
+    }
+
     FinnSquircle {
         anchors.fill: parent
         radius: root.height / 2
         backdropBlur: root.backdropBlur
         specularRim: root.glassStyle
         color: root.glassStyle
-            ? FinnTheme.withAlpha(FinnTheme.dark ? "#0E121B" : "#FFFFFF", FinnTheme.dark ? 0.48 : 0.38)
+            ? FinnTheme.withAlpha(FinnTheme.glass, FinnTheme.dark ? 0.52 : 0.42)
             : FinnTheme.surfaceInput
-        borderColor: input.activeFocus && input.text.length > 0
+        borderColor: input.activeFocus
             ? FinnTheme.accent
-            : (FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.10) : FinnTheme.withAlpha("#000000", 0.06))
-        borderWidth: input.activeFocus && input.text.length > 0 ? 1.2 : 0.5
+            : (searchHover.hovered ? FinnTheme.hair : FinnTheme.hairSoft)
+        borderWidth: input.activeFocus ? 1.2 : 0.5
+    }
+
+    FinnFocusRing {
+        shown: input.activeFocus
+        radiusValue: root.height / 2
     }
 
     Row {
@@ -73,7 +82,7 @@ Item {
                 anchors.right: parent.right
                 color: FinnTheme.ink
                 selectionColor: FinnTheme.accent
-                selectedTextColor: "#FFFFFF"
+                selectedTextColor: FinnTheme.fill
                 font.family: FinnTheme.fontFamily
                 font.pixelSize: root.fontSize
                 cursorVisible: input.text.length > 0

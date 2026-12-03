@@ -48,6 +48,7 @@ endif()
 
 qt_add_executable(finn-comp
     backdrop_item.cpp
+    rounded_clip_item.hpp
     backdrop_item.hpp
     cursor_item.cpp
     cursor_item.hpp

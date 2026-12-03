@@ -17,6 +17,9 @@ Rectangle {
 
     Behavior on opacity {
         enabled: !FinnTheme.reducedMotion
-        NumberAnimation { duration: FinnTheme.motionHoverIn; easing.type: Easing.OutCubic }
+        NumberAnimation {
+            duration: ring.shown ? FinnTheme.motionHoverIn : FinnTheme.motionPressIn
+            easing.type: Easing.OutCubic
+        }
     }
 }

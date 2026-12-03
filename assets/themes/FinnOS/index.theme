@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=X-GNOME-Metatheme
+Name=FinnOS
+Comment=FinnOS unified GTK3 and GTK4 theme matching FinnUI tokens
+Encoding=UTF-8
+
+[X-GNOME-Metatheme]
+GtkTheme=FinnOS
+MetacityTheme=FinnOS
+IconTheme=finn
+CursorTheme=finn-light
+ButtonLayout=:maximize,minimize,close

@@ -6,12 +6,47 @@
 
 namespace finn::comp {
 
+std::uint8_t hit_test_window_edges(const RectI& g, int px, int py,
+                                   int edge_px, int corner_px) noexcept {
+    if (g.width <= 0 || g.height <= 0) return ResizeEdgeNone;
+    const int e = std::max(1, edge_px);
+    const int c = std::max(e, corner_px);
+    if (px < g.x - 2 || px >= g.x + g.width + 2 ||
+        py < g.y - 2 || py >= g.y + g.height + 2) {
+        return ResizeEdgeNone;
+    }
+
+    const int dl = px - g.x;
+    const int dr = (g.x + g.width - 1) - px;
+    const int dt = py - g.y;
+    const int db = (g.y + g.height - 1) - py;
+
+    const bool near_l = dl < e;
+    const bool near_r = dr < e;
+    const bool near_t = dt < e;
+    const bool near_b = db < e;
+    if (!near_l && !near_r && !near_t && !near_b) return ResizeEdgeNone;
+
+    std::uint8_t mask = ResizeEdgeNone;
+    if (near_l) mask |= ResizeEdgeLeft;
+    if (near_r) mask |= ResizeEdgeRight;
+    if (near_t) mask |= ResizeEdgeTop;
+    if (near_b) mask |= ResizeEdgeBottom;
+
+    // Expand corners so grabbing diagonal resize handles feels effortless.
+    if ((near_l || near_r) && dt < c) mask |= ResizeEdgeTop;
+    if ((near_l || near_r) && db < c) mask |= ResizeEdgeBottom;
+    if ((near_t || near_b) && dl < c) mask |= ResizeEdgeLeft;
+    if ((near_t || near_b) && dr < c) mask |= ResizeEdgeRight;
+    return mask;
+}
+
 WorkspaceModel::WorkspaceModel() {
     OutputInfo def;
     def.id = 1;
     def.name = "default-0";
     def.geometry = {0, 0, 1280, 832};
-    def.usable_area = {0, 0, 1280, 773};
+    def.usable_area = {0, 0, 1280, 780};
     def.scale = 1.0;
     def.refresh_mhz = 60000;
     def.primary = true;
@@ -67,9 +102,13 @@ void WorkspaceModel::recompute_form_factor() {
     desktop_count_ = std::max(1, m.virtual_desktop_count);
     current_desktop_ = std::clamp(current_desktop_, 0, desktop_count_ - 1);
 
-    // Update default shell exclusive zones for this form factor
-    set_exclusive_margins(m.top_bar_height,
-                          m.bottom_dock_height + m.bottom_dock_margin, 0, 0);
+    // Update default shell exclusive zones for this form factor (scaled into
+    // compositor output pixels). On Desktop, maximized/snapped windows dock
+    // the taskbar to its 52 dp unified bar, so their bottom edge meets its
+    // top border with zero gap and zero overlap.
+    const double scale = (out.scale > 0.0) ? out.scale : 1.0;
+    set_exclusive_margins(static_cast<int>(std::lround(m.top_bar_height * scale)),
+                          static_cast<int>(std::lround(m.bottom_dock_bar_height * scale)), 0, 0);
 
     for (auto& w : windows_) {
         if (w.desktop_index >= desktop_count_) {
@@ -170,19 +209,35 @@ void WorkspaceModel::apply_form_factor_policy_to_window(WindowNode& win, bool is
 
 void WorkspaceModel::retarget_window_springs(WindowNode& win, bool animate) {
     const RectI& g = overview_active_ ? win.overview_geometry : win.target_geometry;
-    const double target_op = win.minimized ? 0.0 : 1.0;
-    const double target_sc = win.minimized ? 0.72 : 1.0;
+    double target_x = static_cast<double>(g.x);
+    double target_y = static_cast<double>(g.y);
+    double target_op = 1.0;
+    double target_sc = 1.0;
+    if (win.minimized) {
+        const RectI out_g = primary_output().geometry;
+        const double tx = win.has_minimize_target
+                              ? static_cast<double>(win.minimize_target_x)
+                              : static_cast<double>(out_g.x + out_g.width / 2);
+        const double ty = win.has_minimize_target
+                              ? static_cast<double>(win.minimize_target_y)
+                              : static_cast<double>(out_g.y + out_g.height - 28);
+        // Move the window center directly onto the taskbar icon while shrinking.
+        target_x = tx - static_cast<double>(g.width) * 0.5;
+        target_y = ty - static_cast<double>(g.height) * 0.5;
+        target_op = 0.0;
+        target_sc = 0.12;
+    }
     if (!animate || reduced_motion_) {
-        win.spring_x.set(g.x, 0.0);
-        win.spring_y.set(g.y, 0.0);
+        win.spring_x.set(target_x, 0.0);
+        win.spring_y.set(target_y, 0.0);
         win.spring_w.set(g.width, 0.0);
         win.spring_h.set(g.height, 0.0);
         win.spring_opacity.set(target_op, 0.0);
         win.spring_scale.set(target_sc, 0.0);
         return;
     }
-    win.spring_x.retarget(g.x);
-    win.spring_y.retarget(g.y);
+    win.spring_x.retarget(target_x);
+    win.spring_y.retarget(target_y);
     win.spring_w.retarget(g.width);
     win.spring_h.retarget(g.height);
     win.spring_opacity.retarget(target_op);
@@ -341,17 +396,64 @@ void WorkspaceModel::resize_window(std::uint64_t id, int width, int height, bool
     auto* w = find_window(id);
     if (!w) return;
     w->maximized = false;
-    w->target_geometry.width = std::max(240, width);
-    w->target_geometry.height = std::max(160, height);
+    w->snap = SnapEdge::None;
+    w->target_geometry.width = std::max(w->min_width, width);
+    w->target_geometry.height = std::max(w->min_height, height);
     w->saved_geometry = w->target_geometry;
     retarget_window_springs(*w, animate);
+}
+
+void WorkspaceModel::resize_window_rect(std::uint64_t id, int x, int y,
+                                        int width, int height, bool animate) {
+    auto* w = find_window(id);
+    if (!w) return;
+    w->maximized = false;
+    w->fullscreen = false;
+    w->snap = SnapEdge::None;
+    w->target_geometry.x = x;
+    w->target_geometry.y = y;
+    w->target_geometry.width = std::max(w->min_width, width);
+    w->target_geometry.height = std::max(w->min_height, height);
+    w->saved_geometry = w->target_geometry;
+    retarget_window_springs(*w, animate);
+}
+
+void WorkspaceModel::set_window_min_size(std::uint64_t id, int min_w, int min_h) {
+    auto* w = find_window(id);
+    if (!w) return;
+    w->min_width = std::max(280, min_w > 0 ? min_w : 380);
+    w->min_height = std::max(200, min_h > 0 ? min_h : 280);
+}
+
+void WorkspaceModel::restore_for_drag(std::uint64_t id, int x, int y) {
+    auto* w = find_window(id);
+    if (!w) return;
+    const int rw = std::max(280, w->saved_geometry.width > 0 ? w->saved_geometry.width : 800);
+    const int rh = std::max(200, w->saved_geometry.height > 0 ? w->saved_geometry.height : 500);
+    w->maximized = false;
+    w->fullscreen = false;
+    w->snap = SnapEdge::None;
+    w->target_geometry = {x, y, rw, rh};
+    w->saved_geometry = w->target_geometry;
+    if (reduced_motion_) {
+        retarget_window_springs(*w, false);
+    } else {
+        // Pin position to the pointer immediately while smoothly shrinking size
+        // back to the restored windowed dimensions.
+        w->spring_x.set(static_cast<double>(x), 0.0);
+        w->spring_y.set(static_cast<double>(y), 0.0);
+        w->spring_w.retarget(static_cast<double>(rw));
+        w->spring_h.retarget(static_cast<double>(rh));
+    }
 }
 
 void WorkspaceModel::set_maximized(std::uint64_t id, bool maximized) {
     auto* w = find_window(id);
     if (!w || w->maximized == maximized) return;
     if (maximized) {
-        if (w->snap == SnapEdge::None) w->saved_geometry = w->target_geometry;
+        if (!w->fullscreen && w->snap == SnapEdge::None) {
+            w->saved_geometry = w->target_geometry;
+        }
         w->maximized = true;
         w->snap = SnapEdge::None;
         w->target_geometry = primary_output().usable_area;
@@ -368,7 +470,7 @@ void WorkspaceModel::toggle_maximize(std::uint64_t id) {
     }
 }
 
-void WorkspaceModel::set_fullscreen(std::uint64_t id, bool fullscreen) {
+void WorkspaceModel::set_fullscreen(std::uint64_t id, bool fullscreen, bool animate) {
     auto* w = find_window(id);
     if (!w) return;
     if (fullscreen) {
@@ -377,11 +479,11 @@ void WorkspaceModel::set_fullscreen(std::uint64_t id, bool fullscreen) {
         }
         w->fullscreen = true;
         w->target_geometry = primary_output().geometry;
-        retarget_window_springs(*w, false);
+        retarget_window_springs(*w, animate);
     } else if (w->fullscreen) {
         w->fullscreen = false;
         w->target_geometry = w->maximized ? primary_output().usable_area : w->saved_geometry;
-        retarget_window_springs(*w, true);
+        retarget_window_springs(*w, animate);
     }
 }
 
@@ -404,6 +506,14 @@ void WorkspaceModel::set_minimized(std::uint64_t id, bool minimized) {
             }
         }
     }
+}
+
+void WorkspaceModel::set_minimize_target(std::uint64_t id, int cx, int cy) {
+    auto* w = find_window(id);
+    if (!w) return;
+    w->has_minimize_target = true;
+    w->minimize_target_x = cx;
+    w->minimize_target_y = cy;
 }
 
 void WorkspaceModel::snap_window(std::uint64_t id, SnapEdge edge) {

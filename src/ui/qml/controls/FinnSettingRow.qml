@@ -23,30 +23,43 @@ Item {
         visible: !root.flat
         anchors.fill: parent
         color: FinnTheme.tile
-        borderColor: FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.08) : "#0D000000"
+        borderColor: FinnTheme.hairSoft
         borderWidth: 0.5
         specularRim: false
         radius: (!root.grouped || (root.isFirst && root.isLast)) ? FinnTheme.radiusSm : 2.0
     }
 
-    Row {
+    Item {
         anchors.fill: parent
         anchors.leftMargin: 10
         anchors.rightMargin: 7
-        spacing: 8
+        clip: true
 
         FinnIcon {
+            id: leadingIcon
             visible: root.iconName.length > 0
             name: root.iconName
             size: root.tvMode ? 20 : 15
             tint: FinnTheme.dim
+            anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
         }
 
-        Column {
+        Row {
+            id: trailingSlot
+            anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
-            width: Math.max(60, parent.width - trailingSlot.width - (root.iconName.length > 0 ? 28 : 8))
+            spacing: 6
+        }
+
+        Column {
+            anchors.left: leadingIcon.visible ? leadingIcon.right : parent.left
+            anchors.leftMargin: leadingIcon.visible ? 8 : 0
+            anchors.right: trailingSlot.left
+            anchors.rightMargin: trailingSlot.width > 0 ? 10 : 0
+            anchors.verticalCenter: parent.verticalCenter
             spacing: 1
+            clip: true
 
             Text {
                 text: root.title
@@ -68,12 +81,6 @@ Item {
                 elide: Text.ElideRight
                 width: parent.width
             }
-        }
-
-        Row {
-            id: trailingSlot
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 6
         }
     }
 }

@@ -38,6 +38,7 @@
 #include <QtWaylandCompositor/QWaylandTextInputManagerV3>
 #include <QtWaylandCompositor/QWaylandViewporter>
 #include <QtWaylandCompositor/QWaylandXdgDecorationManagerV1>
+#include <QtWaylandCompositor/QWaylandXdgPopup>
 #include <QtWaylandCompositor/QWaylandXdgShell>
 #include <QtWaylandCompositor/QWaylandXdgToplevel>
 #include <QHash>
@@ -67,9 +68,16 @@ public:
         FullscreenRole,
         MinimizedRole,
         ServerDecoratedRole,
+        TopCropPxRole,
         ZIndexRole,
         DesktopIndexRole,
         SurfaceObjectRole,
+        WantsBackdropBlurRole,
+        BackdropInsetLeftRole,
+        BackdropInsetRightRole,
+        BackdropInsetTopRole,
+        BackdropInsetBottomRole,
+        BackdropRadiusRole,
     };
 
     explicit CompositorWindowListModel(WorkspaceModel* workspace,
@@ -106,6 +114,7 @@ class CompositorServer final : public QObject {
     Q_PROPERTY(QString formFactor READ formFactor NOTIFY stateChanged)
     Q_PROPERTY(QString socketPath READ socketPath CONSTANT)
     Q_PROPERTY(bool waylandActive READ waylandActive CONSTANT)
+    Q_PROPERTY(bool softwareRenderer READ softwareRenderer CONSTANT)
     Q_PROPERTY(int backdropVersion READ backdropVersion NOTIFY backdropChanged)
     Q_PROPERTY(QVariantList overlayBlurRects READ overlayBlurRects NOTIFY overlayBlurRectsChanged)
     Q_PROPERTY(double cursorX READ cursorX NOTIFY cursorPositionChanged)
@@ -116,6 +125,7 @@ class CompositorServer final : public QObject {
     Q_PROPERTY(bool cursorVisible READ cursorVisible NOTIFY cursorChanged)
     Q_PROPERTY(int cursorVersion READ cursorVersion NOTIFY cursorChanged)
     Q_PROPERTY(QString cursorShapeName READ cursorShapeName NOTIFY cursorChanged)
+    Q_PROPERTY(QVariantList activePopups READ activePopups NOTIFY popupsChanged)
 
 public:
     explicit CompositorServer(QObject* parent = nullptr);
@@ -137,6 +147,7 @@ public:
     QString formFactor() const;
     QString socketPath() const { return socket_path_; }
     bool waylandActive() const;
+    bool softwareRenderer() const;
     int backdropVersion() const { return backdrop_version_; }
     QVariantList overlayBlurRects() const { return overlay_blur_rects_; }
     QImage sampleBlurredBackdrop(quint64 excludeWindowId, const QRectF& screenRect) const;
@@ -149,6 +160,7 @@ public:
     bool cursorVisible() const { return cursor_visible_; }
     int cursorVersion() const { return cursor_version_; }
     QString cursorShapeName() const;
+    QVariantList activePopups() const { return active_popups_; }
     PointerMorphFrame evaluateCursorFrame() const { return pointer_morph_.evaluate(); }
     double cursorCustomBlend() const { return pointer_morph_.custom_blend(); }
     QImage customCursorImage() const { return custom_cursor_image_; }
@@ -163,6 +175,8 @@ public:
     Q_INVOKABLE void closeWindow(quint64 id);
     Q_INVOKABLE void toggleMaximize(quint64 id);
     Q_INVOKABLE void minimizeWindow(quint64 id);
+    Q_INVOKABLE void startWindowMove(quint64 id);
+    Q_INVOKABLE void startWindowResize(quint64 id, int edges);
     Q_INVOKABLE void reportWindowMoved(quint64 id, int x, int y);
     Q_INVOKABLE void snapWindowLeft(quint64 id);
     Q_INVOKABLE void snapWindowRight(quint64 id);
@@ -184,14 +198,18 @@ signals:
     void overlayBlurRectsChanged();
     void cursorPositionChanged();
     void cursorChanged();
+    void popupsChanged();
 
 private:
     void pollSettingsAndIdle();
     void pollCaptureRequests();
     void pollWindowCommands();
     void pollOverlayBlurRects();
+    void pollDockTargets();
+    void writePreviewThumbnail(std::uint64_t wid, const QImage& img, bool force = false);
+    void captureWindowPreviewNow(std::uint64_t wid);
     void writeWindowStateFile();
-    void reloadWallpaperQuarter();
+    bool reloadWallpaperQuarter();
     void scheduleBackdropRefresh(std::uint64_t dirty_window_id = 0);
     void flushBackdropRefresh();
     void stepFrame();
@@ -206,10 +224,31 @@ private:
     bool classifyCursorImage(const QImage& img, int hot_x, int hot_y, PointerShape* out_shape);
     void applyCursorShape(PointerShape shape);
     void ensureFrameTimerRunning();
+    void sendToplevelConfigure(std::uint64_t wid, bool resizing = false);
+    void syncKeyboardFocus();
+    std::uint64_t hitTestWindowAt(int x, int y) const;
+    PointerShape cursorShapeForEdges(std::uint8_t edges) const;
+    void updateResizeHoverCursor(double px, double py);
 #ifdef FINN_HAVE_QT_WAYLAND_COMPOSITOR
     void handleCursorSurfaceRequest(QWaylandSurface* surface, int hotspot_x, int hotspot_y);
     void syncWaylandCursorBuffer();
 #endif
+
+    enum class GrabMode { None, Move, Resize };
+    struct InteractiveGrab {
+        GrabMode mode = GrabMode::None;
+        std::uint64_t window_id = 0;
+        std::uint8_t resize_edges = ResizeEdgeNone;
+        QPointF start_pointer;
+        RectI start_geometry{};
+        bool pending_unmaximize = false;
+        double anchor_ratio_x = 0.5;
+        double anchor_offset_y = 18.0;
+        bool moved = false;
+    };
+    InteractiveGrab grab_;
+    bool resize_hover_active_ = false;
+    QElapsedTimer resize_configure_clock_;
 
     WorkspaceModel workspace_;
     InputRouter input_router_;
@@ -237,16 +276,18 @@ private:
     QProcess* xwayland_proc_ = nullptr;
 
     QImage wallpaper_quarter_;
+    QImage wallpaper_quarter_blurred_;
     QSize wallpaper_output_size_;
     QString wallpaper_path_cache_;
+    qint64 wallpaper_mtime_cache_ = 0;
     bool wallpaper_dark_cache_ = false;
     QHash<std::uint64_t, QImage> surface_thumbs_;
+    QHash<std::uint64_t, std::uint64_t> preview_thumb_saved_ms_;
     QSet<std::uint64_t> dirty_thumbs_;
     int backdrop_version_ = 0;
     QVariantList overlay_blur_rects_;
-    qint64 blur_rects_mtime_ = 0;
-    qint64 blur_rects_size_ = -1;
     QByteArray blur_rects_raw_;
+    QByteArray dock_targets_raw_;
 
     // Trackpad multi-finger gesture state (Qt NativeGesture / Touch + native libinput)
     int gesture_fingers_ = 0;
@@ -290,7 +331,19 @@ private:
     QPointer<QWaylandSurface> cursor_surface_;
     int cursor_surface_hot_x_ = 0;
     int cursor_surface_hot_y_ = 0;
+    struct PopupEntry {
+        QWaylandXdgPopup* popup = nullptr;
+        QWaylandXdgSurface* xdg_surface = nullptr;
+        int screen_x = 0;
+        int screen_y = 0;
+        int width = 0;
+        int height = 0;
+    };
+    QList<PopupEntry> popup_entries_;
+    void rebuildActivePopups();
 #endif
+    std::uint64_t last_keyboard_focus_wid_ = 0;
+    QVariantList active_popups_;
 };
 
 }  // namespace finn::comp

@@ -16,14 +16,14 @@ Item {
         id: col
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 340)
-        spacing: 10
+        spacing: 12
 
         Rectangle {
             width: 40
             height: 40
             radius: FinnTheme.radiusSm
             color: FinnTheme.surfaceInput
-            border.color: FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.08) : "#0D000000"
+            border.color: FinnTheme.hairSoft
             border.width: 0.5
             anchors.horizontalCenter: parent.horizontalCenter
 

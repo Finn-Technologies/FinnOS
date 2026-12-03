@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace finn::shell::blur_kernel {
 
@@ -31,17 +32,80 @@ inline void unpack_argb(std::uint32_t px, int& a, int& r, int& g, int& b) {
     b = static_cast<int>(px & 0xff);
 }
 
-// One separable pass over `length` pixels separated by `stride` words.
-// Sliding-window sums make this O(length) instead of O(length * radius):
-// a window moves one pixel at a time, adding the entering pixel and removing
-// the leaving pixel. `src` and `dst` may overlap only when stride == 0, which
-// never happens in our callers (the two passes ping-pong between buffers).
+// Exact integer floor-division by `n` using a precomputed 24-bit reciprocal:
+// for any sum in [0, 255 * n] and n in [1, 1024], (sum * mult) >> 24 == sum / n.
+inline constexpr std::uint32_t exact_recip_u24(int n) {
+    return static_cast<std::uint32_t>(((1ULL << 24) + static_cast<std::uint64_t>(n) - 1ULL) /
+                                      static_cast<std::uint64_t>(n));
+}
+
+// One separable horizontal pass over `length` contiguous pixels.
+// Splits into left border, unclamped interior (constant window size 2*r+1 with
+// zero integer division), and right border so the interior auto-vectorizes.
 inline void box_blur_1d(const std::uint32_t* src, std::uint32_t* dst,
                         int stride, int length, int radius) {
     if (radius <= 0 || length <= 0) return;
+    if (stride == 1 && length > 2 * radius + 2 && (2 * radius + 1) <= 1024) {
+        const int span = 2 * radius + 1;
+        const std::uint32_t inv_span = exact_recip_u24(span);
+        int sum_a = 0, sum_r = 0, sum_g = 0, sum_b = 0;
+        for (int k = 0; k <= radius; ++k) {
+            const std::uint32_t px = src[k];
+            sum_a += static_cast<int>((px >> 24) & 0xffu);
+            sum_r += static_cast<int>((px >> 16) & 0xffu);
+            sum_g += static_cast<int>((px >> 8) & 0xffu);
+            sum_b += static_cast<int>(px & 0xffu);
+        }
+        // Left border: window grows from radius+1 to 2*radius+1
+        for (int i = 0; i < radius; ++i) {
+            const int n = i + radius + 1;
+            const std::uint32_t inv_n = exact_recip_u24(n);
+            dst[i] = make_argb(
+                static_cast<int>((static_cast<std::uint64_t>(sum_a) * inv_n) >> 24),
+                static_cast<int>((static_cast<std::uint64_t>(sum_r) * inv_n) >> 24),
+                static_cast<int>((static_cast<std::uint64_t>(sum_g) * inv_n) >> 24),
+                static_cast<int>((static_cast<std::uint64_t>(sum_b) * inv_n) >> 24));
+            const std::uint32_t add = src[i + radius + 1];
+            sum_a += static_cast<int>((add >> 24) & 0xffu);
+            sum_r += static_cast<int>((add >> 16) & 0xffu);
+            sum_g += static_cast<int>((add >> 8) & 0xffu);
+            sum_b += static_cast<int>(add & 0xffu);
+        }
+        // Unclamped interior: constant window size = 2*radius + 1
+        const int mid_end = length - radius - 1;
+        for (int i = radius; i < mid_end; ++i) {
+            dst[i] = make_argb(
+                static_cast<int>((static_cast<std::uint64_t>(sum_a) * inv_span) >> 24),
+                static_cast<int>((static_cast<std::uint64_t>(sum_r) * inv_span) >> 24),
+                static_cast<int>((static_cast<std::uint64_t>(sum_g) * inv_span) >> 24),
+                static_cast<int>((static_cast<std::uint64_t>(sum_b) * inv_span) >> 24));
+            const std::uint32_t add = src[i + radius + 1];
+            const std::uint32_t rem = src[i - radius];
+            sum_a += static_cast<int>((add >> 24) & 0xffu) - static_cast<int>((rem >> 24) & 0xffu);
+            sum_r += static_cast<int>((add >> 16) & 0xffu) - static_cast<int>((rem >> 16) & 0xffu);
+            sum_g += static_cast<int>((add >> 8) & 0xffu) - static_cast<int>((rem >> 8) & 0xffu);
+            sum_b += static_cast<int>(add & 0xffu) - static_cast<int>(rem & 0xffu);
+        }
+        // Right border: window shrinks from 2*radius+1 down to radius+1
+        for (int i = mid_end; i < length; ++i) {
+            const int n = length - (i - radius);
+            const std::uint32_t inv_n = exact_recip_u24(n);
+            dst[i] = make_argb(
+                static_cast<int>((static_cast<std::uint64_t>(sum_a) * inv_n) >> 24),
+                static_cast<int>((static_cast<std::uint64_t>(sum_r) * inv_n) >> 24),
+                static_cast<int>((static_cast<std::uint64_t>(sum_g) * inv_n) >> 24),
+                static_cast<int>((static_cast<std::uint64_t>(sum_b) * inv_n) >> 24));
+            const std::uint32_t rem = src[i - radius];
+            sum_a -= static_cast<int>((rem >> 24) & 0xffu);
+            sum_r -= static_cast<int>((rem >> 16) & 0xffu);
+            sum_g -= static_cast<int>((rem >> 8) & 0xffu);
+            sum_b -= static_cast<int>(rem & 0xffu);
+        }
+        return;
+    }
+
     int sum_a = 0, sum_r = 0, sum_g = 0, sum_b = 0;
     int lo = 0, hi = -1;
-
     for (int i = 0; i < length; ++i) {
         const int want_lo = std::max(0, i - radius);
         const int want_hi = std::min(length - 1, i + radius);
@@ -60,6 +124,62 @@ inline void box_blur_1d(const std::uint32_t* src, std::uint32_t* dst,
     }
 }
 
+// Row-major vertical pass: traverses scanlines linearly so L1 cache stays hot
+// and GCC/Clang auto-vectorize the inner x-loop across columns.
+inline void box_blur_vertical_rowmajor(const std::uint32_t* src,
+                                       std::uint32_t* dst,
+                                       int w, int h, int radius) {
+    if (radius <= 0 || w <= 0 || h <= 0) return;
+    thread_local std::vector<int> ca, cr, cg, cb;
+    const std::size_t uw = static_cast<std::size_t>(w);
+    if (ca.size() < uw) {
+        ca.resize(uw);
+        cr.resize(uw);
+        cg.resize(uw);
+        cb.resize(uw);
+    }
+    std::fill_n(ca.data(), uw, 0);
+    std::fill_n(cr.data(), uw, 0);
+    std::fill_n(cg.data(), uw, 0);
+    std::fill_n(cb.data(), uw, 0);
+
+    int lo = 0, hi = -1;
+    for (int y = 0; y < h; ++y) {
+        const int want_lo = std::max(0, y - radius);
+        const int want_hi = std::min(h - 1, y + radius);
+        while (hi < want_hi) {
+            const std::uint32_t* row = src + static_cast<std::size_t>(++hi) * uw;
+            for (int x = 0; x < w; ++x) {
+                const std::uint32_t px = row[x];
+                ca[x] += static_cast<int>((px >> 24) & 0xffu);
+                cr[x] += static_cast<int>((px >> 16) & 0xffu);
+                cg[x] += static_cast<int>((px >> 8) & 0xffu);
+                cb[x] += static_cast<int>(px & 0xffu);
+            }
+        }
+        while (lo < want_lo) {
+            const std::uint32_t* row = src + static_cast<std::size_t>(lo++) * uw;
+            for (int x = 0; x < w; ++x) {
+                const std::uint32_t px = row[x];
+                ca[x] -= static_cast<int>((px >> 24) & 0xffu);
+                cr[x] -= static_cast<int>((px >> 16) & 0xffu);
+                cg[x] -= static_cast<int>((px >> 8) & 0xffu);
+                cb[x] -= static_cast<int>(px & 0xffu);
+            }
+        }
+        const int n = hi - lo + 1;
+        const std::uint32_t inv_n = exact_recip_u24(n);
+        std::uint32_t* out = dst + static_cast<std::size_t>(y) * uw;
+        for (int x = 0; x < w; ++x) {
+            out[x] = make_argb(
+                static_cast<int>((static_cast<std::uint64_t>(ca[x]) * inv_n) >> 24),
+                static_cast<int>((static_cast<std::uint64_t>(cr[x]) * inv_n) >> 24),
+                static_cast<int>((static_cast<std::uint64_t>(cg[x]) * inv_n) >> 24),
+                static_cast<int>((static_cast<std::uint64_t>(cb[x]) * inv_n) >> 24));
+        }
+    }
+}
+
 // Three separable passes approximate the Gaussian falloff of the elevation
 // token. `buf` and `tmp` must each hold w * h packed pixels; the caller owns
 // them so a redraw never allocates inside this function.
@@ -71,9 +191,7 @@ inline void box_blur_argb_u32(std::uint32_t* buf, std::uint32_t* tmp,
             box_blur_1d(buf + static_cast<std::size_t>(y) * w,
                         tmp + static_cast<std::size_t>(y) * w, 1, w, radius);
         }
-        for (int x = 0; x < w; ++x) {
-            box_blur_1d(tmp + x, buf + x, w, h, radius);
-        }
+        box_blur_vertical_rowmajor(tmp, buf, w, h, radius);
     }
 }
 

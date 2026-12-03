@@ -21,18 +21,18 @@ theme FinnTokens {
   color: hair_soft_light #0D000000, hair_soft_dark #12FFFFFF
 
   color: ink_light #0F141A, ink_dark #F5F7FA
-  color: mute_light #868E9B, mute_dark #949DAE
-  color: dim_light #525866, dim_dark #B4BCCB
+  color: mute_light #646D7A, mute_dark #949DAE
+  color: dim_light #4B5260, dim_dark #B4BCCB
 
   // The family accent is the same in both appearances: it is the brand's
-  // colour, not the appearance's (#007BFF in Figma).
-  color: accent_light #007BFF, accent_dark #007BFF
+  // colour, tuned for >=4.5:1 contrast with white text on buttons.
+  color: accent_light #0066DB, accent_dark #0066DB
 
   color: track_light #80000000, track_dark #33FFFFFF
   color: knob_light #FFFFFF, knob_dark #FFFFFF
 
   // `on` and `fill` are the accent and the track at full strength.
-  color: on_light #007BFF, on_dark #0A84FF
+  color: on_light #0066DB, on_dark #5CAEFF
   color: fill_light #FFFFFF, fill_dark #FFFFFF
 
   // The tint of the frosted chrome: near-white in the light appearance,
@@ -51,10 +51,10 @@ theme FinnTokens {
   color: surface_input_light #F4F6FA, surface_input_dark #1C212D
   color: surface_hover_light #0E000000, surface_hover_dark #14FFFFFF
   color: surface_pressed_light #18000000, surface_pressed_dark #22FFFFFF
-  color: danger_light #EF4444, danger_dark #F87171
-  color: danger_hover_light #FF0202, danger_hover_dark #FF0202
-  color: success_light #16A34A, success_dark #22C55E
-  color: warning_light #D97706, warning_dark #F59E0B
+  color: danger_light #DC2626, danger_dark #E03E42
+  color: danger_hover_light #B91C1C, danger_hover_dark #C8282C
+  color: success_light #15803D, success_dark #22C55E
+  color: warning_light #B45309, warning_dark #F59E0B
 
   // ---- the spacing scale (4px / 4dp base) ----------------------------
   // Every layout padding, margin, and gap snaps to a 4px multiple
@@ -134,8 +134,8 @@ theme FinnTokens {
   // leave, and the pointer's answer is quicker than the pointer's
   // withdrawal.
 
-  motion: surface_open 280ms out_back
-  motion: surface_close 180ms in_out
+  motion: surface_open 240ms out
+  motion: surface_close 160ms in_out
   motion: scrim_in 200ms out
   motion: scrim_out 140ms in_out
   motion: hover_in 110ms out

@@ -134,11 +134,10 @@ inline bool reduced_motion() {
         return *cache.override_value;
     }
 
-    const std::string path = detail::resolve_settings_file_path();
     const auto now = std::chrono::steady_clock::now();
     constexpr auto kTtl = std::chrono::milliseconds(250);
-    if (!cache.has_cached || cache.cached_path != path ||
-        (now - cache.last_checked) >= kTtl) {
+    if (!cache.has_cached || (now - cache.last_checked) >= kTtl) {
+        const std::string path = detail::resolve_settings_file_path();
         cache.cached_path = path;
         cache.cached_file_value = detail::read_reduced_motion_file(path);
         cache.last_checked = now;
@@ -280,6 +279,10 @@ struct Animation {
     }
 
     double step(double dt) {
+        if (reduced_motion()) {
+            set(target);
+            return value;
+        }
         if (!running()) {
             value = target;
             return value;

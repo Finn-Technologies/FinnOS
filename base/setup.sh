@@ -135,15 +135,28 @@ else
     useradd -m -g finn -s /bin/bash finn
 fi
 install -d -m755 /etc/sudoers.d
+rm -f /etc/sudoers.d/wheel /etc/sudoers.d/finn
+printf '%%wheel ALL=(ALL:ALL) ALL\n' > /etc/sudoers.d/10-wheel
+chmod 0440 /etc/sudoers.d/10-wheel
 if [ "${FINN_DEV_VM:-0}" = "1" ]; then
-    printf 'finn ALL=(ALL:ALL) NOPASSWD: ALL\n' > /etc/sudoers.d/finn
+    printf 'finn ALL=(ALL:ALL) NOPASSWD: ALL\n' > /etc/sudoers.d/20-finn-dev
+    chmod 0440 /etc/sudoers.d/20-finn-dev
 else
-    printf '%%wheel ALL=(ALL:ALL) ALL\n' > /etc/sudoers.d/finn
+    rm -f /etc/sudoers.d/20-finn-dev
 fi
-chmod 0440 /etc/sudoers.d/finn
 if [ ! -f /var/lib/finn/oobe_complete ]; then
     printf 'finn ALL=(root) NOPASSWD: /usr/local/libexec/finn-oobe-apply\n' > /etc/sudoers.d/finn-oobe
     chmod 0440 /etc/sudoers.d/finn-oobe
+fi
+
+# 4b. Preinstalled Homebrew at /home/linuxbrew/.linuxbrew owned by finn (handed
+#     off to the primary account during OOBE) plus shell profile wiring.
+if [ -f "$HERE/airootfs/etc/profile.d/homebrew.sh" ]; then
+    install -Dm644 "$HERE/airootfs/etc/profile.d/homebrew.sh" /etc/profile.d/homebrew.sh
+fi
+if [ "${FINN_SKIP_HOMEBREW:-0}" != "1" ] && [ -x "$ROOT/scripts/install-homebrew.sh" ]; then
+    "$ROOT/scripts/install-homebrew.sh" --owner finn:finn --arch "$ARCH" ||
+        echo "WARN: Homebrew preinstall skipped (offline or unavailable)"
 fi
 
 # 5. the services the base needs before anything is drawn. sshd is installed
@@ -258,14 +271,12 @@ else
     echo "and:            sudo systemctl set-default graphical.target"
 fi
 
-# 8. the assets: the fonts, both wallpapers, every icon, and the app
-#    registry the shell draws its tiles from. The compositor starts with
-#    default.webp; setup.webp is the wallpaper the first-run screen shows,
-#    and it is installed beside it so that screen has one on any machine.
+# 8. the assets: the fonts, the default wallpaper, every icon, and the app
+#    registry the shell draws its tiles from.
 mkdir -p /usr/share/fonts/OTF /usr/share/finn/wallpaper /usr/share/finn/icons /usr/share/finn/models /var/lib/finn
 cp "$ROOT"/assets/fonts/FixelDisplay/*.otf /usr/share/fonts/OTF/
+rm -f /usr/share/finn/wallpaper/setup.webp
 install -m644 "$ROOT/assets/wallpaper/default.webp" /usr/share/finn/wallpaper/default.webp
-install -m644 "$ROOT/assets/wallpaper/setup.webp"   /usr/share/finn/wallpaper/setup.webp
 cp "$ROOT"/assets/icons/shell/*.svg "$ROOT"/assets/icons/apps/*.svg /usr/share/finn/icons/
 cp "$ROOT"/assets/models/*.glb /usr/share/finn/models/
 install -m644 "$ROOT/assets/apps.registry" /usr/share/finn/apps.registry
@@ -321,7 +332,7 @@ fi
 # 10. the sources, so the machine can build the compositor and the control
 #     plane. This is the machine with the DRM headers.
 mkdir -p /opt/finnos
-for d in src assets ui apps sdk docs base vm tools repo ota; do
+for d in src assets ui apps sdk docs base vm tools repo ota scripts; do
     cp -r "$ROOT/$d" /opt/finnos/ 2>/dev/null || true
 done
 for f in Makefile CMakeLists.txt VERSION README.md NAMING.md; do
@@ -336,7 +347,11 @@ echo "  broker     finn-session as finn, Wayland at /run/finn/wayland-0"
 echo "  shell      finn-shell as a layer-shell client"
 echo "  rescue     Ctrl+Alt+F2, a getty on tty2"
 echo "  sshd       installed, not enabled"
-echo "  accounts   finn (wheel, passwordless sudo here), root"
+if [ "${FINN_DEV_VM:-0}" = "1" ]; then
+    echo "  accounts   finn (wheel, dev-VM NOPASSWD sudo), root"
+else
+    echo "  accounts   finn (wheel, password sudo via /etc/sudoers.d/10-wheel), root"
+fi
 if [ -n "$missing" ]; then
     echo
     echo "The session is not enabled yet; the machine boots to a login console."

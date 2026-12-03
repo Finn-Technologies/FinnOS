@@ -6,9 +6,15 @@ Item {
     id: root
     property bool shown: false
 
-    width: 520 + 12
-    height: 300 + 12
+    width: 520
+    height: 300
+    focus: shown
     visible: openSpring.value > 0.01
+
+    Keys.onEscapePressed: function(event) {
+        ShellCorona.closePanels()
+        event.accepted = true
+    }
     opacity: Math.max(0.0, Math.min(1.0, openSpring.value))
     transform: Translate { y: (1.0 - openSpring.value) * 8 }
     scale: 0.985 + 0.015 * openSpring.value
@@ -20,7 +26,7 @@ Item {
     FinnGlassPanel {
         anchors.fill: parent
         radius: FinnTheme.radiusLg
-        shadow: true
+        shadow: false
         backdropBlur: !ShellCorona.waylandSession
 
         MouseArea { anchors.fill: parent }
@@ -43,65 +49,74 @@ Item {
                 height: 220
                 iconName: "view-open-windows"
                 headline: "No open windows"
-                description: "Launch an app from the dock or Home menu."
+                description: "Launch an app from the dock or Home menu"
                 actionText: "Open Home"
                 onActionClicked: ShellCorona.openPanel("home")
             }
 
-            Grid {
+            Flickable {
                 visible: ShellCorona.openWindows.length > 0
                 width: parent.width
-                columns: 2
-                spacing: 12
+                height: parent.height - 32
+                contentHeight: winGrid.implicitHeight
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
 
-                Repeater {
-                    model: ShellCorona.openWindows
-                    delegate: FinnCard {
-                        width: 236
-                        height: 86
-                        clickable: true
-                        selected: modelData.activated
-                        onClicked: ShellCorona.activateWindow(modelData.id)
+                Grid {
+                    id: winGrid
+                    width: parent.width
+                    columns: 2
+                    spacing: 12
 
-                        Row {
-                            anchors.fill: parent
-                            anchors.margins: 12
-                            spacing: 10
+                    Repeater {
+                        model: ShellCorona.openWindows
+                        delegate: FinnCard {
+                            width: 238
+                            height: 84
+                            clickable: true
+                            selected: modelData.activated
+                            onClicked: ShellCorona.activateWindow(modelData.id)
 
-                            FinnIcon {
-                                name: modelData.appId || "window"
-                                size: 28
-                                monochrome: false
-                                anchors.verticalCenter: parent.verticalCenter
-                            }
+                            Row {
+                                anchors.fill: parent
+                                anchors.margins: 12
+                                spacing: 12
 
-                            Column {
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: 138
-                                spacing: 2
-                                Text {
-                                    text: modelData.title
-                                    color: FinnTheme.ink
-                                    font.family: FinnTheme.fontFamily
-                                    font.pixelSize: 13
-                                    elide: Text.ElideRight
-                                    width: parent.width
+                                FinnIcon {
+                                    name: modelData.icon || modelData.appId || "window"
+                                    size: 28
+                                    monochrome: false
+                                    anchors.verticalCenter: parent.verticalCenter
                                 }
-                                Text {
-                                    text: modelData.minimized ? "Minimized" : (modelData.activated ? "Active" : "Background")
-                                    color: FinnTheme.dim
-                                    font.family: FinnTheme.fontFamily
-                                    font.pixelSize: 11
-                                }
-                            }
 
-                            FinnIconButton {
-                                iconName: "x"
-                                buttonSize: 24
-                                iconSize: 12
-                                dangerHover: true
-                                anchors.verticalCenter: parent.verticalCenter
-                                onClicked: ShellCorona.closeWindow(modelData.id)
+                                Column {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 136
+                                    spacing: 4
+                                    Text {
+                                        text: modelData.title
+                                        color: FinnTheme.ink
+                                        font.family: FinnTheme.fontFamily
+                                        font.pixelSize: 13
+                                        elide: Text.ElideRight
+                                        width: parent.width
+                                    }
+                                    Text {
+                                        text: modelData.minimized ? "Minimized" : (modelData.activated ? "Active" : "Background")
+                                        color: FinnTheme.dim
+                                        font.family: FinnTheme.fontFamily
+                                        font.pixelSize: 11
+                                    }
+                                }
+
+                                FinnIconButton {
+                                    iconName: "x"
+                                    buttonSize: 24
+                                    iconSize: 12
+                                    dangerHover: true
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    onClicked: ShellCorona.closeWindow(modelData.id)
+                                }
                             }
                         }
                     }

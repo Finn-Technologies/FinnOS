@@ -2,7 +2,7 @@
 Type=Application
 Name=FinnOS Android Installer
 Comment=Inspect and install Android 17 (.apk) packages via the clean-room finn-android runtime
-Exec=/usr/local/bin/finn-store --install %f
+Exec=/usr/local/bin/finn-open %u
 Icon=android
 NoDisplay=true
 Terminal=false

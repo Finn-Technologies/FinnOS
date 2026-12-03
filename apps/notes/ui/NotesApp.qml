@@ -126,22 +126,22 @@ FinnApplicationWindow {
         FinnSquircle {
             visible: win.showFindBar
             width: parent.width
-            height: 38
-            radius: 10
+            height: 40
+            radius: FinnTheme.radiusMd
             color: FinnTheme.surfaceCanvas
             borderColor: FinnTheme.hairSoft
             borderWidth: 0.7
 
             Row {
                 anchors.fill: parent
-                anchors.leftMargin: 10
-                anchors.rightMargin: 10
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
                 spacing: 8
 
                 TextInput {
                     id: findInput
                     width: 160
-                    height: 26
+                    height: 28
                     anchors.verticalCenter: parent.verticalCenter
                     verticalAlignment: TextInput.AlignVCenter
                     color: FinnTheme.ink
@@ -152,19 +152,19 @@ FinnApplicationWindow {
 
                     Text {
                         visible: findInput.text.length === 0
-                        text: "Find text..."
+                        text: "Find"
                         color: FinnTheme.mute
                         font: findInput.font
                         anchors.verticalCenter: parent.verticalCenter
                     }
                 }
 
-                Rectangle { width: 1; height: 18; color: FinnTheme.hairSoft; anchors.verticalCenter: parent.verticalCenter }
+                Rectangle { width: 1; height: 16; color: FinnTheme.hairSoft; anchors.verticalCenter: parent.verticalCenter }
 
                 TextInput {
                     id: replaceInput
                     width: 150
-                    height: 26
+                    height: 28
                     anchors.verticalCenter: parent.verticalCenter
                     verticalAlignment: TextInput.AlignVCenter
                     color: FinnTheme.ink
@@ -175,7 +175,7 @@ FinnApplicationWindow {
 
                     Text {
                         visible: replaceInput.text.length === 0
-                        text: "Replace with..."
+                        text: "Replace"
                         color: FinnTheme.mute
                         font: replaceInput.font
                         anchors.verticalCenter: parent.verticalCenter
@@ -184,7 +184,10 @@ FinnApplicationWindow {
 
                 FinnBadge {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: win.findQuery.length > 0 ? (win.matchCount() + " match(es)") : "0 matches"
+                    text: {
+                        var n = win.findQuery.length > 0 ? win.matchCount() : 0
+                        return n === 1 ? "1 match" : (n + " matches")
+                    }
                     tone: win.matchCount() > 0 ? "accent" : "neutral"
                 }
 

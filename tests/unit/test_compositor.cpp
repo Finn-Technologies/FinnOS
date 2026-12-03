@@ -3,6 +3,7 @@
 // desktops, snapping, Overview, spring physics), and InputRouter (shortcuts,
 // edge gestures, auto-lock, and session-lock security gating).
 
+#include "comp/core/backdrop_analysis.hpp"
 #include "comp/core/backdrop_crop.hpp"
 #include "comp/core/input_router.hpp"
 #include "comp/core/pointer_morph.hpp"
@@ -347,6 +348,159 @@ bool test_backdrop_crop_alignment() {
     return true;
 }
 
+bool test_maximize_restore_drag_unmaximize_and_resize() {
+    using namespace finn::comp;
+    WorkspaceModel ws;
+    const auto wid = ws.add_window("TestWindow", 640, 420);
+    ws.move_window(wid, 310, 145, false);
+
+    // 1. Maximize saves original position/size and animates smoothly from (310, 145)
+    ws.set_maximized(wid, true);
+    const auto* w = ws.find_window(wid);
+    CHECK(w != nullptr);
+    CHECK(w->maximized);
+    CHECK(w->saved_geometry.x == 310 && w->saved_geometry.y == 145);
+    CHECK(w->saved_geometry.width == 640 && w->saved_geometry.height == 420);
+    // Mid-animation must NOT jump instantly to (0, 0)
+    ws.step_animations(0.016);
+    CHECK(w->spring_x.value() > 10.0 && w->spring_x.value() < 310.0);
+    CHECK(w->spring_y.value() > 5.0 && w->spring_y.value() < 145.0);
+    for (int i = 0; i < 200; ++i) ws.step_animations(0.016);
+    CHECK(std::fabs(w->spring_x.value() - 0.0) < 0.5);
+    CHECK(std::fabs(w->spring_w.value() - 1280.0) < 0.5);
+    // Bottom edge meets the docked 52px taskbar top border (832 - 52 = 780) with zero gap/overlap.
+    CHECK(w->target_geometry.y == 0 && w->target_geometry.height == 832 - 52);
+    CHECK(std::fabs(w->spring_h.value() - 780.0) < 0.5);
+
+    // 1b. On a 2x HiDPI Desktop output (2944x1912 @ 2x), the docked taskbar is 104 physical px tall.
+    {
+        WorkspaceModel hidpi_ws;
+        hidpi_ws.set_outputs({{1, "primary", {0, 0, 2944, 1912}, {0, 0, 2944, 1808}, 2.0, 60000, false, true}});
+        const auto hw = hidpi_ws.add_window("HiDpiWindow", 800, 500);
+        hidpi_ws.set_maximized(hw, true);
+        const auto* hnode = hidpi_ws.find_window(hw);
+        CHECK(hnode != nullptr);
+        CHECK(hnode->target_geometry.y == 0);
+        CHECK(hnode->target_geometry.width == 2944);
+        CHECK(hnode->target_geometry.height == 1912 - 52 * 2);
+    }
+
+    // 2. Unmaximize restores exact original (310, 145, 640, 420), never top-left (0, 0)
+    ws.set_maximized(wid, false);
+    CHECK(!w->maximized);
+    CHECK(w->target_geometry.x == 310 && w->target_geometry.y == 145);
+    CHECK(w->target_geometry.width == 640 && w->target_geometry.height == 420);
+    for (int i = 0; i < 200; ++i) ws.step_animations(0.016);
+    CHECK(std::fabs(w->spring_x.value() - 310.0) < 0.5);
+    CHECK(std::fabs(w->spring_y.value() - 145.0) < 0.5);
+
+    // 3. Drag-to-unmaximize restores saved windowed size while pinning to drag anchor
+    ws.set_maximized(wid, true);
+    for (int i = 0; i < 200; ++i) ws.step_animations(0.016);
+    ws.restore_for_drag(wid, 220, 40);
+    CHECK(!w->maximized);
+    CHECK(w->target_geometry.x == 220 && w->target_geometry.y == 40);
+    CHECK(w->target_geometry.width == 640 && w->target_geometry.height == 420);
+    CHECK(std::fabs(w->spring_x.value() - 220.0) < 0.01);
+    CHECK(std::fabs(w->spring_y.value() - 40.0) < 0.01);
+    // Size shrinks smoothly from maximized 1280 -> 640
+    ws.step_animations(0.016);
+    CHECK(w->spring_w.value() > 640.0 && w->spring_w.value() < 1280.0);
+
+    // 4. Interactive resize_window_rect clamps to window minimum size and updates saved_geometry
+    ws.set_window_min_size(wid, 540, 400);
+    ws.resize_window_rect(wid, 180, 60, 200, 100, false);
+    CHECK(w->target_geometry.x == 180 && w->target_geometry.y == 60);
+    CHECK(w->target_geometry.width == 540 && w->target_geometry.height == 400);
+    CHECK(w->saved_geometry.width == 540 && w->saved_geometry.height == 400);
+
+    // 5. Edge & corner hit-testing for resize cursors
+    const RectI r{100, 100, 500, 400};
+    CHECK(hit_test_window_edges(r, 102, 102) == (ResizeEdgeTop | ResizeEdgeLeft));
+    CHECK(hit_test_window_edges(r, 598, 102) == (ResizeEdgeTop | ResizeEdgeRight));
+    CHECK(hit_test_window_edges(r, 102, 498) == (ResizeEdgeBottom | ResizeEdgeLeft));
+    CHECK(hit_test_window_edges(r, 598, 498) == (ResizeEdgeBottom | ResizeEdgeRight));
+    CHECK(hit_test_window_edges(r, 101, 250) == ResizeEdgeLeft);
+    CHECK(hit_test_window_edges(r, 598, 250) == ResizeEdgeRight);
+    CHECK(hit_test_window_edges(r, 300, 101) == ResizeEdgeTop);
+    CHECK(hit_test_window_edges(r, 300, 498) == ResizeEdgeBottom);
+    CHECK(hit_test_window_edges(r, 300, 250) == ResizeEdgeNone);
+    CHECK(hit_test_window_edges(r, 50, 50) == ResizeEdgeNone);
+
+    // 6. Minimize animates window center smoothly into taskbar icon target & shrinks; focus restores
+    ws.set_minimize_target(wid, 420, 800);
+    ws.set_minimized(wid, true);
+    CHECK(w->minimized);
+    for (int i = 0; i < 200; ++i) ws.step_animations(0.016);
+    CHECK(w->spring_opacity.value() < 0.01);
+    CHECK(std::fabs(w->spring_scale.value() - 0.12) < 0.02);
+    CHECK(std::fabs((w->spring_x.value() + w->target_geometry.width * 0.5) - 420.0) < 1.0);
+    CHECK(std::fabs((w->spring_y.value() + w->target_geometry.height * 0.5) - 800.0) < 1.0);
+    ws.focus_window(wid);
+    CHECK(!w->minimized);
+    for (int i = 0; i < 200; ++i) ws.step_animations(0.016);
+    CHECK(std::fabs(w->spring_opacity.value() - 1.0) < 0.01);
+    CHECK(std::fabs(w->spring_scale.value() - 1.0) < 0.01);
+    CHECK(std::fabs(w->spring_x.value() - 180.0) < 1.0);
+    CHECK(std::fabs(w->spring_y.value() - 60.0) < 1.0);
+    return true;
+}
+
+bool test_surface_backdrop_analysis() {
+    using namespace finn::comp;
+
+    // 1. Fully opaque app (e.g. Prism Launcher): never gets behind-window blur
+    const auto opaque = analyze_surface_backdrop(800, 600, [](int, int) noexcept -> std::uint8_t {
+        return 255;
+    });
+    CHECK(opaque.analyzed && !opaque.wants_blur);
+
+    // 2. Opaque app with 16px transparent CSD shadow margin: still no behind-window blur
+    const auto opaque_csd = analyze_surface_backdrop(800, 600, [](int x, int y) noexcept -> std::uint8_t {
+        const bool in_body = (x >= 16 && x < 784 && y >= 16 && y < 584);
+        return in_body ? 255 : 24;
+    });
+    CHECK(opaque_csd.analyzed && !opaque_csd.wants_blur);
+    CHECK(opaque_csd.inset_left == 16 && opaque_csd.inset_right == 16);
+    CHECK(opaque_csd.inset_top == 16 && opaque_csd.inset_bottom == 16);
+
+    // 3. Translucent FinnOS glass-sidebar window at 2x HiDPI (corner radius = 24px)
+    const auto glass_2x = analyze_surface_backdrop(1600, 1080, [](int x, int y) noexcept -> std::uint8_t {
+        const double r = 24.0;
+        auto outside_corner = [&](double cx, double cy) {
+            const double dx = (x + 0.5) - cx;
+            const double dy = (y + 0.5) - cy;
+            return (dx * dx + dy * dy) > r * r;
+        };
+        if (x < r && y < r && outside_corner(r, r)) return 0;
+        if (x >= 1600 - r && y < r && outside_corner(1600 - r, r)) return 0;
+        if (x < r && y >= 1080 - r && outside_corner(r, 1080 - r)) return 0;
+        if (x >= 1600 - r && y >= 1080 - r && outside_corner(1600 - r, 1080 - r)) return 0;
+        return (x < 500) ? 120 : 255;  // Translucent sidebar + opaque content
+    });
+    CHECK(glass_2x.analyzed && glass_2x.wants_blur);
+    CHECK(glass_2x.inset_left == 0 && glass_2x.inset_top == 0);
+    CHECK(glass_2x.corner_radius >= 23.0 && glass_2x.corner_radius <= 27.0);
+
+    // 4. Translucent window with 10px shadow margin + 16px rounded frame
+    const auto glass_shadow = analyze_surface_backdrop(800, 600, [](int x, int y) noexcept -> std::uint8_t {
+        if (x < 10 || x >= 790 || y < 10 || y >= 590) return 20;
+        const int lx = x - 10;
+        const int ly = y - 10;
+        const double r = 16.0;
+        if (lx < r && ly < r) {
+            const double dx = (lx + 0.5) - r;
+            const double dy = (ly + 0.5) - r;
+            if (dx * dx + dy * dy > r * r) return 20;
+        }
+        return 140;
+    });
+    CHECK(glass_shadow.analyzed && glass_shadow.wants_blur);
+    CHECK(glass_shadow.inset_left == 10 && glass_shadow.inset_top == 10);
+    CHECK(glass_shadow.corner_radius >= 15.0 && glass_shadow.corner_radius <= 19.0);
+    return true;
+}
+
 }  // namespace
 
 int main() {
@@ -358,6 +512,8 @@ int main() {
     ok &= test_pointer_morph_and_loading_animation();
     ok &= test_raise_on_interaction();
     ok &= test_backdrop_crop_alignment();
+    ok &= test_maximize_restore_drag_unmaximize_and_resize();
+    ok &= test_surface_backdrop_analysis();
     if (!ok) return 1;
     std::puts("test_compositor: ok");
     return 0;

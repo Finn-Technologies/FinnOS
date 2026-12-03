@@ -7,6 +7,24 @@ Item {
     property bool shown: false
     property string activeCategory: ""
     property string displayedCategory: ""
+    property string menuAppId: ""
+    property string menuAppName: ""
+    property real menuX: 0
+    property real menuY: 0
+
+    function openAppContextMenu(appId, appName, anchorItem) {
+        if (!appId || appId.length === 0) return
+        const pt = anchorItem.mapToItem(root, anchorItem.width * 0.5, anchorItem.height)
+        menuAppId = appId
+        menuAppName = appName || appId
+        menuX = Math.max(10, Math.min(root.width - 176 - 10, Math.round(pt.x - 88)))
+        menuY = Math.max(10, Math.min(root.height - 96 - 10, Math.round(pt.y + 4)))
+    }
+
+    function closeAppContextMenu() {
+        menuAppId = ""
+        menuAppName = ""
+    }
 
     readonly property int folderPageSize: 6
     readonly property color hoverClear: FinnTheme.withAlpha(FinnTheme.surfaceHover, 0.0)
@@ -91,6 +109,7 @@ Item {
     onShownChanged: {
         if (!shown) {
             activeCategory = ""
+            closeAppContextMenu()
         } else {
             root.forceActiveFocus()
         }
@@ -133,7 +152,10 @@ Item {
         backdropBlur: !ShellCorona.waylandSession
 
         // Consume clicks inside popover so backdrop doesn't close it
-        MouseArea { anchors.fill: parent }
+        MouseArea {
+            anchors.fill: parent
+            onClicked: root.closeAppContextMenu()
+        }
 
         // Main content area (height 410px above 50px footer)
         Item {
@@ -208,8 +230,16 @@ Item {
                             id: favMa
                             anchors.fill: parent
                             hoverEnabled: true
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: ShellCorona.launchApp(modelData.appId)
+                            onClicked: function(mouse) {
+                                if (mouse.button === Qt.RightButton) {
+                                    root.openAppContextMenu(modelData.appId, modelData.name, parent)
+                                } else {
+                                    root.closeAppContextMenu()
+                                    ShellCorona.launchApp(modelData.appId)
+                                }
+                            }
                         }
                     }
                 }
@@ -546,8 +576,16 @@ Item {
                                             id: catAppMa
                                             anchors.fill: parent
                                             hoverEnabled: true
+                                            acceptedButtons: Qt.LeftButton | Qt.RightButton
                                             cursorShape: Qt.PointingHandCursor
-                                            onClicked: ShellCorona.launchApp(modelData.appId)
+                                            onClicked: function(mouse) {
+                                                if (mouse.button === Qt.RightButton) {
+                                                    root.openAppContextMenu(modelData.appId, modelData.name, parent)
+                                                } else {
+                                                    root.closeAppContextMenu()
+                                                    ShellCorona.launchApp(modelData.appId)
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -676,20 +714,34 @@ Item {
                             id: recMa
                             anchors.fill: parent
                             hoverEnabled: true
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: ShellCorona.launchApp(modelData.appId)
+                            onClicked: function(mouse) {
+                                if (mouse.button === Qt.RightButton) {
+                                    root.openAppContextMenu(modelData.appId, modelData.name, parent)
+                                } else {
+                                    root.closeAppContextMenu()
+                                    ShellCorona.launchApp(modelData.appId)
+                                }
+                            }
                         }
                     }
                 }
             }
         }
 
-        // ---- Exact 50px Frosted Footer Bar (Figma 4:219: Avatar + Name | Restart, Power — zero divider line) ----
-        Rectangle {
+        // ---- Exact 50px Frosted Footer Bar with rounded bottom corners matching panel ----
+        FinnSquircle {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             height: 50
+            topLeftRadius: 0
+            topRightRadius: 0
+            bottomLeftRadius: FinnTheme.radiusLg
+            bottomRightRadius: FinnTheme.radiusLg
+            borderWidth: 0
+            specularRim: false
             color: FinnTheme.glassFooter
 
             Row {
@@ -733,6 +785,114 @@ Item {
                     iconSize: 22
                     dangerHover: true
                     onClicked: ShellCorona.powerOff()
+                }
+            }
+        }
+
+        // Right-click app context menu (Open / Pin or Unpin from Dock)
+        FinnGlassPanel {
+            visible: opacity > 0.01
+            opacity: root.menuAppId.length > 0 ? 1.0 : 0.0
+            transform: Translate {
+                y: (FinnTheme.reducedMotion || root.menuAppId.length > 0) ? 0 : 4
+                Behavior on y {
+                    enabled: !FinnTheme.reducedMotion
+                    NumberAnimation {
+                        duration: root.menuAppId.length > 0 ? FinnTheme.motionNote : FinnTheme.motionSurfaceClose
+                        easing.type: root.menuAppId.length > 0 ? Easing.OutCubic : Easing.InCubic
+                    }
+                }
+            }
+            Behavior on opacity {
+                enabled: !FinnTheme.reducedMotion
+                NumberAnimation {
+                    duration: root.menuAppId.length > 0 ? FinnTheme.motionNote : FinnTheme.motionSurfaceClose
+                    easing.type: root.menuAppId.length > 0 ? Easing.OutCubic : Easing.InCubic
+                }
+            }
+            x: root.menuX
+            y: root.menuY
+            width: 176
+            height: startCtxCol.implicitHeight + 12
+            radius: FinnTheme.radiusMd
+            fillColor: FinnTheme.dark ? "#EC151A26" : "#F6FFFFFF"
+            borderColor: FinnTheme.hair
+            borderWidth: 0.75
+            shadow: false
+            z: 40
+
+            MouseArea { anchors.fill: parent }
+
+            Column {
+                id: startCtxCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: 6
+                spacing: 2
+
+                Item {
+                    width: parent.width
+                    height: 28
+                    FinnSquircle {
+                        anchors.fill: parent
+                        radius: 6
+                        borderWidth: 0
+                        color: startOpenMa.containsMouse ? FinnTheme.surfaceHover : "transparent"
+                    }
+                    Text {
+                        anchors.left: parent.left
+                        anchors.leftMargin: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "Open " + root.menuAppName
+                        color: FinnTheme.ink
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 12
+                        elide: Text.ElideRight
+                        width: parent.width - 16
+                    }
+                    MouseArea {
+                        id: startOpenMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            const id = root.menuAppId
+                            root.closeAppContextMenu()
+                            ShellCorona.launchApp(id)
+                        }
+                    }
+                }
+
+                Item {
+                    width: parent.width
+                    height: 28
+                    FinnSquircle {
+                        anchors.fill: parent
+                        radius: 6
+                        borderWidth: 0
+                        color: startPinMa.containsMouse ? FinnTheme.surfaceHover : "transparent"
+                    }
+                    Text {
+                        anchors.left: parent.left
+                        anchors.leftMargin: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: ShellCorona.isAppPinned(root.menuAppId) ? "Unpin from Dock" : "Pin to Dock"
+                        color: FinnTheme.ink
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 12
+                    }
+                    MouseArea {
+                        id: startPinMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            const id = root.menuAppId
+                            root.closeAppContextMenu()
+                            ShellCorona.togglePinApp(id)
+                        }
+                    }
                 }
             }
         }

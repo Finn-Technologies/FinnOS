@@ -225,6 +225,11 @@ alsa-lib
 libdrm
 seatd
 python
+git
+curl
+procps-ng
+file
+base-devel
 EOF
 
   # The hardware set is the difference between a medium that draws on the
@@ -394,6 +399,8 @@ EOF
   say "checking the held-out files"
   [ -x "$HERE/../vm/finn-install.sh" ] || problem "vm/finn-install.sh is not executable"
   [ -f "$HERE/../vm/finn-chroot.sh" ] || problem "vm/finn-chroot.sh is missing"
+  [ -x "$ROOT/scripts/install-homebrew.sh" ] || problem "scripts/install-homebrew.sh is missing or not executable"
+  [ -f "$HERE/airootfs/etc/profile.d/homebrew.sh" ] || problem "base/airootfs/etc/profile.d/homebrew.sh is missing"
   [ -x "$ROOT/src/ota/finn-update" ] || problem "src/ota/finn-update is missing or not executable"
   [ -f "$ROOT/src/ota/finn_ota/__init__.py" ] || problem "src/ota/finn_ota/__init__.py is missing"
   [ -f "$ROOT/ota/grub-ab.cfg" ] || problem "ota/grub-ab.cfg is missing"
@@ -511,7 +518,7 @@ stage_live_recovery() {
   install -m644 "$ROOT"/assets/fonts/FixelDisplay/*.otf "$dest/usr/share/fonts/OTF/"
   install -m644 "$ROOT"/assets/icons/shell/*.svg "$ROOT"/assets/icons/apps/*.svg \
                 "$dest/usr/share/finn/icons/"
-  install -m644 "$ROOT"/assets/wallpaper/default.webp "$ROOT"/assets/wallpaper/setup.webp \
+  install -m644 "$ROOT"/assets/wallpaper/default.webp \
                 "$dest/usr/share/finn/wallpaper/"
 }
 
@@ -528,6 +535,29 @@ stage_ota_trust_key() {
   install -d -m 0755 "$dest/etc/finn/ota"
   install -m 0644 "$key" "$dest/etc/finn/ota/pubkey.pem"
   say "OTA: pinned $(basename "$key") as /etc/finn/ota/pubkey.pem"
+}
+
+# Stage Homebrew at its canonical Linux prefix (/home/linuxbrew/.linuxbrew)
+# inside the live ISO root so offline installs boot with Homebrew ready out of
+# the box. Set FINN_SKIP_HOMEBREW=1 to omit it (e.g. host profile tests) or
+# FINN_REQUIRE_HOMEBREW=1 in release CI to fail if staging cannot complete.
+stage_homebrew() {
+  local dest="$1"
+  if [ "${FINN_SKIP_HOMEBREW:-0}" = 1 ]; then
+    say "Homebrew: skipped (FINN_SKIP_HOMEBREW=1)"
+    return 0
+  fi
+  if [ ! -x "$ROOT/scripts/install-homebrew.sh" ]; then
+    if [ "${FINN_REQUIRE_HOMEBREW:-0}" = 1 ]; then
+      die "FINN_REQUIRE_HOMEBREW=1 but scripts/install-homebrew.sh is missing"
+    fi
+    return 0
+  fi
+  local extra_args=()
+  if [ "${FINN_REQUIRE_HOMEBREW:-0}" = 1 ]; then
+    extra_args+=(--require)
+  fi
+  "$ROOT/scripts/install-homebrew.sh" --dest "$dest" --arch "$ARCH" "${extra_args[@]}"
 }
 
 # The boot menus live under boot/ so that the three of them sit together;
@@ -601,10 +631,12 @@ build_native() {
   stage_sources "$profile/airootfs/opt/finnos"
   stage_ota_trust_key "$profile/airootfs"
   stage_live_recovery "$profile/airootfs"
+  stage_homebrew "$profile/airootfs"
   # mkarchiso copies profile/airootfs with --no-preserve=mode, resetting
   # permissions to 0644 unless listed in profiledef.sh's file_permissions.
-  # Register every staged executable in /usr/local/{bin,libexec} so prebuilt
-  # FinnOS binaries keep 0755 inside airootfs.sfs.
+  # Register every staged executable in /usr/local/{bin,libexec} and
+  # /home/linuxbrew/.linuxbrew so prebuilt FinnOS binaries and Homebrew keep
+  # 0755 inside airootfs.sfs.
   local bindir binpath relpath
   for bindir in usr/local/bin usr/local/libexec; do
     [ -d "$profile/airootfs/$bindir" ] || continue
@@ -615,6 +647,17 @@ build_native() {
         printf 'file_permissions["%s"]="0:0:755"\n' "$relpath" >> "$profile/profiledef.sh"
     done
   done
+  if [ -d "$profile/airootfs/home/linuxbrew/.linuxbrew" ]; then
+    local brew_files
+    brew_files="$(mktemp "${TMPDIR:-/tmp}/mkfinniso-brew.XXXXXX")"
+    find "$profile/airootfs/home/linuxbrew/.linuxbrew" -type f -perm -0100 -print0 >"$brew_files"
+    while IFS= read -r -d '' binpath; do
+      relpath="${binpath#"$profile/airootfs"}"
+      grep -qF "[\"$relpath\"]=" "$profile/profiledef.sh" ||
+        printf 'file_permissions["%s"]="0:0:755"\n' "$relpath" >> "$profile/profiledef.sh"
+    done <"$brew_files"
+    rm -f "$brew_files"
+  fi
 
   mkdir -p "$WORK/out"
   say "running mkarchiso"
@@ -663,6 +706,7 @@ build_assemble() {
   cp -a "$HERE/airootfs/." "$live/"
   stage_sources "$live/opt/finnos"
   stage_ota_trust_key "$live"
+  stage_homebrew "$live"
   cp "$KERNEL" "$iso/finn/boot/$ARCH/vmlinuz-linux"
   cp "$INITRAMFS" "$iso/finn/boot/$ARCH/initramfs-linux.img"
 

@@ -45,6 +45,18 @@ Settings, Control Center, and CLI edits write `$HOME/.config/finn/settings` (`da
 
 `finn-shell` runs as a fullscreen transparent Wayland overlay and applies `QWindow::setMask()` to pass clicks outside the dock and open popovers through to apps. Check `journalctl --user -u finn-shell -n 50` and `/run/finn/state/blur-rects.tsv`.
 
+## `sudo` fails in Terminal or Settings ("no new privileges")
+
+`finn-session.service` omits `NoNewPrivileges=yes` so apps it spawns (`Terminal`, `Settings`) can escalate with `sudo`. On older installations (such as `0.0.1A`) where `finn-session.service` still carried `NoNewPrivileges=yes`, desktop apps inherit `NoNewPrivs=1` irreversibly.
+
+To recover or apply an OTA update from an affected installation, switch to the `tty2` rescue console (`Ctrl+Alt+F2`), log in as your administrator user (`getty@tty2` does not inherit `NoNewPrivs`), and run:
+
+```sh
+sudo finn-update --json apply && sudo reboot
+```
+
+If an administrator account in `wheel` cannot run `sudo`, verify `/etc/sudoers.d/10-wheel` contains `%wheel ALL=(ALL:ALL) ALL` (mode `0440`) and that the account has a password set (`passwd`).
+
 ## Screenshots fail
 
 `finn-capture` writes `/run/finn/state/capture-request` and waits for `finn-comp` to write the PNG + `.done` marker into `~/Pictures/Screenshots`. Ensure `/run/finn/state` is `0775 root:finn`. On setups with a `wlr-screencopy`-capable compositor, `vm/shot.sh` also uses `grim` with `WAYLAND_DISPLAY=/run/finn/wayland-0`.

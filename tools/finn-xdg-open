@@ -1,0 +1,21 @@
+#!/bin/sh
+# FinnOS xdg-open wrapper (/usr/local/bin/xdg-open):
+# Upstream /usr/bin/xdg-open falls back to text browsers when XDG_CURRENT_DESKTOP
+# is not GNOME/KDE/XFCE and DISPLAY is unset (Wayland). Route through finn-open
+# whenever the FinnOS session socket is available, falling back cleanly otherwise.
+set -e
+
+if [ $# -eq 0 ] || [ "$1" = "--help" ] || [ "$1" = "--version" ] || [ "$1" = "--manual" ]; then
+    exec /usr/bin/xdg-open "$@"
+fi
+
+RT_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+if [ -S "${RT_DIR}/finn/session.sock" ] && [ -x /usr/local/bin/finn-open ]; then
+    exec /usr/local/bin/finn-open "$@"
+fi
+
+if [ -x /usr/bin/gio ]; then
+    exec /usr/bin/gio open "$@"
+fi
+
+exec /usr/bin/xdg-open "$@"

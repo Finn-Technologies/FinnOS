@@ -3,6 +3,7 @@
 // truecolor SGR, alternate screen buffer, DECSTBM scroll regions, and
 // 2000-line scrollback across linuxfb, eglfs, Wayland, and offscreen.
 
+#include "finn/theme.hpp"
 #include "finn_terminal_widget.hpp"
 
 #include <QClipboard>
@@ -810,13 +811,13 @@ void FinnTerminalWidget::paintEvent(QPaintEvent*) {
 
     const QColor default_bg(0x12, 0x14, 0x1A);
     const QColor default_fg(0xEB, 0xEF, 0xF5);
-    const QColor cursor_col(0x00, 0x7B, 0xFF);
+    const QColor cursor_col = finn::ui::FinnThemeManager::instance().tokens().accent;
     p.fillRect(rect(), default_bg);
     p.setFont(font_);
 
     const int pad_x = 12;
-    const int pad_y = 10;
-    QFontMetrics fm(font_);
+    const int pad_y = 12;
+    const QFontMetrics fm(font_);
     const int ascent = fm.ascent();
 
     const int sb_size = alt_screen_ ? 0 : static_cast<int>(scrollback_.size());

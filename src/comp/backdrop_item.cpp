@@ -5,6 +5,7 @@
 #include "common/liquid_glass.hpp"
 #include "comp/core/backdrop_crop.hpp"
 #include "comp/server.hpp"
+#include "ui/finn/components.hpp"
 
 #include <QPainter>
 #include <QPainterPath>
@@ -18,13 +19,12 @@ namespace {
 QPainterPath rounded_backdrop_path(const QRectF& rect, qreal radius) {
     const qreal half_min = std::min(rect.width(), rect.height()) * 0.5;
     const qreal r = std::clamp(radius, 0.0, half_min);
-    QPainterPath p;
     if (r <= 0.5) {
+        QPainterPath p;
         p.addRect(rect);
-    } else {
-        p.addRoundedRect(rect, r, r);
+        return p;
     }
-    return p;
+    return finn::ui::finn_rounded_path(rect, r);
 }
 
 }  // namespace
@@ -66,7 +66,15 @@ void CompositorBackdropItem::setScreenY(qreal y) {
 
 void CompositorBackdropItem::setRadius(qreal r) {
     if (std::abs(radius_ - r) < 0.1) return;
+    const bool was_rounded = radius_ > 0.5;
     radius_ = r;
+    const bool is_rounded = radius_ > 0.5;
+    if (was_rounded != is_rounded && width() > 0.0 && height() > 0.0) {
+        const qreal scale = (window_id_ == 0 && is_rounded) ? 0.5 : 0.25;
+        setTextureSize(QSize(
+            std::max(2, static_cast<int>(std::lround(width() * scale))),
+            std::max(2, static_cast<int>(std::lround(height() * scale)))));
+    }
     update();
     emit changed();
 }
@@ -74,6 +82,21 @@ void CompositorBackdropItem::setRadius(qreal r) {
 void CompositorBackdropItem::setBackdropVersion(int v) {
     if (backdrop_version_ == v) return;
     backdrop_version_ = v;
+    if (isVisible() && width() > 0.0 && height() > 0.0) {
+        update();
+    }
+    emit changed();
+}
+
+void CompositorBackdropItem::setCornerMaskOnly(bool on) {
+    if (corner_mask_only_ == on) return;
+    corner_mask_only_ = on;
+    if (width() > 0.0 && height() > 0.0) {
+        const qreal scale = (corner_mask_only_ || (window_id_ == 0 && radius_ > 0.5)) ? 0.5 : 0.25;
+        setTextureSize(QSize(
+            std::max(2, static_cast<int>(std::lround(width() * scale))),
+            std::max(2, static_cast<int>(std::lround(height() * scale)))));
+    }
     update();
     emit changed();
 }
@@ -82,11 +105,16 @@ void CompositorBackdropItem::geometryChange(const QRectF& newGeometry,
                                             const QRectF& oldGeometry) {
     QQuickPaintedItem::geometryChange(newGeometry, oldGeometry);
     if (newGeometry.size() != oldGeometry.size()) {
-        // Backing a frosted blur at half resolution cuts CPU rasterization and
-        // GPU texture upload bandwidth by 4x with zero visible softness loss.
-        const int tw = std::max(2, static_cast<int>(std::lround(newGeometry.width() * 0.5)));
-        const int th = std::max(2, static_cast<int>(std::lround(newGeometry.height() * 0.5)));
-        setTextureSize(QSize(tw, th));
+        // Match texture resolution to the quarter-res blur for square bars and
+        // app windows (4x fewer pixels to rasterize and upload); keep half-res
+        // only on rounded shell pills so their curved edges stay crisp.
+        const qreal scale = (corner_mask_only_ || (window_id_ == 0 && radius_ > 0.5)) ? 0.5 : 0.25;
+        const int tw = std::max(2, static_cast<int>(std::lround(newGeometry.width() * scale)));
+        const int th = std::max(2, static_cast<int>(std::lround(newGeometry.height() * scale)));
+        const QSize next_tex(tw, th);
+        if (textureSize() != next_tex) {
+            setTextureSize(next_tex);
+        }
         update();
     }
 }
@@ -105,7 +133,15 @@ void CompositorBackdropItem::paint(QPainter* p) {
     p->setRenderHint(QPainter::Antialiasing, true);
     p->setRenderHint(QPainter::SmoothPixmapTransform, true);
     const QRectF body(0.0, 0.0, w, h);
-    const QPainterPath outer_path = rounded_backdrop_path(body, radius_);
+    if (cached_path_w_ != w || cached_path_h_ != h || std::abs(cached_path_r_ - radius_) > 0.05) {
+        cached_path_ = rounded_backdrop_path(body, radius_);
+        QPainterPath sp;
+        sp.addRect(body);
+        cached_spandrel_path_ = (radius_ > 0.5) ? sp.subtracted(cached_path_) : QPainterPath();
+        cached_path_w_ = w;
+        cached_path_h_ = h;
+        cached_path_r_ = radius_;
+    }
     // The sample is quarter resolution and starts on whole sampled pixels: draw
     // it back at exactly four screen pixels per sampled pixel, offset by the
     // fraction between that grid and this item's own position. Stretching it to
@@ -118,20 +154,28 @@ void CompositorBackdropItem::paint(QPainter* p) {
                          backdrop_sample_extent(blur.height()));
     const QRectF blur_src(0.0, 0.0, blur.width(), blur.height());
 
+    if (corner_mask_only_) {
+        if (radius_ <= 0.5) return;
+        p->save();
+        p->setClipPath(cached_spandrel_path_);
+        p->drawImage(sampled, blur, blur_src);
+        p->restore();
+        return;
+    }
+
     // Draw the pre-blurred backdrop directly for large app windows; keep
-    // quarter-res SDF liquid-glass refraction only on compact shell pills so
-    // integrated GPUs and dual-core CPUs stay at full 60 fps.
+    // quarter-res SDF liquid-glass refraction on compact shell pills & popovers
+    // using our zero-allocation fixed-point Liquid Glass kernel.
     const bool use_liquid_glass = (window_id_ == 0 && w * h <= 420.0 * 140.0);
     p->save();
-    p->setClipPath(outer_path);
+    p->setClipPath(cached_path_);
     if (use_liquid_glass) {
         const int rw = std::max(2, static_cast<int>(std::lround(w * 0.35)));
         const int rh = std::max(2, static_cast<int>(std::lround(h * 0.35)));
-        const QImage refracted = finn::glass::render_liquid_glass(
-            blur, QRectF(0.0, 0.0, blur.width(), blur.height()),
-            rw, rh, radius_ * 0.35, srv->darkTheme());
-        if (!refracted.isNull()) {
-            p->drawImage(sampled, refracted);
+        if (finn::glass::render_liquid_glass_into(
+                refracted_buf_, blur, QRectF(0.0, 0.0, blur.width(), blur.height()),
+                rw, rh, radius_ * 0.35, srv->darkTheme())) {
+            p->drawImage(sampled, refracted_buf_);
         } else {
             p->drawImage(sampled, blur, blur_src);
         }

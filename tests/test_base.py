@@ -2,7 +2,10 @@
 
 import os
 import re
+import stat
 import struct
+import subprocess
+import tempfile
 import unittest
 
 
@@ -308,6 +311,44 @@ class BaseImageTest(unittest.TestCase):
         self.assertIn("findmnt -o TARGET,SOURCE,FSTYPE /mnt\n", script)
         self.assertIn("findmnt -o TARGET,SOURCE,FSTYPE /mnt/boot", script)
 
+    def test_app_launcher_units_do_not_set_no_new_privileges(self):
+        """finn-session launches every desktop app via posix_spawnp. Because
+        PR_SET_NO_NEW_PRIVS is inherited and irreversible, setting
+        NoNewPrivileges=yes on finn-session.service breaks sudo in Terminal,
+        Settings Update, and Settings User Management."""
+        with open(os.path.join(ROOT, "src", "session", "main.cpp"), encoding="utf-8") as f:
+            session_src = f.read()
+        self.assertIn("posix_spawnp", session_src)
+
+        for unit in ("finn-session.service", "finn-shell.service"):
+            for rel in (
+                os.path.join("base", unit),
+                os.path.join("base", "airootfs", "etc", "systemd", "system", unit),
+            ):
+                with open(os.path.join(ROOT, rel), encoding="utf-8") as f:
+                    text = f.read()
+                self.assertNotIn("NoNewPrivileges=yes", text, rel)
+                self.assertIn("NoNewPrivileges is omitted", text, rel)
+
+    def test_all_base_service_units_match_airootfs_copies(self):
+        """Every systemd unit shipped in base/ must stay byte-identical to its
+        mirror in base/airootfs/etc/systemd/system/."""
+        base_dir = os.path.join(ROOT, "base")
+        airootfs_units = os.path.join(base_dir, "airootfs", "etc", "systemd", "system")
+        checked = 0
+        for name in sorted(os.listdir(base_dir)):
+            if not name.startswith("finn-") or not (name.endswith(".service") or name.endswith(".timer")):
+                continue
+            with open(os.path.join(base_dir, name), encoding="utf-8") as f:
+                top = f.read()
+            mirror_path = os.path.join(airootfs_units, name)
+            self.assertTrue(os.path.isfile(mirror_path), mirror_path)
+            with open(mirror_path, encoding="utf-8") as f:
+                mirror = f.read()
+            self.assertEqual(top, mirror, f"unit drift in {name}")
+            checked += 1
+        self.assertGreaterEqual(checked, 8)
+
     def test_the_catalogue_has_no_first_party_app_without_a_view(self):
         """A native entry is an app the shell draws. An entry whose view and
         launcher do not exist can only be shown as unavailable, so it does
@@ -347,6 +388,134 @@ class BaseImageTest(unittest.TestCase):
                 "flourish",
             },
         )
+
+    def test_homebrew_prerequisites_profile_and_session_env_are_wired(self):
+        """Homebrew is preinstalled at /home/linuxbrew/.linuxbrew on both x86_64
+        and aarch64, exposed to shells and desktop apps, and kept out of root's PATH."""
+        for architecture in ("x86_64", "aarch64"):
+            manifest = os.path.join(ROOT, "base", "packages." + architecture)
+            with open(manifest, "r", encoding="utf-8") as handle:
+                packages = {
+                    line.strip()
+                    for line in handle
+                    if line.strip() and not line.lstrip().startswith("#")
+                }
+            with self.subTest(architecture=architecture):
+                self.assertTrue(
+                    {"base-devel", "curl", "git", "procps-ng", "file"}.issubset(packages)
+                )
+
+        profile = os.path.join(ROOT, "base", "airootfs", "etc", "profile.d", "homebrew.sh")
+        self.assertTrue(os.path.isfile(profile))
+        with open(profile, "r", encoding="utf-8") as handle:
+            profile_text = handle.read()
+        self.assertIn('[ "$(id -u)" -ne 0 ]', profile_text)
+        self.assertIn("/home/linuxbrew/.linuxbrew/bin/brew", profile_text)
+        self.assertIn("brew shellenv bash", profile_text)
+        self.assertIn("brew shellenv zsh", profile_text)
+        self.assertIn("brew shellenv sh", profile_text)
+
+        for rel in (
+            os.path.join("base", "finn-session.service"),
+            os.path.join("base", "airootfs", "etc", "systemd", "system", "finn-session.service"),
+        ):
+            with open(os.path.join(ROOT, rel), "r", encoding="utf-8") as handle:
+                unit_text = handle.read()
+            self.assertIn("HOMEBREW_PREFIX=/home/linuxbrew/.linuxbrew", unit_text, rel)
+            self.assertIn("/home/linuxbrew/.linuxbrew/bin", unit_text, rel)
+            self.assertIn("XDG_DATA_DIRS=/home/linuxbrew/.linuxbrew/share:", unit_text, rel)
+
+        with open(os.path.join(ROOT, "src", "compat", "desktop_entry.cpp"), "r", encoding="utf-8") as handle:
+            desktop_cpp = handle.read()
+        self.assertIn("finn::kHomebrewDesktopDir", desktop_cpp)
+        self.assertIn("/home/linuxbrew/.linuxbrew/share/icons/hicolor/scalable/apps", desktop_cpp)
+
+        with open(os.path.join(ROOT, "src", "shell", "core", "shell_corona.cpp"), "r", encoding="utf-8") as handle:
+            corona_cpp = handle.read()
+        self.assertIn("finn::kHomebrewDesktopDir", corona_cpp)
+
+        helper = os.path.join(ROOT, "scripts", "install-homebrew.sh")
+        self.assertTrue(os.path.isfile(helper))
+        self.assertTrue(os.stat(helper).st_mode & stat.S_IXUSR)
+        syntax = subprocess.run(
+            ["bash", "-n", helper],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(syntax.returncode, 0, syntax.stderr)
+
+        for rel in (
+            os.path.join("base", "mkfinniso"),
+            os.path.join("base", "setup.sh"),
+            os.path.join("vm", "finn-chroot.sh"),
+            os.path.join("vm", "deploy.sh"),
+            os.path.join(".github", "workflows", "iso.yml"),
+        ):
+            with open(os.path.join(ROOT, rel), "r", encoding="utf-8") as handle:
+                text = handle.read()
+            self.assertIn("install-homebrew.sh", text, rel)
+
+    def test_install_homebrew_helper_stages_prefix_and_shell_idempotently(self):
+        """scripts/install-homebrew.sh stages Homebrew from a local source without
+        network, wires /etc/profile.d and /etc/bash.bashrc idempotently, and
+        fails honestly under --offline --require when Homebrew is absent."""
+        helper = os.path.join(ROOT, "scripts", "install-homebrew.sh")
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_src = os.path.join(tmp, "fake-brew-repo")
+            os.makedirs(os.path.join(fake_src, "bin"), exist_ok=True)
+            os.makedirs(os.path.join(fake_src, "Library", "Homebrew"), exist_ok=True)
+            with open(os.path.join(fake_src, "bin", "brew"), "w", encoding="utf-8") as handle:
+                handle.write("#!/bin/sh\necho 'Homebrew 4.x (fake)'\n")
+            with open(os.path.join(fake_src, "Library", "Homebrew", "brew.sh"), "w", encoding="utf-8") as handle:
+                handle.write("#!/bin/bash\nexit 0\n")
+
+            dest = os.path.join(tmp, "rootfs")
+            os.makedirs(os.path.join(dest, "etc"), exist_ok=True)
+            bashrc = os.path.join(dest, "etc", "bash.bashrc")
+            with open(bashrc, "w", encoding="utf-8") as handle:
+                handle.write("# existing bashrc\n")
+
+            env = os.environ.copy()
+            env["FINN_HOMEBREW_SRC"] = fake_src
+            for run_idx in range(2):
+                res = subprocess.run(
+                    [helper, "--dest", dest, "--arch", "x86_64", "--skip-ruby"],
+                    env=env,
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                )
+                self.assertEqual(res.returncode, 0, f"run {run_idx}: {res.stdout}\n{res.stderr}")
+
+            brew_link = os.path.join(dest, "home", "linuxbrew", ".linuxbrew", "bin", "brew")
+            brew_real = os.path.join(dest, "home", "linuxbrew", ".linuxbrew", "Homebrew", "bin", "brew")
+            self.assertTrue(os.path.islink(brew_link))
+            self.assertEqual(os.readlink(brew_link), "../Homebrew/bin/brew")
+            self.assertTrue(os.stat(brew_real).st_mode & stat.S_IXUSR)
+            for subdir in ("Cellar", "Caskroom", "opt", "var/homebrew/linked"):
+                self.assertTrue(
+                    os.path.isdir(os.path.join(dest, "home", "linuxbrew", ".linuxbrew", subdir)),
+                    subdir,
+                )
+            self.assertTrue(os.path.isfile(os.path.join(dest, "etc", "profile.d", "homebrew.sh")))
+            with open(bashrc, "r", encoding="utf-8") as handle:
+                bashrc_text = handle.read()
+            self.assertEqual(bashrc_text.count("/etc/profile.d/homebrew.sh"), 2)
+
+            # Offline --require must refuse an empty destination honestly.
+            empty_dest = os.path.join(tmp, "empty-rootfs")
+            os.makedirs(empty_dest, exist_ok=True)
+            offline_env = {k: v for k, v in os.environ.items() if k != "FINN_HOMEBREW_SRC"}
+            missing = subprocess.run(
+                [helper, "--dest", empty_dest, "--arch", "aarch64", "--offline", "--require"],
+                env=offline_env,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn("not present", missing.stderr)
 
 
 class BootChainTest(unittest.TestCase):

@@ -3,6 +3,7 @@
 
 #include "shell/dock_rule.hpp"
 
+#include <cmath>
 #include <cstdio>
 #include <vector>
 
@@ -32,44 +33,61 @@ bool test_empty_and_distant_windows() {
     CHECK(!taskbar_docked(none, 832));
 
     // A normal centered 800x500 window stops well above the taskbar.
-    const std::vector<DockWindowRect> windows{{166, 500, false}};
-    CHECK(!taskbar_docked(windows, 832));
+    const std::vector<DockWindowRect> windows{{240, 166, 800, 500, false}};
+    CHECK(!taskbar_docked(windows, 832, 283, 713));
 
     // Zero-height and minimized windows never count.
-    const std::vector<DockWindowRect> hidden{{700, 0, false}, {700, 132, true}};
-    CHECK(!taskbar_docked(hidden, 832));
+    const std::vector<DockWindowRect> hidden{
+        {300, 700, 500, 0, false},
+        {300, 700, 500, 132, true},
+    };
+    CHECK(!taskbar_docked(hidden, 832, 283, 713));
     return true;
 }
 
 bool test_touching_window_docks_the_taskbar() {
     const int screen_h = 832;
     const int dock_top = screen_h - kDockRestMarginPx - kDockHeightPx;  // 773
+    const int dock_x = 283;
+    const int dock_w = 713;
 
-    const std::vector<DockWindowRect> touching{{dock_top - 500, 500, false}};
-    CHECK(taskbar_docked(touching, screen_h));
+    const std::vector<DockWindowRect> touching{{300, dock_top - 500, 600, 500, false}};
+    CHECK(taskbar_docked(touching, screen_h, dock_x, dock_w));
 
     // A window dragged over the taskbar docks it as well.
-    const std::vector<DockWindowRect> overlapping{{dock_top - 300, 600, false}};
-    CHECK(taskbar_docked(overlapping, screen_h));
+    const std::vector<DockWindowRect> overlapping{{300, dock_top - 300, 600, 600, false}};
+    CHECK(taskbar_docked(overlapping, screen_h, dock_x, dock_w));
 
     // One pixel short is not a touch.
-    const std::vector<DockWindowRect> short_of_it{{dock_top - 500, 499, false}};
-    CHECK(!taskbar_docked(short_of_it, screen_h));
+    const std::vector<DockWindowRect> short_of_it{{300, dock_top - 500, 600, 499, false}};
+    CHECK(!taskbar_docked(short_of_it, screen_h, dock_x, dock_w));
+
+    // A window beside the resting pills (not overlapping horizontally) does not
+    // touch the taskbar, so it stays in floating pill mode.
+    const std::vector<DockWindowRect> left_of_pills{{0, dock_top - 100, dock_x, 200, false}};
+    CHECK(!taskbar_docked(left_of_pills, screen_h, dock_x, dock_w));
+    const std::vector<DockWindowRect> right_of_pills{{dock_x + dock_w, dock_top - 100, 250, 200, false}};
+    CHECK(!taskbar_docked(right_of_pills, screen_h, dock_x, dock_w));
+
+    // Overlapping by even one pixel horizontally while reaching dock_top docks it.
+    const std::vector<DockWindowRect> barely_touching_left{{0, dock_top - 100, dock_x + 1, 200, false}};
+    CHECK(taskbar_docked(barely_touching_left, screen_h, dock_x, dock_w));
 
     // A window fully below the display cannot keep the dock docked.
-    const std::vector<DockWindowRect> below{{screen_h + 10, 400, false}};
-    CHECK(!taskbar_docked(below, screen_h));
+    const std::vector<DockWindowRect> below{{300, screen_h + 10, 600, 400, false}};
+    CHECK(!taskbar_docked(below, screen_h, dock_x, dock_w));
     return true;
 }
 
 bool test_one_docked_window_is_enough() {
     const std::vector<DockWindowRect> windows{
-        {100, 200, false},   // far above
-        {773, 0, false},     // zero height
-        {900, 300, true},    // minimized
-        {700, 132, false},   // bottom edge 832
+        {300, 100, 500, 200, false},   // far above
+        {300, 773, 500, 0, false},     // zero height
+        {300, 900, 500, 300, true},    // minimized
+        {0, 700, 200, 132, false},     // bottom-left, does not touch pills
+        {300, 700, 500, 132, false},   // overlaps pills, bottom edge 832
     };
-    CHECK(taskbar_docked(windows, 832));
+    CHECK(taskbar_docked(windows, 832, 283, 713));
     return true;
 }
 
@@ -102,6 +120,111 @@ bool test_docked_bar_geometry() {
     return true;
 }
 
+bool test_liquid_transition_continuity() {
+    using finn::shell::DockAnimatedBar;
+    using finn::shell::dock_animated_bar;
+    using finn::shell::dock_animated_pill_span;
+    using finn::shell::kDockFuseProgress;
+    using finn::shell::kDockGapPx;
+    using finn::shell::kDockPillRadiusPx;
+
+    const int screen_w = 1472;
+    const int screen_h = 956;
+    const double ws[4] = {254.0, 130.0, 130.0, 154.0};
+    const int dock_total_w = 254 + 15 + 130 + 15 + 130 + 15 + 154;  // 713
+    const int dock_x = (screen_w - dock_total_w) / 2;               // 379
+    const double xs[4] = {
+        static_cast<double>(dock_x),
+        static_cast<double>(dock_x + 254 + kDockGapPx),
+        static_cast<double>(dock_x + 254 + kDockGapPx + 130 + kDockGapPx),
+        static_cast<double>(dock_x + 254 + kDockGapPx + 130 + kDockGapPx + 130 + kDockGapPx),
+    };
+
+    // Resting (p = 0): unfused, zero stretch, resting bar bounds.
+    const DockAnimatedBar rest = dock_animated_bar(screen_w, screen_h, dock_x, dock_total_w, 0.0);
+    CHECK(!rest.fused);
+    CHECK(std::abs(rest.merge_t) < 1e-9);
+    CHECK(std::abs(rest.expand_t) < 1e-9);
+    CHECK(std::abs(rest.x - dock_x) < 1e-9);
+    CHECK(std::abs(rest.width - dock_total_w) < 1e-9);
+    CHECK(std::abs(rest.y - (screen_h - 59)) < 1e-9);
+    CHECK(std::abs(rest.height - kDockHeightPx) < 1e-9);
+    CHECK(std::abs(rest.radius - kDockPillRadiusPx) < 1e-9);
+
+    // At the fuse point (p = kDockFuseProgress): all 4 pills meet edge-to-edge
+    // with zero overlap and match the fused capsule's exact bounds.
+    const DockAnimatedBar fuse =
+        dock_animated_bar(screen_w, screen_h, dock_x, dock_total_w, kDockFuseProgress);
+    CHECK(fuse.fused);
+    CHECK(std::abs(fuse.merge_t - 1.0) < 1e-9);
+    CHECK(std::abs(fuse.expand_t) < 1e-9);
+    double prev_right = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        double px = 0.0, pw = 0.0;
+        dock_animated_pill_span(i, xs[i], ws[i], fuse.merge_t, px, pw);
+        if (i == 0) {
+            CHECK(std::abs(px - fuse.x) < 1e-9);
+        } else {
+            CHECK(std::abs(px - prev_right) < 1e-9);
+        }
+        prev_right = px + pw;
+    }
+    CHECK(std::abs(prev_right - (fuse.x + fuse.width)) < 1e-9);
+
+    // Mid-expansion: strictly between resting capsule and full-width docked bar.
+    const DockAnimatedBar mid = dock_animated_bar(screen_w, screen_h, dock_x, dock_total_w, 0.71);
+    CHECK(mid.fused);
+    CHECK(mid.x > 0.0 && mid.x < dock_x);
+    CHECK(mid.width > dock_total_w && mid.width < screen_w);
+    CHECK(mid.y > screen_h - 59 && mid.y < screen_h - kDockBarHeightPx);
+    CHECK(mid.height > kDockHeightPx && mid.height < kDockBarHeightPx);
+    CHECK(mid.radius > 0.0 && mid.radius < kDockPillRadiusPx);
+
+    // Fully docked (p = 1): edge-to-edge, flush with bottom, sharp corners.
+    const DockAnimatedBar full = dock_animated_bar(screen_w, screen_h, dock_x, dock_total_w, 1.0);
+    CHECK(full.fused);
+    CHECK(std::abs(full.x) < 1e-9);
+    CHECK(std::abs(full.width - screen_w) < 1e-9);
+    CHECK(std::abs(full.y - (screen_h - kDockBarHeightPx)) < 1e-9);
+    CHECK(std::abs(full.height - kDockBarHeightPx) < 1e-9);
+    CHECK(std::abs(full.radius) < 1e-9);
+    return true;
+}
+
+bool test_left_only_dock_expansion() {
+    using finn::shell::dock_apps_pill_width;
+    using finn::shell::dock_layout_x;
+    using finn::shell::kDockAppsBaseWidthPx;
+    using finn::shell::kDockGapPx;
+
+    const int screen_w = 1472;
+    const int right_group_w = 130 + kDockGapPx + 130 + kDockGapPx + 154;  // 444
+
+    // Resting 6 pinned apps = 254px, centered on screen.
+    const int base_apps_w = dock_apps_pill_width(6, false);
+    CHECK(base_apps_w == kDockAppsBaseWidthPx);
+    const int base_dock_x = dock_layout_x(screen_w, base_apps_w, right_group_w);
+    const int base_nav_x = base_dock_x + base_apps_w + kDockGapPx;
+    CHECK(base_dock_x == (screen_w - (base_apps_w + kDockGapPx + right_group_w)) / 2);
+
+    // Opening 1, 2, or 4 unpinned apps expands appsPill strictly to the left:
+    // navPill, hwPill, and timePill keep the exact same X coordinate.
+    for (int extra : {1, 2, 4}) {
+        const int apps_w = dock_apps_pill_width(6 + extra, true);
+        CHECK(apps_w > base_apps_w);
+        const int dx = dock_layout_x(screen_w, apps_w, right_group_w);
+        const int nav_x = dx + apps_w + kDockGapPx;
+        CHECK(dx < base_dock_x);
+        CHECK(nav_x == base_nav_x);
+    }
+
+    // Unpinning down to 4 apps shrinks appsPill from the left while keeping right pills anchored.
+    const int small_apps_w = dock_apps_pill_width(4, false);
+    const int small_dx = dock_layout_x(screen_w, small_apps_w, right_group_w);
+    CHECK(small_dx + small_apps_w + kDockGapPx == base_nav_x);
+    return true;
+}
+
 }  // namespace
 
 int main() {
@@ -110,6 +233,8 @@ int main() {
     ok &= test_touching_window_docks_the_taskbar();
     ok &= test_one_docked_window_is_enough();
     ok &= test_docked_bar_geometry();
+    ok &= test_liquid_transition_continuity();
+    ok &= test_left_only_dock_expansion();
     if (!ok) return 1;
     std::puts("test_shell_dock: ok");
     return 0;

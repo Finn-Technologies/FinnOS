@@ -14,18 +14,18 @@ FinnCard {
     readonly property string effectiveSuffix: mutedSuffix.length > 0 ? mutedSuffix : secondaryValue
 
     implicitWidth: 258
-    implicitHeight: tvMode ? 96 : 70
+    implicitHeight: tvMode ? 96 : 72
     radius: FinnTheme.radiusSm
-    borderColor: FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.08) : "#0E000000"
+    borderColor: FinnTheme.hairSoft
     borderWidth: 0.5
 
     Column {
         anchors.fill: parent
         anchors.leftMargin: 12
         anchors.rightMargin: 12
-        anchors.topMargin: 10
-        anchors.bottomMargin: 10
-        spacing: root.tvMode ? 14 : 14
+        anchors.topMargin: 12
+        anchors.bottomMargin: 12
+        spacing: root.tvMode ? 16 : 12
 
         Row {
             width: parent.width
@@ -52,16 +52,20 @@ FinnCard {
         }
 
         Row {
+            id: valueRow
             spacing: 5
             width: parent.width
             clip: true
 
             Text {
+                id: primaryTxt
                 text: root.primaryValue
                 color: FinnTheme.ink
                 font.family: FinnTheme.fontFamily
                 font.pixelSize: root.tvMode ? 20 : 14
                 font.weight: Font.Normal
+                elide: Text.ElideRight
+                width: Math.min(implicitWidth, root.effectiveSuffix.length > 0 ? valueRow.width * 0.68 : valueRow.width)
             }
 
             Text {
@@ -72,7 +76,8 @@ FinnCard {
                 font.pixelSize: root.tvMode ? 16 : 14
                 font.weight: Font.Normal
                 elide: Text.ElideRight
-                anchors.baseline: parent.children[0].baseline
+                width: Math.max(0, valueRow.width - primaryTxt.width - 5)
+                anchors.baseline: primaryTxt.baseline
             }
         }
     }

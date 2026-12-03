@@ -12,6 +12,8 @@ Window {
     id: root
     width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 880
     height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 540
+    minimumWidth: (navItems.length > 0 && !isMobile && !isTv) ? 540 : 380
+    minimumHeight: (navItems.length > 0 && !isMobile && !isTv) ? 400 : 280
     visible: true
     color: "transparent"
     flags: Qt.Window | Qt.FramelessWindowHint
@@ -44,6 +46,7 @@ Window {
     readonly property bool isMobile: formFactor === "mobile"
     readonly property bool isTv: formFactor === "tv"
     readonly property bool isEdgeToEdge: isMobile || isTv || root.visibility === Window.Maximized || root.visibility === Window.FullScreen
+    readonly property bool compactSidebar: !isMobile && !isTv && (root.width < 700 || (isTablet && root.width < 840))
 
     function showToast(msg, sev) {
         toast.showToast(msg, sev || "info", 2800)
@@ -106,7 +109,13 @@ Window {
             anchors.left: parent.left
             width: root.isMobile
                 ? parent.width
-                : (root.isTablet && root.width < 840 ? 68 : (root.isTv ? 300 : (root.sidebarWidthOverride > 0 ? root.sidebarWidthOverride : 250)))
+                : (root.compactSidebar
+                    ? 64
+                    : (root.isTv
+                        ? 300
+                        : (root.sidebarWidthOverride > 0
+                            ? root.sidebarWidthOverride
+                            : (root.width < 820 ? 204 : 250))))
 
             Behavior on width {
                 enabled: !FinnTheme.reducedMotion
@@ -115,15 +124,15 @@ Window {
 
             Column {
                 anchors.fill: parent
-                anchors.leftMargin: (root.isTablet && root.width < 760) ? 8 : 12
-                anchors.rightMargin: (root.isTablet && root.width < 760) ? 8 : 12
-                anchors.topMargin: root.isTv ? 28 : 32
+                anchors.leftMargin: root.compactSidebar ? 8 : 12
+                anchors.rightMargin: root.compactSidebar ? 8 : 12
+                anchors.topMargin: root.isTv ? 28 : (root.compactSidebar ? 20 : 32)
                 anchors.bottomMargin: 12
                 spacing: 0
 
                 // App header title (Figma 71:172: x=12, y=32, 63x22, 16px Regular)
                 Text {
-                    visible: !(root.isTablet && root.width < 760)
+                    visible: !root.compactSidebar
                     text: root.appTitle
                     color: FinnTheme.ink
                     font.family: FinnTheme.fontFamily
@@ -134,14 +143,14 @@ Window {
                 }
 
                 Item {
-                    visible: !(root.isTablet && root.width < 760)
+                    visible: !root.compactSidebar
                     width: 1
                     height: 10
                 }
 
                 // Sidebar search field (Figma 71:167: x=12, y=64, 226x30 pill)
                 FinnSearchField {
-                    visible: root.showSidebarSearch && !(root.isTablet && root.width < 760)
+                    visible: root.showSidebarSearch && !root.compactSidebar
                     width: parent.width
                     height: root.isTv ? 44 : (root.isMobile ? 40 : 30)
                     fontSize: root.isTv ? 16 : 12
@@ -150,7 +159,7 @@ Window {
                 }
 
                 Item {
-                    visible: root.showSidebarSearch && !(root.isTablet && root.width < 760)
+                    visible: root.showSidebarSearch && !root.compactSidebar
                     width: 1
                     height: 20
                 }
@@ -185,7 +194,7 @@ Window {
 
                                 Text {
                                     visible: itemData.sectionLabel !== undefined &&
-                                             !(root.isTablet && root.width < 760) &&
+                                             !root.compactSidebar &&
                                              (index === 0 || root.navItems[index - 1].section !== itemData.section)
                                     text: itemData.sectionLabel || ""
                                     color: FinnTheme.mute
@@ -203,8 +212,10 @@ Window {
                                     badgeColor: itemData.badgeColor || FinnTheme.accent
                                     iconTint: itemData.iconTint !== undefined ? itemData.iconTint : "transparent"
                                     useBadgeCircle: itemData.badgeColor !== undefined
+                                    useAvatar: itemData.useAvatar === true
+                                    avatarColorId: itemData.avatarColorId || ""
                                     selected: root.activeNavId === itemData.id
-                                    compactRail: root.isTablet && root.width < 760
+                                    compactRail: root.compactSidebar
                                     tvMode: root.isTv
                                     onClicked: root.selectNav(itemData.id)
                                 }
@@ -257,11 +268,14 @@ Window {
                 anchors.right: parent.right
                 anchors.rightMargin: 6
                 z: 20
-                maximized: root.visibility === Window.Maximized
+                maximized: root.visibility === Window.Maximized || root.visibility === Window.FullScreen
                 onMinimizeRequested: root.showMinimized()
                 onMaximizeRequested: {
-                    if (root.visibility === Window.Maximized) root.showNormal()
-                    else root.showMaximized()
+                    if (root.visibility === Window.Maximized || root.visibility === Window.FullScreen) {
+                        root.showNormal()
+                    } else {
+                        root.showMaximized()
+                    }
                 }
                 onCloseRequested: root.close()
             }
@@ -348,10 +362,19 @@ Window {
                             spacing: 2
 
                             FinnIcon {
+                                visible: modelData.useAvatar !== true
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 name: modelData.icon || "info"
                                 size: 20
                                 tint: isSel ? FinnTheme.accent : FinnTheme.dim
+                            }
+
+                            FinnAvatar {
+                                visible: modelData.useAvatar === true
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                width: 20
+                                height: 20
+                                colorId: modelData.avatarColorId || ""
                             }
 
                             Text {
@@ -380,6 +403,108 @@ Window {
             anchors.bottom: mobileBottomBar.visible ? mobileBottomBar.top : parent.bottom
             anchors.bottomMargin: 16
             z: 50
+        }
+
+        // ---- Interactive 8-Direction Edge & Corner Resize Handles ----
+        // Sits above content (z: 15) and below floating window controls (z: 20)
+        // so every edge and corner shows directional resize pointers and resizes smoothly.
+        Item {
+            id: resizeHandles
+            anchors.fill: parent
+            z: 15
+            visible: !root.isEdgeToEdge && !root.isMobile && !root.isTv
+
+            readonly property int edgeThickness: 5
+            readonly property int cornerSize: 12
+
+            // Left edge
+            MouseArea {
+                anchors.left: parent.left
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.topMargin: resizeHandles.cornerSize
+                anchors.bottomMargin: resizeHandles.cornerSize
+                width: resizeHandles.edgeThickness
+                hoverEnabled: true
+                cursorShape: Qt.SizeHorCursor
+                onPressed: root.startSystemResize(Qt.LeftEdge)
+            }
+            // Right edge
+            MouseArea {
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.topMargin: resizeHandles.cornerSize
+                anchors.bottomMargin: resizeHandles.cornerSize
+                width: resizeHandles.edgeThickness
+                hoverEnabled: true
+                cursorShape: Qt.SizeHorCursor
+                onPressed: root.startSystemResize(Qt.RightEdge)
+            }
+            // Top edge
+            MouseArea {
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: resizeHandles.cornerSize
+                anchors.rightMargin: resizeHandles.cornerSize
+                height: resizeHandles.edgeThickness
+                hoverEnabled: true
+                cursorShape: Qt.SizeVerCursor
+                onPressed: root.startSystemResize(Qt.TopEdge)
+            }
+            // Bottom edge
+            MouseArea {
+                anchors.bottom: parent.bottom
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: resizeHandles.cornerSize
+                anchors.rightMargin: resizeHandles.cornerSize
+                height: resizeHandles.edgeThickness
+                hoverEnabled: true
+                cursorShape: Qt.SizeVerCursor
+                onPressed: root.startSystemResize(Qt.BottomEdge)
+            }
+            // Top-Left corner
+            MouseArea {
+                anchors.left: parent.left
+                anchors.top: parent.top
+                width: resizeHandles.cornerSize
+                height: resizeHandles.cornerSize
+                hoverEnabled: true
+                cursorShape: Qt.SizeFDiagCursor
+                onPressed: root.startSystemResize(Qt.TopEdge | Qt.LeftEdge)
+            }
+            // Top-Right corner
+            MouseArea {
+                anchors.right: parent.right
+                anchors.top: parent.top
+                width: resizeHandles.cornerSize
+                height: resizeHandles.cornerSize
+                hoverEnabled: true
+                cursorShape: Qt.SizeBDiagCursor
+                onPressed: root.startSystemResize(Qt.TopEdge | Qt.RightEdge)
+            }
+            // Bottom-Left corner
+            MouseArea {
+                anchors.left: parent.left
+                anchors.bottom: parent.bottom
+                width: resizeHandles.cornerSize
+                height: resizeHandles.cornerSize
+                hoverEnabled: true
+                cursorShape: Qt.SizeBDiagCursor
+                onPressed: root.startSystemResize(Qt.BottomEdge | Qt.LeftEdge)
+            }
+            // Bottom-Right corner
+            MouseArea {
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                width: resizeHandles.cornerSize
+                height: resizeHandles.cornerSize
+                hoverEnabled: true
+                cursorShape: Qt.SizeFDiagCursor
+                onPressed: root.startSystemResize(Qt.BottomEdge | Qt.RightEdge)
+            }
         }
     }
 }

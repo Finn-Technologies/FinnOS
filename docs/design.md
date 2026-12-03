@@ -30,8 +30,9 @@ OOBE frames are:
 - Docked taskbar: when a window reaches the resting dock, the glass unifies into
   one full-width bar `52 px` high, flush with the bottom display edge, with the
   `44 px` pill row centred inside it (a `4 px` inset above and below); the bar
-  and the row slide down together. The resting state keeps the four `44 px`
-  pills below.
+  and the row slide down together. Maximized and snapped windows end flush on
+  the docked bar's top border (`height - 52 px`, scaled on HiDPI outputs). The
+  resting state keeps the four `44 px` pills below.
 - Dock and status pills: `44 px` high, `12 px` radius (`0.6` smoothing in Figma),
   translucent `glass` surface (`#FFFFFF@70%` in Figma; tokenized `bone`/`glass`
   in `ui/_tokens.fui`), `32×32` (`r=8`) app tiles, `130 px` Home/Hardware pills,
@@ -59,11 +60,11 @@ single source compiled into `src/ui/generated_tokens.hpp`), documented in
 
 ## The desktop wallpaper
 
-`assets/wallpaper/default.webp` is the 4,096×2,304 image fill exported from the
-Figma **Desktop** frame (`2:285`) — the same artwork the Settings (`20:64`) and
-Control Center (`11:19`) frames use — and resized to 2560×1440. The old default
-was a purple-to-red gradient blob; it left no calm space for the dock or for
-window text. `assets/wallpaper/setup.webp` stays as the first-boot wallpaper.
+`assets/wallpaper/default.webp` is the sole pre-installed FinnOS wallpaper
+(`/usr/share/finn/wallpaper/default.webp`, 2,000×1,323 WebP). Users can switch
+the desktop and lock screen wallpapers live from Settings → Appearance and
+import or select any downloaded photo from `~/Downloads`, `~/Pictures`, or
+anywhere on disk.
 
 ## Recovery mode
 

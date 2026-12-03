@@ -7,23 +7,44 @@ Item {
     property string severity: "info" // info | success | warning | error
     property bool shown: false
 
-    implicitWidth: Math.min(420, row.implicitWidth + 28)
-    implicitHeight: 38
+    implicitWidth: Math.min(420, row.implicitWidth + 32)
+    implicitHeight: 40
     visible: opacity > 0.01
-    opacity: animSpring.value
-    transform: Translate { y: (1.0 - animSpring.value) * 14 }
-
-    FinnSpring {
-        id: animSpring
-        preset: "snappy"
+    opacity: shown ? 1.0 : 0.0
+    Behavior on opacity {
+        NumberAnimation {
+            duration: FinnTheme.reducedMotion ? 90 : (root.shown ? FinnTheme.motionNote : FinnTheme.motionSurfaceClose)
+            easing.type: root.shown ? Easing.OutCubic : Easing.InCubic
+        }
     }
-    Component.onCompleted: animSpring.snap(0.0)
-    onShownChanged: animSpring.target = shown ? 1.0 : 0.0
+    transform: Translate {
+        y: (FinnTheme.reducedMotion || root.shown) ? 0 : 10
+        Behavior on y {
+            enabled: !FinnTheme.reducedMotion
+            NumberAnimation {
+                duration: root.shown ? FinnTheme.motionNote : FinnTheme.motionSurfaceClose
+                easing.type: root.shown ? Easing.OutCubic : Easing.InCubic
+            }
+        }
+    }
+
+    HoverHandler {
+        id: toastHover
+        onHoveredChanged: {
+            if (hovered) {
+                hideTimer.stop()
+            } else if (root.shown) {
+                hideTimer.restart()
+            }
+        }
+    }
 
     Timer {
         id: hideTimer
         interval: 2800
-        onTriggered: root.shown = false
+        onTriggered: {
+            if (!toastHover.hovered) root.shown = false
+        }
     }
 
     function showToast(text, sev, durationMs) {

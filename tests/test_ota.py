@@ -893,6 +893,176 @@ class BootBackendsAndUnitsTest(unittest.TestCase):
                 "https://github.com/Finn-Technologies/FinnOS/releases/download/v0.3.0/finnos-0.3.0-x86_64.img.zst",
             )
 
+    def test_grub_menu_invariants_from_qemu(self):
+        from finn_ota.bootmenu import MENU_CFG
+
+        with open(os.path.join(ROOT, "ota", "grub-ab.cfg"), encoding="utf-8") as f:
+            grub_cfg = f.read()
+        self.assertEqual(grub_cfg, MENU_CFG)
+        self.assertIn("\nload_env\n", grub_cfg)
+        self.assertNotIn("load_env (", grub_cfg)
+        self.assertNotIn("load_env $prefix", grub_cfg)
+        self.assertNotIn("/boot/vmlinuz root=", grub_cfg)
+        self.assertIn("root=PARTLABEL=$finnos_root_slot", grub_cfg)
+        self.assertIn("finn.slot=$finnos_slot_letter", grub_cfg)
+
+        guard_idx = grub_cfg.index('if [ "$finn_show_slots" = "1" ]; then')
+        slot_a_idx = grub_cfg.index('menuentry "FinnOS (Slot A)"')
+        slot_b_idx = grub_cfg.index('menuentry "FinnOS (Slot B)"')
+        self.assertGreater(slot_a_idx, guard_idx)
+        self.assertGreater(slot_b_idx, guard_idx)
+
+    def test_auto_check_and_auto_download_and_shell_notification(self):
+        from finn_ota.backend import FakeBootBackend
+
+        def run_cli(cli_args: list[str]) -> tuple[int, dict]:
+            proc = subprocess.run(
+                [sys.executable, FINN_UPDATE, *cli_args],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            return proc.returncode, json.loads(proc.stdout)
+
+        with tempfile.TemporaryDirectory() as d:
+            seed, pub = ed25519.generate_keypair()
+            priv_pem = os.path.join(d, "priv.pem")
+            pub_pem = os.path.join(d, "pub.pem")
+            repo_dir = os.path.join(d, "repo")
+            state_dir = os.path.join(d, "state")
+            cfg_path = os.path.join(d, "ota.conf")
+            os.makedirs(state_dir, exist_ok=True)
+            os.makedirs(repo_dir, exist_ok=True)
+            with open(priv_pem, "w", encoding="utf-8") as f:
+                f.write(ed25519.encode_private_pem(seed))
+            with open(pub_pem, "w", encoding="utf-8") as f:
+                f.write(ed25519.encode_public_pem(pub))
+
+            img_v1 = os.path.join(d, "v1.img")
+            img_v2 = os.path.join(d, "v2.img")
+            with open(img_v1, "wb") as f:
+                f.write(b"V1_BASE" * 2048)
+            with open(img_v2, "wb") as f:
+                f.write(b"V2_NEXT" * 2048)
+
+            FakeBootBackend(state_dir, initial_version="0.2.0")
+
+            srv, _, base_url = _start_http_server(repo_dir)
+            try:
+                subprocess.run(
+                    [
+                        sys.executable,
+                        OTA_PUBLISH,
+                        "--version",
+                        "0.3.0",
+                        "--channel",
+                        "stable",
+                        "--arch",
+                        "x86_64",
+                        "--image",
+                        img_v2,
+                        "--key",
+                        priv_pem,
+                        "--base-url",
+                        base_url,
+                        "--out-dir",
+                        repo_dir,
+                    ],
+                    check=True,
+                    capture_output=True,
+                )
+                manifest_url = f"{base_url}/stable/x86_64/latest.json"
+
+                # auto_check=false skips background --auto check
+                with open(cfg_path, "w", encoding="utf-8") as f:
+                    f.write("auto_check=false\nauto_download=false\narch=x86_64\n")
+                rc, out = run_cli(
+                    [
+                        "--config", cfg_path,
+                        "--backend", "fake",
+                        "--state-dir", state_dir,
+                        "--pubkey", pub_pem,
+                        "check", "--auto", "--manifest-url", manifest_url, "--json",
+                    ]
+                )
+                self.assertEqual(rc, 0)
+                self.assertEqual(out["status"], "skipped")
+
+                # auto_check=true + auto_download=true pre-downloads verified artifact
+                with open(cfg_path, "w", encoding="utf-8") as f:
+                    f.write("auto_check=true\nauto_download=true\narch=x86_64\n")
+                rc, out = run_cli(
+                    [
+                        "--config", cfg_path,
+                        "--backend", "fake",
+                        "--state-dir", state_dir,
+                        "--pubkey", pub_pem,
+                        "check", "--auto", "--manifest-url", manifest_url, "--json",
+                    ]
+                )
+                self.assertEqual(rc, 0, out)
+                self.assertEqual(out["status"], "update_available")
+                self.assertTrue(out.get("auto_downloaded"))
+                self.assertTrue(os.path.isfile(out["download_path"]))
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+        with open(os.path.join(ROOT, "base", "finn-update-check.service"), encoding="utf-8") as f:
+            svc = f.read()
+        self.assertIn("finn-update check --auto", svc)
+
+        with open(os.path.join(ROOT, "src", "shell", "core", "shell_corona.cpp"), encoding="utf-8") as f:
+            corona = f.read()
+        self.assertIn("available_update", corona)
+        self.assertIn("FinnOS %1 Available", corona)
+
+    def test_single_slot_apply_refuses_with_policy_exit_code(self):
+        def run_cli(cli_args: list[str]) -> tuple[int, dict]:
+            proc = subprocess.run(
+                [sys.executable, FINN_UPDATE, *cli_args],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            return proc.returncode, json.loads(proc.stdout)
+
+        with tempfile.TemporaryDirectory() as d:
+            boot_dir = os.path.join(d, "boot")
+            os.makedirs(os.path.join(boot_dir, "grub"), exist_ok=True)
+            ver_file = os.path.join(d, "version")
+            with open(ver_file, "w", encoding="utf-8") as f:
+                f.write("0.0.1A\n")
+            state_dir = os.path.join(d, "state")
+            cfg_path = os.path.join(d, "ota.conf")
+            with open(cfg_path, "w", encoding="utf-8") as f:
+                f.write("arch=x86_64\n")
+            rc, st = run_cli(
+                [
+                    "--config", cfg_path,
+                    "--backend", "grub",
+                    "--boot-dir", boot_dir,
+                    "--state-dir", state_dir,
+                    "--version-file", ver_file,
+                    "status", "--json",
+                ]
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(st["layout"], "single")
+
+            rc_ap, ap_out = run_cli(
+                [
+                    "--config", cfg_path,
+                    "--backend", "grub",
+                    "--boot-dir", boot_dir,
+                    "--state-dir", state_dir,
+                    "--version-file", ver_file,
+                    "apply", "--json",
+                ]
+            )
+            self.assertEqual(rc_ap, 4)
+            self.assertEqual(ap_out["code"], "policy_refused")
+
 
 if __name__ == "__main__":
     unittest.main()

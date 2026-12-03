@@ -2,7 +2,7 @@
 Type=Application
 Name=Store Package Installer
 Comment=Install Flatpak (.flatpakref, .flatpak, .flatpakrepo) files in Store
-Exec=/usr/local/bin/finn-store --install %f
+Exec=/usr/local/bin/finn-open %u
 Icon=package
 NoDisplay=true
 Terminal=false

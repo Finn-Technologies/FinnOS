@@ -9,6 +9,8 @@ Item {
     property color badgeColor: FinnTheme.accent
     property color iconTint: "transparent"
     property bool useBadgeCircle: true
+    property bool useAvatar: false
+    property string avatarColorId: ""
     property bool selected: false
     property bool compactRail: false
     property bool tvMode: false
@@ -19,18 +21,25 @@ Item {
     implicitHeight: tvMode ? 52 : (compactRail ? 48 : 36)
     activeFocusOnTab: true
 
-    FinnSquircle {
+    FinnSpring {
+        id: pressSpring
+        preset: "snappy"
+    }
+    Component.onCompleted: pressSpring.snap(1.0)
+    scale: pressSpring.value
+
+    Rectangle {
         anchors.fill: parent
         radius: FinnTheme.radiusNav
-        borderColor: root.activeFocus ? FinnTheme.accent : "transparent"
-        borderWidth: root.activeFocus ? (root.tvMode ? 3.0 : 1.5) : 0
+        border.color: root.activeFocus ? FinnTheme.accent : "transparent"
+        border.width: root.activeFocus ? (root.tvMode ? 3.0 : 1.5) : 0
         color: root.selected
             ? FinnTheme.navSel
             : (ma.containsPress ? FinnTheme.surfacePressed : (ma.containsMouse ? FinnTheme.surfaceHover : "transparent"))
 
         Behavior on color {
             enabled: !FinnTheme.reducedMotion
-            ColorAnimation { duration: 110; easing.type: Easing.OutCubic }
+            ColorAnimation { duration: FinnTheme.motionHoverIn; easing.type: Easing.OutCubic }
         }
     }
 
@@ -59,19 +68,26 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
 
             Rectangle {
-                visible: root.useBadgeCircle
+                visible: !root.useAvatar && root.useBadgeCircle
                 anchors.fill: parent
                 radius: width / 2
                 color: root.badgeColor
             }
 
             FinnIcon {
+                visible: !root.useAvatar
                 anchors.centerIn: parent
                 name: root.iconName
                 size: root.useBadgeCircle ? (root.tvMode ? 20 : 16) : (root.tvMode ? 22 : 17)
                 tint: root.useBadgeCircle
-                    ? "#FFFFFF"
+                    ? FinnTheme.fill
                     : (root.iconTint.a > 0 ? root.iconTint : (root.selected ? FinnTheme.accent : FinnTheme.dim))
+            }
+
+            FinnAvatar {
+                visible: root.useAvatar
+                anchors.fill: parent
+                colorId: root.avatarColorId
             }
         }
 
@@ -93,6 +109,9 @@ Item {
         anchors.fill: parent
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
+        onPressed: { pressSpring.target = 0.98 }
+        onReleased: { pressSpring.target = 1.0 }
+        onCanceled: { pressSpring.target = 1.0 }
         onClicked: root.clicked()
     }
 

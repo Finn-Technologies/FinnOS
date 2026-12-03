@@ -94,6 +94,7 @@ class X86BootBuildTest(unittest.TestCase):
             env = os.environ.copy()
             env["PATH"] = tools + os.pathsep + env.get("PATH", "")
             env["FINN_CAPTURE"] = capture
+            env["FINN_SKIP_HOMEBREW"] = "1"
 
             for target_arch in ("x86_64", "aarch64"):
                 with self.subTest(target_arch=target_arch):
@@ -146,6 +147,87 @@ class X86BootBuildTest(unittest.TestCase):
                         )
                         self.assertIn("{}=matching-arch".format(entry), profile)
                     self.assertTrue(os.path.isfile(output))
+
+    def test_native_profile_stages_homebrew_and_registers_file_permissions(self):
+        """base/mkfinniso stages Homebrew into profile/airootfs and registers its
+        executables in profiledef.sh so mkarchiso preserves +x bits."""
+        with tempfile.TemporaryDirectory() as temp:
+            tools = os.path.join(temp, "tools")
+            os.makedirs(tools)
+            capture = os.path.join(temp, "brew-profile.txt")
+
+            fake_brew = os.path.join(temp, "fake-brew")
+            os.makedirs(os.path.join(fake_brew, "bin"), exist_ok=True)
+            os.makedirs(os.path.join(fake_brew, "Library", "Homebrew"), exist_ok=True)
+            with open(os.path.join(fake_brew, "bin", "brew"), "w", encoding="utf-8") as handle:
+                handle.write("#!/bin/sh\necho 'Homebrew 4.x (staged)'\n")
+            os.chmod(os.path.join(fake_brew, "bin", "brew"), 0o755)
+            with open(os.path.join(fake_brew, "Library", "Homebrew", "brew.sh"), "w", encoding="utf-8") as handle:
+                handle.write("#!/bin/bash\nexit 0\n")
+            os.chmod(os.path.join(fake_brew, "Library", "Homebrew", "brew.sh"), 0o755)
+
+            fake_id = os.path.join(tools, "id")
+            with open(fake_id, "w", encoding="utf-8") as handle:
+                handle.write(
+                    "#!/bin/sh\n"
+                    "if [ \"$1\" = \"-u\" ]; then echo 0; exit 0; fi\n"
+                    "exec /usr/bin/id \"$@\"\n"
+                )
+            os.chmod(fake_id, 0o755)
+
+            fake_mkarchiso = os.path.join(tools, "mkarchiso")
+            with open(fake_mkarchiso, "w", encoding="utf-8") as handle:
+                handle.write(
+                    "#!/bin/bash\n"
+                    "set -euo pipefail\n"
+                    "profile=''\n"
+                    "out=''\n"
+                    "while [ \"$#\" -gt 0 ]; do\n"
+                    "  case \"$1\" in\n"
+                    "    -o) out=\"$2\"; shift 2 ;;\n"
+                    "    *) profile=\"$1\"; shift ;;\n"
+                    "  esac\n"
+                    "done\n"
+                    "source \"$profile/profiledef.sh\"\n"
+                    "{\n"
+                    "  test -L \"$profile/airootfs/home/linuxbrew/.linuxbrew/bin/brew\" && echo 'brew_link=present'\n"
+                    "  test -f \"$profile/airootfs/etc/profile.d/homebrew.sh\" && echo 'brew_profile=present'\n"
+                    "  grep -qF 'file_permissions[\"/home/linuxbrew/.linuxbrew/Homebrew/bin/brew\"]=\"0:0:755\"' \"$profile/profiledef.sh\" && echo 'perm_brew=0:0:755'\n"
+                    "  grep -qF 'file_permissions[\"/home/linuxbrew/.linuxbrew/Homebrew/Library/Homebrew/brew.sh\"]=\"0:0:755\"' \"$profile/profiledef.sh\" && echo 'perm_brew_sh=0:0:755'\n"
+                    "} > \"$FINN_CAPTURE\"\n"
+                    "mkdir -p \"$out\"\n"
+                    "printf 'mock ISO\\n' > \"$out/finnos.iso\"\n"
+                )
+            os.chmod(fake_mkarchiso, 0o755)
+
+            env = os.environ.copy()
+            env["PATH"] = tools + os.pathsep + env.get("PATH", "")
+            env["FINN_CAPTURE"] = capture
+            env["FINN_HOMEBREW_SRC"] = fake_brew
+            env["FINN_REQUIRE_HOMEBREW"] = "1"
+            output = os.path.join(temp, "finnos-x86_64.iso")
+
+            result = subprocess.run(
+                [
+                    os.path.join(ROOT, "base", "mkfinniso"),
+                    "--mode=native",
+                    "--arch=x86_64",
+                    output,
+                ],
+                cwd=ROOT,
+                env=env,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            with open(capture, "r", encoding="utf-8") as handle:
+                captured = handle.read()
+            self.assertIn("brew_link=present", captured)
+            self.assertIn("brew_profile=present", captured)
+            self.assertIn("perm_brew=0:0:755", captured)
+            self.assertIn("perm_brew_sh=0:0:755", captured)
 
 
 def read_packages(architecture):

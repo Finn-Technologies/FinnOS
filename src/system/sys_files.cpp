@@ -2,6 +2,7 @@
 
 #include "common/paths.hpp"
 
+#include <pwd.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -182,6 +183,21 @@ std::string user_settings_path() {
     return kSettingsPath;
 }
 
+std::string primary_user_settings_path() {
+    std::string user;
+    if (read_file_text(kPrimaryUserPath, &user)) {
+        user = trim(user);
+    }
+    if (user.empty()) {
+        user = "finn";
+    }
+    if (const struct passwd* pw = ::getpwnam(user.c_str());
+        pw && pw->pw_dir && *pw->pw_dir) {
+        return std::string(pw->pw_dir) + "/" + kUserSettingsRel;
+    }
+    return {};
+}
+
 SettingsData parse_settings(std::string_view text) {
     SettingsData d;
     std::istringstream in{std::string(text)};
@@ -287,6 +303,21 @@ std::string serialize_settings(const SettingsData& data) {
 
 SettingsData load_merged_settings() {
     std::string raw;
+    if (const char* override_path = std::getenv("FINN_SETTINGS_PATH");
+        override_path && *override_path) {
+        if (read_file_text(override_path, &raw)) return parse_settings(raw);
+        if (read_file_text(kSettingsPath, &raw)) return parse_settings(raw);
+        return parse_settings({});
+    }
+    // Root-owned services like finn-comp read the active desktop user's settings
+    // directly so live theme and wallpaper updates propagate immediately without
+    // requiring /var/lib/finn to be group-writable.
+    if (::geteuid() == 0) {
+        const std::string primary = primary_user_settings_path();
+        if (!primary.empty() && read_file_text(primary, &raw)) {
+            return parse_settings(raw);
+        }
+    }
     if (read_file_text(user_settings_path(), &raw)) return parse_settings(raw);
     if (read_file_text(kSettingsPath, &raw)) return parse_settings(raw);
     return parse_settings({});

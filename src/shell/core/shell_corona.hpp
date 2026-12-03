@@ -76,6 +76,7 @@ public:
 
     Q_INVOKABLE void reload();
     void setPinnedIds(const QStringList& pins);
+    const QStringList& pinnedIds() const { return pinned_ids_; }
     void setRunningAppIds(const QStringList& running);
 
     const std::vector<finn::App>& apps() const { return apps_; }
@@ -203,6 +204,7 @@ public:
     bool waylandSession() const;
     void attachWindow(QQuickWindow* window);
     void updateInputRegion();
+    void publishBlurRects();
 
     QString activePanel() const { return active_panel_; }
     bool locked() const { return locked_; }
@@ -260,13 +262,21 @@ public:
     Q_INVOKABLE void closePanels();
     Q_INVOKABLE void setHoverBlurRect(double x, double y, double w, double h, double radius);
     Q_INVOKABLE void clearHoverBlurRect();
+    Q_INVOKABLE void setDockProgress(double progress);
 
     Q_INVOKABLE void launchApp(const QString& appId);
     Q_INVOKABLE void handleDockAppClick(const QString& appId, const QString& windowId);
+    Q_INVOKABLE void pinApp(const QString& appId);
+    Q_INVOKABLE void unpinApp(const QString& appId);
+    Q_INVOKABLE void togglePinApp(const QString& appId);
+    Q_INVOKABLE bool isAppPinned(const QString& appId) const;
+    Q_INVOKABLE void movePinnedApp(int fromIndex, int toIndex);
+    Q_INVOKABLE void closeAllAppWindows(const QString& appId);
     Q_INVOKABLE void openTarget(const QString& target);
     Q_INVOKABLE void openSettings(const QString& pageId = {});
     Q_INVOKABLE void activateWindow(const QString& windowId);
     Q_INVOKABLE void closeWindow(const QString& windowId);
+    Q_INVOKABLE QString windowThumbUrl(const QString& windowId) const;
 
     Q_INVOKABLE void toggleWifi();
     Q_INVOKABLE void handleNetworkTileClick();
@@ -361,11 +371,16 @@ private:
     QString media_time_text_;
 
     std::vector<TrackedWindowItem> open_windows_;
+    int compositor_out_w_ = 0;
+    int compositor_out_h_ = 0;
 
     QTimer clock_timer_;
     QTimer status_timer_;
     QTimer windows_timer_;
     QTimer catalog_reload_timer_;
+    QTimer ota_timer_;
+    QString notified_ota_version_;
+    bool notified_ota_pending_ = false;
     QFileSystemWatcher lock_watcher_;
     QFileSystemWatcher catalog_watcher_;
     QProcess* auth_proc_ = nullptr;
@@ -373,6 +388,8 @@ private:
     bool oobe_active_ = false;
     QRectF hover_blur_rect_;
     double hover_blur_radius_ = 0.0;
+    double dock_progress_ = 0.0;
+    QByteArray dock_targets_raw_;
     QQuickWindow* shell_window_ = nullptr;
 };
 

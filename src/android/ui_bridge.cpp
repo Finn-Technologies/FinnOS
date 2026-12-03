@@ -773,7 +773,8 @@ QWidget* build_qt_node(AndroidUiEngine* engine,
                 lay = new QVBoxLayout(w);
             }
             if (node.padding > 0) {
-                const int p = static_cast<int>(node.padding);
+                // Normalize Android dp to FinnOS desktop logical density.
+                const int p = std::max(2, static_cast<int>(std::lround(node.padding * 0.78)));
                 lay->setContentsMargins(p, p, p, p);
             }
             for (const auto& ch : node.children) {
@@ -828,8 +829,12 @@ QWidget* build_qt_node(AndroidUiEngine* engine,
                 if (fs::is_regular_file(candidate, ec)) {
                     QPixmap px(QString::fromStdString(candidate.string()));
                     if (!px.isNull()) {
-                        const int w = node.width > 0 ? static_cast<int>(node.width) : 64;
-                        const int h = node.height > 0 ? static_cast<int>(node.height) : 64;
+                        const int w = node.width > 0
+                                          ? std::max(16, static_cast<int>(std::lround(node.width * 0.78)))
+                                          : 48;
+                        const int h = node.height > 0
+                                          ? std::max(16, static_cast<int>(std::lround(node.height * 0.78)))
+                                          : 48;
                         lbl->setPixmap(px.scaled(w, h, Qt::KeepAspectRatio,
                                                  Qt::SmoothTransformation));
                     } else {
@@ -905,10 +910,12 @@ int AndroidUiEngine::run_window(int argc, char** argv, bool headless) {
             qt_argc = 1;
             qt_argv = fallback_argv;
         }
+        QGuiApplication::setHighDpiScaleFactorRoundingPolicy(
+            Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
         QApplication app(qt_argc, qt_argv);
         finn::compat::apply_finn_qt_theme(&app);
         finn::ui::FinnWindow win(QString::fromStdString(title_), QStringLiteral("android"));
-        win.resize(480, 720);
+        win.resize(360, 560);
         qt_->window = &win;
         qt_->bindings.clear();
         QWidget* central = build_qt_node(this, &qt_->bindings, root_, &win);

@@ -85,7 +85,7 @@ bool is_exec_file(const fs::path& p) {
 }
 
 std::string probe_icon_dir(const fs::path& dir, std::string_view icon_name) {
-    static const char* kExts[] = {".svg", ".png", ".webp", ".xpm"};
+    static const char* kExts[] = {".svg", ".png", ".webp", ".ico", ".xpm"};
     std::error_code ec;
     if (!fs::is_directory(dir, ec)) return {};
     for (const char* ext : kExts) {
@@ -372,6 +372,7 @@ std::vector<std::pair<std::string, std::string>> default_desktop_dirs() {
         dirs.emplace_back(std::string(home) + "/.local/share/flatpak/exports/share/applications",
                           "flatpak");
     }
+    dirs.emplace_back(finn::kHomebrewDesktopDir, "desktop");
     dirs.emplace_back("/var/lib/flatpak/exports/share/applications", "flatpak");
     dirs.emplace_back("/usr/local/share/applications", "desktop");
     dirs.emplace_back("/usr/share/applications", "desktop");
@@ -390,7 +391,10 @@ std::vector<DesktopEntry> scan_desktop_dirs(
         std::vector<fs::path> files;
         for (const auto& entry :
              fs::recursive_directory_iterator(
-                 dir, fs::directory_options::skip_permission_denied, ec)) {
+                 dir,
+                 fs::directory_options::skip_permission_denied |
+                     fs::directory_options::follow_directory_symlink,
+                 ec)) {
             if (ec) break;
             if (entry.is_regular_file(ec) && entry.path().extension() == ".desktop") {
                 files.push_back(entry.path());
@@ -425,11 +429,11 @@ bool is_safe_icon_name(std::string_view icon_name) {
         // Freedesktop icon names are plain names, not relative paths.
         return icon_name.find('/') == std::string_view::npos;
     }
-    // Absolute icon paths are allowed only from system icon locations. This
+    // Absolute icon paths are allowed only from system/app icon locations. This
     // keeps an untrusted .desktop file from pointing the UI at /etc/shadow.
     static constexpr const char* kAllowed[] = {
-        "/usr/share/", "/usr/local/share/", "/var/lib/flatpak/",
-        "/home/", "/run/user/", "/tmp/",
+        "/usr/share/", "/usr/local/share/", "/usr/lib/", "/opt/",
+        "/var/lib/flatpak/", "/home/", "/run/user/", "/tmp/",
     };
     for (const char* prefix : kAllowed) {
         if (icon_name.rfind(prefix, 0) == 0) return true;
@@ -462,11 +466,20 @@ std::string resolve_icon_path(std::string_view icon_name,
         const fs::path h(home);
         for (const char* rel : {
                  ".local/share/flatpak/exports/share/icons/hicolor/scalable/apps",
+                 ".local/share/flatpak/exports/share/icons/hicolor/256x256/apps",
                  ".local/share/flatpak/exports/share/icons/hicolor/128x128/apps",
+                 ".local/share/flatpak/exports/share/icons/hicolor/64x64/apps",
+                 ".local/share/flatpak/exports/share/icons/hicolor/48x48/apps",
                  ".local/share/icons/hicolor/scalable/apps",
+                 ".local/share/icons/hicolor/512x512/apps",
                  ".local/share/icons/hicolor/256x256/apps",
                  ".local/share/icons/hicolor/128x128/apps",
+                 ".local/share/icons/hicolor/64x64/apps",
                  ".local/share/icons/hicolor/48x48/apps",
+                 ".local/share/icons/hicolor/32x32/apps",
+                 ".local/share/icons/hicolor/16x16/apps",
+                 ".local/share/pixmaps",
+                 ".local/share/finn/icons/win",
              }) {
             if (const std::string hit = probe_icon_dir(h / rel, icon_name); !hit.empty()) {
                 return hit;
@@ -475,13 +488,29 @@ std::string resolve_icon_path(std::string_view icon_name,
     }
 
     static const char* kThemeSubdirs[] = {
+        "/home/linuxbrew/.linuxbrew/share/icons/hicolor/scalable/apps",
+        "/home/linuxbrew/.linuxbrew/share/icons/hicolor/256x256/apps",
+        "/home/linuxbrew/.linuxbrew/share/icons/hicolor/128x128/apps",
+        "/home/linuxbrew/.linuxbrew/share/icons/hicolor/64x64/apps",
+        "/home/linuxbrew/.linuxbrew/share/icons/hicolor/48x48/apps",
+        "/home/linuxbrew/.linuxbrew/share/pixmaps",
         "/usr/share/icons/hicolor/scalable/apps",
+        "/usr/share/icons/hicolor/512x512/apps",
         "/usr/share/icons/hicolor/256x256/apps",
         "/usr/share/icons/hicolor/128x128/apps",
+        "/usr/share/icons/hicolor/96x96/apps",
         "/usr/share/icons/hicolor/64x64/apps",
         "/usr/share/icons/hicolor/48x48/apps",
+        "/usr/share/icons/hicolor/32x32/apps",
+        "/usr/share/icons/Adwaita/scalable/apps",
+        "/usr/share/icons/breeze/apps/48",
+        "/usr/share/icons/Papirus/64x64/apps",
+        "/usr/share/icons/Papirus/48x48/apps",
         "/var/lib/flatpak/exports/share/icons/hicolor/scalable/apps",
+        "/var/lib/flatpak/exports/share/icons/hicolor/256x256/apps",
         "/var/lib/flatpak/exports/share/icons/hicolor/128x128/apps",
+        "/var/lib/flatpak/exports/share/icons/hicolor/64x64/apps",
+        "/var/lib/flatpak/exports/share/icons/hicolor/48x48/apps",
         "/usr/share/pixmaps",
     };
     for (const char* dir : kThemeSubdirs) {

@@ -218,7 +218,8 @@ FinnOS install media and target root filesystems are constructed from Arch Linux
 |---|---|---|
 | `wine`, `winetricks`, `wine-mono`, `wine-gecko` (`x86_64` only) | Windows PE compatibility runtime & runtimes | `LGPL-2.1-or-later` (`wine`/`winetricks`); mixed (`wine-mono`, `wine-gecko`) — `UNVERIFIED` exact breakdown from host |
 | `openssh`, `curl`, `jq`, `zstd`, `dosfstools`, `e2fsprogs`, `parted`, `gptfdisk` | Networking, archive compression, disk partitioning/formatting | `UNVERIFIED` exact SPDX per package from host |
-| `python`, `git`, `nano`, `vim`, `base-devel`, `pkgconf`, `cmake`, `ninja` | On-device build/SDK toolchain | `UNVERIFIED` exact SPDX per package from host |
+| `python`, `git`, `procps-ng`, `file`, `nano`, `vim`, `base-devel`, `pkgconf`, `cmake`, `ninja` | On-device build/SDK toolchain and Homebrew prerequisites | `UNVERIFIED` exact SPDX per package from host |
+| **Homebrew** (`/home/linuxbrew/.linuxbrew`, staged by `scripts/install-homebrew.sh`) | Preinstalled user CLI & developer package manager (`https://brew.sh`, `https://github.com/Homebrew/brew`) | `BSD-2-Clause` |
 
 ---
 

@@ -123,12 +123,6 @@ void draw_focus_ring(QPainter& p, const QWidget* w, qreal radius,
     p.restore();
 }
 
-QColor token_fill_alpha(int alpha) {
-    QColor c = QColor::fromRgba(colors::fill_light);
-    c.setAlpha(std::clamp(alpha, 0, 255));
-    return c;
-}
-
 QColor token_ink_alpha(int alpha) {
     QColor c = QColor::fromRgba(colors::ink_light);
     c.setAlpha(std::clamp(alpha, 0, 255));
@@ -266,9 +260,16 @@ void FinnSpringDriver::init(QWidget* owner, const SpringParams& params,
     animator = SpringAnimator(params, initial);
     on_step = std::move(step_cb);
     if (!timer && owner) {
+        int interval_ms = 16;
+        if (QScreen* screen = QGuiApplication::primaryScreen()) {
+            const qreal hz = screen->refreshRate();
+            if (hz >= 30.0 && hz <= 240.0) {
+                interval_ms = std::clamp(static_cast<int>(std::floor(1000.0 / hz)), 4, 16);
+            }
+        }
         timer = new QTimer(owner);
         timer->setTimerType(Qt::PreciseTimer);
-        timer->setInterval(8);
+        timer->setInterval(interval_ms);
         QObject::connect(timer, &QTimer::timeout, owner, [this]() {
             const double dt = clock.isValid()
                                   ? std::clamp(static_cast<double>(clock.restart()) * 1e-3,
@@ -440,13 +441,13 @@ void FinnCard::leaveEvent(QEvent*) {
     hovered_ = false;
     pressed_ = false;
     hover_spring_.retarget(0.0);
-    press_spring_.retarget(1.0, springs::kBouncy);
+    press_spring_.retarget(1.0, springs::kSnappy);
 }
 
 void FinnCard::mousePressEvent(QMouseEvent* event) {
     if (clickable_ && event->button() == Qt::LeftButton) {
         pressed_ = true;
-        press_spring_.retarget(0.985, springs::kSnappy);
+        press_spring_.retarget(0.98, springs::kSnappy);
         update();
     } else {
         QWidget::mousePressEvent(event);
@@ -456,7 +457,7 @@ void FinnCard::mousePressEvent(QMouseEvent* event) {
 void FinnCard::mouseReleaseEvent(QMouseEvent* event) {
     if (clickable_ && event->button() == Qt::LeftButton && pressed_) {
         pressed_ = false;
-        press_spring_.retarget(1.0, springs::kBouncy);
+        press_spring_.retarget(1.0, springs::kSnappy);
         update();
         if (rect().contains(event->pos())) {
             emit clicked();
@@ -688,27 +689,12 @@ void FinnButton::paintEvent(QPaintEvent*) {
     }
 
     if (bg.alpha() > 0) {
-        if ((variant_ == Variant::Primary || variant_ == Variant::Danger) && en) {
-            QLinearGradient grad(r.topLeft(), r.bottomLeft());
-            grad.setColorAt(0.0, bg.lighter(108));
-            grad.setColorAt(1.0, bg);
-            p.setBrush(grad);
-        } else {
-            p.setBrush(bg);
-        }
+        p.setBrush(bg);
     } else {
         p.setBrush(Qt::NoBrush);
     }
     p.setPen(border == Qt::transparent ? Qt::NoPen : QPen(border, 1.0));
     p.drawPath(finn_rounded_path(r, kRadiusMd));
-
-    if (en && (variant_ == Variant::Primary || variant_ == Variant::Danger)) {
-        p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(token_fill_alpha(50), 1.0));
-        p.drawRoundedRect(r.adjusted(1.0, 1.0, -1.0, -1.0),
-                          std::max(1.0, kRadiusMd - 1.0),
-                          std::max(1.0, kRadiusMd - 1.0));
-    }
 
     const bool has_icon = !icon_name_.isEmpty();
     const bool has_text = !text().isEmpty();
@@ -741,19 +727,19 @@ void FinnButton::enterEvent(QEnterEvent*) {
 void FinnButton::leaveEvent(QEvent*) {
     hovered_ = false;
     hover_spring_.retarget(0.0);
-    press_spring_.retarget(1.0, springs::kBouncy);
+    press_spring_.retarget(1.0, springs::kSnappy);
 }
 
 void FinnButton::mousePressEvent(QMouseEvent* event) {
     if (isEnabled() && event->button() == Qt::LeftButton) {
-        press_spring_.retarget(0.96, springs::kSnappy);
+        press_spring_.retarget(0.97, springs::kSnappy);
     }
     QPushButton::mousePressEvent(event);
 }
 
 void FinnButton::mouseReleaseEvent(QMouseEvent* event) {
     if (event->button() == Qt::LeftButton) {
-        press_spring_.retarget(1.0, springs::kBouncy);
+        press_spring_.retarget(1.0, springs::kSnappy);
     }
     QPushButton::mouseReleaseEvent(event);
 }
@@ -882,19 +868,19 @@ void FinnIconButton::enterEvent(QEnterEvent*) {
 void FinnIconButton::leaveEvent(QEvent*) {
     hovered_ = false;
     hover_spring_.retarget(0.0);
-    press_spring_.retarget(1.0, springs::kBouncy);
+    press_spring_.retarget(1.0, springs::kSnappy);
 }
 
 void FinnIconButton::mousePressEvent(QMouseEvent* event) {
     if (isEnabled() && event->button() == Qt::LeftButton) {
-        press_spring_.retarget(0.95, springs::kSnappy);
+        press_spring_.retarget(0.97, springs::kSnappy);
     }
     QAbstractButton::mousePressEvent(event);
 }
 
 void FinnIconButton::mouseReleaseEvent(QMouseEvent* event) {
     if (event->button() == Qt::LeftButton) {
-        press_spring_.retarget(1.0, springs::kBouncy);
+        press_spring_.retarget(1.0, springs::kSnappy);
     }
     QAbstractButton::mouseReleaseEvent(event);
 }
@@ -1525,19 +1511,19 @@ void FinnNavItem::enterEvent(QEnterEvent*) {
 void FinnNavItem::leaveEvent(QEvent*) {
     hovered_ = false;
     hover_spring_.retarget(0.0);
-    press_spring_.retarget(1.0, springs::kBouncy);
+    press_spring_.retarget(1.0, springs::kSnappy);
 }
 
 void FinnNavItem::mousePressEvent(QMouseEvent* event) {
     if (isEnabled() && event->button() == Qt::LeftButton) {
-        press_spring_.retarget(0.985, springs::kSnappy);
+        press_spring_.retarget(0.98, springs::kSnappy);
     }
     QAbstractButton::mousePressEvent(event);
 }
 
 void FinnNavItem::mouseReleaseEvent(QMouseEvent* event) {
     if (event->button() == Qt::LeftButton) {
-        press_spring_.retarget(1.0, springs::kBouncy);
+        press_spring_.retarget(1.0, springs::kSnappy);
     }
     QAbstractButton::mouseReleaseEvent(event);
 }
@@ -1643,9 +1629,9 @@ void FinnSidebar::setSearchEnabled(bool enabled, const QString& placeholder) {
 }
 
 void FinnSidebar::addSectionHeader(const QString& title) {
-    auto* lbl = new FinnLabel(title.toUpper(), FinnLabel::Role::Caption,
+    auto* lbl = new FinnLabel(title, FinnLabel::Role::Caption,
                               FinnLabel::Tone::Mute, this);
-    lbl->setContentsMargins(10, 10, 6, 4);
+    lbl->setContentsMargins(12, 16, 8, 4);
     items_layout_->addWidget(lbl);
 }
 
@@ -2756,21 +2742,17 @@ QPointF sample_polyline(const NormPt* pts, int count, double u,
 void draw_feathered_aura(QPainter& p, const QRect& rect, double cx, double cy,
                          bool dark, double opacity_scale) {
     if (opacity_scale <= 0.01) return;
+    const auto& tok = FinnThemeManager::instance().tokens();
     const double w = rect.width();
     const double h = rect.height();
-    const double glow_r = std::min(w, h) * 0.44;
+    const double glow_r = std::min(w, h) * 0.40;
+    QColor tint = tok.accent;
     QRadialGradient aura(QPointF(cx, cy), glow_r);
-    if (dark) {
-        aura.setColorAt(0.0, QColor(147, 51, 234, qRound(38 * opacity_scale)));
-        aura.setColorAt(0.45, QColor(249, 115, 22, qRound(20 * opacity_scale)));
-        aura.setColorAt(0.78, QColor(0, 123, 255, qRound(8 * opacity_scale)));
-        aura.setColorAt(1.0, Qt::transparent);
-    } else {
-        aura.setColorAt(0.0, QColor(228, 194, 255, qRound(72 * opacity_scale)));
-        aura.setColorAt(0.45, QColor(255, 206, 188, qRound(46 * opacity_scale)));
-        aura.setColorAt(0.78, QColor(210, 228, 255, qRound(16 * opacity_scale)));
-        aura.setColorAt(1.0, Qt::transparent);
-    }
+    tint.setAlpha(qRound((dark ? 22.0 : 28.0) * opacity_scale));
+    aura.setColorAt(0.0, tint);
+    tint.setAlpha(qRound((dark ? 8.0 : 10.0) * opacity_scale));
+    aura.setColorAt(0.55, tint);
+    aura.setColorAt(1.0, Qt::transparent);
     p.save();
     p.setPen(Qt::NoPen);
     p.setBrush(aura);
@@ -2786,8 +2768,16 @@ FinnRibbonAnimation::FinnRibbonAnimation(Mode mode, QWidget* parent)
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     setAttribute(Qt::WA_TranslucentBackground, true);
 
+    int interval_ms = 16;
+    if (QScreen* screen = QGuiApplication::primaryScreen()) {
+        const qreal hz = screen->refreshRate();
+        if (hz >= 30.0 && hz <= 240.0) {
+            interval_ms = std::clamp(static_cast<int>(std::floor(1000.0 / hz)), 4, 16);
+        }
+    }
     timer_ = new QTimer(this);
-    timer_->setInterval(16);
+    timer_->setTimerType(Qt::PreciseTimer);
+    timer_->setInterval(interval_ms);
     connect(timer_, &QTimer::timeout, this, &FinnRibbonAnimation::tick);
     connect(&FinnThemeManager::instance(), &FinnThemeManager::themeChanged,
             this, qOverload<>(&QWidget::update));
@@ -2858,7 +2848,7 @@ void FinnRibbonAnimation::hideEvent(QHideEvent* event) {
 void FinnRibbonAnimation::tick() {
     if (FinnThemeManager::instance().reducedMotion()) {
         timer_->stop();
-        elapsed_ = 3.0;
+        elapsed_ = (mode_ == Mode::HiIntro) ? 9.0 : 2.5;
         if (!intro_emitted_) {
             intro_emitted_ = true;
             emit introCompleted();
@@ -2879,6 +2869,11 @@ void FinnRibbonAnimation::tick() {
     }
     emit frameAdvanced(elapsed_);
     update();
+    // Stop ticking once the HiIntro reveal has completely settled to avoid
+    // burning 60-240 Hz CPU/repaints while waiting for user input.
+    if (mode_ == Mode::HiIntro && elapsed_ >= 9.05) {
+        timer_->stop();
+    }
 }
 
 void FinnRibbonAnimation::paintEvent(QPaintEvent*) {
@@ -2889,7 +2884,9 @@ void FinnRibbonAnimation::paintEvent(QPaintEvent*) {
     const double h = height();
     if (w < 16.0 || h < 16.0) return;
 
-    const double t = FinnThemeManager::instance().reducedMotion() ? 3.0 : elapsed_;
+    const double t = FinnThemeManager::instance().reducedMotion()
+                         ? ((mode_ == Mode::HiIntro) ? 9.0 : 2.5)
+                         : elapsed_;
     if (mode_ == Mode::HiIntro) {
         paintHiIntro(p, w, h, t);
     } else {

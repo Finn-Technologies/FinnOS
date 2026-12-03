@@ -18,6 +18,7 @@ The live ISO boots directly into graphical **FinnOS Recovery Mode** (`finn-recov
   - **Multi boot**: non-destructive install alongside Windows/macOS/Linux, using unallocated space or shrinking an existing NTFS/ext4/btrfs partition (protecting trailing Windows Recovery partitions and handling 100 MiB Windows ESPs by switching to GRUB UEFI at `/boot/efi`).
   - Target Partition install, data-preserving Reinstall, Bootloader Repair, Visual Disk Utility, System Logs, World Keyboards, Wi-Fi, and an embedded PTY terminal remain available from the recovery hub and `finn-install.sh --mode`.
 - **First-boot OOBE separation**: Recovery Mode collects zero personal user/hostname/timezone details — those are handled once on the first normal boot by `finn-oobe` (`tools/finn-oobe-apply`).
+- **Preinstalled Homebrew**: Live ISOs built by `base/mkfinniso` stage Homebrew at its canonical Linux prefix (`/home/linuxbrew/.linuxbrew`, supporting precompiled bottles on both `x86_64` and `aarch64`) via `scripts/install-homebrew.sh`, along with `/etc/profile.d/homebrew.sh` (non-root guarded) and `finn-session.service` `PATH` integration so `brew` works immediately in Terminal and login shells. During first-boot OOBE, `tools/finn-oobe-apply` transfers ownership of `/home/linuxbrew` to the newly created primary account; data-preserving reinstall preserves an existing Homebrew prefix or seeds it if absent.
 
 ## Building the live ISO (`base/mkfinniso`)
 
@@ -37,9 +38,10 @@ sudo base/setup.sh
 `base/setup.sh`:
 1. Removes unwanted legacy toolkits (`xorg-server`, `gtk3`, `gtk4`, `qt5-base`) if present.
 2. Configures `/etc/pacman.conf` with `[finnos]` (falling back cleanly to offline/standard repos if `repo.finnos.org` is unreachable).
-3. Installs base packages from `base/packages.<arch>` (including `qt6-*`, `mesa`, `pipewire`, `networkmanager`, `bluez`, `flatpak`, `fuse3`, `plymouth`, `xdg-utils`, plus `wine` and guest tools `open-vm-tools` / `virtualbox-guest-utils-nox` / `qemu-guest-agent` on `x86_64`).
-4. Installs branding, Plymouth `finnos` theme, `/etc/sudoers.d/finn-oobe`, and systemd units — enabling the graphical session only when the required FinnOS binaries exist.
-5. Leaves `NOPASSWD` sudo disabled unless `FINN_DEV_VM=1` is explicitly set.
+3. Installs base packages from `base/packages.<arch>` (including `qt6-*`, `mesa`, `pipewire`, `networkmanager`, `bluez`, `flatpak`, `fuse3`, `plymouth`, `xdg-utils`, Homebrew prerequisites `base-devel`/`curl`/`git`/`procps-ng`/`file`, plus `wine` and guest tools `open-vm-tools` / `virtualbox-guest-utils-nox` / `qemu-guest-agent` on `x86_64`).
+4. Installs Homebrew at `/home/linuxbrew/.linuxbrew` (owned by `finn`, handed off during OOBE) and wires `/etc/profile.d/homebrew.sh` and `/etc/bash.bashrc`.
+5. Installs branding, Plymouth `finnos` theme, `/etc/sudoers.d/10-wheel` (`%wheel ALL=(ALL:ALL) ALL`), `/etc/sudoers.d/finn-oobe`, and systemd units — enabling the graphical session only when the required FinnOS binaries exist.
+6. Leaves `NOPASSWD` sudo disabled unless `FINN_DEV_VM=1` is explicitly set (which writes `/etc/sudoers.d/20-finn-dev` for `finn`). Administrator accounts provisioned via OOBE or **Settings → Users** are placed in `wheel` and require a password so `sudo` authentication works.
 
 ## Systemd units (`base/` and `base/airootfs/etc/systemd/system/`)
 

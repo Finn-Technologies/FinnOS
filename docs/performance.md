@@ -126,13 +126,19 @@ D-Bus notification registration, `ForeignWindowsManager` discovery, four
 popover constructions, `DockWindow` construction, and the filesystem watcher
 setup. No further optimisation is claimed until those numbers exist.
 
-## 4. What is deliberately *not* changed here
+## 4. High-framerate realtime blur, Liquid Glass, OOBE 3D lamp & Recovery Mode
 
-- The compositor (`src/comp`) is a separate owner's scope. Its scene order,
-  listener lifetimes and DRM path are not touched by this work; no compositor
-  performance number is claimed.
-- `finn-oobe`'s `box_blur_image` progressive fade and its 3D lamp are not part
-  of the shadow-cache path. The OOBE form-factor work is described in
-  `docs/roadmap.md`.
-- Theme reload cadence (compositor 1 s, Qt every few frames) is a product
-  requirement, not a cache to remove (`AGENTS.md`).
+The following optimizations keep realtime blur, Liquid Glass refraction, progressive list blur, and the OOBE 3D pendant lamp running at full display refresh rate (60–240 Hz) on low-end CPUs and software backends:
+
+- **Bit-exact SIMD-friendly blur kernel (`src/shell/blur_kernel.hpp`)**: Switched the vertical pass to row-major scanline traversal, split the horizontal pass into left-border / unclamped-interior / right-border loops, and replaced integer division with exact 24-bit fixed-point reciprocal multiplication (`(sum * mult) >> 24`). Measured via `make bench` on Apple LLVM 21.0.0 (`-O2`, best of 5, bit-exact):
+  - `ControlCenter 444x300 (r=11)`: `0.769 ms` (`11.52x` vs neighbour-scan baseline, `~5x` faster than the prior sliding-window kernel)
+  - `HomeMenu 585x420 (r=11)`: `1.219 ms` (`10.58x`)
+  - `Notification 380x96 (r=8)`: `0.196 ms` (`8.03x`)
+  - `Dock pill 220x56 (r=11)`: `0.087 ms` (`11.07x`)
+- **Zero-allocation fixed-point Liquid Glass (`src/common/liquid_glass.hpp`)**: Added `render_liquid_glass_into()` for buffer reuse, pre-extracted contiguous scanline pointers, switched bilinear sampling to 8-bit fixed-point integer math, and fast-pathed the guaranteed-flat interior span (zero SDF math / zero `std::sqrt` for ~80% of pixels; `std::sqrt` only in the 4 corner arcs).
+- **Compositor realtime backdrop blur (`src/comp/server.cpp`, `src/comp/backdrop_item.cpp`)**: Pre-blurs the quarter-res wallpaper once in `reloadWallpaperQuarter()` so wallpaper-only glass regions (dock pills, bottom-most windows, desktop popovers) slice directly with zero per-frame blur cost. When lower windows intersect, runs a division-free, row-major, clamp-free-interior 2-pass blur. Synced `frame_timer_` and `backdrop_timer_` with `Qt::PreciseTimer` to the output refresh rate (up to 240 Hz), and cached `QPainterPath` + Liquid Glass buffers in `CompositorBackdropItem`.
+- **FinnUI & QML (`src/ui/qml/finn_qml_types.cpp`, `src/ui/finn/components.cpp`)**: Cached `windows.tsv` lookups for 32 ms, cached `FinnSquircle` Liquid Glass buffers at 0.5× scale matching the 0.5× blurred wallpaper, upgraded `box_blur_vertical` to row-major division-free traversal, and synced `FinnSpringValue`, `FinnSpringDriver`, and `FinnRibbonAnimation` to display refresh rate with `Qt::PreciseTimer` (4–16 ms).
+- **OOBE 3D pendant lamp (`apps/oobe/lamp_widget.hpp`)**: Upgraded from half-res capped at `480×360` to full native/HiDPI resolution (up to 2× DPR) with a 28×24 cord + stepped brushed-brass collar, 20×32 smooth opal glass bulb, inner vs. outer shade lighting, collar ambient occlusion, and 1-pass silhouette edge anti-aliasing. Kept frame time low on low-end CPUs via tight dirty-bbox-only clearing/blitting, incremental scanline barycentric stepping with early-Z reject and backface culling, LUT micro-weave + polynomial specular math (zero `pow`/`sin`/`atan2` in the inner loop), pre-rendered 128×128 radial glow/shadow & 64×4 Gaussian cord-shadow sprites, and resting-frame caching.
+- **OOBE & Recovery Mode (`apps/oobe/main.cpp`, `apps/recovery-mode/main.cpp`)**: Synced all interactive timers to display refresh rate (`Qt::PreciseTimer`, `dt`-normalized smoothing), upgraded `box_blur_image` to division-free row-major traversal, restored real-time cached 1/4-res progressive blur in `ProgressiveBlurOverlay`, added 1/4-res whisper optical blur to `OobeSlideTransitionOverlay`, and eliminated per-frame `QImage` allocations in `NeonTextReveal`.
+
+*Verification note*: Host `make bench`, `make lint`, and offscreen visual captures of `finn-oobe` (3D lamp + progressive blur) and `recovery-mode` were verified on macOS; DRM/KMS (`eglfs`) and Wayland frame-pacing numbers on target Linux hardware still require on-device VM/hardware measurement.

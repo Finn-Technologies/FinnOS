@@ -12,6 +12,11 @@ Group=finn
 Environment=XDG_RUNTIME_DIR=/run/user/1000
 Environment=WAYLAND_DISPLAY=/run/finn/wayland-0
 Environment=FINN_ICON_DIR=/usr/share/finn/icons
+Environment=HOMEBREW_PREFIX=/home/linuxbrew/.linuxbrew
+Environment=HOMEBREW_CELLAR=/home/linuxbrew/.linuxbrew/Cellar
+Environment=HOMEBREW_REPOSITORY=/home/linuxbrew/.linuxbrew/Homebrew
+Environment=PATH=/home/linuxbrew/.linuxbrew/bin:/home/linuxbrew/.linuxbrew/sbin:/usr/local/sbin:/usr/local/bin:/usr/bin
+Environment=XDG_DATA_DIRS=/home/linuxbrew/.linuxbrew/share:/usr/local/share:/usr/share
 Environment=QT_QPA_PLATFORM=wayland
 Environment=QT_QPA_PLATFORMTHEME=finn
 Environment=QT_STYLE_OVERRIDE=finn
@@ -20,7 +25,9 @@ Environment=XCURSOR_SIZE=24
 ExecStart=/usr/local/bin/finn-session
 Restart=on-failure
 RestartSec=2
-NoNewPrivileges=yes
+# NoNewPrivileges is omitted because finn-session spawns desktop apps
+# (Terminal, Settings) and PR_SET_NO_NEW_PRIVS is inherited and irreversible,
+# which blocks sudo and setuid helpers in every launched app.
 
 [Install]
 WantedBy=graphical.target

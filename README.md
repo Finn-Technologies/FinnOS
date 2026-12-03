@@ -1,6 +1,6 @@
 # FinnOS
 
-A modern desktop operating system built on a minimal pacman-based Linux base (`x86_64` and `aarch64`). FinnOS owns its graphical UEFI bootloader (`finn-boot`), silent Plymouth boot splash, Qt 6 Wayland compositor (`finn-comp`), custom-styled C++20 + Qt 6/QML UI framework and SDK (`FinnUI` / `FinnSDK`), adaptive desktop shell (`finn-shell`), offline Recovery Mode installer, first-boot setup (`finn-oobe`), A/B OTA updater (`finn-update`), 11 first-party native applications, and multi-ecosystem compatibility runtimes — while leaving the Linux kernel, systemd, pacman, Mesa, PipeWire, NetworkManager, BlueZ, and hardware firmware intact.
+A modern desktop operating system built on a minimal pacman-based Linux base (`x86_64` and `aarch64`). FinnOS owns its graphical UEFI bootloader (`finn-boot`), silent Plymouth boot splash, Qt 6 Wayland compositor (`finn-comp`), custom-styled C++20 + Qt 6/QML UI framework and SDK (`FinnUI` / `FinnSDK`), adaptive desktop shell (`finn-shell`), offline Recovery Mode installer, first-boot setup (`finn-oobe`), A/B OTA updater (`finn-update`), 11 first-party native applications, and multi-ecosystem compatibility runtimes — and ships with **Homebrew** preinstalled at `/home/linuxbrew/.linuxbrew` for user CLI/developer packages alongside the Linux kernel, systemd, pacman, Mesa, PipeWire, NetworkManager, BlueZ, and hardware firmware.
 
 ![The desktop](docs/images/desktop-light.png)
 

@@ -4,6 +4,7 @@
 #include "common/paths.hpp"
 #include "ui/finn/components.hpp"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -49,13 +50,16 @@ QString resolve_existing_asset_file(const QString& preferred_path,
     return {};
 }
 
-// Fast 3-pass separable sliding-window box blur approximating a true Gaussian
-// kernel (Figma BACKGROUND_BLUR radius=35) at 1/4 resolution (~0.4ms on ARM64).
+// Fast 2-pass separable sliding-window box blur (division-free, row-major)
+// approximating a true Gaussian kernel at 1/2 resolution.
 void box_blur_horizontal(const QRgb* src, QRgb* dst, int w, int h, int r) {
     const int diam = 2 * r + 1;
+    const std::uint32_t inv_d = static_cast<std::uint32_t>((65536 + diam / 2) / diam);
+    const int mid_lo = std::min(r, w);
+    const int mid_hi = std::max(mid_lo, w - r - 1);
     for (int y = 0; y < h; ++y) {
-        const QRgb* row_in = src + y * w;
-        QRgb* row_out = dst + y * w;
+        const QRgb* row_in = src + static_cast<std::size_t>(y) * w;
+        QRgb* row_out = dst + static_cast<std::size_t>(y) * w;
         int sum_r = 0, sum_g = 0, sum_b = 0;
         for (int i = -r; i <= r; ++i) {
             const QRgb px = row_in[std::clamp(i, 0, w - 1)];
@@ -63,8 +67,24 @@ void box_blur_horizontal(const QRgb* src, QRgb* dst, int w, int h, int r) {
             sum_g += qGreen(px);
             sum_b += qBlue(px);
         }
-        for (int x = 0; x < w; ++x) {
-            row_out[x] = qRgb(sum_r / diam, sum_g / diam, sum_b / diam);
+        for (int x = 0; x < mid_lo; ++x) {
+            row_out[x] = qRgb((sum_r * inv_d) >> 16, (sum_g * inv_d) >> 16, (sum_b * inv_d) >> 16);
+            const QRgb out_px = row_in[std::clamp(x - r, 0, w - 1)];
+            const QRgb in_px = row_in[std::clamp(x + r + 1, 0, w - 1)];
+            sum_r += qRed(in_px) - qRed(out_px);
+            sum_g += qGreen(in_px) - qGreen(out_px);
+            sum_b += qBlue(in_px) - qBlue(out_px);
+        }
+        for (int x = mid_lo; x < mid_hi; ++x) {
+            row_out[x] = qRgb((sum_r * inv_d) >> 16, (sum_g * inv_d) >> 16, (sum_b * inv_d) >> 16);
+            const QRgb out_px = row_in[x - r];
+            const QRgb in_px = row_in[x + r + 1];
+            sum_r += qRed(in_px) - qRed(out_px);
+            sum_g += qGreen(in_px) - qGreen(out_px);
+            sum_b += qBlue(in_px) - qBlue(out_px);
+        }
+        for (int x = mid_hi; x < w; ++x) {
+            row_out[x] = qRgb((sum_r * inv_d) >> 16, (sum_g * inv_d) >> 16, (sum_b * inv_d) >> 16);
             const QRgb out_px = row_in[std::clamp(x - r, 0, w - 1)];
             const QRgb in_px = row_in[std::clamp(x + r + 1, 0, w - 1)];
             sum_r += qRed(in_px) - qRed(out_px);
@@ -76,27 +96,45 @@ void box_blur_horizontal(const QRgb* src, QRgb* dst, int w, int h, int r) {
 
 void box_blur_vertical(const QRgb* src, QRgb* dst, int w, int h, int r) {
     const int diam = 2 * r + 1;
-    for (int x = 0; x < w; ++x) {
-        int sum_r = 0, sum_g = 0, sum_b = 0;
-        for (int i = -r; i <= r; ++i) {
-            const QRgb px = src[std::clamp(i, 0, h - 1) * w + x];
-            sum_r += qRed(px);
-            sum_g += qGreen(px);
-            sum_b += qBlue(px);
+    const std::uint32_t inv_d = static_cast<std::uint32_t>((65536 + diam / 2) / diam);
+    thread_local std::vector<int> cr, cg, cb;
+    const std::size_t uw = static_cast<std::size_t>(w);
+    if (cr.size() < uw) {
+        cr.resize(uw);
+        cg.resize(uw);
+        cb.resize(uw);
+    }
+    std::fill_n(cr.data(), uw, 0);
+    std::fill_n(cg.data(), uw, 0);
+    std::fill_n(cb.data(), uw, 0);
+
+    for (int i = -r; i <= r; ++i) {
+        const QRgb* row = src + static_cast<std::size_t>(std::clamp(i, 0, h - 1)) * uw;
+        for (int x = 0; x < w; ++x) {
+            const QRgb px = row[x];
+            cr[x] += qRed(px);
+            cg[x] += qGreen(px);
+            cb[x] += qBlue(px);
         }
-        for (int y = 0; y < h; ++y) {
-            dst[y * w + x] = qRgb(sum_r / diam, sum_g / diam, sum_b / diam);
-            const QRgb out_px = src[std::clamp(y - r, 0, h - 1) * w + x];
-            const QRgb in_px = src[std::clamp(y + r + 1, 0, h - 1) * w + x];
-            sum_r += qRed(in_px) - qRed(out_px);
-            sum_g += qGreen(in_px) - qGreen(out_px);
-            sum_b += qBlue(in_px) - qBlue(out_px);
+    }
+    for (int y = 0; y < h; ++y) {
+        QRgb* out_row = dst + static_cast<std::size_t>(y) * uw;
+        const QRgb* rem_row = src + static_cast<std::size_t>(std::clamp(y - r, 0, h - 1)) * uw;
+        const QRgb* add_row = src + static_cast<std::size_t>(std::clamp(y + r + 1, 0, h - 1)) * uw;
+        for (int x = 0; x < w; ++x) {
+            out_row[x] = qRgb((cr[x] * inv_d) >> 16, (cg[x] * inv_d) >> 16, (cb[x] * inv_d) >> 16);
+            const QRgb rem = rem_row[x];
+            const QRgb add = add_row[x];
+            cr[x] += qRed(add) - qRed(rem);
+            cg[x] += qGreen(add) - qGreen(rem);
+            cb[x] += qBlue(add) - qBlue(rem);
         }
     }
 }
 
 const QImage& blurred_wallpaper_for_size(const QSize& screen_size, bool dark_mode) {
     static QString cached_path;
+    static qint64 cached_mtime = 0;
     static QSize cached_size;
     static bool cached_dark = false;
     static QImage cached_blur;
@@ -110,7 +148,8 @@ const QImage& blurred_wallpaper_for_size(const QSize& screen_size, bool dark_mod
         QStringLiteral("wallpaper/default.webp"));
     if (wp_path.isEmpty()) return cached_blur;
 
-    if (wp_path == cached_path && screen_size == cached_size &&
+    const qint64 mtime = QFileInfo(wp_path).lastModified().toMSecsSinceEpoch();
+    if (wp_path == cached_path && mtime == cached_mtime && screen_size == cached_size &&
         dark_mode == cached_dark && !cached_blur.isNull()) {
         return cached_blur;
     }
@@ -149,6 +188,7 @@ const QImage& blurred_wallpaper_for_size(const QSize& screen_size, bool dark_mod
 
     cached_blur = small.scaled(screen_size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
     cached_path = wp_path;
+    cached_mtime = mtime;
     cached_size = screen_size;
     cached_dark = dark_mode;
     return cached_blur;
@@ -170,6 +210,15 @@ LiveWindowDesktopPos resolve_live_window_pos(const QQuickWindow* win) {
         if (ss.width() > 0 && ss.height() > 0) out.output_size = ss;
     }
     const QString title = win->title();
+    // Cache windows.tsv parsing for 32ms so multiple glass surfaces painting in
+    // the same frame don't re-open and re-parse the file on every paint().
+    static QElapsedTimer cache_clock;
+    static QString cached_title;
+    static LiveWindowDesktopPos cached_pos;
+    if (cache_clock.isValid() && cache_clock.elapsed() < 32 && cached_title == title) {
+        return cached_pos;
+    }
+
     QFile f(QString::fromLatin1(finn::kCompositorStateDir) + QStringLiteral("/windows.tsv"));
     if (f.open(QIODevice::ReadOnly | QIODevice::Text)) {
         while (!f.atEnd()) {
@@ -197,6 +246,9 @@ LiveWindowDesktopPos resolve_live_window_pos(const QQuickWindow* win) {
             std::max<qreal>(0.0, (out.output_size.width() - win->width()) * 0.5),
             std::max<qreal>(0.0, (out.output_size.height() - win->height()) * 0.5));
     }
+    cached_title = title;
+    cached_pos = out;
+    cache_clock.restart();
     return out;
 }
 
@@ -208,6 +260,61 @@ QPainterPath make_squircle_or_capsule_path(const QRectF& r, qreal rad) {
         return path;
     }
     return finn_rounded_path(r, rad);
+}
+
+// Per-corner rounded rectangle path supporting arbitrary combinations of
+// rounded and square (0px) corners, matching Figma superellipse curvature.
+QPainterPath make_per_corner_path(const QRectF& r, qreal tl, qreal tr, qreal br, qreal bl) {
+    const qreal max_r = std::min(r.width(), r.height()) * 0.5;
+    tl = std::clamp(tl, 0.0, max_r);
+    tr = std::clamp(tr, 0.0, max_r);
+    br = std::clamp(br, 0.0, max_r);
+    bl = std::clamp(bl, 0.0, max_r);
+
+    if (std::abs(tl - tr) < 0.01 && std::abs(tl - br) < 0.01 && std::abs(tl - bl) < 0.01) {
+        if (tl < 0.01) {
+            QPainterPath rect_path;
+            rect_path.addRect(r);
+            return rect_path;
+        }
+        return make_squircle_or_capsule_path(r, tl);
+    }
+
+    // Standard circular Bezier kappa slightly tightened for Figma cornerSmoothing feel.
+    constexpr qreal k = 0.5522847498;
+    const qreal x = r.left();
+    const qreal y = r.top();
+    const qreal right = r.right();
+    const qreal bottom = r.bottom();
+
+    QPainterPath path;
+    path.moveTo(x + tl, y);
+    path.lineTo(right - tr, y);
+    if (tr > 0.01) {
+        path.cubicTo(right - tr * (1.0 - k), y,
+                     right, y + tr * (1.0 - k),
+                     right, y + tr);
+    }
+    path.lineTo(right, bottom - br);
+    if (br > 0.01) {
+        path.cubicTo(right, bottom - br * (1.0 - k),
+                     right - br * (1.0 - k), bottom,
+                     right - br, bottom);
+    }
+    path.lineTo(x + bl, bottom);
+    if (bl > 0.01) {
+        path.cubicTo(x + bl * (1.0 - k), bottom,
+                     x, bottom - bl * (1.0 - k),
+                     x, bottom - bl);
+    }
+    path.lineTo(x, y + tl);
+    if (tl > 0.01) {
+        path.cubicTo(x, y + tl * (1.0 - k),
+                     x + tl * (1.0 - k), y,
+                     x + tl, y);
+    }
+    path.closeSubpath();
+    return path;
 }
 
 }  // namespace
@@ -277,6 +384,19 @@ QString FinnThemeBridge::avatarColor() const {
 void FinnThemeBridge::setAvatarColor(const QString& id) {
     FinnThemeManager::instance().setAvatarColor(id);
     syncFromManager();
+}
+
+QVariantList FinnThemeBridge::avatarPresets() const {
+    QVariantList out;
+    for (const auto& preset : FinnThemeManager::avatarPresets()) {
+        QVariantMap m;
+        m.insert(QStringLiteral("id"), preset.id);
+        m.insert(QStringLiteral("name"), preset.name);
+        m.insert(QStringLiteral("topColor"), preset.top_color);
+        m.insert(QStringLiteral("bottomColor"), preset.bottom_color);
+        out.append(m);
+    }
+    return out;
 }
 
 QUrl FinnThemeBridge::wallpaperUrl() const {
@@ -449,7 +569,7 @@ FinnSpringValue::FinnSpringValue(QObject* parent) : QObject(parent) {
     if (QScreen* screen = QGuiApplication::primaryScreen()) {
         const qreal hz = screen->refreshRate();
         if (hz >= 30.0 && hz <= 240.0) {
-            interval_ms = std::clamp(static_cast<int>(std::floor(1000.0 / hz)), 6, 16);
+            interval_ms = std::clamp(static_cast<int>(std::floor(1000.0 / hz)), 4, 16);
         }
     }
     timer_.setTimerType(Qt::PreciseTimer);
@@ -583,6 +703,38 @@ void FinnSquircle::setRadius(qreal r) {
     emit visualChanged();
 }
 
+void FinnSquircle::setTopLeftRadius(qreal r) {
+    const qreal clamped = (r < 0.0) ? -1.0 : r;
+    if (qFuzzyCompare(tl_radius_ + 2.0, clamped + 2.0)) return;
+    tl_radius_ = clamped;
+    update();
+    emit visualChanged();
+}
+
+void FinnSquircle::setTopRightRadius(qreal r) {
+    const qreal clamped = (r < 0.0) ? -1.0 : r;
+    if (qFuzzyCompare(tr_radius_ + 2.0, clamped + 2.0)) return;
+    tr_radius_ = clamped;
+    update();
+    emit visualChanged();
+}
+
+void FinnSquircle::setBottomRightRadius(qreal r) {
+    const qreal clamped = (r < 0.0) ? -1.0 : r;
+    if (qFuzzyCompare(br_radius_ + 2.0, clamped + 2.0)) return;
+    br_radius_ = clamped;
+    update();
+    emit visualChanged();
+}
+
+void FinnSquircle::setBottomLeftRadius(qreal r) {
+    const qreal clamped = (r < 0.0) ? -1.0 : r;
+    if (qFuzzyCompare(bl_radius_ + 2.0, clamped + 2.0)) return;
+    bl_radius_ = clamped;
+    update();
+    emit visualChanged();
+}
+
 void FinnSquircle::setSpecularRim(bool on) {
     if (specular_rim_ == on) return;
     specular_rim_ = on;
@@ -658,20 +810,28 @@ void FinnSquircle::paint(QPainter* p) {
                       std::max<qreal>(0.0, h - 2.0 * pad));
     if (body.width() <= 0.0 || body.height() <= 0.0) return;
 
-    const qreal eff_r = std::min(radius_, std::min(body.width(), body.height()) * 0.5);
+    const qreal max_r = std::min(body.width(), body.height()) * 0.5;
+    const qreal eff_r = std::min(radius_, max_r);
+    const qreal eff_tl = std::min(tl_radius_ >= 0.0 ? tl_radius_ : radius_, max_r);
+    const qreal eff_tr = std::min(tr_radius_ >= 0.0 ? tr_radius_ : radius_, max_r);
+    const qreal eff_br = std::min(br_radius_ >= 0.0 ? br_radius_ : radius_, max_r);
+    const qreal eff_bl = std::min(bl_radius_ >= 0.0 ? bl_radius_ : radius_, max_r);
 
     if (shadow_) {
         for (int i = 4; i >= 1; --i) {
             QColor sc(0, 0, 0, std::max(1, (shadow_alpha_ * (5 - i)) / 10));
             p->setPen(QPen(sc, i * 1.6));
             p->setBrush(Qt::NoBrush);
-            p->drawPath(make_squircle_or_capsule_path(
+            p->drawPath(make_per_corner_path(
                 body.adjusted(-i * 0.3, i * 0.5, i * 0.3, i * 1.1),
-                eff_r + i * 0.5));
+                eff_tl > 0.0 ? eff_tl + i * 0.5 : 0.0,
+                eff_tr > 0.0 ? eff_tr + i * 0.5 : 0.0,
+                eff_br > 0.0 ? eff_br + i * 0.5 : 0.0,
+                eff_bl > 0.0 ? eff_bl + i * 0.5 : 0.0));
         }
     }
 
-    const QPainterPath path = make_squircle_or_capsule_path(body, eff_r);
+    const QPainterPath path = make_per_corner_path(body, eff_tl, eff_tr, eff_br, eff_bl);
 
     // Clip all interior fills (main body + optional frosted sidebar) to the exact
     // 4-corner rounded squircle so no sidebar rectangle ever squares off left corners.
@@ -697,12 +857,35 @@ void FinnSquircle::paint(QPainter* p) {
                 const qreal sy = std::clamp(lp.window_pos.y() + scene_pt.y(),
                                             0.0, std::max<qreal>(0.0, blur_img.height() - sb_rect.height()));
                 const QRectF src_rect(sx, sy, sw, sb_rect.height());
-                const int rw = std::max(2, static_cast<int>(std::lround(sw)));
-                const int rh = std::max(2, static_cast<int>(std::lround(sb_rect.height())));
-                const QImage refracted = finn::glass::render_liquid_glass(
-                    blur_img, src_rect, rw, rh, eff_r, is_dark, /*flat_right=*/true);
-                if (!refracted.isNull()) {
-                    p->drawImage(sb_rect, refracted);
+                // blurred_wallpaper_for_size is already 0.5x blurred, so rendering
+                // Liquid Glass at 0.5x cuts CPU work 4x with identical smoothness.
+                const qreal gscale = (sw * sb_rect.height() > 24000.0) ? 0.5 : 1.0;
+                const int rw = std::max(2, static_cast<int>(std::lround(sw * gscale)));
+                const int rh = std::max(2, static_cast<int>(std::lround(sb_rect.height() * gscale)));
+                const qint64 bkey = blur_img.cacheKey();
+                const bool cache_hit = !glass_cache_.isNull() &&
+                                       glass_cache_.width() == rw &&
+                                       glass_cache_.height() == rh &&
+                                       glass_blur_key_ == bkey &&
+                                       glass_dark_ == is_dark &&
+                                       glass_flat_right_ == true &&
+                                       std::abs(glass_radius_ - eff_r) < 0.05 &&
+                                       glass_src_rect_ == src_rect;
+                if (!cache_hit) {
+                    if (finn::glass::render_liquid_glass_into(
+                            glass_cache_, blur_img, src_rect, rw, rh,
+                            eff_r * gscale, is_dark, /*flat_right=*/true)) {
+                        glass_src_rect_ = src_rect;
+                        glass_radius_ = eff_r;
+                        glass_dark_ = is_dark;
+                        glass_flat_right_ = true;
+                        glass_blur_key_ = bkey;
+                    } else {
+                        glass_cache_ = QImage();
+                    }
+                }
+                if (!glass_cache_.isNull()) {
+                    p->drawImage(sb_rect, glass_cache_);
                 } else {
                     p->drawImage(sb_rect, blur_img, src_rect);
                 }
@@ -710,7 +893,8 @@ void FinnSquircle::paint(QPainter* p) {
         }
         p->fillRect(sb_rect, sidebar_color_);
         // Subtle vertical divider separating frosted sidebar from content pane
-        p->setPen(QPen(QColor(0, 0, 0, color_.lightness() < 128 ? 45 : 18), 1.0));
+        p->setPen(QPen(color_.lightness() < 128 ? QColor(255, 255, 255, 22)
+                                                : QColor(0, 0, 0, 18), 1.0));
         p->drawLine(QPointF(body.left() + sw, body.top()),
                     QPointF(body.left() + sw, body.bottom()));
     } else {
@@ -733,12 +917,33 @@ void FinnSquircle::paint(QPainter* p) {
                 const qreal sy = std::clamp(origin.y(), 0.0,
                                             std::max<qreal>(0.0, blur_img.height() - body.height()));
                 const QRectF src_rect(sx, sy, body.width(), body.height());
-                const int rw = std::max(2, static_cast<int>(std::lround(body.width())));
-                const int rh = std::max(2, static_cast<int>(std::lround(body.height())));
-                const QImage refracted = finn::glass::render_liquid_glass(
-                    blur_img, src_rect, rw, rh, eff_r, is_dark);
-                if (!refracted.isNull()) {
-                    p->drawImage(body, refracted);
+                const qreal gscale = (body.width() * body.height() > 24000.0) ? 0.5 : 1.0;
+                const int rw = std::max(2, static_cast<int>(std::lround(body.width() * gscale)));
+                const int rh = std::max(2, static_cast<int>(std::lround(body.height() * gscale)));
+                const qint64 bkey = blur_img.cacheKey();
+                const bool cache_hit = !glass_cache_.isNull() &&
+                                       glass_cache_.width() == rw &&
+                                       glass_cache_.height() == rh &&
+                                       glass_blur_key_ == bkey &&
+                                       glass_dark_ == is_dark &&
+                                       glass_flat_right_ == false &&
+                                       std::abs(glass_radius_ - eff_r) < 0.05 &&
+                                       glass_src_rect_ == src_rect;
+                if (!cache_hit) {
+                    if (finn::glass::render_liquid_glass_into(
+                            glass_cache_, blur_img, src_rect, rw, rh,
+                            eff_r * gscale, is_dark, /*flat_right=*/false)) {
+                        glass_src_rect_ = src_rect;
+                        glass_radius_ = eff_r;
+                        glass_dark_ = is_dark;
+                        glass_flat_right_ = false;
+                        glass_blur_key_ = bkey;
+                    } else {
+                        glass_cache_ = QImage();
+                    }
+                }
+                if (!glass_cache_.isNull()) {
+                    p->drawImage(body, glass_cache_);
                 } else {
                     p->drawImage(body, blur_img, src_rect);
                 }
@@ -753,9 +958,12 @@ void FinnSquircle::paint(QPainter* p) {
         const qreal inset = border_width_ * 0.5;
         p->setPen(QPen(border_color_, border_width_));
         p->setBrush(Qt::NoBrush);
-        p->drawPath(make_squircle_or_capsule_path(
+        p->drawPath(make_per_corner_path(
             body.adjusted(inset, inset, -inset, -inset),
-            std::max<qreal>(0.0, eff_r - inset)));
+            eff_tl > 0.0 ? std::max<qreal>(0.0, eff_tl - inset) : 0.0,
+            eff_tr > 0.0 ? std::max<qreal>(0.0, eff_tr - inset) : 0.0,
+            eff_br > 0.0 ? std::max<qreal>(0.0, eff_br - inset) : 0.0,
+            eff_bl > 0.0 ? std::max<qreal>(0.0, eff_bl - inset) : 0.0));
     }
 }
 

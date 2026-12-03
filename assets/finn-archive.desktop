@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Archive
+Comment=Open compressed archives in FinnOS Archive
+Exec=/usr/local/bin/finn-open %u
+Icon=package
+NoDisplay=true
+Terminal=false
+MimeType=application/zip;application/x-tar;application/gzip;application/x-gzip;application/x-bzip2;application/x-xz;application/zstd;application/x-7z-compressed;application/x-compressed-tar;application/x-xz-compressed-tar;application/x-bzip-compressed-tar;application/x-zstd-compressed-tar;
+Categories=Utility;Archiving;

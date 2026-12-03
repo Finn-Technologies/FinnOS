@@ -159,8 +159,8 @@ FinnApplicationWindow {
                     horizontalAlignment: Text.AlignRight
                     text: win.display
                     color: FinnTheme.ink
-                    font.family: FinnTheme.fontFamily
-                    font.pixelSize: 38
+                    font.family: FinnTheme.fontMono
+                    font.pixelSize: 36
                     font.weight: Font.Medium
                     elide: Text.ElideLeft
                 }
@@ -232,17 +232,21 @@ FinnApplicationWindow {
         ListView {
             visible: win.historyList.length > 0
             anchors.fill: parent
-            anchors.margins: 10
+            anchors.margins: 12
             model: win.historyList
             spacing: 4
             clip: true
 
-            delegate: FinnSquircle {
+            delegate: Rectangle {
                 width: ListView.view.width
                 height: 36
-                radius: 8
-                color: FinnTheme.surfaceCanvas
-                borderWidth: 0
+                radius: FinnTheme.radiusMd
+                color: histMa.containsPress ? FinnTheme.surfacePressed
+                     : (histMa.containsMouse ? FinnTheme.surfaceHover : FinnTheme.surfaceCanvas)
+                Behavior on color {
+                    enabled: !FinnTheme.reducedMotion
+                    ColorAnimation { duration: FinnTheme.motionHoverIn; easing.type: Easing.OutCubic }
+                }
 
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
@@ -253,6 +257,20 @@ FinnApplicationWindow {
                     font.family: FinnTheme.fontMono
                     font.pixelSize: 13
                 }
+
+                MouseArea {
+                    id: histMa
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        var parts = modelData.split("=")
+                        if (parts.length > 1) {
+                            win.display = parts[parts.length - 1].trim()
+                            win.activeNavId = "standard"
+                        }
+                    }
+                }
             }
         }
 
@@ -261,7 +279,7 @@ FinnApplicationWindow {
             anchors.fill: parent
             iconName: "activity"
             headline: "No calculations yet"
-            description: "Completed expressions will appear here."
+            description: "Completed expressions will appear here"
         }
     }
 }

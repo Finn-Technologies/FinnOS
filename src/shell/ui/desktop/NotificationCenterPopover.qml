@@ -389,13 +389,19 @@ Item {
             }
         }
 
-        // ---- 50px Frosted Footer Bar ----
-        Rectangle {
+        // ---- 50px Frosted Footer Bar with rounded bottom corners matching panel ----
+        FinnSquircle {
             id: footerBar
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             height: 50
+            topLeftRadius: 0
+            topRightRadius: 0
+            bottomLeftRadius: FinnTheme.radiusLg
+            bottomRightRadius: FinnTheme.radiusLg
+            borderWidth: 0
+            specularRim: false
             color: FinnTheme.glassFooter
 
             Text {
@@ -403,7 +409,7 @@ Item {
                 anchors.leftMargin: 15
                 anchors.verticalCenter: parent.verticalCenter
                 text: ShellNotifications.count === 0
-                    ? "All caught up"
+                    ? "No notifications"
                     : (ShellNotifications.count === 1 ? "1 notification" : (ShellNotifications.count + " notifications"))
                 color: FinnTheme.dim
                 font.family: FinnTheme.fontFamily

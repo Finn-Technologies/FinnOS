@@ -1,6 +1,7 @@
 #include "shell/core/shell_corona.hpp"
 
 #include "common/paths.hpp"
+#include "compat/desktop_entry.hpp"
 #include "session/client.hpp"
 #include "shell/oobe_capability_probe.hpp"
 #include "ui/finn/theme.hpp"
@@ -61,10 +62,25 @@ QString resolve_catalogue_path() {
 QString category_for_app(const finn::App& app) {
     if (!app.category.empty()) {
         const QString cat = QString::fromStdString(app.category).trimmed();
-        if (cat.compare(QStringLiteral("Developer"), Qt::CaseInsensitive) == 0) {
+        if (cat.compare(QStringLiteral("Productivity"), Qt::CaseInsensitive) == 0) {
+            return QStringLiteral("Productivity");
+        }
+        if (cat.compare(QStringLiteral("System"), Qt::CaseInsensitive) == 0) {
+            return QStringLiteral("System");
+        }
+        if (cat.compare(QStringLiteral("Development"), Qt::CaseInsensitive) == 0 ||
+            cat.compare(QStringLiteral("Developer"), Qt::CaseInsensitive) == 0) {
             return QStringLiteral("Development");
         }
-        return cat;
+        if (cat.compare(QStringLiteral("Media"), Qt::CaseInsensitive) == 0) {
+            return QStringLiteral("Media");
+        }
+        if (cat.compare(QStringLiteral("Internet"), Qt::CaseInsensitive) == 0) {
+            return QStringLiteral("Internet");
+        }
+        // Any app whose category does not fit the predefined Start Menu folders
+        // always goes into the "Other" folder so no installed app is hidden.
+        return QStringLiteral("Other");
     }
     const QString id = QString::fromStdString(app.id).toLower();
     if (id == QLatin1String("settings") || id == QLatin1String("monitor") ||
@@ -171,9 +187,12 @@ QVariantMap AppCatalogModel::toMap(const finn::App& app) const {
     m.insert(QStringLiteral("appId"), id);
     m.insert(QStringLiteral("name"), QString::fromStdString(app.name));
     m.insert(QStringLiteral("icon"), QString::fromStdString(app.icon));
+    m.insert(QStringLiteral("command"), QString::fromStdString(app.command));
     m.insert(QStringLiteral("category"), category_for_app(app));
     m.insert(QStringLiteral("note"), QString::fromStdString(app.note));
+    m.insert(QStringLiteral("source"), QString::fromLatin1(finn::app_source_name(app.source)));
     m.insert(QStringLiteral("installed"), app.installed);
+    m.insert(QStringLiteral("pinned"), pinned_ids_.contains(id));
     m.insert(QStringLiteral("running"), running_ids_.contains(id));
     return m;
 }
@@ -186,31 +205,6 @@ QVariantList AppCatalogModel::pinnedApps() const {
                 out.append(toMap(a));
                 break;
             }
-        }
-    }
-    // Ensure 6 pinned slots match Figma 4:58 dock layout (254x44, 6x 32x32 tiles)
-    if (out.size() < 6) {
-        const QStringList fallback_order = {
-            QStringLiteral("files"), QStringLiteral("flourish"),
-            QStringLiteral("terminal"), QStringLiteral("notes"),
-            QStringLiteral("store"), QStringLiteral("settings")
-        };
-        for (const QString& fid : fallback_order) {
-            bool already = false;
-            for (const QVariant& v : out) {
-                if (v.toMap().value(QStringLiteral("appId")).toString() == fid) {
-                    already = true;
-                    break;
-                }
-            }
-            if (already) continue;
-            for (const auto& a : apps_) {
-                if (QString::fromStdString(a.id) == fid) {
-                    out.append(toMap(a));
-                    break;
-                }
-            }
-            if (out.size() >= 6) break;
         }
     }
     return out;
@@ -489,12 +483,19 @@ void ShellCorona::attachWindow(QQuickWindow* window) {
     updateInputRegion();
 }
 
-void ShellCorona::updateInputRegion() {
+void ShellCorona::setDockProgress(double progress) {
+    const double clamped = std::clamp(progress, 0.0, 1.0);
+    if (std::abs(dock_progress_ - clamped) < 0.0005) return;
+    dock_progress_ = clamped;
+    publishBlurRects();
+}
+
+void ShellCorona::publishBlurRects() {
     if (!shell_window_ || !waylandSession()) return;
     const int w = std::max(1, shell_window_->width());
     const int h = std::max(1, shell_window_->height());
 
-    // Compute exact Dock pill rects for both Wayland input mask & real-time compositor blur
+    // Compute exact Dock pill rects for real-time compositor blur
     const QVariantList items = dockItems();
     const int n_items = static_cast<int>(items.size());
     bool has_sep = false;
@@ -504,107 +505,193 @@ void ShellCorona::updateInputRegion() {
             break;
         }
     }
-    const int apps_pill_w = std::max(60, 12 + n_items * 32 + std::max(0, n_items - 1) * 10 + (has_sep ? 11 : 0));
+    const int apps_pill_w = dock_apps_pill_width(n_items, has_sep);
     constexpr int kHomeW = 130;
     const int kHwW = battery_available_ ? 164 : 130;
     constexpr int kTimeW = 154;
-    constexpr int kGap = 15;
+    constexpr int kGap = kDockGapPx;
     constexpr int kDockH = kDockHeightPx;
-    const int dock_total_w = apps_pill_w + kGap + kHomeW + kGap + kHwW + kGap + kTimeW;
-    const int dock_x = std::max(0, (w - dock_total_w) / 2);
-    const bool docked = dockDocked();
-    // Docked: one full-width bar flush on the bottom edge, with the pill row
-    // tucked inside it. Resting: the four pills keep their 15 px bottom margin.
-    const int dock_surface_h = dock_surface_height(docked);
-    const int dock_bar_y = std::max(0, dock_bar_top(h, docked));
-    const int dock_y = std::max(0, dock_items_top(h, docked));
+    const int right_group_w = kHomeW + kGap + kHwW + kGap + kTimeW;
+    const int dock_total_w = apps_pill_w + kGap + right_group_w;
+    const int dock_x = dock_layout_x(w, apps_pill_w, right_group_w);
+
+    const DockAnimatedBar bar = dock_animated_bar(w, h, dock_x, dock_total_w, dock_progress_);
+    const int dock_y = std::max(0, static_cast<int>(std::lround(
+        static_cast<double>(dock_bar_top(h, false)) +
+        static_cast<double>(dock_items_top(h, true) - dock_bar_top(h, false)) * bar.expand_t)));
 
     // Publish exact frosted-glass rects matching DesktopShell.qml / popover QML geometry
     // so finn-comp blurs windows + wallpaper behind every glass surface in real time.
-    {
-        QByteArray out;
-        const qreal dpr = std::max(1.0, shell_window_->devicePixelRatio());
-        auto addRect = [&out, dpr](int rx, int ry, int rw, int rh, int rr) {
-            if (rw <= 0 || rh <= 0) return;
-            const int px = static_cast<int>(std::lround(rx * dpr));
-            const int py = static_cast<int>(std::lround(ry * dpr));
-            const int pw = static_cast<int>(std::lround(rw * dpr));
-            const int ph = static_cast<int>(std::lround(rh * dpr));
-            const int pr = static_cast<int>(std::lround(rr * dpr));
-            out += QByteArray::number(px) + '\t' + QByteArray::number(py) + '\t' +
-                   QByteArray::number(pw) + '\t' + QByteArray::number(ph) + '\t' +
-                   QByteArray::number(pr) + '\n';
-        };
-        if (!locked_ && !oobe_active_) {
-            // 1. Desktop taskbar. Docked: one unified glass surface, edge to
-            // edge, flush with the bottom of the display. Resting: the four
-            // frosted glass pills (radiusLg = 12).
-            if (docked) {
-                addRect(0, dock_bar_y, w, dock_surface_h, 0);
-            } else {
-                addRect(dock_x, dock_y, apps_pill_w, kDockH, 12);
-                addRect(dock_x + apps_pill_w + kGap, dock_y, kHomeW, kDockH, 12);
-                addRect(dock_x + apps_pill_w + kGap + kHomeW + kGap, dock_y, kHwW, kDockH, 12);
-                addRect(dock_x + apps_pill_w + kGap + kHomeW + kGap + kHwW + kGap, dock_y, kTimeW, kDockH, 12);
-            }
-
-            // 2. Active desktop popover (exact QML positions, sizes, and radii)
-            if (active_panel_ == QLatin1String("home")) {
-                // HomeMenuPopover.qml: 585x460, centered, 15px above dock, r=12
-                addRect((w - 585) / 2, std::max(0, dock_y - 15 - 460), 585, 460, 12);
-            } else if (active_panel_ == QLatin1String("search")) {
-                // SpotlightPopover.qml: centered at y=max(96, round(h*0.28)), spacing=14
-                // Top search pill (300x44, r=22) + recommendations/results card (350x228, r=12)
-                const int spot_y = std::max(96, static_cast<int>(std::lround(h * 0.28)));
-                addRect((w - 300) / 2, spot_y, 300, 44, 22);
-                addRect((w - 350) / 2, spot_y + 44 + 14, 350, 228, 12);
-            } else if (active_panel_ == QLatin1String("control")) {
-                // ControlCenterPopover.qml: 444x256, aligned to dock right edge, 15px above dock, r=12
-                const int cc_x = std::min(w - 444 - 16, std::max(16, dock_x + dock_total_w - 444));
-                addRect(cc_x, std::max(0, dock_y - 15 - 256), 444, 256, 12);
-            } else if (active_panel_ == QLatin1String("notifications")) {
-                // NotificationCenterPopover.qml: 380x440, aligned to dock right edge, 15px above dock, r=12
-                const int nc_x = std::min(w - 380 - 16, std::max(16, dock_x + dock_total_w - 380));
-                addRect(nc_x, std::max(0, dock_y - 15 - 440), 380, 440, 12);
-            } else if (active_panel_ == QLatin1String("windows")) {
-                // OverviewPopover.qml: 532x312 with shadow=true (6px inset -> 520x300 glass body),
-                // centered, 12px above dock (body bottom is 18px above dock), r=12
-                addRect((w - 520) / 2, std::max(0, dock_y - 18 - 300), 520, 300, 12);
-            }
-
-            // 3. NotificationStack.qml: top-right (18px inset), 340x80 cards with shadow=true
-            // (6px inset -> 328x68 glass body), r=20, receding 3-card stack
-            if (notif_model_ && notif_model_->count() > 0) {
-                const int count = notif_model_->count();
-                addRect(std::max(0, w - 18 - 340 + 6), 18 + 6, 328, 68, 20);
-                if (count >= 2) {
-                    addRect(std::max(0, w - 18 - 170 - 148), 18 + 15 + 6, 295, 61, 18);
-                }
-                if (count >= 3) {
-                    addRect(std::max(0, w - 18 - 170 - 133), 18 + 29 + 6, 266, 55, 16);
-                }
-            }
-
-            // 4. Dock hover app-name bubble (only when no popover is open)
-            if (active_panel_.isEmpty() && hover_blur_rect_.width() > 1.0 && hover_blur_rect_.height() > 1.0) {
-                addRect(static_cast<int>(std::lround(hover_blur_rect_.x())),
-                        static_cast<int>(std::lround(hover_blur_rect_.y())),
-                        static_cast<int>(std::lround(hover_blur_rect_.width())),
-                        static_cast<int>(std::lround(hover_blur_rect_.height())),
-                        static_cast<int>(std::lround(hover_blur_radius_)));
+    QByteArray out;
+    const qreal dpr = std::max(1.0, shell_window_->devicePixelRatio());
+    auto addRect = [&out, dpr](double rx, double ry, double rw, double rh, double rr) {
+        if (rw <= 0.5 || rh <= 0.5) return;
+        const int px = static_cast<int>(std::lround(rx * dpr));
+        const int py = static_cast<int>(std::lround(ry * dpr));
+        const int pw = static_cast<int>(std::lround(rw * dpr));
+        const int ph = static_cast<int>(std::lround(rh * dpr));
+        const int pr = static_cast<int>(std::lround(rr * dpr));
+        out += QByteArray::number(px) + '\t' + QByteArray::number(py) + '\t' +
+               QByteArray::number(pw) + '\t' + QByteArray::number(ph) + '\t' +
+               QByteArray::number(pr) + '\n';
+    };
+    if (!locked_ && !oobe_active_) {
+        // 1. Desktop taskbar: pre-fuse (4 pills stretching across gaps) or
+        // fused capsule expanding smoothly to the full-width docked bar.
+        if (bar.fused) {
+            addRect(bar.x, bar.y, bar.width, bar.height, bar.radius);
+        } else {
+            const double pill_xs[4] = {
+                static_cast<double>(dock_x),
+                static_cast<double>(dock_x + apps_pill_w + kGap),
+                static_cast<double>(dock_x + apps_pill_w + kGap + kHomeW + kGap),
+                static_cast<double>(dock_x + apps_pill_w + kGap + kHomeW + kGap + kHwW + kGap),
+            };
+            const double pill_ws[4] = {
+                static_cast<double>(apps_pill_w),
+                static_cast<double>(kHomeW),
+                static_cast<double>(kHwW),
+                static_cast<double>(kTimeW),
+            };
+            for (int i = 0; i < 4; ++i) {
+                double px = 0.0;
+                double pw = 0.0;
+                dock_animated_pill_span(i, pill_xs[i], pill_ws[i], bar.merge_t, px, pw);
+                addRect(px, bar.y, pw, kDockH, kDockPillRadiusPx);
             }
         }
-        const QString dir = QString::fromLatin1(finn::kCompositorStateDir);
-        const QString tmp = dir + QStringLiteral("/blur-rects.tsv.tmp");
-        const QString dst = dir + QStringLiteral("/blur-rects.tsv");
-        QFile f(tmp);
-        if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-            f.write(out);
-            f.close();
-            ::chmod(tmp.toUtf8().constData(), 0644);
-            ::rename(tmp.toUtf8().constData(), dst.toUtf8().constData());
+
+        // 2. Active desktop popover (exact QML positions, sizes, and radii)
+        if (active_panel_ == QLatin1String("home")) {
+            // HomeMenuPopover.qml: 585x460, centered, 15px above dock, r=12
+            addRect((w - 585) / 2, std::max(0, dock_y - 15 - 460), 585, 460, 12);
+        } else if (active_panel_ == QLatin1String("search")) {
+            // SpotlightPopover.qml: centered at y=max(96, round(h*0.28)), spacing=14
+            // Top search pill (300x44, r=22) + recommendations/results card (350x228, r=12)
+            const int spot_y = std::max(96, static_cast<int>(std::lround(h * 0.28)));
+            addRect((w - 300) / 2, spot_y, 300, 44, 22);
+            addRect((w - 350) / 2, spot_y + 44 + 14, 350, 228, 12);
+        } else if (active_panel_ == QLatin1String("control")) {
+            // ControlCenterPopover.qml: 444x256, aligned to dock right edge, 15px above dock, r=12
+            const int cc_x = std::min(w - 444 - 16, std::max(16, dock_x + dock_total_w - 444));
+            addRect(cc_x, std::max(0, dock_y - 15 - 256), 444, 256, 12);
+        } else if (active_panel_ == QLatin1String("notifications")) {
+            // NotificationCenterPopover.qml: 380x440, aligned to dock right edge, 15px above dock, r=12
+            const int nc_x = std::min(w - 380 - 16, std::max(16, dock_x + dock_total_w - 380));
+            addRect(nc_x, std::max(0, dock_y - 15 - 440), 380, 440, 12);
+        } else if (active_panel_ == QLatin1String("windows")) {
+            // OverviewPopover.qml: 532x312 with shadow=true (6px inset -> 520x300 glass body),
+            // centered, 12px above dock (body bottom is 18px above dock), r=12
+            addRect((w - 520) / 2, std::max(0, dock_y - 18 - 300), 520, 300, 12);
+        }
+
+        // 3. NotificationStack.qml: top-right (18px inset), 340x80 cards with shadow=true
+        // (6px inset -> 328x68 glass body), r=20, receding 3-card stack
+        if (notif_model_ && notif_model_->count() > 0) {
+            const int count = notif_model_->count();
+            addRect(std::max(0, w - 18 - 340 + 6), 18 + 6, 328, 68, 20);
+            if (count >= 2) {
+                addRect(std::max(0, w - 18 - 170 - 148), 18 + 15 + 6, 295, 61, 18);
+            }
+            if (count >= 3) {
+                addRect(std::max(0, w - 18 - 170 - 133), 18 + 29 + 6, 266, 55, 16);
+            }
+        }
+
+        // 4. Dock hover app-name bubble (only when no popover is open)
+        if (active_panel_.isEmpty() && hover_blur_rect_.width() > 1.0 && hover_blur_rect_.height() > 1.0) {
+            addRect(hover_blur_rect_.x(), hover_blur_rect_.y(),
+                    hover_blur_rect_.width(), hover_blur_rect_.height(),
+                    hover_blur_radius_);
         }
     }
+    const QString dir = QString::fromLatin1(finn::kCompositorStateDir);
+    const QString tmp = dir + QStringLiteral("/blur-rects.tsv.tmp");
+    const QString dst = dir + QStringLiteral("/blur-rects.tsv");
+    QFile f(tmp);
+    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        f.write(out);
+        f.close();
+        ::chmod(tmp.toUtf8().constData(), 0644);
+        ::rename(tmp.toUtf8().constData(), dst.toUtf8().constData());
+    }
+
+    // Publish each open/minimized window's taskbar icon center in compositor
+    // output coordinates so finn-comp animates minimize straight into the icon
+    // without ever knowing app IDs.
+    const double sx = (compositor_out_w_ > 0)
+                          ? static_cast<double>(compositor_out_w_) / static_cast<double>(w)
+                          : dpr;
+    const double sy = (compositor_out_h_ > 0)
+                          ? static_cast<double>(compositor_out_h_) / static_cast<double>(h)
+                          : dpr;
+    const double row_w =
+        n_items * static_cast<double>(kDockAppTileWidthPx) +
+        std::max(0, n_items - 1) * static_cast<double>(kDockAppTileSpacingPx) +
+        (has_sep ? static_cast<double>(kDockAppSepWidthPx) : 0.0);
+    double cur_x = static_cast<double>(dock_x) + std::max(0.0, (apps_pill_w - row_w) * 0.5);
+    const double icon_cy = (static_cast<double>(dock_y) + 22.0) * sy;
+
+    QByteArray targets;
+    for (const QVariant& iv : items) {
+        const QVariantMap im = iv.toMap();
+        if (im.value(QStringLiteral("separatorBefore")).toBool()) {
+            cur_x += static_cast<double>(kDockAppSepWidthPx);
+        }
+        const double icon_cx = (cur_x + static_cast<double>(kDockAppTileWidthPx) * 0.5) * sx;
+        const QVariantList wins = im.value(QStringLiteral("windows")).toList();
+        for (const QVariant& wv : wins) {
+            const QString wid = wv.toMap().value(QStringLiteral("id")).toString();
+            if (!wid.isEmpty()) {
+                targets += wid.toUtf8() + '\t' +
+                           QByteArray::number(static_cast<int>(std::lround(icon_cx))) + '\t' +
+                           QByteArray::number(static_cast<int>(std::lround(icon_cy))) + '\n';
+            }
+        }
+        cur_x += static_cast<double>(kDockAppTileWidthPx + kDockAppTileSpacingPx);
+    }
+    if (targets != dock_targets_raw_) {
+        dock_targets_raw_ = targets;
+        const QString t_tmp = dir + QStringLiteral("/dock-targets.tsv.tmp");
+        const QString t_dst = dir + QStringLiteral("/dock-targets.tsv");
+        QFile tf(t_tmp);
+        if (tf.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            tf.write(targets);
+            tf.close();
+            ::chmod(t_tmp.toUtf8().constData(), 0644);
+            ::rename(t_tmp.toUtf8().constData(), t_dst.toUtf8().constData());
+        }
+    }
+}
+
+void ShellCorona::updateInputRegion() {
+    if (!shell_window_ || !waylandSession()) return;
+    publishBlurRects();
+
+    const int w = std::max(1, shell_window_->width());
+    const int h = std::max(1, shell_window_->height());
+    const QVariantList items = dockItems();
+    const int n_items = static_cast<int>(items.size());
+    bool has_sep = false;
+    for (const QVariant& iv : items) {
+        if (iv.toMap().value(QStringLiteral("separatorBefore")).toBool()) {
+            has_sep = true;
+            break;
+        }
+    }
+    const int apps_pill_w = dock_apps_pill_width(n_items, has_sep);
+    constexpr int kHomeW = 130;
+    const int kHwW = battery_available_ ? 164 : 130;
+    constexpr int kTimeW = 154;
+    constexpr int kGap = kDockGapPx;
+    constexpr int kDockH = kDockHeightPx;
+    const int right_group_w = kHomeW + kGap + kHwW + kGap + kTimeW;
+    const int dock_total_w = apps_pill_w + kGap + right_group_w;
+    const int dock_x = dock_layout_x(w, apps_pill_w, right_group_w);
+    const bool docked = dockDocked();
+    const int dock_surface_h = dock_surface_height(docked);
+    const int dock_bar_y = std::max(0, dock_bar_top(h, docked));
+    const int dock_y = std::max(0, dock_items_top(h, docked));
 
     if (locked_ || !active_panel_.isEmpty()) {
         shell_window_->setMask(QRegion());
@@ -619,6 +706,18 @@ void ShellCorona::updateInputRegion() {
     }
     if (notif_model_ && notif_model_->count() > 0) {
         reg |= QRect(std::max(0, w - 364), 12, 352, 160);
+    }
+    // Include the active dock hover tooltip/window-preview strip (plus a vertical
+    // bridge down to the dock) so the pointer can glide smoothly into the preview
+    // cards and click to restore or close windows without losing Wayland focus.
+    if (hover_blur_rect_.width() > 1.0 && hover_blur_rect_.height() > 1.0) {
+        const int hx = std::max(0, static_cast<int>(std::floor(hover_blur_rect_.x())) - 4);
+        const int hy = std::max(0, static_cast<int>(std::floor(hover_blur_rect_.y())) - 4);
+        const int hw = static_cast<int>(std::ceil(hover_blur_rect_.width())) + 8;
+        const int hbottom = std::max(
+            static_cast<int>(std::ceil(hover_blur_rect_.bottom())) + 16,
+            dock_y + 4);
+        reg |= QRect(hx, hy, hw, std::max(1, hbottom - hy));
     }
     shell_window_->setMask(reg);
 }
@@ -635,6 +734,9 @@ void ShellCorona::startSystemIntegration() {
     setupCatalogWatchers();
     maybeLaunchFirstBootOobe();
     QTimer::singleShot(4000, this, &ShellCorona::pollOtaStatus);
+    ota_timer_.setInterval(30 * 60 * 1000);
+    connect(&ota_timer_, &QTimer::timeout, this, &ShellCorona::pollOtaStatus);
+    ota_timer_.start();
 }
 
 void ShellCorona::setupCatalogWatchers() {
@@ -656,6 +758,8 @@ void ShellCorona::setupCatalogWatchers() {
     const QStringList dirs = {
         QStringLiteral("/var/lib/finn"),
         QStringLiteral("/var/lib/flatpak/exports/share/applications"),
+        QString::fromLatin1(finn::kHomebrewShareDir),
+        QString::fromLatin1(finn::kHomebrewDesktopDir),
         home + QStringLiteral("/.local/share/finn"),
         home + QStringLiteral("/.local/share/finn/apps"),
         home + QStringLiteral("/.local/share/finn/macos"),
@@ -686,6 +790,7 @@ void ShellCorona::setupCatalogWatchers() {
     connect(&catalog_watcher_, &QFileSystemWatcher::directoryChanged, this,
             [this, addWatchPath](const QString& dir) {
                 addWatchPath(dir);
+                addWatchPath(QString::fromLatin1(finn::kHomebrewDesktopDir));
                 catalog_reload_timer_.start();
             });
     connect(&catalog_watcher_, &QFileSystemWatcher::fileChanged, this,
@@ -1115,22 +1220,148 @@ void ShellCorona::pollOtaStatus() {
                 const auto obj = doc.object();
                 const QString pending = obj.value(QStringLiteral("pending_slot")).toString().trimmed();
                 if (!pending.isEmpty()) {
+                    if (!notified_ota_pending_) {
+                        notified_ota_pending_ = true;
+                        notif_model_->push(
+                            QStringLiteral("System Update"), 0, QStringLiteral("settings-app"),
+                            QStringLiteral("Restart Required"),
+                            QStringLiteral("FinnOS update is staged and ready on reboot"), 7000);
+                    }
+                    return;
+                }
+                const auto avail = obj.value(QStringLiteral("available_update")).toObject();
+                const bool eligible = avail.value(QStringLiteral("eligible")).toBool(false);
+                const QString ver = avail.value(QStringLiteral("version")).toString().trimmed();
+                if (eligible && !ver.isEmpty() && ver != notified_ota_version_) {
+                    notified_ota_version_ = ver;
                     notif_model_->push(
                         QStringLiteral("System Update"), 0, QStringLiteral("settings-app"),
-                        QStringLiteral("Restart Required"),
-                        QStringLiteral("FinnOS update is staged and ready on reboot."), 7000);
+                        QStringLiteral("FinnOS %1 Available").arg(ver),
+                        QStringLiteral("Open Settings, Software Update to install"), 7000);
                 }
             });
     proc->start(exe, {QStringLiteral("status"), QStringLiteral("--json")});
 }
 
+namespace {
+
+QString strip_app_id_prefix(const QString& id) {
+    QString s = id.trimmed().toLower();
+    static const QStringList kPrefixes = {
+        QStringLiteral("linux:"),   QStringLiteral("flatpak:"),
+        QStringLiteral("win:"),     QStringLiteral("win11-"),
+        QStringLiteral("macos:"),   QStringLiteral("ohos:"),
+        QStringLiteral("android:"), QStringLiteral("finn-"),
+    };
+    for (const QString& p : kPrefixes) {
+        if (s.startsWith(p)) return s.mid(p.size());
+    }
+    return s;
+}
+
+QString strip_exe_suffix(const QString& s) {
+    if (s.endsWith(QLatin1String(".exe"), Qt::CaseInsensitive)) {
+        return s.left(s.size() - 4);
+    }
+    return s;
+}
+
+bool window_matches_app_entry(const TrackedWindowItem& w,
+                              const QString& app_id,
+                              const QString& app_name,
+                              const QString& app_cmd = QString()) {
+    const QString id_l = app_id.trimmed().toLower();
+    const QString id_bare = strip_exe_suffix(strip_app_id_prefix(id_l));
+    const QString name_l = app_name.trimmed().toLower();
+    const QString wa = w.app_id.trimmed().toLower();
+    const QString wa_bare = strip_exe_suffix(strip_app_id_prefix(wa));
+    const QString wt = w.title.trimmed().toLower();
+
+    if (!wa.isEmpty() && !id_l.isEmpty()) {
+        if (wa == id_l || wa == QLatin1String("finn-") + id_l ||
+            (!id_bare.isEmpty() && (wa == id_bare || wa_bare == id_bare))) {
+            return true;
+        }
+        // Reverse-DNS matching (e.g. org.mozilla.firefox vs firefox)
+        const QString wa_last = wa_bare.contains(QLatin1Char('.'))
+                                    ? wa_bare.section(QLatin1Char('.'), -1)
+                                    : wa_bare;
+        const QString id_last = id_bare.contains(QLatin1Char('.'))
+                                    ? id_bare.section(QLatin1Char('.'), -1)
+                                    : id_bare;
+        if (wa_last.size() >= 3 && id_last.size() >= 3 && wa_last == id_last) {
+            return true;
+        }
+        if (id_bare.size() >= 3 && wa_bare.contains(id_bare)) {
+            return true;
+        }
+    }
+
+    if (!app_cmd.isEmpty() && !wa_bare.isEmpty()) {
+        const QString cmd_tok = app_cmd.trimmed().section(QLatin1Char(' '), 0, 0);
+        const QString cmd_base = strip_exe_suffix(QFileInfo(cmd_tok).fileName().toLower());
+        if (cmd_base.size() >= 3 && (wa_bare == cmd_base || wa == cmd_base)) {
+            return true;
+        }
+    }
+
+    if (!wt.isEmpty()) {
+        if (!name_l.isEmpty() && (wt == name_l || wt.startsWith(name_l) ||
+                                  wt.endsWith(QLatin1String(" - ") + name_l) ||
+                                  wt.endsWith(QLatin1String(" \u2014 ") + name_l))) {
+            return true;
+        }
+        if (id_bare.size() >= 3 && wt.contains(id_bare)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+QString probe_fallback_window_icon(const TrackedWindowItem& w) {
+    if (!w.app_id.isEmpty()) {
+        const QString candidates[] = {
+            w.app_id,
+            w.app_id.toLower(),
+            strip_exe_suffix(w.app_id.toLower()),
+            w.app_id.contains(QLatin1Char('.')) ? w.app_id.section(QLatin1Char('.'), -1).toLower() : QString(),
+        };
+        for (const QString& cand : candidates) {
+            if (cand.isEmpty()) continue;
+            const std::string resolved = finn::compat::resolve_icon_path(cand.toStdString());
+            if (!resolved.empty()) return QString::fromStdString(resolved);
+        }
+        if (w.app_id.endsWith(QLatin1String(".exe"), Qt::CaseInsensitive)) {
+            return QStringLiteral("windows.svg");
+        }
+    }
+    return QStringLiteral("native-apps");
+}
+
+}  // namespace
+
 QVariantList ShellCorona::openWindows() const {
     QVariantList out;
+    const auto& apps = app_model_->apps();
     for (const auto& w : open_windows_) {
+        QString icon;
+        for (const auto& a : apps) {
+            const QString aid = QString::fromStdString(a.id);
+            const QString aname = QString::fromStdString(a.name);
+            const QString acmd = QString::fromStdString(a.command);
+            if (window_matches_app_entry(w, aid, aname, acmd)) {
+                icon = QString::fromStdString(a.icon);
+                break;
+            }
+        }
+        if (icon.isEmpty()) {
+            icon = probe_fallback_window_icon(w);
+        }
         QVariantMap m;
         m.insert(QStringLiteral("id"), w.id);
         m.insert(QStringLiteral("title"), w.title);
         m.insert(QStringLiteral("appId"), w.app_id);
+        m.insert(QStringLiteral("icon"), icon);
         m.insert(QStringLiteral("activated"), w.activated);
         m.insert(QStringLiteral("minimized"), w.minimized);
         m.insert(QStringLiteral("x"), w.x);
@@ -1144,12 +1375,49 @@ QVariantList ShellCorona::openWindows() const {
 
 bool ShellCorona::dockDocked() const {
     if (!shell_window_) return false;
+    const int shell_w = std::max(1, shell_window_->width());
+    const int shell_h = std::max(1, shell_window_->height());
+    const qreal dpr = std::max(1.0, shell_window_->devicePixelRatio());
+    // windows.tsv carries compositor output coordinates; convert them into
+    // shell_window_'s logical coordinate space before comparing against the
+    // logical taskbar geometry.
+    const qreal sx = (compositor_out_w_ > 0)
+                         ? static_cast<qreal>(compositor_out_w_) / shell_w
+                         : dpr;
+    const qreal sy = (compositor_out_h_ > 0)
+                         ? static_cast<qreal>(compositor_out_h_) / shell_h
+                         : dpr;
+
+    const QVariantList items = dockItems();
+    const int n_items = static_cast<int>(items.size());
+    bool has_sep = false;
+    for (const QVariant& iv : items) {
+        if (iv.toMap().value(QStringLiteral("separatorBefore")).toBool()) {
+            has_sep = true;
+            break;
+        }
+    }
+    const int apps_pill_w = dock_apps_pill_width(n_items, has_sep);
+    constexpr int kHomeW = 130;
+    const int kHwW = battery_available_ ? 164 : 130;
+    constexpr int kTimeW = 154;
+    constexpr int kGap = kDockGapPx;
+    const int right_group_w = kHomeW + kGap + kHwW + kGap + kTimeW;
+    const int dock_total_w = apps_pill_w + kGap + right_group_w;
+    const int dock_x = dock_layout_x(shell_w, apps_pill_w, right_group_w);
+
     std::vector<DockWindowRect> rects;
     rects.reserve(open_windows_.size());
     for (const auto& w : open_windows_) {
-        rects.push_back(DockWindowRect{w.y, w.height, w.minimized});
+        rects.push_back(DockWindowRect{
+            static_cast<int>(std::lround(w.x / sx)),
+            static_cast<int>(std::lround(w.y / sy)),
+            static_cast<int>(std::lround(w.width / sx)),
+            static_cast<int>(std::lround(w.height / sy)),
+            w.minimized,
+        });
     }
-    return taskbar_docked(rects, shell_window_->height());
+    return taskbar_docked(rects, shell_h, dock_x, dock_total_w);
 }
 
 void ShellCorona::pollOpenWindows() {
@@ -1173,10 +1441,25 @@ void ShellCorona::pollOpenWindows() {
         QString::fromLatin1(finn::kCompositorStateDir) + QStringLiteral("/windows.tsv");
     QFile f(path);
     std::vector<TrackedWindowItem> next;
+    int next_out_w = compositor_out_w_;
+    int next_out_h = compositor_out_h_;
     if (f.open(QIODevice::ReadOnly | QIODevice::Text)) {
         while (!f.atEnd()) {
             const QString line = QString::fromUtf8(f.readLine()).trimmed();
-            if (line.isEmpty() || line.startsWith(QLatin1Char('#'))) continue;
+            if (line.isEmpty()) continue;
+            if (line.startsWith(QLatin1String("#OUT\t"))) {
+                const QStringList oc = line.split(QLatin1Char('\t'));
+                if (oc.size() >= 3) {
+                    const int ow = oc[1].toInt();
+                    const int oh = oc[2].toInt();
+                    if (ow > 0 && oh > 0) {
+                        next_out_w = ow;
+                        next_out_h = oh;
+                    }
+                }
+                continue;
+            }
+            if (line.startsWith(QLatin1Char('#'))) continue;
             const QStringList cols = line.split(QLatin1Char('\t'));
             if (cols.size() < 10) continue;
             TrackedWindowItem item;
@@ -1192,7 +1475,9 @@ void ShellCorona::pollOpenWindows() {
             next.push_back(std::move(item));
         }
     }
-    bool same = (next.size() == open_windows_.size());
+    bool same = (next.size() == open_windows_.size() &&
+                 next_out_w == compositor_out_w_ &&
+                 next_out_h == compositor_out_h_);
     for (std::size_t i = 0; same && i < next.size(); ++i) {
         const auto& a = next[i];
         const auto& b = open_windows_[i];
@@ -1204,6 +1489,8 @@ void ShellCorona::pollOpenWindows() {
     }
     if (!same) {
         const bool was_docked = dockDocked();
+        compositor_out_w_ = next_out_w;
+        compositor_out_h_ = next_out_h;
         open_windows_ = std::move(next);
         emit windowsChanged();
         if (dockDocked() != was_docked) emit dockDockedChanged();
@@ -1222,18 +1509,53 @@ void ShellCorona::sendWindowCommand(const QString& verb, const QString& windowId
 }
 
 QVariantList ShellCorona::dockItems() const {
-    auto matchWindowForApp = [this](const QString& app_id, const QString& app_name) -> const TrackedWindowItem* {
-        const QString id_l = app_id.toLower();
-        const QString name_l = app_name.toLower();
-        for (const auto& w : open_windows_) {
-            const QString wa = w.app_id.toLower();
-            const QString wt = w.title.toLower();
-            if ((!wa.isEmpty() && (wa == id_l || wa == QLatin1String("finn-") + id_l || wa.contains(id_l))) ||
-                (!wt.isEmpty() && (wt == name_l || wt.startsWith(name_l) || wt.contains(id_l)))) {
-                return &w;
+    auto attachWindowGroup = [](QVariantMap& item,
+                                const std::vector<const TrackedWindowItem*>& wins) {
+        QVariantList win_list;
+        bool any_active = false;
+        bool any_minimized = false;
+        bool all_minimized = !wins.empty();
+        int open_count = 0;
+        int min_count = 0;
+        QString primary_wid;
+        QString first_visible_wid;
+        for (const auto* w : wins) {
+            QVariantMap wm;
+            wm.insert(QStringLiteral("id"), w->id);
+            wm.insert(QStringLiteral("title"),
+                      w->title.isEmpty() ? item.value(QStringLiteral("name")).toString() : w->title);
+            wm.insert(QStringLiteral("activated"), w->activated && !w->minimized);
+            wm.insert(QStringLiteral("minimized"), w->minimized);
+            win_list.append(wm);
+
+            if (w->activated && !w->minimized) {
+                any_active = true;
+                primary_wid = w->id;
+            }
+            if (w->minimized) {
+                any_minimized = true;
+                ++min_count;
+            } else {
+                all_minimized = false;
+                ++open_count;
+                if (first_visible_wid.isEmpty()) first_visible_wid = w->id;
             }
         }
-        return nullptr;
+        if (primary_wid.isEmpty()) {
+            primary_wid = !first_visible_wid.isEmpty()
+                              ? first_visible_wid
+                              : (!wins.empty() ? wins.front()->id : QString());
+        }
+        item.insert(QStringLiteral("running"), !wins.empty());
+        item.insert(QStringLiteral("windowCount"), static_cast<int>(wins.size()));
+        item.insert(QStringLiteral("openCount"), open_count);
+        item.insert(QStringLiteral("minimizedCount"), min_count);
+        item.insert(QStringLiteral("active"), any_active);
+        item.insert(QStringLiteral("minimized"), all_minimized);
+        item.insert(QStringLiteral("allMinimized"), all_minimized);
+        item.insert(QStringLiteral("hasMinimized"), any_minimized);
+        item.insert(QStringLiteral("windowId"), primary_wid);
+        item.insert(QStringLiteral("windows"), win_list);
     };
 
     QVariantList out;
@@ -1243,64 +1565,169 @@ QVariantList ShellCorona::dockItems() const {
         QVariantMap m = v.toMap();
         const QString app_id = m.value(QStringLiteral("appId")).toString();
         const QString app_name = m.value(QStringLiteral("name")).toString();
+        const QString app_cmd = m.value(QStringLiteral("command")).toString();
         m.insert(QStringLiteral("pinned"), true);
         m.insert(QStringLiteral("separatorBefore"), false);
-        if (const auto* w = matchWindowForApp(app_id, app_name)) {
-            matched_window_ids.append(w->id);
-            m.insert(QStringLiteral("running"), true);
-            m.insert(QStringLiteral("active"), w->activated && !w->minimized);
-            m.insert(QStringLiteral("minimized"), w->minimized);
-            m.insert(QStringLiteral("windowId"), w->id);
-        } else {
-            m.insert(QStringLiteral("running"), false);
-            m.insert(QStringLiteral("active"), false);
-            m.insert(QStringLiteral("minimized"), false);
-            m.insert(QStringLiteral("windowId"), QString());
+
+        std::vector<const TrackedWindowItem*> group;
+        for (const auto& w : open_windows_) {
+            if (!matched_window_ids.contains(w.id) &&
+                window_matches_app_entry(w, app_id, app_name, app_cmd)) {
+                matched_window_ids.append(w.id);
+                group.push_back(&w);
+            }
         }
+        attachWindowGroup(m, group);
         out.append(m);
     }
 
-    // Append any open windows whose app is NOT pinned on the dock (e.g. Finn Monitor, 3rd-party apps)
+    // Group any open windows whose app is NOT pinned on the dock by resolved app ID.
     const QVariantList all_apps = app_model_->appsInCategory(QString());
-    bool added_unpinned = false;
+    struct UnpinnedGroup {
+        QString key;
+        QString app_id;
+        QString name;
+        QString icon;
+        std::vector<const TrackedWindowItem*> wins;
+    };
+    std::vector<UnpinnedGroup> unpinned_groups;
     for (const auto& w : open_windows_) {
         if (matched_window_ids.contains(w.id)) continue;
         QString resolved_id = w.app_id;
         QString resolved_name = w.title.isEmpty() ? w.app_id : w.title;
-        QString resolved_icon = QStringLiteral("native-apps");
-        const QString wa = w.app_id.toLower();
-        const QString wt = w.title.toLower();
+        QString resolved_icon;
         for (const QVariant& av : all_apps) {
             const QVariantMap am = av.toMap();
-            const QString aid = am.value(QStringLiteral("appId")).toString().toLower();
-            const QString aname = am.value(QStringLiteral("name")).toString().toLower();
-            if ((!wa.isEmpty() && (wa == aid || wa == QLatin1String("finn-") + aid || wa.contains(aid))) ||
-                (!wt.isEmpty() && (wt == aname || wt.startsWith(aname) || wt.contains(aid)))) {
-                resolved_id = am.value(QStringLiteral("appId")).toString();
-                resolved_name = am.value(QStringLiteral("name")).toString();
+            const QString aid = am.value(QStringLiteral("appId")).toString();
+            const QString aname = am.value(QStringLiteral("name")).toString();
+            const QString acmd = am.value(QStringLiteral("command")).toString();
+            if (window_matches_app_entry(w, aid, aname, acmd)) {
+                resolved_id = aid;
+                resolved_name = aname;
                 resolved_icon = am.value(QStringLiteral("icon")).toString();
                 break;
             }
         }
+        if (resolved_icon.isEmpty()) {
+            resolved_icon = probe_fallback_window_icon(w);
+        }
+        const QString group_key = (!resolved_id.isEmpty() ? resolved_id : resolved_name).toLower();
+        auto it = std::find_if(unpinned_groups.begin(), unpinned_groups.end(),
+                               [&](const UnpinnedGroup& g) { return g.key == group_key; });
+        if (it != unpinned_groups.end()) {
+            it->wins.push_back(&w);
+        } else {
+            unpinned_groups.push_back(UnpinnedGroup{
+                group_key, resolved_id, resolved_name, resolved_icon, {&w}});
+        }
+    }
+
+    bool added_unpinned = false;
+    for (const auto& ug : unpinned_groups) {
         QVariantMap item;
-        item.insert(QStringLiteral("appId"), resolved_id);
-        item.insert(QStringLiteral("name"), resolved_name);
-        item.insert(QStringLiteral("icon"), resolved_icon);
+        item.insert(QStringLiteral("appId"), ug.app_id);
+        item.insert(QStringLiteral("name"), ug.name);
+        item.insert(QStringLiteral("icon"), ug.icon);
         item.insert(QStringLiteral("pinned"), false);
-        item.insert(QStringLiteral("separatorBefore"), !added_unpinned);
-        item.insert(QStringLiteral("running"), true);
-        item.insert(QStringLiteral("active"), w.activated && !w.minimized);
-        item.insert(QStringLiteral("minimized"), w.minimized);
-        item.insert(QStringLiteral("windowId"), w.id);
+        item.insert(QStringLiteral("separatorBefore"), !added_unpinned && !out.isEmpty());
+        attachWindowGroup(item, ug.wins);
         added_unpinned = true;
         out.append(item);
     }
     return out;
 }
 
+void ShellCorona::pinApp(const QString& appId) {
+    const QString id = appId.trimmed();
+    if (id.isEmpty()) return;
+    QStringList pins = app_model_->pinnedIds();
+    if (pins.contains(id)) return;
+    pins.append(id);
+    app_model_->setPinnedIds(pins);
+    finn::ui::FinnThemeManager::instance().setDockPins(pins);
+    emit windowsChanged();
+    updateInputRegion();
+}
+
+void ShellCorona::unpinApp(const QString& appId) {
+    const QString id = appId.trimmed();
+    if (id.isEmpty()) return;
+    QStringList pins = app_model_->pinnedIds();
+    if (pins.removeAll(id) == 0) return;
+    app_model_->setPinnedIds(pins);
+    finn::ui::FinnThemeManager::instance().setDockPins(pins);
+    emit windowsChanged();
+    updateInputRegion();
+}
+
+void ShellCorona::togglePinApp(const QString& appId) {
+    if (isAppPinned(appId)) {
+        unpinApp(appId);
+    } else {
+        pinApp(appId);
+    }
+}
+
+bool ShellCorona::isAppPinned(const QString& appId) const {
+    return app_model_->pinnedIds().contains(appId.trimmed());
+}
+
+void ShellCorona::movePinnedApp(int fromIndex, int toIndex) {
+    QStringList pins = app_model_->pinnedIds();
+    if (fromIndex < 0 || fromIndex >= pins.size() ||
+        toIndex < 0 || toIndex >= pins.size() || fromIndex == toIndex) {
+        return;
+    }
+    pins.move(fromIndex, toIndex);
+    app_model_->setPinnedIds(pins);
+    finn::ui::FinnThemeManager::instance().setDockPins(pins);
+    emit windowsChanged();
+    updateInputRegion();
+}
+
+void ShellCorona::closeAllAppWindows(const QString& appId) {
+    const QVariantList items = dockItems();
+    for (const QVariant& v : items) {
+        const QVariantMap m = v.toMap();
+        if (m.value(QStringLiteral("appId")).toString() != appId) continue;
+        const QVariantList wins = m.value(QStringLiteral("windows")).toList();
+        for (const QVariant& wv : wins) {
+            const QString wid = wv.toMap().value(QStringLiteral("id")).toString();
+            if (!wid.isEmpty()) sendWindowCommand(QStringLiteral("close"), wid);
+        }
+        break;
+    }
+}
+
 void ShellCorona::handleDockAppClick(const QString& appId, const QString& windowId) {
     if (!windowId.isEmpty()) {
         closePanels();
+        // If multiple windows of this app are open, cycle through them instead
+        // of minimizing the active one when other windows are waiting.
+        const QVariantList items = dockItems();
+        for (const QVariant& v : items) {
+            const QVariantMap m = v.toMap();
+            if (m.value(QStringLiteral("appId")).toString() != appId) continue;
+            const QVariantList wins = m.value(QStringLiteral("windows")).toList();
+            if (wins.size() > 1) {
+                int active_idx = -1;
+                for (int i = 0; i < wins.size(); ++i) {
+                    const QVariantMap wm = wins[i].toMap();
+                    if (wm.value(QStringLiteral("activated")).toBool() &&
+                        !wm.value(QStringLiteral("minimized")).toBool()) {
+                        active_idx = i;
+                        break;
+                    }
+                }
+                const int next_idx = (active_idx >= 0) ? ((active_idx + 1) % wins.size()) : 0;
+                const QString next_wid = wins[next_idx].toMap().value(QStringLiteral("id")).toString();
+                if (!next_wid.isEmpty()) {
+                    sendWindowCommand(QStringLiteral("focus"), next_wid);
+                    return;
+                }
+            }
+            break;
+        }
         sendWindowCommand(QStringLiteral("toggle"), windowId);
         return;
     }
@@ -1407,6 +1834,16 @@ void ShellCorona::activateWindow(const QString& windowId) {
 
 void ShellCorona::closeWindow(const QString& windowId) {
     sendWindowCommand(QStringLiteral("close"), windowId);
+}
+
+QString ShellCorona::windowThumbUrl(const QString& windowId) const {
+    if (windowId.isEmpty()) return {};
+    const QString path = QString::fromLatin1(finn::kCompositorStateDir) +
+                         QStringLiteral("/thumbs/%1.png").arg(windowId);
+    const QFileInfo fi(path);
+    if (!fi.exists() || fi.size() <= 0) return {};
+    return QStringLiteral("file://") + path +
+           QStringLiteral("?t=%1").arg(fi.lastModified().toMSecsSinceEpoch());
 }
 
 void ShellCorona::toggleWifi() {

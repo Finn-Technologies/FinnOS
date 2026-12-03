@@ -1,39 +1,54 @@
+// Flourish — Fluid Chromium web browser for FinnOS.
+// Features persistent profile, smooth scroll & spring UI transitions,
+// multi-tab sidebar, split view, built-in Downloads manager, and full
+// Chrome Extension support via Qt WebEngineExtensionManager.
+
 import QtQuick
+import QtQuick.Layouts
 import QtWebEngine
 import FinnUI 1.0
 
-// Flourish — Zen Browser-inspired Chromium browser built natively with FinnUI.
-// Continuous L-shaped real-time frosted glass blur flowing seamlessly from the
-// vertical sidebar across the entire 40px top bar, with symmetric 6px padding
-// around the 28px WindowOptions pill (top, bottom, right) and real website favicons.
 FinnApplicationWindow {
     id: win
-    width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 1100
-    height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 680
+    width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 1180
+    height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 760
     appTitle: "Flourish"
     pageTitle: ""
     navItems: []
     showSidebarSearch: false
     fullBleedContent: true
-    customSidebarWidth: 0
-    // Continuous Liquid Glass tint across the entire L-shaped sidebar + top bar + outer frame
-    windowContentColor: FinnTheme.dark ? "#850E121B" : "#78FFFFFF"
 
-    property bool sidebarCollapsed: false
+    property bool sidebarVisible: true
     property bool splitView: false
     property bool showFindBar: false
     property bool showCommandBar: false
+    property bool showDownloads: false
+    property bool showExtensions: false
+    property string activePopupUrl: ""
+    property string activePopupTitle: ""
     property int activeTabIdx: 0
-    property int nextTabId: 2
-    property string findQuery: ""
-    property string currentTabUrl: "https://duckduckgo.com"
-    property string currentTabIcon: ""
+    property int tabCounter: 1
+    property var currentView: null
 
-    onActiveTabIdxChanged: {
-        if (activeTabIdx >= 0 && activeTabIdx < tabsModel.count) {
-            const row = tabsModel.get(activeTabIdx)
-            currentTabUrl = row.url || ""
-            currentTabIcon = row.iconUrl || ""
+    readonly property var essentials: [
+        { title: "DuckDuckGo", url: "https://duckduckgo.com",  icon: "search",  accent: "#DE5833" },
+        { title: "GitHub",     url: "https://github.com",      icon: "code",    accent: "#24292F" },
+        { title: "Web Store",  url: "https://chromewebstore.google.com", icon: "grid", accent: "#007BFF" }
+    ]
+
+    WebEngineProfile {
+        id: browserProfile
+        storageName: "FlourishProfile"
+        offTheRecord: false
+        httpCacheType: WebEngineProfile.DiskHttpCache
+        persistentCookiesPolicy: WebEngineProfile.AllowPersistentCookies
+        Component.onCompleted: FlourishCtrl.attachProfile(browserProfile)
+    }
+
+    Connections {
+        target: FlourishCtrl
+        function onToastRequested(message, severity) {
+            win.showToast(message, severity || "info")
         }
     }
 
@@ -41,701 +56,1154 @@ FinnApplicationWindow {
         id: tabsModel
         ListElement {
             tabId: 1
-            title: "New Tab"
+            title: "Start"
             url: "https://duckduckgo.com"
             iconUrl: ""
         }
     }
 
-    Component.onCompleted: {
-        if (FlourishInitialUrl && FlourishInitialUrl.length > 0) {
-            const u = normalizeInput(FlourishInitialUrl)
-            tabsModel.setProperty(0, "url", u)
-            tabsModel.setProperty(0, "title", displayHost(u))
-            currentTabUrl = u
+    function syncCurrentView() {
+        currentView = (activeTabIdx >= 0 && activeTabIdx < webRepeater.count)
+            ? webRepeater.itemAt(activeTabIdx)
+            : null
+        if (currentView && !urlInput.activeFocus) {
+            urlInput.text = currentView.url.toString()
         }
     }
 
-    function normalizeInput(raw) {
-        const s = raw.trim()
+    Component.onCompleted: {
+        if (FlourishInitialUrl && FlourishInitialUrl.length > 0) {
+            tabsModel.setProperty(0, "url", normalizeUrl(FlourishInitialUrl))
+        }
+        Qt.callLater(syncCurrentView)
+    }
+
+    onActiveTabIdxChanged: syncCurrentView()
+
+    function normalizeUrl(raw) {
+        var s = (raw || "").trim()
         if (s.length === 0) return "https://duckduckgo.com"
-        if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(s)) return s
-        if (s.indexOf(" ") === -1 && s.indexOf(".") > 0) return "https://" + s
+        if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(s)) return s
+        if (s.indexOf(".") > 0 && s.indexOf(" ") < 0) return "https://" + s
         return "https://duckduckgo.com/?q=" + encodeURIComponent(s)
     }
 
-    function displayHost(u) {
-        if (!u || u.length === 0) return "Search or enter URL"
-        const m = u.toString().match(/^https?:\/\/(?:www\.)?([^\/?#]+)/i)
-        return m ? m[1] : u.toString()
-    }
-
-    function faviconFallback(u) {
-        const host = displayHost(u)
-        if (!host || host === "Search or enter URL" || host.indexOf(".") < 0) return ""
-        return "https://www.google.com/s2/favicons?sz=64&domain=" + encodeURIComponent(host)
-    }
-
-    function activeView() {
-        return webRepeater.itemAt(activeTabIdx)
-    }
-
-    function openTab(targetUrl, label) {
-        const id = nextTabId++
-        const u = normalizeInput(targetUrl || "https://duckduckgo.com")
-        tabsModel.append({ tabId: id, title: label || displayHost(u), url: u, iconUrl: "" })
+    function openTab(rawUrl, initialTitle) {
+        var u = normalizeUrl(rawUrl)
+        tabCounter += 1
+        tabsModel.append({
+            tabId: tabCounter,
+            title: initialTitle && initialTitle.length > 0 ? initialTitle : u,
+            url: u,
+            iconUrl: ""
+        })
         activeTabIdx = tabsModel.count - 1
+        Qt.callLater(syncCurrentView)
     }
 
     function closeTab(idx) {
-        if (tabsModel.count <= 1) {
-            const v = activeView()
-            if (v) v.url = "https://duckduckgo.com"
+        if (idx < 0 || idx >= tabsModel.count) return
+        if (tabsModel.count === 1) {
+            tabsModel.setProperty(0, "url", "https://duckduckgo.com")
+            tabsModel.setProperty(0, "title", "Start")
+            tabsModel.setProperty(0, "iconUrl", "")
+            if (currentView) currentView.url = "https://duckduckgo.com"
             return
         }
         tabsModel.remove(idx)
         if (activeTabIdx >= tabsModel.count) activeTabIdx = tabsModel.count - 1
+        else if (idx < activeTabIdx) activeTabIdx -= 1
+        Qt.callLater(syncCurrentView)
     }
 
-    function navigateActive(raw) {
-        const u = normalizeInput(raw)
-        const v = activeView()
-        if (v) v.url = u
-        tabsModel.setProperty(activeTabIdx, "url", u)
-        tabsModel.setProperty(activeTabIdx, "iconUrl", "")
-        currentTabUrl = u
-        currentTabIcon = ""
+    function navigateActive(rawUrl) {
+        var u = normalizeUrl(rawUrl)
+        if (currentView) {
+            currentView.url = u
+        } else {
+            tabsModel.setProperty(activeTabIdx, "url", u)
+        }
     }
 
-    // Keyboard shortcuts (Zen / Arc ergonomics)
-    Shortcut { sequence: "Ctrl+T"; onActivated: win.showCommandBar = true }
-    Shortcut { sequence: "Ctrl+K"; onActivated: win.showCommandBar = true }
+    function closeAllPopovers() {
+        showCommandBar = false
+        showFindBar = false
+        showDownloads = false
+        showExtensions = false
+        activePopupUrl = ""
+    }
+
+    // Keyboard shortcuts
+    Shortcut { sequence: "Ctrl+T"; onActivated: { closeAllPopovers(); showCommandBar = true; cmdInput.text = ""; cmdInput.forceActiveFocus() } }
+    Shortcut { sequence: "Ctrl+K"; onActivated: { closeAllPopovers(); showCommandBar = true; cmdInput.text = ""; cmdInput.forceActiveFocus() } }
     Shortcut { sequence: "Ctrl+L"; onActivated: { urlInput.forceActiveFocus(); urlInput.selectAll() } }
-    Shortcut { sequence: "Ctrl+S"; onActivated: win.sidebarCollapsed = !win.sidebarCollapsed }
-    Shortcut { sequence: "Ctrl+W"; onActivated: win.closeTab(win.activeTabIdx) }
-    Shortcut { sequence: "Ctrl+F"; onActivated: { win.showFindBar = !win.showFindBar; if (win.showFindBar) findInput.forceActiveFocus() } }
-    Shortcut { sequence: "Ctrl+R"; onActivated: { const v = win.activeView(); if (v) v.reload() } }
-    Shortcut { sequence: "Escape"; onActivated: { win.showCommandBar = false; win.showFindBar = false } }
+    Shortcut { sequence: "Ctrl+S"; onActivated: sidebarVisible = !sidebarVisible }
+    Shortcut { sequence: "Ctrl+W"; onActivated: closeTab(activeTabIdx) }
+    Shortcut { sequence: "Ctrl+F"; onActivated: { showFindBar = !showFindBar; if (showFindBar) findInput.forceActiveFocus() } }
+    Shortcut { sequence: "Ctrl+R"; onActivated: if (currentView) currentView.reload() }
+    Shortcut { sequence: "Ctrl+J"; onActivated: { var next = !showDownloads; closeAllPopovers(); showDownloads = next } }
+    Shortcut { sequence: "Ctrl+Shift+E"; onActivated: { var next = !showExtensions; closeAllPopovers(); showExtensions = next; if (next) FlourishCtrl.refreshExtensions() } }
+    Shortcut { sequence: "Ctrl+Tab"; onActivated: if (tabsModel.count > 1) activeTabIdx = (activeTabIdx + 1) % tabsModel.count }
+    Shortcut { sequence: "Ctrl+="; onActivated: if (currentView) currentView.zoomFactor = Math.min(3.0, currentView.zoomFactor + 0.1) }
+    Shortcut { sequence: "Ctrl+-"; onActivated: if (currentView) currentView.zoomFactor = Math.max(0.5, currentView.zoomFactor - 0.1) }
+    Shortcut { sequence: "Ctrl+0"; onActivated: if (currentView) currentView.zoomFactor = 1.0 }
+    Shortcut { sequence: "Escape"; onActivated: closeAllPopovers() }
 
-    Column {
+    Item {
+        id: browserRoot
         anchors.fill: parent
-        spacing: 0
 
-        // ---- Continuous Frosted Top Bar (height 40 = 6px top + 28px WindowOptions/URL pill + 6px bottom!) ----
+        // ── TOP CHROME BAR (44px, clears FinnWindowControls on right) ───────
         Item {
             id: topBar
-            width: parent.width
-            height: 40
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: 44
+            z: 20
 
-            // Left navigation controls aligned cleanly with the sidebar
-            Row {
-                anchors.left: parent.left
+            // Window drag area behind controls
+            MouseArea {
+                anchors.fill: parent
+                onPressed: win.startSystemMove()
+                onDoubleClicked: win.toggleMaximize()
+            }
+
+            RowLayout {
+                anchors.fill: parent
                 anchors.leftMargin: 10
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 4
+                anchors.rightMargin: 102
+                spacing: 6
 
                 FinnIconButton {
                     iconName: "layers"
+                    iconSize: 15
                     buttonSize: 28
-                    iconSize: 14
-                    onClicked: win.sidebarCollapsed = !win.sidebarCollapsed
+                    onClicked: win.sidebarVisible = !win.sidebarVisible
                 }
-                FinnIconButton {
-                    iconName: "chevron-left"
-                    buttonSize: 28
-                    iconSize: 14
-                    enabled: win.activeView() ? win.activeView().canGoBack : false
-                    onClicked: { const v = win.activeView(); if (v) v.goBack() }
-                }
-                FinnIconButton {
-                    iconName: "chevron-right"
-                    buttonSize: 28
-                    iconSize: 14
-                    enabled: win.activeView() ? win.activeView().canGoForward : false
-                    onClicked: { const v = win.activeView(); if (v) v.goForward() }
-                }
-                FinnIconButton {
-                    iconName: "refresh"
-                    buttonSize: 28
-                    iconSize: 14
-                    onClicked: {
-                        const v = win.activeView()
-                        if (!v) return
-                        if (v.loading) v.stop()
-                        else v.reload()
-                    }
-                }
-            }
 
-            // Centered URL / Search Bar (28px tall, radius 6 matching WindowOptions exactly!)
-            FinnSquircle {
-                id: urlPill
-                anchors.verticalCenter: parent.verticalCenter
-                x: Math.max(150, (parent.width - width) * 0.5)
-                width: Math.min(480, Math.max(240, parent.width - 360))
-                height: 28
-                radius: 6
-                color: urlInput.activeFocus
-                    ? FinnTheme.surface
-                    : (FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.10) : FinnTheme.withAlpha("#FFFFFF", 0.80))
-                borderColor: urlInput.activeFocus ? FinnTheme.accent : (FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.08) : "#0D000000")
-                borderWidth: urlInput.activeFocus ? 1.2 : 0.5
+                FinnIconButton {
+                    iconName: "arrow-left"
+                    iconSize: 14
+                    buttonSize: 28
+                    enabled: win.currentView ? win.currentView.canGoBack : false
+                    opacity: enabled ? 1.0 : 0.35
+                    onClicked: if (win.currentView) win.currentView.goBack()
+                }
 
-                MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.IBeamCursor
+                FinnIconButton {
+                    iconName: "arrow-right"
+                    iconSize: 14
+                    buttonSize: 28
+                    enabled: win.currentView ? win.currentView.canGoForward : false
+                    opacity: enabled ? 1.0 : 0.35
+                    onClicked: if (win.currentView) win.currentView.goForward()
+                }
+
+                FinnIconButton {
+                    iconName: (win.currentView && win.currentView.loading) ? "x" : "refresh"
+                    iconSize: 14
+                    buttonSize: 28
                     onClicked: {
-                        urlInput.forceActiveFocus()
-                        urlInput.selectAll()
+                        if (!win.currentView) return
+                        if (win.currentView.loading) win.currentView.stop()
+                        else win.currentView.reload()
                     }
                 }
 
-                Row {
-                    anchors.fill: parent
-                    anchors.leftMargin: 10
-                    anchors.rightMargin: 10
-                    spacing: 7
+                // Centered URL Pill
+                Item {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 30
 
-                    Item {
-                        width: 14
-                        height: 14
-                        anchors.verticalCenter: parent.verticalCenter
+                    FinnSquircle {
+                        id: urlPill
+                        anchors.centerIn: parent
+                        width: Math.min(540, parent.width)
+                        height: 30
+                        radius: FinnTheme.radiusPill
+                        color: urlInput.activeFocus
+                            ? (FinnTheme.dark ? FinnTheme.tile : "#FFFFFF")
+                            : (FinnTheme.dark ? FinnTheme.surfaceInput : FinnTheme.surfaceCanvas)
+                        borderColor: urlInput.activeFocus ? FinnTheme.accent : FinnTheme.hair
+                        borderWidth: urlInput.activeFocus ? 1.2 : 0.75
+                        specularRim: false
 
-                        Image {
-                            id: barFav
+                        Behavior on borderColor {
+                            enabled: !FinnTheme.reducedMotion
+                            ColorAnimation { duration: 120 }
+                        }
+
+                        RowLayout {
                             anchors.fill: parent
-                            source: win.currentTabIcon.length > 0
-                                ? win.currentTabIcon
-                                : win.faviconFallback(win.currentTabUrl)
-                            fillMode: Image.PreserveAspectFit
-                            smooth: true
-                            asynchronous: true
-                            visible: !urlInput.activeFocus && status === Image.Ready
-                        }
+                            anchors.leftMargin: 11
+                            anchors.rightMargin: 11
+                            spacing: 7
 
-                        FinnIcon {
-                            visible: urlInput.activeFocus || barFav.status !== Image.Ready
-                            anchors.centerIn: parent
-                            name: "search-01"
-                            size: 13
-                            tint: urlInput.activeFocus ? FinnTheme.accent : FinnTheme.mute
-                        }
-                    }
+                            FinnIcon {
+                                name: (win.currentView && win.currentView.url.toString().indexOf("https://") === 0)
+                                    ? "lock" : "globe"
+                                size: 12
+                                tint: (win.currentView && win.currentView.url.toString().indexOf("https://") === 0)
+                                    ? FinnTheme.success : FinnTheme.mute
+                            }
 
-                    TextInput {
-                        id: urlInput
-                        width: parent.width - 22
-                        height: parent.height
-                        verticalAlignment: TextInput.AlignVCenter
-                        horizontalAlignment: activeFocus ? TextInput.AlignLeft : TextInput.AlignHCenter
-                        color: FinnTheme.ink
-                        selectionColor: FinnTheme.withAlpha(FinnTheme.accent, 0.25)
-                        font.family: FinnTheme.fontFamily
-                        font.pixelSize: 12
-                        selectByMouse: true
-                        clip: true
-                        text: activeFocus
-                            ? win.currentTabUrl
-                            : win.displayHost(win.currentTabUrl)
-                        onActiveFocusChanged: {
-                            if (activeFocus) {
-                                text = win.currentTabUrl
-                                selectAll()
-                            } else {
-                                text = win.displayHost(win.currentTabUrl)
+                            TextInput {
+                                id: urlInput
+                                Layout.fillWidth: true
+                                color: FinnTheme.ink
+                                selectionColor: FinnTheme.accent
+                                selectedTextColor: "#FFFFFF"
+                                font.family: FinnTheme.fontFamily
+                                font.pixelSize: 12
+                                verticalAlignment: TextInput.AlignVCenter
+                                clip: true
+                                selectByMouse: true
+                                onAccepted: {
+                                    win.navigateActive(text)
+                                    focus = false
+                                }
+                                Keys.onEscapePressed: {
+                                    if (win.currentView) text = win.currentView.url.toString()
+                                    focus = false
+                                }
                             }
                         }
-                        onAccepted: {
-                            win.navigateActive(text)
-                            focus = false
+
+                        // Subtle load progress hairline
+                        Rectangle {
+                            visible: win.currentView && win.currentView.loading && win.currentView.loadProgress < 100
+                            anchors.left: parent.left
+                            anchors.bottom: parent.bottom
+                            anchors.leftMargin: 10
+                            height: 2
+                            radius: 1
+                            color: FinnTheme.accent
+                            width: Math.max(12, (parent.width - 20) * ((win.currentView ? win.currentView.loadProgress : 0) / 100.0))
+                            Behavior on width {
+                                enabled: !FinnTheme.reducedMotion
+                                NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+                            }
+                        }
+                    }
+                }
+
+                // Downloads toolbar button with active badge
+                Item {
+                    Layout.preferredWidth: 30
+                    Layout.preferredHeight: 30
+
+                    FinnIconButton {
+                        anchors.centerIn: parent
+                        iconName: "download"
+                        iconSize: 15
+                        buttonSize: 28
+                        onClicked: {
+                            var next = !win.showDownloads
+                            win.closeAllPopovers()
+                            win.showDownloads = next
+                        }
+                    }
+
+                    Rectangle {
+                        visible: FlourishCtrl.activeDownloadCount > 0
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        width: 14
+                        height: 14
+                        radius: 7
+                        color: FinnTheme.accent
+                        Text {
+                            anchors.centerIn: parent
+                            text: FlourishCtrl.activeDownloadCount
+                            color: FinnTheme.fill
+                            font.family: FinnTheme.fontFamily
+                            font.pixelSize: 9
+                            font.weight: Font.Medium
+                        }
+                    }
+                }
+
+                // Chrome Extensions toolbar button
+                Item {
+                    Layout.preferredWidth: 30
+                    Layout.preferredHeight: 30
+
+                    FinnIconButton {
+                        anchors.centerIn: parent
+                        iconName: "package"
+                        iconSize: 15
+                        buttonSize: 28
+                        onClicked: {
+                            var next = !win.showExtensions
+                            win.closeAllPopovers()
+                            win.showExtensions = next
+                            if (next) FlourishCtrl.refreshExtensions()
+                        }
+                    }
+
+                    Rectangle {
+                        visible: FlourishCtrl.extensions.length > 0
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        width: 14
+                        height: 14
+                        radius: 7
+                        color: FinnTheme.success
+                        Text {
+                            anchors.centerIn: parent
+                            text: FlourishCtrl.extensions.length
+                            color: FinnTheme.fill
+                            font.family: FinnTheme.fontFamily
+                            font.pixelSize: 9
+                            font.weight: Font.Medium
                         }
                     }
                 }
             }
 
-            // Subtle loading progress hairline along bottom of top bar
-            Rectangle {
-                visible: win.activeView() ? win.activeView().loading : false
+            FinnDivider {
                 anchors.left: parent.left
+                anchors.right: parent.right
                 anchors.bottom: parent.bottom
-                height: 2
-                width: parent.width * ((win.activeView() ? win.activeView().loadProgress : 0) / 100.0)
-                color: FinnTheme.accent
             }
         }
 
-        // ---- Main Body: Seamless Frosted Sidebar + Rounded Framed Chromium Canvas ----
-        Row {
-            width: parent.width
-            height: parent.height - topBar.height
-            spacing: 0
+        // ── MAIN BODY: COLLAPSIBLE SIDEBAR + WEB VIEWPORT ───────────────────
+        Item {
+            anchors.top: topBar.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
 
-            // Left Frosted Vertical Sidebar (no URL bar clutter!)
+            // Smooth Sidebar container (inner column stays fixed 236px so children never squeeze)
             Item {
-                id: zenSidebar
-                width: win.sidebarCollapsed ? 0 : 236
-                height: parent.height
-                visible: width > 2
+                id: sidebarClip
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.left: parent.left
+                width: win.sidebarVisible ? 236 : 0
                 clip: true
 
                 Behavior on width {
                     enabled: !FinnTheme.reducedMotion
-                    NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+                    NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
                 }
 
-                Column {
-                    anchors.fill: parent
-                    anchors.leftMargin: 10
-                    anchors.rightMargin: 10
-                    anchors.topMargin: 2
-                    anchors.bottomMargin: 8
-                    spacing: 10
+                Item {
+                    width: 236
+                    height: parent.height
 
-                    // Zen Essentials (3 frosted tiles with real website favicons)
-                    Row {
-                        width: parent.width
-                        spacing: 8
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        spacing: 10
 
-                        Repeater {
-                            model: [
-                                { label: "DuckDuckGo", glyph: "D", color: "#DE5833", url: "https://duckduckgo.com", icon: "https://duckduckgo.com/favicon.ico" },
-                                { label: "GitHub",     glyph: "G", color: "#24292F", url: "https://github.com",     icon: "https://github.com/fluidicon.png" },
-                                { label: "Wikipedia",  glyph: "W", color: "#1E293B", url: "https://wikipedia.org",  icon: "https://en.wikipedia.org/static/favicon/wikipedia.ico" }
-                            ]
-                            delegate: FinnSquircle {
-                                width: (parent.width - 16) / 3
-                                height: 46
-                                radius: 12
-                                color: eMa.containsMouse
-                                    ? (FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.18) : FinnTheme.withAlpha("#FFFFFF", 0.94))
-                                    : (FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.08) : FinnTheme.withAlpha("#FFFFFF", 0.64))
-                                borderColor: eMa.containsMouse ? FinnTheme.hair : FinnTheme.hairSoft
-                                borderWidth: 0.6
+                        // Essentials quick tiles
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
 
-                                Image {
-                                    id: essIcon
-                                    anchors.centerIn: parent
-                                    width: 22
-                                    height: 22
-                                    source: modelData.icon
-                                    fillMode: Image.PreserveAspectFit
-                                    smooth: true
-                                    asynchronous: true
-                                    visible: status === Image.Ready
-                                }
+                            Repeater {
+                                model: win.essentials
+                                delegate: FinnSquircle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 50
+                                    radius: FinnTheme.radiusMd
+                                    color: essMouse.containsPress
+                                        ? FinnTheme.surfacePressed
+                                        : (essMouse.containsMouse ? FinnTheme.surfaceHover : FinnTheme.tile)
+                                    borderColor: FinnTheme.hairSoft
+                                    borderWidth: 0.75
+                                    specularRim: false
+                                    scale: essMouse.containsPress ? 0.97 : 1.0
+                                    Behavior on scale {
+                                        enabled: !FinnTheme.reducedMotion
+                                        NumberAnimation { duration: FinnTheme.motionPressIn; easing.type: Easing.OutCubic }
+                                    }
 
-                                Rectangle {
-                                    visible: essIcon.status !== Image.Ready
-                                    anchors.centerIn: parent
-                                    width: 22
-                                    height: 22
-                                    radius: 6
-                                    color: modelData.color
-
-                                    Text {
+                                    Column {
                                         anchors.centerIn: parent
-                                        text: modelData.glyph
-                                        color: "#FFFFFF"
-                                        font.family: FinnTheme.fontFamily
-                                        font.pixelSize: 11
-                                        font.weight: Font.Bold
+                                        spacing: 3
+
+                                        FinnIcon {
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            name: modelData.icon
+                                            size: 15
+                                            tint: modelData.accent
+                                        }
+                                        Text {
+                                            anchors.horizontalCenter: parent.horizontalCenter
+                                            text: modelData.title
+                                            color: FinnTheme.ink
+                                            font.family: FinnTheme.fontFamily
+                                            font.pixelSize: 10
+                                            font.weight: Font.Medium
+                                        }
                                     }
-                                }
-
-                                MouseArea {
-                                    id: eMa
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: win.navigateActive(modelData.url)
-                                }
-                            }
-                        }
-                    }
-
-                    FinnDivider { width: parent.width }
-
-                    // + New Tab Row
-                    FinnSquircle {
-                        width: parent.width
-                        height: 32
-                        radius: 9
-                        color: newTabMa.containsMouse
-                            ? (FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.10) : FinnTheme.withAlpha("#000000", 0.05))
-                            : "transparent"
-                        borderWidth: 0
-
-                        Row {
-                            anchors.fill: parent
-                            anchors.leftMargin: 10
-                            spacing: 8
-
-                            Text {
-                                text: "+"
-                                color: FinnTheme.dim
-                                font.pixelSize: 16
-                                anchors.verticalCenter: parent.verticalCenter
-                            }
-                            Text {
-                                text: "New Tab"
-                                color: FinnTheme.dim
-                                font.family: FinnTheme.fontFamily
-                                font.pixelSize: 12
-                                font.weight: Font.Medium
-                                anchors.verticalCenter: parent.verticalCenter
-                            }
-                        }
-
-                        MouseArea {
-                            id: newTabMa
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: win.openTab("https://duckduckgo.com", "New Tab")
-                        }
-                    }
-
-                    // Vertical Tabs List with real website favicons
-                    ListView {
-                        width: parent.width
-                        height: Math.max(80, parent.height - 154)
-                        model: tabsModel
-                        spacing: 4
-                        clip: true
-
-                        delegate: Item {
-                            width: ListView.view.width
-                            height: 34
-                            readonly property bool isSel: index === win.activeTabIdx
-                            readonly property string resolvedIcon: (model.iconUrl && model.iconUrl.length > 0)
-                                ? model.iconUrl
-                                : win.faviconFallback(model.url)
-
-                            FinnSquircle {
-                                anchors.fill: parent
-                                radius: 9
-                                color: isSel
-                                    ? (FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.16) : FinnTheme.withAlpha("#FFFFFF", 0.90))
-                                    : (tMa.containsMouse
-                                        ? (FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.08) : FinnTheme.withAlpha("#FFFFFF", 0.48))
-                                        : "transparent")
-                                borderColor: isSel ? FinnTheme.hairSoft : "transparent"
-                                borderWidth: isSel ? 0.6 : 0
-                            }
-
-                            Rectangle {
-                                visible: isSel
-                                x: 3
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: 3
-                                height: 16
-                                radius: 1.5
-                                color: FinnTheme.accent
-                            }
-
-                            MouseArea {
-                                id: tMa
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: win.activeTabIdx = index
-                            }
-
-                            Row {
-                                anchors.fill: parent
-                                anchors.leftMargin: 11
-                                anchors.rightMargin: 8
-                                spacing: 8
-
-                                Item {
-                                    width: 16
-                                    height: 16
-                                    anchors.verticalCenter: parent.verticalCenter
-
-                                    Image {
-                                        id: tabFav
-                                        anchors.fill: parent
-                                        source: resolvedIcon
-                                        fillMode: Image.PreserveAspectFit
-                                        smooth: true
-                                        asynchronous: true
-                                        visible: status === Image.Ready
-                                    }
-
-                                    FinnIcon {
-                                        visible: tabFav.status !== Image.Ready
-                                        anchors.centerIn: parent
-                                        name: "compass"
-                                        size: 14
-                                        tint: isSel ? FinnTheme.accent : FinnTheme.mute
-                                    }
-                                }
-
-                                Text {
-                                    text: model.title
-                                    color: isSel ? FinnTheme.ink : FinnTheme.dim
-                                    font.family: FinnTheme.fontFamily
-                                    font.pixelSize: 12
-                                    font.weight: isSel ? Font.Medium : Font.Normal
-                                    elide: Text.ElideRight
-                                    width: Math.max(40, parent.width - 44)
-                                    anchors.verticalCenter: parent.verticalCenter
-                                }
-
-                                Text {
-                                    visible: tabsModel.count > 1 && (tMa.containsMouse || isSel)
-                                    text: "×"
-                                    color: cMa.containsMouse ? FinnTheme.ink : FinnTheme.mute
-                                    font.pixelSize: 14
-                                    anchors.verticalCenter: parent.verticalCenter
 
                                     MouseArea {
-                                        id: cMa
+                                        id: essMouse
                                         anchors.fill: parent
                                         hoverEnabled: true
                                         cursorShape: Qt.PointingHandCursor
+                                        onClicked: win.navigateActive(modelData.url)
+                                    }
+                                }
+                            }
+                        }
+
+                        // New Tab button
+                        FinnButton {
+                            Layout.fillWidth: true
+                            text: "New Tab"
+                            iconName: "plus"
+                            variant: "secondary"
+                            implicitHeight: 32
+                            onClicked: {
+                                win.closeAllPopovers()
+                                win.showCommandBar = true
+                                cmdInput.text = ""
+                                cmdInput.forceActiveFocus()
+                            }
+                        }
+
+                        // Tabs List
+                        ListView {
+                            id: tabListView
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            clip: true
+                            spacing: 4
+                            model: tabsModel
+
+                            delegate: FinnSquircle {
+                                readonly property bool isActive: index === win.activeTabIdx
+                                width: tabListView.width
+                                height: 34
+                                radius: FinnTheme.radiusSm
+                                color: isActive
+                                    ? (FinnTheme.dark ? FinnTheme.navSel : FinnTheme.tileOn)
+                                    : (tabMouse.containsMouse ? FinnTheme.surfaceHover : "transparent")
+                                borderColor: isActive ? FinnTheme.hairSoft : "transparent"
+                                borderWidth: 0.5
+                                specularRim: false
+
+                                MouseArea {
+                                    id: tabMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: win.activeTabIdx = index
+                                }
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 8
+                                    anchors.rightMargin: 6
+                                    spacing: 8
+
+                                    Image {
+                                        visible: (model.iconUrl || "").length > 0
+                                        Layout.preferredWidth: 15
+                                        Layout.preferredHeight: 15
+                                        source: model.iconUrl || ""
+                                        smooth: true
+                                    }
+
+                                    FinnIcon {
+                                        visible: (model.iconUrl || "").length === 0
+                                        name: "globe"
+                                        size: 13
+                                        tint: isActive ? FinnTheme.accent : FinnTheme.mute
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: model.title || model.url
+                                        color: isActive ? FinnTheme.ink : FinnTheme.dim
+                                        font.family: FinnTheme.fontFamily
+                                        font.pixelSize: 12
+                                        font.weight: isActive ? Font.Medium : Font.Normal
+                                        elide: Text.ElideRight
+                                    }
+
+                                    FinnIconButton {
+                                        visible: isActive || tabMouse.containsMouse
+                                        iconName: "x"
+                                        iconSize: 11
+                                        buttonSize: 20
                                         onClicked: win.closeTab(index)
                                     }
                                 }
                             }
                         }
-                    }
 
-                    // Bottom sleek Zen utility pill
-                    FinnSquircle {
-                        width: parent.width
-                        height: 32
-                        radius: 10
-                        color: FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.06) : FinnTheme.withAlpha("#FFFFFF", 0.56)
-                        borderColor: FinnTheme.hairSoft
-                        borderWidth: 0.5
+                        // Bottom utility pill
+                        FinnSquircle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 34
+                            radius: FinnTheme.radiusMd
+                            color: FinnTheme.dark ? FinnTheme.tile : "#FFFFFF"
+                            borderColor: FinnTheme.hairSoft
+                            borderWidth: 0.5
+                            specularRim: false
 
-                        Row {
-                            anchors.centerIn: parent
-                            spacing: 14
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 8
+                                anchors.rightMargin: 8
+                                spacing: 4
 
-                            FinnIconButton {
-                                iconName: "search-01"
-                                buttonSize: 24
-                                iconSize: 14
-                                onClicked: { win.showFindBar = !win.showFindBar; if (win.showFindBar) findInput.forceActiveFocus() }
-                            }
-
-                            FinnIconButton {
-                                iconName: "grid"
-                                buttonSize: 24
-                                iconSize: 14
-                                onClicked: win.splitView = !win.splitView
-                            }
-
-                            FinnIconButton {
-                                iconName: "plus"
-                                buttonSize: 24
-                                iconSize: 14
-                                onClicked: win.showCommandBar = true
+                                FinnIconButton {
+                                    iconName: "search"
+                                    iconSize: 14
+                                    buttonSize: 26
+                                    onClicked: { win.showFindBar = !win.showFindBar; if (win.showFindBar) findInput.forceActiveFocus() }
+                                }
+                                FinnIconButton {
+                                    iconName: "columns"
+                                    iconSize: 14
+                                    buttonSize: 26
+                                    onClicked: win.splitView = !win.splitView
+                                }
+                                FinnIconButton {
+                                    iconName: "download"
+                                    iconSize: 14
+                                    buttonSize: 26
+                                    onClicked: { var n = !win.showDownloads; win.closeAllPopovers(); win.showDownloads = n }
+                                }
+                                FinnIconButton {
+                                    iconName: "package"
+                                    iconSize: 14
+                                    buttonSize: 26
+                                    onClicked: { var n = !win.showExtensions; win.closeAllPopovers(); win.showExtensions = n; if (n) FlourishCtrl.refreshExtensions() }
+                                }
+                                Item { Layout.fillWidth: true }
                             }
                         }
+                    }
+
+                    Rectangle {
+                        width: 1
+                        color: FinnTheme.hair
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        anchors.right: parent.right
                     }
                 }
             }
 
-            // Right Rounded Framed Chromium Viewport (nestled seamlessly inside the L-shaped frosted glass!)
+            // ── WEB VIEWPORT AREA ───────────────────────────────────────────
             Item {
-                width: parent.width - zenSidebar.width
-                height: parent.height
+                id: webArea
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.left: sidebarClip.right
+                anchors.right: parent.right
 
-                Row {
+                RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: win.sidebarCollapsed ? 8 : 0
-                    anchors.rightMargin: 8
-                    anchors.bottomMargin: 8
-                    spacing: 8
+                    spacing: 0
 
-                    FinnSquircle {
-                        width: win.splitView ? (parent.width - 8) * 0.5 : parent.width
-                        height: parent.height
-                        radius: 10
-                        color: "#FFFFFF"
-                        borderColor: FinnTheme.hairSoft
-                        borderWidth: 0.7
-                        clip: true
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
 
                         Repeater {
                             id: webRepeater
                             model: tabsModel
                             delegate: WebEngineView {
+                                id: tabWebView
                                 anchors.fill: parent
                                 visible: index === win.activeTabIdx
-                                url: model.url
+                                profile: browserProfile
+                                backgroundColor: FinnTheme.bone
+
+                                settings.accelerated2dCanvasEnabled: true
+                                settings.webGLEnabled: true
+                                settings.fullScreenSupportEnabled: true
+                                settings.localStorageEnabled: true
+                                settings.javascriptCanOpenWindows: true
+                                settings.scrollAnimatorEnabled: true
+                                settings.forceDarkMode: FinnTheme.dark
+
+                                Component.onCompleted: {
+                                    url = model.url
+                                    if (index === win.activeTabIdx) win.syncCurrentView()
+                                }
+
                                 onTitleChanged: {
-                                    if (title && title.length > 0) {
+                                    if (index >= 0 && index < tabsModel.count && title.length > 0) {
                                         tabsModel.setProperty(index, "title", title)
                                     }
                                 }
                                 onUrlChanged: {
-                                    tabsModel.setProperty(index, "url", url.toString())
-                                    if (index === win.activeTabIdx) {
-                                        win.currentTabUrl = url.toString()
+                                    var u = url.toString()
+                                    if (index >= 0 && index < tabsModel.count) {
+                                        tabsModel.setProperty(index, "url", u)
+                                    }
+                                    if (index === win.activeTabIdx && !urlInput.activeFocus) {
+                                        urlInput.text = u
                                     }
                                 }
                                 onIconChanged: {
-                                    if (icon && icon.toString().length > 0) {
+                                    if (index >= 0 && index < tabsModel.count) {
                                         tabsModel.setProperty(index, "iconUrl", icon.toString())
-                                        if (index === win.activeTabIdx) {
-                                            win.currentTabIcon = icon.toString()
-                                        }
                                     }
                                 }
                                 onNewWindowRequested: (request) => {
-                                    win.openTab(request.requestedUrl.toString(), "New Tab")
+                                    win.openTab(request.requestedUrl.toString(), "")
                                 }
                             }
                         }
                     }
 
-                    // Optional Split View Second Live Chromium Pane
-                    FinnSquircle {
+                    // Optional Split View pane (loaded lazily only when splitView is enabled)
+                    Loader {
+                        active: win.splitView
                         visible: win.splitView
-                        width: win.splitView ? (parent.width - 8) * 0.5 : 0
-                        height: parent.height
-                        radius: 10
-                        color: "#FFFFFF"
-                        borderColor: FinnTheme.hairSoft
-                        borderWidth: 0.7
-                        clip: true
-
-                        WebEngineView {
-                            id: splitWebView
-                            anchors.fill: parent
-                            url: "https://wikipedia.org"
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        sourceComponent: Item {
+                            Rectangle {
+                                width: 1
+                                color: FinnTheme.hair
+                                anchors.top: parent.top
+                                anchors.bottom: parent.bottom
+                                anchors.left: parent.left
+                                z: 5
+                            }
+                            WebEngineView {
+                                anchors.fill: parent
+                                anchors.leftMargin: 1
+                                profile: browserProfile
+                                url: "https://duckduckgo.com"
+                                settings.scrollAnimatorEnabled: true
+                                settings.forceDarkMode: FinnTheme.dark
+                            }
                         }
                     }
                 }
 
-                // Floating Find-in-Page Pill (Ctrl+F)
+                // ── FIND IN PAGE BAR (Ctrl+F) ───────────────────────────────
                 FinnSquircle {
                     visible: win.showFindBar
                     anchors.top: parent.top
-                    anchors.topMargin: 10
                     anchors.right: parent.right
-                    anchors.rightMargin: 18
-                    width: 280
-                    height: 36
-                    radius: 10
-                    color: FinnTheme.surface
+                    anchors.margins: 12
+                    width: 290
+                    height: 38
+                    z: 40
+                    radius: FinnTheme.radiusMd
+                    color: FinnTheme.bone
                     borderColor: FinnTheme.hair
-                    borderWidth: 0.8
-                    z: 30
+                    borderWidth: 1
+                    shadow: true
 
-                    Row {
+                    RowLayout {
                         anchors.fill: parent
                         anchors.leftMargin: 10
-                        anchors.rightMargin: 8
+                        anchors.rightMargin: 6
                         spacing: 6
 
                         TextInput {
                             id: findInput
-                            width: parent.width - 60
-                            height: parent.height
-                            verticalAlignment: TextInput.AlignVCenter
+                            Layout.fillWidth: true
                             color: FinnTheme.ink
                             font.family: FinnTheme.fontFamily
                             font.pixelSize: 12
-                            text: win.findQuery
-                            onTextChanged: {
-                                win.findQuery = text
-                                const v = win.activeView()
-                                if (v) v.findText(text)
+                            verticalAlignment: TextInput.AlignVCenter
+                            onTextChanged: if (win.currentView) win.currentView.findText(text)
+                            onAccepted: if (win.currentView) win.currentView.findText(text)
+                            Keys.onEscapePressed: {
+                                win.showFindBar = false
+                                if (win.currentView) win.currentView.findText("")
                             }
-                            onAccepted: {
-                                const v = win.activeView()
-                                if (v) v.findText(text)
+                        }
+                        FinnIconButton {
+                            iconName: "x"
+                            iconSize: 12
+                            buttonSize: 24
+                            onClicked: {
+                                win.showFindBar = false
+                                if (win.currentView) win.currentView.findText("")
                             }
+                        }
+                    }
+                }
 
+                // ── DOWNLOADS POPOVER (Ctrl+J) ──────────────────────────────
+                FinnSquircle {
+                    visible: win.showDownloads
+                    anchors.top: parent.top
+                    anchors.right: parent.right
+                    anchors.margins: 12
+                    width: 360
+                    height: Math.min(440, Math.max(156, dlList.contentHeight + 88))
+                    z: 60
+                    radius: FinnTheme.radiusLg
+                    color: FinnTheme.bone
+                    borderColor: FinnTheme.hair
+                    borderWidth: 1
+                    shadow: true
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 14
+                        spacing: 10
+
+                        RowLayout {
+                            Layout.fillWidth: true
                             Text {
-                                visible: findInput.text.length === 0
-                                text: "Find in page..."
-                                color: FinnTheme.mute
-                                font: findInput.font
-                                anchors.verticalCenter: parent.verticalCenter
+                                Layout.fillWidth: true
+                                text: "Downloads"
+                                color: FinnTheme.ink
+                                font.family: FinnTheme.fontFamily
+                                font.pixelSize: 14
+                                font.weight: Font.DemiBold
+                            }
+                            FinnButton {
+                                visible: FlourishCtrl.downloads.length > 0
+                                text: "Clear"
+                                variant: "ghost"
+                                implicitHeight: 24
+                                onClicked: FlourishCtrl.clearCompletedDownloads()
+                            }
+                            FinnIconButton {
+                                iconName: "x"
+                                iconSize: 12
+                                buttonSize: 24
+                                onClicked: win.showDownloads = false
                             }
                         }
 
-                        FinnButton {
-                            text: "×"
-                            implicitHeight: 22
-                            anchors.verticalCenter: parent.verticalCenter
-                            onClicked: {
-                                win.showFindBar = false
-                                const v = win.activeView()
-                                if (v) v.findText("")
+                        ListView {
+                            id: dlList
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            clip: true
+                            spacing: 8
+                            model: FlourishCtrl.downloads
+
+                            delegate: FinnSquircle {
+                                width: dlList.width
+                                height: 64
+                                radius: FinnTheme.radiusMd
+                                color: FinnTheme.dark ? FinnTheme.tile : "#FFFFFF"
+                                borderColor: FinnTheme.hairSoft
+                                borderWidth: 0.75
+                                specularRim: false
+
+                                ColumnLayout {
+                                    anchors.fill: parent
+                                    anchors.margins: 10
+                                    spacing: 4
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: modelData.fileName || ""
+                                            color: FinnTheme.ink
+                                            font.family: FinnTheme.fontFamily
+                                            font.pixelSize: 12
+                                            font.weight: Font.Medium
+                                            elide: Text.ElideMiddle
+                                        }
+
+                                        FinnButton {
+                                            visible: modelData.state === "completed"
+                                            text: "Open"
+                                            variant: "primary"
+                                            implicitHeight: 22
+                                            radius: 4
+                                            onClicked: FlourishCtrl.openDownload(modelData.id)
+                                        }
+                                        FinnIconButton {
+                                            visible: modelData.state === "completed"
+                                            iconName: "folder"
+                                            iconSize: 12
+                                            buttonSize: 22
+                                            onClicked: FlourishCtrl.showDownloadInFiles(modelData.id)
+                                        }
+                                        FinnIconButton {
+                                            visible: modelData.state === "downloading" || modelData.state === "paused"
+                                            iconName: "x"
+                                            iconSize: 12
+                                            buttonSize: 22
+                                            onClicked: FlourishCtrl.cancelDownload(modelData.id)
+                                        }
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: (modelData.state === "completed" ? "Completed · " :
+                                               modelData.state === "cancelled" ? "Cancelled · " :
+                                               modelData.state === "interrupted" ? "Failed · " : "") +
+                                              (modelData.sizeText || "")
+                                        color: modelData.state === "interrupted" ? FinnTheme.danger : FinnTheme.dim
+                                        font.family: FinnTheme.fontFamily
+                                        font.pixelSize: 10
+                                        elide: Text.ElideRight
+                                    }
+
+                                    Rectangle {
+                                        visible: modelData.state === "downloading" || modelData.state === "paused"
+                                        Layout.fillWidth: true
+                                        height: 4
+                                        radius: 2
+                                        color: FinnTheme.track
+                                        Rectangle {
+                                            width: parent.width * Math.max(0.05, Math.min(1.0, modelData.progress || 0))
+                                            height: parent.height
+                                            radius: 2
+                                            color: FinnTheme.accent
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            visible: FlourishCtrl.downloads.length === 0
+                            Layout.alignment: Qt.AlignHCenter
+                            text: "No downloads yet"
+                            color: FinnTheme.dim
+                            font.family: FinnTheme.fontFamily
+                            font.pixelSize: 12
+                        }
+                    }
+                }
+
+                // ── CHROME EXTENSIONS POPOVER (Ctrl+Shift+E) ────────────────
+                FinnSquircle {
+                    visible: win.showExtensions
+                    anchors.top: parent.top
+                    anchors.right: parent.right
+                    anchors.margins: 12
+                    width: 400
+                    height: Math.min(520, Math.max(250, extList.contentHeight + 178))
+                    z: 60
+                    radius: FinnTheme.radiusLg
+                    color: FinnTheme.bone
+                    borderColor: FinnTheme.hair
+                    borderWidth: 1
+                    shadow: true
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 14
+                        spacing: 10
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Text {
+                                Layout.fillWidth: true
+                                text: "Chrome Extensions"
+                                color: FinnTheme.ink
+                                font.family: FinnTheme.fontFamily
+                                font.pixelSize: 14
+                                font.weight: Font.DemiBold
+                            }
+                            FinnButton {
+                                text: "Web Store"
+                                variant: "ghost"
+                                implicitHeight: 24
+                                onClicked: {
+                                    win.showExtensions = false
+                                    win.openTab("https://chromewebstore.google.com", "Chrome Web Store")
+                                }
+                            }
+                            FinnIconButton {
+                                iconName: "x"
+                                iconSize: 12
+                                buttonSize: 24
+                                onClicked: win.showExtensions = false
+                            }
+                        }
+
+                        // Paste Chrome Web Store URL or Extension ID
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+
+                            FinnSquircle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 30
+                                radius: FinnTheme.radiusSm
+                                color: FinnTheme.dark ? FinnTheme.surfaceInput : FinnTheme.surfaceCanvas
+                                borderColor: extUrlInput.activeFocus ? FinnTheme.accent : FinnTheme.hair
+                                borderWidth: 0.75
+                                specularRim: false
+
+                                TextInput {
+                                    id: extUrlInput
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 8
+                                    anchors.rightMargin: 8
+                                    color: FinnTheme.ink
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: 11
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    clip: true
+                                    selectByMouse: true
+                                    onAccepted: {
+                                        FlourishCtrl.installExtensionFromStore(text)
+                                        text = ""
+                                    }
+
+                                    Text {
+                                        visible: parent.text.length === 0
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: "Chrome Web Store URL or ID"
+                                        color: FinnTheme.mute
+                                        font.family: FinnTheme.fontFamily
+                                        font.pixelSize: 11
+                                    }
+                                }
+                            }
+
+                            FinnButton {
+                                text: FlourishCtrl.extensionBusy ? "…" : "Add"
+                                variant: "primary"
+                                implicitHeight: 30
+                                enabled: !FlourishCtrl.extensionBusy && extUrlInput.text.trim().length > 0
+                                onClicked: {
+                                    FlourishCtrl.installExtensionFromStore(extUrlInput.text)
+                                    extUrlInput.text = ""
+                                }
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+
+                            FinnButton {
+                                Layout.fillWidth: true
+                                text: "Install .crx / .zip"
+                                variant: "secondary"
+                                implicitHeight: 28
+                                onClicked: FlourishCtrl.installExtensionFromFile()
+                            }
+                            FinnButton {
+                                Layout.fillWidth: true
+                                text: "Load Unpacked"
+                                variant: "secondary"
+                                implicitHeight: 28
+                                onClicked: FlourishCtrl.loadUnpackedExtension()
+                            }
+                        }
+
+                        Text {
+                            visible: FlourishCtrl.extensionBusy && FlourishCtrl.extensionStatus.length > 0
+                            text: FlourishCtrl.extensionStatus
+                            color: FinnTheme.accent
+                            font.family: FinnTheme.fontFamily
+                            font.pixelSize: 11
+                        }
+
+                        ListView {
+                            id: extList
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            clip: true
+                            spacing: 8
+                            model: FlourishCtrl.extensions
+
+                            delegate: FinnSquircle {
+                                width: extList.width
+                                height: 66
+                                radius: FinnTheme.radiusMd
+                                color: FinnTheme.dark ? FinnTheme.tile : "#FFFFFF"
+                                borderColor: FinnTheme.hairSoft
+                                borderWidth: 0.75
+                                specularRim: false
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.margins: 10
+                                    spacing: 8
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: modelData.name || modelData.id
+                                            color: FinnTheme.ink
+                                            font.family: FinnTheme.fontFamily
+                                            font.pixelSize: 12
+                                            font.weight: Font.Medium
+                                            elide: Text.ElideRight
+                                        }
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: (modelData.description || "").length > 0
+                                                ? modelData.description : modelData.id
+                                            color: FinnTheme.dim
+                                            font.family: FinnTheme.fontFamily
+                                            font.pixelSize: 10
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+
+                                    FinnButton {
+                                        visible: (modelData.popupUrl || "").length > 0 && modelData.enabled
+                                        text: "Open"
+                                        variant: "secondary"
+                                        implicitHeight: 24
+                                        onClicked: {
+                                            win.activePopupTitle = modelData.name || "Extension"
+                                            win.activePopupUrl = modelData.popupUrl
+                                            win.showExtensions = false
+                                        }
+                                    }
+
+                                    FinnButton {
+                                        text: modelData.enabled ? "On" : "Off"
+                                        variant: modelData.enabled ? "primary" : "secondary"
+                                        implicitHeight: 24
+                                        onClicked: FlourishCtrl.setExtensionEnabled(modelData.id, !modelData.enabled)
+                                    }
+
+                                    FinnIconButton {
+                                        iconName: "x"
+                                        iconSize: 12
+                                        buttonSize: 24
+                                        onClicked: FlourishCtrl.uninstallExtension(modelData.id)
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            visible: FlourishCtrl.extensions.length === 0
+                            Layout.alignment: Qt.AlignHCenter
+                            text: "No Chrome extensions installed yet"
+                            color: FinnTheme.dim
+                            font.family: FinnTheme.fontFamily
+                            font.pixelSize: 12
+                        }
+                    }
+                }
+
+                // ── EXTENSION ACTION POPUP VIEW ─────────────────────────────
+                FinnSquircle {
+                    visible: win.activePopupUrl.length > 0
+                    anchors.top: parent.top
+                    anchors.right: parent.right
+                    anchors.margins: 12
+                    width: 380
+                    height: 460
+                    z: 65
+                    radius: FinnTheme.radiusLg
+                    color: FinnTheme.bone
+                    borderColor: FinnTheme.hair
+                    borderWidth: 1
+                    shadow: true
+                    clip: true
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        spacing: 0
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Layout.margins: 10
+                            Text {
+                                Layout.fillWidth: true
+                                text: win.activePopupTitle
+                                color: FinnTheme.ink
+                                font.family: FinnTheme.fontFamily
+                                font.pixelSize: 13
+                                font.weight: Font.DemiBold
+                            }
+                            FinnIconButton {
+                                iconName: "x"
+                                iconSize: 12
+                                buttonSize: 24
+                                onClicked: win.activePopupUrl = ""
+                            }
+                        }
+
+                        FinnDivider { Layout.fillWidth: true }
+
+                        Loader {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            active: win.activePopupUrl.length > 0
+                            sourceComponent: WebEngineView {
+                                profile: browserProfile
+                                url: win.activePopupUrl
                             }
                         }
                     }
                 }
             }
         }
-    }
 
-    // Floating Zen Command Bar Overlay (Ctrl+T / Ctrl+K)
-    Item {
-        visible: win.showCommandBar
-        anchors.fill: parent
-        z: 50
-
+        // ── COMMAND BAR MODAL (Ctrl+T / Ctrl+K) ─────────────────────────────
         Rectangle {
+            visible: win.showCommandBar
             anchors.fill: parent
-            color: FinnTheme.withAlpha("#0B0E14", 0.35)
+            z: 80
+            color: FinnTheme.withAlpha("#000000", 0.34)
+
             MouseArea {
                 anchors.fill: parent
                 onClicked: win.showCommandBar = false
             }
-        }
 
-        FinnSquircle {
-            anchors.horizontalCenter: parent.horizontalCenter
-            y: 110
-            width: Math.min(540, parent.width - 80)
-            height: 52
-            radius: 14
-            color: FinnTheme.surface
-            borderColor: FinnTheme.accent
-            borderWidth: 1.2
+            FinnSquircle {
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: 96
+                width: Math.min(540, parent.width - 48)
+                height: 54
+                radius: FinnTheme.radiusLg
+                color: FinnTheme.bone
+                borderColor: FinnTheme.accent
+                borderWidth: 1.2
+                shadow: true
 
-            Row {
-                anchors.fill: parent
-                anchors.leftMargin: 16
-                anchors.rightMargin: 14
-                spacing: 10
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 16
+                    anchors.rightMargin: 16
+                    spacing: 10
 
-                FinnIcon {
-                    name: "search-01"
-                    size: 18
-                    tint: FinnTheme.accent
-                    anchors.verticalCenter: parent.verticalCenter
-                }
-
-                TextInput {
-                    id: cmdInput
-                    width: parent.width - 36
-                    height: parent.height
-                    verticalAlignment: TextInput.AlignVCenter
-                    color: FinnTheme.ink
-                    font.family: FinnTheme.fontFamily
-                    font.pixelSize: 15
-                    focus: win.showCommandBar
-                    onAccepted: {
-                        win.openTab(text, "")
-                        text = ""
-                        win.showCommandBar = false
+                    FinnIcon {
+                        name: "search"
+                        size: 16
+                        tint: FinnTheme.accent
                     }
 
-                    Text {
-                        visible: cmdInput.text.length === 0
-                        text: "Search or enter URL to open in a new tab..."
-                        color: FinnTheme.mute
-                        font: cmdInput.font
-                        anchors.verticalCenter: parent.verticalCenter
+                    TextInput {
+                        id: cmdInput
+                        Layout.fillWidth: true
+                        color: FinnTheme.ink
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 15
+                        verticalAlignment: TextInput.AlignVCenter
+                        selectByMouse: true
+                        onAccepted: {
+                            win.showCommandBar = false
+                            win.openTab(text, "")
+                        }
+                        Keys.onEscapePressed: win.showCommandBar = false
+
+                        Text {
+                            visible: parent.text.length === 0
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "Search or enter website URL to open in a new tab..."
+                            color: FinnTheme.mute
+                            font.family: FinnTheme.fontFamily
+                            font.pixelSize: 14
+                        }
                     }
                 }
             }

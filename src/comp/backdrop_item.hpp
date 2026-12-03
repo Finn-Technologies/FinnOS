@@ -5,6 +5,8 @@
 #ifndef FINN_COMP_BACKDROP_ITEM_HPP
 #define FINN_COMP_BACKDROP_ITEM_HPP
 
+#include <QImage>
+#include <QPainterPath>
 #include <QQuickPaintedItem>
 
 namespace finn::comp {
@@ -19,6 +21,7 @@ class CompositorBackdropItem : public QQuickPaintedItem {
     Q_PROPERTY(qreal screenY READ screenY WRITE setScreenY NOTIFY changed)
     Q_PROPERTY(qreal radius READ radius WRITE setRadius NOTIFY changed)
     Q_PROPERTY(int backdropVersion READ backdropVersion WRITE setBackdropVersion NOTIFY changed)
+    Q_PROPERTY(bool cornerMaskOnly READ cornerMaskOnly WRITE setCornerMaskOnly NOTIFY changed)
 
 public:
     explicit CompositorBackdropItem(QQuickItem* parent = nullptr);
@@ -41,6 +44,9 @@ public:
     int backdropVersion() const { return backdrop_version_; }
     void setBackdropVersion(int v);
 
+    bool cornerMaskOnly() const { return corner_mask_only_; }
+    void setCornerMaskOnly(bool on);
+
     void paint(QPainter* p) override;
 
 protected:
@@ -56,6 +62,15 @@ private:
     qreal screen_y_ = 0.0;
     qreal radius_ = 12.0;
     int backdrop_version_ = 0;
+    bool corner_mask_only_ = false;
+
+    // Reusable buffers to avoid per-frame path construction and heap allocations
+    QPainterPath cached_path_;
+    QPainterPath cached_spandrel_path_;
+    qreal cached_path_w_ = -1.0;
+    qreal cached_path_h_ = -1.0;
+    qreal cached_path_r_ = -1.0;
+    QImage refracted_buf_;
 };
 
 }  // namespace finn::comp

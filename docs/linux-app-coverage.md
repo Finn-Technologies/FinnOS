@@ -78,6 +78,15 @@ Finn Files and the headless unit suite (`tests/unit/test_compat.cpp`).
   `WAYLAND_DISPLAY`, `QT_QPA_PLATFORMTHEME=finn`, `QT_STYLE_OVERRIDE=finn`,
   `XDG_CURRENT_DESKTOP=FinnOS`, `GDK_BACKEND` and `SDL_VIDEODRIVER` are set;
   Xwayland's `DISPLAY` is added when the compositor has published one.
+- On HiDPI outputs (`width >= 2400`), `finn-comp` advertises native
+  `wl_output.scale=2`, so Wayland Chromium/Google Chrome/Electron, GTK, and Qt
+  apps scale uniformly without `--force-device-scale-factor` clipping.
+- `finn-session` provisions the standard Freedesktop XDG user directories
+  (`Desktop`, `Documents`, `Downloads`, `Music`, `Pictures`, `Videos`, `Public`,
+  `Templates`), `~/.config/user-dirs.dirs`, and D-Bus/systemd portal activation
+  environment (`xdg-desktop-portal-gtk` + `finnos-portals.conf`), while
+  `/usr/local/bin/xdg-open` and `/usr/share/applications/mimeapps.list` route
+  downloaded files and folders through `finn-open` / `finn-session`.
 - `LD_*` variables and loader/plugin hijack paths (`QT_PLUGIN_PATH`,
   `GCONV_PATH`, `GTK_PATH`, shell startup hooks) are stripped before launch.
 - The builder and the exact merge are headless-testable through

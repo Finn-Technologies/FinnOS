@@ -11,6 +11,7 @@
 #include <QFileSystemWatcher>
 #include <QIconEngine>
 #include <QImage>
+#include <QLinearGradient>
 #include <QPainter>
 #include <QPixmapCache>
 #include <QRegularExpression>
@@ -20,6 +21,8 @@
 #include <QTimer>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <unistd.h>
 
 namespace finn::ui {
 
@@ -162,6 +165,15 @@ void FinnThemeManager::setupWatcher() {
         add_watch(user_dir + QStringLiteral("/settings"));
     }
 
+    if (::geteuid() == 0) {
+        const std::string primary = finn::sys::primary_user_settings_path();
+        if (!primary.empty()) {
+            const QString primary_settings = QString::fromStdString(primary);
+            add_watch(QFileInfo(primary_settings).absolutePath());
+            add_watch(primary_settings);
+        }
+    }
+
     connect(watcher_, &QFileSystemWatcher::fileChanged, this,
             [add_watch, this](const QString& path) {
                 add_watch(path);
@@ -195,6 +207,7 @@ void FinnThemeManager::reload() {
         next_settings.avatar_color == settings_.avatar_color &&
         next_settings.wallpaper == settings_.wallpaper &&
         next_settings.lock_wallpaper == settings_.lock_wallpaper &&
+        next_settings.form_factor == settings_.form_factor &&
         next_settings.kb_layout == settings_.kb_layout &&
         next_settings.kb_variant == settings_.kb_variant &&
         std::abs(next_settings.scale - settings_.scale) < 1e-3 &&
@@ -449,39 +462,41 @@ QPixmap FinnThemeManager::avatarPixmap(const QSize& logical_size, qreal dpr,
         return cached;
     }
 
-    // Exact Figma 50:2 pfp geometry with parameterised background gradient stops.
-    static constexpr const char* kPfpSvgTemplate =
+    // Exact Figma 50:2 pfp silhouette geometry.
+    // QSvgRenderer implements SVG Tiny 1.2 and ignores <clipPath>, which previously
+    // allowed the shoulders path (y up to 33 in the 30x30 viewBox) to protrude past
+    // the bottom of the circle. Draw the circular gradient background directly with
+    // QPainter and composite the white silhouette using CompositionMode_SourceAtop so
+    // it is strictly clipped to the antialiased circle with zero alpha fringe.
+    static constexpr const char* kPfpSilhouetteSvg =
         "<svg width=\"30\" height=\"30\" viewBox=\"0 0 30 30\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\">"
-        "<g clip-path=\"url(#clip0_50_2)\">"
-        "<rect width=\"30\" height=\"30\" rx=\"15\" transform=\"matrix(1 0 0 -1 0 30)\" fill=\"url(#paint0_linear_50_2)\"/>"
         "<path d=\"M15.0002 21.8125C18.6835 21.8125 21.6746 22.7332 23.762 24.1562C25.8446 25.5763 27.0627 27.5287 27.0627 29.5625C27.0627 31.461 25.5237 32.9999 23.6252 33H6.37524C4.47677 33 2.93774 31.461 2.93774 29.5625C2.93776 27.5287 4.15582 25.5763 6.23853 24.1562C8.32595 22.7332 11.3169 21.8125 15.0002 21.8125ZM15.0002 6C18.4864 6.00016 21.3127 8.8263 21.3127 12.3125C21.3127 15.7987 18.4864 18.6248 15.0002 18.625C11.5139 18.625 8.68774 15.7988 8.68774 12.3125C8.68774 8.8262 11.5139 6 15.0002 6Z\" fill=\"url(#paint1_linear_50_2)\"/>"
-        "</g>"
         "<defs>"
-        "<linearGradient id=\"paint0_linear_50_2\" x1=\"15\" y1=\"0\" x2=\"15\" y2=\"30\" gradientUnits=\"userSpaceOnUse\">"
-        "<stop stop-color=\"%1\"/>"
-        "<stop offset=\"1\" stop-color=\"%2\"/>"
-        "</linearGradient>"
         "<linearGradient id=\"paint1_linear_50_2\" x1=\"15.0002\" y1=\"6\" x2=\"15.0002\" y2=\"33\" gradientUnits=\"userSpaceOnUse\">"
         "<stop stop-color=\"white\"/>"
         "<stop offset=\"1\" stop-color=\"white\" stop-opacity=\"0.84\"/>"
         "</linearGradient>"
-        "<clipPath id=\"clip0_50_2\">"
-        "<rect width=\"30\" height=\"30\" rx=\"15\" transform=\"matrix(1 0 0 -1 0 30)\" fill=\"white\"/>"
-        "</clipPath>"
         "</defs>"
         "</svg>";
-
-    const QString svg_str = QString::fromLatin1(kPfpSvgTemplate)
-                                .arg(chosen->bottom_color.name(QColor::HexRgb),
-                                     chosen->top_color.name(QColor::HexRgb));
 
     QImage img(pw, ph, QImage::Format_ARGB32_Premultiplied);
     img.fill(Qt::transparent);
     QPainter p(&img);
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-    QSvgRenderer svg(svg_str.toUtf8());
-    svg.render(&p, QRectF(0, 0, pw, ph));
+
+    const QRectF bounds(0.0, 0.0, pw, ph);
+    QLinearGradient bg_grad(0.0, 0.0, 0.0, ph);
+    bg_grad.setColorAt(0.0, chosen->top_color);
+    bg_grad.setColorAt(1.0, chosen->bottom_color);
+    p.setPen(Qt::NoPen);
+    p.setBrush(bg_grad);
+    p.drawEllipse(bounds);
+
+    p.setCompositionMode(QPainter::CompositionMode_SourceAtop);
+    QSvgRenderer svg(QByteArray::fromRawData(kPfpSilhouetteSvg,
+                                             static_cast<qsizetype>(std::strlen(kPfpSilhouetteSvg))));
+    svg.render(&p, bounds);
     p.end();
 
     QPixmap pm = QPixmap::fromImage(img);
@@ -498,8 +513,9 @@ QPixmap FinnThemeManager::iconPixmap(const QString& name_or_path,
     const qreal effective_dpr = std::max<qreal>(1.0, dpr);
     const int pw = std::max(1, qRound(logical_size.width() * effective_dpr));
     const int ph = std::max(1, qRound(logical_size.height() * effective_dpr));
+    static QSet<QString> s_missing_icons;
     QString path = resolve_icon_path(name_or_path);
-    if (path.isEmpty()) {
+    if (path.isEmpty() && !s_missing_icons.contains(name_or_path)) {
         // Search freedesktop hicolor/Adwaita/pixmaps/Flatpak icon themes for third-party Linux apps.
         const QString base = name_or_path.endsWith(QStringLiteral(".svg"), Qt::CaseInsensitive) ||
                                      name_or_path.endsWith(QStringLiteral(".png"), Qt::CaseInsensitive)
@@ -507,19 +523,41 @@ QPixmap FinnThemeManager::iconPixmap(const QString& name_or_path,
                                  : name_or_path;
         const QString home = QDir::homePath();
         const QStringList search_dirs = {
+            home + QStringLiteral("/.local/share/icons/hicolor/scalable/apps"),
+            home + QStringLiteral("/.local/share/icons/hicolor/256x256/apps"),
+            home + QStringLiteral("/.local/share/icons/hicolor/128x128/apps"),
+            home + QStringLiteral("/.local/share/icons/hicolor/64x64/apps"),
+            home + QStringLiteral("/.local/share/icons/hicolor/48x48/apps"),
+            home + QStringLiteral("/.local/share/icons/hicolor/32x32/apps"),
+            home + QStringLiteral("/.local/share/pixmaps"),
+            home + QStringLiteral("/.local/share/finn/icons/win"),
+            QStringLiteral("/home/linuxbrew/.linuxbrew/share/icons/hicolor/scalable/apps"),
+            QStringLiteral("/home/linuxbrew/.linuxbrew/share/icons/hicolor/256x256/apps"),
+            QStringLiteral("/home/linuxbrew/.linuxbrew/share/icons/hicolor/128x128/apps"),
+            QStringLiteral("/home/linuxbrew/.linuxbrew/share/icons/hicolor/64x64/apps"),
+            QStringLiteral("/home/linuxbrew/.linuxbrew/share/icons/hicolor/48x48/apps"),
+            QStringLiteral("/home/linuxbrew/.linuxbrew/share/pixmaps"),
             QStringLiteral("/usr/share/icons/hicolor/scalable/apps"),
+            QStringLiteral("/usr/share/icons/hicolor/512x512/apps"),
             QStringLiteral("/usr/share/icons/hicolor/256x256/apps"),
             QStringLiteral("/usr/share/icons/hicolor/128x128/apps"),
             QStringLiteral("/usr/share/icons/hicolor/64x64/apps"),
             QStringLiteral("/usr/share/icons/hicolor/48x48/apps"),
+            QStringLiteral("/usr/share/icons/hicolor/32x32/apps"),
             QStringLiteral("/usr/share/icons/Adwaita/scalable/apps"),
+            QStringLiteral("/usr/share/icons/breeze/apps/48"),
+            QStringLiteral("/usr/share/icons/Papirus/64x64/apps"),
+            QStringLiteral("/usr/share/icons/Papirus/48x48/apps"),
             QStringLiteral("/usr/share/pixmaps"),
             home + QStringLiteral("/.local/share/flatpak/exports/share/icons/hicolor/scalable/apps"),
+            home + QStringLiteral("/.local/share/flatpak/exports/share/icons/hicolor/256x256/apps"),
             home + QStringLiteral("/.local/share/flatpak/exports/share/icons/hicolor/128x128/apps"),
             QStringLiteral("/var/lib/flatpak/exports/share/icons/hicolor/scalable/apps"),
+            QStringLiteral("/var/lib/flatpak/exports/share/icons/hicolor/256x256/apps"),
             QStringLiteral("/var/lib/flatpak/exports/share/icons/hicolor/128x128/apps"),
         };
-        const QStringList exts = {QStringLiteral(".svg"), QStringLiteral(".png")};
+        const QStringList exts = {QStringLiteral(".svg"), QStringLiteral(".png"),
+                                  QStringLiteral(".webp"), QStringLiteral(".ico")};
         const QStringList names = {base, base.toLower()};
         for (const QString& dir : search_dirs) {
             for (const QString& nm : names) {
@@ -539,6 +577,9 @@ QPixmap FinnThemeManager::iconPixmap(const QString& name_or_path,
         const QIcon themed = QIcon::fromTheme(name_or_path);
         if (!themed.isNull()) {
             return themed.pixmap(logical_size, effective_dpr);
+        }
+        if (s_missing_icons.size() < 512) {
+            s_missing_icons.insert(name_or_path);
         }
         return {};
     }

@@ -66,6 +66,7 @@ struct AdaptiveMetrics {
     int top_bar_height = 0;        // 0 on Desktop (bottom 4-pill dock), 32 on Tablet, 32 on Mobile, 64 on TV
     int bottom_dock_height = 44;   // 44 on Desktop (Figma 4:58), 56 on Tablet, 24 gesture bar on Mobile, 0 on TV
     int bottom_dock_margin = 15;   // 15px from bottom edge on Desktop (832 - 773 - 44 = 15)
+    int bottom_dock_bar_height = 52; // 52 on Desktop when docked (44px row + 2*4px inset; matches kDockBarHeightPx)
     int sidebar_width = 250;       // Figma 21:131
     int nav_rail_width = 68;       // Tablet portrait rail
     int corner_radius_window = static_cast<int>(radii::r_lg);
@@ -173,6 +174,7 @@ inline AdaptiveMetrics compute_adaptive_metrics(
             m.top_bar_height = 0;
             m.bottom_dock_height = 44;
             m.bottom_dock_margin = 15;
+            m.bottom_dock_bar_height = 52;
             m.sidebar_width = 250;
             m.nav_rail_width = 68;
             m.corner_radius_window = static_cast<int>(radii::r_lg);
@@ -204,6 +206,7 @@ inline AdaptiveMetrics compute_adaptive_metrics(
             m.top_bar_height = 32;
             m.bottom_dock_height = 56;
             m.bottom_dock_margin = 12;
+            m.bottom_dock_bar_height = 68;
             m.sidebar_width = (m.screen_width_dp >= 840) ? 240 : 68;
             m.nav_rail_width = 68;
             m.corner_radius_window = static_cast<int>(radii::r_lg);
@@ -235,6 +238,7 @@ inline AdaptiveMetrics compute_adaptive_metrics(
             m.top_bar_height = 34;
             m.bottom_dock_height = 24;
             m.bottom_dock_margin = 0;
+            m.bottom_dock_bar_height = 24;
             m.sidebar_width = 0;
             m.nav_rail_width = 0;
             m.corner_radius_window = 0;
@@ -266,6 +270,7 @@ inline AdaptiveMetrics compute_adaptive_metrics(
             m.top_bar_height = 72;
             m.bottom_dock_height = 0;
             m.bottom_dock_margin = 0;
+            m.bottom_dock_bar_height = 0;
             m.sidebar_width = 320;
             m.nav_rail_width = 96;
             m.corner_radius_window = 0;

@@ -78,7 +78,9 @@ qt6-webengine
 layer-shell-qt
 xorg-xwayland
 xdg-desktop-portal
+xdg-desktop-portal-gtk
 xdg-desktop-portal-wlr
+xdg-user-dirs
 desktop-file-utils
 shared-mime-info
 xdg-utils
@@ -177,11 +179,12 @@ efibootmgr
 # the machine that writes the disc needs, not what the disc needs. See
 # "Building the medium" in README.md.
 
-# Python for FinnSDK and the shell's tooling; git and the compiler because
-# the machine the disc is installed on builds the compositor from the
-# sources the disc carries.
+# Python for FinnSDK and the shell's tooling; git, curl, procps-ng, file and
+# base-devel satisfy both building FinnOS from source and Homebrew on Linux.
 python
 git
+procps-ng
+file
 nano
 vim
 base-devel

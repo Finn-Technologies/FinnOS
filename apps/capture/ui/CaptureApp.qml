@@ -29,7 +29,7 @@ FinnApplicationWindow {
             onClicked: win.delaySecs = (win.delaySecs === 0) ? 3 : (win.delaySecs === 3 ? 5 : 0)
         },
         FinnButton {
-            text: CaptureCtrl.capturing ? "Capturing..." : "Take Screenshot"
+            text: CaptureCtrl.capturing ? "Capturing…" : "Take Screenshot"
             variant: "primary"
             enabled: !CaptureCtrl.capturing
             implicitHeight: 28
@@ -45,19 +45,24 @@ FinnApplicationWindow {
 
     Column {
         anchors.fill: parent
-        spacing: 10
+        spacing: 12
 
         FinnSquircle {
             width: parent.width
-            height: parent.height - 34
+            height: parent.height - 36
             radius: FinnTheme.radiusLg
-            color: FinnTheme.dark ? "#13161E" : "#F3F5F9"
+            color: FinnTheme.surfaceCanvas
             borderColor: FinnTheme.hairSoft
             borderWidth: 0.7
             clip: true
 
             Image {
-                visible: CaptureCtrl.lastImageUrl.length > 0
+                visible: opacity > 0.01
+                opacity: CaptureCtrl.lastImageUrl.length > 0 ? 1.0 : 0.0
+                Behavior on opacity {
+                    enabled: !FinnTheme.reducedMotion
+                    NumberAnimation { duration: FinnTheme.motionNote; easing.type: Easing.OutCubic }
+                }
                 anchors.fill: parent
                 anchors.margins: 16
                 source: CaptureCtrl.lastImageUrl
@@ -70,7 +75,7 @@ FinnApplicationWindow {
                 anchors.fill: parent
                 iconName: "desktop"
                 headline: "Ready to Capture"
-                description: "Click 'Take Screenshot' to save a full-resolution PNG to ~/Pictures/Screenshots."
+                description: "Click Take Screenshot to save a PNG to ~/Pictures/Screenshots"
             }
         }
 

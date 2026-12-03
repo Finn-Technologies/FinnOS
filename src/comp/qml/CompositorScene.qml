@@ -28,6 +28,8 @@ Window {
         source: FinnTheme.wallpaperUrl
         fillMode: Image.PreserveAspectCrop
         smooth: true
+        asynchronous: true
+        cache: true
     }
 
     Rectangle {
@@ -44,10 +46,15 @@ Window {
     Rectangle {
         anchors.fill: parent
         z: 2900
-        color: FinnTheme.withAlpha("#0B0E14", FinnComp.overviewActive ? 0.42 : 0.0)
-        Behavior on color {
+        visible: opacity > 0.01
+        opacity: FinnComp.overviewActive ? 0.42 : 0.0
+        color: "#0B0E14"
+        Behavior on opacity {
             enabled: !FinnTheme.reducedMotion
-            ColorAnimation { duration: 220; easing.type: Easing.OutCubic }
+            NumberAnimation {
+                duration: FinnComp.overviewActive ? FinnTheme.motionScrimIn : FinnTheme.motionScrimOut
+                easing.type: FinnComp.overviewActive ? Easing.OutCubic : Easing.InCubic
+            }
         }
     }
 
@@ -86,6 +93,12 @@ Window {
                 anchors.right: parent.right
                 height: 36
 
+                MouseArea {
+                    anchors.fill: parent
+                    onPressed: FinnComp.startWindowMove(windowId)
+                    onDoubleClicked: FinnComp.toggleMaximize(windowId)
+                }
+
                 Text {
                     anchors.left: parent.left
                     anchors.leftMargin: 14
@@ -101,7 +114,7 @@ Window {
                     anchors.right: parent.right
                     anchors.rightMargin: 6
                     anchors.verticalCenter: parent.verticalCenter
-                    maximized: model.maximized
+                    maximized: model.maximized || model.fullscreen
                     onMinimizeRequested: FinnComp.minimizeWindow(windowId)
                     onMaximizeRequested: FinnComp.toggleMaximize(windowId)
                     onCloseRequested: FinnComp.closeWindow(windowId)

@@ -37,6 +37,7 @@ public:
 
     Q_INVOKABLE void refreshList();
     Q_INVOKABLE void openNote(const QString& id);
+    Q_INVOKABLE void openExternalFile(const QString& path);
     Q_INVOKABLE void createNote();
     Q_INVOKABLE void saveActive();
     Q_INVOKABLE void deleteActive();
@@ -52,6 +53,7 @@ private:
     QString notes_dir_;
     QVariantList notes_;
     QString active_id_;
+    QString active_external_path_;
     QString active_title_;
     QString active_content_;
     bool dirty_ = false;

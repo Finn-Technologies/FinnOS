@@ -82,6 +82,7 @@ struct ProcessInfo {
 
 // Settings helpers
 std::string user_settings_path();
+std::string primary_user_settings_path();
 SettingsData parse_settings(std::string_view text);
 std::string serialize_settings(const SettingsData& data);
 SettingsData load_merged_settings();

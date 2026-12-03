@@ -46,7 +46,11 @@ Item {
                 width: 211
                 height: ShellCorona.bluetoothAvailable ? 42 : 94
                 radius: FinnTheme.radiusSm
-                color: FinnTheme.withAlpha(FinnTheme.tile, FinnTheme.dark ? 0.72 : 0.72)
+                color: netCardMa.containsPress
+                    ? FinnTheme.surfacePressed
+                    : (netCardMa.containsMouse
+                        ? FinnTheme.withAlpha(FinnTheme.tile, FinnTheme.dark ? 0.90 : 0.92)
+                        : FinnTheme.withAlpha(FinnTheme.tile, FinnTheme.dark ? 0.72 : 0.72))
                 borderWidth: 0
                 specularRim: false
 
@@ -96,7 +100,9 @@ Item {
                 }
 
                 MouseArea {
+                    id: netCardMa
                     anchors.fill: parent
+                    hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     onClicked: ShellCorona.handleNetworkTileClick()
                 }
@@ -110,7 +116,11 @@ Item {
                 width: 211
                 height: 42
                 radius: FinnTheme.radiusSm
-                color: FinnTheme.withAlpha(FinnTheme.tile, FinnTheme.dark ? 0.72 : 0.72)
+                color: btCardMa.containsPress
+                    ? FinnTheme.surfacePressed
+                    : (btCardMa.containsMouse
+                        ? FinnTheme.withAlpha(FinnTheme.tile, FinnTheme.dark ? 0.90 : 0.92)
+                        : FinnTheme.withAlpha(FinnTheme.tile, FinnTheme.dark ? 0.72 : 0.72))
                 borderWidth: 0
                 specularRim: false
 
@@ -159,7 +169,9 @@ Item {
                 }
 
                 MouseArea {
+                    id: btCardMa
                     anchors.fill: parent
+                    hoverEnabled: true
                     enabled: ShellCorona.bluetoothAvailable
                     cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                     onClicked: ShellCorona.toggleBluetooth()
@@ -173,7 +185,7 @@ Item {
                 width: 211
                 height: 94
                 radius: FinnTheme.radiusSm
-                color: FinnTheme.withAlpha(FinnTheme.tile, FinnTheme.dark ? 0.72 : 0.72)
+                color: FinnTheme.withAlpha(FinnTheme.tile, 0.72)
                 borderWidth: 0
                 specularRim: false
 
@@ -305,12 +317,18 @@ Item {
             }
         }
 
-        // Exact 50px Bottom Bar at y=206: live Battery / AC Power status on left, Appearance & Settings on right
-        Rectangle {
+        // Exact 50px Bottom Bar at y=206 with rounded bottom corners matching panel
+        FinnSquircle {
             x: 0
             y: 206
             width: 444
             height: 50
+            topLeftRadius: 0
+            topRightRadius: 0
+            bottomLeftRadius: FinnTheme.radiusLg
+            bottomRightRadius: FinnTheme.radiusLg
+            borderWidth: 0
+            specularRim: false
             color: FinnTheme.glassFooter
 
             // Live Battery / Plugged-in status pill

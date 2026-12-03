@@ -8,7 +8,7 @@ ConditionPathExists=/etc/finn/ota/pubkey.pem
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/bin/finn-update check --quiet --json
+ExecStart=/usr/local/bin/finn-update check --auto --quiet --json
 StandardOutput=journal
 StandardError=journal
 NoNewPrivileges=yes

@@ -213,6 +213,24 @@ if [ "$DRY_SYSTEM" -eq 0 ]; then
     USER_UID="$(id -u "$USERNAME_VAL")"
     USER_GRP="$(id -gn "$USERNAME_VAL" 2>/dev/null || printf '%s' "$USERNAME_VAL")"
     if [ -n "$USER_HOME" ] && [ -d "$USER_HOME" ]; then
+        for d in Desktop Documents Downloads Music Pictures Videos Public Templates; do
+            install -d -m 0755 -o "$USERNAME_VAL" -g "$USER_GRP" "$USER_HOME/$d"
+        done
+        install -d -m 0755 -o "$USERNAME_VAL" -g "$USER_GRP" "$USER_HOME/.config"
+        if [ ! -f "$USER_HOME/.config/user-dirs.dirs" ]; then
+            cat > "$USER_HOME/.config/user-dirs.dirs" <<'UDEOF'
+XDG_DESKTOP_DIR="$HOME/Desktop"
+XDG_DOWNLOAD_DIR="$HOME/Downloads"
+XDG_TEMPLATES_DIR="$HOME/Templates"
+XDG_PUBLICSHARE_DIR="$HOME/Public"
+XDG_DOCUMENTS_DIR="$HOME/Documents"
+XDG_MUSIC_DIR="$HOME/Music"
+XDG_PICTURES_DIR="$HOME/Pictures"
+XDG_VIDEOS_DIR="$HOME/Videos"
+UDEOF
+            printf 'en_US\n' > "$USER_HOME/.config/user-dirs.locale"
+            chown "$USERNAME_VAL:$USER_GRP" "$USER_HOME/.config/user-dirs.dirs" "$USER_HOME/.config/user-dirs.locale"
+        fi
         install -d -m 0755 -o "$USERNAME_VAL" -g "$USER_GRP" "$USER_HOME/.config/finn"
         cp "$SYS_SETTINGS" "$USER_HOME/.config/finn/settings"
         if [ -n "$LOCALE" ]; then
@@ -225,15 +243,14 @@ if [ "$DRY_SYSTEM" -eq 0 ]; then
         chown -R "$USERNAME_VAL:$USER_GRP" "$USER_HOME/.config/finn"
     fi
 
+    # Transfer preinstalled Homebrew prefix ownership to the provisioned primary user
+    # so `brew install` works immediately without permission or git-ownership errors.
+    if [ -d /home/linuxbrew ]; then
+        chown -R "$USERNAME_VAL:$USER_GRP" /home/linuxbrew 2>/dev/null || true
+        chmod 0755 /home/linuxbrew 2>/dev/null || true
+    fi
+
     if [ "$USERNAME_VAL" != "finn" ] && [ -n "$USER_UID" ]; then
-        # Ensure the newly created wheel user has sudo rights after locking finn.
-        # Use 10-wheel so it sorts BEFORE finn / finn-oobe in /etc/sudoers.d/.
-        mkdir -p /etc/sudoers.d
-        rm -f /etc/sudoers.d/wheel
-        if [ ! -f /etc/sudoers.d/10-wheel ]; then
-            printf '%%wheel ALL=(ALL:ALL) ALL\n' > /etc/sudoers.d/10-wheel
-            chmod 0440 /etc/sudoers.d/10-wheel
-        fi
         # Ensure XDG_RUNTIME_DIR exists immediately so session handoff works on first try.
         install -d -m 0700 -o "$USERNAME_VAL" -g "$USER_GRP" "/run/user/${USER_UID}" 2>/dev/null || true
         for svc in finn-session finn-shell finn-wallpaper; do
@@ -272,10 +289,22 @@ EOF
 else
     # Test-root recording for deterministic host unit tests.
     USER_REC="$(rpath "/var/lib/finn/provisioned_account")"
-    printf 'username=%s\nfull_name=%s\nhostname=%s\nregion=%s\npassword_set=%s\n' \
+    BREW_OWNER_REC=""
+    if [ -d "$(rpath /home/linuxbrew/.linuxbrew)" ]; then
+        BREW_OWNER_REC="$USERNAME_VAL"
+    fi
+    printf 'username=%s\nfull_name=%s\nhostname=%s\nregion=%s\npassword_set=%s\nhomebrew_owner=%s\n' \
         "$USERNAME_VAL" "$SAFE_FULL_NAME" "$HOSTNAME_VAL" "$REGION" \
-        "$([ -n "$PASSWORD_VAL" ] && echo 1 || echo 0)" > "$USER_REC"
+        "$([ -n "$PASSWORD_VAL" ] && echo 1 || echo 0)" "$BREW_OWNER_REC" > "$USER_REC"
 fi
+
+# Ensure the single canonical wheel sudo policy exists regardless of username
+# (and retire legacy /etc/sudoers.d/wheel or /etc/sudoers.d/finn duplicates).
+SUDOERS_DIR="$(rpath /etc/sudoers.d)"
+mkdir -p "$SUDOERS_DIR"
+rm -f "$(rpath /etc/sudoers.d/wheel)" "$(rpath /etc/sudoers.d/finn)"
+printf '%%wheel ALL=(ALL:ALL) ALL\n' > "$(rpath /etc/sudoers.d/10-wheel)"
+chmod 0440 "$(rpath /etc/sudoers.d/10-wheel)"
 
 # Record the provisioned primary user so finn-shell Lock Screen always knows
 # the real interactive account even before any service handoff completes.

@@ -5,6 +5,7 @@
 #ifndef FINN_APPS_SETTINGS_CONTROLLER_HPP
 #define FINN_APPS_SETTINGS_CONTROLLER_HPP
 
+#include <QFileSystemWatcher>
 #include <QHash>
 #include <QObject>
 #include <QString>
@@ -92,15 +93,29 @@ class SettingsController : public QObject {
     // Security & Lock
     Q_PROPERTY(int autoLockMinutes READ autoLockMinutes WRITE setAutoLockMinutes NOTIFY securityChanged)
 
+    // Language & Keyboard Layout
+    Q_PROPERTY(QString systemLocale READ systemLocale NOTIFY languageChanged)
+    Q_PROPERTY(QString systemLanguageLabel READ systemLanguageLabel NOTIFY languageChanged)
+    Q_PROPERTY(QVariantList availableLanguages READ availableLanguages CONSTANT)
+    Q_PROPERTY(QString keyboardLayout READ keyboardLayout NOTIFY keyboardChanged)
+    Q_PROPERTY(QString keyboardVariant READ keyboardVariant NOTIFY keyboardChanged)
+    Q_PROPERTY(QString keyboardLayoutLabel READ keyboardLayoutLabel NOTIFY keyboardChanged)
+    Q_PROPERTY(QVariantList availableKeyboardLayouts READ availableKeyboardLayouts CONSTANT)
+    Q_PROPERTY(QVariantList availableKeyboardVariants READ availableKeyboardVariants CONSTANT)
+
     // Users & Accounts
     Q_PROPERTY(QVariantList systemUsers READ systemUsers NOTIFY usersChanged)
     Q_PROPERTY(bool userActionBusy READ userActionBusy NOTIFY usersChanged)
     Q_PROPERTY(bool sudoPasswordRequired READ sudoPasswordRequired CONSTANT)
 
     // Wallpapers
-    Q_PROPERTY(QVariantList availableWallpapers READ availableWallpapers CONSTANT)
+    Q_PROPERTY(QVariantList availableWallpapers READ availableWallpapers NOTIFY wallpapersChanged)
     Q_PROPERTY(QString wallpaperPath READ wallpaperPath NOTIFY appearanceChanged)
     Q_PROPERTY(QString lockWallpaperPath READ lockWallpaperPath NOTIFY appearanceChanged)
+    Q_PROPERTY(QString effectiveWallpaperPath READ effectiveWallpaperPath NOTIFY appearanceChanged)
+    Q_PROPERTY(QString effectiveLockWallpaperPath READ effectiveLockWallpaperPath NOTIFY appearanceChanged)
+    Q_PROPERTY(bool lockMatchesDesktop READ lockMatchesDesktop NOTIFY appearanceChanged)
+    Q_PROPERTY(QString defaultWallpaperPath READ defaultWallpaperPath CONSTANT)
 
     // Compatibility runtimes & Updates
     Q_PROPERTY(QVariantList compatRuntimes READ compatRuntimes CONSTANT)
@@ -112,6 +127,14 @@ class SettingsController : public QObject {
     Q_PROPERTY(bool updateAvailable READ updateAvailable NOTIFY updateChanged)
     Q_PROPERTY(bool updateApplying READ updateApplying NOTIFY updateChanged)
     Q_PROPERTY(QString availableVersion READ availableVersion NOTIFY updateChanged)
+    Q_PROPERTY(QString updateLayout READ updateLayout NOTIFY updateChanged)
+    Q_PROPERTY(QString updateActiveSlot READ updateActiveSlot NOTIFY updateChanged)
+    Q_PROPERTY(QString updateLastCheck READ updateLastCheck NOTIFY updateChanged)
+    Q_PROPERTY(QString updateDownloadSize READ updateDownloadSize NOTIFY updateChanged)
+    Q_PROPERTY(bool updateIsDelta READ updateIsDelta NOTIFY updateChanged)
+    Q_PROPERTY(bool updateStaged READ updateStaged NOTIFY updateChanged)
+    Q_PROPERTY(QString updateReleaseNotes READ updateReleaseNotes NOTIFY updateChanged)
+    Q_PROPERTY(QVariantList updateSections READ updateSections NOTIFY updateChanged)
 
 public:
     explicit SettingsController(QObject* parent = nullptr);
@@ -201,9 +224,22 @@ public:
     int autoLockMinutes() const { return auto_lock_minutes_; }
     void setAutoLockMinutes(int minutes);
 
+    QString systemLocale() const { return system_locale_; }
+    QString systemLanguageLabel() const;
+    QVariantList availableLanguages() const;
+    QString keyboardLayout() const { return kb_layout_; }
+    QString keyboardVariant() const { return kb_variant_; }
+    QString keyboardLayoutLabel() const;
+    QVariantList availableKeyboardLayouts() const;
+    QVariantList availableKeyboardVariants() const;
+
     QVariantList availableWallpapers() const { return wallpapers_; }
     QString wallpaperPath() const;
     QString lockWallpaperPath() const;
+    QString effectiveWallpaperPath() const;
+    QString effectiveLockWallpaperPath() const;
+    bool lockMatchesDesktop() const;
+    QString defaultWallpaperPath() const;
 
     QVariantList compatRuntimes() const { return compat_runtimes_; }
     QString updateStatus() const { return update_status_; }
@@ -214,6 +250,14 @@ public:
     bool updateAvailable() const { return update_available_; }
     bool updateApplying() const { return update_applying_; }
     QString availableVersion() const { return available_version_; }
+    QString updateLayout() const { return update_layout_; }
+    QString updateActiveSlot() const { return update_active_slot_; }
+    QString updateLastCheck() const { return update_last_check_; }
+    QString updateDownloadSize() const { return update_download_size_; }
+    bool updateIsDelta() const { return update_is_delta_; }
+    bool updateStaged() const { return update_staged_; }
+    QString updateReleaseNotes() const { return update_release_notes_; }
+    QVariantList updateSections() const { return update_sections_; }
 
     Q_INVOKABLE void refreshHardware();
     Q_INVOKABLE void toggleWifi();
@@ -231,6 +275,16 @@ public:
     Q_INVOKABLE void previewAlertSound();
     Q_INVOKABLE void applyWallpaper(const QString& path);
     Q_INVOKABLE void applyLockWallpaper(const QString& path);
+    Q_INVOKABLE void applyBothWallpapers(const QString& path);
+    Q_INVOKABLE void setLockMatchesDesktop(bool sync);
+    Q_INVOKABLE void resetWallpaperToDefault();
+    Q_INVOKABLE bool importWallpaperFile(const QString& sourcePath,
+                                         const QString& target = QStringLiteral("both"));
+    Q_INVOKABLE void removeCustomWallpaper(const QString& path);
+    Q_INVOKABLE void refreshWallpapers();
+    Q_INVOKABLE QVariantList photoPickerPlaces() const;
+    Q_INVOKABLE QVariantList listPhotoPickerDir(const QString& dirPath = QString()) const;
+    Q_INVOKABLE QString parentDirOf(const QString& dirPath) const;
     Q_INVOKABLE void checkForUpdates();
     Q_INVOKABLE void applyUpdate(const QString& adminPassword = QString());
     QVariantList systemUsers() const { return system_users_; }
@@ -242,12 +296,15 @@ public:
                                 const QString& username,
                                 const QString& password,
                                 bool isAdmin,
-                                const QString& adminPassword = QString());
+                                const QString& adminPassword = QString(),
+                                const QString& avatarColor = QStringLiteral("blue"));
     Q_INVOKABLE void changeUserPassword(const QString& username,
                                         const QString& newPassword,
                                         const QString& adminPassword = QString());
     Q_INVOKABLE void deleteUser(const QString& username,
                                 const QString& adminPassword = QString());
+    Q_INVOKABLE void setSystemLanguage(const QString& localeCode);
+    Q_INVOKABLE void setKeyboardLayout(const QString& layout, const QString& variant = QString());
     Q_INVOKABLE void copySystemSummary();
 
 signals:
@@ -255,7 +312,10 @@ signals:
     void displayChanged();
     void soundChanged();
     void securityChanged();
+    void languageChanged();
+    void keyboardChanged();
     void appearanceChanged();
+    void wallpapersChanged();
     void updateChanged();
     void usersChanged();
     void toastRequested(const QString& message, const QString& severity);
@@ -274,7 +334,11 @@ private:
                                  const QString& adminPassword,
                                  const QString& successMsg);
 
+    void setupWallpaperWatchers();
+    QString userWallpapersDir() const;
+
     finn::sys::FinnDesktopServices services_;
+    QFileSystemWatcher wallpaper_watcher_;
 
     QString device_name_;
     QString os_name_;
@@ -303,6 +367,9 @@ private:
     bool ui_sounds_ = true;
     bool volume_feedback_ = true;
     int auto_lock_minutes_ = 5;
+    QString system_locale_ = QStringLiteral("en_US.UTF-8");
+    QString kb_layout_ = QStringLiteral("us");
+    QString kb_variant_;
 
     QVariantList wallpapers_;
     QVariantList compat_runtimes_;
@@ -317,6 +384,14 @@ private:
     bool update_available_ = false;
     bool update_applying_ = false;
     QString available_version_;
+    QString update_layout_;
+    QString update_active_slot_;
+    QString update_last_check_;
+    QString update_download_size_;
+    bool update_is_delta_ = false;
+    bool update_staged_ = false;
+    QString update_release_notes_;
+    QVariantList update_sections_;
 };
 
 }  // namespace finn::apps

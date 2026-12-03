@@ -37,6 +37,10 @@ Item {
                 enabled: !FinnTheme.reducedMotion
                 NumberAnimation { duration: FinnTheme.motionNote; easing.type: Easing.OutCubic }
             }
+            Behavior on opacity {
+                enabled: !FinnTheme.reducedMotion
+                NumberAnimation { duration: FinnTheme.motionNote; easing.type: Easing.OutCubic }
+            }
 
             FinnGlassPanel {
                 anchors.fill: parent
@@ -57,7 +61,7 @@ Item {
                     opacity: (depthIdx === 0 || root.expanded) ? 1.0 : 0.0
                     Behavior on opacity {
                         enabled: !FinnTheme.reducedMotion
-                        NumberAnimation { duration: FinnTheme.motionFast }
+                        NumberAnimation { duration: FinnTheme.motionHoverIn }
                     }
 
                     // Left 40x40 app icon tile (Figma 2:177, r=10)
@@ -84,7 +88,7 @@ Item {
 
                         Text {
                             text: summary
-                            color: FinnTheme.dark ? "#FFFFFF" : "#000000"
+                            color: FinnTheme.ink
                             font.family: FinnTheme.fontFamily
                             font.pixelSize: 15
                             font.weight: Font.Normal
@@ -94,7 +98,7 @@ Item {
 
                         Text {
                             text: body
-                            color: FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.72) : FinnTheme.withAlpha("#000000", 0.70)
+                            color: FinnTheme.dim
                             font.family: FinnTheme.fontFamily
                             font.pixelSize: 13
                             elide: Text.ElideRight
@@ -111,7 +115,7 @@ Item {
 
                         Text {
                             text: timeLabel
-                            color: FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.70) : FinnTheme.withAlpha("#000000", 0.70)
+                            color: FinnTheme.dim
                             font.family: FinnTheme.fontFamily
                             font.pixelSize: 12
                             anchors.horizontalCenter: parent.horizontalCenter
@@ -122,7 +126,7 @@ Item {
                             buttonSize: 30
                             iconSize: 14
                             radius: FinnTheme.radiusMd
-                            iconColor: FinnTheme.dark ? "#FFFFFF" : "#000000"
+                            iconColor: FinnTheme.ink
                             onClicked: ShellNotifications.dismiss(notifId)
                         }
                     }

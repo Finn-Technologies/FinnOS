@@ -221,13 +221,13 @@ Binary: `src/ota/finn-update` (installed target `/usr/local/bin/finn-update`).
 | Subcommand | Role |
 |---|---|
 | `finn-update status --json` | Read-only status: version, channel, layout (`ab`\|`single`), active/booted/pending slots, tries, cached `available_update`. |
-| `finn-update check --json` | Fetch & verify manifest, evaluate `min_version` and rollout bucket, update `/var/lib/finn/ota/status_cache.json`. |
+| `finn-update check [--auto] --json` | Fetch & verify manifest, evaluate `min_version` and rollout bucket, update `/var/lib/finn/ota/status_cache.json`. With `--auto`, honors `auto_check` and pre-downloads verified artifacts when `auto_download=true`. |
 | `finn-update download --json` | Verify manifest + resumable HTTP Range download + SHA-256 check. |
 | `finn-update apply --json` | Check + download + decompress/delta-patch + flash inactive slot + arm 3 boot tries. |
 | `finn-update commit --json` | Mark currently booted slot as committed active slot. |
 | `finn-update rollback --json` | Revert boot selection to previous known-good slot. |
 | `finn-update health-check [--wait 60] [--commit] --json` | Verify `finn-comp.service`, `finn-session.service`, `/run/finn/wayland-0`, and `/usr/share/finn/version`; commit only if healthy. |
-| `finn-update config [--channel stable\|beta\|dev] [--auto-check true\|false] --json` | Read or update `/etc/finn/ota.conf`. |
+| `finn-update config [--channel stable\|beta\|dev] [--auto-check true\|false] [--auto-download true\|false] --json` | Read or update `/etc/finn/ota.conf`. |
 
 ### Exit Codes
 
@@ -245,7 +245,14 @@ Binary: `src/ota/finn-update` (installed target `/usr/local/bin/finn-update`).
   (with 15m jitter, `Persistent=true`).
 - `base/finn-update-check.service`: `Type=oneshot`, guarded by
   `ConditionPathExists=/etc/finn/ota/pubkey.pem`, runs
-  `finn-update check --quiet --json`.
+  `finn-update check --auto --quiet --json`. When `auto_check=true`, updates
+  `/var/lib/finn/ota/status_cache.json` (and pre-downloads verified artifacts
+  when `auto_download=true`). `finn-shell` polls `finn-update status --json`
+  at startup and every 30 minutes to surface an update-available or
+  restart-required notification, and **Settings → About → FinnOS hero card**
+  (embedded **Software Update** view, also reachable via `finn-settings --page updates`
+  and **Settings → General → Software Update**) installs
+  via `sudo finn-update --json apply`.
 - `base/finn-boot-health.service`: runs `After=finn-comp.service finn-session.service`
   in `graphical.target` and executes
   `finn-update health-check --wait 60 --commit --json`. If the compositor fails

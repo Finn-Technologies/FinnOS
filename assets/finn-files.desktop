@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Files
+Comment=Open folders in FinnOS Files
+Exec=/usr/local/bin/finn-open %u
+Icon=folder
+NoDisplay=true
+Terminal=false
+MimeType=inode/directory;
+Categories=System;FileManager;

@@ -18,7 +18,8 @@ Item {
         source: root.customSource
         fillMode: Image.PreserveAspectCrop
         smooth: true
-        asynchronous: false
+        cache: true
+        asynchronous: true
     }
 
     // Deep dark-mode scrim so dark liquid glass stays rich obsidian instead of washed-out gray

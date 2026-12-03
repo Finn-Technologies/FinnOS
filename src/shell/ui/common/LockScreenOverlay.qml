@@ -28,12 +28,15 @@ Item {
 
     Behavior on opacity {
         enabled: !FinnTheme.reducedMotion
-        NumberAnimation { duration: FinnTheme.motionSurfaceOpen; easing.type: Easing.OutCubic }
+        NumberAnimation {
+            duration: root.locked ? FinnTheme.motionSurfaceOpen : FinnTheme.motionSurfaceClose
+            easing.type: root.locked ? Easing.OutCubic : Easing.InCubic
+        }
     }
 
     FinnSpring {
         id: shakeSpring
-        preset: "snappy"
+        preset: "bouncy"
     }
     Component.onCompleted: shakeSpring.snap(0.0)
 
@@ -128,7 +131,9 @@ Item {
                         radius: 12
                         color: active
                             ? FinnTheme.accent
-                            : (FinnTheme.dark ? FinnTheme.withAlpha("#262B36", 0.65) : "#99FFFFFF")
+                            : (userPillMa.containsMouse
+                                ? (FinnTheme.dark ? FinnTheme.withAlpha("#363D4D", 0.85) : "#D9FFFFFF")
+                                : (FinnTheme.dark ? FinnTheme.withAlpha("#262B36", 0.65) : "#99FFFFFF"))
                         border.width: active ? 0 : 0.5
                         border.color: FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.14) : "#18000000"
 
@@ -143,7 +148,9 @@ Item {
                         }
 
                         MouseArea {
+                            id: userPillMa
                             anchors.fill: parent
+                            hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 ShellCorona.selectUser(modelData.username)
@@ -166,11 +173,9 @@ Item {
             FinnSquircle {
                 anchors.fill: parent
                 radius: height / 2
-                backdropBlur: true
-                color: FinnTheme.dark ? FinnTheme.withAlpha("#262B36", 0.68) : "#A6FFFFFF"
-                borderColor: passInput.activeFocus
-                    ? FinnTheme.accent
-                    : (FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.10) : "#0D000000")
+                backdropBlur: !ShellCorona.waylandSession
+                color: FinnTheme.lockPill
+                borderColor: passInput.activeFocus ? FinnTheme.accent : FinnTheme.hairSoft
                 borderWidth: passInput.activeFocus ? 1.5 : 0.5
             }
 
@@ -179,7 +184,7 @@ Item {
                 anchors.left: parent.left
                 anchors.leftMargin: 12
                 anchors.verticalCenter: parent.verticalCenter
-                text: ShellCorona.verifyingUnlock ? "Checking..." : "Enter password"
+                text: ShellCorona.verifyingUnlock ? "Checking…" : "Enter password"
                 color: FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.85) : "#000000"
                 font.family: FinnTheme.fontFamily
                 font.pixelSize: root.isTv ? 18 : 14
@@ -239,9 +244,9 @@ Item {
             FinnSquircle {
                 anchors.fill: parent
                 radius: height / 2
-                backdropBlur: true
-                color: FinnTheme.dark ? FinnTheme.withAlpha("#262B36", 0.68) : "#A6FFFFFF"
-                borderColor: FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.10) : "#0D000000"
+                backdropBlur: !ShellCorona.waylandSession
+                color: FinnTheme.lockPill
+                borderColor: FinnTheme.hairSoft
                 borderWidth: 0.5
             }
 
@@ -263,6 +268,7 @@ Item {
                     buttonSize: root.isTv ? 34 : 24
                     iconSize: root.isTv ? 22 : 20
                     radius: buttonSize / 2
+                    dangerHover: true
                     iconColor: FinnTheme.dark ? "#FFFFFF" : "#000000"
                     onClicked: ShellCorona.powerOff()
                 }

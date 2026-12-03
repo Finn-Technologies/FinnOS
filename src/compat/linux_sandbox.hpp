@@ -18,7 +18,9 @@ namespace finn::compat {
 
 struct LinuxSandboxOptions {
     bool third_party = true;    // Apply strict environment isolation.
-    bool set_theme = true;      // Apply the FinnOS Qt platform theme and style.
+    bool set_theme = true;      // Apply the FinnOS Qt & GTK platform theme and style.
+    bool dark_theme = false;    // Active FinnOS dark/light appearance.
+    double display_scale = 1.0; // Effective display scale factor (e.g. 1.0, 1.5, 2.0).
     std::string wayland_display;
     std::string xdisplay;       // Empty when Xwayland has no display yet.
     std::string icon;           // Declared icon; empty when the app has none.

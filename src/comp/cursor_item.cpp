@@ -2,6 +2,7 @@
 
 #include "comp/cursor_item.hpp"
 #include "comp/server.hpp"
+#include "finn/theme.hpp"
 
 #include <QPainterPath>
 #include <QPen>
@@ -20,7 +21,7 @@ void paint_pointer_morph_frame(QPainter* painter,
     const qreal scale = target_size / kPointerCanonicalSize;
     const QColor body = dark_theme ? QColor(0xF4, 0xF6, 0xFA) : QColor(0x14, 0x16, 0x1B);
     const QColor outline = dark_theme ? QColor(0x0B, 0x0E, 0x14) : QColor(0xFF, 0xFF, 0xFF);
-    const QColor accent(0x00, 0x7B, 0xFF);
+    const QColor accent = finn::ui::FinnThemeManager::instance().tokens().accent;
 
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing, true);
@@ -150,7 +151,9 @@ void CompositorCursorItem::setCursorVersion(int v) {
     if (cursor_version_ == v) return;
     cursor_version_ = v;
     emit cursorVersionChanged();
-    update();
+    if (isVisible()) {
+        update();
+    }
 }
 
 void CompositorCursorItem::paint(QPainter* painter) {

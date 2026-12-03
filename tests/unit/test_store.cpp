@@ -161,10 +161,10 @@ bool test_curated_catalog_ecosystems() {
         else if (a.ecosystem == finn::store::StoreEcosystem::Android) ++n_and;
         else if (a.ecosystem == finn::store::StoreEcosystem::Windows) ++n_win;
     }
-    CHECK(n_native >= 4);
-    CHECK(n_fp >= 5);
-    CHECK(n_and >= 3);
-    CHECK(n_win >= 3);
+    CHECK(n_native >= 6);
+    CHECK(n_fp >= 6);
+    CHECK(n_and == 0);
+    CHECK(n_win == 0);
     return true;
 }
 

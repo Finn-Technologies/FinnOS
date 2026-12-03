@@ -305,10 +305,46 @@ void AppRegistry::merge_user_manifests(const std::string& manifests_dir) {
     }
 }
 
+namespace {
+
+bool is_hidden_system_desktop_entry(std::string_view desktop_id) {
+    std::string low;
+    low.reserve(desktop_id.size());
+    for (unsigned char c : desktop_id) low.push_back(static_cast<char>(std::tolower(c)));
+    if (low.rfind("waydroid", 0) == 0) return true;
+    static const char* const kHidden[] = {
+        "assistant",
+        "designer",
+        "linguist",
+        "qdbusviewer",
+        "cmake-gui",
+        "lstopo",
+        "qv4l2",
+        "qvidcap",
+        "avahi-discover",
+        "bssh",
+        "bvnc",
+        "org.freedesktop.xwayland",
+        "org.gnupg.pinentry-qt",
+        "vim",
+        "nvim",
+        "xterm",
+        "uxterm",
+        "flourish",
+    };
+    for (const char* name : kHidden) {
+        if (low == name) return true;
+    }
+    return false;
+}
+
+}  // namespace
+
 void AppRegistry::merge_desktop_entries(bool check_try_exec) {
     const auto entries =
         compat::scan_desktop_dirs(compat::default_desktop_dirs(), check_try_exec);
     for (const auto& d : entries) {
+        if (d.source != "flatpak" && is_hidden_system_desktop_entry(d.desktop_id)) continue;
         if (find(d.id) != nullptr || find(d.desktop_id) != nullptr) continue;
         App app;
         app.id = d.id;
@@ -409,7 +445,9 @@ void AppRegistry::merge_windows_entries(const std::string& windows_conf_path) {
                 App app;
                 app.id = b.id;
                 app.name = b.name;
-                app.icon = b.icon;
+                const std::string extracted =
+                    compat::extract_and_cache_pe_icon(exe_path.string(), b.id);
+                app.icon = extracted.empty() ? b.icon : extracted;
                 app.command = exe_path.string();
                 app.desktop_file = prefix.string();
                 app.note = b.note;
@@ -458,8 +496,27 @@ void AppRegistry::merge_windows_entries(const std::string& windows_conf_path) {
             App app;
             app.id = id;
             app.name = label;
-            const std::string extracted =
-                compat::extract_and_cache_pe_icon(exe, label_slug);
+            std::string extracted;
+            if (!u.icon_path.empty()) {
+                std::string icon_ref = unquote(u.icon_path);
+                const std::size_t comma = icon_ref.rfind(',');
+                if (comma != std::string::npos &&
+                    icon_ref.find_first_not_of("0123456789-", comma + 1) == std::string::npos) {
+                    icon_ref.resize(comma);
+                }
+                const std::string host_icon = wine_path_to_host(prefix, icon_ref, true);
+                if (!host_icon.empty()) {
+                    if (ends_with_ci(host_icon, ".ico") || ends_with_ci(host_icon, ".png") ||
+                        ends_with_ci(host_icon, ".svg")) {
+                        extracted = host_icon;
+                    } else {
+                        extracted = compat::extract_and_cache_pe_icon(host_icon, label_slug);
+                    }
+                }
+            }
+            if (extracted.empty()) {
+                extracted = compat::extract_and_cache_pe_icon(exe, label_slug);
+            }
             app.icon = extracted.empty() ? "windows.svg" : extracted;
             app.command = exe;
             app.desktop_file = prefix;

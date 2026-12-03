@@ -86,6 +86,8 @@ FinnWindowControls::FinnWindowControls(QWidget* parent) : QWidget(parent) {
 }
 
 void FinnWindowControls::setMaximizedState(bool maximized) {
+    max_btn_->setIconName(maximized ? QStringLiteral("collapse")
+                                    : QStringLiteral("expand"));
     max_btn_->setToolTip(maximized ? QStringLiteral("Restore")
                                    : QStringLiteral("Maximize"));
     max_btn_->setAccessibleName(maximized ? QStringLiteral("Restore window")
@@ -428,7 +430,7 @@ void FinnWindow::updateFrameMask() {
     // Use the same smooth-corner path the frame paints, so child widgets can
     // never paint square pixels over a circular (mis)match at the corners.
     frame_root_->setMask(QRegion(
-        finn_rounded_path(rf, kRadiusXl).toFillPolygon().toPolygon()));
+        finn_rounded_path(rf, kRadiusLg).toFillPolygon().toPolygon()));
 }
 
 void FinnWindow::positionToast() {
@@ -589,7 +591,7 @@ void FinnWindow::paintEvent(QPaintEvent*) {
     const QRectF fr = QRectF(frame_root_->geometry());
     const bool edge_to_edge =
         isMaximized() || isFullScreen() || form_factor_ == FinnFormFactor::Phone;
-    const qreal rad = edge_to_edge ? 0.0 : kRadiusXl;
+    const qreal rad = edge_to_edge ? 0.0 : kRadiusLg;
 
     if (!edge_to_edge) {
         // Soft multi-stop ambient shadow with gentle downward lift so windows float.

@@ -1,0 +1,550 @@
+/* FinnOS GTK3 Dark Theme — rebuilt & synced 1:1 with ui/_tokens.fui */
+
+@define-color theme_bg_color #0B0D12;
+@define-color theme_fg_color #F5F7FA;
+@define-color theme_base_color #171B24;
+@define-color theme_text_color #F5F7FA;
+@define-color theme_selected_bg_color #0A84FF;
+@define-color theme_selected_fg_color #FFFFFF;
+@define-color insensitive_bg_color #0E1117;
+@define-color insensitive_fg_color #949DAE;
+@define-color insensitive_base_color #1C212D;
+@define-color theme_unfocused_bg_color #0B0D12;
+@define-color theme_unfocused_fg_color #B4BCCB;
+@define-color theme_unfocused_base_color #171B24;
+@define-color theme_unfocused_text_color #B4BCCB;
+@define-color theme_unfocused_selected_bg_color #1F3A60;
+@define-color theme_unfocused_selected_fg_color #F5F7FA;
+@define-color borders rgba(255, 255, 255, 0.13);
+@define-color unfocused_borders rgba(255, 255, 255, 0.07);
+@define-color warning_color #F59E0B;
+@define-color error_color #F87171;
+@define-color success_color #22C55E;
+
+@define-color finn_bone #0B0D12;
+@define-color finn_tile #171B24;
+@define-color finn_canvas #0E1117;
+@define-color finn_input #1C212D;
+@define-color finn_ink #F5F7FA;
+@define-color finn_dim #B4BCCB;
+@define-color finn_mute #949DAE;
+@define-color finn_accent #0A84FF;
+@define-color finn_accent_hover #2894FF;
+@define-color finn_accent_soft #1F3A60;
+@define-color finn_hair rgba(255, 255, 255, 0.13);
+@define-color finn_hair_soft rgba(255, 255, 255, 0.07);
+@define-color finn_hover rgba(255, 255, 255, 0.08);
+@define-color finn_press rgba(255, 255, 255, 0.14);
+@define-color finn_danger_hover #FF0202;
+
+* {
+    font-family: "Fixel Display", "DejaVu Sans", sans-serif;
+    outline-color: alpha(@finn_accent, 0.60);
+    outline-style: solid;
+    outline-offset: -2px;
+    outline-width: 1.5px;
+    -gtk-secondary-caret-color: @finn_accent;
+}
+
+/* Windows & Rounded CSD Frames */
+window,
+window.background,
+dialog,
+messagedialog,
+.background {
+    background-color: @finn_bone;
+    color: @finn_ink;
+}
+
+window.csd,
+dialog.csd,
+messagedialog.csd {
+    border-radius: 12px;
+    background-clip: padding-box;
+}
+
+decoration {
+    border-radius: 12px;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.48), 0 0 0 1px @finn_hair;
+    margin: 10px;
+}
+
+decoration:backdrop {
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.34), 0 0 0 1px @finn_hair_soft;
+}
+
+window.csd.maximized,
+window.csd.maximized decoration,
+window.csd.fullscreen,
+window.csd.fullscreen decoration,
+window.csd.tiled,
+window.csd.tiled decoration {
+    border-radius: 0;
+    box-shadow: none;
+    margin: 0;
+}
+
+window.csd > box > statusbar,
+window.csd > box > actionbar,
+window.csd actionbar > revealer > box {
+    border-bottom-left-radius: 12px;
+    border-bottom-right-radius: 12px;
+}
+
+window.csd.maximized > box > statusbar,
+window.csd.maximized > box > actionbar,
+window.csd.fullscreen > box > statusbar,
+window.csd.fullscreen > box > actionbar {
+    border-radius: 0;
+}
+
+/* Headerbar & FinnOS Window Controls Pill ([maximize][minimize][close]) */
+headerbar,
+.titlebar {
+    min-height: 36px;
+    padding: 4px 10px;
+    background-color: @finn_bone;
+    background-image: none;
+    color: @finn_ink;
+    border-bottom: 1px solid @finn_hair;
+    box-shadow: none;
+}
+
+headerbar:backdrop,
+.titlebar:backdrop {
+    background-color: @finn_bone;
+    color: @finn_dim;
+}
+
+window.csd headerbar,
+window.csd .titlebar {
+    border-top-left-radius: 12px;
+    border-top-right-radius: 12px;
+}
+
+window.csd.maximized headerbar,
+window.csd.maximized .titlebar,
+window.csd.fullscreen headerbar,
+window.csd.fullscreen .titlebar {
+    border-radius: 0;
+}
+
+headerbar .title,
+.titlebar .title {
+    font-size: 13px;
+    font-weight: 500;
+    color: @finn_ink;
+    padding: 0 8px;
+}
+
+headerbar .subtitle,
+.titlebar .subtitle {
+    font-size: 11px;
+    color: @finn_dim;
+    padding: 0 8px;
+}
+
+headerbar box.right,
+.titlebar box.right {
+    background-color: @finn_tile;
+    border: 1px solid @finn_hair_soft;
+    border-radius: 6px;
+    padding: 3px 4px;
+    margin: 2px 0;
+}
+
+headerbar button.titlebutton,
+.titlebar button.titlebutton {
+    min-width: 20px;
+    min-height: 20px;
+    padding: 2px;
+    margin: 0 3px;
+    border-radius: 4px;
+    border: none;
+    background-color: transparent;
+    background-image: none;
+    color: @finn_ink;
+    box-shadow: none;
+    transition: background-color 100ms ease-out, color 100ms ease-out;
+}
+
+headerbar button.titlebutton:hover,
+.titlebar button.titlebutton:hover {
+    background-color: @finn_hover;
+    color: @finn_ink;
+}
+
+headerbar button.titlebutton:active,
+.titlebar button.titlebutton:active {
+    background-color: @finn_press;
+}
+
+headerbar button.titlebutton.close:hover,
+.titlebar button.titlebutton.close:hover {
+    background-color: @finn_danger_hover;
+    color: #FFFFFF;
+}
+
+headerbar button.titlebutton.close:active,
+.titlebar button.titlebutton.close:active {
+    background-color: #D90000;
+    color: #FFFFFF;
+}
+
+/* Buttons */
+button {
+    min-height: 30px;
+    padding: 5px 12px;
+    border-radius: 6px;
+    border: 1px solid @finn_hair;
+    background-color: @finn_tile;
+    background-image: none;
+    color: @finn_ink;
+    font-weight: 500;
+    box-shadow: none;
+    transition: background-color 100ms ease-out, border-color 100ms ease-out;
+}
+
+button:hover {
+    background-color: @finn_input;
+    border-color: rgba(255, 255, 255, 0.22);
+}
+
+button:active {
+    background-color: @finn_press;
+}
+
+button:checked {
+    background-color: @finn_accent_soft;
+    border-color: @finn_accent;
+    color: @finn_ink;
+}
+
+button:disabled {
+    background-color: @insensitive_bg_color;
+    color: @insensitive_fg_color;
+    border-color: @finn_hair_soft;
+}
+
+button.suggested-action {
+    background-color: @finn_accent;
+    border-color: @finn_accent;
+    color: #FFFFFF;
+}
+
+button.suggested-action:hover {
+    background-color: @finn_accent_hover;
+    border-color: @finn_accent_hover;
+}
+
+button.destructive-action {
+    background-color: @error_color;
+    border-color: @error_color;
+    color: #FFFFFF;
+}
+
+button.destructive-action:hover {
+    background-color: #EF4444;
+    border-color: #EF4444;
+}
+
+button.flat {
+    background-color: transparent;
+    border-color: transparent;
+}
+
+button.flat:hover {
+    background-color: @finn_hover;
+}
+
+button.flat:active {
+    background-color: @finn_press;
+}
+
+button.circular {
+    border-radius: 999px;
+    padding: 4px;
+}
+
+.linked > button,
+.linked > entry {
+    border-radius: 0;
+}
+
+.linked > button:first-child,
+.linked > entry:first-child {
+    border-top-left-radius: 6px;
+    border-bottom-left-radius: 6px;
+}
+
+.linked > button:last-child,
+.linked > entry:last-child {
+    border-top-right-radius: 6px;
+    border-bottom-right-radius: 6px;
+}
+
+/* Inputs & Text Controls */
+entry,
+spinbutton,
+combobox > box > button.combo {
+    min-height: 30px;
+    padding: 4px 10px;
+    border-radius: 6px;
+    border: 1px solid @finn_hair;
+    background-color: @finn_input;
+    color: @finn_ink;
+    box-shadow: none;
+    transition: border-color 100ms ease-out, background-color 100ms ease-out;
+}
+
+entry:focus,
+spinbutton:focus-within {
+    border-color: @finn_accent;
+    background-color: @finn_tile;
+    box-shadow: 0 0 0 2px alpha(@finn_accent, 0.25);
+}
+
+entry:disabled,
+spinbutton:disabled {
+    background-color: @insensitive_base_color;
+    color: @insensitive_fg_color;
+}
+
+textview,
+textview text {
+    background-color: @finn_tile;
+    color: @finn_ink;
+}
+
+/* Menus, Menubars & Popovers */
+menubar,
+.menubar {
+    background-color: @finn_bone;
+    border-bottom: 1px solid @finn_hair;
+    padding: 2px 4px;
+}
+
+menubar > menuitem {
+    padding: 4px 8px;
+    border-radius: 6px;
+}
+
+menu,
+.menu,
+.context-menu,
+popover,
+popover.background {
+    background-color: @finn_tile;
+    color: @finn_ink;
+    border: 1px solid @finn_hair;
+    border-radius: 12px;
+    padding: 4px;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.44);
+}
+
+menuitem {
+    padding: 6px 10px;
+    border-radius: 6px;
+    color: @finn_ink;
+}
+
+menuitem:hover {
+    background-color: @finn_hover;
+}
+
+menuitem:disabled {
+    color: @insensitive_fg_color;
+}
+
+separator {
+    min-width: 1px;
+    min-height: 1px;
+    background-color: @finn_hair;
+}
+
+/* Lists, Sidebars, Views & Frames */
+list,
+.view,
+treeview.view,
+iconview {
+    background-color: @finn_tile;
+    color: @finn_ink;
+}
+
+list row {
+    padding: 6px 10px;
+    border-radius: 6px;
+}
+
+list row:hover {
+    background-color: @finn_hover;
+}
+
+.sidebar,
+placessidebar {
+    background-color: @finn_canvas;
+    border-right: 1px solid @finn_hair;
+}
+
+.sidebar row,
+placessidebar row {
+    border-radius: 8px;
+    margin: 2px 6px;
+    padding: 6px 8px;
+}
+
+.sidebar row:selected,
+placessidebar row:selected {
+    background-color: @finn_accent_soft;
+    color: @finn_ink;
+}
+
+row:selected,
+.view:selected,
+textview text selection,
+entry selection {
+    background-color: @finn_accent;
+    color: #FFFFFF;
+}
+
+frame > border,
+.frame {
+    border: 1px solid @finn_hair;
+    border-radius: 8px;
+}
+
+toolbar,
+actionbar,
+statusbar {
+    background-color: @finn_bone;
+    border-color: @finn_hair;
+    padding: 4px 8px;
+}
+
+/* Switches, Checks, Radios, Sliders & Progressbars */
+switch {
+    min-width: 40px;
+    min-height: 22px;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.20);
+    border: none;
+    transition: background-color 140ms ease-out;
+}
+
+switch:checked {
+    background-color: @finn_accent;
+}
+
+switch slider {
+    min-width: 18px;
+    min-height: 18px;
+    margin: 2px;
+    border-radius: 999px;
+    background-color: #FFFFFF;
+}
+
+check,
+radio {
+    min-width: 16px;
+    min-height: 16px;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    background-color: @finn_input;
+}
+
+check {
+    border-radius: 4px;
+}
+
+radio {
+    border-radius: 999px;
+}
+
+check:checked,
+radio:checked {
+    background-color: @finn_accent;
+    border-color: @finn_accent;
+    color: #FFFFFF;
+}
+
+scale trough,
+progressbar trough {
+    min-height: 6px;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.14);
+}
+
+scale highlight,
+progressbar progress {
+    min-height: 6px;
+    border-radius: 999px;
+    background-color: @finn_accent;
+}
+
+scale slider {
+    min-width: 16px;
+    min-height: 16px;
+    border-radius: 999px;
+    background-color: #FFFFFF;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+
+/* Capsule Scrollbars */
+scrollbar {
+    background-color: transparent;
+    border: none;
+}
+
+scrollbar slider {
+    min-width: 6px;
+    min-height: 6px;
+    margin: 2px;
+    border-radius: 999px;
+    background-color: rgba(245, 247, 250, 0.24);
+}
+
+scrollbar slider:hover {
+    background-color: rgba(245, 247, 250, 0.44);
+}
+
+/* Notebook Tabs */
+notebook > header {
+    background-color: @finn_canvas;
+    border-bottom: 1px solid @finn_hair;
+    padding: 4px 6px 0 6px;
+}
+
+notebook > header tab {
+    padding: 6px 12px;
+    border-radius: 8px 8px 0 0;
+    color: @finn_dim;
+    border: 1px solid transparent;
+    border-bottom: none;
+}
+
+notebook > header tab:hover {
+    background-color: @finn_hover;
+    color: @finn_ink;
+}
+
+notebook > header tab:checked {
+    background-color: @finn_tile;
+    color: @finn_ink;
+    border-color: @finn_hair;
+    box-shadow: inset 0 -2px 0 @finn_accent;
+}
+
+/* InfoBars & Tooltips */
+infobar {
+    border-radius: 8px;
+    padding: 6px 12px;
+}
+
+tooltip,
+tooltip.background {
+    background-color: @finn_tile;
+    color: @finn_ink;
+    border: 1px solid @finn_hair;
+    border-radius: 8px;
+    padding: 4px 8px;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.36);
+}

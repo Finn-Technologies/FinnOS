@@ -7,11 +7,13 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     find_package(FinnSDK REQUIRED)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 Svg WebEngineQuick)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 Svg Widgets WebEngineQuick)
 set(CMAKE_AUTOMOC ON)
 
 qt_add_executable(finn-flourish
     main.cpp
+    flourish_controller.hpp
+    flourish_controller.cpp
 )
 
 set_source_files_properties(ui/FlourishApp.qml PROPERTIES QT_RESOURCE_ALIAS FlourishApp.qml)
@@ -29,7 +31,9 @@ target_include_directories(finn-flourish PRIVATE
 
 target_link_libraries(finn-flourish PRIVATE
     FinnSDK::FinnUIQml
+    Qt6::Network
     Qt6::Svg
+    Qt6::Widgets
     Qt6::WebEngineQuick
 )
 

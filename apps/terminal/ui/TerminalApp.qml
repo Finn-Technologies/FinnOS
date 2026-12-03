@@ -118,16 +118,23 @@ FinnApplicationWindow {
                             }
 
                             Item {
-                                width: 16
-                                height: 16
+                                width: 18
+                                height: 18
                                 anchors.verticalCenter: parent.verticalCenter
                                 visible: tabsModel.count > 1
 
-                                Text {
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: 4
+                                    color: closeMa.containsPress ? FinnTheme.withAlpha("#FFFFFF", 0.16)
+                                         : (closeMa.containsMouse ? FinnTheme.withAlpha("#FFFFFF", 0.10) : "transparent")
+                                }
+
+                                FinnIcon {
                                     anchors.centerIn: parent
-                                    text: "×"
-                                    color: closeMa.containsMouse ? "#F8FAFC" : "#64748B"
-                                    font.pixelSize: 13
+                                    name: "x"
+                                    size: 11
+                                    tint: closeMa.containsMouse ? "#F8FAFC" : "#94A3B8"
                                 }
 
                                 MouseArea {
@@ -144,23 +151,23 @@ FinnApplicationWindow {
 
                 // New Tab (+) button
                 Item {
-                    width: 26
-                    height: 26
+                    width: 28
+                    height: 28
                     anchors.verticalCenter: parent.verticalCenter
 
                     FinnSquircle {
                         anchors.fill: parent
-                        radius: 7
-                        color: addMa.containsMouse ? "#24FFFFFF" : "transparent"
+                        radius: FinnTheme.radiusSm
+                        color: addMa.containsPress ? FinnTheme.withAlpha("#FFFFFF", 0.20)
+                             : (addMa.containsMouse ? FinnTheme.withAlpha("#FFFFFF", 0.12) : "transparent")
                         borderWidth: 0
                     }
 
-                    Text {
+                    FinnIcon {
                         anchors.centerIn: parent
-                        text: "+"
-                        color: "#CBD5E1"
-                        font.pixelSize: 16
-                        font.weight: Font.Normal
+                        name: "plus"
+                        size: 14
+                        tint: addMa.containsMouse ? "#F8FAFC" : "#CBD5E1"
                     }
 
                     MouseArea {
@@ -173,62 +180,104 @@ FinnApplicationWindow {
                 }
             }
 
-            // Compact Konsole split, font & clear controls right next to the floating WindowOptions pill
+            // Compact split, font & clear controls right next to the floating WindowOptions pill
             Row {
                 id: tabActions
                 anchors.right: parent.right
-                anchors.rightMargin: 102
+                anchors.rightMargin: 104
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 8
+                spacing: 4
 
-                Text {
-                    text: win.splitView ? "Unsplit" : "Split"
-                    color: win.splitView ? "#38BDF8" : "#94A3B8"
-                    font.family: FinnTheme.fontFamily
-                    font.pixelSize: 11
-                    font.weight: win.splitView ? Font.Medium : Font.Normal
+                Rectangle {
+                    width: splitLbl.implicitWidth + 12
+                    height: 24
+                    radius: FinnTheme.radiusSm
+                    color: splitMa.containsPress ? FinnTheme.withAlpha("#FFFFFF", 0.16)
+                         : (splitMa.containsMouse ? FinnTheme.withAlpha("#FFFFFF", 0.08) : "transparent")
                     anchors.verticalCenter: parent.verticalCenter
+                    Text {
+                        id: splitLbl
+                        anchors.centerIn: parent
+                        text: win.splitView ? "Unsplit" : "Split"
+                        color: win.splitView ? FinnTheme.on : "#94A3B8"
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 11
+                        font.weight: win.splitView ? Font.Medium : Font.Normal
+                    }
                     MouseArea {
+                        id: splitMa
                         anchors.fill: parent
+                        hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: win.splitView = !win.splitView
                     }
                 }
 
-                Text {
-                    text: "A-"
-                    color: "#94A3B8"
-                    font.family: FinnTheme.fontFamily
-                    font.pixelSize: 11
+                Rectangle {
+                    width: 26
+                    height: 24
+                    radius: FinnTheme.radiusSm
+                    color: decMa.containsPress ? FinnTheme.withAlpha("#FFFFFF", 0.16)
+                         : (decMa.containsMouse ? FinnTheme.withAlpha("#FFFFFF", 0.08) : "transparent")
                     anchors.verticalCenter: parent.verticalCenter
+                    Text {
+                        anchors.centerIn: parent
+                        text: "A-"
+                        color: decMa.containsMouse ? "#F8FAFC" : "#94A3B8"
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 11
+                    }
                     MouseArea {
+                        id: decMa
                         anchors.fill: parent
+                        hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: win.termFontSize = Math.max(9, win.termFontSize - 1)
                     }
                 }
 
-                Text {
-                    text: "A+"
-                    color: "#94A3B8"
-                    font.family: FinnTheme.fontFamily
-                    font.pixelSize: 11
+                Rectangle {
+                    width: 26
+                    height: 24
+                    radius: FinnTheme.radiusSm
+                    color: incMa.containsPress ? FinnTheme.withAlpha("#FFFFFF", 0.16)
+                         : (incMa.containsMouse ? FinnTheme.withAlpha("#FFFFFF", 0.08) : "transparent")
                     anchors.verticalCenter: parent.verticalCenter
+                    Text {
+                        anchors.centerIn: parent
+                        text: "A+"
+                        color: incMa.containsMouse ? "#F8FAFC" : "#94A3B8"
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 11
+                    }
                     MouseArea {
+                        id: incMa
                         anchors.fill: parent
+                        hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: win.termFontSize = Math.min(24, win.termFontSize + 1)
                     }
                 }
 
-                Text {
-                    text: "Clear"
-                    color: "#94A3B8"
-                    font.family: FinnTheme.fontFamily
-                    font.pixelSize: 11
+                Rectangle {
+                    width: clearLbl.implicitWidth + 12
+                    height: 24
+                    radius: FinnTheme.radiusSm
+                    color: clearMa.containsPress ? FinnTheme.withAlpha("#FFFFFF", 0.16)
+                         : (clearMa.containsMouse ? FinnTheme.withAlpha("#FFFFFF", 0.08) : "transparent")
                     anchors.verticalCenter: parent.verticalCenter
+                    Text {
+                        id: clearLbl
+                        anchors.centerIn: parent
+                        text: "Clear"
+                        color: clearMa.containsMouse ? "#F8FAFC" : "#94A3B8"
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 11
+                    }
                     MouseArea {
+                        id: clearMa
                         anchors.fill: parent
+                        hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
                             const item = termRepeater.itemAt(win.activeTabIndex)

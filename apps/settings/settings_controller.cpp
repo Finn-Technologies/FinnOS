@@ -9,17 +9,20 @@
 #include "system/sys_files.hpp"
 
 #include <QClipboard>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QHostAddress>
+#include <QImageReader>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkInterface>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QScreen>
+#include <QSet>
 #include <QStandardPaths>
 #include <QStorageInfo>
 #include <QSysInfo>
@@ -74,10 +77,11 @@ uint64_t sysctl_u64(const char* name) {
 }  // namespace
 
 SettingsController::SettingsController(QObject* parent)
-    : QObject(parent), services_(this) {
+    : QObject(parent), services_(this), wallpaper_watcher_(this) {
     probeHardwareStatic();
     probeDisplayModes();
     probeWallpapers();
+    setupWallpaperWatchers();
     probeCompatRuntimes();
     loadPersistedSettings();
     probeSystemUsers();
@@ -101,6 +105,7 @@ SettingsController::SettingsController(QObject* parent)
                 loadPersistedSettings();
                 emit appearanceChanged();
                 emit soundChanged();
+                emit keyboardChanged();
             });
 
     services_.refreshAll();
@@ -113,7 +118,10 @@ void SettingsController::probeHardwareStatic() {
     hostname_ = QSysInfo::machineHostName();
     if (hostname_.isEmpty()) hostname_ = QStringLiteral("finn-device");
 
-    const QString user = qEnvironmentVariable("USER");
+    const struct passwd* cur_pw = ::getpwuid(::getuid());
+    const QString user = (cur_pw && cur_pw->pw_name && cur_pw->pw_name[0] != '\0')
+        ? QString::fromLocal8Bit(cur_pw->pw_name)
+        : qEnvironmentVariable("USER");
     current_user_ = user.isEmpty() ? QStringLiteral("finn") : user;
     if (!current_user_.isEmpty()) {
         current_user_[0] = current_user_[0].toUpper();
@@ -229,32 +237,139 @@ void SettingsController::probeHardwareStatic() {
     }
 }
 
-void SettingsController::probeWallpapers() {
-    wallpapers_.clear();
-    const QStringList dirs = {
-        QString::fromLatin1(finn::kWallpaperDir),
-        QStringLiteral("assets/wallpaper"),
-        QStringLiteral("assets/figma/wallpaper"),
+QString SettingsController::userWallpapersDir() const {
+    const QString home = QDir::homePath();
+    if (home.isEmpty()) return {};
+    return QDir(home).filePath(QString::fromLatin1(finn::kUserWallpapersRel));
+}
+
+QString SettingsController::defaultWallpaperPath() const {
+    const QStringList candidates = {
+        QString::fromLatin1(finn::kDefaultWallpaperPath),
+        QDir::currentPath() + QStringLiteral("/assets/wallpaper/default.webp"),
+        QStringLiteral("assets/wallpaper/default.webp"),
     };
-    QStringList seen;
-    for (const QString& dpath : dirs) {
-        QDir d(dpath);
-        if (!d.exists()) continue;
-        const QStringList files = d.entryList(
-            {QStringLiteral("*.webp"), QStringLiteral("*.jpg"),
-             QStringLiteral("*.jpeg"), QStringLiteral("*.png")},
-            QDir::Files, QDir::Name);
-        for (const QString& fname : files) {
-            const QString full = d.absoluteFilePath(fname);
-            if (seen.contains(full)) continue;
-            seen.append(full);
-            QVariantMap m;
-            m.insert(QStringLiteral("name"), QFileInfo(fname).completeBaseName());
-            m.insert(QStringLiteral("path"), full);
-            m.insert(QStringLiteral("url"), QUrl::fromLocalFile(full).toString());
-            wallpapers_.append(m);
+    for (const QString& c : candidates) {
+        if (QFileInfo::exists(c)) {
+            const QString canon = QFileInfo(c).canonicalFilePath();
+            return canon.isEmpty() ? QFileInfo(c).absoluteFilePath() : canon;
         }
     }
+    return QString::fromLatin1(finn::kDefaultWallpaperPath);
+}
+
+void SettingsController::setupWallpaperWatchers() {
+    const QString user_wp = userWallpapersDir();
+    if (!user_wp.isEmpty()) {
+        QDir().mkpath(user_wp);
+    }
+    const QStringList dirs = {
+        QString::fromLatin1(finn::kWallpaperDir),
+        user_wp,
+        QStandardPaths::writableLocation(QStandardPaths::DownloadLocation),
+        QStandardPaths::writableLocation(QStandardPaths::PicturesLocation),
+        QDir::homePath() + QStringLiteral("/Pictures/Wallpapers"),
+    };
+    for (const QString& d : dirs) {
+        if (!d.isEmpty() && QFileInfo::exists(d) && !wallpaper_watcher_.directories().contains(d)) {
+            wallpaper_watcher_.addPath(d);
+        }
+    }
+    connect(&wallpaper_watcher_, &QFileSystemWatcher::directoryChanged, this,
+            [this](const QString&) { refreshWallpapers(); });
+}
+
+void SettingsController::probeWallpapers() {
+    wallpapers_.clear();
+    const QString user_wp_dir = userWallpapersDir();
+    const QString default_wp = defaultWallpaperPath();
+
+    struct SourceSpec {
+        QString dir;
+        QString source;
+        QString label;
+        bool removable;
+        QDir::SortFlags sort;
+        int limit;
+    };
+
+    const QString downloads_dir = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+    const QString pictures_dir = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
+    const QList<SourceSpec> sources = {
+        {QString::fromLatin1(finn::kWallpaperDir), QStringLiteral("system"), QStringLiteral("FinnOS"), false, QDir::Name, 64},
+        {QStringLiteral("assets/wallpaper"), QStringLiteral("system"), QStringLiteral("FinnOS"), false, QDir::Name, 64},
+        {user_wp_dir, QStringLiteral("imported"), QStringLiteral("My Wallpapers"), true, QDir::Time, 64},
+        {downloads_dir, QStringLiteral("downloads"), QStringLiteral("Downloads"), false, QDir::Time, 32},
+        {pictures_dir, QStringLiteral("pictures"), QStringLiteral("Pictures"), false, QDir::Time, 32},
+        {QDir::homePath() + QStringLiteral("/Pictures/Wallpapers"), QStringLiteral("pictures"), QStringLiteral("Pictures"), false, QDir::Time, 32},
+    };
+
+    const QStringList filters = {
+        QStringLiteral("*.webp"), QStringLiteral("*.jpg"), QStringLiteral("*.jpeg"),
+        QStringLiteral("*.png"),  QStringLiteral("*.bmp"), QStringLiteral("*.avif"),
+    };
+
+    QSet<QString> seen;
+    auto pretty_name = [](const QFileInfo& fi, bool is_default) -> QString {
+        if (is_default) return QStringLiteral("FinnOS Default");
+        QString base = fi.completeBaseName();
+        base.replace(QLatin1Char('_'), QLatin1Char(' '));
+        base.replace(QLatin1Char('-'), QLatin1Char(' '));
+        base = base.simplified();
+        if (!base.isEmpty()) base[0] = base[0].toUpper();
+        return base.isEmpty() ? fi.fileName() : base;
+    };
+
+    auto append_entry = [&](const QString& raw_path, const QString& source,
+                            const QString& label, bool removable) {
+        QFileInfo fi(raw_path);
+        if (!fi.exists() || !fi.isFile()) return;
+        const QString full = fi.canonicalFilePath().isEmpty() ? fi.absoluteFilePath() : fi.canonicalFilePath();
+        if (seen.contains(full)) return;
+        seen.insert(full);
+
+        const bool is_default = (full == default_wp) ||
+                                (source == QLatin1String("system") &&
+                                 fi.fileName().compare(QStringLiteral("default.webp"), Qt::CaseInsensitive) == 0);
+        QVariantMap m;
+        m.insert(QStringLiteral("name"), pretty_name(fi, is_default));
+        m.insert(QStringLiteral("fileName"), fi.fileName());
+        m.insert(QStringLiteral("path"), full);
+        m.insert(QStringLiteral("url"), QUrl::fromLocalFile(full).toString());
+        m.insert(QStringLiteral("source"), source);
+        m.insert(QStringLiteral("sourceLabel"), label);
+        m.insert(QStringLiteral("removable"), removable);
+        m.insert(QStringLiteral("isDefault"), is_default);
+        wallpapers_.append(m);
+    };
+
+    for (const auto& spec : sources) {
+        if (spec.dir.isEmpty()) continue;
+        QDir d(spec.dir);
+        if (!d.exists()) continue;
+        const QStringList files = d.entryList(filters, QDir::Files | QDir::Readable, spec.sort);
+        int added = 0;
+        for (const QString& fname : files) {
+            if (added >= spec.limit) break;
+            append_entry(d.absoluteFilePath(fname), spec.source, spec.label, spec.removable);
+            ++added;
+        }
+    }
+
+    // Ensure any custom active desktop/lock wallpaper outside the scanned folders stays visible.
+    const QString cur_desk = wallpaperPath();
+    if (!cur_desk.isEmpty() && QFileInfo::exists(cur_desk)) {
+        append_entry(cur_desk, QStringLiteral("imported"), QStringLiteral("Custom"), false);
+    }
+    const QString cur_lock = lockWallpaperPath();
+    if (!cur_lock.isEmpty() && QFileInfo::exists(cur_lock)) {
+        append_entry(cur_lock, QStringLiteral("imported"), QStringLiteral("Custom"), false);
+    }
+}
+
+void SettingsController::refreshWallpapers() {
+    probeWallpapers();
+    emit wallpapersChanged();
 }
 
 void SettingsController::probeCompatRuntimes() {
@@ -301,6 +416,241 @@ void SettingsController::loadPersistedSettings() {
 
     const auto merged = finn::sys::load_merged_settings();
     auto_lock_minutes_ = merged.auto_lock_minutes;
+    kb_layout_ = merged.kb_layout.empty()
+                     ? QStringLiteral("us")
+                     : QString::fromStdString(merged.kb_layout).trimmed().toLower();
+    kb_variant_ = QString::fromStdString(merged.kb_variant).trimmed().toLower();
+
+    // Resolve active locale from user FinnOS locale.conf -> /etc/locale.conf -> $LANG.
+    auto read_lang_from = [](const QString& path) -> QString {
+        QFile f(path);
+        if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) return {};
+        while (!f.atEnd()) {
+            const QString line = QString::fromUtf8(f.readLine()).trimmed();
+            if (line.startsWith(QLatin1String("LANG="))) {
+                QString val = line.mid(5).trimmed();
+                val.remove(QLatin1Char('"'));
+                val.remove(QLatin1Char('\''));
+                if (!val.isEmpty()) return val;
+            }
+        }
+        return {};
+    };
+    const QString user_locale_file =
+        QDir::homePath() + QStringLiteral("/.config/finn/locale.conf");
+    QString detected = read_lang_from(user_locale_file);
+    if (detected.isEmpty()) detected = read_lang_from(QStringLiteral("/etc/locale.conf"));
+    if (detected.isEmpty()) detected = qEnvironmentVariable("LANG").trimmed();
+    if (detected.isEmpty() || detected == QLatin1String("C") || detected == QLatin1String("POSIX")) {
+        detected = QStringLiteral("en_US.UTF-8");
+    }
+    system_locale_ = detected;
+}
+
+QVariantList SettingsController::availableLanguages() const {
+    struct LangEntry {
+        const char* code;
+        const char* name;
+        const char* native_name;
+    };
+    static constexpr LangEntry kLangs[] = {
+        {"en_US.UTF-8", "English (United States)", "English (US)"},
+        {"en_GB.UTF-8", "English (United Kingdom)", "English (UK)"},
+        {"es_ES.UTF-8", "Spanish", "Español"},
+        {"fr_FR.UTF-8", "French", "Français"},
+        {"de_DE.UTF-8", "German", "Deutsch"},
+        {"it_IT.UTF-8", "Italian", "Italiano"},
+        {"pt_BR.UTF-8", "Portuguese (Brazil)", "Português (Brasil)"},
+        {"pt_PT.UTF-8", "Portuguese (Portugal)", "Português"},
+        {"nl_NL.UTF-8", "Dutch", "Nederlands"},
+        {"sv_SE.UTF-8", "Swedish", "Svenska"},
+        {"nb_NO.UTF-8", "Norwegian", "Norsk"},
+        {"da_DK.UTF-8", "Danish", "Dansk"},
+        {"fi_FI.UTF-8", "Finnish", "Suomi"},
+        {"pl_PL.UTF-8", "Polish", "Polski"},
+        {"tr_TR.UTF-8", "Turkish", "Türkçe"},
+        {"ru_RU.UTF-8", "Russian", "Русский"},
+        {"uk_UA.UTF-8", "Ukrainian", "Українська"},
+        {"ar_SA.UTF-8", "Arabic", "العربية"},
+        {"hi_IN.UTF-8", "Hindi", "हिन्दी"},
+        {"ja_JP.UTF-8", "Japanese", "日本語"},
+        {"ko_KR.UTF-8", "Korean", "한국어"},
+        {"zh_CN.UTF-8", "Chinese (Simplified)", "简体中文"},
+    };
+    QVariantList out;
+    for (const auto& l : kLangs) {
+        QVariantMap m;
+        m.insert(QStringLiteral("code"), QString::fromLatin1(l.code));
+        m.insert(QStringLiteral("name"), QString::fromUtf8(l.name));
+        m.insert(QStringLiteral("nativeName"), QString::fromUtf8(l.native_name));
+        out.append(m);
+    }
+    return out;
+}
+
+QString SettingsController::systemLanguageLabel() const {
+    const QVariantList langs = availableLanguages();
+    for (const QVariant& v : langs) {
+        const QVariantMap m = v.toMap();
+        if (m.value(QStringLiteral("code")).toString().compare(system_locale_, Qt::CaseInsensitive) == 0) {
+            return m.value(QStringLiteral("name")).toString();
+        }
+    }
+    return system_locale_;
+}
+
+void SettingsController::setSystemLanguage(const QString& localeCode) {
+    const QString cleaned = localeCode.trimmed();
+    if (cleaned.isEmpty() || cleaned == system_locale_) return;
+    // Reject anything outside standard locale characters (letters, digits, _, -, .)
+    static const QRegularExpression kLocaleRe(QStringLiteral("^[A-Za-z0-9_.@-]{2,32}$"));
+    if (!kLocaleRe.match(cleaned).hasMatch()) return;
+
+    const QString cfg_dir = QDir::homePath() + QStringLiteral("/.config/finn");
+    QDir().mkpath(cfg_dir);
+    QFile lf(cfg_dir + QStringLiteral("/locale.conf"));
+    if (lf.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        lf.write(("LANG=" + cleaned + "\nLC_ALL=" + cleaned + "\n").toUtf8());
+        lf.close();
+    }
+
+    // Best-effort system-wide localectl update (non-blocking, no interactive auth prompt)
+    const QString localectl = QStandardPaths::findExecutable(QStringLiteral("localectl"));
+    if (!localectl.isEmpty()) {
+        QProcess::startDetached(localectl,
+                                {QStringLiteral("--no-ask-password"),
+                                 QStringLiteral("set-locale"),
+                                 QStringLiteral("LANG=") + cleaned});
+    }
+
+    system_locale_ = cleaned;
+    emit languageChanged();
+    emit toastRequested(
+        QStringLiteral("Language set to %1 (applies to new apps & next sign-in)")
+            .arg(systemLanguageLabel()),
+        QStringLiteral("success"));
+}
+
+QVariantList SettingsController::availableKeyboardLayouts() const {
+    struct KbEntry {
+        const char* code;
+        const char* name;
+        const char* sample;
+    };
+    static constexpr KbEntry kLayouts[] = {
+        {"us", "English (US)", "QWERTY"},
+        {"gb", "English (UK)", "QWERTY (£)"},
+        {"de", "German", "QWERTZ"},
+        {"fr", "French", "AZERTY"},
+        {"es", "Spanish", "QWERTY (Ñ)"},
+        {"it", "Italian", "QWERTY"},
+        {"pt", "Portuguese", "QWERTY"},
+        {"br", "Portuguese (Brazil)", "ABNT2"},
+        {"nl", "Dutch", "QWERTY"},
+        {"se", "Swedish", "QWERTY (ÅÄÖ)"},
+        {"no", "Norwegian", "QWERTY (ÆØÅ)"},
+        {"dk", "Danish", "QWERTY (ÆØÅ)"},
+        {"fi", "Finnish", "QWERTY (ÄÖ)"},
+        {"ch", "Swiss", "QWERTZ"},
+        {"ca", "Canadian", "QWERTY"},
+        {"pl", "Polish", "QWERTY"},
+        {"tr", "Turkish", "QWERTY"},
+        {"ru", "Russian", "ЙЦУКЕН"},
+        {"ua", "Ukrainian", "ЙЦУКЕН"},
+        {"gr", "Greek", "Ελληνικά"},
+        {"ar", "Arabic", "العربية"},
+        {"il", "Hebrew", "עברית"},
+        {"in", "Indian", "InScript"},
+        {"jp", "Japanese", "JIS"},
+        {"kr", "Korean", "2-Bulsik"},
+    };
+    QVariantList out;
+    for (const auto& k : kLayouts) {
+        QVariantMap m;
+        m.insert(QStringLiteral("code"), QString::fromLatin1(k.code));
+        m.insert(QStringLiteral("name"), QString::fromUtf8(k.name));
+        m.insert(QStringLiteral("sample"), QString::fromUtf8(k.sample));
+        out.append(m);
+    }
+    return out;
+}
+
+QVariantList SettingsController::availableKeyboardVariants() const {
+    struct VarEntry {
+        const char* code;
+        const char* name;
+    };
+    static constexpr VarEntry kVariants[] = {
+        {"", "Standard"},
+        {"intl", "International (dead keys)"},
+        {"dvorak", "Dvorak"},
+        {"colemak", "Colemak"},
+        {"nodeadkeys", "No dead keys"},
+        {"mac", "Macintosh"},
+    };
+    QVariantList out;
+    for (const auto& v : kVariants) {
+        QVariantMap m;
+        m.insert(QStringLiteral("code"), QString::fromLatin1(v.code));
+        m.insert(QStringLiteral("name"), QString::fromUtf8(v.name));
+        out.append(m);
+    }
+    return out;
+}
+
+QString SettingsController::keyboardLayoutLabel() const {
+    QString base = kb_layout_.toUpper();
+    const QVariantList layouts = availableKeyboardLayouts();
+    for (const QVariant& v : layouts) {
+        const QVariantMap m = v.toMap();
+        if (m.value(QStringLiteral("code")).toString() == kb_layout_) {
+            base = m.value(QStringLiteral("name")).toString();
+            break;
+        }
+    }
+    if (!kb_variant_.isEmpty()) {
+        const QVariantList vars = availableKeyboardVariants();
+        for (const QVariant& v : vars) {
+            const QVariantMap m = v.toMap();
+            if (m.value(QStringLiteral("code")).toString() == kb_variant_) {
+                return base + QStringLiteral(" — ") + m.value(QStringLiteral("name")).toString();
+            }
+        }
+        return base + QStringLiteral(" (") + kb_variant_ + QLatin1Char(')');
+    }
+    return base;
+}
+
+void SettingsController::setKeyboardLayout(const QString& layout, const QString& variant) {
+    const QString clean_layout = layout.trimmed().toLower();
+    const QString clean_variant = variant.trimmed().toLower();
+    if (clean_layout.isEmpty()) return;
+    static const QRegularExpression kKbRe(QStringLiteral("^[a-z0-9_-]{1,24}$"));
+    if (!kKbRe.match(clean_layout).hasMatch()) return;
+    if (!clean_variant.isEmpty() && !kKbRe.match(clean_variant).hasMatch()) return;
+
+    if (!finn::ui::FinnThemeManager::instance().setKeyboardLayout(clean_layout, clean_variant)) {
+        emit toastRequested(QStringLiteral("Failed to save keyboard layout"),
+                            QStringLiteral("error"));
+        return;
+    }
+
+    kb_layout_ = clean_layout;
+    kb_variant_ = clean_variant;
+
+    // Best-effort system-wide XKB keymap sync via localectl (non-blocking).
+    const QString localectl = QStandardPaths::findExecutable(QStringLiteral("localectl"));
+    if (!localectl.isEmpty()) {
+        QProcess::startDetached(localectl,
+                                {QStringLiteral("--no-ask-password"),
+                                 QStringLiteral("set-x11-keymap"),
+                                 clean_layout, QString(), clean_variant});
+    }
+
+    emit keyboardChanged();
+    emit toastRequested(
+        QStringLiteral("Keyboard layout set to %1").arg(keyboardLayoutLabel()),
+        QStringLiteral("success"));
 }
 
 QString SettingsController::dnsSummary() const {
@@ -531,6 +881,30 @@ QString SettingsController::wallpaperPath() const {
 
 QString SettingsController::lockWallpaperPath() const {
     return finn::ui::FinnThemeManager::instance().lockWallpaperPath();
+}
+
+QString SettingsController::effectiveWallpaperPath() const {
+    const QString cur = wallpaperPath();
+    if (!cur.isEmpty() && QFileInfo::exists(cur)) {
+        const QString canon = QFileInfo(cur).canonicalFilePath();
+        return canon.isEmpty() ? cur : canon;
+    }
+    return defaultWallpaperPath();
+}
+
+QString SettingsController::effectiveLockWallpaperPath() const {
+    const QString cur = lockWallpaperPath();
+    if (!cur.isEmpty() && QFileInfo::exists(cur)) {
+        const QString canon = QFileInfo(cur).canonicalFilePath();
+        return canon.isEmpty() ? cur : canon;
+    }
+    return effectiveWallpaperPath();
+}
+
+bool SettingsController::lockMatchesDesktop() const {
+    const QString cur = lockWallpaperPath();
+    if (cur.isEmpty() || !QFileInfo::exists(cur)) return true;
+    return effectiveLockWallpaperPath() == effectiveWallpaperPath();
 }
 
 void SettingsController::refreshHardware() {
@@ -780,17 +1154,342 @@ void SettingsController::previewAlertSound() {
 }
 
 void SettingsController::applyWallpaper(const QString& path) {
-    finn::ui::FinnThemeManager::instance().setWallpaper(path);
+    if (!path.isEmpty()) {
+        QImageReader reader(path);
+        if (!reader.canRead()) {
+            emit toastRequested(QStringLiteral("Could not read image file"), QStringLiteral("error"));
+            return;
+        }
+    }
+    const QString canon = path.isEmpty() ? QString() : QFileInfo(path).canonicalFilePath();
+    const QString stored = (canon == defaultWallpaperPath()) ? QString() : (canon.isEmpty() ? path : canon);
+    finn::ui::FinnThemeManager::instance().setWallpaper(stored);
     emit appearanceChanged();
     emit toastRequested(QStringLiteral("Desktop wallpaper updated"), QStringLiteral("success"));
 }
 
 void SettingsController::applyLockWallpaper(const QString& path) {
+    if (!path.isEmpty()) {
+        QImageReader reader(path);
+        if (!reader.canRead()) {
+            emit toastRequested(QStringLiteral("Could not read image file"), QStringLiteral("error"));
+            return;
+        }
+    }
+    const QString canon = path.isEmpty() ? QString() : QFileInfo(path).canonicalFilePath();
+    const QString stored = canon.isEmpty() ? path : canon;
     // Lock Screen Wallpaper persistence via FinnThemeManager::setLockWallpaper
-    finn::ui::FinnThemeManager::instance().setLockWallpaper(path);
+    finn::ui::FinnThemeManager::instance().setLockWallpaper(stored);
     emit appearanceChanged();
     emit toastRequested(QStringLiteral("Lock Screen Wallpaper updated"), QStringLiteral("success"));
 }
+
+void SettingsController::applyBothWallpapers(const QString& path) {
+    if (!path.isEmpty()) {
+        QImageReader reader(path);
+        if (!reader.canRead()) {
+            emit toastRequested(QStringLiteral("Could not read image file"), QStringLiteral("error"));
+            return;
+        }
+    }
+    const QString canon = path.isEmpty() ? QString() : QFileInfo(path).canonicalFilePath();
+    const QString stored = (canon == defaultWallpaperPath()) ? QString() : (canon.isEmpty() ? path : canon);
+    finn::ui::FinnThemeManager::instance().setWallpaper(stored);
+    finn::ui::FinnThemeManager::instance().setLockWallpaper(QString());
+    emit appearanceChanged();
+    emit toastRequested(QStringLiteral("Desktop & Lock Screen wallpaper updated"), QStringLiteral("success"));
+}
+
+void SettingsController::setLockMatchesDesktop(bool sync) {
+    if (sync) {
+        finn::ui::FinnThemeManager::instance().setLockWallpaper(QString());
+        emit appearanceChanged();
+        emit toastRequested(QStringLiteral("Lock Screen synced with Desktop wallpaper"), QStringLiteral("info"));
+    } else {
+        const QString cur = effectiveWallpaperPath();
+        finn::ui::FinnThemeManager::instance().setLockWallpaper(cur);
+        emit appearanceChanged();
+    }
+}
+
+void SettingsController::resetWallpaperToDefault() {
+    finn::ui::FinnThemeManager::instance().setWallpaper(QString());
+    finn::ui::FinnThemeManager::instance().setLockWallpaper(QString());
+    emit appearanceChanged();
+    emit toastRequested(QStringLiteral("Restored FinnOS default wallpaper"), QStringLiteral("success"));
+}
+
+bool SettingsController::importWallpaperFile(const QString& sourcePath, const QString& target) {
+    QString clean = sourcePath.trimmed();
+    if (clean.startsWith(QStringLiteral("file://"))) {
+        clean = QUrl(clean).toLocalFile();
+    }
+    QFileInfo srcInfo(clean);
+    if (!srcInfo.exists() || !srcInfo.isFile()) {
+        emit toastRequested(QStringLiteral("Selected photo was not found"), QStringLiteral("error"));
+        return false;
+    }
+    QImageReader reader(srcInfo.absoluteFilePath());
+    if (!reader.canRead()) {
+        emit toastRequested(QStringLiteral("Unsupported image format"), QStringLiteral("error"));
+        return false;
+    }
+
+    const QString destDir = userWallpapersDir();
+    if (destDir.isEmpty() || !QDir().mkpath(destDir)) {
+        emit toastRequested(QStringLiteral("Could not create wallpaper library folder"), QStringLiteral("error"));
+        return false;
+    }
+
+    const QString srcCanon = srcInfo.canonicalFilePath();
+    const QString destDirCanon = QFileInfo(destDir).canonicalFilePath();
+    QString destPath;
+    if (!destDirCanon.isEmpty() && srcCanon.startsWith(destDirCanon + QLatin1Char('/'))) {
+        destPath = srcCanon;
+    } else {
+        const QString base = srcInfo.completeBaseName().isEmpty()
+                                 ? QStringLiteral("wallpaper")
+                                 : srcInfo.completeBaseName();
+        const QString ext = srcInfo.suffix().isEmpty() ? QStringLiteral("png") : srcInfo.suffix().toLower();
+        destPath = QDir(destDir).filePath(base + QLatin1Char('.') + ext);
+        int suffix = 2;
+        while (QFileInfo::exists(destPath)) {
+            if (QFileInfo(destPath).size() == srcInfo.size()) {
+                break;
+            }
+            destPath = QDir(destDir).filePath(
+                QStringLiteral("%1-%2.%3").arg(base).arg(suffix++).arg(ext));
+        }
+        if (!QFileInfo::exists(destPath) && !QFile::copy(srcInfo.absoluteFilePath(), destPath)) {
+            emit toastRequested(QStringLiteral("Failed to import photo into wallpaper library"), QStringLiteral("error"));
+            return false;
+        }
+    }
+
+    refreshWallpapers();
+    const QString t = target.trimmed().toLower();
+    if (t == QLatin1String("lock")) {
+        applyLockWallpaper(destPath);
+    } else if (t == QLatin1String("desktop")) {
+        applyWallpaper(destPath);
+    } else {
+        applyBothWallpapers(destPath);
+    }
+    return true;
+}
+
+QVariantList SettingsController::photoPickerPlaces() const {
+    QVariantList out;
+    auto add_place = [&](const QString& label, const QString& icon, const QString& path) {
+        if (path.isEmpty() || !QFileInfo::exists(path)) return;
+        QVariantMap m;
+        m.insert(QStringLiteral("label"), label);
+        m.insert(QStringLiteral("icon"), icon);
+        m.insert(QStringLiteral("path"), QDir(path).absolutePath());
+        out.append(m);
+    };
+    add_place(QStringLiteral("Downloads"), QStringLiteral("download"),
+              QStandardPaths::writableLocation(QStandardPaths::DownloadLocation));
+    add_place(QStringLiteral("Pictures"), QStringLiteral("image"),
+              QStandardPaths::writableLocation(QStandardPaths::PicturesLocation));
+    add_place(QStringLiteral("Desktop"), QStringLiteral("desktop"),
+              QStandardPaths::writableLocation(QStandardPaths::DesktopLocation));
+    add_place(QStringLiteral("Home"), QStringLiteral("home-09"), QDir::homePath());
+    add_place(QStringLiteral("My Wallpapers"), QStringLiteral("folder"), userWallpapersDir());
+    return out;
+}
+
+QVariantList SettingsController::listPhotoPickerDir(const QString& dirPath) const {
+    QString target = dirPath.trimmed();
+    if (target.isEmpty() || !QFileInfo::exists(target)) {
+        target = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+    }
+    if (target.isEmpty() || !QFileInfo::exists(target)) {
+        target = QDir::homePath();
+    }
+    QDir d(target);
+    QVariantList out;
+    if (!d.exists()) return out;
+
+    const QFileInfoList subdirs =
+        d.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Readable, QDir::Name);
+    for (const QFileInfo& fi : subdirs) {
+        if (fi.fileName().startsWith(QLatin1Char('.'))) continue;
+        QVariantMap m;
+        m.insert(QStringLiteral("name"), fi.fileName());
+        m.insert(QStringLiteral("path"), fi.absoluteFilePath());
+        m.insert(QStringLiteral("url"), QString());
+        m.insert(QStringLiteral("isDir"), true);
+        out.append(m);
+    }
+
+    const QStringList filters = {
+        QStringLiteral("*.png"), QStringLiteral("*.jpg"),  QStringLiteral("*.jpeg"),
+        QStringLiteral("*.webp"), QStringLiteral("*.bmp"), QStringLiteral("*.avif"),
+    };
+    const QFileInfoList files =
+        d.entryInfoList(filters, QDir::Files | QDir::Readable, QDir::Time);
+    for (const QFileInfo& fi : files) {
+        QVariantMap m;
+        m.insert(QStringLiteral("name"), fi.fileName());
+        m.insert(QStringLiteral("path"), fi.absoluteFilePath());
+        m.insert(QStringLiteral("url"), QUrl::fromLocalFile(fi.absoluteFilePath()).toString());
+        m.insert(QStringLiteral("isDir"), false);
+        out.append(m);
+    }
+    return out;
+}
+
+QString SettingsController::parentDirOf(const QString& dirPath) const {
+    QDir d(dirPath);
+    if (!d.cdUp()) return dirPath;
+    return d.absolutePath();
+}
+
+void SettingsController::removeCustomWallpaper(const QString& path) {
+    const QString destDir = userWallpapersDir();
+    if (destDir.isEmpty() || path.isEmpty()) return;
+    const QString dirCanon = QFileInfo(destDir).canonicalFilePath();
+    const QString fileCanon = QFileInfo(path).canonicalFilePath();
+    if (dirCanon.isEmpty() || fileCanon.isEmpty() ||
+        !fileCanon.startsWith(dirCanon + QLatin1Char('/'))) {
+        return;
+    }
+    const bool wasDesktop = (effectiveWallpaperPath() == fileCanon);
+    const bool wasLock = (effectiveLockWallpaperPath() == fileCanon && !lockMatchesDesktop());
+    if (!QFile::remove(fileCanon)) {
+        emit toastRequested(QStringLiteral("Could not remove wallpaper"), QStringLiteral("error"));
+        return;
+    }
+    if (wasDesktop) {
+        finn::ui::FinnThemeManager::instance().setWallpaper(QString());
+    }
+    if (wasLock) {
+        finn::ui::FinnThemeManager::instance().setLockWallpaper(QString());
+    }
+    refreshWallpapers();
+    emit appearanceChanged();
+    emit toastRequested(QStringLiteral("Removed photo from My Wallpapers"), QStringLiteral("info"));
+}
+
+namespace {
+
+QString formatBytesHuman(qint64 bytes) {
+    if (bytes <= 0) return {};
+    constexpr double kKiB = 1024.0;
+    constexpr double kMiB = kKiB * 1024.0;
+    constexpr double kGiB = kMiB * 1024.0;
+    if (bytes >= static_cast<qint64>(kGiB)) {
+        return QStringLiteral("%1 GB").arg(bytes / kGiB, 0, 'f', 2);
+    }
+    if (bytes >= static_cast<qint64>(kMiB)) {
+        return QStringLiteral("%1 MB").arg(bytes / kMiB, 0, 'f', 1);
+    }
+    if (bytes >= static_cast<qint64>(kKiB)) {
+        return QStringLiteral("%1 KB").arg(bytes / kKiB, 0, 'f', 0);
+    }
+    return QStringLiteral("%1 B").arg(bytes);
+}
+
+QString formatIsoTimestamp(const QString& iso) {
+    if (iso.trimmed().isEmpty()) return {};
+    const QDateTime dt = QDateTime::fromString(iso.trimmed(), Qt::ISODate);
+    if (!dt.isValid()) return iso.trimmed();
+    return dt.toLocalTime().toString(QStringLiteral("MMM d, yyyy · HH:mm"));
+}
+
+QPair<QString, QString> iconAndTintForSection(const QString& title) {
+    const QString lower = title.toLower();
+    if (lower.contains(QLatin1String("secur")) || lower.contains(QLatin1String("privac")) ||
+        lower.contains(QLatin1String("crypto")) || lower.contains(QLatin1String("trust"))) {
+        return {QStringLiteral("shield"), QStringLiteral("#22C55E")};
+    }
+    if (lower.contains(QLatin1String("perform")) || lower.contains(QLatin1String("speed")) ||
+        lower.contains(QLatin1String("kernel")) || lower.contains(QLatin1String("core"))) {
+        return {QStringLiteral("cpu"), QStringLiteral("#007BFF")};
+    }
+    if (lower.contains(QLatin1String("ui")) || lower.contains(QLatin1String("design")) ||
+        lower.contains(QLatin1String("appear")) || lower.contains(QLatin1String("theme")) ||
+        lower.contains(QLatin1String("interface")) || lower.contains(QLatin1String("visual"))) {
+        return {QStringLiteral("swatch-book"), QStringLiteral("#8B5CF6")};
+    }
+    if (lower.contains(QLatin1String("display")) || lower.contains(QLatin1String("graphic")) ||
+        lower.contains(QLatin1String("compositor")) || lower.contains(QLatin1String("window"))) {
+        return {QStringLiteral("display"), QStringLiteral("#06B6D4")};
+    }
+    if (lower.contains(QLatin1String("network")) || lower.contains(QLatin1String("wi-fi")) ||
+        lower.contains(QLatin1String("wifi")) || lower.contains(QLatin1String("connect"))) {
+        return {QStringLiteral("wifi"), QStringLiteral("#007BFF")};
+    }
+    if (lower.contains(QLatin1String("app")) || lower.contains(QLatin1String("store")) ||
+        lower.contains(QLatin1String("compat")) || lower.contains(QLatin1String("package"))) {
+        return {QStringLiteral("package"), QStringLiteral("#6366F1")};
+    }
+    if (lower.contains(QLatin1String("fix")) || lower.contains(QLatin1String("stabil")) ||
+        lower.contains(QLatin1String("bug")) || lower.contains(QLatin1String("improv"))) {
+        return {QStringLiteral("sliders"), QStringLiteral("#F59E0B")};
+    }
+    if (lower.contains(QLatin1String("power")) || lower.contains(QLatin1String("battery"))) {
+        return {QStringLiteral("battery-charging"), QStringLiteral("#22C55E")};
+    }
+    return {QStringLiteral("update"), QStringLiteral("#007BFF")};
+}
+
+QVariantList parseReleaseNoteSections(const QString& notes) {
+    QVariantList sections;
+    const QString trimmed = notes.trimmed();
+    if (trimmed.isEmpty()) return sections;
+
+    QString currentTitle;
+    QStringList currentItems;
+
+    auto flushSection = [&]() {
+        if (currentItems.isEmpty()) return;
+        const QString heading = currentTitle.isEmpty() ? QStringLiteral("What's new") : currentTitle;
+        const auto [icon, tint] = iconAndTintForSection(heading);
+        QVariantMap sec;
+        sec.insert(QStringLiteral("title"), heading);
+        sec.insert(QStringLiteral("icon"), icon);
+        sec.insert(QStringLiteral("tint"), tint);
+        sec.insert(QStringLiteral("items"), currentItems);
+        sections.push_back(sec);
+        currentItems.clear();
+    };
+
+    const QStringList lines = trimmed.split(QLatin1Char('\n'));
+    for (const QString& rawLine : lines) {
+        const QString line = rawLine.trimmed();
+        if (line.isEmpty()) continue;
+
+        if (line.startsWith(QLatin1String("#"))) {
+            flushSection();
+            QString h = line;
+            while (h.startsWith(QLatin1Char('#'))) h.remove(0, 1);
+            currentTitle = h.trimmed();
+            continue;
+        }
+        if (line.endsWith(QLatin1Char(':')) && line.size() <= 48 &&
+            !line.startsWith(QLatin1String("- ")) && !line.startsWith(QLatin1String("* "))) {
+            flushSection();
+            currentTitle = line.left(line.size() - 1).trimmed();
+            continue;
+        }
+
+        QString item = line;
+        if (item.startsWith(QLatin1String("- ")) || item.startsWith(QLatin1String("* "))) {
+            item = item.mid(2).trimmed();
+        } else if (item.startsWith(QStringLiteral("• "))) {
+            item = item.mid(2).trimmed();
+        }
+        if (!item.isEmpty()) {
+            currentItems.push_back(item);
+        }
+    }
+    flushSection();
+    return sections;
+}
+
+}  // namespace
 
 void SettingsController::probeUpdateStatus() {
     QString updater = QStandardPaths::findExecutable(QStringLiteral("finn-update"));
@@ -813,11 +1512,58 @@ void SettingsController::probeUpdateStatus() {
             const QJsonObject obj = doc.object();
             const QString ch = obj.value(QStringLiteral("channel")).toString();
             if (!ch.isEmpty()) update_channel_ = ch;
+
             const QString pubkey = obj.value(QStringLiteral("pubkey_path")).toString();
             if (!pubkey.isEmpty()) {
                 update_key_provisioned_ = QFileInfo::exists(pubkey);
+            } else {
+                update_key_provisioned_ =
+                    QFileInfo::exists(QStringLiteral("/etc/finn/ota/pubkey.pem")) ||
+                    QFileInfo::exists(QStringLiteral("/usr/share/finn/ota/pubkey.pem"));
             }
-            if (!update_key_provisioned_) {
+
+            const QString layout = obj.value(QStringLiteral("layout")).toString();
+            if (layout == QLatin1String("ab")) {
+                update_layout_ = QStringLiteral("A/B dual-slot");
+            } else if (layout == QLatin1String("single")) {
+                update_layout_ = QStringLiteral("Single slot");
+            } else {
+                update_layout_ = layout;
+            }
+
+            const QString booted = obj.value(QStringLiteral("booted_slot")).toString();
+            const QString active = obj.value(QStringLiteral("active_slot")).toString();
+            const QString slotId = !booted.isEmpty() ? booted : active;
+            if (!slotId.isEmpty()) {
+                update_active_slot_ = QStringLiteral("Slot %1").arg(slotId.toUpper());
+            } else {
+                update_active_slot_.clear();
+            }
+
+            const QString pending = obj.value(QStringLiteral("pending_slot")).toString();
+            update_staged_ = !pending.isEmpty();
+
+            update_last_check_ = formatIsoTimestamp(obj.value(QStringLiteral("last_check")).toString());
+
+            const QJsonValue cachedAvail = obj.value(QStringLiteral("available_update"));
+            if (cachedAvail.isObject()) {
+                const QJsonObject av = cachedAvail.toObject();
+                const QString ver = av.value(QStringLiteral("version")).toString();
+                if (!ver.isEmpty() && av.value(QStringLiteral("eligible")).toBool(true)) {
+                    update_available_ = true;
+                    available_version_ = ver;
+                    update_download_size_ = formatBytesHuman(av.value(QStringLiteral("size")).toInteger(0));
+                    update_is_delta_ = (av.value(QStringLiteral("kind")).toString() == QLatin1String("delta"));
+                }
+            }
+
+            if (update_staged_) {
+                update_status_ = QStringLiteral("Update staged to Slot %1 — restart to apply").arg(pending.toUpper());
+                update_detail_.clear();
+            } else if (update_available_ && !available_version_.isEmpty()) {
+                update_status_ = QStringLiteral("FinnOS %1 is available").arg(available_version_);
+                update_detail_.clear();
+            } else if (!update_key_provisioned_) {
                 update_status_ = QStringLiteral("Up to date (local build)");
                 update_detail_ = QStringLiteral("No OTA signing key provisioned yet (/etc/finn/ota/pubkey.pem)");
             } else {
@@ -845,6 +1591,10 @@ void SettingsController::checkForUpdates() {
     update_checking_ = true;
     update_available_ = false;
     available_version_.clear();
+    update_download_size_.clear();
+    update_is_delta_ = false;
+    update_release_notes_.clear();
+    update_sections_.clear();
     update_status_ = QStringLiteral("Checking FinnOS %1 channel...").arg(update_channel_);
     update_detail_.clear();
     emit updateChanged();
@@ -870,6 +1620,22 @@ void SettingsController::checkForUpdates() {
                 const QString reason = obj.value(QStringLiteral("reason")).toString();
                 update_available_ = avail;
                 available_version_ = target_ver;
+                update_last_check_ = QDateTime::currentDateTime().toString(QStringLiteral("MMM d, yyyy · HH:mm"));
+
+                const QJsonValue notesVal = obj.value(QStringLiteral("release_notes"));
+                if (notesVal.isString()) {
+                    update_release_notes_ = notesVal.toString().trimmed();
+                    update_sections_ = parseReleaseNoteSections(update_release_notes_);
+                }
+
+                const QJsonValue artVal = obj.value(QStringLiteral("selected_artifact"));
+                if (artVal.isObject()) {
+                    const QJsonObject art = artVal.toObject();
+                    update_download_size_ = formatBytesHuman(art.value(QStringLiteral("size")).toInteger(0));
+                    update_is_delta_ = !art.value(QStringLiteral("delta_from")).isNull() &&
+                                       !art.value(QStringLiteral("delta_from")).toString().isEmpty();
+                }
+
                 if (avail && !target_ver.isEmpty()) {
                     update_status_ = QStringLiteral("FinnOS %1 is available").arg(target_ver);
                     update_detail_ = reason;
@@ -936,19 +1702,19 @@ void SettingsController::applyUpdate(const QString& adminPassword) {
             return;
         }
         program = sudo_bin;
+        QStringList sudo_args;
         if (!sudo_password_required_) {
-            full_args.prepend(QStringLiteral("-n"));
+            sudo_args << QStringLiteral("-n");
         } else if (!adminPassword.isEmpty()) {
-            full_args.prepend(QStringLiteral("-p"));
-            full_args.prepend(QString());
-            full_args.prepend(QStringLiteral("-S"));
+            sudo_args << QStringLiteral("-S") << QStringLiteral("-p") << QString();
             write_sudo_pw = true;
         } else {
             emit toastRequested(QStringLiteral("Enter your administrator password to install updates"),
                                 QStringLiteral("warning"));
             return;
         }
-        full_args.append(updater);
+        sudo_args << updater << full_args;
+        full_args = sudo_args;
     }
 
     update_applying_ = true;
@@ -963,6 +1729,7 @@ void SettingsController::applyUpdate(const QString& adminPassword) {
         proc->deleteLater();
         if (code == 0) {
             update_available_ = false;
+            update_staged_ = true;
             update_status_ = QStringLiteral("Update staged to inactive slot — restart to apply");
             emit toastRequested(update_status_, QStringLiteral("success"));
         } else {
@@ -998,6 +1765,36 @@ void SettingsController::copySystemSummary() {
     }
     emit toastRequested(QStringLiteral("System specification copied to clipboard"), QStringLiteral("success"));
 }
+
+namespace {
+
+QString sanitizeAvatarColorId(const QString& raw) {
+    const QString cleaned = raw.trimmed().toLower();
+    for (const auto& preset : finn::ui::FinnThemeManager::avatarPresets()) {
+        if (preset.id == cleaned) return preset.id;
+    }
+    return QStringLiteral("blue");
+}
+
+QString readUserAvatarColor(const QString& homeDir, bool isCurrent) {
+    if (isCurrent) {
+        return sanitizeAvatarColorId(finn::ui::FinnThemeManager::instance().avatarColor());
+    }
+    if (homeDir.isEmpty()) return QStringLiteral("blue");
+    QFile f(homeDir + QStringLiteral("/.config/finn/settings"));
+    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return QStringLiteral("blue");
+    }
+    while (!f.atEnd()) {
+        const QString line = QString::fromUtf8(f.readLine()).trimmed();
+        if (line.startsWith(QLatin1String("avatar_color="))) {
+            return sanitizeAvatarColorId(line.mid(13));
+        }
+    }
+    return QStringLiteral("blue");
+}
+
+} // namespace
 
 void SettingsController::probeSystemUsers() {
     system_users_.clear();
@@ -1036,14 +1833,17 @@ void SettingsController::probeSystemUsers() {
             display = uname;
             if (!display.isEmpty()) display[0] = display[0].toUpper();
         }
+        const QString home_dir = pw->pw_dir ? QString::fromLocal8Bit(pw->pw_dir) : QString();
+        const bool is_cur = (uname == cur_name);
         QVariantMap u;
         u.insert(QStringLiteral("username"), uname);
         u.insert(QStringLiteral("displayName"), display);
         u.insert(QStringLiteral("uid"), static_cast<int>(pw->pw_uid));
-        u.insert(QStringLiteral("homeDir"), pw->pw_dir ? QString::fromLocal8Bit(pw->pw_dir) : QString());
-        u.insert(QStringLiteral("isCurrent"), uname == cur_name);
+        u.insert(QStringLiteral("homeDir"), home_dir);
+        u.insert(QStringLiteral("isCurrent"), is_cur);
         u.insert(QStringLiteral("isAdmin"), admin_members.contains(uname));
-        if (uname == cur_name) {
+        u.insert(QStringLiteral("avatarColor"), readUserAvatarColor(home_dir, is_cur));
+        if (is_cur) {
             system_users_.prepend(u);
         } else {
             others.append(u);
@@ -1145,7 +1945,8 @@ void SettingsController::createUser(const QString& fullName,
                                     const QString& username,
                                     const QString& password,
                                     bool isAdmin,
-                                    const QString& adminPassword) {
+                                    const QString& adminPassword,
+                                    const QString& avatarColor) {
     const QString uname = username.trimmed().toLower();
     static const QRegularExpression kUserRe(QStringLiteral("^[a-z_][a-z0-9_-]{0,31}$"));
     if (!kUserRe.match(uname).hasMatch() || uname == QLatin1String("root")) {
@@ -1157,16 +1958,21 @@ void SettingsController::createUser(const QString& fullName,
         emit toastRequested(QStringLiteral("User '%1' already exists").arg(uname), QStringLiteral("warning"));
         return;
     }
+    if (isAdmin && password.isEmpty()) {
+        emit toastRequested(QStringLiteral("Administrator accounts require a password"), QStringLiteral("warning"));
+        return;
+    }
     QString safe_name = fullName.trimmed();
     safe_name.remove(QRegularExpression(QStringLiteral("[:,;\\r\\n\\t]")));
     if (safe_name.isEmpty()) {
         safe_name = uname;
         safe_name[0] = safe_name[0].toUpper();
     }
+    const QString safe_avatar = sanitizeAvatarColorId(avatarColor);
 
     const QString script = QStringLiteral(
         "set -e\n"
-        "UNAME=\"$1\"; FNAME=\"$2\"; ADMIN=\"$3\"; PWFILE=\"$4\"\n"
+        "UNAME=\"$1\"; FNAME=\"$2\"; ADMIN=\"$3\"; AVATAR=\"$4\"; PWFILE=\"$5\"\n"
         "GROUPS_LIST=\"\"\n"
         "if [ \"$ADMIN\" = \"1\" ]; then GROUPS_LIST=\"wheel\"; fi\n"
         "for g in input video render seat finn; do\n"
@@ -1178,6 +1984,13 @@ void SettingsController::createUser(const QString& fullName,
         "  useradd -m -c \"$FNAME\" -G \"$GROUPS_LIST\" -s /bin/bash \"$UNAME\"\n"
         "else\n"
         "  useradd -m -c \"$FNAME\" -s /bin/bash \"$UNAME\"\n"
+        "fi\n"
+        "if [ \"$ADMIN\" = \"1\" ]; then\n"
+        "  mkdir -p /etc/sudoers.d\n"
+        "  if [ ! -f /etc/sudoers.d/10-wheel ]; then\n"
+        "    printf '%%wheel ALL=(ALL:ALL) ALL\\n' > /etc/sudoers.d/10-wheel\n"
+        "    chmod 0440 /etc/sudoers.d/10-wheel\n"
+        "  fi\n"
         "fi\n"
         "if [ -n \"$PWFILE\" ] && [ -f \"$PWFILE\" ]; then\n"
         "  PW=$(cat \"$PWFILE\")\n"
@@ -1191,12 +2004,13 @@ void SettingsController::createUser(const QString& fullName,
         "if [ -n \"$UHOME\" ] && [ -d \"$UHOME\" ]; then\n"
         "  install -d -m 0755 -o \"$UNAME\" -g \"$UGRP\" \"$UHOME/.config/finn\"\n"
         "  printf 'done\\n' > \"$UHOME/.config/finn/oobe_complete\"\n"
+        "  printf 'avatar_color=%s\\n' \"$AVATAR\" > \"$UHOME/.config/finn/settings\"\n"
         "  chown -R \"$UNAME:$UGRP\" \"$UHOME/.config/finn\"\n"
         "fi\n"
     );
 
     runPrivilegedUserScript(script,
-                            {uname, safe_name, isAdmin ? QStringLiteral("1") : QStringLiteral("0")},
+                            {uname, safe_name, isAdmin ? QStringLiteral("1") : QStringLiteral("0"), safe_avatar},
                             password,
                             adminPassword,
                             QStringLiteral("Created user %1 (@%2)").arg(safe_name, uname));

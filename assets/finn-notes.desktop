@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Notes
+Comment=Open text and Markdown files in FinnOS Notes
+Exec=/usr/local/bin/finn-open %u
+Icon=file-text
+NoDisplay=true
+Terminal=false
+MimeType=text/plain;text/markdown;text/x-csrc;text/x-c++src;text/x-python;text/x-shellscript;application/json;
+Categories=Utility;TextEditor;

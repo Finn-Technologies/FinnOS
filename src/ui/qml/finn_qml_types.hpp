@@ -39,6 +39,7 @@ class FinnThemeBridge final : public QObject {
     Q_PROPERTY(QString fontMono READ monoFontFamily CONSTANT)
     Q_PROPERTY(QString formFactorSetting READ formFactorSetting WRITE setFormFactorSetting NOTIFY changed)
     Q_PROPERTY(QString avatarColor READ avatarColor WRITE setAvatarColor NOTIFY changed)
+    Q_PROPERTY(QVariantList avatarPresets READ avatarPresets CONSTANT)
     Q_PROPERTY(QUrl wallpaperUrl READ wallpaperUrl NOTIFY changed)
     Q_PROPERTY(QUrl lockWallpaperUrl READ lockWallpaperUrl NOTIFY changed)
 
@@ -109,19 +110,21 @@ public:
 
     bool dark() const { return tokens_.dark; }
     bool waylandSession() const;
-    void setDark(bool dark);
+    Q_INVOKABLE void setDark(bool dark);
     bool reducedMotion() const { return tokens_.reduced_motion; }
-    void setReducedMotion(bool reduced);
+    Q_INVOKABLE void setReducedMotion(bool reduced);
     bool highContrast() const { return tokens_.high_contrast; }
-    void setHighContrast(bool hc);
+    Q_INVOKABLE void setHighContrast(bool hc);
     double textScale() const { return tokens_.text_scale; }
     double scale() const { return tokens_.scale; }
     QString fontFamily() const;
     QString monoFontFamily() const;
     QString formFactorSetting() const;
-    void setFormFactorSetting(const QString& ff);
+    Q_INVOKABLE void setFormFactorSetting(const QString& ff);
+    Q_INVOKABLE void setFormFactor(const QString& ff) { setFormFactorSetting(ff); }
     QString avatarColor() const;
-    void setAvatarColor(const QString& id);
+    Q_INVOKABLE void setAvatarColor(const QString& id);
+    QVariantList avatarPresets() const;
     QUrl wallpaperUrl() const;
     QUrl lockWallpaperUrl() const;
 
@@ -140,7 +143,7 @@ public:
     QColor dim() const { return tokens_.dim; }
     QColor mute() const { return tokens_.mute; }
     QColor accent() const { return tokens_.accent; }
-    void setAccent(const QColor& c);
+    Q_INVOKABLE void setAccent(const QColor& c);
     QColor on() const { return tokens_.on; }
     QColor track() const { return tokens_.track; }
     QColor knob() const { return tokens_.knob; }
@@ -259,6 +262,10 @@ class FinnSquircle : public QQuickPaintedItem {
     Q_PROPERTY(QColor borderColor READ borderColor WRITE setBorderColor NOTIFY visualChanged)
     Q_PROPERTY(qreal borderWidth READ borderWidth WRITE setBorderWidth NOTIFY visualChanged)
     Q_PROPERTY(qreal radius READ radius WRITE setRadius NOTIFY visualChanged)
+    Q_PROPERTY(qreal topLeftRadius READ topLeftRadius WRITE setTopLeftRadius NOTIFY visualChanged)
+    Q_PROPERTY(qreal topRightRadius READ topRightRadius WRITE setTopRightRadius NOTIFY visualChanged)
+    Q_PROPERTY(qreal bottomRightRadius READ bottomRightRadius WRITE setBottomRightRadius NOTIFY visualChanged)
+    Q_PROPERTY(qreal bottomLeftRadius READ bottomLeftRadius WRITE setBottomLeftRadius NOTIFY visualChanged)
     Q_PROPERTY(bool specularRim READ specularRim WRITE setSpecularRim NOTIFY visualChanged)
     Q_PROPERTY(bool shadow READ shadow WRITE setShadow NOTIFY visualChanged)
     Q_PROPERTY(int shadowAlpha READ shadowAlpha WRITE setShadowAlpha NOTIFY visualChanged)
@@ -278,6 +285,14 @@ public:
     void setBorderWidth(qreal w);
     qreal radius() const { return radius_; }
     void setRadius(qreal r);
+    qreal topLeftRadius() const { return tl_radius_; }
+    void setTopLeftRadius(qreal r);
+    qreal topRightRadius() const { return tr_radius_; }
+    void setTopRightRadius(qreal r);
+    qreal bottomRightRadius() const { return br_radius_; }
+    void setBottomRightRadius(qreal r);
+    qreal bottomLeftRadius() const { return bl_radius_; }
+    void setBottomLeftRadius(qreal r);
     bool specularRim() const { return specular_rim_; }
     void setSpecularRim(bool on);
     bool shadow() const { return shadow_; }
@@ -306,6 +321,10 @@ private:
     QColor border_color_{0, 0, 0, 20};
     qreal border_width_ = 1.0;
     qreal radius_ = 12.0;
+    qreal tl_radius_ = -1.0;
+    qreal tr_radius_ = -1.0;
+    qreal br_radius_ = -1.0;
+    qreal bl_radius_ = -1.0;
     bool specular_rim_ = false;
     bool shadow_ = false;
     int shadow_alpha_ = 16;
@@ -313,6 +332,15 @@ private:
     qreal sidebar_width_ = 0.0;
     QColor sidebar_color_{243, 245, 248, 220};
     bool sidebar_blur_ = false;
+
+    // Cached Liquid Glass backdrop buffer to avoid recomputing refraction on
+    // static repaints (hover/focus/tint changes).
+    QImage glass_cache_;
+    QRectF glass_src_rect_;
+    qreal glass_radius_ = -1.0;
+    bool glass_dark_ = false;
+    bool glass_flat_right_ = false;
+    qint64 glass_blur_key_ = 0;
 };
 
 // Exact Figma 84:373 4-element FinnOS boot/brand mark vector renderer.

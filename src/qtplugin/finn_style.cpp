@@ -7,6 +7,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QMenu>
 #include <QEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -75,8 +76,14 @@ finn::ui::FinnTokens FinnStyle::current_tokens() const {
 }
 
 bool FinnStyle::eventFilter(QObject* watched, QEvent* event) {
-    if (event->type() == QEvent::ThemeChange ||
-        event->type() == QEvent::ApplicationPaletteChange) {
+    if (event->type() == QEvent::ThemeChange) {
+        tokens_dirty_ = true;
+        if (auto* app = qobject_cast<QApplication*>(watched)) {
+            const auto t = current_tokens();
+            app->setPalette(finn::ui::build_finn_palette(t));
+            app->setFont(finn::ui::finn_font(10.5, QFont::Normal));
+        }
+    } else if (event->type() == QEvent::ApplicationPaletteChange) {
         tokens_dirty_ = true;
     }
     return QProxyStyle::eventFilter(watched, event);
@@ -111,6 +118,11 @@ void FinnStyle::polish(QWidget* widget) {
     }
     if (auto* area = qobject_cast<QAbstractScrollArea*>(widget)) {
         area->setFrameShape(QFrame::NoFrame);
+    }
+    if (qobject_cast<QMenu*>(widget) ||
+        widget->inherits("QTipLabel") ||
+        widget->inherits("QComboBoxPrivateContainer")) {
+        widget->setAttribute(Qt::WA_TranslucentBackground, true);
     }
 }
 
@@ -256,20 +268,22 @@ void FinnStyle::drawPrimitive(PrimitiveElement pe, const QStyleOption* opt,
                 bg = t.tile_on;
                 border = t.accent;
             } else if (sunken) {
-                bg = t.dark ? t.surface_input.lighter(128) : QColor(0xE8, 0xEC, 0xF2);
+                bg = t.dark ? t.surface_input.lighter(128) : t.surface_pressed;
             } else if (hovered) {
-                bg = t.dark ? t.surface_input.lighter(115) : QColor(0xF1, 0xF4, 0xF8);
+                bg = t.dark ? t.surface_input.lighter(115) : t.surface_hover;
             }
 
             p->setBrush(bg);
             p->setPen(border == Qt::transparent ? Qt::NoPen
                                                 : QPen(border, 1.0));
             p->drawRoundedRect(r, finn::ui::kRadiusMd, finn::ui::kRadiusMd);
-            if (focused && !primary && !danger) {
+            if (focused) {
                 p->setBrush(Qt::NoBrush);
-                p->setPen(QPen(t.accent, 1.5));
-                p->drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5),
-                                   finn::ui::kRadiusMd, finn::ui::kRadiusMd);
+                const QColor ring = (primary || danger) ? t.fill : t.accent;
+                p->setPen(QPen(ring, 1.5));
+                p->drawRoundedRect(r.adjusted(1.5, 1.5, -1.5, -1.5),
+                                   std::max(1.0, finn::ui::kRadiusMd - 1.0),
+                                   std::max(1.0, finn::ui::kRadiusMd - 1.0));
             }
             p->restore();
             return;
@@ -289,12 +303,19 @@ void FinnStyle::drawPrimitive(PrimitiveElement pe, const QStyleOption* opt,
             if (widget && widget->property("finnSwitch").toBool()) {
                 const QRectF track_r(opt->rect.center().x() - 17.0,
                                      opt->rect.center().y() - 10.0, 34.0, 20.0);
-                p->setBrush(on ? t.accent : t.track);
-                p->setPen(Qt::NoPen);
+                QColor track_bg = on ? t.accent : t.track;
+                if (!enabled) {
+                    track_bg.setAlphaF(track_bg.alphaF() * 0.45);
+                } else if (hovered) {
+                    track_bg = on ? track_bg.lighter(108) : track_bg.lighter(115);
+                }
+                p->setBrush(track_bg);
+                p->setPen(focused ? QPen(t.accent, 1.5) : Qt::NoPen);
                 p->drawRoundedRect(track_r, 10.0, 10.0);
 
                 const qreal knob_x = on ? (track_r.right() - 18.0) : (track_r.left() + 2.0);
                 p->setBrush(t.knob);
+                p->setPen(Qt::NoPen);
                 p->drawEllipse(QRectF(knob_x, track_r.top() + 2.0, 16.0, 16.0));
                 p->restore();
                 return;
@@ -462,6 +483,18 @@ void FinnStyle::drawControl(ControlElement ce, const QStyleOption* opt,
                     fill.setWidth(std::max<qreal>(bar_h, track.width() * ratio));
                     p->setBrush(t.accent);
                     p->drawRoundedRect(fill, bar_h / 2.0, bar_h / 2.0);
+                } else if (span == 0) {
+                    // Indeterminate busy indicator
+                    const qreal seg_w = std::max<qreal>(bar_h * 3.0, track.width() * 0.28);
+                    const QRectF fill(track.left() + (track.width() - seg_w) * 0.5,
+                                      track.top(), seg_w, bar_h);
+                    p->setBrush(t.accent);
+                    p->drawRoundedRect(fill, bar_h / 2.0, bar_h / 2.0);
+                }
+                if (pb->textVisible && !pb->text.isEmpty() && pb->rect.height() >= 18) {
+                    p->setPen(t.dim);
+                    p->setFont(finn::ui::finn_font(9.0, QFont::Normal));
+                    p->drawText(pb->rect, Qt::AlignRight | Qt::AlignVCenter, pb->text);
                 }
                 p->restore();
                 return;

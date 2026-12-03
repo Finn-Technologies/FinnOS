@@ -70,7 +70,9 @@ rsh "$HOST" "
         grim qt6-base qt6-wayland qt6-svg qt6-imageformats qt6-tools qt6-declarative \
         qt6-shadertools qt6-webengine layer-shell-qt xorg-xwayland ttf-dejavu \
         pipewire pipewire-pulse wireplumber \
-        flatpak fuse3 aria2
+        xdg-desktop-portal xdg-desktop-portal-gtk xdg-user-dirs xdg-utils \
+        desktop-file-utils shared-mime-info \
+        flatpak fuse3 aria2 curl procps-ng file
     $SUDO pacman -S --needed --noconfirm pipewire-alsa brightnessctl 2>/dev/null || true
     if [ \"\$(uname -m)\" = \"x86_64\" ]; then
         $SUDO pacman -S --needed --noconfirm wine winetricks wine-mono wine-gecko 2>/dev/null || true
@@ -90,8 +92,11 @@ rsh "$HOST" "
         fi
         $SUDO passwd -d finn
         $SUDO install -d -m755 /etc/sudoers.d
-        echo 'finn ALL=(ALL) NOPASSWD: ALL' | $SUDO tee /etc/sudoers.d/finn >/dev/null
-        $SUDO chmod 0440 /etc/sudoers.d/finn
+        $SUDO rm -f /etc/sudoers.d/wheel /etc/sudoers.d/finn
+        printf '%%wheel ALL=(ALL:ALL) ALL\n' | $SUDO tee /etc/sudoers.d/10-wheel >/dev/null
+        $SUDO chmod 0440 /etc/sudoers.d/10-wheel
+        echo 'finn ALL=(ALL:ALL) NOPASSWD: ALL' | $SUDO tee /etc/sudoers.d/20-finn-dev >/dev/null
+        $SUDO chmod 0440 /etc/sudoers.d/20-finn-dev
     fi
     if [ ! -f /var/lib/finn/oobe_complete ]; then
         printf 'finn ALL=(root) NOPASSWD: /usr/local/libexec/finn-oobe-apply\n' | $SUDO tee /etc/sudoers.d/finn-oobe >/dev/null
@@ -101,6 +106,13 @@ rsh "$HOST" "
     $SUDO loginctl enable-linger finn 2>/dev/null || true
     $SUDO systemctl --global enable pipewire.socket pipewire-pulse.socket wireplumber.service 2>/dev/null || true
     $SUDO -u finn flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo 2>/dev/null || true
+    BREW_USER=\$(cat /var/lib/finn/primary_user 2>/dev/null | tr -d '[:space:]')
+    [ -n \"\$BREW_USER\" ] && id -u \"\$BREW_USER\" >/dev/null 2>&1 || BREW_USER=finn
+    BREW_GRP=\$(id -gn \"\$BREW_USER\" 2>/dev/null || printf '%s' \"\$BREW_USER\")
+    $SUDO install -Dm644 $REMOTE/base/airootfs/etc/profile.d/homebrew.sh /etc/profile.d/homebrew.sh
+    if [ \"\${FINN_SKIP_HOMEBREW:-0}\" != \"1\" ] && [ -f $REMOTE/scripts/install-homebrew.sh ]; then
+        $SUDO bash $REMOTE/scripts/install-homebrew.sh --owner \"\${BREW_USER}:\${BREW_GRP}\" || true
+    fi
 "
 
 echo "==> building"

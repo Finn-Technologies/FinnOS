@@ -158,15 +158,33 @@ LinuxLaunchEnv build_linux_launch_env(const LinuxSandboxOptions& options) {
     }
 
     if (options.set_theme) {
-        // Qt6 apps on FinnOS get the same palette, fonts and widget style as a
-        // native FinnSDK app. These plugins ship in the base image.
+        // Qt6 and GTK3/GTK4 apps on FinnOS get the same palette, fonts, window
+        // button order, and scaling as native FinnSDK apps.
         plan.overrides.emplace_back("QT_QPA_PLATFORM", "wayland;xcb");
         plan.overrides.emplace_back("QT_QPA_PLATFORMTHEME", "finn");
         plan.overrides.emplace_back("QT_STYLE_OVERRIDE", "finn");
+        plan.overrides.emplace_back("GTK_THEME", options.dark_theme ? "FinnOS:dark" : "FinnOS");
+        plan.overrides.emplace_back("GSETTINGS_BACKEND", "keyfile");
         plan.overrides.emplace_back("XDG_CURRENT_DESKTOP", "FinnOS");
         plan.overrides.emplace_back("XDG_SESSION_TYPE", "wayland");
         plan.overrides.emplace_back("GDK_BACKEND", "wayland,x11");
         plan.overrides.emplace_back("SDL_VIDEODRIVER", "wayland,x11");
+        plan.overrides.emplace_back("MOZ_ENABLE_WAYLAND", "1");
+        plan.overrides.emplace_back("ELECTRON_OZONE_PLATFORM_HINT", "auto");
+        plan.overrides.emplace_back("NIXOS_OZONE_WL", "1");
+    }
+
+    if (options.display_scale >= 0.5 && options.display_scale <= 4.0) {
+        const double s = options.display_scale;
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "%.4g", s);
+        plan.overrides.emplace_back("QT_SCALE_FACTOR", buf);
+        plan.overrides.emplace_back("QT_AUTO_SCREEN_SCALE_FACTOR", "0");
+        // On Wayland, GTK3/GTK4/Firefox ignore GDK_SCALE and scale via GDK_DPI_SCALE
+        // (and gtk-xft-dpi). Keeping GDK_SCALE=1 and setting GDK_DPI_SCALE=<scale>
+        // scales all GTK3, GTK4, libadwaita, and Firefox apps uniformly with FinnOS.
+        plan.overrides.emplace_back("GDK_SCALE", "1");
+        plan.overrides.emplace_back("GDK_DPI_SCALE", buf);
     }
 
     if (!options.icon.empty()) {
@@ -182,8 +200,8 @@ LinuxLaunchEnv build_linux_launch_env(const LinuxSandboxOptions& options) {
         "FinnOS v1 has no enforced per-app sandbox or namespace isolation: "
         "third-party apps run with your user authority.");
     plan.warnings.emplace_back(
-        "Qt6 apps receive the FinnOS platform theme and style. GTK apps receive "
-        "GDK_BACKEND and XDG_CURRENT_DESKTOP only; FinnOS ships no GTK theme.");
+        "Qt6 and GTK3/GTK4 apps receive the FinnOS theme, window button order, "
+        "and unified display scaling.");
     plan.warnings.emplace_back(
         "LD_* loader variables and Qt/GTK plugin paths are removed before launch "
         "to prevent a desktop file or parent process from injecting code.");
@@ -226,7 +244,7 @@ std::vector<std::string> apply_linux_launch_env(
     if (std::none_of(out.begin(), out.end(), [](const std::string& e) {
             return starts_with(e, "XDG_DATA_DIRS=");
         })) {
-        out.emplace_back("XDG_DATA_DIRS=/usr/local/share:/usr/share");
+        out.emplace_back("XDG_DATA_DIRS=/home/linuxbrew/.linuxbrew/share:/usr/local/share:/usr/share");
     }
     return out;
 }

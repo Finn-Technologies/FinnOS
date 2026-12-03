@@ -109,7 +109,7 @@ FinnApplicationWindow {
                     Text {
                         text: Math.round(MonitorCtrl.cpuPercent) + "%"
                         color: FinnTheme.ink
-                        font.family: FinnTheme.fontFamily
+                        font.family: FinnTheme.fontMono
                         font.pixelSize: 12
                         font.weight: Font.Medium
                         width: 48

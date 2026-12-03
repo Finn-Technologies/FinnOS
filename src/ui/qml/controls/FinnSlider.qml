@@ -32,9 +32,16 @@ Item {
         anchors.fill: parent
         radius: height / 2
         clip: true
-        color: FinnTheme.dark
-            ? FinnTheme.withAlpha("#FFFFFF", 0.18)
-            : (root.mode === "pill" ? FinnTheme.withAlpha("#000000", 0.50) : FinnTheme.withAlpha("#000000", 0.20))
+        color: {
+            var base = FinnTheme.dark
+                ? FinnTheme.withAlpha(FinnTheme.fill, 0.18)
+                : (root.mode === "pill" ? FinnTheme.track : FinnTheme.withAlpha(FinnTheme.ink, 0.18))
+            return ma.containsMouse ? Qt.lighter(base, 1.08) : base
+        }
+        Behavior on color {
+            enabled: !FinnTheme.reducedMotion
+            ColorAnimation { duration: FinnTheme.motionHoverIn; easing.type: Easing.OutCubic }
+        }
         border.color: FinnTheme.hairSoft
         border.width: root.mode === "compact" ? 0.5 : 0
 
@@ -46,8 +53,8 @@ Item {
             height: track.height
             radius: height / 2
             color: root.mode === "compact"
-                ? (FinnTheme.dark ? FinnTheme.accent : "#FFFFFF")
-                : "#FFFFFF"
+                ? (FinnTheme.dark ? FinnTheme.accent : FinnTheme.fill)
+                : FinnTheme.fill
             border.color: (root.mode === "compact" && !FinnTheme.dark) ? FinnTheme.hairSoft : "transparent"
             border.width: (root.mode === "compact" && !FinnTheme.dark) ? 0.6 : 0
         }
@@ -73,6 +80,7 @@ Item {
         id: ma
         anchors.fill: parent
         enabled: root.enabled && root.interactive
+        hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
         function updateFromX(mx) {
             var v = Math.max(0.0, Math.min(1.0, mx / Math.max(1, width)))
@@ -93,5 +101,27 @@ Item {
         if (!enabled || !interactive) return
         value = Math.min(1.0, value + 0.05)
         moved(value)
+    }
+    Keys.onDownPressed: {
+        if (!enabled || !interactive) return
+        value = Math.max(0.0, value - 0.05)
+        moved(value)
+    }
+    Keys.onUpPressed: {
+        if (!enabled || !interactive) return
+        value = Math.min(1.0, value + 0.05)
+        moved(value)
+    }
+    Keys.onPressed: (event) => {
+        if (!enabled || !interactive) return
+        if (event.key === Qt.Key_Home) {
+            value = 0.0
+            moved(value)
+            event.accepted = true
+        } else if (event.key === Qt.Key_End) {
+            value = 1.0
+            moved(value)
+            event.accepted = true
+        }
     }
 }

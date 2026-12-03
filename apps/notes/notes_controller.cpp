@@ -60,8 +60,22 @@ void NotesController::openNote(const QString& id) {
     const QString path = QDir(notes_dir_).filePath(id);
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) return;
+    active_external_path_.clear();
     active_id_ = id;
     active_title_ = QFileInfo(id).completeBaseName();
+    active_content_ = QString::fromUtf8(f.readAll());
+    dirty_ = false;
+    emit activeChanged();
+}
+
+void NotesController::openExternalFile(const QString& path) {
+    QFileInfo fi(path);
+    if (!fi.exists() || !fi.isFile()) return;
+    QFile f(fi.absoluteFilePath());
+    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) return;
+    active_external_path_ = fi.absoluteFilePath();
+    active_id_ = fi.fileName();
+    active_title_ = fi.fileName();
     active_content_ = QString::fromUtf8(f.readAll());
     dirty_ = false;
     emit activeChanged();
@@ -106,6 +120,17 @@ void NotesController::createNote() {
 }
 
 void NotesController::saveActive() {
+    if (!active_external_path_.isEmpty()) {
+        QFile f(active_external_path_);
+        if (f.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
+            f.write(active_content_.toUtf8());
+            f.close();
+            dirty_ = false;
+            emit activeChanged();
+            emit toastRequested(QStringLiteral("Saved \"%1\"").arg(active_title_), QStringLiteral("success"));
+        }
+        return;
+    }
     if (active_id_.isEmpty()) return;
     QString clean_title = active_title_.trimmed();
     clean_title.remove(QLatin1Char('/'));

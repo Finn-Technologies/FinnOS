@@ -244,8 +244,6 @@ StoreController::StoreController(QObject* parent)
     probeRuntimes();
     rebuildCatalog();
     fetchFlathubCollection(flathub_collection_, 1, false);
-    fetchAndroidCollection(android_collection_);
-    fetchWingetCollection(winget_collection_);
 }
 
 int StoreController::rowCount(const QModelIndex& parent) const {
@@ -415,24 +413,19 @@ void StoreController::rebuildCatalog() {
     std::vector<StoreAppItem> merged;
     std::unordered_map<std::string, std::size_t> by_id;
 
-    // Seed with curated items; for Flathub when live results are loaded, lead with
-    // live Flathub hits (which have official icons). For Android & Windows, keep
-    // curated picks when browsing "popular" so well-known apps are always present.
+    // Seed with curated FinnOS + Linux items; when live Flathub hits are loaded,
+    // lead with live Flathub results so official icons and fresh metadata shine.
     const bool have_live_flathub = !remote_flathub_.empty();
-    const bool have_live_android = !remote_android_.empty();
-    const bool have_live_winget = !remote_winget_.empty();
     for (const auto& c : curated_) {
+        if (c.ecosystem != StoreEcosystem::Native && c.ecosystem != StoreEcosystem::Flatpak) continue;
         if (have_live_flathub && c.ecosystem == StoreEcosystem::Flatpak) continue;
-        if (have_live_android && c.ecosystem == StoreEcosystem::Android &&
-            android_collection_ != QLatin1String("popular")) continue;
-        if (have_live_winget && c.ecosystem == StoreEcosystem::Windows &&
-            winget_collection_ != QLatin1String("popular")) continue;
         by_id[c.id] = merged.size();
         merged.push_back(c);
     }
 
     auto upsert_remote = [&](const std::vector<StoreAppItem>& src) {
         for (const auto& r : src) {
+            if (r.ecosystem != StoreEcosystem::Native && r.ecosystem != StoreEcosystem::Flatpak) continue;
             const auto it = by_id.find(r.id);
             if (it == by_id.end()) {
                 by_id[r.id] = merged.size();
@@ -445,12 +438,11 @@ void StoreController::rebuildCatalog() {
         }
     };
     upsert_remote(remote_flathub_);
-    upsert_remote(remote_android_);
-    upsert_remote(remote_winget_);
 
-    // Reconcile with real installed apps from AppRegistry
+    // Reconcile with real installed FinnOS & Linux apps from AppRegistry
     for (const auto& inst : reg.apps()) {
         const StoreEcosystem eco = map_app_source(inst);
+        if (eco != StoreEcosystem::Native && eco != StoreEcosystem::Flatpak) continue;
         bool matched = false;
         for (auto& item : merged) {
             const bool id_match = (item.id == inst.id || item.session_app_id == inst.id ||
@@ -509,26 +501,26 @@ void StoreController::rebuildCatalog() {
 
 void StoreController::rebuildDiscoverShelves() {
     QVariantList heroes;
-    QVariantList native_list, flatpak_list, android_list, windows_list;
+    QVariantList essentials_list, popular_list, creative_list;
 
     for (const auto& a : all_items_) {
+        if (a.ecosystem != StoreEcosystem::Native && a.ecosystem != StoreEcosystem::Flatpak) {
+            continue;
+        }
         const QVariantMap m = itemToMap(a);
         if (a.featured_hero) heroes.append(m);
-        if (a.ecosystem == StoreEcosystem::Flatpak) {
-            if (flatpak_list.size() < 6) flatpak_list.append(m);
-            continue;
-        }
-        if (a.ecosystem == StoreEcosystem::Android) {
-            if (android_list.size() < 6) android_list.append(m);
-            continue;
-        }
-        if (a.ecosystem == StoreEcosystem::Windows) {
-            if (windows_list.size() < 6) windows_list.append(m);
-            continue;
-        }
-        if (!a.curated && !a.installed) continue;
-        if (a.ecosystem == StoreEcosystem::Native && native_list.size() < 6) {
-            native_list.append(m);
+        if (a.ecosystem == StoreEcosystem::Native && (a.curated || a.installed)) {
+            if (essentials_list.size() < 6) essentials_list.append(m);
+        } else if (a.ecosystem == StoreEcosystem::Flatpak) {
+            const QString cat = qstr(a.category).toLower();
+            if ((cat.contains(QLatin1String("develop")) || cat.contains(QLatin1String("graphic")) ||
+                 cat.contains(QLatin1String("media")) || cat.contains(QLatin1String("audio"))) &&
+                creative_list.size() < 6) {
+                creative_list.append(m);
+            }
+            if (popular_list.size() < 8) {
+                popular_list.append(m);
+            }
         }
     }
 
@@ -544,18 +536,15 @@ void StoreController::rebuildDiscoverShelves() {
         s.insert(QStringLiteral("items"), items);
         shelves.append(s);
     };
-    push_shelf(QStringLiteral("Native FinnOS Essentials"),
-               QStringLiteral("Built for Wayland with FinnUI — fast, clean, zero overhead"),
-               QStringLiteral("native"), native_list);
-    push_shelf(QStringLiteral("Linux & Flathub Picks"),
-               QStringLiteral("Sandboxed desktop apps from Flathub with verified publishers"),
-               QStringLiteral("flatpak"), flatpak_list);
-    push_shelf(QStringLiteral("Android Apps (Aurora / Play)"),
-               QStringLiteral("Anonymous Play Store delivery installed into finn-android"),
-               QStringLiteral("android"), android_list);
-    push_shelf(QStringLiteral("Windows Apps (winget / finn-win)"),
-               QStringLiteral("SHA-256 verified Windows installers via winget-pkgs"),
-               QStringLiteral("windows"), windows_list);
+    push_shelf(QStringLiteral("Popular Now"),
+               QStringLiteral("Most loved desktop apps ready to install in one click"),
+               QStringLiteral("apps"), popular_list);
+    push_shelf(QStringLiteral("Essentials"),
+               QStringLiteral("Built-in everyday tools crafted for speed and clarity"),
+               QStringLiteral("apps"), essentials_list);
+    push_shelf(QStringLiteral("Create & Code"),
+               QStringLiteral("Design, video, audio, and development studios"),
+               QStringLiteral("apps"), creative_list);
     discover_shelves_ = std::move(shelves);
 }
 
@@ -571,46 +560,23 @@ void StoreController::rebuildFiltered() {
     };
 
     std::vector<StoreAppItem> next;
-    if (!needle.isEmpty() && active_tab_ == QLatin1String("discover")) {
-        // Global search: lead with Native FinnOS matches, followed by Linux,
-        // Windows, Android, macOS, and OpenHarmony results (all with accurate tags).
-        std::vector<StoreAppItem> native_hits, linux_hits, win_hits, android_hits, other_hits;
-        for (const auto& a : all_items_) {
-            if (!matches_query(a)) continue;
-            switch (a.ecosystem) {
-                case StoreEcosystem::Native:  native_hits.push_back(a); break;
-                case StoreEcosystem::Flatpak: linux_hits.push_back(a); break;
-                case StoreEcosystem::Windows: win_hits.push_back(a); break;
-                case StoreEcosystem::Android: android_hits.push_back(a); break;
-                default:                      other_hits.push_back(a); break;
-            }
+    for (const auto& a : all_items_) {
+        if (a.ecosystem != StoreEcosystem::Native && a.ecosystem != StoreEcosystem::Flatpak) {
+            continue;
         }
-        next.reserve(native_hits.size() + linux_hits.size() + win_hits.size() +
-                     android_hits.size() + other_hits.size());
-        next.insert(next.end(), native_hits.begin(), native_hits.end());
-        next.insert(next.end(), linux_hits.begin(), linux_hits.end());
-        next.insert(next.end(), win_hits.begin(), win_hits.end());
-        next.insert(next.end(), android_hits.begin(), android_hits.end());
-        next.insert(next.end(), other_hits.begin(), other_hits.end());
-    } else {
-        for (const auto& a : all_items_) {
-            bool tab_ok = true;
-            if (active_tab_ == QLatin1String("native")) {
-                tab_ok = (a.ecosystem == StoreEcosystem::Native);
-            } else if (active_tab_ == QLatin1String("flatpak")) {
-                tab_ok = (a.ecosystem == StoreEcosystem::Flatpak);
-            } else if (active_tab_ == QLatin1String("android")) {
-                tab_ok = (a.ecosystem == StoreEcosystem::Android);
-            } else if (active_tab_ == QLatin1String("windows")) {
-                tab_ok = (a.ecosystem == StoreEcosystem::Windows);
-            } else if (active_tab_ == QLatin1String("updates")) {
-                tab_ok = a.installed || a.update_available;
-            } else if (active_tab_ == QLatin1String("installed")) {
-                tab_ok = a.installed;
-            }
-            if (!tab_ok || !matches_query(a)) continue;
-            next.push_back(a);
+        bool tab_ok = true;
+        if (active_tab_ == QLatin1String("apps") || active_tab_ == QLatin1String("discover") ||
+            active_tab_ == QLatin1String("flatpak")) {
+            tab_ok = true;
+        } else if (active_tab_ == QLatin1String("native")) {
+            tab_ok = (a.ecosystem == StoreEcosystem::Native);
+        } else if (active_tab_ == QLatin1String("updates")) {
+            tab_ok = a.update_available || a.installed;
+        } else if (active_tab_ == QLatin1String("installed")) {
+            tab_ok = a.installed;
         }
+        if (!tab_ok || !matches_query(a)) continue;
+        next.push_back(a);
     }
 
     beginResetModel();
@@ -882,19 +848,10 @@ void StoreController::searchOnline(const QString& query) {
     if (q.size() < 2) return;
 
     busy_ = true;
-    busy_message_ = QStringLiteral("Searching catalogs for \"%1\"...").arg(q);
+    busy_message_ = QStringLiteral("Searching for \"%1\"...").arg(q);
     emit busyChanged();
 
-    if (active_tab_ == QLatin1String("flatpak") || active_tab_ == QLatin1String("discover")) {
-        queryFlathub(q);
-    }
-    if (active_tab_ == QLatin1String("android") || active_tab_ == QLatin1String("discover")) {
-        queryAndroidFDroid(q);
-        queryAuroraPlay(q);
-    }
-    if (active_tab_ == QLatin1String("windows") || active_tab_ == QLatin1String("discover")) {
-        queryWinget(q);
-    }
+    queryFlathub(q);
 }
 
 void StoreController::fetchFlathubCollection(const QString& collection, int page, bool append) {
@@ -1786,29 +1743,11 @@ void StoreController::browseLocalPackage() {
         nullptr,
         QStringLiteral("Install Package File"),
         QStandardPaths::writableLocation(QStandardPaths::DownloadLocation),
-        QStringLiteral("Installable Packages (*.apk *.xapk *.apkm *.apks *.flatpak *.flatpakref *.flatpakrepo *.appimage *.exe *.msi *.finnapp);;All Files (*)"));
+        QStringLiteral("Installable Packages (*.exe *.msi *.apk *.xapk *.apkm *.apks *.flatpak *.flatpakref *.flatpakrepo *.appimage *.finnapp);;All Files (*)"));
     if (path.isEmpty()) return;
 
-    // Windows installers (.exe / .msi) launch directly via Windows Installer (finn-win / Wine).
-    if (ends_with_ci(path, ".exe") || ends_with_ci(path, ".msi")) {
-        const auto plan = finn::compat::build_wine_launch(path.toStdString());
-        if (!plan.ok) {
-            emit toastRequested(qstr(plan.error), QStringLiteral("warning"));
-            return;
-        }
-        QStringList args;
-        for (std::size_t i = 1; i < plan.argv.size(); ++i) args.append(qstr(plan.argv[i]));
-        if (QProcess::startDetached(qstr(plan.argv[0]), args)) {
-            emit toastRequested(
-                QStringLiteral("Launching Windows installer for %1...").arg(QFileInfo(path).fileName()),
-                QStringLiteral("info"));
-        } else {
-            emit toastRequested(QStringLiteral("Could not launch Windows installer"), QStringLiteral("error"));
-        }
-        return;
-    }
-
-    // Android (.apk/.xapk) & Linux Flatpak (.flatpak/.flatpakref) open in Finn Store's install sheet.
+    // Inspect and confirm every local package (.exe, .msi, .apk, .flatpak, .AppImage, .finnapp)
+    // in Store's unified Install Package sheet.
     inspectLocalPackage(path);
 }
 
@@ -2009,7 +1948,33 @@ void StoreController::confirmInstallLocalPackage() {
         }
         QStringList args;
         for (std::size_t i = 1; i < plan.argv.size(); ++i) args.append(qstr(plan.argv[i]));
-        runProcessInstall(qp, qstr(plan.argv[0]), args, QStringLiteral("Installed %1").arg(name));
+        const QString prefix = qstr(finn::compat::probe_wine_runtime().default_prefix);
+        const auto before_exes = std::make_shared<QSet<QString>>(snapshot_wine_exes(prefix));
+        runProcessInstall(
+            qp, qstr(plan.argv[0]), args, QStringLiteral("Installed %1").arg(name),
+            [prefix, before_exes, qp, name]() {
+                QString target_exe = find_best_windows_exe(prefix, *before_exes, name);
+                if (target_exe.isEmpty() && ends_with_ci(qp, ".exe")) {
+                    // Standalone portable .exe: copy into user Windows apps folder & register
+                    const QString apps_root =
+                        QDir::homePath() + QStringLiteral("/.local/share/finn/windows/apps");
+                    QDir().mkpath(apps_root);
+                    const QString dst = apps_root + QLatin1Char('/') + QFileInfo(qp).fileName();
+                    QFile::remove(dst);
+                    if (QFile::copy(qp, dst)) {
+                        target_exe = dst;
+                    } else {
+                        target_exe = qp;
+                    }
+                }
+                if (!target_exe.isEmpty()) {
+                    QString slug = name.toLower();
+                    slug.replace(QRegularExpression(QStringLiteral("[^a-z0-9]+")), QStringLiteral("-"));
+                    if (slug.isEmpty()) slug = QStringLiteral("app");
+                    register_windows_app_and_mimes(
+                        QStringLiteral("win:") + slug, slug, name, target_exe, {});
+                }
+            });
     }
 }
 

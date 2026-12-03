@@ -12,8 +12,8 @@ Item {
 
     signal clicked()
 
-    implicitHeight: tvMode ? 44 : 26
-    implicitWidth: Math.max(tvMode ? 96 : 56, row.implicitWidth + (tvMode ? 28 : 18))
+    implicitHeight: tvMode ? 44 : 28
+    implicitWidth: Math.max(tvMode ? 96 : 56, row.implicitWidth + (tvMode ? 28 : 20))
     activeFocusOnTab: enabled
     opacity: enabled ? 1.0 : 0.45
 
@@ -33,7 +33,7 @@ Item {
         }
         if (variant === "danger") {
             if (ma.containsPress) return Qt.darker(FinnTheme.danger, 1.15)
-            if (ma.containsMouse) return FinnTheme.dangerHover
+            if (ma.containsMouse || activeFocus) return FinnTheme.dangerHover
             return FinnTheme.danger
         }
         if (checked) return FinnTheme.tileOn
@@ -43,13 +43,13 @@ Item {
             return "transparent"
         }
         if (ma.containsPress) return FinnTheme.surfacePressed
-        if (ma.containsMouse) return Qt.tint(FinnTheme.surfaceInput, FinnTheme.surfaceHover)
+        if (ma.containsMouse || activeFocus) return Qt.tint(FinnTheme.surfaceInput, FinnTheme.surfaceHover)
         return FinnTheme.surfaceInput
     }
 
     readonly property color fgColor: {
         if (!enabled) return FinnTheme.mute
-        if (variant === "primary" || variant === "danger") return "#FFFFFF"
+        if (variant === "primary" || variant === "danger") return FinnTheme.fill
         if (checked) return FinnTheme.on
         return FinnTheme.ink
     }
@@ -57,7 +57,7 @@ Item {
     FinnSquircle {
         anchors.fill: parent
         color: root.bgColor
-        borderColor: root.checked ? FinnTheme.accent : (root.variant === "ghost" ? "transparent" : (FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.08) : "#0D000000"))
+        borderColor: root.checked ? FinnTheme.accent : (root.variant === "ghost" ? "transparent" : FinnTheme.hairSoft)
         borderWidth: root.variant === "primary" || root.variant === "danger" ? 0 : 0.5
         specularRim: false
         radius: root.radius

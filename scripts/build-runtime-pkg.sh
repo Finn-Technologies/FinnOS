@@ -121,6 +121,8 @@ package() {
         "\$pkgdir/etc/polkit-1/rules.d/50-finn-power.rules"
     install -Dm644 base/airootfs/etc/udev/rules.d/90-finn-backlight.rules \\
         "\$pkgdir/etc/udev/rules.d/90-finn-backlight.rules"
+    install -Dm644 base/airootfs/etc/profile.d/homebrew.sh \\
+        "\$pkgdir/etc/profile.d/homebrew.sh"
 }
 EOF
 

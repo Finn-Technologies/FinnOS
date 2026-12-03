@@ -41,6 +41,7 @@ inline constexpr const char* kSessionDirectory = "finn";
 inline constexpr const char* kSessionSocket = "session.sock";
 
 inline constexpr const char* kUserSettingsRel = ".config/finn/settings";
+inline constexpr const char* kUserWallpapersRel = ".local/share/finn/wallpapers";
 inline constexpr const char* kUserAppsRel = ".local/share/finn/apps";
 inline constexpr const char* kUserWindowsConfRel = ".local/share/finn/windows.conf";
 inline constexpr const char* kUserMacosAppsRel = ".local/share/finn/macos/Applications";
@@ -66,6 +67,11 @@ inline constexpr const char* kFinnGuestToolsBin = "/usr/local/bin/finn-guest-too
 inline constexpr const char* kFinnDarwinBin = "/usr/local/bin/finn-darwin";
 inline constexpr const char* kFinnOhosBin = "/usr/local/bin/finn-ohos";
 inline constexpr const char* kFinnAndroidBin = "/usr/local/bin/finn-android";
+inline constexpr const char* kHomebrewPrefix = "/home/linuxbrew/.linuxbrew";
+inline constexpr const char* kHomebrewShareDir = "/home/linuxbrew/.linuxbrew/share";
+inline constexpr const char* kHomebrewDesktopDir = "/home/linuxbrew/.linuxbrew/share/applications";
+inline constexpr const char* kHomebrewIconsDir = "/home/linuxbrew/.linuxbrew/share/icons";
+inline constexpr const char* kHomebrewPixmapsDir = "/home/linuxbrew/.linuxbrew/share/pixmaps";
 
 /// Returns true when a kernel command line names a live ISO, USB installer, or recovery boot.
 inline bool is_live_or_recovery_cmdline(std::string_view cmdline) noexcept {

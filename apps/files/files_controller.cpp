@@ -161,6 +161,8 @@ void FilesController::navigatePlace(const QString& placeId) {
         target = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
     } else if (placeId == QLatin1String("music")) {
         target = QStandardPaths::writableLocation(QStandardPaths::MusicLocation);
+    } else if (placeId == QLatin1String("videos")) {
+        target = QStandardPaths::writableLocation(QStandardPaths::MoviesLocation);
     } else if (placeId == QLatin1String("root")) {
         target = QStringLiteral("/");
     }

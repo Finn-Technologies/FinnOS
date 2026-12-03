@@ -94,25 +94,49 @@ install: all
 	install -d $(DESTDIR)/usr/share/icons
 	QT_QPA_PLATFORM=offscreen $(BUILD_DIR)/tools/finn-cursors assets/pointers $(DESTDIR)/usr/share/icons
 	install -d $(DESTDIR)/usr/share/finn/wallpaper
-	install -m644 assets/wallpaper/default.webp assets/wallpaper/setup.webp \
+	rm -f $(DESTDIR)/usr/share/finn/wallpaper/setup.webp
+	install -m644 assets/wallpaper/default.webp \
 		$(DESTDIR)/usr/share/finn/wallpaper/
 	install -d $(DESTDIR)/usr/share/fonts/OTF
 	install -m644 assets/fonts/FixelDisplay/*.otf $(DESTDIR)/usr/share/fonts/OTF/
+	install -d $(DESTDIR)/usr/share/themes/FinnOS/gtk-3.0 $(DESTDIR)/usr/share/themes/FinnOS/gtk-4.0
+	install -m644 assets/themes/FinnOS/index.theme $(DESTDIR)/usr/share/themes/FinnOS/index.theme
+	install -m644 assets/themes/FinnOS/gtk-3.0/gtk.css assets/themes/FinnOS/gtk-3.0/gtk-dark.css \
+		$(DESTDIR)/usr/share/themes/FinnOS/gtk-3.0/
+	install -m644 assets/themes/FinnOS/gtk-4.0/gtk.css assets/themes/FinnOS/gtk-4.0/gtk-dark.css \
+		$(DESTDIR)/usr/share/themes/FinnOS/gtk-4.0/
+	install -d $(DESTDIR)/etc/gtk-3.0 $(DESTDIR)/etc/gtk-4.0
+	printf '[Settings]\ngtk-theme-name=FinnOS\ngtk-decoration-layout=:maximize,minimize,close\ngtk-font-name=Fixel Display 10.5\n' \
+		> $(DESTDIR)/etc/gtk-3.0/settings.ini
+	printf '[Settings]\ngtk-theme-name=FinnOS\ngtk-decoration-layout=:maximize,minimize,close\ngtk-font-name=Fixel Display 10.5\n' \
+		> $(DESTDIR)/etc/gtk-4.0/settings.ini
 	install -d $(DESTDIR)$(PREFIX)/bin
 	install -m755 tools/finn-display $(DESTDIR)$(PREFIX)/bin/finn-display
 	install -m755 tools/finn-guest-tools $(DESTDIR)$(PREFIX)/bin/finn-guest-tools
 	install -m755 tools/finn-sdk $(DESTDIR)$(PREFIX)/bin/finn-sdk
 	install -m755 tools/finn-win $(DESTDIR)$(PREFIX)/bin/finn-win
 	install -m755 tools/finn-emulator $(DESTDIR)$(PREFIX)/bin/finn-emulator
+	install -m755 tools/finn-xdg-open $(DESTDIR)$(PREFIX)/bin/xdg-open
 	install -d $(DESTDIR)$(PREFIX)/libexec
 	install -m755 tools/finn-oobe-apply $(DESTDIR)$(PREFIX)/libexec/finn-oobe-apply
-	install -d $(DESTDIR)$(PREFIX)/share/applications $(DESTDIR)/usr/share/applications
-	for d in finn-win.desktop finn-flatpak.desktop finn-darwin.desktop finn-ohos.desktop finn-android.desktop; do \
+	install -d $(DESTDIR)$(PREFIX)/share/applications $(DESTDIR)/usr/share/applications $(DESTDIR)/etc/xdg
+	for d in finn-files.desktop finn-viewer.desktop finn-notes.desktop finn-archive.desktop \
+	         finn-win.desktop finn-flatpak.desktop finn-darwin.desktop finn-ohos.desktop finn-android.desktop; do \
 		install -m644 "assets/$$d" "$(DESTDIR)$(PREFIX)/share/applications/$$d"; \
 		install -m644 "assets/$$d" "$(DESTDIR)/usr/share/applications/$$d"; \
 	done
+	install -m644 assets/mimeapps.list $(DESTDIR)/usr/share/applications/mimeapps.list
+	install -m644 assets/mimeapps.list $(DESTDIR)/etc/xdg/mimeapps.list
+	install -d $(DESTDIR)/usr/share/mime/packages
+	install -m644 assets/finnos-mime.xml $(DESTDIR)/usr/share/mime/packages/finnos-mime.xml
+	install -d $(DESTDIR)/usr/share/xdg-desktop-portal
+	install -m644 assets/finnos-portals.conf $(DESTDIR)/usr/share/xdg-desktop-portal/finnos-portals.conf
+	install -m644 assets/finnos-portals.conf $(DESTDIR)/usr/share/xdg-desktop-portal/portals.conf
 	@if [ -z "$(DESTDIR)" ] && command -v update-desktop-database >/dev/null 2>&1; then \
 		update-desktop-database -q /usr/share/applications $(PREFIX)/share/applications 2>/dev/null || true; \
+	fi
+	@if [ -z "$(DESTDIR)" ] && command -v update-mime-database >/dev/null 2>&1; then \
+		update-mime-database /usr/share/mime 2>/dev/null || true; \
 	fi
 	install -m755 src/ota/finn-update $(DESTDIR)$(PREFIX)/bin/finn-update
 	install -m755 ota/install-trust-key $(DESTDIR)$(PREFIX)/bin/finn-ota-trust-key

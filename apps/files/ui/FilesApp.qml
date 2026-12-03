@@ -39,6 +39,7 @@ FinnApplicationWindow {
         { id: "downloads", label: "Downloads",  icon: "download",   badgeColor: "#10B981", section: "favorites" },
         { id: "pictures",  label: "Pictures",   icon: "image",      badgeColor: "#EC4899", section: "favorites" },
         { id: "music",     label: "Music",      icon: "volume-02",  badgeColor: "#F59E0B", section: "favorites" },
+        { id: "videos",    label: "Videos",     icon: "play",       badgeColor: "#8B5CF6", section: "favorites" },
         { id: "root",      label: "Filesystem", icon: "hard-drive", badgeColor: "#64748B", section: "locations" }
     ]
 
@@ -905,7 +906,7 @@ FinnApplicationWindow {
                     anchors.fill: parent
                     iconName: "info"
                     headline: "No selection"
-                    description: "Select an item to view properties."
+                    description: "Select an item to view properties"
                 }
             }
         }
@@ -937,25 +938,26 @@ FinnApplicationWindow {
                         spacing: 5
                         anchors.verticalCenter: parent.verticalCenter
 
-                        Text {
+                        FinnIcon {
                             visible: index > 1
-                            text: "›"
-                            color: FinnTheme.mute
-                            font.family: FinnTheme.fontFamily
-                            font.pixelSize: 12
+                            name: "chevron-right"
+                            size: 12
+                            tint: FinnTheme.mute
                             anchors.verticalCenter: parent.verticalCenter
                         }
 
                         Text {
                             text: modelData.label
-                            color: index === FilesCtrl.breadcrumbs.length - 1 ? FinnTheme.ink : FinnTheme.mute
+                            color: (index === FilesCtrl.breadcrumbs.length - 1 || crumbMa.containsMouse) ? FinnTheme.ink : FinnTheme.mute
                             font.family: FinnTheme.fontFamily
                             font.pixelSize: 12
                             font.weight: Font.Normal
                             anchors.verticalCenter: parent.verticalCenter
 
                             MouseArea {
+                                id: crumbMa
                                 anchors.fill: parent
+                                hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: FilesCtrl.navigateTo(modelData.path)
                             }

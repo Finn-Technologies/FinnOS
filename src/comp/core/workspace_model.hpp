@@ -8,6 +8,7 @@
 #ifndef FINN_COMP_CORE_WORKSPACE_MODEL_HPP
 #define FINN_COMP_CORE_WORKSPACE_MODEL_HPP
 
+#include "comp/core/backdrop_analysis.hpp"
 #include "comp/core/scene_stack.hpp"
 #include "ui/finn/form_factor.hpp"
 #include "ui/finn/spring.hpp"
@@ -30,7 +31,7 @@ struct OutputInfo {
     std::uint32_t id = 0;
     std::string name;
     RectI geometry{0, 0, 1280, 832};
-    RectI usable_area{0, 0, 1280, 773};
+    RectI usable_area{0, 0, 1280, 780};
     double scale = 1.0;
     int refresh_mhz = 60000;
     bool tv_hint = false;
@@ -47,6 +48,19 @@ enum class SnapEdge {
     BottomRight,
 };
 
+enum ResizeEdge : std::uint8_t {
+    ResizeEdgeNone = 0,
+    ResizeEdgeLeft = 1 << 0,
+    ResizeEdgeRight = 1 << 1,
+    ResizeEdgeTop = 1 << 2,
+    ResizeEdgeBottom = 1 << 3,
+};
+
+// Hit-tests whether screen point (px, py) lies on the resize border of rect g.
+// Corners use a wider hit zone (corner_px) so diagonal resizing is easy to grab.
+std::uint8_t hit_test_window_edges(const RectI& g, int px, int py,
+                                   int edge_px = 6, int corner_px = 14) noexcept;
+
 struct WindowNode {
     std::uint64_t id = 0;
     std::string title;
@@ -58,13 +72,21 @@ struct WindowNode {
     bool maximized = false;
     bool fullscreen = false;
     bool server_decorated = false;
+    int top_crop_px = 0;
     bool focused = false;
     bool xwayland = false;
+    bool initial_size_committed = false;
     SnapEdge snap = SnapEdge::None;
 
     RectI target_geometry{120, 80, 800, 500};
     RectI saved_geometry{120, 80, 800, 500};
     RectI overview_geometry{120, 80, 800, 500};
+    int min_width = 380;
+    int min_height = 280;
+    bool has_minimize_target = false;
+    int minimize_target_x = 0;
+    int minimize_target_y = 0;
+    SurfaceBackdropMetrics backdrop{};
 
     // Analytic spring state for smooth 60/120Hz compositing
     finn::ui::SpringAnimator spring_x{finn::ui::springs::kSmooth, 120.0};
@@ -129,10 +151,15 @@ public:
 
     void move_window(std::uint64_t id, int x, int y, bool animate = false);
     void resize_window(std::uint64_t id, int w, int h, bool animate = false);
+    void resize_window_rect(std::uint64_t id, int x, int y, int w, int h,
+                            bool animate = false);
+    void set_window_min_size(std::uint64_t id, int min_w, int min_h);
+    void restore_for_drag(std::uint64_t id, int x, int y);
     void set_maximized(std::uint64_t id, bool maximized);
     void toggle_maximize(std::uint64_t id);
-    void set_fullscreen(std::uint64_t id, bool fullscreen);
+    void set_fullscreen(std::uint64_t id, bool fullscreen, bool animate = true);
     void set_minimized(std::uint64_t id, bool minimized);
+    void set_minimize_target(std::uint64_t id, int cx, int cy);
     void snap_window(std::uint64_t id, SnapEdge edge);
     void toggle_show_desktop();
 
@@ -165,7 +192,7 @@ private:
     int current_desktop_ = 0;
     int cascade_step_ = 0;
     int excl_top_ = 0;
-    int excl_bottom_ = 59;  // Desktop 44px dock + 15px margin
+    int excl_bottom_ = 52;  // Desktop docked taskbar height (44px row + 2*4px inset)
     int excl_left_ = 0;
     int excl_right_ = 0;
 

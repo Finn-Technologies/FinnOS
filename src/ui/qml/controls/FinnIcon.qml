@@ -13,20 +13,19 @@ Item {
     width: size
     height: size
 
+    readonly property int rasterSize: Math.min(256, Math.max(32, Math.round(root.size * 2)))
+
     Image {
         id: img
         anchors.fill: parent
-        readonly property string effectiveName: (status === Image.Error && root.fallbackName.length > 0)
-            ? root.fallbackName
-            : root.name
         source: root.name.length > 0
-            ? FinnTheme.iconUrl(root.name, root.monochrome ? root.tint : "#00000000", Math.min(512, Math.max(64, Math.round(root.size * 4))))
+            ? FinnTheme.iconUrl(root.name, root.monochrome ? root.tint : "#00000000", root.rasterSize)
             : ""
-        sourceSize.width: Math.min(512, Math.max(64, Math.round(root.size * 4)))
-        sourceSize.height: Math.min(512, Math.max(64, Math.round(root.size * 4)))
+        sourceSize.width: root.rasterSize
+        sourceSize.height: root.rasterSize
         fillMode: Image.PreserveAspectFit
         smooth: true
-        mipmap: true
+        mipmap: root.size >= 32
         asynchronous: root.name.indexOf("http://") === 0 || root.name.indexOf("https://") === 0
         visible: status !== Image.Error
     }
@@ -35,12 +34,12 @@ Item {
         anchors.fill: parent
         visible: img.status === Image.Error && root.fallbackName.length > 0
         source: (img.status === Image.Error && root.fallbackName.length > 0)
-            ? FinnTheme.iconUrl(root.fallbackName, root.monochrome ? root.tint : "#00000000", Math.min(512, Math.max(64, Math.round(root.size * 4))))
+            ? FinnTheme.iconUrl(root.fallbackName, root.monochrome ? root.tint : "#00000000", root.rasterSize)
             : ""
-        sourceSize.width: Math.min(512, Math.max(64, Math.round(root.size * 4)))
-        sourceSize.height: Math.min(512, Math.max(64, Math.round(root.size * 4)))
+        sourceSize.width: root.rasterSize
+        sourceSize.height: root.rasterSize
         fillMode: Image.PreserveAspectFit
         smooth: true
-        mipmap: true
+        mipmap: root.size >= 32
     }
 }

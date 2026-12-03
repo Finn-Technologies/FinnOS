@@ -66,17 +66,22 @@ FinnApplicationWindow {
 
                 Rectangle {
                     anchors.fill: parent
-                    radius: 6
-                    color: aMa.containsMouse ? FinnTheme.surfaceHover : "transparent"
+                    radius: FinnTheme.radiusSm
+                    color: aMa.containsPress ? FinnTheme.surfacePressed
+                         : (aMa.containsMouse ? FinnTheme.surfaceHover : "transparent")
+                    Behavior on color {
+                        enabled: !FinnTheme.reducedMotion
+                        ColorAnimation { duration: FinnTheme.motionHoverIn; easing.type: Easing.OutCubic }
+                    }
                 }
 
                 Row {
                     anchors.fill: parent
-                    anchors.leftMargin: 10
-                    anchors.rightMargin: 10
-                    spacing: 10
+                    anchors.leftMargin: 12
+                    anchors.rightMargin: 12
+                    spacing: 12
 
-                    FinnIcon { name: "layers"; size: 16; tint: "#D97706"; anchors.verticalCenter: parent.verticalCenter }
+                    FinnIcon { name: "layers"; size: 16; tint: FinnTheme.warning; anchors.verticalCenter: parent.verticalCenter }
                     Text {
                         text: modelData.name
                         color: FinnTheme.ink
@@ -90,7 +95,7 @@ FinnApplicationWindow {
                     Text {
                         text: modelData.sizeText
                         color: FinnTheme.mute
-                        font.family: FinnTheme.fontFamily
+                        font.family: FinnTheme.fontMono
                         font.pixelSize: 11
                         width: 72
                         horizontalAlignment: Text.AlignRight
@@ -122,7 +127,7 @@ FinnApplicationWindow {
             anchors.fill: parent
             iconName: "layers"
             headline: "No archives found"
-            description: "Click 'Create Backup .tar.gz' or open any .zip / .tar.gz file."
+            description: "Click Create Backup .tar.gz or open any .zip or .tar.gz file"
         }
     }
 
@@ -130,12 +135,12 @@ FinnApplicationWindow {
     FinnCard {
         visible: win.activeNavId === "contents"
         anchors.fill: parent
-        radius: FinnTheme.radiusLg
+        radius: FinnTheme.radiusSm
 
         ListView {
             visible: ArchiveCtrl.entries.length > 0
             anchors.fill: parent
-            anchors.margins: 10
+            anchors.margins: 8
             model: ArchiveCtrl.entries
             spacing: 2
             clip: true
@@ -143,14 +148,24 @@ FinnApplicationWindow {
             delegate: Item {
                 width: ListView.view.width
                 height: 32
+                Rectangle {
+                    anchors.fill: parent
+                    radius: FinnTheme.radiusSm
+                    color: entryHover.hovered ? FinnTheme.surfaceHover : "transparent"
+                    Behavior on color {
+                        enabled: !FinnTheme.reducedMotion
+                        ColorAnimation { duration: FinnTheme.motionHoverIn; easing.type: Easing.OutCubic }
+                    }
+                }
+                HoverHandler { id: entryHover }
                 Row {
                     anchors.fill: parent
-                    anchors.leftMargin: 10
+                    anchors.leftMargin: 12
                     spacing: 8
                     FinnIcon {
                         name: modelData.isDir ? "folder" : "file-text"
-                        size: 15
-                        tint: modelData.isDir ? "#007BFF" : FinnTheme.dim
+                        size: 16
+                        tint: modelData.isDir ? FinnTheme.accent : FinnTheme.dim
                         anchors.verticalCenter: parent.verticalCenter
                     }
                     Text {
@@ -171,7 +186,7 @@ FinnApplicationWindow {
             anchors.fill: parent
             iconName: "layers"
             headline: "No archive opened"
-            description: "Select an archive from Local Archives to inspect its contents."
+            description: "Select an archive from Local Archives to inspect its contents"
         }
     }
 }

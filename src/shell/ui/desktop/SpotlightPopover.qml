@@ -46,6 +46,23 @@ Column {
         }
     }
 
+    Keys.onUpPressed: function(event) {
+        if (root.liveResults.length > 0) {
+            root.selectedIndex = (root.selectedIndex - 1 + root.liveResults.length) % root.liveResults.length
+            event.accepted = true
+        }
+    }
+    Keys.onDownPressed: function(event) {
+        if (root.liveResults.length > 0) {
+            root.selectedIndex = (root.selectedIndex + 1) % root.liveResults.length
+            event.accepted = true
+        }
+    }
+    Keys.onEscapePressed: function(event) {
+        ShellCorona.closePanels()
+        event.accepted = true
+    }
+
     // Search Pill (Figma 5:16: 300x44)
     FinnSearchField {
         id: searchInput
@@ -54,7 +71,7 @@ Column {
         height: 44
         fontSize: 15
         backdropBlur: !ShellCorona.waylandSession
-        placeholderText: "Search or ask anything"
+        placeholderText: "Search"
         onTextEdited: (t) => {
             root.queryText = t
             root.selectedIndex = 0
@@ -145,7 +162,7 @@ Column {
             }
 
             Text {
-                text: "Recently asked"
+                text: "Quick actions"
                 color: FinnTheme.dim
                 font.family: FinnTheme.fontFamily
                 font.pixelSize: 14
@@ -178,11 +195,13 @@ Column {
 
                         Row {
                             anchors.fill: parent
-                            spacing: 10
+                            anchors.leftMargin: 6
+                            anchors.rightMargin: 6
+                            spacing: 8
 
                             FinnIcon {
                                 name: modelData.icon
-                                size: 28
+                                size: 20
                                 monochrome: modelData.action === "theme"
                                 tint: FinnTheme.ink
                                 anchors.verticalCenter: parent.verticalCenter
@@ -195,7 +214,7 @@ Column {
                                 font.pixelSize: 13
                                 font.weight: Font.Normal
                                 elide: Text.ElideRight
-                                width: 117
+                                width: 115
                                 anchors.verticalCenter: parent.verticalCenter
                             }
                         }
@@ -292,7 +311,7 @@ Column {
                 height: 180
                 iconName: "search-01"
                 headline: "No matches found"
-                description: "Try an app name or arithmetic expression."
+                description: "Try an app name or arithmetic expression"
             }
         }
     }

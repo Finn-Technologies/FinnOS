@@ -1,0 +1,330 @@
+/* FinnOS GTK4 & libadwaita Dark Theme — rebuilt & synced 1:1 with ui/_tokens.fui */
+
+@define-color accent_color #0A84FF;
+@define-color accent_bg_color #0A84FF;
+@define-color accent_fg_color #FFFFFF;
+@define-color destructive_color #F87171;
+@define-color destructive_bg_color #F87171;
+@define-color destructive_fg_color #FFFFFF;
+@define-color success_color #22C55E;
+@define-color success_bg_color #22C55E;
+@define-color success_fg_color #FFFFFF;
+@define-color warning_color #F59E0B;
+@define-color warning_bg_color #F59E0B;
+@define-color warning_fg_color #FFFFFF;
+@define-color error_color #F87171;
+@define-color error_bg_color #F87171;
+@define-color error_fg_color #FFFFFF;
+
+@define-color window_bg_color #0B0D12;
+@define-color window_fg_color #F5F7FA;
+@define-color view_bg_color #171B24;
+@define-color view_fg_color #F5F7FA;
+@define-color headerbar_bg_color #0B0D12;
+@define-color headerbar_fg_color #F5F7FA;
+@define-color headerbar_border_color rgba(255, 255, 255, 0.13);
+@define-color headerbar_backdrop_color #0B0D12;
+@define-color headerbar_shade_color rgba(0, 0, 0, 0.35);
+@define-color card_bg_color #171B24;
+@define-color card_fg_color #F5F7FA;
+@define-color card_shade_color rgba(0, 0, 0, 0.35);
+@define-color dialog_bg_color #0B0D12;
+@define-color dialog_fg_color #F5F7FA;
+@define-color popover_bg_color #171B24;
+@define-color popover_fg_color #F5F7FA;
+@define-color sidebar_bg_color #0E1117;
+@define-color sidebar_fg_color #F5F7FA;
+@define-color sidebar_backdrop_color #0E1117;
+@define-color sidebar_shade_color rgba(0, 0, 0, 0.35);
+@define-color secondary_sidebar_bg_color #1C212D;
+@define-color secondary_sidebar_fg_color #F5F7FA;
+
+* {
+    font-family: "Fixel Display", "DejaVu Sans", sans-serif;
+}
+
+/* Rounded Window Frames matching FinnApplicationWindow (r=12) */
+window.csd {
+    border-radius: 12px;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(255, 255, 255, 0.13);
+}
+
+window.csd:backdrop {
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.34), 0 0 0 1px rgba(255, 255, 255, 0.07);
+}
+
+window.csd.maximized,
+window.csd.fullscreen,
+window.csd.tiled {
+    border-radius: 0;
+    box-shadow: none;
+}
+
+/* Headerbar & FinnOS Window Controls Pill ([maximize][minimize][close]) */
+headerbar {
+    min-height: 36px;
+    padding: 4px 10px;
+    background-color: @headerbar_bg_color;
+    color: @headerbar_fg_color;
+    border-bottom: 1px solid @headerbar_border_color;
+    box-shadow: none;
+}
+
+headerbar .title {
+    font-size: 13px;
+    font-weight: 500;
+    color: #F5F7FA;
+}
+
+headerbar .subtitle {
+    font-size: 11px;
+    color: #B4BCCB;
+}
+
+headerbar windowcontrols {
+    background-color: #171B24;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 6px;
+    padding: 3px 4px;
+    border-spacing: 6px;
+}
+
+headerbar windowcontrols > button {
+    min-width: 20px;
+    min-height: 20px;
+    padding: 0;
+    margin: 0;
+    border-radius: 4px;
+    border: none;
+    background-color: transparent;
+    color: #F5F7FA;
+    transition: background-color 100ms ease-out, color 100ms ease-out;
+}
+
+headerbar windowcontrols > button > image {
+    background-color: transparent;
+    padding: 0;
+    min-width: 14px;
+    min-height: 14px;
+}
+
+headerbar windowcontrols > button:hover {
+    background-color: rgba(255, 255, 255, 0.08);
+}
+
+headerbar windowcontrols > button:active {
+    background-color: rgba(255, 255, 255, 0.14);
+}
+
+headerbar windowcontrols > button.close:hover {
+    background-color: #FF0202;
+    color: #FFFFFF;
+}
+
+headerbar windowcontrols > button.close:active {
+    background-color: #D90000;
+    color: #FFFFFF;
+}
+
+/* Buttons */
+button {
+    min-height: 30px;
+    padding: 5px 12px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    background-color: #171B24;
+    color: #F5F7FA;
+    font-weight: 500;
+    box-shadow: none;
+    transition: background-color 100ms ease-out, border-color 100ms ease-out;
+}
+
+button:hover {
+    background-color: #1C212D;
+    border-color: rgba(255, 255, 255, 0.22);
+}
+
+button:active {
+    background-color: rgba(255, 255, 255, 0.14);
+}
+
+button:checked {
+    background-color: #1F3A60;
+    border-color: #0A84FF;
+    color: #F5F7FA;
+}
+
+button.flat {
+    background-color: transparent;
+    border-color: transparent;
+}
+
+button.flat:hover {
+    background-color: rgba(255, 255, 255, 0.08);
+}
+
+button.suggested-action {
+    background-color: #0A84FF;
+    border-color: #0A84FF;
+    color: #FFFFFF;
+}
+
+button.suggested-action:hover {
+    background-color: #2894FF;
+    border-color: #2894FF;
+}
+
+button.destructive-action {
+    background-color: #F87171;
+    border-color: #F87171;
+    color: #FFFFFF;
+}
+
+button.pill {
+    border-radius: 999px;
+    padding: 6px 18px;
+}
+
+button.circular {
+    border-radius: 999px;
+    padding: 4px;
+}
+
+/* Inputs & Search */
+entry,
+spinbutton,
+dropdown > button {
+    min-height: 30px;
+    padding: 4px 10px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    background-color: #1C212D;
+    color: #F5F7FA;
+}
+
+entry:focus-within,
+spinbutton:focus-within {
+    border-color: #0A84FF;
+    background-color: #171B24;
+    outline: 2px solid rgba(10, 132, 255, 0.28);
+    outline-offset: 0;
+}
+
+/* Cards, Boxed Lists & Sidebars */
+.card,
+list.boxed-list {
+    border-radius: 10px;
+    background-color: #171B24;
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    box-shadow: none;
+}
+
+list.boxed-list > row {
+    padding: 8px 12px;
+}
+
+list.navigation-sidebar > row {
+    border-radius: 8px;
+    margin: 2px 6px;
+    padding: 6px 10px;
+}
+
+list.navigation-sidebar > row:selected {
+    background-color: #1F3A60;
+    color: #F5F7FA;
+}
+
+/* Popovers, Menus & Tooltips */
+popover > contents {
+    border-radius: 12px;
+    background-color: #171B24;
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    padding: 6px;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.44);
+}
+
+popover.menu modelbutton {
+    border-radius: 6px;
+    padding: 6px 10px;
+}
+
+popover.menu modelbutton:hover {
+    background-color: rgba(255, 255, 255, 0.08);
+}
+
+tooltip.background {
+    border-radius: 8px;
+    background-color: #171B24;
+    color: #F5F7FA;
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.38);
+}
+
+/* Switches, Checks, Radios, Scales & Scrollbars */
+switch {
+    min-width: 40px;
+    min-height: 22px;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.20);
+}
+
+switch:checked {
+    background-color: #0A84FF;
+}
+
+switch > slider {
+    min-width: 18px;
+    min-height: 18px;
+    margin: 2px;
+    border-radius: 999px;
+    background-color: #FFFFFF;
+}
+
+checkbutton > check {
+    border-radius: 4px;
+}
+
+checkbutton > radio {
+    border-radius: 999px;
+}
+
+scale > trough,
+progressbar > trough {
+    min-height: 6px;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.14);
+}
+
+scale > trough > highlight,
+progressbar > trough > progress {
+    min-height: 6px;
+    border-radius: 999px;
+    background-color: #0A84FF;
+}
+
+scrollbar > range > trough > slider {
+    min-width: 6px;
+    min-height: 6px;
+    margin: 2px;
+    border-radius: 999px;
+    background-color: rgba(245, 247, 250, 0.24);
+}
+
+scrollbar > range > trough > slider:hover {
+    background-color: rgba(245, 247, 250, 0.44);
+}
+
+/* Tabs */
+tabbar .box {
+    background-color: #0E1117;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.13);
+}
+
+tabbar tab {
+    border-radius: 6px;
+    margin: 3px 2px;
+}
+
+tabbar tab:selected {
+    background-color: #171B24;
+}

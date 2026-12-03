@@ -62,9 +62,9 @@ FinnApplicationWindow {
         // Main Image Stage with Floating Control Pill
         FinnSquircle {
             width: parent.width
-            height: parent.height - 86
+            height: parent.height - 84
             radius: FinnTheme.radiusLg
-            color: FinnTheme.dark ? "#13161E" : "#F3F5F9"
+            color: FinnTheme.surfaceCanvas
             borderColor: FinnTheme.hairSoft
             borderWidth: 0.7
             clip: true
@@ -106,7 +106,7 @@ FinnApplicationWindow {
                 anchors.fill: parent
                 iconName: "image"
                 headline: "No images found"
-                description: "Open an image or folder to inspect it in Viewer."
+                description: "Open an image or folder to inspect it in Viewer"
             }
 
             // Floating Glass Controls Pill at Bottom Center
@@ -135,47 +135,52 @@ FinnApplicationWindow {
             }
         }
 
-        // Bottom Thumbnail Strip + Metadata Pills
+        // Bottom Thumbnail Strip + Metadata Pills (virtualized ListView)
         Row {
             width: parent.width
-            height: 74
+            height: 72
             spacing: 12
 
-            Flickable {
+            ListView {
                 width: parent.width - 178
-                height: 74
-                contentWidth: thumbRow.implicitWidth
+                height: 72
+                orientation: ListView.Horizontal
+                spacing: 8
                 clip: true
+                model: ViewerCtrl.gallery
 
-                Row {
-                    id: thumbRow
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 8
+                delegate: FinnSquircle {
+                    width: 88
+                    height: 64
+                    anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+                    radius: FinnTheme.radiusMd
+                    color: FinnTheme.tile
+                    borderColor: index === ViewerCtrl.currentIndex
+                        ? FinnTheme.accent
+                        : (thumbMa.containsMouse ? FinnTheme.hair : FinnTheme.hairSoft)
+                    borderWidth: index === ViewerCtrl.currentIndex ? 2 : 0.8
+                    scale: thumbMa.containsPress ? 0.96 : 1.0
+                    Behavior on scale {
+                        enabled: !FinnTheme.reducedMotion
+                        NumberAnimation { duration: FinnTheme.motionPressIn; easing.type: Easing.OutCubic }
+                    }
 
-                    Repeater {
-                        model: ViewerCtrl.gallery
-                        delegate: FinnSquircle {
-                            width: 88
-                            height: 62
-                            radius: 10
-                            color: FinnTheme.tile
-                            borderColor: index === ViewerCtrl.currentIndex ? "#E11D48" : FinnTheme.hairSoft
-                            borderWidth: index === ViewerCtrl.currentIndex ? 2 : 0.8
+                    Image {
+                        anchors.fill: parent
+                        anchors.margins: 2
+                        source: modelData.url
+                        sourceSize.width: 176
+                        sourceSize.height: 128
+                        fillMode: Image.PreserveAspectCrop
+                        asynchronous: true
+                    }
 
-                            Image {
-                                anchors.fill: parent
-                                anchors.margins: 2
-                                source: modelData.url
-                                fillMode: Image.PreserveAspectCrop
-                                asynchronous: true
-                            }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: ViewerCtrl.currentIndex = index
-                            }
-                        }
+                    MouseArea {
+                        id: thumbMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: ViewerCtrl.currentIndex = index
                     }
                 }
             }

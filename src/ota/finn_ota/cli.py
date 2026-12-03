@@ -442,6 +442,7 @@ def build_parser() -> argparse.ArgumentParser:
     chk.add_argument("--manifest-url", default=None)
     chk.add_argument("--force-rollout", action="store_true")
     chk.add_argument("--allow-downgrade", action="store_true")
+    chk.add_argument("--auto", action="store_true", help="honor auto_check and auto_download config (for background timer)")
     chk.add_argument("--quiet", action="store_true")
 
     dl = sub.add_parser("download", parents=[common_sub], help="download and verify update artifact")
@@ -550,6 +551,11 @@ def main(argv: Optional[list[str]] = None) -> int:
             return EXIT_OK
 
         if args.command == "check":
+            if getattr(args, "auto", False) and not cfg.auto_check:
+                res = {"status": "skipped", "reason": "auto_check disabled"}
+                if not getattr(args, "quiet", False) or args.json:
+                    _emit(res, args.json)
+                return EXIT_OK
             res, _ = _check_manifest(
                 cfg,
                 backend,
@@ -560,6 +566,20 @@ def main(argv: Optional[list[str]] = None) -> int:
                 force_rollout=args.force_rollout,
                 allow_downgrade=args.allow_downgrade,
             )
+            if (
+                getattr(args, "auto", False)
+                and cfg.auto_download
+                and res.get("status") == "update_available"
+                and res.get("eligible")
+            ):
+                try:
+                    dl_res, _, dl_path = _do_download(cfg, backend, args)
+                    res["auto_downloaded"] = True
+                    res["download_path"] = dl_path
+                    res["downloaded_sha256"] = dl_res.get("sha256")
+                except (DownloadError, ManifestError, VerificationError, PolicyError, OSError) as exc:
+                    res["auto_downloaded"] = False
+                    res["auto_download_error"] = str(exc)
             if not getattr(args, "quiet", False) or args.json:
                 _emit(res, args.json)
             return EXIT_OK

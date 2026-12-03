@@ -217,10 +217,15 @@ class FinnRepoToolingTest(unittest.TestCase):
         self.assertIn("QStringLiteral(\"sudo\")", ctrl)
         self.assertIn("geteuid() != 0", ctrl)
         self.assertIn('QStringLiteral("-S")', ctrl)
+        # Ensure updater precedes its own flags (--json apply), never appended after them.
+        self.assertIn("sudo_args << updater << full_args;", ctrl)
+        self.assertNotIn("full_args.append(updater);", ctrl)
 
-        qml = self.read("apps", "settings", "ui", "SettingsApp.qml")
-        self.assertIn("SettingsCtrl.applyUpdate(updAdminPw.text)", qml)
-        self.assertIn("SettingsCtrl.sudoPasswordRequired", qml)
+        settings_qml = self.read("apps", "settings", "ui", "SettingsApp.qml")
+        self.assertIn("UpdatePage {", settings_qml)
+        update_qml = self.read("apps", "settings", "ui", "UpdatePage.qml")
+        self.assertIn("SettingsCtrl.applyUpdate(updAdminPw.text)", update_qml)
+        self.assertIn("SettingsCtrl.sudoPasswordRequired", update_qml)
 
     def test_ota_units_and_makefile_install_are_wired(self):
         makefile = self.read("Makefile")

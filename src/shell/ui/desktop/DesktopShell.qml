@@ -10,11 +10,21 @@ Item {
     id: root
     anchors.fill: parent
 
+    // Fixed right-edge anchor matching dock_rule.hpp so opening new apps expands
+    // the dock strictly to the left without shifting Search/Home/Overview,
+    // Hardware, or Date/Time pills.
+    readonly property int dockRightGroupW: 130 + 15 + (ShellCorona.batteryAvailable ? 164 : 130) + 15 + 154
+    readonly property int dockBaseTotalW: 254 + 15 + dockRightGroupW
+    readonly property int dockRightEdge: Math.round((width + dockBaseTotalW) / 2)
+
     // Click outside open popover to dismiss cleanly
     MouseArea {
         anchors.fill: parent
-        enabled: ShellCorona.activePanel.length > 0
-        onClicked: ShellCorona.closePanels()
+        enabled: ShellCorona.activePanel.length > 0 || dock.contextAppId.length > 0
+        onClicked: {
+            dock.closeContextMenu()
+            ShellCorona.closePanels()
+        }
     }
 
     // Home Menu Popover (Figma 4:24 / 4:60: 585x460, 15px above dock)
@@ -66,39 +76,33 @@ Item {
         z: 20
     }
 
-    // Unified taskbar surface: while the dock is docked, this single glass
-    // panel spans the display edge to edge, behind the dock items (whose own
-    // pill backgrounds fade out in that state). Its height is the pill row
-    // plus 4px of breathing room above and below, and it slides down with the
-    // row, so the items are always inside the glass and its bottom edge lands
-    // flush on the display edge.
+    // Unified liquid taskbar surface: once the four pills stretch together and
+    // kiss (dockProgress >= 0.32..0.42), this single glass capsule takes over
+    // seamlessly at the exact pill-row bounds and expands smoothly to fill the
+    // bottom edge of the display (and reverses cleanly when undocking).
     FinnGlassPanel {
         id: unifiedTaskbar
-        anchors.left: parent.left
-        anchors.right: parent.right
-        y: dock.y - dock.dockInset
-        height: dock.height + 2 * dock.dockInset
-        radius: 0
+        readonly property real restRight: dock.x + dock.width
+        x: dock.x * (1.0 - dock.expandT)
+        width: Math.max(0, restRight + (parent.width - restRight) * dock.expandT - x)
+        y: (parent.height - 59) + 7 * dock.expandT
+        height: 44 + 8 * dock.expandT
+        radius: FinnTheme.radiusLg * (1.0 - dock.expandT)
         shadow: false
-        borderWidth: 0.5
+        borderWidth: 0.75 - 0.25 * dock.expandT
         backdropBlur: !ShellCorona.waylandSession
         z: 29
         visible: opacity > 0.01
-        opacity: dock.unifyProgress
+        opacity: dock.fuseBlend
     }
 
-    // Exact 4-Pill Glass Dock (Figma 4:58: 713x44 at bottom-center, 15px margin).
-    // Docked, it slides down to a 4px tuck-in inside the unified bar so its
-    // bottom edge meets the display.
+    // Exact 4-Pill Glass Dock (Figma 4:58: 713x44 resting, expands strictly left).
+    // Driven by the single dock.expandT curve so items stay vertically centered
+    // inside the morphing glass bar with zero drift.
     DesktopDock {
         id: dock
-        anchors.horizontalCenter: parent.horizontalCenter
-        y: parent.height - height - (unified ? dockInset : 15)
+        x: Math.max(12, root.dockRightEdge - width)
+        y: (parent.height - height - 15) + 11 * expandT
         z: 30
-
-        Behavior on y {
-            enabled: !FinnTheme.reducedMotion
-            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
-        }
     }
 }

@@ -2,7 +2,7 @@
 Type=Application
 Name=FinnOS OpenHarmony Installer
 Comment=Inspect and install OpenHarmony 6.1 LTS (.hap, .hsp, .app) packages via finn-ohos
-Exec=/usr/local/bin/finn-store --install %f
+Exec=/usr/local/bin/finn-open %u
 Icon=applications-system
 NoDisplay=true
 Terminal=false

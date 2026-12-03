@@ -1,7 +1,7 @@
 import QtQuick
 import FinnUI 1.0
 
-// Exact Figma Settings - Sound Switch/SM (71:350: 30x18 pill, 14x14 thumb, #007BFF on)
+// Exact Figma Settings - Sound Switch/SM (71:350: 30x18 pill, 14x14 thumb)
 // Scales smoothly for Tablet, Mobile, and TV form factors.
 Item {
     id: root
@@ -28,11 +28,16 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: height / 2
-        color: root.checked ? FinnTheme.accent : FinnTheme.withAlpha(FinnTheme.ink, FinnTheme.dark ? 0.22 : 0.18)
+        color: {
+            var base = root.checked ? FinnTheme.accent : FinnTheme.withAlpha(FinnTheme.ink, FinnTheme.dark ? 0.22 : 0.18)
+            if (ma.containsPress) return Qt.darker(base, 1.1)
+            if (ma.containsMouse) return Qt.lighter(base, 1.08)
+            return base
+        }
 
         Behavior on color {
             enabled: !FinnTheme.reducedMotion
-            ColorAnimation { duration: FinnTheme.motionHoverIn }
+            ColorAnimation { duration: FinnTheme.motionHoverIn; easing.type: Easing.OutCubic }
         }
     }
 
@@ -44,9 +49,14 @@ Item {
         radius: thumbSize / 2.0
         y: inset
         x: inset + knobSpring.value * (root.width - thumbSize - inset * 2.0)
-        color: "#FCFCFC"
-        border.color: FinnTheme.withAlpha("#000000", 0.08)
+        color: FinnTheme.knob
+        border.color: FinnTheme.hairSoft
         border.width: 0.5
+        scale: ma.containsPress ? 0.92 : 1.0
+        Behavior on scale {
+            enabled: !FinnTheme.reducedMotion
+            NumberAnimation { duration: FinnTheme.motionPressIn; easing.type: Easing.OutCubic }
+        }
     }
 
     FinnFocusRing {
@@ -55,8 +65,10 @@ Item {
     }
 
     MouseArea {
+        id: ma
         anchors.fill: parent
         enabled: root.enabled
+        hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
         onClicked: {
             root.checked = !root.checked

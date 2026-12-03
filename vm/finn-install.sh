@@ -1298,6 +1298,10 @@ if [ -n "$OFFLINE_IMAGE_KIND" ]; then
                     cp -a "$EXTRACT_SRC/$d" "$MNT/$(dirname "$d")/" || die "offline copy failed on $d"
                 fi
             done
+            if [ ! -x "$MNT/home/linuxbrew/.linuxbrew/bin/brew" ] && [ -d "$EXTRACT_SRC/home/linuxbrew" ]; then
+                mkdir -p "$MNT/home"
+                cp -a "$EXTRACT_SRC/home/linuxbrew" "$MNT/home/" || die "offline copy failed on home/linuxbrew"
+            fi
         else
             for item in "$EXTRACT_SRC"/* "$EXTRACT_SRC"/.[!.]* "$EXTRACT_SRC"/..?*; do
                 [ -e "$item" ] || [ -L "$item" ] || continue
@@ -1393,7 +1397,7 @@ else
         [ "$ARCH_NOW" = 'x86_64' ] || KERNEL=linux-aarch64
         PKGS="base $KERNEL linux-firmware systemd sudo openssh networkmanager wpa_supplicant
               grub os-prober efibootmgr mesa libdrm libinput seatd fontconfig ttf-dejavu
-              git python vim nano base-devel pkgconf libwebp freetype2 alsa-lib
+              git curl procps-ng file python vim nano base-devel pkgconf libwebp freetype2 alsa-lib
               alsa-ucm-conf arch-install-scripts dosfstools e2fsprogs parted
               gptfdisk util-linux kbd libglvnd pipewire pipewire-pulse wireplumber
               bluez bluez-utils jq zstd"

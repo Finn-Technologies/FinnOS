@@ -10,9 +10,24 @@ FinnApplicationWindow {
     width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 800
     height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 540
     appTitle: "Settings"
-    pageTitle: activeNavId === "about" ? "About this device" : titleForPage(activeNavId)
-    activeNavId: InitialPage && InitialPage.length > 0 ? InitialPage : "about"
+    property bool aboutUpdateOpen: InitialPage === "updates"
+    pageTitle: activeNavId === "about"
+        ? (aboutUpdateOpen ? "Software Update" : "About this device")
+        : titleForPage(activeNavId)
+    activeNavId: (InitialPage && InitialPage.length > 0 && InitialPage !== "updates") ? InitialPage : "about"
     mobileDetailOpen: InitialPage && InitialPage.length > 0 && InitialPage !== "about"
+
+    function openEmbeddedUpdates() {
+        win.activeNavId = "about"
+        win.aboutUpdateOpen = true
+        mainFlick.contentY = 0
+        if (win.isMobile) win.mobileDetailOpen = true
+    }
+
+    onNavSelected: (id) => {
+        win.aboutUpdateOpen = false
+        mainFlick.contentY = 0
+    }
 
     readonly property color groupBg: FinnTheme.dark ? FinnTheme.tile : "#FFFFFF"
     readonly property color groupBorder: FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.08) : "#0D000000"
@@ -33,7 +48,8 @@ FinnApplicationWindow {
             section: "network"
         })
         items.push({ id: "general", label: "General", icon: "cog", badgeColor: "#AEAEAE", section: "system" })
-        items.push({ id: "users", label: "Users", icon: "user", badgeColor: "#007BFF", section: "system" })
+        items.push({ id: "language", label: "Language & Keyboard", icon: "language-skill", badgeColor: "#5856D6", section: "system" })
+        items.push({ id: "users", label: "Users", icon: "user", useAvatar: true, section: "system" })
         items.push({ id: "appearance", label: "Appearance", icon: "swatch-book", badgeColor: "#000000", section: "system" })
         items.push({ id: "displays", label: "Display", icon: "sun-dim", badgeColor: "#007BFF", section: "system" })
         items.push({ id: "sound", label: "Sound", icon: SettingsCtrl.volumeIcon, badgeColor: "#FF0000", section: "system" })
@@ -50,6 +66,7 @@ FinnApplicationWindow {
 
     function titleForPage(id) {
         if (id === "privacy") return "General"
+        if (id === "keyboard" || id === "language") return "Language & Keyboard"
         if (id === "updates") return "Software Update"
         if (id === "compat") return "Compatibility"
         if (id === "power") return SettingsCtrl.batteryAvailable ? "Battery" : "Power"
@@ -72,6 +89,7 @@ FinnApplicationWindow {
     }
 
     Flickable {
+        id: mainFlick
         anchors.fill: parent
         contentWidth: width
         contentHeight: pageStack.implicitHeight + 24
@@ -82,7 +100,7 @@ FinnApplicationWindow {
             id: pageStack
             width: parent.width
             implicitHeight: {
-                if (win.activeNavId === "about") return aboutCol.implicitHeight
+                if (win.activeNavId === "about") return aboutPane.implicitHeight
                 if (win.activeNavId === "sound") return soundCol.implicitHeight
                 if (win.activeNavId === "power") return powerCol.implicitHeight
                 if (win.activeNavId === "appearance") return appearanceCol.implicitHeight
@@ -91,81 +109,144 @@ FinnApplicationWindow {
                 if (win.activeNavId === "network") return networkCol.implicitHeight
                 if (win.activeNavId === "bluetooth") return btCol.implicitHeight
                 if (win.activeNavId === "users") return usersCol.implicitHeight
+                if (win.activeNavId === "language" || win.activeNavId === "keyboard") return languageCol.implicitHeight
                 if (win.activeNavId === "privacy" || win.activeNavId === "general") return generalCol.implicitHeight
-                if (win.activeNavId === "updates") return updatesCol.implicitHeight
                 return compatCol.implicitHeight
             }
 
             // ================================================================
-            // 1. ABOUT PAGE (Exact Figma Settings - About 20:98 Bento Layout)
+            // 1. ABOUT PAGE (Bento Overview + Embedded Software Update View)
             // ================================================================
-            Column {
-                id: aboutCol
+            Item {
+                id: aboutPane
                 visible: win.activeNavId === "about"
                 width: parent.width
-                spacing: 10
+                implicitHeight: win.aboutUpdateOpen ? embeddedUpdatePage.implicitHeight : aboutCol.implicitHeight
 
-                Grid {
+                Column {
+                    id: aboutCol
                     width: parent.width
-                    columns: win.isMobile ? 1 : 2
-                    columnSpacing: 10
-                    rowSpacing: 10
-                    readonly property real colW: columns === 1 ? width : (width - 10) / 2
+                    spacing: 10
+                    opacity: win.aboutUpdateOpen ? 0.0 : 1.0
+                    visible: opacity > 0.01
+                    enabled: !win.aboutUpdateOpen
 
-                    FinnHeroCard {
-                        width: parent.colW
-                        height: win.isTv ? 186 : 150
-                        productName: SettingsCtrl.osName
-                        editionName: SettingsCtrl.osVersion
+                    Behavior on opacity {
+                        enabled: !FinnTheme.reducedMotion
+                        NumberAnimation { duration: 200; easing.type: Easing.OutCubic }
                     }
 
-                    Column {
-                        width: parent.colW
-                        spacing: 10
+                    transform: Translate {
+                        y: (FinnTheme.reducedMotion || !win.aboutUpdateOpen) ? 0 : -10
+                        Behavior on y {
+                            enabled: !FinnTheme.reducedMotion
+                            NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
+                        }
+                    }
+
+                    Grid {
+                        width: parent.width
+                        columns: (win.isMobile || pageStack.width < 420) ? 1 : 2
+                        columnSpacing: 10
+                        rowSpacing: 10
+                        readonly property real colW: columns === 1 ? width : (width - 10) / 2
+
+                        FinnHeroCard {
+                            width: parent.colW
+                            height: win.isTv ? 186 : 150
+                            productName: SettingsCtrl.osName
+                            editionName: SettingsCtrl.osVersion
+                            clickable: true
+                            footerAccent: SettingsCtrl.updateAvailable || SettingsCtrl.updateStaged
+                            footerText: SettingsCtrl.updateChecking
+                                ? "Checking for updates..."
+                                : (SettingsCtrl.updateStaged
+                                    ? "Restart to finish update"
+                                    : (SettingsCtrl.updateAvailable && SettingsCtrl.availableVersion.length > 0
+                                        ? ("Update available · " + SettingsCtrl.availableVersion)
+                                        : "Software Update"))
+                            onClicked: win.openEmbeddedUpdates()
+                        }
+
+                        Column {
+                            width: parent.colW
+                            spacing: 10
+
+                            FinnStatCard {
+                                width: parent.width
+                                height: win.isTv ? 88 : 70
+                                label: "RAM"
+                                primaryValue: SettingsCtrl.memoryPrimary
+                                mutedSuffix: SettingsCtrl.memorySuffix
+                                tvMode: win.isTv
+                            }
+
+                            FinnStatCard {
+                                width: parent.width
+                                height: win.isTv ? 88 : 70
+                                label: "Storage"
+                                primaryValue: SettingsCtrl.storagePrimary
+                                mutedSuffix: SettingsCtrl.storageSuffix
+                                tvMode: win.isTv
+                            }
+                        }
+                    }
+
+                    Grid {
+                        width: parent.width
+                        columns: (win.isMobile || pageStack.width < 420) ? 1 : 2
+                        columnSpacing: 10
+                        rowSpacing: 10
+                        readonly property real cardW: columns === 1 ? width : (width - 10) / 2
 
                         FinnStatCard {
-                            width: parent.width
+                            width: parent.cardW
                             height: win.isTv ? 88 : 70
-                            label: "RAM"
-                            primaryValue: SettingsCtrl.memoryPrimary
-                            mutedSuffix: SettingsCtrl.memorySuffix
+                            label: "CPU"
+                            primaryValue: SettingsCtrl.processorPrimary
+                            mutedSuffix: SettingsCtrl.processorSuffix
                             tvMode: win.isTv
                         }
 
                         FinnStatCard {
-                            width: parent.width
+                            width: parent.cardW
                             height: win.isTv ? 88 : 70
-                            label: "Storage"
-                            primaryValue: SettingsCtrl.storagePrimary
-                            mutedSuffix: SettingsCtrl.storageSuffix
+                            label: "GPU"
+                            primaryValue: SettingsCtrl.graphicsPrimary
+                            mutedSuffix: SettingsCtrl.graphicsSuffix
                             tvMode: win.isTv
                         }
                     }
                 }
 
-                Grid {
+                UpdatePage {
+                    id: embeddedUpdatePage
                     width: parent.width
-                    columns: win.isMobile ? 1 : 2
-                    columnSpacing: 10
-                    rowSpacing: 10
-                    readonly property real cardW: columns === 1 ? width : (width - 10) / 2
+                    active: win.activeNavId === "about" && win.aboutUpdateOpen
+                    showBackBar: true
+                    tvMode: win.isTv
+                    groupBg: win.groupBg
+                    groupBorder: win.groupBorder
+                    opacity: win.aboutUpdateOpen ? 1.0 : 0.0
+                    visible: opacity > 0.01
+                    enabled: win.aboutUpdateOpen
 
-                    FinnStatCard {
-                        width: parent.cardW
-                        height: win.isTv ? 88 : 70
-                        label: "CPU"
-                        primaryValue: SettingsCtrl.processorPrimary
-                        mutedSuffix: SettingsCtrl.processorSuffix
-                        tvMode: win.isTv
+                    Behavior on opacity {
+                        enabled: !FinnTheme.reducedMotion
+                        NumberAnimation { duration: 240; easing.type: Easing.OutCubic }
                     }
 
-                    FinnStatCard {
-                        width: parent.cardW
-                        height: win.isTv ? 88 : 70
-                        label: "GPU"
-                        primaryValue: SettingsCtrl.graphicsPrimary
-                        mutedSuffix: SettingsCtrl.graphicsSuffix
-                        tvMode: win.isTv
+                    transform: Translate {
+                        y: (FinnTheme.reducedMotion || win.aboutUpdateOpen) ? 0 : 16
+                        Behavior on y {
+                            enabled: !FinnTheme.reducedMotion
+                            NumberAnimation { duration: 260; easing.type: Easing.OutCubic }
+                        }
+                    }
+
+                    onBackRequested: {
+                        win.aboutUpdateOpen = false
+                        mainFlick.contentY = 0
                     }
                 }
             }
@@ -292,9 +373,19 @@ FinnApplicationWindow {
                                 width: outputSoundCol.width
                                 height: 32
 
-                                Rectangle {
+                                FinnSquircle {
+                                    readonly property bool isLastSink: index === SettingsCtrl.audioSinks.length - 1
+                                    visible: sinkMa.containsMouse
                                     anchors.fill: parent
-                                    color: sinkMa.containsMouse ? FinnTheme.surfaceHover : "transparent"
+                                    anchors.leftMargin: 0.5
+                                    anchors.rightMargin: 0.5
+                                    anchors.bottomMargin: isLastSink ? 0.5 : 0
+                                    radius: 0
+                                    bottomLeftRadius: isLastSink ? 5.5 : 0
+                                    bottomRightRadius: isLastSink ? 5.5 : 0
+                                    borderWidth: 0
+                                    specularRim: false
+                                    color: FinnTheme.surfaceHover
                                 }
 
                                 Row {
@@ -563,7 +654,7 @@ FinnApplicationWindow {
 
                 Grid {
                     width: parent.width
-                    columns: win.isMobile ? 1 : 2
+                    columns: (win.isMobile || pageStack.width < 420) ? 1 : 2
                     columnSpacing: 10
                     rowSpacing: 10
                     readonly property real cardW: columns === 1 ? width : (width - 10) / 2
@@ -649,243 +740,814 @@ FinnApplicationWindow {
             }
 
             // ================================================================
-            // 3. APPEARANCE PAGE (Sound & About Unified Language)
+            // 3. APPEARANCE PAGE (macOS Appearance + Wallpaper Hybrid)
             // ================================================================
             Column {
                 id: appearanceCol
                 visible: win.activeNavId === "appearance"
                 width: parent.width
-                spacing: 10
+                spacing: 16
 
-                // Theme, Form Factor & Motion in one flush Sound-style group
+                property string previewTarget: "desktop"   // "desktop" | "lock"
+                property bool photoPickerOpen: false
+                property string photoPickerDir: ""
+                property var photoPickerEntries: []
+
+                function openPhotoPicker(startDir) {
+                    var places = SettingsCtrl.photoPickerPlaces()
+                    var dir = startDir && startDir.length > 0
+                        ? startDir
+                        : (places.length > 0 ? places[0].path : "")
+                    photoPickerDir = dir
+                    photoPickerEntries = SettingsCtrl.listPhotoPickerDir(dir)
+                    photoPickerOpen = true
+                }
+
+                function navigatePhotoPicker(dir) {
+                    photoPickerDir = dir
+                    photoPickerEntries = SettingsCtrl.listPhotoPickerDir(dir)
+                }
+
+                function applyWallpaperItem(path) {
+                    if (previewTarget === "lock" && !SettingsCtrl.lockMatchesDesktop) {
+                        SettingsCtrl.applyLockWallpaper(path)
+                    } else if (SettingsCtrl.lockMatchesDesktop) {
+                        SettingsCtrl.applyBothWallpapers(path)
+                    } else {
+                        SettingsCtrl.applyWallpaper(path)
+                    }
+                }
+
+                readonly property var systemWallpapers: {
+                    var list = SettingsCtrl.availableWallpapers
+                    var out = []
+                    for (var i = 0; i < list.length; ++i) {
+                        if (list[i].source === "system") out.push(list[i])
+                    }
+                    return out
+                }
+
+                readonly property var userPhotos: {
+                    var list = SettingsCtrl.availableWallpapers
+                    var out = []
+                    for (var i = 0; i < list.length; ++i) {
+                        if (list[i].source !== "system") out.push(list[i])
+                    }
+                    return out
+                }
+
+                readonly property string activeWallpaperPath:
+                    (previewTarget === "lock" && !SettingsCtrl.lockMatchesDesktop)
+                        ? SettingsCtrl.effectiveLockWallpaperPath
+                        : SettingsCtrl.effectiveWallpaperPath
+
+                readonly property string activeWallpaperName: {
+                    var targetPath = activeWallpaperPath
+                    var list = SettingsCtrl.availableWallpapers
+                    for (var i = 0; i < list.length; ++i) {
+                        if (list[i].path === targetPath) return list[i].name
+                    }
+                    return targetPath.length > 0 ? targetPath.split("/").pop() : "FinnOS Default"
+                }
+
+                readonly property var accentPresets: [
+                    { name: "Blue",     hex: "#007BFF" },
+                    { name: "Purple",   hex: "#A855F7" },
+                    { name: "Pink",     hex: "#EC4899" },
+                    { name: "Red",      hex: "#EF4444" },
+                    { name: "Orange",   hex: "#F97316" },
+                    { name: "Yellow",   hex: "#EAB308" },
+                    { name: "Green",    hex: "#22C55E" },
+                    { name: "Graphite", hex: "#6B7280" }
+                ]
+
+                // ── 1. APPEARANCE (Light / Dark visual tiles) ──
                 FinnSquircle {
                     width: parent.width
-                    height: appearanceGroupCol.implicitHeight
-                    radius: 6
+                    height: appModeRow.height
+                    radius: 10
                     color: win.groupBg
                     borderColor: win.groupBorder
                     borderWidth: 0.5
                     specularRim: false
 
-                    Column {
-                        id: appearanceGroupCol
+                    Item {
+                        id: appModeRow
                         width: parent.width
-                        spacing: 0
+                        height: 92
 
-                        // Row 1: Appearance (Light / Dark)
-                        Item {
-                            width: parent.width
-                            height: 32
-
-                            Text {
-                                x: 10
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: "Appearance"
-                                color: FinnTheme.ink
-                                font.family: FinnTheme.fontFamily
-                                font.pixelSize: 12
-                                font.weight: Font.Normal
-                            }
-
-                            Row {
-                                anchors.right: parent.right
-                                anchors.rightMargin: 7
-                                anchors.verticalCenter: parent.verticalCenter
-                                spacing: 4
-
-                                FinnButton {
-                                    text: "Light"
-                                    implicitHeight: 22
-                                    implicitWidth: 52
-                                    checked: !FinnTheme.dark
-                                    onClicked: FinnTheme.setDark(false)
-                                }
-                                FinnButton {
-                                    text: "Dark"
-                                    implicitHeight: 22
-                                    implicitWidth: 52
-                                    checked: FinnTheme.dark
-                                    onClicked: FinnTheme.setDark(true)
-                                }
-                            }
-
-                            FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
+                        Text {
+                            x: 14
+                            y: 16
+                            text: "Appearance"
+                            color: FinnTheme.ink
+                            font.family: FinnTheme.fontFamily
+                            font.pixelSize: 13
+                            font.weight: Font.Normal
                         }
 
-                        // Row 2: Form factor
-                        Item {
-                            width: parent.width
-                            height: 32
+                        Row {
+                            anchors.right: parent.right
+                            anchors.rightMargin: 14
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 14
 
-                            Text {
-                                x: 10
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: "Form factor"
-                                color: FinnTheme.ink
-                                font.family: FinnTheme.fontFamily
-                                font.pixelSize: 12
-                                font.weight: Font.Normal
-                            }
+                            Repeater {
+                                model: [
+                                    { label: "Light", isDark: false, topBg: "#DCEBFA", botBg: "#93C5FD", winBg: "#FFFFFF", barBg: "#F1F5F9" },
+                                    { label: "Dark",  isDark: true,  topBg: "#0F172A", botBg: "#1E3A8A", winBg: "#1E2430", barBg: "#2B3344" }
+                                ]
+                                delegate: Column {
+                                    spacing: 5
+                                    readonly property bool selected: FinnTheme.dark === modelData.isDark
 
-                            Row {
-                                anchors.right: parent.right
-                                anchors.rightMargin: 7
-                                anchors.verticalCenter: parent.verticalCenter
-                                spacing: 4
+                                    Rectangle {
+                                        width: 72
+                                        height: 48
+                                        radius: 8
+                                        color: "transparent"
+                                        border.color: selected ? FinnTheme.accent : "transparent"
+                                        border.width: 2.5
 
-                                Repeater {
-                                    model: [
-                                        { id: "auto", label: "Auto" },
-                                        { id: "desktop", label: "Desktop" },
-                                        { id: "tablet", label: "Tablet" },
-                                        { id: "mobile", label: "Mobile" },
-                                        { id: "tv", label: "TV" }
-                                    ]
-                                    delegate: FinnButton {
-                                        text: modelData.label
-                                        implicitHeight: 22
-                                        implicitWidth: 54
-                                        checked: FinnTheme.formFactorSetting === modelData.id
-                                        onClicked: {
-                                            FinnTheme.setFormFactor(modelData.id)
-                                            win.showToast("Form factor set to " + modelData.label, "success")
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            anchors.margins: 3
+                                            radius: 5
+                                            clip: true
+                                            border.color: FinnTheme.dark
+                                                ? FinnTheme.withAlpha("#FFFFFF", 0.16)
+                                                : FinnTheme.withAlpha("#000000", 0.14)
+                                            border.width: 0.5
+
+                                            gradient: Gradient {
+                                                GradientStop { position: 0.0; color: modelData.topBg }
+                                                GradientStop { position: 1.0; color: modelData.botBg }
+                                            }
+
+                                            // Miniature macOS-style window inside the thumbnail
+                                            Rectangle {
+                                                anchors.right: parent.right
+                                                anchors.bottom: parent.bottom
+                                                anchors.rightMargin: -2
+                                                anchors.bottomMargin: -2
+                                                width: 48
+                                                height: 30
+                                                radius: 4
+                                                color: modelData.winBg
+                                                border.color: modelData.isDark
+                                                    ? FinnTheme.withAlpha("#FFFFFF", 0.14)
+                                                    : FinnTheme.withAlpha("#000000", 0.10)
+                                                border.width: 0.5
+
+                                                // Top window bar
+                                                Rectangle {
+                                                    anchors.left: parent.left
+                                                    anchors.right: parent.right
+                                                    height: 9
+                                                    radius: 4
+                                                    color: modelData.barBg
+                                                }
+
+                                                // Traffic-light / control dots
+                                                Row {
+                                                    x: 6
+                                                    y: 16
+                                                    spacing: 4
+                                                    Rectangle { width: 6; height: 6; radius: 3; color: "#FF5F57" }
+                                                    Rectangle { width: 6; height: 6; radius: 3; color: "#FEBC2E" }
+                                                    Rectangle { width: 6; height: 6; radius: 3; color: "#28C840" }
+                                                }
+                                            }
+
+                                            // Miniature accent pill top-left
+                                            Rectangle {
+                                                x: 5
+                                                y: 6
+                                                width: 24
+                                                height: 7
+                                                radius: 3.5
+                                                color: FinnTheme.accent
+                                            }
+                                        }
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: FinnTheme.dark = modelData.isDark
                                         }
                                     }
+
+                                    Text {
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        text: modelData.label
+                                        color: selected ? FinnTheme.ink : FinnTheme.mute
+                                        font.family: FinnTheme.fontFamily
+                                        font.pixelSize: 11
+                                        font.weight: selected ? Font.DemiBold : Font.Normal
+                                    }
                                 }
-                            }
-
-                            FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
-                        }
-
-                        // Row 3: Reduce motion
-                        Item {
-                            width: parent.width
-                            height: 32
-
-                            Text {
-                                x: 10
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: "Reduce motion"
-                                color: FinnTheme.ink
-                                font.family: FinnTheme.fontFamily
-                                font.pixelSize: 12
-                                font.weight: Font.Normal
-                            }
-
-                            FinnToggle {
-                                anchors.right: parent.right
-                                anchors.rightMargin: 7
-                                anchors.verticalCenter: parent.verticalCenter
-                                checked: FinnTheme.reducedMotion
-                                onToggled: (v) => FinnTheme.setReducedMotion(v)
                             }
                         }
                     }
                 }
 
-                // Wallpapers bento group
-                FinnSquircle {
+                // ── 2. THEME COLOR (macOS Accent Swatch Row) ──
+                Column {
                     width: parent.width
-                    height: wpGroupCol.implicitHeight
-                    radius: 6
-                    color: win.groupBg
-                    borderColor: win.groupBorder
-                    borderWidth: 0.5
-                    specularRim: false
+                    spacing: 6
 
-                    Column {
-                        id: wpGroupCol
+                    Text {
+                        x: 4
+                        text: "Theme"
+                        color: FinnTheme.ink
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 13
+                        font.weight: Font.DemiBold
+                    }
+
+                    FinnSquircle {
                         width: parent.width
-                        spacing: 0
+                        height: 62
+                        radius: 10
+                        color: win.groupBg
+                        borderColor: win.groupBorder
+                        borderWidth: 0.5
+                        specularRim: false
 
-                        Item {
-                            width: parent.width
-                            height: 32
-
-                            Text {
-                                x: 10
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: "Wallpaper"
-                                color: FinnTheme.ink
-                                font.family: FinnTheme.fontFamily
-                                font.pixelSize: 12
-                                font.weight: Font.Normal
-                            }
-
-                            Text {
-                                anchors.right: parent.right
-                                anchors.rightMargin: 10
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: SettingsCtrl.availableWallpapers.length + " available"
-                                color: FinnTheme.mute
-                                font.family: FinnTheme.fontFamily
-                                font.pixelSize: 12
-                                font.weight: Font.Normal
-                            }
-
-                            FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
+                        Text {
+                            x: 14
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "Color"
+                            color: FinnTheme.ink
+                            font.family: FinnTheme.fontFamily
+                            font.pixelSize: 13
+                            font.weight: Font.Normal
                         }
 
-                        Item {
-                            width: parent.width
-                            height: wpFlow.implicitHeight + 20
+                        Row {
+                            anchors.right: parent.right
+                            anchors.rightMargin: 14
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 10
 
-                            Flow {
-                                id: wpFlow
-                                x: 10
-                                y: 10
-                                width: parent.width - 20
-                                spacing: 10
+                            Repeater {
+                                model: appearanceCol.accentPresets
+                                delegate: Column {
+                                    spacing: 3
+                                    readonly property bool isCurrent:
+                                        FinnTheme.accent.toString().toUpperCase() === modelData.hex.toUpperCase()
 
-                                Repeater {
-                                    model: SettingsCtrl.availableWallpapers
-                                    delegate: Column {
-                                        width: 152
-                                        spacing: 6
-                                        readonly property bool isDesktop: SettingsCtrl.wallpaperPath === modelData.path
-                                        readonly property bool isLock: SettingsCtrl.lockWallpaperPath === modelData.path
+                                    Rectangle {
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        width: 22
+                                        height: 22
+                                        radius: 11
+                                        color: modelData.hex
+                                        border.color: isCurrent
+                                            ? (FinnTheme.dark ? "#FFFFFF" : "#111827")
+                                            : FinnTheme.withAlpha("#000000", 0.18)
+                                        border.width: isCurrent ? 2 : 0.5
 
+                                        // Inner crisp dot when selected (macOS style)
                                         Rectangle {
-                                            width: 152
-                                            height: 92
-                                            radius: 6
-                                            clip: true
-                                            color: FinnTheme.surfaceInput
-                                            border.color: (isDesktop || isLock) ? FinnTheme.accent : win.groupBorder
-                                            border.width: (isDesktop || isLock) ? 1.5 : 0.5
+                                            visible: isCurrent
+                                            anchors.centerIn: parent
+                                            width: 7
+                                            height: 7
+                                            radius: 3.5
+                                            color: "#FFFFFF"
+                                        }
 
-                                            Image {
-                                                anchors.fill: parent
-                                                anchors.margins: 1
-                                                source: modelData.url
-                                                fillMode: Image.PreserveAspectCrop
-                                                asynchronous: true
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                FinnTheme.accent = modelData.hex
+                                                win.showToast("Accent color set to " + modelData.name, "success")
                                             }
+                                        }
+                                    }
+
+                                    Text {
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        text: isCurrent ? modelData.name : ""
+                                        visible: isCurrent
+                                        color: FinnTheme.mute
+                                        font.family: FinnTheme.fontFamily
+                                        font.pixelSize: 9
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ── 3. WALLPAPER (macOS Wallpaper Hero + Galleries) ──
+                Column {
+                    width: parent.width
+                    spacing: 12
+
+                    Text {
+                        x: 4
+                        text: "Wallpaper"
+                        color: FinnTheme.ink
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 13
+                        font.weight: Font.DemiBold
+                    }
+
+                    // macOS Wallpaper top hero: clean 16:10 live preview on left + grouped controls on right
+                    Row {
+                        width: parent.width
+                        spacing: 14
+
+                        // Clean 16:10 live wallpaper preview (no fake clutter)
+                        Rectangle {
+                            width: Math.min(184, Math.round(parent.width * 0.36))
+                            height: Math.round(width * 0.625)
+                            radius: 10
+                            clip: true
+                            color: FinnTheme.dark ? "#0B0E14" : "#E8EEF7"
+                            border.color: FinnTheme.dark
+                                ? FinnTheme.withAlpha("#FFFFFF", 0.16)
+                                : FinnTheme.withAlpha("#000000", 0.14)
+                            border.width: 1
+
+                            Image {
+                                anchors.fill: parent
+                                source: (appearanceCol.previewTarget === "lock" && !SettingsCtrl.lockMatchesDesktop)
+                                    ? FinnTheme.lockWallpaperUrl
+                                    : FinnTheme.wallpaperUrl
+                                fillMode: Image.PreserveAspectCrop
+                                smooth: true
+                                cache: false
+                            }
+
+                            Rectangle {
+                                anchors.fill: parent
+                                color: FinnTheme.dark ? FinnTheme.withAlpha("#090B10", 0.45) : "transparent"
+                            }
+                        }
+
+                        // Right control stack
+                        Column {
+                            width: parent.width - Math.min(184, Math.round(parent.width * 0.36)) - 14
+                            spacing: 8
+
+                            FinnSquircle {
+                                width: parent.width
+                                height: 74
+                                radius: 10
+                                color: win.groupBg
+                                borderColor: win.groupBorder
+                                borderWidth: 0.5
+                                specularRim: false
+
+                                Column {
+                                    anchors.fill: parent
+                                    spacing: 0
+
+                                    // Row 1: Current wallpaper name + target selector
+                                    Item {
+                                        width: parent.width
+                                        height: 37
+
+                                        Text {
+                                            x: 12
+                                            width: parent.width - targetSegRow.implicitWidth - 28
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: appearanceCol.activeWallpaperName
+                                            color: FinnTheme.ink
+                                            font.family: FinnTheme.fontFamily
+                                            font.pixelSize: 12
+                                            font.weight: Font.Medium
+                                            elide: Text.ElideRight
                                         }
 
                                         Row {
-                                            width: parent.width
+                                            id: targetSegRow
+                                            anchors.right: parent.right
+                                            anchors.rightMargin: 8
+                                            anchors.verticalCenter: parent.verticalCenter
                                             spacing: 4
 
                                             FinnButton {
-                                                text: isDesktop ? "Desktop" : "Desktop"
-                                                checked: isDesktop
+                                                text: "Desktop"
+                                                checked: appearanceCol.previewTarget === "desktop"
                                                 implicitHeight: 22
-                                                implicitWidth: 74
-                                                onClicked: SettingsCtrl.applyWallpaper(modelData.path)
+                                                implicitWidth: 58
+                                                onClicked: appearanceCol.previewTarget = "desktop"
                                             }
                                             FinnButton {
                                                 text: "Lock"
-                                                checked: isLock
+                                                checked: appearanceCol.previewTarget === "lock"
                                                 implicitHeight: 22
-                                                implicitWidth: 74
-                                                onClicked: SettingsCtrl.applyLockWallpaper(modelData.path)
+                                                implicitWidth: 44
+                                                onClicked: {
+                                                    if (SettingsCtrl.lockMatchesDesktop) {
+                                                        SettingsCtrl.setLockMatchesDesktop(false)
+                                                    }
+                                                    appearanceCol.previewTarget = "lock"
+                                                }
+                                            }
+                                        }
+
+                                        FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
+                                    }
+
+                                    // Row 2: Show on Lock Screen toggle (mirrors macOS "Show on all Spaces")
+                                    Item {
+                                        width: parent.width
+                                        height: 37
+
+                                        Text {
+                                            x: 12
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: "Show on Lock Screen"
+                                            color: FinnTheme.ink
+                                            font.family: FinnTheme.fontFamily
+                                            font.pixelSize: 12
+                                        }
+
+                                        FinnToggle {
+                                            anchors.right: parent.right
+                                            anchors.rightMargin: 10
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            checked: SettingsCtrl.lockMatchesDesktop
+                                            onToggled: (v) => {
+                                                SettingsCtrl.setLockMatchesDesktop(v)
+                                                if (v) appearanceCol.previewTarget = "desktop"
                                             }
                                         }
                                     }
                                 }
                             }
+
+                            // Pill buttons below card (mirrors macOS "Screen Saver..." / "Clock Appearance...")
+                            Row {
+                                anchors.right: parent.right
+                                spacing: 8
+
+                                FinnButton {
+                                    visible: SettingsCtrl.wallpaperPath.length > 0 || SettingsCtrl.lockWallpaperPath.length > 0
+                                    text: "Reset to Default"
+                                    implicitHeight: 26
+                                    implicitWidth: 112
+                                    onClicked: SettingsCtrl.resetWallpaperToDefault()
+                                }
+
+                                FinnButton {
+                                    text: "Add Photo…"
+                                    implicitHeight: 26
+                                    implicitWidth: 92
+                                    onClicked: appearanceCol.openPhotoPicker("")
+                                }
+                            }
                         }
+                    }
+
+                    // ── Built-in FinnOS Wallpapers Row ──
+                    Column {
+                        width: parent.width
+                        spacing: 8
+                        visible: appearanceCol.systemWallpapers.length > 0
+
+                        Item {
+                            width: parent.width
+                            height: 18
+
+                            Text {
+                                x: 4
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "FinnOS"
+                                color: FinnTheme.ink
+                                font.family: FinnTheme.fontFamily
+                                font.pixelSize: 13
+                                font.weight: Font.DemiBold
+                            }
+
+                            Text {
+                                anchors.right: parent.right
+                                anchors.rightMargin: 4
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: appearanceCol.systemWallpapers.length + (appearanceCol.systemWallpapers.length === 1 ? " wallpaper" : " wallpapers")
+                                color: FinnTheme.mute
+                                font.family: FinnTheme.fontFamily
+                                font.pixelSize: 11
+                            }
+                        }
+
+                        Grid {
+                            width: parent.width
+                            columns: width >= 520 ? 4 : (width >= 340 ? 3 : 2)
+                            columnSpacing: 10
+                            rowSpacing: 10
+                            readonly property real tileW: (width - columnSpacing * (columns - 1)) / columns
+
+                            Repeater {
+                                model: appearanceCol.systemWallpapers
+                                delegate: Column {
+                                    width: parent.tileW
+                                    spacing: 5
+                                    readonly property bool isSel: appearanceCol.activeWallpaperPath === modelData.path
+
+                                    Rectangle {
+                                        width: parent.width
+                                        height: Math.round(parent.width * 0.625)
+                                        radius: 8
+                                        clip: true
+                                        color: FinnTheme.surfaceInput
+                                        border.color: isSel ? FinnTheme.accent : win.groupBorder
+                                        border.width: isSel ? 2.5 : 0.5
+
+                                        Image {
+                                            anchors.fill: parent
+                                            anchors.margins: isSel ? 2 : 0.5
+                                            source: modelData.url
+                                            fillMode: Image.PreserveAspectCrop
+                                            asynchronous: true
+                                            cache: false
+                                        }
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: appearanceCol.applyWallpaperItem(modelData.path)
+                                        }
+                                    }
+
+                                    Text {
+                                        width: parent.width
+                                        horizontalAlignment: Text.AlignHCenter
+                                        text: modelData.name
+                                        color: isSel ? FinnTheme.ink : FinnTheme.mute
+                                        font.family: FinnTheme.fontFamily
+                                        font.pixelSize: 11
+                                        font.weight: isSel ? Font.Medium : Font.Normal
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // ── Your Photos Section (macOS "Your Photos" with Add Photo… tile + Downloads/Pictures) ──
+                    Column {
+                        width: parent.width
+                        spacing: 8
+
+                        Item {
+                            width: parent.width
+                            height: 20
+
+                            Text {
+                                x: 4
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "Your Photos"
+                                color: FinnTheme.ink
+                                font.family: FinnTheme.fontFamily
+                                font.pixelSize: 13
+                                font.weight: Font.DemiBold
+                            }
+
+                            Row {
+                                anchors.right: parent.right
+                                anchors.rightMargin: 4
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 8
+
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: appearanceCol.userPhotos.length + " in Library & Downloads"
+                                    color: FinnTheme.mute
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: 11
+                                }
+
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "Refresh"
+                                    color: FinnTheme.accent
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: 11
+                                    font.weight: Font.Medium
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            SettingsCtrl.refreshWallpapers()
+                                            win.showToast("Refreshed photos from Downloads & Pictures", "info")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Item {
+                            width: parent.width
+                            height: photosGrid.implicitHeight
+
+                            DropArea {
+                                id: wpDropArea
+                                anchors.fill: parent
+                                keys: ["text/uri-list"]
+                                onDropped: (drop) => {
+                                    if (drop.hasUrls && drop.urls.length > 0) {
+                                        SettingsCtrl.importWallpaperFile(drop.urls[0].toString(),
+                                            (appearanceCol.previewTarget === "lock" && !SettingsCtrl.lockMatchesDesktop) ? "lock" : "both")
+                                    }
+                                }
+                            }
+
+                            Grid {
+                                id: photosGrid
+                                width: parent.width
+                                columns: width >= 520 ? 4 : (width >= 340 ? 3 : 2)
+                                columnSpacing: 10
+                                rowSpacing: 10
+                                readonly property real tileW: (width - columnSpacing * (columns - 1)) / columns
+
+                                // Iconic macOS "Add Photo…" first tile
+                                Column {
+                                    width: photosGrid.tileW
+                                    spacing: 5
+
+                                    Rectangle {
+                                        width: parent.width
+                                        height: Math.round(parent.width * 0.625)
+                                        radius: 8
+                                        color: addPhotoMa.containsMouse
+                                            ? FinnTheme.surfaceHover
+                                            : (FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.06) : FinnTheme.withAlpha("#000000", 0.045))
+                                        border.color: wpDropArea.containsDrag
+                                            ? FinnTheme.accent
+                                            : win.groupBorder
+                                        border.width: wpDropArea.containsDrag ? 1.5 : 0.5
+
+                                        Column {
+                                            anchors.centerIn: parent
+                                            spacing: 5
+
+                                            FinnIcon {
+                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                name: "image"
+                                                size: 22
+                                                tint: FinnTheme.mute
+                                            }
+
+                                            Text {
+                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                text: "Add Photo…"
+                                                color: FinnTheme.dim
+                                                font.family: FinnTheme.fontFamily
+                                                font.pixelSize: 11
+                                                font.weight: Font.Medium
+                                            }
+                                        }
+
+                                        MouseArea {
+                                            id: addPhotoMa
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: appearanceCol.openPhotoPicker("")
+                                        }
+                                    }
+
+                                    Text {
+                                        width: parent.width
+                                        horizontalAlignment: Text.AlignHCenter
+                                        text: "Browse…"
+                                        color: FinnTheme.mute
+                                        font.family: FinnTheme.fontFamily
+                                        font.pixelSize: 11
+                                    }
+                                }
+
+                                // User photos from My Wallpapers, ~/Downloads, and ~/Pictures
+                                Repeater {
+                                    model: appearanceCol.userPhotos
+                                    delegate: Column {
+                                        width: photosGrid.tileW
+                                        spacing: 5
+                                        readonly property bool isSel: appearanceCol.activeWallpaperPath === modelData.path
+
+                                        Rectangle {
+                                            width: parent.width
+                                            height: Math.round(parent.width * 0.625)
+                                            radius: 8
+                                            clip: true
+                                            color: FinnTheme.surfaceInput
+                                            border.color: isSel ? FinnTheme.accent : win.groupBorder
+                                            border.width: isSel ? 2.5 : 0.5
+
+                                            Image {
+                                                anchors.fill: parent
+                                                anchors.margins: isSel ? 2 : 0.5
+                                                source: modelData.url
+                                                fillMode: Image.PreserveAspectCrop
+                                                asynchronous: true
+                                                cache: false
+                                            }
+
+                                            // Subtle source pill bottom-left
+                                            Rectangle {
+                                                x: 5
+                                                anchors.bottom: parent.bottom
+                                                anchors.bottomMargin: 5
+                                                height: 15
+                                                width: photoSrcLbl.implicitWidth + 8
+                                                radius: 7.5
+                                                color: FinnTheme.withAlpha("#0B0E14", 0.58)
+                                                Text {
+                                                    id: photoSrcLbl
+                                                    anchors.centerIn: parent
+                                                    text: modelData.sourceLabel
+                                                    color: "#FFFFFF"
+                                                    font.family: FinnTheme.fontFamily
+                                                    font.pixelSize: 8
+                                                }
+                                            }
+
+                                            MouseArea {
+                                                id: photoTileMa
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: appearanceCol.applyWallpaperItem(modelData.path)
+                                            }
+
+                                            // Clean remove button on hover for imported wallpapers
+                                            Rectangle {
+                                                visible: modelData.removable && (photoTileMa.containsMouse || removePhotoMa.containsMouse)
+                                                anchors.top: parent.top
+                                                anchors.right: parent.right
+                                                anchors.margins: 5
+                                                width: 18
+                                                height: 18
+                                                radius: 9
+                                                color: FinnTheme.withAlpha("#0B0E14", 0.72)
+
+                                                FinnIcon {
+                                                    anchors.centerIn: parent
+                                                    name: "x"
+                                                    size: 10
+                                                    tint: FinnTheme.fill
+                                                }
+
+                                                MouseArea {
+                                                    id: removePhotoMa
+                                                    anchors.fill: parent
+                                                    hoverEnabled: true
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: SettingsCtrl.removeCustomWallpaper(modelData.path)
+                                                }
+                                            }
+                                        }
+
+                                        Text {
+                                            width: parent.width
+                                            horizontalAlignment: Text.AlignHCenter
+                                            text: modelData.name
+                                            color: isSel ? FinnTheme.ink : FinnTheme.mute
+                                            font.family: FinnTheme.fontFamily
+                                            font.pixelSize: 11
+                                            font.weight: isSel ? Font.Medium : Font.Normal
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ── 4. CONTRAST ──
+                FinnSquircle {
+                    width: parent.width
+                    height: 36
+                    radius: 10
+                    color: win.groupBg
+                    borderColor: win.groupBorder
+                    borderWidth: 0.5
+                    specularRim: false
+
+                    Text {
+                        x: 14
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "High contrast"
+                        color: FinnTheme.ink
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 12
+                    }
+
+                    FinnToggle {
+                        anchors.right: parent.right
+                        anchors.rightMargin: 10
+                        anchors.verticalCenter: parent.verticalCenter
+                        checked: FinnTheme.highContrast
+                        onToggled: (v) => FinnTheme.highContrast = v
                     }
                 }
             }
@@ -902,7 +1564,7 @@ FinnApplicationWindow {
                 // About-style 2-column bento summary
                 Grid {
                     width: parent.width
-                    columns: win.isMobile ? 1 : 2
+                    columns: (win.isMobile || pageStack.width < 420) ? 1 : 2
                     columnSpacing: 10
                     rowSpacing: 10
                     readonly property real cardW: columns === 1 ? width : (width - 10) / 2
@@ -1368,7 +2030,7 @@ FinnApplicationWindow {
                 // About-style 2-column bento summary
                 Grid {
                     width: parent.width
-                    columns: win.isMobile ? 1 : 2
+                    columns: (win.isMobile || pageStack.width < 420) ? 1 : 2
                     columnSpacing: 10
                     rowSpacing: 10
                     readonly property real cardW: columns === 1 ? width : (width - 10) / 2
@@ -1762,7 +2424,7 @@ FinnApplicationWindow {
             }
 
             // ================================================================
-            // 8. USERS & ACCOUNTS PAGE (Sound-style grouped rows & forms)
+            // 8. USERS & ACCOUNTS PAGE (Profile hero + PFP picker + accounts)
             // ================================================================
             Column {
                 id: usersCol
@@ -1773,8 +2435,244 @@ FinnApplicationWindow {
                 property bool showAddForm: false
                 property string passwdTarget: ""
                 property string deleteTarget: ""
+                property string newAvatarColor: "blue"
 
-                // Accounts grouped list
+                readonly property var currentAccount: {
+                    var list = SettingsCtrl.systemUsers
+                    if (list && list.length > 0) {
+                        for (var i = 0; i < list.length; ++i) {
+                            if (list[i].isCurrent) return list[i]
+                        }
+                        return list[0]
+                    }
+                    return {
+                        username: SettingsCtrl.currentUser,
+                        displayName: SettingsCtrl.currentUser,
+                        homeDir: "",
+                        isCurrent: true,
+                        isAdmin: false,
+                        avatarColor: FinnTheme.avatarColor
+                    }
+                }
+
+                function avatarColorFor(username) {
+                    var list = SettingsCtrl.systemUsers
+                    if (list) {
+                        for (var i = 0; i < list.length; ++i) {
+                            if (list[i].username === username) {
+                                return list[i].isCurrent ? FinnTheme.avatarColor : (list[i].avatarColor || "blue")
+                            }
+                        }
+                    }
+                    return FinnTheme.avatarColor
+                }
+
+                function displayNameFor(username) {
+                    var list = SettingsCtrl.systemUsers
+                    if (list) {
+                        for (var i = 0; i < list.length; ++i) {
+                            if (list[i].username === username) return list[i].displayName
+                        }
+                    }
+                    return username
+                }
+
+                // 1) Current User Profile Hero + Live PFP Swatch Picker
+                FinnSquircle {
+                    width: parent.width
+                    height: profileHeroCol.implicitHeight
+                    radius: 6
+                    color: win.groupBg
+                    borderColor: win.groupBorder
+                    borderWidth: 0.5
+                    specularRim: false
+
+                    Column {
+                        id: profileHeroCol
+                        width: parent.width
+                        spacing: 0
+
+                        // Profile header
+                        Item {
+                            width: parent.width
+                            height: 84
+
+                            Row {
+                                anchors.left: parent.left
+                                anchors.leftMargin: 14
+                                anchors.right: heroPwBtn.left
+                                anchors.rightMargin: 12
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 14
+
+                                FinnAvatar {
+                                    width: 56
+                                    height: 56
+                                    colorId: FinnTheme.avatarColor
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+
+                                Column {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: 3
+                                    width: Math.max(40, parent.width - 70)
+
+                                    Row {
+                                        spacing: 6
+                                        width: parent.width
+
+                                        Text {
+                                            text: usersCol.currentAccount.displayName
+                                            color: FinnTheme.ink
+                                            font.family: FinnTheme.fontFamily
+                                            font.pixelSize: 16
+                                            font.weight: Font.Medium
+                                            elide: Text.ElideRight
+                                            width: Math.min(implicitWidth, parent.width - rolePill.width - 6)
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
+
+                                        Rectangle {
+                                            id: rolePill
+                                            width: rolePillTxt.implicitWidth + 12
+                                            height: 18
+                                            radius: 9
+                                            color: usersCol.currentAccount.isAdmin
+                                                ? FinnTheme.withAlpha(FinnTheme.accent, 0.14)
+                                                : FinnTheme.surfaceInput
+                                            anchors.verticalCenter: parent.verticalCenter
+
+                                            Text {
+                                                id: rolePillTxt
+                                                anchors.centerIn: parent
+                                                text: usersCol.currentAccount.isAdmin ? "Admin" : "Standard"
+                                                color: usersCol.currentAccount.isAdmin ? FinnTheme.accent : FinnTheme.dim
+                                                font.family: FinnTheme.fontFamily
+                                                font.pixelSize: 10
+                                                font.weight: Font.Medium
+                                            }
+                                        }
+                                    }
+
+                                    Text {
+                                        text: "@" + usersCol.currentAccount.username +
+                                              (usersCol.currentAccount.homeDir && usersCol.currentAccount.homeDir.length > 0
+                                                  ? " · " + usersCol.currentAccount.homeDir
+                                                  : "")
+                                        color: FinnTheme.mute
+                                        font.family: FinnTheme.fontFamily
+                                        font.pixelSize: 11
+                                        font.weight: Font.Normal
+                                        elide: Text.ElideRight
+                                        width: parent.width
+                                    }
+                                }
+                            }
+
+                            FinnButton {
+                                id: heroPwBtn
+                                anchors.right: parent.right
+                                anchors.rightMargin: 12
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "Change password"
+                                implicitHeight: 26
+                                implicitWidth: 112
+                                enabled: !SettingsCtrl.userActionBusy
+                                onClicked: {
+                                    usersCol.showAddForm = false
+                                    usersCol.deleteTarget = ""
+                                    var target = usersCol.currentAccount.username
+                                    usersCol.passwdTarget = (usersCol.passwdTarget === target) ? "" : target
+                                    pwNewInput.text = ""
+                                    pwAdminInput.text = ""
+                                }
+                            }
+
+                            FinnDivider {
+                                anchors.bottom: parent.bottom
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                            }
+                        }
+
+                        // Live Profile Picture color variant picker
+                        Item {
+                            width: parent.width
+                            height: 44
+
+                            Column {
+                                anchors.left: parent.left
+                                anchors.leftMargin: 12
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 1
+
+                                Text {
+                                    text: "Profile picture"
+                                    color: FinnTheme.ink
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: 12
+                                    font.weight: Font.Normal
+                                }
+
+                                Text {
+                                    text: "Shown on lock screen, Home menu, and sidebar"
+                                    color: FinnTheme.mute
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: 10
+                                    font.weight: Font.Normal
+                                }
+                            }
+
+                            Row {
+                                anchors.right: parent.right
+                                anchors.rightMargin: 10
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 4
+
+                                Repeater {
+                                    model: FinnTheme.avatarPresets
+                                    delegate: Item {
+                                        width: 26
+                                        height: 26
+                                        readonly property bool selected: FinnTheme.avatarColor === modelData.id
+
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            radius: width / 2
+                                            color: "transparent"
+                                            border.width: parent.selected ? 1.5 : (swMa.containsMouse ? 1.0 : 0)
+                                            border.color: parent.selected ? FinnTheme.ink : FinnTheme.hair
+                                        }
+
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            width: parent.selected ? 18 : 20
+                                            height: width
+                                            radius: width / 2
+                                            gradient: Gradient {
+                                                GradientStop { position: 0.0; color: modelData.topColor }
+                                                GradientStop { position: 1.0; color: modelData.bottomColor }
+                                            }
+                                        }
+
+                                        MouseArea {
+                                            id: swMa
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                FinnTheme.setAvatarColor(modelData.id)
+                                                SettingsCtrl.refreshUsers()
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 2) All Accounts grouped list
                 FinnSquircle {
                     width: parent.width
                     height: userListCol.implicitHeight
@@ -1791,21 +2689,44 @@ FinnApplicationWindow {
 
                         Item {
                             width: parent.width
-                            height: 32
+                            height: 36
 
-                            Text {
-                                x: 10
+                            Row {
+                                x: 12
                                 anchors.verticalCenter: parent.verticalCenter
-                                text: "Accounts"
-                                color: FinnTheme.ink
-                                font.family: FinnTheme.fontFamily
-                                font.pixelSize: 12
-                                font.weight: Font.Normal
+                                spacing: 6
+
+                                Text {
+                                    text: "All accounts"
+                                    color: FinnTheme.ink
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+
+                                Rectangle {
+                                    width: Math.max(18, countTxt.implicitWidth + 10)
+                                    height: 16
+                                    radius: 8
+                                    color: FinnTheme.surfaceInput
+                                    anchors.verticalCenter: parent.verticalCenter
+
+                                    Text {
+                                        id: countTxt
+                                        anchors.centerIn: parent
+                                        text: SettingsCtrl.systemUsers.length
+                                        color: FinnTheme.mute
+                                        font.family: FinnTheme.fontFamily
+                                        font.pixelSize: 10
+                                        font.weight: Font.Medium
+                                    }
+                                }
                             }
 
                             Row {
                                 anchors.right: parent.right
-                                anchors.rightMargin: 7
+                                anchors.rightMargin: 8
                                 anchors.verticalCenter: parent.verticalCenter
                                 spacing: 4
 
@@ -1840,59 +2761,117 @@ FinnApplicationWindow {
                             model: SettingsCtrl.systemUsers
                             delegate: Item {
                                 width: userListCol.width
-                                height: 42
+                                height: 52
+
+                                FinnSquircle {
+                                    readonly property bool isLastUser: index === SettingsCtrl.systemUsers.length - 1
+                                    visible: rowMa.containsMouse
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 0.5
+                                    anchors.rightMargin: 0.5
+                                    anchors.bottomMargin: isLastUser ? 0.5 : 0
+                                    radius: 0
+                                    bottomLeftRadius: isLastUser ? 5.5 : 0
+                                    bottomRightRadius: isLastUser ? 5.5 : 0
+                                    borderWidth: 0
+                                    specularRim: false
+                                    color: FinnTheme.surfaceHover
+                                }
+
+                                MouseArea {
+                                    id: rowMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    acceptedButtons: Qt.NoButton
+                                }
 
                                 Row {
-                                    x: 10
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: 12
+                                    anchors.right: rowActions.left
+                                    anchors.rightMargin: 10
                                     anchors.verticalCenter: parent.verticalCenter
-                                    spacing: 8
+                                    spacing: 10
 
-                                    Rectangle {
-                                        width: 24
-                                        height: 24
-                                        radius: 12
-                                        color: modelData.isCurrent ? FinnTheme.accent : FinnTheme.surfaceInput
-                                        border.color: win.groupBorder
-                                        border.width: modelData.isCurrent ? 0 : 0.5
+                                    FinnAvatar {
+                                        width: 34
+                                        height: 34
+                                        colorId: modelData.isCurrent ? FinnTheme.avatarColor : (modelData.avatarColor || "blue")
                                         anchors.verticalCenter: parent.verticalCenter
-
-                                        Text {
-                                            anchors.centerIn: parent
-                                            text: (modelData.displayName.length > 0 ? modelData.displayName : modelData.username).charAt(0).toUpperCase()
-                                            color: modelData.isCurrent ? "#FFFFFF" : FinnTheme.ink
-                                            font.family: FinnTheme.fontFamily
-                                            font.pixelSize: 11
-                                            font.weight: Font.Normal
-                                        }
                                     }
 
                                     Column {
                                         anchors.verticalCenter: parent.verticalCenter
-                                        spacing: 1
+                                        spacing: 2
+                                        width: Math.max(40, parent.width - 44)
 
-                                        Text {
-                                            text: modelData.displayName
-                                            color: FinnTheme.ink
-                                            font.family: FinnTheme.fontFamily
-                                            font.pixelSize: 12
-                                            font.weight: Font.Normal
+                                        Row {
+                                            spacing: 5
+
+                                            Text {
+                                                text: modelData.displayName
+                                                color: FinnTheme.ink
+                                                font.family: FinnTheme.fontFamily
+                                                font.pixelSize: 13
+                                                font.weight: Font.Normal
+                                                anchors.verticalCenter: parent.verticalCenter
+                                            }
+
+                                            Rectangle {
+                                                visible: modelData.isCurrent
+                                                width: youTxt.implicitWidth + 10
+                                                height: 16
+                                                radius: 8
+                                                color: FinnTheme.withAlpha(FinnTheme.accent, 0.14)
+                                                anchors.verticalCenter: parent.verticalCenter
+
+                                                Text {
+                                                    id: youTxt
+                                                    anchors.centerIn: parent
+                                                    text: "You"
+                                                    color: FinnTheme.accent
+                                                    font.family: FinnTheme.fontFamily
+                                                    font.pixelSize: 10
+                                                    font.weight: Font.Medium
+                                                }
+                                            }
+
+                                            Rectangle {
+                                                width: acctRoleTxt.implicitWidth + 10
+                                                height: 16
+                                                radius: 8
+                                                color: FinnTheme.surfaceInput
+                                                anchors.verticalCenter: parent.verticalCenter
+
+                                                Text {
+                                                    id: acctRoleTxt
+                                                    anchors.centerIn: parent
+                                                    text: modelData.isAdmin ? "Admin" : "Standard"
+                                                    color: FinnTheme.dim
+                                                    font.family: FinnTheme.fontFamily
+                                                    font.pixelSize: 10
+                                                    font.weight: Font.Normal
+                                                }
+                                            }
                                         }
 
                                         Text {
                                             text: "@" + modelData.username +
-                                                  (modelData.isCurrent ? " · Current" : "") +
-                                                  (modelData.isAdmin ? " · Admin" : " · Standard")
+                                                  (modelData.homeDir && modelData.homeDir.length > 0 ? " · " + modelData.homeDir : "")
                                             color: FinnTheme.mute
                                             font.family: FinnTheme.fontFamily
                                             font.pixelSize: 11
                                             font.weight: Font.Normal
+                                            elide: Text.ElideRight
+                                            width: parent.width
                                         }
                                     }
                                 }
 
                                 Row {
+                                    id: rowActions
                                     anchors.right: parent.right
-                                    anchors.rightMargin: 7
+                                    anchors.rightMargin: 8
                                     anchors.verticalCenter: parent.verticalCenter
                                     spacing: 4
 
@@ -1935,7 +2914,7 @@ FinnApplicationWindow {
                     }
                 }
 
-                // Inline Add User grouped form
+                // 3) Inline Add User grouped form (with live PFP preview + color picker)
                 FinnSquircle {
                     visible: usersCol.showAddForm
                     width: parent.width
@@ -1954,17 +2933,90 @@ FinnApplicationWindow {
                         Item {
                             width: parent.width
                             height: 32
-                            Text { x: 10; anchors.verticalCenter: parent.verticalCenter; text: "New user"; color: FinnTheme.mute; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
+                            Text { x: 12; anchors.verticalCenter: parent.verticalCenter; text: "New user"; color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Medium }
+                            FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
+                        }
+
+                        // Avatar preview + color picker for new user
+                        Item {
+                            width: parent.width
+                            height: 54
+
+                            Row {
+                                x: 12
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 10
+
+                                FinnAvatar {
+                                    width: 36
+                                    height: 36
+                                    colorId: usersCol.newAvatarColor
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+
+                                Text {
+                                    text: "Profile picture"
+                                    color: FinnTheme.ink
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: 12
+                                    font.weight: Font.Normal
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                            }
+
+                            Row {
+                                anchors.right: parent.right
+                                anchors.rightMargin: 10
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 4
+
+                                Repeater {
+                                    model: FinnTheme.avatarPresets
+                                    delegate: Item {
+                                        width: 22
+                                        height: 22
+                                        readonly property bool selected: usersCol.newAvatarColor === modelData.id
+
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            radius: width / 2
+                                            color: "transparent"
+                                            border.width: parent.selected ? 1.5 : (newSwMa.containsMouse ? 1.0 : 0)
+                                            border.color: parent.selected ? FinnTheme.ink : FinnTheme.hair
+                                        }
+
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            width: parent.selected ? 14 : 16
+                                            height: width
+                                            radius: width / 2
+                                            gradient: Gradient {
+                                                GradientStop { position: 0.0; color: modelData.topColor }
+                                                GradientStop { position: 1.0; color: modelData.bottomColor }
+                                            }
+                                        }
+
+                                        MouseArea {
+                                            id: newSwMa
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: usersCol.newAvatarColor = modelData.id
+                                        }
+                                    }
+                                }
+                            }
+
                             FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
                         }
 
                         Item {
                             width: parent.width
                             height: 32
-                            Text { x: 10; anchors.verticalCenter: parent.verticalCenter; text: "Full name"; color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
+                            Text { x: 12; anchors.verticalCenter: parent.verticalCenter; text: "Full name"; color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
                             TextInput {
                                 id: addFullName
-                                anchors.right: parent.right; anchors.rightMargin: 10
+                                anchors.right: parent.right; anchors.rightMargin: 12
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: Math.min(260, parent.width * 0.55)
                                 horizontalAlignment: TextInput.AlignRight
@@ -1977,10 +3029,10 @@ FinnApplicationWindow {
                         Item {
                             width: parent.width
                             height: 32
-                            Text { x: 10; anchors.verticalCenter: parent.verticalCenter; text: "Username"; color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
+                            Text { x: 12; anchors.verticalCenter: parent.verticalCenter; text: "Username"; color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
                             TextInput {
                                 id: addUsername
-                                anchors.right: parent.right; anchors.rightMargin: 10
+                                anchors.right: parent.right; anchors.rightMargin: 12
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: Math.min(260, parent.width * 0.55)
                                 horizontalAlignment: TextInput.AlignRight
@@ -1993,16 +3045,16 @@ FinnApplicationWindow {
                         Item {
                             width: parent.width
                             height: 32
-                            Text { x: 10; anchors.verticalCenter: parent.verticalCenter; text: "Password"; color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
+                            Text { x: 12; anchors.verticalCenter: parent.verticalCenter; text: "Password"; color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
                             TextInput {
                                 id: addPassword
-                                anchors.right: parent.right; anchors.rightMargin: 10
+                                anchors.right: parent.right; anchors.rightMargin: 12
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: Math.min(260, parent.width * 0.55)
                                 horizontalAlignment: TextInput.AlignRight
                                 echoMode: TextInput.Password
                                 color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; clip: true
-                                Text { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: "Enter password"; color: FinnTheme.mute; font: parent.font; visible: parent.text.length === 0 }
+                                Text { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: addIsAdmin.checked ? "Required for administrator" : "Optional (no password)"; color: FinnTheme.mute; font: parent.font; visible: parent.text.length === 0 }
                             }
                             FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
                         }
@@ -2010,10 +3062,10 @@ FinnApplicationWindow {
                         Item {
                             width: parent.width
                             height: 32
-                            Text { x: 10; anchors.verticalCenter: parent.verticalCenter; text: "Administrator"; color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
+                            Text { x: 12; anchors.verticalCenter: parent.verticalCenter; text: "Administrator"; color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
                             FinnToggle {
                                 id: addIsAdmin
-                                anchors.right: parent.right; anchors.rightMargin: 7; anchors.verticalCenter: parent.verticalCenter
+                                anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
                                 checked: false
                             }
                             FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
@@ -2023,10 +3075,10 @@ FinnApplicationWindow {
                             visible: SettingsCtrl.sudoPasswordRequired
                             width: parent.width
                             height: 32
-                            Text { x: 10; anchors.verticalCenter: parent.verticalCenter; text: "Admin password"; color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
+                            Text { x: 12; anchors.verticalCenter: parent.verticalCenter; text: "Admin password"; color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
                             TextInput {
                                 id: addAdminPw
-                                anchors.right: parent.right; anchors.rightMargin: 10
+                                anchors.right: parent.right; anchors.rightMargin: 12
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: Math.min(260, parent.width * 0.55)
                                 horizontalAlignment: TextInput.AlignRight
@@ -2039,9 +3091,9 @@ FinnApplicationWindow {
 
                         Item {
                             width: parent.width
-                            height: 32
+                            height: 36
                             Row {
-                                anchors.right: parent.right; anchors.rightMargin: 7; anchors.verticalCenter: parent.verticalCenter
+                                anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
                                 spacing: 4
                                 FinnButton {
                                     text: "Cancel"
@@ -2054,8 +3106,13 @@ FinnApplicationWindow {
                                     implicitHeight: 22; implicitWidth: 68
                                     enabled: !SettingsCtrl.userActionBusy
                                     onClicked: {
-                                        SettingsCtrl.createUser(addFullName.text, addUsername.text, addPassword.text, addIsAdmin.checked, addAdminPw.text)
+                                        if (addIsAdmin.checked && addPassword.text.length === 0) {
+                                            SettingsCtrl.createUser(addFullName.text, addUsername.text, addPassword.text, addIsAdmin.checked, addAdminPw.text, usersCol.newAvatarColor)
+                                            return
+                                        }
+                                        SettingsCtrl.createUser(addFullName.text, addUsername.text, addPassword.text, addIsAdmin.checked, addAdminPw.text, usersCol.newAvatarColor)
                                         addFullName.text = ""; addUsername.text = ""; addPassword.text = ""; addAdminPw.text = ""
+                                        usersCol.newAvatarColor = "blue"
                                         usersCol.showAddForm = false
                                     }
                                 }
@@ -2064,7 +3121,7 @@ FinnApplicationWindow {
                     }
                 }
 
-                // Inline Change Password grouped form
+                // 4) Inline Change Password grouped form
                 FinnSquircle {
                     visible: usersCol.passwdTarget.length > 0
                     width: parent.width
@@ -2081,17 +3138,35 @@ FinnApplicationWindow {
                         spacing: 0
 
                         Item {
-                            width: parent.width; height: 32
-                            Text { x: 10; anchors.verticalCenter: parent.verticalCenter; text: "Change password for @" + usersCol.passwdTarget; color: FinnTheme.mute; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
+                            width: parent.width; height: 38
+                            Row {
+                                x: 12
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 8
+                                FinnAvatar {
+                                    width: 22
+                                    height: 22
+                                    colorId: usersCol.avatarColorFor(usersCol.passwdTarget)
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                                Text {
+                                    text: "Change password for " + usersCol.displayNameFor(usersCol.passwdTarget) + " (@" + usersCol.passwdTarget + ")"
+                                    color: FinnTheme.ink
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                            }
                             FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
                         }
 
                         Item {
                             width: parent.width; height: 32
-                            Text { x: 10; anchors.verticalCenter: parent.verticalCenter; text: "New password"; color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
+                            Text { x: 12; anchors.verticalCenter: parent.verticalCenter; text: "New password"; color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
                             TextInput {
                                 id: pwNewInput
-                                anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter
+                                anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter
                                 width: Math.min(260, parent.width * 0.55); horizontalAlignment: TextInput.AlignRight
                                 echoMode: TextInput.Password; color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; clip: true
                                 Text { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: "Enter new password"; color: FinnTheme.mute; font: parent.font; visible: parent.text.length === 0 }
@@ -2102,10 +3177,10 @@ FinnApplicationWindow {
                         Item {
                             visible: SettingsCtrl.sudoPasswordRequired
                             width: parent.width; height: 32
-                            Text { x: 10; anchors.verticalCenter: parent.verticalCenter; text: "Admin password"; color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
+                            Text { x: 12; anchors.verticalCenter: parent.verticalCenter; text: "Admin password"; color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
                             TextInput {
                                 id: pwAdminInput
-                                anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter
+                                anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter
                                 width: Math.min(260, parent.width * 0.55); horizontalAlignment: TextInput.AlignRight
                                 echoMode: TextInput.Password; color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; clip: true
                                 Text { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: "Required to authorize"; color: FinnTheme.mute; font: parent.font; visible: parent.text.length === 0 }
@@ -2114,9 +3189,9 @@ FinnApplicationWindow {
                         }
 
                         Item {
-                            width: parent.width; height: 32
+                            width: parent.width; height: 36
                             Row {
-                                anchors.right: parent.right; anchors.rightMargin: 7; anchors.verticalCenter: parent.verticalCenter
+                                anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
                                 spacing: 4
                                 FinnButton { text: "Cancel"; implicitHeight: 22; implicitWidth: 56; onClicked: usersCol.passwdTarget = "" }
                                 FinnButton {
@@ -2132,7 +3207,7 @@ FinnApplicationWindow {
                     }
                 }
 
-                // Inline Remove User confirmation
+                // 5) Inline Remove User confirmation
                 FinnSquircle {
                     visible: usersCol.deleteTarget.length > 0
                     width: parent.width
@@ -2149,18 +3224,36 @@ FinnApplicationWindow {
                         spacing: 0
 
                         Item {
-                            width: parent.width; height: 32
-                            Text { x: 10; anchors.verticalCenter: parent.verticalCenter; text: "Remove @" + usersCol.deleteTarget + " and home directory?"; color: FinnTheme.danger; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
+                            width: parent.width; height: 38
+                            Row {
+                                x: 12
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 8
+                                FinnAvatar {
+                                    width: 22
+                                    height: 22
+                                    colorId: usersCol.avatarColorFor(usersCol.deleteTarget)
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                                Text {
+                                    text: "Remove " + usersCol.displayNameFor(usersCol.deleteTarget) + " (@" + usersCol.deleteTarget + ") and home directory?"
+                                    color: FinnTheme.danger
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                            }
                             FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
                         }
 
                         Item {
                             visible: SettingsCtrl.sudoPasswordRequired
                             width: parent.width; height: 32
-                            Text { x: 10; anchors.verticalCenter: parent.verticalCenter; text: "Admin password"; color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
+                            Text { x: 12; anchors.verticalCenter: parent.verticalCenter; text: "Admin password"; color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
                             TextInput {
                                 id: delAdminInput
-                                anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter
+                                anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter
                                 width: Math.min(260, parent.width * 0.55); horizontalAlignment: TextInput.AlignRight
                                 echoMode: TextInput.Password; color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; clip: true
                                 Text { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: "Required to authorize"; color: FinnTheme.mute; font: parent.font; visible: parent.text.length === 0 }
@@ -2169,9 +3262,9 @@ FinnApplicationWindow {
                         }
 
                         Item {
-                            width: parent.width; height: 32
+                            width: parent.width; height: 36
                             Row {
-                                anchors.right: parent.right; anchors.rightMargin: 7; anchors.verticalCenter: parent.verticalCenter
+                                anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
                                 spacing: 4
                                 FinnButton { text: "Cancel"; implicitHeight: 22; implicitWidth: 56; onClicked: usersCol.deleteTarget = "" }
                                 FinnButton {
@@ -2233,7 +3326,19 @@ FinnApplicationWindow {
                                 anchors.right: parent.right; anchors.rightMargin: 7; anchors.verticalCenter: parent.verticalCenter
                                 spacing: 8
                                 Text { text: SettingsCtrl.updateStatus; color: FinnTheme.mute; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal; anchors.verticalCenter: parent.verticalCenter }
-                                FinnButton { text: "Open"; implicitHeight: 22; implicitWidth: 50; onClicked: win.activeNavId = "updates" }
+                                FinnButton { text: "Open"; implicitHeight: 22; implicitWidth: 50; onClicked: win.openEmbeddedUpdates() }
+                            }
+                            FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
+                        }
+
+                        Item {
+                            width: parent.width; height: 32
+                            Text { x: 10; anchors.verticalCenter: parent.verticalCenter; text: "Language & Keyboard"; color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
+                            Row {
+                                anchors.right: parent.right; anchors.rightMargin: 7; anchors.verticalCenter: parent.verticalCenter
+                                spacing: 8
+                                Text { text: SettingsCtrl.keyboardLayoutLabel; color: FinnTheme.mute; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal; anchors.verticalCenter: parent.verticalCenter }
+                                FinnButton { text: "Open"; implicitHeight: 22; implicitWidth: 50; onClicked: win.activeNavId = "language" }
                             }
                             FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
                         }
@@ -2305,26 +3410,51 @@ FinnApplicationWindow {
             }
 
             // ================================================================
-            // 10. SOFTWARE UPDATE PAGE
+            // 10. LANGUAGE & KEYBOARD PAGE
             // ================================================================
             Column {
-                id: updatesCol
-                visible: win.activeNavId === "updates"
+                id: languageCol
+                visible: win.activeNavId === "language" || win.activeNavId === "keyboard"
                 width: parent.width
-                spacing: 10
+                spacing: 12
 
-                FinnHeroCard {
-                    width: parent.width
-                    title: SettingsCtrl.osName + " " + SettingsCtrl.osVersion
-                    subtitle: SettingsCtrl.updateStatus
-                    actionText: SettingsCtrl.updateChecking ? "Checking..." : "Check now"
-                    tvMode: win.isTv
-                    onActionClicked: SettingsCtrl.checkForUpdates()
+                property string langFilter: ""
+                property string kbFilter: ""
+                readonly property var filteredLanguages: {
+                    var src = SettingsCtrl.availableLanguages || []
+                    var q = langFilter
+                    if (q.length === 0) return src
+                    var out = []
+                    for (var i = 0; i < src.length; ++i) {
+                        var it = src[i]
+                        if (it.name.toLowerCase().indexOf(q) >= 0 ||
+                            it.nativeName.toLowerCase().indexOf(q) >= 0 ||
+                            it.code.toLowerCase().indexOf(q) >= 0) {
+                            out.push(it)
+                        }
+                    }
+                    return out
+                }
+                readonly property var filteredKeyboardLayouts: {
+                    var src = SettingsCtrl.availableKeyboardLayouts || []
+                    var q = kbFilter
+                    if (q.length === 0) return src
+                    var out = []
+                    for (var i = 0; i < src.length; ++i) {
+                        var it = src[i]
+                        if (it.name.toLowerCase().indexOf(q) >= 0 ||
+                            it.sample.toLowerCase().indexOf(q) >= 0 ||
+                            it.code.toLowerCase().indexOf(q) >= 0) {
+                            out.push(it)
+                        }
+                    }
+                    return out
                 }
 
+                // Current Language & Keyboard summary group
                 FinnSquircle {
                     width: parent.width
-                    height: updGroupCol.implicitHeight
+                    height: langSummaryCol.implicitHeight
                     radius: 6
                     color: win.groupBg
                     borderColor: win.groupBorder
@@ -2332,106 +3462,417 @@ FinnApplicationWindow {
                     specularRim: false
 
                     Column {
-                        id: updGroupCol
+                        id: langSummaryCol
                         width: parent.width
                         spacing: 0
 
                         Item {
                             width: parent.width; height: 32
-                            Text { x: 10; anchors.verticalCenter: parent.verticalCenter; text: "Channel"; color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
-                            Text { anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter; text: SettingsCtrl.updateChannel; color: FinnTheme.mute; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
+                            Text { x: 10; anchors.verticalCenter: parent.verticalCenter; text: "System language"; color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
+                            Text { anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter; text: SettingsCtrl.systemLanguageLabel + " (" + SettingsCtrl.systemLocale + ")"; color: FinnTheme.mute; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
                             FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
                         }
 
                         Item {
                             width: parent.width; height: 32
-                            Text { x: 10; anchors.verticalCenter: parent.verticalCenter; text: "Signing key"; color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
-                            Text {
-                                anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter
-                                text: SettingsCtrl.updateKeyProvisioned ? "Provisioned" : "Not provisioned (local build)"
-                                color: FinnTheme.mute; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal
-                            }
-                            FinnDivider {
-                                visible: SettingsCtrl.updateDetail.length > 0 || SettingsCtrl.updateAvailable
-                                anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right
-                            }
+                            Text { x: 10; anchors.verticalCenter: parent.verticalCenter; text: "Keyboard layout"; color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
+                            Text { anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter; text: SettingsCtrl.keyboardLayoutLabel + " (" + SettingsCtrl.keyboardLayout + ")"; color: FinnTheme.mute; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
+                        }
+                    }
+                }
+
+                // ---- System Language Picker ----
+                Item {
+                    width: parent.width
+                    height: 26
+
+                    Text {
+                        anchors.left: parent.left
+                        anchors.right: langSearchField.left
+                        anchors.rightMargin: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "Language"
+                        color: FinnTheme.dim
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 12
+                        font.weight: Font.Normal
+                        elide: Text.ElideRight
+                    }
+
+                    FinnSearchField {
+                        id: langSearchField
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.min(170, Math.max(120, Math.floor(parent.width * 0.45)))
+                        height: 26
+                        fontSize: 11
+                        glassStyle: false
+                        placeholderText: "Filter languages"
+                        onTextEdited: (t) => languageCol.langFilter = t.trim().toLowerCase()
+                    }
+                }
+
+                FinnSquircle {
+                    width: parent.width
+                    height: Math.min(200, Math.max(35, langListCol.implicitHeight + 1))
+                    radius: 6
+                    color: win.groupBg
+                    borderColor: win.groupBorder
+                    borderWidth: 0.5
+                    specularRim: false
+
+                    Flickable {
+                        anchors.fill: parent
+                        anchors.margins: 0.5
+                        contentHeight: langListCol.implicitHeight
+                        clip: true
+                        boundsBehavior: Flickable.DragOverBounds
+
+                        Text {
+                            visible: languageCol.filteredLanguages.length === 0
+                            anchors.centerIn: parent
+                            text: "No matching languages"
+                            color: FinnTheme.mute
+                            font.family: FinnTheme.fontFamily
+                            font.pixelSize: 12
                         }
 
-                        Item {
-                            visible: SettingsCtrl.updateDetail.length > 0
+                        Column {
+                            id: langListCol
                             width: parent.width
-                            height: Math.max(32, updDetailTxt.implicitHeight + 14)
+                            spacing: 0
 
-                            Text {
-                                id: updDetailTxt
-                                anchors.left: parent.left; anchors.leftMargin: 10
-                                anchors.right: parent.right; anchors.rightMargin: 10
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: SettingsCtrl.updateDetail
-                                color: FinnTheme.mute
-                                font.family: FinnTheme.fontFamily
-                                font.pixelSize: 11
-                                font.weight: Font.Normal
-                                wrapMode: Text.WordWrap
-                            }
+                            Repeater {
+                                model: languageCol.filteredLanguages
+                                delegate: Item {
+                                    readonly property bool isCurrent: SettingsCtrl.systemLocale.toLowerCase() === modelData.code.toLowerCase()
+                                    readonly property bool isFirst: index === 0
+                                    readonly property bool isLast: index === languageCol.filteredLanguages.length - 1
+                                    width: langListCol.width
+                                    height: 34
 
-                            FinnDivider {
-                                visible: SettingsCtrl.updateAvailable
-                                anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right
-                            }
-                        }
+                                    FinnSquircle {
+                                        visible: isCurrent || langRowMa.containsMouse
+                                        anchors.fill: parent
+                                        radius: 0
+                                        topLeftRadius: isFirst ? 5.5 : 0
+                                        topRightRadius: isFirst ? 5.5 : 0
+                                        bottomLeftRadius: isLast ? 5.5 : 0
+                                        bottomRightRadius: isLast ? 5.5 : 0
+                                        borderWidth: 0
+                                        specularRim: false
+                                        color: isCurrent
+                                            ? FinnTheme.tileOn
+                                            : FinnTheme.surfaceHover
+                                    }
 
-                        Item {
-                            id: updInstallRow
-                            visible: SettingsCtrl.updateAvailable
-                            width: parent.width; height: 32
+                                    Row {
+                                        anchors.left: parent.left; anchors.leftMargin: 10
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        spacing: 8
 
-                            Text {
-                                x: 10; anchors.verticalCenter: parent.verticalCenter
-                                text: "FinnOS " + SettingsCtrl.availableVersion + " ready"
-                                color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal
-                            }
+                                        Text {
+                                            text: modelData.name
+                                            color: isCurrent ? FinnTheme.accent : FinnTheme.ink
+                                            font.family: FinnTheme.fontFamily
+                                            font.pixelSize: 12
+                                            font.weight: isCurrent ? Font.Medium : Font.Normal
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
 
-                            FinnButton {
-                                anchors.right: parent.right; anchors.rightMargin: 7; anchors.verticalCenter: parent.verticalCenter
-                                text: SettingsCtrl.updateApplying ? "Installing..." : "Install"
-                                variant: "primary"
-                                implicitHeight: 22; implicitWidth: 68
-                                enabled: !SettingsCtrl.updateApplying
-                                onClicked: {
-                                    if (SettingsCtrl.sudoPasswordRequired && updAdminPw.text.length === 0) {
-                                        updumsg.visible = true
-                                    } else {
-                                        updumsg.visible = false
-                                        SettingsCtrl.applyUpdate(updAdminPw.text)
-                                        updAdminPw.text = ""
+                                        Text {
+                                            text: modelData.nativeName
+                                            color: FinnTheme.mute
+                                            font.family: FinnTheme.fontFamily
+                                            font.pixelSize: 11
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
+                                    }
+
+                                    Row {
+                                        anchors.right: parent.right; anchors.rightMargin: 10
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        spacing: 8
+
+                                        Text {
+                                            text: modelData.code
+                                            color: FinnTheme.mute
+                                            font.family: FinnTheme.fontMono
+                                            font.pixelSize: 10
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
+
+                                        Rectangle {
+                                            visible: isCurrent
+                                            width: 8; height: 8; radius: 4
+                                            color: FinnTheme.accent
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        id: langRowMa
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: SettingsCtrl.setSystemLanguage(modelData.code)
+                                    }
+
+                                    FinnDivider {
+                                        visible: !isLast
+                                        anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right
                                     }
                                 }
                             }
                         }
+                    }
+                }
+
+                // ---- Keyboard Layout Picker ----
+                Item {
+                    width: parent.width
+                    height: 26
+
+                    Text {
+                        anchors.left: parent.left
+                        anchors.right: kbSearchField.left
+                        anchors.rightMargin: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "Keyboard layout"
+                        color: FinnTheme.dim
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 12
+                        font.weight: Font.Normal
+                        elide: Text.ElideRight
+                    }
+
+                    FinnSearchField {
+                        id: kbSearchField
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.min(170, Math.max(120, Math.floor(parent.width * 0.45)))
+                        height: 26
+                        fontSize: 11
+                        glassStyle: false
+                        placeholderText: "Filter layouts"
+                        onTextEdited: (t) => languageCol.kbFilter = t.trim().toLowerCase()
+                    }
+                }
+
+                FinnSquircle {
+                    width: parent.width
+                    height: Math.min(200, Math.max(35, kbListCol.implicitHeight + 1))
+                    radius: 6
+                    color: win.groupBg
+                    borderColor: win.groupBorder
+                    borderWidth: 0.5
+                    specularRim: false
+
+                    Flickable {
+                        anchors.fill: parent
+                        anchors.margins: 0.5
+                        contentHeight: kbListCol.implicitHeight
+                        clip: true
+                        boundsBehavior: Flickable.DragOverBounds
+
+                        Text {
+                            visible: languageCol.filteredKeyboardLayouts.length === 0
+                            anchors.centerIn: parent
+                            text: "No matching layouts"
+                            color: FinnTheme.mute
+                            font.family: FinnTheme.fontFamily
+                            font.pixelSize: 12
+                        }
+
+                        Column {
+                            id: kbListCol
+                            width: parent.width
+                            spacing: 0
+
+                            Repeater {
+                                model: languageCol.filteredKeyboardLayouts
+                                delegate: Item {
+                                    readonly property bool isCurrent: SettingsCtrl.keyboardLayout === modelData.code
+                                    readonly property bool isFirst: index === 0
+                                    readonly property bool isLast: index === languageCol.filteredKeyboardLayouts.length - 1
+                                    width: kbListCol.width
+                                    height: 34
+
+                                    FinnSquircle {
+                                        visible: isCurrent || kbRowMa.containsMouse
+                                        anchors.fill: parent
+                                        radius: 0
+                                        topLeftRadius: isFirst ? 5.5 : 0
+                                        topRightRadius: isFirst ? 5.5 : 0
+                                        bottomLeftRadius: isLast ? 5.5 : 0
+                                        bottomRightRadius: isLast ? 5.5 : 0
+                                        borderWidth: 0
+                                        specularRim: false
+                                        color: isCurrent
+                                            ? FinnTheme.tileOn
+                                            : FinnTheme.surfaceHover
+                                    }
+
+                                    Row {
+                                        anchors.left: parent.left; anchors.leftMargin: 10
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        spacing: 8
+
+                                        Text {
+                                            text: modelData.name
+                                            color: isCurrent ? FinnTheme.accent : FinnTheme.ink
+                                            font.family: FinnTheme.fontFamily
+                                            font.pixelSize: 12
+                                            font.weight: isCurrent ? Font.Medium : Font.Normal
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
+
+                                        Text {
+                                            text: modelData.sample
+                                            color: FinnTheme.mute
+                                            font.family: FinnTheme.fontFamily
+                                            font.pixelSize: 11
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
+                                    }
+
+                                    Row {
+                                        anchors.right: parent.right; anchors.rightMargin: 10
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        spacing: 8
+
+                                        Text {
+                                            text: modelData.code.toUpperCase()
+                                            color: FinnTheme.mute
+                                            font.family: FinnTheme.fontMono
+                                            font.pixelSize: 10
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
+
+                                        Rectangle {
+                                            visible: isCurrent
+                                            width: 8; height: 8; radius: 4
+                                            color: FinnTheme.accent
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        id: kbRowMa
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: SettingsCtrl.setKeyboardLayout(modelData.code, SettingsCtrl.keyboardVariant)
+                                    }
+
+                                    FinnDivider {
+                                        visible: !isLast
+                                        anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ---- Layout Variant & Live Typing Test ----
+                FinnSquircle {
+                    width: parent.width
+                    height: kbVariantCol.implicitHeight
+                    radius: 6
+                    color: win.groupBg
+                    borderColor: win.groupBorder
+                    borderWidth: 0.5
+                    specularRim: false
+
+                    Column {
+                        id: kbVariantCol
+                        width: parent.width
+                        spacing: 0
 
                         Item {
-                            visible: SettingsCtrl.updateAvailable && SettingsCtrl.sudoPasswordRequired
-                            width: parent.width; height: 32
-                            Text { x: 10; anchors.verticalCenter: parent.verticalCenter; text: "Admin password"; color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
-                            TextInput {
-                                id: updAdminPw
-                                anchors.right: parent.right; anchors.rightMargin: 10
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: Math.min(260, parent.width * 0.55)
-                                horizontalAlignment: TextInput.AlignRight
-                                echoMode: TextInput.Password
-                                color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; clip: true
-                                Text { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: "Required to install"; color: FinnTheme.mute; font: parent.font; visible: parent.text.length === 0 }
+                            width: parent.width
+                            height: variantFlow.implicitHeight + 16
+
+                            Text {
+                                id: varLbl
+                                x: 10
+                                y: 9
+                                text: "Variant"
+                                color: FinnTheme.ink
+                                font.family: FinnTheme.fontFamily
+                                font.pixelSize: 12
                             }
+
+                            Flow {
+                                id: variantFlow
+                                anchors.left: parent.left; anchors.leftMargin: 74
+                                anchors.right: parent.right; anchors.rightMargin: 10
+                                anchors.top: parent.top; anchors.topMargin: 6
+                                spacing: 6
+
+                                Repeater {
+                                    model: SettingsCtrl.availableKeyboardVariants
+                                    delegate: FinnButton {
+                                        text: modelData.name
+                                        checked: SettingsCtrl.keyboardVariant === modelData.code
+                                        implicitHeight: 22
+                                        onClicked: SettingsCtrl.setKeyboardLayout(SettingsCtrl.keyboardLayout, modelData.code)
+                                    }
+                                }
+                            }
+
                             FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
                         }
 
                         Item {
-                            id: updumsg
-                            visible: false
-                            width: parent.width; height: 32
-                            Text { x: 10; anchors.verticalCenter: parent.verticalCenter; text: "Enter your administrator password above to install"; color: FinnTheme.mute; font.family: FinnTheme.fontFamily; font.pixelSize: 11; font.weight: Font.Normal }
+                            width: parent.width
+                            height: 40
+
+                            Text {
+                                x: 10
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "Type to test"
+                                color: FinnTheme.ink
+                                font.family: FinnTheme.fontFamily
+                                font.pixelSize: 12
+                            }
+
+                            FinnSquircle {
+                                anchors.left: parent.left; anchors.leftMargin: 96
+                                anchors.right: parent.right; anchors.rightMargin: 10
+                                anchors.verticalCenter: parent.verticalCenter
+                                height: 26
+                                radius: 6
+                                color: FinnTheme.surfaceInput
+                                borderColor: kbTestInput.activeFocus ? FinnTheme.accent : win.groupBorder
+                                borderWidth: kbTestInput.activeFocus ? 1.2 : 0.5
+                                specularRim: false
+
+                                Text {
+                                    visible: kbTestInput.text.length === 0
+                                    anchors.left: parent.left; anchors.leftMargin: 8
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "Test keyboard layout"
+                                    color: FinnTheme.mute
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: 11
+                                }
+
+                                TextInput {
+                                    id: kbTestInput
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 8
+                                    anchors.rightMargin: 8
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    color: FinnTheme.ink
+                                    selectionColor: FinnTheme.accent
+                                    selectedTextColor: FinnTheme.fill
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: 12
+                                    clip: true
+                                }
+                            }
                         }
                     }
                 }
@@ -2482,6 +3923,274 @@ FinnApplicationWindow {
                                 FinnDivider {
                                     visible: index < SettingsCtrl.compatRuntimes.length - 1
                                     anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ========================================================================
+    // NATIVE QML PHOTO PICKER SHEET (Wayland-safe, zero QWidget dependency)
+    // ========================================================================
+    Rectangle {
+        id: photoPickerBackdrop
+        visible: opacity > 0.01
+        opacity: appearanceCol.photoPickerOpen ? 1.0 : 0.0
+        Behavior on opacity {
+            enabled: !FinnTheme.reducedMotion
+            NumberAnimation {
+                duration: appearanceCol.photoPickerOpen ? FinnTheme.motionScrimIn : FinnTheme.motionScrimOut
+                easing.type: appearanceCol.photoPickerOpen ? Easing.OutCubic : Easing.InCubic
+            }
+        }
+        anchors.fill: parent
+        z: 500
+        color: FinnTheme.withAlpha("#000000", 0.45)
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: appearanceCol.photoPickerOpen = false
+        }
+
+        FinnSquircle {
+            anchors.centerIn: parent
+            width: Math.min(parent.width - 40, 560)
+            height: Math.min(parent.height - 40, 410)
+            radius: FinnTheme.radiusLg
+            color: FinnTheme.tile
+            borderColor: FinnTheme.hair
+            borderWidth: 1
+            specularRim: false
+            scale: appearanceCol.photoPickerOpen ? 1.0 : 0.97
+            Behavior on scale {
+                enabled: !FinnTheme.reducedMotion
+                NumberAnimation {
+                    duration: appearanceCol.photoPickerOpen ? FinnTheme.motionSurfaceOpen : FinnTheme.motionSurfaceClose
+                    easing.type: appearanceCol.photoPickerOpen ? Easing.OutCubic : Easing.InCubic
+                }
+            }
+
+            MouseArea { anchors.fill: parent } // absorb clicks inside modal
+
+            Column {
+                anchors.fill: parent
+                spacing: 0
+
+                // Header bar
+                Item {
+                    width: parent.width
+                    height: 44
+
+                    Row {
+                        x: 14
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 8
+
+                        FinnIconButton {
+                            iconName: "arrow-up"
+                            buttonSize: 28
+                            iconSize: 14
+                            radius: FinnTheme.radiusSm
+                            onClicked: appearanceCol.navigatePhotoPicker(SettingsCtrl.parentDirOf(appearanceCol.photoPickerDir))
+                        }
+
+                        Column {
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 1
+                            Text {
+                                text: "Choose Wallpaper Photo"
+                                color: FinnTheme.ink
+                                font.family: FinnTheme.fontFamily
+                                font.pixelSize: 13
+                                font.weight: Font.DemiBold
+                            }
+                            Text {
+                                text: appearanceCol.photoPickerDir
+                                color: FinnTheme.mute
+                                font.family: FinnTheme.fontMono
+                                font.pixelSize: 10
+                                elide: Text.ElideMiddle
+                                width: 320
+                            }
+                        }
+                    }
+
+                    FinnButton {
+                        anchors.right: parent.right
+                        anchors.rightMargin: 12
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "Cancel"
+                        implicitWidth: 62
+                        implicitHeight: 24
+                        onClicked: appearanceCol.photoPickerOpen = false
+                    }
+
+                    FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
+                }
+
+                // Body: Places sidebar + Photo thumbnail grid
+                Row {
+                    width: parent.width
+                    height: parent.height - 44
+
+                    // Left Places sidebar
+                    Rectangle {
+                        width: 136
+                        height: parent.height
+                        color: FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.03) : FinnTheme.withAlpha("#000000", 0.025)
+
+                        Column {
+                            anchors.fill: parent
+                            anchors.margins: 8
+                            spacing: 4
+
+                            Repeater {
+                                model: appearanceCol.photoPickerOpen ? SettingsCtrl.photoPickerPlaces() : []
+                                delegate: Rectangle {
+                                    width: parent.width
+                                    height: 30
+                                    radius: 6
+                                    readonly property bool isHere: appearanceCol.photoPickerDir === modelData.path
+                                    color: isHere
+                                        ? FinnTheme.accent
+                                        : (placeMa.containsMouse ? FinnTheme.surfaceHover : "transparent")
+
+                                    Row {
+                                        x: 8
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        spacing: 7
+
+                                        FinnIcon {
+                                            name: modelData.icon
+                                            size: 14
+                                            tint: isHere ? "#FFFFFF" : FinnTheme.dim
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
+
+                                        Text {
+                                            text: modelData.label
+                                            color: isHere ? "#FFFFFF" : FinnTheme.ink
+                                            font.family: FinnTheme.fontFamily
+                                            font.pixelSize: 11
+                                            font.weight: isHere ? Font.Medium : Font.Normal
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        id: placeMa
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: appearanceCol.navigatePhotoPicker(modelData.path)
+                                    }
+                                }
+                            }
+                        }
+
+                        FinnDivider {
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            width: 1
+                        }
+                    }
+
+                    // Right Grid of folders and image thumbnails
+                    Flickable {
+                        width: parent.width - 136
+                        height: parent.height
+                        contentWidth: width
+                        contentHeight: pickerGrid.implicitHeight + 24
+                        clip: true
+
+                        Text {
+                            visible: appearanceCol.photoPickerEntries.length === 0
+                            anchors.centerIn: parent
+                            text: "No photos or folders here"
+                            color: FinnTheme.mute
+                            font.family: FinnTheme.fontFamily
+                            font.pixelSize: 12
+                        }
+
+                        Grid {
+                            id: pickerGrid
+                            x: 12
+                            y: 12
+                            width: parent.width - 24
+                            columns: 3
+                            columnSpacing: 10
+                            rowSpacing: 10
+                            readonly property real cellW: (width - 20) / 3
+
+                            Repeater {
+                                model: appearanceCol.photoPickerEntries
+                                delegate: Column {
+                                    width: pickerGrid.cellW
+                                    spacing: 4
+
+                                    Rectangle {
+                                        width: parent.width
+                                        height: Math.round(parent.width * 0.68)
+                                        radius: 7
+                                        clip: true
+                                        color: cellMa.containsMouse
+                                            ? FinnTheme.surfaceHover
+                                            : (FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.06) : FinnTheme.withAlpha("#000000", 0.04))
+                                        border.color: cellMa.containsMouse ? FinnTheme.accent : win.groupBorder
+                                        border.width: cellMa.containsMouse ? 1.5 : 0.5
+
+                                        // Folder icon when isDir
+                                        FinnIcon {
+                                            visible: modelData.isDir
+                                            anchors.centerIn: parent
+                                            name: "folder"
+                                            size: 28
+                                            tint: FinnTheme.accent
+                                        }
+
+                                        // Photo thumbnail when image file
+                                        Image {
+                                            visible: !modelData.isDir
+                                            anchors.fill: parent
+                                            anchors.margins: 1
+                                            source: modelData.url
+                                            fillMode: Image.PreserveAspectCrop
+                                            asynchronous: true
+                                            cache: false
+                                        }
+
+                                        MouseArea {
+                                            id: cellMa
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                if (modelData.isDir) {
+                                                    appearanceCol.navigatePhotoPicker(modelData.path)
+                                                } else {
+                                                    var tgt = (appearanceCol.previewTarget === "lock" && !SettingsCtrl.lockMatchesDesktop)
+                                                        ? "lock" : "both"
+                                                    if (SettingsCtrl.importWallpaperFile(modelData.path, tgt)) {
+                                                        appearanceCol.photoPickerOpen = false
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Text {
+                                        width: parent.width
+                                        horizontalAlignment: Text.AlignHCenter
+                                        text: modelData.name
+                                        color: FinnTheme.ink
+                                        font.family: FinnTheme.fontFamily
+                                        font.pixelSize: 10
+                                        elide: Text.ElideMiddle
+                                    }
                                 }
                             }
                         }

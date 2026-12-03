@@ -5,7 +5,7 @@ Rectangle {
     property string text: ""
     property string tone: "neutral" // neutral | accent | success | warning | danger
 
-    implicitWidth: lbl.implicitWidth + 14
+    implicitWidth: lbl.implicitWidth + 16
     implicitHeight: 20
     radius: FinnTheme.radiusSm
 
@@ -21,7 +21,7 @@ Rectangle {
         if (tone === "success") return FinnTheme.withAlpha(FinnTheme.success, 0.28)
         if (tone === "warning") return FinnTheme.withAlpha(FinnTheme.warning, 0.28)
         if (tone === "danger") return FinnTheme.withAlpha(FinnTheme.danger, 0.28)
-        return FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.08) : "#0D000000"
+        return FinnTheme.hairSoft
     }
     border.width: 0.5
 

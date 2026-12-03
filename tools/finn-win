@@ -111,6 +111,13 @@ WIN11_REG = """Windows Registry Editor Version 5.00
 
 [HKEY_CURRENT_USER\\Software\\Wine\\Drivers]
 "Graphics"="wayland,x11"
+
+[HKEY_CURRENT_USER\\Software\\Wine\\X11 Driver]
+"Decorated"="N"
+"Managed"="Y"
+
+[HKEY_CURRENT_USER\\Software\\Wine\\Wayland Driver]
+"Decorated"="N"
 """
 
 
@@ -277,6 +284,187 @@ def _wrap_cmd(rt: Dict[str, object], cmd: List[str]) -> List[str]:
     return cmd
 
 
+def _read_finn_display_settings() -> tuple[float, bool]:
+    """Read FinnOS effective display scale and dark mode from settings + QT_SCALE_FACTOR."""
+    scale = 1.0
+    dark = False
+    qsf = os.environ.get("QT_SCALE_FACTOR", "").strip()
+    if qsf:
+        try:
+            v = float(qsf)
+            if 0.5 <= v <= 4.0:
+                scale = v
+        except ValueError:
+            pass
+    for path in ("/etc/finn/settings", os.path.expanduser("~/.config/finn/settings")):
+        if not os.path.isfile(path):
+            continue
+        try:
+            for line in Path(path).read_text(encoding="utf-8", errors="ignore").splitlines():
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                k = k.strip()
+                v = v.strip()
+                if k == "dark":
+                    dark = v in ("1", "true", "yes")
+                elif k == "scale":
+                    try:
+                        sv = float(v)
+                        if 0.5 <= sv <= 4.0 and abs(sv - 1.0) > 0.01:
+                            scale = sv
+                    except ValueError:
+                        pass
+        except OSError:
+            pass
+    return scale, dark
+
+
+def _sync_wine_dpi_and_theme(rt: Dict[str, object], env: Dict[str, str]) -> None:
+    """Keep Wine DPI (LogPixels) and light/dark theme aligned with FinnOS."""
+    prefix = str(rt["prefix"])
+    if not os.path.isfile(os.path.join(prefix, "system.reg")):
+        return
+    scale, dark = _read_finn_display_settings()
+    dpi = max(72, min(384, int(round(96.0 * scale))))
+    light_flag = 0 if dark else 1
+    stamp_val = f"dpi={dpi};light={light_flag};decorated=0\n"
+    stamp_path = os.path.join(prefix, ".finn-dpi-theme")
+    try:
+        if os.path.isfile(stamp_path) and Path(stamp_path).read_text(encoding="utf-8") == stamp_val:
+            return
+    except OSError:
+        pass
+
+    if dark:
+        win_bg = "23 27 36"
+        win_fg = "245 247 250"
+        btn_bg = "28 33 45"
+        border_c = "42 49 64"
+        accent_c = "10 132 255"
+        dim_fg = "148 157 174"
+    else:
+        win_bg = "255 255 255"
+        win_fg = "15 20 26"
+        btn_bg = "244 246 250"
+        border_c = "229 231 235"
+        accent_c = "0 123 255"
+        dim_fg = "134 142 155"
+
+    reg_content = f"""Windows Registry Editor Version 5.00
+
+[HKEY_CURRENT_USER\\Control Panel\\Desktop]
+"LogPixels"=dword:{dpi:08x}
+
+[HKEY_CURRENT_USER\\Software\\Wine\\Fonts]
+"LogPixels"=dword:{dpi:08x}
+
+[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Hardware Profiles\\Current\\Software\\Fonts]
+"LogPixels"=dword:{dpi:08x}
+
+[HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize]
+"AppsUseLightTheme"=dword:{light_flag:08x}
+"SystemUsesLightTheme"=dword:{light_flag:08x}
+
+[HKEY_CURRENT_USER\\Software\\Wine\\X11 Driver]
+"Decorated"="N"
+"Managed"="Y"
+
+[HKEY_CURRENT_USER\\Software\\Wine\\Wayland Driver]
+"Decorated"="N"
+
+[HKEY_CURRENT_USER\\Control Panel\\Colors]
+"ActiveBorder"="{border_c}"
+"ActiveTitle"="{btn_bg}"
+"AppWorkSpace"="{btn_bg}"
+"Background"="{btn_bg}"
+"ButtonFace"="{btn_bg}"
+"ButtonText"="{win_fg}"
+"GrayText"="{dim_fg}"
+"Hilight"="{accent_c}"
+"HilightText"="255 255 255"
+"HotTrackingColor"="{accent_c}"
+"InactiveBorder"="{border_c}"
+"Menu"="{win_bg}"
+"MenuBar"="{btn_bg}"
+"MenuHilight"="{accent_c}"
+"MenuText"="{win_fg}"
+"Scrollbar"="{btn_bg}"
+"TitleText"="{win_fg}"
+"Window"="{win_bg}"
+"WindowFrame"="{border_c}"
+"WindowText"="{win_fg}"
+"""
+    reg_path = os.path.join(prefix, ".finn-dpi-theme.reg")
+    try:
+        Path(reg_path).write_text(reg_content, encoding="utf-8")
+        init_env = dict(env)
+        prev_ovr = init_env.get("WINEDLLOVERRIDES", "")
+        init_env["WINEDLLOVERRIDES"] = f"{prev_ovr};mscoree,mshtml=" if prev_ovr else "mscoree,mshtml="
+        subprocess.run(_wrap_cmd(rt, [str(rt["selected_bin"]), "regedit", "/S", reg_path]),
+                       env=init_env, check=False, timeout=15)
+        Path(stamp_path).write_text(stamp_val, encoding="utf-8")
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    finally:
+        try:
+            os.remove(reg_path)
+        except OSError:
+            pass
+
+
+def _sync_wine_user_dirs(prefix: str) -> None:
+    """Link Wine profile shell folders (Downloads, Desktop, etc.) to $HOME XDG folders."""
+    home = os.path.expanduser("~")
+    if not home or not os.path.isdir(home):
+        return
+    folders = ("Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos")
+    for name in folders:
+        try:
+            os.makedirs(os.path.join(home, name), exist_ok=True)
+        except OSError:
+            pass
+
+    users_root = os.path.join(prefix, "drive_c", "users")
+    if not os.path.isdir(users_root):
+        return
+    try:
+        user_entries = os.listdir(users_root)
+    except OSError:
+        return
+    for entry in user_entries:
+        if entry.lower() == "public":
+            continue
+        user_dir = os.path.join(users_root, entry)
+        if not os.path.isdir(user_dir) or os.path.islink(user_dir):
+            continue
+        for name in folders:
+            host_dir = os.path.join(home, name)
+            wine_dir = os.path.join(user_dir, name)
+            try:
+                if os.path.islink(wine_dir):
+                    if os.readlink(wine_dir) == host_dir:
+                        continue
+                    os.unlink(wine_dir)
+                elif os.path.isdir(wine_dir):
+                    # Preserve any files previously downloaded inside the prefix.
+                    for item in os.listdir(wine_dir):
+                        src = os.path.join(wine_dir, item)
+                        dst = os.path.join(host_dir, item)
+                        if not os.path.exists(dst):
+                            shutil.move(src, dst)
+                    if not os.listdir(wine_dir):
+                        os.rmdir(wine_dir)
+                    else:
+                        continue
+                elif os.path.exists(wine_dir):
+                    continue
+                os.symlink(host_dir, wine_dir)
+            except OSError:
+                pass
+
+
 def init_prefix(rt: Dict[str, object], force: bool = False) -> int:
     if not rt["ready"]:
         print(
@@ -289,6 +477,8 @@ def init_prefix(rt: Dict[str, object], force: bool = False) -> int:
     prefix = str(rt["prefix"])
     stamp = os.path.join(prefix, ".finn-win11-ready")
     if not force and os.path.isfile(stamp) and os.path.isfile(os.path.join(prefix, "system.reg")):
+        _sync_wine_user_dirs(prefix)
+        _sync_wine_dpi_and_theme(rt, _build_env(rt))
         return 0
 
     os.makedirs(prefix, exist_ok=True)
@@ -341,6 +531,8 @@ def init_prefix(rt: Dict[str, object], force: bool = False) -> int:
         _install_dll_dir(str(rt["vkd3d_path"]), sys32)
 
     Path(stamp).write_text("win11\n", encoding="utf-8")
+    _sync_wine_user_dirs(prefix)
+    _sync_wine_dpi_and_theme(rt, env)
     return 0
 
 

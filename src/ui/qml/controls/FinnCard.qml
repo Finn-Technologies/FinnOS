@@ -8,18 +8,17 @@ Item {
     property bool selected: false
     property bool tvFocusMode: false
     property color fillColor: selected ? FinnTheme.tileOn : FinnTheme.tile
-    property color borderColor: selected ? FinnTheme.accent : (FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.08) : "#0E000000")
+    property color borderColor: selected ? FinnTheme.accent : FinnTheme.hairSoft
     property real borderWidth: selected ? 1.4 : 0.5
     default property alias contentData: body.data
 
     signal clicked()
 
     activeFocusOnTab: clickable
-    focus: clickable
 
     FinnSpring {
         id: scaleSpring
-        preset: "bouncy"
+        preset: "snappy"
     }
     Component.onCompleted: scaleSpring.snap(1.0)
 
@@ -38,8 +37,8 @@ Item {
             : (mouseArea.containsMouse && root.clickable
                 ? Qt.tint(root.fillColor, FinnTheme.surfaceHover)
                 : root.fillColor)
-        borderColor: root.activeFocus ? FinnTheme.accent : root.borderColor
-        borderWidth: root.activeFocus ? (root.tvFocusMode ? 3.0 : 1.8) : root.borderWidth
+        borderColor: root.borderColor
+        borderWidth: root.borderWidth
         radius: root.radius
         specularRim: false
         shadow: root.tvFocusMode && root.activeFocus
@@ -68,7 +67,7 @@ Item {
             scaleSpring.target = 0.97
         }
         onReleased: {
-            scaleSpring.preset = "bouncy"
+            scaleSpring.preset = "snappy"
             scaleSpring.target = (root.tvFocusMode && root.activeFocus) ? 1.05 : 1.0
         }
         onCanceled: {

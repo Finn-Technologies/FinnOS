@@ -176,8 +176,9 @@ if [ "$REPAIR_ONLY" != 1 ]; then
         printf 'finn:%s\n' "$PW" | chpasswd
         passwd -l root
     fi
-    printf 'finn ALL=(ALL:ALL) ALL\n' > /etc/sudoers.d/finn
-    chmod 0440 /etc/sudoers.d/finn
+    rm -f /etc/sudoers.d/wheel /etc/sudoers.d/finn
+    printf '%%wheel ALL=(ALL:ALL) ALL\n' > /etc/sudoers.d/10-wheel
+    chmod 0440 /etc/sudoers.d/10-wheel
     if [ ! -f /var/lib/finn/oobe_complete ]; then
         printf 'finn ALL=(root) NOPASSWD: /usr/local/libexec/finn-oobe-apply\n' > /etc/sudoers.d/finn-oobe
         chmod 0440 /etc/sudoers.d/finn-oobe
@@ -203,6 +204,29 @@ if [ "$REPAIR_ONLY" != 1 ]; then
     systemctl enable getty@tty2.service 2>/dev/null ||
         echo "WARN: getty@tty2 could not be enabled; there is no rescue console"
 
+    step "homebrew"
+    get /etc/profile.d/homebrew.sh base/airootfs/etc/profile.d/homebrew.sh
+    chmod 0644 /etc/profile.d/homebrew.sh 2>/dev/null || true
+    BREW_OWNER="finn:finn"
+    if [ "$REINSTALL" = 1 ] && [ -f /var/lib/finn/primary_user ]; then
+        BREW_PRIMARY="$(tr -d '[:space:]' < /var/lib/finn/primary_user 2>/dev/null || true)"
+        if [ -n "$BREW_PRIMARY" ] && id -u "$BREW_PRIMARY" >/dev/null 2>&1; then
+            BREW_OWNER="$BREW_PRIMARY:$(id -gn "$BREW_PRIMARY" 2>/dev/null || printf '%s' "$BREW_PRIMARY")"
+        fi
+    fi
+    BREW_HELPER=""
+    if [ -x "$SRC/scripts/install-homebrew.sh" ]; then
+        BREW_HELPER="$SRC/scripts/install-homebrew.sh"
+    elif [ -x /opt/finnos/scripts/install-homebrew.sh ]; then
+        BREW_HELPER="/opt/finnos/scripts/install-homebrew.sh"
+    fi
+    if [ -n "$BREW_HELPER" ] && [ "${FINN_SKIP_HOMEBREW:-0}" != "1" ]; then
+        BREW_ARGS=(--owner "$BREW_OWNER" --arch "$CHROOT_ARCH")
+        [ "$OFFLINE" = 1 ] && BREW_ARGS+=(--offline)
+        "$BREW_HELPER" "${BREW_ARGS[@]}" ||
+            echo "WARN: Homebrew setup skipped (offline or unavailable)"
+    fi
+
     step "Fixel Display fonts"
     mkdir -p /usr/share/fonts/OTF
     for f in FixelDisplay-Regular FixelDisplay-Medium FixelDisplay-SemiBold FixelDisplay-Bold; do
@@ -214,7 +238,7 @@ if [ "$REPAIR_ONLY" != 1 ]; then
     step "the payload: wallpaper, icons, registry"
     mkdir -p /usr/share/finn/wallpaper /usr/share/finn/icons /var/lib/finn /usr/local/bin /etc/ld.so.conf.d
     get /usr/share/finn/wallpaper/default.webp assets/wallpaper/default.webp
-    get /usr/share/finn/wallpaper/setup.webp assets/wallpaper/setup.webp
+    rm -f /usr/share/finn/wallpaper/setup.webp
     get /usr/share/finn/apps.registry assets/apps.registry
     printf 'settings\nfiles\nterminal\nnotes\nstore\nviewer\nmonitor\ncalculator\narchive\ncapture\nflourish\n' > /var/lib/finn/installed
     printf '/usr/local/lib\n' > /etc/ld.so.conf.d/finn.conf
@@ -226,7 +250,7 @@ if [ "$REPAIR_ONLY" != 1 ]; then
         done
     else
         for icon in arc avatar battery bluetooth boot-mark chevron-right cursor \
-                    display edit-01 expand folder home-09 info internet minus-sign \
+                    display edit-01 expand collapse folder home-09 info internet minus-sign \
                     moon oobe-hi paint-brush power refresh search-01 settings-02 \
                     sidebar-toggle sun-01 sun-03 view-open-windows volume-02 \
                     wifi-02 x; do
