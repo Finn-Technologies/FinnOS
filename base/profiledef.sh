@@ -53,4 +53,7 @@ file_permissions=(
   ["/opt/finnos/vm/finn-install.sh"]="0:0:755"
   ["/opt/finnos/vm/finn-chroot.sh"]="0:0:755"
   ["/opt/finnos/base/mkfinniso"]="0:0:755"
+  ["/opt/finnos/base/setup.sh"]="0:0:755"
+  ["/opt/finnos/scripts/install-homebrew.sh"]="0:0:755"
+  ["/opt/finnos/ota/install-trust-key"]="0:0:755"
 )
