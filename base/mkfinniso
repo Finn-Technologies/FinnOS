@@ -423,6 +423,7 @@ fi
 
 OUT="${OUT:-$ROOT/finnos-$ARCH.iso}"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/mkfinniso.XXXXXX")"
+chmod 0755 "$WORK"
 trap 'chmod -R u+rwX "$WORK" 2>/dev/null || true; rm -rf "$WORK" 2>/dev/null || true' EXIT
 
 # The sources are part of the medium: the installer copies them onto the
@@ -592,6 +593,7 @@ build_native() {
 
   local profile="$WORK/profile"
   mkdir -p "$profile"
+  chmod 0755 "$profile"
   cp "$HERE/profiledef.sh" "$PKGS" "$profile/"
   cp "$HERE/pacman.conf" "$profile/pacman.conf"
   if [ -n "${FINN_REPO_URL:-}" ]; then

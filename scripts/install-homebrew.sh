@@ -247,6 +247,27 @@ if [ "$OFFLINE" = 0 ] && [ "$SKIP_RUBY" = 0 ] &&
         fi
         if [ -n "$RUN_USER" ]; then
             chown -R "$RUN_USER" "$BREW_PREFIX" "$BREW_TMP_HOME" "$BREW_TMP_CACHE"
+            # Ensure parent directories under --dest (e.g. mktemp -d 0700 workdir)
+            # are traversable by RUN_USER; otherwise bootstrap inside WORK_TMP
+            # and copy the portable-ruby vendor tree back into BREW_REPO.
+            BOOTSTRAP_PREFIX="$BREW_PREFIX"
+            USING_TMP_PREFIX=0
+            if [ "$DEST" != "/" ]; then
+                can_exec=0
+                if command -v runuser >/dev/null 2>&1; then
+                    runuser -u "$RUN_USER" -- test -x "$BREW_PREFIX/bin/brew" && can_exec=1 || true
+                else
+                    su -s /bin/bash "$RUN_USER" -c "test -x '$BREW_PREFIX/bin/brew'" && can_exec=1 || true
+                fi
+                if [ "$can_exec" = 0 ]; then
+                    BOOTSTRAP_PREFIX="$WORK_TMP/prefix"
+                    mkdir -p "$BOOTSTRAP_PREFIX/bin"
+                    cp -a "$BREW_REPO" "$BOOTSTRAP_PREFIX/Homebrew"
+                    ln -sf ../Homebrew/bin/brew "$BOOTSTRAP_PREFIX/bin/brew"
+                    chown -R "$RUN_USER" "$BOOTSTRAP_PREFIX"
+                    USING_TMP_PREFIX=1
+                fi
+            fi
             if command -v runuser >/dev/null 2>&1; then
                 runuser -u "$RUN_USER" -- env \
                     HOME="$BREW_TMP_HOME" \
@@ -254,11 +275,18 @@ if [ "$OFFLINE" = 0 ] && [ "$SKIP_RUBY" = 0 ] &&
                     HOMEBREW_NO_ANALYTICS=1 \
                     HOMEBREW_NO_AUTO_UPDATE=1 \
                     HOMEBREW_NO_ENV_HINTS=1 \
-                    "$BREW_PREFIX/bin/brew" config >/dev/null || bootstrap_rc=$?
+                    "$BOOTSTRAP_PREFIX/bin/brew" config >/dev/null || bootstrap_rc=$?
             else
                 su -s /bin/bash "$RUN_USER" -c \
-                    "HOME='$BREW_TMP_HOME' HOMEBREW_CACHE='$BREW_TMP_CACHE' HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ENV_HINTS=1 '$BREW_PREFIX/bin/brew' config >/dev/null" \
+                    "HOME='$BREW_TMP_HOME' HOMEBREW_CACHE='$BREW_TMP_CACHE' HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ENV_HINTS=1 '$BOOTSTRAP_PREFIX/bin/brew' config >/dev/null" \
                     || bootstrap_rc=$?
+            fi
+            if [ "$bootstrap_rc" -eq 0 ] && [ "$USING_TMP_PREFIX" = 1 ] &&
+               [ -d "$BOOTSTRAP_PREFIX/Homebrew/Library/Homebrew/vendor/portable-ruby" ]; then
+                mkdir -p "$BREW_REPO/Library/Homebrew/vendor"
+                rm -rf "$BREW_REPO/Library/Homebrew/vendor/portable-ruby"
+                cp -a "$BOOTSTRAP_PREFIX/Homebrew/Library/Homebrew/vendor/portable-ruby" \
+                    "$BREW_REPO/Library/Homebrew/vendor/portable-ruby"
             fi
         else
             warn "no unprivileged user available to bootstrap portable-ruby as root"
