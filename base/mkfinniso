@@ -493,6 +493,12 @@ stage_live_recovery() {
     make -C "$src_copy" -j"$(nproc 2>/dev/null || echo 2)" \
       CMAKE_FLAGS="-DCMAKE_BUILD_TYPE=Release -DQT_NO_PRIVATE_MODULE_WARNING=ON -DFINN_STRICT_WARNINGS=OFF"
     make -C "$src_copy" install DESTDIR="$dest"
+    if command -v strip >/dev/null 2>&1; then
+      find "$dest/usr/local/bin" "$dest/usr/local/lib" "$dest/usr/lib/qt6/plugins" \
+        -type f 2>/dev/null | while IFS= read -r f; do
+          strip --strip-unneeded "$f" 2>/dev/null || true
+        done
+    fi
     ln -sf recovery-mode "$dest/usr/local/bin/finn-recovery"
     install -d "$dest/etc/ld.so.conf.d"
     printf '%s\n' '/usr/local/lib' > "$dest/etc/ld.so.conf.d/finn.conf"

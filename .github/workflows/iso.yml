@@ -306,7 +306,13 @@ jobs:
       - name: the ISO size
         run: |
           ls -lh finnos.iso
-          stat -c 'finnos.iso: %s bytes' finnos.iso
+          bytes="$(stat -c '%s' finnos.iso)"
+          echo "finnos.iso: ${bytes} bytes"
+          # GitHub Releases enforces a strict 2 GiB (2,147,483,648 byte) per-asset cap.
+          if [ "$bytes" -ge 2147483648 ]; then
+            echo "error: finnos.iso (${bytes} bytes) exceeds GitHub Releases 2 GiB limit" >&2
+            exit 1
+          fi
       - name: upload the ISO
         uses: actions/upload-artifact@v4
         with:
