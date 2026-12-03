@@ -394,7 +394,12 @@ gb_root = os.path.join(work, "gb")
 gb_boot = os.path.join(gb_root, "boot")
 gb_state = os.path.join(gb_root, "state")
 os.makedirs(os.path.join(gb_boot, "grub"), exist_ok=True)
+os.makedirs(os.path.join(gb_boot, "finnos", "a"), exist_ok=True)
 os.makedirs(gb_state, exist_ok=True)
+with open(os.path.join(gb_boot, "finnos", "a", "vmlinuz"), "wb") as f:
+    f.write(b"fake-vmlinuz-slot-a")
+with open(os.path.join(gb_boot, "finnos", "a", "initramfs.img"), "wb") as f:
+    f.write(b"fake-initramfs-slot-a")
 gb_cmdline = os.path.join(gb_root, "cmdline")
 gb_ver = os.path.join(gb_root, "version")
 gb_mid = os.path.join(gb_root, "machine-id")
@@ -429,8 +434,10 @@ cfg_gb = OtaConfig(
 gres_a = cli._do_apply(cfg_gb, gb, make_apply_args())
 assert gres_a["staged_slot"] == "b" and gres_a["used_delta"] is True
 assert sha256_file(slot_b_dev) == sha256_file(img_030)
+assert os.path.isfile(os.path.join(gb_boot, "finnos", "b", "vmlinuz"))
+assert os.path.isfile(os.path.join(gb_boot, "finnos", "b", "initramfs.img"))
 env = gb._read_grubenv()
-assert env["finn_pending_slot"] == "b" and env["finn_tries_left"] == "3"
+assert env["finn_pending_slot"] == "b" and env["finn_tries_left"] == "3" and env.get("finn_show_slots") == "1"
 
 # Simulate GRUB pre-boot decrement 3 -> 2 and boot slot B
 gb._write_grubenv_vars({"finn_tries_left": "2"})
@@ -442,7 +449,7 @@ ghc_a = run_health_check(version_path=gb_ver, skip_systemd=not use_live_systemd)
 assert ghc_a.healthy
 assert gb.commit_booted_slot() == "b"
 env = gb._read_grubenv()
-assert env["finn_active_slot"] == "b" and env.get("finn_pending_slot", "") == "" and env["finn_tries_left"] == "0"
+assert env["finn_active_slot"] == "b" and env.get("finn_pending_slot", "") == "" and env["finn_tries_left"] == "0" and env.get("finn_show_slots") == "0"
 print("[PASS] Scenario A (grub): 0.2.0 -> 0.3.0 delta applied to slot B, grubenv updated, health-check committed B")
 
 # Scenario B (GRUB): apply broken 0.4.0 to slot A, exhaust 3 tries, auto-rollback to B (0.3.0)

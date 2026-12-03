@@ -42,7 +42,7 @@ list() { sed -e 's/#.*//' -e 's/[[:space:]]//g' "$1" | grep -v '^$'; }
 #    FinnOS has its own compositor and hosts Wayland/Qt6 clients; protocol
 #    libraries and the optional Xwayland compatibility bridge are allowed.
 pacman -Rns --noconfirm xorg-server \
-    gtk3 gtk4 gtkmm3 qt5-base 2>/dev/null || true
+    gtk4 gtkmm3 qt5-base 2>/dev/null || true
 
 # 2. the configuration: the repo list with the desktop ignored by name.
 #    Kept once as a backup, because a machine whose pacman.conf is

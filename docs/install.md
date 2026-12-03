@@ -36,7 +36,7 @@ sudo base/setup.sh
 ```
 
 `base/setup.sh`:
-1. Removes unwanted legacy toolkits (`xorg-server`, `gtk3`, `gtk4`, `qt5-base`) if present.
+1. Removes unwanted legacy toolkits (`xorg-server`, `gtk4`, `qt5-base`) if present (`gtk3` is permitted solely for `xdg-desktop-portal-gtk` Flatpak/browser portals, styled by `assets/themes/FinnOS/gtk-3.0/`).
 2. Configures `/etc/pacman.conf` with `[finnos]` (falling back cleanly to offline/standard repos if `repo.finnos.org` is unreachable).
 3. Installs base packages from `base/packages.<arch>` (including `qt6-*`, `mesa`, `pipewire`, `networkmanager`, `bluez`, `flatpak`, `fuse3`, `plymouth`, `xdg-utils`, Homebrew prerequisites `base-devel`/`curl`/`git`/`procps-ng`/`file`, plus `wine` and guest tools `open-vm-tools` / `virtualbox-guest-utils-nox` / `qemu-guest-agent` on `x86_64`).
 4. Installs Homebrew at `/home/linuxbrew/.linuxbrew` (owned by `finn`, handed off during OOBE) and wires `/etc/profile.d/homebrew.sh` and `/etc/bash.bashrc`.

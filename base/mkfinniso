@@ -306,9 +306,10 @@ EOF
 
   say "checking that the desktop stays out"
   # The servers, not the client library: wayland is checked just below,
-  # because Mesa links it and the guard rail has to yield there. Qt6 is
-  # FinnOS's native UI toolkit (see AGENTS.md / docs/architecture.md).
-  for want in xorg-server weston gtk3 gtk4 qt5-base gnome plasma; do
+  # because Mesa links it and the guard rail has to yield there. gtk3 is
+  # likewise allowed when xdg-desktop-portal-gtk is carried for Flatpak/browser
+  # OpenURI and FileChooser portals. Qt6 is FinnOS's native UI toolkit.
+  for want in xorg-server weston gtk4 qt5-base gnome plasma; do
     grep -qE "^IgnorePkg[[:space:]]*=.*(^|[[:space:]])$want([[:space:]]|$)" "$HERE/pacman.conf" ||
       problem "pacman.conf does not ignore $want"
   done
@@ -323,6 +324,10 @@ EOF
   if grep -qE "^[[:space:]]*xorg-xwayland([[:space:]]|$)" "$PKGS" &&
      grep -qE "^IgnorePkg[[:space:]]*=.*(^|[[:space:]])xorg-server-common([[:space:]]|$)" "$HERE/pacman.conf"; then
     problem "pacman.conf ignores xorg-server-common, but $PKGS carries xorg-xwayland, which depends on it"
+  fi
+  if grep -qE "^[[:space:]]*xdg-desktop-portal-gtk([[:space:]]|$)" "$PKGS" &&
+     grep -qE "^IgnorePkg[[:space:]]*=.*(^|[[:space:]])gtk3([[:space:]]|$)" "$HERE/pacman.conf"; then
+    problem "pacman.conf ignores gtk3, but $PKGS carries xdg-desktop-portal-gtk, which depends on it"
   fi
   # The other half of the same rule: the package list must not name what the
   # guard rail refuses, or the list does not resolve.
