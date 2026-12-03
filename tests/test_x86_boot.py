@@ -539,15 +539,18 @@ class QemuFullInstallTest(unittest.TestCase):
     OptiPlex's GPU; the desktop itself remains the manual check.
     """
 
-    def test_installer_completes_on_a_disk(self):
+    def _run_disk_install(self, *, uefi=False, ab_slots=False):
+        if uefi and ovmf_pair() is None:
+            self.skipTest("no OVMF firmware; install ovmf for the UEFI install check")
         timeout = int(os.environ.get("FINNOS_QEMU_TIMEOUT", "3600"))
         work = tempfile.mkdtemp(prefix="finnos-install-")
         server, thread = start_capture()
         process = None
         try:
             disk = os.path.join(work, "disk.img")
+            disk_gb = 32 if ab_slots else 24
             with open(disk, "wb") as handle:
-                handle.truncate(24 * 1024 ** 3)
+                handle.truncate(disk_gb * 1024 ** 3)
             kernel = os.path.join(work, "vmlinuz-linux")
             initramfs = os.path.join(work, "initramfs-linux.img")
             for source, destination in (
@@ -561,6 +564,7 @@ class QemuFullInstallTest(unittest.TestCase):
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                 )
+            ab_flag = " finn.ab" if ab_slots else ""
             extra = [
                 "-drive", "file=" + disk + ",if=virtio,format=raw",
                 "-kernel", kernel,
@@ -568,10 +572,10 @@ class QemuFullInstallTest(unittest.TestCase):
                 "-append", (
                     "archisobasedir=finn archisodevice=/dev/sr0 "
                     "console=ttyS0 systemd.firstboot=off "
-                    "finn.install finn.disk=/dev/vda finn.yes"
+                    "finn.install finn.disk=/dev/vda" + ab_flag + " finn.yes"
                 ),
             ]
-            process, serial, command = launch(ISO, work, extra=extra)
+            process, serial, command = launch(ISO, work, extra=extra, uefi=uefi)
             self.assertIsNotNone(process, " ".join(command or []))
             deadline = time.time() + timeout
             complete = False
@@ -602,7 +606,7 @@ class QemuFullInstallTest(unittest.TestCase):
             # The install wrote a disk; booting it is the other half of the
             # claim. The ISO is detached so a disk that does not boot cannot
             # quietly fall back to the live medium and look successful. The
-            # installer was driven over ttyS0, so the installed GRUB entry
+            # installer was driven over ttyS0, so the installed boot entry
             # carries that console and the login prompt is the proof.
             stop(process)
             process = None
@@ -615,7 +619,7 @@ class QemuFullInstallTest(unittest.TestCase):
             process, serial, command = launch(
                 ISO, work,
                 extra=["-drive", "file=" + disk + ",if=virtio,format=raw"],
-                boot="c", cdrom=False,
+                uefi=uefi, boot="c", cdrom=False,
             )
             self.assertIsNotNone(process, " ".join(command or []))
             booted = wait_for_serial(
@@ -624,13 +628,19 @@ class QemuFullInstallTest(unittest.TestCase):
                 booted,
                 "the installed disk did not reach a login prompt within {}s\n"
                 "command: {}\nserial:\n{}".format(
-                    reboot_timeout, " ".join(command or []), tail(serial, 80)
+                    reboot_timeout, " ".join(command), tail(serial, 80)
                 ),
             )
         finally:
             stop(process)
             stop_capture(server, thread)
             shutil.rmtree(work, ignore_errors=True)
+
+    def test_installer_completes_on_a_disk(self):
+        self._run_disk_install(uefi=False, ab_slots=False)
+
+    def test_uefi_ab_installer_completes_on_a_disk(self):
+        self._run_disk_install(uefi=True, ab_slots=True)
 
 
 if __name__ == "__main__":

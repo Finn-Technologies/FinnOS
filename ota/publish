@@ -201,6 +201,9 @@ def _upload_to_github(
     out_dir: str,
     notes: str,
     update_latest: bool,
+    draft: bool = False,
+    target_commit: str | None = None,
+    extra_assets: list[str] | None = None,
 ) -> None:
     gh = shutil.which("gh")
     if not gh:
@@ -213,6 +216,8 @@ def _upload_to_github(
     for entry in sorted(os.listdir(rel_dir)):
         if entry.endswith(".zstd-delta"):
             assets.append(os.path.join(rel_dir, entry))
+    if extra_assets:
+        assets.extend(extra_assets)
 
     view = subprocess.run(
         [gh, "release", "view", release_tag, "--repo", repo],
@@ -231,6 +236,10 @@ def _upload_to_github(
             "--title", f"FinnOS {version}",
             "--notes", notes or f"FinnOS {version} ({channel} / {arch})",
         ]
+        if draft:
+            cmd.append("--draft")
+        if target_commit:
+            cmd.extend(["--target", target_commit])
         if channel != "stable":
             cmd.append("--prerelease")
         cmd.extend(assets)
@@ -297,6 +306,14 @@ def main() -> int:
     p.add_argument("--prev-image", default=None)
     p.add_argument("--prev-version", default=None)
     p.add_argument("--no-latest", action="store_true", help="do not overwrite channel latest manifest")
+    p.add_argument("--draft", action="store_true", help="create GitHub release as a draft (implies --no-latest)")
+    p.add_argument("--target", default=None, help="commit/branch target when creating a GitHub release")
+    p.add_argument(
+        "--extra-asset",
+        action="append",
+        default=[],
+        help="additional asset path to upload alongside OTA artifacts (may be repeated)",
+    )
     args = p.parse_args()
 
     base_url = args.base_url
@@ -310,6 +327,7 @@ def main() -> int:
         with open(args.notes_file, "r", encoding="utf-8") as f:
             notes = f.read().strip()
 
+    update_latest = (not args.no_latest) and (not args.draft)
     tag = args.release_tag or f"v{args.version}"
     signed = publish_release(
         version=args.version,
@@ -324,7 +342,7 @@ def main() -> int:
         release_notes=notes,
         prev_image_path=args.prev_image,
         prev_version=args.prev_version,
-        update_latest=not args.no_latest,
+        update_latest=update_latest,
         release_tag=tag,
     )
     if args.upload_github:
@@ -338,7 +356,10 @@ def main() -> int:
             release_tag=tag,
             out_dir=args.out_dir,
             notes=notes,
-            update_latest=not args.no_latest,
+            update_latest=update_latest,
+            draft=args.draft,
+            target_commit=args.target,
+            extra_assets=args.extra_asset,
         )
     print(
         f"published FinnOS {signed['version']} ({signed['channel']}/{signed['arch']}) "

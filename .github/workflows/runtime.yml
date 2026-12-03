@@ -28,7 +28,7 @@ jobs:
             base-devel git cmake ninja pkgconf freetype2 fontconfig alsa-lib \
             libwebp libdrm libinput wayland wayland-protocols libxkbcommon \
             mesa libglvnd seatd qt6-base qt6-wayland qt6-svg qt6-imageformats \
-            qt6-tools qt6-declarative qt6-shadertools layer-shell-qt \
+            qt6-tools qt6-declarative qt6-shadertools qt6-webengine layer-shell-qt \
             xorg-xwayland jq zstd
       - name: the tag and the tree agree
         if: startsWith(github.ref, 'refs/tags/v')

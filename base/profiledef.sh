@@ -21,6 +21,8 @@ pacman_conf='pacman.conf'
 
 arch='x86_64'
 buildmodes=('iso')
+airootfs_image_type='squashfs'
+airootfs_image_tool_options=('-comp' 'xz' '-Xbcj' 'x86' '-b' '1M' '-Xdict-size' '1M')
 
 # Both firmwares, because the machine this ships to is not always new
 # enough to have UEFI, and not always set to boot it when it does. ArchISO's
@@ -34,6 +36,7 @@ bootmodes=('bios.syslinux' 'uefi.systemd-boot')
 if [ "${FINN_ARCH:-$(uname -m)}" = 'aarch64' ]; then
   arch='aarch64'
   bootmodes=('uefi.systemd-boot')
+  airootfs_image_tool_options=('-comp' 'xz' '-Xbcj' 'arm' '-b' '1M' '-Xdict-size' '1M')
 fi
 
 # What the live user may run as root. mkarchiso applies these to the files

@@ -23,6 +23,11 @@ jobs:
         run: make lint
       - name: the branding checks
         run: bash tools/check-branding.sh
+      - name: end-to-end Linux A/B OTA verification
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends zstd e2fsprogs
+          sudo bash ota/verify-ab-linux.sh
 
   build:
     name: the build

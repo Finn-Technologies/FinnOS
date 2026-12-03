@@ -72,7 +72,8 @@ chmod -R u+w "$WORK/root" 2>/dev/null || true
 # The live root carries the live medium's own wiring: the archiso initramfs
 # hooks, the installer entry and the squashfs payload itself. A slot image is
 # an installed machine, so those are removed rather than shipped inside it.
-rm -rf "$WORK/root/opt/finnos" "$WORK/root/run/archiso" 2>/dev/null || true
+rm -rf "$WORK/root/opt/finnos" "$WORK/root/run/archiso" \
+       "$WORK/root/var/cache/pacman/pkg"/* "$WORK/root/tmp"/* 2>/dev/null || true
 
 echo "==> writing $OUT"
 mkdir -p "$(dirname "$OUT")"
@@ -91,11 +92,13 @@ e2fsck -fn "$OUT" >/dev/null 2>&1 || { echo "error: e2fsck rejected the image" >
 
 if [ -n "${FINN_SLOT_COMPRESS:-1}" ] && [ "${FINN_SLOT_COMPRESS:-1}" != 0 ]; then
     echo "==> compressing"
-    # -19 is worth it for a delta, not for a gigabytes-large root: the extra
-    # levels cost many minutes per artifact for a few percent. The level is
-    # overridable for a release that wants the smaller file.
-    zstd -"${FINN_SLOT_ZSTD_LEVEL:-12}" -f -q "$OUT" -o "$OUT.zst"
+    # Multi-threaded -19 keeps the root slot image comfortably under GitHub
+    # Releases' 2 GiB per-asset limit while remaining 100% standard `zstd -d`
+    # compatible (no --long / extra memory flag required on 4 GB machines).
+    zstd -T0 -"${FINN_SLOT_ZSTD_LEVEL:-19}" -f -q "$OUT" -o "$OUT.zst"
     rm -f "$OUT"
+    zst_bytes="$(stat -c%s "$OUT.zst" 2>/dev/null || stat -f%z "$OUT.zst")"
+    echo "    compressed ${zst_bytes} bytes ($OUT.zst)"
     echo "$OUT.zst"
 else
     echo "$OUT"

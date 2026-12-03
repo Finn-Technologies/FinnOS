@@ -44,6 +44,21 @@ on:
         required: false
         default: ""
         type: string
+      attach_iso:
+        description: "Also checksum and attach the ISO from iso_artifact_run to the GitHub Release"
+        required: false
+        default: false
+        type: boolean
+      runtime_artifact_run:
+        description: "Optional Runtime package workflow run id whose finnos-runtime assets should be attached to the release"
+        required: false
+        default: ""
+        type: string
+      draft:
+        description: "Stage the GitHub Release as a private draft and do not update ota-<channel> yet (for scheduled releases)"
+        required: false
+        default: false
+        type: boolean
       prev_image_url:
         description: "Optional previous version image URL for zstd delta generation"
         required: false
@@ -83,9 +98,13 @@ jobs:
           IMAGE_URL: ${{ inputs.image_url }}
           PREV_IMAGE_URL: ${{ inputs.prev_image_url }}
           ISO_RUN: ${{ inputs.iso_artifact_run }}
+          ATTACH_ISO: ${{ inputs.attach_iso }}
+          RUNTIME_RUN: ${{ inputs.runtime_artifact_run }}
+          OTA_VERSION: ${{ inputs.version }}
+          OTA_ARCH: ${{ inputs.arch }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mkdir -p /tmp/ota-inputs /tmp/ota-out
+          mkdir -p /tmp/ota-inputs /tmp/ota-out /tmp/ota-extras
           if [ -n "$ISO_RUN" ]; then
             # The ISO is the artifact; the slot image is derived from it.
             # ota/build-slot-image unsquashes the live root into ext4 with
@@ -101,11 +120,21 @@ jobs:
             sudo ./ota/build-slot-image "$iso" /tmp/ota-inputs/target.img
             sudo chown -R "$(id -u):$(id -g)" /tmp/ota-inputs
             ls -lh /tmp/ota-inputs/target.img.zst
+            if [ "$ATTACH_ISO" = "true" ]; then
+              iso_name="finnos-v${OTA_VERSION}-${OTA_ARCH}.iso"
+              cp "$iso" "/tmp/ota-extras/$iso_name"
+              (cd /tmp/ota-extras && sha256sum "$iso_name" > "${iso_name}.sha256" && sha256sum -c "${iso_name}.sha256")
+              ls -lh "/tmp/ota-extras/$iso_name"*
+            fi
           elif [ -n "$IMAGE_URL" ]; then
             curl -fL "$IMAGE_URL" -o /tmp/ota-inputs/target.img.zst
           else
             echo "error: set iso_artifact_run or image_url" >&2
             exit 1
+          fi
+          if [ -n "$RUNTIME_RUN" ]; then
+            gh run download "$RUNTIME_RUN" -n finnos-runtime -D /tmp/ota-extras
+            ls -lh /tmp/ota-extras/
           fi
           if [ -n "$PREV_IMAGE_URL" ]; then
             curl -fL "$PREV_IMAGE_URL" -o /tmp/ota-inputs/prev.img.zst
@@ -122,6 +151,7 @@ jobs:
           OTA_MIN_VERSION: ${{ inputs.min_version }}
           OTA_PREV_VERSION: ${{ inputs.prev_version }}
           OTA_NOTES: ${{ inputs.notes }}
+          OTA_DRAFT: ${{ inputs.draft }}
         run: |
           if [ -z "$FINN_OTA_SIGNING_KEY" ]; then
             echo "error: secret FINN_OTA_SIGNING_KEY is not configured" >&2
@@ -143,8 +173,15 @@ jobs:
             --min-version "$OTA_MIN_VERSION"
             --rollout "$OTA_ROLLOUT"
             --notes "$OTA_NOTES"
+            --target "${{ github.sha }}"
             --upload-github
           )
+          if [ "$OTA_DRAFT" = "true" ]; then
+            ARGS+=(--draft)
+          fi
+          for extra in /tmp/ota-extras/*; do
+            [ -f "$extra" ] && ARGS+=(--extra-asset "$extra")
+          done
           if [ -f /tmp/ota-inputs/prev.img.zst ] && [ -n "$OTA_PREV_VERSION" ]; then
             ARGS+=(--prev-image /tmp/ota-inputs/prev.img.zst --prev-version "$OTA_PREV_VERSION")
           fi

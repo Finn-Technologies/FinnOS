@@ -10,15 +10,14 @@ on:
   push:
     tags:
       - 'v*'
-      - '!v0.0.1[A-E]'
+      - '!v0.0.1A'
 
 # The ISO is the thing the USB stick is written from, so a tag publishes
 # it to the same GitHub Release the runtime package goes to. The OTA
 # frontend reads that release; the OptiPlex install reads this asset.
 #
-# The 0.0.1 alpha tags are excluded on purpose: 0.0.1A is a private alpha
-# that is installed by hand from a locally built ISO, not a published
-# release. Drop the exclusion when that version is meant to ship.
+# 0.0.1A is excluded on purpose: it was a private alpha installed by hand,
+# not a public ISO release. 0.0.1B is the first public ISO release.
 permissions:
   contents: write
 
@@ -304,6 +303,10 @@ jobs:
             /tmp/menu/frame-*.png
             /tmp/menu/frame-*.ppm
           if-no-files-found: warn
+      - name: the ISO size
+        run: |
+          ls -lh finnos.iso
+          stat -c 'finnos.iso: %s bytes' finnos.iso
       - name: upload the ISO
         uses: actions/upload-artifact@v4
         with:
@@ -312,8 +315,8 @@ jobs:
       - name: the ISO checksum
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
-          (cd "$(dirname finnos.iso)" && sha256sum "$(basename finnos.iso)" > "finnos-${GITHUB_REF_NAME}-x86_64.iso.sha256")
           mv finnos.iso "finnos-${GITHUB_REF_NAME}-x86_64.iso"
+          sha256sum "finnos-${GITHUB_REF_NAME}-x86_64.iso" > "finnos-${GITHUB_REF_NAME}-x86_64.iso.sha256"
           sha256sum -c "finnos-${GITHUB_REF_NAME}-x86_64.iso.sha256"
           ls -lh "finnos-${GITHUB_REF_NAME}-x86_64.iso"*
       - name: publish the ISO to the release
@@ -328,11 +331,10 @@ jobs:
   install:
     name: install to a disk (opt-in)
     # The boot-to-installer check above runs on every build. This one is
-    # opt-in because it pacstraps a base system and builds the compositor;
-    # it verifies the installer's own final checks on the disk, then boots
-    # that disk with the ISO detached and waits for the installed system's
-    # serial login prompt. The desktop itself is still the manual OptiPlex
-    # check: a QEMU GPU is not the OptiPlex's GPU.
+    # opt-in because it deploys a full root onto a virtual disk and verifies
+    # the installer's own final checks, then boots that disk with the ISO
+    # detached under both Legacy BIOS and UEFI A/B slots and waits for the
+    # installed system's serial login prompt.
     needs: iso
     if: github.event_name == 'workflow_dispatch' && inputs.full_install
     runs-on: ubuntu-latest
@@ -342,7 +344,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            xorriso qemu-system-x86
+            xorriso qemu-system-x86 ovmf
       - name: the ISO
         uses: actions/download-artifact@v4
         with:

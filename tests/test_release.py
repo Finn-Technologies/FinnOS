@@ -320,6 +320,38 @@ class FinnRepoToolingTest(unittest.TestCase):
         iso_yml = self.read(".github", "workflows", "iso.yml")
         self.assertIn("test -x /tmp/live/usr/local/bin/recovery-mode", iso_yml)
 
+    def test_001b_release_iso_ota_and_scheduled_publish_wiring(self):
+        version = self.read("VERSION").strip()
+        self.assertEqual(version, "0.0.1B")
+
+        iso_yml = self.read(".github", "workflows", "iso.yml")
+        # 0.0.1B is the first public ISO release; only 0.0.1A stays excluded.
+        self.assertIn("'!v0.0.1A'", iso_yml)
+        self.assertNotIn("'!v0.0.1[A-E]'", iso_yml)
+        # Rename ISO before hashing so `sha256sum -c` checks the final filename.
+        mv_idx = iso_yml.index('mv finnos.iso "finnos-${GITHUB_REF_NAME}-x86_64.iso"')
+        sha_idx = iso_yml.index('sha256sum "finnos-${GITHUB_REF_NAME}-x86_64.iso"')
+        self.assertLess(mv_idx, sha_idx)
+
+        ota_yml = self.read(".github", "workflows", "ota-release.yml")
+        self.assertIn("draft:", ota_yml)
+        self.assertIn("attach_iso:", ota_yml)
+        self.assertIn("runtime_artifact_run:", ota_yml)
+
+        publish_py = self.read("ota", "publish")
+        self.assertIn('"--draft"', publish_py)
+        self.assertIn('"--extra-asset"', publish_py)
+
+        sched_yml = self.read(".github", "workflows", "scheduled-release.yml")
+        self.assertIn("2026-12-04T10:00:00Z", sched_yml)
+        self.assertIn("55 9 4 12 *", sched_yml)
+        self.assertIn("verify_manifest", sched_yml)
+        self.assertIn("ota/finnos-ota-pubkey.pem", sched_yml)
+        self.assertIn("draft=false", sched_yml)
+
+        ci_yml = self.read(".github", "workflows", "ci.yml")
+        self.assertIn("ota/verify-ab-linux.sh", ci_yml)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,242 @@
+name: Scheduled Public Release (0.0.1B)
+
+# Publishes the pre-verified draft GitHub Release for FinnOS 0.0.1B and
+# activates the ota-stable channel pointer on 2026-12-04 at 11:00 CET
+# (10:00 UTC, Italy local time).
+#
+# All assets (ISO, checksums, runtime package, OTA ext4 slot image, and
+# Ed25519-signed manifest) are built, tested in CI, and staged in the draft
+# release ahead of time so the scheduled publication is fast, atomic, and
+# immune to upstream mirror flakes.
+on:
+  schedule:
+    # 09:55 UTC (10:55 CET): wakes 5 minutes early and waits until 10:00:00Z
+    # to absorb GitHub Actions cron jitter around top-of-the-hour schedules.
+    - cron: '55 9 4 12 *'
+    # 10:15 UTC (11:15 CET): idempotent safety net if the first trigger is delayed.
+    - cron: '15 10 4 12 *'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Draft release tag to publish"
+        required: true
+        default: "v0.0.1B"
+        type: string
+      channel:
+        description: "OTA channel tag to activate (ota-<channel>)"
+        required: true
+        default: "stable"
+        type: choice
+        options:
+          - stable
+          - beta
+          - dev
+      arch:
+        description: "Target architecture"
+        required: true
+        default: "x86_64"
+        type: choice
+        options:
+          - x86_64
+          - aarch64
+      ignore_time_gate:
+        description: "Publish immediately without waiting for 2026-12-04T10:00:00Z (11:00 CET)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  publish-scheduled-release:
+    name: publish FinnOS 0.0.1B and activate OTA
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout FinnOS
+        uses: actions/checkout@v4
+
+      - name: Wait for release window (2026-12-04 11:00 CET / 10:00 UTC)
+        id: gate
+        env:
+          TARGET_UTC: "2026-12-04T10:00:00Z"
+          IGNORE_GATE: ${{ inputs.ignore_time_gate || false }}
+        run: |
+          python3 - <<'PY'
+          import datetime
+          import os
+          import sys
+          import time
+
+          gh_out = os.environ["GITHUB_OUTPUT"]
+          if os.environ.get("IGNORE_GATE", "").lower() == "true":
+              print("Time gate bypassed by manual workflow_dispatch.")
+              with open(gh_out, "a", encoding="utf-8") as f:
+                  f.write("proceed=true\n")
+              sys.exit(0)
+
+          target = datetime.datetime.fromisoformat(
+              os.environ["TARGET_UTC"].replace("Z", "+00:00")
+          )
+          now = datetime.datetime.now(datetime.timezone.utc)
+          delta = (target - now).total_seconds()
+          print(f"Current UTC: {now.isoformat()}, Target UTC: {target.isoformat()}, Delta: {delta:.1f}s")
+
+          if delta > 900:
+              print("More than 15 minutes before scheduled release window; exiting without publishing.")
+              with open(gh_out, "a", encoding="utf-8") as f:
+                  f.write("proceed=false\n")
+              sys.exit(0)
+          if delta > 0:
+              print(f"Sleeping {delta:.1f}s until exact release time (11:00:00 CET)...")
+              time.sleep(delta)
+          print("Release window open.")
+          with open(gh_out, "a", encoding="utf-8") as f:
+              f.write("proceed=true\n")
+          PY
+
+      - name: Publish draft release and activate ota-stable pointer
+        if: steps.gate.outputs.proceed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.release_tag || 'v0.0.1B' }}
+          OTA_CHANNEL: ${{ inputs.channel || 'stable' }}
+          OTA_ARCH: ${{ inputs.arch || 'x86_64' }}
+        run: |
+          set -euo pipefail
+          VERSION="${RELEASE_TAG#v}"
+          CHAN_TAG="ota-${OTA_CHANNEL}"
+          MANIFEST_ASSET="manifest-${OTA_ARCH}.json"
+          LATEST_ASSET="latest-${OTA_ARCH}.json"
+
+          # Query all releases (including drafts) to find RELEASE_TAG reliably.
+          REL_JSON="$(gh api "repos/${REPO}/releases?per_page=50" \
+            --jq ".[] | select(.tag_name == \"${RELEASE_TAG}\")" | jq -s '.[0] // empty')"
+          if [ -z "$REL_JSON" ]; then
+            echo "error: no release or draft found with tag_name=${RELEASE_TAG}" >&2
+            exit 1
+          fi
+
+          REL_ID="$(printf '%s' "$REL_JSON" | jq -r '.id')"
+          IS_DRAFT="$(printf '%s' "$REL_JSON" | jq -r '.draft')"
+          echo "Found release ${RELEASE_TAG} (id=${REL_ID}, draft=${IS_DRAFT})"
+
+          # Verify required release assets are staged before going public.
+          ASSET_NAMES="$(printf '%s' "$REL_JSON" | jq -r '.assets[].name')"
+          for required in \
+            "finnos-${RELEASE_TAG}-${OTA_ARCH}.iso" \
+            "finnos-${RELEASE_TAG}-${OTA_ARCH}.iso.sha256" \
+            "finnos-runtime-${VERSION}-${OTA_ARCH}.pkg.tar.zst" \
+            "finnos-runtime-${VERSION}-${OTA_ARCH}.pkg.tar.zst.sha256" \
+            "finnos-${VERSION}-${OTA_ARCH}.img.zst" \
+            "${MANIFEST_ASSET}"; do
+            if ! printf '%s\n' "$ASSET_NAMES" | grep -qxF "$required"; then
+              echo "error: staged release ${RELEASE_TAG} is missing required asset: ${required}" >&2
+              exit 1
+            fi
+          done
+          echo "All required assets verified on ${RELEASE_TAG}."
+
+          # Download the signed manifest from the release (works for both drafts and published).
+          MANIFEST_ASSET_ID="$(printf '%s' "$REL_JSON" | jq -r ".assets[] | select(.name == \"${MANIFEST_ASSET}\") | .id")"
+          mkdir -p /tmp/scheduled-release
+          gh api \
+            -H "Accept: application/octet-stream" \
+            "repos/${REPO}/releases/assets/${MANIFEST_ASSET_ID}" \
+            > "/tmp/scheduled-release/${LATEST_ASSET}"
+
+          # Cryptographically verify the staged manifest against the pinned Ed25519 pubkey.
+          python3 - "/tmp/scheduled-release/${LATEST_ASSET}" "$VERSION" "$OTA_CHANNEL" "$OTA_ARCH" <<'PY'
+          import json
+          import sys
+
+          sys.path.insert(0, "src/ota")
+          from finn_ota import ed25519
+          from finn_ota.manifest import verify_manifest
+
+          manifest_path, want_ver, want_chan, want_arch = sys.argv[1:5]
+          with open(manifest_path, "r", encoding="utf-8") as f:
+              manifest = json.load(f)
+          with open("ota/finnos-ota-pubkey.pem", "r", encoding="utf-8") as f:
+              pub = ed25519.decode_public_pem(f.read())
+
+          verify_manifest(manifest, [pub])
+          assert manifest["version"] == want_ver, f"version mismatch: {manifest['version']} != {want_ver}"
+          assert manifest["channel"] == want_chan, f"channel mismatch: {manifest['channel']} != {want_chan}"
+          assert manifest["arch"] == want_arch, f"arch mismatch: {manifest['arch']} != {want_arch}"
+          print(
+              f"Verified signed manifest: version={manifest['version']} "
+              f"min_version={manifest['min_version']} rollout={manifest['rollout']} "
+              f"artifacts={len(manifest['artifacts'])}"
+          )
+          PY
+
+          # Step 1: Publish the draft release (idempotent if already published).
+          if [ "$IS_DRAFT" = "true" ]; then
+            echo "Publishing draft release ${RELEASE_TAG} (id=${REL_ID})..."
+            gh api -X PATCH "repos/${REPO}/releases/${REL_ID}" \
+              -F draft=false \
+              -f make_latest=true >/dev/null
+            echo "Published ${RELEASE_TAG}."
+          else
+            echo "Release ${RELEASE_TAG} is already published."
+          fi
+
+          # Step 2: Publish/update the ota-<channel> pointer so 0.0.1A machines receive 0.0.1B.
+          if gh release view "$CHAN_TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$CHAN_TAG" --repo "$REPO" --clobber "/tmp/scheduled-release/${LATEST_ASSET}"
+          else
+            gh release create "$CHAN_TAG" \
+              --repo "$REPO" \
+              --title "FinnOS OTA Channel (${OTA_CHANNEL})" \
+              --notes "Rolling signed OTA manifest pointer for the ${OTA_CHANNEL} channel." \
+              "/tmp/scheduled-release/${LATEST_ASSET}"
+          fi
+          echo "Activated ${CHAN_TAG}/${LATEST_ASSET}."
+
+      - name: Verify public ISO and OTA endpoints
+        if: steps.gate.outputs.proceed == 'true'
+        env:
+          REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.release_tag || 'v0.0.1B' }}
+          OTA_CHANNEL: ${{ inputs.channel || 'stable' }}
+          OTA_ARCH: ${{ inputs.arch || 'x86_64' }}
+        run: |
+          set -euo pipefail
+          VERSION="${RELEASE_TAG#v}"
+          BASE="https://github.com/${REPO}/releases/download"
+          MANIFEST_URL="${BASE}/ota-${OTA_CHANNEL}/latest-${OTA_ARCH}.json"
+          ISO_URL="${BASE}/${RELEASE_TAG}/finnos-${RELEASE_TAG}-${OTA_ARCH}.iso"
+          IMG_URL="${BASE}/${RELEASE_TAG}/finnos-${VERSION}-${OTA_ARCH}.img.zst"
+
+          # Wait briefly for GitHub CDN propagation after publishing the draft.
+          for attempt in 1 2 3 4 5; do
+            if curl -fsSL "$MANIFEST_URL" -o /tmp/live-latest.json; then
+              break
+            fi
+            echo "Waiting for ${MANIFEST_URL} (attempt ${attempt})..."
+            sleep 5
+          done
+
+          python3 - /tmp/live-latest.json "$VERSION" <<'PY'
+          import json
+          import sys
+
+          sys.path.insert(0, "src/ota")
+          from finn_ota import ed25519
+          from finn_ota.manifest import verify_manifest
+
+          with open(sys.argv[1], "r", encoding="utf-8") as f:
+              m = json.load(f)
+          with open("ota/finnos-ota-pubkey.pem", "r", encoding="utf-8") as f:
+              pub = ed25519.decode_public_pem(f.read())
+          verify_manifest(m, [pub])
+          assert m["version"] == sys.argv[2], m["version"]
+          print("Live OTA manifest OK:", m["version"], "min_version:", m["min_version"])
+          PY
+
+          curl -fsIL "$ISO_URL" >/dev/null
+          echo "Live ISO URL OK: $ISO_URL"
+          curl -fsIL "$IMG_URL" >/dev/null
+          echo "Live OTA slot image URL OK: $IMG_URL"
