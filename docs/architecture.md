@@ -72,7 +72,7 @@ Triggers:
 
 ## Screen Zoom
 
-The compositor can magnify the desktop and its applications without changing output resolution. Enable **Screen Zoom** in **Settings → Display**. Use **Ctrl+Alt+=** or **Ctrl+Alt+-** to zoom from 1× to 4×, and **Ctrl+Alt+0** to reset. The view follows the pointer. Zoom starts at 1× when the compositor restarts.
+The compositor can magnify the desktop and its applications without changing output resolution. Enable **Screen Zoom** in the Accessibility step of first-time setup or in **Settings → Display**. Use **Ctrl+Alt+=** or **Ctrl+Alt+-** to zoom from 1× to 4×, and **Ctrl+Alt+0** to reset. The view follows the pointer. Zoom starts at 1× when the compositor restarts.
 
 ## The app model & compatibility
 
