@@ -31,6 +31,7 @@
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickWindow>
+#include <QSignalBlocker>
 #include <QStandardPaths>
 #include <QTouchEvent>
 #include <algorithm>
@@ -205,6 +206,13 @@ CompositorServer::CompositorServer(QObject* parent)
     frame_timer_.setInterval(16);  // Synchronized to display refresh (updated in setOutputSize)
     connect(&frame_timer_, &QTimer::timeout, this, &CompositorServer::stepFrame);
 
+    auto& theme = finn::ui::FinnThemeManager::instance();
+    connect(&theme, &finn::ui::FinnThemeManager::themeChanged,
+            this, &CompositorServer::syncSettings);
+    wallpaper_dimming_.setDuration(finn::ui::motion::theme_ms);
+    connect(&wallpaper_dimming_, &QVariantAnimation::valueChanged, this,
+            [this](const QVariant& value) { setWallpaperDimAlpha(value.toInt()); });
+
     settings_timer_.setInterval(1500);
     connect(&settings_timer_, &QTimer::timeout, this,
             &CompositorServer::pollSettingsAndIdle);
@@ -332,6 +340,7 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
         socket_path_ = socket_override;
     }
 
+    syncSettings();
     pollSettingsAndIdle();
     settings_timer_.start();
     capture_timer_.start();
@@ -984,17 +993,19 @@ void CompositorServer::pollWindowCommands() {
 
 void CompositorServer::pollSettingsAndIdle() {
     finn::ui::FinnThemeManager::instance().reload();
-    const auto s = finn::sys::load_merged_settings();
+    if (InputRouter::should_auto_lock(monotonic_now_ms(), last_activity_msec_,
+                                      auto_lock_minutes_, session_locked_)) {
+        request_lock();
+    }
+}
+
+void CompositorServer::syncSettings() {
+    const auto& s = finn::ui::FinnThemeManager::instance().settings();
     bool dirty = false;
     bool backdrop_dirty = false;
     if (dark_theme_ != s.dark) {
         dark_theme_ = s.dark;
         dirty = true;
-        backdrop_dirty = true;
-    }
-    const bool dim_wallpaper = s.dark && s.dim_wallpaper_in_dark_mode;
-    if (dim_wallpaper_ != dim_wallpaper) {
-        dim_wallpaper_ = dim_wallpaper;
         backdrop_dirty = true;
     }
     const QString configured_wp = QString::fromStdString(s.wallpaper);
@@ -1039,15 +1050,39 @@ void CompositorServer::pollSettingsAndIdle() {
 #endif
     }
 
-    if (InputRouter::should_auto_lock(monotonic_now_ms(), last_activity_msec_,
-                                      auto_lock_minutes_, session_locked_)) {
-        request_lock();
-    }
-
+    updateWallpaperDimming(s.dark && s.dim_wallpaper_in_dark_mode, s.reduced_motion);
     if (backdrop_dirty) {
         scheduleBackdropRefresh();
     }
     if (dirty) emit stateChanged();
+}
+
+void CompositorServer::updateWallpaperDimming(bool dim, bool reduced_motion) {
+    constexpr int kDimAlpha = 158;
+    const int target = dim ? kDimAlpha : 0;
+    const bool immediate = reduced_motion || wallpaper_dim_target_ < 0;
+    if (wallpaper_dim_target_ == target && !immediate) return;
+    wallpaper_dim_target_ = target;
+    wallpaper_dimming_.stop();
+    if (immediate) {
+        setWallpaperDimAlpha(target);
+        return;
+    }
+    {
+        const QSignalBlocker blocker(&wallpaper_dimming_);
+        wallpaper_dimming_.setStartValue(wallpaper_dim_alpha_);
+        wallpaper_dimming_.setEndValue(target);
+        wallpaper_dimming_.setCurrentTime(0);
+    }
+    wallpaper_dimming_.start();
+}
+
+void CompositorServer::setWallpaperDimAlpha(int alpha) {
+    if (wallpaper_dim_alpha_ == alpha) return;
+    wallpaper_dim_alpha_ = alpha;
+    emit wallpaperDimChanged();
+    ++backdrop_version_;
+    emit backdropChanged();
 }
 
 void CompositorServer::stepFrame() {
@@ -2075,7 +2110,7 @@ bool CompositorServer::reloadWallpaperQuarter() {
     const qint64 wp_mtime = wp.isEmpty() ? 0 : QFileInfo(wp).lastModified().toMSecsSinceEpoch();
     if (!wallpaper_quarter_.isNull() && wallpaper_output_size_ == out_sz &&
         wallpaper_path_cache_ == wp && wallpaper_mtime_cache_ == wp_mtime &&
-        wallpaper_dark_cache_ == dark_theme_ && wallpaper_dim_cache_ == dim_wallpaper_) {
+        wallpaper_dark_cache_ == dark_theme_) {
         return false;
     }
 
@@ -2091,11 +2126,6 @@ bool CompositorServer::reloadWallpaperQuarter() {
         const int oy = std::max(0, (scaled.height() - qsz.height()) / 2);
         qimg = scaled.copy(ox, oy, qsz.width(), qsz.height());
     }
-    if (dim_wallpaper_) {
-        QPainter dp(&qimg);
-        dp.fillRect(qimg.rect(), QColor(9, 11, 16, 158));
-    }
-
     // Pre-blur the quarter-res wallpaper once so wallpaper-only glass surfaces
     // (dock pills, bottom-most windows, popovers over desktop) skip per-frame
     // blurring entirely.
@@ -2109,7 +2139,6 @@ bool CompositorServer::reloadWallpaperQuarter() {
     wallpaper_path_cache_ = wp;
     wallpaper_mtime_cache_ = wp_mtime;
     wallpaper_dark_cache_ = dark_theme_;
-    wallpaper_dim_cache_ = dim_wallpaper_;
     return true;
 }
 
@@ -2345,17 +2374,24 @@ QImage CompositorServer::sampleBlurredBackdrop(quint64 excludeWindowId,
         lower.push_back(DrawWin{wz, &w});
     }
 
-    // Fast path: no lower windows intersect this glass region -> slice directly
-    // from the pre-blurred quarter-res wallpaper with zero per-frame blur cost.
+    const QColor scrim(9, 11, 16, wallpaper_dim_alpha_);
+    // A uniform tint can be applied after the wallpaper-only blur. This keeps
+    // both cached images valid throughout the transition.
     if (lower.empty() && !wallpaper_quarter_blurred_.isNull()) {
         const QRect src_r(geom.origin_x, geom.origin_y, geom.width, geom.height);
+        QImage out;
         if (wallpaper_quarter_blurred_.rect().contains(src_r)) {
-            return wallpaper_quarter_blurred_.copy(src_r);
+            out = wallpaper_quarter_blurred_.copy(src_r);
+        } else {
+            out = QImage(geom.width, geom.height, QImage::Format_ARGB32_Premultiplied);
+            out.fill(dark_theme_ ? QColor(11, 14, 20) : QColor(232, 238, 247));
+            QPainter p(&out);
+            p.drawImage(QPoint(-geom.origin_x, -geom.origin_y), wallpaper_quarter_blurred_);
         }
-        QImage out(geom.width, geom.height, QImage::Format_ARGB32_Premultiplied);
-        out.fill(dark_theme_ ? QColor(11, 14, 20) : QColor(232, 238, 247));
-        QPainter op(&out);
-        op.drawImage(QPoint(-geom.origin_x, -geom.origin_y), wallpaper_quarter_blurred_);
+        if (wallpaper_dim_alpha_ > 0) {
+            QPainter p(&out);
+            p.fillRect(out.rect(), scrim);
+        }
         return out;
     }
 
@@ -2363,14 +2399,12 @@ QImage CompositorServer::sampleBlurredBackdrop(quint64 excludeWindowId,
     crop.fill(dark_theme_ ? QColor(11, 14, 20) : QColor(232, 238, 247));
 
     QPainter cp(&crop);
-    // The crop starts on whole sampled pixels, where the wallpaper blit is
-    // exact: QPainter snaps a 1:1 image to a whole pixel, so a fractional
-    // origin here would move the scene sideways instead of sampling it. The
-    // surface's own sub-pixel offset travels in geom.residual_* and is applied
-    // when CompositorBackdropItem scales the sample back up.
+    // A whole-pixel sample origin keeps a moving pane aligned with the scene.
+    const QPoint origin(kBackdropMarginPx - geom.origin_x, kBackdropMarginPx - geom.origin_y);
+    cp.drawImage(origin, wallpaper_quarter_);
+    if (wallpaper_dim_alpha_ > 0) cp.fillRect(crop.rect(), scrim);
     cp.setRenderHint(QPainter::SmoothPixmapTransform, true);
-    cp.translate(kBackdropMarginPx - geom.origin_x, kBackdropMarginPx - geom.origin_y);
-    cp.drawImage(QPointF(0.0, 0.0), wallpaper_quarter_);
+    cp.translate(origin);
 
     if (lower.size() > 1) {
         std::sort(lower.begin(), lower.end(),

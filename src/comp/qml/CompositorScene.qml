@@ -47,12 +47,8 @@ Window {
         parent: zoomedScene
         anchors.fill: parent
         z: 1001
-        color: FinnComp.darkTheme && FinnTheme.dimWallpaperInDarkMode
-            ? FinnTheme.withAlpha("#090B10", 0.62) : "transparent"
-        Behavior on color {
-            enabled: !FinnTheme.reducedMotion
-            ColorAnimation { duration: FinnTheme.motionTheme }
-        }
+        color: "#090B10"
+        opacity: FinnComp.wallpaperDimOpacity
     }
 
     // Overview subtle backdrop dim when KWin-style Present Windows is active

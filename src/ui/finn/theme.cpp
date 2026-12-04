@@ -165,14 +165,7 @@ void FinnThemeManager::setupWatcher() {
         add_watch(user_dir + QStringLiteral("/settings"));
     }
 
-    if (::geteuid() == 0) {
-        const std::string primary = finn::sys::primary_user_settings_path();
-        if (!primary.empty()) {
-            const QString primary_settings = QString::fromStdString(primary);
-            add_watch(QFileInfo(primary_settings).absolutePath());
-            add_watch(primary_settings);
-        }
-    }
+    watchPrimarySettings();
 
     connect(watcher_, &QFileSystemWatcher::fileChanged, this,
             [add_watch, this](const QString& path) {
@@ -186,10 +179,26 @@ void FinnThemeManager::setupWatcher() {
             });
 }
 
+void FinnThemeManager::watchPrimarySettings() {
+    if (!watcher_ || ::geteuid() != 0) return;
+    const QString path = QString::fromStdString(finn::sys::primary_user_settings_path());
+    if (path != primary_settings_path_) {
+        const QString old_dir = QFileInfo(primary_settings_path_).absolutePath();
+        if (watcher_->files().contains(primary_settings_path_)) watcher_->removePath(primary_settings_path_);
+        if (watcher_->directories().contains(old_dir)) watcher_->removePath(old_dir);
+        primary_settings_path_ = path;
+    }
+    if (path.isEmpty()) return;
+    const QString dir = QFileInfo(path).absolutePath();
+    if (QDir(dir).exists() && !watcher_->directories().contains(dir)) watcher_->addPath(dir);
+    if (QFileInfo::exists(path) && !watcher_->files().contains(path)) watcher_->addPath(path);
+}
+
 void FinnThemeManager::reload() {
     if (QCoreApplication::instance() && !watcher_) {
         setupWatcher();
     }
+    watchPrimarySettings();
     const auto next_settings = finn::sys::load_merged_settings();
     const bool same =
         next_settings.dark == settings_.dark &&

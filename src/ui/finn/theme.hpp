@@ -98,10 +98,12 @@ signals:
 private:
     explicit FinnThemeManager(QObject* parent = nullptr);
     void setupWatcher();
+    void watchPrimarySettings();
     bool saveUpdated(const finn::sys::SettingsData& next);
 
     finn::sys::SettingsData settings_;
     FinnTokens tokens_;
+    QString primary_settings_path_;
     QFileSystemWatcher* watcher_ = nullptr;
     QTimer* reload_timer_ = nullptr;
 };
