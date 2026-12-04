@@ -229,6 +229,7 @@ SettingsData parse_settings(std::string_view text) {
         } else if (key == "lock_on_sleep") d.lock_on_sleep = parse_bool(val);
         else if (key == "accent" && !val.empty()) d.accent = val;
         else if (key == "avatar_color" && !val.empty()) d.avatar_color = val;
+        else if (key == "dim_wallpaper_in_dark_mode") d.dim_wallpaper_in_dark_mode = parse_bool(val);
         else if (key == "wallpaper") d.wallpaper = val;
         else if (key == "lock_wallpaper") d.lock_wallpaper = val;
         else if (key == "form_factor" && !val.empty()) {
@@ -281,6 +282,7 @@ std::string serialize_settings(const SettingsData& data) {
     out << "lock_on_sleep=" << (data.lock_on_sleep ? "1" : "0") << '\n';
     out << "accent=" << (data.accent.empty() ? "#007BFF" : data.accent) << '\n';
     out << "avatar_color=" << (data.avatar_color.empty() ? "blue" : data.avatar_color) << '\n';
+    out << "dim_wallpaper_in_dark_mode=" << (data.dim_wallpaper_in_dark_mode ? "1" : "0") << '\n';
     if (!data.wallpaper.empty()) out << "wallpaper=" << data.wallpaper << '\n';
     if (!data.lock_wallpaper.empty()) out << "lock_wallpaper=" << data.lock_wallpaper << '\n';
     out << "form_factor=" << (data.form_factor.empty() ? "auto" : data.form_factor) << '\n';

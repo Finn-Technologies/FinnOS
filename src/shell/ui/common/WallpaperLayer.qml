@@ -25,7 +25,8 @@ Item {
     // Deep dark-mode scrim so dark liquid glass stays rich obsidian instead of washed-out gray
     Rectangle {
         anchors.fill: parent
-        color: FinnTheme.dark ? FinnTheme.withAlpha("#090B10", 0.62) : "transparent"
+        color: FinnTheme.dark && FinnTheme.dimWallpaperInDarkMode
+            ? FinnTheme.withAlpha("#090B10", 0.62) : "transparent"
         Behavior on color {
             enabled: !FinnTheme.reducedMotion
             ColorAnimation { duration: FinnTheme.motionTheme }

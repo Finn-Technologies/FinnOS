@@ -25,6 +25,7 @@ struct SettingsData {
     bool lock_on_sleep = true;
     std::string accent = "#007BFF";
     std::string avatar_color = "blue";   // blue, indigo, mint, amber, coral, pink, teal, slate
+    bool dim_wallpaper_in_dark_mode = true;
     std::string wallpaper;               // Empty means default wallpaper
     std::string lock_wallpaper;          // Empty means use the desktop wallpaper
     std::string form_factor = "auto";    // auto, desktop, tablet, mobile, tv

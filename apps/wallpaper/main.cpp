@@ -65,7 +65,7 @@ protected:
             p.drawPixmap(0, 0, scaled_cache_);
         }
         // Subtle dark-mode scrim preserves contrast behind light dock ink without dimming light mode.
-        if (t.dark) {
+        if (t.dark && finn::ui::FinnThemeManager::instance().dimWallpaperInDarkMode()) {
             QColor scrim = t.bone;
             scrim.setAlpha(70);
             p.fillRect(rect(), scrim);
