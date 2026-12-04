@@ -169,6 +169,7 @@ struct AccessibilityState {
     TriState high_contrast = TriState::Unset;
     TriState large_text = TriState::Unset;
     TriState screen_reader = TriState::Unset;
+    TriState screen_zoom = TriState::Unset;
 };
 
 enum class ThemeChoice { Unset, Light, Dark };
