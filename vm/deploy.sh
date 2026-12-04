@@ -111,7 +111,12 @@ rsh "$HOST" "
     BREW_GRP=\$(id -gn \"\$BREW_USER\" 2>/dev/null || printf '%s' \"\$BREW_USER\")
     $SUDO install -Dm644 $REMOTE/base/airootfs/etc/profile.d/homebrew.sh /etc/profile.d/homebrew.sh
     if [ \"\${FINN_SKIP_HOMEBREW:-0}\" != \"1\" ] && [ -f $REMOTE/scripts/install-homebrew.sh ]; then
-        $SUDO bash $REMOTE/scripts/install-homebrew.sh --owner \"\${BREW_USER}:\${BREW_GRP}\" || true
+        # The Homebrew owner may be unable to read the SSH user's directory.
+        (
+            BREW_INSTALLER=\$(cd $REMOTE && pwd)/scripts/install-homebrew.sh &&
+                cd / &&
+                $SUDO bash \"\$BREW_INSTALLER\" --owner \"\${BREW_USER}:\${BREW_GRP}\"
+        ) || true
     fi
 "
 
