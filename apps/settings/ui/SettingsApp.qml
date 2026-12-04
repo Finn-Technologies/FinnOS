@@ -285,7 +285,7 @@ FinnApplicationWindow {
                             Text {
                                 x: 10
                                 anchors.verticalCenter: parent.verticalCenter
-                                text: SettingsCtrl.audioAvailable ? "Output volume" : "Output volume (PipeWire unavailable)"
+                                text: qsTranslate("FinnOS", "Output volume")
                                 color: SettingsCtrl.audioAvailable ? FinnTheme.ink : FinnTheme.mute
                                 font.family: FinnTheme.fontFamily
                                 font.pixelSize: 12

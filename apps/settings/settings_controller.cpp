@@ -789,8 +789,13 @@ QString SettingsController::volumeIcon() const {
 
 QString SettingsController::audioDeviceName() const {
     const auto& a = services_.audio();
-    if (!a.available) return QStringLiteral("No audio backend detected");
-    return a.sink_name.isEmpty() ? QStringLiteral("Default Output") : a.sink_name;
+    if (!a.available) {
+        return a.backend == finn::sys::AudioBackend::None
+            ? QCoreApplication::translate("FinnOS", "Audio service unavailable")
+            : QCoreApplication::translate("FinnOS", "No audio output detected");
+    }
+    return a.sink_name.isEmpty()
+        ? QCoreApplication::translate("FinnOS", "Default Output") : a.sink_name;
 }
 
 QVariantList SettingsController::audioSinks() const {
