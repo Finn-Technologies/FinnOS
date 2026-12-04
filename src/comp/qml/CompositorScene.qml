@@ -21,8 +21,19 @@ Window {
     color: FinnComp.darkTheme ? "#0B0E14" : "#E8EEF7"
     title: "FinnOS Compositor"
 
+    Item {
+        id: zoomedScene
+        x: FinnComp.screenZoomX
+        y: FinnComp.screenZoomY
+        width: outputWindow.width
+        height: outputWindow.height
+        transformOrigin: Item.TopLeft
+        scale: FinnComp.screenZoom
+    }
+
     // Layer 0 + 1000: Background wallpaper fallback
     Image {
+        parent: zoomedScene
         anchors.fill: parent
         z: 1000
         source: FinnTheme.wallpaperUrl
@@ -33,6 +44,7 @@ Window {
     }
 
     Rectangle {
+        parent: zoomedScene
         anchors.fill: parent
         z: 1001
         color: FinnComp.darkTheme ? FinnTheme.withAlpha("#090B10", 0.62) : "transparent"
@@ -44,6 +56,7 @@ Window {
 
     // Overview subtle backdrop dim when KWin-style Present Windows is active
     Rectangle {
+        parent: zoomedScene
         anchors.fill: parent
         z: 2900
         visible: opacity > 0.01
@@ -60,6 +73,7 @@ Window {
 
     // Layer 3000 & 5000: Managed Toplevels & Fullscreen Surfaces
     Repeater {
+        parent: zoomedScene
         model: FinnCompWindows
         delegate: Item {
             id: winDelegate
@@ -143,6 +157,7 @@ Window {
 
     // Virtual desktop indicator pill (shown cleanly in Overview)
     FinnGlassPanel {
+        parent: zoomedScene
         visible: FinnComp.overviewActive && FinnComp.desktopCount > 1
         anchors.top: parent.top
         anchors.topMargin: 20
@@ -170,6 +185,7 @@ Window {
 
     // Preview pointer-morph showcase bar (hover any chip to watch smooth Figma pointer morphs)
     FinnGlassPanel {
+        parent: zoomedScene
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 16
         anchors.horizontalCenter: parent.horizontalCenter

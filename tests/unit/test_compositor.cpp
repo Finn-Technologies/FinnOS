@@ -8,6 +8,7 @@
 #include "comp/core/input_router.hpp"
 #include "comp/core/pointer_morph.hpp"
 #include "comp/core/scene_stack.hpp"
+#include "comp/core/screen_zoom.hpp"
 #include "comp/core/workspace_model.hpp"
 
 #include <cmath>
@@ -23,6 +24,21 @@ namespace {
             return false;                                                  \
         }                                                                  \
     } while (false)
+
+bool test_screen_zoom_geometry() {
+    using finn::comp::screen_zoom_offset;
+    using finn::comp::screen_zoom_scene_coordinate;
+    constexpr double width = 1440;
+    CHECK(screen_zoom_offset(width, 1000, 1) == 0);
+    CHECK(screen_zoom_offset(width, -1, 2) == 0);
+    CHECK(screen_zoom_offset(width, width + 1, 2) == -width);
+    CHECK(screen_zoom_offset(width, width / 2, 2) == -width / 2);
+    const double offset = screen_zoom_offset(width, 900, 2);
+    CHECK(screen_zoom_scene_coordinate(900, offset, 2) == 900);
+    CHECK(screen_zoom_scene_coordinate(0, offset, 2) == 450);
+    CHECK(screen_zoom_scene_coordinate(width, offset, 2) == 1170);
+    return true;
+}
 
 bool test_scene_stack_order_and_lock() {
     using finn::comp::SceneLayer;
@@ -505,6 +521,7 @@ bool test_surface_backdrop_analysis() {
 
 int main() {
     bool ok = true;
+    ok &= test_screen_zoom_geometry();
     ok &= test_scene_stack_order_and_lock();
     ok &= test_workspace_desktop_and_virtual_desktops();
     ok &= test_workspace_adaptive_form_factors();

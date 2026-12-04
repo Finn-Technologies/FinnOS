@@ -31,6 +31,7 @@ class FinnThemeBridge final : public QObject {
     Q_PROPERTY(bool dark READ dark WRITE setDark NOTIFY changed)
     Q_PROPERTY(bool waylandSession READ waylandSession CONSTANT)
     Q_PROPERTY(bool reducedMotion READ reducedMotion WRITE setReducedMotion NOTIFY changed)
+    Q_PROPERTY(bool screenZoomEnabled READ screenZoomEnabled WRITE setScreenZoomEnabled NOTIFY changed)
     Q_PROPERTY(bool highContrast READ highContrast WRITE setHighContrast NOTIFY changed)
     Q_PROPERTY(double textScale READ textScale NOTIFY changed)
     Q_PROPERTY(double scale READ scale NOTIFY changed)
@@ -113,6 +114,8 @@ public:
     Q_INVOKABLE void setDark(bool dark);
     bool reducedMotion() const { return tokens_.reduced_motion; }
     Q_INVOKABLE void setReducedMotion(bool reduced);
+    bool screenZoomEnabled() const;
+    void setScreenZoomEnabled(bool enabled);
     bool highContrast() const { return tokens_.high_contrast; }
     Q_INVOKABLE void setHighContrast(bool hc);
     double textScale() const { return tokens_.text_scale; }

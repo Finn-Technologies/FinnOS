@@ -197,6 +197,7 @@ void FinnThemeManager::reload() {
         next_settings.high_contrast == settings_.high_contrast &&
         next_settings.color_filter == settings_.color_filter &&
         next_settings.screen_reader == settings_.screen_reader &&
+        next_settings.screen_zoom_enabled == settings_.screen_zoom_enabled &&
         next_settings.sticky_keys == settings_.sticky_keys &&
         next_settings.filter_keys == settings_.filter_keys &&
         next_settings.cursor_size == settings_.cursor_size &&
@@ -281,6 +282,13 @@ bool FinnThemeManager::setColorFilter(const QString& filter) {
 bool FinnThemeManager::setScreenReader(bool enabled) {
     auto next = settings_;
     next.screen_reader = enabled;
+    return saveUpdated(next);
+}
+
+bool FinnThemeManager::setScreenZoomEnabled(bool enabled) {
+    if (settings_.screen_zoom_enabled == enabled) return true;
+    auto next = settings_;
+    next.screen_zoom_enabled = enabled;
     return saveUpdated(next);
 }
 

@@ -353,6 +353,14 @@ void FinnThemeBridge::setReducedMotion(bool reduced) {
     syncFromManager();
 }
 
+bool FinnThemeBridge::screenZoomEnabled() const {
+    return FinnThemeManager::instance().settings().screen_zoom_enabled;
+}
+
+void FinnThemeBridge::setScreenZoomEnabled(bool enabled) {
+    if (!FinnThemeManager::instance().setScreenZoomEnabled(enabled)) emit changed();
+}
+
 void FinnThemeBridge::setHighContrast(bool hc) {
     FinnThemeManager::instance().setHighContrast(hc);
     syncFromManager();

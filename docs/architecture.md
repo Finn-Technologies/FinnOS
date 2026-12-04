@@ -65,6 +65,10 @@ Triggers:
 - **One-shot OOBE helper**: `tools/finn-oobe-apply` is invoked once by `finn-oobe` via a scoped `/etc/sudoers.d/finn-oobe` rule that retires itself upon writing `/var/lib/finn/oobe_complete`.
 - There is no TCP listener and no hidden second door.
 
+## Screen Zoom
+
+The compositor can magnify the desktop and its applications without changing output resolution. Enable **Screen Zoom** in **Settings → Displays**. Use **Ctrl+Alt+=** or **Ctrl+Alt+-** to zoom from 1× to 4×, and **Ctrl+Alt+0** to reset. The view follows the pointer. Zoom starts at 1× when the compositor restarts.
+
 ## The app model & compatibility
 
 An app in FinnOS is any program opening an `xdg_toplevel`. Nothing under `src/comp` knows any app id (`make lint` enforces this).

@@ -1727,6 +1727,48 @@ FinnApplicationWindow {
                         }
                     }
                 }
+                FinnSquircle {
+                    width: parent.width
+                    height: zoomDescription.y + zoomDescription.height + 12
+                    radius: 10
+                    color: win.groupBg
+                    borderColor: win.groupBorder
+                    borderWidth: 0.5
+                    specularRim: false
+
+                    Text {
+                        id: zoomLabel
+                        x: 12
+                        y: 12
+                        text: "Screen Zoom"
+                        color: FinnTheme.ink
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 13
+                    }
+
+                    FinnToggle {
+                        anchors.right: parent.right
+                        anchors.rightMargin: 12
+                        anchors.verticalCenter: zoomLabel.verticalCenter
+                        Accessible.role: Accessible.CheckBox
+                        Accessible.name: zoomLabel.text
+                        Accessible.checked: checked
+                        Binding on checked { value: FinnTheme.screenZoomEnabled }
+                        onToggled: (v) => FinnTheme.screenZoomEnabled = v
+                    }
+
+                    Text {
+                        id: zoomDescription
+                        x: 12
+                        y: 36
+                        width: parent.width - 24
+                        wrapMode: Text.Wrap
+                        text: "Ctrl+Alt+= to zoom in, Ctrl+Alt+- to zoom out, and Ctrl+Alt+0 to reset. The view follows the pointer."
+                        color: FinnTheme.mute
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 11
+                    }
+                }
             }
 
             // ================================================================
