@@ -187,7 +187,8 @@ fi
 # 6. Configure user account & password.
 if [ "$DRY_SYSTEM" -eq 0 ]; then
     GROUPS_LIST="wheel"
-    for g in input video render seat finn; do
+    # PipeWire runs in the lingering user manager without a display-manager login.
+    for g in input video render seat finn audio; do
         if getent group "$g" >/dev/null 2>&1; then
             GROUPS_LIST="${GROUPS_LIST},${g}"
         fi

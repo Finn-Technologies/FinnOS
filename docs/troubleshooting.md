@@ -20,6 +20,20 @@ ls -l /run/user/1000/finn/session.sock
 
 Ensure `loginctl enable-linger finn` has run so `/run/user/1000` exists.
 
+## Sound is unavailable in a VM
+
+Enable a virtual sound device in the hypervisor, then run these checks from Terminal as the desktop account:
+
+```sh
+cat /proc/asound/cards
+id -nG
+systemctl --user status pipewire.socket pipewire-pulse.socket wireplumber.service
+wpctl status
+wpctl get-volume @DEFAULT_AUDIO_SINK@
+```
+
+An empty card list points to guest hardware or its driver. If ALSA lists a card, check the user services and look for an Audio sink in `wpctl status`. On older installs created through first-time setup, the desktop account may be missing the `audio` group. An administrator can run `sudo usermod -aG audio "$USER"` from that account and reboot so the lingering user manager picks up the membership.
+
 ## An app cannot connect to the display
 
 ```sh
