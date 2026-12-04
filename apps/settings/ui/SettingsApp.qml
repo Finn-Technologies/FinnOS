@@ -32,6 +32,8 @@ FinnApplicationWindow {
     readonly property color groupBg: FinnTheme.dark ? FinnTheme.tile : "#FFFFFF"
     readonly property color groupBorder: FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.08) : "#0D000000"
 
+    showSidebarSectionDividers: true
+
     navItems: {
         var items = []
         if (SettingsCtrl.wifiAvailable) {
