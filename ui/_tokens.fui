@@ -43,6 +43,7 @@ theme FinnTokens {
   // Figma 84:593 / 84:618 (Lock Screen): 65% white glass pills over wallpaper.
   color: lock_pill_light #A6FFFFFF, lock_pill_dark #B811151E
   color: nav_sel_light #120F141A, nav_sel_dark #24FFFFFF
+  color: oobe_selected_light #FFFFFF, oobe_selected_dark #303030
   color: hero_tint_light #EBFFDF, hero_tint_dark #15221B
   color: sound_badge_light #FF0000, sound_badge_dark #FF3B30
 

@@ -845,7 +845,7 @@ public:
     void setSelected(bool selected) {
         if (selected_ == selected) return;
         selected_ = selected;
-        if (FinnThemeManager::instance().reducedMotion()) {
+        if (!isVisible() || FinnThemeManager::instance().reducedMotion()) {
             sel_t_ = selected_ ? 1.0 : 0.0;
             update();
         } else if (!anim_timer_.isActive()) {
@@ -865,30 +865,26 @@ protected:
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
 
-        const QRectF r(0.0, 0.0, width(), height());
-        const qreal base_a = t.dark
-            ? (hover_t_ * 14.0 + sel_t_ * 28.0 + (pressed_ ? 12.0 : 0.0))
-            : (hover_t_ * 110.0 + sel_t_ * 255.0 + (pressed_ ? 50.0 : 0.0));
-        if (base_a > 0.5) {
-            const QColor pill_base = t.dark ? t.tile_on : t.tile;
-            const QColor bg(pill_base.red(), pill_base.green(), pill_base.blue(),
-                            std::min(255, qRound(t.dark ? base_a * 8.0 : base_a)));
-            p.setPen(t.high_contrast && selected_ ? QPen(t.ink, 2.0) : Qt::NoPen);
-            p.setBrush(bg);
-            p.drawRoundedRect(t.high_contrast && selected_ ? r.adjusted(1.0, 1.0, -1.0, -1.0) : r,
-                              10.0, 10.0);
-        }
+        const QRectF row(0.5, 0.5, width() - 1.0, height() - 1.0);
+        constexpr qreal radius = finn::ui::radii::r_nav;
+        QColor hover = pressed_ ? t.surface_pressed : t.surface_hover;
+        if (!pressed_) hover.setAlphaF(hover.alphaF() * hover_t_);
+        p.setPen(Qt::NoPen);
+        p.setBrush(hover);
+        p.drawRoundedRect(row, radius, radius);
         if (sel_t_ > 0.0) {
-            QColor tint = t.accent;
-            tint.setAlphaF(0.16 * sel_t_);
-            p.setPen(Qt::NoPen);
-            p.setBrush(tint);
-            p.drawRoundedRect(r.adjusted(3.0, 3.0, -3.0, -3.0), 8.0, 8.0);
+            p.save();
+            p.setOpacity(sel_t_);
+            p.setBrush(QColor::fromRgba(t.dark ? finn::ui::colors::oobe_selected_dark
+                                              : finn::ui::colors::oobe_selected_light));
+            if (!t.dark || t.high_contrast) p.setPen(QPen(t.hair, 1.0));
+            p.drawRoundedRect(row, radius, radius);
+            p.restore();
         }
         if (hasFocus()) {
-            p.setPen(QPen(t.accent, 1.5));
+            p.setPen(QPen(t.dim, 1.5));
             p.setBrush(Qt::NoBrush);
-            p.drawRoundedRect(r.adjusted(1.0, 1.0, -1.0, -1.0), 10.0, 10.0);
+            p.drawRoundedRect(row.adjusted(2.0, 2.0, -2.0, -2.0), radius - 2.0, radius - 2.0);
         }
 
         constexpr int text_left = 8;
@@ -924,6 +920,10 @@ protected:
 
     void hideEvent(QHideEvent* e) override {
         anim_timer_.stop();
+        sel_t_ = selected_ ? 1.0 : 0.0;
+        hover_t_ = 0.0;
+        hovered_ = false;
+        pressed_ = false;
         QWidget::hideEvent(e);
     }
 
