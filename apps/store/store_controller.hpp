@@ -39,6 +39,7 @@ class StoreController : public QAbstractListModel {
     Q_PROPERTY(QVariantMap runtimeStatus READ runtimeStatus NOTIFY runtimeChanged)
     Q_PROPERTY(QVariantList heroItems READ heroItems NOTIFY catalogChanged)
     Q_PROPERTY(QVariantList discoverShelves READ discoverShelves NOTIFY catalogChanged)
+    Q_PROPERTY(QVariantMap taskStates READ taskStates NOTIFY taskStatesChanged)
     Q_PROPERTY(QVariantMap selectedApp READ selectedApp NOTIFY selectedAppChanged)
     Q_PROPERTY(bool detailOpen READ detailOpen NOTIFY selectedAppChanged)
     Q_PROPERTY(QVariantMap localPackage READ localPackage NOTIFY localPackageChanged)
@@ -122,10 +123,13 @@ public:
     Q_INVOKABLE void closeLocalPackage();
     Q_INVOKABLE void confirmInstallLocalPackage();
 
+    QVariantMap taskStates() const;
+
 signals:
     void filterChanged();
     void catalogChanged();
     void busyChanged();
+    void taskStatesChanged();
     void runtimeChanged();
     void selectedAppChanged();
     void localPackageChanged();
@@ -134,8 +138,8 @@ signals:
 
 private:
     struct ActiveTask {
-        double progress = -1.0;  // <0 means idle, 0..1 active
-        QString state;           // "Downloading...", "Installing...", "Updating..."
+        double progress = -1.0;  // <0 means no measured percentage
+        QString state;           // Empty when there is no active operation.
     };
 
     void probeRuntimes();
@@ -148,12 +152,15 @@ private:
 
     void setTaskState(const QString& appId, double progress, const QString& state);
     void clearTaskState(const QString& appId);
+    void failTask(const QString& appId, const QString& message);
+    void notifyTaskChanged(const QString& appId);
     void downloadFileFast(const QString& appId, const QString& url, const QString& destPath,
                           double progressStart, double progressSpan,
                           std::function<void(bool ok, const QString& err)> onDone);
     void runProcessInstall(const QString& appId, const QString& program,
                            const QStringList& args, const QString& successMsg,
-                           std::function<void()> onSuccess = nullptr);
+                           std::function<void()> onSuccess = nullptr,
+                           const QString& phase = QStringLiteral("Installing"));
 
     // Live network providers
     void fetchFlathubCollection(const QString& collection, int page, bool append);
@@ -194,6 +201,7 @@ private:
     std::vector<finn::store::StoreAppItem> all_items_;
     std::vector<finn::store::StoreAppItem> filtered_;
     QHash<QString, ActiveTask> tasks_;
+    QHash<QString, QString> task_errors_;
     QStringList updatable_flatpaks_;
 
     int installed_count_ = 0;

@@ -160,22 +160,24 @@ FinnApplicationWindow {
         property string appId: ""
         property bool installed: false
         property bool updateAvailable: false
-        property real taskProgress: -1
-        property string taskState: ""
-        implicitWidth: taskProgress >= 0 ? 104 : 74
+        property bool canRetry: false
+        readonly property var task: StoreCtrl.taskStates[appId]
+        readonly property real taskProgress: task ? task.progress : -1
+        readonly property bool taskActive: !!task
+        implicitWidth: taskActive ? 104 : 74
         implicitHeight: 28
 
         FinnSquircle {
             anchors.fill: parent
             radius: FinnTheme.radiusPill
-            color: actRoot.taskProgress >= 0
+            color: actRoot.taskActive
                 ? (FinnTheme.dark ? FinnTheme.surfaceInput : FinnTheme.surfaceCanvas)
                 : (actRoot.updateAvailable
                     ? FinnTheme.accent
                     : (actRoot.installed
                         ? (actMouse.containsMouse ? FinnTheme.surfaceHover : (FinnTheme.dark ? FinnTheme.surfaceInput : FinnTheme.surfaceCanvas))
                         : (actMouse.containsMouse ? FinnTheme.on : FinnTheme.accent)))
-            borderColor: actRoot.installed && !actRoot.updateAvailable && actRoot.taskProgress < 0
+            borderColor: actRoot.installed && !actRoot.updateAvailable && !actRoot.taskActive
                 ? FinnTheme.hair : "transparent"
             borderWidth: 0.5
             specularRim: false
@@ -186,7 +188,7 @@ FinnApplicationWindow {
                 anchors.left: parent.left
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
-                width: Math.max(8, parent.width * Math.min(1.0, Math.max(0.05, actRoot.taskProgress)))
+                width: parent.width * Math.max(0, actRoot.taskProgress)
                 radius: FinnTheme.radiusPill
                 color: FinnTheme.withAlpha(FinnTheme.accent, 0.22)
 
@@ -201,10 +203,10 @@ FinnApplicationWindow {
                 width: parent.width - 12
                 horizontalAlignment: Text.AlignHCenter
                 elide: Text.ElideRight
-                text: actRoot.taskProgress >= 0
-                    ? (Math.round(actRoot.taskProgress * 100) + "%")
-                    : (actRoot.updateAvailable ? "Update" : (actRoot.installed ? "Open" : "Get"))
-                color: actRoot.taskProgress >= 0
+                text: actRoot.taskActive
+                    ? (actRoot.taskProgress >= 0 ? Math.round(actRoot.taskProgress * 100) + "%" : actRoot.task.state)
+                    : (actRoot.canRetry ? "Retry" : (actRoot.updateAvailable ? "Update" : (actRoot.installed ? "Open" : "Get")))
+                color: actRoot.taskActive
                     ? FinnTheme.accent
                     : (actRoot.installed && !actRoot.updateAvailable ? FinnTheme.ink : "#FFFFFF")
                 font.family: FinnTheme.fontFamily
@@ -216,7 +218,7 @@ FinnApplicationWindow {
                 id: actMouse
                 anchors.fill: parent
                 hoverEnabled: true
-                enabled: actRoot.taskProgress < 0
+                enabled: !actRoot.taskActive
                 cursorShape: Qt.PointingHandCursor
                 onClicked: (mouse) => {
                     mouse.accepted = true
@@ -234,6 +236,7 @@ FinnApplicationWindow {
     component StoreAppCard: FinnSquircle {
         id: card
         property var appData: ({})
+        readonly property var liveTask: StoreCtrl.taskStates[appData.appId || ""]
         height: 76
         radius: FinnTheme.radiusLg
         color: cardMouse.containsMouse
@@ -300,11 +303,11 @@ FinnApplicationWindow {
 
                 Text {
                     Layout.fillWidth: true
-                    visible: (card.appData.taskState || "").length > 0 || (card.appData.category || "").length > 0
-                    text: (card.appData.taskState || "").length > 0
-                        ? card.appData.taskState
+                    visible: !!card.liveTask || (card.appData.category || "").length > 0
+                    text: card.liveTask
+                        ? card.liveTask.state
                         : ((card.appData.category || "") + ((card.appData.developer || "").length > 0 ? (" · " + card.appData.developer) : ""))
-                    color: (card.appData.taskState || "").length > 0 ? FinnTheme.accent : FinnTheme.mute
+                    color: card.liveTask ? FinnTheme.accent : FinnTheme.mute
                     font.family: FinnTheme.fontFamily
                     font.pixelSize: 10
                     elide: Text.ElideRight
@@ -315,8 +318,6 @@ FinnApplicationWindow {
                 appId: card.appData.appId || ""
                 installed: !!card.appData.installed
                 updateAvailable: !!card.appData.updateAvailable
-                taskProgress: card.appData.taskProgress !== undefined ? card.appData.taskProgress : -1
-                taskState: card.appData.taskState || ""
             }
         }
     }
@@ -439,8 +440,6 @@ FinnApplicationWindow {
                                         appId: heroCard.hero ? (heroCard.hero.appId || "") : ""
                                         installed: heroCard.hero ? !!heroCard.hero.installed : false
                                         updateAvailable: heroCard.hero ? !!heroCard.hero.updateAvailable : false
-                                        taskProgress: heroCard.hero && heroCard.hero.taskProgress !== undefined ? heroCard.hero.taskProgress : -1
-                                        taskState: heroCard.hero ? (heroCard.hero.taskState || "") : ""
                                     }
 
                                     // Hero carousel dot switcher
@@ -678,9 +677,7 @@ FinnApplicationWindow {
                                     iconName: model.iconName,
                                     accentHex: model.accentHex,
                                     installed: model.installed,
-                                    updateAvailable: model.updateAvailable,
-                                    taskProgress: model.taskProgress,
-                                    taskState: model.taskState
+                                    updateAvailable: model.updateAvailable
                                 })
                             }
                         }
@@ -836,14 +833,14 @@ FinnApplicationWindow {
                             appId: detailView.app.appId || ""
                             installed: !!detailView.app.installed
                             updateAvailable: !!detailView.app.updateAvailable
-                            taskProgress: detailView.app.taskProgress !== undefined ? detailView.app.taskProgress : -1
-                            taskState: detailView.app.taskState || ""
+                            canRetry: !!detailView.app.taskError && (!installed || updateAvailable)
                         }
 
                         FinnButton {
                             visible: !!detailView.app.installed &&
                                      (detailView.app.ecosystemId || "") !== "native"
                             text: "Uninstall"
+                            enabled: !detailView.app.taskState
                             variant: "ghost"
                             implicitHeight: 28
                             onClicked: StoreCtrl.uninstallApp(detailView.app.appId || "")
@@ -851,9 +848,18 @@ FinnApplicationWindow {
                     }
                 }
 
-                // Active task progress bar
+                Text {
+                    visible: !!detailView.app.taskError
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    text: detailView.app.taskError || ""
+                    color: FinnTheme.danger
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 12
+                }
+
                 FinnSquircle {
-                    visible: (detailView.app.taskProgress !== undefined && detailView.app.taskProgress >= 0)
+                    visible: !!detailView.app.taskState
                     width: parent.width
                     height: 44
                     radius: FinnTheme.radiusMd
@@ -875,13 +881,14 @@ FinnApplicationWindow {
                         }
 
                         Rectangle {
+                            visible: detailView.app.taskProgress >= 0
                             Layout.fillWidth: true
                             height: 4
                             radius: 2
                             color: FinnTheme.track
 
                             Rectangle {
-                                width: parent.width * Math.min(1.0, Math.max(0.05, detailView.app.taskProgress || 0))
+                                width: parent.width * Math.max(0, detailView.app.taskProgress)
                                 height: parent.height
                                 radius: 2
                                 color: FinnTheme.accent
@@ -914,7 +921,8 @@ FinnApplicationWindow {
                                 { label: "Category", val: detailView.app.category || "App" },
                                 { label: "Version",  val: detailView.app.version || "Latest" },
                                 { label: "Size",     val: detailView.app.sizeLabel || "—" },
-                                { label: "Status",   val: detailView.app.installed ? "Installed" : "Available" }
+                                { label: "Status", val: detailView.app.taskState || (detailView.app.taskError ? "Operation failed"
+                                    : (detailView.app.installed ? "Installed" : "Available")) }
                             ]
                             delegate: ColumnLayout {
                                 Layout.fillWidth: true
