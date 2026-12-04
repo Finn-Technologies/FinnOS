@@ -727,6 +727,12 @@ EOF
   local bootefi="$live/usr/lib/systemd/boot/efi/systemd-bootaa64.efi"
   [ -f "$bootefi" ] || die "missing $bootefi in bootstrapped root"
 
+  # Firmware that boots the disc as an ISO9660 CDROM looks for the loader in
+  # this path; the appended FAT32 ESP below serves firmware that boots the
+  # hybrid partition instead.
+  mkdir -p "$iso/EFI/BOOT"
+  cp "$bootefi" "$iso/EFI/BOOT/BOOTAA64.EFI"
+
   # Size the appended FAT32 ESP dynamically to hold systemd-boot + kernel + initramfs.
   local kern_kb initrd_kb esp_mb
   kern_kb="$(du -sk "$iso/finn/boot/$ARCH/vmlinuz-linux" | awk '{print $1}')"

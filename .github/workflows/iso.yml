@@ -381,6 +381,9 @@ jobs:
       - name: the disc is UEFI bootable
         run: |
           xorriso -indev finnos-aarch64.iso -report_el_torito plain
+          xorriso -osirrox on -indev finnos-aarch64.iso \
+            -extract /EFI/BOOT/BOOTAA64.EFI /tmp/bootaa64.efi
+          test -s /tmp/bootaa64.efi
       - name: the payload is in the live root
         run: |
           set -x
