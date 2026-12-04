@@ -681,7 +681,10 @@ EOF
   stage_homebrew "$live"
 
   # Build the live initramfs with archiso + plymouth hooks using the live mkinitcpio.conf.
+  # memdisk is a SYSLINUX (x86 BIOS) hook; remove it on UEFI-only aarch64 so mkinitcpio
+  # does not fail looking for syslinux's memdiskfind binary or phram module.
   say "building live ARM64 initramfs with archiso + plymouth hooks"
+  sed -i 's/[[:space:]]memdisk\([[:space:]]\)/\1/g' "$live/etc/mkinitcpio.conf"
   local kver
   kver="$(find "$live/usr/lib/modules" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V | tail -n1)"
   [ -n "$kver" ] || die "no kernel modules directory found under $live/usr/lib/modules"
