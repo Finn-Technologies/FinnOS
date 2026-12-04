@@ -40,7 +40,7 @@ FinnApplicationWindow {
         { id: "pictures",  label: qsTranslate("FinnOS", "Pictures"),   icon: "image",      badgeColor: "#EC4899", section: "favorites" },
         { id: "music",     label: qsTranslate("FinnOS", "Music"),      icon: "volume-02",  badgeColor: "#F59E0B", section: "favorites" },
         { id: "videos",    label: qsTranslate("FinnOS", "Videos"),     icon: "play",       badgeColor: "#8B5CF6", section: "favorites" },
-        { id: "root",      label: "Filesystem", icon: "hard-drive", badgeColor: "#64748B", section: "locations" }
+        { id: "root",      label: qsTranslate("FinnOS", "Filesystem"), icon: "hard-drive", badgeColor: "#64748B", section: "locations" }
     ]
 
     onNavSelected: (id) => FilesCtrl.navigatePlace(id)
@@ -288,7 +288,7 @@ FinnApplicationWindow {
                     spacing: 8
 
                     Text {
-                        text: win.inlinePromptMode === "mkdir" ? "New folder" : "Rename"
+                        text: win.inlinePromptMode === "mkdir" ? qsTranslate("FinnOS", "New folder") : qsTranslate("FinnOS", "Rename")
                         color: FinnTheme.dim
                         font.family: FinnTheme.fontFamily
                         font.pixelSize: 12
@@ -314,7 +314,7 @@ FinnApplicationWindow {
                     }
 
                     FinnButton {
-                        text: "Apply"
+                        text: qsTranslate("FinnOS", "Apply")
                         variant: "primary"
                         implicitHeight: 24
                         anchors.verticalCenter: parent.verticalCenter
@@ -509,7 +509,7 @@ FinnApplicationWindow {
                             spacing: 10
 
                             Text {
-                                text: "Name"
+                                text: qsTranslate("FinnOS", "Name")
                                 color: FinnTheme.mute
                                 font.family: FinnTheme.fontFamily
                                 font.pixelSize: 12
@@ -517,7 +517,7 @@ FinnApplicationWindow {
                                 anchors.verticalCenter: parent.verticalCenter
                             }
                             Text {
-                                text: "Modified"
+                                text: qsTranslate("FinnOS", "Modified")
                                 color: FinnTheme.mute
                                 font.family: FinnTheme.fontFamily
                                 font.pixelSize: 12
@@ -526,7 +526,7 @@ FinnApplicationWindow {
                                 anchors.verticalCenter: parent.verticalCenter
                             }
                             Text {
-                                text: "Size"
+                                text: qsTranslate("FinnOS", "Size")
                                 color: FinnTheme.mute
                                 font.family: FinnTheme.fontFamily
                                 font.pixelSize: 12
@@ -629,8 +629,8 @@ FinnApplicationWindow {
                     visible: FilesCtrl.itemCount === 0
                     anchors.fill: parent
                     iconName: "folder"
-                    headline: "Folder is empty"
-                    description: "No files match your current view."
+                    headline: qsTranslate("FinnOS", "Folder is empty")
+                    description: qsTranslate("FinnOS", "No files match your current view.")
                 }
             }
 
@@ -733,7 +733,7 @@ FinnApplicationWindow {
                             spacing: 10
 
                             Text {
-                                text: "Folder color"
+                                text: qsTranslate("FinnOS", "Folder color")
                                 color: FinnTheme.mute
                                 font.family: FinnTheme.fontFamily
                                 font.pixelSize: 12
@@ -774,7 +774,7 @@ FinnApplicationWindow {
                             }
 
                             Text {
-                                text: "Folder icon"
+                                text: qsTranslate("FinnOS", "Folder icon")
                                 color: FinnTheme.mute
                                 font.family: FinnTheme.fontFamily
                                 font.pixelSize: 12
@@ -839,7 +839,7 @@ FinnApplicationWindow {
 
                             Row {
                                 width: parent.width
-                                Text { text: "Kind"; color: FinnTheme.mute; font.family: FinnTheme.fontFamily; font.pixelSize: 12; width: 72 }
+                                Text { text: qsTranslate("FinnOS", "Kind"); color: FinnTheme.mute; font.family: FinnTheme.fontFamily; font.pixelSize: 12; width: 72 }
                                 Text {
                                     text: FilesCtrl.selectedItem.isDir
                                         ? (FilesCtrl.selectedItem.hasItems ? "Folder (items)" : "Folder (empty)")
@@ -852,26 +852,26 @@ FinnApplicationWindow {
 
                             Row {
                                 width: parent.width
-                                Text { text: "Size"; color: FinnTheme.mute; font.family: FinnTheme.fontFamily; font.pixelSize: 12; width: 72 }
+                                Text { text: qsTranslate("FinnOS", "Size"); color: FinnTheme.mute; font.family: FinnTheme.fontFamily; font.pixelSize: 12; width: 72 }
                                 Text { text: FilesCtrl.selectedItem.sizeText || "—"; color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12 }
                             }
 
                             Row {
                                 width: parent.width
-                                Text { text: "Modified"; color: FinnTheme.mute; font.family: FinnTheme.fontFamily; font.pixelSize: 12; width: 72 }
+                                Text { text: qsTranslate("FinnOS", "Modified"); color: FinnTheme.mute; font.family: FinnTheme.fontFamily; font.pixelSize: 12; width: 72 }
                                 Text { text: FilesCtrl.selectedItem.modifiedText || "—"; color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; width: parent.width - 72; elide: Text.ElideRight }
                             }
 
                             Row {
                                 width: parent.width
-                                Text { text: "Access"; color: FinnTheme.mute; font.family: FinnTheme.fontFamily; font.pixelSize: 12; width: 72 }
+                                Text { text: qsTranslate("FinnOS", "Access"); color: FinnTheme.mute; font.family: FinnTheme.fontFamily; font.pixelSize: 12; width: 72 }
                                 Text { text: FilesCtrl.selectedItem.permissions || "—"; color: FinnTheme.dim; font.family: FinnTheme.fontMono; font.pixelSize: 11 }
                             }
                         }
 
                         FinnButton {
                             width: parent.width
-                            text: FilesCtrl.selectedItem.isDir ? "Open Folder" : "Open"
+                            text: FilesCtrl.selectedItem.isDir ? qsTranslate("FinnOS", "Open Folder") : qsTranslate("FinnOS", "Open")
                             variant: "primary"
                             implicitHeight: 28
                             onClicked: FilesCtrl.activateIndex(FilesCtrl.selectedIndex)
@@ -885,7 +885,7 @@ FinnApplicationWindow {
                             readonly property real bw: (width - 6) / 2
 
                             FinnButton { width: parent.bw; text: qsTranslate("FinnOS", "Copy"); implicitHeight: 26; onClicked: FilesCtrl.copySelected() }
-                            FinnButton { width: parent.bw; text: "Cut"; implicitHeight: 26; onClicked: FilesCtrl.cutSelected() }
+                            FinnButton { width: parent.bw; text: qsTranslate("FinnOS", "Cut"); implicitHeight: 26; onClicked: FilesCtrl.cutSelected() }
                             FinnButton {
                                 width: parent.bw
                                 text: qsTranslate("FinnOS", "Rename")
@@ -905,8 +905,8 @@ FinnApplicationWindow {
                     visible: FilesCtrl.selectedIndex < 0
                     anchors.fill: parent
                     iconName: "info"
-                    headline: "No selection"
-                    description: "Select an item to view properties"
+                    headline: qsTranslate("FinnOS", "No selection")
+                    description: qsTranslate("FinnOS", "Select an item to view properties")
                 }
             }
         }
@@ -975,7 +975,7 @@ FinnApplicationWindow {
 
                 Text {
                     visible: FilesCtrl.hasClipboard
-                    text: FilesCtrl.clipboardIsCut ? "Move Here" : "Paste Here"
+                    text: FilesCtrl.clipboardIsCut ? qsTranslate("FinnOS", "Move Here") : qsTranslate("FinnOS", "Paste Here")
                     color: FinnTheme.accent
                     font.family: FinnTheme.fontFamily
                     font.pixelSize: 12

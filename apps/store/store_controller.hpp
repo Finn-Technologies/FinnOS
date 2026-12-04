@@ -108,6 +108,7 @@ public:
     QString wingetCollection() const { return winget_collection_; }
     void setWingetCollection(const QString& col);
 
+    void refreshLanguage();
     Q_INVOKABLE void reload();
     Q_INVOKABLE void loadMoreFlathub();
     Q_INVOKABLE void searchOnline(const QString& query);

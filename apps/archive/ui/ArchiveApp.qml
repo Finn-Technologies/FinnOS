@@ -12,8 +12,8 @@ FinnApplicationWindow {
     showSidebarSearch: false
 
     navItems: [
-        { id: "local", label: "Local Archives", icon: "folder", badgeColor: "#D97706", section: "archive" },
-        { id: "contents", label: "Archive Contents", icon: "layers", badgeColor: "#007BFF", section: "archive" }
+        { id: "local", label: qsTranslate("FinnOS", "Local Archives"), icon: "folder", badgeColor: "#D97706", section: "archive" },
+        { id: "contents", label: qsTranslate("FinnOS", "Archive Contents"), icon: "layers", badgeColor: "#007BFF", section: "archive" }
     ]
 
     Connections {
@@ -23,7 +23,7 @@ FinnApplicationWindow {
 
     headerActions: [
         FinnButton {
-            text: "Create Backup .tar.gz"
+            text: qsTranslate("FinnOS", "Create Backup .tar.gz")
             iconName: "plus"
             implicitHeight: 28
             onClicked: {
@@ -32,7 +32,7 @@ FinnApplicationWindow {
             }
         },
         FinnButton {
-            text: "Extract"
+            text: qsTranslate("FinnOS", "Extract")
             variant: "primary"
             enabled: ArchiveCtrl.archivePath.length > 0
             implicitHeight: 28
@@ -126,8 +126,8 @@ FinnApplicationWindow {
             visible: ArchiveCtrl.recentArchives.length === 0
             anchors.fill: parent
             iconName: "layers"
-            headline: "No archives found"
-            description: "Click Create Backup .tar.gz or open any .zip or .tar.gz file"
+            headline: qsTranslate("FinnOS", "No archives found")
+            description: qsTranslate("FinnOS", "Click Create Backup .tar.gz or open any .zip or .tar.gz file")
         }
     }
 
@@ -185,8 +185,8 @@ FinnApplicationWindow {
             visible: ArchiveCtrl.entries.length === 0
             anchors.fill: parent
             iconName: "layers"
-            headline: "No archive opened"
-            description: "Select an archive from Local Archives to inspect its contents"
+            headline: qsTranslate("FinnOS", "No archive opened")
+            description: qsTranslate("FinnOS", "Select an archive from Local Archives to inspect its contents")
         }
     }
 }

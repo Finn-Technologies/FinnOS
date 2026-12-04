@@ -29,6 +29,8 @@ int main(int argc, char** argv) {
 
     // Keep Lock Screen Wallpaper action wired directly via FinnThemeManager::setLockWallpaper
     auto* controller = new finn::apps::SettingsController(&app.engine());
+    QObject::connect(&app.engine(), &QQmlEngine::uiLanguageChanged,
+                     controller, &finn::apps::SettingsController::refreshLanguage);
     app.setContextProperty(QStringLiteral("SettingsCtrl"), controller);
     app.setContextProperty(QStringLiteral("InitialPage"), initial_page);
 

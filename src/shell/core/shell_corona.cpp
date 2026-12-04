@@ -8,6 +8,7 @@
 
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QLocale>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -101,6 +102,24 @@ QString app_display_name(const finn::App& app) {
     return QString::fromStdString(app.name);
 }
 
+QString app_description(const finn::App& app) {
+    return app.source == finn::AppSource::kNative
+        ? QCoreApplication::translate("FinnOS", app.note.c_str())
+        : QString::fromStdString(app.note);
+}
+
+QString search_key(const QString& value) {
+    const QString folded = value.normalized(QString::NormalizationForm_D).toCaseFolded();
+    QString result;
+    result.reserve(folded.size());
+    for (const QChar character : folded) {
+        if (!character.isMark()) {
+            result.append(character == QChar(0x0131) ? QChar(u'i') : character);
+        }
+    }
+    return result;
+}
+
 }  // namespace
 
 // ---- AppCatalogModel ----
@@ -126,7 +145,7 @@ QVariant AppCatalogModel::data(const QModelIndex& index, int role) const {
         case NameRole:      return app_display_name(app);
         case IconRole:      return QString::fromStdString(app.icon);
         case CategoryRole:  return category_for_app(app);
-        case NoteRole:      return QString::fromStdString(app.note);
+        case NoteRole:      return app_description(app);
         case SourceRole:    return QString::fromLatin1(finn::app_source_name(app.source));
         case InstalledRole: return app.installed;
         case PinnedRole:    return pinned_ids_.contains(id);
@@ -196,7 +215,7 @@ QVariantMap AppCatalogModel::toMap(const finn::App& app) const {
     m.insert(QStringLiteral("icon"), QString::fromStdString(app.icon));
     m.insert(QStringLiteral("command"), QString::fromStdString(app.command));
     m.insert(QStringLiteral("category"), category_for_app(app));
-    m.insert(QStringLiteral("note"), QString::fromStdString(app.note));
+    m.insert(QStringLiteral("note"), app_description(app));
     m.insert(QStringLiteral("source"), QString::fromLatin1(finn::app_source_name(app.source)));
     m.insert(QStringLiteral("installed"), app.installed);
     m.insert(QStringLiteral("pinned"), pinned_ids_.contains(id));
@@ -311,32 +330,40 @@ QVariantList AppCatalogModel::searchQuery(const QString& query) const {
     for (const auto& a : apps_) {
         finn::SessionApp sa;
         sa.id = a.id;
-        sa.name = a.name;
-        sa.icon = a.icon;
+        const QString name = search_key(app_display_name(a));
+        const QString original_name = search_key(QString::fromStdString(a.name));
+        sa.name = (name == original_name ? name : name + QLatin1Char(' ') + original_name).toStdString();
         sa.installed = a.installed;
-        sa.note = a.note;
+        sa.note = search_key(app_description(a) + QLatin1Char(' ') + QString::fromStdString(a.note)).toStdString();
         session_apps.push_back(std::move(sa));
     }
-    const auto matches = finn::search_apps(session_apps, q.toStdString());
+    const QString key = search_key(q);
+    const auto matches = finn::search_apps(session_apps, key.toStdString());
     for (const auto& sa : matches) {
+        const auto app = std::find_if(apps_.cbegin(), apps_.cend(), [&](const finn::App& item) {
+            return item.id == sa.id;
+        });
+        if (app == apps_.cend()) continue;
+        const QString name = app_display_name(*app);
+        const QString description = app_description(*app);
         QVariantMap row;
         row.insert(QStringLiteral("kind"), QStringLiteral("app"));
         row.insert(QStringLiteral("appId"), QString::fromStdString(sa.id));
-        row.insert(QStringLiteral("title"), QString::fromStdString(sa.name));
-        row.insert(QStringLiteral("subtitle"), QString::fromStdString(sa.note));
-        row.insert(QStringLiteral("icon"), QString::fromStdString(sa.icon));
+        row.insert(QStringLiteral("title"), name);
+        row.insert(QStringLiteral("subtitle"), description == name ? QString() : description);
+        row.insert(QStringLiteral("icon"), QString::fromStdString(app->icon));
         out.append(row);
         if (out.size() >= 8) break;
     }
 
     // Quick theme toggle actions
-    const QString ql = q.toLower();
-    if (ql.contains(QLatin1String("dark")) || ql.contains(QLatin1String("light")) ||
-        ql.contains(QLatin1String("theme"))) {
+    const QString theme_terms = search_key(QCoreApplication::translate("FinnOS", "dark light theme"));
+    if (key.contains(QLatin1String("dark")) || key.contains(QLatin1String("light")) ||
+        key.contains(QLatin1String("theme")) || theme_terms.split(QLatin1Char(' ')).contains(key)) {
         QVariantMap act;
         act.insert(QStringLiteral("kind"), QStringLiteral("toggle_theme"));
-        act.insert(QStringLiteral("title"), QStringLiteral("Toggle Dark / Light Appearance"));
-        act.insert(QStringLiteral("subtitle"), QStringLiteral("System Appearance"));
+        act.insert(QStringLiteral("title"), QCoreApplication::translate("FinnOS", "Toggle Dark / Light Appearance"));
+        act.insert(QStringLiteral("subtitle"), QCoreApplication::translate("FinnOS", "System Appearance"));
         act.insert(QStringLiteral("icon"), QStringLiteral("swatch-book"));
         out.append(act);
     }
@@ -870,11 +897,19 @@ void ShellCorona::maybeLaunchFirstBootOobe() {
     oobe_proc_->start(oobe_exe, {QStringLiteral("--capabilities"), preflight_path});
 }
 
+void ShellCorona::refreshLanguage() {
+    app_model_->reload();
+    updateClock();
+    refreshHardwareStatus();
+    emit statusChanged();
+}
+
 void ShellCorona::updateClock() {
     const QDateTime now = QDateTime::currentDateTime();
-    const QString dd = now.toString(QStringLiteral("ddd d MMM"));
+    const QLocale locale;
+    const QString dd = locale.toString(now.date(), QStringLiteral("ddd d MMM"));
     const QString dt = now.toString(QStringLiteral("HH:mm"));
-    const QString ld = now.toString(QStringLiteral("dddd, d MMMM"));
+    const QString ld = locale.toString(now.date(), QStringLiteral("dddd, d MMMM"));
     if (dd != dock_date_text_ || dt != dock_time_text_ || ld != lock_date_text_) {
         dock_date_text_ = dd;
         dock_time_text_ = dt;
@@ -885,9 +920,7 @@ void ShellCorona::updateClock() {
 }
 
 QString ShellCorona::networkIcon() const {
-    if (wifi_available_ && wifi_enabled_ && !wifi_ssid_.isEmpty() &&
-        wifi_ssid_ != QLatin1String("Off") && wifi_ssid_ != QLatin1String("Not connected") &&
-        wifi_ssid_ != QLatin1String("Unavailable")) {
+    if (wifi_enabled_ && !wifi_ssid_.isEmpty()) {
         return QStringLiteral("wifi");
     }
     if (wired_connected_) {
@@ -901,35 +934,29 @@ QString ShellCorona::networkIcon() const {
 
 QString ShellCorona::networkTitle() const {
     if (wifi_available_) {
-        const bool wifi_connected = wifi_enabled_ && !wifi_ssid_.isEmpty() &&
-                                    wifi_ssid_ != QLatin1String("Off") &&
-                                    wifi_ssid_ != QLatin1String("Not connected") &&
-                                    wifi_ssid_ != QLatin1String("Unavailable");
+        const bool wifi_connected = wifi_enabled_ && !wifi_ssid_.isEmpty();
         if (wifi_connected || !wired_connected_) {
-            return QStringLiteral("Wi-Fi");
+            return QCoreApplication::translate("FinnOS", "Wi-Fi");
         }
-        return QStringLiteral("Ethernet");
+        return QCoreApplication::translate("FinnOS", "Ethernet");
     }
     if (wired_connected_) {
-        return QStringLiteral("Ethernet");
+        return QCoreApplication::translate("FinnOS", "Ethernet");
     }
-    return QStringLiteral("Network");
+    return QCoreApplication::translate("FinnOS", "Network");
 }
 
 QString ShellCorona::networkSubtitle() const {
     if (wifi_available_) {
-        const bool wifi_connected = wifi_enabled_ && !wifi_ssid_.isEmpty() &&
-                                    wifi_ssid_ != QLatin1String("Off") &&
-                                    wifi_ssid_ != QLatin1String("Not connected") &&
-                                    wifi_ssid_ != QLatin1String("Unavailable");
+        const bool wifi_connected = wifi_enabled_ && !wifi_ssid_.isEmpty();
         if (wifi_connected) return wifi_ssid_;
-        if (wired_connected_) return QStringLiteral("Connected");
-        return wifi_enabled_ ? QStringLiteral("Not connected") : QStringLiteral("Off");
+        if (wired_connected_) return QCoreApplication::translate("FinnOS", "Connected");
+        return wifi_enabled_ ? QCoreApplication::translate("FinnOS", "Not connected") : QCoreApplication::translate("FinnOS", "Off");
     }
     if (wired_connected_) {
-        return wired_label_.isEmpty() ? QStringLiteral("Connected") : QStringLiteral("Connected");
+        return QCoreApplication::translate("FinnOS", "Connected");
     }
-    return QStringLiteral("Not connected");
+    return QCoreApplication::translate("FinnOS", "Not connected");
 }
 
 bool ShellCorona::networkActive() const {
@@ -984,16 +1011,7 @@ void ShellCorona::syncFromDesktopServices() {
 
     const bool next_wifi_avail = net.wifi_hardware;
     const bool next_wifi_en = net.wifi_hardware && net.wifi_enabled;
-    QString next_wifi_ssid;
-    if (!net.wifi_hardware) {
-        next_wifi_ssid = QStringLiteral("Unavailable");
-    } else if (!net.wifi_enabled) {
-        next_wifi_ssid = QStringLiteral("Off");
-    } else if (!net.active_wifi_ssid.isEmpty()) {
-        next_wifi_ssid = net.active_wifi_ssid;
-    } else {
-        next_wifi_ssid = QStringLiteral("Not connected");
-    }
+    const QString next_wifi_ssid = net.active_wifi_ssid;
 
     const bool next_wired = net.wired_connected;
     const QString next_wired_label = net.wired_label;
@@ -1002,9 +1020,9 @@ void ShellCorona::syncFromDesktopServices() {
     const bool next_bt_en = bt.available && bt.powered;
     QString next_bt_sub;
     if (!bt.available) {
-        next_bt_sub = QStringLiteral("Unavailable");
+        next_bt_sub = QCoreApplication::translate("FinnOS", "Unavailable");
     } else if (!bt.powered) {
-        next_bt_sub = QStringLiteral("Off");
+        next_bt_sub = QCoreApplication::translate("FinnOS", "Off");
     } else {
         int connected_count = 0;
         QString connected_name;
@@ -1017,9 +1035,9 @@ void ShellCorona::syncFromDesktopServices() {
         if (connected_count == 1 && !connected_name.isEmpty()) {
             next_bt_sub = connected_name;
         } else if (connected_count > 1) {
-            next_bt_sub = QStringLiteral("%1 connected").arg(connected_count);
+            next_bt_sub = QCoreApplication::translate("FinnOS", "%1 connected").arg(connected_count);
         } else {
-            next_bt_sub = QStringLiteral("On");
+            next_bt_sub = QCoreApplication::translate("FinnOS", "On");
         }
     }
 
@@ -1036,12 +1054,15 @@ void ShellCorona::syncFromDesktopServices() {
     const bool next_bat_chg = bat.charging;
     const bool next_bat_dis = bat.discharging;
     const bool next_ac = bat.ac_online;
-    const QString next_bat_txt = QString::fromStdString(bat.status_text);
+    const QString battery_state = QCoreApplication::translate("FinnOS", bat.state.c_str());
+    const QString next_bat_txt = bat.available
+        ? QCoreApplication::translate("FinnOS", "%1% · %2").arg(next_bat_pct).arg(battery_state)
+        : battery_state;
 
     const bool next_med_avail = med.active;
     const bool next_med_play = med.playing;
     const QString next_med_title = med.active && !med.title.isEmpty()
-        ? med.title : QStringLiteral("No media playing");
+        ? med.title : QCoreApplication::translate("FinnOS", "No media playing");
     const QString next_med_artist = med.active ? med.artist : QString();
     const double next_med_prog = med.active ? med.progress : 0.0;
 

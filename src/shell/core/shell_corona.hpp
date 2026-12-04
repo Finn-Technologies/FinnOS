@@ -198,6 +198,7 @@ public:
 
     bool oobeActive() const { return oobe_active_; }
 
+    void refreshLanguage();
     AppCatalogModel* appModel() const { return app_model_; }
     NotificationListModel* notificationModel() const { return notif_model_; }
 

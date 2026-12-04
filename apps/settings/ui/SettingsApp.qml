@@ -159,12 +159,12 @@ FinnApplicationWindow {
                             clickable: true
                             footerAccent: SettingsCtrl.updateAvailable || SettingsCtrl.updateStaged
                             footerText: SettingsCtrl.updateChecking
-                                ? "Checking for updates..."
+                                ? qsTranslate("FinnOS", "Checking for updates...")
                                 : (SettingsCtrl.updateStaged
-                                    ? "Restart to finish update"
+                                    ? qsTranslate("FinnOS", "Restart to finish update")
                                     : (SettingsCtrl.updateAvailable && SettingsCtrl.availableVersion.length > 0
-                                        ? ("Update available · " + SettingsCtrl.availableVersion)
-                                        : "Software Update"))
+                                        ? qsTranslate("FinnOS", "Update available · %1").arg(SettingsCtrl.availableVersion)
+                                        : qsTranslate("FinnOS", "Software Update")))
                             onClicked: win.openEmbeddedUpdates()
                         }
 
@@ -662,13 +662,13 @@ FinnApplicationWindow {
                     FinnStatCard {
                         width: parent.cardW
                         height: win.isTv ? 88 : 70
-                        label: SettingsCtrl.batteryAvailable ? "Battery level" : "Power source"
+                        label: SettingsCtrl.batteryAvailable ? qsTranslate("FinnOS", "Battery level") : qsTranslate("FinnOS", "Power source")
                         primaryValue: SettingsCtrl.batteryAvailable
-                            ? (SettingsCtrl.batteryPercent + "%")
-                            : "Plugged in"
+                            ? qsTranslate("FinnOS", "%1%").arg(SettingsCtrl.batteryPercent)
+                            : qsTranslate("FinnOS", "Plugged in")
                         mutedSuffix: SettingsCtrl.batteryAvailable
                             ? SettingsCtrl.batteryState
-                            : "AC Power"
+                            : qsTranslate("FinnOS", "AC Power")
                         tvMode: win.isTv
                     }
 
@@ -677,9 +677,9 @@ FinnApplicationWindow {
                         height: win.isTv ? 88 : 70
                         label: qsTranslate("FinnOS", "Status")
                         primaryValue: SettingsCtrl.batteryAvailable
-                            ? (SettingsCtrl.batteryCharging ? "Charging" : (SettingsCtrl.batteryDischarging ? "Discharging" : SettingsCtrl.batteryState))
-                            : "No battery"
-                        mutedSuffix: SettingsCtrl.batteryAvailable ? "" : "Running on wall power"
+                            ? (SettingsCtrl.batteryCharging ? qsTranslate("FinnOS", "Charging") : (SettingsCtrl.batteryDischarging ? qsTranslate("FinnOS", "Discharging") : SettingsCtrl.batteryState))
+                            : qsTranslate("FinnOS", "No battery")
+                        mutedSuffix: SettingsCtrl.batteryAvailable ? "" : qsTranslate("FinnOS", "Running on wall power")
                         tvMode: win.isTv
                     }
                 }
@@ -2066,7 +2066,7 @@ FinnApplicationWindow {
                                     }
 
                                     FinnButton {
-                                        text: modelData.active ? "Connected" : "Connect"
+                                        text: modelData.active ? qsTranslate("FinnOS", "Connected") : qsTranslate("FinnOS", "Connect")
                                         checked: modelData.active
                                         implicitHeight: 22
                                         implicitWidth: 68
@@ -2115,10 +2115,10 @@ FinnApplicationWindow {
                         height: win.isTv ? 88 : 70
                         label: qsTranslate("FinnOS", "Status")
                         primaryValue: SettingsCtrl.wiredConnected
-                                      ? "Ethernet"
-                                      : (SettingsCtrl.wifiAvailable && SettingsCtrl.wifiEnabled && SettingsCtrl.wifiSsid !== "Not connected" && SettingsCtrl.wifiSsid !== "Off"
-                                         ? "Wi-Fi"
-                                         : (SettingsCtrl.ipv4Summary.length > 0 ? "Connected" : "Offline"))
+                                      ? qsTranslate("FinnOS", "Ethernet")
+                                      : (SettingsCtrl.wifiConnected
+                                         ? qsTranslate("FinnOS", "Wi-Fi")
+                                         : (SettingsCtrl.ipv4Summary.length > 0 ? qsTranslate("FinnOS", "Connected") : qsTranslate("FinnOS", "Offline")))
                         mutedSuffix: SettingsCtrl.wiredConnected
                                      ? SettingsCtrl.wiredLabel
                                      : (SettingsCtrl.wifiAvailable ? SettingsCtrl.wifiSsid : "")
@@ -2247,7 +2247,7 @@ FinnApplicationWindow {
                                     anchors.right: parent.right
                                     anchors.rightMargin: 7
                                     anchors.verticalCenter: parent.verticalCenter
-                                    text: modelData.connected ? "Connected" : (modelData.up ? "Link up" : "Disconnected")
+                                    text: modelData.connected ? qsTranslate("FinnOS", "Connected") : (modelData.up ? qsTranslate("FinnOS", "Link up") : qsTranslate("FinnOS", "Disconnected"))
                                     tone: modelData.connected ? "success" : "neutral"
                                 }
 
@@ -2321,7 +2321,7 @@ FinnApplicationWindow {
                                 anchors.right: parent.right
                                 anchors.rightMargin: 10
                                 anchors.verticalCenter: parent.verticalCenter
-                                text: SettingsCtrl.nmRunning ? "Running" : "Not running"
+                                text: SettingsCtrl.nmRunning ? qsTranslate("FinnOS", "Running") : qsTranslate("FinnOS", "Not running")
                                 color: FinnTheme.mute
                                 font.family: FinnTheme.fontFamily
                                 font.pixelSize: 12
@@ -2349,7 +2349,7 @@ FinnApplicationWindow {
                                 anchors.right: parent.right
                                 anchors.rightMargin: 10
                                 anchors.verticalCenter: parent.verticalCenter
-                                text: SettingsCtrl.wifiAvailable ? SettingsCtrl.wifiSsid : "Not present"
+                                text: SettingsCtrl.wifiAvailable ? SettingsCtrl.wifiSsid : qsTranslate("FinnOS", "Not present")
                                 color: FinnTheme.mute
                                 font.family: FinnTheme.fontFamily
                                 font.pixelSize: 12
@@ -2471,7 +2471,7 @@ FinnApplicationWindow {
                                     spacing: 8
 
                                     Text {
-                                        text: modelData.connected ? "Connected" : (modelData.paired ? "Paired" : "Available")
+                                        text: modelData.connected ? qsTranslate("FinnOS", "Connected") : (modelData.paired ? qsTranslate("FinnOS", "Paired") : qsTranslate("FinnOS", "Available"))
                                         color: FinnTheme.mute
                                         font.family: FinnTheme.fontFamily
                                         font.pixelSize: 11
@@ -2480,7 +2480,7 @@ FinnApplicationWindow {
                                     }
 
                                     FinnButton {
-                                        text: modelData.connected ? "Disconnect" : "Connect"
+                                        text: modelData.connected ? qsTranslate("FinnOS", "Disconnect") : qsTranslate("FinnOS", "Connect")
                                         implicitHeight: 22
                                         implicitWidth: 74
                                         anchors.verticalCenter: parent.verticalCenter
@@ -2620,7 +2620,7 @@ FinnApplicationWindow {
                                             Text {
                                                 id: rolePillTxt
                                                 anchors.centerIn: parent
-                                                text: usersCol.currentAccount.isAdmin ? "Admin" : "Standard"
+                                                text: usersCol.currentAccount.isAdmin ? qsTranslate("FinnOS", "Admin") : qsTranslate("FinnOS", "Standard")
                                                 color: usersCol.currentAccount.isAdmin ? FinnTheme.accent : FinnTheme.dim
                                                 font.family: FinnTheme.fontFamily
                                                 font.pixelSize: 10
@@ -2806,7 +2806,7 @@ FinnApplicationWindow {
                                 spacing: 4
 
                                 FinnButton {
-                                    text: usersCol.showAddForm ? "Close" : "Add user"
+                                    text: usersCol.showAddForm ? qsTranslate("FinnOS", "Close") : qsTranslate("FinnOS", "Add user")
                                     variant: usersCol.showAddForm ? "secondary" : "primary"
                                     implicitHeight: 22
                                     implicitWidth: 68
@@ -2921,7 +2921,7 @@ FinnApplicationWindow {
                                                 Text {
                                                     id: acctRoleTxt
                                                     anchors.centerIn: parent
-                                                    text: modelData.isAdmin ? "Admin" : "Standard"
+                                                    text: modelData.isAdmin ? qsTranslate("FinnOS", "Admin") : qsTranslate("FinnOS", "Standard")
                                                     color: FinnTheme.dim
                                                     font.family: FinnTheme.fontFamily
                                                     font.pixelSize: 10
@@ -3129,7 +3129,7 @@ FinnApplicationWindow {
                                 horizontalAlignment: TextInput.AlignRight
                                 echoMode: TextInput.Password
                                 color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; clip: true
-                                Text { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: addIsAdmin.checked ? "Required for administrator" : "Optional (no password)"; color: FinnTheme.mute; font: parent.font; visible: parent.text.length === 0 }
+                                Text { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: addIsAdmin.checked ? qsTranslate("FinnOS", "Required for administrator") : qsTranslate("FinnOS", "Optional (no password)"); color: FinnTheme.mute; font: parent.font; visible: parent.text.length === 0 }
                             }
                             FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
                         }
@@ -3176,7 +3176,7 @@ FinnApplicationWindow {
                                     onClicked: usersCol.showAddForm = false
                                 }
                                 FinnButton {
-                                    text: SettingsCtrl.userActionBusy ? "Creating..." : "Create"
+                                    text: SettingsCtrl.userActionBusy ? qsTranslate("FinnOS", "Creating...") : qsTranslate("FinnOS", "Create")
                                     variant: "primary"
                                     implicitHeight: 22; implicitWidth: 68
                                     enabled: !SettingsCtrl.userActionBusy
@@ -3473,7 +3473,7 @@ FinnApplicationWindow {
                                 anchors.right: parent.right; anchors.rightMargin: 7; anchors.verticalCenter: parent.verticalCenter
                                 spacing: 8
                                 Text {
-                                    text: SettingsCtrl.lockWallpaperPath.length > 0 ? SettingsCtrl.lockWallpaperPath.split("/").pop() : "Default"
+                                    text: SettingsCtrl.lockWallpaperPath.length > 0 ? SettingsCtrl.lockWallpaperPath.split("/").pop() : qsTranslate("FinnOS", "Default")
                                     color: FinnTheme.mute; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal
                                     anchors.verticalCenter: parent.verticalCenter
                                 }

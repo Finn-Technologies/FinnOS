@@ -33,7 +33,7 @@ FinnApplicationWindow {
     readonly property var essentials: [
         { title: "DuckDuckGo", url: "https://duckduckgo.com",  icon: "search",  accent: "#DE5833" },
         { title: "GitHub",     url: "https://github.com",      icon: "code",    accent: "#24292F" },
-        { title: "Web Store",  url: "https://chromewebstore.google.com", icon: "grid", accent: "#007BFF" }
+        { title: qsTranslate("FinnOS", "Web Store"),  url: "https://chromewebstore.google.com", icon: "grid", accent: "#007BFF" }
     ]
 
     WebEngineProfile {
@@ -56,7 +56,7 @@ FinnApplicationWindow {
         id: tabsModel
         ListElement {
             tabId: 1
-            title: "Start"
+            title: qsTranslate("FinnOS", "Start")
             url: "https://duckduckgo.com"
             iconUrl: ""
         }
@@ -765,7 +765,7 @@ FinnApplicationWindow {
                             }
                             FinnButton {
                                 visible: FlourishCtrl.downloads.length > 0
-                                text: "Clear"
+                                text: qsTranslate("FinnOS", "Clear")
                                 variant: "ghost"
                                 implicitHeight: 24
                                 onClicked: FlourishCtrl.clearCompletedDownloads()
@@ -870,7 +870,7 @@ FinnApplicationWindow {
                         Text {
                             visible: FlourishCtrl.downloads.length === 0
                             Layout.alignment: Qt.AlignHCenter
-                            text: "No downloads yet"
+                            text: qsTranslate("FinnOS", "No downloads yet")
                             color: FinnTheme.dim
                             font.family: FinnTheme.fontFamily
                             font.pixelSize: 12
@@ -902,14 +902,14 @@ FinnApplicationWindow {
                             Layout.fillWidth: true
                             Text {
                                 Layout.fillWidth: true
-                                text: "Chrome Extensions"
+                                text: qsTranslate("FinnOS", "Chrome Extensions")
                                 color: FinnTheme.ink
                                 font.family: FinnTheme.fontFamily
                                 font.pixelSize: 14
                                 font.weight: Font.DemiBold
                             }
                             FinnButton {
-                                text: "Web Store"
+                                text: qsTranslate("FinnOS", "Web Store")
                                 variant: "ghost"
                                 implicitHeight: 24
                                 onClicked: {
@@ -958,7 +958,7 @@ FinnApplicationWindow {
                                     Text {
                                         visible: parent.text.length === 0
                                         anchors.verticalCenter: parent.verticalCenter
-                                        text: "Chrome Web Store URL or ID"
+                                        text: qsTranslate("FinnOS", "Chrome Web Store URL or ID")
                                         color: FinnTheme.mute
                                         font.family: FinnTheme.fontFamily
                                         font.pixelSize: 11
@@ -967,7 +967,7 @@ FinnApplicationWindow {
                             }
 
                             FinnButton {
-                                text: FlourishCtrl.extensionBusy ? "…" : "Add"
+                                text: FlourishCtrl.extensionBusy ? "…" : qsTranslate("FinnOS", "Add")
                                 variant: "primary"
                                 implicitHeight: 30
                                 enabled: !FlourishCtrl.extensionBusy && extUrlInput.text.trim().length > 0
@@ -984,14 +984,14 @@ FinnApplicationWindow {
 
                             FinnButton {
                                 Layout.fillWidth: true
-                                text: "Install .crx / .zip"
+                                text: qsTranslate("FinnOS", "Install .crx / .zip")
                                 variant: "secondary"
                                 implicitHeight: 28
                                 onClicked: FlourishCtrl.installExtensionFromFile()
                             }
                             FinnButton {
                                 Layout.fillWidth: true
-                                text: "Load Unpacked"
+                                text: qsTranslate("FinnOS", "Load Unpacked")
                                 variant: "secondary"
                                 implicitHeight: 28
                                 onClicked: FlourishCtrl.loadUnpackedExtension()
@@ -1065,7 +1065,7 @@ FinnApplicationWindow {
                                     }
 
                                     FinnButton {
-                                        text: modelData.enabled ? "On" : "Off"
+                                        text: modelData.enabled ? qsTranslate("FinnOS", "On") : qsTranslate("FinnOS", "Off")
                                         variant: modelData.enabled ? "primary" : "secondary"
                                         implicitHeight: 24
                                         onClicked: FlourishCtrl.setExtensionEnabled(modelData.id, !modelData.enabled)
@@ -1084,7 +1084,7 @@ FinnApplicationWindow {
                         Text {
                             visible: FlourishCtrl.extensions.length === 0
                             Layout.alignment: Qt.AlignHCenter
-                            text: "No Chrome extensions installed yet"
+                            text: qsTranslate("FinnOS", "No Chrome extensions installed yet")
                             color: FinnTheme.dim
                             font.family: FinnTheme.fontFamily
                             font.pixelSize: 12
@@ -1199,7 +1199,7 @@ FinnApplicationWindow {
                         Text {
                             visible: parent.text.length === 0
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "Search or enter website URL to open in a new tab..."
+                            text: qsTranslate("FinnOS", "Search or enter website URL to open in a new tab...")
                             color: FinnTheme.mute
                             font.family: FinnTheme.fontFamily
                             font.pixelSize: 14

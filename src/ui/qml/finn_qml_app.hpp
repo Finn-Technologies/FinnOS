@@ -50,6 +50,8 @@ public:
 private:
     static LaunchOptions parseArgs(int argc, char** argv);
 
+    void watchDesktopLocale(const QString& display_name);
+
     QGuiApplication app_;
     QQmlApplicationEngine engine_;
     FinnThemeBridge* theme_ = nullptr;

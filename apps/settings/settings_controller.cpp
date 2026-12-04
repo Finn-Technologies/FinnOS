@@ -9,6 +9,7 @@
 #include "system/sys_files.hpp"
 
 #include <QClipboard>
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -18,9 +19,11 @@
 #include <QImageReader>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLocale>
 #include <QNetworkInterface>
 #include <QProcess>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QScreen>
 #include <QSet>
 #include <QStandardPaths>
@@ -43,12 +46,12 @@ namespace finn::apps {
 namespace {
 
 QString format_bytes_gb(qint64 bytes) {
-    if (bytes <= 0) return QStringLiteral("Unavailable");
+    if (bytes <= 0) return QCoreApplication::translate("FinnOS", "Unavailable");
     const double gb = static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0);
     if (gb >= 1000.0) {
-        return QStringLiteral("%1 TB").arg(gb / 1024.0, 0, 'f', 1);
+        return QStringLiteral("%1 TB").arg(QLocale().toString(gb / 1024.0, 'f', 1));
     }
-    return QStringLiteral("%1 GB").arg(gb >= 100.0 ? std::round(gb) : gb, 0, 'f', gb >= 100.0 ? 0 : 1);
+    return QStringLiteral("%1 GB").arg(QLocale().toString(gb, 'f', gb >= 100.0 ? 0 : 1));
 }
 
 QString read_first_line(const QString& path) {
@@ -110,7 +113,7 @@ SettingsController::SettingsController(QObject* parent)
 
     services_.refreshAll();
     update_key_provisioned_ = QFileInfo::exists(QStringLiteral("/etc/finn/ota/pubkey.pem"));
-    update_status_ = QStringLiteral("Not checked yet");
+    update_status_ = QCoreApplication::translate("FinnOS", "Not checked yet");
     probeUpdateStatus();
 }
 
@@ -168,25 +171,25 @@ void SettingsController::probeHardwareStatic() {
     } else {
         cpu_primary_ = cpu_raw.isEmpty() ? arch_ : cpu_raw;
         const int cores = qMax(1, QThread::idealThreadCount());
-        cpu_suffix_ = QStringLiteral("%1 cores").arg(cores);
+        cpu_suffix_ = QCoreApplication::translate("FinnOS", "%1 cores").arg(cores);
     }
 
     // Graphics probe
 #ifdef __APPLE__
     gpu_primary_ = cpu_primary_.contains(QStringLiteral("Apple"), Qt::CaseInsensitive)
-                       ? QStringLiteral("Apple Integrated GPU")
-                       : QStringLiteral("Metal Graphics");
+                       ? QCoreApplication::translate("FinnOS", "Apple Integrated GPU")
+                       : QCoreApplication::translate("FinnOS", "Metal Graphics");
     gpu_suffix_ = QStringLiteral("Qt 6 RHI");
 #else
     gpu_primary_ = QStringLiteral("Wayland DRM / KMS");
-    gpu_suffix_ = QStringLiteral("Qt 6 Scene Graph");
+    gpu_suffix_ = QCoreApplication::translate("FinnOS", "Qt 6 Scene Graph");
     QDir drm_dir(QStringLiteral("/sys/class/drm"));
     for (const QString& entry : drm_dir.entryList(QStringList{QStringLiteral("card*")}, QDir::Dirs)) {
         if (entry.contains(QLatin1Char('-'))) continue;
         const QString vendor = read_first_line(drm_dir.filePath(entry + QStringLiteral("/device/vendor"))).toLower();
-        if (vendor == QLatin1String("0x8086")) gpu_primary_ = QStringLiteral("Intel Graphics");
+        if (vendor == QLatin1String("0x8086")) gpu_primary_ = QCoreApplication::translate("FinnOS", "Intel Graphics");
         else if (vendor == QLatin1String("0x1002")) gpu_primary_ = QStringLiteral("AMD Radeon");
-        else if (vendor == QLatin1String("0x10de")) gpu_primary_ = QStringLiteral("NVIDIA Graphics");
+        else if (vendor == QLatin1String("0x10de")) gpu_primary_ = QCoreApplication::translate("FinnOS", "NVIDIA Graphics");
         else if (vendor == QLatin1String("0x1af4")) gpu_primary_ = QStringLiteral("VirtIO GPU");
         if (!vendor.isEmpty()) break;
     }
@@ -212,16 +215,16 @@ void SettingsController::probeHardwareStatic() {
     }
 #endif
     mem_primary_ = format_bytes_gb(mem_bytes);
-    mem_suffix_ = QStringLiteral("Unified Memory");
+    mem_suffix_ = QCoreApplication::translate("FinnOS", "Unified Memory");
 
     // Storage probe
     const QStorageInfo root_storage = QStorageInfo::root();
     if (root_storage.isValid() && root_storage.bytesTotal() > 0) {
         disk_primary_ = format_bytes_gb(root_storage.bytesTotal());
-        disk_suffix_ = format_bytes_gb(root_storage.bytesAvailable()) + QStringLiteral(" available");
+        disk_suffix_ = QCoreApplication::translate("FinnOS", "%1 available").arg(format_bytes_gb(root_storage.bytesAvailable()));
     } else {
-        disk_primary_ = QStringLiteral("Unavailable");
-        disk_suffix_ = QStringLiteral("No root volume");
+        disk_primary_ = QCoreApplication::translate("FinnOS", "Unavailable");
+        disk_suffix_ = QCoreApplication::translate("FinnOS", "No root volume");
     }
 
     // Display probe
@@ -233,7 +236,7 @@ void SettingsController::probeHardwareStatic() {
                                .arg(sz.height())
                                .arg(hz > 0 ? hz : 60);
     } else {
-        display_summary_ = QStringLiteral("Headless display");
+        display_summary_ = QCoreApplication::translate("FinnOS", "Headless display");
     }
 }
 
@@ -488,12 +491,14 @@ void SettingsController::setSystemLanguage(const QString& localeCode) {
     static const QRegularExpression kLocaleRe(QStringLiteral("^[A-Za-z0-9_.@-]{2,32}$"));
     if (!kLocaleRe.match(cleaned).hasMatch()) return;
 
-    const QString cfg_dir = QDir::homePath() + QStringLiteral("/.config/finn");
-    QDir().mkpath(cfg_dir);
-    QFile lf(cfg_dir + QStringLiteral("/locale.conf"));
-    if (lf.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
-        lf.write(("LANG=" + cleaned + "\nLC_ALL=" + cleaned + "\n").toUtf8());
-        lf.close();
+    const QString path = QDir::home().filePath(QString::fromLatin1(finn::kUserLocaleRel));
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QSaveFile file(path);
+    const QByteArray contents = ("LANG=" + cleaned + "\nLC_ALL=" + cleaned + "\n").toUtf8();
+    if (!file.open(QIODevice::WriteOnly) || file.write(contents) != contents.size() || !file.commit()) {
+        emit toastRequested(QCoreApplication::translate("FinnOS", "Could not save the language preference"),
+                            QStringLiteral("error"));
+        return;
     }
 
     // Best-effort system-wide localectl update (non-blocking, no interactive auth prompt)
@@ -505,12 +510,21 @@ void SettingsController::setSystemLanguage(const QString& localeCode) {
                                  QStringLiteral("LANG=") + cleaned});
     }
 
-    system_locale_ = cleaned;
+}
+
+void SettingsController::refreshLanguage() {
+    const QString previous = system_locale_;
+    system_locale_ = QString::fromStdString(finn::sys::configured_locale());
+    probeHardwareStatic();
+    if (!update_checking_ && !update_applying_) probeUpdateStatus();
+    emit localeDetailsChanged();
+    emit hardwareChanged();
+    emit displayChanged();
     emit languageChanged();
-    emit toastRequested(
-        QCoreApplication::translate("FinnOS", "Language set to %1 (applies to new apps & next sign-in)")
-            .arg(systemLanguageLabel()),
-        QStringLiteral("success"));
+    if (system_locale_ != previous) {
+        emit toastRequested(QCoreApplication::translate("FinnOS", "Language set to %1")
+                                .arg(systemLanguageLabel()), QStringLiteral("success"));
+    }
 }
 
 QVariantList SettingsController::availableKeyboardLayouts() const {
@@ -711,12 +725,22 @@ QVariantList SettingsController::networkInterfaces() const {
     return out;
 }
 
+QString SettingsController::batteryState() const {
+    return QCoreApplication::translate("FinnOS", services_.battery().state.c_str());
+}
+
+QString SettingsController::batteryText() const {
+    return batteryAvailable()
+        ? QCoreApplication::translate("FinnOS", "%1% · %2").arg(batteryPercent()).arg(batteryState())
+        : batteryState();
+}
+
 QString SettingsController::wifiSsid() const {
     const auto& n = services_.network();
-    if (!n.wifi_hardware) return QStringLiteral("No Wi-Fi hardware detected");
-    if (!n.wifi_enabled) return QStringLiteral("Off");
+    if (!n.wifi_hardware) return QCoreApplication::translate("FinnOS", "No Wi-Fi hardware detected");
+    if (!n.wifi_enabled) return QCoreApplication::translate("FinnOS", "Off");
     if (!n.active_wifi_ssid.isEmpty()) return n.active_wifi_ssid;
-    return QStringLiteral("Not connected");
+    return QCoreApplication::translate("FinnOS", "Not connected");
 }
 
 QVariantList SettingsController::wifiNetworks() const {
@@ -734,10 +758,10 @@ QVariantList SettingsController::wifiNetworks() const {
 
 QString SettingsController::bluetoothSubtitle() const {
     const auto& bt = services_.bluetooth();
-    if (!bt.available) return QStringLiteral("No Bluetooth adapter detected");
-    if (!bt.powered) return QStringLiteral("Off");
+    if (!bt.available) return QCoreApplication::translate("FinnOS", "No Bluetooth adapter detected");
+    if (!bt.powered) return QCoreApplication::translate("FinnOS", "Off");
     if (!bt.controller_name.isEmpty()) return bt.controller_name;
-    return QStringLiteral("On");
+    return QCoreApplication::translate("FinnOS", "On");
 }
 
 QVariantList SettingsController::bluetoothDevices() const {
@@ -1479,7 +1503,7 @@ void SettingsController::probeUpdateStatus() {
         updater = QStringLiteral("/usr/local/bin/finn-update");
     }
     if (updater.isEmpty()) {
-        update_status_ = QStringLiteral("OTA updater not installed");
+        update_status_ = QCoreApplication::translate("FinnOS", "OTA updater not installed");
         update_detail_ = QStringLiteral("finn-update binary was not found on this machine");
         emit updateChanged();
         return;
@@ -1540,16 +1564,16 @@ void SettingsController::probeUpdateStatus() {
             }
 
             if (update_staged_) {
-                update_status_ = QStringLiteral("Update staged to Slot %1 — restart to apply").arg(pending.toUpper());
+                update_status_ = QCoreApplication::translate("FinnOS", "Update staged to Slot %1 — restart to apply").arg(pending.toUpper());
                 update_detail_.clear();
             } else if (update_available_ && !available_version_.isEmpty()) {
-                update_status_ = QStringLiteral("FinnOS %1 is available").arg(available_version_);
+                update_status_ = QCoreApplication::translate("FinnOS", "FinnOS %1 is available").arg(available_version_);
                 update_detail_.clear();
             } else if (!update_key_provisioned_) {
-                update_status_ = QStringLiteral("Up to date (local build)");
+                update_status_ = QCoreApplication::translate("FinnOS", "Up to date (local build)");
                 update_detail_ = QStringLiteral("No OTA signing key provisioned yet (/etc/finn/ota/pubkey.pem)");
             } else {
-                update_status_ = QStringLiteral("Ready to check (%1 channel)").arg(update_channel_);
+                update_status_ = QCoreApplication::translate("FinnOS", "Ready to check (%1 channel)").arg(update_channel_);
                 update_detail_.clear();
             }
             emit updateChanged();
@@ -1565,7 +1589,7 @@ void SettingsController::checkForUpdates() {
         updater = QStringLiteral("/usr/local/bin/finn-update");
     }
     if (updater.isEmpty()) {
-        update_status_ = QStringLiteral("OTA updater not installed");
+        update_status_ = QCoreApplication::translate("FinnOS", "OTA updater not installed");
         update_detail_ = QStringLiteral("finn-update binary was not found on this machine");
         emit updateChanged();
         return;
@@ -1577,7 +1601,7 @@ void SettingsController::checkForUpdates() {
     update_is_delta_ = false;
     update_release_notes_.clear();
     update_sections_.clear();
-    update_status_ = QStringLiteral("Checking FinnOS %1 channel...").arg(update_channel_);
+    update_status_ = QCoreApplication::translate("FinnOS", "Checking FinnOS %1 channel...").arg(update_channel_);
     update_detail_.clear();
     emit updateChanged();
 
@@ -1619,13 +1643,13 @@ void SettingsController::checkForUpdates() {
                 }
 
                 if (avail && !target_ver.isEmpty()) {
-                    update_status_ = QStringLiteral("FinnOS %1 is available").arg(target_ver);
+                    update_status_ = QCoreApplication::translate("FinnOS", "FinnOS %1 is available").arg(target_ver);
                     update_detail_ = reason;
                 } else if (!reason.isEmpty()) {
                     update_status_ = reason;
                     update_detail_.clear();
                 } else {
-                    update_status_ = QStringLiteral("FinnOS is up to date");
+                    update_status_ = QCoreApplication::translate("FinnOS", "FinnOS is up to date");
                     update_detail_ = QStringLiteral("Running %1 on %2 channel").arg(os_version_, update_channel_);
                 }
             } else {
@@ -1634,24 +1658,24 @@ void SettingsController::checkForUpdates() {
                 if (err_code == QLatin1String("verification_error") ||
                     err_msg.contains(QLatin1String("pubkey"), Qt::CaseInsensitive) ||
                     err_msg.contains(QLatin1String("public key"), Qt::CaseInsensitive)) {
-                    update_status_ = QStringLiteral("OTA signing key not configured");
+                    update_status_ = QCoreApplication::translate("FinnOS", "OTA signing key not configured");
                     update_detail_ = err_msg;
                 } else if (err_msg.contains(QLatin1String("404"))) {
-                    update_status_ = QStringLiteral("No published release on %1 channel").arg(update_channel_);
+                    update_status_ = QCoreApplication::translate("FinnOS", "No published release on %1 channel").arg(update_channel_);
                     update_detail_ = err_msg;
                 } else if (!err_msg.isEmpty()) {
-                    update_status_ = QStringLiteral("Update check failed");
+                    update_status_ = QCoreApplication::translate("FinnOS", "Update check failed");
                     update_detail_ = err_msg;
                 } else {
-                    update_status_ = QStringLiteral("Update check failed (exit %1)").arg(code);
+                    update_status_ = QCoreApplication::translate("FinnOS", "Update check failed (exit %1)").arg(code);
                     update_detail_.clear();
                 }
             }
         } else if (!err.isEmpty()) {
-            update_status_ = QStringLiteral("Update check failed");
+            update_status_ = QCoreApplication::translate("FinnOS", "Update check failed");
             update_detail_ = err.section(QLatin1Char('\n'), 0, 0);
         } else {
-            update_status_ = QStringLiteral("Unable to reach update channel");
+            update_status_ = QCoreApplication::translate("FinnOS", "Unable to reach update channel");
             update_detail_ = QStringLiteral("Check your internet connection and try again");
         }
         emit updateChanged();
@@ -1700,7 +1724,7 @@ void SettingsController::applyUpdate(const QString& adminPassword) {
     }
 
     update_applying_ = true;
-    update_status_ = QStringLiteral("Downloading and staging A/B update...");
+    update_status_ = QCoreApplication::translate("FinnOS", "Downloading and staging A/B update...");
     emit updateChanged();
 
     auto* proc = new QProcess(this);
@@ -1712,7 +1736,7 @@ void SettingsController::applyUpdate(const QString& adminPassword) {
         if (code == 0) {
             update_available_ = false;
             update_staged_ = true;
-            update_status_ = QStringLiteral("Update staged to inactive slot — restart to apply");
+            update_status_ = QCoreApplication::translate("FinnOS", "Update staged to inactive slot — restart to apply");
             emit toastRequested(update_status_, QStringLiteral("success"));
         } else {
             // finn-update reports the reason as JSON on stdout and exits

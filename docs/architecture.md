@@ -93,7 +93,7 @@ Both `FinnSDK` apps and unpatched third-party Qt 6 apps run with:
 
 ## Desktop language
 
-Desktop apps read the user’s FinnOS language preference first, with the system locale and `LANG` as fallbacks. The session broker passes the preference to launched apps. The Turkish catalog covers the shell, Settings, and common first-party controls. Untranslated strings use English. Third-party apps supply their own translations. Reopen an app or start a new desktop session after changing the language.
+FinnOS uses the user’s language preference, the system locale, and `LANG` in that order. The shell and built-in apps using FinnUI watch the preference and refresh their translated text in place. The Turkish catalog includes app names and Spotlight results, shell dates, Settings status text, and built-in app controls. Spotlight accepts both the translated and original app names. Untranslated text uses English. The session broker passes the selected locale to newly launched third-party apps, which provide their own translations.
 
 ## What is not here yet
 

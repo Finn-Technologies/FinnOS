@@ -8,13 +8,13 @@ FinnApplicationWindow {
     width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 880
     height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 560
     appTitle: qsTranslate("FinnOS", "Capture")
-    pageTitle: "Screenshot"
+    pageTitle: qsTranslate("FinnOS", "Screenshot")
     activeNavId: "screen"
     showSidebarSearch: false
     property int delaySecs: 0
 
     navItems: [
-        { id: "screen", label: "Full Screen", icon: "desktop", badgeColor: "#EC4899", section: "capture" }
+        { id: "screen", label: qsTranslate("FinnOS", "Full Screen"), icon: "desktop", badgeColor: "#EC4899", section: "capture" }
     ]
 
     Connections {
@@ -29,7 +29,7 @@ FinnApplicationWindow {
             onClicked: win.delaySecs = (win.delaySecs === 0) ? 3 : (win.delaySecs === 3 ? 5 : 0)
         },
         FinnButton {
-            text: CaptureCtrl.capturing ? "Capturing…" : "Take Screenshot"
+            text: CaptureCtrl.capturing ? qsTranslate("FinnOS", "Capturing…") : qsTranslate("FinnOS", "Take Screenshot")
             variant: "primary"
             enabled: !CaptureCtrl.capturing
             implicitHeight: 28
@@ -74,8 +74,8 @@ FinnApplicationWindow {
                 visible: CaptureCtrl.lastImageUrl.length === 0
                 anchors.fill: parent
                 iconName: "desktop"
-                headline: "Ready to Capture"
-                description: "Click Take Screenshot to save a PNG to ~/Pictures/Screenshots"
+                headline: qsTranslate("FinnOS", "Ready to Capture")
+                description: qsTranslate("FinnOS", "Click Take Screenshot to save a PNG to ~/Pictures/Screenshots")
             }
         }
 

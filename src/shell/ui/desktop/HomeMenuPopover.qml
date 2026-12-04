@@ -129,12 +129,19 @@ Item {
         }
     }
 
-    readonly property var favorites: ShellApps.favoriteApps(10)
+    readonly property var favorites: {
+        Qt.uiLanguage
+        return ShellApps.favoriteApps(10)
+    }
     readonly property var folders: ShellApps.categoryFolders()
-    readonly property var recents: ShellApps.recentApps(8)
-    readonly property var activeCategoryApps: root.displayedCategory.length > 0
-        ? ShellApps.appsInCategory(root.displayedCategory)
-        : []
+    readonly property var recents: {
+        Qt.uiLanguage
+        return ShellApps.recentApps(8)
+    }
+    readonly property var activeCategoryApps: {
+        Qt.uiLanguage
+        return root.displayedCategory.length > 0 ? ShellApps.appsInCategory(root.displayedCategory) : []
+    }
     readonly property var activeCategoryPages: {
         var apps = root.activeCategoryApps
         if (!apps || apps.length === 0) return []
@@ -271,7 +278,8 @@ Item {
                 }
 
                 Text {
-                    text: root.activeCategory.length > 0 ? root.activeCategory : "All Apps"
+                    text: root.activeCategory.length > 0
+                        ? qsTranslate("FinnOS", root.activeCategory) : qsTranslate("FinnOS", "All Apps")
                     color: FinnTheme.ink
                     font.family: FinnTheme.fontFamily
                     font.pixelSize: 15
@@ -378,7 +386,7 @@ Item {
                         Text {
                             width: 80
                             horizontalAlignment: Text.AlignHCenter
-                            text: folderDelegate.folderName
+                            text: qsTranslate("FinnOS", folderDelegate.folderName)
                             color: FinnTheme.ink
                             font.family: FinnTheme.fontFamily
                             font.pixelSize: 11
@@ -484,7 +492,7 @@ Item {
 
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            text: qsTranslate("FinnOS", "No apps in ") + root.displayedCategory
+                            text: qsTranslate("FinnOS", "No apps in %1").arg(qsTranslate("FinnOS", root.displayedCategory))
                             color: FinnTheme.mute
                             font.family: FinnTheme.fontFamily
                             font.pixelSize: 12
@@ -700,7 +708,7 @@ Item {
                                 }
 
                                 Text {
-                                    text: modelData.category
+                                    text: qsTranslate("FinnOS", modelData.category)
                                     color: FinnTheme.mute
                                     font.family: FinnTheme.fontFamily
                                     font.pixelSize: 10
@@ -877,7 +885,7 @@ Item {
                         anchors.left: parent.left
                         anchors.leftMargin: 8
                         anchors.verticalCenter: parent.verticalCenter
-                        text: ShellCorona.isAppPinned(root.menuAppId) ? "Unpin from Dock" : "Pin to Dock"
+                        text: ShellCorona.isAppPinned(root.menuAppId) ? qsTranslate("FinnOS", "Unpin from Dock") : qsTranslate("FinnOS", "Pin to Dock")
                         color: FinnTheme.ink
                         font.family: FinnTheme.fontFamily
                         font.pixelSize: 12

@@ -17,6 +17,7 @@
 #include "session/app_registry.hpp"
 #include "session/client.hpp"
 
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QElapsedTimer>
@@ -49,6 +50,13 @@ using finn::store::StoreAppItem;
 using finn::store::StoreEcosystem;
 
 QString qstr(const std::string& s) { return QString::fromStdString(s); }
+
+QString item_text(const StoreAppItem& item, const std::string& text) {
+    if (item.ecosystem == StoreEcosystem::Native && item.curated) {
+        return QCoreApplication::translate("FinnOS", text.c_str());
+    }
+    return qstr(text);
+}
 
 StoreEcosystem map_app_source(const finn::App& app) {
     switch (app.source) {
@@ -261,9 +269,9 @@ QVariant StoreController::data(const QModelIndex& index, int role) const {
 
     switch (role) {
         case IdRole:             return id;
-        case NameRole:           return qstr(a.name);
-        case SubtitleRole:       return qstr(a.subtitle);
-        case DescriptionRole:    return qstr(a.description);
+        case NameRole:           return item_text(a, a.name);
+        case SubtitleRole:       return item_text(a, a.subtitle);
+        case DescriptionRole:    return item_text(a, a.description);
         case DeveloperRole:      return qstr(a.developer);
         case VersionRole:        return qstr(a.version);
         case CategoryRole:       return qstr(a.category);
@@ -276,7 +284,7 @@ QVariant StoreController::data(const QModelIndex& index, int role) const {
         case VerifiedSourceRole: return qstr(a.verified_source);
         case InstalledRole:      return a.installed;
         case UpdateAvailableRole:return a.update_available;
-        case EditorialTagRole:   return qstr(a.editorial_tag);
+        case EditorialTagRole:   return item_text(a, a.editorial_tag);
         case AccentHexRole:      return qstr(a.accent_hex);
         case InstallRefRole:     return qstr(a.install_ref);
         case ProgressRole:       return task.progress;
@@ -377,6 +385,12 @@ void StoreController::setWingetCollection(const QString& col) {
 void StoreController::loadMoreFlathub() {
     if (busy_ || !flathubHasMore()) return;
     fetchFlathubCollection(flathub_collection_, flathub_page_ + 1, true);
+}
+
+void StoreController::refreshLanguage() {
+    rebuildDiscoverShelves();
+    rebuildFiltered();
+    refreshSelectedDetail();
 }
 
 void StoreController::reload() {
@@ -536,14 +550,14 @@ void StoreController::rebuildDiscoverShelves() {
         s.insert(QStringLiteral("items"), items);
         shelves.append(s);
     };
-    push_shelf(QStringLiteral("Popular Now"),
-               QStringLiteral("Most loved desktop apps ready to install in one click"),
+    push_shelf(QCoreApplication::translate("FinnOS", "Popular Now"),
+               QCoreApplication::translate("FinnOS", "Most loved desktop apps ready to install in one click"),
                QStringLiteral("apps"), popular_list);
-    push_shelf(QStringLiteral("Essentials"),
-               QStringLiteral("Built-in everyday tools crafted for speed and clarity"),
+    push_shelf(QCoreApplication::translate("FinnOS", "Essentials"),
+               QCoreApplication::translate("FinnOS", "Built-in everyday tools crafted for speed and clarity"),
                QStringLiteral("apps"), essentials_list);
-    push_shelf(QStringLiteral("Create & Code"),
-               QStringLiteral("Design, video, audio, and development studios"),
+    push_shelf(QCoreApplication::translate("FinnOS", "Create & Code"),
+               QCoreApplication::translate("FinnOS", "Design, video, audio, and development studios"),
                QStringLiteral("apps"), creative_list);
     discover_shelves_ = std::move(shelves);
 }
@@ -552,7 +566,9 @@ void StoreController::rebuildFiltered() {
     const QString needle = search_query_.trimmed().toLower();
     auto matches_query = [&](const StoreAppItem& a) -> bool {
         if (needle.isEmpty()) return true;
-        return qstr(a.name).toLower().contains(needle) ||
+        return item_text(a, a.name).toLower().contains(needle) ||
+               item_text(a, a.subtitle).toLower().contains(needle) ||
+               qstr(a.name).toLower().contains(needle) ||
                qstr(a.subtitle).toLower().contains(needle) ||
                qstr(a.developer).toLower().contains(needle) ||
                qstr(a.category).toLower().contains(needle) ||
@@ -590,9 +606,9 @@ QVariantMap StoreController::itemToMap(const StoreAppItem& a) const {
     const auto task = tasks_.value(id);
     QVariantMap m;
     m.insert(QStringLiteral("appId"), id);
-    m.insert(QStringLiteral("name"), qstr(a.name));
-    m.insert(QStringLiteral("subtitle"), qstr(a.subtitle));
-    m.insert(QStringLiteral("description"), qstr(a.description));
+    m.insert(QStringLiteral("name"), item_text(a, a.name));
+    m.insert(QStringLiteral("subtitle"), item_text(a, a.subtitle));
+    m.insert(QStringLiteral("description"), item_text(a, a.description));
     m.insert(QStringLiteral("developer"), qstr(a.developer));
     m.insert(QStringLiteral("version"), qstr(a.version));
     m.insert(QStringLiteral("category"), qstr(a.category));
@@ -606,7 +622,7 @@ QVariantMap StoreController::itemToMap(const StoreAppItem& a) const {
     m.insert(QStringLiteral("verifiedSource"), qstr(a.verified_source));
     m.insert(QStringLiteral("installed"), a.installed);
     m.insert(QStringLiteral("updateAvailable"), a.update_available);
-    m.insert(QStringLiteral("editorialTag"), qstr(a.editorial_tag));
+    m.insert(QStringLiteral("editorialTag"), item_text(a, a.editorial_tag));
     m.insert(QStringLiteral("accentHex"), qstr(a.accent_hex));
     m.insert(QStringLiteral("installRef"), qstr(a.install_ref));
     m.insert(QStringLiteral("taskProgress"), task.progress);
@@ -614,7 +630,7 @@ QVariantMap StoreController::itemToMap(const StoreAppItem& a) const {
     m.insert(QStringLiteral("taskError"), task_errors_.value(qstr(a.id)));
 
     QStringList perms;
-    for (const auto& p : a.permissions) perms.append(qstr(p));
+    for (const auto& p : a.permissions) perms.append(item_text(a, p));
     m.insert(QStringLiteral("permissions"), perms);
 
     QStringList shots;

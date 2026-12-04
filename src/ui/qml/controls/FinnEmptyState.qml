@@ -3,7 +3,7 @@ import QtQuick
 Item {
     id: root
     property string iconName: "info"
-    property string headline: "Nothing here"
+    property string headline: qsTranslate("FinnOS", "Nothing here")
     property string description: ""
     property string actionText: ""
 

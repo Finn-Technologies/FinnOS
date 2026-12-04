@@ -33,8 +33,14 @@ Column {
         }
     }
 
-    readonly property var liveResults: queryText.trim().length > 0 ? ShellApps.searchQuery(queryText) : []
-    readonly property var recApps: ShellApps.favoriteApps(5)
+    readonly property var liveResults: {
+        Qt.uiLanguage
+        return queryText.trim().length > 0 ? ShellApps.searchQuery(queryText) : []
+    }
+    readonly property var recApps: {
+        Qt.uiLanguage
+        return ShellApps.favoriteApps(5)
+    }
 
     function activateResult(item) {
         if (!item) return
@@ -310,7 +316,7 @@ Column {
                 width: parent.width
                 height: 180
                 iconName: "search-01"
-                headline: "No matches found"
+                headline: qsTranslate("FinnOS", "No matches found")
                 description: qsTranslate("FinnOS", "Try an app name or arithmetic expression")
             }
         }

@@ -23,8 +23,8 @@ FinnApplicationWindow {
     }
 
     navItems: [
-        { id: "gallery", label: "Gallery", icon: "image", badgeColor: "#E11D48", section: "view" },
-        { id: "details", label: "Details", icon: "info", badgeColor: "#7C3AED", section: "view" }
+        { id: "gallery", label: qsTranslate("FinnOS", "Gallery"), icon: "image", badgeColor: "#E11D48", section: "view" },
+        { id: "details", label: qsTranslate("FinnOS", "Details"), icon: "info", badgeColor: "#7C3AED", section: "view" }
     ]
 
     headerActions: [
@@ -41,13 +41,13 @@ FinnApplicationWindow {
             onClicked: ViewerCtrl.nextImage()
         },
         FinnButton {
-            text: win.slideshowActive ? "Stop" : "Slideshow"
+            text: win.slideshowActive ? qsTranslate("FinnOS", "Stop") : qsTranslate("FinnOS", "Slideshow")
             variant: win.slideshowActive ? "primary" : "secondary"
             implicitHeight: 28
             onClicked: win.slideshowActive = !win.slideshowActive
         },
         FinnButton {
-            text: "Flip"
+            text: qsTranslate("FinnOS", "Flip")
             implicitHeight: 28
             onClicked: ViewerCtrl.toggleFlipH()
         }
@@ -105,8 +105,8 @@ FinnApplicationWindow {
                 visible: ViewerCtrl.currentUrl.length === 0
                 anchors.fill: parent
                 iconName: "image"
-                headline: "No images found"
-                description: "Open an image or folder to inspect it in Viewer"
+                headline: qsTranslate("FinnOS", "No images found")
+                description: qsTranslate("FinnOS", "Open an image or folder to inspect it in Viewer")
             }
 
             // Floating Glass Controls Pill at Bottom Center
@@ -215,31 +215,31 @@ FinnApplicationWindow {
 
                 FinnSettingRow {
                     width: parent.width
-                    title: "File Name"
-                    subtitle: ViewerCtrl.currentName || "No image loaded"
+                    title: qsTranslate("FinnOS", "File Name")
+                    subtitle: ViewerCtrl.currentName || qsTranslate("FinnOS", "No image loaded")
                     iconName: "image"
                 }
                 FinnDivider { width: parent.width }
                 FinnSettingRow {
                     width: parent.width
                     title: qsTranslate("FinnOS", "Resolution")
-                    subtitle: "Native pixel dimensions"
+                    subtitle: qsTranslate("FinnOS", "Native pixel dimensions")
                     iconName: "desktop"
                     FinnBadge { text: ViewerCtrl.dimensionsText || "—"; tone: "accent" }
                 }
                 FinnDivider { width: parent.width }
                 FinnSettingRow {
                     width: parent.width
-                    title: "File Size"
-                    subtitle: "Disk footprint"
+                    title: qsTranslate("FinnOS", "File Size")
+                    subtitle: qsTranslate("FinnOS", "Disk footprint")
                     iconName: "hard-drive"
                     FinnBadge { text: ViewerCtrl.fileSizeText || "—"; tone: "neutral" }
                 }
                 FinnDivider { width: parent.width }
                 FinnSettingRow {
                     width: parent.width
-                    title: "Transform"
-                    subtitle: "Current zoom & rotation"
+                    title: qsTranslate("FinnOS", "Transform")
+                    subtitle: qsTranslate("FinnOS", "Current zoom & rotation")
                     iconName: "refresh"
                     Row {
                         spacing: 6
@@ -252,8 +252,8 @@ FinnApplicationWindow {
 
         Row {
             spacing: 8
-            FinnButton { text: "Reset View"; variant: "primary"; onClicked: ViewerCtrl.resetView() }
-            FinnButton { text: "Rotate 90°"; onClicked: ViewerCtrl.rotateRight() }
+            FinnButton { text: qsTranslate("FinnOS", "Reset View"); variant: "primary"; onClicked: ViewerCtrl.resetView() }
+            FinnButton { text: qsTranslate("FinnOS", "Rotate 90°"); onClicked: ViewerCtrl.rotateRight() }
         }
     }
 }

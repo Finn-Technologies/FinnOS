@@ -372,7 +372,7 @@ Item {
 
                         FinnButton {
                             visible: SettingsCtrl.updateAvailable
-                            text: SettingsCtrl.updateApplying ? "Installing..." : "Download & install"
+                            text: SettingsCtrl.updateApplying ? qsTranslate("FinnOS", "Installing...") : qsTranslate("FinnOS", "Download & install")
                             iconName: "download"
                             variant: "primary"
                             radius: 15
@@ -564,7 +564,7 @@ Item {
                             anchors.right: parent.right
                             anchors.rightMargin: 10
                             anchors.verticalCenter: parent.verticalCenter
-                            text: SettingsCtrl.updateApplying ? "Installing..." : "Confirm & install"
+                            text: SettingsCtrl.updateApplying ? qsTranslate("FinnOS", "Installing...") : qsTranslate("FinnOS", "Confirm & install")
                             variant: "primary"
                             implicitHeight: 24
                             enabled: !SettingsCtrl.updateApplying
@@ -622,7 +622,7 @@ Item {
                                 }
 
                                 Text {
-                                    text: modelData.title || "What's new"
+                                    text: modelData.title || qsTranslate("FinnOS", "What's new")
                                     color: FinnTheme.ink
                                     font.family: FinnTheme.fontFamily
                                     font.pixelSize: root.tvMode ? 16 : 13

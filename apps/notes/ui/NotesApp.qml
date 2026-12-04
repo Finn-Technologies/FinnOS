@@ -9,7 +9,7 @@ FinnApplicationWindow {
     width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 940
     height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 590
     appTitle: qsTranslate("FinnOS", "Notes")
-    pageTitle: NotesCtrl.activeTitle.length > 0 ? (NotesCtrl.activeTitle + (NotesCtrl.dirty ? " •" : "")) : "Untitled Note"
+    pageTitle: NotesCtrl.activeTitle.length > 0 ? (NotesCtrl.activeTitle + (NotesCtrl.dirty ? " •" : "")) : qsTranslate("FinnOS", "Untitled Note")
     navItems: NotesCtrl.notesList
     activeNavId: NotesCtrl.activeId
     mobileDetailOpen: true
@@ -93,7 +93,7 @@ FinnApplicationWindow {
             }
         },
         FinnButton {
-            text: win.codeMode ? "Prose" : "Code"
+            text: win.codeMode ? qsTranslate("FinnOS", "Prose") : qsTranslate("FinnOS", "Code")
             implicitHeight: 28
             onClicked: win.codeMode = !win.codeMode
         },
@@ -175,7 +175,7 @@ FinnApplicationWindow {
 
                     Text {
                         visible: replaceInput.text.length === 0
-                        text: "Replace"
+                        text: qsTranslate("FinnOS", "Replace")
                         color: FinnTheme.mute
                         font: replaceInput.font
                         anchors.verticalCenter: parent.verticalCenter
@@ -192,7 +192,7 @@ FinnApplicationWindow {
                 }
 
                 FinnButton {
-                    text: "Replace All"
+                    text: qsTranslate("FinnOS", "Replace All")
                     implicitHeight: 24
                     anchors.verticalCenter: parent.verticalCenter
                     enabled: win.matchCount() > 0

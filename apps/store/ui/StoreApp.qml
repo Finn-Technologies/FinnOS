@@ -15,7 +15,7 @@ FinnApplicationWindow {
     pageTitle: StoreCtrl.detailOpen
         ? ""
         : (StoreCtrl.searchQuery.trim().length > 0
-            ? ("Results for \"" + StoreCtrl.searchQuery.trim() + "\"")
+            ? qsTranslate("FinnOS", "Results for \"%1\"").arg(StoreCtrl.searchQuery.trim())
             : tabTitle(StoreCtrl.activeTab))
     activeNavId: StoreCtrl.activeTab
     showSidebarSearch: true
@@ -24,15 +24,15 @@ FinnApplicationWindow {
     property int heroIndex: 0
 
     readonly property var categoryPills: [
-        { id: "popular",     label: "Popular" },
-        { id: "trending",    label: "Trending" },
-        { id: "recently-updated", label: "New & Updated" },
-        { id: "Office",      label: "Productivity" },
-        { id: "Development", label: "Developer" },
-        { id: "Graphics",    label: "Graphics" },
-        { id: "AudioVideo",  label: "Audio & Video" },
-        { id: "Game",        label: "Games" },
-        { id: "Utility",     label: "Utilities" }
+        { id: "popular",     label: qsTranslate("FinnOS", "Popular") },
+        { id: "trending",    label: qsTranslate("FinnOS", "Trending") },
+        { id: "recently-updated", label: qsTranslate("FinnOS", "New & Updated") },
+        { id: "Office",      label: qsTranslate("FinnOS", "Productivity") },
+        { id: "Development", label: qsTranslate("FinnOS", "Developer") },
+        { id: "Graphics",    label: qsTranslate("FinnOS", "Graphics") },
+        { id: "AudioVideo",  label: qsTranslate("FinnOS", "Audio & Video") },
+        { id: "Game",        label: qsTranslate("FinnOS", "Games") },
+        { id: "Utility",     label: qsTranslate("FinnOS", "Utilities") }
     ]
 
     navItems: [
@@ -88,7 +88,7 @@ FinnApplicationWindow {
     headerActions: [
         FinnButton {
             visible: !StoreCtrl.detailOpen && StoreCtrl.activeTab === "updates"
-            text: "Check Updates"
+            text: qsTranslate("FinnOS", "Check Updates")
             variant: "secondary"
             implicitHeight: 28
             radius: 6
@@ -104,7 +104,7 @@ FinnApplicationWindow {
         },
         FinnButton {
             visible: !StoreCtrl.detailOpen && StoreCtrl.searchQuery.trim().length >= 2
-            text: StoreCtrl.busy ? "Searching..." : "Search Online"
+            text: StoreCtrl.busy ? qsTranslate("FinnOS", "Searching...") : qsTranslate("FinnOS", "Search Online")
             variant: "primary"
             implicitHeight: 28
             radius: 6
@@ -113,7 +113,7 @@ FinnApplicationWindow {
         },
         FinnButton {
             visible: !StoreCtrl.detailOpen
-            text: "Install File"
+            text: qsTranslate("FinnOS", "Install File")
             variant: "secondary"
             implicitHeight: 28
             radius: 6
@@ -152,6 +152,24 @@ FinnApplicationWindow {
             size: Math.round(parent.width * 0.45)
             tint: FinnTheme.dim
         }
+    }
+
+    function categoryLabel(category) {
+        const labels = {
+            "audio": qsTranslate("FinnOS", "Audio"),
+            "development": qsTranslate("FinnOS", "Development"),
+            "education": qsTranslate("FinnOS", "Education"),
+            "game": qsTranslate("FinnOS", "Games"),
+            "graphics": qsTranslate("FinnOS", "Graphics"),
+            "network": qsTranslate("FinnOS", "Internet"),
+            "office": qsTranslate("FinnOS", "Productivity"),
+            "science": qsTranslate("FinnOS", "Science"),
+            "system": qsTranslate("FinnOS", "System"),
+            "utility": qsTranslate("FinnOS", "Utilities"),
+            "video": qsTranslate("FinnOS", "Video")
+        }
+        const key = category.toLowerCase()
+        return Object.prototype.hasOwnProperty.call(labels, key) ? labels[key] : qsTranslate("FinnOS", category)
     }
 
     // ── REUSABLE ACTION PILL (GET / OPEN / UPDATE / PROGRESS) ───────────────
@@ -204,8 +222,8 @@ FinnApplicationWindow {
                 horizontalAlignment: Text.AlignHCenter
                 elide: Text.ElideRight
                 text: actRoot.taskActive
-                    ? (actRoot.taskProgress >= 0 ? Math.round(actRoot.taskProgress * 100) + "%" : actRoot.task.state)
-                    : (actRoot.canRetry ? "Retry" : (actRoot.updateAvailable ? "Update" : (actRoot.installed ? "Open" : "Get")))
+                    ? (actRoot.taskProgress >= 0 ? qsTranslate("FinnOS", "%1%").arg(Math.round(actRoot.taskProgress * 100)) : actRoot.task.state)
+                    : (actRoot.canRetry ? qsTranslate("FinnOS", "Retry") : (actRoot.updateAvailable ? qsTranslate("FinnOS", "Update") : (actRoot.installed ? qsTranslate("FinnOS", "Open") : qsTranslate("FinnOS", "Get"))))
                 color: actRoot.taskActive
                     ? FinnTheme.accent
                     : (actRoot.installed && !actRoot.updateAvailable ? FinnTheme.ink : "#FFFFFF")
@@ -564,7 +582,7 @@ FinnApplicationWindow {
                                 }
 
                                 FinnButton {
-                                    text: "See All"
+                                    text: qsTranslate("FinnOS", "See All")
                                     variant: "ghost"
                                     implicitHeight: 28
                                     onClicked: StoreCtrl.activeTab = modelData.tabId || "apps"
@@ -731,7 +749,7 @@ FinnApplicationWindow {
 
                         FinnButton {
                             anchors.centerIn: parent
-                            text: StoreCtrl.busy ? "Loading..." : "Load More Apps"
+                            text: StoreCtrl.busy ? qsTranslate("FinnOS", "Loading...") : qsTranslate("FinnOS", "Load More Apps")
                             variant: "secondary"
                             enabled: !StoreCtrl.busy
                             onClicked: StoreCtrl.loadMoreFlathub()
@@ -815,7 +833,7 @@ FinnApplicationWindow {
 
                         Text {
                             text: (detailView.app.developer || "") +
-                                  (detailView.app.verified ? " · Verified Publisher" : "")
+                                  (detailView.app.verified ? " · " + qsTranslate("FinnOS", "Verified Publisher") : "")
                             color: detailView.app.verified ? FinnTheme.accent : FinnTheme.mute
                             font.family: FinnTheme.fontFamily
                             font.pixelSize: 11
@@ -874,7 +892,7 @@ FinnApplicationWindow {
                         spacing: 6
 
                         Text {
-                            text: detailView.app.taskState || "Working…"
+                            text: detailView.app.taskState || qsTranslate("FinnOS", "Working…")
                             color: FinnTheme.ink
                             font.family: FinnTheme.fontFamily
                             font.pixelSize: 11
@@ -918,11 +936,11 @@ FinnApplicationWindow {
 
                         Repeater {
                             model: [
-                                { label: "Category", val: detailView.app.category || "App" },
-                                { label: "Version",  val: detailView.app.version || "Latest" },
-                                { label: "Size",     val: detailView.app.sizeLabel || "—" },
-                                { label: qsTranslate("FinnOS", "Status"), val: detailView.app.taskState || (detailView.app.taskError ? "Operation failed"
-                                    : (detailView.app.installed ? "Installed" : "Available")) }
+                                { label: qsTranslate("FinnOS", "Category"), val: (detailView.app.category ? win.categoryLabel(detailView.app.category) : qsTranslate("FinnOS", "App")) },
+                                { label: qsTranslate("FinnOS", "Version"),  val: detailView.app.version || qsTranslate("FinnOS", "Latest") },
+                                { label: qsTranslate("FinnOS", "Size"),     val: detailView.app.sizeLabel || "—" },
+                                { label: qsTranslate("FinnOS", "Status"), val: detailView.app.taskState || (detailView.app.taskError ? qsTranslate("FinnOS", "Operation failed")
+                                    : (detailView.app.installed ? qsTranslate("FinnOS", "Installed") : qsTranslate("FinnOS", "Available"))) }
                             ]
                             delegate: ColumnLayout {
                                 Layout.fillWidth: true
@@ -1061,7 +1079,7 @@ FinnApplicationWindow {
                     spacing: 12
 
                     Text {
-                        text: "Install Package"
+                        text: qsTranslate("FinnOS", "Install Package")
                         color: FinnTheme.ink
                         font.family: FinnTheme.fontFamily
                         font.pixelSize: 17
