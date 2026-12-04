@@ -354,7 +354,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            xorriso squashfs-tools mtools qemu-system-arm qemu-efi-aarch64
+            xorriso squashfs-tools mtools qemu-system-arm qemu-efi-aarch64 ipxe-qemu
       - name: bootstrap Arch Linux ARM container
         run: |
           curl -fsSL http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz \
@@ -470,6 +470,20 @@ jobs:
               exit 1
             fi
           done
+      - name: the ARM64 ISO size
+        run: |
+          ls -lh finnos-aarch64.iso
+          bytes="$(stat -c '%s' finnos-aarch64.iso)"
+          echo "finnos-aarch64.iso: ${bytes} bytes"
+          if [ "$bytes" -ge 2147483648 ]; then
+            echo "error: finnos-aarch64.iso (${bytes} bytes) exceeds GitHub Releases 2 GiB limit" >&2
+            exit 1
+          fi
+      - name: upload the ARM64 ISO
+        uses: actions/upload-artifact@v4
+        with:
+          name: finnos-iso-aarch64
+          path: finnos-aarch64.iso
       - name: boot the ARM64 ISO under UEFI in QEMU
         run: |
           python3 - <<'PY'
@@ -537,20 +551,6 @@ jobs:
               sys.exit(1)
           print("\nARM64 ISO booted cleanly to the live environment.")
           PY
-      - name: the ARM64 ISO size
-        run: |
-          ls -lh finnos-aarch64.iso
-          bytes="$(stat -c '%s' finnos-aarch64.iso)"
-          echo "finnos-aarch64.iso: ${bytes} bytes"
-          if [ "$bytes" -ge 2147483648 ]; then
-            echo "error: finnos-aarch64.iso (${bytes} bytes) exceeds GitHub Releases 2 GiB limit" >&2
-            exit 1
-          fi
-      - name: upload the ARM64 ISO
-        uses: actions/upload-artifact@v4
-        with:
-          name: finnos-iso-aarch64
-          path: finnos-aarch64.iso
       - name: the ARM64 ISO checksum
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
