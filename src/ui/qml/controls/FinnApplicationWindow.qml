@@ -21,6 +21,7 @@ Window {
     property string appTitle: "FinnOS App"
     property string pageTitle: ""
     property bool splitChrome: true
+    property bool showSidebarSectionDividers: false
     property var navItems: [] // [{ id, label, icon, badgeColor, section }]
     property string activeNavId: navItems.length > 0 ? navItems[0].id : ""
     property bool showSidebarSearch: true
@@ -187,9 +188,19 @@ Window {
 
                                 Item {
                                     visible: index > 0 && itemData.section !== undefined &&
-                                             root.navItems[index - 1].section !== itemData.section
-                                    width: 1
+                                             root.navItems[index - 1].section !== itemData.section &&
+                                             (!root.showSidebarSectionDividers || !root.sidebarSearchText.trim().length)
+                                    width: parent.width
                                     height: root.isTv ? 18 : 14
+
+                                    FinnDivider {
+                                        visible: root.showSidebarSectionDividers
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.leftMargin: 8
+                                        anchors.rightMargin: 8
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
                                 }
 
                                 Text {
