@@ -103,6 +103,10 @@ if(Qt6Qml_FOUND AND Qt6Quick_FOUND)
         qml/finn_qml_app.hpp
     )
     add_library(FinnSDK::FinnUIQml ALIAS finnui_qml)
+    qt_add_resources(finnui_qml "finn_desktop_translations"
+        PREFIX "/finn/translations"
+        FILES i18n/tr.json
+    )
 
     qt_add_qml_module(finnui_qml
         URI FinnUI

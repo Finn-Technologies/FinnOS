@@ -152,7 +152,7 @@ Item {
                         width: 152
                         spacing: 1
                         Text {
-                            text: "Bluetooth"
+                            text: qsTranslate("FinnOS", "Bluetooth")
                             color: FinnTheme.ink
                             font.family: FinnTheme.fontFamily
                             font.pixelSize: 13

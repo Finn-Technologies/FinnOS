@@ -168,7 +168,7 @@ Item {
             Text {
                 x: 15
                 y: 16
-                text: "Your favorite apps"
+                text: qsTranslate("FinnOS", "Your favorite apps")
                 color: FinnTheme.ink
                 font.family: FinnTheme.fontFamily
                 font.pixelSize: 15
@@ -484,7 +484,7 @@ Item {
 
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            text: "No apps in " + root.displayedCategory
+                            text: qsTranslate("FinnOS", "No apps in ") + root.displayedCategory
                             color: FinnTheme.mute
                             font.family: FinnTheme.fontFamily
                             font.pixelSize: 12
@@ -638,7 +638,7 @@ Item {
             Text {
                 x: 15
                 y: 268
-                text: "Recent activity"
+                text: qsTranslate("FinnOS", "Recent activity")
                 color: FinnTheme.ink
                 font.family: FinnTheme.fontFamily
                 font.pixelSize: 15
@@ -844,7 +844,7 @@ Item {
                         anchors.left: parent.left
                         anchors.leftMargin: 8
                         anchors.verticalCenter: parent.verticalCenter
-                        text: "Open " + root.menuAppName
+                        text: qsTranslate("FinnOS", "Open ") + root.menuAppName
                         color: FinnTheme.ink
                         font.family: FinnTheme.fontFamily
                         font.pixelSize: 12

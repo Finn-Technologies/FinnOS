@@ -202,7 +202,7 @@ Item {
                     }
 
                     Text {
-                        text: "About this device"
+                        text: qsTranslate("FinnOS", "About this device")
                         color: FinnTheme.accent
                         font.family: FinnTheme.fontFamily
                         font.pixelSize: root.tvMode ? 15 : 12
@@ -347,13 +347,13 @@ Item {
 
                         FinnBadge {
                             visible: SettingsCtrl.updateAvailable && SettingsCtrl.updateIsDelta
-                            text: "Delta update"
+                            text: qsTranslate("FinnOS", "Delta update")
                             tone: "success"
                         }
 
                         FinnBadge {
                             visible: SettingsCtrl.updateStaged
-                            text: "Restart required"
+                            text: qsTranslate("FinnOS", "Restart required")
                             tone: "success"
                         }
 
@@ -492,7 +492,7 @@ Item {
                             }
 
                             Text {
-                                text: "Authorize installation"
+                                text: qsTranslate("FinnOS", "Authorize installation")
                                 color: FinnTheme.ink
                                 font.family: FinnTheme.fontFamily
                                 font.pixelSize: 12
@@ -511,7 +511,7 @@ Item {
                         Text {
                             x: 12
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "Admin password"
+                            text: qsTranslate("FinnOS", "Admin password")
                             color: FinnTheme.ink
                             font.family: FinnTheme.fontFamily
                             font.pixelSize: 12
@@ -534,7 +534,7 @@ Item {
                             Text {
                                 anchors.right: parent.right
                                 anchors.verticalCenter: parent.verticalCenter
-                                text: "Required to write inactive A/B slot"
+                                text: qsTranslate("FinnOS", "Required to write inactive A/B slot")
                                 color: FinnTheme.mute
                                 font: parent.font
                                 visible: parent.text.length === 0
@@ -706,7 +706,7 @@ Item {
                             }
 
                             Text {
-                                text: "System & version"
+                                text: qsTranslate("FinnOS", "System & version")
                                 color: FinnTheme.ink
                                 font.family: FinnTheme.fontFamily
                                 font.pixelSize: root.tvMode ? 16 : 13
@@ -720,20 +720,20 @@ Item {
 
                     InfoIconRow {
                         iconName: "update"
-                        label: "Current version"
+                        label: qsTranslate("FinnOS", "Current version")
                         value: SettingsCtrl.osName + " " + SettingsCtrl.osVersion
                         valueColor: FinnTheme.ink
                     }
 
                     InfoIconRow {
                         iconName: "cpu"
-                        label: "Kernel"
+                        label: qsTranslate("FinnOS", "Kernel")
                         value: SettingsCtrl.kernelVersion
                     }
 
                     InfoIconRow {
                         iconName: "layers"
-                        label: "Architecture"
+                        label: qsTranslate("FinnOS", "Architecture")
                         value: SettingsCtrl.architecture
                         showDivider: false
                     }
@@ -775,7 +775,7 @@ Item {
                             }
 
                             Text {
-                                text: "Verification & A/B slots"
+                                text: qsTranslate("FinnOS", "Verification & A/B slots")
                                 color: FinnTheme.ink
                                 font.family: FinnTheme.fontFamily
                                 font.pixelSize: root.tvMode ? 16 : 13
@@ -789,14 +789,14 @@ Item {
 
                     InfoIconRow {
                         iconName: "lock"
-                        label: "Ed25519 signing key"
+                        label: qsTranslate("FinnOS", "Ed25519 signing key")
                         value: SettingsCtrl.updateKeyProvisioned ? "Provisioned" : "Not provisioned (local build)"
                         valueColor: SettingsCtrl.updateKeyProvisioned ? FinnTheme.success : FinnTheme.mute
                     }
 
                     InfoIconRow {
                         iconName: "hard-drive"
-                        label: "Partition layout"
+                        label: qsTranslate("FinnOS", "Partition layout")
                         value: SettingsCtrl.updateLayout.length > 0 ? SettingsCtrl.updateLayout : "Unavailable"
                         showDivider: SettingsCtrl.updateActiveSlot.length > 0
                     }
@@ -804,7 +804,7 @@ Item {
                     InfoIconRow {
                         visible: SettingsCtrl.updateActiveSlot.length > 0
                         iconName: "layers"
-                        label: "Active slot"
+                        label: qsTranslate("FinnOS", "Active slot")
                         value: SettingsCtrl.updateActiveSlot
                         showDivider: false
                     }
@@ -846,7 +846,7 @@ Item {
                             }
 
                             Text {
-                                text: "Delivery & status"
+                                text: qsTranslate("FinnOS", "Delivery & status")
                                 color: FinnTheme.ink
                                 font.family: FinnTheme.fontFamily
                                 font.pixelSize: root.tvMode ? 16 : 13
@@ -860,13 +860,13 @@ Item {
 
                     InfoIconRow {
                         iconName: "compass"
-                        label: "Release channel"
+                        label: qsTranslate("FinnOS", "Release channel")
                         value: SettingsCtrl.updateChannel
                     }
 
                     InfoIconRow {
                         iconName: "refresh"
-                        label: "Last checked"
+                        label: qsTranslate("FinnOS", "Last checked")
                         value: SettingsCtrl.updateLastCheck.length > 0 ? SettingsCtrl.updateLastCheck : "Not checked yet"
                         showDivider: SettingsCtrl.updateDetail.length > 0
                     }

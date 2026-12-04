@@ -1,8 +1,14 @@
 #include "ui/qml/finn_qml_app.hpp"
 
 #include "ui/finn/tokens.hpp"
+#include "system/sys_files.hpp"
 
 #include <QDir>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLocale>
+#include <QTranslator>
 #include <QFileInfo>
 #include <QFont>
 #include <QFontDatabase>
@@ -15,6 +21,32 @@
 #include <cstring>
 
 namespace finn::ui::qml {
+
+namespace {
+
+class FinnDesktopTranslator final : public QTranslator {
+public:
+    FinnDesktopTranslator(const QString& language, QObject* parent) : QTranslator(parent) {
+        QFile catalog(QStringLiteral(":/finn/translations/i18n/%1.json").arg(language));
+        if (catalog.open(QIODevice::ReadOnly)) {
+            messages_ = QJsonDocument::fromJson(catalog.readAll()).object();
+        }
+    }
+
+    bool isEmpty() const override { return messages_.isEmpty(); }
+
+    QString translate(const char* context, const char* source,
+                      const char* disambiguation, int n) const override {
+        if (!context || !source || std::strcmp(context, "FinnOS") != 0 ||
+            (disambiguation && *disambiguation) || n >= 0) return {};
+        return messages_.value(QString::fromUtf8(source)).toString();
+    }
+
+private:
+    QJsonObject messages_;
+};
+
+}  // namespace
 
 LaunchOptions FinnQmlApp::parseArgs(int argc, char** argv) {
     LaunchOptions opt;
@@ -82,8 +114,18 @@ FinnQmlApp::FinnQmlApp(int& argc, char** argv,
       options_(parseArgs(argc, argv)),
       app_id_(app_id),
       version_(version) {
+    const auto preference = finn::sys::configured_locale();
+    if (!preference.empty()) {
+        const QString tag = QString::fromStdString(preference).section(QLatin1Char('.'), 0, 0);
+        const QLocale locale(tag);
+        QLocale::setDefault(locale);
+        const QString language = locale.name().section(QLatin1Char('_'), 0, 0);
+        auto* translator = new FinnDesktopTranslator(language, &app_);
+        if (!translator->isEmpty()) app_.installTranslator(translator);
+    }
     QGuiApplication::setApplicationName(app_id);
-    QGuiApplication::setApplicationDisplayName(display_name);
+    QGuiApplication::setApplicationDisplayName(
+        QCoreApplication::translate("FinnOS", display_name.toUtf8().constData()));
     QGuiApplication::setApplicationVersion(version);
     QGuiApplication::setOrganizationName(QStringLiteral("FinnOS"));
     QGuiApplication::setDesktopFileName(app_id);

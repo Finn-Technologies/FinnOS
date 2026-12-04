@@ -7,7 +7,7 @@ FinnApplicationWindow {
     id: win
     width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 940
     height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 590
-    appTitle: "Viewer"
+    appTitle: qsTranslate("FinnOS", "Viewer")
     pageTitle: activeNavId === "gallery"
         ? (ViewerCtrl.currentName.length > 0 ? ViewerCtrl.currentName : "Gallery")
         : "Image Details"
@@ -222,7 +222,7 @@ FinnApplicationWindow {
                 FinnDivider { width: parent.width }
                 FinnSettingRow {
                     width: parent.width
-                    title: "Resolution"
+                    title: qsTranslate("FinnOS", "Resolution")
                     subtitle: "Native pixel dimensions"
                     iconName: "desktop"
                     FinnBadge { text: ViewerCtrl.dimensionsText || "—"; tone: "accent" }

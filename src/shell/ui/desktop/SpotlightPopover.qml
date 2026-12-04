@@ -71,7 +71,7 @@ Column {
         height: 44
         fontSize: 15
         backdropBlur: !ShellCorona.waylandSession
-        placeholderText: "Search"
+        placeholderText: qsTranslate("FinnOS", "Search")
         onTextEdited: (t) => {
             root.queryText = t
             root.selectedIndex = 0
@@ -102,7 +102,7 @@ Column {
             spacing: 12
 
             Text {
-                text: "Recommendations"
+                text: qsTranslate("FinnOS", "Recommendations")
                 color: FinnTheme.dim
                 font.family: FinnTheme.fontFamily
                 font.pixelSize: 14
@@ -162,7 +162,7 @@ Column {
             }
 
             Text {
-                text: "Quick actions"
+                text: qsTranslate("FinnOS", "Quick actions")
                 color: FinnTheme.dim
                 font.family: FinnTheme.fontFamily
                 font.pixelSize: 14
@@ -177,10 +177,10 @@ Column {
 
                 Repeater {
                     model: [
-                        { label: "Dark / Light mode", icon: "swatch-book", action: "theme" },
-                        { label: "System Settings", icon: "settings-app", action: "settings" },
-                        { label: "Open Terminal", icon: "terminal", action: "terminal" },
-                        { label: "System Monitor", icon: "monitor", action: "monitor" }
+                        { label: qsTranslate("FinnOS", "Dark / Light mode"), icon: "swatch-book", action: "theme" },
+                        { label: qsTranslate("FinnOS", "System Settings"), icon: "settings-app", action: "settings" },
+                        { label: qsTranslate("FinnOS", "Open Terminal"), icon: "terminal", action: "terminal" },
+                        { label: qsTranslate("FinnOS", "System Monitor"), icon: "monitor", action: "monitor" }
                     ]
                     delegate: Item {
                         width: 155
@@ -311,7 +311,7 @@ Column {
                 height: 180
                 iconName: "search-01"
                 headline: "No matches found"
-                description: "Try an app name or arithmetic expression"
+                description: qsTranslate("FinnOS", "Try an app name or arithmetic expression")
             }
         }
     }

@@ -11,7 +11,7 @@ FinnApplicationWindow {
     id: win
     width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 1080
     height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 700
-    appTitle: "Store"
+    appTitle: qsTranslate("FinnOS", "Store")
     pageTitle: StoreCtrl.detailOpen
         ? ""
         : (StoreCtrl.searchQuery.trim().length > 0
@@ -36,10 +36,10 @@ FinnApplicationWindow {
     ]
 
     navItems: [
-        { id: "discover",  label: "Discover",  icon: "compass",  badgeColor: "#007BFF", section: "browse" },
-        { id: "apps",      label: "Apps",      icon: "grid",     badgeColor: "#0A84FF", section: "browse" },
-        { id: "installed", label: "Installed", icon: "package",  badgeColor: "#16A34A", section: "library" },
-        { id: "updates",   label: "Updates",   icon: "download", badgeColor: "#D97706", section: "library" }
+        { id: "discover",  label: qsTranslate("FinnOS", "Discover"),  icon: "compass",  badgeColor: "#007BFF", section: "browse" },
+        { id: "apps",      label: qsTranslate("FinnOS", "Apps"),      icon: "grid",     badgeColor: "#0A84FF", section: "browse" },
+        { id: "installed", label: qsTranslate("FinnOS", "Installed"), icon: "package",  badgeColor: "#16A34A", section: "library" },
+        { id: "updates",   label: qsTranslate("FinnOS", "Updates"),   icon: "download", badgeColor: "#D97706", section: "library" }
     ]
 
     function tabTitle(tabId) {
@@ -770,7 +770,7 @@ FinnApplicationWindow {
                 spacing: 20
 
                 FinnButton {
-                    text: "Back"
+                    text: qsTranslate("FinnOS", "Back")
                     iconName: "chevron-left"
                     variant: "ghost"
                     implicitHeight: 32
@@ -839,7 +839,7 @@ FinnApplicationWindow {
                         FinnButton {
                             visible: !!detailView.app.installed &&
                                      (detailView.app.ecosystemId || "") !== "native"
-                            text: "Uninstall"
+                            text: qsTranslate("FinnOS", "Uninstall")
                             enabled: !detailView.app.taskState
                             variant: "ghost"
                             implicitHeight: 28
@@ -921,7 +921,7 @@ FinnApplicationWindow {
                                 { label: "Category", val: detailView.app.category || "App" },
                                 { label: "Version",  val: detailView.app.version || "Latest" },
                                 { label: "Size",     val: detailView.app.sizeLabel || "—" },
-                                { label: "Status", val: detailView.app.taskState || (detailView.app.taskError ? "Operation failed"
+                                { label: qsTranslate("FinnOS", "Status"), val: detailView.app.taskState || (detailView.app.taskError ? "Operation failed"
                                     : (detailView.app.installed ? "Installed" : "Available")) }
                             ]
                             delegate: ColumnLayout {
@@ -1006,7 +1006,7 @@ FinnApplicationWindow {
                         spacing: 8
 
                         Text {
-                            text: "About"
+                            text: qsTranslate("FinnOS", "About")
                             color: FinnTheme.ink
                             font.family: FinnTheme.fontFamily
                             font.pixelSize: 14
@@ -1142,13 +1142,13 @@ FinnApplicationWindow {
                         Item { Layout.fillWidth: true }
 
                         FinnButton {
-                            text: "Cancel"
+                            text: qsTranslate("FinnOS", "Cancel")
                             variant: "secondary"
                             onClicked: StoreCtrl.closeLocalPackage()
                         }
 
                         FinnButton {
-                            text: "Install"
+                            text: qsTranslate("FinnOS", "Install")
                             variant: "primary"
                             enabled: !!StoreCtrl.localPackage.valid && !!StoreCtrl.localPackage.runtimeReady
                             onClicked: StoreCtrl.confirmInstallLocalPackage()

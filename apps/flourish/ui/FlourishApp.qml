@@ -456,7 +456,7 @@ FinnApplicationWindow {
                         // New Tab button
                         FinnButton {
                             Layout.fillWidth: true
-                            text: "New Tab"
+                            text: qsTranslate("FinnOS", "New Tab")
                             iconName: "plus"
                             variant: "secondary"
                             implicitHeight: 32
@@ -757,7 +757,7 @@ FinnApplicationWindow {
                             Layout.fillWidth: true
                             Text {
                                 Layout.fillWidth: true
-                                text: "Downloads"
+                                text: qsTranslate("FinnOS", "Downloads")
                                 color: FinnTheme.ink
                                 font.family: FinnTheme.fontFamily
                                 font.pixelSize: 14
@@ -816,7 +816,7 @@ FinnApplicationWindow {
 
                                         FinnButton {
                                             visible: modelData.state === "completed"
-                                            text: "Open"
+                                            text: qsTranslate("FinnOS", "Open")
                                             variant: "primary"
                                             implicitHeight: 22
                                             radius: 4
@@ -1054,7 +1054,7 @@ FinnApplicationWindow {
 
                                     FinnButton {
                                         visible: (modelData.popupUrl || "").length > 0 && modelData.enabled
-                                        text: "Open"
+                                        text: qsTranslate("FinnOS", "Open")
                                         variant: "secondary"
                                         implicitHeight: 24
                                         onClicked: {

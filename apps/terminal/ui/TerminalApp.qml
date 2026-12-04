@@ -9,7 +9,7 @@ FinnApplicationWindow {
     id: win
     width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 880
     height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 540
-    appTitle: "Terminal"
+    appTitle: qsTranslate("FinnOS", "Terminal")
     pageTitle: ""
     navItems: []
     showSidebarSearch: false

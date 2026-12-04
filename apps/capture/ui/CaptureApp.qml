@@ -7,7 +7,7 @@ FinnApplicationWindow {
     id: win
     width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 880
     height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 560
-    appTitle: "Capture"
+    appTitle: qsTranslate("FinnOS", "Capture")
     pageTitle: "Screenshot"
     activeNavId: "screen"
     showSidebarSearch: false
@@ -36,7 +36,7 @@ FinnApplicationWindow {
             onClicked: CaptureCtrl.captureNow(win.delaySecs)
         },
         FinnButton {
-            text: "Copy"
+            text: qsTranslate("FinnOS", "Copy")
             enabled: CaptureCtrl.lastImagePath.length > 0
             implicitHeight: 28
             onClicked: CaptureCtrl.copyToClipboard()

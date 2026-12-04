@@ -8,7 +8,7 @@ FinnApplicationWindow {
     id: win
     width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 940
     height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 590
-    appTitle: "Notes"
+    appTitle: qsTranslate("FinnOS", "Notes")
     pageTitle: NotesCtrl.activeTitle.length > 0 ? (NotesCtrl.activeTitle + (NotesCtrl.dirty ? " •" : "")) : "Untitled Note"
     navItems: NotesCtrl.notesList
     activeNavId: NotesCtrl.activeId
@@ -63,8 +63,8 @@ FinnApplicationWindow {
 
                 Repeater {
                     model: [
-                        { label: "Edit", isPrev: false },
-                        { label: "Preview", isPrev: true }
+                        { label: qsTranslate("FinnOS", "Edit"), isPrev: false },
+                        { label: qsTranslate("FinnOS", "Preview"), isPrev: true }
                     ]
                     delegate: FinnSquircle {
                         width: (parent.width - 2) / 2
@@ -98,19 +98,19 @@ FinnApplicationWindow {
             onClicked: win.codeMode = !win.codeMode
         },
         FinnButton {
-            text: "Find"
+            text: qsTranslate("FinnOS", "Find")
             implicitHeight: 28
             variant: win.showFindBar ? "primary" : "secondary"
             onClicked: win.showFindBar = !win.showFindBar
         },
         FinnButton {
-            text: "New"
+            text: qsTranslate("FinnOS", "New")
             iconName: "plus"
             implicitHeight: 28
             onClicked: NotesCtrl.createNote()
         },
         FinnButton {
-            text: "Save"
+            text: qsTranslate("FinnOS", "Save")
             iconName: "save"
             variant: NotesCtrl.dirty ? "primary" : "secondary"
             implicitHeight: 28
@@ -152,7 +152,7 @@ FinnApplicationWindow {
 
                     Text {
                         visible: findInput.text.length === 0
-                        text: "Find"
+                        text: qsTranslate("FinnOS", "Find")
                         color: FinnTheme.mute
                         font: findInput.font
                         anchors.verticalCenter: parent.verticalCenter
@@ -308,7 +308,7 @@ FinnApplicationWindow {
             FinnButton {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                text: "Delete"
+                text: qsTranslate("FinnOS", "Delete")
                 variant: "ghost"
                 implicitHeight: 22
                 onClicked: NotesCtrl.deleteActive()

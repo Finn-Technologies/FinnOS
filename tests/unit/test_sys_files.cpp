@@ -44,6 +44,14 @@ private:
     std::filesystem::path path_;
 };
 
+bool test_locale_preference() {
+    TempDir tmp;
+    tmp.write("locale.conf", "# Locale\nLC_ALL=ignored\nLANG=/invalid\nLANG=\"tr_TR.UTF-8\"\n");
+    CHECK(finn::sys::read_locale_preference(tmp.dir_str() + "/locale.conf") == "tr_TR.UTF-8");
+    CHECK(finn::sys::read_locale_preference(tmp.dir_str() + "/missing").empty());
+    return true;
+}
+
 bool test_settings_roundtrip() {
     const std::string raw =
         "dark=1\n"
@@ -237,6 +245,7 @@ bool test_guest_tools_probe() {
 }  // namespace
 
 int main() {
+    if (!test_locale_preference()) return 1;
     bool ok = true;
     ok &= test_settings_roundtrip();
     ok &= test_math_eval();

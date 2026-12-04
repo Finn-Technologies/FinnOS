@@ -7,7 +7,7 @@ FinnApplicationWindow {
     id: win
     width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 680
     height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 540
-    appTitle: "Calculator"
+    appTitle: qsTranslate("FinnOS", "Calculator")
     pageTitle: activeNavId === "scientific" ? "Scientific" : (activeNavId === "history" ? "History" : "Standard")
     activeNavId: "standard"
     showSidebarSearch: false

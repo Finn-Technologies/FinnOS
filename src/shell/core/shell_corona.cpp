@@ -94,6 +94,13 @@ QString category_for_app(const finn::App& app) {
     return QStringLiteral("Other");
 }
 
+QString app_display_name(const finn::App& app) {
+    if (app.source == finn::AppSource::kNative) {
+        return QCoreApplication::translate("FinnOS", app.name.c_str());
+    }
+    return QString::fromStdString(app.name);
+}
+
 }  // namespace
 
 // ---- AppCatalogModel ----
@@ -116,7 +123,7 @@ QVariant AppCatalogModel::data(const QModelIndex& index, int role) const {
     const QString id = QString::fromStdString(app.id);
     switch (role) {
         case IdRole:        return id;
-        case NameRole:      return QString::fromStdString(app.name);
+        case NameRole:      return app_display_name(app);
         case IconRole:      return QString::fromStdString(app.icon);
         case CategoryRole:  return category_for_app(app);
         case NoteRole:      return QString::fromStdString(app.note);
@@ -185,7 +192,7 @@ QVariantMap AppCatalogModel::toMap(const finn::App& app) const {
     const QString id = QString::fromStdString(app.id);
     QVariantMap m;
     m.insert(QStringLiteral("appId"), id);
-    m.insert(QStringLiteral("name"), QString::fromStdString(app.name));
+    m.insert(QStringLiteral("name"), app_display_name(app));
     m.insert(QStringLiteral("icon"), QString::fromStdString(app.icon));
     m.insert(QStringLiteral("command"), QString::fromStdString(app.command));
     m.insert(QStringLiteral("category"), category_for_app(app));

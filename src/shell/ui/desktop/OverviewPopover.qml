@@ -37,7 +37,7 @@ Item {
             spacing: 12
 
             Text {
-                text: "Open Windows"
+                text: qsTranslate("FinnOS", "Open Windows")
                 color: FinnTheme.ink
                 font.family: FinnTheme.fontFamily
                 font.pixelSize: 15
@@ -49,7 +49,7 @@ Item {
                 height: 220
                 iconName: "view-open-windows"
                 headline: "No open windows"
-                description: "Launch an app from the dock or Home menu"
+                description: qsTranslate("FinnOS", "Launch an app from the dock or Home menu")
                 actionText: "Open Home"
                 onActionClicked: ShellCorona.openPanel("home")
             }

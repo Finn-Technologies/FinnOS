@@ -432,7 +432,7 @@ Row {
                                         anchors.left: parent.left
                                         anchors.leftMargin: 8
                                         anchors.verticalCenter: parent.verticalCenter
-                                        text: "Move Left"
+                                        text: qsTranslate("FinnOS", "Move Left")
                                         color: FinnTheme.ink
                                         font.family: FinnTheme.fontFamily
                                         font.pixelSize: 12
@@ -464,7 +464,7 @@ Row {
                                         anchors.left: parent.left
                                         anchors.leftMargin: 8
                                         anchors.verticalCenter: parent.verticalCenter
-                                        text: "Move Right"
+                                        text: qsTranslate("FinnOS", "Move Right")
                                         color: FinnTheme.ink
                                         font.family: FinnTheme.fontFamily
                                         font.pixelSize: 12

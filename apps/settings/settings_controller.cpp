@@ -421,26 +421,8 @@ void SettingsController::loadPersistedSettings() {
                      : QString::fromStdString(merged.kb_layout).trimmed().toLower();
     kb_variant_ = QString::fromStdString(merged.kb_variant).trimmed().toLower();
 
-    // Resolve active locale from user FinnOS locale.conf -> /etc/locale.conf -> $LANG.
-    auto read_lang_from = [](const QString& path) -> QString {
-        QFile f(path);
-        if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) return {};
-        while (!f.atEnd()) {
-            const QString line = QString::fromUtf8(f.readLine()).trimmed();
-            if (line.startsWith(QLatin1String("LANG="))) {
-                QString val = line.mid(5).trimmed();
-                val.remove(QLatin1Char('"'));
-                val.remove(QLatin1Char('\''));
-                if (!val.isEmpty()) return val;
-            }
-        }
-        return {};
-    };
-    const QString user_locale_file =
-        QDir::homePath() + QStringLiteral("/.config/finn/locale.conf");
-    QString detected = read_lang_from(user_locale_file);
-    if (detected.isEmpty()) detected = read_lang_from(QStringLiteral("/etc/locale.conf"));
-    if (detected.isEmpty()) detected = qEnvironmentVariable("LANG").trimmed();
+    const auto detected_locale = finn::sys::configured_locale();
+    QString detected = QString::fromStdString(detected_locale);
     if (detected.isEmpty() || detected == QLatin1String("C") || detected == QLatin1String("POSIX")) {
         detected = QStringLiteral("en_US.UTF-8");
     }
@@ -526,7 +508,7 @@ void SettingsController::setSystemLanguage(const QString& localeCode) {
     system_locale_ = cleaned;
     emit languageChanged();
     emit toastRequested(
-        QStringLiteral("Language set to %1 (applies to new apps & next sign-in)")
+        QCoreApplication::translate("FinnOS", "Language set to %1 (applies to new apps & next sign-in)")
             .arg(systemLanguageLabel()),
         QStringLiteral("success"));
 }

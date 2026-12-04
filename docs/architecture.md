@@ -91,6 +91,10 @@ Both `FinnSDK` apps and unpatched third-party Qt 6 apps run with:
 - `src/ui/finn/spring.hpp`: analytic damped-harmonic-oscillator spring solver (`SpringAnimator`, `kSnappy`/`kSmooth`/`kBouncy`/`kGentle`/`kOverscroll`, rubber-band overscroll) exposed to both C++ widgets and QML (`FinnSpringValue`), with live reduced-motion fallbacks.
 - `src/compat/finn_qt_theme.hpp`: applies the live FinnOS palette, typography, and `finn` widget style to `finn-darwin` and `finn-ohos` windows.
 
+## Desktop language
+
+Desktop apps read the user’s FinnOS language preference first, with the system locale and `LANG` as fallbacks. The session broker passes the preference to launched apps. The Turkish catalog covers the shell, Settings, and common first-party controls. Untranslated strings use English. Third-party apps supply their own translations. Reopen an app or start a new desktop session after changing the language.
+
 ## What is not here yet
 
 - **Compositor gaps (`finn-comp`)**:
@@ -106,6 +110,6 @@ Both `FinnSDK` apps and unpatched third-party Qt 6 apps run with:
 - **macOS (`finn-darwin`) & OpenHarmony (`finn-ohos`) coverage**: `finn-darwin` runs simple same-arch 64-bit Mach-O C/ObjC/AppKit (and trivial SwiftUI) binaries; Metal, WebKit, CoreData, Combine, Security/Keychain, and full SwiftUI are unimplemented. `finn-ohos` installs `.hap`/`.hsp`/`.app`, loads host-ABI NAPI `.so`, and runs a subset Panda VM / static UI reconstruction; hardware/distributed kits (`ArkWeb`, Telephony, NFC, Camera, Sensor, MapKit) are unbridged.
 - **No OS-level native app sandbox or enforced `.finnapp` permissions**: Native apps run with user `finn` privileges (`linux_sandbox=env-only`). `linux_sandbox` strips loader/plugin hijack variables and can plan an optional `bwrap` command if `bwrap` is installed, but this is not an enforced permission sandbox. AppImages are not signature-verified. Third-party GTK3/GTK4 and Qt6 apps receive the FinnOS theme (`assets/themes/FinnOS/`, `libfinnplatformtheme`/`libfinnstyle`), unified display scaling, and `:maximize,minimize,close` window button order.
 - **Verified boot, hosted repo & production OTA keys**: `finn-boot`, `finn-update`, and `repo/` scripts are implemented, but Secure Boot / Shim / SBAT, `dm-verity`, TPM2 sealing, and live `repo.finnos.org` hosting (`finnos-keyring` ships an empty placeholder keyring) are not yet implemented. The OTA release key exists: its public half is `ota/finnos-ota-pubkey.pem` in the tree and its private half is only the `FINN_OTA_SIGNING_KEY` repository secret.
-- **Partial accessibility & localization**: High Contrast and Reduced Motion apply live; `text_scale`, `color_filter`, `sticky_keys`, `filter_keys`, `orca` screen reader integration, `QTranslator` localization bundles, and cellular modem/telephony (`ModemManager`) are not yet implemented.
+- **Partial accessibility & localization**: High Contrast and Reduced Motion apply live; `text_scale`, `color_filter`, `sticky_keys`, `filter_keys`, `orca` screen reader integration, localization catalogs beyond Turkish and full coverage of first-party apps, and cellular modem/telephony (`ModemManager`) are not yet implemented.
 - **No bespoke `finnd` daemon and no weather backend**: Privileged system-wide `pacman` installs are not driven by `Finn Store` (which supports Curated, Flathub/Flatpak, Android APKs, `winget`, and local sideloading); for CLI and developer packages, **Homebrew** comes preinstalled at `/home/linuxbrew/.linuxbrew` (`scripts/install-homebrew.sh`, `/etc/profile.d/homebrew.sh`, `finn-session.service`) and is handed off to the primary user during OOBE. The clock pill displays real local time without fabricated weather.
 - **No AI in the tree**: FinnAI is reserved, off by default, and not implemented.

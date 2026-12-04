@@ -8,7 +8,7 @@ FinnApplicationWindow {
     id: win
     width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 940
     height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 590
-    appTitle: "Monitor"
+    appTitle: qsTranslate("FinnOS", "Monitor")
     pageTitle: activeNavId === "overview" ? "System Overview" : "Running Processes"
     activeNavId: "overview"
     mobileDetailOpen: true

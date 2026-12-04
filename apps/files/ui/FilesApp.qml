@@ -8,7 +8,7 @@ FinnApplicationWindow {
     id: win
     width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 980
     height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 620
-    appTitle: "Files"
+    appTitle: qsTranslate("FinnOS", "Files")
     pageTitle: ""
     activeNavId: "home"
     mobileDetailOpen: true
@@ -33,13 +33,13 @@ FinnApplicationWindow {
 
     // Settings-consistent 26px circular colored badge icons + Hugeicons + 14px Regular labels
     navItems: [
-        { id: "home",      label: "Home",       icon: "home-09",    badgeColor: "#007BFF", section: "favorites" },
-        { id: "desktop",   label: "Desktop",    icon: "desktop",    badgeColor: "#007BFF", section: "favorites" },
-        { id: "documents", label: "Documents",  icon: "file-text",  badgeColor: "#007BFF", section: "favorites" },
-        { id: "downloads", label: "Downloads",  icon: "download",   badgeColor: "#10B981", section: "favorites" },
-        { id: "pictures",  label: "Pictures",   icon: "image",      badgeColor: "#EC4899", section: "favorites" },
-        { id: "music",     label: "Music",      icon: "volume-02",  badgeColor: "#F59E0B", section: "favorites" },
-        { id: "videos",    label: "Videos",     icon: "play",       badgeColor: "#8B5CF6", section: "favorites" },
+        { id: "home",      label: qsTranslate("FinnOS", "Home"),       icon: "home-09",    badgeColor: "#007BFF", section: "favorites" },
+        { id: "desktop",   label: qsTranslate("FinnOS", "Desktop"),    icon: "desktop",    badgeColor: "#007BFF", section: "favorites" },
+        { id: "documents", label: qsTranslate("FinnOS", "Documents"),  icon: "file-text",  badgeColor: "#007BFF", section: "favorites" },
+        { id: "downloads", label: qsTranslate("FinnOS", "Downloads"),  icon: "download",   badgeColor: "#10B981", section: "favorites" },
+        { id: "pictures",  label: qsTranslate("FinnOS", "Pictures"),   icon: "image",      badgeColor: "#EC4899", section: "favorites" },
+        { id: "music",     label: qsTranslate("FinnOS", "Music"),      icon: "volume-02",  badgeColor: "#F59E0B", section: "favorites" },
+        { id: "videos",    label: qsTranslate("FinnOS", "Videos"),     icon: "play",       badgeColor: "#8B5CF6", section: "favorites" },
         { id: "root",      label: "Filesystem", icon: "hard-drive", badgeColor: "#64748B", section: "locations" }
     ]
 
@@ -326,7 +326,7 @@ FinnApplicationWindow {
                     }
 
                     FinnButton {
-                        text: "Cancel"
+                        text: qsTranslate("FinnOS", "Cancel")
                         variant: "ghost"
                         implicitHeight: 24
                         anchors.verticalCenter: parent.verticalCenter
@@ -884,11 +884,11 @@ FinnApplicationWindow {
                             rowSpacing: 6
                             readonly property real bw: (width - 6) / 2
 
-                            FinnButton { width: parent.bw; text: "Copy"; implicitHeight: 26; onClicked: FilesCtrl.copySelected() }
+                            FinnButton { width: parent.bw; text: qsTranslate("FinnOS", "Copy"); implicitHeight: 26; onClicked: FilesCtrl.copySelected() }
                             FinnButton { width: parent.bw; text: "Cut"; implicitHeight: 26; onClicked: FilesCtrl.cutSelected() }
                             FinnButton {
                                 width: parent.bw
-                                text: "Rename"
+                                text: qsTranslate("FinnOS", "Rename")
                                 implicitHeight: 26
                                 onClicked: {
                                     win.inlinePromptMode = "rename"
@@ -896,7 +896,7 @@ FinnApplicationWindow {
                                     promptField.forceActiveFocus()
                                 }
                             }
-                            FinnButton { width: parent.bw; text: "Delete"; variant: "danger"; implicitHeight: 26; onClicked: FilesCtrl.deleteSelected() }
+                            FinnButton { width: parent.bw; text: qsTranslate("FinnOS", "Delete"); variant: "danger"; implicitHeight: 26; onClicked: FilesCtrl.deleteSelected() }
                         }
                     }
                 }

@@ -6,7 +6,7 @@ FinnApplicationWindow {
     id: win
     width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 880
     height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 560
-    appTitle: "Archive"
+    appTitle: qsTranslate("FinnOS", "Archive")
     pageTitle: activeNavId === "contents" ? ArchiveCtrl.archiveName : "Local Archives"
     activeNavId: "local"
     showSidebarSearch: false

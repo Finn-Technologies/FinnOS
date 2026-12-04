@@ -200,7 +200,7 @@ Item {
                     spacing: 6
 
                     Text {
-                        text: "Notifications"
+                        text: qsTranslate("FinnOS", "Notifications")
                         color: FinnTheme.ink
                         font.family: FinnTheme.fontFamily
                         font.pixelSize: 13
@@ -245,7 +245,7 @@ Item {
                     Text {
                         id: clearTxt
                         anchors.centerIn: parent
-                        text: "Clear all"
+                        text: qsTranslate("FinnOS", "Clear all")
                         color: FinnTheme.accent
                         font.family: FinnTheme.fontFamily
                         font.pixelSize: 12
@@ -282,7 +282,7 @@ Item {
 
                     Text {
                         anchors.horizontalCenter: parent.horizontalCenter
-                        text: "No notifications"
+                        text: qsTranslate("FinnOS", "No notifications")
                         color: FinnTheme.dim
                         font.family: FinnTheme.fontFamily
                         font.pixelSize: 13
