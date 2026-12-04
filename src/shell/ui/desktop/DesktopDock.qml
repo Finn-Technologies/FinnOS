@@ -107,8 +107,18 @@ Row {
             anchors.centerIn: parent
             spacing: 2
 
+            property int dragFrom: -1
+            property int dragTo: -1
+            readonly property int slotPitch: 42
+
+            function finishDrag() {
+                dragFrom = -1
+                dragTo = -1
+            }
+
             Repeater {
                 model: root.dockList
+                onModelChanged: appsRow.finishDrag()
                 delegate: Row {
                     id: slotRow
                     spacing: 2
@@ -116,6 +126,7 @@ Row {
                     anchors.verticalCenter: parent.verticalCenter
 
                     readonly property int itemIndex: index
+                    z: tileWrap.dragging ? 1 : 0
                     readonly property bool isFirstItem: index === 0
                     readonly property bool isLastItem: index === root.dockList.length - 1
 
@@ -137,9 +148,23 @@ Row {
 
                     Item {
                         id: tileWrap
-                        width: 40
+                        width: appsRow.slotPitch - appsRow.spacing
                         height: 44
                         anchors.verticalCenter: parent.verticalCenter
+
+                        transform: Translate {
+                            x: {
+                                if (slotRow.itemIndex > appsRow.dragFrom && slotRow.itemIndex <= appsRow.dragTo)
+                                    return -appsRow.slotPitch
+                                if (slotRow.itemIndex < appsRow.dragFrom && slotRow.itemIndex >= appsRow.dragTo)
+                                    return appsRow.slotPitch
+                                return 0
+                            }
+                            Behavior on x {
+                                enabled: !FinnTheme.reducedMotion && appsRow.dragFrom >= 0
+                                NumberAnimation { duration: FinnTheme.motionHoverIn; easing.type: Easing.OutCubic }
+                            }
+                        }
 
                         readonly property var appWindows: modelData.windows || []
                         readonly property int winCount: modelData.windowCount || appWindows.length
@@ -153,10 +178,10 @@ Row {
                         property bool popupHovered: false
                         property int thumbEpoch: 0
                         property real dragOffsetX: 0
-                        property bool dragging: false
+                        readonly property bool dragging: slotRow.itemIndex === appsRow.dragFrom
 
                         readonly property bool wantHover: (iconMa.containsMouse || popupHovered) &&
-                            ShellCorona.activePanel.length === 0 && root.contextAppId.length === 0 && !dragging
+                            ShellCorona.activePanel.length === 0 && root.contextAppId.length === 0 && appsRow.dragFrom < 0
                         readonly property bool showTooltip: hoverOpen && !hasWindows &&
                             ShellCorona.activePanel.length === 0 && root.contextAppId.length === 0 &&
                             (modelData.name || "").length > 0
@@ -700,9 +725,13 @@ Row {
                             width: 32
                             height: 32
                             x: Math.round((parent.width - width) / 2) + tileWrap.dragOffsetX
-                            y: 4
+                            y: tileWrap.dragging && !FinnTheme.reducedMotion ? -5 : 4
                             z: tileWrap.dragging ? 20 : 1
-                            scale: tileWrap.dragging ? 1.08 : (iconMa.containsPress ? 0.94 : 1.0)
+                            scale: tileWrap.dragging ? 1 : (iconMa.containsPress ? 0.94 : 1.0)
+                            Behavior on y {
+                                enabled: !FinnTheme.reducedMotion && tileWrap.dragging
+                                NumberAnimation { duration: FinnTheme.motionHoverIn; easing.type: Easing.OutCubic }
+                            }
                             Behavior on scale {
                                 enabled: !FinnTheme.reducedMotion
                                 NumberAnimation { duration: FinnTheme.motionPressIn; easing.type: Easing.OutCubic }
@@ -783,7 +812,6 @@ Row {
                                 pressGlobalX = mapToItem(appsRow, mouse.x, 0).x
                                 movedEnough = false
                                 tileWrap.dragOffsetX = 0
-                                tileWrap.dragging = false
                             }
 
                             onPositionChanged: function(mouse) {
@@ -794,30 +822,35 @@ Row {
                                 const dx = curX - pressGlobalX
                                 if (!movedEnough && Math.abs(dx) >= 8) {
                                     movedEnough = true
-                                    tileWrap.dragging = true
+                                    appsRow.dragTo = slotRow.itemIndex
+                                    appsRow.dragFrom = slotRow.itemIndex
                                     tileWrap.hoverOpen = false
                                 }
-                                if (tileWrap.dragging) {
-                                    tileWrap.dragOffsetX = Math.max(-42, Math.min(42, dx))
-                                    if (dx > 24 && slotRow.itemIndex < root.pinnedCount - 1) {
-                                        pressGlobalX = curX
-                                        tileWrap.dragOffsetX = 0
-                                        ShellCorona.movePinnedApp(slotRow.itemIndex, slotRow.itemIndex + 1)
-                                    } else if (dx < -24 && slotRow.itemIndex > 0) {
-                                        pressGlobalX = curX
-                                        tileWrap.dragOffsetX = 0
-                                        ShellCorona.movePinnedApp(slotRow.itemIndex, slotRow.itemIndex - 1)
-                                    }
-                                }
+                                if (!tileWrap.dragging) return
+
+                                const pitch = appsRow.slotPitch
+                                const from = slotRow.itemIndex
+                                tileWrap.dragOffsetX = Math.max(-from * pitch,
+                                    Math.min((root.pinnedCount - 1 - from) * pitch, dx))
+                                const crossedSlots = Math.sign(dx)
+                                    * Math.floor(Math.abs(tileWrap.dragOffsetX) / pitch + 0.5)
+                                appsRow.dragTo = from + crossedSlots
                             }
 
                             onReleased: function(mouse) {
                                 if (mouse.button !== Qt.LeftButton) return
                                 const wasDrag = movedEnough
+                                const from = appsRow.dragFrom
+                                const to = appsRow.dragTo
+                                const withinDock = mouse.y >= 0 && mouse.y < height
                                 tileWrap.dragOffsetX = 0
-                                tileWrap.dragging = false
                                 movedEnough = false
-                                if (!wasDrag) {
+                                appsRow.finishDrag()
+                                if (wasDrag) {
+                                    // Changing the model can replace the delegate holding the mouse grab.
+                                    if (withinDock && from >= 0 && from !== to)
+                                        ShellCorona.movePinnedApp(from, to)
+                                } else {
                                     tileWrap.hoverOpen = false
                                     ShellCorona.handleDockAppClick(modelData.appId, modelData.windowId || "")
                                 }
@@ -825,8 +858,8 @@ Row {
 
                             onCanceled: {
                                 tileWrap.dragOffsetX = 0
-                                tileWrap.dragging = false
                                 movedEnough = false
+                                appsRow.finishDrag()
                             }
                         }
                     }

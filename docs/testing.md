@@ -49,6 +49,7 @@ On a running Linux VM (`vm/deploy.sh`):
 - `finn-comp`, `finn-session`, `finn-shell`, and `finn-wallpaper` come up cleanly under systemd.
 - `finn-session --list` and `finn-session --launch <id>` launch all 11 registry apps (`settings`, `files`, `terminal`, `notes`, `store`, `viewer`, `monitor`, `calculator`, `archive`, `capture`, optional `flourish`).
 - `vm/shot.sh out.png` captures the live desktop for pixel verification.
+- Drag a pinned Dock app across several slots and back. Its neighbours should make room as it moves, and its new position should be saved on release. Drag out of the Dock vertically and release to cancel. Repeat with Reduced Motion and confirm a click still launches or focuses the app.
 
 ## Honest testing gaps
 
