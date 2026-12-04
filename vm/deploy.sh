@@ -121,7 +121,13 @@ rsh "$HOST" "
 "
 
 echo "==> building"
-rsh "$HOST" "cd $REMOTE && if [ \"${FINN_CLEAN:-0}\" = \"1\" ]; then make clean >/dev/null; fi && make -j\$(nproc) 2>&1 | tail -40"
+rsh "$HOST" 'bash -e -o pipefail -s' <<EOF
+cd $REMOTE
+if [ "${FINN_CLEAN:-0}" = "1" ]; then
+    make clean >/dev/null
+fi
+make -j"\$(nproc)" 2>&1 | tail -40
+EOF
 
 echo "==> installing"
 rsh "$HOST" "cd $REMOTE && $SUDO make install && \

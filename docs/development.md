@@ -61,6 +61,8 @@ Override the target host with `FINN_HOST=finn@<ip>` (defaults to `VM ?= finn@10.
 
 Deployment runs the Homebrew bootstrap from `/` so the target Homebrew owner
 can start portable Ruby even when the SSH user's home is private.
+The remote build prints its last 40 lines and stops deployment if the build
+fails.
 
 ## Running `finn-comp` in preview / offscreen mode
 

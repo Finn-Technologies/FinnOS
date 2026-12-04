@@ -8,6 +8,7 @@ and the changes to it are worth reading.
 ### Fixed
 
 - Bootstrap Homebrew's portable Ruby during VM deployment when the SSH user's home is private.
+- Stop VM deployment before installation when the remote build fails, even when the log tail succeeds.
 
 ## 0.0.1B (2026-12-04 — First Public Release)
 
