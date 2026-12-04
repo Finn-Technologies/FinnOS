@@ -652,6 +652,10 @@ build_native_aarch64() {
   pacstrap -C "$profile/pacman.conf" -c -G -M "$live" "${pkgs[@]}"
 
   say "overlaying airootfs, sources, OTA trust key, binaries, and Homebrew"
+  # filesystem ships /etc/os-release as a symlink to ../usr/lib/os-release;
+  # replace it with a real file so both /etc/os-release and /usr/lib/os-release
+  # carry FinnOS identity cleanly.
+  rm -f "$live/etc/os-release"
   cp -a "$HERE/airootfs/." "$live/"
   chmod 0400 "$live/etc/shadow" "$live/etc/gshadow" 2>/dev/null || true
   chmod 0750 "$live/root" "$live/etc/sudoers.d" 2>/dev/null || true
@@ -662,6 +666,7 @@ build_native_aarch64() {
   iso_ver="$(date +%Y.%m.%d)"
   grep -q '^IMAGE_ID=' "$live/etc/os-release" ||
     printf 'IMAGE_ID=finnos\nIMAGE_VERSION=%s\n' "$iso_ver" >> "$live/etc/os-release"
+  install -Dm644 "$live/etc/os-release" "$live/usr/lib/os-release"
 
   # Set root shell to zsh (matches x86_64 live environment) and ensure finn group exists.
   if [ -x "$live/usr/bin/zsh" ]; then
