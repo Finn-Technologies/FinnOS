@@ -29,6 +29,7 @@
 #include <QJsonObject>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QSet>
 #include <QStandardPaths>
@@ -453,6 +454,16 @@ void StoreController::rebuildCatalog() {
     };
     upsert_remote(remote_flathub_);
 
+    // Collection and search refreshes can omit an item with an open page or an
+    // active install. Keep it addressable until the page or task closes.
+    for (const auto& previous : all_items_) {
+        const QString id = qstr(previous.id);
+        if (id != selected_app_id_ && !tasks_.contains(id)) continue;
+        if (!by_id.try_emplace(previous.id, merged.size()).second) continue;
+        merged.push_back(previous);
+        merged.back().installed = false;
+    }
+
     // Reconcile with real installed FinnOS & Linux apps from AppRegistry
     for (const auto& inst : reg.apps()) {
         const StoreEcosystem eco = map_app_source(inst);
@@ -818,40 +829,65 @@ void StoreController::downloadFileFast(const QString& appId, const QString& url,
 void StoreController::runProcessInstall(const QString& appId, const QString& program,
                                         const QStringList& args, const QString& successMsg,
                                         std::function<void()> onSuccess, const QString& phase) {
-    setTaskState(appId, -1.0, QStringLiteral("Preparing"));
+    setTaskState(appId, -1.0, QCoreApplication::translate("FinnOS", "Preparing"));
     auto* proc = new QProcess(this);
     proc->setProcessChannelMode(QProcess::MergedChannels);
+    proc->setStandardInputFile(QProcess::nullDevice());
+    const bool flatpak = program == QLatin1String("flatpak");
+    if (flatpak) {
+        // Keep CLI progress records stable across the desktop languages.
+        auto environment = QProcessEnvironment::systemEnvironment();
+        environment.insert(QStringLiteral("LC_MESSAGES"), QStringLiteral("C"));
+        const QString lc_all = environment.value(QStringLiteral("LC_ALL"));
+        if (!lc_all.isEmpty()) {
+            environment.insert(QStringLiteral("LANG"), lc_all);
+            environment.remove(QStringLiteral("LC_ALL"));
+        }
+        environment.remove(QStringLiteral("LANGUAGE"));
+        proc->setProcessEnvironment(environment);
+    }
     auto output_tail = std::make_shared<QString>();
     connect(proc, &QProcess::started, this, [this, appId, phase]() {
-        setTaskState(appId, -1.0, phase);
+        setTaskState(appId, -1.0, QCoreApplication::translate("FinnOS", phase.toUtf8().constData()));
     });
-    connect(proc, &QProcess::readyReadStandardOutput, this, [this, proc, appId, phase, output_tail]() {
+    connect(proc, &QProcess::readyReadStandardOutput, this, [this, proc, appId, phase, flatpak, output_tail]() {
         *output_tail = (*output_tail + QString::fromUtf8(proc->readAllStandardOutput())).right(4096);
 
         static const QRegularExpression pctRe(QStringLiteral("(?<!\\d)(100|[0-9]{1,2})%"));
         static const QRegularExpression speed_re(QStringLiteral("([0-9.]+\\s*[kMGT]?B/s)"));
-        static const QRegularExpression step_re(QStringLiteral("(Installing\\s+\\d+/\\d+)"));
+        static const QRegularExpression flatpak_progress(
+            QStringLiteral("(Installing|Updating|Uninstalling)\\s+(\\d+)/(\\d+)[^\\r\\n%]*?\\b(100|[0-9]{1,2})%[^\\r\\n]*"));
         const auto current = tasks_.value(appId);
         double progress = current.progress;
-        auto matches = pctRe.globalMatch(*output_tail);
-        while (matches.hasNext()) {
-            progress = matches.next().captured(1).toDouble() / 100.0;
-        }
+        QString state = QCoreApplication::translate("FinnOS", phase.toUtf8().constData());
 
-        const QString tail = output_tail->trimmed();
-        const qsizetype start = std::max(tail.lastIndexOf(QLatin1Char('\n')),
-                                        tail.lastIndexOf(QLatin1Char('\r'))) + 1;
-        const QString record = tail.mid(start);
-        const auto step = step_re.match(record);
-        const auto speed = speed_re.match(record);
-        QString state = step.hasMatch() ? step.captured(1) : phase;
-        if (speed.hasMatch()) state += QStringLiteral(" · %1").arg(speed.captured(1).simplified());
+        if (flatpak) {
+            auto matches = flatpak_progress.globalMatch(*output_tail);
+            QRegularExpressionMatch latest;
+            while (matches.hasNext()) latest = matches.next();
+            if (latest.hasMatch()) {
+                const int step = latest.captured(2).toInt();
+                const int total = latest.captured(3).toInt();
+                if (step > 0 && step <= total) {
+                    const double fraction = latest.captured(4).toInt() / 100.0;
+                    progress = std::max(progress, (step - 1 + fraction) / total);
+                    state = QCoreApplication::translate("FinnOS", "%1 · step %2 of %3").arg(state).arg(step).arg(total);
+                }
+                const auto speed = speed_re.match(latest.captured(0));
+                if (speed.hasMatch()) state += QStringLiteral(" · %1").arg(speed.captured(1).simplified());
+            } else if (progress >= 0) {
+                state = current.state;
+            }
+        } else {
+            auto matches = pctRe.globalMatch(*output_tail);
+            while (matches.hasNext()) progress = matches.next().captured(1).toDouble() / 100.0;
+        }
         if (progress != current.progress || state != current.state) setTaskState(appId, progress, state);
     });
     connect(proc, &QProcess::errorOccurred, this, [this, proc, appId, program](QProcess::ProcessError error) {
         if (error != QProcess::FailedToStart) return;
         proc->deleteLater();
-        failTask(appId, QStringLiteral("Could not start %1").arg(program));
+        failTask(appId, QCoreApplication::translate("FinnOS", "Could not start %1").arg(program));
     });
     connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
             this, [this, proc, appId, successMsg, onSuccess, output_tail](int code, QProcess::ExitStatus status) {
@@ -872,7 +908,7 @@ void StoreController::runProcessInstall(const QString& appId, const QString& pro
                     if (line.contains(QLatin1String("error:"), Qt::CaseInsensitive)) msg = line.trimmed();
                 }
                 if (msg.isEmpty()) msg = output_tail->trimmed().section(QLatin1Char('\n'), -1).trimmed();
-                if (msg.isEmpty()) msg = QStringLiteral("Operation failed (exit code %1)").arg(code);
+                if (msg.isEmpty()) msg = QCoreApplication::translate("FinnOS", "Operation failed (exit code %1)").arg(code);
                 failTask(appId, msg);
             });
     proc->start(program, args);
@@ -1185,21 +1221,50 @@ void StoreController::installApp(const QString& appId) {
 
     if (item->ecosystem == StoreEcosystem::Flatpak) {
         if (!finn::compat::executable_exists("flatpak")) {
-            failTask(appId, QStringLiteral("Flatpak is not installed on this system"));
+            failTask(appId, QCoreApplication::translate("FinnOS", "Flatpak is not installed on this system"));
             return;
         }
         const QString fpid = qstr(item->install_ref);
-        const QString success = QStringLiteral("Installed %1").arg(qstr(item->name));
-        runProcessInstall(appId, QStringLiteral("flatpak"),
-                          {QStringLiteral("remote-add"), QStringLiteral("--if-not-exists"),
-                           QStringLiteral("--user"), QStringLiteral("flathub"),
-                           QStringLiteral("https://dl.flathub.org/repo/flathub.flatpakrepo")}, {},
-                          [this, appId, fpid, success]() {
-                              runProcessInstall(appId, QStringLiteral("flatpak"),
-                                                {QStringLiteral("install"), QStringLiteral("-y"),
-                                                 QStringLiteral("--noninteractive"), QStringLiteral("--user"),
-                                                 QStringLiteral("flathub"), fpid}, success);
-                          }, QStringLiteral("Preparing"));
+        const QString success = QCoreApplication::translate("FinnOS", "Installed %1").arg(qstr(item->name));
+        const auto install = [this, appId, fpid, success]() {
+            runProcessInstall(appId, QStringLiteral("flatpak"),
+                              {QStringLiteral("install"), QStringLiteral("-y"), QStringLiteral("--user"),
+                               QStringLiteral("flathub"), fpid}, success);
+        };
+
+        setTaskState(appId, -1, QCoreApplication::translate("FinnOS", "Preparing"));
+        auto* remotes = new QProcess(this);
+        connect(remotes, &QProcess::errorOccurred, this, [this, appId, remotes](QProcess::ProcessError error) {
+            if (error != QProcess::FailedToStart) return;
+            remotes->deleteLater();
+            failTask(appId, QCoreApplication::translate("FinnOS", "Could not start %1")
+                                .arg(QStringLiteral("Flatpak")));
+        });
+        connect(remotes, &QProcess::finished, this, [this, appId, install, remotes](
+                    int code, QProcess::ExitStatus status) {
+            const auto remotes_output = remotes->readAllStandardOutput().split('\n');
+            const QString error = QString::fromUtf8(remotes->readAllStandardError()).trimmed();
+            remotes->deleteLater();
+            if (status != QProcess::NormalExit || code != 0) {
+                failTask(appId, error.isEmpty()
+                    ? QCoreApplication::translate("FinnOS", "Could not list Flatpak repositories") : error);
+                return;
+            }
+            if (std::any_of(remotes_output.cbegin(), remotes_output.cend(), [](const QByteArray& name) {
+                    return name.trimmed() == "flathub";
+                })) {
+                install();
+                return;
+            }
+            // Flatpak downloads the repository descriptor even with --if-not-exists.
+            runProcessInstall(appId, QStringLiteral("flatpak"),
+                              {QStringLiteral("remote-add"), QStringLiteral("--if-not-exists"),
+                               QStringLiteral("--user"), QStringLiteral("flathub"),
+                               QStringLiteral("https://flathub.org/repo/flathub.flatpakrepo")},
+                              {}, install, QStringLiteral("Preparing"));
+        });
+        remotes->start(QStringLiteral("flatpak"),
+                       {QStringLiteral("remotes"), QStringLiteral("--user"), QStringLiteral("--columns=name")});
         return;
     }
 
@@ -1685,9 +1750,9 @@ void StoreController::uninstallApp(const QString& appId) {
     if (item->ecosystem == StoreEcosystem::Flatpak) {
         runProcessInstall(appId, QStringLiteral("flatpak"),
                           {QStringLiteral("uninstall"), QStringLiteral("-y"),
-                           QStringLiteral("--noninteractive"), QStringLiteral("--user"),
+                           QStringLiteral("--user"),
                            qstr(item->install_ref)},
-                          QStringLiteral("Removed %1").arg(qstr(item->name)), {},
+                          QCoreApplication::translate("FinnOS", "Removed %1").arg(qstr(item->name)), {},
                               QStringLiteral("Removing"));
         return;
     }
@@ -1777,8 +1842,8 @@ void StoreController::updateAll() {
     if (tasks_.contains(QStringLiteral("__updates__")) || !finn::compat::executable_exists("flatpak")) return;
     runProcessInstall(QStringLiteral("__updates__"), QStringLiteral("flatpak"),
                       {QStringLiteral("update"), QStringLiteral("-y"),
-                       QStringLiteral("--noninteractive"), QStringLiteral("--user")},
-                      QStringLiteral("All Flatpak apps updated"), {}, QStringLiteral("Updating"));
+                       QStringLiteral("--user")},
+                      QCoreApplication::translate("FinnOS", "All Flatpak apps updated"), {}, QStringLiteral("Updating"));
 }
 
 void StoreController::browseLocalPackage() {

@@ -37,6 +37,12 @@ Finn Files and the headless unit suite (`tests/unit/test_compat.cpp`).
   `flatpak --user`; no privileged package manager is involved.
 - A plan is only returned when the `flatpak` binary exists. Otherwise the error
   says so.
+- Store reuses an existing per-user Flathub remote. For installs with
+  multiple Flatpak operations, it shows the active step and calculates an
+  overall percentage from the reported progress for each step. Preparation is
+  shown as a status until Flatpak reports progress. Failed installs expose the
+  Flatpak error and let the user retry.
+
 
 ### AppImages (`appimage_runner.{hpp,cpp}`)
 
