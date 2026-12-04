@@ -9,6 +9,7 @@
 #include "common/paths.hpp"
 #include "comp/backdrop_item.hpp"
 #include "comp/core/backdrop_crop.hpp"
+#include "comp/core/screen_zoom.hpp"
 #include "comp/cursor_item.hpp"
 #include "comp/rounded_clip_item.hpp"
 #include "system/sys_files.hpp"
@@ -22,6 +23,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHoverEvent>
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QNativeGestureEvent>
 #include <QPainter>
@@ -1000,6 +1002,11 @@ void CompositorServer::pollSettingsAndIdle() {
         configured_wallpaper_path_ = configured_wp;
         backdrop_dirty = true;
     }
+    screen_zoom_enabled_ = s.screen_zoom_enabled;
+    if (!screen_zoom_enabled_ && screen_zoom_level_ != 0) {
+        screen_zoom_level_ = 0;
+        emit screenZoomChanged();
+    }
     if (workspace_.reduced_motion() != s.reduced_motion) {
         workspace_.set_reduced_motion(s.reduced_motion);
         pointer_morph_.set_reduced_motion(s.reduced_motion);
@@ -1503,18 +1510,76 @@ void CompositorServer::executeShortcutAction(ShortcutAction act) {
     }
 }
 
+double CompositorServer::screenZoom() const {
+    return kScreenZoomLevels[static_cast<std::size_t>(screen_zoom_level_)];
+}
+
+double CompositorServer::screenZoomX() const {
+    return output_window_ ? screen_zoom_offset(output_window_->width(), cursor_x_, screenZoom()) : 0.0;
+}
+
+double CompositorServer::screenZoomY() const {
+    return output_window_ ? screen_zoom_offset(output_window_->height(), cursor_y_, screenZoom()) : 0.0;
+}
+
+QPointF CompositorServer::desktopPoint(const QPointF& position) const {
+    return {screen_zoom_scene_coordinate(position.x(), screenZoomX(), screenZoom()),
+            screen_zoom_scene_coordinate(position.y(), screenZoomY(), screenZoom())};
+}
+
+bool CompositorServer::handleScreenZoomKey(QEvent* event) {
+    if (event->type() != QEvent::ShortcutOverride &&
+        event->type() != QEvent::KeyPress && event->type() != QEvent::KeyRelease) return false;
+
+    auto* key = static_cast<QKeyEvent*>(event);
+    if (event->type() == QEvent::KeyRelease) {
+        return !key->isAutoRepeat() ? screen_zoom_keys_.remove(key->key())
+                                    : screen_zoom_keys_.contains(key->key());
+    }
+
+    const auto modifiers = key->modifiers() & ~Qt::KeypadModifier;
+    const auto chord = Qt::ControlModifier | Qt::AltModifier;
+    if (!screen_zoom_enabled_ ||
+        (modifiers != chord && !(key->key() == Qt::Key_Plus && modifiers == (chord | Qt::ShiftModifier))))
+        return false;
+
+    const int last = static_cast<int>(kScreenZoomLevels.size()) - 1;
+    int next = screen_zoom_level_;
+    switch (key->key()) {
+        case Qt::Key_Equal:
+        case Qt::Key_Plus: next = std::min(last, next + 1); break;
+        case Qt::Key_Minus: next = std::max(0, next - 1); break;
+        case Qt::Key_0: next = 0; break;
+        default: return false;
+    }
+    key->accept();
+    if (event->type() == QEvent::KeyPress) {
+        screen_zoom_keys_.insert(key->key());
+        noteUserActivity();
+        if (screen_zoom_level_ != next) {
+            screen_zoom_level_ = next;
+            emit screenZoomChanged();
+        }
+    }
+    return true;
+}
+
 bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
     if (watched == output_window_ && event) {
+        if (handleScreenZoomKey(event)) return true;
+        if (event->type() == QEvent::Resize && screen_zoom_level_ != 0) emit screenZoomChanged();
         if (event->type() == QEvent::MouseMove ||
             event->type() == QEvent::MouseButtonPress ||
             event->type() == QEvent::MouseButtonRelease) {
             auto* me = static_cast<QMouseEvent*>(event);
-            const QPointF pos = me->position();
-            if (std::abs(pos.x() - cursor_x_) > 0.01 || std::abs(pos.y() - cursor_y_) > 0.01) {
-                cursor_x_ = pos.x();
-                cursor_y_ = pos.y();
+            const QPointF pointer = me->position();
+            if (std::abs(pointer.x() - cursor_x_) > 0.01 || std::abs(pointer.y() - cursor_y_) > 0.01) {
+                cursor_x_ = pointer.x();
+                cursor_y_ = pointer.y();
                 emit cursorPositionChanged();
+                if (screen_zoom_level_ != 0) emit screenZoomChanged();
             }
+            const QPointF pos = desktopPoint(pointer);
             if (!cursor_visible_) {
                 cursor_visible_ = true;
                 emit cursorChanged();
@@ -1692,12 +1757,14 @@ bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
                 cursor_x_ = pos.x();
                 cursor_y_ = pos.y();
                 emit cursorPositionChanged();
+                if (screen_zoom_level_ != 0) emit screenZoomChanged();
             }
             if (!cursor_visible_) {
                 cursor_visible_ = true;
                 emit cursorChanged();
             }
-            updateResizeHoverCursor(pos.x(), pos.y());
+            const QPointF logical = desktopPoint(pos);
+            updateResizeHoverCursor(logical.x(), logical.y());
         } else if (event->type() == QEvent::NativeGesture) {
             auto* ng = static_cast<QNativeGestureEvent*>(event);
             switch (ng->gestureType()) {
@@ -1754,9 +1821,10 @@ bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
                 }
                 if (event->type() == QEvent::TouchBegin && !session_locked_ &&
                     !workspace_.overview_active()) {
+                    const QPointF logical = desktopPoint(center);
                     const std::uint64_t hit_wid =
-                        hitTestWindowAt(static_cast<int>(center.x()),
-                                        static_cast<int>(center.y()));
+                        hitTestWindowAt(static_cast<int>(logical.x()),
+                                        static_cast<int>(logical.y()));
                     if (hit_wid != 0 && hit_wid != workspace_.focused_window_id()) {
                         workspace_.focus_window(hit_wid);
                         window_model_->syncGeometryFrames();

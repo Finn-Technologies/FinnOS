@@ -17,6 +17,7 @@ struct SettingsData {
     bool high_contrast = false;
     std::string color_filter = "none";   // none, grayscale, protanopia, deuteranopia, tritanopia, inverted
     bool screen_reader = false;
+    bool screen_zoom_enabled = false;
     bool sticky_keys = false;
     bool filter_keys = false;
     int cursor_size = 28;                // 28, 36, 48, 64

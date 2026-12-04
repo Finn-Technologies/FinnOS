@@ -106,6 +106,9 @@ class CompositorServer final : public QObject {
     Q_OBJECT
 
     Q_PROPERTY(bool darkTheme READ darkTheme NOTIFY stateChanged)
+    Q_PROPERTY(double screenZoom READ screenZoom NOTIFY screenZoomChanged)
+    Q_PROPERTY(double screenZoomX READ screenZoomX NOTIFY screenZoomChanged)
+    Q_PROPERTY(double screenZoomY READ screenZoomY NOTIFY screenZoomChanged)
     Q_PROPERTY(bool reducedMotion READ reducedMotion NOTIFY stateChanged)
     Q_PROPERTY(bool sessionLocked READ sessionLocked NOTIFY stateChanged)
     Q_PROPERTY(bool overviewActive READ overviewActive NOTIFY stateChanged)
@@ -139,6 +142,9 @@ public:
     Q_INVOKABLE void setOutputSize(int width, int height);
 
     bool darkTheme() const { return dark_theme_; }
+    double screenZoom() const;
+    double screenZoomX() const;
+    double screenZoomY() const;
     bool reducedMotion() const { return workspace_.reduced_motion(); }
     bool sessionLocked() const { return session_locked_; }
     bool overviewActive() const { return workspace_.overview_active(); }
@@ -197,11 +203,14 @@ signals:
     void backdropChanged();
     void overlayBlurRectsChanged();
     void cursorPositionChanged();
+    void screenZoomChanged();
     void cursorChanged();
     void popupsChanged();
 
 private:
     void pollSettingsAndIdle();
+    QPointF desktopPoint(const QPointF& position) const;
+    bool handleScreenZoomKey(QEvent* event);
     void pollCaptureRequests();
     void pollWindowCommands();
     void pollOverlayBlurRects();
@@ -254,6 +263,10 @@ private:
     InputRouter input_router_;
     CompositorWindowListModel* window_model_ = nullptr;
     QQuickWindow* output_window_ = nullptr;
+
+    bool screen_zoom_enabled_ = false;
+    int screen_zoom_level_ = 0;
+    QSet<int> screen_zoom_keys_;
 
     QString socket_path_;
     bool dark_theme_ = false;

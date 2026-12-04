@@ -215,6 +215,7 @@ SettingsData parse_settings(std::string_view text) {
         else if (key == "high_contrast") d.high_contrast = parse_bool(val);
         else if (key == "color_filter" && !val.empty()) d.color_filter = val;
         else if (key == "screen_reader") d.screen_reader = parse_bool(val);
+        else if (key == "screen_zoom_enabled") d.screen_zoom_enabled = parse_bool(val);
         else if (key == "sticky_keys") d.sticky_keys = parse_bool(val);
         else if (key == "filter_keys") d.filter_keys = parse_bool(val);
         else if (key == "cursor_size") {
@@ -274,6 +275,7 @@ std::string serialize_settings(const SettingsData& data) {
     out << "high_contrast=" << (data.high_contrast ? "1" : "0") << '\n';
     out << "color_filter=" << (data.color_filter.empty() ? "none" : data.color_filter) << '\n';
     out << "screen_reader=" << (data.screen_reader ? "1" : "0") << '\n';
+    out << "screen_zoom_enabled=" << (data.screen_zoom_enabled ? "1" : "0") << '\n';
     out << "sticky_keys=" << (data.sticky_keys ? "1" : "0") << '\n';
     out << "filter_keys=" << (data.filter_keys ? "1" : "0") << '\n';
     out << "cursor_size=" << data.cursor_size << '\n';

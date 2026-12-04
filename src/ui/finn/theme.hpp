@@ -69,6 +69,7 @@ public:
     bool setHighContrast(bool high_contrast);
     bool setColorFilter(const QString& filter);
     bool setScreenReader(bool enabled);
+    bool setScreenZoomEnabled(bool enabled);
     bool setStickyKeys(bool enabled);
     bool setFilterKeys(bool enabled);
     bool setCursorSize(int size_px);

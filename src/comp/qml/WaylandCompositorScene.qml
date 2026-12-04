@@ -25,8 +25,19 @@ Window {
     onHeightChanged: FinnComp.setOutputSize(width, height)
     Component.onCompleted: FinnComp.setOutputSize(width, height)
 
+    Item {
+        id: zoomedScene
+        x: FinnComp.screenZoomX
+        y: FinnComp.screenZoomY
+        width: outputWindow.width
+        height: outputWindow.height
+        transformOrigin: Item.TopLeft
+        scale: FinnComp.screenZoom
+    }
+
     // Layer 0 + 1000: Background wallpaper fallback
     Image {
+        parent: zoomedScene
         anchors.fill: parent
         z: 1000
         source: FinnTheme.wallpaperUrl
@@ -37,6 +48,7 @@ Window {
     }
 
     Rectangle {
+        parent: zoomedScene
         anchors.fill: parent
         z: 1001
         color: FinnComp.darkTheme && FinnTheme.dimWallpaperInDarkMode
@@ -49,6 +61,7 @@ Window {
 
     // Overview subtle backdrop dim
     Rectangle {
+        parent: zoomedScene
         anchors.fill: parent
         z: 2900
         visible: opacity > 0.01
@@ -65,6 +78,7 @@ Window {
 
     // Layer 3000 & 5000: Managed Live Wayland Client Surfaces
     Repeater {
+        parent: zoomedScene
         model: FinnCompWindows
         delegate: Item {
             id: winDelegate
@@ -334,6 +348,7 @@ Window {
 
     // Active xdg_popup surfaces (menus, dropdowns, URL bar completions for Firefox/GTK/Qt)
     Repeater {
+        parent: zoomedScene
         model: FinnComp.activePopups
         delegate: WaylandQuickItem {
             x: modelData.x
@@ -350,6 +365,7 @@ Window {
     // Fixed item pool avoids tearing down and recreating QQuickPaintedItem textures
     // on every frame while the taskbar animates between floating and docked modes.
     Repeater {
+        parent: zoomedScene
         model: 12
         delegate: CompositorBackdrop {
             readonly property var rectData: (index < FinnComp.overlayBlurRects.length)
