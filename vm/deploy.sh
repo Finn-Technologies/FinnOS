@@ -111,12 +111,23 @@ rsh "$HOST" "
     BREW_GRP=\$(id -gn \"\$BREW_USER\" 2>/dev/null || printf '%s' \"\$BREW_USER\")
     $SUDO install -Dm644 $REMOTE/base/airootfs/etc/profile.d/homebrew.sh /etc/profile.d/homebrew.sh
     if [ \"\${FINN_SKIP_HOMEBREW:-0}\" != \"1\" ] && [ -f $REMOTE/scripts/install-homebrew.sh ]; then
-        $SUDO bash $REMOTE/scripts/install-homebrew.sh --owner \"\${BREW_USER}:\${BREW_GRP}\" || true
+        # The Homebrew owner may be unable to read the SSH user's directory.
+        (
+            BREW_INSTALLER=\$(cd $REMOTE && pwd)/scripts/install-homebrew.sh &&
+                cd / &&
+                $SUDO bash \"\$BREW_INSTALLER\" --owner \"\${BREW_USER}:\${BREW_GRP}\"
+        ) || true
     fi
 "
 
 echo "==> building"
-rsh "$HOST" "cd $REMOTE && if [ \"${FINN_CLEAN:-0}\" = \"1\" ]; then make clean >/dev/null; fi && make -j\$(nproc) 2>&1 | tail -40"
+rsh "$HOST" 'bash -e -o pipefail -s' <<EOF
+cd $REMOTE
+if [ "${FINN_CLEAN:-0}" = "1" ]; then
+    make clean >/dev/null
+fi
+make -j"\$(nproc)" 2>&1 | tail -40
+EOF
 
 echo "==> installing"
 rsh "$HOST" "cd $REMOTE && $SUDO make install && \

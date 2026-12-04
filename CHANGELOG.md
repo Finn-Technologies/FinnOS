@@ -3,6 +3,13 @@
 The shape of this file is the shape of the project: the system is small,
 and the changes to it are worth reading.
 
+## Unreleased
+
+### Fixed
+
+- Bootstrap Homebrew's portable Ruby during VM deployment when the SSH user's home is private.
+- Stop VM deployment before installation when the remote build fails, even when the log tail succeeds.
+
 ## 0.0.1B (2026-12-04 — First Public Release)
 
 - **First Public ISO & `0.0.1A → 0.0.1B` OTA Release Pipeline (`.github/workflows/{ci,iso,runtime,ota-release,scheduled-release}.yml`, `base/profiledef.sh`, `ota/{build-slot-image,publish}`, `tests/{test_x86_boot,test_release}.py`)**:
