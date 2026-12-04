@@ -385,15 +385,24 @@ fi
 # ── Initramfs + Universal Dual-Boot Bootloader Setup ─────────────────────────
 step "initramfs + bootloader"
 mkinitcpio -P 2>&1 | tail -5
+if [ ! -f /boot/vmlinuz-linux ] && [ -f /boot/Image ]; then
+    install -m 644 /boot/Image /boot/vmlinuz-linux
+fi
 [ -f /boot/vmlinuz-linux ] || { echo "error: no kernel in /boot" >&2; exit 1; }
 [ -f /boot/initramfs-linux.img ] || { echo "error: no initramfs in /boot" >&2; exit 1; }
 ls -la /boot/
 
 serial_args=""
 if [ "${FINN_SERIAL:-0}" = 1 ]; then
-    serial_args=" console=ttyS0,115200 console=tty0"
-    systemctl enable serial-getty@ttyS0.service 2>/dev/null ||
-        echo "WARN: serial-getty@ttyS0 could not be enabled"
+    if [ "$(uname -m)" = 'aarch64' ]; then
+        serial_args=" console=ttyAMA0,115200 console=tty0"
+        systemctl enable serial-getty@ttyAMA0.service 2>/dev/null ||
+            echo "WARN: serial-getty@ttyAMA0 could not be enabled"
+    else
+        serial_args=" console=ttyS0,115200 console=tty0"
+        systemctl enable serial-getty@ttyS0.service 2>/dev/null ||
+            echo "WARN: serial-getty@ttyS0 could not be enabled"
+    fi
     echo "SERIAL=console"
 else
     echo "SERIAL=none"

@@ -111,13 +111,15 @@ jobs:
             # mkfs.ext4 -d, which is the same tree the installer lays down.
             # This is the step that did not exist, which is why the channel
             # had a publisher and no artifact to publish.
-            gh run download "$ISO_RUN" -n finnos-iso -D /tmp/ota-inputs
+            iso_artifact="finnos-iso"
+            [ "$OTA_ARCH" = "aarch64" ] && iso_artifact="finnos-iso-aarch64"
+            gh run download "$ISO_RUN" -n "$iso_artifact" -D /tmp/ota-inputs
             iso="$(find /tmp/ota-inputs -maxdepth 2 -name '*.iso' | head -1)"
-            [ -n "$iso" ] || { echo "error: run $ISO_RUN has no finnos-iso artifact" >&2; exit 1; }
+            [ -n "$iso" ] || { echo "error: run $ISO_RUN has no $iso_artifact artifact" >&2; exit 1; }
             # unsquashfs restores the image's root-owned modes and capability
             # xattrs, so the scratch tree can only be written and deleted by
             # root; mkfs.ext4 then reads it back as root.
-            sudo ./ota/build-slot-image "$iso" /tmp/ota-inputs/target.img
+            sudo ./ota/build-slot-image --arch "$OTA_ARCH" "$iso" /tmp/ota-inputs/target.img
             sudo chown -R "$(id -u):$(id -g)" /tmp/ota-inputs
             ls -lh /tmp/ota-inputs/target.img.zst
             if [ "$ATTACH_ISO" = "true" ]; then
@@ -133,7 +135,9 @@ jobs:
             exit 1
           fi
           if [ -n "$RUNTIME_RUN" ]; then
-            gh run download "$RUNTIME_RUN" -n finnos-runtime -D /tmp/ota-extras
+            runtime_artifact="finnos-runtime"
+            [ "$OTA_ARCH" = "aarch64" ] && runtime_artifact="finnos-runtime-aarch64"
+            gh run download "$RUNTIME_RUN" -n "$runtime_artifact" -D /tmp/ota-extras
             ls -lh /tmp/ota-extras/
           fi
           if [ -n "$PREV_IMAGE_URL" ]; then

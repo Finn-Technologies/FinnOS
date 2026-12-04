@@ -16,11 +16,13 @@ set -euo pipefail
 
 ISO=""
 OUT=""
+ARCH=""
 
 usage() {
     cat <<'EOF'
-usage: ota/build-slot-image <finnos.iso> <out.img>
+usage: ota/build-slot-image [--arch=x86_64|aarch64] <finnos.iso> <out.img>
 
+  --arch       target architecture inside the ISO (auto-detected if omitted)
   finnos.iso   a disc written by base/mkfinniso
   out.img      the ext4 slot image to create
 EOF
@@ -29,6 +31,8 @@ EOF
 while [ $# -gt 0 ]; do
     case "$1" in
         -h|--help) usage; exit 0 ;;
+        --arch=*) ARCH="${1#*=}"; shift ;;
+        --arch)   ARCH="${2:-}"; shift 2 ;;
         *)  if [ -z "$ISO" ]; then ISO="$1"
             elif [ -z "$OUT" ]; then OUT="$1"
             else usage >&2; exit 2; fi
@@ -46,7 +50,22 @@ for tool in xorriso unsquashfs mkfs.ext4 zstd; do
     }
 done
 
-ARCH="$(uname -m)"
+if [ -z "$ARCH" ]; then
+    # Auto-detect the architecture carried by the ISO so an x86_64 CI runner can
+    # derive an aarch64 slot image (and vice versa) without requiring --arch.
+    iso_listing="$(xorriso -indev "$ISO" -find /finn -name airootfs.sfs 2>/dev/null || true)"
+    if printf '%s\n' "$iso_listing" | grep -q '/finn/aarch64/airootfs.sfs'; then
+        ARCH="aarch64"
+    elif printf '%s\n' "$iso_listing" | grep -q '/finn/x86_64/airootfs.sfs'; then
+        ARCH="x86_64"
+    else
+        ARCH="$(uname -m)"
+    fi
+fi
+[ "$ARCH" = "x86_64" ] || [ "$ARCH" = "aarch64" ] || {
+    echo "error: unsupported arch: $ARCH" >&2
+    exit 1
+}
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/finn-slot.XXXXXX")"
 cleanup() {
     # The tree may be root-owned or read-only; a scratch directory that

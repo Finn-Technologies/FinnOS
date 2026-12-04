@@ -32,11 +32,12 @@ on:
           - beta
           - dev
       arch:
-        description: "Target architecture"
+        description: "Target architecture(s)"
         required: true
-        default: "x86_64"
+        default: "both"
         type: choice
         options:
+          - both
           - x86_64
           - aarch64
       ignore_time_gate:
@@ -102,13 +103,16 @@ jobs:
           REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ inputs.release_tag || 'v0.0.1B' }}
           OTA_CHANNEL: ${{ inputs.channel || 'stable' }}
-          OTA_ARCH: ${{ inputs.arch || 'x86_64' }}
+          OTA_ARCH_INPUT: ${{ inputs.arch || 'both' }}
         run: |
           set -euo pipefail
           VERSION="${RELEASE_TAG#v}"
           CHAN_TAG="ota-${OTA_CHANNEL}"
-          MANIFEST_ASSET="manifest-${OTA_ARCH}.json"
-          LATEST_ASSET="latest-${OTA_ARCH}.json"
+          if [ "$OTA_ARCH_INPUT" = "both" ]; then
+            ARCHES=(x86_64 aarch64)
+          else
+            ARCHES=("$OTA_ARCH_INPUT")
+          fi
 
           # Query all releases (including drafts) to find RELEASE_TAG reliably.
           REL_JSON="$(gh api "repos/${REPO}/releases?per_page=50" \
@@ -122,32 +126,36 @@ jobs:
           IS_DRAFT="$(printf '%s' "$REL_JSON" | jq -r '.draft')"
           echo "Found release ${RELEASE_TAG} (id=${REL_ID}, draft=${IS_DRAFT})"
 
-          # Verify required release assets are staged before going public.
+          # Verify required release assets are staged for every target architecture.
           ASSET_NAMES="$(printf '%s' "$REL_JSON" | jq -r '.assets[].name')"
-          for required in \
-            "finnos-${RELEASE_TAG}-${OTA_ARCH}.iso" \
-            "finnos-${RELEASE_TAG}-${OTA_ARCH}.iso.sha256" \
-            "finnos-runtime-${VERSION}-${OTA_ARCH}.pkg.tar.zst" \
-            "finnos-runtime-${VERSION}-${OTA_ARCH}.pkg.tar.zst.sha256" \
-            "finnos-${VERSION}-${OTA_ARCH}.img.zst" \
-            "${MANIFEST_ASSET}"; do
-            if ! printf '%s\n' "$ASSET_NAMES" | grep -qxF "$required"; then
-              echo "error: staged release ${RELEASE_TAG} is missing required asset: ${required}" >&2
-              exit 1
-            fi
-          done
-          echo "All required assets verified on ${RELEASE_TAG}."
-
-          # Download the signed manifest from the release (works for both drafts and published).
-          MANIFEST_ASSET_ID="$(printf '%s' "$REL_JSON" | jq -r ".assets[] | select(.name == \"${MANIFEST_ASSET}\") | .id")"
           mkdir -p /tmp/scheduled-release
-          gh api \
-            -H "Accept: application/octet-stream" \
-            "repos/${REPO}/releases/assets/${MANIFEST_ASSET_ID}" \
-            > "/tmp/scheduled-release/${LATEST_ASSET}"
+          LATEST_FILES=()
+          for OTA_ARCH in "${ARCHES[@]}"; do
+            MANIFEST_ASSET="manifest-${OTA_ARCH}.json"
+            LATEST_ASSET="latest-${OTA_ARCH}.json"
+            for required in \
+              "finnos-${RELEASE_TAG}-${OTA_ARCH}.iso" \
+              "finnos-${RELEASE_TAG}-${OTA_ARCH}.iso.sha256" \
+              "finnos-runtime-${VERSION}-${OTA_ARCH}.pkg.tar.zst" \
+              "finnos-runtime-${VERSION}-${OTA_ARCH}.pkg.tar.zst.sha256" \
+              "finnos-${VERSION}-${OTA_ARCH}.img.zst" \
+              "${MANIFEST_ASSET}"; do
+              if ! printf '%s\n' "$ASSET_NAMES" | grep -qxF "$required"; then
+                echo "error: staged release ${RELEASE_TAG} is missing required asset: ${required}" >&2
+                exit 1
+              fi
+            done
+            echo "All required ${OTA_ARCH} assets verified on ${RELEASE_TAG}."
 
-          # Cryptographically verify the staged manifest against the pinned Ed25519 pubkey.
-          python3 - "/tmp/scheduled-release/${LATEST_ASSET}" "$VERSION" "$OTA_CHANNEL" "$OTA_ARCH" <<'PY'
+            # Download the signed manifest from the release (works for both drafts and published).
+            MANIFEST_ASSET_ID="$(printf '%s' "$REL_JSON" | jq -r ".assets[] | select(.name == \"${MANIFEST_ASSET}\") | .id")"
+            gh api \
+              -H "Accept: application/octet-stream" \
+              "repos/${REPO}/releases/assets/${MANIFEST_ASSET_ID}" \
+              > "/tmp/scheduled-release/${LATEST_ASSET}"
+
+            # Cryptographically verify the staged manifest against the pinned Ed25519 pubkey.
+            python3 - "/tmp/scheduled-release/${LATEST_ASSET}" "$VERSION" "$OTA_CHANNEL" "$OTA_ARCH" <<'PY'
           import json
           import sys
 
@@ -166,11 +174,13 @@ jobs:
           assert manifest["channel"] == want_chan, f"channel mismatch: {manifest['channel']} != {want_chan}"
           assert manifest["arch"] == want_arch, f"arch mismatch: {manifest['arch']} != {want_arch}"
           print(
-              f"Verified signed manifest: version={manifest['version']} "
+              f"Verified signed {want_arch} manifest: version={manifest['version']} "
               f"min_version={manifest['min_version']} rollout={manifest['rollout']} "
               f"artifacts={len(manifest['artifacts'])}"
           )
           PY
+            LATEST_FILES+=("/tmp/scheduled-release/${LATEST_ASSET}")
+          done
 
           # Step 1: Publish the draft release (idempotent if already published).
           if [ "$IS_DRAFT" = "true" ]; then
@@ -183,19 +193,19 @@ jobs:
             echo "Release ${RELEASE_TAG} is already published."
           fi
 
-          # Step 2: Publish/update the ota-<channel> pointer so 0.0.1A machines receive 0.0.1B.
-          # Keep --latest=false so v0.0.1B remains the repository's "Latest" release.
+          # Step 2: Publish/update the ota-<channel> pointer(s).
+          # Keep --latest=false so the versioned release remains the repository's "Latest" release.
           if gh release view "$CHAN_TAG" --repo "$REPO" >/dev/null 2>&1; then
-            gh release upload "$CHAN_TAG" --repo "$REPO" --clobber "/tmp/scheduled-release/${LATEST_ASSET}"
+            gh release upload "$CHAN_TAG" --repo "$REPO" --clobber "${LATEST_FILES[@]}"
           else
             gh release create "$CHAN_TAG" \
               --repo "$REPO" \
               --latest=false \
               --title "FinnOS OTA Channel (${OTA_CHANNEL})" \
               --notes "Rolling signed OTA manifest pointer for the ${OTA_CHANNEL} channel." \
-              "/tmp/scheduled-release/${LATEST_ASSET}"
+              "${LATEST_FILES[@]}"
           fi
-          echo "Activated ${CHAN_TAG}/${LATEST_ASSET}."
+          echo "Activated ${CHAN_TAG} for: ${ARCHES[*]}."
 
       - name: Verify public ISO and OTA endpoints
         if: steps.gate.outputs.proceed == 'true'
@@ -203,25 +213,31 @@ jobs:
           REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ inputs.release_tag || 'v0.0.1B' }}
           OTA_CHANNEL: ${{ inputs.channel || 'stable' }}
-          OTA_ARCH: ${{ inputs.arch || 'x86_64' }}
+          OTA_ARCH_INPUT: ${{ inputs.arch || 'both' }}
         run: |
           set -euo pipefail
           VERSION="${RELEASE_TAG#v}"
           BASE="https://github.com/${REPO}/releases/download"
-          MANIFEST_URL="${BASE}/ota-${OTA_CHANNEL}/latest-${OTA_ARCH}.json"
-          ISO_URL="${BASE}/${RELEASE_TAG}/finnos-${RELEASE_TAG}-${OTA_ARCH}.iso"
-          IMG_URL="${BASE}/${RELEASE_TAG}/finnos-${VERSION}-${OTA_ARCH}.img.zst"
+          if [ "$OTA_ARCH_INPUT" = "both" ]; then
+            ARCHES=(x86_64 aarch64)
+          else
+            ARCHES=("$OTA_ARCH_INPUT")
+          fi
 
-          # Wait briefly for GitHub CDN propagation after publishing the draft.
-          for attempt in 1 2 3 4 5; do
-            if curl -fsSL "$MANIFEST_URL" -o /tmp/live-latest.json; then
-              break
-            fi
-            echo "Waiting for ${MANIFEST_URL} (attempt ${attempt})..."
-            sleep 5
-          done
+          for OTA_ARCH in "${ARCHES[@]}"; do
+            MANIFEST_URL="${BASE}/ota-${OTA_CHANNEL}/latest-${OTA_ARCH}.json"
+            ISO_URL="${BASE}/${RELEASE_TAG}/finnos-${RELEASE_TAG}-${OTA_ARCH}.iso"
+            IMG_URL="${BASE}/${RELEASE_TAG}/finnos-${VERSION}-${OTA_ARCH}.img.zst"
 
-          python3 - /tmp/live-latest.json "$VERSION" <<'PY'
+            for attempt in 1 2 3 4 5; do
+              if curl -fsSL "$MANIFEST_URL" -o "/tmp/live-latest-${OTA_ARCH}.json"; then
+                break
+              fi
+              echo "Waiting for ${MANIFEST_URL} (attempt ${attempt})..."
+              sleep 5
+            done
+
+            python3 - "/tmp/live-latest-${OTA_ARCH}.json" "$VERSION" <<'PY'
           import json
           import sys
 
@@ -235,10 +251,11 @@ jobs:
               pub = ed25519.decode_public_pem(f.read())
           verify_manifest(m, [pub])
           assert m["version"] == sys.argv[2], m["version"]
-          print("Live OTA manifest OK:", m["version"], "min_version:", m["min_version"])
+          print("Live OTA manifest OK:", m["arch"], m["version"], "min_version:", m["min_version"])
           PY
 
-          curl -fsIL "$ISO_URL" >/dev/null
-          echo "Live ISO URL OK: $ISO_URL"
-          curl -fsIL "$IMG_URL" >/dev/null
-          echo "Live OTA slot image URL OK: $IMG_URL"
+            curl -fsIL "$ISO_URL" >/dev/null
+            echo "Live ISO URL OK: $ISO_URL"
+            curl -fsIL "$IMG_URL" >/dev/null
+            echo "Live OTA slot image URL OK: $IMG_URL"
+          done

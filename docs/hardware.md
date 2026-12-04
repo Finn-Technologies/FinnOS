@@ -4,8 +4,8 @@ Verified virtualized environments and honest bare-metal hardware limits.
 
 ## Supported architectures
 
-- **`x86_64`** — Primary target: live ISO (`bios.syslinux` + `uefi.systemd-boot`), `finn-bootx64.efi`, Wine/Proton/DXVK/VKD3D, VMware/VirtualBox/QEMU guest tools, and GitHub Actions runtime/ISO builds.
-- **`aarch64`** — Secondary target: live ISO (`uefi.systemd-boot`), `finn-bootaa64.efi`, the aarch64 development VM (Apple Silicon Lima/QEMU), and optional Hangover ARM64 WoW64 (`scripts/install-hangover-arm64.sh`).
+- **`x86_64`** — Primary target: live ISO (`bios.syslinux` + `uefi.systemd-boot`), `finn-bootx64.efi`, Wine/Proton/DXVK/VKD3D, VMware/VirtualBox/QEMU guest tools, and GitHub Actions CI, runtime, ISO, and OTA release builds.
+- **`aarch64`** — First-class target: live UEFI ISO (`uefi.systemd-boot` via `base/mkfinniso --arch=aarch64`), `finn-bootaa64.efi`, GitHub Actions ARM64 CI, runtime package, ISO, and OTA release builds, the aarch64 development VM (Apple Silicon Lima/QEMU), and optional Hangover ARM64 WoW64 (`scripts/install-hangover-arm64.sh`).
 
 32-bit `x86` and 32-bit `arm` are not supported (`base/packages.x86` and `base/packages.arm` are compatibility symlinks only).
 

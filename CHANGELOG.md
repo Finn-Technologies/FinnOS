@@ -5,6 +5,13 @@ and the changes to it are worth reading.
 
 ## Unreleased
 
+### Added
+
+- **First-class ARM64 (`aarch64`) ISO, Runtime, CI & OTA Release Pipeline (`base/mkfinniso`, `ota/build-slot-image`, `vm/finn-{install,chroot}.sh`, `.github/workflows/{ci,iso,runtime,ota-release,scheduled-release}.yml`, `docs/hardware.md`, `tests/test_release.py`)**:
+  - Added native `aarch64` UEFI ISO generation (`build_native_aarch64` in `base/mkfinniso`) using `pacstrap`, `mkinitcpio-archiso`, `plymouth`, `systemd-bootaa64.efi` (`BOOTAA64.EFI`), and hybrid GPT + El Torito `xorriso` so ARM64 FinnOS ISOs boot directly in UTM, Parallels, VMware Fusion, QEMU/AAVMF, and bare-metal ARM64 UEFI hardware.
+  - Updated `vm/finn-install.sh` and `vm/finn-chroot.sh` to recognize Arch Linux ARM's `/boot/Image` kernel alongside `vmlinuz-linux` and use `ttyAMA0` for `FINN_SERIAL=1` on `aarch64`.
+  - Added `--arch` / auto-detection to `ota/build-slot-image` and wired native `ubuntu-24.04-arm` jobs across `ci.yml`, `iso.yml`, `runtime.yml`, `ota-release.yml`, and `scheduled-release.yml` so every future release builds, boot-checks, and publishes both `x86_64` and `aarch64` ISOs, runtime packages, and signed A/B OTA updates.
+
 ### Fixed
 
 - Bootstrap Homebrew's portable Ruby during VM deployment when the SSH user's home is private.

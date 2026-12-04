@@ -351,6 +351,36 @@ class FinnRepoToolingTest(unittest.TestCase):
 
         ci_yml = self.read(".github", "workflows", "ci.yml")
         self.assertIn("ota/verify-ab-linux.sh", ci_yml)
+        self.assertIn("build-arm64:", ci_yml)
+        self.assertIn("ubuntu-24.04-arm", ci_yml)
+
+    def test_arm64_release_iso_runtime_and_ota_wiring(self):
+        iso_yml = self.read(".github", "workflows", "iso.yml")
+        self.assertIn("iso-arm64:", iso_yml)
+        self.assertIn("ubuntu-24.04-arm", iso_yml)
+        self.assertIn("finnos-${GITHUB_REF_NAME}-aarch64.iso", iso_yml)
+        self.assertIn("finnos-iso-aarch64", iso_yml)
+
+        runtime_yml = self.read(".github", "workflows", "runtime.yml")
+        self.assertIn("runtime-arm64:", runtime_yml)
+        self.assertIn("finnos-runtime-aarch64", runtime_yml)
+        self.assertIn("ubuntu-24.04-arm", runtime_yml)
+
+        ota_yml = self.read(".github", "workflows", "ota-release.yml")
+        self.assertIn("finnos-iso-aarch64", ota_yml)
+        self.assertIn("finnos-runtime-aarch64", ota_yml)
+        self.assertIn("--arch \"$OTA_ARCH\"", ota_yml)
+
+        sched_yml = self.read(".github", "workflows", "scheduled-release.yml")
+        self.assertIn("ARCHES=(x86_64 aarch64)", sched_yml)
+
+        slot_builder = self.read("ota", "build-slot-image")
+        self.assertIn("--arch", slot_builder)
+        self.assertIn("/finn/aarch64/airootfs.sfs", slot_builder)
+
+        mkfinniso = self.read("base", "mkfinniso")
+        self.assertIn("build_native_aarch64", mkfinniso)
+        self.assertIn("BOOTAA64.EFI", mkfinniso)
 
 
 if __name__ == "__main__":

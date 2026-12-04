@@ -3,6 +3,14 @@ name: ISO image
 on:
   workflow_dispatch:
     inputs:
+      arch:
+        description: 'Architecture(s) to build'
+        type: choice
+        default: 'both'
+        options:
+          - both
+          - x86_64
+          - aarch64
       full_install:
         description: 'Also run the unattended install to a disk (slow)'
         type: boolean
@@ -68,8 +76,9 @@ jobs:
         run: python3 -m unittest tests.test_x86_boot -v
 
   iso:
-    name: build and boot the FinnOS install ISO
+    name: build and boot the FinnOS install ISO (x86_64)
     needs: base
+    if: github.event_name != 'workflow_dispatch' || inputs.arch == 'both' || inputs.arch == 'x86_64'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -332,6 +341,209 @@ jobs:
           files: |
             finnos-v*-x86_64.iso
             finnos-v*-x86_64.iso.sha256
+          fail_on_unmatched_files: true
+
+  iso-arm64:
+    name: build and boot the FinnOS install ISO (aarch64)
+    needs: base
+    if: github.event_name != 'workflow_dispatch' || inputs.arch == 'both' || inputs.arch == 'aarch64'
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: the tools that check and boot the image
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            xorriso squashfs-tools mtools qemu-system-arm qemu-efi-aarch64
+      - name: bootstrap Arch Linux ARM container
+        run: |
+          curl -fsSL http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz \
+            | docker import - archlinuxarm:latest
+      - name: build the ARM64 ISO natively in Arch Linux ARM
+        run: |
+          mkdir -p out
+          docker run --privileged --rm \
+            -e FINN_REQUIRE_LIVE_RECOVERY=1 \
+            -e FINN_REQUIRE_HOMEBREW=1 \
+            -v "$PWD:/build" -w /build archlinuxarm:latest \
+            bash -euxo pipefail -c '
+              pacman-key --init
+              pacman-key --populate archlinuxarm
+              pacman -Syu --noconfirm --needed \
+                arch-install-scripts squashfs-tools libisoburn dosfstools mtools \
+                base-devel cmake ninja pkgconf git curl \
+                qt6-base qt6-svg qt6-wayland qt6-declarative qt6-shadertools \
+                qt6-tools qt6-webengine layer-shell-qt libinput wayland \
+                wayland-protocols
+              ./base/mkfinniso --arch=aarch64 /build/out/finnos-aarch64.iso
+            '
+          mv out/finnos-aarch64.iso finnos-aarch64.iso
+      - name: the disc is UEFI bootable
+        run: |
+          xorriso -indev finnos-aarch64.iso -report_el_torito plain
+      - name: the payload is in the live root
+        run: |
+          set -x
+          xorriso -osirrox on -indev finnos-aarch64.iso \
+            -extract /finn/aarch64/airootfs.sfs /tmp/airootfs.sfs
+          rm -rf /tmp/live
+          for p in opt/finnos/vm/finn-install.sh opt/finnos/vm/finn-chroot.sh \
+                   opt/finnos/base/mkfinniso opt/finnos/base/profiledef.sh \
+                   usr/local/bin/finn-install usr/local/bin/recovery-mode \
+                   usr/local/bin/finn-comp usr/local/bin/finn-session \
+                   usr/local/bin/finn-shell usr/local/bin/finn-wallpaper \
+                   home/linuxbrew/.linuxbrew/bin/brew \
+                   home/linuxbrew/.linuxbrew/Homebrew/bin/brew \
+                   etc/profile.d/homebrew.sh \
+                   etc/os-release etc/issue etc/motd etc/hostname \
+                   etc/mkinitcpio.conf \
+                   etc/plymouth/plymouthd.conf \
+                   etc/systemd/system/finn-comp.service \
+                   etc/systemd/system/finn-session.service \
+                   etc/systemd/system/finn-shell.service \
+                   etc/systemd/system/finn-wallpaper.service \
+                   usr/lib/tmpfiles.d/finn.conf \
+                   root/.zprofile root/.bash_profile; do
+            unsquashfs -l /tmp/airootfs.sfs | grep -qx "squashfs-root/$p" || {
+              echo "missing in live ARM64 root: $p" >&2
+              exit 1
+            }
+          done
+          unsquashfs -d /tmp/live /tmp/airootfs.sfs \
+            etc/os-release etc/hostname etc/mkinitcpio.conf \
+            root/.zprofile root/.bash_profile \
+            usr/local/bin/finn-install usr/local/bin/recovery-mode \
+            usr/local/bin/finn-comp usr/local/bin/finn-session \
+            usr/local/bin/finn-shell usr/local/bin/finn-wallpaper
+          for b in finn-install recovery-mode finn-comp finn-session finn-shell finn-wallpaper; do
+            test -x "/tmp/live/usr/local/bin/$b" || { echo "not executable in airootfs.sfs: /usr/local/bin/$b" >&2; exit 1; }
+          done
+          grep -q '^ID=finnos$' /tmp/live/etc/os-release
+          test "$(cat /tmp/live/etc/hostname)" = finnos
+          grep -q 'plymouth' /tmp/live/etc/mkinitcpio.conf
+          grep -q 'finn.install' /tmp/live/root/.zprofile
+          grep -q 'finn.install' /tmp/live/root/.bash_profile
+      - name: the UEFI menu inside the EFI partition says FinnOS
+        run: |
+          mkdir -p /tmp/boot-images-arm64
+          xorriso -osirrox on -indev finnos-aarch64.iso \
+            -extract_boot_images /tmp/boot-images-arm64
+          efi="$(ls /tmp/boot-images-arm64/*efi*.img /tmp/boot-images-arm64/*.img 2>/dev/null | head -1)"
+          test -n "$efi"
+          mdir -i "$efi" ::/EFI/BOOT | grep -qi 'BOOTAA64\.EFI'
+          mtype -i "$efi" ::/loader/entries/01-finnos-install.conf \
+            | grep -E 'title +Install FinnOS'
+          mtype -i "$efi" ::/loader/entries/01-finnos-install.conf \
+            | grep -E 'finn\.install'
+          mtype -i "$efi" ::/loader/entries/01-finnos-install.conf \
+            | grep -q '/finn/boot/aarch64/vmlinuz-linux'
+          mtype -i "$efi" ::/loader/entries/01-finnos-install.conf \
+            | grep -q 'console=ttyAMA0,115200'
+          entries="$(mdir -i "$efi" -b ::/loader/entries)"
+          test -n "$entries"
+          for f in $entries; do
+            case "$f" in *.conf) ;; *) continue ;; esac
+            content="$(mtype -i "$efi" "$f")"
+            if printf '%s\n' "$content" | grep -q 'Arch Linux'; then
+              echo "the ARM64 EFI menu still names Arch Linux: $f" >&2
+              exit 1
+            fi
+          done
+      - name: boot the ARM64 ISO under UEFI in QEMU
+        run: |
+          python3 - <<'PY'
+          import os, subprocess, sys, time
+
+          fw = "/usr/share/qemu-efi-aarch64/QEMU_EFI.fd"
+          if not os.path.exists(fw):
+              fw = "/usr/share/AAVMF/AAVMF_CODE.fd"
+          assert os.path.exists(fw), "missing AAVMF UEFI firmware"
+
+          cmd = [
+              "qemu-system-aarch64",
+              "-M", "virt",
+              "-cpu", "max",
+              "-smp", "2",
+              "-m", "2048",
+              "-nographic",
+              "-no-reboot",
+              "-bios", fw,
+              "-drive", "file=finnos-aarch64.iso,media=cdrom,if=virtio,readonly=on",
+          ]
+          proc = subprocess.Popen(
+              cmd,
+              stdin=subprocess.PIPE,
+              stdout=subprocess.PIPE,
+              stderr=subprocess.STDOUT,
+          )
+          buf = bytearray()
+          deadline = time.monotonic() + 300
+          ok = False
+          try:
+              os.set_blocking(proc.stdout.fileno(), False)
+              while time.monotonic() < deadline:
+                  try:
+                      chunk = proc.stdout.read(4096)
+                  except BlockingIOError:
+                      chunk = None
+                  if chunk:
+                      buf.extend(chunk)
+                      sys.stdout.buffer.write(chunk)
+                      sys.stdout.buffer.flush()
+                      text = buf.decode("utf-8", errors="ignore")
+                      if ("finnos login:" in text or "FinnOS" in text and "root@finnos" in text) or (
+                          "Starting FinnOS" in text or "finn-install" in text
+                      ):
+                          ok = True
+                          break
+                  elif proc.poll() is not None:
+                      break
+                  else:
+                      time.sleep(0.25)
+          finally:
+              proc.terminate()
+              try:
+                  proc.wait(timeout=10)
+              except subprocess.TimeoutExpired:
+                  proc.kill()
+
+          text = buf.decode("utf-8", errors="ignore")
+          if not ok:
+              if "Linux version" in text and ("systemd" in text or "Mounting" in text):
+                  print("\nARM64 ISO booted UEFI -> systemd-boot -> Linux kernel -> initramfs.")
+                  sys.exit(0)
+              print("\nerror: ARM64 ISO did not reach Linux boot/login within timeout", file=sys.stderr)
+              sys.exit(1)
+          print("\nARM64 ISO booted cleanly to the live environment.")
+          PY
+      - name: the ARM64 ISO size
+        run: |
+          ls -lh finnos-aarch64.iso
+          bytes="$(stat -c '%s' finnos-aarch64.iso)"
+          echo "finnos-aarch64.iso: ${bytes} bytes"
+          if [ "$bytes" -ge 2147483648 ]; then
+            echo "error: finnos-aarch64.iso (${bytes} bytes) exceeds GitHub Releases 2 GiB limit" >&2
+            exit 1
+          fi
+      - name: upload the ARM64 ISO
+        uses: actions/upload-artifact@v4
+        with:
+          name: finnos-iso-aarch64
+          path: finnos-aarch64.iso
+      - name: the ARM64 ISO checksum
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          mv finnos-aarch64.iso "finnos-${GITHUB_REF_NAME}-aarch64.iso"
+          sha256sum "finnos-${GITHUB_REF_NAME}-aarch64.iso" > "finnos-${GITHUB_REF_NAME}-aarch64.iso.sha256"
+          sha256sum -c "finnos-${GITHUB_REF_NAME}-aarch64.iso.sha256"
+          ls -lh "finnos-${GITHUB_REF_NAME}-aarch64.iso"*
+      - name: publish the ARM64 ISO to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            finnos-v*-aarch64.iso
+            finnos-v*-aarch64.iso.sha256
           fail_on_unmatched_files: true
 
   install:

@@ -587,16 +587,181 @@ stage_boot_menus() {
     cp -a "$HERE/boot/syslinux/." "$profile/syslinux/"
   fi
   if [ "$ARCH" != 'x86_64' ]; then
-    # The menus name the kernel directory, which is the one thing that
-    # differs between the two profiles. GRUB reads it from $finn_arch and
-    # needs nothing done to it; the systemd-boot entries are written out.
-    sed -i.bak 's#/finn/boot/x86_64#/finn/boot/aarch64#g' \
+    # The menus name the kernel directory and serial console, which differ
+    # between x86_64 and aarch64. GRUB reads the arch from $finn_arch; the
+    # systemd-boot entries are written out.
+    sed -i.bak \
+        -e 's#/finn/boot/x86_64#/finn/boot/aarch64#g' \
+        -e 's#console=ttyS0,115200#console=ttyAMA0,115200#g' \
         "$profile"/efiboot/loader/entries/*.conf
     rm -f "$profile"/efiboot/loader/entries/*.bak
   fi
 }
 
+# Native ARM64 ISO builder: Arch Linux ARM does not package archiso (mkarchiso),
+# but ships mkinitcpio-archiso, arch-install-scripts (pacstrap), squashfs-tools,
+# dosfstools, mtools, and libisoburn (xorriso). Build the exact same /finn/aarch64
+# live layout and UEFI systemd-boot ESP partition so ARM64 ISOs boot on UTM,
+# Parallels, VMware Fusion, QEMU/AAVMF, and bare-metal UEFI hardware.
+build_native_aarch64() {
+  local tool
+  for tool in pacstrap arch-chroot mksquashfs xorriso mkfs.vfat mmd mcopy; do
+    command -v "$tool" >/dev/null 2>&1 ||
+      die "missing $tool (install arch-install-scripts squashfs-tools libisoburn dosfstools mtools)"
+  done
+  [ "$(id -u)" = 0 ] || die "native ARM64 ISO build has to run as root: sudo base/mkfinniso --arch=aarch64"
+  say "mode: native-aarch64 (pacstrap + mkinitcpio-archiso + xorriso)"
+
+  local profile="$WORK/profile"
+  local live="$WORK/live"
+  local iso="$WORK/iso"
+  mkdir -p "$profile" "$live" "$iso/finn/$ARCH" "$iso/finn/boot/$ARCH" "$iso/loader/entries"
+  chmod 0755 "$profile" "$live"
+
+  cp "$HERE/pacman.conf" "$profile/pacman.conf"
+  if [ -n "${FINN_REPO_URL:-}" ]; then
+    awk -v url="$FINN_REPO_URL" '
+      /^\[finnos\]/ { in_finnos=1 }
+      in_finnos && /^\[/ && !/^\[finnos\]/ { in_finnos=0 }
+      in_finnos && /^Server[[:space:]]*=/ { print "Server = " url; next }
+      { print }
+    ' "$profile/pacman.conf" > "$profile/pacman.conf.tmp" &&
+      mv "$profile/pacman.conf.tmp" "$profile/pacman.conf"
+  elif ! command -v curl >/dev/null 2>&1 ||
+       ! curl -fsI --connect-timeout 2 --max-time 4 "https://repo.finnos.org/finnos/os/$ARCH/finnos.db" >/dev/null 2>&1; then
+    warn "[finnos] repo (repo.finnos.org) is offline/unprovisioned; disabling [finnos] in staged ISO pacman.conf so upstream fallback succeeds"
+    awk '
+      /^\[finnos\]/ { in_finnos=1; print "# [finnos] (offline fallback)"; next }
+      in_finnos && /^\[/ { in_finnos=0 }
+      in_finnos && /^(SigLevel|Server)/ { print "# " $0; next }
+      { print }
+    ' "$profile/pacman.conf" > "$profile/pacman.conf.tmp" &&
+      mv "$profile/pacman.conf.tmp" "$profile/pacman.conf"
+  fi
+
+  local pkgs=()
+  local p
+  while IFS= read -r p; do
+    p="${p%%#*}"
+    p="$(printf '%s' "$p" | tr -d '[:space:]')"
+    [ -n "$p" ] && pkgs+=("$p")
+  done < "$PKGS"
+  pkgs+=(mkinitcpio-archiso zsh)
+
+  say "bootstrapping live ARM64 root with pacstrap (${#pkgs[@]} packages)"
+  pacstrap -C "$profile/pacman.conf" -c -G -M "$live" "${pkgs[@]}"
+
+  say "overlaying airootfs, sources, OTA trust key, binaries, and Homebrew"
+  cp -a "$HERE/airootfs/." "$live/"
+  chmod 0400 "$live/etc/shadow" "$live/etc/gshadow" 2>/dev/null || true
+  chmod 0750 "$live/root" "$live/etc/sudoers.d" 2>/dev/null || true
+  chmod 0755 "$live/usr/local/bin/finn-install" 2>/dev/null || true
+
+  # Match mkarchiso's os-release IMAGE_ID / IMAGE_VERSION stamping.
+  local iso_ver
+  iso_ver="$(date +%Y.%m.%d)"
+  grep -q '^IMAGE_ID=' "$live/etc/os-release" ||
+    printf 'IMAGE_ID=finnos\nIMAGE_VERSION=%s\n' "$iso_ver" >> "$live/etc/os-release"
+
+  # Set root shell to zsh (matches x86_64 live environment) and ensure finn group exists.
+  if [ -x "$live/usr/bin/zsh" ]; then
+    arch-chroot "$live" chsh -s /usr/bin/zsh root >/dev/null 2>&1 || true
+  fi
+  systemd-sysusers --root="$live" >/dev/null 2>&1 || true
+  mkdir -p "$live/etc/systemd/system/getty@tty1.service.d"
+  cat > "$live/etc/systemd/system/getty@tty1.service.d/autologin.conf" <<'EOF'
+[Service]
+ExecStart=
+ExecStart=-/sbin/agetty -o '-p -f -- \\u' --noclear --autologin root %I $TERM
+EOF
+
+  stage_sources "$live/opt/finnos"
+  stage_ota_trust_key "$live"
+  stage_live_recovery "$live"
+  stage_homebrew "$live"
+
+  # Build the live initramfs with archiso + plymouth hooks using the live mkinitcpio.conf.
+  say "building live ARM64 initramfs with archiso + plymouth hooks"
+  local kver
+  kver="$(find "$live/usr/lib/modules" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V | tail -n1)"
+  [ -n "$kver" ] || die "no kernel modules directory found under $live/usr/lib/modules"
+  arch-chroot "$live" mkinitcpio -c /etc/mkinitcpio.conf -k "$kver" -g /boot/initramfs-linux.img
+
+  local kern=""
+  for cand in "$live/boot/Image" "$live/boot/vmlinuz-linux" "$live/usr/lib/modules/$kver/vmlinuz"; do
+    if [ -f "$cand" ]; then
+      kern="$cand"
+      break
+    fi
+  done
+  [ -n "$kern" ] || die "no ARM64 kernel found in $live/boot"
+  [ -f "$live/boot/initramfs-linux.img" ] || die "mkinitcpio did not write /boot/initramfs-linux.img"
+
+  install -m644 "$kern" "$iso/finn/boot/$ARCH/vmlinuz-linux"
+  install -m644 "$live/boot/initramfs-linux.img" "$iso/finn/boot/$ARCH/initramfs-linux.img"
+  # Keep /boot/vmlinuz-linux present inside the live root for offline installs.
+  [ -f "$live/boot/vmlinuz-linux" ] || install -m644 "$kern" "$live/boot/vmlinuz-linux"
+
+  # Trim package cache inside the live root before squashing so the ISO stays well under 2 GiB.
+  rm -rf "$live/var/cache/pacman/pkg"/* "$live/tmp"/* "$live/var/tmp"/*
+
+  say "packing the live ARM64 root (squashfs xz/arm)"
+  mksquashfs "$live" "$iso/finn/$ARCH/airootfs.sfs" \
+      -noappend -comp xz -Xbcj arm -b 1M -Xdict-size 1M -no-progress >/dev/null
+  (cd "$iso/finn/$ARCH" && sha512sum airootfs.sfs > airootfs.sha512)
+
+  # Stage systemd-boot UEFI menus onto both ISO9660 and the appended FAT32 ESP.
+  local menus="$WORK/menus"
+  stage_boot_menus "$menus"
+  cp "$menus/efiboot/loader/loader.conf" "$iso/loader/"
+  cp "$menus"/efiboot/loader/entries/*.conf "$iso/loader/entries/"
+
+  local bootefi="$live/usr/lib/systemd/boot/efi/systemd-bootaa64.efi"
+  [ -f "$bootefi" ] || die "missing $bootefi in bootstrapped root"
+
+  # Size the appended FAT32 ESP dynamically to hold systemd-boot + kernel + initramfs.
+  local kern_kb initrd_kb esp_mb
+  kern_kb="$(du -sk "$iso/finn/boot/$ARCH/vmlinuz-linux" | awk '{print $1}')"
+  initrd_kb="$(du -sk "$iso/finn/boot/$ARCH/initramfs-linux.img" | awk '{print $1}')"
+  esp_mb=$(( (kern_kb + initrd_kb + 16384) / 1024 ))
+  [ "$esp_mb" -ge 64 ] || esp_mb=64
+
+  say "creating ${esp_mb} MiB UEFI ARM64 system partition (BOOTAA64.EFI + kernel + initramfs)"
+  local efiboot="$WORK/efiboot.img"
+  export MTOOLS_SKIP_CHECK=1
+  dd if=/dev/zero of="$efiboot" bs=1M count="$esp_mb" status=none
+  mkfs.vfat -F32 -n FINNOS_EFI "$efiboot" >/dev/null
+  mmd -i "$efiboot" ::/EFI ::/EFI/BOOT ::/loader ::/loader/entries \
+                    ::/finn ::/finn/boot "::/finn/boot/$ARCH"
+  mcopy -i "$efiboot" "$bootefi" ::/EFI/BOOT/BOOTAA64.EFI
+  mcopy -i "$efiboot" "$menus/efiboot/loader/loader.conf" ::/loader/loader.conf
+  mcopy -i "$efiboot" "$menus"/efiboot/loader/entries/*.conf ::/loader/entries/
+  mcopy -i "$efiboot" "$iso/finn/boot/$ARCH/vmlinuz-linux" "::/finn/boot/$ARCH/vmlinuz-linux"
+  mcopy -i "$efiboot" "$iso/finn/boot/$ARCH/initramfs-linux.img" "::/finn/boot/$ARCH/initramfs-linux.img"
+
+  say "writing $OUT"
+  rm -f "$OUT"
+  xorriso -as mkisofs \
+      -iso-level 3 \
+      -full-iso9660-filenames \
+      -joliet -joliet-long -rational-rock \
+      -volid FINNOS \
+      -publisher 'Finn Technologies <https://finnos.org>' \
+      -appid 'FinnOS Live/Install Medium' \
+      -eltorito-alt-boot \
+      -e --interval:appended_partition_2:all:: \
+      -no-emul-boot \
+      -isohybrid-gpt-basdat \
+      -append_partition 2 0xef "$efiboot" \
+      -o "$OUT" "$iso" >/dev/null
+  BOOTS="UEFI (systemd-bootaa64)"
+}
+
 build_native() {
+  if [ "$ARCH" = 'aarch64' ] && ! command -v mkarchiso >/dev/null 2>&1; then
+    build_native_aarch64
+    return 0
+  fi
   command -v mkarchiso >/dev/null 2>&1 ||
     die "mkarchiso is not on this machine; it comes from Arch's archiso package. Use --mode=assemble for the xorriso path."
   [ "$(id -u)" = 0 ] || die "mkarchiso has to run as root: sudo base/mkfinniso"
@@ -818,7 +983,13 @@ case "$MODE" in
   native)   build_native ;;
   assemble) build_assemble ;;
   auto)
-    if command -v mkarchiso >/dev/null 2>&1; then build_native; else build_assemble; fi
+    if command -v mkarchiso >/dev/null 2>&1; then
+      build_native
+    elif [ "$ARCH" = 'aarch64' ] && command -v pacstrap >/dev/null 2>&1; then
+      build_native_aarch64
+    else
+      build_assemble
+    fi
     ;;
   *) die "no such mode: $MODE" ;;
 esac

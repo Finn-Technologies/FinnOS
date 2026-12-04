@@ -56,3 +56,27 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git diff --exit-code
+
+  build-arm64:
+    name: the build (aarch64)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: bootstrap Arch Linux ARM container
+        run: |
+          curl -fsSL http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz \
+            | docker import - archlinuxarm:latest
+      - name: build and run unit tests on aarch64
+        run: |
+          docker run --rm -v "$PWD:/build" -w /build archlinuxarm:latest bash -euxo pipefail -c '
+            pacman-key --init
+            pacman-key --populate archlinuxarm
+            pacman -Syu --noconfirm --needed base-devel git cmake ninja pkgconf \
+              wayland wayland-protocols libxkbcommon freetype2 fontconfig libdrm \
+              libinput mesa seatd qt6-base qt6-wayland qt6-svg qt6-tools \
+              qt6-declarative layer-shell-qt xorg-xwayland
+            make -j"$(nproc)"
+            make test-unit
+            git config --global --add safe.directory /build
+            git diff --exit-code
+          '

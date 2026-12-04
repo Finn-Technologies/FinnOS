@@ -302,10 +302,13 @@ find_kernel_near() {
     for kcand in \
         "$base/finn/boot/$ARCH_NOW/vmlinuz-linux" \
         "$base/finn/boot/$ARCH_NOW/vmlinuz-linux-aarch64" \
+        "$base/finn/boot/$ARCH_NOW/Image" \
         "$base/vmlinuz-linux" \
         "$base/boot/vmlinuz-linux" \
+        "$base/boot/Image" \
         "$LIVE_BOOTMNT/finn/boot/$ARCH_NOW/vmlinuz-linux" \
         "$LIVE_BOOTMNT/finn/boot/$ARCH_NOW/vmlinuz-linux-aarch64" \
+        "$LIVE_BOOTMNT/finn/boot/$ARCH_NOW/Image" \
         "$LIVE_AIROOTFS"/usr/lib/modules/*/vmlinuz \
         /usr/lib/modules/*/vmlinuz; do
         if [ -f "$kcand" ]; then
@@ -1340,7 +1343,7 @@ if [ -n "$OFFLINE_IMAGE_KIND" ]; then
     if [ -n "$OFFLINE_KERNEL" ] && [ -f "$OFFLINE_KERNEL" ]; then
         install -m 644 "$OFFLINE_KERNEL" "$MNT/boot/vmlinuz-linux"
     elif [ ! -f "$MNT/boot/vmlinuz-linux" ]; then
-        for kcand in "$MNT"/usr/lib/modules/*/vmlinuz; do
+        for kcand in "$MNT/boot/Image" "$MNT"/usr/lib/modules/*/vmlinuz; do
             if [ -f "$kcand" ]; then
                 install -m 644 "$kcand" "$MNT/boot/vmlinuz-linux"
                 break
