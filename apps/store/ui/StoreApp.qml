@@ -883,7 +883,7 @@ FinnApplicationWindow {
                         Rectangle {
                             visible: detailView.app.taskProgress >= 0
                             Layout.fillWidth: true
-                            height: 4
+                            Layout.preferredHeight: 4
                             radius: 2
                             color: FinnTheme.track
 
@@ -894,7 +894,7 @@ FinnApplicationWindow {
                                 color: FinnTheme.accent
                                 Behavior on width {
                                     enabled: !FinnTheme.reducedMotion
-                                    NumberAnimation { duration: FinnTheme.motionFill; easing.type: Easing.OutCubic }
+                                    NumberAnimation { duration: FinnTheme.motionHoverIn; easing.type: Easing.OutCubic }
                                 }
                             }
                         }
