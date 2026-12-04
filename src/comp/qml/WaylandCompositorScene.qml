@@ -39,7 +39,8 @@ Window {
     Rectangle {
         anchors.fill: parent
         z: 1001
-        color: FinnComp.darkTheme ? FinnTheme.withAlpha("#090B10", 0.62) : "transparent"
+        color: FinnComp.darkTheme && FinnTheme.dimWallpaperInDarkMode
+            ? FinnTheme.withAlpha("#090B10", 0.62) : "transparent"
         Behavior on color {
             enabled: !FinnTheme.reducedMotion
             ColorAnimation { duration: FinnTheme.motionTheme }

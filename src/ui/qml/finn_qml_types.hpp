@@ -40,6 +40,7 @@ class FinnThemeBridge final : public QObject {
     Q_PROPERTY(QString formFactorSetting READ formFactorSetting WRITE setFormFactorSetting NOTIFY changed)
     Q_PROPERTY(QString avatarColor READ avatarColor WRITE setAvatarColor NOTIFY changed)
     Q_PROPERTY(QVariantList avatarPresets READ avatarPresets CONSTANT)
+    Q_PROPERTY(bool dimWallpaperInDarkMode READ dimWallpaperInDarkMode WRITE setDimWallpaperInDarkMode NOTIFY changed)
     Q_PROPERTY(QUrl wallpaperUrl READ wallpaperUrl NOTIFY changed)
     Q_PROPERTY(QUrl lockWallpaperUrl READ lockWallpaperUrl NOTIFY changed)
 
@@ -125,6 +126,8 @@ public:
     QString avatarColor() const;
     Q_INVOKABLE void setAvatarColor(const QString& id);
     QVariantList avatarPresets() const;
+    bool dimWallpaperInDarkMode() const;
+    void setDimWallpaperInDarkMode(bool enabled);
     QUrl wallpaperUrl() const;
     QUrl lockWallpaperUrl() const;
 

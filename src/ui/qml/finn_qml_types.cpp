@@ -133,10 +133,11 @@ void box_blur_vertical(const QRgb* src, QRgb* dst, int w, int h, int r) {
 }
 
 const QImage& blurred_wallpaper_for_size(const QSize& screen_size, bool dark_mode) {
+    const bool dim = dark_mode && FinnThemeManager::instance().dimWallpaperInDarkMode();
     static QString cached_path;
     static qint64 cached_mtime = 0;
     static QSize cached_size;
-    static bool cached_dark = false;
+    static bool cached_dim = false;
     static QImage cached_blur;
 
     if (screen_size.width() <= 0 || screen_size.height() <= 0) {
@@ -150,7 +151,7 @@ const QImage& blurred_wallpaper_for_size(const QSize& screen_size, bool dark_mod
 
     const qint64 mtime = QFileInfo(wp_path).lastModified().toMSecsSinceEpoch();
     if (wp_path == cached_path && mtime == cached_mtime && screen_size == cached_size &&
-        dark_mode == cached_dark && !cached_blur.isNull()) {
+        dim == cached_dim && !cached_blur.isNull()) {
         return cached_blur;
     }
 
@@ -165,7 +166,7 @@ const QImage& blurred_wallpaper_for_size(const QSize& screen_size, bool dark_mod
     QImage cropped = cover.copy(cx, cy, screen_size.width(), screen_size.height())
                           .convertToFormat(QImage::Format_ARGB32_Premultiplied);
 
-    if (dark_mode) {
+    if (dim) {
         QPainter dp(&cropped);
         dp.fillRect(cropped.rect(), QColor(9, 11, 16, 158));  // 62% obsidian scrim matching WallpaperLayer
     }
@@ -190,7 +191,7 @@ const QImage& blurred_wallpaper_for_size(const QSize& screen_size, bool dark_mod
     cached_path = wp_path;
     cached_mtime = mtime;
     cached_size = screen_size;
-    cached_dark = dark_mode;
+    cached_dim = dim;
     return cached_blur;
 }
 
@@ -397,6 +398,14 @@ QVariantList FinnThemeBridge::avatarPresets() const {
         out.append(m);
     }
     return out;
+}
+
+bool FinnThemeBridge::dimWallpaperInDarkMode() const {
+    return FinnThemeManager::instance().dimWallpaperInDarkMode();
+}
+
+void FinnThemeBridge::setDimWallpaperInDarkMode(bool enabled) {
+    if (!FinnThemeManager::instance().setDimWallpaperInDarkMode(enabled)) emit changed();
 }
 
 QUrl FinnThemeBridge::wallpaperUrl() const {

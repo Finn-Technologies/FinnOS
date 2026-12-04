@@ -990,6 +990,11 @@ void CompositorServer::pollSettingsAndIdle() {
         dirty = true;
         backdrop_dirty = true;
     }
+    const bool dim_wallpaper = s.dark && s.dim_wallpaper_in_dark_mode;
+    if (dim_wallpaper_ != dim_wallpaper) {
+        dim_wallpaper_ = dim_wallpaper;
+        backdrop_dirty = true;
+    }
     const QString configured_wp = QString::fromStdString(s.wallpaper);
     if (configured_wp != configured_wallpaper_path_) {
         configured_wallpaper_path_ = configured_wp;
@@ -2002,7 +2007,7 @@ bool CompositorServer::reloadWallpaperQuarter() {
     const qint64 wp_mtime = wp.isEmpty() ? 0 : QFileInfo(wp).lastModified().toMSecsSinceEpoch();
     if (!wallpaper_quarter_.isNull() && wallpaper_output_size_ == out_sz &&
         wallpaper_path_cache_ == wp && wallpaper_mtime_cache_ == wp_mtime &&
-        wallpaper_dark_cache_ == dark_theme_) {
+        wallpaper_dark_cache_ == dark_theme_ && wallpaper_dim_cache_ == dim_wallpaper_) {
         return false;
     }
 
@@ -2018,7 +2023,7 @@ bool CompositorServer::reloadWallpaperQuarter() {
         const int oy = std::max(0, (scaled.height() - qsz.height()) / 2);
         qimg = scaled.copy(ox, oy, qsz.width(), qsz.height());
     }
-    if (dark_theme_) {
+    if (dim_wallpaper_) {
         QPainter dp(&qimg);
         dp.fillRect(qimg.rect(), QColor(9, 11, 16, 158));
     }
@@ -2036,6 +2041,7 @@ bool CompositorServer::reloadWallpaperQuarter() {
     wallpaper_path_cache_ = wp;
     wallpaper_mtime_cache_ = wp_mtime;
     wallpaper_dark_cache_ = dark_theme_;
+    wallpaper_dim_cache_ = dim_wallpaper_;
     return true;
 }
 

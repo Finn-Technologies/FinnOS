@@ -257,6 +257,7 @@ private:
 
     QString socket_path_;
     bool dark_theme_ = false;
+    bool dim_wallpaper_ = false;
     bool session_locked_ = false;
     int auto_lock_minutes_ = 5;
     std::string kb_layout_ = "us";
@@ -281,6 +282,7 @@ private:
     QString wallpaper_path_cache_;
     qint64 wallpaper_mtime_cache_ = 0;
     bool wallpaper_dark_cache_ = false;
+    bool wallpaper_dim_cache_ = false;
     QHash<std::uint64_t, QImage> surface_thumbs_;
     QHash<std::uint64_t, std::uint64_t> preview_thumb_saved_ms_;
     QSet<std::uint64_t> dirty_thumbs_;

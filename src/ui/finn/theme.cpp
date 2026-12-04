@@ -206,6 +206,7 @@ void FinnThemeManager::reload() {
         next_settings.accent == settings_.accent &&
         next_settings.avatar_color == settings_.avatar_color &&
         next_settings.wallpaper == settings_.wallpaper &&
+        next_settings.dim_wallpaper_in_dark_mode == settings_.dim_wallpaper_in_dark_mode &&
         next_settings.lock_wallpaper == settings_.lock_wallpaper &&
         next_settings.form_factor == settings_.form_factor &&
         next_settings.kb_layout == settings_.kb_layout &&
@@ -333,6 +334,13 @@ bool FinnThemeManager::setAvatarColor(const QString& color_id) {
     auto next = settings_;
     const QString cleaned = color_id.trimmed().toLower();
     next.avatar_color = cleaned.isEmpty() ? "blue" : cleaned.toStdString();
+    return saveUpdated(next);
+}
+
+bool FinnThemeManager::setDimWallpaperInDarkMode(bool enabled) {
+    if (dimWallpaperInDarkMode() == enabled) return true;
+    auto next = settings_;
+    next.dim_wallpaper_in_dark_mode = enabled;
     return saveUpdated(next);
 }
 

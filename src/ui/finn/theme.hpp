@@ -39,6 +39,7 @@ public:
 
     bool isDark() const { return tokens_.dark; }
     bool reducedMotion() const { return tokens_.reduced_motion; }
+    bool dimWallpaperInDarkMode() const { return settings_.dim_wallpaper_in_dark_mode; }
     QString wallpaperPath() const { return QString::fromStdString(settings_.wallpaper); }
     QString lockWallpaperPath() const { return QString::fromStdString(settings_.lock_wallpaper); }
     QString avatarColor() const { return QString::fromStdString(settings_.avatar_color); }
@@ -76,6 +77,7 @@ public:
     bool setLockOnSleep(bool enabled);
     bool setAccent(const QString& hex_or_empty);
     bool setAvatarColor(const QString& color_id);
+    bool setDimWallpaperInDarkMode(bool enabled);
     bool setWallpaper(const QString& path);
     bool setLockWallpaper(const QString& path);
     bool setFormFactor(const QString& form_factor);

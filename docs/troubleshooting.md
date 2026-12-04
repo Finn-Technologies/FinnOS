@@ -41,6 +41,10 @@ Check `/usr/share/fonts/OTF/FixelDisplay-Regular.otf` and `/usr/share/finn/icons
 
 Settings, Control Center, and CLI edits write `$HOME/.config/finn/settings` (`dark=1`, `accent=...`, `reduced_motion=1`, `high_contrast=1`). `FinnThemeManager`, `FinnThemeBridge`, and `libfinnplatformtheme` watch that file live; an exported `FINN_DARK` environment variable overrides the file.
 
+## Keep the desktop wallpaper bright in Dark Mode
+
+In **Settings → Appearance → Wallpaper**, turn off **Dim wallpaper in Dark Mode**. The preference applies to the desktop wallpaper and persists when you switch themes. The Lock Screen keeps its own dimming.
+
 ## Clicks do not reach apps behind the shell
 
 `finn-shell` runs as a fullscreen transparent Wayland overlay and applies `QWindow::setMask()` to pass clicks outside the dock and open popovers through to apps. Check `journalctl --user -u finn-shell -n 50` and `/run/finn/state/blur-rects.tsv`.

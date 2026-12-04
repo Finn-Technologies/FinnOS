@@ -1056,6 +1056,37 @@ FinnApplicationWindow {
                         font.weight: Font.DemiBold
                     }
 
+                    FinnSquircle {
+                        width: parent.width
+                        height: 36
+                        radius: 10
+                        color: win.groupBg
+                        borderColor: win.groupBorder
+                        borderWidth: 0.5
+                        specularRim: false
+
+                        Text {
+                            id: dimWallpaperLabel
+                            x: 14
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "Dim wallpaper in Dark Mode"
+                            color: FinnTheme.ink
+                            font.family: FinnTheme.fontFamily
+                            font.pixelSize: 12
+                        }
+
+                        FinnToggle {
+                            anchors.right: parent.right
+                            anchors.rightMargin: 10
+                            anchors.verticalCenter: parent.verticalCenter
+                            Accessible.role: Accessible.CheckBox
+                            Accessible.name: dimWallpaperLabel.text
+                            Accessible.checked: checked
+                            Binding on checked { value: FinnTheme.dimWallpaperInDarkMode }
+                            onToggled: (v) => FinnTheme.dimWallpaperInDarkMode = v
+                        }
+                    }
+
                     // macOS Wallpaper top hero: clean 16:10 live preview on left + grouped controls on right
                     Row {
                         width: parent.width
@@ -1085,7 +1116,9 @@ FinnApplicationWindow {
 
                             Rectangle {
                                 anchors.fill: parent
-                                color: FinnTheme.dark ? FinnTheme.withAlpha("#090B10", 0.45) : "transparent"
+                                color: FinnTheme.dark && (appearanceCol.previewTarget === "lock"
+                                    || FinnTheme.dimWallpaperInDarkMode)
+                                    ? FinnTheme.withAlpha("#090B10", 0.45) : "transparent"
                             }
                         }
 
