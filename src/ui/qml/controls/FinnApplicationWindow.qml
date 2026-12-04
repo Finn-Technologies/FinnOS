@@ -154,7 +154,7 @@ Window {
                     width: parent.width
                     height: root.isTv ? 44 : (root.isMobile ? 40 : 30)
                     fontSize: root.isTv ? 16 : 12
-                    placeholderText: "Search anything"
+                    placeholderText: qsTranslate("FinnOS", "Search anything")
                     onTextEdited: (t) => root.sidebarSearchText = t
                 }
 

@@ -1,8 +1,16 @@
 #include "ui/qml/finn_qml_app.hpp"
 
 #include "ui/finn/tokens.hpp"
+#include "system/sys_files.hpp"
+#include "common/paths.hpp"
 
 #include <QDir>
+#include <QFile>
+#include <QFileSystemWatcher>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLocale>
+#include <QTranslator>
 #include <QFileInfo>
 #include <QFont>
 #include <QFontDatabase>
@@ -15,6 +23,32 @@
 #include <cstring>
 
 namespace finn::ui::qml {
+
+namespace {
+
+class FinnDesktopTranslator final : public QTranslator {
+public:
+    FinnDesktopTranslator(const QString& language, QObject* parent) : QTranslator(parent) {
+        QFile catalog(QStringLiteral(":/finn/translations/i18n/%1.json").arg(language));
+        if (catalog.open(QIODevice::ReadOnly)) {
+            messages_ = QJsonDocument::fromJson(catalog.readAll()).object();
+        }
+    }
+
+    bool isEmpty() const override { return messages_.isEmpty(); }
+
+    QString translate(const char* context, const char* source,
+                      const char* disambiguation, int n) const override {
+        if (!context || !source || std::strcmp(context, "FinnOS") != 0 ||
+            (disambiguation && *disambiguation) || n >= 0) return {};
+        return messages_.value(QString::fromUtf8(source)).toString();
+    }
+
+private:
+    QJsonObject messages_;
+};
+
+}  // namespace
 
 LaunchOptions FinnQmlApp::parseArgs(int argc, char** argv) {
     LaunchOptions opt;
@@ -83,7 +117,7 @@ FinnQmlApp::FinnQmlApp(int& argc, char** argv,
       app_id_(app_id),
       version_(version) {
     QGuiApplication::setApplicationName(app_id);
-    QGuiApplication::setApplicationDisplayName(display_name);
+    watchDesktopLocale(display_name);
     QGuiApplication::setApplicationVersion(version);
     QGuiApplication::setOrganizationName(QStringLiteral("FinnOS"));
     QGuiApplication::setDesktopFileName(app_id);
@@ -122,6 +156,63 @@ FinnQmlApp::FinnQmlApp(int& argc, char** argv,
     engine_.rootContext()->setContextProperty(QStringLiteral("FinnLaunchHeight"), options_.height);
     engine_.rootContext()->setContextProperty(QStringLiteral("FinnLaunchOpenPanel"), options_.open_panel);
     engine_.rootContext()->setContextProperty(QStringLiteral("FinnLaunchLocked"), options_.lock_on_start);
+}
+
+void FinnQmlApp::watchDesktopLocale(const QString& display_name) {
+    const QStringList paths = {
+        QDir::home().filePath(QString::fromLatin1(finn::kUserLocaleRel)),
+        QStringLiteral("/etc/locale.conf"),
+    };
+    auto* watcher = new QFileSystemWatcher(&app_);
+    auto* timer = new QTimer(&app_);
+    timer->setSingleShot(true);
+    timer->setInterval(60);
+
+    auto refresh = [this, watcher, paths, display_name, previous = QString(),
+                    translator = static_cast<FinnDesktopTranslator*>(nullptr)]() mutable {
+        QStringList files;
+        QStringList directories;
+        for (const QString& path : paths) {
+            if (QFileInfo::exists(path)) files.append(path);
+            QDir parent = QFileInfo(path).absoluteDir();
+            while (!parent.exists() && parent.cdUp()) {}
+            if (parent.exists() && !directories.contains(parent.absolutePath())) {
+                directories.append(parent.absolutePath());
+            }
+        }
+        for (const QString& path : watcher->directories()) {
+            if (!directories.contains(path)) watcher->removePath(path);
+        }
+        for (const QString& path : directories) {
+            if (!watcher->directories().contains(path)) watcher->addPath(path);
+        }
+        // A settings save can atomically replace the watched file.
+        for (const QString& path : files) {
+            if (!watcher->files().contains(path)) watcher->addPath(path);
+        }
+
+        const QString preference = QString::fromStdString(finn::sys::configured_locale());
+        if (previous == preference && !previous.isNull()) return;
+        previous = preference.isNull() ? QStringLiteral("") : preference;
+        const QLocale locale = preference.isEmpty()
+            ? QLocale::system() : QLocale(preference.section(QLatin1Char('.'), 0, 0));
+        QLocale::setDefault(locale);
+
+        if (translator) {
+            app_.removeTranslator(translator);
+            delete translator;
+        }
+        translator = new FinnDesktopTranslator(locale.name().section(QLatin1Char('_'), 0, 0), &app_);
+        if (!translator->isEmpty()) app_.installTranslator(translator);
+        QGuiApplication::setApplicationDisplayName(
+            QCoreApplication::translate("FinnOS", display_name.toUtf8().constData()));
+        engine_.setUiLanguage(locale.bcp47Name());
+        engine_.retranslate();
+    };
+    refresh();
+    QObject::connect(timer, &QTimer::timeout, &app_, std::move(refresh));
+    QObject::connect(watcher, &QFileSystemWatcher::fileChanged, timer, [timer] { timer->start(); });
+    QObject::connect(watcher, &QFileSystemWatcher::directoryChanged, timer, [timer] { timer->start(); });
 }
 
 void FinnQmlApp::setContextProperty(const QString& name, QObject* obj) {

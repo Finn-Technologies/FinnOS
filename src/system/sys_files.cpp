@@ -172,6 +172,35 @@ struct CalcParser {
 
 }  // namespace
 
+std::string read_locale_preference(const std::string& path) {
+    std::ifstream file(path);
+    for (std::string line; std::getline(file, line);) {
+        line = trim(line);
+        if (!line.starts_with("LANG=")) continue;
+        std::string locale = trim(std::string_view(line).substr(5));
+        if (locale.size() >= 2 && ((locale.front() == '\"' && locale.back() == '\"') ||
+                                   (locale.front() == '\'' && locale.back() == '\''))) {
+            locale = locale.substr(1, locale.size() - 2);
+        }
+        if (!locale.empty() && locale.find_first_not_of(
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.@-") == std::string::npos) {
+            return locale;
+        }
+    }
+    return {};
+}
+
+std::string configured_locale() {
+    if (const char* home = std::getenv("HOME"); home && *home) {
+        auto locale = read_locale_preference(std::string(home) + "/" + kUserLocaleRel);
+        if (!locale.empty()) return locale;
+    }
+    auto locale = read_locale_preference("/etc/locale.conf");
+    if (!locale.empty()) return locale;
+    if (const char* lang = std::getenv("LANG"); lang && *lang) return lang;
+    return {};
+}
+
 std::string user_settings_path() {
     if (const char* override_path = std::getenv("FINN_SETTINGS_PATH");
         override_path && *override_path) {

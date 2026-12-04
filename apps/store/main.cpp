@@ -41,6 +41,8 @@ int main(int argc, char** argv) {
     if (!initial_tab.isEmpty()) ctrl->setActiveTab(initial_tab);
     if (!initial_search.isEmpty()) ctrl->setSearchQuery(initial_search);
     if (!install_path.isEmpty()) ctrl->inspectLocalPackage(install_path);
+    QObject::connect(&app.engine(), &QQmlEngine::uiLanguageChanged,
+                     ctrl, &finn::apps::StoreController::refreshLanguage);
     app.setContextProperty(QStringLiteral("StoreCtrl"), ctrl);
 
     if (!app.load(QUrl(QStringLiteral("qrc:/qt/qml/FinnStore/StoreApp.qml")))) {

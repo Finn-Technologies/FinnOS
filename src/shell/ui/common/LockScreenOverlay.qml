@@ -184,7 +184,7 @@ Item {
                 anchors.left: parent.left
                 anchors.leftMargin: 12
                 anchors.verticalCenter: parent.verticalCenter
-                text: ShellCorona.verifyingUnlock ? "Checking…" : "Enter password"
+                text: ShellCorona.verifyingUnlock ? qsTranslate("FinnOS", "Checking…") : qsTranslate("FinnOS", "Enter password")
                 color: FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.85) : "#000000"
                 font.family: FinnTheme.fontFamily
                 font.pixelSize: root.isTv ? 18 : 14

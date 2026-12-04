@@ -369,7 +369,7 @@ Row {
                                         anchors.left: parent.left
                                         anchors.leftMargin: 8
                                         anchors.verticalCenter: parent.verticalCenter
-                                        text: tileWrap.hasWindows ? "New Window" : "Open"
+                                        text: tileWrap.hasWindows ? qsTranslate("FinnOS", "New Window") : qsTranslate("FinnOS", "Open")
                                         color: FinnTheme.ink
                                         font.family: FinnTheme.fontFamily
                                         font.pixelSize: 12
@@ -400,7 +400,7 @@ Row {
                                         anchors.left: parent.left
                                         anchors.leftMargin: 8
                                         anchors.verticalCenter: parent.verticalCenter
-                                        text: tileWrap.isPinned ? "Unpin from Dock" : "Pin to Dock"
+                                        text: tileWrap.isPinned ? qsTranslate("FinnOS", "Unpin from Dock") : qsTranslate("FinnOS", "Pin to Dock")
                                         color: FinnTheme.ink
                                         font.family: FinnTheme.fontFamily
                                         font.pixelSize: 12
@@ -432,7 +432,7 @@ Row {
                                         anchors.left: parent.left
                                         anchors.leftMargin: 8
                                         anchors.verticalCenter: parent.verticalCenter
-                                        text: "Move Left"
+                                        text: qsTranslate("FinnOS", "Move Left")
                                         color: FinnTheme.ink
                                         font.family: FinnTheme.fontFamily
                                         font.pixelSize: 12
@@ -464,7 +464,7 @@ Row {
                                         anchors.left: parent.left
                                         anchors.leftMargin: 8
                                         anchors.verticalCenter: parent.verticalCenter
-                                        text: "Move Right"
+                                        text: qsTranslate("FinnOS", "Move Right")
                                         color: FinnTheme.ink
                                         font.family: FinnTheme.fontFamily
                                         font.pixelSize: 12
@@ -496,7 +496,7 @@ Row {
                                         anchors.left: parent.left
                                         anchors.leftMargin: 8
                                         anchors.verticalCenter: parent.verticalCenter
-                                        text: tileWrap.winCount > 1 ? "Close All Windows" : "Close Window"
+                                        text: tileWrap.winCount > 1 ? qsTranslate("FinnOS", "Close All Windows") : qsTranslate("FinnOS", "Close Window")
                                         color: closeCtxMa.containsMouse ? "#FFFFFF" : FinnTheme.danger
                                         font.family: FinnTheme.fontFamily
                                         font.pixelSize: 12

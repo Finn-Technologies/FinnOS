@@ -8,14 +8,14 @@ FinnApplicationWindow {
     id: win
     width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 940
     height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 590
-    appTitle: "Monitor"
-    pageTitle: activeNavId === "overview" ? "System Overview" : "Running Processes"
+    appTitle: qsTranslate("FinnOS", "Monitor")
+    pageTitle: activeNavId === "overview" ? qsTranslate("FinnOS", "System Overview") : qsTranslate("FinnOS", "Running Processes")
     activeNavId: "overview"
     mobileDetailOpen: true
 
     navItems: [
-        { id: "overview", label: "Overview", icon: "activity", badgeColor: "#0D9488", section: "monitor" },
-        { id: "processes", label: "Processes", icon: "cpu", badgeColor: "#007BFF", section: "monitor" }
+        { id: "overview", label: qsTranslate("FinnOS", "Overview"), icon: "activity", badgeColor: "#0D9488", section: "monitor" },
+        { id: "processes", label: qsTranslate("FinnOS", "Processes"), icon: "cpu", badgeColor: "#007BFF", section: "monitor" }
     ]
 
     onSidebarSearchTextChanged: MonitorCtrl.filterText = sidebarSearchText
@@ -54,28 +54,28 @@ FinnApplicationWindow {
 
             FinnStatCard {
                 width: parent.cardW
-                label: "CPU Usage"
+                label: qsTranslate("FinnOS", "CPU Usage")
                 primaryValue: Math.round(MonitorCtrl.cpuPercent) + "%"
                 secondaryValue: "Live kernel load"
                 iconName: "cpu"
             }
             FinnStatCard {
                 width: parent.cardW
-                label: "Memory"
+                label: qsTranslate("FinnOS", "Memory")
                 primaryValue: MonitorCtrl.memoryUsedText
                 secondaryValue: "of " + MonitorCtrl.memoryTotalText + " (" + Math.round(MonitorCtrl.memoryPercent) + "%)"
                 iconName: "hard-drive"
             }
             FinnStatCard {
                 width: parent.cardW
-                label: "Load Average"
+                label: qsTranslate("FinnOS", "Load Average")
                 primaryValue: MonitorCtrl.loadAverageText
                 secondaryValue: "1m / 5m / 15m"
                 iconName: "activity"
             }
             FinnStatCard {
                 width: parent.cardW
-                label: "Uptime"
+                label: qsTranslate("FinnOS", "Uptime")
                 primaryValue: MonitorCtrl.uptimeText
                 secondaryValue: MonitorCtrl.processCount + " active tasks"
                 iconName: "power"
@@ -97,7 +97,7 @@ FinnApplicationWindow {
                     width: parent.width
 
                     Text {
-                        text: "CPU History"
+                        text: qsTranslate("FinnOS", "CPU History")
                         color: FinnTheme.mute
                         font.family: FinnTheme.fontFamily
                         font.pixelSize: 12
@@ -144,7 +144,7 @@ FinnApplicationWindow {
                     anchors.leftMargin: 8
 
                     Text {
-                        text: "Top Processes"
+                        text: qsTranslate("FinnOS", "Top Processes")
                         color: FinnTheme.mute
                         font.family: FinnTheme.fontFamily
                         font.pixelSize: 11
@@ -167,7 +167,7 @@ FinnApplicationWindow {
                         horizontalAlignment: Text.AlignRight
                     }
                     Text {
-                        text: "Memory"
+                        text: qsTranslate("FinnOS", "Memory")
                         color: FinnTheme.mute
                         font.family: FinnTheme.fontFamily
                         font.pixelSize: 11
@@ -254,11 +254,11 @@ FinnApplicationWindow {
                 height: 24
                 spacing: 8
 
-                Text { text: "Process"; color: FinnTheme.mute; font.family: FinnTheme.fontFamily; font.pixelSize: 11; font.weight: Font.Medium; width: parent.width - 266; leftPadding: 8 }
+                Text { text: qsTranslate("FinnOS", "Process"); color: FinnTheme.mute; font.family: FinnTheme.fontFamily; font.pixelSize: 11; font.weight: Font.Medium; width: parent.width - 266; leftPadding: 8 }
                 Text { text: "PID"; color: FinnTheme.mute; font.family: FinnTheme.fontFamily; font.pixelSize: 11; width: 60 }
                 Text { text: "CPU"; color: FinnTheme.mute; font.family: FinnTheme.fontFamily; font.pixelSize: 11; width: 48; horizontalAlignment: Text.AlignRight }
                 Text { text: "RAM"; color: FinnTheme.mute; font.family: FinnTheme.fontFamily; font.pixelSize: 11; width: 64; horizontalAlignment: Text.AlignRight }
-                Text { text: "Action"; color: FinnTheme.mute; font.family: FinnTheme.fontFamily; font.pixelSize: 11; width: 62; horizontalAlignment: Text.AlignRight }
+                Text { text: qsTranslate("FinnOS", "Action"); color: FinnTheme.mute; font.family: FinnTheme.fontFamily; font.pixelSize: 11; width: 62; horizontalAlignment: Text.AlignRight }
             }
 
             FinnDivider { width: parent.width }
@@ -331,7 +331,7 @@ FinnApplicationWindow {
                             anchors.verticalCenter: parent.verticalCenter
                         }
                         FinnButton {
-                            text: "End"
+                            text: qsTranslate("FinnOS", "End")
                             variant: "danger"
                             implicitHeight: 24
                             anchors.verticalCenter: parent.verticalCenter

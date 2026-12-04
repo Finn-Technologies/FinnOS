@@ -37,7 +37,7 @@ Item {
             spacing: 12
 
             Text {
-                text: "Open Windows"
+                text: qsTranslate("FinnOS", "Open Windows")
                 color: FinnTheme.ink
                 font.family: FinnTheme.fontFamily
                 font.pixelSize: 15
@@ -48,8 +48,8 @@ Item {
                 width: parent.width
                 height: 220
                 iconName: "view-open-windows"
-                headline: "No open windows"
-                description: "Launch an app from the dock or Home menu"
+                headline: qsTranslate("FinnOS", "No open windows")
+                description: qsTranslate("FinnOS", "Launch an app from the dock or Home menu")
                 actionText: "Open Home"
                 onActionClicked: ShellCorona.openPanel("home")
             }
@@ -102,7 +102,7 @@ Item {
                                         width: parent.width
                                     }
                                     Text {
-                                        text: modelData.minimized ? "Minimized" : (modelData.activated ? "Active" : "Background")
+                                        text: modelData.minimized ? qsTranslate("FinnOS", "Minimized") : (modelData.activated ? qsTranslate("FinnOS", "Active") : qsTranslate("FinnOS", "Background"))
                                         color: FinnTheme.dim
                                         font.family: FinnTheme.fontFamily
                                         font.pixelSize: 11

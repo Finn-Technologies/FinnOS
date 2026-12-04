@@ -8,8 +8,8 @@ FinnApplicationWindow {
     id: win
     width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 940
     height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 590
-    appTitle: "Notes"
-    pageTitle: NotesCtrl.activeTitle.length > 0 ? (NotesCtrl.activeTitle + (NotesCtrl.dirty ? " •" : "")) : "Untitled Note"
+    appTitle: qsTranslate("FinnOS", "Notes")
+    pageTitle: NotesCtrl.activeTitle.length > 0 ? (NotesCtrl.activeTitle + (NotesCtrl.dirty ? " •" : "")) : qsTranslate("FinnOS", "Untitled Note")
     navItems: NotesCtrl.notesList
     activeNavId: NotesCtrl.activeId
     mobileDetailOpen: true
@@ -63,8 +63,8 @@ FinnApplicationWindow {
 
                 Repeater {
                     model: [
-                        { label: "Edit", isPrev: false },
-                        { label: "Preview", isPrev: true }
+                        { label: qsTranslate("FinnOS", "Edit"), isPrev: false },
+                        { label: qsTranslate("FinnOS", "Preview"), isPrev: true }
                     ]
                     delegate: FinnSquircle {
                         width: (parent.width - 2) / 2
@@ -93,24 +93,24 @@ FinnApplicationWindow {
             }
         },
         FinnButton {
-            text: win.codeMode ? "Prose" : "Code"
+            text: win.codeMode ? qsTranslate("FinnOS", "Prose") : qsTranslate("FinnOS", "Code")
             implicitHeight: 28
             onClicked: win.codeMode = !win.codeMode
         },
         FinnButton {
-            text: "Find"
+            text: qsTranslate("FinnOS", "Find")
             implicitHeight: 28
             variant: win.showFindBar ? "primary" : "secondary"
             onClicked: win.showFindBar = !win.showFindBar
         },
         FinnButton {
-            text: "New"
+            text: qsTranslate("FinnOS", "New")
             iconName: "plus"
             implicitHeight: 28
             onClicked: NotesCtrl.createNote()
         },
         FinnButton {
-            text: "Save"
+            text: qsTranslate("FinnOS", "Save")
             iconName: "save"
             variant: NotesCtrl.dirty ? "primary" : "secondary"
             implicitHeight: 28
@@ -152,7 +152,7 @@ FinnApplicationWindow {
 
                     Text {
                         visible: findInput.text.length === 0
-                        text: "Find"
+                        text: qsTranslate("FinnOS", "Find")
                         color: FinnTheme.mute
                         font: findInput.font
                         anchors.verticalCenter: parent.verticalCenter
@@ -175,7 +175,7 @@ FinnApplicationWindow {
 
                     Text {
                         visible: replaceInput.text.length === 0
-                        text: "Replace"
+                        text: qsTranslate("FinnOS", "Replace")
                         color: FinnTheme.mute
                         font: replaceInput.font
                         anchors.verticalCenter: parent.verticalCenter
@@ -192,7 +192,7 @@ FinnApplicationWindow {
                 }
 
                 FinnButton {
-                    text: "Replace All"
+                    text: qsTranslate("FinnOS", "Replace All")
                     implicitHeight: 24
                     anchors.verticalCenter: parent.verticalCenter
                     enabled: win.matchCount() > 0
@@ -308,7 +308,7 @@ FinnApplicationWindow {
             FinnButton {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                text: "Delete"
+                text: qsTranslate("FinnOS", "Delete")
                 variant: "ghost"
                 implicitHeight: 22
                 onClicked: NotesCtrl.deleteActive()

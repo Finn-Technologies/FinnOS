@@ -7,7 +7,7 @@ import FinnUI 1.0
 Item {
     id: root
     property alias text: input.text
-    property string placeholderText: "Search"
+    property string placeholderText: qsTranslate("FinnOS", "Search")
     property int fontSize: 12
     property bool glassStyle: true
     property bool backdropBlur: false

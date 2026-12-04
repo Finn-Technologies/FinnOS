@@ -14,7 +14,7 @@ Window {
     visibility: ShellCorona.waylandSession ? Window.FullScreen : Window.Windowed
     color: ShellCorona.waylandSession ? "transparent" : (FinnTheme.dark ? "#0B0E14" : "#E8EEF7")
     flags: Qt.Window | Qt.FramelessWindowHint
-    title: "FinnOS System UI"
+    title: qsTranslate("FinnOS", "FinnOS System UI")
 
     readonly property string formFactor: (FinnTheme.formFactorSetting === "tablet" || FinnTheme.formFactorSetting === "mobile" || FinnTheme.formFactorSetting === "tv")
         ? FinnTheme.formFactorSetting

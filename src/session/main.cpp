@@ -800,6 +800,11 @@ bool spawn_argv(const std::vector<std::string>& argv,
     sandbox.wayland_display = finn::kWaylandPath;
     sandbox.xdisplay = read_xdisplay();
     auto launch_env = finn::compat::build_linux_launch_env(sandbox);
+    const auto locale = finn::sys::configured_locale();
+    if (!locale.empty()) {
+        launch_env.overrides.emplace_back("LANG", locale);
+        launch_env.overrides.emplace_back("LC_ALL", locale);
+    }
     // Ensure Flatpak/GTK/Qt portal apps (e.g. Google Chrome) always have a valid
     // user session D-Bus address when finn-session runs as a systemd service.
     if (!std::getenv("DBUS_SESSION_BUS_ADDRESS")) {
@@ -846,6 +851,10 @@ bool spawn_argv(const std::vector<std::string>& argv,
             "--filesystem=xdg-config/finn:ro",
             "--filesystem=xdg-data/themes:ro",
         };
+        if (!locale.empty()) {
+            fp_flags.push_back("--env=LANG=" + locale);
+            fp_flags.push_back("--env=LC_ALL=" + locale);
+        }
         // Detect Qt/KDE and Chromium/Electron Flatpak runtimes generically via
         // Flatpak metadata so all Qt Flatpaks get FinnOS's QSS stylesheet and
         // all Chromium/Chrome/Electron Flatpaks launch natively on Wayland at

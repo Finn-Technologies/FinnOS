@@ -41,6 +41,7 @@ inline constexpr const char* kSessionDirectory = "finn";
 inline constexpr const char* kSessionSocket = "session.sock";
 
 inline constexpr const char* kUserSettingsRel = ".config/finn/settings";
+inline constexpr const char* kUserLocaleRel = ".config/finn/locale.conf";
 inline constexpr const char* kUserWallpapersRel = ".local/share/finn/wallpapers";
 inline constexpr const char* kUserAppsRel = ".local/share/finn/apps";
 inline constexpr const char* kUserWindowsConfRel = ".local/share/finn/windows.conf";

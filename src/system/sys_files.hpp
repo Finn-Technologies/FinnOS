@@ -84,6 +84,8 @@ struct ProcessInfo {
 
 // Settings helpers
 std::string user_settings_path();
+std::string read_locale_preference(const std::string& path);
+std::string configured_locale();
 std::string primary_user_settings_path();
 SettingsData parse_settings(std::string_view text);
 std::string serialize_settings(const SettingsData& data);

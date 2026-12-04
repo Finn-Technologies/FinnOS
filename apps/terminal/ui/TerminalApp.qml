@@ -9,7 +9,7 @@ FinnApplicationWindow {
     id: win
     width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 880
     height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 540
-    appTitle: "Terminal"
+    appTitle: qsTranslate("FinnOS", "Terminal")
     pageTitle: ""
     navItems: []
     showSidebarSearch: false
@@ -23,7 +23,7 @@ FinnApplicationWindow {
 
     ListModel {
         id: tabsModel
-        ListElement { tabId: 1; label: "Shell 1" }
+        ListElement { tabId: 1; label: qsTranslate("FinnOS", "Shell 1") }
     }
 
     function addTab() {
@@ -198,7 +198,7 @@ FinnApplicationWindow {
                     Text {
                         id: splitLbl
                         anchors.centerIn: parent
-                        text: win.splitView ? "Unsplit" : "Split"
+                        text: win.splitView ? qsTranslate("FinnOS", "Unsplit") : qsTranslate("FinnOS", "Split")
                         color: win.splitView ? FinnTheme.on : "#94A3B8"
                         font.family: FinnTheme.fontFamily
                         font.pixelSize: 11
@@ -269,7 +269,7 @@ FinnApplicationWindow {
                     Text {
                         id: clearLbl
                         anchors.centerIn: parent
-                        text: "Clear"
+                        text: qsTranslate("FinnOS", "Clear")
                         color: clearMa.containsMouse ? "#F8FAFC" : "#94A3B8"
                         font.family: FinnTheme.fontFamily
                         font.pixelSize: 11

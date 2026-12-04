@@ -7,15 +7,15 @@ FinnApplicationWindow {
     id: win
     width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 680
     height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 540
-    appTitle: "Calculator"
-    pageTitle: activeNavId === "scientific" ? "Scientific" : (activeNavId === "history" ? "History" : "Standard")
+    appTitle: qsTranslate("FinnOS", "Calculator")
+    pageTitle: activeNavId === "scientific" ? qsTranslate("FinnOS", "Scientific") : (activeNavId === "history" ? qsTranslate("FinnOS", "History") : qsTranslate("FinnOS", "Standard"))
     activeNavId: "standard"
     showSidebarSearch: false
 
     navItems: [
-        { id: "standard", label: "Standard", icon: "grid", badgeColor: "#007BFF", section: "mode" },
-        { id: "scientific", label: "Scientific", icon: "code-01", badgeColor: "#7C3AED", section: "mode" },
-        { id: "history", label: "History", icon: "activity", badgeColor: "#F59E0B", section: "tape" }
+        { id: "standard", label: qsTranslate("FinnOS", "Standard"), icon: "grid", badgeColor: "#007BFF", section: "mode" },
+        { id: "scientific", label: qsTranslate("FinnOS", "Scientific"), icon: "code-01", badgeColor: "#7C3AED", section: "mode" },
+        { id: "history", label: qsTranslate("FinnOS", "History"), icon: "activity", badgeColor: "#F59E0B", section: "tape" }
     ]
 
     property string display: "0"
@@ -278,8 +278,8 @@ FinnApplicationWindow {
             visible: win.historyList.length === 0
             anchors.fill: parent
             iconName: "activity"
-            headline: "No calculations yet"
-            description: "Completed expressions will appear here"
+            headline: qsTranslate("FinnOS", "No calculations yet")
+            description: qsTranslate("FinnOS", "Completed expressions will appear here")
         }
     }
 }

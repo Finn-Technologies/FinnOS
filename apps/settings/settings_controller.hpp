@@ -27,13 +27,13 @@ class SettingsController : public QObject {
     Q_PROPERTY(QString kernelVersion READ kernelVersion CONSTANT)
     Q_PROPERTY(QString architecture READ architecture CONSTANT)
     Q_PROPERTY(QString processorPrimary READ processorPrimary CONSTANT)
-    Q_PROPERTY(QString processorSuffix READ processorSuffix CONSTANT)
-    Q_PROPERTY(QString graphicsPrimary READ graphicsPrimary CONSTANT)
-    Q_PROPERTY(QString graphicsSuffix READ graphicsSuffix CONSTANT)
-    Q_PROPERTY(QString memoryPrimary READ memoryPrimary CONSTANT)
-    Q_PROPERTY(QString memorySuffix READ memorySuffix CONSTANT)
-    Q_PROPERTY(QString storagePrimary READ storagePrimary CONSTANT)
-    Q_PROPERTY(QString storageSuffix READ storageSuffix CONSTANT)
+    Q_PROPERTY(QString processorSuffix READ processorSuffix NOTIFY localeDetailsChanged)
+    Q_PROPERTY(QString graphicsPrimary READ graphicsPrimary NOTIFY localeDetailsChanged)
+    Q_PROPERTY(QString graphicsSuffix READ graphicsSuffix NOTIFY localeDetailsChanged)
+    Q_PROPERTY(QString memoryPrimary READ memoryPrimary NOTIFY localeDetailsChanged)
+    Q_PROPERTY(QString memorySuffix READ memorySuffix NOTIFY localeDetailsChanged)
+    Q_PROPERTY(QString storagePrimary READ storagePrimary NOTIFY localeDetailsChanged)
+    Q_PROPERTY(QString storageSuffix READ storageSuffix NOTIFY localeDetailsChanged)
     Q_PROPERTY(QString displaySummary READ displaySummary NOTIFY displayChanged)
     Q_PROPERTY(QString currentResolution READ currentResolution NOTIFY displayChanged)
     Q_PROPERTY(QStringList availableResolutions READ availableResolutions NOTIFY displayChanged)
@@ -52,6 +52,7 @@ class SettingsController : public QObject {
 
     Q_PROPERTY(bool wifiAvailable READ wifiAvailable NOTIFY hardwareChanged)
     Q_PROPERTY(bool wifiEnabled READ wifiEnabled NOTIFY hardwareChanged)
+    Q_PROPERTY(bool wifiConnected READ wifiConnected NOTIFY hardwareChanged)
     Q_PROPERTY(QString wifiSsid READ wifiSsid NOTIFY hardwareChanged)
     Q_PROPERTY(QVariantList wifiNetworks READ wifiNetworks NOTIFY hardwareChanged)
 
@@ -169,6 +170,7 @@ public:
 
     bool wifiAvailable() const { return services_.network().wifi_hardware; }
     bool wifiEnabled() const { return services_.network().wifi_enabled; }
+    bool wifiConnected() const { return wifiEnabled() && !services_.network().active_wifi_ssid.isEmpty(); }
     QString wifiSsid() const;
     QVariantList wifiNetworks() const;
 
@@ -196,12 +198,8 @@ public:
     bool batteryCharging() const { return services_.battery().charging; }
     bool batteryDischarging() const { return services_.battery().discharging; }
     bool acOnline() const { return services_.battery().ac_online; }
-    QString batteryState() const {
-        return QString::fromStdString(services_.battery().state);
-    }
-    QString batteryText() const {
-        return QString::fromStdString(services_.battery().status_text);
-    }
+    QString batteryState() const;
+    QString batteryText() const;
     QString batteryIcon() const;
     QString networkIcon() const;
 
@@ -307,7 +305,10 @@ public:
     Q_INVOKABLE void setKeyboardLayout(const QString& layout, const QString& variant = QString());
     Q_INVOKABLE void copySystemSummary();
 
+    void refreshLanguage();
+
 signals:
+    void localeDetailsChanged();
     void hardwareChanged();
     void displayChanged();
     void soundChanged();

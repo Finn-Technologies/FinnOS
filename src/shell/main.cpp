@@ -66,6 +66,8 @@ int main(int argc, char** argv) {
             QStringLiteral("Design notes synced locally."), 0);
     }
 
+    QObject::connect(&app.engine(), &QQmlEngine::uiLanguageChanged, corona,
+                     [corona] { corona->refreshLanguage(); });
     app.setContextProperty(QStringLiteral("ShellCorona"), corona);
     app.setContextProperty(QStringLiteral("ShellApps"), corona->appModel());
     app.setContextProperty(QStringLiteral("ShellNotifications"), corona->notificationModel());
