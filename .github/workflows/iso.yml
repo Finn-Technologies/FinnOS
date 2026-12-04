@@ -436,7 +436,7 @@ jobs:
           echo "checking the ARM64 EFI image: $efi"
           mdir -i "$efi" ::/EFI/BOOT
           mdir -i "$efi" -b ::/loader/entries
-          mdir -i "$efi" ::/EFI/BOOT | grep -qi 'BOOTAA64\.EFI' || {
+          mdir -i "$efi" ::/EFI/BOOT | grep -qiE 'BOOTAA64[ .]EFI' || {
             echo "BOOTAA64.EFI is missing from the ARM64 EFI image" >&2
             exit 1
           }
