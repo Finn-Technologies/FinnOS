@@ -61,6 +61,117 @@ std::string_view tri_name(TriState state) {
 
 }  // namespace
 
+std::span<const KeyboardChoice> keyboard_choices() noexcept {
+    static constexpr KeyboardChoice choices[] = {
+    {"English (US)", "us", ""},
+    {"English (UK)", "gb", ""},
+    {"English (US International)", "us", "intl"},
+    {"English (Dvorak)", "us", "dvorak"},
+    {"English (Colemak)", "us", "colemak"},
+    {"German (QWERTZ)", "de", ""},
+    {"French (AZERTY)", "fr", ""},
+    {"Spanish", "es", ""},
+    {"Latin American", "latam", ""},
+    {"Italian", "it", ""},
+    {"Portuguese (Portugal)", "pt", ""},
+    {"Portuguese (Brazil ABNT2)", "br", ""},
+    {"Dutch", "nl", ""},
+    {"Swedish", "se", ""},
+    {"Norwegian", "no", ""},
+    {"Danish", "dk", ""},
+    {"Finnish", "fi", ""},
+    {"Swiss German", "ch", ""},
+    {"Swiss French", "ch", "fr"},
+    {"Polish", "pl", ""},
+    {"Czech", "cz", ""},
+    {"Turkish", "tr", ""},
+    {"Ukrainian", "ua", ""},
+    {"Russian", "ru", ""},
+    {"Japanese", "jp", ""},
+    {"Korean", "kr", ""},
+    {"French (Canada)", "ca", ""},
+    {"Canadian Multilingual", "ca", "multix"},
+            {"Greek", "gr", ""},
+    {"Slovak", "sk", ""},
+    {"Hungarian", "hu", ""},
+    {"Romanian", "ro", ""},
+    {"Bulgarian", "bg", ""},
+    {"Croatian", "hr", ""},
+    {"Serbian", "rs", ""},
+    {"Slovenian", "si", ""},
+    {"Estonian", "ee", ""},
+    {"Latvian", "lv", ""},
+    {"Lithuanian", "lt", ""},
+    {"Icelandic", "is", ""},
+    {"Irish", "ie", ""},
+    {"Hebrew", "il", ""},
+    {"Persian", "ir", ""},
+    {"Urdu", "pk", ""},
+    {"Bangla", "bd", ""},
+    {"Vietnamese", "vn", ""},
+    {"Thai", "th", ""},
+    {"Indonesian", "id", ""},
+    {"Filipino", "ph", ""},
+    {"Chinese", "cn", ""},
+    {"Taiwanese", "tw", ""},
+    {"Arabic", "ara", ""},
+    {"Amharic", "et", ""},
+    {"Hindi (Devanagari)", "in", ""},
+    {"Punjabi (Gurmukhi)", "in", "guru"},
+    {"Tamil", "in", "tam"},
+    {"Telugu", "in", "tel"},
+    {"Marathi", "in", "marathi"},
+    {"Gujarati", "in", "guj"},
+    };
+    return choices;
+}
+
+KeyboardState suggested_keyboard(std::string_view locale, std::string_view region) {
+    const auto language = locale.substr(0, locale.find_first_of("_.-@"));
+    const auto territory_separator = locale.find_first_of("_-");
+    const auto territory = territory_separator == std::string_view::npos
+        ? std::string_view{} : locale.substr(territory_separator + 1, 2);
+    const auto country = region.empty() ? territory : region;
+
+    if (language == "en") {
+        if (country == "GB" || country == "AU" || country == "IE" || country == "US" || country == "CA") {
+            return {country == "GB" || country == "IE" ? "gb" : "us", ""};
+        }
+        return {territory == "GB" ? "gb" : "us", ""};
+    }
+    if (language == "fr" && country == "CH") return {"ch", "fr"};
+    if (language == "fr" && country == "CA") return {"ca", ""};
+    if (language == "de" && country == "CH") return {"ch", ""};
+    if (language == "pt") return {country == "BR" || (country != "PT" && territory == "BR") ? "br" : "pt", ""};
+    if (language == "zh") return {country == "TW" || (country != "CN" && territory == "TW") ? "tw" : "cn", ""};
+    if (language == "es") {
+        static constexpr std::string_view latin_america[] = {
+            "AR", "BO", "CL", "CO", "CR", "CU", "DO", "EC", "GT", "HN", "MX",
+            "NI", "PA", "PE", "PR", "PY", "SV", "UY", "VE",
+        };
+        return {std::ranges::find(latin_america, country) != std::end(latin_america) ? "latam" : "es", ""};
+    }
+
+    struct LanguageKeyboard { std::string_view language; const char* layout; const char* variant = ""; };
+    static constexpr LanguageKeyboard layouts[] = {
+        {"af", "us"}, {"am", "et"}, {"ar", "ara"}, {"bg", "bg"}, {"bn", "bd"},
+        {"ca", "es"}, {"cs", "cz"}, {"cy", "gb"}, {"da", "dk"}, {"de", "de"},
+        {"el", "gr"}, {"et", "ee"}, {"eu", "es"}, {"fa", "ir"}, {"fi", "fi"},
+        {"fil", "ph"}, {"fr", "fr"}, {"ga", "ie"}, {"gl", "es"}, {"gu", "in", "guj"},
+        {"he", "il"}, {"hi", "in"}, {"hr", "hr"}, {"hu", "hu"}, {"id", "id"},
+        {"is", "is"}, {"it", "it"}, {"ja", "jp"}, {"ko", "kr"}, {"lt", "lt"},
+        {"lv", "lv"}, {"mr", "in", "marathi"}, {"ms", "us"}, {"nb", "no"}, {"nl", "nl"},
+        {"pa", "in", "guru"}, {"pl", "pl"}, {"ro", "ro"}, {"ru", "ru"}, {"sk", "sk"},
+        {"sl", "si"}, {"sr", "rs"}, {"sv", "se"}, {"sw", "us"}, {"ta", "in", "tam"},
+        {"te", "in", "tel"}, {"th", "th"}, {"tr", "tr"}, {"uk", "ua"}, {"ur", "pk"},
+        {"vi", "vn"},
+    };
+    for (const auto& entry : layouts) {
+        if (language == entry.language) return {entry.layout, entry.variant};
+    }
+    return {};
+}
+
 bool is_valid_posix_username(std::string_view username) noexcept {
     if (username.empty() || username.size() > 32) return false;
     const unsigned char c0 = static_cast<unsigned char>(username[0]);

@@ -48,6 +48,29 @@ void test_first_boot_gating() {
         "root=UUID=1234 quiet splash", false, true, false, /*user_complete=*/true));
 }
 
+void test_keyboard_suggestions() {
+    const auto check = [](std::string_view locale, std::string_view region,
+                          std::string_view layout, std::string_view variant = "") {
+        const auto suggestion = suggested_keyboard(locale, region);
+        assert(suggestion.layout == layout && suggestion.variant == variant);
+        bool found = false;
+        for (const auto& choice : keyboard_choices()) {
+            found |= suggestion.layout == choice.layout && suggestion.variant == choice.variant;
+        }
+        assert(found);
+    };
+    check("tr_TR.UTF-8", "TR", "tr");
+    check("en_GB.UTF-8", "GB", "gb");
+    check("en_GB.UTF-8", "US", "us");
+    check("en_GB.UTF-8", "TR", "gb");
+    check("fr_FR.UTF-8", "CH", "ch", "fr");
+    check("fr_FR.UTF-8", "CA", "ca");
+    check("pt_PT.UTF-8", "BR", "br");
+    check("es_ES.UTF-8", "MX", "latam");
+    check("ta_IN.UTF-8", "IN", "in", "tam");
+    check("unknown", "", "us");
+}
+
 void test_identifiers_and_hostname_suggestions() {
     assert(is_valid_posix_username("finn"));
     assert(is_valid_posix_username("abhi_dev-1"));
@@ -162,6 +185,7 @@ void test_complete_10_step_flow() {
 
 int main() {
     test_first_boot_gating();
+    test_keyboard_suggestions();
     test_identifiers_and_hostname_suggestions();
     test_complete_10_step_flow();
     std::puts("test_oobe: ok");

@@ -14,6 +14,7 @@
 
 #include <array>
 #include <cstddef>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -161,6 +162,15 @@ struct KeyboardState {
     std::string layout = "us";
     std::string variant;
 };
+
+struct KeyboardChoice {
+    const char* label;
+    const char* layout;
+    const char* variant;
+};
+
+std::span<const KeyboardChoice> keyboard_choices() noexcept;
+KeyboardState suggested_keyboard(std::string_view locale, std::string_view region);
 
 enum class TriState { Unset, On, Off };
 

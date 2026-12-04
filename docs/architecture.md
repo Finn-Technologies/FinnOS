@@ -31,6 +31,10 @@ Firmware → `finn-boot` (or GRUB/syslinux) → kernel → Plymouth → `finn-co
   - **First-time setup selections**: Language, region and keyboard rows show the selected choice in a rounded rectangle with a checkmark. The fill is white in light mode and gray in dark mode. Selecting a row in the bottom fade scrolls it into the readable area. Keyboard focus has its own ring.
 - **Rescue console**: `Ctrl+Alt+F2` opens `getty@tty2`. What the firmware draws before the kernel starts is outside this tree.
 
+## Setup keyboard
+
+Setup uses the chosen language and region to suggest a layout, scrolls it into view, and preserves a manually selected layout.
+
 ## The display & compositor (`finn-comp`)
 
 `finn-comp` (`src/comp/`) is a C++20 / Qt 6 `QWaylandQuickCompositor` built around a pure C++20 core (`finncomp_core`: `SceneLayer`, `WorkspaceModel`, `InputRouter`).

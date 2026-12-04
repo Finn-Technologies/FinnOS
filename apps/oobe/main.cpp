@@ -1283,9 +1283,13 @@ public:
 
     void revealSelection(const QWidget* row) {
         const int clear_height = qRound(scroll_->viewport()->height() * kClearListFraction);
-        const int row_bottom = row->mapTo(host_, QPoint(0, row->height())).y();
+        if (clear_height <= 0) return;
+        const int row_top = row->mapTo(host_, QPoint()).y();
+        const int row_bottom = row_top + row->height();
         auto* bar = verticalScrollBar();
-        if (row_bottom > bar->value() + clear_height) {
+        if (row_top < bar->value()) {
+            bar->setValue(row_top);
+        } else if (row_bottom > bar->value() + clear_height) {
             bar->setValue(row_bottom - clear_height + 4);
         }
     }
@@ -2387,10 +2391,8 @@ private:
             for (const QString z : QTimeZone::availableTimeZoneIds()) {
                 catalog.timezones.push_back(z.toStdString());
             }
-            for (const char* kb : {"us", "gb", "de", "fr", "es", "it", "pt", "br",
-                                   "nl", "se", "no", "dk", "fi", "ch", "pl", "cz",
-                                   "tr", "ru", "ua", "jp", "kr", "cn", "latam", "ca"}) {
-                catalog.keyboard_layouts.emplace_back(kb);
+            for (const auto& kb : finn::shell::oobe::keyboard_choices()) {
+                catalog.keyboard_layouts.emplace_back(kb.layout);
             }
             flow_.setCatalog(std::move(catalog));
         }
@@ -2482,6 +2484,35 @@ private:
             {"TR", "Türkiye", "Europe/Istanbul"},
             {"SA", "Saudi Arabia", "Asia/Riyadh"},
             {"ZA", "South Africa", "Africa/Johannesburg"},
+            {"AR", "Argentina", "America/Argentina/Buenos_Aires"},
+            {"BD", "Bangladesh", "Asia/Dhaka"},
+            {"BG", "Bulgaria", "Europe/Sofia"},
+            {"CL", "Chile", "America/Santiago"},
+            {"CO", "Colombia", "America/Bogota"},
+            {"CZ", "Czechia", "Europe/Prague"},
+            {"EE", "Estonia", "Europe/Tallinn"},
+            {"ET", "Ethiopia", "Africa/Addis_Ababa"},
+            {"GR", "Greece", "Europe/Athens"},
+            {"HR", "Croatia", "Europe/Zagreb"},
+            {"HU", "Hungary", "Europe/Budapest"},
+            {"IE", "Ireland", "Europe/Dublin"},
+            {"IL", "Israel", "Asia/Jerusalem"},
+            {"IR", "Iran", "Asia/Tehran"},
+            {"IS", "Iceland", "Atlantic/Reykjavik"},
+            {"KE", "Kenya", "Africa/Nairobi"},
+            {"LT", "Lithuania", "Europe/Vilnius"},
+            {"LV", "Latvia", "Europe/Riga"},
+            {"MX", "Mexico", "America/Mexico_City"},
+            {"MY", "Malaysia", "Asia/Kuala_Lumpur"},
+            {"PE", "Peru", "America/Lima"},
+            {"PK", "Pakistan", "Asia/Karachi"},
+            {"RO", "Romania", "Europe/Bucharest"},
+            {"RS", "Serbia", "Europe/Belgrade"},
+            {"RU", "Russia", "Europe/Moscow"},
+            {"SI", "Slovenia", "Europe/Ljubljana"},
+            {"SK", "Slovakia", "Europe/Bratislava"},
+            {"TH", "Thailand", "Asia/Bangkok"},
+            {"VN", "Vietnam", "Asia/Ho_Chi_Minh"},
         };
 
         selected_region_ = selected_locale_.section(QLatin1Char('_'), -1)
@@ -2534,11 +2565,13 @@ private:
             auto* row = new OobeOptionRow(rname, {}, i == initial_idx,
                                           region_prog_list_->hostWidget());
             region_rows_.push_back(row);
+            region_choices_.append({rcode, rtz});
             connect(row, &OobeOptionRow::clicked, this, [this, i, rcode, rtz, row]() {
                 for (int j = 0; j < region_rows_.size(); ++j) {
                     region_rows_[j]->setSelected(j == i);
                 }
                 region_prog_list_->revealSelection(row);
+                region_chosen_manually_ = true;
                 selected_region_ = rcode;
                 const auto& tzs = flow_.data().catalog.timezones;
                 if (std::find(tzs.begin(), tzs.end(), rtz.toStdString()) != tzs.end()) {
@@ -2564,66 +2597,33 @@ private:
         list_wrap->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
         list_wrap->setAttribute(Qt::WA_TranslucentBackground, true);
 
-        struct KbEntry {
-            const char* label;
-            const char* layout;
-            const char* variant;
-        };
-        static constexpr KbEntry kKeyboards[] = {
-            {"English (US)", "us", ""},
-            {"English (UK)", "gb", ""},
-            {"English (US International)", "us", "intl"},
-            {"English (Dvorak)", "us", "dvorak"},
-            {"English (Colemak)", "us", "colemak"},
-            {"German (QWERTZ)", "de", ""},
-            {"French (AZERTY)", "fr", ""},
-            {"Spanish", "es", ""},
-            {"Latin American", "latam", ""},
-            {"Italian", "it", ""},
-            {"Portuguese (Portugal)", "pt", ""},
-            {"Portuguese (Brazil ABNT2)", "br", ""},
-            {"Dutch", "nl", ""},
-            {"Swedish", "se", ""},
-            {"Norwegian", "no", ""},
-            {"Danish", "dk", ""},
-            {"Finnish", "fi", ""},
-            {"Swiss German", "ch", ""},
-            {"Polish", "pl", ""},
-            {"Czech", "cz", ""},
-            {"Turkish", "tr", ""},
-            {"Ukrainian", "ua", ""},
-            {"Russian", "ru", ""},
-            {"Japanese", "jp", ""},
-            {"Korean", "kr", ""},
-            {"Canadian Multilingual", "ca", ""},
-        };
-
-        selected_kb_layout_ = FinnThemeManager::instance().keyboardLayout();
-        if (selected_kb_layout_.isEmpty()) selected_kb_layout_ = QStringLiteral("us");
-        selected_kb_variant_ = FinnThemeManager::instance().keyboardVariant();
-
-        auto* prog_list = new OobeProgressiveList(list_wrap);
-        auto* blur_ov = new ProgressiveBlurOverlay(prog_list, list_wrap);
+        keyboard_prog_list_ = new OobeProgressiveList(list_wrap);
+        auto* prog_list = keyboard_prog_list_;
+        keyboard_blur_overlay_ = new ProgressiveBlurOverlay(prog_list, list_wrap);
+        auto* blur_ov = keyboard_blur_overlay_;
         auto* stack_lay = new QGridLayout(list_wrap);
         stack_lay->setContentsMargins(0, 0, 0, 0);
         stack_lay->addWidget(prog_list, 0, 0);
         stack_lay->addWidget(blur_ov, 0, 0);
 
         kb_rows_.clear();
-        constexpr int kKbCount = static_cast<int>(sizeof(kKeyboards) / sizeof(kKeyboards[0]));
+        const auto keyboards = finn::shell::oobe::keyboard_choices();
+        const int kKbCount = static_cast<int>(keyboards.size());
         for (int i = 0; i < kKbCount; ++i) {
-            const QString lbl = QString::fromUtf8(kKeyboards[i].label);
-            const QString lay_code = QString::fromLatin1(kKeyboards[i].layout);
-            const QString var_code = QString::fromLatin1(kKeyboards[i].variant);
+            const QString lbl = QString::fromUtf8(keyboards[static_cast<std::size_t>(i)].label);
+            const QString lay_code = QString::fromLatin1(keyboards[static_cast<std::size_t>(i)].layout);
+            const QString var_code = QString::fromLatin1(keyboards[static_cast<std::size_t>(i)].variant);
             const bool is_sel = (selected_kb_layout_ == lay_code && selected_kb_variant_ == var_code);
             auto* row = new OobeOptionRow(lbl, {}, is_sel, prog_list->hostWidget());
             kb_rows_.push_back(row);
+            kb_choices_.append({lay_code, var_code});
             connect(row, &OobeOptionRow::clicked, this,
                     [this, i, lay_code, var_code, prog_list, blur_ov, row]() {
                         for (int j = 0; j < kb_rows_.size(); ++j) {
                             kb_rows_[j]->setSelected(j == i);
                         }
                         prog_list->revealSelection(row);
+                        keyboard_chosen_manually_ = true;
                         selected_kb_layout_ = lay_code;
                         selected_kb_variant_ = var_code;
                         FinnThemeManager::instance().setKeyboardLayout(lay_code, var_code);
@@ -3377,7 +3377,23 @@ private:
             slide_overlay_.clear();
         }
 
+        if (idx == 2 && !region_chosen_manually_) selectSuggestedRegion();
+        if (idx == 3 && !keyboard_chosen_manually_) selectSuggestedKeyboard();
         stack_->setCurrentIndex(idx);
+        if (idx == 2 || idx == 3) {
+            QTimer::singleShot(0, this, [this, idx]() {
+                if (stack_->currentIndex() != idx) return;
+                const auto& rows = idx == 2 ? region_rows_ : kb_rows_;
+                auto* list = idx == 2 ? region_prog_list_ : keyboard_prog_list_;
+                auto* overlay = idx == 2 ? region_blur_ov_ : keyboard_blur_overlay_;
+                for (auto* row : rows) {
+                    if (!row->isSelected()) continue;
+                    list->revealSelection(row);
+                    overlay->invalidateCache();
+                    break;
+                }
+            });
+        }
         if (shared_nav_box_) {
             shared_nav_box_->setVisible(idx >= 1 && idx <= 8);
             shared_nav_box_->raise();
@@ -3405,6 +3421,33 @@ private:
             if (shared_nav_box_) shared_nav_box_->raise();
         }
         if (idx >= 1 && idx <= 8) refreshFlowGate();
+    }
+
+    void selectSuggestedRegion() {
+        const QString country = selected_locale_.section(QLatin1Char('_'), 1, 1)
+                                                .section(QLatin1Char('.'), 0, 0);
+        for (qsizetype i = 0; i < region_choices_.size(); ++i) {
+            const auto& [code, timezone] = region_choices_[i];
+            if (code != country) continue;
+            selected_region_ = code;
+            selected_timezone_ = timezone;
+            for (qsizetype j = 0; j < region_rows_.size(); ++j) {
+                region_rows_[j]->setSelected(j == i);
+            }
+            return;
+        }
+    }
+
+    void selectSuggestedKeyboard() {
+        const auto choice = finn::shell::oobe::suggested_keyboard(
+            selected_locale_.toStdString(), selected_region_.toStdString());
+        selected_kb_layout_ = QString::fromStdString(choice.layout);
+        selected_kb_variant_ = QString::fromStdString(choice.variant);
+        for (qsizetype i = 0; i < kb_rows_.size(); ++i) {
+            const auto& [layout, variant] = kb_choices_[i];
+            kb_rows_[i]->setSelected(layout == selected_kb_layout_ && variant == selected_kb_variant_);
+        }
+        FinnThemeManager::instance().setKeyboardLayout(selected_kb_layout_, selected_kb_variant_);
     }
 
     void applyLanguageSelection(const QString& lang_name, const QString& locale_code) {
@@ -3712,6 +3755,12 @@ private:
     QString selected_locale_ = QStringLiteral("en_GB.UTF-8");
     QString selected_region_ = QStringLiteral("GB");
     QString selected_timezone_ = QStringLiteral("UTC");
+    bool region_chosen_manually_ = false;
+    bool keyboard_chosen_manually_ = false;
+    QVector<QPair<QString, QString>> region_choices_;
+    QVector<QPair<QString, QString>> kb_choices_;
+    OobeProgressiveList* keyboard_prog_list_ = nullptr;
+    ProgressiveBlurOverlay* keyboard_blur_overlay_ = nullptr;
     QString selected_kb_layout_ = QStringLiteral("us");
     QString selected_kb_variant_;
     FinnPageStack* stack_ = nullptr;
