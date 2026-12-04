@@ -31,6 +31,9 @@ Notes specific to the Lima `aarch64` VM:
 - The kernel command line carries `net.ifnames=0` for `eth0`.
 - When running without host GPU acceleration, `finn-comp` can use Qt's software backend (`QT_QUICK_BACKEND=software` / `QT_QPA_PLATFORM=linuxfb`).
 
+To run a source-built ARM64 guest in VMware Fusion, see the
+[Apple Silicon Fusion guide](vmware-fusion.md).
+
 ## The session it starts
 
 - `finn-comp` as root on `tty1`, `QT_QPA_PLATFORM=eglfs`, `LIBSEAT_BACKEND=seatd`, `XDG_RUNTIME_DIR=/run/finn`, serving `/run/finn/wayland-0`.
