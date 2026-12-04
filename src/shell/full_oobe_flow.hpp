@@ -14,6 +14,7 @@
 
 #include <array>
 #include <cstddef>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -162,6 +163,15 @@ struct KeyboardState {
     std::string variant;
 };
 
+struct KeyboardChoice {
+    const char* label;
+    const char* layout;
+    const char* variant;
+};
+
+std::span<const KeyboardChoice> keyboard_choices() noexcept;
+KeyboardState suggested_keyboard(std::string_view locale, std::string_view region);
+
 enum class TriState { Unset, On, Off };
 
 struct AccessibilityState {
@@ -169,6 +179,7 @@ struct AccessibilityState {
     TriState high_contrast = TriState::Unset;
     TriState large_text = TriState::Unset;
     TriState screen_reader = TriState::Unset;
+    TriState screen_zoom = TriState::Unset;
 };
 
 enum class ThemeChoice { Unset, Light, Dark };
