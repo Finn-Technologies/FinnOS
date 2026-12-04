@@ -803,7 +803,6 @@ private:
 };
 
 // Selectable 350x37 row matching Figma 37:98 ("Language" item in "How do we talk?").
-// Selected row draws a solid white #FFFFFF pill (cornerRadius 10); unselected is transparent.
 class OobeOptionRow final : public QWidget {
     Q_OBJECT
 
@@ -879,23 +878,47 @@ protected:
             p.drawRoundedRect(t.high_contrast && selected_ ? r.adjusted(1.0, 1.0, -1.0, -1.0) : r,
                               10.0, 10.0);
         }
+        if (sel_t_ > 0.0) {
+            QColor tint = t.accent;
+            tint.setAlphaF(0.16 * sel_t_);
+            p.setPen(Qt::NoPen);
+            p.setBrush(tint);
+            p.drawRoundedRect(r.adjusted(3.0, 3.0, -3.0, -3.0), 8.0, 8.0);
+        }
         if (hasFocus()) {
             p.setPen(QPen(t.accent, 1.5));
             p.setBrush(Qt::NoBrush);
             p.drawRoundedRect(r.adjusted(1.0, 1.0, -1.0, -1.0), 10.0, 10.0);
         }
 
-        const QColor ink = t.ink;
+        constexpr int text_left = 8;
+        const int text_right = width() - 34;
+        const QFont detail_font = oobe_font(13, QFont::Normal);
+        const int detail_width = detail_.isEmpty() ? 0 :
+            std::min(width() / 3, qCeil(QFontMetricsF(detail_font).horizontalAdvance(detail_)));
+        const int label_width = text_right - text_left - detail_width - (detail_width ? 8 : 0);
         p.setFont(oobe_font(18, QFont::Normal));
-        p.setPen(ink);
-        const QRectF text_r(8.0, 0.0, width() - 16.0, height());
-        p.drawText(text_r, Qt::AlignLeft | Qt::AlignVCenter, label_);
+        p.setPen(t.ink);
+        p.drawText(QRectF(text_left, 0, label_width, height()),
+                   Qt::AlignLeft | Qt::AlignVCenter,
+                   p.fontMetrics().elidedText(label_, Qt::ElideRight, label_width));
 
-        if (!detail_.isEmpty()) {
-            p.setFont(oobe_font(13, QFont::Normal));
+        if (detail_width > 0) {
+            p.setFont(detail_font);
             p.setPen(t.dim);
-            p.drawText(QRectF(8.0, 0.0, width() - 16.0, height()),
-                       Qt::AlignRight | Qt::AlignVCenter, detail_);
+            p.drawText(QRectF(text_right - detail_width, 0, detail_width, height()),
+                       Qt::AlignRight | Qt::AlignVCenter,
+                       p.fontMetrics().elidedText(detail_, Qt::ElideRight, detail_width));
+        }
+
+        if (selected_) {
+            const QPointF centre(width() - 17.0, height() / 2.0);
+            QPainterPath check;
+            check.moveTo(centre + QPointF(-5.0, 0.0));
+            check.lineTo(centre + QPointF(-1.5, 3.5));
+            check.lineTo(centre + QPointF(5.0, -3.5));
+            p.setPen(QPen(t.ink, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.drawPath(check);
         }
     }
 
@@ -1258,10 +1281,23 @@ public:
     QScrollBar* verticalScrollBar() const { return scroll_ ? scroll_->verticalScrollBar() : nullptr; }
     int scrollOffset() const { return scroll_ && scroll_->verticalScrollBar() ? scroll_->verticalScrollBar()->value() : 0; }
 
+    void revealSelection(const QWidget* row) {
+        const int clear_height = qRound(scroll_->viewport()->height() * kClearListFraction);
+        const int row_bottom = row->mapTo(host_, QPoint(0, row->height())).y();
+        auto* bar = verticalScrollBar();
+        if (row_bottom > bar->value() + clear_height) {
+            bar->setValue(row_bottom - clear_height + 4);
+        }
+    }
+
+    static constexpr qreal kClearListFraction = 0.607;
+
 protected:
     void resizeEvent(QResizeEvent* event) override {
         QWidget::resizeEvent(event);
         scroll_->setGeometry(rect());
+        const int faded_height = height() - qRound(height() * kClearListFraction);
+        list_lay_->setContentsMargins(0, 0, 6, std::max(80, faded_height + 4));
     }
 
     void paintEvent(QPaintEvent* event) override {
@@ -1314,7 +1350,7 @@ protected:
         const auto& t = FinnThemeManager::instance().tokens();
         const QColor bg = t.bone;
 
-        const int blur_top = qRound(height() * 0.607);
+        const int blur_top = qRound(height() * OobeProgressiveList::kClearListFraction);
         const int blur_h = height() - blur_top;
         if (blur_h <= 8) return;
 
@@ -2375,10 +2411,11 @@ private:
                                           prog_list->hostWidget());
             language_rows_.push_back(row);
             connect(row, &OobeOptionRow::clicked, this,
-                    [this, i, lang_name, locale_code, blur_ov]() {
+                    [this, i, lang_name, locale_code, prog_list, blur_ov, row]() {
                         for (int j = 0; j < language_rows_.size(); ++j) {
                             language_rows_[j]->setSelected(j == i);
                         }
+                        prog_list->revealSelection(row);
                         applyLanguageSelection(lang_name, locale_code);
                         blur_ov->invalidateCache();
                     });
@@ -2497,10 +2534,11 @@ private:
             auto* row = new OobeOptionRow(rname, {}, i == initial_idx,
                                           region_prog_list_->hostWidget());
             region_rows_.push_back(row);
-            connect(row, &OobeOptionRow::clicked, this, [this, i, rcode, rtz]() {
+            connect(row, &OobeOptionRow::clicked, this, [this, i, rcode, rtz, row]() {
                 for (int j = 0; j < region_rows_.size(); ++j) {
                     region_rows_[j]->setSelected(j == i);
                 }
+                region_prog_list_->revealSelection(row);
                 selected_region_ = rcode;
                 const auto& tzs = flow_.data().catalog.timezones;
                 if (std::find(tzs.begin(), tzs.end(), rtz.toStdString()) != tzs.end()) {
@@ -2581,10 +2619,11 @@ private:
             auto* row = new OobeOptionRow(lbl, {}, is_sel, prog_list->hostWidget());
             kb_rows_.push_back(row);
             connect(row, &OobeOptionRow::clicked, this,
-                    [this, i, lay_code, var_code, blur_ov]() {
+                    [this, i, lay_code, var_code, prog_list, blur_ov, row]() {
                         for (int j = 0; j < kb_rows_.size(); ++j) {
                             kb_rows_[j]->setSelected(j == i);
                         }
+                        prog_list->revealSelection(row);
                         selected_kb_layout_ = lay_code;
                         selected_kb_variant_ = var_code;
                         FinnThemeManager::instance().setKeyboardLayout(lay_code, var_code);
