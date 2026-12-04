@@ -13,6 +13,7 @@
 #include "comp/core/scene_stack.hpp"
 #include "comp/core/workspace_model.hpp"
 
+#include <QVariantAnimation>
 #include <QAbstractListModel>
 #include <QElapsedTimer>
 #include <QFileSystemWatcher>
@@ -106,6 +107,7 @@ class CompositorServer final : public QObject {
     Q_OBJECT
 
     Q_PROPERTY(bool darkTheme READ darkTheme NOTIFY stateChanged)
+    Q_PROPERTY(double wallpaperDimOpacity READ wallpaperDimOpacity NOTIFY wallpaperDimChanged)
     Q_PROPERTY(double screenZoom READ screenZoom NOTIFY screenZoomChanged)
     Q_PROPERTY(double screenZoomX READ screenZoomX NOTIFY screenZoomChanged)
     Q_PROPERTY(double screenZoomY READ screenZoomY NOTIFY screenZoomChanged)
@@ -142,6 +144,7 @@ public:
     Q_INVOKABLE void setOutputSize(int width, int height);
 
     bool darkTheme() const { return dark_theme_; }
+    double wallpaperDimOpacity() const { return wallpaper_dim_alpha_ / 255.0; }
     double screenZoom() const;
     double screenZoomX() const;
     double screenZoomY() const;
@@ -201,6 +204,7 @@ signals:
     void stateChanged();
     void shellActionRequested(const QString& action);
     void backdropChanged();
+    void wallpaperDimChanged();
     void overlayBlurRectsChanged();
     void cursorPositionChanged();
     void screenZoomChanged();
@@ -209,6 +213,9 @@ signals:
 
 private:
     void pollSettingsAndIdle();
+    void syncSettings();
+    void updateWallpaperDimming(bool dim, bool reduced_motion);
+    void setWallpaperDimAlpha(int alpha);
     QPointF desktopPoint(const QPointF& position) const;
     bool handleScreenZoomKey(QEvent* event);
     void pollCaptureRequests();
@@ -270,7 +277,9 @@ private:
 
     QString socket_path_;
     bool dark_theme_ = false;
-    bool dim_wallpaper_ = false;
+    int wallpaper_dim_alpha_ = 0;
+    int wallpaper_dim_target_ = -1;
+    QVariantAnimation wallpaper_dimming_;
     bool session_locked_ = false;
     int auto_lock_minutes_ = 5;
     std::string kb_layout_ = "us";
@@ -295,7 +304,6 @@ private:
     QString wallpaper_path_cache_;
     qint64 wallpaper_mtime_cache_ = 0;
     bool wallpaper_dark_cache_ = false;
-    bool wallpaper_dim_cache_ = false;
     QHash<std::uint64_t, QImage> surface_thumbs_;
     QHash<std::uint64_t, std::uint64_t> preview_thumb_saved_ms_;
     QSet<std::uint64_t> dirty_thumbs_;
