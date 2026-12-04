@@ -14,6 +14,7 @@ Verified virtualized environments and honest bare-metal hardware limits.
 | Environment | Graphics / Display | Notes |
 |---|---|---|
 | **VMware Workstation / Fusion (`x86_64`)** | `vmwgfx` (SVGA3D with 3D enabled, or software fallback) | `open-vm-tools` pre-installed in `packages.x86_64`; see [docs/guest-tools.md](guest-tools.md) |
+| **VMware Fusion on Apple Silicon (`aarch64`)** | `vmwgfx` with Qt software rendering | FinnOS 0.0.1B source build reached the welcome screen on Apple M5 and Fusion 26.0.1 after boot and restart. See the [Fusion guide](../vm/vmware-fusion.md). |
 | **QEMU / KVM + Lima (`aarch64` & `x86_64`)** | `virtio_gpu` / `virgl` / software | Primary dev VM (`vm/lima.yaml`); QEMU + EDK2 OVMF verifies `finn-bootx64.efi` |
 | **VirtualBox (`x86_64`)** | `vboxvideo` / VMSVGA | `virtualbox-guest-utils-nox` pre-installed in `packages.x86_64` |
 | **macOS Host (preview / offscreen)** | Qt 6 offscreen (`--preview`) | Runs host Python tests, C++20 ASan/UBSan unit tests, and QML visual verification |
