@@ -611,6 +611,7 @@ QVariantMap StoreController::itemToMap(const StoreAppItem& a) const {
     m.insert(QStringLiteral("installRef"), qstr(a.install_ref));
     m.insert(QStringLiteral("taskProgress"), task.progress);
     m.insert(QStringLiteral("taskState"), task.state);
+    m.insert(QStringLiteral("taskError"), task_errors_.value(qstr(a.id)));
 
     QStringList perms;
     for (const auto& p : a.permissions) perms.append(qstr(p));
@@ -658,20 +659,35 @@ void StoreController::closeAppDetail() {
     emit selectedAppChanged();
 }
 
-void StoreController::setTaskState(const QString& appId, double progress, const QString& state) {
-    tasks_[appId] = ActiveTask{progress, state};
-    for (int i = 0; i < static_cast<int>(filtered_.size()); ++i) {
-        if (qstr(filtered_[static_cast<std::size_t>(i)].id) == appId) {
-            const QModelIndex idx = index(i);
-            emit dataChanged(idx, idx, {ProgressRole, TaskStateRole});
-            break;
-        }
+QVariantMap StoreController::taskStates() const {
+    QVariantMap states;
+    for (auto it = tasks_.cbegin(); it != tasks_.cend(); ++it) {
+        states.insert(it.key(), QVariantMap{
+            {QStringLiteral("progress"), it->progress},
+            {QStringLiteral("state"), it->state},
+        });
     }
-    if (selected_app_id_ == appId) refreshSelectedDetail();
+    return states;
+}
+
+void StoreController::setTaskState(const QString& appId, double progress, const QString& state) {
+    task_errors_.remove(appId);
+    tasks_[appId] = ActiveTask{progress, state};
+    notifyTaskChanged(appId);
 }
 
 void StoreController::clearTaskState(const QString& appId) {
     tasks_.remove(appId);
+    notifyTaskChanged(appId);
+}
+
+void StoreController::failTask(const QString& appId, const QString& message) {
+    if (findItem(appId)) task_errors_[appId] = message;
+    clearTaskState(appId);
+    emit toastRequested(message, QStringLiteral("error"));
+}
+
+void StoreController::notifyTaskChanged(const QString& appId) {
     for (int i = 0; i < static_cast<int>(filtered_.size()); ++i) {
         if (qstr(filtered_[static_cast<std::size_t>(i)].id) == appId) {
             const QModelIndex idx = index(i);
@@ -680,6 +696,7 @@ void StoreController::clearTaskState(const QString& appId) {
         }
     }
     if (selected_app_id_ == appId) refreshSelectedDetail();
+    emit taskStatesChanged();
 }
 
 void StoreController::downloadFileFast(const QString& appId, const QString& url,
@@ -784,62 +801,65 @@ void StoreController::downloadFileFast(const QString& appId, const QString& url,
 
 void StoreController::runProcessInstall(const QString& appId, const QString& program,
                                         const QStringList& args, const QString& successMsg,
-                                        std::function<void()> onSuccess) {
-    setTaskState(appId, 0.15, QStringLiteral("Installing..."));
+                                        std::function<void()> onSuccess, const QString& phase) {
+    setTaskState(appId, -1.0, QStringLiteral("Preparing"));
     auto* proc = new QProcess(this);
     proc->setProcessChannelMode(QProcess::MergedChannels);
-    auto last_output = std::make_shared<QString>();
-    connect(proc, &QProcess::readyReadStandardOutput, this, [this, proc, appId, last_output]() {
-        const QString out = QString::fromUtf8(proc->readAllStandardOutput());
-        if (!out.trimmed().isEmpty()) {
-            *last_output = out.trimmed();
+    auto output_tail = std::make_shared<QString>();
+    connect(proc, &QProcess::started, this, [this, appId, phase]() {
+        setTaskState(appId, -1.0, phase);
+    });
+    connect(proc, &QProcess::readyReadStandardOutput, this, [this, proc, appId, phase, output_tail]() {
+        *output_tail = (*output_tail + QString::fromUtf8(proc->readAllStandardOutput())).right(4096);
+
+        static const QRegularExpression pctRe(QStringLiteral("(?<!\\d)(100|[0-9]{1,2})%"));
+        static const QRegularExpression speed_re(QStringLiteral("([0-9.]+\\s*[kMGT]?B/s)"));
+        static const QRegularExpression step_re(QStringLiteral("(Installing\\s+\\d+/\\d+)"));
+        const auto current = tasks_.value(appId);
+        double progress = current.progress;
+        auto matches = pctRe.globalMatch(*output_tail);
+        while (matches.hasNext()) {
+            progress = matches.next().captured(1).toDouble() / 100.0;
         }
-        static const QRegularExpression pctRe(QStringLiteral("(\\d{1,3})%"));
-        static const QRegularExpression spdRe(QStringLiteral("([0-9.]+\\s*[kMGT]?B/s)"));
-        static const QRegularExpression stepRe(QStringLiteral("(Installing\\s+\\d+/\\d+)"));
-        const auto pm = pctRe.match(out);
-        const auto sm = spdRe.match(out);
-        const auto stm = stepRe.match(out);
-        if (pm.hasMatch() || sm.hasMatch() || stm.hasMatch()) {
-            const int pct = pm.hasMatch() ? pm.captured(1).toInt() : 25;
-            const double p = std::clamp(static_cast<double>(pct) / 100.0, 0.08, 0.98);
-            QString st = stm.hasMatch() ? stm.captured(1) : QStringLiteral("Installing");
-            if (pm.hasMatch()) st += QStringLiteral(" · %1%").arg(pct);
-            if (sm.hasMatch()) st += QStringLiteral(" · %1").arg(sm.captured(1).simplified());
-            setTaskState(appId, p, st);
-        }
+
+        const QString tail = output_tail->trimmed();
+        const qsizetype start = std::max(tail.lastIndexOf(QLatin1Char('\n')),
+                                        tail.lastIndexOf(QLatin1Char('\r'))) + 1;
+        const QString record = tail.mid(start);
+        const auto step = step_re.match(record);
+        const auto speed = speed_re.match(record);
+        QString state = step.hasMatch() ? step.captured(1) : phase;
+        if (speed.hasMatch()) state += QStringLiteral(" · %1").arg(speed.captured(1).simplified());
+        if (progress != current.progress || state != current.state) setTaskState(appId, progress, state);
+    });
+    connect(proc, &QProcess::errorOccurred, this, [this, proc, appId, program](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart) return;
+        proc->deleteLater();
+        failTask(appId, QStringLiteral("Could not start %1").arg(program));
     });
     connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
-            this, [this, proc, appId, successMsg, onSuccess, last_output](int code, QProcess::ExitStatus status) {
-                const QString tail = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
-                if (!tail.isEmpty()) *last_output = tail;
+            this, [this, proc, appId, successMsg, onSuccess, output_tail](int code, QProcess::ExitStatus status) {
+                *output_tail = (*output_tail + QString::fromUtf8(proc->readAllStandardOutput())).right(4096);
                 proc->deleteLater();
-                clearTaskState(appId);
                 if (status == QProcess::NormalExit && code == 0) {
                     if (onSuccess) onSuccess();
-                    emit toastRequested(successMsg, QStringLiteral("success"));
-                    reload();
-                } else {
-                    QString msg;
-                    for (const QString& line : last_output->split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
-                        if (line.contains(QLatin1String("error:"), Qt::CaseInsensitive)) {
-                            msg = line.trimmed();
-                        }
+                    if (!successMsg.isEmpty()) {
+                        clearTaskState(appId);
+                        emit toastRequested(successMsg, QStringLiteral("success"));
+                        reload();
                     }
-                    if (msg.isEmpty()) {
-                        msg = last_output->isEmpty()
-                            ? QStringLiteral("Operation failed (exit code %1)").arg(code)
-                            : last_output->section(QLatin1Char('\n'), -1).trimmed();
-                    }
-                    emit toastRequested(msg, QStringLiteral("error"));
+                    return;
                 }
+
+                QString msg;
+                for (const QString& line : output_tail->trimmed().split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+                    if (line.contains(QLatin1String("error:"), Qt::CaseInsensitive)) msg = line.trimmed();
+                }
+                if (msg.isEmpty()) msg = output_tail->trimmed().section(QLatin1Char('\n'), -1).trimmed();
+                if (msg.isEmpty()) msg = QStringLiteral("Operation failed (exit code %1)").arg(code);
+                failTask(appId, msg);
             });
     proc->start(program, args);
-    if (!proc->waitForStarted(3000)) {
-        proc->deleteLater();
-        clearTaskState(appId);
-        emit toastRequested(QStringLiteral("Could not start %1").arg(program), QStringLiteral("error"));
-    }
 }
 
 void StoreController::searchOnline(const QString& query) {
@@ -1143,25 +1163,27 @@ void StoreController::queryWinget(const QString& query) {
 }
 
 void StoreController::installApp(const QString& appId) {
+    if (tasks_.contains(appId)) return;
     const auto* item = findItem(appId);
     if (!item) return;
 
     if (item->ecosystem == StoreEcosystem::Flatpak) {
         if (!finn::compat::executable_exists("flatpak")) {
-            emit toastRequested(QStringLiteral("Flatpak is not installed on this system"), QStringLiteral("warning"));
+            failTask(appId, QStringLiteral("Flatpak is not installed on this system"));
             return;
         }
-        // Ensure the user's Flathub remote is configured before installing
-        QProcess::execute(QStringLiteral("flatpak"),
+        const QString fpid = qstr(item->install_ref);
+        const QString success = QStringLiteral("Installed %1").arg(qstr(item->name));
+        runProcessInstall(appId, QStringLiteral("flatpak"),
                           {QStringLiteral("remote-add"), QStringLiteral("--if-not-exists"),
                            QStringLiteral("--user"), QStringLiteral("flathub"),
-                           QStringLiteral("https://dl.flathub.org/repo/flathub.flatpakrepo")});
-        const QString fpid = qstr(item->install_ref);
-        runProcessInstall(appId, QStringLiteral("flatpak"),
-                          {QStringLiteral("install"), QStringLiteral("-y"),
-                           QStringLiteral("--noninteractive"), QStringLiteral("--user"),
-                           QStringLiteral("flathub"), fpid},
-                          QStringLiteral("Installed %1").arg(qstr(item->name)));
+                           QStringLiteral("https://dl.flathub.org/repo/flathub.flatpakrepo")}, {},
+                          [this, appId, fpid, success]() {
+                              runProcessInstall(appId, QStringLiteral("flatpak"),
+                                                {QStringLiteral("install"), QStringLiteral("-y"),
+                                                 QStringLiteral("--noninteractive"), QStringLiteral("--user"),
+                                                 QStringLiteral("flathub"), fpid}, success);
+                          }, QStringLiteral("Preparing"));
         return;
     }
 
@@ -1640,6 +1662,7 @@ void StoreController::launchApp(const QString& appId) {
 }
 
 void StoreController::uninstallApp(const QString& appId) {
+    if (tasks_.contains(appId)) return;
     const auto* item = findItem(appId);
     if (!item) return;
 
@@ -1648,7 +1671,8 @@ void StoreController::uninstallApp(const QString& appId) {
                           {QStringLiteral("uninstall"), QStringLiteral("-y"),
                            QStringLiteral("--noninteractive"), QStringLiteral("--user"),
                            qstr(item->install_ref)},
-                          QStringLiteral("Removed %1").arg(qstr(item->name)));
+                          QStringLiteral("Removed %1").arg(qstr(item->name)), {},
+                              QStringLiteral("Removing"));
         return;
     }
     if (item->ecosystem == StoreEcosystem::Android) {
@@ -1656,7 +1680,8 @@ void StoreController::uninstallApp(const QString& appId) {
         if (rt.finn_android_installed) {
             runProcessInstall(appId, qstr(rt.finn_android_bin),
                               {QStringLiteral("uninstall"), qstr(item->install_ref)},
-                              QStringLiteral("Removed %1").arg(qstr(item->name)));
+                              QStringLiteral("Removed %1").arg(qstr(item->name)), {},
+                              QStringLiteral("Removing"));
             return;
         }
     }
@@ -1665,7 +1690,8 @@ void StoreController::uninstallApp(const QString& appId) {
         if (rt.finn_darwin_installed) {
             runProcessInstall(appId, qstr(rt.finn_darwin_bin),
                               {QStringLiteral("uninstall"), qstr(item->install_ref)},
-                              QStringLiteral("Removed %1").arg(qstr(item->name)));
+                              QStringLiteral("Removed %1").arg(qstr(item->name)), {},
+                              QStringLiteral("Removing"));
             return;
         }
     }
@@ -1674,7 +1700,8 @@ void StoreController::uninstallApp(const QString& appId) {
         if (rt.finn_ohos_installed) {
             runProcessInstall(appId, qstr(rt.finn_ohos_bin),
                               {QStringLiteral("uninstall"), qstr(item->install_ref)},
-                              QStringLiteral("Removed %1").arg(qstr(item->name)));
+                              QStringLiteral("Removed %1").arg(qstr(item->name)), {},
+                              QStringLiteral("Removing"));
             return;
         }
     }
@@ -1731,11 +1758,11 @@ void StoreController::checkForUpdates() {
 }
 
 void StoreController::updateAll() {
-    if (!finn::compat::executable_exists("flatpak")) return;
+    if (tasks_.contains(QStringLiteral("__updates__")) || !finn::compat::executable_exists("flatpak")) return;
     runProcessInstall(QStringLiteral("__updates__"), QStringLiteral("flatpak"),
                       {QStringLiteral("update"), QStringLiteral("-y"),
                        QStringLiteral("--noninteractive"), QStringLiteral("--user")},
-                      QStringLiteral("All Flatpak apps updated"));
+                      QStringLiteral("All Flatpak apps updated"), {}, QStringLiteral("Updating"));
 }
 
 void StoreController::browseLocalPackage() {

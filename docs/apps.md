@@ -52,6 +52,10 @@ int main(int argc, char** argv) {
 }
 ```
 
+## Store installation feedback
+
+Store shows **Preparing** while setting up the Flatpak remote and **Installing** while the installer runs. A percentage appears when the installer reports one. If the installer fails, its message stays on the app detail page and **Retry** starts the installation again.
+
 ## App catalogue & registration
 
 - **First-party apps** live in `apps/<id>/`, are declared in `assets/apps.registry` (`/usr/share/finn/apps.registry`), and are listed in `/var/lib/finn/installed`.
