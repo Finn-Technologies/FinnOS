@@ -80,6 +80,7 @@ jobs:
         run: |
           mkdir -p dist
           docker run --rm -v "$PWD:/build" -w /build archlinuxarm:latest bash -euxo pipefail -c '
+            sed -i "/^\[options\]/a DisableSandbox" /etc/pacman.conf
             pacman-key --init
             pacman-key --populate archlinuxarm
             pacman -Syu --noconfirm --needed \
