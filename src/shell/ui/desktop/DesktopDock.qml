@@ -725,13 +725,9 @@ Row {
                             width: 32
                             height: 32
                             x: Math.round((parent.width - width) / 2) + tileWrap.dragOffsetX
-                            y: tileWrap.dragging && !FinnTheme.reducedMotion ? -5 : 4
+                            y: tileWrap.dragging && !FinnTheme.reducedMotion ? -17 : 4
                             z: tileWrap.dragging ? 20 : 1
                             scale: tileWrap.dragging ? 1 : (iconMa.containsPress ? 0.94 : 1.0)
-                            Behavior on y {
-                                enabled: !FinnTheme.reducedMotion && tileWrap.dragging
-                                NumberAnimation { duration: FinnTheme.motionHoverIn; easing.type: Easing.OutCubic }
-                            }
                             Behavior on scale {
                                 enabled: !FinnTheme.reducedMotion
                                 NumberAnimation { duration: FinnTheme.motionPressIn; easing.type: Easing.OutCubic }
