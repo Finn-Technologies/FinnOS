@@ -424,26 +424,47 @@ jobs:
           grep -q 'finn.install' /tmp/live/root/.zprofile
           grep -q 'finn.install' /tmp/live/root/.bash_profile
       - name: the UEFI menu inside the EFI partition says FinnOS
+        env:
+          MTOOLS_SKIP_CHECK: '1'
         run: |
           mkdir -p /tmp/boot-images-arm64
           xorriso -osirrox on -indev finnos-aarch64.iso \
             -extract_boot_images /tmp/boot-images-arm64
-          efi="$(ls /tmp/boot-images-arm64/*efi*.img | head -1)"
+          efi="$(ls /tmp/boot-images-arm64/eltorito_img*_uefi.img \
+            /tmp/boot-images-arm64/*efi*.img 2>/dev/null | head -1)"
           test -n "$efi"
-          mdir -i "$efi" ::/EFI/BOOT | grep -qi 'BOOTAA64\.EFI'
-          mtype -i "$efi" ::/loader/entries/01-finnos-install.conf \
-            | grep -E 'title +Install FinnOS'
-          mtype -i "$efi" ::/loader/entries/01-finnos-install.conf \
-            | grep -E 'finn\.install'
-          mtype -i "$efi" ::/loader/entries/01-finnos-install.conf \
-            | grep -q '/finn/boot/aarch64/vmlinuz-linux'
-          mtype -i "$efi" ::/loader/entries/01-finnos-install.conf \
-            | grep -q 'console=ttyAMA0,115200'
+          echo "checking the ARM64 EFI image: $efi"
+          mdir -i "$efi" ::/EFI/BOOT
+          mdir -i "$efi" -b ::/loader/entries
+          mdir -i "$efi" ::/EFI/BOOT | grep -qi 'BOOTAA64\.EFI' || {
+            echo "BOOTAA64.EFI is missing from the ARM64 EFI image" >&2
+            exit 1
+          }
+          entry="$(mtype -i "$efi" ::/loader/entries/01-finnos-install.conf)"
+          printf '%s\n' "$entry" | grep -E 'title +Install FinnOS' || {
+            echo "the ARM64 EFI menu has no Install FinnOS title" >&2
+            exit 1
+          }
+          printf '%s\n' "$entry" | grep -E 'finn\.install' || {
+            echo "the ARM64 EFI menu does not start the installer" >&2
+            exit 1
+          }
+          printf '%s\n' "$entry" | grep -q '/finn/boot/aarch64/vmlinuz-linux' || {
+            echo "the ARM64 EFI menu does not load the ARM64 kernel" >&2
+            exit 1
+          }
+          printf '%s\n' "$entry" | grep -q 'console=ttyAMA0,115200' || {
+            echo "the ARM64 EFI menu has no ARM64 serial console" >&2
+            exit 1
+          }
           entries="$(mdir -i "$efi" -b ::/loader/entries)"
           test -n "$entries"
           for f in $entries; do
             case "$f" in *.conf) ;; *) continue ;; esac
-            content="$(mtype -i "$efi" "$f")"
+            content="$(mtype -i "$efi" "$f")" || {
+              echo "cannot read the ARM64 EFI menu entry: $f" >&2
+              exit 1
+            }
             if printf '%s\n' "$content" | grep -q 'Arch Linux'; then
               echo "the ARM64 EFI menu still names Arch Linux: $f" >&2
               exit 1
