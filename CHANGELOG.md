@@ -43,6 +43,7 @@ and the changes to it are worth reading.
 - **Store install feedback**: Flatpak preparation keeps the interface responsive. Install percentages come from the installer, and failed operations leave an error on the app detail page.
 - **Runtime package builds again (`apps/recovery-mode/finn_terminal_widget.cpp`)**: `-Werror=unused-result` under `_FORTIFY_SOURCE=3` rejected `(void)::chdir(...)` and `(void)::write(...)`, which failed the `v0.0.1A` tag build before it could publish anything. The `chdir` result is tested, and `writePty` now writes the whole buffer, retrying on `EINTR` and keeping the remainder of a short PTY write instead of dropping keystrokes.
 - **SwiftUI descriptor blocks no longer leak (`src/darwin/swiftui/render_graph.cpp`)**: LeakSanitizer failed `test_darwin` on every re-registration, because `objects.clear()` abandoned the `calloc`'d nominal/protocol/method/metadata/witness/conformance blocks. They are memoised now, so a second registration reuses the first set and the pointers a previous symbol table holds stay valid.
+- **Store detail navigation**: The Back button now displays the bundled left chevron beside its label.
 - **Stale tests and a stale page (`tests/test_release.py`, `docs/hardware.md`)**: Three assertions described code that had moved on (`/mnt` before the installer used `$MNT`, a `readyReadStandardError` connection that is now a merged channel, and a hardware page that had dropped the development-VM reference). The assertions and the page now match the code.
 
 ## 0.0.1A (Private Alpha — OTA Runtime Only)

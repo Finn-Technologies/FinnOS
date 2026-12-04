@@ -771,7 +771,7 @@ FinnApplicationWindow {
 
                 FinnButton {
                     text: "Back"
-                    iconName: "arrow-left"
+                    iconName: "chevron-left"
                     variant: "ghost"
                     implicitHeight: 32
                     onClicked: StoreCtrl.closeAppDetail()
