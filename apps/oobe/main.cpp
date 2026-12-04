@@ -508,6 +508,9 @@ QString oobe_tr(const QString& key, const QString& locale) {
         return match ? QString::fromUtf8(match->a11y_hc) : QStringLiteral("High Contrast");
     if (key == QLatin1String("a11y_rm"))
         return match ? QString::fromUtf8(match->a11y_rm) : QStringLiteral("Reduce Motion");
+    if (key == QLatin1String("a11y_zoom"))
+        return locale.startsWith(QLatin1String("tr"))
+            ? QStringLiteral("Ekran büyütme") : QStringLiteral("Screen Zoom");
     if (key == QLatin1String("a11y_sk"))
         return match ? QString::fromUtf8(match->a11y_sk) : QStringLiteral("Sticky Keys");
     if (key == QLatin1String("privacy_prompt"))
@@ -2926,18 +2929,27 @@ private:
         });
         col->addWidget(sk);
 
+        auto* zoom = a11y_zoom_ = new OobeToggleRow(
+            oobe_tr(QStringLiteral("a11y_zoom"), selected_locale_), s.screen_zoom_enabled, col_host);
+        connect(zoom, &OobeToggleRow::toggled, this, [](bool on) {
+            FinnThemeManager::instance().setScreenZoomEnabled(on);
+        });
+        col->addWidget(zoom);
+
         connect(&tm, &FinnThemeManager::themeChanged, this,
-                [this, sr, hc, rm, sk, has_sr_backend]() {
+                [this, sr, hc, rm, sk, zoom, has_sr_backend]() {
                     const auto& st = FinnThemeManager::instance().settings();
                     sticky_keys_active_ = st.sticky_keys;
                     QSignalBlocker b1(sr->toggle());
                     QSignalBlocker b2(hc->toggle());
                     QSignalBlocker b3(rm->toggle());
                     QSignalBlocker b4(sk->toggle());
+                    QSignalBlocker b5(zoom->toggle());
                     sr->toggle()->setChecked(has_sr_backend && st.screen_reader);
                     hc->toggle()->setChecked(st.high_contrast);
                     rm->toggle()->setChecked(st.reduced_motion);
                     sk->toggle()->setChecked(st.sticky_keys);
+                    zoom->toggle()->setChecked(st.screen_zoom_enabled);
                 });
 
         col->addStretch(1);
@@ -3273,6 +3285,7 @@ private:
                 };
                 st.reduced_motion = tri(a11y_rm_);
                 st.high_contrast = tri(a11y_hc_);
+                st.screen_zoom = tri(a11y_zoom_);
                 st.screen_reader = tri(a11y_sr_);
                 if (st.screen_reader == TriState::On &&
                     flow_.capabilities().accessibility_bus.state != Availability::Available) {
@@ -3443,6 +3456,8 @@ private:
             a11y_rm_->setLabel(oobe_tr(QStringLiteral("a11y_rm"), locale_code));
         if (a11y_sk_)
             a11y_sk_->setLabel(oobe_tr(QStringLiteral("a11y_sk"), locale_code));
+        if (a11y_zoom_)
+            a11y_zoom_->setLabel(oobe_tr(QStringLiteral("a11y_zoom"), locale_code));
         set_wrapped_label_text(privacy_prompt_lbl_, oobe_tr(QStringLiteral("privacy_prompt"), locale_code));
         set_wrapped_label_text(privacy_info_lbl_, oobe_tr(QStringLiteral("privacy_info"), locale_code));
         if (privacy_loc_row_)
@@ -3642,12 +3657,13 @@ private:
         }
 
         const QByteArray stdin_payload =
-            QStringLiteral("locale=%1\nregion=%2\ntimezone=%3\nkb_layout=%4\nkb_variant=%5\nhostname=%6\nusername=%7\nfull_name=%8\npassword=%9\ndark=%10\navatar_color=%11\n")
+            QStringLiteral("locale=%1\nregion=%2\ntimezone=%3\nkb_layout=%4\nkb_variant=%5\nhostname=%6\nusername=%7\nfull_name=%8\npassword=%9\ndark=%10\navatar_color=%11\nscreen_zoom_enabled=%12\n")
                 .arg(selected_locale_, selected_region_, selected_timezone_,
                      selected_kb_layout_, selected_kb_variant_, target_host,
                      target_user, full_name, pw1,
                      FinnThemeManager::instance().isDark() ? QStringLiteral("1") : QStringLiteral("0"),
-                     FinnThemeManager::instance().avatarColor())
+                     FinnThemeManager::instance().avatarColor(),
+                     a11y_zoom_->toggle()->isChecked() ? QStringLiteral("1") : QStringLiteral("0"))
                 .toUtf8();
 
         finish_in_progress_ = true;
@@ -3700,6 +3716,7 @@ private:
     OobeToggleRow* a11y_hc_ = nullptr;
     OobeToggleRow* a11y_rm_ = nullptr;
     OobeToggleRow* a11y_sk_ = nullptr;
+    OobeToggleRow* a11y_zoom_ = nullptr;
     bool sticky_keys_active_ = false;
     bool sticky_replaying_ = false;
     Qt::KeyboardModifiers sticky_latched_mods_ = Qt::NoModifier;

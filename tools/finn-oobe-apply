@@ -49,6 +49,7 @@ USERNAME_VAL="finn"
 FULL_NAME=""
 PASSWORD_VAL=""
 DARK_VAL="0"
+SCREEN_ZOOM=""
 AVATAR_COLOR="blue"
 
 while IFS= read -r line || [ -n "$line" ]; do
@@ -71,6 +72,7 @@ while IFS= read -r line || [ -n "$line" ]; do
         password)     PASSWORD_VAL="$val" ;;
         dark)         DARK_VAL="$val" ;;
         avatar_color) AVATAR_COLOR="$val" ;;
+        screen_zoom_enabled) SCREEN_ZOOM="$val" ;;
     esac
 done
 
@@ -155,13 +157,20 @@ printf 'KEYMAP=%s\n' "$KB_LAYOUT" > "$(rpath /etc/vconsole.conf)"
 SYS_SETTINGS="$(rpath /var/lib/finn/settings)"
 {
     if [ -f "$SYS_SETTINGS" ]; then
-        grep -Ev '^(kb_layout|kb_variant|dark|avatar_color)=' "$SYS_SETTINGS" || true
+        if [ -n "$SCREEN_ZOOM" ]; then
+            grep -Ev '^(kb_layout|kb_variant|dark|avatar_color|screen_zoom_enabled)=' "$SYS_SETTINGS" || true
+        else
+            grep -Ev '^(kb_layout|kb_variant|dark|avatar_color)=' "$SYS_SETTINGS" || true
+        fi
     fi
     printf 'kb_layout=%s\n' "$KB_LAYOUT"
     if [ -n "$KB_VARIANT" ]; then
         printf 'kb_variant=%s\n' "$KB_VARIANT"
     fi
     printf 'dark=%s\n' "$([ "$DARK_VAL" = "1" ] && echo 1 || echo 0)"
+    if [ -n "$SCREEN_ZOOM" ]; then
+        printf 'screen_zoom_enabled=%s\n' "$([ "$SCREEN_ZOOM" = "1" ] && echo 1 || echo 0)"
+    fi
     if [ -n "$AVATAR_COLOR" ]; then
         printf 'avatar_color=%s\n' "$AVATAR_COLOR"
     fi

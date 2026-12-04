@@ -40,6 +40,7 @@ class OobeApplyHelperTest(unittest.TestCase):
                 "full_name=Ada Lovelace\n"
                 "password=s3cr3tPass!\n"
                 "dark=1\n"
+                "screen_zoom_enabled=1\n"
                 "avatar_color=indigo\n"
             )
             res = subprocess.run(
@@ -69,6 +70,7 @@ class OobeApplyHelperTest(unittest.TestCase):
                 self.assertIn("kb_layout=de\n", settings_txt)
                 self.assertIn("kb_variant=nodeadkeys\n", settings_txt)
                 self.assertIn("dark=1\n", settings_txt)
+                self.assertIn("screen_zoom_enabled=1\n", settings_txt)
                 self.assertIn("avatar_color=indigo\n", settings_txt)
 
             self.assertTrue(os.path.isfile(os.path.join(tmp, "var", "lib", "finn", "oobe_complete")))
