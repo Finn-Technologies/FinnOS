@@ -23,7 +23,10 @@ struct AudioSink {
     bool is_default = false;
 };
 
+enum class AudioBackend { None, WirePlumber, Pulse };
+
 struct AudioState {
+    AudioBackend backend = AudioBackend::None;
     bool available = false;
     bool muted = false;
     int volume_percent = 0;
@@ -120,6 +123,8 @@ private:
                   const QStringList& args,
                   std::function<void(int exit_code, const QString& out)> on_done);
 
+    void refreshPulseAudio(AudioState next);
+    QString wirePlumberTarget() const;
     void flushPendingVolume();
     void flushPendingBrightness();
 

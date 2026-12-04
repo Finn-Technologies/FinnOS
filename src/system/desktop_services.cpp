@@ -13,6 +13,7 @@
 #include <QHostAddress>
 #include <QNetworkInterface>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QTimer>
@@ -89,17 +90,21 @@ void FinnDesktopServices::runProbe(
 
     in_flight_.push_back(tag);
     auto* proc = new QProcess(this);
+    auto env = QProcessEnvironment::systemEnvironment();
+    // These utilities expose localized text rather than a structured API.
+    env.insert(QStringLiteral("LC_ALL"), QStringLiteral("C"));
+    proc->setProcessEnvironment(env);
     connect(proc, &QProcess::finished, this,
-            [this, proc, tag, on_done = std::move(on_done)](
-                int code, QProcess::ExitStatus) {
+            [this, proc, tag, on_done](int code, QProcess::ExitStatus status) {
                 in_flight_.removeAll(tag);
                 const QString out =
                     QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
                 proc->deleteLater();
-                on_done(code, out);
+                on_done(status == QProcess::NormalExit ? code : -1, out);
             });
     connect(proc, &QProcess::errorOccurred, this,
-            [this, proc, tag, on_done](QProcess::ProcessError) {
+            [this, proc, tag, on_done](QProcess::ProcessError error) {
+                if (error != QProcess::FailedToStart) return;
                 in_flight_.removeAll(tag);
                 proc->deleteLater();
                 on_done(-1, {});
@@ -118,138 +123,107 @@ void FinnDesktopServices::refreshAll() {
 }
 
 void FinnDesktopServices::refreshAudio() {
-    auto parse_wpctl_status = [this](int code, const QString& out) {
-        if (code != 0 || out.isEmpty()) return;
-        QVector<AudioSink> sinks;
-        QString default_name;
-        int default_id = -1;
+    if (!has_binary(QStringLiteral("wpctl"))) {
+        refreshPulseAudio({});
+        return;
+    }
+
+    runProbe(QStringLiteral("wpctl_status"), QStringLiteral("wpctl"), {QStringLiteral("status")},
+             [this](int code, const QString& out) {
+        AudioState next;
+        if (code != 0 || out.isEmpty()) {
+            refreshPulseAudio(std::move(next));
+            return;
+        }
+        next.backend = AudioBackend::WirePlumber;
         bool in_audio = false;
         bool in_sinks = false;
-
         static const QRegularExpression sink_re(
             QStringLiteral("^[^0-9*]*(\\*?)\\s*(\\d+)\\.\\s+(.+?)(?:\\s*\\[vol:.*\\])?$"));
-
         for (const QString& raw_line : out.split(QLatin1Char('\n'))) {
-            const QString trimmed = raw_line.trimmed();
-            if (trimmed == QLatin1String("Audio")) {
+            const QString line = raw_line.trimmed();
+            if (line == QLatin1String("Audio")) {
                 in_audio = true;
-                in_sinks = false;
-                continue;
-            }
-            if (trimmed == QLatin1String("Video") || trimmed == QLatin1String("Settings")) {
-                in_audio = false;
-                in_sinks = false;
                 continue;
             }
             if (!in_audio) continue;
-            if (trimmed.contains(QStringLiteral("Sinks:"))) {
+            if (line == QLatin1String("Video") || line == QLatin1String("Settings")) break;
+            if (line.contains(QStringLiteral("Sinks:"))) {
                 in_sinks = true;
                 continue;
             }
-            if (trimmed.contains(QStringLiteral("Sources:")) ||
-                trimmed.contains(QStringLiteral("Filters:")) ||
-                trimmed.contains(QStringLiteral("Streams:")) ||
-                trimmed.contains(QStringLiteral("Devices:"))) {
+            if (line.contains(QStringLiteral("Sources:")) || line.contains(QStringLiteral("Filters:")) ||
+                line.contains(QStringLiteral("Streams:")) || line.contains(QStringLiteral("Devices:"))) {
                 in_sinks = false;
                 continue;
             }
             if (!in_sinks) continue;
-            const auto m = sink_re.match(raw_line);
-            if (!m.hasMatch()) continue;
+            const auto match = sink_re.match(raw_line);
+            if (!match.hasMatch()) continue;
             AudioSink sink;
-            sink.is_default = (m.captured(1) == QLatin1String("*"));
-            sink.id = m.captured(2).toInt();
-            sink.name = m.captured(3).trimmed();
+            sink.is_default = match.captured(1) == QLatin1String("*");
+            sink.id = match.captured(2).toInt();
+            sink.name = match.captured(3).trimmed();
             if (sink.is_default) {
-                default_id = sink.id;
-                default_name = sink.name;
+                next.default_sink_id = sink.id;
+                next.sink_name = sink.name;
             }
-            sinks.push_back(std::move(sink));
+            next.sinks.push_back(std::move(sink));
         }
-
-        if (!sinks.isEmpty()) {
-            audio_.sinks = std::move(sinks);
-            if (default_id >= 0) {
-                audio_.default_sink_id = default_id;
-                audio_.sink_name = default_name;
-            } else if (audio_.sink_name.isEmpty()) {
-                audio_.sink_name = audio_.sinks.first().name;
-                audio_.default_sink_id = audio_.sinks.first().id;
-            }
-            emit stateUpdated();
+        // A usable ALSA sink can appear before WirePlumber picks a default.
+        if (next.default_sink_id < 0 && !next.sinks.isEmpty()) {
+            next.default_sink_id = next.sinks.first().id;
+            next.sink_name = next.sinks.first().name;
         }
-    };
-
-    if (has_binary(QStringLiteral("wpctl"))) {
+        const QString target = next.default_sink_id >= 0 ? QString::number(next.default_sink_id)
+                                                         : QStringLiteral("@DEFAULT_AUDIO_SINK@");
         runProbe(QStringLiteral("wpctl_vol"), QStringLiteral("wpctl"),
-                 {QStringLiteral("get-volume"), QStringLiteral("@DEFAULT_AUDIO_SINK@")},
-                 [this, parse_wpctl_status](int code, const QString& out) {
-                     AudioState next = audio_;
-                     next.available = false;
-                     if (code == 0 && out.contains(QStringLiteral("Volume:"))) {
-                         static const QRegularExpression re(
-                             QStringLiteral("Volume:\\s*([0-9]+(?:\\.[0-9]+)?)"));
-                         const auto m = re.match(out);
-                         if (m.hasMatch()) {
-                             next.available = true;
-                             next.volume_percent = std::clamp(
-                                 qRound(m.captured(1).toDouble() * 100.0), 0, 100);
-                             next.muted = out.contains(QStringLiteral("MUTED"),
-                                                       Qt::CaseInsensitive);
-                         }
-                     }
-                     if (!next.available) {
-                         next.sinks.clear();
-                         next.sink_name.clear();
-                         next.default_sink_id = -1;
-                     }
-                     audio_ = next;
-                     emit stateUpdated();
+                 {QStringLiteral("get-volume"), target},
+                 [this, next = std::move(next)](int volume_code, const QString& volume) mutable {
+            static const QRegularExpression re(QStringLiteral("Volume:\\s*([0-9]+(?:\\.[0-9]+)?)"));
+            const auto match = re.match(volume);
+            if (volume_code != 0 || !match.hasMatch()) {
+                refreshPulseAudio(std::move(next));
+                return;
+            }
+            next.available = true;
+            next.volume_percent = std::clamp(qRound(match.captured(1).toDouble() * 100.0), 0, 100);
+            next.muted = volume.contains(QStringLiteral("MUTED"), Qt::CaseInsensitive);
+            audio_ = std::move(next);
+            emit stateUpdated();
+        });
+    });
+}
 
-                     if (audio_.available) {
-                         runProbe(QStringLiteral("wpctl_status"),
-                                  QStringLiteral("wpctl"),
-                                  {QStringLiteral("status")},
-                                  parse_wpctl_status);
-                     }
-                 });
-        return;
-    }
+void FinnDesktopServices::refreshPulseAudio(AudioState next) {
+    runProbe(QStringLiteral("pactl_vol"), QStringLiteral("pactl"),
+             {QStringLiteral("get-sink-volume"), QStringLiteral("@DEFAULT_SINK@")},
+             [this, next = std::move(next)](int code, const QString& out) mutable {
+        static const QRegularExpression re(QStringLiteral("(\\d+)%"));
+        const auto match = re.match(out);
+        if (code == 0 && match.hasMatch()) {
+            next.backend = AudioBackend::Pulse;
+            next.available = true;
+            next.volume_percent = std::clamp(match.captured(1).toInt(), 0, 100);
+        }
+        audio_ = std::move(next);
+        emit stateUpdated();
+        if (audio_.backend == AudioBackend::Pulse) {
+            runProbe(QStringLiteral("pactl_mute"), QStringLiteral("pactl"),
+                     {QStringLiteral("get-sink-mute"), QStringLiteral("@DEFAULT_SINK@")},
+                     [this](int mute_code, const QString& mute) {
+                if (mute_code == 0 && audio_.backend == AudioBackend::Pulse) {
+                    audio_.muted = mute.contains(QStringLiteral("yes"), Qt::CaseInsensitive);
+                    emit stateUpdated();
+                }
+            });
+        }
+    });
+}
 
-    // Fallback to pactl (pipewire-pulse) when wpctl is unavailable.
-    if (has_binary(QStringLiteral("pactl"))) {
-        runProbe(QStringLiteral("pactl_vol"), QStringLiteral("pactl"),
-                 {QStringLiteral("get-sink-volume"), QStringLiteral("@DEFAULT_SINK@")},
-                 [this](int code, const QString& out) {
-                     AudioState next = audio_;
-                     next.available = false;
-                     if (code == 0) {
-                         static const QRegularExpression re(QStringLiteral("(\\d+)%"));
-                         const auto m = re.match(out);
-                         if (m.hasMatch()) {
-                             next.available = true;
-                             next.volume_percent = std::clamp(m.captured(1).toInt(), 0, 100);
-                         }
-                     }
-                     audio_ = next;
-                     emit stateUpdated();
-                     if (audio_.available) {
-                         runProbe(QStringLiteral("pactl_mute"), QStringLiteral("pactl"),
-                                  {QStringLiteral("get-sink-mute"), QStringLiteral("@DEFAULT_SINK@")},
-                                  [this](int mcode, const QString& mout) {
-                                      if (mcode == 0) {
-                                          audio_.muted = mout.contains(QStringLiteral("yes"),
-                                                                       Qt::CaseInsensitive);
-                                          emit stateUpdated();
-                                      }
-                                  });
-                     }
-                 });
-        return;
-    }
-
-    audio_ = AudioState{};
-    emit stateUpdated();
+QString FinnDesktopServices::wirePlumberTarget() const {
+    return audio_.default_sink_id >= 0 ? QString::number(audio_.default_sink_id)
+                                      : QStringLiteral("@DEFAULT_AUDIO_SINK@");
 }
 
 void FinnDesktopServices::refreshNetwork() {
@@ -488,22 +462,22 @@ void FinnDesktopServices::flushPendingVolume() {
     const int p = pending_volume_;
     pending_volume_ = -1;
 
-    if (has_binary(QStringLiteral("wpctl"))) {
+    if (audio_.available && audio_.backend == AudioBackend::WirePlumber) {
         if (p > 0) {
             QProcess::startDetached(
                 QStringLiteral("wpctl"),
-                {QStringLiteral("set-mute"), QStringLiteral("@DEFAULT_AUDIO_SINK@"),
+                {QStringLiteral("set-mute"), wirePlumberTarget(),
                  QStringLiteral("0")});
         }
         const QString arg = QString::number(p / 100.0, 'f', 2);
         QProcess::startDetached(
             QStringLiteral("wpctl"),
             {QStringLiteral("set-volume"), QStringLiteral("-l"),
-             QStringLiteral("1.0"), QStringLiteral("@DEFAULT_AUDIO_SINK@"), arg});
+             QStringLiteral("1.0"), wirePlumberTarget(), arg});
         QTimer::singleShot(120, this, &FinnDesktopServices::refreshAudio);
         return;
     }
-    if (has_binary(QStringLiteral("pactl"))) {
+    if (audio_.available && audio_.backend == AudioBackend::Pulse) {
         QProcess::startDetached(
             QStringLiteral("pactl"),
             {QStringLiteral("set-sink-volume"), QStringLiteral("@DEFAULT_SINK@"),
@@ -515,15 +489,15 @@ void FinnDesktopServices::flushPendingVolume() {
 void FinnDesktopServices::setMuted(bool muted) {
     audio_.muted = muted;
     emit stateUpdated();
-    if (has_binary(QStringLiteral("wpctl"))) {
+    if (audio_.available && audio_.backend == AudioBackend::WirePlumber) {
         QProcess::startDetached(
             QStringLiteral("wpctl"),
-            {QStringLiteral("set-mute"), QStringLiteral("@DEFAULT_AUDIO_SINK@"),
+            {QStringLiteral("set-mute"), wirePlumberTarget(),
              muted ? QStringLiteral("1") : QStringLiteral("0")});
         QTimer::singleShot(120, this, &FinnDesktopServices::refreshAudio);
         return;
     }
-    if (has_binary(QStringLiteral("pactl"))) {
+    if (audio_.available && audio_.backend == AudioBackend::Pulse) {
         QProcess::startDetached(
             QStringLiteral("pactl"),
             {QStringLiteral("set-sink-mute"), QStringLiteral("@DEFAULT_SINK@"),

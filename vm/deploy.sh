@@ -108,6 +108,9 @@ rsh "$HOST" "
     $SUDO -u finn flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo 2>/dev/null || true
     BREW_USER=\$(cat /var/lib/finn/primary_user 2>/dev/null | tr -d '[:space:]')
     [ -n \"\$BREW_USER\" ] && id -u \"\$BREW_USER\" >/dev/null 2>&1 || BREW_USER=finn
+    if getent group audio >/dev/null; then
+        $SUDO usermod -aG audio \"\$BREW_USER\"
+    fi
     BREW_GRP=\$(id -gn \"\$BREW_USER\" 2>/dev/null || printf '%s' \"\$BREW_USER\")
     $SUDO install -Dm644 $REMOTE/base/airootfs/etc/profile.d/homebrew.sh /etc/profile.d/homebrew.sh
     if [ \"\${FINN_SKIP_HOMEBREW:-0}\" != \"1\" ] && [ -f $REMOTE/scripts/install-homebrew.sh ]; then
@@ -178,6 +181,13 @@ if [ "$RESTART" = "1" ]; then
                  PRIMARY_UID=\$(id -u \"\$PRIMARY_USER\"); \
                  $SUDO usermod -aG audio \"\$PRIMARY_USER\" 2>/dev/null || true; \
                  $SUDO loginctl enable-linger \"\$PRIMARY_USER\" 2>/dev/null || true; \
+                 AUDIO_GID=\$(getent group audio | cut -d: -f3); \
+                 MANAGER_PID=\$(systemctl show -p MainPID --value \"user@\${PRIMARY_UID}.service\"); \
+                 if [ -n \"\$AUDIO_GID\" ] && [ \"\${MANAGER_PID:-0}\" -gt 0 ] && \
+                    [ -r \"/proc/\$MANAGER_PID/status\" ] && \
+                    ! grep -Eq \"^Groups:.*[[:space:]]\${AUDIO_GID}([[:space:]]|\$)\" \"/proc/\$MANAGER_PID/status\"; then \
+                     $SUDO systemctl restart \"user@\${PRIMARY_UID}.service\"; \
+                 fi; \
                  $SUDO systemctl start seatd \"user@\${PRIMARY_UID}.service\" && \
                  $SUDO -u \"\$PRIMARY_USER\" XDG_RUNTIME_DIR=\"/run/user/\${PRIMARY_UID}\" DBUS_SESSION_BUS_ADDRESS=\"unix:path=/run/user/\${PRIMARY_UID}/bus\" systemctl --user restart pipewire.socket pipewire-pulse.socket pipewire.service pipewire-pulse.service wireplumber.service 2>/dev/null || true && \
                  $SUDO systemctl stop getty@tty1.service finn-failure.service 2>/dev/null || true && \

@@ -70,6 +70,10 @@ Triggers:
 
 The compositor can magnify the desktop and its applications without changing output resolution. Enable **Screen Zoom** in **Settings → Display**. Use **Ctrl+Alt+=** or **Ctrl+Alt+-** to zoom from 1× to 4×, and **Ctrl+Alt+0** to reset. The view follows the pointer. Zoom starts at 1× when the compositor restarts.
 
+## Audio output
+
+Settings queries WirePlumber for detected outputs and uses an explicit output when the default is missing. The PulseAudio interface is a fallback. Settings distinguishes an audio service that can be reached from a service with no detected output. VM deployment ensures the active account belongs to the audio group and refreshes the account’s user manager if it started with older group membership.
+
 ## The app model & compatibility
 
 An app in FinnOS is any program opening an `xdg_toplevel`. Nothing under `src/comp` knows any app id (`make lint` enforces this).
