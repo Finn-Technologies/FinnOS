@@ -2479,7 +2479,7 @@ private:
             {"TW", "Taiwan", "Asia/Taipei"},
             {"AU", "Australia", "Australia/Sydney"},
             {"UA", "Ukraine", "Europe/Kyiv"},
-            {"TR", "Turkey", "Europe/Istanbul"},
+            {"TR", "Türkiye", "Europe/Istanbul"},
             {"SA", "Saudi Arabia", "Asia/Riyadh"},
             {"ZA", "South Africa", "Africa/Johannesburg"},
         };
