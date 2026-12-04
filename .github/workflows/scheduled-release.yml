@@ -184,11 +184,13 @@ jobs:
           fi
 
           # Step 2: Publish/update the ota-<channel> pointer so 0.0.1A machines receive 0.0.1B.
+          # Keep --latest=false so v0.0.1B remains the repository's "Latest" release.
           if gh release view "$CHAN_TAG" --repo "$REPO" >/dev/null 2>&1; then
             gh release upload "$CHAN_TAG" --repo "$REPO" --clobber "/tmp/scheduled-release/${LATEST_ASSET}"
           else
             gh release create "$CHAN_TAG" \
               --repo "$REPO" \
+              --latest=false \
               --title "FinnOS OTA Channel (${OTA_CHANNEL})" \
               --notes "Rolling signed OTA manifest pointer for the ${OTA_CHANNEL} channel." \
               "/tmp/scheduled-release/${LATEST_ASSET}"

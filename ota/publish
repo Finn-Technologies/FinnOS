@@ -262,6 +262,7 @@ def _upload_to_github(
             cmd = [
                 gh, "release", "create", chan_tag,
                 "--repo", repo,
+                "--latest=false",
                 "--title", f"FinnOS OTA Channel ({channel})",
                 "--notes", f"Rolling signed OTA manifest pointer for the {channel} channel.",
             ]
