@@ -109,12 +109,15 @@ GUEST
 ## Create the Fusion VM
 
 Return to the Mac shell, stop the staging guest and convert its quiescent
-QCOW2 disk. Use an unused destination path for the new VM bundle.
+QCOW2 disk. The block looks up the staging disk again, so it also works in a
+new terminal. Use an unused destination path for the new VM bundle.
 
 ```sh
+builder_dir=$(limactl list --format '{{.Dir}}' finnos-fusion-build)
 bundle="$HOME/Virtual Machines.localized/FinnOS ARM64.vmwarevm"
 fusion_tools='/Applications/VMware Fusion.app/Contents/Library'
 limactl stop finnos-fusion-build &&
+    mkdir -p "$(dirname "$bundle")" &&
     mkdir "$bundle" &&
     qemu-img convert -f qcow2 -O vmdk -o subformat=monolithicSparse \
         "$builder_dir/disk" "$bundle/FinnOS.vmdk" &&
