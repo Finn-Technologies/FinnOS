@@ -28,6 +28,7 @@ Firmware → `finn-boot` (or GRUB/syslinux) → kernel → Plymouth → `finn-co
 - **Plymouth splash (`base/airootfs/usr/share/plymouth/themes/finnos/`)**: Draws the 72 × 72 px white Finn mark (`mark.png`, matching `finn::kBootMarkSizePx` in `src/common/paths.hpp`) on `#0B0E14` with `ShowDelay=0` and a progress-driven bar beneath it. Both live and installed initramfs images carry the theme and assets.
 - **Recovery boot**: Passing `finn.recovery` on the kernel command line starts `finn-recovery.service` instead of `finn-comp.service` (`ConditionKernelCommandLine=!finn.recovery`), launching the offline `recovery-mode` installer and repair environment directly on `tty1`.
 - **First-time setup (`finn-oobe`)**: Runs strictly on the first normal boot of an installed system (when `/var/lib/finn/oobe_complete` and `~/.config/finn/oobe_complete` are absent and the kernel command line is not a live/recovery boot). Its intro step draws the Finn mark at the exact same 72 px size and screen centre as the boot splash before playing the ribbon "hi." animation; normal boots go straight to the desktop.
+  - **First-time setup selections**: Language, region and keyboard rows show a checkmark for the committed choice. Selecting a row in the bottom fade scrolls it into the readable area. Keyboard focus has its own ring.
 - **Rescue console**: `Ctrl+Alt+F2` opens `getty@tty2`. What the firmware draws before the kernel starts is outside this tree.
 
 ## The display & compositor (`finn-comp`)
@@ -62,7 +63,6 @@ Triggers:
 - **Display socket**: `/run/finn/wayland-0` (`0660 root:finn`). `finn-comp` runs as root so it can access DRM/KMS and input devices; user apps run as `finn` and connect using an absolute `WAYLAND_DISPLAY=/run/finn/wayland-0`.
 - **State directory**: `/run/finn/state` (`0775 root:finn`) for lock, capture, window-control, and blur-rect IPC.
 - **Session socket**: `$XDG_RUNTIME_DIR/finn/session.sock` (`0600`, user `finn`), enforced via `SO_PEERCRED` (`uid == getuid() || uid == 0`), spawning apps with `posix_spawnp`.
-- **First-time setup selections**: Language, region and keyboard rows show a checkmark for the committed choice. Selecting a row in the bottom fade scrolls it into the readable area. Keyboard focus has its own ring.
 - **One-shot OOBE helper**: `tools/finn-oobe-apply` is invoked once by `finn-oobe` via a scoped `/etc/sudoers.d/finn-oobe` rule that retires itself upon writing `/var/lib/finn/oobe_complete`.
 - There is no TCP listener and no hidden second door.
 
