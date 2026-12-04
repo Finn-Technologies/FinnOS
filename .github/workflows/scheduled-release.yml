@@ -1,8 +1,8 @@
 name: Scheduled Public Release (0.0.1B)
 
 # Publishes the pre-verified draft GitHub Release for FinnOS 0.0.1B and
-# activates the ota-stable channel pointer on 2026-12-04 at 11:00 CET
-# (10:00 UTC, Italy local time).
+# activates the ota-stable channel pointer on 2026-12-04 at 10:45 CET
+# (09:45 UTC, Italy local time).
 #
 # All assets (ISO, checksums, runtime package, OTA ext4 slot image, and
 # Ed25519-signed manifest) are built, tested in CI, and staged in the draft
@@ -10,11 +10,11 @@ name: Scheduled Public Release (0.0.1B)
 # immune to upstream mirror flakes.
 on:
   schedule:
-    # 09:55 UTC (10:55 CET): wakes 5 minutes early and waits until 10:00:00Z
-    # to absorb GitHub Actions cron jitter around top-of-the-hour schedules.
-    - cron: '55 9 4 12 *'
-    # 10:15 UTC (11:15 CET): idempotent safety net if the first trigger is delayed.
-    - cron: '15 10 4 12 *'
+    # 09:40 UTC (10:40 CET): wakes 5 minutes early and waits until 09:45:00Z
+    # to absorb GitHub Actions cron jitter.
+    - cron: '40 9 4 12 *'
+    # 10:00 UTC (11:00 CET): idempotent safety net if the first trigger is delayed.
+    - cron: '0 10 4 12 *'
   workflow_dispatch:
     inputs:
       release_tag:
@@ -40,7 +40,7 @@ on:
           - x86_64
           - aarch64
       ignore_time_gate:
-        description: "Publish immediately without waiting for 2026-12-04T10:00:00Z (11:00 CET)"
+        description: "Publish immediately without waiting for 2026-12-04T09:45:00Z (10:45 CET)"
         required: false
         default: false
         type: boolean
@@ -56,10 +56,10 @@ jobs:
       - name: Checkout FinnOS
         uses: actions/checkout@v4
 
-      - name: Wait for release window (2026-12-04 11:00 CET / 10:00 UTC)
+      - name: Wait for release window (2026-12-04 10:45 CET / 09:45 UTC)
         id: gate
         env:
-          TARGET_UTC: "2026-12-04T10:00:00Z"
+          TARGET_UTC: "2026-12-04T09:45:00Z"
           IGNORE_GATE: ${{ inputs.ignore_time_gate || false }}
         run: |
           python3 - <<'PY'
@@ -88,7 +88,7 @@ jobs:
                   f.write("proceed=false\n")
               sys.exit(0)
           if delta > 0:
-              print(f"Sleeping {delta:.1f}s until exact release time (11:00:00 CET)...")
+              print(f"Sleeping {delta:.1f}s until exact release time (10:45:00 CET)...")
               time.sleep(delta)
           print("Release window open.")
           with open(gh_out, "a", encoding="utf-8") as f:

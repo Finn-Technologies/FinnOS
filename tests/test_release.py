@@ -343,8 +343,8 @@ class FinnRepoToolingTest(unittest.TestCase):
         self.assertIn('"--extra-asset"', publish_py)
 
         sched_yml = self.read(".github", "workflows", "scheduled-release.yml")
-        self.assertIn("2026-12-04T10:00:00Z", sched_yml)
-        self.assertIn("55 9 4 12 *", sched_yml)
+        self.assertIn("2026-12-04T09:45:00Z", sched_yml)
+        self.assertIn("40 9 4 12 *", sched_yml)
         self.assertIn("verify_manifest", sched_yml)
         self.assertIn("ota/finnos-ota-pubkey.pem", sched_yml)
         self.assertIn("draft=false", sched_yml)
