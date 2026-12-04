@@ -428,7 +428,7 @@ jobs:
           mkdir -p /tmp/boot-images-arm64
           xorriso -osirrox on -indev finnos-aarch64.iso \
             -extract_boot_images /tmp/boot-images-arm64
-          efi="$(ls /tmp/boot-images-arm64/*efi*.img /tmp/boot-images-arm64/*.img 2>/dev/null | head -1)"
+          efi="$(ls /tmp/boot-images-arm64/*efi*.img | head -1)"
           test -n "$efi"
           mdir -i "$efi" ::/EFI/BOOT | grep -qi 'BOOTAA64\.EFI'
           mtype -i "$efi" ::/loader/entries/01-finnos-install.conf \
