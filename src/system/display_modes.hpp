@@ -16,7 +16,8 @@ struct DisplayMode {
     int width = 0;
     int height = 0;
     int refresh_mhz = 0;  // 0: let Qt choose the preferred rate for this resolution
-    bool native = false;
+    bool native = false;       // EDID detailed timing with the display's native aspect
+    bool edid_reported = false;
 };
 
 struct DisplayModeProbe {

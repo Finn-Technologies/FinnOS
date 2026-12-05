@@ -16,7 +16,7 @@ Window {
     color: FinnComp.darkTheme ? "#0B0E14" : "#E8EEF7"
     title: "FinnOS Compositor"
 
-    readonly property real uiScale: width >= 2400 ? 2.0 : 1.0
+    readonly property real uiScale: FinnComp.uiScale
     readonly property int ssdBarHeight: Math.round(36 * uiScale)
     // Single canonical window corner radius matching Start Menu & Taskbar pills (FinnTheme.radiusLg)
     readonly property int appWindowRadius: Math.round(FinnTheme.radiusLg * uiScale)

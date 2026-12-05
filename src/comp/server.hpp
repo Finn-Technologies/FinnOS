@@ -129,6 +129,7 @@ class CompositorServer final : public QObject {
     Q_PROPERTY(int cursorSize READ cursorSize NOTIFY cursorChanged)
     Q_PROPERTY(bool cursorVisible READ cursorVisible NOTIFY cursorChanged)
     Q_PROPERTY(int cursorVersion READ cursorVersion NOTIFY cursorChanged)
+    Q_PROPERTY(double uiScale READ uiScale NOTIFY uiScaleChanged)
     Q_PROPERTY(QString cursorShapeName READ cursorShapeName NOTIFY cursorChanged)
     Q_PROPERTY(QVariantList activePopups READ activePopups NOTIFY popupsChanged)
 
@@ -166,6 +167,7 @@ public:
     double cursorHotspotX() const;
     double cursorHotspotY() const;
     int cursorSize() const { return cursor_size_; }
+    double uiScale() const { return ui_scale_; }
     bool cursorVisible() const { return cursor_visible_; }
     int cursorVersion() const { return cursor_version_; }
     QString cursorShapeName() const;
@@ -209,6 +211,7 @@ signals:
     void cursorPositionChanged();
     void screenZoomChanged();
     void cursorChanged();
+    void uiScaleChanged();
     void popupsChanged();
 
 private:
@@ -329,6 +332,7 @@ private:
     double cursor_x_ = 640.0;
     double cursor_y_ = 416.0;
     int cursor_size_ = 28;
+    double ui_scale_ = 1.0;
     bool cursor_visible_ = true;
     int cursor_version_ = 0;
     QImage custom_cursor_image_;

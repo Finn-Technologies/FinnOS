@@ -153,6 +153,7 @@ SettingsController::SettingsController(QObject* parent)
                 emit appearanceChanged();
                 emit soundChanged();
                 emit keyboardChanged();
+                emit displayChanged();
             });
 
     services_.refreshAll();
@@ -1031,6 +1032,7 @@ void SettingsController::probeDisplayModes() {
     for (const auto& mode : probe.modes) {
         const QString res =
             QStringLiteral("%1x%2").arg(mode.width).arg(mode.height);
+        if (!mode.edid_reported) continue;
         if (!available_resolutions_.contains(res)) available_resolutions_.append(res);
         if (mode.refresh_mhz > 0) {
             QList<int>& rates = resolution_refresh_rates_[res];
@@ -1082,6 +1084,58 @@ QVariantList SettingsController::availableRefreshRates() const {
     if (display_modes_available_ && !rates.contains(0)) out.append(0);
     if (out.isEmpty() && current_refresh_rate_ > 0) out.append(current_refresh_rate_);
     return out;
+}
+
+double SettingsController::displayScale() const {
+    return finn::ui::FinnThemeManager::instance().tokens().scale;
+}
+
+void SettingsController::applyDisplayScale(double scale) {
+    if (!finn::ui::FinnThemeManager::instance().setScale(scale)) {
+        emit toastRequested(
+            QCoreApplication::translate("FinnOS", "Display scale must be between 75% and 300%"),
+            QStringLiteral("warning"));
+        return;
+    }
+    emit displayChanged();
+    emit toastRequested(
+        QCoreApplication::translate("FinnOS", "Display scale set to %1%. FinnUI apps updated now; other apps use it when launched again")
+            .arg(QLocale().toString(displayScale() * 100.0, 'f', 0)),
+        QStringLiteral("success"));
+}
+
+void SettingsController::applyCustomDisplayMode(int width, int height, int refreshRate) {
+    if (display_switching_ || display_process_.state() != QProcess::NotRunning) return;
+    if (width < 640 || width > 7680 || height < 480 || height > 4320 ||
+        refreshRate < 24 || refreshRate > 240) {
+        emit toastRequested(
+            QCoreApplication::translate("FinnOS", "Custom mode must be 640x480 to 7680x4320 at 24-240 Hz"),
+            QStringLiteral("warning"));
+        return;
+    }
+
+    const QString res = QStringLiteral("%1x%2").arg(width).arg(height);
+    pending_resolution_ = res;
+    pending_refresh_hz_ = refreshRate;
+    display_switching_ = true;
+    emit displayChanged();
+    emit toastRequested(
+        QCoreApplication::translate("FinnOS", "Requesting custom mode %1 @ %2 Hz...")
+            .arg(res)
+            .arg(refreshRate),
+        QStringLiteral("info"));
+
+    QString bin = QStandardPaths::findExecutable(QStringLiteral("finn-display"));
+    if (bin.isEmpty()) bin = QStringLiteral("/usr/local/bin/finn-display");
+    display_process_.start(bin, {QStringLiteral("--custom"), QStringLiteral("--set"),
+                                 QStringLiteral("%1@%2").arg(res).arg(refreshRate)});
+    if (!display_process_.waitForStarted(5000)) {
+        display_switching_ = false;
+        emit displayChanged();
+        emit toastRequested(
+            QCoreApplication::translate("FinnOS", "Could not start finn-display"),
+            QStringLiteral("warning"));
+    }
 }
 
 void SettingsController::applyResolution(const QString& resolution) {

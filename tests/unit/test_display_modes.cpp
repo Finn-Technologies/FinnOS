@@ -104,7 +104,7 @@ bool test_edid_parsing() {
     CHECK(has_mode(modes, 1280, 720, 120));
     CHECK(has_mode(modes, 1280, 720, 60));
     CHECK(has_mode(modes, 2560, 1440, 144));
-    CHECK(has_mode(modes, 3840, 2160, 30));
+    CHECK(has_mode(modes, 3840, 2160, 24));
     return true;
 }
 
@@ -131,7 +131,7 @@ bool test_probe_and_intersection() {
     CHECK(has_mode(probe.modes, 1920, 1080, 60, true));
     CHECK(has_mode(probe.modes, 1280, 720, 120));
     CHECK(has_mode(probe.modes, 1280, 720, 60));
-    CHECK(has_mode(probe.modes, 3840, 2160, 30));
+    CHECK(has_mode(probe.modes, 3840, 2160, 24));
     CHECK(has_mode(probe.modes, 800, 600, 0));  // no invented refresh rate
     CHECK(!has_mode(probe.modes, 2560, 1440, 144));  // EDID-only mode is not kernel-advertised
     CHECK(probe.modes.front().width == 1920 && probe.modes.front().native);

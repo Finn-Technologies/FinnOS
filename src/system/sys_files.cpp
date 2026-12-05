@@ -281,6 +281,11 @@ SettingsData parse_settings(std::string_view text) {
         else if (key == "scale" && !val.empty()) {
             const double parsed = std::strtod(val.c_str(), nullptr);
             if (parsed >= 0.5 && parsed <= 4.0) d.scale = parsed;
+        } else if (key == "resolution" && val.find('x') != std::string::npos) {
+            d.resolution = val;
+        } else if (key == "refresh_rate") {
+            int hz = 0;
+            if (parse_int(val, &hz) && hz >= 24 && hz <= 480) d.refresh_rate_hz = hz;
         } else if (key == "dock_pins") {
             d.dock_pins.clear();
             std::stringstream ss(val);
@@ -325,6 +330,8 @@ std::string serialize_settings(const SettingsData& data) {
     out << "ui_sounds=" << (data.ui_sounds ? "1" : "0") << '\n';
     out << "volume_feedback=" << (data.volume_feedback ? "1" : "0") << '\n';
     out << "scale=" << data.scale << '\n';
+    if (!data.resolution.empty()) out << "resolution=" << data.resolution << '\n';
+    if (data.refresh_rate_hz > 0) out << "refresh_rate=" << data.refresh_rate_hz << '\n';
     out << "dock_pins=";
     for (std::size_t i = 0; i < data.dock_pins.size(); ++i) {
         if (i > 0) out << ',';

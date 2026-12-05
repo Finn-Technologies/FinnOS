@@ -43,6 +43,7 @@ class SettingsController : public QObject {
     Q_PROPERTY(QString nativeResolution READ nativeResolution NOTIFY displayChanged)
     Q_PROPERTY(bool displaySwitching READ displaySwitching NOTIFY displayChanged)
     Q_PROPERTY(bool displayModesAvailable READ displayModesAvailable NOTIFY displayChanged)
+    Q_PROPERTY(double displayScale READ displayScale NOTIFY displayChanged)
     Q_PROPERTY(QString currentUser READ currentUser CONSTANT)
     Q_PROPERTY(QString hostname READ hostname CONSTANT)
 
@@ -165,6 +166,7 @@ public:
     QString nativeResolution() const { return native_resolution_; }
     bool displaySwitching() const { return display_switching_; }
     bool displayModesAvailable() const { return display_modes_available_; }
+    double displayScale() const;
     QString currentUser() const { return current_user_; }
     QString hostname() const { return hostname_; }
 
@@ -277,6 +279,8 @@ public:
     Q_INVOKABLE void applyResolution(const QString& resolution);
     Q_INVOKABLE void applyRefreshRate(int refreshRate);
     Q_INVOKABLE void applyDisplayMode(const QString& resolution, int refreshRate);
+    Q_INVOKABLE void applyDisplayScale(double scale);
+    Q_INVOKABLE void applyCustomDisplayMode(int width, int height, int refreshRate);
     Q_INVOKABLE void previewAlertSound();
     Q_INVOKABLE void applyWallpaper(const QString& path);
     Q_INVOKABLE void applyLockWallpaper(const QString& path);

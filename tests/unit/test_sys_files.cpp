@@ -66,7 +66,9 @@ bool test_settings_roundtrip() {
         "volume_feedback=0\n"
         "dock_pins=settings,files,terminal\n"
         "reduced_motion=1\n"
-        "scale=1.25\n";
+        "scale=1.25\n"
+        "resolution=1920x1080\n"
+        "refresh_rate=60\n";
     const auto s = finn::sys::parse_settings(raw);
     CHECK(finn::sys::parse_settings("dark=1\n").dim_wallpaper_in_dark_mode);
     CHECK(s.dark);
@@ -80,6 +82,9 @@ bool test_settings_roundtrip() {
     CHECK(s.ui_sounds);
     CHECK(!s.volume_feedback);
     CHECK(s.reduced_motion);
+    CHECK(s.scale == 1.25);
+    CHECK(s.resolution == "1920x1080");
+    CHECK(s.refresh_rate_hz == 60);
     CHECK(s.dock_pins.size() == 3);
     const auto s2 = finn::sys::parse_settings(finn::sys::serialize_settings(s));
     CHECK(s2.dark);
@@ -90,6 +95,9 @@ bool test_settings_roundtrip() {
     CHECK(s2.alert_volume == 60);
     CHECK(!s2.startup_sound);
     CHECK(s2.reduced_motion);
+    CHECK(s2.scale == 1.25);
+    CHECK(s2.resolution == "1920x1080");
+    CHECK(s2.refresh_rate_hz == 60);
     return true;
 }
 

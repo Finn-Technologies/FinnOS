@@ -26,7 +26,7 @@ Verified virtualized environments and honest bare-metal hardware limits.
 supported configurations.
 
 - **Bare-metal GPUs (Intel, AMD, NVIDIA)**: Not broadly verified on physical machines yet. `finn-comp` relies on Qt 6 QPA (`eglfs` / `linuxfb`); proprietary NVIDIA GBM/EGLStreams quirks are untested. DRM/EDID mode detection and mode validation are covered by host unit tests, but live resolution and refresh-rate switching through Qt's KMS config reload has not been verified on physical hardware.
-- **Multi-monitor & mixed HiDPI**: No graphical display arrangement editor or mixed per-output fractional scaling yet.
+- **Multi-monitor & mixed HiDPI**: No graphical display arrangement editor or mixed per-output fractional scaling yet. The Display page's 75–300% scale changes app UI size; compositor `wl_output` scale is still width-derived.
 - **Touchscreens, styluses & mobile radios**: `InputRouter` handles touch/gesture events in software, but physical touchscreens, pen tablets, and cellular modems (`ModemManager`) are untested/unimplemented.
 - **Power & suspend/resume**: `LockScreenOverlay.qml` listens for `logind` `PrepareForSuspend`, and `Settings` reads real sysfs backlight/battery and `NetworkManager`/`BlueZ`/`PipeWire`, but physical laptop S0ix/S3 suspend-resume reliability is not yet verified across hardware models.
 - **Audio, cameras & printers**: Sound in Settings uses PipeWire via `wpctl`. First-time setup adds the primary account to the `audio` group when present so the boot-started user session can access ALSA devices. See [Sound is unavailable in a VM](troubleshooting.md#sound-is-unavailable-in-a-vm) for guest checks. Camera privacy controls and CUPS printer management are planned.

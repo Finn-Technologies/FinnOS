@@ -11,9 +11,12 @@
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
+#include <iomanip>
 #include <fstream>
 #include <iostream>
+#include <sstream>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -41,6 +44,46 @@ std::string read_setting(const std::string& path, const std::string& key) {
         if (line.rfind(key + "=", 0) == 0) return line.substr(key.size() + 1);
     }
     return {};
+}
+
+bool privileged(std::vector<std::string> args, int stdin_fd = -1);
+
+std::string read_text_file(const std::string& path) {
+    std::ifstream in(path);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+bool write_privileged(const std::string& path, const std::string& content) {
+    const fs::path temp = fs::temp_directory_path() /
+                          ("finn-display-" + std::to_string(::getpid()) + ".tmp");
+    std::ofstream out(temp, std::ios::trunc);
+    if (!out) return false;
+    out << content;
+    out.close();
+    if (!out) return false;
+    const int fd = ::open(temp.c_str(), O_RDONLY);
+    std::error_code ignored;
+    fs::remove(temp, ignored);
+    if (fd < 0) return false;
+    if (!privileged({"mkdir", "-p", "/etc/finn"})) {
+        ::close(fd);
+        return false;
+    }
+    return privileged({"tee", path}, fd);
+}
+
+std::string build_modeline(const DisplayMode& mode) {
+    const int h_total = mode.width + 160;
+    const int v_total = mode.height + 20;
+    const double pixel_clock =
+        static_cast<double>(h_total) * static_cast<double>(v_total) * mode.refresh_mhz / 1000000.0;
+    std::ostringstream out;
+    out << mode.width << 'x' << mode.height << '@' << mode.refresh_mhz << ' '
+        << std::fixed << std::setprecision(2) << pixel_clock << ' '
+        << mode.width << ' ' << (mode.width + 48) << ' ' << (mode.width + 80) << ' ' << h_total
+        << ' ' << mode.height << ' ' << (mode.height + 3) << ' ' << (mode.height + 8) << ' '
+        << v_total;
+    return out.str();
 }
 
 std::pair<int, int> compositor_resolution() {
@@ -102,7 +145,7 @@ bool run_command(const std::vector<std::string>& args, int stdin_fd = -1) {
     return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
-bool privileged(std::vector<std::string> args, int stdin_fd = -1) {
+bool privileged(std::vector<std::string> args, int stdin_fd) {
     if (::geteuid() != 0) args.insert(args.begin(), {"sudo", "-n"});
     return run_command(args, stdin_fd);
 }
@@ -142,29 +185,9 @@ bool persist_settings(const std::string& path, const DisplayMode& mode) {
 }
 
 bool install_kms_config(const std::string& json) {
-    const fs::path temp = fs::temp_directory_path() /
-                          ("finn-display-kms-" + std::to_string(::getpid()) + ".json");
-    std::ofstream out(temp, std::ios::trunc);
-    if (!out) return false;
-    out << json << '\n';
-    out.close();
-    if (!out) {
-        std::error_code ignored;
-        fs::remove(temp, ignored);
-        return false;
-    }
-
-    const int fd = ::open(temp.c_str(), O_RDONLY);
-    std::error_code ignored;
-    fs::remove(temp, ignored);
-    if (fd < 0) return false;
     // tee truncates kms.json in place; Qt's eglfs_kms backend watches that
     // file and applies the new mode without restarting the compositor.
-    if (!privileged({"mkdir", "-p", "/etc/finn"})) {
-        ::close(fd);
-        return false;
-    }
-    return privileged({"tee", kConfigPath}, fd);
+    return write_privileged(kConfigPath, json + "\n");
 }
 
 int list_modes() {
@@ -187,10 +210,16 @@ int list_modes() {
     return 0;
 }
 
-int set_mode(const std::string& requested) {
+int set_mode(const std::string& requested, bool custom) {
     DisplayMode wanted;
     if (!finn::sys::parse_mode_string(requested, wanted)) {
         std::cerr << "Invalid mode '" << requested << "'. Use WIDTHxHEIGHT[@HZ].\n";
+        return 2;
+    }
+    if (custom &&
+        (wanted.width < 640 || wanted.width > 7680 || wanted.height < 480 ||
+         wanted.height > 4320 || wanted.refresh_mhz < 24 || wanted.refresh_mhz > 240)) {
+        std::cerr << "Custom mode is outside 640x480 to 7680x4320 at 24-240 Hz.\n";
         return 2;
     }
 
@@ -204,9 +233,10 @@ int set_mode(const std::string& requested) {
                                            return mode.width == wanted.width &&
                                                   mode.height == wanted.height &&
                                                   (wanted.refresh_mhz == 0 ||
+                                                   mode.refresh_mhz == 0 ||
                                                    mode.refresh_mhz == wanted.refresh_mhz);
                                        });
-    if (!supported) {
+    if (!supported && !custom) {
         std::cerr << "Unsupported display mode " << requested << " on " << probe.connector
                   << ".\n";
         for (const auto& mode : probe.modes) {
@@ -218,14 +248,17 @@ int set_mode(const std::string& requested) {
     const std::string& connector = probe.connector;
     const std::string& device = probe.device.empty() ? std::string("/dev/dri/card0") : probe.device;
     const std::string mode = finn::sys::format_mode(wanted);
+    const std::string kms_mode = (custom && !supported) ? build_modeline(wanted) : mode;
     const std::string json = "{\n  \"device\": \"" + json_escape(device) +
                              "\",\n  \"outputs\": [\n    { \"name\": \"" +
                              json_escape(finn::sys::qt_connector_name(connector)) +
-                             "\", \"mode\": \"" + json_escape(mode) +
+                             "\", \"mode\": \"" + json_escape(kms_mode) +
                              "\" }\n  ]\n}\n";
     std::error_code ec;
     const bool first_config = !fs::exists(kConfigPath, ec);
     const std::string settings = settings_path();
+    const std::string previous_config = read_text_file(kConfigPath);
+    const std::string previous_settings = read_text_file(settings);
     const std::string previous_hz = read_setting(settings, "refresh_rate");
     const std::string previous_mode = read_setting(settings, "resolution") +
                                       (previous_hz.empty() ? "" : "@" + previous_hz);
@@ -251,9 +284,18 @@ int set_mode(const std::string& requested) {
             return 3;
         }
         if (!wait_for_compositor(wanted.width, wanted.height, 10000)) {
-            std::cout << "Requested " << mode << " on " << connector
-                      << "; the compositor did not confirm the new geometry.\n";
-            return 0;
+            if (!previous_config.empty()) {
+                write_privileged(kConfigPath, previous_config);
+            } else {
+                privileged({"rm", "-f", kConfigPath});
+            }
+            std::ofstream restore(settings, std::ios::trunc);
+            restore << previous_settings;
+            restore.close();
+            privileged({"systemctl", "restart", "finn-comp"});
+            wait_for_compositor(before_state.first, before_state.second, 10000);
+            std::cerr << "Compositor rejected " << mode << "; restored the previous mode.\n";
+            return 4;
         }
         std::cout << "Requested " << mode << " on " << connector
                   << " (compositor restarted to apply it).\n";
@@ -262,21 +304,26 @@ int set_mode(const std::string& requested) {
     std::cout << "Requested " << mode << " on " << connector << ".\n";
     return 0;
 }
-
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc == 1 || std::string(argv[1]) == "--list") return list_modes();
-    if (std::string(argv[1]) == "--set") {
-        if (argc != 3) {
-            std::cerr << "Usage: finn-display --set WIDTHxHEIGHT[@HZ]\n";
+    bool custom = false;
+    int index = 1;
+    if (argc > 1 && std::string(argv[1]) == "--custom") {
+        custom = true;
+        ++index;
+    }
+    if (index >= argc || std::string(argv[index]) == "--list") return list_modes();
+    if (std::string(argv[index]) == "--set") {
+        if (argc != index + 2) {
+            std::cerr << "Usage: finn-display [--custom] --set WIDTHxHEIGHT[@HZ]\n";
             return 2;
         }
-        return set_mode(argv[2]);
+        return set_mode(argv[index + 1], custom);
     }
-    if (argc != 2) {
-        std::cerr << "Usage: finn-display [--list | --set WIDTHxHEIGHT[@HZ]]\n";
+    if (argc != index + 1) {
+        std::cerr << "Usage: finn-display [--custom] [--list | --set WIDTHxHEIGHT[@HZ]]\n";
         return 2;
     }
-    return set_mode(argv[1]);
+    return set_mode(argv[index], custom);
 }

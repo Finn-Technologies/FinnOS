@@ -208,6 +208,7 @@ CompositorServer::CompositorServer(QObject* parent)
     connect(&frame_timer_, &QTimer::timeout, this, &CompositorServer::stepFrame);
 
     auto& theme = finn::ui::FinnThemeManager::instance();
+    ui_scale_ = std::clamp(theme.settings().scale, 0.75, 3.0);
     connect(&theme, &finn::ui::FinnThemeManager::themeChanged,
             this, &CompositorServer::syncSettings);
     wallpaper_dimming_.setDuration(finn::ui::motion::theme_ms);
@@ -842,7 +843,9 @@ void CompositorServer::attachOutputWindow(QQuickWindow* window) {
     if (wayland_compositor_ && !wayland_output_) {
         wayland_output_ = new QWaylandQuickOutput(wayland_compositor_, output_window_);
         wayland_output_->setSizeFollowsWindow(true);
-        const int out_scale = (output_window_ && output_window_->width() >= 2400) ? 2 : 1;
+        const int out_scale = workspace_.outputs().empty()
+                                  ? 1
+                                  : static_cast<int>(workspace_.primary_output().scale);
         wayland_output_->setScaleFactor(out_scale);
         wayland_compositor_->setDefaultOutput(wayland_output_);
     }
@@ -854,7 +857,7 @@ void CompositorServer::setOutputSize(int width, int height) {
     const bool size_changed = workspace_.outputs().empty() ||
                               workspace_.outputs().front().geometry.width != width ||
                               workspace_.outputs().front().geometry.height != height;
-    const int out_scale = (width >= 2400) ? 2 : 1;
+    const int out_scale = ui_scale_ >= 1.75 ? 2 : 1;
     OutputInfo out;
     out.id = 1;
     out.name = "primary";
@@ -1037,6 +1040,15 @@ void CompositorServer::syncSettings() {
         cursor_size_ = clamped_cursor;
         ++cursor_version_;
         emit cursorChanged();
+    }
+    const double next_ui_scale = std::clamp(s.scale, 0.75, 3.0);
+    if (std::abs(next_ui_scale - ui_scale_) > 0.01) {
+        ui_scale_ = next_ui_scale;
+        emit uiScaleChanged();
+        dirty = true;
+        if (output_window_) {
+            setOutputSize(output_window_->width(), output_window_->height());
+        }
     }
     auto_lock_minutes_ = s.auto_lock_minutes;
     const auto prev_ff = workspace_.form_factor();
@@ -1275,7 +1287,7 @@ void CompositorServer::sendToplevelConfigure(std::uint64_t wid, bool resizing) {
     if (w->fullscreen) st.append(QWaylandXdgToplevel::FullscreenState);
     if (resizing) st.append(QWaylandXdgToplevel::ResizingState);
     const int ssd_h = (!workspace_.outputs().empty() &&
-                       workspace_.outputs().front().geometry.width >= 2400)
+                       workspace_.outputs().front().scale >= 2.0)
                           ? 72
                           : 36;
     const int content_h = (w->server_decorated && !w->fullscreen)

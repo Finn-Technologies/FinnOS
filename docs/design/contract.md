@@ -85,7 +85,8 @@ with `AdaptiveFormFactor` across `Desktop`/`Tablet`/`Mobile`/`TV`); unmodified
 toolkits keep their own titlebars. Display mode lists come from the connected
 DRM connector's kernel-advertised modes and EDID; `finn-display` validates
 requests against the same probe and changes the mode by rewriting the KMS
-config that Qt reloads live.
+config that Qt reloads live. Display scale is a separate app-level setting:
+FinnUI apps adopt it live, and other apps read it when next launched.
 
 Scene layers keep one fixed order
 (`src/comp/core/scene_stack.hpp`):

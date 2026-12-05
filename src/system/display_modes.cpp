@@ -4,6 +4,7 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -35,17 +36,18 @@ bool parse_int(std::string_view text, int& out) {
 }
 
 void add_mode(std::vector<DisplayMode>& modes, int width, int height, int refresh_mhz,
-              bool native) {
+              bool native, bool edid_reported = false) {
     if (width < 320 || height < 240) return;
     if (refresh_mhz != 0 && (refresh_mhz < 24 || refresh_mhz > 480)) return;
     for (auto& existing : modes) {
         if (existing.width == width && existing.height == height &&
             existing.refresh_mhz == refresh_mhz) {
             existing.native = existing.native || native;
+            existing.edid_reported = existing.edid_reported || edid_reported;
             return;
         }
     }
-    modes.push_back(DisplayMode{width, height, refresh_mhz, native});
+    modes.push_back(DisplayMode{width, height, refresh_mhz, native, edid_reported});
 }
 
 int refresh_from_timing(int pixel_clock_10khz, int h_total, int v_total, bool interlaced) {
@@ -68,7 +70,7 @@ void parse_detailed_timing(const std::uint8_t* block, std::size_t offset, bool n
     const bool interlaced = (block[offset + 17] & 0x80) != 0;
     const int hz = refresh_from_timing(pixel_clock, h_active + h_blank, v_active + v_blank,
                                       interlaced);
-    add_mode(modes, h_active, v_active, hz, native);
+    add_mode(modes, h_active, v_active, hz, native, true);
 }
 
 struct VicTiming {
@@ -79,15 +81,19 @@ struct VicTiming {
 
 // CTA-861 video identification codes that add rates beyond the base block's
 // standard and detailed timings. Interlaced codes are deliberately absent.
-constexpr std::array<VicTiming, 16> kVicTimings{{
+constexpr std::array<VicTiming, 25> kVicTimings{{
     {640, 480, 60},    {720, 480, 60},    {1280, 720, 60},   {1152, 864, 75},
     {1280, 720, 50},   {1280, 720, 30},   {1280, 720, 25},   {1920, 1080, 60},
-    {1920, 1080, 50},  {1920, 1080, 24},  {1920, 1080, 25},  {1920, 1080, 30},
-    {3840, 2160, 30},  {3840, 2160, 50},  {3840, 2160, 60},  {1440, 576, 50},
+    {720, 576, 50},    {1920, 1080, 50},  {1920, 1080, 24},  {1920, 1080, 25},
+    {1920, 1080, 30},  {1920, 1080, 120}, {1920, 1080, 100}, {2560, 1080, 50},
+    {2560, 1080, 60},  {3840, 2160, 24},  {3840, 2160, 25},  {3840, 2160, 30},
+    {3840, 2160, 50},  {3840, 2160, 60},  {4096, 2160, 50},  {5120, 2160, 50},
+    {5120, 2160, 60},
 }};
 
-constexpr std::array<int, 16> kVicCodes{{
-    1, 2, 4, 11, 12, 14, 15, 16, 17, 18, 19, 20, 93, 94, 95, 25,
+constexpr std::array<int, 25> kVicCodes{{
+    1, 2, 4, 11, 12, 14, 15, 16, 17, 31, 32, 33, 34, 63, 64, 89,
+    90, 93, 94, 95, 96, 97, 101, 125, 126,
 }};
 
 void parse_cta_video_block(const std::uint8_t* block, std::size_t block_offset,
@@ -104,7 +110,7 @@ void parse_cta_video_block(const std::uint8_t* block, std::size_t block_offset,
                 for (std::size_t j = 0; j < kVicCodes.size(); ++j) {
                     if (kVicCodes[j] == vic) {
                         const auto& t = kVicTimings[j];
-                        add_mode(modes, t.width, t.height, t.refresh_mhz, false);
+                        add_mode(modes, t.width, t.height, t.refresh_mhz, false, true);
                         break;
                     }
                 }
@@ -180,7 +186,7 @@ std::vector<DisplayMode> parse_edid(const std::uint8_t* bytes, std::size_t size)
             case 3: height = (width * 9) / 16; break;
         }
         const int hz = (bytes[offset + 1] & 0x3F) + 60;
-        add_mode(modes, width, height, hz, false);
+        add_mode(modes, width, height, hz, false, true);
     }
 
     const std::size_t extension_count = std::min<std::size_t>(bytes[0x7E], size / kEdidBlockSize - 1);
@@ -208,24 +214,27 @@ std::vector<DisplayMode> intersect_modes(const std::vector<std::string>& drm_mod
         if (!parse_drm_mode(line, drm)) continue;
         bool has_rate = drm.refresh_mhz != 0;
         bool native = false;
+        bool edid_supported = false;
         for (const auto& edid : edid_modes) {
             if (edid.width != drm.width || edid.height != drm.height) continue;
             native = native || edid.native;
+            edid_supported = true;
             if (drm.refresh_mhz == 0) {
-                add_mode(result, edid.width, edid.height, edid.refresh_mhz, edid.native);
+                add_mode(result, edid.width, edid.height, edid.refresh_mhz, edid.native, true);
                 has_rate = true;
             } else if (edid.refresh_mhz == drm.refresh_mhz) {
                 native = native || edid.native;
             }
         }
         if (!has_rate) {
-            add_mode(result, drm.width, drm.height, 0, native);
+            add_mode(result, drm.width, drm.height, 0, native, edid_supported);
         } else if (drm.refresh_mhz != 0) {
-            add_mode(result, drm.width, drm.height, drm.refresh_mhz, native);
+            add_mode(result, drm.width, drm.height, drm.refresh_mhz, native, edid_supported);
         }
     }
 
     std::stable_sort(result.begin(), result.end(), [](const DisplayMode& a, const DisplayMode& b) {
+        if (a.edid_reported != b.edid_reported) return a.edid_reported;
         if (a.native != b.native) return a.native;
         const long long a_area = static_cast<long long>(a.width) * a.height;
         const long long b_area = static_cast<long long>(b.width) * b.height;
@@ -265,6 +274,18 @@ DisplayModeProbe probe_display_modes(const std::string& drm_root) {
         const auto edid_modes = parse_edid(edid.data(), edid.size());
         probe.edid_present = !edid_modes.empty();
         probe.modes = intersect_modes(drm_modes, edid_modes);
+        const auto state = split_lines(read_text("/run/finn/state/windows.tsv"));
+        if (!state.empty() && state.front().rfind("#OUT\t", 0) == 0) {
+            const auto first = state.front().find('\t');
+            const auto second = state.front().find('\t', first + 1);
+            if (first != std::string::npos && second != std::string::npos) {
+                const int cw = std::atoi(state.front().substr(first + 1, second - first - 1).c_str());
+                const int ch = std::atoi(state.front().substr(second + 1).c_str());
+                for (auto& mode : probe.modes) {
+                    if (mode.width == cw && mode.height == ch) mode.edid_reported = true;
+                }
+            }
+        }
         probe.connector = name.substr(dash + 1);
         probe.device = "/dev/dri/" + name.substr(0, dash);
         probe.hardware_detected = true;

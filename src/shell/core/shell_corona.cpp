@@ -498,6 +498,9 @@ ShellCorona::ShellCorona(QObject* parent)
     connect(this, &ShellCorona::oobeActiveChanged, this, &ShellCorona::updateInputRegion);
     connect(this, &ShellCorona::windowsChanged, this, &ShellCorona::updateInputRegion);
     connect(this, &ShellCorona::dockDockedChanged, this, &ShellCorona::updateInputRegion);
+    connect(&finn::ui::FinnThemeManager::instance(),
+            &finn::ui::FinnThemeManager::themeChanged, this,
+            [this]() { updateInputRegion(); });
     connect(notif_model_, &NotificationListModel::countChanged, this,
             &ShellCorona::updateInputRegion);
 }
@@ -539,20 +542,27 @@ void ShellCorona::publishBlurRects() {
             break;
         }
     }
-    const int apps_pill_w = dock_apps_pill_width(n_items, has_sep);
-    constexpr int kHomeW = 130;
-    const int kHwW = battery_available_ ? 164 : 130;
-    constexpr int kTimeW = 154;
-    constexpr int kGap = kDockGapPx;
-    constexpr int kDockH = kDockHeightPx;
+    const qreal ui_scale = std::clamp(finn::ui::FinnThemeManager::instance().tokens().scale,
+                                      0.75, 3.0);
+    const auto scaled = [ui_scale](int value) {
+        return static_cast<int>(std::lround(static_cast<qreal>(value) * ui_scale));
+    };
+    const int apps_pill_w = scaled(dock_apps_pill_width(n_items, has_sep));
+    const int kHomeW = scaled(130);
+    const int kHwW = scaled(battery_available_ ? 164 : 130);
+    const int kTimeW = scaled(154);
+    const int kGap = scaled(kDockGapPx);
+    const int kDockH = scaled(kDockHeightPx);
     const int right_group_w = kHomeW + kGap + kHwW + kGap + kTimeW;
     const int dock_total_w = apps_pill_w + kGap + right_group_w;
     const int dock_x = dock_layout_x(w, apps_pill_w, right_group_w);
 
     const DockAnimatedBar bar = dock_animated_bar(w, h, dock_x, dock_total_w, dock_progress_);
-    const int dock_y = std::max(0, static_cast<int>(std::lround(
-        static_cast<double>(dock_bar_top(h, false)) +
-        static_cast<double>(dock_items_top(h, true) - dock_bar_top(h, false)) * bar.expand_t)));
+    const double base_dock_y = static_cast<double>(dock_bar_top(h, false)) +
+                               static_cast<double>(dock_items_top(h, true) -
+                                                   dock_bar_top(h, false)) * bar.expand_t;
+    const int dock_y = std::max(0, h - static_cast<int>(std::lround(
+        static_cast<double>(h - base_dock_y) * ui_scale)));
 
     // Publish exact frosted-glass rects matching DesktopShell.qml / popover QML geometry
     // so finn-comp blurs windows + wallpaper behind every glass surface in real time.
@@ -713,19 +723,24 @@ void ShellCorona::updateInputRegion() {
             break;
         }
     }
-    const int apps_pill_w = dock_apps_pill_width(n_items, has_sep);
-    constexpr int kHomeW = 130;
-    const int kHwW = battery_available_ ? 164 : 130;
-    constexpr int kTimeW = 154;
-    constexpr int kGap = kDockGapPx;
-    constexpr int kDockH = kDockHeightPx;
+    const qreal ui_scale = std::clamp(finn::ui::FinnThemeManager::instance().tokens().scale,
+                                      0.75, 3.0);
+    const auto scaled = [ui_scale](int value) {
+        return static_cast<int>(std::lround(static_cast<qreal>(value) * ui_scale));
+    };
+    const int apps_pill_w = scaled(dock_apps_pill_width(n_items, has_sep));
+    const int kHomeW = scaled(130);
+    const int kHwW = scaled(battery_available_ ? 164 : 130);
+    const int kTimeW = scaled(154);
+    const int kGap = scaled(kDockGapPx);
+    const int kDockH = scaled(kDockHeightPx);
     const int right_group_w = kHomeW + kGap + kHwW + kGap + kTimeW;
     const int dock_total_w = apps_pill_w + kGap + right_group_w;
     const int dock_x = dock_layout_x(w, apps_pill_w, right_group_w);
     const bool docked = dockDocked();
-    const int dock_surface_h = dock_surface_height(docked);
-    const int dock_bar_y = std::max(0, dock_bar_top(h, docked));
-    const int dock_y = std::max(0, dock_items_top(h, docked));
+    const int dock_surface_h = scaled(dock_surface_height(docked));
+    const int dock_bar_y = std::max(0, h - scaled(h - dock_bar_top(h, docked)));
+    const int dock_y = std::max(0, h - scaled(h - dock_items_top(h, docked)));
 
     if (locked_ || !active_panel_.isEmpty()) {
         shell_window_->setMask(QRegion());

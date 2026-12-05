@@ -38,6 +38,8 @@ struct SettingsData {
     bool ui_sounds = true;
     bool volume_feedback = true;
     double scale = 1.0;
+    std::string resolution;              // Last requested KMS mode, e.g. 1920x1080
+    int refresh_rate_hz = 0;             // 0 lets Qt choose the preferred rate
     std::vector<std::string> dock_pins;  // Ordered app ids pinned to the dock
 };
 
