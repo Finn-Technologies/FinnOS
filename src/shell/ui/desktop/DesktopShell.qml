@@ -14,8 +14,8 @@ Item {
     // the dock strictly to the left without shifting Search/Home/Overview,
     // Hardware, or Date/Time pills.
     readonly property real uiScale: FinnTheme.scale
-    readonly property int dockRightGroupW: Math.round((130 + 15 + (ShellCorona.batteryAvailable ? 164 : 130) + 15 + 154) * uiScale)
-    readonly property int dockBaseTotalW: Math.round((254 + 15) * uiScale) + dockRightGroupW
+    readonly property int dockRightGroupW: 130 + 15 + (ShellCorona.batteryAvailable ? 164 : 130) + 15 + 154
+    readonly property int dockBaseTotalW: 254 + 15 + dockRightGroupW
     readonly property int dockRightEdge: Math.round((width + dockBaseTotalW) / 2)
 
     // Click outside open popover to dismiss cleanly
@@ -83,11 +83,11 @@ Item {
     // bottom edge of the display (and reverses cleanly when undocking).
     FinnGlassPanel {
         id: unifiedTaskbar
-        readonly property real restRight: dock.x + dock.width * dock.scale
+        readonly property real restRight: dock.x + dock.width
         x: dock.x * (1.0 - dock.expandT)
         width: Math.max(0, restRight + (parent.width - restRight) * dock.expandT - x)
-        y: parent.height - 59 * uiScale + 7 * uiScale * dock.expandT
-        height: (44 + 8 * dock.expandT) * uiScale
+        y: (parent.height - 59) + 7 * dock.expandT
+        height: 44 + 8 * dock.expandT
         radius: FinnTheme.radiusLg * (1.0 - dock.expandT)
         shadow: false
         borderWidth: 0.75 - 0.25 * dock.expandT
@@ -103,9 +103,13 @@ Item {
     DesktopDock {
         id: dock
         scale: uiScale
-        transformOrigin: Item.BottomRight
-        x: Math.max(12 * uiScale, Math.round((parent.width - width * uiScale) / 2))
-        y: parent.height - height * uiScale - 15 * uiScale + 11 * uiScale * expandT
+        transformOrigin: Item.BottomCenter
+        x: Math.max(12, root.dockRightEdge - width)
+        y: (parent.height - height - 15) + 11 * expandT
         z: 30
+        Behavior on scale {
+            enabled: !FinnTheme.reducedMotion
+            NumberAnimation { duration: 260; easing.type: Easing.OutQuint }
+        }
     }
 }

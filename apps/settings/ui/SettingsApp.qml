@@ -1683,9 +1683,20 @@ FinnApplicationWindow {
                             }
 
                             Rectangle {
+                                id: monitorPreview
                                 width: Math.min(126, parent.width)
                                 height: 68
                                 anchors.horizontalCenter: parent.horizontalCenter
+                                scale: SettingsCtrl.displaySwitching ? 0.94 : 1.0
+                                opacity: SettingsCtrl.displaySwitching ? 0.7 : 1.0
+                                Behavior on scale {
+                                    enabled: !FinnTheme.reducedMotion
+                                    NumberAnimation { duration: 320; easing.type: Easing.OutQuint }
+                                }
+                                Behavior on opacity {
+                                    enabled: !FinnTheme.reducedMotion
+                                    NumberAnimation { duration: 240; easing.type: Easing.OutQuad }
+                                }
                                 color: FinnTheme.surfaceCanvas
                                 radius: 4
                                 border.color: FinnTheme.hairSoft
@@ -1699,6 +1710,10 @@ FinnApplicationWindow {
                                     radius: 2
                                     border.color: FinnTheme.accent
                                     border.width: 1
+                                    Behavior on height {
+                                        enabled: !FinnTheme.reducedMotion
+                                        NumberAnimation { duration: 420; easing.type: Easing.OutQuint }
+                                    }
                                 }
                             }
 

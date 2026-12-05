@@ -555,7 +555,13 @@ void ShellCorona::publishBlurRects() {
     const int kDockH = scaled(kDockHeightPx);
     const int right_group_w = kHomeW + kGap + kHwW + kGap + kTimeW;
     const int dock_total_w = apps_pill_w + kGap + right_group_w;
-    const int dock_x = dock_layout_x(w, apps_pill_w, right_group_w);
+    const int base_apps_w = dock_apps_pill_width(n_items, has_sep);
+    const int base_right_w = 130 + kDockGapPx +
+                             (battery_available_ ? 164 : 130) + kDockGapPx + 154;
+    const int base_total_w = base_apps_w + kDockGapPx + base_right_w;
+    const int dock_x = dock_layout_x(w, base_apps_w, base_right_w) -
+                       static_cast<int>(std::lround(
+                           static_cast<double>(dock_total_w - base_total_w) / 2.0));
 
     const DockAnimatedBar bar = dock_animated_bar(w, h, dock_x, dock_total_w, dock_progress_);
     const double base_dock_y = static_cast<double>(dock_bar_top(h, false)) +
@@ -736,7 +742,13 @@ void ShellCorona::updateInputRegion() {
     const int kDockH = scaled(kDockHeightPx);
     const int right_group_w = kHomeW + kGap + kHwW + kGap + kTimeW;
     const int dock_total_w = apps_pill_w + kGap + right_group_w;
-    const int dock_x = dock_layout_x(w, apps_pill_w, right_group_w);
+    const int base_apps_w = dock_apps_pill_width(n_items, has_sep);
+    const int base_right_w = 130 + kDockGapPx +
+                             (battery_available_ ? 164 : 130) + kDockGapPx + 154;
+    const int base_total_w = base_apps_w + kDockGapPx + base_right_w;
+    const int dock_x = dock_layout_x(w, base_apps_w, base_right_w) -
+                       static_cast<int>(std::lround(
+                           static_cast<double>(dock_total_w - base_total_w) / 2.0));
     const bool docked = dockDocked();
     const int dock_surface_h = scaled(dock_surface_height(docked));
     const int dock_bar_y = std::max(0, h - scaled(h - dock_bar_top(h, docked)));
