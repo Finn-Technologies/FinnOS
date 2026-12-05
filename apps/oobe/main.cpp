@@ -810,15 +810,15 @@ class OobeOptionRow final : public QWidget {
     Q_OBJECT
 
 public:
-    OobeOptionRow(const QString& label, const QString& detail = {},
-                  bool selected = false, QWidget* parent = nullptr)
+    // No right-side description: the row carries only its title (descriptions
+    // were removed as clutter).
+    OobeOptionRow(const QString& label, bool selected = false, QWidget* parent = nullptr)
         : QWidget(parent),
           label_(label),
-          detail_(detail),
           selected_(selected) {
         setFixedSize(oobe_content_width(), 37);
         setFocusPolicy(Qt::TabFocus);
-        setAccessibleName(detail.isEmpty() ? label : QStringLiteral("%1, %2").arg(label, detail));
+        setAccessibleName(label);
         setCursor(Qt::PointingHandCursor);
         setAttribute(Qt::WA_Hover, true);
         connect(&FinnThemeManager::instance(), &FinnThemeManager::themeChanged,
@@ -885,30 +885,19 @@ protected:
             p.restore();
         }
         if (hasFocus()) {
-            p.setPen(QPen(t.dim, 1.5));
+            p.setPen(QPen(t.on, 1.5));
             p.setBrush(Qt::NoBrush);
             p.drawRoundedRect(row.adjusted(2.0, 2.0, -2.0, -2.0), radius - 2.0, radius - 2.0);
         }
 
         constexpr int text_left = 8;
         const int text_right = width() - 34;
-        const QFont detail_font = oobe_font(13, QFont::Normal);
-        const int detail_width = detail_.isEmpty() ? 0 :
-            std::min(width() / 3, qCeil(QFontMetricsF(detail_font).horizontalAdvance(detail_)));
-        const int label_width = text_right - text_left - detail_width - (detail_width ? 8 : 0);
+        const int label_width = text_right - text_left;
         p.setFont(oobe_font(18, QFont::Normal));
         p.setPen(t.ink);
         p.drawText(QRectF(text_left, 0, label_width, height()),
                    Qt::AlignLeft | Qt::AlignVCenter,
                    p.fontMetrics().elidedText(label_, Qt::ElideRight, label_width));
-
-        if (detail_width > 0) {
-            p.setFont(detail_font);
-            p.setPen(t.dim);
-            p.drawText(QRectF(text_right - detail_width, 0, detail_width, height()),
-                       Qt::AlignRight | Qt::AlignVCenter,
-                       p.fontMetrics().elidedText(detail_, Qt::ElideRight, detail_width));
-        }
 
         if (selected_) {
             const QPointF centre(width() - 17.0, height() / 2.0);
@@ -978,7 +967,6 @@ protected:
 
 private:
     QString label_;
-    QString detail_;
     bool selected_ = false;
     bool hovered_ = false;
     bool pressed_ = false;
@@ -1040,7 +1028,7 @@ private:
         const auto& t = FinnThemeManager::instance().tokens();
         QPalette pal = edit_->palette();
         pal.setColor(QPalette::Text, t.ink);
-        pal.setColor(QPalette::PlaceholderText, t.mute);
+        pal.setColor(QPalette::PlaceholderText, t.dim);
         edit_->setPalette(pal);
         update();
     }
@@ -2193,7 +2181,7 @@ private:
             prompt_lbl->setPalette(p1);
             if (sub_lbl) {
                 QPalette p2 = sub_lbl->palette();
-                p2.setColor(QPalette::WindowText, t.dim);
+                p2.setColor(QPalette::WindowText, t.ink);
                 sub_lbl->setPalette(p2);
             }
         };
@@ -2412,7 +2400,7 @@ private:
         for (int i = 0; i < kLangCount; ++i) {
             const QString lang_name = QString::fromUtf8(kLanguages[i].name);
             const QString locale_code = QString::fromLatin1(kLanguages[i].locale);
-            auto* row = new OobeOptionRow(lang_name, {}, i == initial_idx,
+            auto* row = new OobeOptionRow(lang_name, i == initial_idx,
                                           prog_list->hostWidget());
             language_rows_.push_back(row);
             connect(row, &OobeOptionRow::clicked, this,
@@ -2565,7 +2553,7 @@ private:
             const QString rcode = QString::fromLatin1(kRegions[i].code);
             const QString rname = QString::fromUtf8(kRegions[i].name);
             const QString rtz = QString::fromLatin1(kRegions[i].default_tz);
-            auto* row = new OobeOptionRow(rname, {}, i == initial_idx,
+            auto* row = new OobeOptionRow(rname, i == initial_idx,
                                           region_prog_list_->hostWidget());
             region_rows_.push_back(row);
             region_choices_.append({rcode, rtz});
@@ -2617,7 +2605,7 @@ private:
             const QString lay_code = QString::fromLatin1(keyboards[static_cast<std::size_t>(i)].layout);
             const QString var_code = QString::fromLatin1(keyboards[static_cast<std::size_t>(i)].variant);
             const bool is_sel = (selected_kb_layout_ == lay_code && selected_kb_variant_ == var_code);
-            auto* row = new OobeOptionRow(lbl, {}, is_sel, prog_list->hostWidget());
+            auto* row = new OobeOptionRow(lbl, is_sel, prog_list->hostWidget());
             kb_rows_.push_back(row);
             kb_choices_.append({lay_code, var_code});
             connect(row, &OobeOptionRow::clicked, this,
@@ -3157,16 +3145,13 @@ private:
 
         if (net.wired_connected) {
             auto* eth_row = new OobeOptionRow(
-                oobe_tr(QStringLiteral("wifi_ethernet"), selected_locale_), net.ipv4_summary, true,
+                oobe_tr(QStringLiteral("wifi_ethernet"), selected_locale_), true,
                 wifi_prog_list_->hostWidget());
             lay->addWidget(eth_row);
         }
 
         for (const auto& w : net.networks) {
-            const QString detail =
-                w.active ? oobe_tr(QStringLiteral("wifi_connected"), selected_locale_)
-                         : QStringLiteral("%1%").arg(w.signal);
-            auto* row = new OobeOptionRow(w.ssid, detail, w.active,
+            auto* row = new OobeOptionRow(w.ssid, w.active,
                                           wifi_prog_list_->hostWidget());
             connect(row, &OobeOptionRow::clicked, this, [this, w]() {
                 if (w.active) return;
@@ -3181,7 +3166,7 @@ private:
         }
 
         auto* offline_row = new OobeOptionRow(
-            oobe_tr(QStringLiteral("wifi_offline"), selected_locale_), {},
+            oobe_tr(QStringLiteral("wifi_offline"), selected_locale_),
             continue_offline_selected_ || (!net.wired_connected && net.active_wifi_ssid.isEmpty()),
             wifi_prog_list_->hostWidget());
         connect(offline_row, &OobeOptionRow::clicked, this, [this]() {

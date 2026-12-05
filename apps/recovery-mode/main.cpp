@@ -402,19 +402,18 @@ private:
     bool hovered_ = false;
 };
 
-// Exact OOBE selectable 350x37 pill row.
+// Exact OOBE selectable 350x37 pill row. No right-side description: the
+// row carries only its title (descriptions were removed as clutter).
 class OobeOptionRow final : public QWidget {
     Q_OBJECT
 public:
-    OobeOptionRow(const QString& label, const QString& detail = {},
-                  bool selected = false, QWidget* parent = nullptr)
+    OobeOptionRow(const QString& label, bool selected = false, QWidget* parent = nullptr)
         : QWidget(parent),
           label_(label),
-          detail_(detail),
           selected_(selected) {
         setFixedSize(oobe_content_width(), 37);
         setFocusPolicy(Qt::TabFocus);
-        setAccessibleName(detail.isEmpty() ? label : QStringLiteral("%1, %2").arg(label, detail));
+        setAccessibleName(label);
         setCursor(Qt::PointingHandCursor);
         setAttribute(Qt::WA_Hover, true);
         connect(&FinnThemeManager::instance(), &FinnThemeManager::themeChanged,
@@ -475,31 +474,17 @@ protected:
             p.drawRoundedRect(r, 10.0, 10.0);
         }
         if (hasFocus()) {
-            p.setPen(QPen(t.accent, 1.5));
+            p.setPen(QPen(t.on, 1.5));
             p.setBrush(Qt::NoBrush);
             p.drawRoundedRect(r.adjusted(1.0, 1.0, -1.0, -1.0), 10.0, 10.0);
         }
 
-        const QColor ink = isEnabled() ? t.ink : t.mute;
-        if (detail_.isEmpty()) {
-            p.setFont(oobe_font(18, QFont::Normal));
-            p.setPen(ink);
-            const QRectF text_r(10.0, 0.0, width() - 20.0, height());
-            p.drawText(text_r, Qt::AlignLeft | Qt::AlignVCenter,
-                       p.fontMetrics().elidedText(label_, Qt::ElideRight, qRound(text_r.width())));
-        } else {
-            p.setFont(oobe_font(13, QFont::Normal));
-            const int det_w = p.fontMetrics().horizontalAdvance(detail_) + 12;
-            p.setPen(t.dim);
-            p.drawText(QRectF(10.0, 0.0, width() - 20.0, height()),
-                       Qt::AlignRight | Qt::AlignVCenter, detail_);
-
-            p.setFont(oobe_font(16, QFont::Normal));
-            p.setPen(ink);
-            const QRectF text_r(10.0, 0.0, std::max<qreal>(40.0, width() - 20.0 - det_w), height());
-            p.drawText(text_r, Qt::AlignLeft | Qt::AlignVCenter,
-                       p.fontMetrics().elidedText(label_, Qt::ElideRight, qRound(text_r.width())));
-        }
+        const QColor ink = isEnabled() ? t.ink : t.dim;
+        p.setFont(oobe_font(18, QFont::Normal));
+        p.setPen(ink);
+        const QRectF text_r(10.0, 0.0, width() - 20.0, height());
+        p.drawText(text_r, Qt::AlignLeft | Qt::AlignVCenter,
+                   p.fontMetrics().elidedText(label_, Qt::ElideRight, qRound(text_r.width())));
     }
 
     void enterEvent(QEnterEvent*) override { if (!isEnabled()) return; hovered_ = true; if (!anim_timer_.isActive()) anim_timer_.start(); }
@@ -524,7 +509,6 @@ protected:
 
 private:
     QString label_;
-    QString detail_;
     bool selected_ = false;
     bool hovered_ = false;
     bool pressed_ = false;
@@ -580,7 +564,7 @@ private:
         const auto& t = FinnThemeManager::instance().tokens();
         QPalette pal = edit_->palette();
         pal.setColor(QPalette::Text, t.ink);
-        pal.setColor(QPalette::PlaceholderText, t.mute);
+        pal.setColor(QPalette::PlaceholderText, t.dim);
         edit_->setPalette(pal);
         update();
     }
@@ -932,8 +916,8 @@ protected:
             p.drawRoundedRect(rect(), 8.0, 8.0);
         }
         p.setFont(font());
-        QColor col = destructive_ ? (hovered_ ? t.danger : t.dim) : (hovered_ ? t.ink : t.dim);
-        if (!isEnabled()) col = t.mute;
+        QColor col = destructive_ ? (hovered_ ? t.danger : t.dim) : t.ink;
+        if (!isEnabled()) col = t.dim;
         p.setPen(col);
         p.drawText(rect(), Qt::AlignCenter, text_);
     }
@@ -1450,7 +1434,7 @@ QWidget* create_oobe_split_page(const QString& icon_name,
         title_lbl->setPalette(p1);
         if (sub_lbl) {
             QPalette p2 = sub_lbl->palette();
-            p2.setColor(QPalette::WindowText, t.dim);
+            p2.setColor(QPalette::WindowText, t.ink);
             sub_lbl->setPalette(p2);
         }
     };
@@ -1890,22 +1874,17 @@ private:
         stack_lay->addWidget(prog_list, 0, 0);
         stack_lay->addWidget(blur_ov, 0, 0);
 
-        struct HubItem { const char* title; QString meta; };
-        const QString img_meta = host_env_.image.found
-            ? QStringLiteral("Offline")
-            : QStringLiteral("No image");
-        const HubItem items[] = {
-            {"Install FinnOS", img_meta},
-            {"Reinstall FinnOS", QStringLiteral("Keep data")},
-            {"Partition & Disks", QStringLiteral("GPT / MBR")},
-            {"Repair Startup", QString::fromUtf8(firmware_mode_label(host_env_.firmware).data(),
-                                                 static_cast<int>(firmware_mode_label(host_env_.firmware).size()))},
-            {"System Logs & Verify", QStringLiteral("Integrity")},
+        const char* items[] = {
+            "Install FinnOS",
+            "Reinstall FinnOS",
+            "Partition & Disks",
+            "Repair Startup",
+            "System Logs & Verify",
         };
 
         for (int i = 0; i < 5; ++i) {
-            auto* row = new OobeOptionRow(QString::fromUtf8(items[i].title),
-                                          items[i].meta, i == 0, prog_list->hostWidget());
+            auto* row = new OobeOptionRow(QString::fromUtf8(items[i]),
+                                          i == 0, prog_list->hostWidget());
             connect(row, &OobeOptionRow::clicked, this, [this, i, blur_ov]() {
                 hub_choice_ = i;
                 for (int j = 0; j < static_cast<int>(hub_rows_.size()); ++j) {
@@ -1954,17 +1933,12 @@ private:
 
         // Two choices, no manual partitioning detour: erase the disk (A/B by
         // default) or install alongside what is already there.
-        struct Opt { const char* title; const char* meta; };
-        const Opt opts[] = {
-            {"Erase disk", "Wipes the drive \u00b7 A/B rollback slots"},
-            {"Multi boot", "Alongside Windows, macOS or Linux"},
-        };
+        const char* opts[] = { "Erase disk", "Multi boot" };
         for (int i = 0; i < 2; ++i) {
             const bool erase = (i == 0);
             const bool selected = erase ? (selected_mode_ == InstallMode::CleanEraseAB)
                                         : is_dual_boot_mode(selected_mode_);
-            auto* row = new OobeOptionRow(QString::fromUtf8(opts[i].title),
-                                          QString::fromUtf8(opts[i].meta),
+            auto* row = new OobeOptionRow(QString::fromUtf8(opts[i]),
                                           selected, prog_list->hostWidget());
             connect(row, &OobeOptionRow::clicked, this, [this, erase, blur_ov]() {
                 selected_mode_ = erase ? InstallMode::CleanEraseAB
@@ -2104,8 +2078,7 @@ private:
                     const int idx = row_idx++;
                     const QString lbl = QString::fromStdString(
                         part.path + (part.fstype.empty() ? "  (raw)" : "  " + part.fstype));
-                    const QString meta = QString::fromStdString(format_bytes(part.size_bytes));
-                    auto* row = new OobeOptionRow(lbl, meta, idx == 0, target_list_host_);
+                    auto* row = new OobeOptionRow(lbl, idx == 0, target_list_host_);
                     const std::string ppath = part.path;
                     connect(row, &OobeOptionRow::clicked, this, [this, idx, di, ppath]() {
                         selected_disk_idx_ = di;
@@ -2138,16 +2111,7 @@ private:
             for (int i = 0; i < static_cast<int>(disks_.size()); ++i) {
                 const auto& d = disks_[static_cast<std::size_t>(i)];
                 const QString label = QString::fromStdString(d.model.empty() ? d.path : d.model);
-                QString meta;
-                if (d.is_live_medium) {
-                    meta = QStringLiteral("Live Media");
-                } else {
-                    const QString pt = QString::fromUtf8(
-                        partition_table_label(d.table_kind).data(),
-                        static_cast<int>(partition_table_label(d.table_kind).size()));
-                    meta = QStringLiteral("%1 · %2").arg(QString::fromStdString(format_bytes(d.size_bytes)), pt);
-                }
-                auto* row = new OobeOptionRow(label, meta, i == selected_disk_idx_, target_list_host_);
+                auto* row = new OobeOptionRow(label, i == selected_disk_idx_, target_list_host_);
                 row->setEnabled(!d.is_live_medium && !d.read_only);
                 connect(row, &OobeOptionRow::clicked, this, [this, i]() {
                     selected_disk_idx_ = i;
@@ -2508,7 +2472,7 @@ private:
             p1.setColor(QPalette::WindowText, t.ink);
             complete_title_->setPalette(p1);
             QPalette p2 = complete_sub_->palette();
-            p2.setColor(QPalette::WindowText, t.dim);
+            p2.setColor(QPalette::WindowText, t.ink);
             complete_sub_->setPalette(p2);
         };
         connect(&FinnThemeManager::instance(), &FinnThemeManager::themeChanged, page, sync_colors);
@@ -2683,13 +2647,7 @@ private:
         for (int di = 0; di < static_cast<int>(disks_.size()); ++di) {
             const auto& d = disks_[static_cast<std::size_t>(di)];
             const QString lbl = QString::fromStdString(d.model.empty() ? d.path : (d.model + " (" + d.name + ")"));
-            const QString meta = d.is_live_medium
-                ? QStringLiteral("Live Media")
-                : QStringLiteral("%1 · %2").arg(
-                    QString::fromStdString(format_bytes(d.size_bytes)),
-                    QString::fromUtf8(partition_table_label(d.table_kind).data(),
-                                      static_cast<int>(partition_table_label(d.table_kind).size())));
-            auto* row = new OobeOptionRow(lbl, meta, di == du_selected_disk_, du_disk_host_);
+            auto* row = new OobeOptionRow(lbl, di == du_selected_disk_, du_disk_host_);
             row->setEnabled(!d.is_live_medium && !d.read_only);
             connect(row, &OobeOptionRow::clicked, this, [this, di]() {
                 du_selected_disk_ = di;
@@ -2712,8 +2670,7 @@ private:
                         : part.is_recovery_part ? QStringLiteral("Recovery")
                         : QString::fromStdString(part.fstype.empty() ? "raw" : part.fstype);
             const QString lbl = QStringLiteral("%1  %2").arg(QString::fromStdString(part.path), tag);
-            const QString meta = QString::fromStdString(format_bytes(part.size_bytes));
-            auto* row = new OobeOptionRow(lbl, meta, pi == du_selected_part_, du_list_host_);
+            auto* row = new OobeOptionRow(lbl, pi == du_selected_part_, du_list_host_);
             connect(row, &OobeOptionRow::clicked, this, [this, pi]() {
                 du_selected_part_ = pi;
                 for (int j = 0; j < static_cast<int>(du_part_rows_.size()); ++j) {
@@ -2727,7 +2684,6 @@ private:
         if (du_parts_.empty()) {
             auto* row = new OobeOptionRow(
                 QString::fromStdString(sel_disk.path + "  (unpartitioned)"),
-                QString::fromStdString(format_bytes(sel_disk.size_bytes)),
                 true, du_list_host_);
             du_part_rows_.push_back(row);
             du_list_lay_->addWidget(row);
@@ -2847,7 +2803,7 @@ private:
             QStringLiteral("Verify EFI & boot entries"),
         };
         for (int i = 0; i < opts.size(); ++i) {
-            auto* row = new OobeOptionRow(opts[i], {}, i == 0, host);
+            auto* row = new OobeOptionRow(opts[i], i == 0, host);
             connect(row, &OobeOptionRow::clicked, this, [this, i]() {
                 boot_choice_ = i;
                 for (int j = 0; j < static_cast<int>(boot_rows_.size()); ++j) {
@@ -3132,7 +3088,7 @@ private:
                 !kb.code_badge.contains(q, Qt::CaseInsensitive)) {
                 continue;
             }
-            auto* row = new OobeOptionRow(kb.display_name, kb.code_badge,
+            auto* row = new OobeOptionRow(kb.display_name,
                                           i == kb_idx_, kb_prog_list_->hostWidget());
             connect(row, &OobeOptionRow::clicked, this, [this, i]() { applyKeyboardLayout(i); });
             kb_rows_.emplace_back(i, row);
@@ -3262,8 +3218,7 @@ private:
 
         if (QStandardPaths::findExecutable(QStringLiteral("nmcli")).isEmpty()) {
             auto* row = new OobeOptionRow(QStringLiteral("Offline installation ready"),
-                                          QStringLiteral("No network needed"), false,
-                                          net_prog_list_->hostWidget());
+                                          false, net_prog_list_->hostWidget());
             row->setEnabled(false);
             lay->addWidget(row);
             lay->addStretch(1);
@@ -3275,7 +3230,6 @@ private:
         if (net_status_lbl_) net_status_lbl_->setText(QStringLiteral("Scanning networks..."));
 
         bool wired_ok = false;
-        QString wired_name;
         {
             QProcess p;
             p.start(QStringLiteral("nmcli"),
@@ -3287,7 +3241,6 @@ private:
                     if (cols.size() >= 3 && cols[0] == QLatin1String("ethernet") &&
                         cols[1] == QLatin1String("connected")) {
                         wired_ok = true;
-                        wired_name = cols[2];
                         break;
                     }
                 }
@@ -3297,7 +3250,7 @@ private:
         auto* proc = new QProcess(this);
         proc->setProcessChannelMode(QProcess::MergedChannels);
         connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
-                this, [this, proc, wired_ok, wired_name](int, QProcess::ExitStatus) {
+                this, [this, proc, wired_ok](int, QProcess::ExitStatus) {
                     const QString raw = QString::fromUtf8(proc->readAllStandardOutput());
                     proc->deleteLater();
                     if (!net_prog_list_) return;
@@ -3308,7 +3261,6 @@ private:
                     QString active_ssid;
                     if (wired_ok) {
                         auto* eth = new OobeOptionRow(QStringLiteral("Ethernet"),
-                                                      wired_name.isEmpty() ? QStringLiteral("Connected") : wired_name,
                                                       true, net_prog_list_->hostWidget());
                         list_lay->addWidget(eth);
                         ++row_count;
@@ -3320,16 +3272,12 @@ private:
                         if (cols.size() < 4) continue;
                         const bool active = (cols[0] == QLatin1String("yes"));
                         const QString ssid = cols[1].trimmed();
-                        const QString sig = cols[2].trimmed();
                         const QString sec = cols[3].trimmed();
                         if (ssid.isEmpty() || seen.contains(ssid)) continue;
                         seen.append(ssid);
                         if (active) active_ssid = ssid;
                         const bool secured = !sec.isEmpty() && sec != QLatin1String("--");
-                        const QString detail = active
-                            ? QStringLiteral("Connected")
-                            : QStringLiteral("%1%%2").arg(sig, secured ? QStringLiteral(" \u00B7 Lock") : QString());
-                        auto* row = new OobeOptionRow(ssid, detail, active, net_prog_list_->hostWidget());
+                        auto* row = new OobeOptionRow(ssid, active, net_prog_list_->hostWidget());
                         connect(row, &OobeOptionRow::clicked, this, [this, ssid, active, secured]() {
                             if (!active) connectWifiNetwork(ssid, secured);
                         });
@@ -3339,8 +3287,7 @@ private:
 
                     if (row_count == 0) {
                         auto* empty = new OobeOptionRow(QStringLiteral("No Wi-Fi networks found"),
-                                                        QStringLiteral("Offline OK"), false,
-                                                        net_prog_list_->hostWidget());
+                                                        false, net_prog_list_->hostWidget());
                         empty->setEnabled(false);
                         list_lay->addWidget(empty);
                         ++row_count;
