@@ -53,7 +53,7 @@ On a running Linux VM (`vm/deploy.sh`):
 
 ## Honest testing gaps
 
-- **Physical bare-metal DRM/KMS & `Qt6WaylandCompositor` runtime**: The rewritten Qt 6 compositor and QML shell have been verified via ASan/UBSan unit tests and Qt 6 offscreen rendering, with Linux VM testing ongoing; broad bare-metal GPU (Intel, AMD, NVIDIA) and multi-monitor hotplug matrices are untested.
+- **Physical bare-metal DRM/KMS & `Qt6WaylandCompositor` runtime**: The rewritten Qt 6 compositor and QML shell have been verified via ASan/UBSan unit tests and Qt 6 offscreen rendering, with Linux VM testing ongoing; broad bare-metal GPU (Intel, AMD, NVIDIA) and multi-monitor hotplug matrices are untested. `test_display_modes` covers synthetic sysfs/EDID parsing and mode validation, not an actual KMS modeset or Qt's config hot-reload.
 - **Input hardware**: Real multi-touch touchscreens, Wacom/stylus tablets, and hardware suspend/resume cycles on bare metal are untested.
 - **Real-disk A/B power-cycle rollback**: Verified on Linux loopback images (`ota/verify-ab-linux.sh`) and host tests, not yet across physical power-loss cycles on bare metal.
 - **Third-party toolkit & guest coverage**: GTK3/GTK4/Electron/Steam/complex macOS/OpenHarmony/Android apps are only partially exercised; see the individual `docs/*-coverage.md` pages.

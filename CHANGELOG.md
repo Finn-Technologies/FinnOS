@@ -7,6 +7,7 @@ and the changes to it are worth reading.
 
 ### Added
 
+- **Real display mode detection and validated switching (`src/system/display_modes.{hpp,cpp}`, `tools/finn_display.cpp`, `apps/settings/`, `tests/unit/test_display_modes.cpp`)**: Settings now lists only resolutions the connected DRM connector advertises, with refresh rates from EDID (including CTA-861 extensions) and the preferred timing marked **Native**. `finn-display --set WIDTHxHEIGHT[@HZ]` validates requests against the same probe, preserves the display scale, and rewrites `/etc/finn/kms.json` in place, which Qt's `eglfs_kms` backend reloads live. Host unit tests cover synthetic sysfs/EDID parsing and unsupported-mode rejection; live hardware modesets remain unverified.
 - **First-class ARM64 (`aarch64`) ISO, Runtime, CI & OTA Release Pipeline (`base/mkfinniso`, `ota/build-slot-image`, `vm/finn-{install,chroot}.sh`, `.github/workflows/{ci,iso,runtime,ota-release,scheduled-release}.yml`, `docs/hardware.md`, `tests/test_release.py`)**:
   - Added native `aarch64` UEFI ISO generation (`build_native_aarch64` in `base/mkfinniso`) using `pacstrap`, `mkinitcpio-archiso`, `plymouth`, `systemd-bootaa64.efi` (`BOOTAA64.EFI`), and hybrid GPT + El Torito `xorriso` so ARM64 FinnOS ISOs boot directly in UTM, Parallels, VMware Fusion, QEMU/AAVMF, and bare-metal ARM64 UEFI hardware.
   - Updated `vm/finn-install.sh` and `vm/finn-chroot.sh` to recognize Arch Linux ARM's `/boot/Image` kernel alongside `vmlinuz-linux` and use `ttyAMA0` for `FINN_SERIAL=1` on `aarch64`.
@@ -14,6 +15,7 @@ and the changes to it are worth reading.
 
 ### Fixed
 
+- Display resolution and refresh buttons no longer accept hardcoded presets, report success before the switch is applied, reset the user's display scale, or restart the session. Unsupported choices are refused, failures are reported, and Settings re-probes the actual compositor output after a request. Switches apply live when Qt can reallocate the framebuffer; the helper restarts only `finn-comp` as a fallback when the compositor does not adopt the new geometry.
 - Made the ARM64 ISO build pass its own release checks: the loader is now visible on the ISO9660 root as well as the embedded ESP, the EFI-menu check accepts the runner's 8.3 `BOOTAA64 EFI` name, QEMU verification has the virtio EFI ROM and boots the ISO kernel to the live root, and the ARM64 ISO is uploaded before the boot check so every build leaves a usable artifact.
 - Bootstrap Homebrew's portable Ruby during VM deployment when the SSH user's home is private.
 - Stop VM deployment before installation when the remote build fails, even when the log tail succeeds.

@@ -11,7 +11,7 @@ src/ui/          libfinnui (29 C++ widgets), libfinnui_qml (19 FinnUI 1.0 QML co
 src/qtplugin/    libfinnplatformtheme.so (QPlatformTheme) & libfinnstyle.so (QProxyStyle)
 src/session/     finn-session (unified AppRegistry, SO_PEERCRED broker, SessionClient)
 src/shell/       finn-shell (ShellCorona, DesktopShell.qml, LockScreenOverlay.qml, search, OOBE flow)
-src/system/      sys_files (/proc, /sys, settings), desktop_services (D-Bus/NM/BlueZ/PipeWire), guest_tools
+src/system/      sys_files (/proc, /sys, settings), display_modes (DRM/EDID modes), desktop_services, guest_tools
 src/recovery/    recovery_engine (pure C++20 offline installer/dual-boot/disk planner + SHA-512)
 src/compat/      Linux (.desktop/Flatpak/AppImage/ELF/sandbox), Windows (PE/ICO/MSI/Wine/wl_clamp), runners
 src/darwin/      finn-darwin (64-bit Mach-O loader, objc_msgSend asm, Foundation/AppKit-on-Qt6)
@@ -66,6 +66,7 @@ tests/           host Python suite (tests/test_*.py) and C++20 ASan/UBSan unit t
 | Add a shared C++ widget | `src/ui/finn/components.{hpp,cpp}`, `src/ui/FinnSDK/` |
 | Adjust stock Qt 6 app styling | `src/qtplugin/finn_platform_theme.{hpp,cpp}`, `src/qtplugin/finn_style.{hpp,cpp}` |
 | Change compositor windowing or workspaces | `src/comp/core/workspace_model.{hpp,cpp}`, `src/comp/server.{hpp,cpp}`, `src/comp/qml/WaylandCompositorScene.qml` |
+| Change display mode detection or switching | `src/system/display_modes.{hpp,cpp}`, `tools/finn_display.cpp`, `apps/settings/settings_controller.{hpp,cpp}`, `apps/settings/ui/SettingsApp.qml`, `tests/unit/test_display_modes.cpp` |
 | Change desktop dock, popovers, or lock screen | `src/shell/core/shell_corona.{hpp,cpp}`, `src/shell/ui/desktop/*.qml`, `src/shell/ui/common/*.qml` |
 | Add a session protocol verb or app source | `src/session/main.cpp`, `src/session/app_registry.{hpp,cpp}`, `src/session/client.{hpp,cpp}`, `docs/session-protocol.md` |
 | Add a first-party native app | `apps/<id>/`, `apps/CMakeLists.txt`, `Makefile`, `assets/apps.registry`, `assets/icons/apps/<id>.svg`, `NAMING.md` |

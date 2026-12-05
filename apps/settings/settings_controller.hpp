@@ -8,6 +8,7 @@
 #include <QFileSystemWatcher>
 #include <QHash>
 #include <QObject>
+#include <QProcess>
 #include <QString>
 #include <QStringList>
 #include <QVariantList>
@@ -39,6 +40,9 @@ class SettingsController : public QObject {
     Q_PROPERTY(QStringList availableResolutions READ availableResolutions NOTIFY displayChanged)
     Q_PROPERTY(int currentRefreshRate READ currentRefreshRate NOTIFY displayChanged)
     Q_PROPERTY(QVariantList availableRefreshRates READ availableRefreshRates NOTIFY displayChanged)
+    Q_PROPERTY(QString nativeResolution READ nativeResolution NOTIFY displayChanged)
+    Q_PROPERTY(bool displaySwitching READ displaySwitching NOTIFY displayChanged)
+    Q_PROPERTY(bool displayModesAvailable READ displayModesAvailable NOTIFY displayChanged)
     Q_PROPERTY(QString currentUser READ currentUser CONSTANT)
     Q_PROPERTY(QString hostname READ hostname CONSTANT)
 
@@ -158,6 +162,9 @@ public:
     QStringList availableResolutions() const { return available_resolutions_; }
     int currentRefreshRate() const { return current_refresh_rate_; }
     QVariantList availableRefreshRates() const;
+    QString nativeResolution() const { return native_resolution_; }
+    bool displaySwitching() const { return display_switching_; }
+    bool displayModesAvailable() const { return display_modes_available_; }
     QString currentUser() const { return current_user_; }
     QString hostname() const { return hostname_; }
 
@@ -339,6 +346,7 @@ private:
     QString userWallpapersDir() const;
 
     finn::sys::FinnDesktopServices services_;
+    QProcess display_process_;
     QFileSystemWatcher wallpaper_watcher_;
 
     QString device_name_;
@@ -357,8 +365,13 @@ private:
     QString display_summary_;
     QString current_resolution_;
     QStringList available_resolutions_;
-    int current_refresh_rate_ = 60;
+    int current_refresh_rate_ = 0;
     QHash<QString, QList<int>> resolution_refresh_rates_;
+    QString native_resolution_;
+    bool display_switching_ = false;
+    bool display_modes_available_ = false;
+    QString pending_resolution_;
+    int pending_refresh_hz_ = 0;
     QString current_user_;
     QString hostname_;
 

@@ -44,7 +44,7 @@
 | `finn-oobe` | First-Time Setup (10-step onboarding: `hi.`, language, region, keyboard, Wi-Fi, account, appearance + 3D lamp, accessibility, privacy, complete) |
 | `finn-open` | Unified CLI target/file/URL opener (`finn-session` client) |
 | `finn-cursors` | SVG-to-XCursor theme generator (`finn-light`, `finn-dark`) |
-| `finn-display` | Display resolution & scale helper |
+| `finn-display` | Display resolution, refresh-rate & scale helper |
 | `finn-win` | Windows compatibility CLI (`Wine`/`Proton`/`Hangover`, MSI/EXE install/uninstall, PE inspection) |
 | `finn-darwin` | Clean-room macOS compatibility runtime (`Mach-O`, `libSystem`, `libobjc`, `Foundation`, `CoreGraphics`, subset `Swift`/`SwiftUI`, `AppKit-on-Qt6`, `.dmg`/`.pkg`/`.zip`/`.app` installer) |
 | `finn-ohos` | Clean-room OpenHarmony 6.1 LTS (API Level 23) runtime & installer (`.hap`/`.hsp`/`.app` ZIP + HTTP install, subset Panda `modules.abc` VM, `UIAbility`, `ArkUI-on-Qt6`, NAPI host bridge) |

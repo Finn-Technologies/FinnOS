@@ -16,6 +16,8 @@ qt_add_executable(finn-settings
     settings_controller.cpp
     ../../src/system/desktop_services.cpp
     ../../src/system/desktop_services.hpp
+    ../../src/system/display_modes.cpp
+    ../../src/system/display_modes.hpp
     ../../src/system/guest_tools.cpp
     ../../src/system/guest_tools.hpp
     ../../src/compat/android_runner.cpp

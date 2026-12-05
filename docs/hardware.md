@@ -25,7 +25,7 @@ Verified virtualized environments and honest bare-metal hardware limits.
 **Not verified** is the state of every row below: these are untested claims, not
 supported configurations.
 
-- **Bare-metal GPUs (Intel, AMD, NVIDIA)**: Not broadly verified on physical machines yet. `finn-comp` relies on Qt 6 QPA (`eglfs` / `linuxfb`); proprietary NVIDIA GBM/EGLStreams quirks are untested.
+- **Bare-metal GPUs (Intel, AMD, NVIDIA)**: Not broadly verified on physical machines yet. `finn-comp` relies on Qt 6 QPA (`eglfs` / `linuxfb`); proprietary NVIDIA GBM/EGLStreams quirks are untested. DRM/EDID mode detection and mode validation are covered by host unit tests, but live resolution and refresh-rate switching through Qt's KMS config reload has not been verified on physical hardware.
 - **Multi-monitor & mixed HiDPI**: No graphical display arrangement editor or mixed per-output fractional scaling yet.
 - **Touchscreens, styluses & mobile radios**: `InputRouter` handles touch/gesture events in software, but physical touchscreens, pen tablets, and cellular modems (`ModemManager`) are untested/unimplemented.
 - **Power & suspend/resume**: `LockScreenOverlay.qml` listens for `logind` `PrepareForSuspend`, and `Settings` reads real sysfs backlight/battery and `NetworkManager`/`BlueZ`/`PipeWire`, but physical laptop S0ix/S3 suspend-resume reliability is not yet verified across hardware models.

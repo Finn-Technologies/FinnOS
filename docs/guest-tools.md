@@ -60,14 +60,17 @@ sudo finn-guest-tools mount-shared       # mount VMware HGFS at /mnt/hgfs
   `base-devel`, runs `VBoxLinuxAdditions.run --nox11`, and enables
   `vboxservice.service`.
 
-## Dynamic display resizing
+## Display modes in virtual machines
 
-`finn-comp` tracks each DRM output's preferred mode whenever no explicit
-`resolution=` override is pinned in `~/.config/finn/settings` (or
-`FINN_OUTPUT_MODE`). When VMware (`vmwgfx`) or VirtualBox (`vmsvga` /
-`vboxvideo`) updates the virtual monitor's preferred resolution on host window
-resize, `finn-comp` adopts the new mode and relayouts the wallpaper and shell
-layers automatically.
+Settings lists only modes the guest kernel advertises for the connected DRM
+connector, with refresh rates and the native timing taken from its EDID.
+`finn-display --set WIDTHxHEIGHT[@HZ]` validates a choice against that same
+list and rewrites `/etc/finn/kms.json`; Qt's `eglfs_kms` backend watches the
+file and switches mode when the backend can reallocate its framebuffer, with a
+compositor restart as fallback. There is no `FINN_OUTPUT_MODE` override in the
+current compositor. When a guest driver
+publishes a new mode or EDID on hotplug, refresh the hardware list in Settings
+to see it.
 
 ## 3D acceleration in VMware Workstation
 

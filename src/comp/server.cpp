@@ -31,6 +31,7 @@
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickWindow>
+#include <QScreen>
 #include <QSignalBlocker>
 #include <QStandardPaths>
 #include <QTouchEvent>
@@ -828,6 +829,14 @@ void CompositorServer::attachOutputWindow(QQuickWindow* window) {
         cursor_x_ = static_cast<double>(output_window_->width()) * 0.5;
         cursor_y_ = static_cast<double>(output_window_->height()) * 0.5;
         emit cursorPositionChanged();
+    }
+    if (QScreen* screen = output_window_->screen()) {
+        connect(screen, &QScreen::geometryChanged, this, [this]() {
+            if (output_window_) setOutputSize(output_window_->width(), output_window_->height());
+        });
+        connect(screen, &QScreen::refreshRateChanged, this, [this]() {
+            if (output_window_) setOutputSize(output_window_->width(), output_window_->height());
+        });
     }
 #ifdef FINN_HAVE_QT_WAYLAND_COMPOSITOR
     if (wayland_compositor_ && !wayland_output_) {

@@ -52,6 +52,8 @@ Setup uses the chosen language and region to suggest a layout, scrolls it into v
   - `capture-request` — triggers `output_window_->grabWindow()` PNG capture + `<png>.done`
   - `lock-request` — triggers `finn-shell` Lock Screen on idle or lock requests
   - `shell-action` (`home`, `search`) & `blur-rects.tsv` — shell triggers and live frosted-glass regions
+- **Display modes**: `src/system/display_modes.{hpp,cpp}` reads the connected DRM connector's kernel-advertised `modes` and EDID (base block, CTA-861 extensions, and video identification codes). Only kernel-advertised modes are offered; EDID supplies the refresh rates and marks its preferred timing **Native**. If no connector reports modes, Settings shows the current session mode and says so.
+- **Mode switching**: `finn-display --set WIDTHxHEIGHT[@HZ]` validates the request against that probe, preserves the user's display scale, and writes `/etc/finn/kms.json` in place with Qt's output name for that connector (`Virtual-1` becomes `Virtual1`). Qt's `eglfs_kms` backend watches that file and applies the new mode without restarting `finn-comp` when the backend can reallocate its framebuffer; the helper restarts `finn-comp` when the compositor does not adopt the requested geometry. `finn-comp` follows `QScreen` geometry and refresh-rate changes and updates `/run/finn/state/windows.tsv`; Settings re-probes that file after the request and reports whether the compositor actually adopted the mode. Independent per-monitor layouts and scaling remain unimplemented.
 
 ## The lock screen
 

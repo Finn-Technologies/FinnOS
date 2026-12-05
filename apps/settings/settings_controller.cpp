@@ -6,6 +6,7 @@
 #include "common/paths.hpp"
 #include "compat/android_runner.hpp"
 #include "compat/wine_runner.hpp"
+#include "system/display_modes.hpp"
 #include "system/sys_files.hpp"
 
 #include <QClipboard>
@@ -30,6 +31,7 @@
 #include <QStorageInfo>
 #include <QSysInfo>
 #include <QThread>
+#include <QTimer>
 #include <QUrl>
 #include <algorithm>
 #include <cmath>
@@ -80,7 +82,7 @@ uint64_t sysctl_u64(const char* name) {
 }  // namespace
 
 SettingsController::SettingsController(QObject* parent)
-    : QObject(parent), services_(this), wallpaper_watcher_(this) {
+    : QObject(parent), services_(this), display_process_(this), wallpaper_watcher_(this) {
     probeHardwareStatic();
     probeDisplayModes();
     probeWallpapers();
@@ -102,6 +104,48 @@ SettingsController::SettingsController(QObject* parent)
 
     connect(&services_, &finn::sys::FinnDesktopServices::stateUpdated,
             this, &SettingsController::hardwareChanged);
+
+    connect(&display_process_, &QProcess::finished, this,
+            [this](int exit_code, QProcess::ExitStatus) {
+                const QString message =
+                    QString::fromUtf8(display_process_.readAllStandardError()).trimmed();
+                const QString requested = pending_resolution_;
+                const int requested_hz = pending_refresh_hz_;
+                display_switching_ = false;
+                if (exit_code != 0) {
+                    emit toastRequested(
+                        QCoreApplication::translate("FinnOS", "Could not switch display mode: %1")
+                            .arg(message.isEmpty() ? QStringLiteral("finn-display failed") : message),
+                        QStringLiteral("warning"));
+                    probeDisplayModes();
+                    return;
+                }
+                emit toastRequested(
+                    QCoreApplication::translate("FinnOS", "Applying %1 @ %2 Hz...")
+                        .arg(requested)
+                        .arg(requested_hz > 0 ? QString::number(requested_hz)
+                                              : QCoreApplication::translate("FinnOS", "auto")),
+                    QStringLiteral("info"));
+                QTimer::singleShot(2200, this, [this, requested, requested_hz]() {
+                    probeDisplayModes();
+                    const bool matches = current_resolution_ == requested &&
+                                         (requested_hz == 0 || current_refresh_rate_ == requested_hz);
+                    emit toastRequested(
+                        matches ? QCoreApplication::translate("FinnOS", "Display mode applied: %1 @ %2 Hz")
+                                      .arg(current_resolution_)
+                                      .arg(current_refresh_rate_ > 0
+                                               ? QString::number(current_refresh_rate_)
+                                               : QCoreApplication::translate("FinnOS", "auto"))
+                                : QCoreApplication::translate(
+                                      "FinnOS",
+                                      "Display mode request was not confirmed; the compositor reports %1 @ %2 Hz")
+                                      .arg(current_resolution_)
+                                      .arg(current_refresh_rate_ > 0
+                                               ? QString::number(current_refresh_rate_)
+                                               : QCoreApplication::translate("FinnOS", "unknown")),
+                        matches ? QStringLiteral("success") : QStringLiteral("warning"));
+                });
+            });
 
     connect(&finn::ui::FinnThemeManager::instance(),
             &finn::ui::FinnThemeManager::themeChanged, this, [this]() {
@@ -920,6 +964,7 @@ bool SettingsController::lockMatchesDesktop() const {
 
 void SettingsController::refreshHardware() {
     services_.refreshAll();
+    probeDisplayModes();
     emit hardwareChanged();
 }
 
@@ -971,108 +1016,31 @@ void SettingsController::setBrightnessLevel(double v) {
 }
 
 void SettingsController::probeDisplayModes() {
-    QStringList found;
+    const auto probe = finn::sys::probe_display_modes();
+    available_resolutions_.clear();
     resolution_refresh_rates_.clear();
+    native_resolution_.clear();
+    display_modes_available_ = probe.hardware_detected && !probe.modes.empty();
 
-    auto record_rate = [this](const QString& res, int hz) {
-        if (res.isEmpty() || hz < 24 || hz > 480) return;
-        QList<int>& list = resolution_refresh_rates_[res];
-        if (!list.contains(hz)) {
-            list.append(hz);
-            std::sort(list.begin(), list.end());
-        }
-    };
-
-    auto parse_edid_rates = [&](const QByteArray& edid) {
-        if (edid.size() < 128) return;
-        const auto* b = reinterpret_cast<const unsigned char*>(edid.constData());
-        // Verify standard 8-byte EDID header (00 FF FF FF FF FF FF 00).
-        if (b[0] != 0x00 || b[1] != 0xFF || b[6] != 0xFF || b[7] != 0x00) return;
-
-        // Standard Timings (bytes 38..53, 8 × 2-byte entries)
-        for (int i = 38; i + 1 <= 53; i += 2) {
-            if (b[i] == 0x01 && b[i + 1] == 0x01) continue;
-            const int w = (static_cast<int>(b[i]) + 31) * 8;
-            int h = 0;
-            switch ((b[i + 1] >> 6) & 0x03) {
-                case 0: h = (w * 10) / 16; break;
-                case 1: h = (w * 3) / 4; break;
-                case 2: h = (w * 4) / 5; break;
-                case 3: h = (w * 9) / 16; break;
-            }
-            const int hz = (b[i + 1] & 0x3F) + 60;
-            if (w >= 640 && h >= 480) {
-                record_rate(QStringLiteral("%1x%2").arg(w).arg(h), hz);
-            }
-        }
-
-        // Detailed Timing Descriptors (bytes 54..125, 4 × 18-byte entries)
-        for (int off = 54; off + 18 <= 126; off += 18) {
-            const int pclk_10khz = b[off] | (b[off + 1] << 8);
-            if (pclk_10khz == 0) continue;  // display descriptor, not timing
-            const int h_active = b[off + 2] | ((b[off + 4] & 0xF0) << 4);
-            const int h_blank  = b[off + 3] | ((b[off + 4] & 0x0F) << 8);
-            const int v_active = b[off + 5] | ((b[off + 7] & 0xF0) << 4);
-            const int v_blank  = b[off + 6] | ((b[off + 7] & 0x0F) << 8);
-            const int h_total = h_active + h_blank;
-            const int v_total = v_active + v_blank;
-            if (h_active >= 640 && v_active >= 480 && h_total > 0 && v_total > 0) {
-                const double hz_f = (static_cast<double>(pclk_10khz) * 10000.0) /
-                                    (static_cast<double>(h_total) * static_cast<double>(v_total));
-                record_rate(QStringLiteral("%1x%2").arg(h_active).arg(v_active),
-                            static_cast<int>(std::lround(hz_f)));
-            }
-        }
-    };
-
-    QDir drm_dir(QStringLiteral("/sys/class/drm"));
-    if (drm_dir.exists()) {
-        for (const QString& entry : drm_dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
-            const QString status_path = drm_dir.filePath(entry + QStringLiteral("/status"));
-            QFile sf(status_path);
-            if (!sf.open(QIODevice::ReadOnly | QIODevice::Text)) continue;
-            if (QString::fromUtf8(sf.readAll()).trimmed() != QLatin1String("connected")) continue;
-            QFile mf(drm_dir.filePath(entry + QStringLiteral("/modes")));
-            if (mf.open(QIODevice::ReadOnly | QIODevice::Text)) {
-                const QStringList lines =
-                    QString::fromUtf8(mf.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-                for (const QString& raw : lines) {
-                    const QString mode = raw.trimmed();
-                    if (!mode.isEmpty() && !found.contains(mode)) {
-                        found.append(mode);
-                    }
-                }
-            }
-            QFile ef(drm_dir.filePath(entry + QStringLiteral("/edid")));
-            if (ef.open(QIODevice::ReadOnly)) {
-                parse_edid_rates(ef.readAll());
-            }
-            if (!found.isEmpty()) break;
-        }
+    int live_hz = 0;
+    if (QScreen* screen = QGuiApplication::primaryScreen()) {
+        const int rate = qRound(screen->refreshRate());
+        if (rate >= 24 && rate <= 480) live_hz = rate;
     }
 
-    // Prioritize common desktop presets first
-    const QStringList preferred = {
-        QStringLiteral("1280x800"),  QStringLiteral("1440x900"),
-        QStringLiteral("1680x1050"), QStringLiteral("1920x1080"),
-        QStringLiteral("1920x1200"), QStringLiteral("2048x1152"),
-        QStringLiteral("2560x1440"), QStringLiteral("2560x1600"),
-        QStringLiteral("3840x2160"),
-    };
-    QStringList ordered;
-    if (!found.isEmpty()) {
-        for (const QString& p : preferred) {
-            if (found.contains(p)) ordered.append(p);
+    for (const auto& mode : probe.modes) {
+        const QString res =
+            QStringLiteral("%1x%2").arg(mode.width).arg(mode.height);
+        if (!available_resolutions_.contains(res)) available_resolutions_.append(res);
+        if (mode.refresh_mhz > 0) {
+            QList<int>& rates = resolution_refresh_rates_[res];
+            if (!rates.contains(mode.refresh_mhz)) rates.append(mode.refresh_mhz);
+            std::sort(rates.begin(), rates.end());
         }
-        for (const QString& m : found) {
-            if (!ordered.contains(m) && ordered.size() < 12) ordered.append(m);
-        }
-    } else {
-        ordered = preferred;
+        if (mode.native && native_resolution_.isEmpty()) native_resolution_ = res;
     }
-    available_resolutions_ = ordered;
 
-    // Read live compositor output resolution from /run/finn/state/windows.tsv
+    current_resolution_.clear();
     QFile wf(QString::fromLatin1(finn::kCompositorStateDir) + QStringLiteral("/windows.tsv"));
     if (wf.open(QIODevice::ReadOnly | QIODevice::Text)) {
         const QString first = QString::fromUtf8(wf.readLine()).trimmed();
@@ -1084,50 +1052,44 @@ void SettingsController::probeDisplayModes() {
         }
     }
     if (current_resolution_.isEmpty()) {
-        if (QScreen* s = QGuiApplication::primaryScreen()) {
-            const QSize sz = s->size();
-            if (sz.width() > 0 && sz.height() > 0) {
-                current_resolution_ = QStringLiteral("%1x%2").arg(sz.width()).arg(sz.height());
+        if (QScreen* screen = QGuiApplication::primaryScreen()) {
+            const QSize size = screen->size();
+            if (size.width() > 0 && size.height() > 0) {
+                current_resolution_ = QStringLiteral("%1x%2").arg(size.width()).arg(size.height());
             }
         }
     }
-    if (current_resolution_.isEmpty()) {
-        current_resolution_ = ordered.isEmpty() ? QStringLiteral("1280x800") : ordered.first();
+    if (current_resolution_.isEmpty() && !available_resolutions_.isEmpty()) {
+        current_resolution_ = available_resolutions_.first();
+    }
+    if (live_hz > 0 && !current_resolution_.isEmpty()) {
+        QList<int>& rates = resolution_refresh_rates_[current_resolution_];
+        if (!rates.contains(live_hz)) rates.append(live_hz);
+        std::sort(rates.begin(), rates.end());
     }
 
-    int live_hz = 60;
-    if (QScreen* s = QGuiApplication::primaryScreen()) {
-        const int r = qRound(s->refreshRate());
-        if (r >= 24 && r <= 480) live_hz = r;
-    }
     current_refresh_rate_ = live_hz;
-    record_rate(current_resolution_, live_hz);
-
-    // Ensure every listed resolution has at least the live refresh rate recorded
-    // if EDID did not expose a timing block for it.
-    for (const QString& res : available_resolutions_) {
-        if (!resolution_refresh_rates_.contains(res) || resolution_refresh_rates_[res].isEmpty()) {
-            record_rate(res, live_hz);
-        }
-    }
-
-    display_summary_ = QStringLiteral("%1 @ %2 Hz").arg(current_resolution_).arg(current_refresh_rate_);
+    display_summary_ = current_refresh_rate_ > 0
+                           ? QStringLiteral("%1 @ %2 Hz").arg(current_resolution_).arg(current_refresh_rate_)
+                           : QStringLiteral("%1 (refresh rate unavailable)").arg(current_resolution_);
     emit displayChanged();
 }
 
 QVariantList SettingsController::availableRefreshRates() const {
     QVariantList out;
     const QList<int> rates = resolution_refresh_rates_.value(current_resolution_);
-    if (rates.isEmpty()) {
-        out.append(current_refresh_rate_);
-    } else {
-        for (int hz : rates) out.append(hz);
-    }
+    for (int hz : rates) out.append(hz);
+    if (display_modes_available_ && !rates.contains(0)) out.append(0);
+    if (out.isEmpty() && current_refresh_rate_ > 0) out.append(current_refresh_rate_);
     return out;
 }
 
 void SettingsController::applyResolution(const QString& resolution) {
-    applyDisplayMode(resolution, current_refresh_rate_);
+    const QList<int> rates = resolution_refresh_rates_.value(resolution);
+    const int hz = rates.contains(current_refresh_rate_)
+                       ? current_refresh_rate_
+                       : (rates.isEmpty() ? 0 : rates.first());
+    applyDisplayMode(resolution, hz);
 }
 
 void SettingsController::applyRefreshRate(int refreshRate) {
@@ -1136,20 +1098,47 @@ void SettingsController::applyRefreshRate(int refreshRate) {
 
 void SettingsController::applyDisplayMode(const QString& resolution, int refreshRate) {
     const QString res = resolution.trimmed();
-    if (res.isEmpty() || !res.contains(QLatin1Char('x'))) return;
-    int hz = refreshRate;
-    if (hz < 24 || hz > 480) hz = current_refresh_rate_;
-    current_resolution_ = res;
-    current_refresh_rate_ = hz;
-    display_summary_ = QStringLiteral("%1 @ %2 Hz").arg(current_resolution_).arg(current_refresh_rate_);
+    if (display_switching_ || display_process_.state() != QProcess::NotRunning) return;
+    if (!available_resolutions_.contains(res)) {
+        emit toastRequested(
+            QCoreApplication::translate("FinnOS", "This resolution is not supported by the display: %1")
+                .arg(res),
+            QStringLiteral("warning"));
+        return;
+    }
+    if (refreshRate < 0 || refreshRate > 480 ||
+        (refreshRate != 0 && !resolution_refresh_rates_.value(res).contains(refreshRate))) {
+        emit toastRequested(
+            QCoreApplication::translate("FinnOS", "This refresh rate is not supported at %1").arg(res),
+            QStringLiteral("warning"));
+        return;
+    }
+
+    pending_resolution_ = res;
+    pending_refresh_hz_ = refreshRate;
+    display_switching_ = true;
     emit displayChanged();
 
-    const QString mode_arg = QStringLiteral("%1@%2").arg(res).arg(hz);
-    emit toastRequested(QStringLiteral("Switching display to %1 @ %2 Hz...").arg(res).arg(hz),
-                        QStringLiteral("info"));
+    const QString mode_arg = refreshRate > 0
+                                 ? QStringLiteral("%1@%2").arg(res).arg(refreshRate)
+                                 : res;
+    emit toastRequested(
+        QCoreApplication::translate("FinnOS", "Switching display to %1 @ %2 Hz...")
+            .arg(res)
+            .arg(refreshRate > 0 ? QString::number(refreshRate)
+                                 : QCoreApplication::translate("FinnOS", "auto")),
+        QStringLiteral("info"));
+
     QString bin = QStandardPaths::findExecutable(QStringLiteral("finn-display"));
     if (bin.isEmpty()) bin = QStringLiteral("/usr/local/bin/finn-display");
-    QProcess::startDetached(bin, {mode_arg});
+    display_process_.start(bin, {QStringLiteral("--set"), mode_arg});
+    if (!display_process_.waitForStarted(5000)) {
+        display_switching_ = false;
+        emit displayChanged();
+        emit toastRequested(
+            QCoreApplication::translate("FinnOS", "Could not start finn-display"),
+            QStringLiteral("warning"));
+    }
 }
 
 void SettingsController::previewAlertSound() {

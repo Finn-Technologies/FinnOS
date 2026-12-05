@@ -1616,7 +1616,9 @@ FinnApplicationWindow {
                         width: parent.cardW
                         height: win.isTv ? 88 : 70
                         label: qsTranslate("FinnOS", "Refresh rate")
-                        primaryValue: SettingsCtrl.currentRefreshRate + " Hz"
+                        primaryValue: SettingsCtrl.currentRefreshRate > 0
+                            ? SettingsCtrl.currentRefreshRate + " Hz"
+                            : qsTranslate("FinnOS", "Unknown")
                         tvMode: win.isTv
                     }
                 }
@@ -1663,10 +1665,12 @@ FinnApplicationWindow {
                                 Repeater {
                                     model: SettingsCtrl.availableResolutions
                                     delegate: FinnButton {
-                                        text: modelData
+                                        readonly property bool isNative: modelData === SettingsCtrl.nativeResolution
+                                        text: modelData + (isNative ? " · " + qsTranslate("FinnOS", "Native") : "")
                                         checked: SettingsCtrl.currentResolution === modelData
+                                        enabled: !SettingsCtrl.displaySwitching
                                         implicitHeight: 22
-                                        implicitWidth: 78
+                                        implicitWidth: isNative ? 124 : 78
                                         onClicked: SettingsCtrl.applyResolution(modelData)
                                     }
                                 }
@@ -1702,10 +1706,13 @@ FinnApplicationWindow {
                                 Repeater {
                                     model: SettingsCtrl.availableRefreshRates
                                     delegate: FinnButton {
-                                        text: modelData + " Hz"
+                                        text: modelData > 0
+                                            ? modelData + " Hz"
+                                            : qsTranslate("FinnOS", "Auto")
                                         checked: SettingsCtrl.currentRefreshRate === modelData
+                                        enabled: !SettingsCtrl.displaySwitching && SettingsCtrl.displayModesAvailable
                                         implicitHeight: 22
-                                        implicitWidth: 58
+                                        implicitWidth: 62
                                         onClicked: SettingsCtrl.applyRefreshRate(modelData)
                                     }
                                 }
@@ -1759,6 +1766,17 @@ FinnApplicationWindow {
                                     anchors.verticalCenter: parent.verticalCenter
                                 }
                             }
+                        }
+
+                        Text {
+                            x: 10
+                            width: parent.width - 20
+                            visible: !SettingsCtrl.displayModesAvailable
+                            wrapMode: Text.Wrap
+                            text: qsTranslate("FinnOS", "No display modes are reported by this graphics device. Showing the current session mode.")
+                            color: FinnTheme.mute
+                            font.family: FinnTheme.fontFamily
+                            font.pixelSize: 11
                         }
                     }
                 }

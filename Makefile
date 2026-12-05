@@ -53,7 +53,7 @@ apps: configure
 		recovery-mode finn-oobe
 
 tools: configure
-	cmake --build $(BUILD_DIR) --target finn-open finn-cursors
+	cmake --build $(BUILD_DIR) --target finn-open finn-cursors finn-display
 
 # The host suite: the registry, the tokens and the base image wiring. It needs
 # no display and no device.
@@ -111,7 +111,7 @@ install: all
 	printf '[Settings]\ngtk-theme-name=FinnOS\ngtk-decoration-layout=:maximize,minimize,close\ngtk-font-name=Fixel Display 10.5\n' \
 		> $(DESTDIR)/etc/gtk-4.0/settings.ini
 	install -d $(DESTDIR)$(PREFIX)/bin
-	install -m755 tools/finn-display $(DESTDIR)$(PREFIX)/bin/finn-display
+	install -m755 $(BUILD_DIR)/tools/finn-display $(DESTDIR)$(PREFIX)/bin/finn-display
 	install -m755 tools/finn-guest-tools $(DESTDIR)$(PREFIX)/bin/finn-guest-tools
 	install -m755 tools/finn-sdk $(DESTDIR)$(PREFIX)/bin/finn-sdk
 	install -m755 tools/finn-win $(DESTDIR)$(PREFIX)/bin/finn-win

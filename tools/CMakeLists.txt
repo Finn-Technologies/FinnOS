@@ -16,6 +16,12 @@ target_include_directories(finn-open PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../src
 )
 
+add_executable(finn-display
+    finn_display.cpp
+    ../src/system/display_modes.cpp
+)
+target_include_directories(finn-display PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+
 add_executable(finn-cursors
     finn_cursors.cpp
 )
@@ -26,6 +32,6 @@ target_link_libraries(finn-cursors PRIVATE
 )
 
 include(GNUInstallDirs)
-install(TARGETS finn-open finn-cursors RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
-install(PROGRAMS finn-display finn-guest-tools finn-sdk DESTINATION "${CMAKE_INSTALL_BINDIR}")
+install(TARGETS finn-open finn-cursors finn-display RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+install(PROGRAMS finn-guest-tools finn-sdk DESTINATION "${CMAKE_INSTALL_BINDIR}")
 install(PROGRAMS finn-oobe-apply DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")

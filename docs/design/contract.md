@@ -82,7 +82,12 @@ CI (`make lint`) fails if any known app id appears under `src/comp`.
 `xdg-decoration`, `text-input-v3`, and `wp_viewporter`. Native Qt 6 `FinnSDK`
 apps use custom client-side chrome (`FinnApplicationWindow` or `FinnWindow`,
 with `AdaptiveFormFactor` across `Desktop`/`Tablet`/`Mobile`/`TV`); unmodified
-toolkits keep their own titlebars. Scene layers keep one fixed order
+toolkits keep their own titlebars. Display mode lists come from the connected
+DRM connector's kernel-advertised modes and EDID; `finn-display` validates
+requests against the same probe and changes the mode by rewriting the KMS
+config that Qt reloads live.
+
+Scene layers keep one fixed order
 (`src/comp/core/scene_stack.hpp`):
 
 ```

@@ -55,7 +55,7 @@ ANDROID_SRCS  = ../../src/android/zip_reader.cpp ../../src/android/android_forma
                 ../../src/compat/android_runner.cpp \
                 ../../src/compat/desktop_entry.cpp
 BINS          = test_app_registry test_animation test_spring test_compositor \
-                test_session_client test_search test_compat test_windows_modules \
+                test_display_modes test_session_client test_search test_compat test_windows_modules \
                 test_darwin test_ohos test_android test_sys_files test_oobe \
                 test_recovery test_bootloader test_store test_shell_dock
 
@@ -90,6 +90,11 @@ test_compositor: test_compositor.cpp ../../src/comp/core/backdrop_crop.hpp \
 		../../src/comp/core/workspace_model.cpp \
 		../../src/comp/core/input_router.cpp \
 		../../src/comp/core/pointer_morph.cpp
+
+test_display_modes: test_display_modes.cpp ../../src/system/display_modes.cpp \
+		../../src/system/display_modes.hpp
+	$(CXX) $(CXXFLAGS) $(SAN) -I../../src -o $@ test_display_modes.cpp \
+		../../src/system/display_modes.cpp
 
 test_session_client: test_session_client.cpp ../../src/session/client.cpp \
 		../../src/session/client.hpp ../../src/common/paths.hpp
@@ -189,6 +194,7 @@ run: $(BINS)
 	./test_animation
 	./test_spring
 	./test_compositor
+	./test_display_modes
 	./test_session_client
 	./test_search
 	./test_compat

@@ -10,8 +10,8 @@ import FinnComp 1.0
 // 8-layer stacking order with 120 Hz spring window choreography.
 Window {
     id: outputWindow
-    width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 1280
-    height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 832
+    width: FinnLaunchWidth > 0 ? FinnLaunchWidth : (Screen.width > 0 ? Screen.width : 1280)
+    height: FinnLaunchHeight > 0 ? FinnLaunchHeight : (Screen.height > 0 ? Screen.height : 832)
     visible: true
     color: FinnComp.darkTheme ? "#0B0E14" : "#E8EEF7"
     title: "FinnOS Compositor"
