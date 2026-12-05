@@ -490,23 +490,28 @@ jobs:
       - name: boot the ARM64 ISO under UEFI in QEMU
         run: |
           python3 - <<'PY'
-          import os, subprocess, sys, time
+          import os, shutil, subprocess, sys, time
 
-          fw = "/usr/share/qemu-efi-aarch64/QEMU_EFI.fd"
-          if not os.path.exists(fw):
-              fw = "/usr/share/AAVMF/AAVMF_CODE.fd"
-          assert os.path.exists(fw), "missing AAVMF UEFI firmware"
+          code = "/usr/share/AAVMF/AAVMF_CODE.fd"
+          vars_template = "/usr/share/AAVMF/AAVMF_VARS.fd"
+          assert os.path.exists(code) and os.path.exists(vars_template), "missing AAVMF UEFI firmware"
+          variables = "/tmp/finnos-aarch64-vars.fd"
+          shutil.copyfile(vars_template, variables)
 
           cmd = [
               "qemu-system-aarch64",
-              "-M", "virt",
-              "-cpu", "max",
+              "-M", "virt,gic-version=3",
+              "-cpu", "neoverse-n1",
               "-smp", "2",
               "-m", "2048",
               "-nographic",
               "-no-reboot",
-              "-bios", fw,
-              "-drive", "file=finnos-aarch64.iso,media=cdrom,if=virtio,readonly=on",
+              "-drive", "if=pflash,format=raw,readonly=on,file=" + code,
+              "-drive", "if=pflash,format=raw,file=" + variables,
+              "-device", "virtio-scsi-pci,id=scsi0",
+              "-drive", "file=finnos-aarch64.iso,if=none,id=cdrom,format=raw,readonly=on",
+              "-device", "scsi-cd,bus=scsi0.0,drive=cdrom,bootindex=1",
+              "-nic", "none",
           ]
           proc = subprocess.Popen(
               cmd,
