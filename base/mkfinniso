@@ -517,15 +517,18 @@ stage_live_recovery() {
     -DFINN_BUILD_COMPOSITOR=OFF \
     -DFINN_BUILD_SHELL=OFF \
     -DFINN_BUILD_QT_PLUGIN=OFF \
-    -DFINN_BUILD_TOOLS=OFF \
+    -DFINN_BUILD_TOOLS=ON \
     -DFINN_STRICT_WARNINGS=OFF
-  cmake --build "$bdir" --target recovery-mode -j"$(nproc 2>/dev/null || echo 2)"
+  cmake --build "$bdir" --target recovery-mode finn-cursors -j"$(nproc 2>/dev/null || echo 2)"
   install -d "$dest/usr/local/bin" "$dest/usr/local/lib" "$dest/etc/ld.so.conf.d" \
              "$dest/usr/share/fonts/OTF" "$dest/usr/share/finn/icons" \
-             "$dest/usr/share/finn/wallpaper"
+             "$dest/usr/share/finn/wallpaper" "$dest/usr/share/icons"
   install -m755 "$bdir/apps/recovery-mode/recovery-mode" "$dest/usr/local/bin/recovery-mode"
   ln -sf recovery-mode "$dest/usr/local/bin/finn-recovery"
   cp -a "$bdir/src/ui"/libfinnui.so* "$dest/usr/local/lib/"
+  # FinnOS pointer theme (finn-light/finn-dark): recovery runs without
+  # finn-comp, so nothing else installs the XCursor theme for it.
+  QT_QPA_PLATFORM=offscreen "$bdir/tools/finn-cursors" "$ROOT/assets/pointers" "$dest/usr/share/icons"
   printf '%s\n' '/usr/local/lib' > "$dest/etc/ld.so.conf.d/finn.conf"
   install -m644 "$ROOT"/assets/fonts/FixelDisplay/*.otf "$dest/usr/share/fonts/OTF/"
   install -m644 "$ROOT"/assets/icons/shell/*.svg "$ROOT"/assets/icons/apps/*.svg \
