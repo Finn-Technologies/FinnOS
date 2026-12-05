@@ -490,7 +490,7 @@ jobs:
       - name: boot the ARM64 live root in QEMU
         run: |
           python3 - <<'PY'
-          import subprocess, sys, time
+          import os, subprocess, sys, time
 
           iso = "finnos-aarch64.iso"
           kernel = "/tmp/finnos-aarch64-vmlinuz"
