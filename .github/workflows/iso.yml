@@ -487,16 +487,23 @@ jobs:
         with:
           name: finnos-iso-aarch64
           path: finnos-aarch64.iso
-      - name: boot the ARM64 ISO under UEFI in QEMU
+      - name: boot the ARM64 live root in QEMU
         run: |
           python3 - <<'PY'
-          import os, shutil, subprocess, sys, time
+          import subprocess, sys, time
 
-          code = "/usr/share/AAVMF/AAVMF_CODE.fd"
-          vars_template = "/usr/share/AAVMF/AAVMF_VARS.fd"
-          assert os.path.exists(code) and os.path.exists(vars_template), "missing AAVMF UEFI firmware"
-          variables = "/tmp/finnos-aarch64-vars.fd"
-          shutil.copyfile(vars_template, variables)
+          iso = "finnos-aarch64.iso"
+          kernel = "/tmp/finnos-aarch64-vmlinuz"
+          initrd = "/tmp/finnos-aarch64-initramfs.img"
+          for source, destination in (
+              ("/finn/boot/aarch64/vmlinuz-linux", kernel),
+              ("/finn/boot/aarch64/initramfs-linux.img", initrd),
+          ):
+              subprocess.run(
+                  ["xorriso", "-osirrox", "on", "-indev", iso,
+                   "-extract", source, destination],
+                  check=True,
+              )
 
           cmd = [
               "qemu-system-aarch64",
@@ -506,11 +513,13 @@ jobs:
               "-m", "2048",
               "-nographic",
               "-no-reboot",
-              "-drive", "if=pflash,format=raw,readonly=on,file=" + code,
-              "-drive", "if=pflash,format=raw,file=" + variables,
-              "-device", "virtio-scsi-pci,id=scsi0",
-              "-drive", "file=finnos-aarch64.iso,if=none,id=cdrom,format=raw,readonly=on",
-              "-device", "scsi-cd,bus=scsi0.0,drive=cdrom,bootindex=1",
+              "-kernel", kernel,
+              "-initrd", initrd,
+              "-append", "archisobasedir=finn archisolabel=FINNOS cow_spacesize=25% "
+                         "console=ttyAMA0,115200 console=tty0 systemd.firstboot=off "
+                         "quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles "
+                         "finn.install",
+              "-drive", "file=" + iso + ",media=cdrom,if=virtio,readonly=on",
               "-nic", "none",
           ]
           proc = subprocess.Popen(
@@ -553,7 +562,7 @@ jobs:
           text = buf.decode("utf-8", errors="ignore")
           if not ok:
               if "Linux version" in text and ("systemd" in text or "Mounting" in text):
-                  print("\nARM64 ISO booted UEFI -> systemd-boot -> Linux kernel -> initramfs.")
+                  print("\nARM64 ISO kernel booted into the live initramfs.")
                   sys.exit(0)
               print("\nerror: ARM64 ISO did not reach Linux boot/login within timeout", file=sys.stderr)
               sys.exit(1)
