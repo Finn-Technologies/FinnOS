@@ -1,8 +1,11 @@
 # FinnOS in VMware Fusion on Apple Silicon
 
-Fusion on Apple Silicon requires an ARM64 UEFI guest. The published FinnOS
-0.0.1B installer targets `x86_64`. This workflow builds the release source in
-an ARM64 Lima/QEMU guest and converts a copy of its disk for Fusion.
+Fusion on Apple Silicon requires an ARM64 UEFI guest. FinnOS now builds an
+`aarch64` UEFI install ISO in CI and attaches it to tagged releases; boot that
+ISO as an ARM64 UEFI CD-ROM for a normal installation. The workflow below
+builds the release source in an ARM64 Lima/QEMU guest and converts a copy of
+its disk for Fusion; it is the configuration verified on the 0.0.1B source
+build.
 [Broadcom compatibility notes](https://knowledge.broadcom.com/external/article/315602/)
 · [FinnOS 0.0.1B release](https://github.com/Finn-Technologies/FinnOS/releases/tag/v0.0.1B)
 

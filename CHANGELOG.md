@@ -14,6 +14,7 @@ and the changes to it are worth reading.
 
 ### Fixed
 
+- Made the ARM64 ISO build pass its own release checks: the loader is now visible on the ISO9660 root as well as the embedded ESP, the EFI-menu check accepts the runner's 8.3 `BOOTAA64 EFI` name, QEMU verification has the virtio EFI ROM and boots the ISO kernel to the live root, and the ARM64 ISO is uploaded before the boot check so every build leaves a usable artifact.
 - Bootstrap Homebrew's portable Ruby during VM deployment when the SSH user's home is private.
 - Stop VM deployment before installation when the remote build fails, even when the log tail succeeds.
 

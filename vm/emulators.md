@@ -18,8 +18,8 @@ and a simulated phone viewport is not a phone.
 | Linux x86_64 | QEMU system (`qemu-system-x86_64`), KVM if `/dev/kvm`, else TCG | x86_64 FinnOS ISO, BIOS (syslinux) or UEFI (OVMF) install and live shell | **yes** — CI builds and boots the ISO (`iso.yml:63-284`, `tests/test_x86_boot.py`) | no host GPU frame pacing, no USB device realism beyond QEMU |
 | Linux x86_64 / macOS x86_64 | VMware Workstation, `vm/create-dev-vm.sh` | x86_64 FinnOS ISO | **yes (dev)** — creates a `.vmx` with BIOS boot, NAT, 4 GB/2 vCPU (`create-dev-vm.sh:29-58`) | VMware UEFI exposes no usable variables for the ESP, so the VM is deliberately BIOS-only (`:38-43`) |
 | Linux x86_64 | offscreen/preview compositor (`QT_QPA_PLATFORM=offscreen finn-comp --preview`) | Wayland clients & QML scene verification | **yes** — `docs/hardware.md`, `docs/sdk/simulator.md` | no DRM/input device; not a full OS boot |
-| Apple Silicon (arm64) | Lima + QEMU (`vm/lima.yaml`, HVF acceleration) | aarch64 Arch Linux dev VM with `virtio-gpu` DRM, seatd, full session | **yes (dev VM)** — `vm/lima-setup.sh`, `vm/deploy.sh`, `vm/shot.sh` (`vm/README.md:17-49`) | no aarch64 ISO is built or boot-tested in CI; `vz` is avoided because the 2022 cloud image dies under it (`lima.yaml:5-7`) |
-| Apple Silicon / Linux ARM64 | `qemu-system-aarch64 -M virt -cpu cortex-a57` | aarch64 guest with a supplied kernel + initramfs | **partial** — emulator usable, but FinnOS publishes no aarch64 ISO/initramfs pair | no install medium, no boot test in CI |
+| Apple Silicon (arm64) | Lima + QEMU (`vm/lima.yaml`, HVF acceleration) | aarch64 Arch Linux dev VM with `virtio-gpu` DRM, seatd, full session | **yes (dev VM)** — `vm/lima-setup.sh`, `vm/deploy.sh`, `vm/shot.sh` (`vm/README.md:17-49`); `vz` is avoided because the 2022 cloud image dies under it (`lima.yaml:5-7`) | a separate aarch64 install ISO is built by CI, but this dev VM still uses a cloud image |
+| Apple Silicon / Linux ARM64 | `qemu-system-aarch64 -M virt` | aarch64 FinnOS UEFI install ISO | **yes (CI)** — `.github/workflows/iso.yml` builds the ISO and boots its kernel/initramfs to the live root under QEMU | the CI's AAVMF cannot mount the ISO's FAT/ISO9660 filesystems itself, so firmware boot is checked structurally rather than through the firmware menu |
 | Linux/macOS with Qt6 | Qt `offscreen` platform plugin | FinnSDK widget rendering, theme/tokens, form-factor presets | **yes (app-level)** — see §4 | no compositor, Wayland shell, touch, gestures or IME |
 | x86_64 host | `qemu-aarch64-static` | aarch64 userland only | **not shipped** | cannot boot a kernel or run `finn-comp` |
 | Any host | `tools/finn-emulator` | probes all of the above and reports honestly | **yes** (probe only) | never starts or changes the running Lima VM; `boot` prints a command |
@@ -79,8 +79,9 @@ OS boot and has no physical input.
 
 ## 3. ARM64 hosts
 
-The supported ARM64 path today is the **Lima dev VM**, not an ARM64 install ISO.
-`vm/lima.yaml` pins:
+ARM64 now has two supported paths: the CI-built install ISO for a normal
+UEFI virtual machine, and the **Lima dev VM** for building and testing the
+source tree. `vm/lima.yaml` pins:
 
 - `vmType: qemu`, `arch: aarch64`, 4 CPUs, 6 GiB RAM, 30 GiB disk;
 - an upstream `aarch64` Arch Linux cloud image with a pinned SHA-512 digest;
@@ -104,19 +105,24 @@ Running `vm/lima-setup.sh` again only redeploys. The session in this VM is
 as user `finn` (`vm/README.md:51-62`). **Do not touch the running VM when only
 probing backends** — `tools/finn-emulator` never does.
 
-For a bare QEMU aarch64 guest (advanced; no FinnOS ISO exists):
+To boot the CI-built ISO in a bare QEMU aarch64 guest, extract its kernel and
+initramfs and attach the ISO as the live-root device:
 
 ```sh
-qemu-system-aarch64 -M virt -cpu cortex-a57 -m 4096 -smp 4 \
-  -kernel <aarch64-Image.gz> -initrd <initramfs.img> \
-  -append "console=ttyAMA0 quiet splash vt.global_cursor_default=0" \
-  -device virtio-gpu-pci -nographic
+xorriso -osirrox on -indev finnos-aarch64.iso \
+  -extract /finn/boot/aarch64/vmlinuz-linux vmlinuz-linux \
+  -extract /finn/boot/aarch64/initramfs-linux.img initramfs-linux.img
+qemu-system-aarch64 -M virt,gic-version=3 -cpu neoverse-n1 -m 4096 -smp 4 \
+  -kernel vmlinuz-linux -initrd initramfs-linux.img \
+  -append "archisobasedir=finn archisolabel=FINNOS console=ttyAMA0,115200 console=tty0 quiet splash finn.install" \
+  -drive file=finnos-aarch64.iso,media=cdrom,if=virtio,readonly=on -nographic
 ```
 
-`base/mkfinniso --arch=aarch64` validates the ARM profile tree and CI runs that
-check, but no aarch64 image is built or booted by CI
-(`.github/workflows/iso.yml:43`). See `docs/platform-tooling.md:1.3` for the
-concrete CI targets that would close this gap.
+`base/mkfinniso --arch=aarch64` builds the UEFI ISO, and
+`.github/workflows/iso.yml` checks its loader tree and boots that kernel to the
+live root on the `ubuntu-24.04-arm` runner. The runner's AAVMF cannot mount
+the ISO's FAT or ISO9660 file systems itself, so the firmware boot path is
+checked structurally rather than by launching the firmware menu.
 
 ---
 

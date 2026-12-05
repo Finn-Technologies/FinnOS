@@ -23,8 +23,10 @@ The live ISO boots directly into graphical **FinnOS Recovery Mode** (`finn-recov
 ## Building the live ISO (`base/mkfinniso`)
 
 ```sh
-base/mkfinniso --check                 # validate profile, boot menus, branding, and unit parity
-sudo base/mkfinniso --arch x86_64      # native mkarchiso build (requires pacman-based Linux + root)
+base/mkfinniso --check                         # validate profile, boot menus, branding, and unit parity
+base/mkfinniso --check --arch=aarch64          # validate the ARM64 profile too
+sudo base/mkfinniso --arch x86_64              # native mkarchiso build
+sudo base/mkfinniso --arch aarch64             # native ARM64 UEFI ISO (requires an aarch64 host)
 ```
 
 `mkfinniso` also supports `--mode assemble` (`xorriso` + `mksquashfs` from caller-supplied kernel/initramfs). On `x86_64`, the ISO includes both `bios.syslinux` and `uefi.systemd-boot`; on `aarch64`, `uefi.systemd-boot` only.
