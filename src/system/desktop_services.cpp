@@ -21,6 +21,7 @@
 #include <cmath>
 
 #include "session/client.hpp"
+#include "system/nmcli_security.hpp"
 
 namespace finn::sys {
 namespace {
@@ -344,7 +345,7 @@ void FinnDesktopServices::refreshNetwork() {
                             w.active = (f[0] == QStringLiteral("*"));
                             w.ssid = f[1];
                             w.signal = f[2].toInt();
-                            w.secured = !f[3].isEmpty() && f[3] != QStringLiteral("--");
+                            w.secured = nmcli_security_is_secured(f[3].toStdString());
                             list.push_back(std::move(w));
                         }
                         network_.networks = std::move(list);
@@ -620,6 +621,10 @@ void FinnDesktopServices::connectWifi(const QString& ssid,
          << QStringLiteral("connect") << ssid;
 
     auto* proc = new QProcess(this);
+    // nmcli localizes human-readable output; keep machine parsing stable.
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("LC_ALL"), QStringLiteral("C"));
+    proc->setProcessEnvironment(env);
     connect(proc, &QProcess::started, proc, [proc, password]() {
         if (!password.isEmpty()) {
             QByteArray secret = password.toUtf8();

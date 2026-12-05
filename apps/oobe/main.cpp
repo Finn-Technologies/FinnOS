@@ -3100,6 +3100,7 @@ private:
         dlg.setWindowTitle(QStringLiteral("Wi-Fi Password"));
         dlg.setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
         dlg.setModal(true);
+        dlg.setWindowModality(Qt::ApplicationModal);
         dlg.setAccessibleName(QStringLiteral("Wi-Fi password prompt for %1").arg(ssid));
 
         auto* root = new QVBoxLayout(&dlg);
@@ -3139,6 +3140,8 @@ private:
         connect(field->lineEdit(), &QLineEdit::returnPressed, &dlg, &QDialog::accept);
         field->lineEdit()->setFocus();
 
+        dlg.raise();
+        dlg.activateWindow();
         return (dlg.exec() == QDialog::Accepted) ? field->text() : QString();
     }
 

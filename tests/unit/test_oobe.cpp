@@ -3,6 +3,7 @@
 
 #include "common/paths.hpp"
 #include "shell/full_oobe_flow.hpp"
+#include "system/nmcli_security.hpp"
 
 #include <cassert>
 #include <cstdio>
@@ -181,6 +182,35 @@ void test_complete_10_step_flow() {
     assert(flow.report().complete);
 }
 
+
+void test_wifi_security_detection() {
+    // nmcli SECURITY -> "is a Wi-Fi password required to join?"
+    // Encrypted networks must surface the Wi-Fi password prompt on setup.
+    assert(finn::sys::nmcli_security_is_secured("WPA2"));
+    assert(finn::sys::nmcli_security_is_secured("WPA1 WPA2"));
+    assert(finn::sys::nmcli_security_is_secured("WPA3"));
+    assert(finn::sys::nmcli_security_is_secured("WPA2 802.1X"));
+    assert(finn::sys::nmcli_security_is_secured("WPA3 802.1X"));
+    assert(finn::sys::nmcli_security_is_secured("WEP"));
+    assert(finn::sys::nmcli_security_is_secured("802.1X"));
+    assert(finn::sys::nmcli_security_is_secured("wpa-psk"));
+    assert(finn::sys::nmcli_security_is_secured("wpa2"));  // case-insensitive
+
+    // Open networks must NOT prompt for a password.
+    assert(!finn::sys::nmcli_security_is_secured(""));
+    assert(!finn::sys::nmcli_security_is_secured(" "));
+    assert(!finn::sys::nmcli_security_is_secured("--"));
+    assert(!finn::sys::nmcli_security_is_secured("-"));
+    assert(!finn::sys::nmcli_security_is_secured("none"));
+    assert(!finn::sys::nmcli_security_is_secured("NONE"));
+    assert(!finn::sys::nmcli_security_is_secured("open"));
+    assert(!finn::sys::nmcli_security_is_secured("Open"));
+    assert(!finn::sys::nmcli_security_is_secured("no security"));
+    assert(!finn::sys::nmcli_security_is_secured("insecure"));
+    assert(!finn::sys::nmcli_security_is_secured("unencrypted"));
+    assert(!finn::sys::nmcli_security_is_secured("  --  "));  // trimmed
+}
+
 }  // namespace
 
 int main() {
@@ -188,6 +218,7 @@ int main() {
     test_keyboard_suggestions();
     test_identifiers_and_hostname_suggestions();
     test_complete_10_step_flow();
+    test_wifi_security_detection();
     std::puts("test_oobe: ok");
     return 0;
 }
