@@ -8,6 +8,7 @@
 #include "providers/aurora_play_provider.hpp"
 #include "providers/curated_catalog.hpp"
 #include "providers/flathub_provider.hpp"
+#include "providers/install_telemetry.hpp"
 #include "providers/protobuf_wire.hpp"
 #include "providers/winget_provider.hpp"
 
@@ -168,6 +169,65 @@ bool test_curated_catalog_ecosystems() {
     return true;
 }
 
+bool test_install_telemetry_parsers() {
+    using namespace finn::store;
+
+    // Flatpak 1.18 TTY progress line with CSI, OSC 9;4 progress, non-breaking space, speed, and ETA
+    const std::string fp_tty =
+        "\x1b[2K\rInstalling 1/3\xe2\x80\xa6 \x1b[2m\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x8e\x1b[22m"
+        "                29%  1.7\xc2\xa0MB/s  00:58\x1b]9;4;1;29\x1b\\\x1b[6n";
+    const auto s1 = parse_flatpak_progress(fp_tty);
+    CHECK(s1.matched);
+    CHECK(s1.step == 1);
+    CHECK(s1.total == 3);
+    CHECK(s1.percent == 29);
+    CHECK(s1.speed == "1.7 MB/s");
+    CHECK(s1.eta == "58s");
+
+    // Flatpak multi-line tail takes the latest record, normalizes kB/s and HH:MM:SS ETA
+    const std::string fp_multi =
+        "Installing 1/7...   5%  450 kB/s  02:10\n"
+        "Installing 2/7...  80%  1.25 GiB/s  01:02:05\n";
+    const auto s2 = parse_flatpak_progress(fp_multi);
+    CHECK(s2.matched);
+    CHECK(s2.step == 2);
+    CHECK(s2.total == 7);
+    CHECK(s2.percent == 80);
+    CHECK(s2.speed == "1.25 GB/s");
+    CHECK(s2.eta == "1h 2m");
+
+    // Flatpak line without speed/ETA or 0 bytes/s reports empty speed (never faked)
+    const auto s3 = parse_flatpak_progress("Installing 1/7...  5%  0 bytes/s  00:45\n");
+    CHECK(s3.matched);
+    CHECK(s3.percent == 5);
+    CHECK(s3.speed.empty());
+    CHECK(s3.eta == "45s");
+
+    // Non-UTF-8 ASCII locale turns GLib NBSP into '?' — parser still recovers MB/s
+    const auto s4 = parse_flatpak_progress("Installing 1/3...  48%  1.7?MB/s  00:22\n");
+    CHECK(s4.matched);
+    CHECK(s4.speed == "1.7 MB/s");
+    CHECK(s4.eta == "22s");
+
+    // aria2c parallel download progress with DL speed and ETA
+    const auto a1 = parse_aria2_progress("[#1abcde 12MiB/100MiB(12%) CN:16 DL:14.2MiB ETA:1m12s]");
+    CHECK(a1.matched);
+    CHECK(a1.has_percent);
+    CHECK(a1.percent == 12);
+    CHECK(a1.speed == "14.2 MB/s");
+    CHECK(a1.eta == "1m 12s");
+
+    // HTTP speed & ETA formatting
+    CHECK(format_speed_bps(15.5 * 1024.0 * 1024.0) == "15.5 MB/s");
+    CHECK(format_speed_bps(512.0 * 1024.0) == "512 KB/s");
+    CHECK(format_speed_bps(0.0).empty());
+    CHECK(compute_eta_seconds(50 * 1024 * 1024, 100 * 1024 * 1024, 10.0) == 10);
+    CHECK(format_eta_seconds(10) == "10s");
+    CHECK(format_eta_seconds(75) == "1m 15s");
+    CHECK(compute_eta_seconds(0, 100, 5.0) == -1);
+    return true;
+}
+
 }  // namespace
 
 int main() {
@@ -175,6 +235,7 @@ int main() {
     ok &= test_protobuf_and_aurora_play();
     ok &= test_flathub_and_winget_parsers();
     ok &= test_curated_catalog_ecosystems();
+    ok &= test_install_telemetry_parsers();
     if (!ok) return 1;
     std::puts("test_store: ok");
     return 0;

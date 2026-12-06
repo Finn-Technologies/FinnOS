@@ -141,6 +141,8 @@ private:
     struct ActiveTask {
         double progress = -1.0;  // <0 means no measured percentage
         QString state;           // Empty when there is no active operation.
+        QString speed;           // Live download speed (e.g. "12.4 MB/s"), empty when unavailable.
+        QString eta;             // Live estimated time remaining (e.g. "14s"), empty when unavailable.
     };
 
     void probeRuntimes();
@@ -151,7 +153,8 @@ private:
     QVariantMap itemToMap(const finn::store::StoreAppItem& item) const;
     const finn::store::StoreAppItem* findItem(const QString& id) const;
 
-    void setTaskState(const QString& appId, double progress, const QString& state);
+    void setTaskState(const QString& appId, double progress, const QString& state,
+                      const QString& speed = {}, const QString& eta = {});
     void clearTaskState(const QString& appId);
     void failTask(const QString& appId, const QString& message);
     void notifyTaskChanged(const QString& appId);

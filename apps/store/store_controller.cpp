@@ -13,6 +13,7 @@
 #include "compat/wine_runner.hpp"
 #include "providers/curated_catalog.hpp"
 #include "providers/flathub_provider.hpp"
+#include "providers/install_telemetry.hpp"
 #include "providers/winget_provider.hpp"
 #include "session/app_registry.hpp"
 #include "session/client.hpp"
@@ -32,14 +33,22 @@
 #include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QSet>
+#include <QSocketNotifier>
 #include <QStandardPaths>
 #include <QTimer>
 #include <QUrl>
 #include <QUrlQuery>
 
 #include <algorithm>
+#include <cerrno>
+#include <cstring>
+#include <fcntl.h>
 #include <filesystem>
 #include <memory>
+#include <stdlib.h>
+#include <sys/ioctl.h>
+#include <termios.h>
+#include <unistd.h>
 #include <unordered_map>
 
 namespace fs = std::filesystem;
@@ -98,16 +107,6 @@ QString accent_for_ecosystem(StoreEcosystem eco) {
         case StoreEcosystem::Ohos:    return QStringLiteral("#f59e0b");
     }
     return QStringLiteral("#3b82f6");
-}
-
-QString format_speed_bps(double bps) {
-    if (bps >= 1024.0 * 1024.0) {
-        return QStringLiteral("%1 MB/s").arg(bps / (1024.0 * 1024.0), 0, 'f', 1);
-    }
-    if (bps >= 1024.0) {
-        return QStringLiteral("%1 KB/s").arg(bps / 1024.0, 0, 'f', 0);
-    }
-    return QStringLiteral("%1 B/s").arg(qRound(bps));
 }
 
 QString mime_for_extension(const QString& rawExt) {
@@ -638,6 +637,8 @@ QVariantMap StoreController::itemToMap(const StoreAppItem& a) const {
     m.insert(QStringLiteral("installRef"), qstr(a.install_ref));
     m.insert(QStringLiteral("taskProgress"), task.progress);
     m.insert(QStringLiteral("taskState"), task.state);
+    m.insert(QStringLiteral("taskSpeed"), task.speed);
+    m.insert(QStringLiteral("taskEta"), task.eta);
     m.insert(QStringLiteral("taskError"), task_errors_.value(qstr(a.id)));
 
     QStringList perms;
@@ -692,14 +693,17 @@ QVariantMap StoreController::taskStates() const {
         states.insert(it.key(), QVariantMap{
             {QStringLiteral("progress"), it->progress},
             {QStringLiteral("state"), it->state},
+            {QStringLiteral("speed"), it->speed},
+            {QStringLiteral("eta"), it->eta},
         });
     }
     return states;
 }
 
-void StoreController::setTaskState(const QString& appId, double progress, const QString& state) {
+void StoreController::setTaskState(const QString& appId, double progress, const QString& state,
+                                   const QString& speed, const QString& eta) {
     task_errors_.remove(appId);
-    tasks_[appId] = ActiveTask{progress, state};
+    tasks_[appId] = ActiveTask{progress, state, speed, eta};
     notifyTaskChanged(appId);
 }
 
@@ -743,17 +747,16 @@ void StoreController::downloadFileFast(const QString& appId, const QString& url,
         connect(proc, &QProcess::readyReadStandardOutput, this,
                 [this, proc, appId, progressStart, progressSpan, last_err]() {
                     const QString chunk = QString::fromUtf8(proc->readAllStandardOutput());
-                    static const QRegularExpression pctRe(QStringLiteral("\\((\\d{1,3})%\\)"));
-                    static const QRegularExpression spdRe(QStringLiteral("DL:([0-9.]+[A-Za-z]+)(?:/s)?"));
-                    const auto pm = pctRe.match(chunk);
-                    const auto sm = spdRe.match(chunk);
-                    if (pm.hasMatch() || sm.hasMatch()) {
-                        const int pct = pm.hasMatch() ? pm.captured(1).toInt() : 0;
-                        const double p = progressStart + progressSpan * (std::clamp(pct, 0, 100) / 100.0);
-                        QString st = QStringLiteral("Downloading");
-                        if (sm.hasMatch()) st += QStringLiteral(" · %1/s").arg(sm.captured(1));
-                        if (pm.hasMatch()) st += QStringLiteral(" · %1%").arg(pct);
-                        setTaskState(appId, p, st);
+                    const auto sample = finn::store::parse_aria2_progress(chunk.toStdString());
+                    if (sample.matched) {
+                        const auto current = tasks_.value(appId);
+                        const double p = sample.has_percent
+                            ? (progressStart + progressSpan * (sample.percent / 100.0))
+                            : current.progress;
+                        const QString speed = sample.speed.empty() ? current.speed : qstr(sample.speed);
+                        const QString eta = sample.eta.empty() ? current.eta : qstr(sample.eta);
+                        setTaskState(appId, p, QCoreApplication::translate("FinnOS", "Downloading"),
+                                     speed, eta);
                     }
                     if (chunk.contains(QLatin1String("errorCode=")) ||
                         chunk.contains(QLatin1String("Exception:"))) {
@@ -796,14 +799,15 @@ void StoreController::downloadFileFast(const QString& appId, const QString& url,
     connect(dl, &QNetworkReply::downloadProgress, this,
             [this, appId, progressStart, progressSpan, timer](qint64 rec, qint64 tot) {
                 const double secs = std::max(0.1, static_cast<double>(timer->elapsed()) / 1000.0);
-                const QString spd = format_speed_bps(static_cast<double>(rec) / secs);
+                const QString spd = qstr(finn::store::format_speed_bps(static_cast<double>(rec) / secs));
+                const QString eta = qstr(finn::store::format_eta_seconds(
+                    finn::store::compute_eta_seconds(rec, tot, secs)));
                 if (tot > 0) {
-                    const int pct = qRound(100.0 * static_cast<double>(rec) / static_cast<double>(tot));
                     const double p = progressStart + progressSpan * (static_cast<double>(rec) / static_cast<double>(tot));
-                    setTaskState(appId, p, QStringLiteral("Downloading · %1 · %2%").arg(spd).arg(pct));
+                    setTaskState(appId, p, QCoreApplication::translate("FinnOS", "Downloading"), spd, eta);
                 } else {
                     setTaskState(appId, progressStart + progressSpan * 0.3,
-                                 QStringLiteral("Downloading · %1").arg(spd));
+                                 QCoreApplication::translate("FinnOS", "Downloading"), spd, {});
                 }
             });
     connect(dl, &QNetworkReply::finished, this, [dl, destPath, onDone]() {
@@ -834,8 +838,23 @@ void StoreController::runProcessInstall(const QString& appId, const QString& pro
     proc->setProcessChannelMode(QProcess::MergedChannels);
     proc->setStandardInputFile(QProcess::nullDevice());
     const bool flatpak = program == QLatin1String("flatpak");
+
+    struct PtyState {
+        int master_fd = -1;
+        int slave_fd = -1;
+        QSocketNotifier* notifier = nullptr;
+        ~PtyState() {
+            if (notifier) notifier->setEnabled(false);
+            if (slave_fd >= 0) ::close(slave_fd);
+            if (master_fd >= 0) ::close(master_fd);
+        }
+    };
+    auto pty = std::make_shared<PtyState>();
+
     if (flatpak) {
-        // Keep CLI progress records stable across the desktop languages.
+        // Keep CLI progress records stable across the desktop languages, and
+        // ensure a UTF-8 locale so GLib's g_format_size() does not turn NBSP
+        // into '?' in g_print().
         auto environment = QProcessEnvironment::systemEnvironment();
         environment.insert(QStringLiteral("LC_MESSAGES"), QStringLiteral("C"));
         const QString lc_all = environment.value(QStringLiteral("LC_ALL"));
@@ -843,38 +862,78 @@ void StoreController::runProcessInstall(const QString& appId, const QString& pro
             environment.insert(QStringLiteral("LANG"), lc_all);
             environment.remove(QStringLiteral("LC_ALL"));
         }
+        if (environment.value(QStringLiteral("LANG")).isEmpty()) {
+            environment.insert(QStringLiteral("LANG"), QStringLiteral("C.UTF-8"));
+        }
         environment.remove(QStringLiteral("LANGUAGE"));
         proc->setProcessEnvironment(environment);
+
+        // Flatpak suppresses live transfer speed (MB/s) and ETA when stdout is a
+        // plain pipe. Attach a non-interactive PTY to stdout/stderr so Flatpak
+        // reports real speed and ETA while stdin stays /dev/null.
+        const int master_fd = ::posix_openpt(O_RDWR | O_NOCTTY);
+        if (master_fd >= 0) {
+            bool pty_ready = false;
+            if (::grantpt(master_fd) == 0 && ::unlockpt(master_fd) == 0) {
+                char slave_name[128] = {};
+#ifdef __linux__
+                const bool got_slave = (::ptsname_r(master_fd, slave_name, sizeof(slave_name)) == 0);
+#else
+                const char* sn = ::ptsname(master_fd);
+                const bool got_slave = (sn != nullptr);
+                if (got_slave) std::strncpy(slave_name, sn, sizeof(slave_name) - 1);
+#endif
+                if (got_slave) {
+                    const int slave_fd = ::open(slave_name, O_WRONLY | O_NOCTTY | O_CLOEXEC);
+                    if (slave_fd >= 0) {
+                        ::fcntl(master_fd, F_SETFD, FD_CLOEXEC);
+                        const int flags = ::fcntl(master_fd, F_GETFL, 0);
+                        if (flags >= 0) ::fcntl(master_fd, F_SETFL, flags | O_NONBLOCK);
+                        struct winsize ws{};
+                        ws.ws_col = 120;
+                        ws.ws_row = 24;
+                        ::ioctl(slave_fd, TIOCSWINSZ, &ws);
+                        struct termios tio{};
+                        if (::tcgetattr(slave_fd, &tio) == 0) {
+                            tio.c_lflag &= ~static_cast<tcflag_t>(ECHO);
+                            ::tcsetattr(slave_fd, TCSANOW, &tio);
+                        }
+                        pty->master_fd = master_fd;
+                        pty->slave_fd = slave_fd;
+                        proc->setChildProcessModifier([slave_fd]() {
+                            ::dup2(slave_fd, STDOUT_FILENO);
+                            ::dup2(slave_fd, STDERR_FILENO);
+                        });
+                        pty_ready = true;
+                    }
+                }
+            }
+            if (!pty_ready) ::close(master_fd);
+        }
     }
+
     auto output_tail = std::make_shared<QString>();
-    connect(proc, &QProcess::started, this, [this, appId, phase]() {
-        setTaskState(appId, -1.0, QCoreApplication::translate("FinnOS", phase.toUtf8().constData()));
-    });
-    connect(proc, &QProcess::readyReadStandardOutput, this, [this, proc, appId, phase, flatpak, output_tail]() {
-        *output_tail = (*output_tail + QString::fromUtf8(proc->readAllStandardOutput())).right(4096);
+    const auto handle_chunk = [this, appId, phase, flatpak, output_tail](const QByteArray& raw) {
+        if (raw.isEmpty()) return;
+        *output_tail = (*output_tail + QString::fromUtf8(raw)).right(4096);
 
         static const QRegularExpression pctRe(QStringLiteral("(?<!\\d)(100|[0-9]{1,2})%"));
-        static const QRegularExpression speed_re(QStringLiteral("([0-9.]+\\s*[kMGT]?B/s)"));
-        static const QRegularExpression flatpak_progress(
-            QStringLiteral("(Installing|Updating|Uninstalling)\\s+(\\d+)/(\\d+)[^\\r\\n%]*?\\b(100|[0-9]{1,2})%[^\\r\\n]*"));
         const auto current = tasks_.value(appId);
         double progress = current.progress;
         QString state = QCoreApplication::translate("FinnOS", phase.toUtf8().constData());
+        QString speed = current.speed;
+        QString eta = current.eta;
 
         if (flatpak) {
-            auto matches = flatpak_progress.globalMatch(*output_tail);
-            QRegularExpressionMatch latest;
-            while (matches.hasNext()) latest = matches.next();
-            if (latest.hasMatch()) {
-                const int step = latest.captured(2).toInt();
-                const int total = latest.captured(3).toInt();
-                if (step > 0 && step <= total) {
-                    const double fraction = latest.captured(4).toInt() / 100.0;
-                    progress = std::max(progress, (step - 1 + fraction) / total);
-                    state = QCoreApplication::translate("FinnOS", "%1 · step %2 of %3").arg(state).arg(step).arg(total);
-                }
-                const auto speed = speed_re.match(latest.captured(0));
-                if (speed.hasMatch()) state += QStringLiteral(" · %1").arg(speed.captured(1).simplified());
+            const auto sample = finn::store::parse_flatpak_progress(output_tail->toStdString());
+            if (sample.matched) {
+                const double fraction = sample.percent / 100.0;
+                progress = std::max(progress, (sample.step - 1 + fraction) / sample.total);
+                state = QCoreApplication::translate("FinnOS", "%1 · step %2 of %3")
+                            .arg(state).arg(sample.step).arg(sample.total);
+                if (!sample.speed.empty()) speed = qstr(sample.speed);
+                if (!sample.eta.empty()) eta = qstr(sample.eta);
+                else if (sample.percent >= 100) eta.clear();
             } else if (progress >= 0) {
                 state = current.state;
             }
@@ -882,15 +941,50 @@ void StoreController::runProcessInstall(const QString& appId, const QString& pro
             auto matches = pctRe.globalMatch(*output_tail);
             while (matches.hasNext()) progress = matches.next().captured(1).toDouble() / 100.0;
         }
-        if (progress != current.progress || state != current.state) setTaskState(appId, progress, state);
+        if (progress != current.progress || state != current.state ||
+            speed != current.speed || eta != current.eta) {
+            setTaskState(appId, progress, state, speed, eta);
+        }
+    };
+
+    const auto drain_pty = [pty, handle_chunk]() {
+        if (pty->master_fd < 0) return;
+        char buf[2048];
+        QByteArray acc;
+        for (;;) {
+            const ssize_t n = ::read(pty->master_fd, buf, sizeof(buf));
+            if (n > 0) {
+                acc.append(buf, static_cast<qsizetype>(n));
+            } else if (n == 0) {
+                if (pty->notifier) pty->notifier->setEnabled(false);
+                break;
+            } else {
+                if (errno == EINTR) continue;
+                if (errno != EAGAIN && errno != EWOULDBLOCK && pty->notifier) {
+                    pty->notifier->setEnabled(false);
+                }
+                break;
+            }
+        }
+        if (!acc.isEmpty()) handle_chunk(acc);
+    };
+
+    connect(proc, &QProcess::started, this, [this, appId, phase]() {
+        setTaskState(appId, -1.0, QCoreApplication::translate("FinnOS", phase.toUtf8().constData()));
     });
-    connect(proc, &QProcess::errorOccurred, this, [this, proc, appId, program](QProcess::ProcessError error) {
+    connect(proc, &QProcess::readyReadStandardOutput, this, [proc, handle_chunk]() {
+        handle_chunk(proc->readAllStandardOutput());
+    });
+    connect(proc, &QProcess::errorOccurred, this, [this, proc, appId, program, pty](QProcess::ProcessError error) {
         if (error != QProcess::FailedToStart) return;
+        if (pty->notifier) pty->notifier->setEnabled(false);
         proc->deleteLater();
         failTask(appId, QCoreApplication::translate("FinnOS", "Could not start %1").arg(program));
     });
     connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
-            this, [this, proc, appId, successMsg, onSuccess, output_tail](int code, QProcess::ExitStatus status) {
+            this, [this, proc, appId, successMsg, onSuccess, output_tail, pty, drain_pty](int code, QProcess::ExitStatus status) {
+                drain_pty();
+                if (pty->notifier) pty->notifier->setEnabled(false);
                 *output_tail = (*output_tail + QString::fromUtf8(proc->readAllStandardOutput())).right(4096);
                 proc->deleteLater();
                 if (status == QProcess::NormalExit && code == 0) {
@@ -903,15 +997,26 @@ void StoreController::runProcessInstall(const QString& appId, const QString& pro
                     return;
                 }
 
+                const QString clean_tail = qstr(finn::store::strip_ansi_and_nbsp(output_tail->toStdString()));
                 QString msg;
-                for (const QString& line : output_tail->trimmed().split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+                for (const QString& line : clean_tail.trimmed().split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
                     if (line.contains(QLatin1String("error:"), Qt::CaseInsensitive)) msg = line.trimmed();
                 }
-                if (msg.isEmpty()) msg = output_tail->trimmed().section(QLatin1Char('\n'), -1).trimmed();
+                if (msg.isEmpty()) msg = clean_tail.trimmed().section(QLatin1Char('\n'), -1).trimmed();
                 if (msg.isEmpty()) msg = QCoreApplication::translate("FinnOS", "Operation failed (exit code %1)").arg(code);
                 failTask(appId, msg);
             });
     proc->start(program, args);
+    if (pty->slave_fd >= 0) {
+        ::close(pty->slave_fd);
+        pty->slave_fd = -1;
+    }
+    if (pty->master_fd >= 0) {
+        pty->notifier = new QSocketNotifier(pty->master_fd, QSocketNotifier::Read, proc);
+        connect(pty->notifier, &QSocketNotifier::activated, proc, [drain_pty]() {
+            drain_pty();
+        });
+    }
 }
 
 void StoreController::searchOnline(const QString& query) {
@@ -1414,10 +1519,16 @@ void StoreController::installAuroraAndroidApp(const StoreAppItem& item) {
                     bundle.cookie_name + "=" + bundle.cookie_value));
             }
             QNetworkReply* dl = nam_->get(dlreq);
-            connect(dl, &QNetworkReply::downloadProgress, this, [this, appId](qint64 rec, qint64 tot) {
+            auto timer = std::make_shared<QElapsedTimer>();
+            timer->start();
+            connect(dl, &QNetworkReply::downloadProgress, this, [this, appId, timer](qint64 rec, qint64 tot) {
+                const double secs = std::max(0.1, static_cast<double>(timer->elapsed()) / 1000.0);
+                const QString spd = qstr(finn::store::format_speed_bps(static_cast<double>(rec) / secs));
+                const QString eta = qstr(finn::store::format_eta_seconds(
+                    finn::store::compute_eta_seconds(rec, tot, secs)));
                 if (tot > 0) {
                     setTaskState(appId, 0.45 + 0.45 * (static_cast<double>(rec) / tot),
-                                 QStringLiteral("Downloading APK..."));
+                                 QCoreApplication::translate("FinnOS", "Downloading APK"), spd, eta);
                 }
             });
             connect(dl, &QNetworkReply::finished, this, [this, dl, appId, base_path, name, rt]() {

@@ -25,6 +25,7 @@ qt_add_executable(finn-store
     providers/winget_provider.cpp
     providers/curated_catalog.hpp
     providers/curated_catalog.cpp
+    providers/install_telemetry.hpp
     ../../src/session/app_registry.cpp
     ../../src/session/client.cpp
     ../../src/compat/appimage_runner.cpp

@@ -54,7 +54,7 @@ int main(int argc, char** argv) {
 
 ## Store installation feedback
 
-Store shows **Preparing** while setting up the Flatpak remote and **Installing** while the installer runs. A percentage appears when the installer reports one. If the installer fails, its message stays on the app detail page and **Retry** starts the installation again.
+Store shows **Preparing** while setting up the Flatpak remote and **Installing** while the installer runs. Progress fills directly inside the action pill (**Get** / **Update**) with a percentage when the installer reports one. While an app's detail page is open during an install, the metrics strip also displays measured **Download Speed** and **ETA** whenever reported by the transfer backend. If the installer fails, its message stays on the app detail page and **Retry** starts the installation again.
 
 ## App catalogue & registration
 

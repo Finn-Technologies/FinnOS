@@ -38,10 +38,11 @@ Finn Files and the headless unit suite (`tests/unit/test_compat.cpp`).
 - A plan is only returned when the `flatpak` binary exists. Otherwise the error
   says so.
 - Store reuses an existing per-user Flathub remote. For installs with
-  multiple Flatpak operations, it shows the active step and calculates an
-  overall percentage from the reported progress for each step. Preparation is
-  shown as a status until Flatpak reports progress. Failed installs expose the
-  Flatpak error and let the user retry.
+  multiple Flatpak operations, it shows the active step, calculates an overall
+  percentage inside the action button pill, and surfaces live download speed
+  and ETA on the app detail page when reported by Flatpak. Preparation is shown
+  as a status until Flatpak reports progress. Failed installs expose the Flatpak
+  error and let the user retry.
 
 
 ### AppImages (`appimage_runner.{hpp,cpp}`)

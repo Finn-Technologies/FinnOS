@@ -186,6 +186,7 @@ FinnApplicationWindow {
         implicitHeight: 28
 
         FinnSquircle {
+            id: actPill
             anchors.fill: parent
             radius: FinnTheme.radiusPill
             color: actRoot.taskActive
@@ -195,24 +196,32 @@ FinnApplicationWindow {
                     : (actRoot.installed
                         ? (actMouse.containsMouse ? FinnTheme.surfaceHover : (FinnTheme.dark ? FinnTheme.surfaceInput : FinnTheme.surfaceCanvas))
                         : (actMouse.containsMouse ? FinnTheme.on : FinnTheme.accent)))
-            borderColor: actRoot.installed && !actRoot.updateAvailable && !actRoot.taskActive
-                ? FinnTheme.hair : "transparent"
+            borderColor: actRoot.taskActive
+                ? FinnTheme.withAlpha(FinnTheme.accent, 0.24)
+                : (actRoot.installed && !actRoot.updateAvailable
+                    ? FinnTheme.hair : "transparent")
             borderWidth: 0.5
             specularRim: false
 
-            // Progress fill inside pill when installing
-            Rectangle {
-                visible: actRoot.taskProgress >= 0
+            // Progress fill clipped cleanly to the pill capsule
+            Item {
+                visible: actRoot.taskProgress > 0
                 anchors.left: parent.left
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
-                width: parent.width * Math.max(0, actRoot.taskProgress)
-                radius: FinnTheme.radiusPill
-                color: FinnTheme.withAlpha(FinnTheme.accent, 0.22)
+                width: parent.width * Math.max(0, Math.min(1, actRoot.taskProgress))
+                clip: true
 
                 Behavior on width {
                     enabled: !FinnTheme.reducedMotion
                     NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+                }
+
+                Rectangle {
+                    width: actPill.width
+                    height: actPill.height
+                    radius: height / 2
+                    color: FinnTheme.withAlpha(FinnTheme.accent, 0.22)
                 }
             }
 
@@ -846,7 +855,7 @@ FinnApplicationWindow {
                         Layout.alignment: Qt.AlignVCenter
 
                         StoreActionButton {
-                            implicitWidth: 96
+                            implicitWidth: 104
                             implicitHeight: 32
                             appId: detailView.app.appId || ""
                             installed: !!detailView.app.installed
@@ -876,92 +885,123 @@ FinnApplicationWindow {
                     font.pixelSize: 12
                 }
 
-                FinnSquircle {
-                    visible: !!detailView.app.taskState
-                    width: parent.width
-                    height: 44
-                    radius: FinnTheme.radiusMd
-                    color: FinnTheme.dark ? FinnTheme.tile : "#FFFFFF"
-                    borderColor: FinnTheme.hair
-                    borderWidth: 0.5
-                    specularRim: false
-
-                    ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: 10
-                        spacing: 6
-
-                        Text {
-                            text: detailView.app.taskState || qsTranslate("FinnOS", "Working…")
-                            color: FinnTheme.ink
-                            font.family: FinnTheme.fontFamily
-                            font.pixelSize: 11
-                        }
-
-                        Rectangle {
-                            visible: detailView.app.taskProgress >= 0
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 4
-                            radius: 2
-                            color: FinnTheme.track
-
-                            Rectangle {
-                                width: parent.width * Math.max(0, detailView.app.taskProgress)
-                                height: parent.height
-                                radius: 2
-                                color: FinnTheme.accent
-                                Behavior on width {
-                                    enabled: !FinnTheme.reducedMotion
-                                    NumberAnimation { duration: FinnTheme.motionHoverIn; easing.type: Easing.OutCubic }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Clean Metrics Strip
+                // Clean Metrics Strip (expands with live download speed & ETA while installing)
                 FinnSquircle {
                     width: parent.width
-                    height: 68
+                    height: metricsCol.implicitHeight + 24
                     radius: FinnTheme.radiusLg
                     color: FinnTheme.tile
                     borderColor: FinnTheme.hairSoft
                     borderWidth: 0.75
                     specularRim: false
 
-                    RowLayout {
-                        anchors.fill: parent
+                    Column {
+                        id: metricsCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
                         anchors.margins: 12
-                        spacing: 0
+                        spacing: 12
 
-                        Repeater {
-                            model: [
-                                { label: qsTranslate("FinnOS", "Category"), val: (detailView.app.category ? win.categoryLabel(detailView.app.category) : qsTranslate("FinnOS", "App")) },
-                                { label: qsTranslate("FinnOS", "Version"),  val: detailView.app.version || qsTranslate("FinnOS", "Latest") },
-                                { label: qsTranslate("FinnOS", "Size"),     val: detailView.app.sizeLabel || "—" },
-                                { label: qsTranslate("FinnOS", "Status"), val: detailView.app.taskState || (detailView.app.taskError ? qsTranslate("FinnOS", "Operation failed")
-                                    : (detailView.app.installed ? qsTranslate("FinnOS", "Installed") : qsTranslate("FinnOS", "Available"))) }
-                            ]
-                            delegate: ColumnLayout {
+                        RowLayout {
+                            width: parent.width
+                            spacing: 8
+
+                            Repeater {
+                                model: [
+                                    { label: qsTranslate("FinnOS", "Category"), val: (detailView.app.category ? win.categoryLabel(detailView.app.category) : qsTranslate("FinnOS", "App")), weight: 1.0 },
+                                    { label: qsTranslate("FinnOS", "Version"),  val: detailView.app.version || qsTranslate("FinnOS", "Latest"), weight: 0.9 },
+                                    { label: qsTranslate("FinnOS", "Size"),     val: detailView.app.sizeLabel || "—", weight: 0.7 },
+                                    { label: qsTranslate("FinnOS", "Status"), val: detailView.app.taskState || (detailView.app.taskError ? qsTranslate("FinnOS", "Operation failed")
+                                        : (detailView.app.installed ? qsTranslate("FinnOS", "Installed") : qsTranslate("FinnOS", "Available"))), weight: 1.6 }
+                                ]
+                                delegate: ColumnLayout {
+                                    Layout.fillWidth: true
+                                    Layout.preferredWidth: modelData.weight * 100
+                                    spacing: 4
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        horizontalAlignment: Text.AlignHCenter
+                                        text: modelData.label
+                                        color: FinnTheme.mute
+                                        font.family: FinnTheme.fontFamily
+                                        font.pixelSize: 11
+                                        font.weight: Font.Normal
+                                    }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        horizontalAlignment: Text.AlignHCenter
+                                        text: modelData.val
+                                        color: FinnTheme.ink
+                                        font.family: FinnTheme.fontFamily
+                                        font.pixelSize: 13
+                                        font.weight: Font.Medium
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            visible: !!detailView.app.taskState
+                            width: parent.width
+                            height: 1
+                            color: FinnTheme.hairSoft
+                        }
+
+                        RowLayout {
+                            visible: !!detailView.app.taskState
+                            width: parent.width
+                            spacing: 8
+
+                            ColumnLayout {
                                 Layout.fillWidth: true
+                                Layout.preferredWidth: 1
                                 spacing: 4
 
                                 Text {
-                                    Layout.alignment: Qt.AlignHCenter
-                                    text: modelData.label
+                                    Layout.fillWidth: true
+                                    horizontalAlignment: Text.AlignHCenter
+                                    text: qsTranslate("FinnOS", "Download Speed")
                                     color: FinnTheme.mute
                                     font.family: FinnTheme.fontFamily
                                     font.pixelSize: 11
                                     font.weight: Font.Normal
                                 }
                                 Text {
-                                    Layout.alignment: Qt.AlignHCenter
-                                    text: modelData.val
-                                    color: FinnTheme.ink
+                                    Layout.fillWidth: true
+                                    horizontalAlignment: Text.AlignHCenter
+                                    text: detailView.app.taskSpeed || "—"
+                                    color: detailView.app.taskSpeed ? FinnTheme.accent : FinnTheme.dim
                                     font.family: FinnTheme.fontFamily
                                     font.pixelSize: 13
                                     font.weight: Font.Medium
-                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                Layout.preferredWidth: 1
+                                spacing: 4
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    horizontalAlignment: Text.AlignHCenter
+                                    text: qsTranslate("FinnOS", "ETA")
+                                    color: FinnTheme.mute
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: 11
+                                    font.weight: Font.Normal
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    horizontalAlignment: Text.AlignHCenter
+                                    text: detailView.app.taskEta || "—"
+                                    color: detailView.app.taskEta ? FinnTheme.ink : FinnTheme.dim
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: 13
+                                    font.weight: Font.Medium
                                 }
                             }
                         }
