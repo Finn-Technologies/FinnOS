@@ -108,6 +108,17 @@ private:
     PointerShape from_shape_ = PointerShape::Default;
     PointerShape target_shape_ = PointerShape::Default;
     PointerMorphFrame from_frame_{};
+    // evaluate() memo: build_pointer_frame heap-allocates per call, and the
+    // hotspot bindings plus paint evaluate it several times per mouse-move
+    // with no intervening step(). Keyed on its exact inputs, so a hit is
+    // identical to recomputing; step() moves the key every animation frame.
+    mutable bool evaluate_cache_valid_ = false;
+    mutable PointerShape evaluate_cache_target_ = PointerShape::Default;
+    mutable PointerShape evaluate_cache_from_ = PointerShape::Default;
+    mutable double evaluate_cache_angle_ = 0.0;
+    mutable double evaluate_cache_t_ = 0.0;
+    mutable bool evaluate_cache_settled_ = false;
+    mutable PointerMorphFrame evaluate_cache_frame_{};
     finn::ui::SpringAnimator morph_spring_{kMorphSpring, 1.0};
     finn::ui::SpringAnimator custom_spring_{kMorphSpring, 0.0};
     double loading_angle_rad_ = 0.0;

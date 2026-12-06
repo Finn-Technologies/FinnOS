@@ -349,6 +349,38 @@ class BaseImageTest(unittest.TestCase):
             checked += 1
         self.assertGreaterEqual(checked, 8)
 
+    def test_performance_tuning_files_ship_in_airootfs(self):
+        """Kernel/journal/block tuning must actually reach live and installed
+        systems (both are the airootfs overlay), and the background OTA check
+        must stay deprioritised below the interactive session."""
+        def read(rel):
+            with open(os.path.join(ROOT, rel), encoding="utf-8") as f:
+                return f.read()
+
+        sysctl = read(os.path.join(
+            "base", "airootfs", "etc", "sysctl.d", "99-finnos.conf"))
+        self.assertIn("vm.vfs_cache_pressure = 50", sysctl)
+        self.assertIn("net.core.rmem_max = 16777216", sysctl)
+
+        journald = read(os.path.join(
+            "base", "airootfs", "etc", "systemd", "journald.conf.d", "10-finnos.conf"))
+        self.assertIn("Compress=yes", journald)
+        self.assertIn("SystemMaxUse=200M", journald)
+
+        udev = read(os.path.join(
+            "base", "airootfs", "etc", "udev", "rules.d", "60-finn-io.rules"))
+        self.assertIn('ATTR{queue/scheduler}="mq-deadline"', udev)
+        self.assertIn("nvme", udev)
+
+        for rel in (
+            os.path.join("base", "finn-update-check.service"),
+            os.path.join("base", "airootfs", "etc", "systemd", "system",
+                         "finn-update-check.service"),
+        ):
+            unit = read(rel)
+            self.assertIn("Nice=10", unit, rel)
+            self.assertIn("IOSchedulingClass=idle", unit, rel)
+
     def test_the_catalogue_has_no_first_party_app_without_a_view(self):
         """A native entry is an app the shell draws. An entry whose view and
         launcher do not exist can only be shown as unavailable, so it does

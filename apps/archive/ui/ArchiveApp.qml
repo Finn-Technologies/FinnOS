@@ -23,9 +23,10 @@ FinnApplicationWindow {
 
     headerActions: [
         FinnButton {
-            text: qsTranslate("FinnOS", "Create Backup .tar.gz")
+            text: qsTranslate("FinnOS", "Create Backup")
             iconName: "plus"
             implicitHeight: 28
+            enabled: !ArchiveCtrl.busy
             onClicked: {
                 ArchiveCtrl.createArchiveFromHome("Documents-backup")
                 win.activeNavId = "contents"
@@ -34,7 +35,7 @@ FinnApplicationWindow {
         FinnButton {
             text: qsTranslate("FinnOS", "Extract")
             variant: "primary"
-            enabled: ArchiveCtrl.archivePath.length > 0
+            enabled: ArchiveCtrl.archivePath.length > 0 && !ArchiveCtrl.busy
             implicitHeight: 28
             onClicked: ArchiveCtrl.extractToDownloads()
         },
@@ -127,7 +128,7 @@ FinnApplicationWindow {
             anchors.fill: parent
             iconName: "layers"
             headline: qsTranslate("FinnOS", "No archives found")
-            description: qsTranslate("FinnOS", "Click Create Backup .tar.gz or open any .zip or .tar.gz file")
+            description: qsTranslate("FinnOS", "Click Create Backup or open any .zip or .tar archive")
         }
     }
 

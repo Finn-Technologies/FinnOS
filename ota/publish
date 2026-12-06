@@ -99,7 +99,7 @@ def publish_release(
         if image_path.endswith(".zst"):
             shutil.copyfile(image_path, full_dest)
         else:
-            subprocess.run([zstd, "-19", "-f", raw_img, "-o", full_dest, "-q"], check=True)
+            subprocess.run([zstd, "-19", "-T0", "-f", raw_img, "-o", full_dest, "-q"], check=True)
 
         base = base_url.rstrip("/")
         gh_mode = is_github_releases_url(base)
@@ -137,7 +137,7 @@ def publish_release(
                 delta_name = f"finnos-{prev_version}-to-{version}-{arch}.zstd-delta"
                 delta_dest = os.path.join(rel_dir, delta_name)
                 subprocess.run(
-                    [zstd, "-19", "-f", f"--patch-from={prev_raw}", raw_img, "-o", delta_dest, "-q"],
+                    [zstd, "-19", "-T0", "-f", f"--patch-from={prev_raw}", raw_img, "-o", delta_dest, "-q"],
                     check=True,
                 )
                 artifacts.append(

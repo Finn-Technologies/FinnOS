@@ -47,6 +47,77 @@ void ArchiveController::scanLocalArchives() {
     emit recentChanged();
 }
 
+// All archive subprocess work runs through here, off the UI thread. The
+// previous implementation used QProcess::execute / waitForFinished, which
+// froze the window for the entire extract/create (and up to 5 s merely
+// listing a slow archive). `busy` gates the QML actions so a second job
+// cannot be started into the same output directory.
+bool ArchiveController::startJob(const QString& program, const QStringList& args,
+                                JobKind kind, const QString& target) {
+    if (busy_) {
+        emit toastRequested(QStringLiteral("Another archive operation is still running"),
+                            QStringLiteral("warning"));
+        return false;
+    }
+    busy_ = true;
+    emit busyChanged();
+
+    auto finish = [this](JobKind k, const QString& t, bool ok, const QByteArray& output) {
+        if (job_) {
+            job_->disconnect();
+            job_->deleteLater();
+            job_ = nullptr;
+        }
+        busy_ = false;
+        emit busyChanged();
+        switch (k) {
+            case JobKind::Open:
+                if (ok) {
+                    const QStringList lines =
+                        QString::fromUtf8(output).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+                    for (const QString& line : lines) {
+                        QVariantMap m;
+                        m.insert(QStringLiteral("name"), line);
+                        m.insert(QStringLiteral("isDir"), line.endsWith(QLatin1Char('/')));
+                        entries_.append(m);
+                    }
+                }
+                emit archiveChanged();
+                break;
+            case JobKind::Extract:
+                emit toastRequested(ok ? QStringLiteral("Extracted to %1").arg(t)
+                                       : QStringLiteral("Extraction failed"),
+                                    ok ? QStringLiteral("success") : QStringLiteral("error"));
+                break;
+            case JobKind::Create:
+                if (ok) {
+                    scanLocalArchives();
+                    openArchive(t);
+                    emit toastRequested(QStringLiteral("Created %1").arg(QFileInfo(t).fileName()),
+                                        QStringLiteral("success"));
+                } else {
+                    emit toastRequested(QStringLiteral("Could not create archive"),
+                                        QStringLiteral("error"));
+                }
+                break;
+        }
+    };
+
+    job_ = new QProcess(this);
+    connect(job_, &QProcess::finished, this,
+            [this, kind, target, finish](int exit_code, QProcess::ExitStatus status) {
+                const bool ok = status == QProcess::NormalExit && exit_code == 0;
+                const QByteArray out = job_ ? job_->readAllStandardOutput() : QByteArray();
+                finish(kind, target, ok, out);
+            });
+    connect(job_, &QProcess::errorOccurred, this,
+            [kind, target, finish](QProcess::ProcessError error) {
+                if (error == QProcess::FailedToStart) finish(kind, target, false, {});
+            });
+    job_->start(program, args);
+    return true;
+}
+
 void ArchiveController::openArchive(const QString& path) {
     QFileInfo fi(path);
     if (!fi.exists()) {
@@ -55,24 +126,15 @@ void ArchiveController::openArchive(const QString& path) {
     }
     archive_path_ = fi.absoluteFilePath();
     entries_.clear();
-
-    QProcess p;
-    if (archive_path_.endsWith(QStringLiteral(".zip"), Qt::CaseInsensitive)) {
-        p.start(QStringLiteral("unzip"), {QStringLiteral("-Z1"), archive_path_});
-    } else {
-        p.start(QStringLiteral("tar"), {QStringLiteral("-tf"), archive_path_});
-    }
-    if (p.waitForFinished(5000) && p.exitCode() == 0) {
-        const QStringList lines =
-            QString::fromUtf8(p.readAllStandardOutput()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-        for (const QString& line : lines) {
-            QVariantMap m;
-            m.insert(QStringLiteral("name"), line);
-            m.insert(QStringLiteral("isDir"), line.endsWith(QLatin1Char('/')));
-            entries_.append(m);
-        }
-    }
     emit archiveChanged();
+
+    if (archive_path_.endsWith(QStringLiteral(".zip"), Qt::CaseInsensitive)) {
+        startJob(QStringLiteral("unzip"), {QStringLiteral("-Z1"), archive_path_},
+                 JobKind::Open, archive_path_);
+    } else {
+        startJob(QStringLiteral("tar"), {QStringLiteral("-tf"), archive_path_},
+                 JobKind::Open, archive_path_);
+    }
 }
 
 void ArchiveController::extractToDownloads() {
@@ -83,18 +145,14 @@ void ArchiveController::extractToDownloads() {
     const QString out_dir = QDir(base).filePath(fi.completeBaseName());
     QDir().mkpath(out_dir);
 
-    int rc = -1;
     if (archive_path_.endsWith(QStringLiteral(".zip"), Qt::CaseInsensitive)) {
-        rc = QProcess::execute(QStringLiteral("unzip"),
-                               {QStringLiteral("-o"), archive_path_, QStringLiteral("-d"), out_dir});
+        startJob(QStringLiteral("unzip"),
+                 {QStringLiteral("-o"), archive_path_, QStringLiteral("-d"), out_dir},
+                 JobKind::Extract, out_dir);
     } else {
-        rc = QProcess::execute(QStringLiteral("tar"),
-                               {QStringLiteral("-xf"), archive_path_, QStringLiteral("-C"), out_dir});
-    }
-    if (rc == 0) {
-        emit toastRequested(QStringLiteral("Extracted to %1").arg(out_dir), QStringLiteral("success"));
-    } else {
-        emit toastRequested(QStringLiteral("Extraction failed"), QStringLiteral("error"));
+        startJob(QStringLiteral("tar"),
+                 {QStringLiteral("-xf"), archive_path_, QStringLiteral("-C"), out_dir},
+                 JobKind::Extract, out_dir);
     }
 }
 
@@ -103,21 +161,23 @@ void ArchiveController::createArchiveFromHome(const QString& name) {
     QString base = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
     if (base.isEmpty()) base = QDir::homePath();
     QDir().mkpath(base);
-    const QString out_path = QDir(base).filePath(clean + QStringLiteral(".tar.gz"));
     const QString docs = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
     const QString src = (!docs.isEmpty() && QDir(docs).exists()) ? docs : QDir::homePath();
     const QFileInfo sfi(src);
-    const int rc = QProcess::execute(
-        QStringLiteral("tar"),
-        {QStringLiteral("-czf"), out_path, QStringLiteral("-C"), sfi.absolutePath(), sfi.fileName()});
-    if (rc == 0) {
-        scanLocalArchives();
-        openArchive(out_path);
-        emit toastRequested(QStringLiteral("Created %1").arg(QFileInfo(out_path).fileName()),
-                            QStringLiteral("success"));
-    } else {
-        emit toastRequested(QStringLiteral("Could not create archive"), QStringLiteral("error"));
-    }
+
+    // zstd at level 3 with all threads compresses several times faster than
+    // single-threaded gzip and decompresses faster still on the next open;
+    // fall back to gzip only where zstd is absent.
+    const bool has_zstd = !QStandardPaths::findExecutable(QStringLiteral("zstd")).isEmpty();
+    const QString out_path = QDir(base).filePath(clean + (has_zstd ? QStringLiteral(".tar.zst")
+                                                                    : QStringLiteral(".tar.gz")));
+    const QStringList args = has_zstd
+        ? QStringList{QStringLiteral("-I"), QStringLiteral("zstd -T0 -3"),
+                      QStringLiteral("-cf"), out_path,
+                      QStringLiteral("-C"), sfi.absolutePath(), sfi.fileName()}
+        : QStringList{QStringLiteral("-czf"), out_path,
+                      QStringLiteral("-C"), sfi.absolutePath(), sfi.fileName()};
+    startJob(QStringLiteral("tar"), args, JobKind::Create, out_path);
 }
 
 }  // namespace finn::apps

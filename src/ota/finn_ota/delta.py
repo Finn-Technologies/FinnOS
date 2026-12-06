@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import subprocess
-from typing import Optional
+from typing import IO, Optional
 
-from .download import sha256_file
+from .download import _CHUNK_SIZE, sha256_file
 
 
 class DeltaError(Exception):
@@ -19,6 +20,42 @@ def _find_zstd() -> str:
     if not zstd_bin:
         raise DeltaError("zstd binary not found in PATH")
     return zstd_bin
+
+
+def _write_and_hash_stream(src: IO[bytes], tmp_out: str) -> str:
+    """Copy src to tmp_out in _CHUNK_SIZE blocks, hashing as we go, fsync, return SHA-256.
+
+    Streaming decompression output through the writer+hasher avoids writing
+    the image once and re-reading it whole just to verify the hash — one full
+    disk traversal saved per update (the difference is minutes on an HDD).
+    """
+    hasher = hashlib.sha256()
+    with open(tmp_out, "wb") as dst:
+        while True:
+            chunk = src.read(_CHUNK_SIZE)
+            if not chunk:
+                break
+            dst.write(chunk)
+            hasher.update(chunk)
+        dst.flush()
+        os.fsync(dst.fileno())
+    return hasher.hexdigest()
+
+
+def _stream_zstd(cmd: list, tmp_out: str, failure: str) -> str:
+    """Run zstd streaming to stdout (with -q so stderr stays pipe-safe); hash while writing."""
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert proc.stdout is not None
+    try:
+        digest = _write_and_hash_stream(proc.stdout, tmp_out)
+    except BaseException:
+        proc.kill()
+        proc.wait()
+        raise
+    stderr = proc.stderr.read().decode("utf-8", "replace") if proc.stderr else ""
+    if proc.wait() != 0:
+        raise DeltaError(f"{failure} (exit {proc.returncode}): {stderr.strip()}")
+    return digest
 
 
 def materialise_slot_image(
@@ -49,34 +86,30 @@ def materialise_slot_image(
             compression = "none"
 
     try:
+        # Every branch streams through the writer+hasher, so the SHA-256 below
+        # is already computed — no second read pass over the image.
+        streamed_sha: Optional[str] = None
         if delta_from is not None:
             if not base_slot_path or not os.path.exists(base_slot_path):
                 raise DeltaError(
                     f"delta artifact requires base slot {base_slot_path!r} (delta_from={delta_from})"
                 )
             zstd_bin = _find_zstd()
-            proc = subprocess.run(
-                [zstd_bin, "-d", "-f", f"--patch-from={base_slot_path}", artifact_path, "-o", tmp_out],
-                capture_output=True,
-                text=True,
+            streamed_sha = _stream_zstd(
+                [zstd_bin, "-d", "-q", "-c", "-f", f"--patch-from={base_slot_path}", artifact_path],
+                tmp_out,
+                "zstd delta patch failed",
             )
-            if proc.returncode != 0:
-                raise DeltaError(
-                    f"zstd delta patch failed (exit {proc.returncode}): {proc.stderr.strip()}"
-                )
         elif compression == "zstd":
             zstd_bin = _find_zstd()
-            proc = subprocess.run(
-                [zstd_bin, "-d", "-f", artifact_path, "-o", tmp_out],
-                capture_output=True,
-                text=True,
+            streamed_sha = _stream_zstd(
+                [zstd_bin, "-d", "-q", "-c", "-f", artifact_path],
+                tmp_out,
+                "zstd decompression failed",
             )
-            if proc.returncode != 0:
-                raise DeltaError(
-                    f"zstd decompression failed (exit {proc.returncode}): {proc.stderr.strip()}"
-                )
         elif compression == "none":
-            shutil.copyfile(artifact_path, tmp_out)
+            with open(artifact_path, "rb") as src:
+                streamed_sha = _write_and_hash_stream(src, tmp_out)
         else:
             raise DeltaError(f"unsupported compression type: {compression!r}")
 
@@ -90,14 +123,14 @@ def materialise_slot_image(
 
         expected_usha = artifact_meta.get("uncompressed_sha256")
         if expected_usha is not None:
-            actual_usha = sha256_file(tmp_out).lower()
+            actual_usha = (
+                streamed_sha if streamed_sha is not None else sha256_file(tmp_out)
+            ).lower()
             if actual_usha != expected_usha.lower():
                 raise DeltaError(
                     f"uncompressed image sha256 mismatch: expected {expected_usha}, got {actual_usha}"
                 )
 
-        with open(tmp_out, "rb") as f:
-            os.fsync(f.fileno())
         os.replace(tmp_out, output_image_path)
         return output_image_path
     except Exception:

@@ -311,6 +311,34 @@ private:
     QHash<std::uint64_t, std::uint64_t> preview_thumb_saved_ms_;
     QSet<std::uint64_t> dirty_thumbs_;
     int backdrop_version_ = 0;
+    // Memoised backdrop samples. Every input that changes a sample already
+    // bumps backdrop_version_ (wallpaper reload, thumbnail refresh, dim
+    // animation, window animation frames), and the key also carries the
+    // wallpaper image identities, dark flag, and dim alpha, so a hit is
+    // pixel-identical to recomputing. Cleared whenever the version moves on;
+    // turns repeated paints of a static scene (each item otherwise re-blurs
+    // and re-copies its slice every paint) into a lookup.
+    struct BackdropCacheKey {
+        int version = 0;
+        quint64 exclude_id = 0;
+        int x = 0, y = 0, w = 0, h = 0;
+        quint64 wallpaper_key = 0;
+        quint64 wallpaper_blurred_key = 0;
+        int dim_alpha = 0;
+        bool dark = false;
+        bool operator==(const BackdropCacheKey&) const = default;
+        friend size_t qHash(const BackdropCacheKey& k, size_t seed = 0) {
+            size_t h = seed;
+            h = h ^ qHash(k.version) ^ (0x9e3779b9u + (h << 6) + (h >> 2));
+            h = h ^ qHash(k.exclude_id) ^ (0x9e3779b9u + (h << 6) + (h >> 2));
+            h = h ^ qHash(k.x) ^ qHash(k.y) ^ qHash(k.w) ^ qHash(k.h);
+            h = h ^ qHash(k.wallpaper_key) ^ qHash(k.wallpaper_blurred_key);
+            h = h ^ qHash(k.dim_alpha) ^ qHash(k.dark);
+            return h;
+        }
+    };
+    mutable QHash<BackdropCacheKey, QImage> backdrop_cache_;
+    mutable int backdrop_cache_version_ = -1;
     QVariantList overlay_blur_rects_;
     QByteArray blur_rects_raw_;
     QByteArray dock_targets_raw_;

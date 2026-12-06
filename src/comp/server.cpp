@@ -215,11 +215,19 @@ CompositorServer::CompositorServer(QObject* parent)
     connect(&wallpaper_dimming_, &QVariantAnimation::valueChanged, this,
             [this](const QVariant& value) { setWallpaperDimAlpha(value.toInt()); });
 
-    settings_timer_.setInterval(1500);
+    // The theme watcher already reloads settings within 50 ms of a change
+    // (syncSettings via themeChanged); this timer only needs to service the
+    // idle auto-lock check, whose granularity is minutes. 1500 ms of idle
+    // wakeups forever bought nothing -- 5 s is still instant for a lock.
+    settings_timer_.setInterval(5000);
     connect(&settings_timer_, &QTimer::timeout, this,
             &CompositorServer::pollSettingsAndIdle);
 
-    capture_timer_.setInterval(120);
+    // Screenshot requests arrive as a file in the watched state directory
+    // (see the directoryChanged handler below, which now polls captures
+    // immediately). This timer is only a fallback for a missed watch, so it
+    // no longer needs to stat the file 8x/second forever.
+    capture_timer_.setInterval(1000);
     connect(&capture_timer_, &QTimer::timeout, this,
             &CompositorServer::pollCaptureRequests);
 
@@ -241,9 +249,14 @@ CompositorServer::CompositorServer(QObject* parent)
                 pollWindowCommands();
                 pollOverlayBlurRects();
                 pollDockTargets();
+                pollCaptureRequests();
             });
 
-    window_cmd_timer_.setInterval(200);
+    // Fallback only: the watcher above reacts instantly, and this timer's
+    // remaining job is re-adding the watch if the state directory was created
+    // after startup. 200 ms of polling three files forever was pure idle
+    // wakeups; 1 s bounds the damage when the watch is genuinely absent.
+    window_cmd_timer_.setInterval(1000);
     connect(&window_cmd_timer_, &QTimer::timeout, this, [this]() {
         const QString dir = QString::fromLatin1(finn::kCompositorStateDir);
         if (state_watcher_.directories().isEmpty() && QDir(dir).exists()) {
@@ -252,6 +265,7 @@ CompositorServer::CompositorServer(QObject* parent)
         pollWindowCommands();
         pollOverlayBlurRects();
         pollDockTargets();
+        pollCaptureRequests();
     });
 
     // Coalesce backdrop blur refreshes by one display frame so live content
@@ -868,7 +882,7 @@ void CompositorServer::setOutputSize(int width, int height) {
     const bool size_changed = workspace_.outputs().empty() ||
                               workspace_.outputs().front().geometry.width != width ||
                               workspace_.outputs().front().geometry.height != height;
-    const RectI prev_usable = workspace_.outputs().empty()
+    [[maybe_unused]] const RectI prev_usable = workspace_.outputs().empty()
                                   ? RectI{0, 0, 0, 0}
                                   : workspace_.primary_output().usable_area;
     // Keep wl_output.scale at 1: FinnUI apps and finn-session (QT_SCALE_FACTOR)
@@ -2413,6 +2427,22 @@ QImage CompositorServer::sampleBlurredBackdrop(quint64 excludeWindowId,
     const BackdropCrop geom = backdrop_crop(screenRect.x(), screenRect.y(),
                                             screenRect.width(), screenRect.height());
 
+    const BackdropCacheKey cache_key{
+        backdrop_version_, excludeWindowId,
+        qRound(screenRect.x()), qRound(screenRect.y()),
+        qRound(screenRect.width()), qRound(screenRect.height()),
+        static_cast<quint64>(wallpaper_quarter_.cacheKey()),
+        static_cast<quint64>(wallpaper_quarter_blurred_.cacheKey()),
+        wallpaper_dim_alpha_, dark_theme_};
+    if (backdrop_cache_version_ != backdrop_version_) {
+        backdrop_cache_.clear();
+        backdrop_cache_version_ = backdrop_version_;
+    }
+    if (const auto it = backdrop_cache_.constFind(cache_key);
+        it != backdrop_cache_.constEnd()) {
+        return it.value();
+    }
+
     // 1. Find target z-index (0 = fullscreen shell overlay above all normal windows)
     int target_z = std::numeric_limits<int>::max();
     const auto& wins = workspace_.windows();
@@ -2466,6 +2496,8 @@ QImage CompositorServer::sampleBlurredBackdrop(quint64 excludeWindowId,
             QPainter p(&out);
             p.fillRect(out.rect(), scrim);
         }
+        if (backdrop_cache_.size() > 64) backdrop_cache_.clear();
+        backdrop_cache_.insert(cache_key, out);
         return out;
     }
 
@@ -2502,7 +2534,10 @@ QImage CompositorServer::sampleBlurredBackdrop(quint64 excludeWindowId,
     // Crisp 2-pass separable box blur (radius=2 at 1/4 res == ~9-10px spatial optical blur)
     fast_box_blur_pass(crop, 2);
     fast_box_blur_pass(crop, 2);
-    return crop.copy(kBackdropMarginPx, kBackdropMarginPx, geom.width, geom.height);
+    QImage result = crop.copy(kBackdropMarginPx, kBackdropMarginPx, geom.width, geom.height);
+    if (backdrop_cache_.size() > 64) backdrop_cache_.clear();
+    backdrop_cache_.insert(cache_key, result);
+    return result;
 }
 
 double CompositorServer::cursorHotspotX() const {

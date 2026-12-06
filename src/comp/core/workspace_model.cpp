@@ -250,6 +250,19 @@ std::uint64_t WorkspaceModel::add_window(const std::string& title,
                                          bool server_decorated,
                                          bool xwayland) {
     WindowNode win;
+    // Settle at visual precision, not solver precision. The SpringAnimator
+    // defaults (1e-4) keep geometry springs alive ~2x past the last visible
+    // sub-pixel motion, and while any spring is unsettled the compositor
+    // repaints every window and re-blurs every backdrop at refresh rate.
+    // 0.5 px / 2 px-per-second is below perception; opacity 1% and scale
+    // 0.2% likewise. (Thresholds are unit-relative, so the unitless springs
+    // get their own values -- this must NOT become a global default.)
+    win.spring_x.set_thresholds(0.5, 2.0);
+    win.spring_y.set_thresholds(0.5, 2.0);
+    win.spring_w.set_thresholds(0.5, 2.0);
+    win.spring_h.set_thresholds(0.5, 2.0);
+    win.spring_opacity.set_thresholds(0.01, 0.05);
+    win.spring_scale.set_thresholds(0.002, 0.02);
     win.id = next_id_++;
     win.title = title;
     win.desktop_index = current_desktop_;

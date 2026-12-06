@@ -20,6 +20,27 @@
 namespace finn::apps {
 
 FilesController::FilesController(QObject* parent) : QAbstractListModel(parent) {
+    filter_debounce_timer_.setSingleShot(true);
+    filter_debounce_timer_.setInterval(150);
+    connect(&filter_debounce_timer_, &QTimer::timeout, this, [this]() { refresh(); });
+
+    has_items_timer_.setSingleShot(true);
+    has_items_timer_.setInterval(0);
+    connect(&has_items_timer_, &QTimer::timeout, this, [this]() {
+        // Fill a small batch, then yield to the event loop so a directory
+        // with hundreds of subfolders never blocks painting on its probes.
+        const int batch = qMin(16, pending_has_items_rows_.size());
+        for (int i = 0; i < batch; ++i) {
+            const int row = pending_has_items_rows_.takeFirst();
+            if (row < 0 || row >= entries_.size() || !entries_[row].isDir()) continue;
+            const QString path = entries_[row].absoluteFilePath();
+            dir_has_items_cache_.insert(path, dirHasItems(path));
+            const QModelIndex idx = index(row);
+            emit dataChanged(idx, idx, {HasItemsRole});
+        }
+        if (!pending_has_items_rows_.isEmpty()) has_items_timer_.start();
+    });
+
     loadFolderStyles();
     loadDirectory(QDir::homePath(), true);
 }
@@ -102,7 +123,11 @@ void FilesController::setFilterText(const QString& text) {
     if (text == filter_text_) return;
     filter_text_ = text;
     emit filterChanged();
-    refresh();
+    // Debounced: refresh() re-stats the whole directory (including a probe
+    // per subdirectory). Restarting the timer per keystroke collapses a
+    // typing burst into one reload when the user pauses; the text itself is
+    // already stored/visible above.
+    filter_debounce_timer_.start();
 }
 
 void FilesController::setSortBy(const QString& mode) {
@@ -589,10 +614,23 @@ void FilesController::loadDirectory(const QString& path, bool push_history) {
         list = std::move(filtered);
     }
 
+    // Probe has-items synchronously for the first rows (everything the
+    // viewport can show -- no icon flicker), and defer the rest to idle
+    // ticks. On a large or slow directory the full probe set used to block
+    // the UI thread before the first paint.
+    constexpr int kSyncHasItemsProbes = 48;
     QHash<QString, bool> has_items;
-    for (const QFileInfo& fi : list) {
-        if (fi.isDir()) {
+    pending_has_items_rows_.clear();
+    has_items_timer_.stop();
+    int sync_probes = 0;
+    for (int row = 0; row < list.size(); ++row) {
+        const QFileInfo& fi = list[row];
+        if (!fi.isDir()) continue;
+        if (sync_probes < kSyncHasItemsProbes) {
             has_items.insert(fi.absoluteFilePath(), dirHasItems(fi.absoluteFilePath()));
+            ++sync_probes;
+        } else {
+            pending_has_items_rows_.append(row);
         }
     }
 
@@ -606,6 +644,8 @@ void FilesController::loadDirectory(const QString& path, bool push_history) {
     emit pathChanged();
     emit entriesChanged();
     emit selectionChanged();
+
+    if (!pending_has_items_rows_.isEmpty()) has_items_timer_.start();
 }
 
 QString FilesController::iconForEntry(const QFileInfo& fi) {

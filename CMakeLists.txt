@@ -14,6 +14,15 @@ option(FINN_BUILD_TOOLS "Build finn-open CLI and SDK helpers" ON)
 option(FINN_BUILD_BENCHMARKS "Build host-only performance microbenchmarks" OFF)
 option(FINN_RECOVERY_ONLY "Build only libfinnui and recovery-mode for the live ISO" OFF)
 option(FINN_STRICT_WARNINGS "Treat C++ compiler warnings as errors during build" ON)
+option(FINN_LTO "Link-time optimization for Release builds (smaller, faster binaries)" ON)
+
+# LTO lets the linker inline across translation units: measurably smaller
+# binaries (less to read from disk on launch -- the HDD case) and faster hot
+# paths. Release-only by construction; Debug builds stay unoptimized for
+# fast iteration. Not -march=native: shipped binaries must run on any CPU.
+if(FINN_LTO)
+    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
+endif()
 
 if(FINN_STRICT_WARNINGS)
     add_compile_options(-Wall -Wextra)

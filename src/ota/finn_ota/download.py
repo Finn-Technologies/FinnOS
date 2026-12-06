@@ -12,7 +12,24 @@ from dataclasses import dataclass
 from typing import Callable, Optional
 
 _CONTENT_RANGE_RE = re.compile(r"^bytes\s+(\d+)-(\d+)/(\d+|\*)$", re.IGNORECASE)
-_CHUNK_SIZE = 65536
+# 1 MiB chunks: few enough syscalls per GiB that neither the copy loop nor the
+# SHA-256 update dominates, small enough to stay cache-friendly.
+_CHUNK_SIZE = 1024 * 1024
+
+
+def _advise_sequential(f) -> None:
+    """Tell the kernel this fd is read/written front-to-back (larger readahead).
+
+    Best-effort only: platforms without posix_fadvise simply skip it.
+    """
+    advise = getattr(os, "posix_fadvise", None)
+    sequential = getattr(os, "POSIX_FADV_SEQUENTIAL", None)
+    if advise is None or sequential is None:
+        return
+    try:
+        advise(f.fileno(), 0, 0, sequential)
+    except OSError:
+        pass
 
 
 class DownloadError(Exception):
@@ -32,6 +49,7 @@ class DownloadResult:
 def sha256_file(path: str) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
+        _advise_sequential(f)
         while True:
             chunk = f.read(_CHUNK_SIZE)
             if not chunk:
@@ -89,13 +107,19 @@ def download_artifact(
         local_src = urllib.parse.unquote(parsed.path) if parsed.scheme == "file" else url
         if not os.path.isfile(local_src):
             raise DownloadError(f"local artifact not found: {local_src}")
+        # Hash while copying: verifying afterwards would re-read the whole
+        # artifact from disk for no reason.
+        hasher = hashlib.sha256()
         with open(local_src, "rb") as src, open(part_path, "wb") as dst:
+            _advise_sequential(src)
+            _advise_sequential(dst)
             written = 0
             while True:
                 buf = src.read(_CHUNK_SIZE)
                 if not buf:
                     break
                 dst.write(buf)
+                hasher.update(buf)
                 written += len(buf)
                 if progress_cb:
                     progress_cb(written, expected_size)
@@ -103,8 +127,9 @@ def download_artifact(
             os.fsync(dst.fileno())
         resumed_from = 0
         bytes_downloaded = written
+        downloaded_sha: Optional[str] = hasher.hexdigest()
     else:
-        resumed_from, bytes_downloaded = _http_download_with_resume(
+        resumed_from, bytes_downloaded, downloaded_sha = _http_download_with_resume(
             url, part_path, expected_size, expected_sha256, timeout, progress_cb
         )
 
@@ -115,7 +140,9 @@ def download_artifact(
             f"size mismatch for {url}: expected {expected_size} bytes, got {actual_size}"
         )
 
-    actual_sha = sha256_file(part_path)
+    # None means the download resumed mid-file, so only the tail was hashed
+    # here; fall back to hashing the completed artifact exactly as before.
+    actual_sha = downloaded_sha if downloaded_sha is not None else sha256_file(part_path)
     if actual_sha != expected_sha256:
         os.remove(part_path)
         raise DownloadError(
@@ -140,11 +167,19 @@ def _http_download_with_resume(
     expected_sha256: str,
     timeout: float,
     progress_cb: Optional[Callable[[int, int], None]],
-) -> tuple[int, int]:
+) -> tuple[int, int, Optional[str]]:
+    """Download with Range resume.
+
+    Returns (resumed_from, bytes_downloaded, sha256). The SHA-256 is only
+    complete when the whole artifact passed through this call (fresh download
+    or already-complete cache hit); a mid-file resume hashes only the tail, so
+    it returns None and the caller verifies the finished file as before.
+    """
     existing_size = os.path.getsize(part_path) if os.path.isfile(part_path) else 0
     if existing_size == expected_size:
-        if sha256_file(part_path) == expected_sha256:
-            return existing_size, 0
+        cached_sha = sha256_file(part_path)
+        if cached_sha == expected_sha256:
+            return existing_size, 0, cached_sha
         os.remove(part_path)
         existing_size = 0
     elif existing_size > expected_size:
@@ -178,18 +213,26 @@ def _http_download_with_resume(
                     mode = "wb"
 
                 written_now = 0
+                hasher = hashlib.sha256() if mode == "wb" else None
                 with open(part_path, mode) as dst:
+                    _advise_sequential(dst)
                     while True:
                         chunk = resp.read(_CHUNK_SIZE)
                         if not chunk:
                             break
                         dst.write(chunk)
+                        if hasher is not None:
+                            hasher.update(chunk)
                         written_now += len(chunk)
                         if progress_cb:
                             progress_cb(existing_size + written_now, expected_size)
                     dst.flush()
                     os.fsync(dst.fileno())
-                return existing_size, written_now
+                return (
+                    existing_size,
+                    written_now,
+                    hasher.hexdigest() if hasher is not None else None,
+                )
         except urllib.error.HTTPError as exc:
             if exc.code == 416 and resuming and attempt == 0:
                 if os.path.isfile(part_path):

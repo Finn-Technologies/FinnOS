@@ -1432,6 +1432,11 @@ mkdir -p "$MNT/etc"
 rm -f "$MNT/etc/fstab"
 genfstab -U "$MNT" > "$MNT/etc/fstab"
 [ -s "$MNT/etc/fstab" ] || die "genfstab wrote no fstab"
+# lazytime: timestamp updates (atime/mtime) are flushed with the data writes
+# instead of forcing metadata syncs per operation -- a measurable win for
+# installs/extracts on HDDs, neutral on SSDs. relatime already bounds atime.
+sed 's/relatime/relatime,lazytime/g' "$MNT/etc/fstab" > "$MNT/etc/fstab.tmp" &&
+    mv "$MNT/etc/fstab.tmp" "$MNT/etc/fstab"
 ROOTUUID="$(findmnt -no UUID "$MNT" 2>/dev/null || blkid -s UUID -o value "$ROOT" 2>/dev/null || true)"
 [ -n "$ROOTUUID" ] || die "the new root filesystem has no UUID; refusing to write a boot entry"
 grep -q "UUID=$ROOTUUID" "$MNT/etc/fstab" || die "the fstab does not name the root UUID $ROOTUUID"

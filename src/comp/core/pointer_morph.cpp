@@ -596,12 +596,27 @@ bool PointerMorphController::step(double dt_sec) noexcept {
 }
 
 PointerMorphFrame PointerMorphController::evaluate() const noexcept {
-    const PointerMorphFrame target_frame = build_pointer_frame(target_shape_, loading_angle_rad_);
     const double t = morph_spring_.value();
-    if (t >= 0.9999 && morph_spring_.settled()) {
-        return target_frame;
+    const bool settled = morph_spring_.settled();
+    if (evaluate_cache_valid_ && evaluate_cache_target_ == target_shape_ &&
+        evaluate_cache_from_ == from_shape_ &&
+        evaluate_cache_angle_ == loading_angle_rad_ && evaluate_cache_t_ == t &&
+        evaluate_cache_settled_ == settled) {
+        return evaluate_cache_frame_;
     }
-    return lerp_pointer_frame(from_frame_, target_frame, t);
+    const PointerMorphFrame target_frame = build_pointer_frame(target_shape_, loading_angle_rad_);
+    PointerMorphFrame frame = target_frame;
+    if (!(t >= 0.9999 && settled)) {
+        frame = lerp_pointer_frame(from_frame_, target_frame, t);
+    }
+    evaluate_cache_valid_ = true;
+    evaluate_cache_target_ = target_shape_;
+    evaluate_cache_from_ = from_shape_;
+    evaluate_cache_angle_ = loading_angle_rad_;
+    evaluate_cache_t_ = t;
+    evaluate_cache_settled_ = settled;
+    evaluate_cache_frame_ = frame;
+    return frame;
 }
 
 }  // namespace finn::comp

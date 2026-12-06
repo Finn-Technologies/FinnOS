@@ -230,7 +230,10 @@ std::intptr_t hasher_finalize(SwiftHasher* h) {
 // A tiny arm64 trampoline moves the seed and the result pointer into the C ABI
 // positions used by the implementation below.  The app's own `Hasher()` is
 // inlined; this entry point is for code that calls the out-of-line initializer.
-extern "C" void fo_hasher_init_seed_impl(std::uintptr_t seed, void* out) {
+// Referenced only by name from the inline-asm trampoline below, which LTO
+// cannot see -- without `used`, -flto deletes this as dead code and the link
+// fails with an undefined reference from the asm branch.
+extern "C" __attribute__((used)) void fo_hasher_init_seed_impl(std::uintptr_t seed, void* out) {
     hasher_seed(static_cast<SwiftHasher*>(out), static_cast<std::uint64_t>(seed));
 }
 

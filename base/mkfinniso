@@ -907,8 +907,10 @@ build_assemble() {
   cp "$INITRAMFS" "$iso/finn/boot/$ARCH/initramfs-linux.img"
 
   say "packing the live root"
+  # -b 1M matches the ARM64 build: fewer, larger reads when the live root is
+  # decompressed, at the cost of one block of RAM per decompression thread.
   mksquashfs "$live" "$iso/finn/$ARCH/airootfs.sfs" \
-      -noappend -comp zstd -all-root -no-progress >/dev/null
+      -noappend -comp zstd -b 1M -all-root -no-progress >/dev/null
   (cd "$iso/finn/$ARCH" && sha512sum airootfs.sfs > airootfs.sha512)
 
   # The menus are read from the ISO9660 filesystem: syslinux from

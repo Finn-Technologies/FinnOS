@@ -34,25 +34,45 @@ bool write_all(int fd, std::string_view text) {
     return true;
 }
 
-// Reads byte-by-byte to avoid consuming past protocol line boundaries.
-bool read_line(int fd, std::string* line) {
-    line->clear();
-    char buffer[1];
-    while (true) {
-        const ssize_t count = read(fd, buffer, 1);
-        if (count == 1) {
-            if (buffer[0] == '\n') return true;
-            if (line->size() >= 4096) return false;
-            line->push_back(buffer[0]);
-        } else if (count == 0) {
-            return !line->empty();
-        } else if (errno == EINTR) {
-            continue;
-        } else {
-            return false;
+// Buffered line reader: reads in 8 KiB chunks and keeps any bytes past the
+// newline for the next call, so APP.LIST (one header line plus one line per
+// app) costs a handful of read() syscalls instead of one per byte. One reader
+// per connection; the 4096-byte line cap is unchanged.
+class LineReader {
+public:
+    explicit LineReader(int fd) : fd_(fd) {}
+
+    bool read_line(std::string* line) {
+        line->clear();
+        while (true) {
+            const std::size_t nl = buffer_.find('\n');
+            if (nl != std::string::npos) {
+                if (nl > 4096) return false;
+                line->assign(buffer_, 0, nl);
+                buffer_.erase(0, nl + 1);
+                return true;
+            }
+            if (buffer_.size() > 4096) return false;
+            char chunk[8192];
+            const ssize_t count = ::read(fd_, chunk, sizeof(chunk));
+            if (count > 0) {
+                buffer_.append(chunk, static_cast<std::size_t>(count));
+            } else if (count == 0) {
+                *line = buffer_;
+                buffer_.clear();
+                return !line->empty();
+            } else if (errno == EINTR) {
+                continue;
+            } else {
+                return false;
+            }
         }
     }
-}
+
+private:
+    int fd_;
+    std::string buffer_;
+};
 
 std::vector<std::string> split(std::string_view line, char separator) {
     std::vector<std::string> fields;
@@ -148,7 +168,8 @@ bool SessionClient::request_line(std::string_view req, std::string* reply,
         return false;
     }
     std::string line;
-    if (!read_line(fd_, &line)) {
+    LineReader reader(fd_);
+    if (!reader.read_line(&line)) {
         set_error(error, "no reply from finn-session");
         close();
         return false;
@@ -171,7 +192,8 @@ bool SessionClient::list(std::vector<SessionApp>* apps, std::string* error) {
         return false;
     }
     std::string line;
-    if (!read_line(fd_, &line)) {
+    LineReader reader(fd_);
+    if (!reader.read_line(&line)) {
         set_error(error, "no reply from finn-session");
         close();
         return false;
@@ -191,7 +213,7 @@ bool SessionClient::list(std::vector<SessionApp>* apps, std::string* error) {
     std::vector<SessionApp> result;
     result.reserve(static_cast<std::size_t>(count));
     for (int i = 0; i < count; ++i) {
-        if (!read_line(fd_, &line)) {
+        if (!reader.read_line(&line)) {
             set_error(error, "APP.LIST ended early");
             close();
             return false;

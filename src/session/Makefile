@@ -1,6 +1,6 @@
 PKGS     =
 CXX      ?= c++
-CXXFLAGS ?= -O2 -g -Wall -Wextra -Wpedantic -Werror -std=c++20
+CXXFLAGS ?= -O2 -g -flto -Wall -Wextra -Wpedantic -Werror -std=c++20
 CXXFLAGS += -I..
 LDLIBS   +=
 

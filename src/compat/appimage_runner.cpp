@@ -18,8 +18,12 @@ namespace {
 
 // ELF headers and the first program headers are small; a Type 1 ISO9660 marker
 // lives at 0x8000. A bounded prefix keeps a hostile multi-gigabyte image from
-// being read into memory. Payload magic confirmation seeks separately.
-constexpr std::size_t kMaxInspectedBytes = 64u * 1024u * 1024u;
+// being read into memory. Payload magic confirmation seeks separately
+// (inspect_appimage_file), so the prefix only needs the ELF header, the
+// Type 1 sector, and margin — 256 KiB covers all of those; the previous
+// 64 MiB cap read up to 64 MiB per image on every registry reload for magic
+// bytes the seek below confirms anyway.
+constexpr std::size_t kMaxInspectedBytes = 256u * 1024u;
 constexpr std::uint64_t kType1Offset = 0x8000u;
 
 unsigned char uc(char c) { return static_cast<unsigned char>(c); }

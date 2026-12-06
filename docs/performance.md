@@ -142,3 +142,116 @@ The following optimizations keep realtime blur, Liquid Glass refraction, progres
 - **OOBE & Recovery Mode (`apps/oobe/main.cpp`, `apps/recovery-mode/main.cpp`)**: Synced all interactive timers to display refresh rate (`Qt::PreciseTimer`, `dt`-normalized smoothing), upgraded `box_blur_image` to division-free row-major traversal, restored real-time cached 1/4-res progressive blur in `ProgressiveBlurOverlay`, added 1/4-res whisper optical blur to `OobeSlideTransitionOverlay`, and eliminated per-frame `QImage` allocations in `NeonTextReveal`.
 
 *Verification note*: Host `make bench`, `make lint`, and offscreen visual captures of `finn-oobe` (3D lamp + progressive blur) and `recovery-mode` were verified on macOS; DRM/KMS (`eglfs`) and Wayland frame-pacing numbers on target Linux hardware still require on-device VM/hardware measurement.
+
+## 5. System-wide pass: launches, transfers, frames, idle (December 2026)
+
+A full audit of the launch path, transfer paths, compositor/shell frame costs,
+and idle behaviour. The pattern throughout: work that was repeated per launch,
+per paint, per keystroke, or per byte is now done once, cached, coalesced, or
+moved off the UI thread. Items are grouped by surface; the verification column
+is honest about what was measured where.
+
+### App launch (`finn-session`, registry)
+
+- **Buffered protocol readers** (`src/session/client.cpp`, `src/session/main.cpp`):
+  both ends read the line protocol one byte per `read()` syscall — an
+  `APP.LIST` of 300 apps cost ~24k syscalls on the client alone, synchronously
+  on the caller's (often UI) thread. Both now read 8 KiB chunks and keep the
+  remainder for the next line. Protocol, reply shapes, and the 4096-byte line
+  cap are unchanged. Verified by `tests/unit/test_session_client.cpp`.
+- **Theme config sync memoized** (`sync_gtk_theme_config`): every launch rewrote
+  ~9 config files plus two CSS copies in the single-threaded broker. The output
+  depends only on (dark, scale, HOME), so it is now written once per distinct
+  pair (with a cheap existence re-check of the sentinel files). Settings changes
+  still take effect on the next launch.
+- **Registry stamp throttle**: `capture_stamp()` stat'ed ~15 paths (~30 syscalls)
+  per request. It now re-checks at most every 250 ms; a just-installed app
+  becomes visible within that window.
+- **AppImage prefix cap** (`src/compat/appimage_runner.cpp`): inspection read up
+  to 64 MiB per image per registry reload to confirm payload magic that the
+  existing seek-based fallback already confirms. Cap is now 256 KiB (covers the
+  ELF header and the Type 1 sector at 0x8000). Identical `AppImageInfo` results;
+  `tests/unit/test_compat.cpp` passes.
+- **Shell no longer double-records recents** (`shell_corona.cpp`): the broker
+  records every launch; the shell recorded again, racing the same file write.
+
+### File transfer and IO
+
+- **OTA single-pass verification** (`src/ota/finn_ota/download.py`, `delta.py`):
+  an update previously traversed the artifact/image 3–4 times (download → re-read
+  to hash → decompress to staging → re-read to hash → copy to slot). Downloads now
+  hash while writing (1 MiB chunks, up from 64 KiB, plus `POSIX_FADV_SEQUENTIAL`),
+  and decompression streams `zstd -d -c` through the writer+hasher, so both
+  re-reads are gone on the fresh-download path. Resumed downloads still hash the
+  finished file, exactly as before. `tests/test_ota.py` passes (21 tests; wall
+  time on the dev host dropped from ~10.1 s to ~7.2 s, consistent with the
+  removed passes). Publish-side compression is now `zstd -19 -T0`.
+- **Archive off the UI thread** (`apps/archive/`): open/list/extract/create used
+  `QProcess::execute`/`waitForFinished(5000)` on the GUI thread — the window froze
+  for the whole operation and the Extract button stayed live (double-clicks ran
+  concurrent extractions into the same directory). All three operations are now
+  asynchronous `QProcess` jobs (the Store app's pattern), gated by a `busy`
+  property that disables the actions. Backups are created with threaded
+  `zstd -T0 -3` (`.tar.zst`) where zstd exists, gzip otherwise. Verified with a
+  headless harness driving open → extract → create → re-open against real
+  archives on the dev host.
+- **Files listing** (`apps/files/`): filter typing now debounces 150 ms instead
+  of re-stat'ing the whole directory per keystroke, and the per-subdirectory
+  "has items" probe runs synchronously only for the first 48 folders (the
+  visible viewport), with the remainder filled a few rows per idle tick.
+- **Missing kernel/IO tuning shipped** (`base/airootfs/`): there was no sysctl,
+  journald policy, or block tuning at all. Now: `vm.vfs_cache_pressure=50`
+  (metadata cache residency — the HDD launch/browse win), TCP buffer ceilings
+  raised from the stock ~208 KiB to 16 MiB (OTA/package throughput),
+  `fs.inotify.max_user_watches=524288`, journald persistent+compressed capped at
+  200M/2 weeks, udev rules giving HDDs `mq-deadline` + 2 MiB readahead and
+  NVMe/SATA-SSD `none` + 2 MiB, `lazytime` added to the installed fstab, the
+  background update check deprioritised (`Nice=10`, idle IO), and 1 MiB squashfs
+  blocks on x86_64 (matching ARM64). Locked in by `tests/test_base.py`.
+
+### Graphical FPS and CPU (`finn-comp`, `finn-shell`)
+
+- **Backdrop sample memoization** (`server.cpp`): `sampleBlurredBackdrop()`
+  re-blurred and re-copied its slice on every paint of every item. Results are
+  now cached keyed by (backdrop version, excluded window, rounded rect,
+  wallpaper identity, dark, dim alpha) — every input that changes a sample
+  already bumps the version, so hits are pixel-identical. Repeated paints of a
+  static scene (hover, focus changes, the corner-mask item re-sampling the same
+  rect) become lookups.
+- **Spring settle at visual precision** (`workspace_model.cpp`): window geometry
+  springs used the 1e-4 solver default, keeping every spring — and therefore
+  whole-scene repaints plus backdrop re-blurs at refresh rate — alive roughly
+  twice as long as visible motion. Geometry now settles at 0.5 px / 2 px·s⁻¹,
+  opacity at 1%, scale at 0.2% (thresholds are unit-relative and set per spring;
+  the global default is untouched). `tests/unit/test_spring.cpp` and
+  `test_compositor.cpp` pass.
+- **Cursor evaluate memoization** (`pointer_morph.cpp`): `evaluate()` rebuilt the
+  pointer frame (heap allocations included) on every hotspot binding call and
+  paint. It is now memoized on its exact inputs.
+- **Poll/watcher dedup** (`server.cpp`): capture requests are now also polled from
+  the state-directory watcher (instant) and the 120 ms timer became a 1 s
+  fallback; the window-command fallback poll went 200 ms → 1 s; the settings
+  timer 1500 ms → 5 s (the theme watcher already reacts in 50 ms; the timer only
+  services idle auto-lock). The systemd watchdog timer is unchanged.
+- **Shell blur-rects compare-before-write** (`shell_corona.cpp`): the IPC file was
+  rewritten+renamed every animation frame, waking both watchers at refresh rate.
+  Identical output now skips the write, mirroring the existing dock-targets path.
+- **Release LTO** (`CMakeLists.txt`, `src/session/Makefile`): link-time
+  optimization for Release builds — smaller binaries to read from disk on launch
+  and cross-unit inlining. No `-march=native` (shipped binaries must run anywhere).
+
+*Verification note*: `make bench` (bit-exact), `make test`, `make test-unit`,
+`make lint`, and offscreen builds of `finn-comp` (preview), `finn-shell`,
+`finn-files`, and `finn-archive` pass on the macOS dev host. Also verified on
+the Lima aarch64 dev VM (`vm/deploy.sh` + `vm/shot.sh`): the full Release+LTO
+build succeeds there (it caught one real bug — LTO deleting the asm-referenced
+`fo_hasher_init_seed_impl` in `finn-darwin`, now kept with
+`__attribute__((used))`); all four session services come up with no journal
+errors; warm `finn-session --list` answers in ~1 ms and launches in 2–5 ms
+through the broker, with all 11 registry apps launching and mapping windows;
+the sysctl drop-in applies to the running kernel and the udev rules parse;
+a 256 MiB file copies instantly via reflink, and `tar -I 'zstd -T0 -3'`
+creates in 0.26 s where the old single-threaded gzip path took 4.24 s
+(random data; compressible data narrows the ratio but not the ordering).
+Still unmeasured: DRM/KMS frame pacing on bare-metal GPUs and cold-cache HDD
+timings — the VM disk is virtio over a host SSD, not spinning rust.

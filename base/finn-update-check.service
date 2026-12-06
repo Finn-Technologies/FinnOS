@@ -8,6 +8,10 @@ ConditionPathExists=/etc/finn/ota/pubkey.pem
 
 [Service]
 Type=oneshot
+# Background work: a multi-gigabyte download must never compete at equal
+# priority with the interactive session (UI jitter, slow app launches).
+Nice=10
+IOSchedulingClass=idle
 ExecStart=/usr/local/bin/finn-update check --auto --quiet --json
 StandardOutput=journal
 StandardError=journal

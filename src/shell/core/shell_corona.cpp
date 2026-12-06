@@ -681,14 +681,21 @@ void ShellCorona::publishBlurRects() {
         }
     }
     const QString dir = QString::fromLatin1(finn::kCompositorStateDir);
-    const QString tmp = dir + QStringLiteral("/blur-rects.tsv.tmp");
-    const QString dst = dir + QStringLiteral("/blur-rects.tsv");
-    QFile f(tmp);
-    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        f.write(out);
-        f.close();
-        ::chmod(tmp.toUtf8().constData(), 0644);
-        ::rename(tmp.toUtf8().constData(), dst.toUtf8().constData());
+    // Compare-before-write, like dock-targets below: publishBlurRects runs
+    // per animation frame, and rewriting + renaming the file every frame
+    // woke the compositor's state watcher (and this shell's own) 60-240x/s
+    // even when the rects had not changed by a single pixel.
+    if (out != blur_rects_raw_) {
+        blur_rects_raw_ = out;
+        const QString tmp = dir + QStringLiteral("/blur-rects.tsv.tmp");
+        const QString dst = dir + QStringLiteral("/blur-rects.tsv");
+        QFile f(tmp);
+        if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            f.write(out);
+            f.close();
+            ::chmod(tmp.toUtf8().constData(), 0644);
+            ::rename(tmp.toUtf8().constData(), dst.toUtf8().constData());
+        }
     }
 
     // Publish each open/minimized window's taskbar icon center in compositor
@@ -1900,7 +1907,9 @@ void ShellCorona::launchApp(const QString& appId) {
     finn::SessionClient client;
     std::string err;
     if (client.launch(appId.toStdString(), &err)) {
-        finn::sys::record_recent_app(appId.toStdString());
+        // finn-session already recorded this launch (every spawn_app branch
+        // records recents); recording again here was a second load+rewrite
+        // of the same file racing the broker's own write.
         return;
     }
     // Development host fallback: try sibling executable next to finn-shell

@@ -31,6 +31,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -76,12 +77,21 @@ struct WatchedStamp {
 class RegistryCache {
 public:
     const finn::AppRegistry& get() {
-        const auto stamp = capture_stamp();
-        if (!loaded_ || stamp != stamp_) {
-            registry_ = finn::AppRegistry::load_all(finn::kCataloguePath,
-                                                    finn::kInstalledPath);
-            stamp_ = stamp;
-            loaded_ = true;
+        // capture_stamp() stats ~15 watched paths (~30 syscalls). Checking it
+        // on every request taxed each APP.LIST/launch; re-check at most every
+        // 250 ms instead. A just-installed app becomes visible within that
+        // window — far below perception for a launch click — while bursts of
+        // requests (shell startup, dock refresh) reuse the cached verdict.
+        const auto now = std::chrono::steady_clock::now();
+        if (!loaded_ || now - last_check_ >= std::chrono::milliseconds(250)) {
+            const auto stamp = capture_stamp();
+            if (!loaded_ || stamp != stamp_) {
+                registry_ = finn::AppRegistry::load_all(finn::kCataloguePath,
+                                                        finn::kInstalledPath);
+                stamp_ = stamp;
+                loaded_ = true;
+            }
+            last_check_ = now;
         }
         return registry_;
     }
@@ -144,6 +154,7 @@ private:
 
     bool loaded_ = false;
     std::vector<WatchedStamp> stamp_;
+    std::chrono::steady_clock::time_point last_check_{};
     finn::AppRegistry registry_;
 };
 
@@ -243,16 +254,26 @@ bool write_all(int fd, std::string_view text) {
     return true;
 }
 
+// Reads in 8 KiB chunks rather than one byte per read() syscall; the broker
+// handles exactly one request line per connection, so no cross-call buffer is
+// needed. The 4096-byte line cap matches the client.
 bool read_line(int fd, std::string* line) {
     line->clear();
-    char ch = 0;
+    std::string buffer;
     while (true) {
-        const ssize_t n = ::read(fd, &ch, 1);
-        if (n == 1) {
-            if (ch == '\n') return true;
-            if (line->size() >= 4096) return false;
-            line->push_back(ch);
+        const std::size_t nl = buffer.find('\n');
+        if (nl != std::string::npos) {
+            if (nl > 4096) return false;
+            line->assign(buffer, 0, nl);
+            return true;
+        }
+        if (buffer.size() > 4096) return false;
+        char chunk[8192];
+        const ssize_t n = ::read(fd, chunk, sizeof(chunk));
+        if (n > 0) {
+            buffer.append(chunk, static_cast<std::size_t>(n));
         } else if (n == 0) {
+            *line = buffer;
             return !line->empty();
         } else if (errno == EINTR) {
             continue;
@@ -281,6 +302,23 @@ void sync_gtk_theme_config(bool dark, double scale) {
 
     // On Wayland, GTK3/GTK4/Firefox scale via GDK_DPI_SCALE & gtk-xft-dpi.
     const int xft_dpi = static_cast<int>(std::lround(96.0 * 1024.0 * scale));
+
+    // Everything written below depends only on (dark, scale, HOME). Rewriting
+    // ~10 config files plus two CSS copies on every launch wasted milliseconds
+    // (and SSD writes) in the single-threaded broker loop. Skip when the
+    // inputs are unchanged and the synced files are still present; Settings
+    // changes dark/scale, which changes the key and re-syncs on next launch.
+    static std::string last_home;
+    static bool last_dark = false;
+    static int last_xft_dpi = -1;
+    {
+        std::error_code ec;
+        if (home == last_home && dark == last_dark && xft_dpi == last_xft_dpi &&
+            fs::exists(fs::path(home) / ".config" / "gtk-3.0" / "settings.ini", ec) &&
+            fs::exists(fs::path(home) / ".config" / "finn" / "qt-finn.qss", ec)) {
+            return;
+        }
+    }
 
     auto write_gtk_dir = [&](const char* ver) {
         std::error_code ec;
@@ -640,6 +678,10 @@ void sync_gtk_theme_config(bool dark, double scale) {
             if (fout) fout << flags;
         }
     }
+
+    last_home = home;
+    last_dark = dark;
+    last_xft_dpi = xft_dpi;
 }
 
 // Create standard Freedesktop XDG user directories (~/Desktop, ~/Documents,

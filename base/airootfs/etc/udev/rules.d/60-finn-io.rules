@@ -1,0 +1,19 @@
+# FinnOS block-layer tuning, by device class. The kernel defaults assume a
+# server; a desktop wants short queues on flash and deadline scheduling on
+# spinning rust, plus enough readahead that sequential reads (app launch,
+# file copy, package install) are not issued 128 KiB at a time.
+
+# HDDs (rotational=1): mq-deadline bounds seek latency for interactive work;
+# 2 MiB readahead turns app/file loads into long sequential runs.
+ACTION=="add|change", KERNEL=="sd[a-z]*|hd[a-z]*|vd[a-z]*", ATTR{queue/rotational}=="1", ATTR{queue/scheduler}="mq-deadline", ATTR{queue/read_ahead_kb}="2048"
+
+# SATA SSDs and virtio disks reporting rotational=0: no scheduler queueing
+# delay, same generous readahead for sequential throughput.
+ACTION=="add|change", KERNEL=="sd[a-z]*|hd[a-z]*|vd[a-z]*", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="none", ATTR{queue/read_ahead_kb}="2048"
+
+# NVMe: scheduler "none" (the kernel's own choice), 2 MiB readahead.
+ACTION=="add|change", KERNEL=="nvme[0-9]n[0-9]*", ATTR{queue/scheduler}="none", ATTR{queue/read_ahead_kb}="2048"
+
+# eMMC / SD (mmcblk): deadline scheduling keeps UI reads ahead of background
+# writes on these slow, flash-wearing devices.
+ACTION=="add|change", KERNEL=="mmcblk[0-9]*", ATTR{queue/scheduler}="mq-deadline", ATTR{queue/read_ahead_kb}="1024"

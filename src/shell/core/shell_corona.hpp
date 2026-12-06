@@ -404,6 +404,7 @@ private:
     double hover_blur_radius_ = 0.0;
     double dock_progress_ = 0.0;
     QByteArray dock_targets_raw_;
+    QByteArray blur_rects_raw_;
     QQuickWindow* shell_window_ = nullptr;
 };
 

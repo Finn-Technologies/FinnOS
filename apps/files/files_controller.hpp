@@ -6,6 +6,7 @@
 
 #include <QAbstractListModel>
 #include <QFileInfo>
+#include <QTimer>
 #include <QHash>
 #include <QObject>
 #include <QString>
@@ -127,6 +128,12 @@ private:
     bool clipboard_cut_ = false;
     QList<QFileInfo> entries_;
     QHash<QString, bool> dir_has_items_cache_;
+    // Rows whose has-items probe is deferred to idle ticks (see loadDirectory).
+    QList<int> pending_has_items_rows_;
+    // Restarts on every filter keystroke; refresh() runs once typing pauses.
+    QTimer filter_debounce_timer_;
+    // Drives the deferred has-items fill, a few rows per tick.
+    QTimer has_items_timer_;
     QHash<QString, FolderStyle> folder_styles_;
     int selected_index_ = -1;
 };
