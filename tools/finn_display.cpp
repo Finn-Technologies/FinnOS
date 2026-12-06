@@ -233,8 +233,8 @@ int set_mode(const std::string& requested, bool custom) {
                                            return mode.width == wanted.width &&
                                                   mode.height == wanted.height &&
                                                   (wanted.refresh_mhz == 0 ||
-                                                   mode.refresh_mhz == 0 ||
-                                                   mode.refresh_mhz == wanted.refresh_mhz);
+                                                   (mode.refresh_mhz > 0 &&
+                                                    mode.refresh_mhz == wanted.refresh_mhz));
                                        });
     if (!supported && !custom) {
         std::cerr << "Unsupported display mode " << requested << " on " << probe.connector
@@ -276,7 +276,7 @@ int set_mode(const std::string& requested, bool custom) {
     const auto wanted_state = std::make_pair(wanted.width, wanted.height);
     const bool live_adopted = before_state != wanted_state &&
                               wait_for_compositor(wanted.width, wanted.height, 1200);
-    if (first_config || (previous_mode != mode && !live_adopted)) {
+    if (first_config || (!live_adopted && (previous_mode != mode || before_state != wanted_state))) {
         // Some KMS backends cannot reallocate framebuffers when Qt hot-reloads
         // the config. Restart once so the persisted mode is applied at startup.
         if (!privileged({"systemctl", "restart", "finn-comp"})) {

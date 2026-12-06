@@ -83,12 +83,15 @@ Item {
     // bottom edge of the display (and reverses cleanly when undocking).
     FinnGlassPanel {
         id: unifiedTaskbar
-        readonly property real restRight: dock.x + dock.width
-        x: dock.x * (1.0 - dock.expandT)
+        readonly property real scaledW: dock.width * root.uiScale
+        readonly property real restLeft: dock.x + (dock.width - scaledW) / 2.0
+        readonly property real restRight: restLeft + scaledW
+        readonly property real barBottom: (parent.height - 15) + 15 * dock.expandT
+        x: restLeft * (1.0 - dock.expandT)
         width: Math.max(0, restRight + (parent.width - restRight) * dock.expandT - x)
-        y: (parent.height - 59) + 7 * dock.expandT
-        height: 44 + 8 * dock.expandT
-        radius: FinnTheme.radiusLg * (1.0 - dock.expandT)
+        height: Math.round((44 + 8 * dock.expandT) * root.uiScale)
+        y: Math.max(0, barBottom - height)
+        radius: FinnTheme.radiusLg * root.uiScale * (1.0 - dock.expandT)
         shadow: false
         borderWidth: 0.75 - 0.25 * dock.expandT
         backdropBlur: !ShellCorona.waylandSession

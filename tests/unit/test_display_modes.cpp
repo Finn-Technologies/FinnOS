@@ -105,6 +105,15 @@ bool test_edid_parsing() {
     CHECK(has_mode(modes, 1280, 720, 60));
     CHECK(has_mode(modes, 2560, 1440, 144));
     CHECK(has_mode(modes, 3840, 2160, 24));
+
+    // CTA-861 parser must stop at timing_offset (bytes[base + 2]) and never
+    // interpret DTD bytes beyond it as a video data block.
+    auto edid_no_dbc = make_edid();
+    edid_no_dbc[130] = 4;  // d = 4: zero data blocks, DTDs start at offset 4
+    edid_no_dbc[132] = 0x41;  // looks like a video data block header if misread
+    edid_no_dbc[133] = 16;    // VIC 16 (1920x1080@60)
+    const auto modes_no_dbc = finn::sys::parse_edid(edid_no_dbc.data(), edid_no_dbc.size());
+    CHECK(!has_mode(modes_no_dbc, 3840, 2160, 24));
     return true;
 }
 

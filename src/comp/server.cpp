@@ -857,7 +857,13 @@ void CompositorServer::setOutputSize(int width, int height) {
     const bool size_changed = workspace_.outputs().empty() ||
                               workspace_.outputs().front().geometry.width != width ||
                               workspace_.outputs().front().geometry.height != height;
-    const int out_scale = ui_scale_ >= 1.75 ? 2 : 1;
+    const int prev_out_scale = workspace_.outputs().empty()
+                                   ? 1
+                                   : static_cast<int>(workspace_.primary_output().scale);
+    // Keep wl_output.scale at 1: FinnUI apps and finn-session (QT_SCALE_FACTOR)
+    // apply the user display scale directly, so setting wl_output.scale=2 at
+    // >=175% would double-scale apps to 4x and break live 200%->125% switches.
+    const int out_scale = 1;
     OutputInfo out;
     out.id = 1;
     out.name = "primary";
@@ -879,6 +885,31 @@ void CompositorServer::setOutputSize(int width, int height) {
         wayland_output_->setAvailableGeometry(
             QRect(ua.x / out_scale, ua.y / out_scale,
                   ua.width / out_scale, ua.height / out_scale));
+        if (out_scale != prev_out_scale) {
+            const int ssd_h = out_scale >= 2 ? 72 : 36;
+            for (auto it = toplevel_map_.constBegin(); it != toplevel_map_.constEnd(); ++it) {
+                const std::uint64_t wid = it.key();
+                auto* top = it.value();
+                auto* w = workspace_.find_window(wid);
+                if (!top || !w) continue;
+                if (w->fullscreen) {
+                    w->target_geometry = out.geometry;
+                } else if (w->maximized) {
+                    w->target_geometry = out.usable_area;
+                }
+                QList<QWaylandXdgToplevel::State> st;
+                if (w->focused) st.append(QWaylandXdgToplevel::ActivatedState);
+                if (w->maximized) st.append(QWaylandXdgToplevel::MaximizedState);
+                if (w->fullscreen) st.append(QWaylandXdgToplevel::FullscreenState);
+                const int content_h = (w->server_decorated && !w->fullscreen)
+                                          ? std::max(120, w->target_geometry.height - ssd_h)
+                                          : w->target_geometry.height;
+                top->sendConfigure(QSize(std::max(1, w->target_geometry.width / out_scale),
+                                         std::max(1, content_h / out_scale)),
+                                   st);
+            }
+            window_model_->syncAll();
+        }
     }
 #endif
     if (size_changed) {

@@ -1032,7 +1032,7 @@ void SettingsController::probeDisplayModes() {
     for (const auto& mode : probe.modes) {
         const QString res =
             QStringLiteral("%1x%2").arg(mode.width).arg(mode.height);
-        if (!mode.edid_reported) continue;
+        if (probe.edid_present && !mode.edid_reported) continue;
         if (!available_resolutions_.contains(res)) available_resolutions_.append(res);
         if (mode.refresh_mhz > 0) {
             QList<int>& rates = resolution_refresh_rates_[res];

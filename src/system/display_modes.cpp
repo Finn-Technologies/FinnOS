@@ -97,13 +97,15 @@ constexpr std::array<int, 25> kVicCodes{{
 }};
 
 void parse_cta_video_block(const std::uint8_t* block, std::size_t block_offset,
-                           std::vector<DisplayMode>& modes) {
+                           std::size_t data_end, std::vector<DisplayMode>& modes) {
+    const std::size_t limit = std::min(data_end, kEdidBlockSize);
+    if (limit <= 4) return;
     std::size_t pos = 4;
-    while (pos + 1 < kEdidBlockSize) {
+    while (pos + 1 < limit) {
         const int tag = block[block_offset + pos] >> 5;
         const int length = block[block_offset + pos] & 0x1F;
         ++pos;
-        if (length == 0 || pos + static_cast<std::size_t>(length) > kEdidBlockSize) return;
+        if (length == 0 || pos + static_cast<std::size_t>(length) > limit) return;
         if (tag == 2) {
             for (int i = 0; i < length; ++i) {
                 const int vic = block[block_offset + pos + static_cast<std::size_t>(i)] & 0x7F;
@@ -201,7 +203,7 @@ std::vector<DisplayMode> parse_edid(const std::uint8_t* bytes, std::size_t size)
                 parse_detailed_timing(bytes + base, offset, false, modes);
             }
         }
-        parse_cta_video_block(bytes, base, modes);
+        parse_cta_video_block(bytes, base, timing_offset, modes);
     }
     return modes;
 }

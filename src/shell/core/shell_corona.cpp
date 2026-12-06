@@ -542,6 +542,7 @@ void ShellCorona::publishBlurRects() {
             break;
         }
     }
+    const qreal dpr = std::max(1.0, shell_window_->devicePixelRatio());
     const qreal ui_scale = std::clamp(finn::ui::FinnThemeManager::instance().tokens().scale,
                                       0.75, 3.0);
     const auto scaled = [ui_scale](int value) {
@@ -564,16 +565,16 @@ void ShellCorona::publishBlurRects() {
                            static_cast<double>(dock_total_w - base_total_w) / 2.0));
 
     const DockAnimatedBar bar = dock_animated_bar(w, h, dock_x, dock_total_w, dock_progress_);
-    const double base_dock_y = static_cast<double>(dock_bar_top(h, false)) +
-                               static_cast<double>(dock_items_top(h, true) -
-                                                   dock_bar_top(h, false)) * bar.expand_t;
-    const int dock_y = std::max(0, h - static_cast<int>(std::lround(
-        static_cast<double>(h - base_dock_y) * ui_scale)));
+    // DesktopDock scales around Item.BottomCenter with bottom edge at (h - 15) + 11 * expand_t.
+    const double dock_bottom = static_cast<double>(h - 15) + 11.0 * bar.expand_t;
+    const int dock_y = std::max(0, static_cast<int>(std::lround(dock_bottom - kDockH)));
+    const double fused_h = (44.0 + 8.0 * bar.expand_t) * ui_scale;
+    const double fused_bottom = static_cast<double>(h - 15) + 15.0 * bar.expand_t;
+    const double fused_y = std::max(0.0, fused_bottom - fused_h);
 
     // Publish exact frosted-glass rects matching DesktopShell.qml / popover QML geometry
     // so finn-comp blurs windows + wallpaper behind every glass surface in real time.
     QByteArray out;
-    const qreal dpr = std::max(1.0, shell_window_->devicePixelRatio());
     auto addRect = [&out, dpr](double rx, double ry, double rw, double rh, double rr) {
         if (rw <= 0.5 || rh <= 0.5) return;
         const int px = static_cast<int>(std::lround(rx * dpr));
@@ -589,7 +590,7 @@ void ShellCorona::publishBlurRects() {
         // 1. Desktop taskbar: pre-fuse (4 pills stretching across gaps) or
         // fused capsule expanding smoothly to the full-width docked bar.
         if (bar.fused) {
-            addRect(bar.x, bar.y, bar.width, bar.height, bar.radius);
+            addRect(bar.x, fused_y, bar.width, fused_h, bar.radius * ui_scale);
         } else {
             const double pill_xs[4] = {
                 static_cast<double>(dock_x),
@@ -607,7 +608,7 @@ void ShellCorona::publishBlurRects() {
                 double px = 0.0;
                 double pw = 0.0;
                 dock_animated_pill_span(i, pill_xs[i], pill_ws[i], bar.merge_t, px, pw);
-                addRect(px, bar.y, pw, kDockH, kDockPillRadiusPx);
+                addRect(px, dock_y, pw, kDockH, kDockPillRadiusPx * ui_scale);
             }
         }
 
@@ -751,8 +752,9 @@ void ShellCorona::updateInputRegion() {
                            static_cast<double>(dock_total_w - base_total_w) / 2.0));
     const bool docked = dockDocked();
     const int dock_surface_h = scaled(dock_surface_height(docked));
-    const int dock_bar_y = std::max(0, h - scaled(h - dock_bar_top(h, docked)));
-    const int dock_y = std::max(0, h - scaled(h - dock_items_top(h, docked)));
+    const int dock_bar_y = std::max(0, h - dock_surface_h);
+    const int dock_y = docked ? std::max(0, (h - 4) - kDockH)
+                              : std::max(0, (h - 15) - kDockH);
 
     if (locked_ || !active_panel_.isEmpty()) {
         shell_window_->setMask(QRegion());
