@@ -141,6 +141,21 @@ Window {
                 backdropVersion: FinnComp.backdropVersion
             }
 
+            // Soft elevation shadow behind SSD windows (separate from the flush frame
+            // so CompositorBackdrop and RoundedClip remain aligned pixel-for-pixel).
+            FinnSquircle {
+                visible: serverDecorated && !fullscreen && !maximized
+                anchors.fill: parent
+                anchors.margins: -6
+                z: -3
+                radius: outputWindow.appWindowRadius
+                color: "transparent"
+                borderWidth: 0
+                specularRim: false
+                shadow: true
+                shadowAlpha: focused ? (FinnTheme.dark ? 44 : 26) : (FinnTheme.dark ? 22 : 12)
+            }
+
             // SSD chrome matching FinnApplicationWindow: subtle 0.75dp hairline border,
             // frosted bone headerbar, and FinnWindowControls pill ([maximize][minimize][close]).
             // shadow: false keeps the painted squircle flush with winDelegate bounds (zero 6px
@@ -149,10 +164,12 @@ Window {
                 visible: serverDecorated && !fullscreen
                 anchors.fill: parent
                 radius: maximized ? 0 : outputWindow.appWindowRadius
-                color: FinnTheme.withAlpha(FinnTheme.bone, 0.92)
-                borderColor: FinnTheme.hair
+                color: FinnTheme.withAlpha(FinnTheme.bone, focused ? 0.92 : 0.86)
+                borderColor: focused
+                    ? (FinnTheme.dark ? "#24FFFFFF" : "#18000000")
+                    : FinnTheme.hairSoft
                 borderWidth: 0.75 * outputWindow.uiScale
-                specularRim: !maximized
+                specularRim: !maximized && focused
                 shadow: false
             }
 
@@ -164,15 +181,17 @@ Window {
                 height: outputWindow.ssdBarHeight
                 z: 4
 
-                // Opaque native FinnOS headerbar fill so cropped legacy client captions
-                // (e.g. Win32 Wine titlebars) never bleed through.
+                // Translucent frosted FinnOS headerbar fill (kept opaque when topCropPx > 0
+                // so cropped legacy Win32 captions never bleed through).
                 FinnSquircle {
                     anchors.fill: parent
                     topLeftRadius: maximized ? 0 : outputWindow.appWindowRadius
                     topRightRadius: maximized ? 0 : outputWindow.appWindowRadius
                     bottomLeftRadius: 0
                     bottomRightRadius: 0
-                    color: FinnTheme.bone
+                    color: topCropPx > 0
+                        ? FinnTheme.bone
+                        : FinnTheme.withAlpha(FinnTheme.bone, focused ? (FinnTheme.dark ? 0.84 : 0.86) : (FinnTheme.dark ? 0.76 : 0.80))
                     borderWidth: 0
                     specularRim: false
                     shadow: false
@@ -180,8 +199,24 @@ Window {
 
                 MouseArea {
                     anchors.fill: parent
-                    onPressed: FinnComp.startWindowMove(windowId)
-                    onDoubleClicked: FinnComp.toggleMaximize(windowId)
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    onPressed: function(mouse) {
+                        if (mouse.button === Qt.RightButton) {
+                            ssdTitleMenu.openAt(mouse.x, mouse.y, [
+                                { id: "minimize", label: qsTranslate("FinnOS", "Minimize") },
+                                { id: "maximize", label: model.maximized ? qsTranslate("FinnOS", "Restore") : qsTranslate("FinnOS", "Maximize") },
+                                { separator: true },
+                                { id: "close", label: qsTranslate("FinnOS", "Close"), danger: true }
+                            ])
+                            return
+                        }
+                        FinnComp.startWindowMove(windowId)
+                    }
+                    onDoubleClicked: function(mouse) {
+                        if (mouse.button === Qt.LeftButton) {
+                            FinnComp.toggleMaximize(windowId)
+                        }
+                    }
                 }
 
                 Text {
@@ -191,7 +226,7 @@ Window {
                     anchors.rightMargin: Math.round(10 * outputWindow.uiScale)
                     anchors.verticalCenter: parent.verticalCenter
                     text: title
-                    color: FinnTheme.ink
+                    color: focused ? FinnTheme.ink : FinnTheme.dim
                     font.family: FinnTheme.fontFamily
                     font.pixelSize: Math.round(13 * outputWindow.uiScale)
                     font.weight: Font.Medium
@@ -205,6 +240,7 @@ Window {
                     anchors.verticalCenter: parent.verticalCenter
                     width: Math.round(88 * outputWindow.uiScale)
                     height: Math.round(28 * outputWindow.uiScale)
+                    opacity: focused ? 1.0 : 0.74
 
                     FinnWindowControls {
                         anchors.centerIn: parent
@@ -220,8 +256,18 @@ Window {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
-                    height: 1
+                    height: Math.max(1, Math.round(outputWindow.uiScale))
                     color: FinnTheme.hairSoft
+                }
+            }
+
+            FinnContextMenu {
+                id: ssdTitleMenu
+                z: 30
+                onTriggered: function(itemId) {
+                    if (itemId === "minimize") FinnComp.minimizeWindow(windowId)
+                    else if (itemId === "maximize") FinnComp.toggleMaximize(windowId)
+                    else if (itemId === "close") FinnComp.closeWindow(windowId)
                 }
             }
 
@@ -297,9 +343,11 @@ Window {
                 z: 6
                 radius: outputWindow.appWindowRadius
                 color: "transparent"
-                borderColor: FinnTheme.hair
+                borderColor: focused
+                    ? (FinnTheme.dark ? "#24FFFFFF" : "#18000000")
+                    : FinnTheme.hairSoft
                 borderWidth: 0.75 * outputWindow.uiScale
-                specularRim: true
+                specularRim: focused
                 shadow: false
             }
 

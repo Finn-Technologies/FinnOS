@@ -262,11 +262,20 @@ void SettingsController::probeHardwareStatic() {
     mem_primary_ = format_bytes_gb(mem_bytes);
     mem_suffix_ = QCoreApplication::translate("FinnOS", "Unified Memory");
 
-    // Storage probe
+    // Storage probe (combine / and separate /data volume on A/B installs so
+    // total usable system storage is reported accurately).
     const QStorageInfo root_storage = QStorageInfo::root();
     if (root_storage.isValid() && root_storage.bytesTotal() > 0) {
-        disk_primary_ = format_bytes_gb(root_storage.bytesTotal());
-        disk_suffix_ = QCoreApplication::translate("FinnOS", "%1 available").arg(format_bytes_gb(root_storage.bytesAvailable()));
+        qint64 total_bytes = root_storage.bytesTotal();
+        qint64 avail_bytes = root_storage.bytesAvailable();
+        const QStorageInfo data_storage(QStringLiteral("/data"));
+        if (data_storage.isValid() && data_storage.bytesTotal() > 0 &&
+            data_storage.device() != root_storage.device()) {
+            total_bytes += data_storage.bytesTotal();
+            avail_bytes += data_storage.bytesAvailable();
+        }
+        disk_primary_ = format_bytes_gb(total_bytes);
+        disk_suffix_ = QCoreApplication::translate("FinnOS", "%1 available").arg(format_bytes_gb(avail_bytes));
     } else {
         disk_primary_ = QCoreApplication::translate("FinnOS", "Unavailable");
         disk_suffix_ = QCoreApplication::translate("FinnOS", "No root volume");
@@ -1046,21 +1055,33 @@ void SettingsController::probeDisplayModes() {
         }
     }
 
-    for (const auto& mode : probe.modes) {
-        if (probe.edid_present && !mode.edid_reported) continue;
-        if (native_aspect > 0.0 && mode.width > 0 && mode.height > 0) {
-            const double aspect = static_cast<double>(mode.width) / static_cast<double>(mode.height);
-            if (std::abs(aspect - native_aspect) / native_aspect > 0.035) continue;
+    auto collectModes = [&](bool require_edid, bool require_native_aspect) {
+        for (const auto& mode : probe.modes) {
+            if (require_edid && probe.edid_present && !mode.edid_reported) continue;
+            if (require_native_aspect && native_aspect > 0.0 && mode.width > 0 && mode.height > 0) {
+                const double aspect = static_cast<double>(mode.width) / static_cast<double>(mode.height);
+                if (std::abs(aspect - native_aspect) / native_aspect > 0.035) continue;
+            }
+            const QString res =
+                QStringLiteral("%1x%2").arg(mode.width).arg(mode.height);
+            if (!available_resolutions_.contains(res)) available_resolutions_.append(res);
+            if (mode.refresh_mhz > 0) {
+                QList<int>& rates = resolution_refresh_rates_[res];
+                if (!rates.contains(mode.refresh_mhz)) rates.append(mode.refresh_mhz);
+                std::sort(rates.begin(), rates.end());
+            }
+            if (mode.native && native_resolution_.isEmpty()) native_resolution_ = res;
         }
-        const QString res =
-            QStringLiteral("%1x%2").arg(mode.width).arg(mode.height);
-        if (!available_resolutions_.contains(res)) available_resolutions_.append(res);
-        if (mode.refresh_mhz > 0) {
-            QList<int>& rates = resolution_refresh_rates_[res];
-            if (!rates.contains(mode.refresh_mhz)) rates.append(mode.refresh_mhz);
-            std::sort(rates.begin(), rates.end());
-        }
-        if (mode.native && native_resolution_.isEmpty()) native_resolution_ = res;
+    };
+
+    collectModes(true, true);
+    // On virtual GPUs whose EDID lists only a single detailed timing, fall back
+    // to kernel-advertised DRM modes so the resolution picker is not stuck on one choice.
+    if (available_resolutions_.size() <= 1 && probe.modes.size() > 1) {
+        collectModes(false, true);
+    }
+    if (available_resolutions_.size() <= 1 && probe.modes.size() > 1) {
+        collectModes(false, false);
     }
 
     current_resolution_.clear();

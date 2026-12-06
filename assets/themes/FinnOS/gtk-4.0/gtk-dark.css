@@ -1,10 +1,10 @@
 /* FinnOS GTK4 & libadwaita Dark Theme — rebuilt & synced 1:1 with ui/_tokens.fui */
 
-@define-color accent_color #0A84FF;
-@define-color accent_bg_color #0A84FF;
+@define-color accent_color #0066DB;
+@define-color accent_bg_color #0066DB;
 @define-color accent_fg_color #FFFFFF;
-@define-color destructive_color #F87171;
-@define-color destructive_bg_color #F87171;
+@define-color destructive_color #E03E42;
+@define-color destructive_bg_color #E03E42;
 @define-color destructive_fg_color #FFFFFF;
 @define-color success_color #22C55E;
 @define-color success_bg_color #22C55E;
@@ -12,18 +12,18 @@
 @define-color warning_color #F59E0B;
 @define-color warning_bg_color #F59E0B;
 @define-color warning_fg_color #FFFFFF;
-@define-color error_color #F87171;
-@define-color error_bg_color #F87171;
+@define-color error_color #E03E42;
+@define-color error_bg_color #E03E42;
 @define-color error_fg_color #FFFFFF;
 
 @define-color window_bg_color #0B0D12;
 @define-color window_fg_color #F5F7FA;
 @define-color view_bg_color #171B24;
 @define-color view_fg_color #F5F7FA;
-@define-color headerbar_bg_color #0B0D12;
+@define-color headerbar_bg_color rgba(11, 13, 18, 0.88);
 @define-color headerbar_fg_color #F5F7FA;
 @define-color headerbar_border_color rgba(255, 255, 255, 0.13);
-@define-color headerbar_backdrop_color #0B0D12;
+@define-color headerbar_backdrop_color rgba(11, 13, 18, 0.92);
 @define-color headerbar_shade_color rgba(0, 0, 0, 0.35);
 @define-color card_bg_color #171B24;
 @define-color card_fg_color #F5F7FA;

@@ -357,6 +357,7 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
 
         wayland_compositor_ = new QWaylandQuickCompositor(this);
         wayland_compositor_->setSocketName(sock_info.fileName().toUtf8());
+        wayland_compositor_->setRetainedSelectionEnabled(true);
 
         xdg_shell_ = new QWaylandXdgShell(wayland_compositor_);
         xdg_decoration_ = new QWaylandXdgDecorationManagerV1();
@@ -487,16 +488,20 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                                             // Keep fullscreen shell overlay fullscreen
                                             return;
                                         }
+                                        const int ssd_extra_h = (w->server_decorated && !w->fullscreen)
+                                            ? std::max(0, static_cast<int>(std::lround(36.0 * ui_scale_)) - w->top_crop_px)
+                                            : 0;
+                                        const int total_h = sz.height() + ssd_extra_h;
                                         if (!w->initial_size_committed) {
                                             w->initial_size_committed = true;
                                             if (!w->maximized &&
                                                 (w->target_geometry.width != sz.width() ||
-                                                 w->target_geometry.height != sz.height())) {
+                                                 w->target_geometry.height != total_h)) {
                                                 const auto ua = workspace_.primary_output().usable_area;
                                                 const int cx = ua.x + std::max(0, (ua.width - sz.width()) / 2);
-                                                const int cy = ua.y + std::max(0, (ua.height - sz.height()) / 2);
+                                                const int cy = ua.y + std::max(0, (ua.height - total_h) / 2);
                                                 workspace_.move_window(wid, cx, cy, false);
-                                                workspace_.resize_window(wid, sz.width(), sz.height(), false);
+                                                workspace_.resize_window(wid, sz.width(), total_h, false);
                                                 window_model_->syncWindowRoles();
                                                 writeWindowStateFile();
                                                 scheduleBackdropRefresh(wid);
@@ -508,8 +513,8 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                                         if (!w->maximized && grab_.window_id != wid &&
                                             w->spring_w.settled() && w->spring_h.settled() &&
                                             (w->target_geometry.width != sz.width() ||
-                                             w->target_geometry.height != sz.height())) {
-                                            workspace_.resize_window(wid, sz.width(), sz.height(), false);
+                                             w->target_geometry.height != total_h)) {
+                                            workspace_.resize_window(wid, sz.width(), total_h, false);
                                             window_model_->syncWindowRoles();
                                             writeWindowStateFile();
                                             scheduleBackdropRefresh(wid);
@@ -832,8 +837,14 @@ void CompositorServer::attachOutputWindow(QQuickWindow* window) {
         emit cursorPositionChanged();
     }
     if (QScreen* screen = output_window_->screen()) {
-        connect(screen, &QScreen::geometryChanged, this, [this]() {
-            if (output_window_) setOutputSize(output_window_->width(), output_window_->height());
+        connect(screen, &QScreen::geometryChanged, this, [this](const QRect& geom) {
+            if (!output_window_) return;
+            const int w = geom.width() > 0 ? geom.width() : output_window_->width();
+            const int h = geom.height() > 0 ? geom.height() : output_window_->height();
+            if (w > 0 && h > 0) {
+                output_window_->resize(w, h);
+                setOutputSize(w, h);
+            }
         });
         connect(screen, &QScreen::refreshRateChanged, this, [this]() {
             if (output_window_) setOutputSize(output_window_->width(), output_window_->height());
@@ -1326,10 +1337,7 @@ void CompositorServer::sendToplevelConfigure(std::uint64_t wid, bool resizing) {
     if (w->maximized) st.append(QWaylandXdgToplevel::MaximizedState);
     if (w->fullscreen) st.append(QWaylandXdgToplevel::FullscreenState);
     if (resizing) st.append(QWaylandXdgToplevel::ResizingState);
-    const int ssd_h = (!workspace_.outputs().empty() &&
-                       workspace_.outputs().front().scale >= 2.0)
-                          ? 72
-                          : 36;
+    const int ssd_h = std::max(0, static_cast<int>(std::lround(36.0 * ui_scale_)) - w->top_crop_px);
     const int content_h = (w->server_decorated && !w->fullscreen)
                               ? std::max(120, w->target_geometry.height - ssd_h)
                               : w->target_geometry.height;
@@ -1395,8 +1403,9 @@ void CompositorServer::updateResizeHoverCursor(double px, double py) {
         const int z = w.z_index(static_cast<int>(i) + (w.focused ? 500 : 0));
         if (z > best_z) {
             best_z = z;
-            hit_edges = w.maximized ? static_cast<std::uint8_t>(ResizeEdgeNone)
-                                    : hit_test_window_edges(g, ix, iy);
+            hit_edges = (w.maximized || !w.server_decorated)
+                            ? static_cast<std::uint8_t>(ResizeEdgeNone)
+                            : hit_test_window_edges(g, ix, iy);
         }
     }
     if (hit_edges != ResizeEdgeNone) {
@@ -1822,8 +1831,8 @@ bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
             // hit-target behind it runs, so the raise is decided here, on the
             // output window, from the committed window geometry.
             if (event->type() == QEvent::MouseButtonPress &&
-                me->button() == Qt::LeftButton && !session_locked_ &&
-                !workspace_.overview_active()) {
+                (me->button() == Qt::LeftButton || me->button() == Qt::RightButton) &&
+                !session_locked_ && !workspace_.overview_active()) {
                 const int ix = static_cast<int>(std::lround(pos.x()));
                 const int iy = static_cast<int>(std::lround(pos.y()));
                 const std::uint64_t hit_wid = hitTestWindowAt(ix, iy);
@@ -1836,14 +1845,18 @@ bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
                     }
                     syncKeyboardFocus();
                     // Allow edge/corner resize on SSD windows directly from the compositor.
-                    if (const auto* w = workspace_.find_window(hit_wid);
-                        w && w->server_decorated && !w->maximized && !w->fullscreen) {
-                        const std::uint8_t edges = hit_test_window_edges(w->target_geometry, ix, iy);
-                        if (edges != ResizeEdgeNone) {
-                            startWindowResize(hit_wid, edges);
-                            return true;
+                    if (me->button() == Qt::LeftButton) {
+                        if (const auto* w = workspace_.find_window(hit_wid);
+                            w && w->server_decorated && !w->maximized && !w->fullscreen) {
+                            const std::uint8_t edges = hit_test_window_edges(w->target_geometry, ix, iy);
+                            if (edges != ResizeEdgeNone) {
+                                startWindowResize(hit_wid, edges);
+                                return true;
+                            }
                         }
                     }
+                } else if (me->button() == Qt::RightButton) {
+                    writeShellActionFile(QStringLiteral("context-menu\t%1\t%2").arg(ix).arg(iy));
                 }
             }
         } else if (event->type() == QEvent::HoverMove) {

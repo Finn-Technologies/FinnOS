@@ -15,9 +15,16 @@
 int main(int argc, char** argv) {
     // Wire persisted KMS display mode (resolution + refresh rate) written by
     // finn-display into Qt's eglfs_kms backend before QGuiApplication starts.
-    if (qEnvironmentVariableIsEmpty("QT_QPA_EGLFS_KMS_CONFIG") &&
-        QFileInfo::exists(QStringLiteral("/etc/finn/kms.json"))) {
-        qputenv("QT_QPA_EGLFS_KMS_CONFIG", "/etc/finn/kms.json");
+    if (QFileInfo::exists(QStringLiteral("/etc/finn/kms.json"))) {
+        if (qEnvironmentVariableIsEmpty("QT_QPA_EGLFS_KMS_CONFIG")) {
+            qputenv("QT_QPA_EGLFS_KMS_CONFIG", "/etc/finn/kms.json");
+        }
+        if (qEnvironmentVariableIsEmpty("QT_QPA_KMS_CONFIG")) {
+            qputenv("QT_QPA_KMS_CONFIG", "/etc/finn/kms.json");
+        }
+        if (qEnvironmentVariableIsEmpty("QT_QPA_EGLFS_ALWAYS_SET_MODE")) {
+            qputenv("QT_QPA_EGLFS_ALWAYS_SET_MODE", "1");
+        }
     }
     // Always disable Qt's built-in QPA cursor (both eglfs and linuxfb) so the
     // compositor-rendered Figma morphing pointer is the single cursor on screen.

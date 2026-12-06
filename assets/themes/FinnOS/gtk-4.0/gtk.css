@@ -1,19 +1,19 @@
 /* FinnOS GTK4 & libadwaita Light Theme — rebuilt & synced 1:1 with ui/_tokens.fui */
 
-@define-color accent_color #007BFF;
-@define-color accent_bg_color #007BFF;
+@define-color accent_color #0066DB;
+@define-color accent_bg_color #0066DB;
 @define-color accent_fg_color #FFFFFF;
-@define-color destructive_color #EF4444;
-@define-color destructive_bg_color #EF4444;
+@define-color destructive_color #DC2626;
+@define-color destructive_bg_color #DC2626;
 @define-color destructive_fg_color #FFFFFF;
-@define-color success_color #16A34A;
-@define-color success_bg_color #16A34A;
+@define-color success_color #15803D;
+@define-color success_bg_color #15803D;
 @define-color success_fg_color #FFFFFF;
-@define-color warning_color #D97706;
-@define-color warning_bg_color #D97706;
+@define-color warning_color #B45309;
+@define-color warning_bg_color #B45309;
 @define-color warning_fg_color #FFFFFF;
-@define-color error_color #EF4444;
-@define-color error_bg_color #EF4444;
+@define-color error_color #DC2626;
+@define-color error_bg_color #DC2626;
 @define-color error_fg_color #FFFFFF;
 
 @define-color window_bg_color #FBFBFD;

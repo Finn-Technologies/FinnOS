@@ -4,32 +4,32 @@
 @define-color theme_fg_color #0F141A;
 @define-color theme_base_color #FFFFFF;
 @define-color theme_text_color #0F141A;
-@define-color theme_selected_bg_color #007BFF;
+@define-color theme_selected_bg_color #0066DB;
 @define-color theme_selected_fg_color #FFFFFF;
 @define-color insensitive_bg_color #F2F4F8;
-@define-color insensitive_fg_color #868E9B;
+@define-color insensitive_fg_color #646D7A;
 @define-color insensitive_base_color #F4F6FA;
 @define-color theme_unfocused_bg_color #FBFBFD;
-@define-color theme_unfocused_fg_color #525866;
+@define-color theme_unfocused_fg_color #4B5260;
 @define-color theme_unfocused_base_color #FFFFFF;
-@define-color theme_unfocused_text_color #525866;
+@define-color theme_unfocused_text_color #4B5260;
 @define-color theme_unfocused_selected_bg_color #DCEBFF;
 @define-color theme_unfocused_selected_fg_color #0F141A;
 @define-color borders rgba(0, 0, 0, 0.08);
 @define-color unfocused_borders rgba(0, 0, 0, 0.05);
-@define-color warning_color #D97706;
-@define-color error_color #EF4444;
-@define-color success_color #16A34A;
+@define-color warning_color #B45309;
+@define-color error_color #DC2626;
+@define-color success_color #15803D;
 
 @define-color finn_bone #FBFBFD;
 @define-color finn_tile #FFFFFF;
 @define-color finn_canvas #F2F4F8;
 @define-color finn_input #F4F6FA;
 @define-color finn_ink #0F141A;
-@define-color finn_dim #525866;
-@define-color finn_mute #868E9B;
-@define-color finn_accent #007BFF;
-@define-color finn_accent_hover #006CE0;
+@define-color finn_dim #4B5260;
+@define-color finn_mute #646D7A;
+@define-color finn_accent #0066DB;
+@define-color finn_accent_hover #0057BD;
 @define-color finn_accent_soft #DCEBFF;
 @define-color finn_hair rgba(0, 0, 0, 0.08);
 @define-color finn_hair_soft rgba(0, 0, 0, 0.05);
@@ -145,24 +145,15 @@ headerbar .subtitle,
     padding: 0 8px;
 }
 
-headerbar box.right,
-.titlebar box.right {
-    background-color: @finn_tile;
-    border: 1px solid @finn_hair_soft;
-    border-radius: 6px;
-    padding: 3px 4px;
-    margin: 2px 0;
-}
-
 headerbar button.titlebutton,
 .titlebar button.titlebutton {
-    min-width: 20px;
-    min-height: 20px;
+    min-width: 24px;
+    min-height: 24px;
     padding: 2px;
-    margin: 0 3px;
-    border-radius: 4px;
-    border: none;
-    background-color: transparent;
+    margin: 0 2px;
+    border-radius: 6px;
+    border: 1px solid @finn_hair_soft;
+    background-color: @finn_tile;
     background-image: none;
     color: @finn_ink;
     box-shadow: none;

@@ -357,25 +357,25 @@ void sync_gtk_theme_config(bool dark, double scale) {
                      << "BackgroundNormal=251,251,253\n"
                      << "BackgroundAlternate=242,244,248\n"
                      << "ForegroundNormal=15,20,26\n"
-                     << "ForegroundInactive=82,88,102\n"
-                     << "DecorationFocus=0,123,255\n"
-                     << "DecorationHover=0,123,255\n"
+                     << "ForegroundInactive=75,82,96\n"
+                     << "DecorationFocus=0,102,219\n"
+                     << "DecorationHover=0,102,219\n"
                      << "[Colors:View]\n"
                      << "BackgroundNormal=255,255,255\n"
                      << "BackgroundAlternate=244,246,250\n"
                      << "ForegroundNormal=15,20,26\n"
-                     << "ForegroundInactive=82,88,102\n"
-                     << "DecorationFocus=0,123,255\n"
-                     << "DecorationHover=0,123,255\n"
+                     << "ForegroundInactive=75,82,96\n"
+                     << "DecorationFocus=0,102,219\n"
+                     << "DecorationHover=0,102,219\n"
                      << "[Colors:Button]\n"
                      << "BackgroundNormal=255,255,255\n"
                      << "BackgroundAlternate=244,246,250\n"
                      << "ForegroundNormal=15,20,26\n"
-                     << "ForegroundInactive=134,142,155\n"
-                     << "DecorationFocus=0,123,255\n"
-                     << "DecorationHover=0,123,255\n"
+                     << "ForegroundInactive=100,109,122\n"
+                     << "DecorationFocus=0,102,219\n"
+                     << "DecorationHover=0,102,219\n"
                      << "[Colors:Selection]\n"
-                     << "BackgroundNormal=0,123,255\n"
+                     << "BackgroundNormal=0,102,219\n"
                      << "ForegroundNormal=255,255,255\n"
                      << "[Colors:Header]\n"
                      << "BackgroundNormal=251,251,253\n"
@@ -398,24 +398,24 @@ void sync_gtk_theme_config(bool dark, double scale) {
                      << "BackgroundAlternate=14,17,23\n"
                      << "ForegroundNormal=245,247,250\n"
                      << "ForegroundInactive=180,188,203\n"
-                     << "DecorationFocus=10,132,255\n"
-                     << "DecorationHover=10,132,255\n"
+                     << "DecorationFocus=0,102,219\n"
+                     << "DecorationHover=0,102,219\n"
                      << "[Colors:View]\n"
                      << "BackgroundNormal=23,27,36\n"
                      << "BackgroundAlternate=28,33,45\n"
                      << "ForegroundNormal=245,247,250\n"
                      << "ForegroundInactive=180,188,203\n"
-                     << "DecorationFocus=10,132,255\n"
-                     << "DecorationHover=10,132,255\n"
+                     << "DecorationFocus=0,102,219\n"
+                     << "DecorationHover=0,102,219\n"
                      << "[Colors:Button]\n"
                      << "BackgroundNormal=23,27,36\n"
                      << "BackgroundAlternate=28,33,45\n"
                      << "ForegroundNormal=245,247,250\n"
                      << "ForegroundInactive=148,157,174\n"
-                     << "DecorationFocus=10,132,255\n"
-                     << "DecorationHover=10,132,255\n"
+                     << "DecorationFocus=0,102,219\n"
+                     << "DecorationHover=0,102,219\n"
                      << "[Colors:Selection]\n"
-                     << "BackgroundNormal=10,132,255\n"
+                     << "BackgroundNormal=0,102,219\n"
                      << "ForegroundNormal=255,255,255\n"
                      << "[Colors:Header]\n"
                      << "BackgroundNormal=11,13,18\n"
@@ -441,14 +441,14 @@ void sync_gtk_theme_config(bool dark, double scale) {
             const char* canvas  = dark ? "#0E1117" : "#F2F4F8";
             const char* input   = dark ? "#1C212D" : "#F4F6FA";
             const char* ink     = dark ? "#F5F7FA" : "#0F141A";
-            const char* dim     = dark ? "#B4BCCB" : "#525866";
-            const char* mute    = dark ? "#949DAE" : "#868E9B";
-            const char* accent  = dark ? "#0A84FF" : "#007BFF";
-            const char* accentH = dark ? "#2291FF" : "#006CE0";
+            const char* dim     = dark ? "#B4BCCB" : "#4B5260";
+            const char* mute    = dark ? "#949DAE" : "#646D7A";
+            const char* accent  = "#0066DB";
+            const char* accentH = dark ? "#1A7AE8" : "#0057BD";
             const char* hair    = dark ? "rgba(255, 255, 255, 0.13)" : "rgba(0, 0, 0, 0.09)";
             const char* hairS   = dark ? "rgba(255, 255, 255, 0.08)" : "rgba(0, 0, 0, 0.06)";
             const char* hover   = dark ? "rgba(255, 255, 255, 0.08)" : "rgba(0, 0, 0, 0.05)";
-            const char* selBg   = dark ? "rgba(10, 132, 255, 0.22)"  : "rgba(0, 123, 255, 0.12)";
+            const char* selBg   = dark ? "rgba(0, 102, 219, 0.24)"   : "rgba(0, 102, 219, 0.12)";
             const char* scroll  = dark ? "rgba(245, 247, 250, 0.24)" : "rgba(15, 20, 26, 0.22)";
             qout << "/* FinnOS Unified Qt Stylesheet — synced with ui/_tokens.fui */\n"
                  << "QWidget {\n"

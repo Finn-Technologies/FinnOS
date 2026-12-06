@@ -276,15 +276,64 @@ void FinnStyle::drawPrimitive(PrimitiveElement pe, const QStyleOption* opt,
             p->setBrush(bg);
             p->setPen(border == Qt::transparent ? Qt::NoPen
                                                 : QPen(border, 1.0));
-            p->drawRoundedRect(r, finn::ui::kRadiusMd, finn::ui::kRadiusMd);
+            p->drawRoundedRect(r, finn::ui::kRadiusSm, finn::ui::kRadiusSm);
             if (focused) {
                 p->setBrush(Qt::NoBrush);
                 const QColor ring = (primary || danger) ? t.fill : t.accent;
                 p->setPen(QPen(ring, 1.5));
                 p->drawRoundedRect(r.adjusted(1.5, 1.5, -1.5, -1.5),
-                                   std::max(1.0, finn::ui::kRadiusMd - 1.0),
-                                   std::max(1.0, finn::ui::kRadiusMd - 1.0));
+                                   std::max(1.0, finn::ui::kRadiusSm - 1.0),
+                                   std::max(1.0, finn::ui::kRadiusSm - 1.0));
             }
+            p->restore();
+            return;
+        }
+
+        case PE_PanelButtonTool: {
+            const bool checked = opt->state & State_On;
+            const QRectF r = hairline_rect(opt->rect);
+            QColor bg = Qt::transparent;
+            QColor border = Qt::transparent;
+            if (enabled) {
+                if (sunken) {
+                    bg = t.dark ? t.surface_input.lighter(125) : t.surface_pressed;
+                } else if (checked) {
+                    bg = t.tile_on;
+                    border = t.hair;
+                } else if (hovered) {
+                    bg = t.dark ? t.surface_input.lighter(112) : t.surface_hover;
+                }
+            }
+            if (bg != Qt::transparent || border != Qt::transparent) {
+                p->setBrush(bg);
+                p->setPen(border == Qt::transparent ? Qt::NoPen : QPen(border, 1.0));
+                p->drawRoundedRect(r, finn::ui::kRadiusSm, finn::ui::kRadiusSm);
+            }
+            p->restore();
+            return;
+        }
+
+        case PE_PanelToolBar: {
+            p->fillRect(opt->rect, t.bone);
+            p->setPen(QPen(t.hair, 1.0));
+            p->drawLine(opt->rect.bottomLeft(), opt->rect.bottomRight());
+            p->restore();
+            return;
+        }
+
+        case PE_PanelStatusBar: {
+            p->fillRect(opt->rect, t.bone);
+            p->setPen(QPen(t.hair, 1.0));
+            p->drawLine(opt->rect.topLeft(), opt->rect.topRight());
+            p->restore();
+            return;
+        }
+
+        case PE_FrameTabWidget: {
+            const QRectF r = hairline_rect(opt->rect);
+            p->setBrush(t.tile);
+            p->setPen(QPen(t.hair, 1.0));
+            p->drawRoundedRect(r, finn::ui::kRadiusMd, finn::ui::kRadiusMd);
             p->restore();
             return;
         }
@@ -293,7 +342,7 @@ void FinnStyle::drawPrimitive(PrimitiveElement pe, const QStyleOption* opt,
             const QRectF r = hairline_rect(opt->rect);
             p->setBrush(enabled ? t.surface_input : t.surface_canvas);
             p->setPen(QPen(focused ? t.accent : t.hair, focused ? 1.5 : 1.0));
-            p->drawRoundedRect(r, finn::ui::kRadiusMd, finn::ui::kRadiusMd);
+            p->drawRoundedRect(r, finn::ui::kRadiusSm, finn::ui::kRadiusSm);
             p->restore();
             return;
         }
