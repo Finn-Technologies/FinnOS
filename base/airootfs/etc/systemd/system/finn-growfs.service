@@ -1,0 +1,14 @@
+[Unit]
+Description=FinnOS Root and Data Filesystem Auto-Grow
+DefaultDependencies=no
+After=local-fs.target
+Before=finn-comp.service
+ConditionPathExists=/usr/local/libexec/finn-growfs
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/finn-growfs
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

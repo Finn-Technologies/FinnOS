@@ -156,6 +156,7 @@ rsh "$HOST" "cd $REMOTE && \
              $SUDO install -Dm644 base/finn-shell.service /etc/systemd/system/finn-shell.service && \
              $SUDO install -Dm644 base/finn-wallpaper.service /etc/systemd/system/finn-wallpaper.service && \
              $SUDO install -Dm644 base/finn-failure.service /etc/systemd/system/finn-failure.service && \
+             $SUDO install -Dm644 base/finn-growfs.service /etc/systemd/system/finn-growfs.service && \
              $SUDO install -Dm644 base/finn-tmpfiles.conf /usr/lib/tmpfiles.d/finn.conf && \
              $SUDO install -Dm644 base/airootfs/etc/polkit-1/rules.d/50-finn-power.rules /etc/polkit-1/rules.d/50-finn-power.rules && \
              $SUDO install -Dm644 base/airootfs/etc/udev/rules.d/90-finn-backlight.rules /etc/udev/rules.d/90-finn-backlight.rules && \

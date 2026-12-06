@@ -1,0 +1,69 @@
+#!/bin/sh
+# finn-growfs — safely expand the root (and /data) partition and ext4 filesystem
+# when the underlying virtual/physical disk is larger than the partition table or
+# when an ext4 slot image is smaller than its partition.
+set -eu
+
+grow_mount() {
+    mnt="$1"
+    dev="$(findmnt -n -o SOURCE "$mnt" 2>/dev/null || true)"
+    fstype="$(findmnt -n -o FSTYPE "$mnt" 2>/dev/null || true)"
+    [ -n "$dev" ] || return 0
+    [ "$fstype" = "ext4" ] || return 0
+    [ -b "$dev" ] || return 0
+
+    real_dev="$(readlink -f "$dev" 2>/dev/null || printf '%s' "$dev")"
+    part_base="$(basename "$real_dev")"
+    pkname="$(lsblk -no PKNAME "$real_dev" 2>/dev/null | head -n1 | tr -d '[:space:]')"
+    pnum=""
+    if [ -r "/sys/class/block/$part_base/partition" ]; then
+        pnum="$(cat "/sys/class/block/$part_base/partition" 2>/dev/null | tr -d '[:space:]')"
+    fi
+
+    # Only grow the partition itself when it is the last partition on the disk
+    # and there is at least 64 MiB of unallocated space at the end of the disk.
+    if [ -n "$pkname" ] && [ -n "$pnum" ] && [ -b "/dev/$pkname" ]; then
+        disk_sectors="$(cat "/sys/class/block/$pkname/size" 2>/dev/null || echo 0)"
+        part_start="$(cat "/sys/class/block/$part_base/start" 2>/dev/null || echo 0)"
+        part_size="$(cat "/sys/class/block/$part_base/size" 2>/dev/null || echo 0)"
+        part_end=$((part_start + part_size))
+
+        # Check whether any sibling partition starts after this partition.
+        is_last=1
+        for sibling in "/sys/class/block/$pkname"/*/start; do
+            [ -r "$sibling" ] || continue
+            sib_start="$(cat "$sibling" 2>/dev/null || echo 0)"
+            if [ "$sib_start" -gt "$part_start" ]; then
+                is_last=0
+                break
+            fi
+        done
+
+        # 131072 sectors = 64 MiB (512-byte sectors)
+        if [ "$is_last" = 1 ] && [ "$disk_sectors" -gt $((part_end + 131072)) ]; then
+            if command -v sgdisk >/dev/null 2>&1; then
+                sgdisk -e "/dev/$pkname" >/dev/null 2>&1 || true
+            fi
+            if command -v sfdisk >/dev/null 2>&1; then
+                printf ', +\n' | sfdisk --no-reread -N "$pnum" --force "/dev/$pkname" >/dev/null 2>&1 || true
+            elif command -v parted >/dev/null 2>&1; then
+                parted -s -f "/dev/$pkname" resizepart "$pnum" 100% >/dev/null 2>&1 || true
+            fi
+            if command -v partx >/dev/null 2>&1; then
+                partx -u "/dev/$pkname" >/dev/null 2>&1 || true
+            elif command -v partprobe >/dev/null 2>&1; then
+                partprobe "/dev/$pkname" >/dev/null 2>&1 || true
+            fi
+        fi
+    fi
+
+    # Online ext4 expansion is a fast no-op when the filesystem already fills its partition.
+    if command -v resize2fs >/dev/null 2>&1; then
+        resize2fs "$real_dev" >/dev/null 2>&1 || true
+    fi
+}
+
+grow_mount /
+if mountpoint -q /data 2>/dev/null; then
+    grow_mount /data
+fi

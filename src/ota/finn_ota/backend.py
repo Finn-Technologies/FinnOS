@@ -123,6 +123,23 @@ def _write_slot_image(target_dev: str, image_path: str) -> None:
         dst.flush()
         os.fsync(dst.fileno())
 
+    # Expand the ext4 filesystem to fill the slot partition so `/` is not
+    # permanently capped at the compact OTA slot image size (~6.8 GiB).
+    if shutil.which("resize2fs"):
+        if shutil.which("e2fsck"):
+            subprocess.run(
+                ["e2fsck", "-fy", target_dev],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+        subprocess.run(
+            ["resize2fs", target_dev],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+
 
 class BootBackend(abc.ABC):
     name: str = "base"

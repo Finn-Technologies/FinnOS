@@ -285,6 +285,7 @@ if [ "$REPAIR_ONLY" != 1 ]; then
     get /etc/systemd/system/finn-update-check.service base/finn-update-check.service
     get /etc/systemd/system/finn-update-check.timer base/finn-update-check.timer
     get /etc/systemd/system/finn-boot-health.service base/finn-boot-health.service
+    get /etc/systemd/system/finn-growfs.service base/finn-growfs.service
     get /usr/share/finn/ota/grub-ab.cfg ota/grub-ab.cfg
     # The OTA trust anchor. finn-update-check.service is disabled by its own
     # ConditionPathExists=/etc/finn/ota/pubkey.pem, so without this file the
@@ -367,6 +368,7 @@ if [ "$REPAIR_ONLY" != 1 ]; then
         fi
         if [ -x /usr/local/bin/finn-update ]; then
             systemctl enable finn-update-check.timer finn-boot-health.service 2>/dev/null || true
+            [ -x /usr/local/libexec/finn-growfs ] && systemctl enable finn-growfs.service 2>/dev/null || true
         fi
         systemctl set-default graphical.target
         for unit in finn-comp finn-session finn-shell finn-wallpaper; do

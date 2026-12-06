@@ -200,6 +200,7 @@ install -Dm644 "$HERE/finn-recovery.service" /etc/systemd/system/finn-recovery.s
 install -Dm644 "$HERE/finn-update-check.service" /etc/systemd/system/finn-update-check.service
 install -Dm644 "$HERE/finn-update-check.timer" /etc/systemd/system/finn-update-check.timer
 install -Dm644 "$HERE/finn-boot-health.service" /etc/systemd/system/finn-boot-health.service
+install -Dm644 "$HERE/finn-growfs.service" /etc/systemd/system/finn-growfs.service
 install -Dm644 "$HERE/finn-tmpfiles.conf"   /usr/lib/tmpfiles.d/finn.conf
 if [ -f "$HERE/airootfs/etc/polkit-1/rules.d/50-finn-power.rules" ]; then
     install -Dm644 "$HERE/airootfs/etc/polkit-1/rules.d/50-finn-power.rules" \
@@ -261,6 +262,9 @@ if [ -z "$missing" ]; then
     fi
     if [ -x /usr/local/bin/recovery-mode ]; then
         systemctl enable finn-recovery.service 2>/dev/null || true
+    fi
+    if [ -x /usr/local/libexec/finn-growfs ]; then
+        systemctl enable finn-growfs.service 2>/dev/null || true
     fi
     systemctl set-default graphical.target
     echo "session enabled: finn-comp on tty1, finn-session and finn-shell behind it"

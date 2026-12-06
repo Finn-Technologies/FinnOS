@@ -357,6 +357,7 @@ EOF
               "finn-update-check.service:etc/systemd/system/finn-update-check.service" \
               "finn-update-check.timer:etc/systemd/system/finn-update-check.timer" \
               "finn-boot-health.service:etc/systemd/system/finn-boot-health.service" \
+              "finn-growfs.service:etc/systemd/system/finn-growfs.service" \
               "finn-tmpfiles.conf:usr/lib/tmpfiles.d/finn.conf"; do
     local src="$HERE/${pair%%:*}" dst="$HERE/airootfs/${pair##*:}"
     [ -f "$src" ] || { problem "missing $src"; continue; }

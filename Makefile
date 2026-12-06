@@ -153,6 +153,8 @@ install: all
 		[ -f src/boot/finn-bootx64.efi ] && install -m644 src/boot/finn-bootx64.efi $(DESTDIR)/usr/share/finn/boot/finn-bootx64.efi || true; \
 		[ -f src/boot/finn-bootaa64.efi ] && install -m644 src/boot/finn-bootaa64.efi $(DESTDIR)/usr/share/finn/boot/finn-bootaa64.efi || true; \
 	fi
+	install -d $(DESTDIR)$(PREFIX)/libexec
+	install -m755 tools/finn-growfs $(DESTDIR)$(PREFIX)/libexec/finn-growfs
 	install -d $(DESTDIR)/usr/lib/systemd/system
 	install -m644 base/finn-update-check.service \
 		$(DESTDIR)/usr/lib/systemd/system/finn-update-check.service
@@ -160,6 +162,8 @@ install: all
 		$(DESTDIR)/usr/lib/systemd/system/finn-update-check.timer
 	install -m644 base/finn-boot-health.service \
 		$(DESTDIR)/usr/lib/systemd/system/finn-boot-health.service
+	install -m644 base/finn-growfs.service \
+		$(DESTDIR)/usr/lib/systemd/system/finn-growfs.service
 	install -d $(DESTDIR)/usr/bin
 	ln -sf $(PREFIX)/bin/finn-display $(DESTDIR)/usr/bin/finn-display
 	ln -sf $(PREFIX)/bin/finn-guest-tools $(DESTDIR)/usr/bin/finn-guest-tools

@@ -6,7 +6,7 @@ PKGBUILDs that sit beneath the FinnOS session.
 
 - `packages.x86_64`, `packages.aarch64` — supported architecture package lists (`packages.x86` and `packages.arm` are compatibility symlinks only).
 - `pacman.conf`, `pacman.multilib.conf` — repository configuration (excluding `xorg-server`, `gtk2`, `gtk4`, `qt5-base`; `gtk3` is permitted for `xdg-desktop-portal-gtk`).
-- `finn-comp.service`, `finn-recovery.service`, `finn-session.service`, `finn-shell.service`, `finn-wallpaper.service`, `finn-failure.service`, `finn-boot-health.service`, `finn-update-check.service`, `finn-update-check.timer` — system and session units.
+- `finn-comp.service`, `finn-recovery.service`, `finn-session.service`, `finn-shell.service`, `finn-wallpaper.service`, `finn-failure.service`, `finn-boot-health.service`, `finn-growfs.service`, `finn-update-check.service`, `finn-update-check.timer` — system and session units.
 - `finn-tmpfiles.conf` — `/run/finn` and `/run/finn/state` (`0775 root:finn`).
 - `airootfs/` — the live installation medium's root, including the `finnos` Plymouth theme (`72×72` `mark.png`) that draws the boot mark from inside the initramfs and `etc/profile.d/homebrew.sh` for preinstalled Homebrew.
 - `installed/` — the branding (`issue`, `motd`) and partition-boot `mkinitcpio.conf` an installed machine gets.
@@ -35,4 +35,4 @@ sudo base/mkfinniso --arch x86_64
 
 ## The units are one file, twice
 
-`finn-comp.service`, `finn-recovery.service`, `finn-session.service`, `finn-shell.service`, `finn-wallpaper.service`, `finn-failure.service`, `finn-boot-health.service`, `finn-update-check.service`, `finn-update-check.timer`, and `finn-tmpfiles.conf` exist in `base/` and in `base/airootfs/`. They must remain identical; `base/mkfinniso --check` fails when they drift. `base/setup.sh` enables the session only after the required binaries exist and linger is enabled for `finn`.
+`finn-comp.service`, `finn-recovery.service`, `finn-session.service`, `finn-shell.service`, `finn-wallpaper.service`, `finn-failure.service`, `finn-boot-health.service`, `finn-growfs.service`, `finn-update-check.service`, `finn-update-check.timer`, and `finn-tmpfiles.conf` exist in `base/` and in `base/airootfs/`. They must remain identical; `base/mkfinniso --check` fails when they drift. `base/setup.sh` enables the session only after the required binaries exist and linger is enabled for `finn`.
