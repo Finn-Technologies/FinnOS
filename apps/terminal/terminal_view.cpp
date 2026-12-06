@@ -33,9 +33,10 @@ namespace finn::apps {
 FinnTerminalView::FinnTerminalView(QQuickItem* parent)
     : QQuickPaintedItem(parent) {
     setFlag(ItemHasContents, true);
-    setAcceptedMouseButtons(Qt::LeftButton);
+    setAcceptedMouseButtons(Qt::LeftButton | Qt::RightButton);
     setFocus(true);
     setActiveFocusOnTab(true);
+    setCursor(Qt::IBeamCursor);
 
 #ifdef __APPLE__
     font_ = QFont(QStringLiteral("Menlo"));
@@ -409,28 +410,12 @@ void FinnTerminalView::keyPressEvent(QKeyEvent* event) {
     // Konsole-style Ctrl+Shift+V paste & Ctrl+Shift+C copy
     if ((mods & Qt::ControlModifier) && (mods & Qt::ShiftModifier)) {
         if (k == Qt::Key_V) {
-            if (QClipboard* cb = QGuiApplication::clipboard()) {
-                const QString clip = cb->text();
-                if (!clip.isEmpty()) {
-                    scroll_offset_ = 0;
-                    writePty(clip.toUtf8());
-                }
-            }
+            pasteClipboard();
             event->accept();
             return;
         }
         if (k == Qt::Key_C) {
-            QString text;
-            for (const auto& row : grid_) {
-                QString line;
-                for (const auto& cell : row) line.append(cell.ch);
-                while (line.endsWith(QLatin1Char(' '))) line.chop(1);
-                if (!line.isEmpty()) {
-                    if (!text.isEmpty()) text.append(QLatin1Char('\n'));
-                    text.append(line);
-                }
-            }
-            if (QClipboard* cb = QGuiApplication::clipboard()) cb->setText(text);
+            copySelection();
             event->accept();
             return;
         }
@@ -462,8 +447,191 @@ void FinnTerminalView::keyPressEvent(QKeyEvent* event) {
     event->accept();
 }
 
+bool FinnTerminalView::hasSelection() const {
+    return sel_active_ && (sel_start_row_ != sel_end_row_ || sel_start_col_ != sel_end_col_);
+}
+
+void FinnTerminalView::cellAtPoint(const QPointF& pt, int& out_vrow, int& out_col) const {
+    const int pad_x = 12;
+    const int pad_y = 10;
+    const int r = std::clamp(static_cast<int>((pt.y() - pad_y) / std::max(1, cell_h_)), 0, rows_ - 1);
+    const int c = std::clamp(static_cast<int>((pt.x() - pad_x) / std::max(1, cell_w_)), 0, cols_ - 1);
+    const int sb_size = static_cast<int>(scrollback_.size());
+    out_vrow = std::max(0, sb_size - scroll_offset_ + r);
+    out_col = c;
+}
+
+void FinnTerminalView::normalizedSelection(int& r0, int& c0, int& r1, int& c1) const {
+    if (sel_start_row_ < sel_end_row_ ||
+        (sel_start_row_ == sel_end_row_ && sel_start_col_ <= sel_end_col_)) {
+        r0 = sel_start_row_;
+        c0 = sel_start_col_;
+        r1 = sel_end_row_;
+        c1 = sel_end_col_;
+    } else {
+        r0 = sel_end_row_;
+        c0 = sel_end_col_;
+        r1 = sel_start_row_;
+        c1 = sel_start_col_;
+    }
+}
+
+const QVector<FinnTerminalView::Cell>* FinnTerminalView::virtualRow(int vrow) const {
+    const int sb_size = static_cast<int>(scrollback_.size());
+    if (vrow >= 0 && vrow < sb_size) {
+        return &scrollback_[vrow];
+    }
+    const int g = vrow - sb_size;
+    if (g >= 0 && g < grid_.size()) {
+        return &grid_[g];
+    }
+    return nullptr;
+}
+
+QString FinnTerminalView::selectedText() const {
+    if (!hasSelection()) return {};
+    int r0 = 0, c0 = 0, r1 = 0, c1 = 0;
+    normalizedSelection(r0, c0, r1, c1);
+    QString out;
+    for (int r = r0; r <= r1; ++r) {
+        const auto* row = virtualRow(r);
+        if (!row) continue;
+        const int start_c = (r == r0) ? std::max(0, c0) : 0;
+        const int end_c = (r == r1) ? std::min(static_cast<int>(row->size()) - 1, c1)
+                                    : (static_cast<int>(row->size()) - 1);
+        QString line;
+        for (int c = start_c; c <= end_c; ++c) {
+            line.append((*row)[c].ch);
+        }
+        while (line.endsWith(QLatin1Char(' '))) line.chop(1);
+        if (r > r0) out.append(QLatin1Char('\n'));
+        out.append(line);
+    }
+    return out;
+}
+
+void FinnTerminalView::copySelection() {
+    QString text = selectedText();
+    if (text.isEmpty()) {
+        for (const auto& row : grid_) {
+            QString line;
+            for (const auto& cell : row) line.append(cell.ch);
+            while (line.endsWith(QLatin1Char(' '))) line.chop(1);
+            if (!line.isEmpty()) {
+                if (!text.isEmpty()) text.append(QLatin1Char('\n'));
+                text.append(line);
+            }
+        }
+    }
+    if (QClipboard* cb = QGuiApplication::clipboard()) {
+        cb->setText(text);
+    }
+}
+
+void FinnTerminalView::pasteClipboard() {
+    if (QClipboard* cb = QGuiApplication::clipboard()) {
+        const QString clip = cb->text();
+        if (!clip.isEmpty()) {
+            scroll_offset_ = 0;
+            writePty(clip.toUtf8());
+        }
+    }
+}
+
+void FinnTerminalView::selectAll() {
+    const int sb_size = static_cast<int>(scrollback_.size());
+    sel_start_row_ = std::max(0, sb_size - scroll_offset_);
+    sel_start_col_ = 0;
+    sel_end_row_ = sel_start_row_ + rows_ - 1;
+    sel_end_col_ = std::max(0, cols_ - 1);
+    sel_active_ = true;
+    sel_dragging_ = false;
+    emit selectionChanged();
+    update();
+}
+
+void FinnTerminalView::clearSelection() {
+    if (!sel_active_ && !sel_dragging_) return;
+    sel_active_ = false;
+    sel_dragging_ = false;
+    emit selectionChanged();
+    update();
+}
+
 void FinnTerminalView::mousePressEvent(QMouseEvent* event) {
     forceActiveFocus();
+    if (event->button() == Qt::RightButton) {
+        emit contextMenuRequested(event->position().x(), event->position().y());
+        event->accept();
+        return;
+    }
+    if (event->button() == Qt::LeftButton) {
+        int vr = 0, vc = 0;
+        cellAtPoint(event->position(), vr, vc);
+        sel_start_row_ = vr;
+        sel_start_col_ = vc;
+        sel_end_row_ = vr;
+        sel_end_col_ = vc;
+        sel_active_ = true;
+        sel_dragging_ = true;
+        emit selectionChanged();
+        update();
+    }
+    event->accept();
+}
+
+void FinnTerminalView::mouseMoveEvent(QMouseEvent* event) {
+    if (sel_dragging_ && (event->buttons() & Qt::LeftButton)) {
+        int vr = 0, vc = 0;
+        cellAtPoint(event->position(), vr, vc);
+        if (vr != sel_end_row_ || vc != sel_end_col_) {
+            sel_end_row_ = vr;
+            sel_end_col_ = vc;
+            emit selectionChanged();
+            update();
+        }
+    }
+    event->accept();
+}
+
+void FinnTerminalView::mouseReleaseEvent(QMouseEvent* event) {
+    if (event->button() == Qt::LeftButton && sel_dragging_) {
+        sel_dragging_ = false;
+        if (sel_start_row_ == sel_end_row_ && sel_start_col_ == sel_end_col_) {
+            sel_active_ = false;
+        }
+        emit selectionChanged();
+        update();
+    }
+    event->accept();
+}
+
+void FinnTerminalView::mouseDoubleClickEvent(QMouseEvent* event) {
+    if (event->button() == Qt::LeftButton) {
+        int vr = 0, vc = 0;
+        cellAtPoint(event->position(), vr, vc);
+        const auto* row = virtualRow(vr);
+        if (row && vc >= 0 && vc < row->size()) {
+            auto isWord = [](QChar ch) {
+                return ch.isLetterOrNumber() || ch == QLatin1Char('_') || ch == QLatin1Char('-') ||
+                       ch == QLatin1Char('.') || ch == QLatin1Char('/');
+            };
+            int c0 = vc;
+            int c1 = vc;
+            if (isWord((*row)[vc].ch)) {
+                while (c0 > 0 && isWord((*row)[c0 - 1].ch)) --c0;
+                while (c1 + 1 < row->size() && isWord((*row)[c1 + 1].ch)) ++c1;
+            }
+            sel_start_row_ = vr;
+            sel_start_col_ = c0;
+            sel_end_row_ = vr;
+            sel_end_col_ = c1;
+            sel_active_ = true;
+            sel_dragging_ = false;
+            emit selectionChanged();
+            update();
+        }
+    }
     event->accept();
 }
 
@@ -489,6 +657,11 @@ void FinnTerminalView::paint(QPainter* p) {
     QFontMetrics fm(font_);
     const int ascent = fm.ascent();
 
+    const bool show_sel = hasSelection();
+    int sel_r0 = 0, sel_c0 = 0, sel_r1 = 0, sel_c1 = 0;
+    if (show_sel) normalizedSelection(sel_r0, sel_c0, sel_r1, sel_c1);
+    const QColor sel_bg(0x00, 0x66, 0xDB, 115);
+
     const int sb_size = static_cast<int>(scrollback_.size());
     for (int r = 0; r < rows_; ++r) {
         const int y = pad_y + r * cell_h_ + ascent;
@@ -502,6 +675,15 @@ void FinnTerminalView::paint(QPainter* p) {
         }
         if (!row_ptr) continue;
         const auto& row = *row_ptr;
+        if (show_sel && virtual_idx >= sel_r0 && virtual_idx <= sel_r1) {
+            const int sc0 = (virtual_idx == sel_r0) ? std::max(0, sel_c0) : 0;
+            const int sc1 = (virtual_idx == sel_r1) ? std::min(cols_ - 1, sel_c1) : (cols_ - 1);
+            if (sc1 >= sc0) {
+                p->fillRect(QRectF(pad_x + sc0 * cell_w_, pad_y + r * cell_h_,
+                                   (sc1 - sc0 + 1) * cell_w_, cell_h_),
+                            sel_bg);
+            }
+        }
         for (int c = 0; c < cols_ && c < row.size(); ++c) {
             const Cell& cell = row[c];
             if (cell.ch == QLatin1Char(' ')) continue;

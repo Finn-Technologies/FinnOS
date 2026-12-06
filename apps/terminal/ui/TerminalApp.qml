@@ -20,6 +20,45 @@ FinnApplicationWindow {
     property int activeTabIndex: 0
     property int termFontSize: 13
     property bool splitView: false
+    property bool confirmCloseOpen: false
+    property bool forceClose: false
+
+    onClosing: function(close) {
+        if (!forceClose && (tabsModel.count > 1 || splitView)) {
+            close.accepted = false
+            confirmCloseOpen = true
+            confirmCloseOverlay.forceActiveFocus()
+        }
+    }
+
+    function openTermContextMenu(termItem, localX, localY) {
+        win.showContextMenuFor(termItem, localX, localY, [
+            { id: "copy", label: qsTranslate("FinnOS", "Copy"), shortcut: "Ctrl+Shift+C", enabled: termItem.hasSelection },
+            { id: "paste", label: qsTranslate("FinnOS", "Paste"), shortcut: "Ctrl+Shift+V" },
+            { id: "select_all", label: qsTranslate("FinnOS", "Select All") },
+            { separator: true },
+            { id: "new_tab", label: qsTranslate("FinnOS", "New Tab"), icon: "plus", shortcut: "Ctrl+Shift+T" },
+            { id: "split", label: win.splitView ? qsTranslate("FinnOS", "Unsplit View") : qsTranslate("FinnOS", "Split View") },
+            { separator: true },
+            { id: "clear", label: qsTranslate("FinnOS", "Clear Terminal") }
+        ], function(act) {
+            if (act === "copy") termItem.copySelection()
+            else if (act === "paste") termItem.pasteClipboard()
+            else if (act === "select_all") termItem.selectAll()
+            else if (act === "new_tab") win.addTab()
+            else if (act === "split") win.splitView = !win.splitView
+            else if (act === "clear") termItem.clearScreen()
+        })
+    }
+
+    Shortcut {
+        sequence: "Ctrl+Shift+T"
+        onActivated: win.addTab()
+    }
+    Shortcut {
+        sequence: "Ctrl+Shift+W"
+        onActivated: win.closeTab(win.activeTabIndex)
+    }
 
     ListModel {
         id: tabsModel
@@ -316,6 +355,9 @@ FinnApplicationWindow {
                         focus: index === win.activeTabIndex
                         fontSize: win.termFontSize
                         Component.onCompleted: startShell()
+                        onContextMenuRequested: function(mx, my) {
+                            win.openTermContextMenu(this, mx, my)
+                        }
                         onTitleChanged: {
                             if (title.length > 0) {
                                 tabsModel.setProperty(index, "label", title)
@@ -347,6 +389,126 @@ FinnApplicationWindow {
                         if (visible && !started) {
                             started = true
                             startShell()
+                        }
+                    }
+                    onContextMenuRequested: function(mx, my) {
+                        win.openTermContextMenu(splitTermView, mx, my)
+                    }
+                }
+            }
+        }
+    }
+
+    // Multi-tab close confirmation overlay (in-window modal matching FinnOS design)
+    Item {
+        id: confirmCloseOverlay
+        anchors.fill: parent
+        z: 70
+        visible: win.confirmCloseOpen
+
+        Keys.onEscapePressed: function(event) {
+            if (win.confirmCloseOpen) {
+                event.accepted = true
+                win.confirmCloseOpen = false
+            }
+        }
+        Keys.onReturnPressed: function(event) {
+            if (win.confirmCloseOpen) {
+                event.accepted = true
+                win.forceClose = true
+                win.confirmCloseOpen = false
+                win.close()
+            }
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            color: "#88000000"
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            onClicked: win.confirmCloseOpen = false
+        }
+
+        FinnSquircle {
+            anchors.centerIn: parent
+            width: Math.min(390, parent.width - 40)
+            height: confirmCol.implicitHeight + 40
+            radius: FinnTheme.radiusLg
+            color: FinnTheme.tile
+            borderColor: FinnTheme.hair
+            borderWidth: 0.7
+            shadow: true
+            shadowAlpha: 44
+
+            MouseArea {
+                anchors.fill: parent
+                onClicked: function(mouse) { mouse.accepted = true }
+            }
+
+            Column {
+                id: confirmCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: 20
+                spacing: 12
+
+                Row {
+                    spacing: 10
+                    width: parent.width
+
+                    FinnIcon {
+                        name: "terminal"
+                        size: 20
+                        tint: FinnTheme.warning
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+
+                    Text {
+                        text: qsTranslate("FinnOS", "Close Terminal?")
+                        color: FinnTheme.ink
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 15
+                        font.weight: Font.Medium
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                }
+
+                Text {
+                    width: parent.width
+                    text: {
+                        const n = tabsModel.count + (win.splitView ? 1 : 0)
+                        return qsTranslate("FinnOS", "There are %1 active terminal sessions open. Closing this window will end all of them.").arg(n)
+                    }
+                    color: FinnTheme.dim
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 13
+                    lineHeight: 1.4
+                    wrapMode: Text.WordWrap
+                }
+
+                Item { width: 1; height: 4 }
+
+                Row {
+                    anchors.right: parent.right
+                    spacing: 8
+
+                    FinnButton {
+                        text: qsTranslate("FinnOS", "Cancel")
+                        variant: "secondary"
+                        onClicked: win.confirmCloseOpen = false
+                    }
+
+                    FinnButton {
+                        text: qsTranslate("FinnOS", "Close All")
+                        variant: "danger"
+                        onClicked: {
+                            win.forceClose = true
+                            win.confirmCloseOpen = false
+                            win.close()
                         }
                     }
                 }
