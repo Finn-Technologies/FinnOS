@@ -275,7 +275,7 @@ int set_mode(const std::string& requested, bool custom) {
 
     const auto wanted_state = std::make_pair(wanted.width, wanted.height);
     const bool live_adopted = before_state != wanted_state &&
-                              wait_for_compositor(wanted.width, wanted.height, 1200);
+                              wait_for_compositor(wanted.width, wanted.height, 150);
     if (first_config || (!live_adopted && (previous_mode != mode || before_state != wanted_state))) {
         // Some KMS backends cannot reallocate framebuffers when Qt hot-reloads
         // the config. Restart once so the persisted mode is applied at startup.

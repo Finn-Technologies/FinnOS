@@ -46,8 +46,18 @@ Window {
     readonly property bool isTablet: formFactor === "tablet"
     readonly property bool isMobile: formFactor === "mobile"
     readonly property bool isTv: formFactor === "tv"
+    // Live UI scale relative to the process's launch QT_SCALE_FACTOR so running
+    // FinnUI windows rescale smoothly on the fly without relaunching or double-scaling.
+    readonly property real targetLiveScale: Math.max(0.5, Math.min(3.0, FinnTheme.scale / Math.max(0.5, FinnTheme.launchScale)))
+    property real liveScale: targetLiveScale
+    Behavior on liveScale {
+        enabled: !FinnTheme.reducedMotion
+        NumberAnimation { duration: 240; easing.type: Easing.OutQuint }
+    }
+    readonly property real logicalWidth: Math.max(1, root.width / Math.max(0.5, root.liveScale))
+    readonly property real logicalHeight: Math.max(1, root.height / Math.max(0.5, root.liveScale))
     readonly property bool isEdgeToEdge: isMobile || isTv || root.visibility === Window.Maximized || root.visibility === Window.FullScreen
-    readonly property bool compactSidebar: !isMobile && !isTv && (root.width < 700 || (isTablet && root.width < 840))
+    readonly property bool compactSidebar: !isMobile && !isTv && (root.logicalWidth < 700 || (isTablet && root.logicalWidth < 840))
 
     function showToast(msg, sev) {
         toast.showToast(msg, sev || "info", 2800)
@@ -71,7 +81,7 @@ Window {
         borderWidth: root.isEdgeToEdge ? 0 : 0.75
         specularRim: false
         shadow: false
-        sidebarWidth: sidebarPane.visible ? sidebarPane.width : root.customSidebarWidth
+        sidebarWidth: (sidebarPane.visible ? sidebarPane.width : root.customSidebarWidth) * root.liveScale
         sidebarColor: root.windowSidebarTint
         sidebarBlur: !FinnTheme.waylandSession
         backdropBlur: !FinnTheme.waylandSession && root.windowContentColor.a < 0.99
@@ -79,7 +89,12 @@ Window {
 
     Item {
         id: frameBody
-        anchors.fill: parent
+        x: 0
+        y: 0
+        width: root.logicalWidth
+        height: root.logicalHeight
+        scale: root.liveScale
+        transformOrigin: Item.TopLeft
         clip: true
 
         // Top 36px interactive drag region for moving frameless CSD windows across the desktop
@@ -116,7 +131,7 @@ Window {
                         ? 300
                         : (root.sidebarWidthOverride > 0
                             ? root.sidebarWidthOverride
-                            : (root.width < 820 ? 204 : 250))))
+                            : (root.logicalWidth < 820 ? 204 : 250))))
 
             Behavior on width {
                 enabled: !FinnTheme.reducedMotion

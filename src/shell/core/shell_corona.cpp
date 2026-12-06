@@ -543,12 +543,19 @@ void ShellCorona::publishBlurRects() {
         }
     }
     const qreal dpr = std::max(1.0, shell_window_->devicePixelRatio());
-    const qreal ui_scale = std::clamp(finn::ui::FinnThemeManager::instance().tokens().scale,
-                                      0.75, 3.0);
+    const int base_apps_w = dock_apps_pill_width(n_items, has_sep);
+    const int base_right_w = 130 + kDockGapPx +
+                             (battery_available_ ? 164 : 130) + kDockGapPx + 154;
+    const int base_total_w = base_apps_w + kDockGapPx + base_right_w;
+    const qreal raw_scale = std::clamp(finn::ui::FinnThemeManager::instance().tokens().scale,
+                                       0.75, 3.0);
+    const qreal max_dock_scale = std::max<qreal>(
+        0.5, static_cast<qreal>(w - 24) / std::max(1, base_total_w));
+    const qreal ui_scale = std::min(raw_scale, max_dock_scale);
     const auto scaled = [ui_scale](int value) {
         return static_cast<int>(std::lround(static_cast<qreal>(value) * ui_scale));
     };
-    const int apps_pill_w = scaled(dock_apps_pill_width(n_items, has_sep));
+    const int apps_pill_w = scaled(base_apps_w);
     const int kHomeW = scaled(130);
     const int kHwW = scaled(battery_available_ ? 164 : 130);
     const int kTimeW = scaled(154);
@@ -556,21 +563,17 @@ void ShellCorona::publishBlurRects() {
     const int kDockH = scaled(kDockHeightPx);
     const int right_group_w = kHomeW + kGap + kHwW + kGap + kTimeW;
     const int dock_total_w = apps_pill_w + kGap + right_group_w;
-    const int base_apps_w = dock_apps_pill_width(n_items, has_sep);
-    const int base_right_w = 130 + kDockGapPx +
-                             (battery_available_ ? 164 : 130) + kDockGapPx + 154;
-    const int base_total_w = base_apps_w + kDockGapPx + base_right_w;
     const int dock_x = dock_layout_x(w, base_apps_w, base_right_w) -
                        static_cast<int>(std::lround(
                            static_cast<double>(dock_total_w - base_total_w) / 2.0));
 
     const DockAnimatedBar bar = dock_animated_bar(w, h, dock_x, dock_total_w, dock_progress_);
-    // DesktopDock scales around Item.BottomCenter with bottom edge at (h - 15) + 11 * expand_t.
-    const double dock_bottom = static_cast<double>(h - 15) + 11.0 * bar.expand_t;
-    const int dock_y = std::max(0, static_cast<int>(std::lround(dock_bottom - kDockH)));
-    const double fused_h = (44.0 + 8.0 * bar.expand_t) * ui_scale;
-    const double fused_bottom = static_cast<double>(h - 15) + 15.0 * bar.expand_t;
+    const double float_margin = std::round(20.0 * ui_scale);
+    const double fused_h = std::round((44.0 + 8.0 * bar.expand_t) * ui_scale);
+    const double fused_bottom = (static_cast<double>(h) - float_margin) + float_margin * bar.expand_t;
     const double fused_y = std::max(0.0, fused_bottom - fused_h);
+    const double bar_center_y = fused_bottom - fused_h / 2.0;
+    const int dock_y = std::max(0, static_cast<int>(std::lround(bar_center_y - kDockH / 2.0)));
 
     // Publish exact frosted-glass rects matching DesktopShell.qml / popover QML geometry
     // so finn-comp blurs windows + wallpaper behind every glass surface in real time.
@@ -612,28 +615,42 @@ void ShellCorona::publishBlurRects() {
             }
         }
 
-        // 2. Active desktop popover (exact QML positions, sizes, and radii)
+        // 2. Active desktop popover (exact scaled QML positions, sizes, and radii)
+        const qreal pop_scale = std::min({
+            raw_scale,
+            std::max<qreal>(0.5, static_cast<qreal>(w - 32) / 600.0),
+            std::max<qreal>(0.5, (static_cast<qreal>(h) - fused_h - 48.0) / 480.0),
+        });
+        const double pop_gap = std::round(15.0 * ui_scale);
+        const double bar_top = fused_y;
+        const double rest_right = static_cast<double>(dock_x + dock_total_w);
         if (active_panel_ == QLatin1String("home")) {
-            // HomeMenuPopover.qml: 585x460, centered, 15px above dock, r=12
-            addRect((w - 585) / 2, std::max(0, dock_y - 15 - 460), 585, 460, 12);
+            const double pw = 585.0 * pop_scale;
+            const double ph = 460.0 * pop_scale;
+            addRect((w - pw) / 2.0, std::max(0.0, bar_top - pop_gap - ph), pw, ph, 12.0 * pop_scale);
         } else if (active_panel_ == QLatin1String("search")) {
-            // SpotlightPopover.qml: centered at y=max(96, round(h*0.28)), spacing=14
-            // Top search pill (300x44, r=22) + recommendations/results card (350x228, r=12)
-            const int spot_y = std::max(96, static_cast<int>(std::lround(h * 0.28)));
-            addRect((w - 300) / 2, spot_y, 300, 44, 22);
-            addRect((w - 350) / 2, spot_y + 44 + 14, 350, 228, 12);
+            const double spot_y = std::max(48.0, std::round(h * 0.28));
+            const double sw1 = 300.0 * pop_scale;
+            const double sh1 = 44.0 * pop_scale;
+            const double sw2 = 350.0 * pop_scale;
+            const double sh2 = 228.0 * pop_scale;
+            addRect((w - sw1) / 2.0, spot_y, sw1, sh1, 22.0 * pop_scale);
+            addRect((w - sw2) / 2.0, spot_y + (44.0 + 14.0) * pop_scale, sw2, sh2, 12.0 * pop_scale);
         } else if (active_panel_ == QLatin1String("control")) {
-            // ControlCenterPopover.qml: 444x256, aligned to dock right edge, 15px above dock, r=12
-            const int cc_x = std::min(w - 444 - 16, std::max(16, dock_x + dock_total_w - 444));
-            addRect(cc_x, std::max(0, dock_y - 15 - 256), 444, 256, 12);
+            const double pw = 444.0 * pop_scale;
+            const double ph = 256.0 * pop_scale;
+            const double right_edge = std::min(static_cast<double>(w - 16), std::max(16.0 + pw, rest_right));
+            addRect(right_edge - pw, std::max(0.0, bar_top - pop_gap - ph), pw, ph, 12.0 * pop_scale);
         } else if (active_panel_ == QLatin1String("notifications")) {
-            // NotificationCenterPopover.qml: 380x440, aligned to dock right edge, 15px above dock, r=12
-            const int nc_x = std::min(w - 380 - 16, std::max(16, dock_x + dock_total_w - 380));
-            addRect(nc_x, std::max(0, dock_y - 15 - 440), 380, 440, 12);
+            const double pw = 380.0 * pop_scale;
+            const double ph = 440.0 * pop_scale;
+            const double right_edge = std::min(static_cast<double>(w - 16), std::max(16.0 + pw, rest_right));
+            addRect(right_edge - pw, std::max(0.0, bar_top - pop_gap - ph), pw, ph, 12.0 * pop_scale);
         } else if (active_panel_ == QLatin1String("windows")) {
-            // OverviewPopover.qml: 532x312 with shadow=true (6px inset -> 520x300 glass body),
-            // centered, 12px above dock (body bottom is 18px above dock), r=12
-            addRect((w - 520) / 2, std::max(0, dock_y - 18 - 300), 520, 300, 12);
+            const double pw = 520.0 * pop_scale;
+            const double ph = 300.0 * pop_scale;
+            const double ov_gap = std::round(12.0 * ui_scale) + 6.0 * pop_scale;
+            addRect((w - pw) / 2.0, std::max(0.0, bar_top - ov_gap - ph), pw, ph, 12.0 * pop_scale);
         }
 
         // 3. NotificationStack.qml: top-right (18px inset), 340x80 cards with shadow=true
@@ -730,12 +747,19 @@ void ShellCorona::updateInputRegion() {
             break;
         }
     }
-    const qreal ui_scale = std::clamp(finn::ui::FinnThemeManager::instance().tokens().scale,
-                                      0.75, 3.0);
+    const int base_apps_w = dock_apps_pill_width(n_items, has_sep);
+    const int base_right_w = 130 + kDockGapPx +
+                             (battery_available_ ? 164 : 130) + kDockGapPx + 154;
+    const int base_total_w = base_apps_w + kDockGapPx + base_right_w;
+    const qreal raw_scale = std::clamp(finn::ui::FinnThemeManager::instance().tokens().scale,
+                                       0.75, 3.0);
+    const qreal max_dock_scale = std::max<qreal>(
+        0.5, static_cast<qreal>(w - 24) / std::max(1, base_total_w));
+    const qreal ui_scale = std::min(raw_scale, max_dock_scale);
     const auto scaled = [ui_scale](int value) {
         return static_cast<int>(std::lround(static_cast<qreal>(value) * ui_scale));
     };
-    const int apps_pill_w = scaled(dock_apps_pill_width(n_items, has_sep));
+    const int apps_pill_w = scaled(base_apps_w);
     const int kHomeW = scaled(130);
     const int kHwW = scaled(battery_available_ ? 164 : 130);
     const int kTimeW = scaled(154);
@@ -743,18 +767,15 @@ void ShellCorona::updateInputRegion() {
     const int kDockH = scaled(kDockHeightPx);
     const int right_group_w = kHomeW + kGap + kHwW + kGap + kTimeW;
     const int dock_total_w = apps_pill_w + kGap + right_group_w;
-    const int base_apps_w = dock_apps_pill_width(n_items, has_sep);
-    const int base_right_w = 130 + kDockGapPx +
-                             (battery_available_ ? 164 : 130) + kDockGapPx + 154;
-    const int base_total_w = base_apps_w + kDockGapPx + base_right_w;
     const int dock_x = dock_layout_x(w, base_apps_w, base_right_w) -
                        static_cast<int>(std::lround(
                            static_cast<double>(dock_total_w - base_total_w) / 2.0));
     const bool docked = dockDocked();
+    const int float_margin = scaled(20);
     const int dock_surface_h = scaled(dock_surface_height(docked));
     const int dock_bar_y = std::max(0, h - dock_surface_h);
-    const int dock_y = docked ? std::max(0, (h - 4) - kDockH)
-                              : std::max(0, (h - 15) - kDockH);
+    const int dock_y = docked ? std::max(0, h - (dock_surface_h + kDockH) / 2)
+                              : std::max(0, (h - float_margin) - kDockH);
 
     if (locked_ || !active_panel_.isEmpty()) {
         shell_window_->setMask(QRegion());

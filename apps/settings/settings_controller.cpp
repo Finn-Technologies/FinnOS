@@ -1029,10 +1029,31 @@ void SettingsController::probeDisplayModes() {
         if (rate >= 24 && rate <= 480) live_hz = rate;
     }
 
+    // Determine the display's native aspect ratio so Settings only surfaces
+    // resolutions native to the panel and GPU (no ultrawide/cinema pillarbox).
+    double native_aspect = 0.0;
     for (const auto& mode : probe.modes) {
+        if (mode.native && mode.width > 0 && mode.height > 0) {
+            native_aspect = static_cast<double>(mode.width) / static_cast<double>(mode.height);
+            native_resolution_ = QStringLiteral("%1x%2").arg(mode.width).arg(mode.height);
+            break;
+        }
+    }
+    if (native_aspect <= 0.0 && !probe.modes.empty()) {
+        const auto& first = probe.modes.front();
+        if (first.width > 0 && first.height > 0) {
+            native_aspect = static_cast<double>(first.width) / static_cast<double>(first.height);
+        }
+    }
+
+    for (const auto& mode : probe.modes) {
+        if (probe.edid_present && !mode.edid_reported) continue;
+        if (native_aspect > 0.0 && mode.width > 0 && mode.height > 0) {
+            const double aspect = static_cast<double>(mode.width) / static_cast<double>(mode.height);
+            if (std::abs(aspect - native_aspect) / native_aspect > 0.035) continue;
+        }
         const QString res =
             QStringLiteral("%1x%2").arg(mode.width).arg(mode.height);
-        if (probe.edid_present && !mode.edid_reported) continue;
         if (!available_resolutions_.contains(res)) available_resolutions_.append(res);
         if (mode.refresh_mhz > 0) {
             QList<int>& rates = resolution_refresh_rates_[res];

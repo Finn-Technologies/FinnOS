@@ -857,18 +857,23 @@ void CompositorServer::setOutputSize(int width, int height) {
     const bool size_changed = workspace_.outputs().empty() ||
                               workspace_.outputs().front().geometry.width != width ||
                               workspace_.outputs().front().geometry.height != height;
-    const int prev_out_scale = workspace_.outputs().empty()
-                                   ? 1
-                                   : static_cast<int>(workspace_.primary_output().scale);
+    const RectI prev_usable = workspace_.outputs().empty()
+                                  ? RectI{0, 0, 0, 0}
+                                  : workspace_.primary_output().usable_area;
     // Keep wl_output.scale at 1: FinnUI apps and finn-session (QT_SCALE_FACTOR)
     // apply the user display scale directly, so setting wl_output.scale=2 at
     // >=175% would double-scale apps to 4x and break live 200%->125% switches.
     const int out_scale = 1;
+    // Match DesktopShell.qml's clamped dockScale so maximized windows kiss the
+    // docked taskbar cleanly with zero gap and zero overlap at every scale.
+    const double max_dock_scale = std::max(0.5, static_cast<double>(width - 24) / 713.0);
+    const double eff_dock_scale = std::min(ui_scale_, max_dock_scale);
+    const int docked_bar_h = std::max(28, static_cast<int>(std::lround(52.0 * eff_dock_scale)));
     OutputInfo out;
     out.id = 1;
     out.name = "primary";
     out.geometry = RectI{0, 0, width, height};
-    out.usable_area = RectI{0, 0, width, std::max(100, height - 52 * out_scale)};
+    out.usable_area = RectI{0, 0, width, std::max(100, height - docked_bar_h)};
     out.scale = static_cast<double>(out_scale);
     if (output_window_ && output_window_->screen() && output_window_->screen()->refreshRate() > 1.0) {
         out.refresh_mhz = static_cast<int>(std::lround(output_window_->screen()->refreshRate() * 1000.0));
@@ -885,8 +890,9 @@ void CompositorServer::setOutputSize(int width, int height) {
         wayland_output_->setAvailableGeometry(
             QRect(ua.x / out_scale, ua.y / out_scale,
                   ua.width / out_scale, ua.height / out_scale));
-        if (out_scale != prev_out_scale) {
-            const int ssd_h = out_scale >= 2 ? 72 : 36;
+        const bool usable_changed = prev_usable.width != ua.width || prev_usable.height != ua.height;
+        if (usable_changed || size_changed) {
+            const int ssd_h = std::max(24, static_cast<int>(std::lround(36.0 * ui_scale_)));
             for (auto it = toplevel_map_.constBegin(); it != toplevel_map_.constEnd(); ++it) {
                 const std::uint64_t wid = it.key();
                 auto* top = it.value();
@@ -896,6 +902,8 @@ void CompositorServer::setOutputSize(int width, int height) {
                     w->target_geometry = out.geometry;
                 } else if (w->maximized) {
                     w->target_geometry = out.usable_area;
+                } else {
+                    continue;
                 }
                 QList<QWaylandXdgToplevel::State> st;
                 if (w->focused) st.append(QWaylandXdgToplevel::ActivatedState);
@@ -908,6 +916,7 @@ void CompositorServer::setOutputSize(int width, int height) {
                                          std::max(1, content_h / out_scale)),
                                    st);
             }
+            ensureFrameTimerRunning();
             window_model_->syncAll();
         }
     }

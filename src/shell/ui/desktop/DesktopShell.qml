@@ -13,7 +13,24 @@ Item {
     // Fixed right-edge anchor matching dock_rule.hpp so opening new apps expands
     // the dock strictly to the left without shifting Search/Home/Overview,
     // Hardware, or Date/Time pills.
-    readonly property real uiScale: FinnTheme.scale
+    // Clamp dock and popover scales so they never overflow the display width or
+    // height even at 250%-300% scale on smaller outputs, and animate smoothly.
+    readonly property real targetDockScale: Math.min(FinnTheme.scale, Math.max(0.5, (width - 24) / Math.max(1, dock.width)))
+    property real uiScale: targetDockScale
+    Behavior on uiScale {
+        enabled: !FinnTheme.reducedMotion
+        NumberAnimation { duration: 240; easing.type: Easing.OutQuint }
+    }
+    readonly property real targetPopoverScale: Math.min(
+        FinnTheme.scale,
+        Math.max(0.5, (width - 32) / 600.0),
+        Math.max(0.5, (height - unifiedTaskbar.barHeight - 48) / 480.0))
+    property real popoverScale: targetPopoverScale
+    Behavior on popoverScale {
+        enabled: !FinnTheme.reducedMotion
+        NumberAnimation { duration: 240; easing.type: Easing.OutQuint }
+    }
+    readonly property real popoverGap: Math.round(15 * root.uiScale)
     readonly property int dockRightGroupW: 130 + 15 + (ShellCorona.batteryAvailable ? 164 : 130) + 15 + 154
     readonly property int dockBaseTotalW: 254 + 15 + dockRightGroupW
     readonly property int dockRightEdge: Math.round((width + dockBaseTotalW) / 2)
@@ -28,51 +45,61 @@ Item {
         }
     }
 
-    // Home Menu Popover (Figma 4:24 / 4:60: 585x460, 15px above dock)
+    // Home Menu Popover (Figma 4:24 / 4:60: 585x460, scaled above taskbar)
     HomeMenuPopover {
         id: homeMenu
         anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: dock.top
-        anchors.bottomMargin: 15
+        anchors.bottom: unifiedTaskbar.top
+        anchors.bottomMargin: root.popoverGap
+        scale: root.popoverScale
+        transformOrigin: Item.Bottom
         shown: ShellCorona.activePanel === "home"
         z: 20
     }
 
-    // Spotlight Search Popover (Figma 4:226 / 5:16 + 5:2 centered)
+    // Spotlight Search Popover (Figma 4:226 / 5:16 + 5:2 centered, scaled)
     SpotlightPopover {
         id: spotlight
         anchors.horizontalCenter: parent.horizontalCenter
-        y: Math.max(96, Math.round(parent.height * 0.28))
+        y: Math.max(48, Math.round(parent.height * 0.28))
+        scale: root.popoverScale
+        transformOrigin: Item.Top
         shown: ShellCorona.activePanel === "search"
         z: 20
     }
 
-    // Control Center Popover (Figma 11:19 / 11:216: 444x300 aligned right of dock, 15px gap above dock)
+    // Control Center Popover (Figma 11:19 / 11:216: 444x300 aligned right of dock, scaled)
     ControlCenterPopover {
         id: controlCenter
-        x: Math.min(parent.width - width - 16, Math.max(16, dock.x + dock.width - width))
-        anchors.bottom: dock.top
-        anchors.bottomMargin: 15
+        x: Math.min(parent.width - width - 16, Math.max(16, unifiedTaskbar.restRight - width))
+        anchors.bottom: unifiedTaskbar.top
+        anchors.bottomMargin: root.popoverGap
+        scale: root.popoverScale
+        transformOrigin: Item.BottomRight
         shown: ShellCorona.activePanel === "control"
         z: 20
     }
 
-    // Notification Center Popover (380x440 aligned right of dock, 15px gap above dock)
+    // Notification Center Popover (380x440 aligned right of dock, scaled)
     NotificationCenterPopover {
         id: notificationCenter
-        x: Math.min(parent.width - width - 16, Math.max(16, dock.x + dock.width - width))
-        anchors.bottom: dock.top
-        anchors.bottomMargin: 15
+        x: Math.min(parent.width - width - 16, Math.max(16, unifiedTaskbar.restRight - width))
+        anchors.bottom: unifiedTaskbar.top
+        anchors.bottomMargin: root.popoverGap
+        scale: root.popoverScale
+        transformOrigin: Item.BottomRight
         shown: ShellCorona.activePanel === "notifications"
         z: 20
     }
 
-    // Open Windows Overview Popover
+    // Open Windows Overview Popover (scaled above taskbar)
     OverviewPopover {
         id: overview
         anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: dock.top
-        anchors.bottomMargin: 12
+        anchors.bottom: unifiedTaskbar.top
+        anchors.bottomMargin: Math.round(12 * root.uiScale)
+        scale: root.popoverScale
+        transformOrigin: Item.Bottom
         shown: ShellCorona.activePanel === "windows"
         z: 20
     }
@@ -86,11 +113,14 @@ Item {
         readonly property real scaledW: dock.width * root.uiScale
         readonly property real restLeft: dock.x + (dock.width - scaledW) / 2.0
         readonly property real restRight: restLeft + scaledW
-        readonly property real barBottom: (parent.height - 15) + 15 * dock.expandT
+        readonly property real floatMargin: Math.round(20 * root.uiScale)
+        readonly property real barHeight: Math.round((44 + 8 * dock.expandT) * root.uiScale)
+        readonly property real barBottom: (parent.height - floatMargin) + floatMargin * dock.expandT
+        readonly property real barCenterY: barBottom - barHeight / 2.0
         x: restLeft * (1.0 - dock.expandT)
         width: Math.max(0, restRight + (parent.width - restRight) * dock.expandT - x)
-        height: Math.round((44 + 8 * dock.expandT) * root.uiScale)
-        y: Math.max(0, barBottom - height)
+        height: barHeight
+        y: Math.max(0, barBottom - barHeight)
         radius: FinnTheme.radiusLg * root.uiScale * (1.0 - dock.expandT)
         shadow: false
         borderWidth: 0.75 - 0.25 * dock.expandT
@@ -101,18 +131,14 @@ Item {
     }
 
     // Exact 4-Pill Glass Dock (Figma 4:58: 713x44 resting, expands strictly left).
-    // Driven by the single dock.expandT curve so items stay vertically centered
-    // inside the morphing glass bar with zero drift.
+    // Uses Item.Center transformOrigin so its visual center stays locked to
+    // unifiedTaskbar.barCenterY at every scale and expandT (floating or docked).
     DesktopDock {
         id: dock
-        scale: uiScale
-        transformOrigin: Item.BottomCenter
+        scale: root.uiScale
+        transformOrigin: Item.Center
         x: Math.max(12, root.dockRightEdge - width)
-        y: (parent.height - height - 15) + 11 * expandT
+        y: unifiedTaskbar.barCenterY - height / 2.0
         z: 30
-        Behavior on scale {
-            enabled: !FinnTheme.reducedMotion
-            NumberAnimation { duration: 260; easing.type: Easing.OutQuint }
-        }
     }
 }

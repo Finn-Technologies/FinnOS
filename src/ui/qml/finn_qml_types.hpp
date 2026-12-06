@@ -35,6 +35,7 @@ class FinnThemeBridge final : public QObject {
     Q_PROPERTY(bool highContrast READ highContrast WRITE setHighContrast NOTIFY changed)
     Q_PROPERTY(double textScale READ textScale NOTIFY changed)
     Q_PROPERTY(double scale READ scale NOTIFY changed)
+    Q_PROPERTY(double launchScale READ launchScale CONSTANT)
     Q_PROPERTY(QString fontFamily READ fontFamily CONSTANT)
     Q_PROPERTY(QString monoFontFamily READ monoFontFamily CONSTANT)
     Q_PROPERTY(QString fontMono READ monoFontFamily CONSTANT)
@@ -121,6 +122,14 @@ public:
     Q_INVOKABLE void setHighContrast(bool hc);
     double textScale() const { return tokens_.text_scale; }
     double scale() const { return tokens_.scale; }
+    double launchScale() const {
+        static const double kLaunchScale = []() {
+            bool ok = false;
+            const double v = qEnvironmentVariable("QT_SCALE_FACTOR").toDouble(&ok);
+            return (ok && v >= 0.5 && v <= 3.0) ? v : 1.0;
+        }();
+        return kLaunchScale;
+    }
     QString fontFamily() const;
     QString monoFontFamily() const;
     QString formFactorSetting() const;
