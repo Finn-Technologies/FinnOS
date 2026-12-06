@@ -345,6 +345,9 @@ void FilesController::copySelected() {
     if (selected_index_ < 0 || selected_index_ >= entries_.size()) return;
     clipboard_path_ = entries_[selected_index_].absoluteFilePath();
     clipboard_cut_ = false;
+    if (auto* cb = QGuiApplication::clipboard()) {
+        cb->setText(clipboard_path_);
+    }
     emit clipboardChanged();
     emit toastRequested(QStringLiteral("Copied \"%1\"").arg(entries_[selected_index_].fileName()), QStringLiteral("info"));
 }
@@ -353,6 +356,9 @@ void FilesController::cutSelected() {
     if (selected_index_ < 0 || selected_index_ >= entries_.size()) return;
     clipboard_path_ = entries_[selected_index_].absoluteFilePath();
     clipboard_cut_ = true;
+    if (auto* cb = QGuiApplication::clipboard()) {
+        cb->setText(clipboard_path_);
+    }
     emit clipboardChanged();
     emit toastRequested(QStringLiteral("Cut \"%1\"").arg(entries_[selected_index_].fileName()), QStringLiteral("info"));
 }
@@ -389,6 +395,43 @@ void FilesController::pasteHere() {
     } else {
         emit toastRequested(QStringLiteral("Paste failed"), QStringLiteral("error"));
     }
+}
+
+bool FilesController::moveItem(const QString& sourcePath, const QString& targetDir) {
+    const QFileInfo src(sourcePath);
+    const QFileInfo dstDir(targetDir);
+    if (!src.exists() || !dstDir.exists() || !dstDir.isDir()) {
+        emit toastRequested(QStringLiteral("Invalid move target"), QStringLiteral("warning"));
+        return false;
+    }
+    const QString cleanSrc = QDir::cleanPath(src.absoluteFilePath());
+    const QString cleanDstDir = QDir::cleanPath(dstDir.absoluteFilePath());
+    if (cleanSrc == cleanDstDir || cleanDstDir.startsWith(cleanSrc + QLatin1Char('/'))) {
+        emit toastRequested(QStringLiteral("Cannot move a folder into itself"), QStringLiteral("warning"));
+        return false;
+    }
+    if (QDir::cleanPath(src.absolutePath()) == cleanDstDir) {
+        return false;
+    }
+    QString dst = QDir(cleanDstDir).filePath(src.fileName());
+    if (QFileInfo::exists(dst)) {
+        emit toastRequested(QStringLiteral("\"%1\" already exists in \"%2\"").arg(src.fileName(), dstDir.fileName()),
+                            QStringLiteral("warning"));
+        return false;
+    }
+    bool ok = QFile::rename(cleanSrc, dst);
+    if (!ok) {
+        ok = (QProcess::execute(QStringLiteral("mv"), {cleanSrc, dst}) == 0);
+    }
+    if (ok) {
+        selected_index_ = -1;
+        refresh();
+        emit toastRequested(QStringLiteral("Moved \"%1\" to \"%2\"").arg(src.fileName(), dstDir.fileName()),
+                            QStringLiteral("success"));
+        return true;
+    }
+    emit toastRequested(QStringLiteral("Could not move \"%1\"").arg(src.fileName()), QStringLiteral("error"));
+    return false;
 }
 
 void FilesController::openInTerminal() {

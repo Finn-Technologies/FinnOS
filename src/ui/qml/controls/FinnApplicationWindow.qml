@@ -63,6 +63,22 @@ Window {
         toast.showToast(msg, sev || "info", 2800)
     }
 
+    property var _contextMenuCallback: null
+
+    function showContextMenu(x, y, items, callback) {
+        _contextMenuCallback = callback || null
+        contextMenu.openAt(x, y, items)
+    }
+
+    function showContextMenuFor(sourceItem, localX, localY, items, callback) {
+        var pt = sourceItem ? sourceItem.mapToItem(contextMenu, localX, localY) : Qt.point(localX, localY)
+        showContextMenu(pt.x, pt.y, items, callback)
+    }
+
+    function closeContextMenu() {
+        contextMenu.close()
+    }
+
     function selectNav(id) {
         activeNavId = id
         if (isMobile) mobileDetailOpen = true
@@ -429,6 +445,19 @@ Window {
             anchors.bottom: mobileBottomBar.visible ? mobileBottomBar.top : parent.bottom
             anchors.bottomMargin: 16
             z: 50
+        }
+
+        // ---- In-Window Context Menu ----
+        FinnContextMenu {
+            id: contextMenu
+            onTriggered: function(itemId) {
+                var cb = root._contextMenuCallback
+                root._contextMenuCallback = null
+                if (cb) cb(itemId)
+            }
+            onClosed: {
+                root._contextMenuCallback = null
+            }
         }
 
         // ---- Interactive 8-Direction Edge & Corner Resize Handles ----

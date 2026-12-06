@@ -708,6 +708,7 @@ FinnApplicationWindow {
                         spacing: 6
 
                         TextInput {
+                            selectByMouse: true
                             id: findInput
                             Layout.fillWidth: true
                             color: FinnTheme.ink

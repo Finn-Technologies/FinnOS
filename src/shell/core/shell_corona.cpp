@@ -1511,7 +1511,22 @@ void ShellCorona::pollOpenWindows() {
         }
         QFile::remove(action_path);
         if (!act.isEmpty() && !locked_) {
-            togglePanel(act);
+            if (act.startsWith(QLatin1String("context-menu\t"))) {
+                const QStringList parts = act.split(QLatin1Char('\t'));
+                if (parts.size() >= 3) {
+                    const int cx = parts[1].toInt();
+                    const int cy = parts[2].toInt();
+                    const int shell_h = shell_window_ ? shell_window_->height() : compositor_out_h_;
+                    const int dock_guard = static_cast<int>(std::lround(76.0 * std::clamp(
+                        static_cast<double>(finn::ui::FinnThemeManager::instance().tokens().scale), 0.75, 3.0)));
+                    if (shell_h <= 0 || cy < shell_h - dock_guard) {
+                        openPanel(QStringLiteral("desktop-menu"));
+                        emit desktopContextMenuRequested(cx, cy);
+                    }
+                }
+            } else {
+                togglePanel(act);
+            }
         }
     }
 

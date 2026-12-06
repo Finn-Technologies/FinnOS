@@ -307,6 +307,7 @@ signals:
     void windowsChanged();
     void dockDockedChanged();
     void oobeActiveChanged();
+    void desktopContextMenuRequested(int x, int y);
 
 private:
     void updateClock();

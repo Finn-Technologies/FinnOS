@@ -86,6 +86,7 @@ public:
     Q_INVOKABLE void copySelected();
     Q_INVOKABLE void cutSelected();
     Q_INVOKABLE void pasteHere();
+    Q_INVOKABLE bool moveItem(const QString& sourcePath, const QString& targetDir);
     Q_INVOKABLE void openInTerminal();
     Q_INVOKABLE void deleteSelected();
     Q_INVOKABLE void copySelectedPath();

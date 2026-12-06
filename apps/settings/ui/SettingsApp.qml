@@ -2188,6 +2188,7 @@ FinnApplicationWindow {
                             height: 32
 
                             TextInput {
+                                selectByMouse: true
                                 id: wifiPassInput
                                 anchors.fill: parent
                                 anchors.leftMargin: 10
@@ -3288,6 +3289,7 @@ FinnApplicationWindow {
                             height: 32
                             Text { x: 12; anchors.verticalCenter: parent.verticalCenter; text: qsTranslate("FinnOS", "Full name"); color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
                             TextInput {
+                                selectByMouse: true
                                 id: addFullName
                                 anchors.right: parent.right; anchors.rightMargin: 12
                                 anchors.verticalCenter: parent.verticalCenter
@@ -3304,6 +3306,7 @@ FinnApplicationWindow {
                             height: 32
                             Text { x: 12; anchors.verticalCenter: parent.verticalCenter; text: qsTranslate("FinnOS", "Username"); color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
                             TextInput {
+                                selectByMouse: true
                                 id: addUsername
                                 anchors.right: parent.right; anchors.rightMargin: 12
                                 anchors.verticalCenter: parent.verticalCenter
@@ -3320,6 +3323,7 @@ FinnApplicationWindow {
                             height: 32
                             Text { x: 12; anchors.verticalCenter: parent.verticalCenter; text: qsTranslate("FinnOS", "Password"); color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
                             TextInput {
+                                selectByMouse: true
                                 id: addPassword
                                 anchors.right: parent.right; anchors.rightMargin: 12
                                 anchors.verticalCenter: parent.verticalCenter
@@ -3350,6 +3354,7 @@ FinnApplicationWindow {
                             height: 32
                             Text { x: 12; anchors.verticalCenter: parent.verticalCenter; text: qsTranslate("FinnOS", "Admin password"); color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
                             TextInput {
+                                selectByMouse: true
                                 id: addAdminPw
                                 anchors.right: parent.right; anchors.rightMargin: 12
                                 anchors.verticalCenter: parent.verticalCenter
@@ -3438,6 +3443,7 @@ FinnApplicationWindow {
                             width: parent.width; height: 32
                             Text { x: 12; anchors.verticalCenter: parent.verticalCenter; text: qsTranslate("FinnOS", "New password"); color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
                             TextInput {
+                                selectByMouse: true
                                 id: pwNewInput
                                 anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter
                                 width: Math.min(260, parent.width * 0.55); horizontalAlignment: TextInput.AlignRight
@@ -3452,6 +3458,7 @@ FinnApplicationWindow {
                             width: parent.width; height: 32
                             Text { x: 12; anchors.verticalCenter: parent.verticalCenter; text: qsTranslate("FinnOS", "Admin password"); color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
                             TextInput {
+                                selectByMouse: true
                                 id: pwAdminInput
                                 anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter
                                 width: Math.min(260, parent.width * 0.55); horizontalAlignment: TextInput.AlignRight
@@ -3525,6 +3532,7 @@ FinnApplicationWindow {
                             width: parent.width; height: 32
                             Text { x: 12; anchors.verticalCenter: parent.verticalCenter; text: qsTranslate("FinnOS", "Admin password"); color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
                             TextInput {
+                                selectByMouse: true
                                 id: delAdminInput
                                 anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter
                                 width: Math.min(260, parent.width * 0.55); horizontalAlignment: TextInput.AlignRight
@@ -4134,6 +4142,7 @@ FinnApplicationWindow {
                                 }
 
                                 TextInput {
+                                    selectByMouse: true
                                     id: kbTestInput
                                     anchors.fill: parent
                                     anchors.leftMargin: 8

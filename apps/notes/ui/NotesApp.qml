@@ -24,6 +24,44 @@ FinnApplicationWindow {
     Connections {
         target: NotesCtrl
         function onToastRequested(msg, sev) { win.showToast(msg, sev) }
+        function onActiveContentChanged() {
+            if (noteEdit.text !== NotesCtrl.activeContent) {
+                noteEdit.text = NotesCtrl.activeContent
+            }
+        }
+    }
+
+    Shortcut {
+        sequence: StandardKey.Save
+        onActivated: NotesCtrl.saveActive()
+    }
+    Shortcut {
+        sequence: StandardKey.Find
+        onActivated: {
+            win.showFindBar = !win.showFindBar
+            if (win.showFindBar) findInput.forceActiveFocus()
+        }
+    }
+    Shortcut {
+        sequence: StandardKey.New
+        onActivated: NotesCtrl.createNote()
+    }
+
+    function openTextContextMenu(targetInput, sourceItem, localX, localY) {
+        targetInput.forceActiveFocus()
+        var hasSel = targetInput.selectedText.length > 0
+        win.showContextMenuFor(sourceItem, localX, localY, [
+            { id: "cut", label: qsTranslate("FinnOS", "Cut"), shortcut: "Ctrl+X", enabled: hasSel },
+            { id: "copy", label: qsTranslate("FinnOS", "Copy"), shortcut: "Ctrl+C", enabled: hasSel },
+            { id: "paste", label: qsTranslate("FinnOS", "Paste"), shortcut: "Ctrl+V", enabled: targetInput.canPaste },
+            { separator: true },
+            { id: "select_all", label: qsTranslate("FinnOS", "Select All"), shortcut: "Ctrl+A", enabled: targetInput.text.length > 0 }
+        ], function(act) {
+            if (act === "cut") targetInput.cut()
+            else if (act === "copy") targetInput.copy()
+            else if (act === "paste") targetInput.paste()
+            else if (act === "select_all") targetInput.selectAll()
+        })
     }
 
     function matchCount() {
@@ -145,10 +183,22 @@ FinnApplicationWindow {
                     anchors.verticalCenter: parent.verticalCenter
                     verticalAlignment: TextInput.AlignVCenter
                     color: FinnTheme.ink
+                    selectionColor: FinnTheme.accent
+                    selectedTextColor: FinnTheme.fill
+                    selectByMouse: true
                     font.family: FinnTheme.fontFamily
                     font.pixelSize: 12
                     text: win.findQuery
                     onTextChanged: win.findQuery = text
+
+                    MouseArea {
+                        anchors.fill: parent
+                        acceptedButtons: Qt.RightButton
+                        onPressed: function(mouse) {
+                            mouse.accepted = true
+                            win.openTextContextMenu(findInput, this, mouse.x, mouse.y)
+                        }
+                    }
 
                     Text {
                         visible: findInput.text.length === 0
@@ -168,10 +218,22 @@ FinnApplicationWindow {
                     anchors.verticalCenter: parent.verticalCenter
                     verticalAlignment: TextInput.AlignVCenter
                     color: FinnTheme.ink
+                    selectionColor: FinnTheme.accent
+                    selectedTextColor: FinnTheme.fill
+                    selectByMouse: true
                     font.family: FinnTheme.fontFamily
                     font.pixelSize: 12
                     text: win.replaceQuery
                     onTextChanged: win.replaceQuery = text
+
+                    MouseArea {
+                        anchors.fill: parent
+                        acceptedButtons: Qt.RightButton
+                        onPressed: function(mouse) {
+                            mouse.accepted = true
+                            win.openTextContextMenu(replaceInput, this, mouse.x, mouse.y)
+                        }
+                    }
 
                     Text {
                         visible: replaceInput.text.length === 0
@@ -208,6 +270,7 @@ FinnApplicationWindow {
             radius: FinnTheme.radiusSm
 
             Flickable {
+                id: noteFlick
                 anchors.fill: parent
                 anchors.leftMargin: 14
                 anchors.rightMargin: 20
@@ -215,7 +278,17 @@ FinnApplicationWindow {
                 anchors.bottomMargin: 14
                 contentWidth: width
                 contentHeight: Math.max(height, editorRow.implicitHeight + 32)
+                interactive: !win.isDesktop
+                boundsBehavior: Flickable.StopAtBounds
                 clip: true
+
+                WheelHandler {
+                    onWheel: function(event) {
+                        var delta = event.pixelDelta.y !== 0 ? event.pixelDelta.y : (event.angleDelta.y / 120) * 48
+                        var maxY = Math.max(0, noteFlick.contentHeight - noteFlick.height)
+                        noteFlick.contentY = Math.max(0, Math.min(maxY, noteFlick.contentY - delta))
+                    }
+                }
 
                 Row {
                     id: editorRow
@@ -246,28 +319,43 @@ FinnApplicationWindow {
                     Rectangle {
                         visible: !win.previewMode
                         width: 1
-                        height: Math.max(240, editorItem.implicitHeight)
+                        height: Math.max(noteFlick.height, editorItem.implicitHeight)
                         color: FinnTheme.hairSoft
                     }
 
                     Item {
                         id: editorItem
                         width: win.previewMode ? parent.width : Math.max(120, parent.width - 57)
-                        implicitHeight: win.previewMode ? previewTxt.implicitHeight : Math.max(240, noteEdit.implicitHeight)
+                        implicitHeight: win.previewMode ? previewTxt.implicitHeight : Math.max(noteFlick.height, noteEdit.implicitHeight)
 
                         TextEdit {
                             id: noteEdit
                             visible: !win.previewMode
                             width: parent.width
-                            text: NotesCtrl.activeContent
+                            height: Math.max(noteFlick.height, implicitHeight)
                             color: FinnTheme.ink
-                            selectionColor: FinnTheme.withAlpha("#F59E0B", 0.24)
+                            selectionColor: FinnTheme.withAlpha(FinnTheme.accent, 0.28)
+                            selectedTextColor: FinnTheme.ink
+                            selectByMouse: true
+                            persistentSelection: true
                             font.family: win.codeMode ? FinnTheme.fontMono : FinnTheme.fontFamily
                             font.pixelSize: win.codeMode ? 13 : 14
                             wrapMode: TextEdit.Wrap
+                            Component.onCompleted: {
+                                text = NotesCtrl.activeContent
+                            }
                             onTextChanged: {
                                 if (text !== NotesCtrl.activeContent) {
                                     NotesCtrl.activeContent = text
+                                }
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                acceptedButtons: Qt.RightButton
+                                onPressed: function(mouse) {
+                                    mouse.accepted = true
+                                    win.openTextContextMenu(noteEdit, this, mouse.x, mouse.y)
                                 }
                             }
                         }

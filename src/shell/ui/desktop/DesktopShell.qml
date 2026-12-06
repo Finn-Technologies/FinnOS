@@ -41,7 +41,49 @@ Item {
         enabled: ShellCorona.activePanel.length > 0 || dock.contextAppId.length > 0
         onClicked: {
             dock.closeContextMenu()
+            desktopContextMenu.close()
             ShellCorona.closePanels()
+        }
+    }
+
+    Connections {
+        target: ShellCorona
+        function onDesktopContextMenuRequested(cx, cy) {
+            dock.closeContextMenu()
+            desktopContextMenu.openAt(cx, cy, [
+                { id: "files", label: qsTranslate("FinnOS", "Open Files"), icon: "folder" },
+                { id: "terminal", label: qsTranslate("FinnOS", "Open Terminal"), icon: "terminal" },
+                { separator: true },
+                { id: "wallpaper", label: qsTranslate("FinnOS", "Change Wallpaper…"), icon: "image" },
+                { id: "display", label: qsTranslate("FinnOS", "Display Settings…"), icon: "desktop" },
+                { id: "settings", label: qsTranslate("FinnOS", "System Settings…"), icon: "cog" },
+                { separator: true },
+                { id: "lock", label: qsTranslate("FinnOS", "Lock Screen"), icon: "lock" }
+            ])
+        }
+        function onPanelChanged() {
+            if (ShellCorona.activePanel !== "desktop-menu" && desktopContextMenu.opened) {
+                desktopContextMenu.close()
+            }
+        }
+    }
+
+    FinnContextMenu {
+        id: desktopContextMenu
+        z: 45
+        onTriggered: function(itemId) {
+            ShellCorona.closePanels()
+            if (itemId === "files") ShellCorona.launchApp("files")
+            else if (itemId === "terminal") ShellCorona.launchApp("terminal")
+            else if (itemId === "wallpaper") ShellCorona.openSettings("appearance")
+            else if (itemId === "display") ShellCorona.openSettings("display")
+            else if (itemId === "settings") ShellCorona.openSettings("")
+            else if (itemId === "lock") ShellCorona.lockNow()
+        }
+        onClosed: {
+            if (ShellCorona.activePanel === "desktop-menu") {
+                ShellCorona.closePanels()
+            }
         }
     }
 

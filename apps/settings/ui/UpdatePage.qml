@@ -526,6 +526,7 @@ Item {
                             horizontalAlignment: TextInput.AlignRight
                             echoMode: TextInput.Password
                             color: FinnTheme.ink
+                            selectByMouse: true
                             font.family: FinnTheme.fontFamily
                             font.pixelSize: 12
                             clip: true

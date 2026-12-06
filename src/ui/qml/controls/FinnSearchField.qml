@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Window
 import FinnUI 1.0
 
 // Exact Figma pill search bar:
@@ -85,10 +86,35 @@ Item {
                 selectedTextColor: FinnTheme.fill
                 font.family: FinnTheme.fontFamily
                 font.pixelSize: root.fontSize
+                selectByMouse: true
                 cursorVisible: input.text.length > 0
                 clip: true
                 onAccepted: root.accepted()
                 onTextEdited: root.textEdited(text)
+
+                MouseArea {
+                    anchors.fill: parent
+                    acceptedButtons: Qt.RightButton
+                    onPressed: function(mouse) {
+                        mouse.accepted = true
+                        input.forceActiveFocus()
+                        var w = root.Window.window
+                        if (!w || typeof w.showContextMenuFor !== "function") return
+                        var hasSel = input.selectedText.length > 0
+                        w.showContextMenuFor(this, mouse.x, mouse.y, [
+                            { id: "cut", label: qsTranslate("FinnOS", "Cut"), shortcut: "Ctrl+X", enabled: hasSel },
+                            { id: "copy", label: qsTranslate("FinnOS", "Copy"), shortcut: "Ctrl+C", enabled: hasSel },
+                            { id: "paste", label: qsTranslate("FinnOS", "Paste"), shortcut: "Ctrl+V", enabled: input.canPaste },
+                            { separator: true },
+                            { id: "select_all", label: qsTranslate("FinnOS", "Select All"), shortcut: "Ctrl+A", enabled: input.text.length > 0 }
+                        ], function(act) {
+                            if (act === "cut") input.cut()
+                            else if (act === "copy") input.copy()
+                            else if (act === "paste") input.paste()
+                            else if (act === "select_all") input.selectAll()
+                        })
+                    }
+                }
             }
         }
 

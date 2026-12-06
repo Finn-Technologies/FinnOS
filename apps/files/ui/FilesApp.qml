@@ -20,6 +20,161 @@ FinnApplicationWindow {
     property string inlinePromptMode: "" // "", "mkdir", "rename"
     property string inlinePromptText: ""
 
+    // Drag-and-drop state for moving files/folders into folders
+    property bool isDraggingItem: false
+    property string dragSourcePath: ""
+    property string dragSourceName: ""
+    property bool dragSourceIsDir: false
+    property string dragSourceIcon: "file-text"
+    property real dragPosX: 0
+    property real dragPosY: 0
+    property string dropTargetPath: ""
+
+    function updateDropTarget(canvasX, canvasY) {
+        if (!isDraggingItem) { dropTargetPath = ""; return }
+        var target = ""
+        if (win.gridView) {
+            var gx = canvasX - fileGrid.x
+            var gy = canvasY - fileGrid.y + fileGrid.contentY
+            var idx = fileGrid.indexAt(gx, gy)
+            if (idx >= 0) {
+                var item = fileGrid.itemAtIndex(idx)
+                if (item && item.itemIsDir && item.itemPath !== win.dragSourcePath) {
+                    target = item.itemPath
+                }
+            }
+        } else {
+            var lx = canvasX - fileListCol.x - fileList.x
+            var ly = canvasY - fileListCol.y - fileList.y + fileList.contentY
+            var lidx = fileList.indexAt(lx, ly)
+            if (lidx >= 0) {
+                var litem = fileList.itemAtIndex(lidx)
+                if (litem && litem.itemIsDir && litem.itemPath !== win.dragSourcePath) {
+                    target = litem.itemPath
+                }
+            }
+        }
+        dropTargetPath = target
+    }
+
+    function finishItemDrag() {
+        var src = dragSourcePath
+        var dst = dropTargetPath
+        isDraggingItem = false
+        dragSourcePath = ""
+        dragSourceName = ""
+        dropTargetPath = ""
+        if (src.length > 0 && dst.length > 0 && src !== dst) {
+            FilesCtrl.moveItem(src, dst)
+        }
+    }
+
+    function openItemContextMenu(idx, itemIsDir, itemName, sourceItem, localX, localY) {
+        FilesCtrl.selectedIndex = idx
+        var menuItems = [
+            { id: "open", label: qsTranslate("FinnOS", "Open"), icon: itemIsDir ? "folder" : "external-link" },
+            { id: "rename", label: qsTranslate("FinnOS", "Rename"), icon: "edit", shortcut: "F2" },
+            { separator: true },
+            { id: "cut", label: qsTranslate("FinnOS", "Cut"), shortcut: "Ctrl+X" },
+            { id: "copy", label: qsTranslate("FinnOS", "Copy"), shortcut: "Ctrl+C" },
+            { id: "copy_path", label: qsTranslate("FinnOS", "Copy Path") },
+            { separator: true },
+            { id: "properties", label: qsTranslate("FinnOS", "Properties"), icon: "info" },
+            { separator: true },
+            { id: "delete", label: qsTranslate("FinnOS", "Delete"), icon: "trash", shortcut: "Del", danger: true }
+        ]
+        win.showContextMenuFor(sourceItem, localX, localY, menuItems, function(act) {
+            if (act === "open") {
+                FilesCtrl.activateIndex(idx)
+            } else if (act === "rename") {
+                win.inlinePromptText = itemName
+                win.inlinePromptMode = "rename"
+                promptField.forceActiveFocus()
+                promptField.selectAll()
+            } else if (act === "cut") {
+                FilesCtrl.cutSelected()
+            } else if (act === "copy") {
+                FilesCtrl.copySelected()
+            } else if (act === "copy_path") {
+                FilesCtrl.copySelectedPath()
+            } else if (act === "properties") {
+                win.showInspector = true
+            } else if (act === "delete") {
+                FilesCtrl.deleteSelected()
+            }
+        })
+    }
+
+    function openCanvasContextMenu(sourceItem, localX, localY) {
+        win.showContextMenuFor(sourceItem, localX, localY, [
+            { id: "mkdir", label: qsTranslate("FinnOS", "New Folder"), icon: "folder-plus", shortcut: "Ctrl+Shift+N" },
+            { id: "paste", label: qsTranslate("FinnOS", "Paste"), shortcut: "Ctrl+V", enabled: FilesCtrl.hasClipboard },
+            { separator: true },
+            { id: "toggle_view", label: win.gridView ? qsTranslate("FinnOS", "List View") : qsTranslate("FinnOS", "Grid View") },
+            { id: "refresh", label: qsTranslate("FinnOS", "Refresh"), icon: "refresh-cw", shortcut: "F5" },
+            { separator: true },
+            { id: "terminal", label: qsTranslate("FinnOS", "Open in Terminal"), icon: "terminal" }
+        ], function(act) {
+            if (act === "mkdir") {
+                win.inlinePromptText = qsTranslate("FinnOS", "New Folder")
+                win.inlinePromptMode = "mkdir"
+                promptField.forceActiveFocus()
+                promptField.selectAll()
+            } else if (act === "paste") {
+                FilesCtrl.pasteHere()
+            } else if (act === "toggle_view") {
+                win.gridView = !win.gridView
+            } else if (act === "refresh") {
+                FilesCtrl.refresh()
+            } else if (act === "terminal") {
+                FilesCtrl.openInTerminal()
+            }
+        })
+    }
+
+    Shortcut {
+        sequence: StandardKey.Copy
+        enabled: win.inlinePromptMode.length === 0
+        onActivated: FilesCtrl.copySelected()
+    }
+    Shortcut {
+        sequence: StandardKey.Cut
+        enabled: win.inlinePromptMode.length === 0
+        onActivated: FilesCtrl.cutSelected()
+    }
+    Shortcut {
+        sequence: StandardKey.Paste
+        enabled: win.inlinePromptMode.length === 0
+        onActivated: FilesCtrl.pasteHere()
+    }
+    Shortcut {
+        sequence: "F2"
+        enabled: win.inlinePromptMode.length === 0 && FilesCtrl.selectedIndex >= 0
+        onActivated: {
+            var sel = FilesCtrl.selectedItem
+            if (sel && sel.name) {
+                win.inlinePromptText = sel.name
+                win.inlinePromptMode = "rename"
+                promptField.forceActiveFocus()
+                promptField.selectAll()
+            }
+        }
+    }
+    Shortcut {
+        sequence: "Ctrl+Shift+N"
+        enabled: win.inlinePromptMode.length === 0
+        onActivated: {
+            win.inlinePromptText = qsTranslate("FinnOS", "New Folder")
+            win.inlinePromptMode = "mkdir"
+            promptField.forceActiveFocus()
+            promptField.selectAll()
+        }
+    }
+    Shortcut {
+        sequence: "F5"
+        onActivated: FilesCtrl.refresh()
+    }
+
     readonly property var folderColors: [
         "#007BFF", "#6366F1", "#8B5CF6", "#EC4899",
         "#F43F5E", "#F59E0B", "#10B981", "#64748B"
@@ -302,6 +457,9 @@ FinnApplicationWindow {
                         anchors.verticalCenter: parent.verticalCenter
                         verticalAlignment: TextInput.AlignVCenter
                         color: FinnTheme.ink
+                        selectionColor: FinnTheme.accent
+                        selectedTextColor: FinnTheme.fill
+                        selectByMouse: true
                         font.family: FinnTheme.fontFamily
                         font.pixelSize: 12
                         text: win.inlinePromptText
@@ -343,11 +501,27 @@ FinnApplicationWindow {
             spacing: 0
 
             Item {
+                id: fileCanvas
                 width: (win.isDesktop && win.showInspector) ? parent.width - 248 : parent.width
                 height: parent.height
 
+                // Empty canvas right-click & click-to-deselect handler
+                MouseArea {
+                    anchors.fill: parent
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    onPressed: function(mouse) {
+                        if (mouse.button === Qt.RightButton) {
+                            mouse.accepted = true
+                            win.openCanvasContextMenu(fileCanvas, mouse.x, mouse.y)
+                        } else {
+                            FilesCtrl.selectedIndex = -1
+                        }
+                    }
+                }
+
                 // Spacious Grid View with Filled Hugeicons Folders (empty vs non-empty + custom color & emblem)
                 GridView {
+                    id: fileGrid
                     visible: win.gridView && FilesCtrl.itemCount > 0
                     anchors.fill: parent
                     anchors.leftMargin: 16
@@ -357,12 +531,27 @@ FinnApplicationWindow {
                     cellWidth: 124
                     cellHeight: 112
                     model: FilesCtrl
+                    interactive: !win.isDesktop
+                    boundsBehavior: Flickable.StopAtBounds
                     clip: true
 
+                    WheelHandler {
+                        onWheel: function(event) {
+                            var delta = event.pixelDelta.y !== 0 ? event.pixelDelta.y : (event.angleDelta.y / 120) * 56
+                            var maxY = Math.max(0, fileGrid.contentHeight - fileGrid.height)
+                            fileGrid.contentY = Math.max(0, Math.min(maxY, fileGrid.contentY - delta))
+                        }
+                    }
+
                     delegate: Item {
+                        id: gridDelegate
                         width: GridView.view.cellWidth - 6
                         height: GridView.view.cellHeight - 6
                         readonly property bool isSel: FilesCtrl.selectedIndex === index
+                        readonly property string itemPath: path
+                        readonly property bool itemIsDir: isDir
+                        readonly property bool isDropTarget: win.isDraggingItem && isDir && win.dropTargetPath === path
+                        opacity: (win.isDraggingItem && win.dragSourcePath === path) ? 0.45 : 1.0
 
                         Column {
                             anchors.centerIn: parent
@@ -374,15 +563,19 @@ FinnApplicationWindow {
                                 height: 60
                                 anchors.horizontalCenter: parent.horizontalCenter
 
-                                // Subtle selection/hover backdrop behind icon
+                                // Subtle selection/hover/drop-target backdrop behind icon
                                 Rectangle {
                                     anchors.centerIn: parent
                                     width: 64
                                     height: 56
                                     radius: 8
-                                    color: isSel
-                                        ? FinnTheme.withAlpha(FinnTheme.accent, 0.12)
-                                        : (gMa.containsMouse ? FinnTheme.surfaceHover : "transparent")
+                                    color: isDropTarget
+                                        ? FinnTheme.withAlpha(FinnTheme.accent, 0.24)
+                                        : (isSel
+                                            ? FinnTheme.withAlpha(FinnTheme.accent, 0.12)
+                                            : (gMa.containsMouse ? FinnTheme.surfaceHover : "transparent"))
+                                    border.width: isDropTarget ? 1.5 : 0
+                                    border.color: FinnTheme.accent
                                 }
 
                                 // Actual Hugeicons Filled Folder (no outline, no box!)
@@ -478,20 +671,68 @@ FinnApplicationWindow {
                             anchors.fill: parent
                             hoverEnabled: true
                             acceptedButtons: Qt.LeftButton | Qt.RightButton
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: (mouse) => {
+                            cursorShape: win.isDraggingItem ? Qt.ClosedHandCursor : Qt.PointingHandCursor
+                            property real pressX: 0
+                            property real pressY: 0
+                            property bool dragStarted: false
+
+                            onPressed: function(mouse) {
                                 FilesCtrl.selectedIndex = index
                                 if (mouse.button === Qt.RightButton) {
-                                    win.showInspector = true
+                                    mouse.accepted = true
+                                    win.openItemContextMenu(index, isDir, name, gMa, mouse.x, mouse.y)
+                                    return
+                                }
+                                pressX = mouse.x
+                                pressY = mouse.y
+                                dragStarted = false
+                            }
+
+                            onPositionChanged: function(mouse) {
+                                if (!(mouse.buttons & Qt.LeftButton)) return
+                                if (!dragStarted && (Math.abs(mouse.x - pressX) >= 8 || Math.abs(mouse.y - pressY) >= 8)) {
+                                    dragStarted = true
+                                    win.isDraggingItem = true
+                                    win.dragSourcePath = path
+                                    win.dragSourceName = name
+                                    win.dragSourceIsDir = isDir
+                                    win.dragSourceIcon = isDir ? "folder-filled" : iconName
+                                }
+                                if (dragStarted) {
+                                    var pt = mapToItem(fileCanvas, mouse.x, mouse.y)
+                                    win.dragPosX = pt.x
+                                    win.dragPosY = pt.y
+                                    win.updateDropTarget(pt.x, pt.y)
                                 }
                             }
-                            onDoubleClicked: FilesCtrl.activateIndex(index)
+
+                            onReleased: function(mouse) {
+                                if (mouse.button !== Qt.LeftButton) return
+                                if (dragStarted) {
+                                    dragStarted = false
+                                    win.finishItemDrag()
+                                }
+                            }
+
+                            onCanceled: {
+                                if (dragStarted) {
+                                    dragStarted = false
+                                    win.finishItemDrag()
+                                }
+                            }
+
+                            onDoubleClicked: function(mouse) {
+                                if (mouse.button === Qt.LeftButton) {
+                                    FilesCtrl.activateIndex(index)
+                                }
+                            }
                         }
                     }
                 }
 
                 // Clean Borderless List View
                 Column {
+                    id: fileListCol
                     visible: !win.gridView && FilesCtrl.itemCount > 0
                     anchors.fill: parent
                     anchors.leftMargin: 12
@@ -544,22 +785,41 @@ FinnApplicationWindow {
                     }
 
                     ListView {
+                        id: fileList
                         width: parent.width
                         height: parent.height - 28
                         model: FilesCtrl
+                        interactive: !win.isDesktop
+                        boundsBehavior: Flickable.StopAtBounds
                         clip: true
                         spacing: 1
+
+                        WheelHandler {
+                            onWheel: function(event) {
+                                var delta = event.pixelDelta.y !== 0 ? event.pixelDelta.y : (event.angleDelta.y / 120) * 56
+                                var maxY = Math.max(0, fileList.contentHeight - fileList.height)
+                                fileList.contentY = Math.max(0, Math.min(maxY, fileList.contentY - delta))
+                            }
+                        }
 
                         delegate: Item {
                             width: ListView.view.width
                             height: 34
                             readonly property bool isSel: FilesCtrl.selectedIndex === index
+                            readonly property string itemPath: path
+                            readonly property bool itemIsDir: isDir
+                            readonly property bool isDropTarget: win.isDraggingItem && isDir && win.dropTargetPath === path
+                            opacity: (win.isDraggingItem && win.dragSourcePath === path) ? 0.45 : 1.0
 
                             Rectangle {
                                 anchors.fill: parent
                                 radius: 5
-                                color: isSel ? FinnTheme.accent
-                                             : (rowMa.containsMouse ? FinnTheme.surfaceHover : "transparent")
+                                color: isDropTarget
+                                    ? FinnTheme.withAlpha(FinnTheme.accent, 0.24)
+                                    : (isSel ? FinnTheme.accent
+                                             : (rowMa.containsMouse ? FinnTheme.surfaceHover : "transparent"))
+                                border.width: isDropTarget ? 1.5 : 0
+                                border.color: FinnTheme.accent
                             }
 
                             Row {
@@ -612,15 +872,101 @@ FinnApplicationWindow {
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 acceptedButtons: Qt.LeftButton | Qt.RightButton
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: (mouse) => {
+                                cursorShape: win.isDraggingItem ? Qt.ClosedHandCursor : Qt.PointingHandCursor
+                                property real pressX: 0
+                                property real pressY: 0
+                                property bool dragStarted: false
+
+                                onPressed: function(mouse) {
                                     FilesCtrl.selectedIndex = index
                                     if (mouse.button === Qt.RightButton) {
-                                        win.showInspector = true
+                                        mouse.accepted = true
+                                        win.openItemContextMenu(index, isDir, name, rowMa, mouse.x, mouse.y)
+                                        return
+                                    }
+                                    pressX = mouse.x
+                                    pressY = mouse.y
+                                    dragStarted = false
+                                }
+
+                                onPositionChanged: function(mouse) {
+                                    if (!(mouse.buttons & Qt.LeftButton)) return
+                                    if (!dragStarted && (Math.abs(mouse.x - pressX) >= 8 || Math.abs(mouse.y - pressY) >= 8)) {
+                                        dragStarted = true
+                                        win.isDraggingItem = true
+                                        win.dragSourcePath = path
+                                        win.dragSourceName = name
+                                        win.dragSourceIsDir = isDir
+                                        win.dragSourceIcon = isDir ? "folder-filled" : iconName
+                                    }
+                                    if (dragStarted) {
+                                        var pt = mapToItem(fileCanvas, mouse.x, mouse.y)
+                                        win.dragPosX = pt.x
+                                        win.dragPosY = pt.y
+                                        win.updateDropTarget(pt.x, pt.y)
                                     }
                                 }
-                                onDoubleClicked: FilesCtrl.activateIndex(index)
+
+                                onReleased: function(mouse) {
+                                    if (mouse.button !== Qt.LeftButton) return
+                                    if (dragStarted) {
+                                        dragStarted = false
+                                        win.finishItemDrag()
+                                    }
+                                }
+
+                                onCanceled: {
+                                    if (dragStarted) {
+                                        dragStarted = false
+                                        win.finishItemDrag()
+                                    }
+                                }
+
+                                onDoubleClicked: function(mouse) {
+                                    if (mouse.button === Qt.LeftButton) {
+                                        FilesCtrl.activateIndex(index)
+                                    }
+                                }
                             }
+                        }
+                    }
+                }
+
+                // Floating drag-and-drop badge following cursor
+                FinnSquircle {
+                    visible: win.isDraggingItem
+                    x: Math.max(8, Math.min(fileCanvas.width - width - 8, win.dragPosX + 12))
+                    y: Math.max(8, Math.min(fileCanvas.height - height - 8, win.dragPosY - 14))
+                    width: Math.min(220, dragBadgeRow.implicitWidth + 20)
+                    height: 30
+                    radius: FinnTheme.radiusMd
+                    color: FinnTheme.tile
+                    borderColor: win.dropTargetPath.length > 0 ? FinnTheme.accent : FinnTheme.hair
+                    borderWidth: win.dropTargetPath.length > 0 ? 1.2 : 0.7
+                    shadow: true
+                    shadowAlpha: 28
+                    z: 40
+
+                    Row {
+                        id: dragBadgeRow
+                        anchors.centerIn: parent
+                        spacing: 6
+
+                        FinnIcon {
+                            name: win.dragSourceIcon
+                            size: 15
+                            tint: win.dragSourceIsDir ? FinnTheme.accent : FinnTheme.dim
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+
+                        Text {
+                            text: win.dragSourceName
+                            color: FinnTheme.ink
+                            font.family: FinnTheme.fontFamily
+                            font.pixelSize: 12
+                            elide: Text.ElideMiddle
+                            width: Math.min(170, implicitWidth)
+                            anchors.verticalCenter: parent.verticalCenter
                         }
                     }
                 }

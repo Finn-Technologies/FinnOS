@@ -200,6 +200,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 echoMode: TextInput.Password
                 color: FinnTheme.dark ? "#FFFFFF" : "#000000"
+                selectByMouse: true
                 font.family: FinnTheme.fontFamily
                 font.pixelSize: root.isTv ? 18 : 14
                 font.weight: Font.Normal

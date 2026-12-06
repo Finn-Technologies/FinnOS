@@ -89,6 +89,7 @@ if(Qt6Qml_FOUND AND Qt6Quick_FOUND)
         qml/controls/FinnBadge.qml
         qml/controls/FinnEmptyState.qml
         qml/controls/FinnToast.qml
+        qml/controls/FinnContextMenu.qml
         qml/controls/FinnApplicationWindow.qml
     )
     foreach(_qml ${FINN_QML_CONTROLS})
