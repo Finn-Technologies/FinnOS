@@ -18,6 +18,7 @@
 #include "common/paths.hpp"
 #include "finn_terminal_widget.hpp"
 #include "recovery/recovery_engine.hpp"
+#include "system/nmcli_security.hpp"
 #include "system/sys_files.hpp"
 #include "world_keyboards.hpp"
 
@@ -50,6 +51,7 @@
 #include <QSlider>
 #include <QTime>
 #include <QStandardPaths>
+#include <QSvgRenderer>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -1304,8 +1306,120 @@ private:
     QSize resize_start_size_;
 };
 
+// Software FinnOS pointer overlay for standalone linuxfb/eglfs sessions where
+// Qt's built-in QFbCursor/QEglFSCursor ignores XCURSOR_THEME. Pre-renders the
+// FinnOS vector cursor once and invalidates only the ~32x32 dirty rect on move.
+class FinnPointerOverlay final : public QWidget {
+public:
+    explicit FinnPointerOverlay(QWidget* parent) : QWidget(parent) {
+        setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        setAttribute(Qt::WA_NoSystemBackground, true);
+        setAttribute(Qt::WA_TranslucentBackground, true);
+        setFocusPolicy(Qt::NoFocus);
+        rebuildSprite();
+        pos_ = parent ? parent->rect().center() : QPoint(640, 400);
+        if (auto* app = QCoreApplication::instance()) {
+            app->installEventFilter(this);
+        }
+        connect(&FinnThemeManager::instance(), &FinnThemeManager::themeChanged,
+                this, [this]() { rebuildSprite(); update(cursorRect(pos_)); });
+    }
+
+    ~FinnPointerOverlay() override {
+        if (auto* app = QCoreApplication::instance()) {
+            app->removeEventFilter(this);
+        }
+    }
+
+protected:
+    bool eventFilter(QObject*, QEvent* ev) override {
+        switch (ev->type()) {
+            case QEvent::MouseMove:
+            case QEvent::MouseButtonPress:
+            case QEvent::MouseButtonRelease:
+            case QEvent::HoverMove: {
+                if (!parentWidget()) break;
+                const QPoint next = parentWidget()->mapFromGlobal(QCursor::pos());
+                if (next != pos_) {
+                    const QRect dirty = cursorRect(pos_).united(cursorRect(next));
+                    pos_ = next;
+                    update(dirty);
+                }
+                break;
+            }
+            default:
+                break;
+        }
+        return false;
+    }
+
+    void paintEvent(QPaintEvent* ev) override {
+        if (sprite_.isNull()) return;
+        const QRect target = cursorRect(pos_);
+        if (!ev->rect().intersects(target)) return;
+        QPainter p(this);
+        p.drawPixmap(target.topLeft(), sprite_);
+    }
+
+private:
+    static constexpr int kSizePx = 24;
+    static constexpr int kHotX = 4;
+    static constexpr int kHotY = 4;
+
+    QRect cursorRect(const QPoint& pt) const {
+        return QRect(pt.x() - kHotX, pt.y() - kHotY, kSizePx + 2, kSizePx + 2);
+    }
+
+    void rebuildSprite() {
+        const qreal dpr = std::max<qreal>(1.0, devicePixelRatioF());
+        QPixmap pm(qRound(kSizePx * dpr), qRound(kSizePx * dpr));
+        pm.setDevicePixelRatio(dpr);
+        pm.fill(Qt::transparent);
+
+        const QStringList candidates{
+            QStringLiteral("/usr/share/finn/pointers/left_ptr.svg"),
+            QStringLiteral("/usr/local/share/finn/pointers/left_ptr.svg"),
+            QStringLiteral("assets/pointers/left_ptr.svg"),
+        };
+        bool loaded = false;
+        for (const QString& path : candidates) {
+            if (!QFileInfo::exists(path)) continue;
+            QSvgRenderer svg(path);
+            if (svg.isValid()) {
+                QPainter p(&pm);
+                p.setRenderHint(QPainter::Antialiasing, true);
+                svg.render(&p, QRectF(0, 0, kSizePx, kSizePx));
+                loaded = true;
+                break;
+            }
+        }
+        if (!loaded) {
+            // Fallback vector FinnOS pointer when SVG assets are absent.
+            QPainter p(&pm);
+            p.setRenderHint(QPainter::Antialiasing, true);
+            QPainterPath arrow;
+            arrow.moveTo(4.5, 4.5);
+            arrow.lineTo(10.0, 20.0);
+            arrow.lineTo(12.8, 13.8);
+            arrow.lineTo(19.5, 11.2);
+            arrow.closeSubpath();
+            p.setPen(QPen(QColor(255, 255, 255, 235), 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.setBrush(QColor(24, 24, 27));
+            p.drawPath(arrow);
+        }
+        sprite_ = std::move(pm);
+    }
+
+    QPixmap sprite_;
+    QPoint pos_;
+};
+
 // Detect the live USB / ISO / Recovery partition backing disk so we NEVER wipe it.
 std::string detect_live_backing_disk() {
+    static bool cached = false;
+    static std::string cached_disk;
+    if (cached) return cached_disk;
+    cached = true;
     for (const char* mnt : {"/run/archiso/bootmnt", "/run/archiso/airootfs", "/run/finn/recovery", "/"}) {
         QProcess p;
         p.start(QStringLiteral("findmnt"), {QStringLiteral("-no"), QStringLiteral("SOURCE"), QString::fromLatin1(mnt)});
@@ -1316,11 +1430,15 @@ std::string detect_live_backing_disk() {
         p2.start(QStringLiteral("lsblk"), {QStringLiteral("-no"), QStringLiteral("PKNAME"), src});
         if (p2.waitForFinished(1000)) {
             const QString pk = QString::fromUtf8(p2.readAllStandardOutput()).trimmed().section(QLatin1Char('\n'), 0, 0);
-            if (!pk.isEmpty()) return ("/dev/" + pk).toStdString();
+            if (!pk.isEmpty()) {
+                cached_disk = ("/dev/" + pk).toStdString();
+                return cached_disk;
+            }
         }
-        return src.toStdString();
+        cached_disk = src.toStdString();
+        return cached_disk;
     }
-    return {};
+    return cached_disk;
 }
 
 std::vector<DiskInfo> probe_system_disks() {
@@ -1579,6 +1697,15 @@ public:
         menu_bar_->addAction(l_off);
         menu_bar_->raise();
 
+        const QString plat = QGuiApplication::platformName();
+        if (plat == QLatin1String("linuxfb") || plat == QLatin1String("eglfs")) {
+            setCursor(Qt::BlankCursor);
+            pointer_overlay_ = new FinnPointerOverlay(this);
+            pointer_overlay_->setGeometry(rect());
+            pointer_overlay_->show();
+            pointer_overlay_->raise();
+        }
+
         connect(&FinnThemeManager::instance(), &FinnThemeManager::themeChanged,
                 this, qOverload<>(&QWidget::update));
         updateChrome();
@@ -1698,6 +1825,10 @@ private:
             menu_bar_->raise();
         }
         if (terminal_win_ && terminal_win_->isVisible()) terminal_win_->raise();
+        if (pointer_overlay_) {
+            pointer_overlay_->setGeometry(rect());
+            pointer_overlay_->raise();
+        }
     }
 
     void toggleTerminalWindow() {
@@ -1709,6 +1840,7 @@ private:
                                 std::max(24, (height() - terminal_win_->height()) / 2));
             terminal_win_->show();
             terminal_win_->raise();
+            if (pointer_overlay_) pointer_overlay_->raise();
             terminal_win_->focusTerminal();
         }
     }
@@ -1745,7 +1877,11 @@ private:
         const int prev = stack_->currentIndex();
         if (prev == idx) { updateChrome(); return; }
 
-        const bool do_slide = animate && prev >= 0 && isVisible() &&
+        // Skip full-screen CPU pixmap-blur slide transitions on linuxfb:
+        // rendering and alpha-blending two full-screen pixmaps on CPU stalls
+        // navigation. Keep instant switches on linuxfb and smooth slides on GPU.
+        const bool hw_accel = QGuiApplication::platformName() != QLatin1String("linuxfb");
+        const bool do_slide = animate && hw_accel && prev >= 0 && isVisible() &&
                               !FinnThemeManager::instance().tokens().reduced_motion;
         QPixmap old_snap;
         if (do_slide) {
@@ -1807,8 +1943,7 @@ private:
         if (idx == PageKeyboard || idx == PageNetwork) { goTo(prev_utility_page_); return; }
         if (idx == PageDiskUtility && du_return_to_target_) {
             du_return_to_target_ = false;
-            disks_ = probe_system_disks();
-            detected_oses_ = detect_oses(disks_);
+            ensureDisksFresh();
             refreshTargets();
             goTo(PageInstallTarget);
             return;
@@ -1830,13 +1965,12 @@ private:
                 goTo(PageInstallMode);
             } else if (hub_choice_ == 1) {
                 selected_mode_ = InstallMode::ReinstallPreserveData;
-                disks_ = probe_system_disks();
-                detected_oses_ = detect_oses(disks_);
+                ensureDisksFresh();
                 refreshTargets();
                 goTo(PageInstallTarget);
             } else if (hub_choice_ == 2) {
                 du_return_to_target_ = false;
-                disks_ = probe_system_disks();
+                ensureDisksFresh();
                 refreshDiskUtility();
                 goTo(PageDiskUtility);
             } else if (hub_choice_ == 3) {
@@ -1846,8 +1980,7 @@ private:
                 goTo(PageLogs);
             }
         } else if (idx == PageInstallMode) {
-            disks_ = probe_system_disks();
-            detected_oses_ = detect_oses(disks_);
+            ensureDisksFresh();
             refreshTargets();
             goTo(PageInstallTarget);
         } else if (idx == PageInstallTarget) {
@@ -3276,7 +3409,7 @@ private:
                         if (ssid.isEmpty() || seen.contains(ssid)) continue;
                         seen.append(ssid);
                         if (active) active_ssid = ssid;
-                        const bool secured = !sec.isEmpty() && sec != QLatin1String("--");
+                        const bool secured = finn::sys::nmcli_security_is_secured(sec.toStdString());
                         auto* row = new OobeOptionRow(ssid, active, net_prog_list_->hostWidget());
                         connect(row, &OobeOptionRow::clicked, this, [this, ssid, active, secured]() {
                             if (!active) connectWifiNetwork(ssid, secured);
@@ -3367,6 +3500,13 @@ private:
     QLabel* target_note_lbl_ = nullptr;
     QLabel* target_sub_lbl_ = nullptr;
 
+    void ensureDisksFresh(bool force = false) {
+        if (!force && !disks_.empty()) return;
+        disks_ = probe_system_disks();
+        detected_oses_ = detect_oses(disks_);
+    }
+
+    QPointer<FinnPointerOverlay> pointer_overlay_;
     InstallPlan current_plan_;
     bool destructive_confirmed_ = false;
     QLabel* review_label_ = nullptr;
