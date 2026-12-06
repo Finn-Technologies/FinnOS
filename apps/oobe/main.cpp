@@ -14,6 +14,7 @@
 #include <QDialog>
 #include <QElapsedTimer>
 #include <QEnterEvent>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
 #include <QFontMetricsF>
@@ -3084,23 +3085,71 @@ private:
 
     QString promptWifiPassphrase(const QString& ssid) {
         const auto& t = FinnThemeManager::instance().tokens();
-        QDialog dlg(this);
-        dlg.setWindowTitle(QStringLiteral("Wi-Fi Password"));
-        dlg.setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
-        dlg.setModal(true);
-        dlg.setWindowModality(Qt::ApplicationModal);
-        dlg.setAccessibleName(QStringLiteral("Wi-Fi password prompt for %1").arg(ssid));
+        // Render as an in-window modal overlay on OobeWindow rather than a
+        // separate QDialog: OobeWindow is fullscreen (SceneLayer::Fullscreen)
+        // in finn-comp, so a non-fullscreen QDialog toplevel would stack
+        // behind OobeWindow while still blocking input.
+        class WifiPassphraseOverlay : public QWidget {
+        public:
+            WifiPassphraseOverlay(QWidget* parent, const QColor& scrim)
+                : QWidget(parent), scrim_(scrim) {}
+            std::function<void()> onEscape;
+        protected:
+            void paintEvent(QPaintEvent*) override {
+                QPainter p(this);
+                p.fillRect(rect(), scrim_);
+            }
+            void keyPressEvent(QKeyEvent* ev) override {
+                if (ev->key() == Qt::Key_Escape) {
+                    if (onEscape) onEscape();
+                    ev->accept();
+                    return;
+                }
+                QWidget::keyPressEvent(ev);
+            }
+        private:
+            QColor scrim_;
+        };
 
-        auto* root = new QVBoxLayout(&dlg);
-        root->setContentsMargins(20, 18, 20, 18);
-        root->setSpacing(12);
+        class WifiPassphraseCard : public QWidget {
+        public:
+            WifiPassphraseCard(QWidget* parent, const QColor& bg, const QColor& border)
+                : QWidget(parent), bg_(bg), border_(border) {}
+        protected:
+            void paintEvent(QPaintEvent*) override {
+                QPainter p(this);
+                p.setRenderHint(QPainter::Antialiasing, true);
+                const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+                p.setPen(QPen(border_, 1.0));
+                p.setBrush(bg_);
+                p.drawRoundedRect(r, 16.0, 16.0);
+            }
+        private:
+            QColor bg_;
+            QColor border_;
+        };
+
+        const QColor scrim = t.dark ? QColor(0, 0, 0, 140) : QColor(15, 23, 42, 96);
+        auto* overlay = new WifiPassphraseOverlay(this, scrim);
+        overlay->setGeometry(rect());
+        overlay->setAccessibleName(QStringLiteral("Wi-Fi password prompt for %1").arg(ssid));
+
+        auto* center_lay = new QVBoxLayout(overlay);
+        center_lay->setContentsMargins(24, 24, 24, 24);
+        center_lay->addStretch(1);
+
+        auto* card = new WifiPassphraseCard(overlay, t.tile, t.hair);
+        card->setFixedWidth(std::min(420, std::max(300, width() - 48)));
+        auto* root = new QVBoxLayout(card);
+        root->setContentsMargins(22, 20, 22, 20);
+        root->setSpacing(14);
 
         auto* title = new FinnLabel(
             oobe_tr(QStringLiteral("wifi_connect_to"), selected_locale_).arg(ssid),
-            FinnLabel::Role::Headline, FinnLabel::Tone::Ink, &dlg);
+            FinnLabel::Role::Headline, FinnLabel::Tone::Ink, card);
         root->addWidget(title);
 
-        auto* field = new OobeInputField(oobe_tr(QStringLiteral("wifi_pwd_title"), selected_locale_), true, &dlg);
+        auto* field = new OobeInputField(oobe_tr(QStringLiteral("wifi_pwd_title"), selected_locale_), true, card);
         field->lineEdit()->setAccessibleName(oobe_tr(QStringLiteral("wifi_connect_to"), selected_locale_).arg(ssid));
         root->addWidget(field);
 
@@ -3108,29 +3157,40 @@ private:
         btn_row->setSpacing(8);
         btn_row->addStretch(1);
         auto* cancel_btn = new FinnButton(
-            oobe_tr(QStringLiteral("cancel"), selected_locale_), FinnButton::Variant::Secondary, {}, &dlg);
+            oobe_tr(QStringLiteral("cancel"), selected_locale_), FinnButton::Variant::Secondary, {}, card);
         auto* join_btn = new FinnButton(
-            oobe_tr(QStringLiteral("connect"), selected_locale_), FinnButton::Variant::Primary, {}, &dlg);
+            oobe_tr(QStringLiteral("connect"), selected_locale_), FinnButton::Variant::Primary, {}, card);
         cancel_btn->setAccessibleName(QStringLiteral("Cancel Wi-Fi connection"));
         join_btn->setAccessibleName(QStringLiteral("Connect to %1").arg(ssid));
         btn_row->addWidget(cancel_btn);
         btn_row->addWidget(join_btn);
         root->addLayout(btn_row);
 
-        QPalette dpal = dlg.palette();
-        dpal.setColor(QPalette::Window, t.tile);
-        dpal.setColor(QPalette::WindowText, t.ink);
-        dlg.setPalette(dpal);
-        dlg.setAutoFillBackground(true);
+        center_lay->addWidget(card, 0, Qt::AlignHCenter);
+        center_lay->addStretch(1);
 
-        connect(cancel_btn, &QAbstractButton::clicked, &dlg, &QDialog::reject);
-        connect(join_btn, &QAbstractButton::clicked, &dlg, &QDialog::accept);
-        connect(field->lineEdit(), &QLineEdit::returnPressed, &dlg, &QDialog::accept);
-        field->lineEdit()->setFocus();
+        bool accepted = false;
+        QEventLoop loop;
+        overlay->onEscape = [&loop]() { loop.quit(); };
+        connect(cancel_btn, &QAbstractButton::clicked, &loop, &QEventLoop::quit);
+        connect(join_btn, &QAbstractButton::clicked, &loop, [&accepted, &loop]() {
+            accepted = true;
+            loop.quit();
+        });
+        connect(field->lineEdit(), &QLineEdit::returnPressed, &loop, [&accepted, &loop]() {
+            accepted = true;
+            loop.quit();
+        });
 
-        dlg.raise();
-        dlg.activateWindow();
-        return (dlg.exec() == QDialog::Accepted) ? field->text() : QString();
+        overlay->show();
+        overlay->raise();
+        field->lineEdit()->setFocus(Qt::ActiveWindowFocusReason);
+
+        loop.exec();
+        const QString passphrase = accepted ? field->text() : QString();
+        overlay->hide();
+        overlay->deleteLater();
+        return passphrase;
     }
 
     void syncNetwork() {
