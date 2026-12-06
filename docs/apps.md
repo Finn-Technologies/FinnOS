@@ -61,6 +61,7 @@ Store shows **Preparing** while setting up the Flatpak remote and **Installing**
 - **First-party apps** live in `apps/<id>/`, are declared in `assets/apps.registry` (`/usr/share/finn/apps.registry`), and are listed in `/var/lib/finn/installed`.
 - **Third-party `FinnSDK` apps** register in `~/.local/share/finn/apps/` (directly via `finn-sdk register` or by installing a signed `.finnapp` bundle via `Finn Store` or `src/compat/finnapp_installer`).
 - **Foreign ecosystems** are discovered automatically by `finn-session` from Freedesktop `.desktop` files, Flatpak exports, verified AppImages, Wine prefixes/`windows.conf`, `~/.local/share/finn/macos/Applications`, `~/.local/share/finn/ohos/`, and `~/.local/share/finn/android/`.
+- **The Start Menu and Spotlight update live.** `finn-shell` watches every catalogue, `.desktop`, Flatpak, AppImage, Wine, Android, OpenHarmony, and macOS location and reloads the in-process `AppCatalogModel` after a 200 ms debounce; the `catalogVersion` property makes the Home Menu and Spotlight bindings re-evaluate in the same frame. Installing an app makes it appear without a shell restart, a language change, or a re-login. Watch paths whose directory does not exist yet (for example `~/.local/share/flatpak/exports`, `~/Applications`, or a Wine prefix that is created on first install) are attached to their nearest existing ancestor, so the first install into a fresh location is also noticed.
 
 In Store, the **Back** button with a left chevron returns from an app detail page to the current catalogue view.
 

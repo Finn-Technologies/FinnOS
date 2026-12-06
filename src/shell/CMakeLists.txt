@@ -38,6 +38,7 @@ qt_add_executable(finn-shell
     main.cpp
     core/shell_corona.cpp
     core/shell_corona.hpp
+    catalog_watch.hpp
     search.cpp
     search.hpp
     ../system/desktop_services.cpp

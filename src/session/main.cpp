@@ -111,6 +111,11 @@ private:
             targets.push_back(wprefix);
             targets.push_back(wprefix + "/system.reg");
             targets.push_back(wprefix + "/user.reg");
+            // winemenubuilder writes .desktop files into this subdirectory;
+            // the parent directory's mtime does not change when a file is
+            // added inside it, and the desktop scan is recursive.
+            targets.push_back(std::string(home) +
+                              "/.local/share/applications/wine");
         }
         for (const auto& [dir, _] : finn::compat::default_desktop_dirs()) {
             targets.push_back(dir);

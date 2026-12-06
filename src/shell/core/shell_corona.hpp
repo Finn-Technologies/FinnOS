@@ -54,6 +54,12 @@ struct TrackedWindowItem {
 
 class AppCatalogModel final : public QAbstractListModel {
     Q_OBJECT
+    // Bumped on every catalog reload / pin / running change so QML bindings
+    // that read catalog views (Start Menu favourites, folders, recents,
+    // Spotlight recommendations) re-evaluate. Without this the bindings only
+    // depend on Qt.uiLanguage and never refresh, so newly installed apps stay
+    // invisible until the shell restarts or the language changes.
+    Q_PROPERTY(int catalogVersion READ catalogVersion NOTIFY catalogChanged)
 
 public:
     enum Role {
@@ -80,6 +86,7 @@ public:
     void setRunningAppIds(const QStringList& running);
 
     const std::vector<finn::App>& apps() const { return apps_; }
+    int catalogVersion() const { return catalog_version_; }
 
     Q_INVOKABLE QVariantList pinnedApps() const;
     Q_INVOKABLE QVariantList favoriteApps(int limit = 10) const;
@@ -88,10 +95,14 @@ public:
     Q_INVOKABLE QVariantList recentApps(int limit = 8) const;
     Q_INVOKABLE QVariantList searchQuery(const QString& query) const;
 
+signals:
+    void catalogChanged();
+
 private:
     QVariantMap toMap(const finn::App& app) const;
 
     std::vector<finn::App> apps_;
+    int catalog_version_ = 0;
     QStringList pinned_ids_;
     QStringList running_ids_;
 };
@@ -385,6 +396,7 @@ private:
     bool notified_ota_pending_ = false;
     QFileSystemWatcher lock_watcher_;
     QFileSystemWatcher catalog_watcher_;
+    QStringList catalog_watch_targets_;
     QProcess* auth_proc_ = nullptr;
     QProcess* oobe_proc_ = nullptr;
     bool oobe_active_ = false;

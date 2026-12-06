@@ -131,15 +131,21 @@ Item {
 
     readonly property var favorites: {
         Qt.uiLanguage
+        ShellApps.catalogVersion
         return ShellApps.favoriteApps(10)
     }
-    readonly property var folders: ShellApps.categoryFolders()
+    readonly property var folders: {
+        ShellApps.catalogVersion
+        return ShellApps.categoryFolders()
+    }
     readonly property var recents: {
         Qt.uiLanguage
+        ShellApps.catalogVersion
         return ShellApps.recentApps(8)
     }
     readonly property var activeCategoryApps: {
         Qt.uiLanguage
+        ShellApps.catalogVersion
         return root.displayedCategory.length > 0 ? ShellApps.appsInCategory(root.displayedCategory) : []
     }
     readonly property var activeCategoryPages: {

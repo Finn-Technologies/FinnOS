@@ -3,6 +3,7 @@
 #include "common/paths.hpp"
 #include "compat/desktop_entry.hpp"
 #include "session/client.hpp"
+#include "shell/catalog_watch.hpp"
 #include "shell/oobe_capability_probe.hpp"
 #include "ui/finn/theme.hpp"
 
@@ -170,6 +171,7 @@ QHash<int, QByteArray> AppCatalogModel::roleNames() const {
 
 void AppCatalogModel::reload() {
     beginResetModel();
+    ++catalog_version_;
     const QString cat = resolve_catalogue_path();
     auto reg = finn::AppRegistry::load_all(cat.toStdString(), finn::kInstalledPath);
     apps_ = reg.apps();
@@ -191,6 +193,7 @@ void AppCatalogModel::reload() {
                        QStringLiteral("viewer"), QStringLiteral("settings")};
     }
     endResetModel();
+    emit catalogChanged();
 }
 
 void AppCatalogModel::setPinnedIds(const QStringList& pins) {
@@ -198,6 +201,8 @@ void AppCatalogModel::setPinnedIds(const QStringList& pins) {
     if (!apps_.empty()) {
         emit dataChanged(index(0), index(static_cast<int>(apps_.size()) - 1), {PinnedRole});
     }
+    ++catalog_version_;
+    emit catalogChanged();
 }
 
 void AppCatalogModel::setRunningAppIds(const QStringList& running) {
@@ -205,6 +210,8 @@ void AppCatalogModel::setRunningAppIds(const QStringList& running) {
     if (!apps_.empty()) {
         emit dataChanged(index(0), index(static_cast<int>(apps_.size()) - 1), {RunningRole});
     }
+    ++catalog_version_;
+    emit catalogChanged();
 }
 
 QVariantMap AppCatalogModel::toMap(const finn::App& app) const {
@@ -831,11 +838,30 @@ void ShellCorona::setupCatalogWatchers() {
         emit windowsChanged();
     });
 
+    // Watch a target, or — when an installer has not created it yet — the
+    // nearest existing ancestor directory. An app installed into a location
+    // that did not exist at login would otherwise never be noticed, because
+    // QFileSystemWatcher cannot watch a path that is not there.
     auto addWatchPath = [this](const QString& p) {
-        if (QFileInfo::exists(p) && !catalog_watcher_.files().contains(p) &&
-            !catalog_watcher_.directories().contains(p)) {
-            catalog_watcher_.addPath(p);
+        if (p.isEmpty()) return;
+        if (!catalog_watch_targets_.contains(p)) catalog_watch_targets_.append(p);
+        if (catalog_watcher_.files().contains(p) ||
+            catalog_watcher_.directories().contains(p)) {
+            return;
         }
+        const std::string watched =
+            finn::shell::nearest_existing_watch_path(p.toStdString());
+        if (watched.empty()) return;
+        const QString watch_path = QString::fromStdString(watched);
+        if (catalog_watcher_.files().contains(watch_path) ||
+            catalog_watcher_.directories().contains(watch_path)) {
+            return;
+        }
+        catalog_watcher_.addPath(watch_path);
+    };
+    auto rewatchAll = [this, addWatchPath]() {
+        const QStringList targets = catalog_watch_targets_;
+        for (const QString& t : targets) addWatchPath(t);
     };
 
     const QString home = QDir::homePath();
@@ -856,6 +882,9 @@ void ShellCorona::setupCatalogWatchers() {
         home + QStringLiteral("/.local/share/applications/wine"),
         home + QStringLiteral("/.local/share/flatpak/exports/share/applications"),
         home + QStringLiteral("/Applications"),
+        QStringLiteral("/opt"),
+        QStringLiteral("/usr/local/share/applications"),
+        QStringLiteral("/usr/share/applications"),
     };
     for (const QString& d : dirs) {
         QDir().mkpath(d.startsWith(home + QStringLiteral("/.local/share/finn")) ? d : QString());
@@ -863,6 +892,7 @@ void ShellCorona::setupCatalogWatchers() {
     }
     const QStringList files = {
         QString::fromLatin1(finn::kInstalledPath),
+        QString::fromLatin1(finn::kCataloguePath),
         home + QLatin1Char('/') + QString::fromLatin1(finn::kUserWindowsConfRel),
         home + QLatin1Char('/') + QString::fromLatin1(finn::kUserOhosRegistryRel),
         home + QLatin1Char('/') + QString::fromLatin1(finn::kUserAndroidRegistryRel),
@@ -872,14 +902,14 @@ void ShellCorona::setupCatalogWatchers() {
     for (const QString& f : files) addWatchPath(f);
 
     connect(&catalog_watcher_, &QFileSystemWatcher::directoryChanged, this,
-            [this, addWatchPath](const QString& dir) {
-                addWatchPath(dir);
-                addWatchPath(QString::fromLatin1(finn::kHomebrewDesktopDir));
+            [this, rewatchAll](const QString&) {
+                rewatchAll();
                 catalog_reload_timer_.start();
             });
     connect(&catalog_watcher_, &QFileSystemWatcher::fileChanged, this,
-            [this, addWatchPath](const QString& file) {
-                addWatchPath(file);
+            [this, rewatchAll](const QString&) {
+                // Atomic writes (rename over the file) drop the watch; restore it.
+                rewatchAll();
                 catalog_reload_timer_.start();
             });
 }

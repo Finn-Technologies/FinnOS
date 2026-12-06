@@ -57,7 +57,7 @@ ANDROID_SRCS  = ../../src/android/zip_reader.cpp ../../src/android/android_forma
 BINS          = test_app_registry test_animation test_spring test_compositor \
                 test_display_modes test_session_client test_search test_compat test_windows_modules \
                 test_darwin test_ohos test_android test_sys_files test_oobe \
-                test_recovery test_bootloader test_store test_shell_dock
+                test_recovery test_bootloader test_store test_shell_dock test_catalog_watch
 
 all: $(BINS)
 
@@ -75,6 +75,9 @@ test_spring: test_spring.cpp ../../src/ui/finn/spring.hpp \
 
 test_shell_dock: test_shell_dock.cpp ../../src/shell/dock_rule.hpp
 	$(CXX) $(CXXFLAGS) $(SAN) -I../../src -o $@ test_shell_dock.cpp
+
+test_catalog_watch: test_catalog_watch.cpp ../../src/shell/catalog_watch.hpp
+	$(CXX) $(CXXFLAGS) $(SAN) -I../../src -o $@ test_catalog_watch.cpp
 
 test_compositor: test_compositor.cpp ../../src/comp/core/backdrop_crop.hpp \
 		../../src/comp/core/workspace_model.cpp \
@@ -208,6 +211,7 @@ run: $(BINS)
 	./test_bootloader
 	./test_store
 	./test_shell_dock
+	./test_catalog_watch
 	python3 test_tokens.py
 
 clean:

@@ -35,10 +35,12 @@ Column {
 
     readonly property var liveResults: {
         Qt.uiLanguage
+        ShellApps.catalogVersion
         return queryText.trim().length > 0 ? ShellApps.searchQuery(queryText) : []
     }
     readonly property var recApps: {
         Qt.uiLanguage
+        ShellApps.catalogVersion
         return ShellApps.favoriteApps(5)
     }
 
