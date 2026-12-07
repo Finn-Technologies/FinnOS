@@ -322,7 +322,7 @@ class FinnRepoToolingTest(unittest.TestCase):
 
     def test_001b_release_iso_ota_and_scheduled_publish_wiring(self):
         version = self.read("VERSION").strip()
-        self.assertEqual(version, "0.0.1B")
+        self.assertEqual(version, "0.0.2")
 
         iso_yml = self.read(".github", "workflows", "iso.yml")
         # 0.0.1B is the first public ISO release; only 0.0.1A stays excluded.
