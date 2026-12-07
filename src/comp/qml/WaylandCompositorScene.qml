@@ -359,10 +359,18 @@ Window {
             // corner. FinnUI apps never negotiate xdg-decoration and SSD
             // windows already have the pill in their titlebar.
             Item {
-                visible: csdNegotiated && !fullscreen
+                visible: csdNegotiated && !serverDecorated && !fullscreen
                 anchors.top: parent.top
                 anchors.right: parent.right
-                anchors.margins: Math.max(6, Math.round(6 * outputWindow.uiScale))
+                // Align to the client's window geometry (not the buffer
+                // corner) so shadow-margin insets don't float the pill
+                // over the desktop.
+                anchors.topMargin: Math.max(6, Math.round(6 * outputWindow.uiScale))
+                    + (winDelegate.hasCsdShadowMargin ? winDelegate.xdgGeom.y : 0)
+                anchors.rightMargin: Math.max(6, Math.round(6 * outputWindow.uiScale))
+                    + (winDelegate.hasCsdShadowMargin
+                        ? Math.max(0, parent.width - (winDelegate.xdgGeom.x + winDelegate.xdgGeom.width))
+                        : 0)
                 width: Math.round(88 * outputWindow.uiScale)
                 height: Math.round(28 * outputWindow.uiScale)
                 z: 8

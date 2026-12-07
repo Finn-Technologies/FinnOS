@@ -434,6 +434,16 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                         workspace_.add_window(title.toStdString(), init_w, init_h, ssd, false);
                     if (auto* w = workspace_.find_window(wid)) {
                         w->top_crop_px = top_crop;
+                        // Third-party CSD windows that never negotiate
+                        // xdg-decoration (Firefox/GDK) get the integrated
+                        // FinnOS titlebar; FinnUI apps (finn-*) draw their
+                        // own controls and are excluded. Clients that do
+                        // negotiate CSD correct this via
+                        // decorationModeChanged (floating pill instead).
+                        if (!ssd && !toplevel->appId().isEmpty() &&
+                            !toplevel->appId().startsWith(QStringLiteral("finn-"))) {
+                            w->server_decorated = true;
+                        }
                     }
                     if (start_fullscreen) {
                         workspace_.set_fullscreen(wid, true, false);
@@ -549,27 +559,6 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                                                 writeWindowStateFile();
                                                 scheduleBackdropRefresh(wid);
                                             }
-                                            // The map-time configure carried
-                                            // (0,0) so the client could pick
-                                            // its size; now that it has,
-                                            // send one configure with the
-                                            // client's own destination size
-                                            // (no geometry change). Clients
-                                            // such as Chromium derive their
-                                            // maximizable state from sized
-                                            // configures and otherwise hide
-                                            // the maximize button in their
-                                            // CSD frame.
-                                            {
-                                                QList<QWaylandXdgToplevel::State> st;
-                                                if (w->focused)
-                                                    st.append(QWaylandXdgToplevel::ActivatedState);
-                                                if (w->maximized)
-                                                    st.append(QWaylandXdgToplevel::MaximizedState);
-                                                if (w->fullscreen)
-                                                    st.append(QWaylandXdgToplevel::FullscreenState);
-                                                toplevel->sendConfigure(logical_sz, st);
-                                            }
                                             return;
                                         }
                                         // After initial map, never re-center or clobber in-flight
@@ -604,12 +593,30 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                             [this, wid, toplevel, should_use_ssd, is_win32_client]() {
                                 const bool ssd = should_use_ssd(toplevel);
                                 const int crop = is_win32_client(toplevel) ? 36 : 0;
-                                if (auto* w = workspace_.find_window(wid);
-                                    w && (w->server_decorated != ssd || w->top_crop_px != crop)) {
-                                    w->server_decorated = ssd;
-                                    w->top_crop_px = crop;
-                                    window_model_->syncWindowRoles();
-                                    scheduleBackdropRefresh(wid);
+                                if (auto* w = workspace_.find_window(wid); w) {
+                                    bool changed = false;
+                                    if (w->server_decorated != ssd || w->top_crop_px != crop) {
+                                        w->server_decorated = ssd;
+                                        w->top_crop_px = crop;
+                                        changed = true;
+                                    }
+                                    // Non-FinnUI CSD windows that never
+                                    // negotiate xdg-decoration (Firefox/GDK:
+                                    // they draw only a close button) get the
+                                    // integrated FinnOS titlebar. Clients
+                                    // that do negotiate CSD correct this via
+                                    // decorationModeChanged (pill instead);
+                                    // FinnUI apps draw their own controls.
+                                    if (!ssd && !w->csd_negotiated && !w->server_decorated &&
+                                        !toplevel->appId().isEmpty() &&
+                                        !toplevel->appId().startsWith(QStringLiteral("finn-"))) {
+                                        w->server_decorated = true;
+                                        changed = true;
+                                    }
+                                    if (changed) {
+                                        window_model_->syncWindowRoles();
+                                        scheduleBackdropRefresh(wid);
+                                    }
                                 }
                                 writeWindowStateFile();
                             });
@@ -1493,12 +1500,25 @@ void CompositorServer::sendToplevelConfigure(std::uint64_t wid, bool resizing) {
         if (auto* surf = xdg_surf->surface()) {
             const QSize dest = surf->destinationSize();
             const QSize buf = surf->bufferSize();
+            const double bs = static_cast<double>(std::max(1, surf->bufferScale()));
+            // Viewporter clients (fractional QT_SCALE_FACTOR, GTK4) expect
+            // configure sizes in destination coordinates, so divide the
+            // target by buf/dest. Force-scaled Chromium/Electron clients
+            // (integer buf/dest ratio with bufferScale==1) instead treat
+            // configure sizes as DIP and divide again themselves, so
+            // sending target/ratio shrinks their window on every
+            // configure; send the target unchanged for those.
+            const auto axis_scale = [bs](double ratio) -> double {
+                if (bs > 1.0) return bs;
+                const double rounded = std::lround(ratio);
+                if (rounded >= 1.0 && std::abs(ratio - rounded) < 0.01) return 1.0;
+                return ratio;
+            };
             if (dest.width() > 0 && dest.height() > 0 &&
                 buf.width() > dest.width() && buf.height() > dest.height()) {
-                sx = static_cast<double>(buf.width()) / dest.width();
-                sy = static_cast<double>(buf.height()) / dest.height();
+                sx = axis_scale(static_cast<double>(buf.width()) / dest.width());
+                sy = axis_scale(static_cast<double>(buf.height()) / dest.height());
             } else {
-                const double bs = static_cast<double>(std::max(1, surf->bufferScale()));
                 sx = bs;
                 sy = bs;
             }

@@ -38,6 +38,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -296,12 +297,97 @@ double effective_display_scale(const finn::sys::SettingsData& s) {
     return scale;
 }
 
+// Chromium-family apps (Brave/Chrome/Chromium/Edge/Vivaldi) draw their own
+// frame by default and, on Wayland, hide the maximize/minimize buttons in
+// it. Setting browser.custom_chrome_frame=false makes them use system
+// decorations instead, so finn-comp's integrated titlebar (with the full
+// [maximize][minimize][close] pill) applies. Merge that one key into every
+// existing Chromium-family profile Preferences file (native + Flatpak),
+// preserving all other preferences. Atomic via temp file + rename.
+void ensure_chromium_system_titlebar(const fs::path& home) {
+    const auto merge_one = [](const fs::path& prefs) {
+        std::error_code ec;
+        if (!fs::is_regular_file(prefs, ec)) return;
+        std::ifstream in(prefs);
+        if (!in) return;
+        std::string contents((std::istreambuf_iterator<char>(in)),
+                             std::istreambuf_iterator<char>());
+        in.close();
+        const std::string key = "\"custom_chrome_frame\"";
+        const std::size_t pos = contents.find(key);
+        if (pos != std::string::npos) {
+            const std::size_t colon = contents.find(':', pos + key.size());
+            if (colon == std::string::npos) return;
+            const std::size_t v = contents.find_first_not_of(" \t\r\n", colon + 1);
+            if (v == std::string::npos) return;
+            if (contents.compare(v, 5, "false") == 0) return;
+            if (contents.compare(v, 4, "true") != 0) return;
+            contents.replace(v, 4, "false");
+        } else {
+            const std::string browser_key = "\"browser\"";
+            const std::size_t bpos = contents.find(browser_key);
+            if (bpos != std::string::npos) {
+                const std::size_t brace = contents.find('{', bpos + browser_key.size());
+                if (brace == std::string::npos) return;
+                contents.insert(brace + 1, "\"custom_chrome_frame\":false,");
+            } else {
+                if (contents.empty() || contents[0] != '{') return;
+                contents.insert(1, "\"browser\":{\"custom_chrome_frame\":false},");
+            }
+        }
+        const fs::path tmp = prefs.string() + ".tmp-finn";
+        {
+            std::ofstream out(tmp, std::ios::trunc);
+            if (!out) return;
+            out << contents;
+        }
+        fs::rename(tmp, prefs, ec);
+    };
+
+    const char* kNativeRels[] = {
+        ".config/google-chrome/Default/Preferences",
+        ".config/chromium/Default/Preferences",
+        ".config/BraveSoftware/Brave-Browser/Default/Preferences",
+        ".config/microsoft-edge/Default/Preferences",
+        ".config/vivaldi/Default/Preferences",
+    };
+    for (const char* rel : kNativeRels) merge_one(home / rel);
+
+    const char* kFlatpakSubs[] = {
+        "config/google-chrome/Default/Preferences",
+        "config/chromium/Default/Preferences",
+        "config/BraveSoftware/Brave-Browser/Default/Preferences",
+        "config/microsoft-edge/Default/Preferences",
+        "config/vivaldi/Default/Preferences",
+    };
+    std::error_code ec;
+    const fs::path var_app = home / ".var" / "app";
+    if (!fs::is_directory(var_app, ec)) return;
+    for (const auto& entry : fs::directory_iterator(var_app, ec)) {
+        if (!entry.is_directory(ec)) continue;
+        std::string lower = entry.path().filename().string();
+        std::transform(lower.begin(), lower.end(), lower.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (lower.find("chrome") == std::string::npos &&
+            lower.find("chromium") == std::string::npos &&
+            lower.find("brave") == std::string::npos &&
+            lower.find("edge") == std::string::npos &&
+            lower.find("vivaldi") == std::string::npos) {
+            continue;
+        }
+        for (const char* sub : kFlatpakSubs) merge_one(entry.path() / sub);
+    }
+}
+
 void sync_gtk_theme_config(bool dark, double scale) {
     const char* home = std::getenv("HOME");
     if (!home || !*home) return;
 
     // On Wayland, GTK3/GTK4/Firefox scale via GDK_DPI_SCALE & gtk-xft-dpi.
     const int xft_dpi = static_cast<int>(std::lround(96.0 * 1024.0 * scale));
+
+    // Chromium-family apps use the integrated FinnOS titlebar (see helper).
+    ensure_chromium_system_titlebar(home);
 
     // Everything written below depends only on (dark, scale, HOME). Rewriting
     // ~10 config files plus two CSS copies on every launch wasted milliseconds
@@ -657,13 +743,21 @@ void sync_gtk_theme_config(bool dark, double scale) {
 
     // Chromium / Google Chrome / Electron Wayland flags:
     // Ensures com.google.Chrome (which defaults to X11 and fails without Xwayland)
-    // and Chromium/Electron apps launch natively on Wayland.
+    // and Chromium/Electron apps launch natively on Wayland at the system
+    // scale. finn-comp keeps wl_output.scale=1 (Qt/GTK scale via env vars),
+    // so Chromium needs an explicit device scale factor; the system-titlebar
+    // preference merged above gives it the integrated FinnOS titlebar.
     {
-        const std::string flags =
+        char scale_buf[32];
+        std::snprintf(scale_buf, sizeof(scale_buf), "%.4g", scale);
+        std::string flags =
             "--ozone-platform=wayland\n"
             "--ozone-platform-hint=auto\n"
             "--enable-features=UseOzonePlatform,WaylandWindowDecorations\n"
             "--no-first-run\n";
+        if (std::abs(scale - 1.0) > 0.01) {
+            flags += std::string("--force-device-scale-factor=") + scale_buf + "\n";
+        }
         const std::vector<fs::path> flag_paths = {
             fs::path(home) / ".var" / "app" / "com.google.Chrome" / "config" / "chrome-flags.conf",
             fs::path(home) / ".config" / "chrome-flags.conf",
@@ -964,11 +1058,15 @@ bool spawn_argv(const std::vector<std::string>& argv,
             }
         }
         if (is_chromium_flatpak) {
-            // Launch Chromium/Chrome natively on Wayland.
+            // Launch Chromium/Chrome natively on Wayland at the system
+            // scale (wl_output.scale stays 1; see sync_gtk_theme_config).
             app_flags.push_back("--ozone-platform=wayland");
             app_flags.push_back("--ozone-platform-hint=auto");
             app_flags.push_back("--enable-features=UseOzonePlatform,WaylandWindowDecorations");
             app_flags.push_back("--no-first-run");
+            if (std::abs(display_scale - 1.0) > 0.01) {
+                app_flags.push_back(std::string("--force-device-scale-factor=") + sbuf);
+            }
             app_flags.push_back("--window-size=1100,720");
             fp_flags.push_back("--filesystem=xdg-download");
             fp_flags.push_back("--filesystem=xdg-desktop");
@@ -1005,6 +1103,13 @@ bool spawn_argv(const std::vector<std::string>& argv,
             }
             if (!has_flag_prefix("--enable-features")) {
                 effective_argv.push_back("--enable-features=UseOzonePlatform,WaylandWindowDecorations");
+            }
+            if (!has_flag_prefix("--force-device-scale-factor=") &&
+                std::abs(display_scale - 1.0) > 0.01) {
+                char scale_buf[32];
+                std::snprintf(scale_buf, sizeof(scale_buf), "%.4g", display_scale);
+                effective_argv.push_back(
+                    std::string("--force-device-scale-factor=") + scale_buf);
             }
         }
     }
