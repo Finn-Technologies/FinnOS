@@ -15,8 +15,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace finn::android {
@@ -220,8 +222,10 @@ std::string decode_mutf8(const std::uint8_t* data, std::size_t size,
 
 struct AndroidActivityInfo {
     std::string name;
+    std::string target_activity;  // <activity-alias> only: the real class
     std::string label;
     std::string icon_ref;
+    std::uint32_t theme = 0;  // android:theme resource id, 0 = none declared
     bool exported = false;
     bool launcher = false;
     std::vector<std::string> actions;
@@ -239,6 +243,7 @@ struct ApkManifest {
     std::string application_label;
     std::string application_icon;
     std::string application_name;
+    std::uint32_t application_theme = 0;  // <application> android:theme id
     bool debuggable = false;
     bool has_application = false;
     std::vector<AndroidActivityInfo> activities;
@@ -281,6 +286,11 @@ struct ArscResource {
     std::string package;
     std::string type;
     std::string key;
+    // Style entries only: parent style id (0 = none) and the (attr id ->
+    // (value data_type, value data)) map decoded from the bag payload.
+    std::uint32_t style_parent = 0;
+    std::vector<std::pair<std::uint32_t, std::pair<std::uint8_t, std::uint32_t>>>
+        style_values;
 };
 
 struct ArscInfo {
@@ -293,6 +303,15 @@ struct ArscInfo {
     // Resolves an 0xPPTTEEEE resource id to its real entry key when arsc data
     // was present; returns an empty string rather than a guessed name.
     std::string resolve_key(std::uint32_t id) const;
+
+    // Walks a style's parent chain looking for an attribute value; returns
+    // (data_type, data) or nullopt when the style/attribute is absent.
+    std::optional<std::pair<std::uint8_t, std::uint32_t>> style_attr(
+        std::uint32_t style_id, std::uint32_t attr_id) const;
+
+    // True when the style's parent chain leaves the app package into a
+    // framework (0x01) style that this table cannot resolve further.
+    bool style_reaches_framework(std::uint32_t style_id) const;
 };
 
 struct DexHeaderInfo {

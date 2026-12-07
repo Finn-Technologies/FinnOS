@@ -1,5 +1,7 @@
 #include "android/art_bridge.hpp"
 
+#include "android/dex_vm.hpp"
+
 #include <algorithm>
 #include <set>
 #include <sstream>
@@ -271,111 +273,41 @@ ArtExecutionResult ArtBridge::execute_simple(const DexMethod& method,
                                              std::string* error) const {
     ArtExecutionResult out;
     const auto fail = [&](const std::string& msg) {
-        // A failed execution is never a supported execution: the caller must
-        // not mistake "returned an error" for "ran the real bytecode".
         out.supported = false;
         out.error = msg;
         if (error) *error = msg;
         return out;
     };
+    if (registers == 0u || registers > 1024u) return fail("invalid register count");
     const std::uint32_t idx = static_cast<std::uint32_t>(&method - dex_.methods.data());
     const DexEncodedMethod* em = encoded_method(idx);
     if (!em || !em->has_code) return fail("method has no bytecode");
-    if (registers == 0u || registers > 1024u) return fail("invalid register count");
-    const DexDisassembly dis = disassemble_dex_code(em->code);
-    if (!dis.complete) return fail(dis.error);
-
-    std::vector<std::int32_t> regs(registers, 0);
     if (args.size() > em->code.ins_size) return fail("too many arguments for method");
-    const std::size_t first = registers - em->code.ins_size;
-    for (std::size_t i = 0; i < args.size(); ++i) regs[first + i] = args[i];
 
-    std::map<std::uint32_t, std::size_t> by_offset;
-    for (std::size_t i = 0; i < dis.instructions.size(); ++i) {
-        by_offset[dis.instructions[i].offset] = i;
+    // Run the real bytecode on the DEX VM (all loaded classes, framework
+    // dispatch for java.* calls). The old strict-subset interpreter is gone:
+    // methods it could not run now either execute fully or fail with the
+    // VM's concrete reason (unsupported opcode, missing method, ...).
+    DexVm::Config cfg;
+    cfg.max_steps = 100000u;
+    DexVm vm2(cfg);
+    std::string load_err;
+    if (!vm2.load_dex(DexFile(dex_), &load_err)) return fail(load_err);
+    std::vector<VmValue> vm_args;
+    for (const std::int32_t a : args) vm_args.push_back(VmValue::integer(a));
+    // Historical contract: `args` are the raw ins registers (a receiver, when
+    // present, is args[0] already), placed verbatim at the frame tail.
+    const VmCallResult r = vm2.execute_ins_args(method.class_name, method.name,
+                                                method.signature, vm_args);
+    out.instructions_executed = static_cast<std::size_t>(vm2.stats().instructions);
+    if (!r.ok) {
+        if (!r.error.empty()) return fail(r.error);
+        return fail(r.exception_class + ": " + r.exception_message);
     }
-    std::int32_t last_result = 0;
-    std::uint32_t pc = 0;
-    constexpr std::size_t kMaxSteps = 100000u;
-    while (pc < em->code.insns_size && out.instructions_executed < kMaxSteps) {
-        const auto it = by_offset.find(pc);
-        if (it == by_offset.end()) return fail("branch into an undecoded code offset");
-        const DexInstruction& ins = dis.instructions[it->second];
-        const auto reg = [&](std::size_t i) -> std::int32_t& {
-            static std::int32_t sink = 0;
-            if (i >= ins.registers.size() || ins.registers[i] >= regs.size()) return sink;
-            return regs[ins.registers[i]];
-        };
-        std::uint32_t next = pc + ins.width;
-        switch (ins.opcode) {
-            case 0x00: break;  // nop
-            case 0x12:         // const/4
-            case 0x13:         // const/16
-            case 0x14:         // const
-                reg(0) = static_cast<std::int32_t>(ins.literal);
-                break;
-            case 0x01:         // move
-            case 0x02:
-            case 0x03:
-                reg(0) = reg(1);
-                break;
-            case 0x0a:         // move-result
-                reg(0) = last_result;
-                break;
-            case 0x90:         // add-int
-                reg(0) = reg(1) + reg(2);
-                break;
-            case 0x91:         // sub-int
-                reg(0) = reg(1) - reg(2);
-                break;
-            case 0xb0:         // add-int/2addr
-                reg(0) = reg(0) + reg(1);
-                break;
-            case 0xd0:         // add-int/lit8
-            case 0xdb:         // add-int/lit16
-                reg(0) = reg(1) + static_cast<std::int32_t>(ins.literal);
-                break;
-            case 0x28:         // goto
-            case 0x29: {
-                const std::int64_t at = static_cast<std::int64_t>(pc) + ins.target_offset;
-                if (at < 0 || at >= static_cast<std::int64_t>(em->code.insns_size)) {
-                    return fail("branch target outside the method");
-                }
-                next = static_cast<std::uint32_t>(at);
-                break;
-            }
-            case 0x38:         // if-eqz
-            case 0x39: {        // if-nez
-                const bool take = (ins.opcode == 0x38u) ? (reg(0) == 0) : (reg(0) != 0);
-                if (take) {
-                    const std::int64_t at = static_cast<std::int64_t>(pc) + ins.target_offset;
-                    if (at < 0 || at >= static_cast<std::int64_t>(em->code.insns_size)) {
-                        return fail("branch target outside the method");
-                    }
-                    next = static_cast<std::uint32_t>(at);
-                }
-                break;
-            }
-            case 0x0e:         // return-void
-                out.ok = true;
-                out.supported = true;
-                return out;
-            case 0x0f:         // return
-                out.return_value = reg(0);
-                out.ok = true;
-                out.supported = true;
-                return out;
-            default:
-                out.supported = false;
-                return fail("opcode '" + ins.mnemonic +
-                            "' is outside the strict interpreter subset at code unit " +
-                            std::to_string(pc));
-        }
-        last_result = out.return_value;
-        pc = next;
-        ++out.instructions_executed;
-    }
-    return fail("method completed without a return instruction");
+    out.ok = true;
+    out.supported = true;
+    out.return_value = r.value.i32();
+    return out;
 }
 
 }  // namespace finn::android

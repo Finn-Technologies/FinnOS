@@ -57,6 +57,22 @@ struct DexEncodedField {
     std::uint32_t access_flags = 0;
 };
 
+struct DexTryItem {
+    std::uint32_t start_addr = 0;    // code-unit offset of the protected range
+    std::uint32_t insn_count = 0;    // code units in the protected range
+    std::uint32_t handler_index = 0; // index into DexCodeItem::catch_handlers
+};
+
+struct DexCatchHandler {
+    struct Entry {
+        std::uint32_t type_idx = 0xffffffffu;  // type_ids index of the exception class
+        std::uint32_t addr = 0;                // code-unit offset of the handler
+    };
+    std::vector<Entry> entries;      // typed handlers, in file order
+    std::uint32_t catch_all_addr = 0;
+    bool has_catch_all = false;
+};
+
 struct DexCodeItem {
     std::uint16_t registers_size = 0;
     std::uint16_t ins_size = 0;
@@ -65,6 +81,10 @@ struct DexCodeItem {
     std::uint32_t debug_info_off = 0;
     std::uint32_t insns_size = 0;
     std::vector<std::uint16_t> insns;
+    // Exception tables decoded from the code item (empty when tries_size==0).
+    // handler_index in each DexTryItem indexes catch_handlers.
+    std::vector<DexTryItem> tries;
+    std::vector<DexCatchHandler> catch_handlers;
 };
 
 struct DexEncodedMethod {
@@ -85,6 +105,7 @@ struct DexClass {
     std::uint32_t class_data_off = 0;
     std::string name;
     std::string superclass;
+    std::vector<std::string> interfaces;  // direct interface descriptors
     std::vector<DexEncodedField> static_fields;
     std::vector<DexEncodedField> instance_fields;
     std::vector<DexEncodedMethod> direct_methods;
@@ -168,7 +189,7 @@ DexOpcodeInfo dex_opcode_info(std::uint16_t opcode);
 struct DexInstruction {
     std::uint32_t offset = 0;       // code units from the start of insns
     std::uint16_t opcode = 0;
-    std::uint8_t width = 0;
+    std::uint32_t width = 0;  // code units; payload pseudo-instructions can exceed 255
     bool supported = false;
     std::string mnemonic;
     std::string format;

@@ -48,7 +48,7 @@
 | `finn-win` | Windows compatibility CLI (`Wine`/`Proton`/`Hangover`, MSI/EXE install/uninstall, PE inspection) |
 | `finn-darwin` | Clean-room macOS compatibility runtime (`Mach-O`, `libSystem`, `libobjc`, `Foundation`, `CoreGraphics`, subset `Swift`/`SwiftUI`, `AppKit-on-Qt6`, `.dmg`/`.pkg`/`.zip`/`.app` installer) |
 | `finn-ohos` | Clean-room OpenHarmony 6.1 LTS (API Level 23) runtime & installer (`.hap`/`.hsp`/`.app` ZIP + HTTP install, subset Panda `modules.abc` VM, `UIAbility`, `ArkUI-on-Qt6`, NAPI host bridge) |
-| `finn-android` | Clean-room Android 17 (API 37) inspector & layout previewer (native APK/split-APK, binary AXML, `resources.arsc`, DEX verification/disassembly, 14-widget Qt 6 previewer, 16-opcode integer micro-interpreter) — no Waydroid |
+| `finn-android` | Clean-room Android 17 (API 37) compatibility layer (native APK/split-APK installer with v1+v2 signature verification, binary AXML, `resources.arsc`, DEX VM executing full Dalvik bytecode, native framework layer, JNI host-ABI bridge, pre-installed microG provider, 14-widget Qt 6 AXML bridge) — no container, no VM image, no Waydroid |
 | `finn-sdk` | Developer CLI: scaffolding, manifest validation, signed `.finnapp` packaging, simulator, build, run, register, check |
 | `finn-update` | OTA A/B update CLI (`status`, `check`, `download`, `apply`, `commit`, `rollback`, `health-check`, `config`, `simulate-boot`) |
 | `finn-guest-tools` | Virtualization guest integration CLI (`status`, `install`, `enable`, `mount-shared`, `uninstall`) for VMware Tools, VirtualBox Guest Additions, and QEMU Guest Agent |
@@ -67,7 +67,7 @@
 | `src/compat` | Linux `.desktop`/Flatpak/AppImage/sandbox/ELF probes, `.finnapp` installer, Windows PE/ICO/MSI/Wine/Hangover (`wl_clamp.c`), and macOS/OHOS/Android runners |
 | `src/darwin` | `finn-darwin`: clean-room 64-bit Mach-O loader, `libSystem`, Objective-C 2.0 + `objc_msgSend` asm, Foundation, CoreGraphics, subset Swift/SwiftUI, AppKit-on-Qt6, installer |
 | `src/ohos` | `finn-ohos`: clean-room OpenHarmony 6.1 LTS (API 23) `.hap`/`.hsp`/`.app` installer, subset Panda `modules.abc` VM, `UIAbility`, ArkUI-on-Qt6, NAPI host bridge |
-| `src/android` | `finn-android`: clean-room Android 17 APK/split-APK + AXML + `resources.arsc` inspector, DEX verifier/disassembler, 16-opcode micro-interpreter, per-user installer, Qt 6 AXML layout previewer |
+| `src/android` | `finn-android`: clean-room Android 17 APK/split-APK installer with signature verification, AXML + `resources.arsc` parser, full Dalvik bytecode VM, native framework layer, JNI bridge, microG provider, per-user installer, Qt 6 AXML layout bridge |
 | `src/recovery` | Pure C++20 zero-Qt recovery & dual-boot planner (`recovery_engine`) with FIPS 180-4 SHA-512 verification |
 | `src/system` | Honest `/proc`, `/sys`, settings readers (`sys_files`), async D-Bus/NetworkManager/BlueZ/PipeWire/logind controllers (`desktop_services`), and hypervisor/guest-tools probe (`guest_tools`) |
 | `src/shell` | `finn-shell` Qt Quick System UI (`ShellCorona`, `DesktopShell.qml`, `LockScreenOverlay.qml`, `full_oobe_flow`, `search`, `blur_kernel`) |

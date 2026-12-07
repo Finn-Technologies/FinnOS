@@ -445,6 +445,10 @@ ApkManifest parse_binary_manifest(const AxmlDocument& axml) {
             m.application_label = el.attr_value("label");
             m.application_icon = el.attr_value("icon");
             m.application_name = el.attr_value("name");
+            if (const AxmlAttribute* t = el.attr("theme");
+                t && t->data_type == kResReference) {
+                m.application_theme = t->data;
+            }
             m.debuggable = parse_bool_attribute(el.attr_value("debuggable"));
         } else if (el.name == "uses-permission") {
             const std::string name = el.attr_value("name");
@@ -455,6 +459,11 @@ ApkManifest parse_binary_manifest(const AxmlDocument& axml) {
         } else if (el.name == "activity" || el.name == "activity-alias") {
             AndroidActivityInfo a;
             a.name = el.attr_value("name");
+            if (const AxmlAttribute* t = el.attr("theme");
+                t && t->data_type == kResReference) {
+                a.theme = t->data;
+            }
+            a.target_activity = el.attr_value("targetActivity");
             a.label = el.attr_value("label");
             a.icon_ref = el.attr_value("icon");
             a.exported = parse_bool_attribute(el.attr_value("exported"));
@@ -516,7 +525,10 @@ ApkManifest parse_binary_manifest(const AxmlDocument& axml) {
 
 std::string ApkManifest::main_activity() const {
     for (const auto& a : activities) {
-        if (a.launcher) return a.name;
+        if (!a.launcher) continue;
+        // <activity-alias> entries (theme/icon aliases) name the alias, not
+        // a class: the launchable class is their targetActivity.
+        return a.target_activity.empty() ? a.name : a.target_activity;
     }
     return {};
 }
@@ -526,6 +538,43 @@ std::string ArscInfo::resolve_key(std::uint32_t id) const {
         if (r.id == id) return r.key;
     }
     return {};
+}
+
+std::optional<std::pair<std::uint8_t, std::uint32_t>> ArscInfo::style_attr(
+    std::uint32_t style_id, std::uint32_t attr_id) const {
+    std::uint32_t current = style_id;
+    for (int hops = 0; hops < 32 && current != 0u; ++hops) {
+        const ArscResource* found = nullptr;
+        for (const auto& r : resources) {
+            if (r.id == current) {
+                found = &r;
+                break;
+            }
+        }
+        if (!found) return std::nullopt;
+        for (const auto& [attr, value] : found->style_values) {
+            if (attr == attr_id) return value;
+        }
+        current = found->style_parent;
+    }
+    return std::nullopt;
+}
+
+bool ArscInfo::style_reaches_framework(std::uint32_t style_id) const {
+    std::uint32_t current = style_id;
+    for (int hops = 0; hops < 32 && current != 0u; ++hops) {
+        if ((current >> 24) == 0x01u) return true;
+        const ArscResource* found = nullptr;
+        for (const auto& r : resources) {
+            if (r.id == current) {
+                found = &r;
+                break;
+            }
+        }
+        if (!found) return (current >> 24) == 0x01u;
+        current = found->style_parent;
+    }
+    return false;
 }
 
 ArscInfo parse_arsc(const std::uint8_t* data, std::size_t size) {
@@ -628,13 +677,17 @@ ArscInfo parse_arsc(const std::uint8_t* data, std::size_t size) {
                     const std::uint8_t tid = data[inner + 8];
                     const std::uint32_t entry_count = read_le32(data + inner + 12);
                     const std::uint32_t entries_start = read_le32(data + inner + 16);
+                    // The entry offset array sits right after this chunk's
+                    // header (which includes the configuration); entry
+                    // offsets are relative to entries_start.
+                    const std::uint32_t type_header = read_le16(data + inner + 2);
                     if (tid != 0u && entry_count > 0u &&
-                        static_cast<std::uint64_t>(inner) + entries_start +
-                            static_cast<std::uint64_t>(entry_count) * 4u <= inner + isize &&
+                        static_cast<std::uint64_t>(type_header) +
+                            static_cast<std::uint64_t>(entry_count) * 4u <= isize &&
                         tid <= pkg.type_strings.size()) {
                         for (std::uint32_t e = 0; e < entry_count; ++e) {
                             const std::uint32_t eo = read_le32(
-                                data + inner + entries_start + static_cast<std::size_t>(e) * 4u);
+                                data + inner + type_header + static_cast<std::size_t>(e) * 4u);
                             if (eo == kAxmlNoEntry) continue;
                             const std::size_t ep = inner + entries_start + eo;
                             if (ep + 8u > inner + isize) continue;
@@ -647,6 +700,29 @@ ArscInfo parse_arsc(const std::uint8_t* data, std::size_t size) {
                             res.package = pkg.name;
                             res.type = pkg.type_strings[tid - 1u];
                             res.key = pkg.key_strings[key_index];
+                            if (res.type == "style") {
+                                // Complex entry: ResTable_entry header (8B),
+                                // then ResTable_ref parent + u32 count, then
+                                // ResTable_map entries (name u32 + Res_value).
+                                const std::uint16_t eflags = read_le16(data + ep + 2);
+                                if ((eflags & 0x0001u) != 0u && ep + 16u <= inner + isize) {
+                                    res.style_parent = read_le32(data + ep + 8);
+                                    const std::uint32_t count =
+                                        read_le32(data + ep + 12);
+                                    for (std::uint32_t mi = 0; mi < count; ++mi) {
+                                        const std::size_t mp =
+                                            ep + 16u + static_cast<std::size_t>(mi) * 12u;
+                                        if (mp + 12u > inner + isize) break;
+                                        const std::uint32_t attr_id =
+                                            read_le32(data + mp);
+                                        const std::uint8_t dtype = data[mp + 7];
+                                        const std::uint32_t dval =
+                                            read_le32(data + mp + 8);
+                                        res.style_values.push_back(
+                                            {attr_id, {dtype, dval}});
+                                    }
+                                }
+                            }
                             arsc.resources.push_back(std::move(res));
                         }
                     }

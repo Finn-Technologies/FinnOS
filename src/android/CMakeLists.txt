@@ -13,6 +13,12 @@ add_executable(finn-android
     art_bridge.cpp
     ui_bridge.cpp
     android_installer.cpp
+    apk_signature.cpp
+    dex_vm.cpp
+    framework.cpp
+    framework_android.cpp
+    microg_provider.cpp
+    jni_bridge.cpp
 )
 
 set_target_properties(finn-android PROPERTIES

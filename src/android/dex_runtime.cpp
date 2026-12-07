@@ -112,6 +112,13 @@ const std::array<DexOpcodeInfo, 256>& opcode_table() {
         static constexpr const char* kSput[] = {"sput", "sput-wide", "sput-object",
                                                 "sput-boolean", "sput-byte", "sput-char", "sput-short"};
         for (int i = 0; i < 7; ++i) add(0x67u + i, kSput[i], DexFormat::F21c, 2);
+        static constexpr const char* kUnary[] = {
+            "neg-int", "not-int", "neg-long", "not-long", "neg-float", "neg-double",
+            "int-to-long", "int-to-float", "int-to-double", "long-to-int",
+            "long-to-float", "long-to-double", "float-to-int", "float-to-double",
+            "float-to-long", "double-to-int", "double-to-long", "double-to-float",
+            "int-to-byte", "int-to-char", "int-to-short"};
+        for (int i = 0; i < 21; ++i) add(0x7bu + i, kUnary[i], DexFormat::F12x, 1);
         static constexpr const char* kInvoke[] = {"invoke-virtual", "invoke-super",
                                                   "invoke-direct", "invoke-static", "invoke-interface"};
         static constexpr const char* kInvokeRange[] = {"invoke-virtual/range", "invoke-super/range",
@@ -155,16 +162,16 @@ const std::array<DexOpcodeInfo, 256>& opcode_table() {
             add(0xc6u + i, kFloatAddr[i], DexFormat::F12x, 1);
             add(0xcbu + i, kDoubleAddr[i], DexFormat::F12x, 1);
         }
-        static constexpr const char* kLit8[] = {"add-int/lit8", "rsub-int/lit8", "mul-int/lit8",
-                                                "div-int/lit8", "rem-int/lit8", "and-int/lit8",
-                                                "or-int/lit8", "xor-int/lit8", "shl-int/lit8",
-                                                "shr-int/lit8", "ushr-int/lit8"};
-        for (int i = 0; i < 11; ++i) add(0xd0u + i, kLit8[i], DexFormat::F22b, 2);
         static constexpr const char* kLit16[] = {"add-int/lit16", "rsub-int/lit16",
                                                  "mul-int/lit16", "div-int/lit16",
                                                  "rem-int/lit16", "and-int/lit16",
                                                  "or-int/lit16", "xor-int/lit16"};
-        for (int i = 0; i < 8; ++i) add(0xdbu + i, kLit16[i], DexFormat::F22s, 2);
+        for (int i = 0; i < 8; ++i) add(0xd0u + i, kLit16[i], DexFormat::F22s, 2);
+        static constexpr const char* kLit8[] = {"add-int/lit8", "rsub-int/lit8", "mul-int/lit8",
+                                                "div-int/lit8", "rem-int/lit8", "and-int/lit8",
+                                                "or-int/lit8", "xor-int/lit8", "shl-int/lit8",
+                                                "shr-int/lit8", "ushr-int/lit8"};
+        for (int i = 0; i < 11; ++i) add(0xd8u + i, kLit8[i], DexFormat::F22b, 2);
         add(0xfa, "invoke-polymorphic", DexFormat::F45cc, 4);
         add(0xfb, "invoke-polymorphic/range", DexFormat::F4rcc, 4);
         add(0xfc, "invoke-custom", DexFormat::F35c, 3);
@@ -270,7 +277,7 @@ DexFile parse_dex_bytes(const std::uint8_t* data, std::size_t size) {
         proto.return_type_idx = read_le32(e + 4);
         proto.parameters_off = read_le32(e + 8);
         proto.shorty = dex.string_at(proto.shorty_idx);
-        proto.return_type = dex.string_at(proto.return_type_idx);
+        proto.return_type = dex.type_at(proto.return_type_idx);
         if (proto.parameters_off != 0u && in_range(proto.parameters_off, 4u)) {
             const std::uint32_t count = read_le32(p + proto.parameters_off);
             if (static_cast<std::uint64_t>(proto.parameters_off) + 4u +
@@ -318,6 +325,21 @@ DexFile parse_dex_bytes(const std::uint8_t* data, std::size_t size) {
         cls.class_data_off = read_le32(e + 24);
         cls.name = dex.type_at(cls.class_idx);
         cls.superclass = dex.type_at(cls.superclass_idx);
+        {
+            const std::uint32_t interfaces_off = read_le32(e + 12);
+            if (interfaces_off != 0u && in_range(interfaces_off, 4u)) {
+                const std::uint32_t count = read_le32(p + interfaces_off);
+                if (count <= 4096u &&
+                    static_cast<std::uint64_t>(interfaces_off) + 4u +
+                            static_cast<std::uint64_t>(count) * 2u <=
+                        size) {
+                    for (std::uint32_t k = 0; k < count; ++k) {
+                        cls.interfaces.push_back(
+                            dex.type_at(read_le16(p + interfaces_off + 4u + k * 2u)));
+                    }
+                }
+            }
+        }
 
         if (cls.class_data_off != 0u && in_range(cls.class_data_off, 4u)) {
             std::size_t pos = cls.class_data_off;
@@ -377,6 +399,102 @@ DexFile parse_dex_bytes(const std::uint8_t* data, std::size_t size) {
                             } else {
                                 method.has_code = false;
                                 method.code.insns_size = 0;
+                            }
+                            // Exception tables follow the insns, padded to a
+                            // 4-byte boundary: try_item[tries_size], then the
+                            // encoded_catch_handler_list. handler_off in each
+                            // try_item is relative to the list start.
+                            if (method.has_code && method.code.tries_size > 0u) {
+                                // Padding is relative to the code_item start.
+                                const std::size_t rel =
+                                    16u + static_cast<std::size_t>(method.code.insns_size) * 2u;
+                                const std::size_t padded =
+                                    static_cast<std::size_t>(code_off) +
+                                    ((rel + 3u) & ~static_cast<std::size_t>(3u));
+                                const std::size_t list_off =
+                                    padded + static_cast<std::size_t>(method.code.tries_size) * 8u;
+                                if (list_off + 1u <= size) {
+                                    std::size_t pos = list_off;
+                                    std::uint64_t hcount = 0;
+                                    std::vector<std::size_t> handler_offsets;
+                                    if (read_uleb128(p, size, &pos, &hcount) &&
+                                        hcount <= 4096u) {
+                                        // Decode every handler once, recording
+                                        // the file offset each one starts at so
+                                        // try_item.handler_off can resolve it.
+                                        std::vector<DexCatchHandler> handlers;
+                                        bool ok = true;
+                                        for (std::uint64_t h = 0; h < hcount && ok; ++h) {
+                                            handler_offsets.push_back(pos);
+                                            DexCatchHandler handler;
+                                            std::int64_t scount = 0;
+                                            if (!read_sleb128(p, size, &pos, &scount)) {
+                                                ok = false;
+                                                break;
+                                            }
+                                            // Negative size: |size| typed
+                                            // pairs plus a catch-all follow;
+                                            // size 0 is a catch-all-only
+                                            // handler.
+                                            const bool has_all = scount <= 0;
+                                            const std::int64_t pairs =
+                                                scount < 0 ? -scount : scount;
+                                            std::uint64_t type_acc = 0;
+                                            std::uint64_t addr_acc = 0;
+                                            for (std::int64_t k = 0; k < pairs; ++k) {
+                                                std::uint64_t tdiff = 0, adiff = 0;
+                                                if (!read_uleb128(p, size, &pos, &tdiff) ||
+                                                    !read_uleb128(p, size, &pos, &adiff)) {
+                                                    ok = false;
+                                                    break;
+                                                }
+                                                type_acc += tdiff;
+                                                addr_acc += adiff;
+                                                handler.entries.push_back(
+                                                    {static_cast<std::uint32_t>(type_acc),
+                                                     static_cast<std::uint32_t>(addr_acc)});
+                                            }
+                                            if (!ok) break;
+                                            if (has_all) {
+                                                // catch_all_addr is an absolute
+                                                // uleb128 code address.
+                                                std::uint64_t all = 0;
+                                                if (!read_uleb128(p, size, &pos, &all)) {
+                                                    ok = false;
+                                                    break;
+                                                }
+                                                handler.has_catch_all = true;
+                                                handler.catch_all_addr =
+                                                    static_cast<std::uint32_t>(all);
+                                            }
+                                            handlers.push_back(std::move(handler));
+                                        }
+                                        if (ok) {
+                                            method.code.catch_handlers = handlers;
+                                            for (std::uint32_t t = 0; t < method.code.tries_size;
+                                                 ++t) {
+                                                const std::uint8_t* te =
+                                                    p + padded + static_cast<std::size_t>(t) * 8u;
+                                                DexTryItem item;
+                                                item.start_addr = read_le32(te + 0);
+                                                item.insn_count =
+                                                    static_cast<std::uint16_t>(read_le16(te + 4));
+                                                const std::uint32_t hoff = read_le16(te + 6);
+                                                const std::size_t target = list_off + hoff;
+                                                std::uint32_t found = 0;
+                                                for (std::size_t hi = 0;
+                                                     hi < handler_offsets.size(); ++hi) {
+                                                    if (handler_offsets[hi] == target) {
+                                                        found = static_cast<std::uint32_t>(hi);
+                                                        break;
+                                                    }
+                                                }
+                                                item.handler_index = found;
+                                                method.code.tries.push_back(item);
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                         dst->push_back(std::move(method));
@@ -487,7 +605,7 @@ bool decode_dex_instruction(const std::uint16_t* insns, std::size_t size,
             break;
         }
         case DexFormat::F20t:
-            branch(static_cast<std::int16_t>(static_cast<std::uint8_t>(lo(1))), 0, false);
+            branch(static_cast<std::int16_t>(u(1)), 0, false);
             break;
         case DexFormat::F21c:
         case DexFormat::F31c: {
@@ -520,7 +638,19 @@ bool decode_dex_instruction(const std::uint16_t* insns, std::size_t size,
         case DexFormat::F21t:
             branch(static_cast<std::int16_t>(u(1)), hi(0), true);
             break;
-        case DexFormat::F22b:
+        case DexFormat::F22b: {
+            // 22b is byte-oriented: [opcode][A dest][B src][lit8].
+            const unsigned a = hi(0);
+            const unsigned b = lo(1);
+            out->registers.push_back(static_cast<std::uint16_t>(a));
+            out->registers.push_back(static_cast<std::uint16_t>(b));
+            out->literal = static_cast<std::int8_t>(hi(1));
+            out->has_literal = true;
+            if (out->has_literal) ops << reg_name(static_cast<std::uint16_t>(a)) << ", "
+                                      << reg_name(static_cast<std::uint16_t>(b)) << ", #"
+                                      << out->literal;
+            break;
+        }
         case DexFormat::F22c:
         case DexFormat::F22s:
         case DexFormat::F22t: {
@@ -572,7 +702,7 @@ bool decode_dex_instruction(const std::uint16_t* insns, std::size_t size,
             break;
         }
         case DexFormat::F30t:
-            branch(combine32(u(1), u(2)), 0, false);
+            branch(static_cast<std::int32_t>(combine32(u(1), u(2))), 0, false);
             break;
         case DexFormat::F31i: {
             const unsigned reg = hi(0);
@@ -583,7 +713,7 @@ bool decode_dex_instruction(const std::uint16_t* insns, std::size_t size,
             break;
         }
         case DexFormat::F31t:
-            branch(combine32(u(1), u(2)), hi(0), true);
+            branch(static_cast<std::int32_t>(combine32(u(1), u(2))), hi(0), true);
             break;
         case DexFormat::F32x: {
             const unsigned a = u(1);
@@ -597,8 +727,10 @@ bool decode_dex_instruction(const std::uint16_t* insns, std::size_t size,
         case DexFormat::F35c:
         case DexFormat::F45cc:
         case DexFormat::F4rcc: {
-            const unsigned count = hi(0) & 0x0fu;
-            const unsigned g = hi(0) >> 4u;
+            // 35c high byte: AAAA (argument word count) in the HIGH nibble,
+            // GGGG (fifth argument register) in the LOW nibble.
+            const unsigned count = hi(0) >> 4u;
+            const unsigned g = hi(0) & 0x0fu;
             out->index = u(1);
             out->has_index = true;
             const unsigned regs[4] = {u(2) & 0x0fu, (u(2) >> 4u) & 0x0fu,
@@ -663,6 +795,48 @@ DexDisassembly disassemble_dex_code(const DexCodeItem& code) {
     d.instructions.reserve(code.insns_size);
     std::size_t pos = 0;
     while (pos < code.insns.size()) {
+        // Pseudo-instructions (switch tables, fill-array data) are inline
+        // payloads: they are not reachable by fall-through in valid code
+        // except when placed right after the branching instruction. A linear
+        // sweep must skip their words rather than decode them as code.
+        const std::uint16_t unit = code.insns[pos];
+        if (unit == 0x0100u || unit == 0x0200u || unit == 0x0300u) {
+            std::size_t width = 0;
+            const char* name = "payload";
+            if (unit == 0x0100u) {  // packed-switch-payload: ident, size, targets[]
+                if (pos + 2u > code.insns.size()) break;
+                width = 2u + 2u * code.insns[pos + 1u];
+                name = "packed-switch-payload";
+            } else if (unit == 0x0200u) {  // sparse: ident, size, keys[], targets[]
+                if (pos + 2u > code.insns.size()) break;
+                width = 2u + 4u * code.insns[pos + 1u];
+                name = "sparse-switch-payload";
+            } else {  // fill-array-data-payload: ident, width, size(32), data[]
+                if (pos + 4u > code.insns.size()) break;
+                const std::uint32_t elem_width = code.insns[pos + 1u];
+                const std::uint64_t count =
+                    static_cast<std::uint64_t>(code.insns[pos + 2u]) |
+                    (static_cast<std::uint64_t>(code.insns[pos + 3u]) << 16);
+                width = 4u + static_cast<std::size_t>((count * elem_width + 1u) / 2u);
+                name = "fill-array-data-payload";
+            }
+            if (width == 0u || pos + width > code.insns.size()) {
+                d.unsupported.emplace_back(static_cast<std::uint32_t>(pos),
+                                           "truncated payload pseudo-instruction");
+                d.error = "truncated payload at code unit " + std::to_string(pos);
+                break;
+            }
+            DexInstruction ins{};
+            ins.offset = static_cast<std::uint32_t>(pos);
+            ins.opcode = 0x00u;
+            ins.width = static_cast<std::uint32_t>(width);
+            ins.supported = true;
+            ins.mnemonic = name;
+            ins.format = "payload";
+            d.instructions.push_back(std::move(ins));
+            pos += width;
+            continue;
+        }
         DexInstruction ins{};
         if (!decode_dex_instruction(code.insns.data(), code.insns.size(), pos, &ins)) {
             d.unsupported.emplace_back(static_cast<std::uint32_t>(pos), ins.reason);

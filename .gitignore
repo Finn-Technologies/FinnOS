@@ -42,6 +42,9 @@
 /tests/unit/test_compositor
 /tests/unit/test_android
 /tests/unit/test_windows_modules
+/tests/unit/test_macos_menu_bar
+/tests/unit/test_catalog_watch
+/tests/unit/test_display_modes
 *.dSYM/
 
 # Captures. A session's PPM and PNG files are artefacts, not the OS.

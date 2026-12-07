@@ -135,9 +135,11 @@ AndroidRuntimeStatus probe_android_runtime() {
         st.summary =
             "FinnOS clean-room Android 17 runtime (finn-android) ready on " +
             st.host_android_abi +
-            " — native APK/ZIP, binary AXML, DEX analysis and Qt6/Wayland view bridge. "
-            "No Waydroid container or binder is used; the Android framework, JNI and GMS "
-            "are not implemented.";
+            " — in-process DEX VM executes app bytecode directly (no container, "
+            "no binder, no VM image), with native framework + JNI bridges for "
+            "host-ABI libraries and the pre-installed microG provider for GMS "
+            "surface. Unmodelled framework calls are defaulted and counted in "
+            "run reports; see 'finn-android status'.";
     } else {
         st.summary =
             "finn-android is not installed in PATH on " + st.host_android_abi +

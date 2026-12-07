@@ -10,6 +10,7 @@
 #define FINN_ANDROID_APK_FORMAT_HPP
 
 #include "android/android_format.hpp"
+#include "android/apk_signature.hpp"
 #include "android/zip_reader.hpp"
 
 #include <cstddef>
@@ -54,6 +55,7 @@ struct ApkInfo {
     bool dex_valid = false;
     bool native_abi_ok = true;
     bool runnable = false;
+    ApkSignatureInfo signature;
     std::string summary;
     std::string error;
 };

@@ -6,6 +6,7 @@
 #define FINN_ANDROID_INSTALLER_HPP
 
 #include "android/apk_format.hpp"
+#include "android/apk_signature.hpp"
 
 #include <cstdint>
 #include <string>
@@ -26,6 +27,11 @@ struct InstalledAndroidApp {
     std::string package_path;
     std::string icon_path;
     std::vector<std::string> abis;
+    std::vector<std::string> permissions;     // uses-permission from the manifest
+    std::string signer_fingerprint_sha256;    // hex of the signer certificate
+    std::string signer_cert_file;             // file name inside install_dir (DER)
+    bool microg_provider = false;             // pre-installed FinnOS microG package
+    bool signature_spoof_trusted = false;     // user marked app microG-dependent
 };
 
 struct AndroidInstallResult {
@@ -39,6 +45,7 @@ struct AndroidDiagnosticReport {
     bool valid = false;
     std::string path;
     ApkInfo apk;
+    ApkSignatureInfo signature;
     bool api_compatible = false;
     bool dex_analyzable = false;
     bool native_abi_ok = true;
@@ -81,13 +88,22 @@ bool uninstall_android_app(const std::string& package_or_id,
 std::vector<InstalledAndroidApp> discover_installed_android_apps(
     const std::string& android_root = {});
 
-// Bridges an APK's declared launcher activity lifecycle into the FinnUI/Qt6
-// widget bridge. Only lifecycle methods that actually exist in the DEX and
-// decode are reported as executed; everything else is logged as skipped.
+// Executes an APK's declared launcher activity on the FinnOS DEX VM
+// (all classes*.dex, framework + microG + JNI dispatch) and bridges
+// setContentView into the FinnUI/Qt6 widget bridge. Lifecycle phases that
+// do not exist in the APK's bytecode are logged as skipped; phases that
+// run and throw are reported with the real exception.
 AndroidRunReport run_android_package(const std::string& package_or_apk,
                                      bool headless = true,
                                      const std::string& android_root = {},
                                      std::string* error_out = nullptr);
+
+// Flags an installed package as microG-dependent (signature-spoof trust):
+// diagnose/run then tell the user that Google-signed checks will still
+// fail honestly rather than being forged. Idempotent.
+bool mark_package_sig_spoof(const std::string& package_or_id,
+                            const std::string& android_root = {},
+                            std::string* error = nullptr);
 
 }  // namespace finn::android
 

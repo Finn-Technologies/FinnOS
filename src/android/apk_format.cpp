@@ -351,18 +351,41 @@ ApkInfo inspect_apk(const std::string& path) {
                                 std::to_string(info.manifest.min_sdk) +
                                 " exceeds the modelled Android 17 / API 37 surface");
     }
+    info.signature = verify_apk_signatures(path);
+    for (const auto& w : info.signature.warnings) info.warnings.push_back(w);
+    if (info.signature.tampered()) {
+        info.warnings.push_back(
+            "APK signature verification FAILED: contents were changed after "
+            "signing (scheme " +
+            info.signature.scheme + ")");
+    } else if (info.signature.v2_signature_verified) {
+        info.warnings.push_back("signature verified (" + info.signature.scheme + ")");
+    } else if (info.signature.v1_digests_verified) {
+        info.warnings.push_back(
+            "v1 digest chain verified (" + info.signature.scheme +
+            "; PKCS#7 block not cryptographically checked)");
+    } else if (info.signature.scheme == "none") {
+        info.warnings.push_back(
+            "APK is unsigned (no v1/v2 signature); finn-android will install "
+            "it but cannot verify its provenance");
+    }
     info.valid = true;
-    info.runnable = info.valid && info.api_compatible && info.dex_valid && info.native_abi_ok;
+    // Runnable means "the VM can attempt execution": pure-bytecode apps run
+    // even when their native libraries target another ABI (those libraries
+    // are then reported, not loaded). Tampered signatures are not runnable.
+    info.runnable = info.valid && info.api_compatible && info.dex_valid &&
+                    !info.signature.tampered();
 
     std::ostringstream ss;
     ss << info.manifest.package_name << " v" << info.manifest.version_name
        << " (code " << info.manifest.version_code << "), minSdk "
        << info.manifest.min_sdk << ", targetSdk " << info.manifest.target_sdk
        << "; " << info.dex_files.size() << " DEX file(s), "
-       << info.native_libs.size() << " native lib(s)";
+       << info.native_libs.size() << " native lib(s)"
+       << "; signature " << info.signature.scheme;
     if (!info.dex_valid) ss << "; DEX bytecode is not fully verified";
     if (!info.native_abi_ok) ss << "; native ABI does not match " << info.host_abi;
-    ss << ". This is a static pre-flight, not the Android framework.";
+    ss << ".";
     info.summary = ss.str();
     return info;
 }

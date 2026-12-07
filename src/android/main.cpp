@@ -7,6 +7,7 @@
 #include "android/android_installer.hpp"
 #include "android/apk_format.hpp"
 #include "android/art_bridge.hpp"
+#include "android/microg_provider.hpp"
 #include "android/ui_bridge.hpp"
 
 #include <cstdio>
@@ -28,6 +29,7 @@ void print_usage() {
         << "  finn-android uninstall <package | android:slug>\n"
         << "  finn-android list\n"
         << "  finn-android run <package | android:slug | app.apk> [--headless]\n"
+        << "  finn-android microg [ensure|status|trust <package>]\n"
         << "Remote APK URLs are not supported: download the .apk first.\n";
 }
 
@@ -40,12 +42,18 @@ int cmd_status() {
         << finn::android::kAndroidTargetApiLevel << ")\n"
         << "  packages:   .apk (native zlib ZIP reader)\n"
         << "  format:     binary AndroidManifest.xml (AXML), resources.arsc basics, DEX headers\n"
-        << "  runtime:    Dalvik opcode decoder + ART-style analysis + strict-subset interpreter\n"
+        << "  runtime:    FinnOS DEX VM (full Dalvik bytecode) + native framework layer\n"
+        << "              + JNI host-ABI native libraries + built-in microG provider\n"
         << "  ui:         "
         << (finn::android::AndroidUiEngine::qt_backend_available()
                 ? "Qt6/Wayland view bridge active (FinnOS theme)\n"
                 : "headless CLI build (Qt6 bridge compiles when Qt6::Widgets is present)\n")
-        << "  limits:     no Android framework, JNI, ART runtime, GMS or Waydroid container\n"
+        << "  microg:     pre-installed provider packages "
+        << finn::android::kMicrogGmsPackage << ", " << finn::android::kMicrogGsfPackage
+        << "\n"
+        << "  limits:     host-ABI native libraries only (no cross-ABI translation);\n"
+        << "              framework surface outside the modelled set is defaulted and\n"
+        << "              counted in run reports; no container, no binder, no VM image\n"
         << "  root_dir:   " << finn::android::default_android_root_dir() << "\n"
         << "  installed:  " << apps.size() << " Android app(s)\n";
     for (const auto& a : apps) {
@@ -95,6 +103,11 @@ int cmd_diagnose(const std::string& target) {
                       << (lib.host_compatible ? "(matches host ABI)" : "(non-host ABI)") << "\n";
         }
     }
+    std::cout << "Signature:       " << d.signature.scheme
+              << (d.signature.verified() ? " [verified]" : "")
+              << (d.signature.tampered() ? " [FAILED VERIFICATION]" : "") << "\n";
+    for (const auto& fp : d.signature.signer_fingerprints_sha256)
+        std::cout << "Signer SHA-256:  " << fp << "\n";
     for (const auto& w : d.warnings) std::cout << "Warning:         " << w << "\n";
     std::cout << "Verdict:         " << d.summary << "\n"
               << "Runnable:        " << (a.runnable ? "yes" : "no") << "\n";
@@ -168,6 +181,47 @@ int cmd_run(int argc, char** argv) {
     return 0;
 }
 
+int cmd_microg(int argc, char** argv) {
+    const std::string sub = argc >= 3 ? argv[2] : "status";
+    const std::string root = finn::android::default_android_root_dir();
+    if (sub == "ensure") {
+        std::vector<std::string> log;
+        std::string err;
+        if (!finn::android::ensure_microg_system_packages(root, &log, &err)) {
+            std::cerr << "finn-android microg: " << err << "\n";
+            return 1;
+        }
+        for (const auto& line : log) std::cout << line << "\n";
+        return 0;
+    }
+    if (sub == "status") {
+        const auto apps = finn::android::discover_installed_android_apps(root);
+        int providers = 0;
+        for (const auto& a : apps)
+            if (a.microg_provider) ++providers;
+        std::cout << "microG provider: FinnOS built-in (packages "
+                  << finn::android::kMicrogGmsPackage << ", "
+                  << finn::android::kMicrogGsfPackage << ")\n"
+                  << "  registered provider package(s): " << providers << "\n"
+                  << "  (run 'finn-android microg ensure' to register them; "
+                     "run/install also register automatically)\n";
+        return 0;
+    }
+    if (sub == "trust" && argc >= 4) {
+        std::string err;
+        if (!finn::android::mark_package_sig_spoof(argv[3], root, &err)) {
+            std::cerr << "finn-android microg trust: " << err << "\n";
+            return 1;
+        }
+        std::cout << "Marked " << argv[3]
+                  << " as microG-dependent (sig-spoof trust recorded; Google-signed "
+                     "checks are still reported honestly, never forged).\n";
+        return 0;
+    }
+    std::cout << "Usage: finn-android microg [ensure|status|trust <package>]\n";
+    return 1;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -190,6 +244,7 @@ int main(int argc, char** argv) {
     if (cmd == "install" && argc >= 3) return cmd_install(argc, argv);
     if (cmd == "uninstall" && argc >= 3) return cmd_uninstall(argv[2]);
     if (cmd == "run" && argc >= 3) return cmd_run(argc, argv);
+    if (cmd == "microg") return cmd_microg(argc, argv);
     print_usage();
     return 1;
 }

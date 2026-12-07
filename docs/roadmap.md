@@ -12,7 +12,7 @@ What has shipped in FinnOS as of now, and what remains next. Every item below re
 - **Qt Quick Desktop Shell (`src/shell/`, `finn-shell`)**: `ShellCorona` + `DesktopShell.qml` featuring the 4-pill floating dock, Home Menu with folders and recents, Spotlight search with inline arithmetic, Control Center, receding 3-card Notification stack, workspace Overview, multi-user Lock Screen (`unix_chkpwd`/`passwd -S`/`su`/`PrepareForSuspend`), and first-boot OOBE launch.
 - **11 Native Registry Apps + 3 System Surfaces (`apps/`)**: **Settings**, **Finn Files**, **Finn Terminal**, **Finn Notes**, **Finn Store** (Curated, live Flathub API v2, Aurora/Play FDFE + F-Droid, `winget-pkgs` with SHA-256, and local package sideloading), **Finn Viewer**, **Finn Monitor**, **Finn Calculator**, **Finn Archive**, **Finn Capture**, optional **Flourish** (`Qt6::WebEngineQuick`), plus `finn-wallpaper`, `finn-oobe`, and `recovery-mode`.
 - **A/B OTA Updates & First-Party Repo Tooling (`src/ota/`, `ota/`, `repo/`)**: `finn-update` / `finn_ota` with pure-Python RFC 8032 Ed25519 signing/verification, resumable HTTP Range downloads, `zstd --patch-from` deltas, `systemd-boot` and `GRUB` A/B slot backends, `finn-boot-health.service`, `ota/publish`, and `[finnos]` pacman repository scripts.
-- **Multi-Ecosystem Compatibility (`src/compat/`, `src/darwin/`, `src/ohos/`, `src/android/`)**: Native Linux (`.desktop`, Flatpak, AppImage Type 1/2, ELF probe, `.finnapp`), Windows (PE/ICO/MSI/Wine/Proton/Hangover ARM64 WoW64 + `wl_clamp.c`), clean-room macOS partial runtime (`finn-darwin`), clean-room OpenHarmony 6.1 LTS partial runtime (`finn-ohos`), and clean-room Android 17 inspector & AXML layout previewer (`finn-android`).
+- **Multi-Ecosystem Compatibility (`src/compat/`, `src/darwin/`, `src/ohos/`, `src/android/`)**: Native Linux (`.desktop`, Flatpak, AppImage Type 1/2, ELF probe, `.finnapp`), Windows (PE/ICO/MSI/Wine/Proton/Hangover ARM64 WoW64 + `wl_clamp.c`), clean-room macOS partial runtime (`finn-darwin`), clean-room OpenHarmony 6.1 LTS partial runtime (`finn-ohos`), and clean-room Android 17 compatibility layer (`finn-android`: in-process DEX VM, native framework layer, JNI host-ABI bridge, pre-installed microG provider — no container or system image).
 - **Virtualization Guest Integration (`finn-guest-tools`, `src/system/guest_tools.*`)**: Honest hypervisor detection and VMware Tools, VirtualBox Guest Additions (`-nox`), and QEMU Guest Agent integration.
 
 ## Next
@@ -40,7 +40,7 @@ What has shipped in FinnOS as of now, and what remains next. Every item below re
 
 ### 5. Accessibility, localization, telephony & deeper compatibility
 - Enforce `text_scale`, `color_filter`, XKB `sticky_keys`/`filter_keys`, `orca` screen reader packaging, `QTranslator` localization bundles, and `ModemManager` telephony for mobile hardware.
-- Expand `finn-darwin` (Swift stdlib/SwiftUI, Metal-over-Vulkan, WebKit, CoreData, Security/Keychain), `finn-ohos` (full ArkTS execution and hardware/distributed kits), and `finn-android` (broader Dalvik/ART/framework execution beyond static inspection and AXML preview).
+- Expand `finn-darwin` (Swift stdlib/SwiftUI, Metal-over-Vulkan, WebKit, CoreData, Security/Keychain), `finn-ohos` (full ArkTS execution and hardware/distributed kits), and `finn-android` (broader modelled framework surface beyond the counted defaults, cross-ABI native translation, SurfaceFlinger-style rendering for Compose/GL apps, multi-activity navigation, runtime permission consent).
 
 ## What "done" means
 

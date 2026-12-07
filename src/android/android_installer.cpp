@@ -2,6 +2,10 @@
 
 #include "android/art_bridge.hpp"
 #include "android/dex_runtime.hpp"
+#include "android/dex_vm.hpp"
+#include "android/framework.hpp"
+#include "android/jni_bridge.hpp"
+#include "android/microg_provider.hpp"
 #include "android/ui_bridge.hpp"
 
 #include <sys/types.h>
@@ -218,12 +222,34 @@ bool write_registry(const std::string& path,
                 if (i) abis += ";";
                 abis += sanitize_pipe(a.abis[i]);
             }
+            std::string permissions;
+            for (std::size_t i = 0; i < a.permissions.size(); ++i) {
+                if (i) permissions += ";";
+                std::string p = sanitize_pipe(a.permissions[i]);
+                std::replace(p.begin(), p.end(), ';', '_');
+                permissions += p;
+            }
+            std::string flags;
+            if (a.microg_provider) flags += "microg-provider";
+            if (a.signature_spoof_trusted) {
+                if (!flags.empty()) flags += ";";
+                flags += "sig-spoof";
+            }
+            if (!a.signer_fingerprint_sha256.empty()) {
+                if (!flags.empty()) flags += ";";
+                flags += "signer:" + a.signer_fingerprint_sha256;
+            }
+            if (!a.signer_cert_file.empty()) {
+                if (!flags.empty()) flags += ";";
+                flags += "cert:" + sanitize_pipe(a.signer_cert_file);
+            }
             out << sanitize_pipe(a.id) << "|" << sanitize_pipe(a.name) << "|"
                 << sanitize_pipe(a.package_name) << "|" << sanitize_pipe(a.version_name)
                 << "|" << a.version_code << "|" << a.min_sdk << "|" << a.target_sdk
                 << "|" << sanitize_pipe(a.main_activity) << "|"
                 << sanitize_pipe(a.install_dir) << "|" << sanitize_pipe(a.package_path)
-                << "|" << sanitize_pipe(a.icon_path) << "|" << abis << "\n";
+                << "|" << sanitize_pipe(a.icon_path) << "|" << abis << "|"
+                << permissions << "|" << flags << "\n";
         }
         if (!out) {
             if (error) *error = "write error while saving Android registry";
@@ -277,6 +303,7 @@ AndroidDiagnosticReport diagnose_android_package(const std::string& path) {
     rep.native_abi_ok = rep.apk.native_abi_ok;
     rep.warnings = rep.apk.warnings;
     rep.summary = rep.apk.summary;
+    rep.signature = rep.apk.signature;
     return rep;
 }
 
@@ -286,6 +313,14 @@ AndroidInstallResult install_android_package(const std::string& path,
     if (starts_with(path, "http://") || starts_with(path, "https://")) {
         res.error = "remote APK URLs are not supported; download the .apk first";
         return res;
+    }
+    {
+        std::vector<std::string> mlog;
+        std::string merr;
+        const std::string root_dir =
+            android_root.empty() ? default_android_root_dir() : android_root;
+        if (ensure_microg_system_packages(root_dir, &mlog, &merr))
+            res.log.insert(res.log.end(), mlog.begin(), mlog.end());
     }
 
     // Handle split-APK container bundles (.xapk / .apkm / .apks) transparently
@@ -355,11 +390,14 @@ AndroidInstallResult install_android_package(const std::string& path,
         res.error = "APK contains DEX that failed header verification";
         return res;
     }
-    if (!apk.native_abi_ok) {
-        res.error = "APK has native libraries but none match host ABI (" +
-                    apk.host_abi + ")";
+    if (apk.signature.tampered()) {
+        res.error = "APK signature verification failed (" + apk.signature.scheme +
+                    "): contents were changed after signing; refusing to install";
         return res;
     }
+    // Non-host native libraries do not block installation: bytecode still
+    // runs, and the missing libraries are reported at diagnose/run time.
+    const bool abi_warned = !apk.native_abi_ok;
 
     ZipReader zip;
     std::string zerr;
@@ -410,6 +448,31 @@ AndroidInstallResult install_android_package(const std::string& path,
             app.abis.push_back(abi);
         }
     }
+    app.permissions = apk.manifest.permissions;
+    if (!apk.signature.signer_fingerprints_sha256.empty())
+        app.signer_fingerprint_sha256 =
+            apk.signature.signer_fingerprints_sha256.front();
+    if (!apk.signature.signer_cert_der.empty()) {
+        const fs::path cert_path = fs::path(install_dir) / "signer-cert.der";
+        std::ofstream cert_out(cert_path, std::ios::binary | std::ios::trunc);
+        cert_out.write(reinterpret_cast<const char*>(apk.signature.signer_cert_der.data()),
+                       static_cast<std::streamsize>(apk.signature.signer_cert_der.size()));
+        if (cert_out) app.signer_cert_file = "signer-cert.der";
+    }
+    if (abi_warned) {
+        res.log.push_back("Warning: native libraries do not match host ABI (" +
+                          apk.host_abi +
+                          "); bytecode will run but native code will not load");
+    }
+    if (apk.signature.v2_signature_verified) {
+        res.log.push_back("Signature verified (" + apk.signature.scheme + ")");
+    } else if (apk.signature.v1_digests_verified) {
+        res.log.push_back(
+            "v1 digest chain verified (" + apk.signature.scheme +
+            "; PKCS#7 block not cryptographically checked)");
+    } else if (apk.signature.scheme == "none") {
+        res.log.push_back("Warning: APK is unsigned; provenance cannot be verified");
+    }
     res.log.push_back("Installed " + app.name + " (" + app.package_name + ")");
     if (!apk.warnings.empty()) {
         res.log.push_back("Warnings: " + apk.warnings.front());
@@ -419,7 +482,9 @@ AndroidInstallResult install_android_package(const std::string& path,
     bool updated = false;
     for (auto& existing : apps) {
         if (existing.package_name == app.package_name) {
+            const bool keep_spoof_trust = existing.signature_spoof_trusted;
             existing = app;
+            existing.signature_spoof_trusted = keep_spoof_trust;
             updated = true;
             break;
         }
@@ -439,6 +504,17 @@ AndroidInstallResult install_android_splits(const std::vector<std::string>& apk_
     if (apk_paths.empty()) {
         res.error = "no APK files provided for split install";
         return res;
+    }
+    // Verify every split before installing anything: splits are signed
+    // APKs too, and a tampered split must not slip in beside a good base.
+    for (const auto& split_path : apk_paths) {
+        const ApkInfo info = inspect_apk(split_path);
+        if (info.valid && info.signature.tampered()) {
+            res.error = "split APK signature verification failed (" +
+                        info.signature.scheme + "): " + split_path +
+                        "; refusing to install";
+            return res;
+        }
     }
     std::size_t base_idx = 0;
     for (std::size_t i = 0; i < apk_paths.size(); ++i) {
@@ -494,6 +570,14 @@ bool uninstall_android_app(const std::string& package_or_id,
         if (error) *error = "Android app not installed: " + package_or_id;
         return false;
     }
+    if (it->microg_provider) {
+        if (error)
+            *error = it->package_name +
+                     " is the pre-installed FinnOS microG provider and cannot be "
+                     "uninstalled; install a real microG APK (org.microg.*) to "
+                     "replace it";
+        return false;
+    }
     std::error_code ec;
     fs::remove_all(it->install_dir, ec);
     if (!it->icon_path.empty()) fs::remove(it->icon_path, ec);
@@ -539,6 +623,33 @@ std::vector<InstalledAndroidApp> discover_installed_android_apps(
                 start = semi + 1;
             }
         }
+        if (f.size() > 12 && !f[12].empty()) {
+            std::size_t start = 0;
+            while (start <= f[12].size()) {
+                const std::size_t semi = f[12].find(';', start);
+                std::string perm = f[12].substr(
+                    start, semi == std::string::npos ? std::string::npos : semi - start);
+                if (!perm.empty()) a.permissions.push_back(std::move(perm));
+                if (semi == std::string::npos) break;
+                start = semi + 1;
+            }
+        }
+        if (f.size() > 13 && !f[13].empty()) {
+            std::size_t start = 0;
+            while (start <= f[13].size()) {
+                const std::size_t semi = f[13].find(';', start);
+                const std::string flag = f[13].substr(
+                    start, semi == std::string::npos ? std::string::npos : semi - start);
+                if (flag == "microg-provider") a.microg_provider = true;
+                else if (flag == "sig-spoof") a.signature_spoof_trusted = true;
+                else if (flag.rfind("signer:", 0) == 0)
+                    a.signer_fingerprint_sha256 = flag.substr(7);
+                else if (flag.rfind("cert:", 0) == 0)
+                    a.signer_cert_file = flag.substr(5);
+                if (semi == std::string::npos) break;
+                start = semi + 1;
+            }
+        }
         std::error_code ec;
         if (!fs::is_directory(a.install_dir, ec)) continue;  // stale registry row
         out.push_back(std::move(a));
@@ -556,86 +667,373 @@ AndroidRunReport run_android_package(const std::string& package_or_apk,
         if (error_out) *error_out = msg;
         return rep;
     };
+    const std::string root =
+        android_root.empty() ? default_android_root_dir() : android_root;
+
+    // Pre-installed microG provider packages (idempotent; zero payload).
+    {
+        std::vector<std::string> mlog;
+        std::string merr;
+        if (ensure_microg_system_packages(root, &mlog, &merr)) {
+            for (const auto& line : mlog) rep.lifecycle_log.push_back("microg: " + line);
+        } else if (!merr.empty()) {
+            rep.lifecycle_log.push_back("microg: provider registration failed: " + merr);
+        }
+    }
 
     std::string apk_path = package_or_apk;
     std::error_code ec;
+    InstalledAndroidApp installed_row;
+    bool have_row = false;
     if (!fs::is_regular_file(apk_path, ec)) {
-        const auto apps = discover_installed_android_apps(android_root);
+        const auto apps = discover_installed_android_apps(root);
         const auto it = std::find_if(apps.begin(), apps.end(), [&](const InstalledAndroidApp& a) {
             return a.package_name == package_or_apk || a.id == package_or_apk;
         });
         if (it == apps.end()) return fail("Android app not installed: " + package_or_apk);
+        if (it->microg_provider) {
+            rep.ok = true;
+            rep.package_name = it->package_name;
+            rep.summary =
+                it->package_name +
+                " is a pre-installed FinnOS microG provider package (no launcher "
+                "activity). Its GMS/GCM surface is served in-process by "
+                "finn-android; install a real microG APK to replace it.\n";
+            if (error_out) error_out->clear();
+            return rep;
+        }
+        installed_row = *it;
+        have_row = true;
         apk_path = it->package_path;
     }
 
     const ApkInfo apk = inspect_apk(apk_path);
     if (!apk.valid) return fail(apk.error.empty() ? "invalid APK" : apk.error);
     rep.package_name = apk.manifest.package_name;
+    if (apk.signature.tampered())
+        return fail("APK signature verification failed (" + apk.signature.scheme +
+                    "); refusing to run modified contents");
 
     ZipReader zip;
     std::string zerr;
     if (!zip.open_file(apk_path, &zerr)) return fail(zerr);
-    bool dex_loaded = false;
-    ArtBridge art;
-    for (const auto& e : zip.entries()) {
-        if (e.is_directory || !ends_with_ci(e.name, ".dex")) continue;
-        std::vector<std::uint8_t> bytes;
-        if (!zip.read_entry(e.name, &bytes, &zerr)) continue;
-        DexFile dex = parse_dex_bytes(bytes.data(), bytes.size());
-        if (!dex.valid) continue;
-        std::string borrowed;
-        if (!art.load(std::move(dex), &borrowed)) continue;
-        dex_loaded = true;
-        break;
-    }
-    if (!dex_loaded) return fail("no verifiable classes*.dex in APK");
 
-    const ArtLifecyclePlan plan = art.lifecycle_plan(apk.manifest);
-    rep.activity = plan.activity_name;
-    if (rep.activity.empty()) return fail("no launcher activity declared in the manifest");
+    // ---- load every DEX (base + split APKs when installed) ----
+    DexVm::Config vm_config;
+    vm_config.package_name = apk.manifest.package_name;
+    const fs::path data_root = fs::path(root) / "data" /
+                               sanitize_dirname(apk.manifest.package_name);
+    vm_config.data_dir = data_root.string();
+    for (const char* sub : {"files", "cache", "shared_prefs", "external-storage",
+                            "external-files", "app_data"})
+        fs::create_directories(data_root / sub, ec);
+    DexVm vm(vm_config);
+
+    std::vector<std::string> dex_errors;
+    const auto load_dexes_from_zip = [&](ZipReader& z) {
+        for (const auto& e : z.entries()) {
+            if (e.is_directory || !ends_with_ci(e.name, ".dex")) continue;
+            std::vector<std::uint8_t> bytes;
+            if (!z.read_entry(e.name, &bytes, &zerr)) continue;
+            DexFile dex = parse_dex_bytes(bytes.data(), bytes.size());
+            if (!dex.valid) {
+                dex_errors.push_back(e.name + ": " + dex.error);
+                continue;
+            }
+            std::string err;
+            if (!vm.load_dex(std::move(dex), &err))
+                dex_errors.push_back(e.name + ": " + err);
+        }
+    };
+    load_dexes_from_zip(zip);
+    if (have_row) {
+        const fs::path splits_dir = fs::path(installed_row.install_dir) / "splits";
+        if (fs::is_directory(splits_dir, ec)) {
+            for (const auto& entry : fs::directory_iterator(splits_dir, ec)) {
+                if (!entry.is_regular_file(ec) || !ends_with_ci(entry.path().string(), ".apk"))
+                    continue;
+                const ApkInfo split_info = inspect_apk(entry.path().string());
+                if (split_info.valid && split_info.signature.tampered())
+                    return fail("split APK signature verification failed (" +
+                                split_info.signature.scheme + "): " +
+                                entry.path().string());
+                ZipReader szip;
+                if (szip.open_file(entry.path().string(), &zerr))
+                    load_dexes_from_zip(szip);
+            }
+        }
+    }
+    if (vm.dex_count() == 0) {
+        return fail(dex_errors.empty() ? "no verifiable classes*.dex in APK"
+                                       : dex_errors.front());
+    }
+    rep.lifecycle_log.push_back("dex: loaded " + std::to_string(vm.dex_count()) +
+                                " DEX file(s), " + std::to_string(vm.class_count()) +
+                                " class(es)");
+
+    // ---- framework + JNI wiring ----
+    AndroidFramework framework([&] {
+        FrameworkHost host;
+        host.package_name = apk.manifest.package_name;
+        host.apk_path = apk_path;
+        host.host_abi = apk.host_abi;
+        const std::string packages_root = root;
+        host.packages = [packages_root]() {
+            std::vector<FrameworkPackage> out;
+            for (const auto& a : discover_installed_android_apps(packages_root)) {
+                FrameworkPackage fp;
+                fp.name = a.name;
+                fp.package_name = a.package_name;
+                fp.version_name = a.version_name;
+                fp.version_code = a.version_code;
+                fp.main_activity = a.main_activity;
+                fp.permissions = a.permissions;
+                fp.signer_fingerprint_sha256 = a.signer_fingerprint_sha256;
+                if (!a.signer_cert_file.empty())
+                    fp.signer_cert_path =
+                        (fs::path(a.install_dir) / a.signer_cert_file).string();
+                fp.microg_provider = a.microg_provider;
+                out.push_back(std::move(fp));
+            }
+            return out;
+        };
+        const ArscInfo arsc_copy = apk.arsc;
+        host.resolve_resource = [arsc_copy](std::uint32_t id)
+            -> std::optional<std::pair<std::string, std::string>> {
+            for (const auto& r : arsc_copy.resources)
+                if (r.id == id) return std::make_pair(r.type, r.key);
+            return std::nullopt;
+        };
+        host.activity_theme = [&] {
+            const auto descriptor = [&](const std::string& raw) {
+                std::string dotted = raw;
+                if (!dotted.empty() && dotted.front() == '.')
+                    dotted = apk.manifest.package_name + dotted;
+                for (char& c : dotted)
+                    if (c == '.') c = '/';
+                return "L" + dotted + ";";
+            };
+            const std::string main =
+                descriptor(apk.manifest.main_activity());
+            for (const auto& a : apk.manifest.activities) {
+                const std::string cls =
+                    a.target_activity.empty() ? a.name : a.target_activity;
+                if (a.theme != 0u && descriptor(cls) == main) return a.theme;
+            }
+            return apk.manifest.application_theme;
+        }();
+        host.theme_attr = [arsc_copy](std::uint32_t sid, std::uint32_t aid)
+            -> std::optional<std::pair<std::uint8_t, std::uint32_t>> {
+            return arsc_copy.style_attr(sid, aid);
+        };
+        host.style_reaches_framework = [arsc_copy](std::uint32_t sid) {
+            return arsc_copy.style_reaches_framework(sid);
+        };
+        host.read_asset = [apk_path](const std::string& asset)
+            -> std::optional<std::vector<std::uint8_t>> {
+            ZipReader azip;
+            if (!azip.open_file(apk_path, nullptr)) return std::nullopt;
+            std::vector<std::uint8_t> bytes;
+            if (!azip.read_entry("assets/" + asset, &bytes, nullptr))
+                return std::nullopt;
+            return bytes;
+        };
+        return host;
+    }());
+    framework.seed_statics(vm);
+    vm.set_framework_dispatch(
+        [&framework](DexVm& dispatch_vm, const std::string& c, const std::string& n,
+                     const std::string& s, const std::vector<VmValue>& a,
+                     VmValue* o, std::string* e) {
+            return framework.dispatch(dispatch_vm, c, n, s, a, o, e);
+        });
+
+    JniBridge jni;
+    vm.set_native_dispatch(
+        [&jni](DexVm& nvm, const std::string& c, const std::string& n,
+               const std::string& s, const std::vector<VmValue>& a, VmValue* o,
+               std::string* e) { return jni.dispatch(nvm, c, n, s, a, o, e); });
+
+    // ---- native libraries (host ABI only, loaded directly) ----
+    for (const auto& lib : apk.native_libs) {
+        if (!lib.host_compatible) {
+            rep.lifecycle_log.push_back("native: " + lib.entry + " [" + lib.abi +
+                                        "] skipped (non-host ABI; no translation)");
+            continue;
+        }
+        std::string lib_path;
+        if (have_row) {
+            lib_path = (fs::path(installed_row.install_dir) / lib.entry).string();
+        } else {
+            std::vector<std::uint8_t> bytes;
+            if (!zip.read_entry(lib.entry, &bytes, &zerr)) continue;
+            const fs::path staged = fs::path(root) / "tmp-lib" /
+                                    sanitize_dirname(apk.manifest.package_name) /
+                                    lib.entry;
+            fs::create_directories(staged.parent_path(), ec);
+            std::ofstream out(staged, std::ios::binary | std::ios::trunc);
+            out.write(reinterpret_cast<const char*>(bytes.data()),
+                      static_cast<std::streamsize>(bytes.size()));
+            lib_path = staged.string();
+        }
+        std::string err;
+        if (jni.load_library(lib_path, vm, &err))
+            rep.lifecycle_log.push_back("native: loaded " + lib.entry);
+        else
+            rep.lifecycle_log.push_back("native: FAILED to load " + lib.entry + ": " + err);
+    }
+
+    // ---- activity + lifecycle ----
+    const std::string activity_dotted = apk.manifest.main_activity();
+    if (activity_dotted.empty()) return fail("no launcher activity declared in manifest");
+    std::string activity_desc = activity_dotted;
+    if (!activity_desc.empty() && activity_desc.front() == '.')
+        activity_desc = apk.manifest.package_name + activity_desc;
+    {
+        std::string dotted = activity_desc;
+        for (char& c : dotted)
+            if (c == '.') c = '/';
+        activity_desc = "L" + dotted + ";";
+    }
+    rep.activity = activity_dotted.front() == '.'
+                       ? apk.manifest.package_name + activity_dotted
+                       : activity_dotted;
 
     AndroidUiEngine ui;
     ui.set_title(apk_display_name(apk));
-
-    // Inflate a real layout from the APK when one is present. A descriptor for
-    // FinnOS-side apps is preferred; otherwise the first binary AXML layout
-    // that parses is used. Resource references that cannot be resolved stay
-    // empty and are reported instead of being replaced with guessed text.
-    std::vector<std::string> layouts;
-    std::string json_layout;
-    for (const auto& e : zip.entries()) {
-        if (e.is_directory) continue;
-        if (e.name == "res/raw/finn_layout.json") json_layout = e.name;
-        if (starts_with(e.name, "res/layout/") && ends_with_ci(e.name, ".xml")) {
-            layouts.push_back(e.name);
-        }
-    }
-    std::sort(layouts.begin(), layouts.end());
-    std::vector<std::string> layout_warnings;
     bool inflated = false;
-    if (!json_layout.empty()) {
+    std::vector<std::string> layout_warnings;
+    vm.on_set_content_view = [&](const std::string& layout_key) {
+        const std::string entry = "res/" + layout_key + ".xml";
         std::vector<std::uint8_t> bytes;
-        std::string jerr;
-        if (zip.read_entry(json_layout, &bytes, &jerr)) {
-            const std::string json(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-            inflated = ui.inflate_json(json, &jerr);
-            if (!inflated) layout_warnings.push_back(json_layout + ": " + jerr);
+        if (zip.read_entry(entry, &bytes, &zerr) &&
+            ui.inflate_binary_layout(bytes, apk.arsc, &layout_warnings, nullptr)) {
+            inflated = true;
+            return;
+        }
+        layout_warnings.push_back(entry + ": could not inflate");
+    };
+
+    // Application.onCreate runs before any activity in real Android (VLC's
+    // Settings singleton, most apps' SDK init). Instantiate it first.
+    if (!apk.manifest.application_name.empty()) {
+        std::string app_desc = apk.manifest.application_name;
+        if (!app_desc.empty() && app_desc.front() == '.')
+            app_desc = apk.manifest.package_name + app_desc;
+        std::string dotted = app_desc;
+        for (char& c : dotted)
+            if (c == '.') c = '/';
+        app_desc = "L" + dotted + ";";
+        if (vm.has_class(app_desc)) {
+            const std::int32_t app_ref =
+                vm.new_framework_object(app_desc, "application");
+            vm.set_application_ref(app_ref);
+            const VmCallResult init_r =
+                vm.invoke_virtual(app_ref, "<init>", "()V", {});
+            if (!init_r.ok && init_r.error.empty())
+                rep.lifecycle_log.push_back("application <init>: threw " +
+                                            init_r.exception_class + ": " +
+                                            init_r.exception_message);
+            else if (!init_r.ok)
+                rep.lifecycle_log.push_back("application <init>: " + init_r.error);
+            else
+                rep.lifecycle_log.push_back("application <init>: executed");
+            if (vm.method_access_flags(app_desc, "onCreate", "()V") >= 0) {
+                const VmCallResult create_r =
+                    vm.invoke_virtual(app_ref, "onCreate", "()V", {});
+                if (create_r.ok)
+                    rep.lifecycle_log.push_back("application onCreate: executed");
+                else if (!create_r.error.empty())
+                    rep.lifecycle_log.push_back("application onCreate VM error: " +
+                                                create_r.error);
+                else
+                    rep.lifecycle_log.push_back("application onCreate: threw " +
+                                                create_r.exception_class + ": " +
+                                                create_r.exception_message);
+            }
         }
     }
-    for (const auto& entry : layouts) {
-        if (inflated) break;
-        std::vector<std::uint8_t> bytes;
-        if (!zip.read_entry(entry, &bytes, nullptr)) continue;
-        inflated = ui.inflate_binary_layout(bytes, apk.arsc, &layout_warnings, nullptr);
+
+    const std::int32_t activity_ref = vm.new_framework_object(activity_desc, "activity");
+    const std::int32_t intent_ref =
+        framework_create_intent(vm, "android.intent.action.MAIN");
+    framework_seed_activity_intent(vm, activity_ref, intent_ref);
+
+    bool any_executed = false;
+    bool fatal = false;
+    const auto run_phase = [&](const std::string& phase, const std::string& sig,
+                               const std::vector<VmValue>& call_args) {
+        if (vm.method_access_flags(activity_desc, phase, sig) < 0) {
+            rep.lifecycle_log.push_back(phase + ": skipped (not present in DEX)");
+            return;
+        }
+        const VmCallResult r = vm.invoke_virtual(activity_ref, phase, sig, call_args);
+        if (r.ok) {
+            any_executed = true;
+            rep.lifecycle_log.push_back(phase + ": executed on the FinnOS DEX VM");
+        } else if (!r.error.empty()) {
+            fatal = true;
+            rep.lifecycle_log.push_back(phase + ": VM error: " + r.error);
+        } else {
+            fatal = true;
+            rep.lifecycle_log.push_back(phase + ": threw " + r.exception_class +
+                                        ": " + r.exception_message);
+        }
+    };
+
+    {
+        const VmCallResult init_r = vm.invoke_virtual(activity_ref, "<init>", "()V", {});
+        if (!init_r.ok && init_r.error.empty())
+            rep.lifecycle_log.push_back("<init>: threw " + init_r.exception_class +
+                                        ": " + init_r.exception_message);
+        else if (!init_r.ok)
+            rep.lifecycle_log.push_back("<init>: " + init_r.error);
+        else
+            rep.lifecycle_log.push_back("<init>: executed");
     }
-    for (const auto& warning : layout_warnings) {
-        rep.lifecycle_log.push_back("layout: " + warning);
+
+    {
+        // Real Android calls Activity.attach(Context) between construction
+        // and onCreate; androidx dispatches OnContextAvailableListeners from
+        // it (FragmentActivity attaches its FragmentManager host there).
+        const std::int32_t ctx_ref =
+            vm.new_framework_object("Landroid/content/Context;", "context");
+        const VmCallResult attach_r = vm.invoke_virtual(
+            activity_ref, "attach", "(Landroid/content/Context;)V",
+            {VmValue::object(ctx_ref)});
+        if (attach_r.ok)
+            rep.lifecycle_log.push_back("attach: executed");
+        else if (!attach_r.error.empty())
+            rep.lifecycle_log.push_back("attach: " + attach_r.error);
+        else
+            rep.lifecycle_log.push_back("attach: threw " +
+                                        attach_r.exception_class + ": " +
+                                        attach_r.exception_message);
     }
-    if (!inflated) {
-        rep.lifecycle_log.push_back("layout: no inflatable view tree found in APK");
-        if (!headless) {
-            // Build an honest FinnOS app window showing the real APK metadata & activity info
-            // instead of silently exiting with no window when an APK uses Compose/compiled UI.
+
+    const std::int32_t bundle_ref =
+        vm.new_framework_object("Landroid/os/Bundle;", "bundle");
+    run_phase("onCreate", "(Landroid/os/Bundle;)V", {VmValue::object(bundle_ref)});
+    if (!fatal) run_phase("onStart", "()V", {});
+    if (!fatal) run_phase("onResume", "()V", {});
+
+    if (!inflated && !headless) {
+        // First inflatable layout in the APK (existing preview behaviour).
+        std::vector<std::string> layouts;
+        for (const auto& e : zip.entries())
+            if (!e.is_directory && starts_with(e.name, "res/layout/") &&
+                ends_with_ci(e.name, ".xml"))
+                layouts.push_back(e.name);
+        std::sort(layouts.begin(), layouts.end());
+        for (const auto& entry : layouts) {
+            std::vector<std::uint8_t> bytes;
+            if (!zip.read_entry(entry, &bytes, &zerr)) continue;
+            if (ui.inflate_binary_layout(bytes, apk.arsc, &layout_warnings, nullptr)) {
+                inflated = true;
+                break;
+            }
+        }
+        if (!inflated) {
             auto esc = [](const std::string& s) {
                 std::string o;
                 for (char c : s) {
@@ -649,41 +1047,76 @@ AndroidRunReport run_android_package(const std::string& package_or_apk,
                 "{\"type\":\"TextView\",\"text\":\"" + esc(apk_display_name(apk)) + "\"},"
                 "{\"type\":\"TextView\",\"text\":\"Package: " + esc(apk.manifest.package_name) + " (v" + esc(apk.manifest.version_name) + ")\"},"
                 "{\"type\":\"TextView\",\"text\":\"Activity: " + esc(rep.activity) + "\"},"
-                "{\"type\":\"TextView\",\"text\":\"Target SDK: API " + std::to_string(apk.manifest.target_sdk) + " · Host ABI: " + esc(apk.host_abi) + "\"},"
-                "{\"type\":\"TextView\",\"text\":\"This APK uses compiled/Jetpack Compose UI not inflatable by the lightweight AXML bridge. Initialize Waydroid for full Android Framework rendering.\"}"
+                "{\"type\":\"TextView\",\"text\":\"Executed on the FinnOS DEX VM; UI is not AXML-inflatable (compiled/Compose UI).\"}"
                 "]}";
             ui.inflate_json(fallback_json, nullptr);
         }
     }
+    for (const auto& warning : layout_warnings)
+        rep.lifecycle_log.push_back("layout: " + warning);
+    for (const auto& line : vm.log()) rep.lifecycle_log.push_back("vm: " + line);
 
-    ui.set_lifecycle_handler([&](const std::string& phase) {
-        const auto it = std::find_if(plan.methods.begin(), plan.methods.end(),
-                                     [&](const LifecycleMethodInfo& m) {
-                                         return m.name == phase;
-                                     });
-        if (it != plan.methods.end() && it->present && it->has_code && it->decodable) {
-            rep.lifecycle_log.push_back(phase + ": executed decodable DEX bytecode");
-            return true;
+    // Stats line: what actually ran, and what was defaulted (not hidden).
+    {
+        const VmStats& stats = vm.stats();
+        std::vector<std::pair<std::string, std::uint64_t>> defs(
+            stats.defaulted_framework.begin(), stats.defaulted_framework.end());
+        std::sort(defs.begin(), defs.end(),
+                  [](const auto& a, const auto& b) { return a.second > b.second; });
+        std::string summary = "executed " + std::to_string(stats.instructions) +
+                              " instruction(s), " +
+                              std::to_string(stats.invocations) + " invocation(s), " +
+                              std::to_string(stats.native_calls) +
+                              " native call(s); framework calls: " +
+                              std::to_string(stats.framework_calls);
+        if (!defs.empty()) {
+            summary += "; defaulted framework classes (top): ";
+            for (std::size_t i = 0; i < defs.size() && i < 5u; ++i) {
+                if (i) summary += ", ";
+                summary += defs[i].first + " x" + std::to_string(defs[i].second);
+            }
         }
-        rep.lifecycle_log.push_back(phase + ": skipped (" +
-                                    (it != plan.methods.end() ? it->reason
-                                                              : "method not in DEX") +
-                                    ")");
-        return false;
-    });
-    // onCreate -> onStart -> onResume is the only sequence this bridge models;
-    // pausing or tearing down is not simulated by a run invocation.
-    ui.run_activity_lifecycle({"onCreate", "onStart", "onResume"});
+        summary += ".";
+        if (any_executed)
+            summary += " Lifecycle executed on the FinnOS DEX VM.";
+        else
+            summary += " No lifecycle bytecode was present to execute (preview).";
+        rep.summary = summary + "\n";
+    }
 
+    if (fatal) {
+        rep.ok = false;
+        if (error_out) *error_out = "activity execution failed; see lifecycle log";
+        rep.error = "activity execution failed; see lifecycle log";
+        return rep;
+    }
     if (headless) {
-        rep.summary = ui.render_headless_summary();
+        rep.summary += ui.render_headless_summary();
     } else {
         ui.run_window(0, nullptr, false);
-        rep.summary = "Qt6/Wayland window exited (lifecycle delegated to FinnUI bridge)";
+        rep.summary += "Qt6/Wayland window exited.\n";
     }
     rep.ok = true;
     if (error_out) error_out->clear();
     return rep;
+}
+
+bool mark_package_sig_spoof(const std::string& package_or_id,
+                            const std::string& android_root, std::string* error) {
+    auto apps = discover_installed_android_apps(android_root);
+    bool found = false;
+    for (auto& a : apps) {
+        if (a.package_name == package_or_id || a.id == package_or_id) {
+            a.signature_spoof_trusted = true;
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        if (error) *error = "Android app not installed: " + package_or_id;
+        return false;
+    }
+    return write_registry(default_android_registry_path(android_root), apps, error);
 }
 
 }  // namespace finn::android
