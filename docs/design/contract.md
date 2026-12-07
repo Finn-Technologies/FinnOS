@@ -82,7 +82,9 @@ CI (`make lint`) fails if any known app id appears under `src/comp`.
 `xdg-decoration`, `text-input-v3`, and `wp_viewporter`. Native Qt 6 `FinnSDK`
 apps use custom client-side chrome (`FinnApplicationWindow` or `FinnWindow`,
 with `AdaptiveFormFactor` across `Desktop`/`Tablet`/`Mobile`/`TV`); unmodified
-toolkits keep their own titlebars. Display mode lists come from the connected
+toolkits keep their own titlebars, and CSD windows that negotiate
+`xdg-decoration` additionally get a floating FinnOS controls pill, since
+those frames often draw only a close button. Display mode lists come from the connected
 DRM connector's kernel-advertised modes and EDID; `finn-display` validates
 requests against the same probe and changes the mode by rewriting the KMS
 config that Qt reloads live. Display scale is a separate app-level setting:

@@ -72,6 +72,12 @@ struct WindowNode {
     bool maximized = false;
     bool fullscreen = false;
     bool server_decorated = false;
+    // True once the client negotiated client-side decorations via
+    // xdg-decoration (decorationModeChanged to ClientSideDecoration).
+    // FinnUI apps never negotiate, so this distinguishes third-party CSD
+    // windows (whose frames often draw only a close button) for the
+    // floating controls pill in the scene.
+    bool csd_negotiated = false;
     int top_crop_px = 0;
     bool focused = false;
     bool xwayland = false;

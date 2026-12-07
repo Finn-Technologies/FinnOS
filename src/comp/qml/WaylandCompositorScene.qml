@@ -352,6 +352,32 @@ Window {
                 shadow: false
             }
 
+            // Floating FinnOS controls for client-decorated windows that
+            // negotiated xdg-decoration (Chromium/Electron/GTK4): their
+            // own frames often draw only a close button, so offer the
+            // standard [maximize][minimize][close] pill at the top-right
+            // corner. FinnUI apps never negotiate xdg-decoration and SSD
+            // windows already have the pill in their titlebar.
+            Item {
+                visible: csdNegotiated && !fullscreen
+                anchors.top: parent.top
+                anchors.right: parent.right
+                anchors.margins: Math.max(6, Math.round(6 * outputWindow.uiScale))
+                width: Math.round(88 * outputWindow.uiScale)
+                height: Math.round(28 * outputWindow.uiScale)
+                z: 8
+                opacity: focused ? 1.0 : 0.74
+
+                FinnWindowControls {
+                    anchors.centerIn: parent
+                    scale: outputWindow.uiScale
+                    maximized: model.maximized || model.fullscreen
+                    onMinimizeRequested: FinnComp.minimizeWindow(windowId)
+                    onMaximizeRequested: FinnComp.toggleMaximize(windowId)
+                    onCloseRequested: FinnComp.closeWindow(windowId)
+                }
+            }
+
             property bool _wasFocused: false
             readonly property bool _isFocused: focused
             on_IsFocusedChanged: {

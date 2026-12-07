@@ -657,8 +657,7 @@ void sync_gtk_theme_config(bool dark, double scale) {
 
     // Chromium / Google Chrome / Electron Wayland flags:
     // Ensures com.google.Chrome (which defaults to X11 and fails without Xwayland)
-    // and Chromium/Electron apps launch natively on Wayland; finn-comp advertises
-    // wl_output.scale=2 on HiDPI outputs so Chrome scales natively without clipping.
+    // and Chromium/Electron apps launch natively on Wayland.
     {
         const std::string flags =
             "--ozone-platform=wayland\n"
@@ -965,9 +964,7 @@ bool spawn_argv(const std::vector<std::string>& argv,
             }
         }
         if (is_chromium_flatpak) {
-            // Launch Chromium/Chrome natively on Wayland. finn-comp advertises
-            // wl_output.scale=2 on HiDPI outputs so Chrome scales natively at 2x
-            // matching all Qt/GTK apps without --force-device-scale-factor clipping.
+            // Launch Chromium/Chrome natively on Wayland.
             app_flags.push_back("--ozone-platform=wayland");
             app_flags.push_back("--ozone-platform-hint=auto");
             app_flags.push_back("--enable-features=UseOzonePlatform,WaylandWindowDecorations");

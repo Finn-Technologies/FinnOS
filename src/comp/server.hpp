@@ -79,6 +79,7 @@ public:
         BackdropInsetTopRole,
         BackdropInsetBottomRole,
         BackdropRadiusRole,
+        CsdNegotiatedRole,
     };
 
     explicit CompositorWindowListModel(WorkspaceModel* workspace,
@@ -353,6 +354,11 @@ private:
     QPointF touch_start_center_;
     int touch_max_fingers_ = 0;
     Qt::MouseButtons libinput_buttons_ = Qt::NoButton;
+    // Fractional two-finger scroll travel (mm) carried between events:
+    // libinput emits smooth sub-mm deltas that must accumulate into whole
+    // wheel detents instead of being rounded away per-event.
+    double scroll_accum_x_ = 0.0;
+    double scroll_accum_y_ = 0.0;
     QSet<QString> libinput_qt_claimed_;
     void* libinput_ctx_ = nullptr;
     void* libinput_path_ctx_ = nullptr;

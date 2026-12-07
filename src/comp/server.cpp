@@ -111,6 +111,7 @@ QVariant CompositorWindowListModel::data(const QModelIndex& index, int role) con
         case FullscreenRole:      return w.fullscreen;
         case MinimizedRole:       return w.minimized;
         case ServerDecoratedRole: return w.server_decorated;
+        case CsdNegotiatedRole:   return w.csd_negotiated;
         case TopCropPxRole:       return w.top_crop_px;
         case ZIndexRole:          return w.z_index(index.row() + (w.focused ? 500 : 0));
         case DesktopIndexRole:    return w.desktop_index;
@@ -140,6 +141,7 @@ QHash<int, QByteArray> CompositorWindowListModel::roleNames() const {
         {FullscreenRole, "fullscreen"},
         {MinimizedRole, "minimized"},
         {ServerDecoratedRole, "serverDecorated"},
+        {CsdNegotiatedRole, "csdNegotiated"},
         {TopCropPxRole, "topCropPx"},
         {ZIndexRole, "zIndex"},
         {DesktopIndexRole, "desktopIndex"},
@@ -189,7 +191,7 @@ void CompositorWindowListModel::syncWindowRoles() {
     emit dataChanged(index(0), index(n - 1),
                      {TitleRole, XRole, YRole, WidthRole, HeightRole, OpacityRole, ScaleRole,
                       FocusedRole, MaximizedRole, FullscreenRole, MinimizedRole,
-                      ServerDecoratedRole, ZIndexRole, DesktopIndexRole,
+                      ServerDecoratedRole, CsdNegotiatedRole, ZIndexRole, DesktopIndexRole,
                       WantsBackdropBlurRole, BackdropInsetLeftRole, BackdropInsetRightRole,
                       BackdropInsetTopRole, BackdropInsetBottomRole, BackdropRadiusRole});
 }
@@ -461,12 +463,28 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                             [this, wid, toplevel, should_use_ssd, is_win32_client]() {
                                 const bool ssd = should_use_ssd(toplevel);
                                 const int crop = is_win32_client(toplevel) ? 36 : 0;
-                                if (auto* w = workspace_.find_window(wid);
-                                    w && (w->server_decorated != ssd || w->top_crop_px != crop)) {
-                                    w->server_decorated = ssd;
-                                    w->top_crop_px = crop;
-                                    window_model_->syncWindowRoles();
-                                    scheduleBackdropRefresh(wid);
+                                // A client that negotiates CSD via
+                                // xdg-decoration (Chromium/Electron/GTK4)
+                                // gets the floating controls pill; clients
+                                // that never negotiate (FinnUI apps) don't.
+                                const bool csd =
+                                    toplevel->decorationMode() ==
+                                    QWaylandXdgToplevel::ClientSideDecoration;
+                                if (auto* w = workspace_.find_window(wid); w) {
+                                    bool changed = false;
+                                    if (w->server_decorated != ssd || w->top_crop_px != crop) {
+                                        w->server_decorated = ssd;
+                                        w->top_crop_px = crop;
+                                        changed = true;
+                                    }
+                                    if (csd && !w->csd_negotiated) {
+                                        w->csd_negotiated = true;
+                                        changed = true;
+                                    }
+                                    if (changed) {
+                                        window_model_->syncWindowRoles();
+                                        scheduleBackdropRefresh(wid);
+                                    }
                                 }
                             });
 
@@ -530,6 +548,27 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                                                 window_model_->syncWindowRoles();
                                                 writeWindowStateFile();
                                                 scheduleBackdropRefresh(wid);
+                                            }
+                                            // The map-time configure carried
+                                            // (0,0) so the client could pick
+                                            // its size; now that it has,
+                                            // send one configure with the
+                                            // client's own destination size
+                                            // (no geometry change). Clients
+                                            // such as Chromium derive their
+                                            // maximizable state from sized
+                                            // configures and otherwise hide
+                                            // the maximize button in their
+                                            // CSD frame.
+                                            {
+                                                QList<QWaylandXdgToplevel::State> st;
+                                                if (w->focused)
+                                                    st.append(QWaylandXdgToplevel::ActivatedState);
+                                                if (w->maximized)
+                                                    st.append(QWaylandXdgToplevel::MaximizedState);
+                                                if (w->fullscreen)
+                                                    st.append(QWaylandXdgToplevel::FullscreenState);
+                                                toplevel->sendConfigure(logical_sz, st);
                                             }
                                             return;
                                         }
@@ -2365,20 +2404,29 @@ void CompositorServer::handleLibinputEvents() {
                     const bool is_wheel =
                         libinput_event_pointer_get_axis_source(p) ==
                         LIBINPUT_POINTER_AXIS_SOURCE_WHEEL;
-                    const int steps_y =
-                        is_wheel
-                            ? libinput_event_pointer_get_axis_value_discrete(
-                                  p, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL)
-                            : static_cast<int>(std::lround(
-                                  libinput_event_pointer_get_axis_value(
-                                      p, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL)));
-                    const int steps_x =
-                        is_wheel
-                            ? libinput_event_pointer_get_axis_value_discrete(
-                                  p, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL)
-                            : static_cast<int>(std::lround(
-                                  libinput_event_pointer_get_axis_value(
-                                      p, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL)));
+                    // Two-finger scroll arrives as smooth sub-mm deltas
+                    // (often <0.5mm per event); rounding each event on its
+                    // own discards nearly all of it, so Linux clients see
+                    // no scrolling at all. Accumulate fractional travel
+                    // per axis and emit whole wheel detents (~1 per mm),
+                    // carrying the remainder to the next event.
+                    int steps_y = 0;
+                    int steps_x = 0;
+                    if (is_wheel) {
+                        steps_y = libinput_event_pointer_get_axis_value_discrete(
+                            p, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL);
+                        steps_x = libinput_event_pointer_get_axis_value_discrete(
+                            p, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL);
+                    } else {
+                        scroll_accum_y_ += libinput_event_pointer_get_axis_value(
+                            p, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL);
+                        scroll_accum_x_ += libinput_event_pointer_get_axis_value(
+                            p, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL);
+                        steps_y = static_cast<int>(scroll_accum_y_);
+                        steps_x = static_cast<int>(scroll_accum_x_);
+                        scroll_accum_y_ -= steps_y;
+                        scroll_accum_x_ -= steps_x;
+                    }
                     if (steps_x != 0 || steps_y != 0) {
                         const QPointF global = output_window_->position() + at;
 #ifdef FINN_HAVE_GUI_PRIVATE
