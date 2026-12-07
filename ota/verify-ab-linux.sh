@@ -562,10 +562,12 @@ if os.environ.get("FINN_VERIFY_HAS_LOSETUP") == "1":
     # requires a regular file, so cli._can_delta() falls back to full artifact.
     assert bres["used_delta"] is False
     os.sync()
-    assert sha256_file(loop_b) == sha256_file(img_030)
+    # _write_slot_image runs e2fsck + resize2fs to expand the filesystem to fill
+    # the block device, so raw image SHA-256 differs from img_030; verify ext4
+    # integrity and the installed OS version inside the expanded slot instead.
     check_ext4_fsck(loop_b)
     assert extract_version_from_ext4(loop_b) == "0.3.0"
-    print(f"[PASS] Block-device streaming ({loop_a} -> {loop_b}): 0.3.0 streamed to loop block device, e2fsck+sha256 verified (used_delta=False fallback)")
+    print(f"[PASS] Block-device streaming ({loop_a} -> {loop_b}): 0.3.0 streamed to loop block device, e2fsck+version verified (used_delta=False fallback)")
 
 print("ALL LINUX A/B OTA VERIFICATION CHECKS PASSED")
 PY

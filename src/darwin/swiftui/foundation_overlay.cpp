@@ -787,6 +787,8 @@ SwiftString resolve_string_self(SwiftString direct, std::uint64_t x20) {
             return candidate;
         }
     }
+#else
+    (void)x20;
 #endif
     return direct;
 }
@@ -2328,10 +2330,9 @@ __attribute__((naked)) SwiftData shim_string_data_using_guest(std::uint64_t, std
 #pragma GCC diagnostic pop
 #endif
 #else
-SwiftStringPod shim_string_trimming_guest(std::uint64_t a0, std::uint64_t a1, std::uint64_t,
-                                           const SwiftString* selfbuf) {
-    SwiftString r = string_trimming_value(a0, a1, selfbuf);
-    return SwiftStringPod{r.word0, r.ptr};
+SwiftString shim_string_trimming_guest(std::uint64_t a0, std::uint64_t a1, std::uint64_t,
+                                       const SwiftString* selfbuf) {
+    return string_trimming_value(a0, a1, selfbuf);
 }
 SwiftData shim_string_data_using_guest(std::uint64_t a0, std::uint64_t a1, std::uint64_t a2,
                                        std::uint64_t a3, const SwiftString* selfbuf) {
@@ -2624,7 +2625,6 @@ void* shim_notification_user_info(const SwiftNotificationBody* self) {
     return body ? body->user_info : nullptr;
 }
 
-#if defined(__aarch64__)
 static void notification_write_object(SwiftNotificationBody* out_sret,
                                       const SwiftNotificationBody* self) {
     const auto* body = notification_self(self);
@@ -2638,6 +2638,8 @@ static void notification_write_object(SwiftNotificationBody* out_sret,
         }
     }
 }
+
+#if defined(__aarch64__)
 extern "C" __attribute__((used)) void finn_notification_object_impl(
     SwiftNotificationBody* out_sret, const SwiftNotificationBody* self) {
     notification_write_object(out_sret, self);
