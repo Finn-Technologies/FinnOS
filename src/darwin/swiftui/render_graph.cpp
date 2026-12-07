@@ -408,6 +408,8 @@ SwiftValueWitnessTable make_rg_vwt() {
     vwt.initializeWithTake = reinterpret_cast<void*>(&rg_noop);
     vwt.assignWithTake = reinterpret_cast<void*>(&rg_noop);
     vwt.deinitialize = reinterpret_cast<void*>(&rg_noop1);
+    vwt.initializeBufferWithCopy = reinterpret_cast<void*>(&rg_noop);
+    vwt.initializeBufferWithTake = reinterpret_cast<void*>(&rg_noop);
     vwt.size = reinterpret_cast<void*>(std::uintptr_t{24});
     vwt.stride = reinterpret_cast<void*>(std::uintptr_t{32});
     vwt.extraInhabitant = reinterpret_cast<void*>(std::uintptr_t{32});

@@ -1,12 +1,16 @@
 #include "darwin/appkit_bridge.hpp"
 
+#include "common/macos_menu_bar.hpp"
+#include "common/paths.hpp"
 #include "compat/desktop_entry.hpp"
+#include "darwin/coregraphics.hpp"
 #include "darwin/foundation.hpp"
 #include "darwin/objc_runtime.hpp"
 
 #include <unistd.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -15,6 +19,7 @@
 #include <fstream>
 #include <map>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #ifdef FINN_DARWIN_QT6
@@ -34,6 +39,7 @@
 #include <QMenuBar>
 #include <QMouseEvent>
 #include <QRegion>
+#include <QScreen>
 #include <QVBoxLayout>
 #include <QWindow>
 #include <QFileDialog>
@@ -105,6 +111,26 @@ struct NSViewObj {
     bool indeterminate;
     bool animating;
     bool wants_layer;
+    std::vector<ObjcId>* tracking_areas;
+    ObjcId safe_area_guide;
+    ObjcId image;
+    ObjcId alternate_image;
+    ObjcId content_tint_color;
+    ObjcId menu;
+    bool translates_autoresizing;
+    std::uint64_t autoresizing_mask;
+    ObjcId cell;
+    std::uint64_t send_action_on_mask;
+    std::int64_t image_position;
+    std::string* accessibility_title;
+    std::string* key_equivalent;
+    std::uint64_t key_equivalent_modifier_mask;
+    std::string* tool_tip;
+    std::string* accessibility_label;
+    std::string* accessibility_help;
+    std::vector<ObjcId>* constraints;
+    bool needs_layout;
+    bool draws_background;
 #ifdef FINN_DARWIN_QT6
     QWidget* widget;
 #else
@@ -121,11 +147,82 @@ struct NSWindowObj {
     ObjcId delegate;
     bool visible;
     bool close_notified;
+    ObjcId background_color;
+    std::int64_t level;
+    std::uint64_t collection_behavior;
+    std::int64_t animation_behavior;
+    bool opaque;
+    bool movable_by_background;
+    bool has_shadow;
+    bool ignores_mouse_events;
+    bool released_when_closed;
+    bool accessibility_element;
+    ObjcId first_responder;
 #ifdef FINN_DARWIN_QT6
     QMainWindow* window;
 #else
     void* window;
 #endif
+};
+
+struct NSWindowControllerObj {
+    ObjcObject base;
+    ObjcId window;
+};
+
+struct NSViewControllerObj {
+    ObjcObject base;
+    ObjcId view;
+    ObjcId represented_object;
+    ObjcId identifier;
+    bool loaded;
+};
+
+struct NSTableColumnObj {
+    ObjcObject base;
+    ObjcId identifier;
+    std::string* title;
+    double width;
+};
+
+struct NSTableViewObj {
+    ObjcObject base;
+    std::vector<ObjcId>* columns;
+    ObjcId delegate;
+    ObjcId data_source;
+    ObjcId background_color;
+    bool allows_column_resizing;
+    ObjcSel double_action;
+    std::int64_t scroll_row;
+    bool floats_group_rows;
+    ObjcId header_view;
+    double intercell_width;
+    double intercell_height;
+    bool refuses_first_responder;
+    std::int64_t style;
+};
+
+struct NSLayoutAnchorObj {
+    ObjcObject base;
+    ObjcId owner;
+    std::int64_t attribute;
+};
+
+struct NSLayoutConstraintObj {
+    ObjcObject base;
+    ObjcId first_item;
+    std::int64_t first_attribute;
+    std::int64_t relation;
+    ObjcId second_item;
+    std::int64_t second_attribute;
+    double multiplier;
+    double constant;
+    bool active;
+};
+
+struct NSLayoutGuideObj {
+    ObjcObject base;
+    ObjcId owner;
 };
 
 struct NSAppObj {
@@ -140,6 +237,7 @@ struct NSMenuObj {
     ObjcObject base;
     std::string* title;
     std::vector<ObjcId>* items;
+    ObjcId delegate;
 #ifdef FINN_DARWIN_QT6
     QMenu* menu;
 #else
@@ -183,6 +281,7 @@ struct NSFontObj {
     std::string* family;
     double size;
     bool bold;
+    std::int64_t weight;
 };
 
 struct NSImageObj {
@@ -190,6 +289,17 @@ struct NSImageObj {
     std::string* path;
     DarwinSize size;
     bool valid;
+    std::string* name;
+    bool is_template;
+};
+
+struct NSBezierPathObj {
+    ObjcObject base;
+    DarwinRect rounded_rect;
+    double x_radius;
+    double y_radius;
+    bool is_rounded_rect;
+    bool has_bounds;
 };
 
 struct NSTimerObj {
@@ -200,6 +310,8 @@ struct NSTimerObj {
     ObjcId user_info;
     bool repeats;
     bool valid;
+    double fire_date;  // epoch seconds of first fire; 0 = now + interval
+    bool scheduled;
 #ifdef FINN_DARWIN_QT6
     QTimer* qtimer;
 #else
@@ -226,6 +338,8 @@ struct NSPasteboardObj {
 
 ObjcClass* g_cls_nsapp = nullptr;
 ObjcClass* g_cls_nswindow = nullptr;
+ObjcClass* g_cls_nswindowcontroller = nullptr;
+ObjcClass* g_cls_nsviewcontroller = nullptr;
 ObjcClass* g_cls_nsview = nullptr;
 ObjcClass* g_cls_nscontrol = nullptr;
 ObjcClass* g_cls_nsbutton = nullptr;
@@ -250,6 +364,35 @@ ObjcId g_shared_app = nullptr;
 ObjcId g_general_pasteboard = nullptr;
 ObjcId g_shared_workspace = nullptr;
 ObjcId g_pasteboard_type_string = nullptr;
+
+// Global (screen-top) macOS menu bar is the native place for NSMenu:
+// finn-darwin publishes the main-menu tree to the per-pid state file and
+// finn-shell renders it. The legacy per-window QMenuBar remains available
+// with FINN_DARWIN_WINDOW_MENU=1 (headless captures, debugging), and
+// FINN_MACOS_MENU_BAR=0 disables publishing entirely.
+bool macos_menu_global_mode() {
+    if (const char* e = std::getenv("FINN_MACOS_MENU_BAR"); e && std::string(e) == "0") {
+        return false;
+    }
+    if (const char* e = std::getenv("FINN_DARWIN_WINDOW_MENU"); e && std::string(e) == "1") {
+        return false;
+    }
+    return true;
+}
+
+bool macos_menu_publish();
+bool macos_menu_unpublish();
+bool macos_menu_dispatch(const std::string& path);
+std::string macos_menu_serialize_main();
+bool macos_menu_publish_status();
+bool macos_menu_unpublish_status();
+bool macos_menu_dispatch_status(int status_index, const std::string& path);
+#ifdef FINN_DARWIN_QT6
+bool macos_menu_dispatch_status_button(int status_index);
+#endif
+bool macos_menu_publish_popup(ObjcId menu, int x, int y);
+bool macos_menu_unpublish_popup();
+bool macos_menu_dispatch_popup(const std::string& path);
 
 int g_qt_argc = 0;
 char** g_qt_argv = nullptr;
@@ -328,12 +471,16 @@ public:
         title_->setText(host_ ? host_->windowTitle() : QString());
         row->addWidget(title_);
 
-        // The AppKit bridge owns a real QMenuBar. Give the chrome its own bar
-        // and hide QMainWindow's, so there is a single top strip as in a
-        // FinnWindow. attach_main_menu_to_window() finds this bar by name.
-        auto* bar = new QMenuBar(this);
-        bar->setObjectName(QStringLiteral("finn_guest_menubar"));
-        row->addWidget(bar);
+        // The AppKit bridge owns a real QMenuBar in window-menu mode. In
+        // global mode (the default) menus belong to the screen-top menu
+        // bar finn-shell renders from the published state file, exactly as
+        // on macOS, so the guest chrome carries only title + controls.
+        // attach_main_menu_to_window() finds this bar by name when present.
+        if (!macos_menu_global_mode()) {
+            auto* bar = new QMenuBar(this);
+            bar->setObjectName(QStringLiteral("finn_guest_menubar"));
+            row->addWidget(bar);
+        }
         row->addStretch(1);
 
         // Use the exact FinnOS window control pill from libfinnui.
@@ -399,55 +546,75 @@ protected:
     }
 };
 
+// One dispatch path for every menu surface (window QMenuBar fallback,
+// context QMenus, and the shell's global menu bar action file): explicit
+// target first, then the app delegate, then the app itself.
+bool invoke_nsmenu_item(ObjcId item_id) {
+    auto* mi = reinterpret_cast<NSMenuItemObj*>(item_id);
+    if (!mi || !mi->action) return false;
+    ObjcId tgt = mi->target;
+    if (!tgt && g_shared_app) {
+        auto* app = reinterpret_cast<NSAppObj*>(g_shared_app);
+        if (app->delegate && finn_objc_respondsToSelector(app->delegate, mi->action)) {
+            tgt = app->delegate;
+        } else if (finn_objc_respondsToSelector(g_shared_app, mi->action)) {
+            tgt = g_shared_app;
+        }
+    }
+    if (!tgt) return false;
+    objc_send<void>(tgt, mi->action, item_id);
+    return true;
+}
+
+// Appends one item (recursing into submenus). nsmenu_addItem uses this
+// incrementally; rebuilding the whole QMenu per added item was O(n^2)
+// QAction churn and dropped live QAction state on every add.
+void append_qt_menu_item(QMenu* qmenu, ObjcId item_id) {
+    if (!qmenu || !item_id) return;
+    auto* item = reinterpret_cast<NSMenuItemObj*>(item_id);
+    if (!item) return;
+    if (item->is_separator) {
+        qmenu->addSeparator();
+        return;
+    }
+    if (item->submenu) {
+        auto* sub = reinterpret_cast<NSMenuObj*>(item->submenu);
+        const std::string sub_title =
+            (sub->title && !sub->title->empty())
+                ? *sub->title
+                : (item->title ? *item->title : "");
+        QMenu* qsub = qmenu->addMenu(QString::fromStdString(sub_title));
+        sub->menu = qsub;
+        if (sub->items) {
+            for (ObjcId child : *sub->items) append_qt_menu_item(qsub, child);
+        }
+        return;
+    }
+    const std::string label = item->title ? *item->title : "";
+    QAction* act = qmenu->addAction(QString::fromStdString(label));
+    act->setEnabled(item->enabled);
+    if (item->key_equiv && !item->key_equiv->empty()) {
+        act->setShortcut(QKeySequence(QString::fromStdString("Ctrl+" + *item->key_equiv)));
+    }
+    item->qaction = act;
+    QObject::connect(act, &QAction::triggered, [item_id]() {
+        invoke_nsmenu_item(item_id);
+    });
+}
+
 void populate_qt_menu(QMenu* qmenu, NSMenuObj* nsmenu) {
     if (!qmenu || !nsmenu || !nsmenu->items) return;
     qmenu->clear();
     for (ObjcId item_id : *nsmenu->items) {
-        auto* item = reinterpret_cast<NSMenuItemObj*>(item_id);
-        if (!item) continue;
-        if (item->is_separator) {
-            qmenu->addSeparator();
-            continue;
-        }
-        if (item->submenu) {
-            auto* sub = reinterpret_cast<NSMenuObj*>(item->submenu);
-            const std::string sub_title =
-                (sub->title && !sub->title->empty())
-                    ? *sub->title
-                    : (item->title ? *item->title : "");
-            QMenu* qsub = qmenu->addMenu(QString::fromStdString(sub_title));
-            sub->menu = qsub;
-            populate_qt_menu(qsub, sub);
-        } else {
-            const std::string label = item->title ? *item->title : "";
-            QAction* act = qmenu->addAction(QString::fromStdString(label));
-            act->setEnabled(item->enabled);
-            if (item->key_equiv && !item->key_equiv->empty()) {
-                act->setShortcut(QKeySequence(QString::fromStdString("Ctrl+" + *item->key_equiv)));
-            }
-            item->qaction = act;
-            QObject::connect(act, &QAction::triggered, [item_id]() {
-                auto* mi = reinterpret_cast<NSMenuItemObj*>(item_id);
-                if (!mi || !mi->action) return;
-                ObjcId tgt = mi->target;
-                if (!tgt && g_shared_app) {
-                    auto* app = reinterpret_cast<NSAppObj*>(g_shared_app);
-                    if (app->delegate && finn_objc_respondsToSelector(app->delegate, mi->action)) {
-                        tgt = app->delegate;
-                    } else if (finn_objc_respondsToSelector(g_shared_app, mi->action)) {
-                        tgt = g_shared_app;
-                    }
-                }
-                if (tgt) {
-                    objc_send<void>(tgt, mi->action, item_id);
-                }
-            });
-        }
+        append_qt_menu_item(qmenu, item_id);
     }
 }
 
 void attach_main_menu_to_window(QMainWindow* qwin) {
     if (!qwin || !g_shared_app) return;
+    // Global mode: the screen-top bar in finn-shell owns the main menu;
+    // building a hidden per-window copy would only churn QActions.
+    if (macos_menu_global_mode()) return;
     auto* app = reinterpret_cast<NSAppObj*>(g_shared_app);
     if (!app->main_menu) return;
     auto* top_menu = reinterpret_cast<NSMenuObj*>(app->main_menu);
@@ -472,15 +639,507 @@ void attach_main_menu_to_window(QMainWindow* qwin) {
             act->setEnabled(item->enabled);
             item->qaction = act;
             QObject::connect(act, &QAction::triggered, [item_id]() {
-                auto* mi = reinterpret_cast<NSMenuItemObj*>(item_id);
-                if (mi && mi->target && mi->action) {
-                    objc_send<void>(mi->target, mi->action, item_id);
-                }
+                invoke_nsmenu_item(item_id);
             });
         }
     }
 }
+// finn-shell writes the action file when a global-menu-bar item is picked;
+// poll it on the Qt event loop (one stat per tick, consumed on sight).
+// The same tick republishes both menu trees (coalesced inside), which also
+// picks up status-button title changes made directly on the button.
+void poll_macos_menu_action() {
+    // Consume any pending action BEFORE publishing: publishing unpublishes
+    // (and deletes the action file) when the app has no main menu, which
+    // would discard status-button/popup picks for menu-bar-only apps.
+    const std::string path = finn::macos_menu_action_path(static_cast<int>(::getpid()));
+    std::error_code ec;
+    if (fs::exists(path, ec)) {
+        std::ifstream in(path);
+        if (in) {
+            const std::string text{std::istreambuf_iterator<char>(in),
+                                   std::istreambuf_iterator<char>()};
+            in.close();
+            fs::remove(path, ec);
+            const auto action = finn::macos_menu::parse_action(text);
+            if (std::getenv("FINN_DARWIN_STATUS_DEBUG")) {
+                std::fprintf(stderr,
+                             "finn-darwin[status-debug]: menu action consumed parsed=%d pid=%d button=%d status=%d getpid=%d\n",
+                             action.has_value() ? 1 : 0, action ? action->pid : -1,
+                             action && action->status_button ? 1 : 0,
+                             action && action->status ? 1 : 0,
+                             static_cast<int>(::getpid()));
+            }
+            if (action && action->pid == static_cast<int>(::getpid())) {
+                if (action->status_button) {
+                    macos_menu_dispatch_status_button(action->status_index);
+                } else if (action->status) {
+                    macos_menu_dispatch_status(action->status_index, action->path);
+                } else if (action->popup) {
+                    macos_menu_dispatch_popup(action->path);
+                } else {
+                    macos_menu_dispatch(action->path);
+                }
+            }
+        }
+    }
+    macos_menu_publish();
+    macos_menu_publish_status();
+}
+
+void start_macos_menu_action_poller(QApplication* qa) {
+    if (!qa || !macos_menu_global_mode()) return;
+    auto* timer = new QTimer(qa);
+    timer->setInterval(100);
+    QObject::connect(timer, &QTimer::timeout, qa, []() { poll_macos_menu_action(); });
+    timer->start();
+    poll_macos_menu_action();
+}
 #endif
+
+// --- Global menu bar: NSMenu tree <-> shared wire format ---
+
+std::string g_menu_last_body;
+std::uint64_t g_menu_sequence = 0;
+
+macos_menu::Item macos_menu_build_item(ObjcId item_id, int depth,
+                                       std::unordered_set<ObjcId>& visiting) {
+    macos_menu::Item out;
+    auto* item = reinterpret_cast<NSMenuItemObj*>(item_id);
+    if (!item) return out;
+    if (item->is_separator) {
+        out.separator = true;
+        return out;
+    }
+    out.title = item->title ? *item->title : "";
+    out.key_equivalent = item->key_equiv ? *item->key_equiv : "";
+    out.enabled = item->enabled;
+    if (item->submenu && depth < macos_menu::kMaxDepth &&
+        visiting.insert(item_id).second) {
+        auto* sub = reinterpret_cast<NSMenuObj*>(item->submenu);
+        if (sub->title && !sub->title->empty()) out.title = *sub->title;
+        if (sub->items) {
+            for (ObjcId child : *sub->items) {
+                out.children.push_back(macos_menu_build_item(child, depth + 1, visiting));
+            }
+        }
+        visiting.erase(item_id);
+    }
+    return out;
+}
+
+// Top-level entries the menu bar shows: submenu parents always, leaf
+// items only with a title (mirrors attach_main_menu_to_window). Builder
+// and dispatcher both walk this filtered list so paths stay aligned.
+std::vector<ObjcId> macos_menu_top_item_ids() {
+    std::vector<ObjcId> out;
+    if (!g_shared_app) return out;
+    auto* app = reinterpret_cast<NSAppObj*>(g_shared_app);
+    if (!app->main_menu) return out;
+    auto* top = reinterpret_cast<NSMenuObj*>(app->main_menu);
+    if (!top->items) return out;
+    for (ObjcId item_id : *top->items) {
+        auto* item = reinterpret_cast<NSMenuItemObj*>(item_id);
+        if (!item || item->is_separator) continue;
+        if (item->submenu) {
+            out.push_back(item_id);
+        } else if (item->title && !item->title->empty()) {
+            out.push_back(item_id);
+        }
+    }
+    return out;
+}
+
+macos_menu::MenuBar macos_menu_build_main() {
+    macos_menu::MenuBar bar;
+    bar.pid = static_cast<int>(::getpid());
+    std::unordered_set<ObjcId> visiting;
+    for (ObjcId item_id : macos_menu_top_item_ids()) {
+        bar.items.push_back(macos_menu_build_item(item_id, 0, visiting));
+    }
+    // App name for the bold first menu: bundle name when known, else the
+    // first menu's title (the macOS app menu is named for the app).
+    const std::string bundle = main_bundle_path();
+    if (!bundle.empty()) {
+        const fs::path p(bundle);
+        bar.app_name = p.filename().string();
+        if (bar.app_name.size() > 4 &&
+            bar.app_name.compare(bar.app_name.size() - 4, 4, ".app") == 0) {
+            bar.app_name.resize(bar.app_name.size() - 4);
+        }
+    }
+    if (bar.app_name.empty() && !bar.items.empty()) {
+        bar.app_name = bar.items[0].title;
+    }
+    if (bar.app_name.empty()) bar.app_name = "App";
+    return bar;
+}
+
+bool macos_menu_unpublish() {
+    g_menu_last_body.clear();
+    std::error_code ec;
+    const std::string path =
+        finn::macos_menu_state_path(static_cast<int>(::getpid()));
+    const bool removed = fs::remove(path, ec);
+    fs::remove(finn::macos_menu_action_path(static_cast<int>(::getpid())), ec);
+    return removed;
+}
+
+bool macos_menu_publish() {
+    if (!macos_menu_global_mode()) return false;
+    macos_menu::MenuBar bar = macos_menu_build_main();
+    if (bar.items.empty()) return macos_menu_unpublish();
+    // Coalesce: guest apps rebuild menus constantly (validation, addItem
+    // storms at startup). Serialize with sequence 0 and skip the disk
+    // write entirely when the tree did not change.
+    bar.sequence = 0;
+    const std::string body = macos_menu::serialize(bar);
+    if (body == g_menu_last_body) return true;
+    g_menu_last_body = body;
+    bar.sequence = ++g_menu_sequence;
+    const std::string text = macos_menu::serialize(bar);
+
+    const std::string path =
+        finn::macos_menu_state_path(static_cast<int>(::getpid()));
+    std::error_code ec;
+    fs::create_directories(fs::path(path).parent_path(), ec);
+    const std::string tmp = path + ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::trunc);
+        if (!out) return false;
+        out << text;
+        out.flush();
+        if (!out) return false;
+    }
+    fs::permissions(tmp, fs::perms::owner_read | fs::perms::owner_write |
+                             fs::perms::group_read | fs::perms::others_read,
+                    fs::perm_options::replace, ec);
+    fs::rename(tmp, path, ec);
+    return !ec;
+}
+
+std::string macos_menu_serialize_main() {
+    macos_menu::MenuBar bar = macos_menu_build_main();
+    if (bar.items.empty()) return {};
+    bar.sequence = ++g_menu_sequence;
+    return macos_menu::serialize(bar);
+}
+
+bool macos_menu_invoke_leaf(ObjcId current) {
+    auto* leaf = reinterpret_cast<NSMenuItemObj*>(current);
+    if (!leaf || leaf->is_separator || leaf->submenu || !leaf->enabled) return false;
+#ifdef FINN_DARWIN_QT6
+    return invoke_nsmenu_item(current);
+#else
+    if (!leaf->action) return false;
+    ObjcId tgt = leaf->target;
+    if (!tgt && g_shared_app) {
+        auto* app_obj = reinterpret_cast<NSAppObj*>(g_shared_app);
+        if (app_obj->delegate &&
+            finn_objc_respondsToSelector(app_obj->delegate, leaf->action)) {
+            tgt = app_obj->delegate;
+        } else if (finn_objc_respondsToSelector(g_shared_app, leaf->action)) {
+            tgt = g_shared_app;
+        }
+    }
+    if (!tgt) return false;
+    objc_send<void>(tgt, leaf->action, current);
+    return true;
+#endif
+}
+
+// Walks dotted indexes through a menu tree. With filter_top the first
+// level is the same filtered top-level list the main-menu serializer used;
+// otherwise levels are the raw item arrays (status menus).
+bool macos_menu_dispatch_in(ObjcId menu_id, const std::vector<int>& indexes,
+                            bool filter_top) {
+    if (!menu_id) return false;
+    std::vector<ObjcId> top_ids;
+    std::vector<ObjcId>* level = nullptr;
+    if (filter_top) {
+        top_ids = macos_menu_top_item_ids();
+        level = &top_ids;
+    } else {
+        level = reinterpret_cast<NSMenuObj*>(menu_id)->items;
+    }
+    ObjcId current = nullptr;
+    for (std::size_t i = 0; i < indexes.size(); ++i) {
+        const int idx = indexes[i];
+        if (!level || idx < 0 || static_cast<std::size_t>(idx) >= level->size()) {
+            return false;
+        }
+        current = (*level)[static_cast<std::size_t>(idx)];
+        if (i + 1 < indexes.size()) {
+            auto* item = reinterpret_cast<NSMenuItemObj*>(current);
+            if (!item || !item->submenu) return false;
+            level = reinterpret_cast<NSMenuObj*>(item->submenu)->items;
+        }
+    }
+    return macos_menu_invoke_leaf(current);
+}
+
+bool macos_menu_dispatch(const std::string& path) {
+    const auto indexes = macos_menu::parse_path(path);
+    if (!indexes || !g_shared_app) return false;
+    auto* app = reinterpret_cast<NSAppObj*>(g_shared_app);
+    if (!app->main_menu) return false;
+    return macos_menu_dispatch_in(app->main_menu, *indexes, true);
+}
+
+// --- NSStatusItem menus ----------------------------------------------------
+// Registered by workspace_shims as apps create/configure status items.
+// Published in the same screen-top bar (right side) by finn-shell; the
+// per-tick poller republishes (coalesced) so button-title changes made
+// directly on the status button are picked up without a shim hook.
+
+struct StatusReg {
+    ObjcId item = nullptr;
+    ObjcId menu = nullptr;
+    std::string title;
+    bool has_image = false;
+    std::string image_path;
+};
+
+std::vector<StatusReg> g_status_regs;
+std::string g_status_last_body;
+std::uint64_t g_status_sequence = 0;
+
+std::vector<StatusReg> macos_status_content_regs() {
+    std::vector<StatusReg> out;
+    for (const StatusReg& reg : g_status_regs) {
+        StatusReg copy = reg;
+        if (copy.title.empty() && copy.item) {
+            copy.title = darwin_status_item_button_title(copy.item);
+        }
+        std::string image_path;
+        copy.has_image =
+            copy.item && darwin_status_item_button_image(copy.item, &image_path);
+        copy.image_path = image_path;
+        if (copy.menu || !copy.title.empty() || copy.has_image) out.push_back(copy);
+    }
+    return out;
+}
+
+macos_menu::StatusMenuBar macos_menu_build_status() {
+    macos_menu::StatusMenuBar bar;
+    bar.pid = static_cast<int>(::getpid());
+    std::unordered_set<ObjcId> visiting;
+    for (const StatusReg& reg : macos_status_content_regs()) {
+        macos_menu::StatusMenu menu;
+        menu.title = reg.title;
+        menu.has_image = reg.has_image;
+        menu.image_path = reg.image_path;
+        if (reg.menu) {
+            auto* m = reinterpret_cast<NSMenuObj*>(reg.menu);
+            if (m->items) {
+                for (ObjcId item_id : *m->items) {
+                    menu.items.push_back(
+                        macos_menu_build_item(item_id, 0, visiting));
+                }
+            }
+        }
+        bar.menus.push_back(std::move(menu));
+    }
+    return bar;
+}
+
+bool macos_menu_unpublish_status() {
+    g_status_last_body.clear();
+    std::error_code ec;
+    const std::string path =
+        finn::macos_status_state_path(static_cast<int>(::getpid()));
+    return fs::remove(path, ec);
+}
+
+bool macos_menu_publish_status() {
+    if (!macos_menu_global_mode()) return false;
+    macos_menu::StatusMenuBar bar = macos_menu_build_status();
+    if (bar.menus.empty()) return macos_menu_unpublish_status();
+    bar.sequence = 0;
+    const std::string body = macos_menu::serialize_status(bar);
+    if (body == g_status_last_body) return true;
+    g_status_last_body = body;
+    bar.sequence = ++g_status_sequence;
+    const std::string text = macos_menu::serialize_status(bar);
+
+    const std::string path =
+        finn::macos_status_state_path(static_cast<int>(::getpid()));
+    std::error_code ec;
+    fs::create_directories(fs::path(path).parent_path(), ec);
+    const std::string tmp = path + ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::trunc);
+        if (!out) return false;
+        out << text;
+        out.flush();
+        if (!out) return false;
+    }
+    fs::permissions(tmp, fs::perms::owner_read | fs::perms::owner_write |
+                             fs::perms::group_read | fs::perms::others_read,
+                    fs::perm_options::replace, ec);
+    fs::rename(tmp, path, ec);
+    return !ec;
+}
+
+std::string macos_menu_serialize_status() {
+    macos_menu::StatusMenuBar bar = macos_menu_build_status();
+    if (bar.menus.empty()) return {};
+    bar.sequence = ++g_status_sequence;
+    return macos_menu::serialize_status(bar);
+}
+
+bool macos_menu_dispatch_status(int status_index, const std::string& path) {
+    const auto indexes = macos_menu::parse_path(path);
+    if (!indexes) return false;
+    const std::vector<StatusReg> regs = macos_status_content_regs();
+    if (status_index < 0 || static_cast<std::size_t>(status_index) >= regs.size()) {
+        return false;
+    }
+    return macos_menu_dispatch_in(regs[static_cast<std::size_t>(status_index)].menu,
+                                  *indexes, false);
+}
+
+// Click on the status button itself (icon-only items have no menu to open):
+// fire the button's target/action like an AppKit click would.  Only the
+// Qt-backed action poller dispatches button clicks.
+#ifdef FINN_DARWIN_QT6
+bool macos_menu_dispatch_status_button(int status_index) {
+    const std::vector<StatusReg> regs = macos_status_content_regs();
+    if (std::getenv("FINN_DARWIN_STATUS_DEBUG")) {
+        std::fprintf(stderr, "finn-darwin[status-debug]: status button dispatch idx=%d regs=%zu\n",
+                     status_index, regs.size());
+    }
+    if (status_index < 0 || static_cast<std::size_t>(status_index) >= regs.size()) {
+        return false;
+    }
+    ObjcId item = regs[static_cast<std::size_t>(status_index)].item;
+    if (!item) return false;
+    ObjcId button = objc_send_name<ObjcId>(item, "button");
+    if (!button) return false;
+    auto* view = reinterpret_cast<NSViewObj*>(button);
+    if (std::getenv("FINN_DARWIN_STATUS_DEBUG")) {
+        std::fprintf(stderr,
+                     "finn-darwin[status-debug]: status button click idx=%d target=%p action=%s\n",
+                     status_index, (void*)view->target,
+                     view->action ? view->action : "<null>");
+    }
+    if (view->target && view->action) {
+        objc_send<void>(view->target, view->action, button);
+        return true;
+    }
+    return false;
+}
+#endif
+
+void macos_menu_register_status(ObjcId item, ObjcId menu, const std::string& title) {
+    if (!item) return;
+    for (StatusReg& reg : g_status_regs) {
+        if (reg.item == item) {
+            reg.menu = menu;
+            if (!title.empty()) reg.title = title;
+            else if (reg.title.empty()) reg.title = title;
+            return;
+        }
+    }
+    g_status_regs.push_back(StatusReg{item, menu, title, false, ""});
+}
+
+// --- Transient popups (popUpMenuPositioningItem: / popUpContextMenu:) ------
+// AppKit calls these synchronously and blocks until dismissal; here the
+// menu is published asynchronously for finn-shell to show at (x, y) and
+// the call returns immediately. The pick comes back through the action
+// file (kind 'p') and clears the popup.
+
+ObjcId g_popup_menu = nullptr;
+std::string g_popup_last_body;
+std::uint64_t g_popup_sequence = 0;
+
+bool macos_menu_unpublish_popup() {
+    g_popup_menu = nullptr;
+    g_popup_last_body.clear();
+    std::error_code ec;
+    return fs::remove(finn::macos_popup_state_path(static_cast<int>(::getpid())), ec);
+}
+
+bool macos_menu_publish_popup(ObjcId menu, int x, int y) {
+    if (!macos_menu_global_mode() || !menu) return false;
+    g_popup_menu = menu;
+    macos_menu::PopupMenu popup;
+    popup.pid = static_cast<int>(::getpid());
+    popup.x = x;
+    popup.y = y;
+    std::unordered_set<ObjcId> visiting;
+    auto* m = reinterpret_cast<NSMenuObj*>(menu);
+    if (m->items) {
+        for (ObjcId item_id : *m->items) {
+            popup.items.push_back(macos_menu_build_item(item_id, 0, visiting));
+        }
+    }
+    if (popup.items.empty()) return macos_menu_unpublish_popup();
+    popup.sequence = 0;
+    const std::string body = macos_menu::serialize_popup(popup);
+    if (body == g_popup_last_body) return true;
+    g_popup_last_body = body;
+    popup.sequence = ++g_popup_sequence;
+    const std::string text = macos_menu::serialize_popup(popup);
+
+    const std::string path =
+        finn::macos_popup_state_path(static_cast<int>(::getpid()));
+    std::error_code ec;
+    fs::create_directories(fs::path(path).parent_path(), ec);
+    const std::string tmp = path + ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::trunc);
+        if (!out) return false;
+        out << text;
+        out.flush();
+        if (!out) return false;
+    }
+    fs::permissions(tmp, fs::perms::owner_read | fs::perms::owner_write |
+                             fs::perms::group_read | fs::perms::others_read,
+                    fs::perm_options::replace, ec);
+    fs::rename(tmp, path, ec);
+    return !ec;
+}
+
+std::string macos_menu_serialize_popup() {
+    if (!g_popup_menu) return {};
+    macos_menu::PopupMenu popup;
+    popup.pid = static_cast<int>(::getpid());
+    std::unordered_set<ObjcId> visiting;
+    auto* m = reinterpret_cast<NSMenuObj*>(g_popup_menu);
+    if (m->items) {
+        for (ObjcId item_id : *m->items) {
+            popup.items.push_back(macos_menu_build_item(item_id, 0, visiting));
+        }
+    }
+    if (popup.items.empty()) return {};
+    popup.sequence = ++g_popup_sequence;
+    return macos_menu::serialize_popup(popup);
+}
+
+bool macos_menu_dispatch_popup(const std::string& path) {
+    const auto indexes = macos_menu::parse_path(path);
+    if (!indexes || !g_popup_menu) return false;
+    if (!macos_menu_dispatch_in(g_popup_menu, *indexes, false)) return false;
+    macos_menu_unpublish_popup();
+    return true;
+}
+
+// View-frame walk for the popup origin. Coordinates are the bridge's own
+// (view origins accumulate to the window); this is an approximation of
+// AppKit's window-server conversion, clamped by the shell on screen.
+DarwinPoint macos_menu_popup_origin(ObjcId view, DarwinPoint loc) {
+    double x = loc.x;
+    double y = loc.y;
+    for (ObjcId v = view; v;) {
+        auto* vo = reinterpret_cast<NSViewObj*>(v);
+        x += vo->frame.origin.x;
+        y += vo->frame.origin.y;
+        v = vo->superview;
+    }
+    return {x, y};
+}
 
 // --- Destructors ---
 void nsview_dtor(ObjcId obj) {
@@ -496,6 +1155,31 @@ void nsview_dtor(ObjcId obj) {
     v->document_view = nullptr;
     finn_objc_release(v->layer);
     v->layer = nullptr;
+    if (v->tracking_areas) {
+        for (ObjcId area : *v->tracking_areas) finn_objc_release(area);
+        delete v->tracking_areas;
+        v->tracking_areas = nullptr;
+    }
+    finn_objc_release(v->safe_area_guide);
+    v->safe_area_guide = nullptr;
+    finn_objc_release(v->image);
+    finn_objc_release(v->alternate_image);
+    finn_objc_release(v->content_tint_color);
+    finn_objc_release(v->menu);
+    finn_objc_release(v->cell);
+    v->image = v->alternate_image = v->content_tint_color = v->menu = v->cell = nullptr;
+    delete v->key_equivalent;
+    delete v->tool_tip;
+    delete v->accessibility_label;
+    delete v->accessibility_help;
+    delete v->accessibility_title;
+    v->key_equivalent = v->tool_tip = v->accessibility_label = nullptr;
+    v->accessibility_help = v->accessibility_title = nullptr;
+    if (v->constraints) {
+        for (ObjcId c : *v->constraints) finn_objc_release(c);
+        delete v->constraints;
+        v->constraints = nullptr;
+    }
 }
 
 void nswindow_dtor(ObjcId obj) {
@@ -510,6 +1194,8 @@ void nsmenu_dtor(ObjcId obj) {
     auto* m = reinterpret_cast<NSMenuObj*>(obj);
     delete m->title;
     m->title = nullptr;
+    finn_objc_release(m->delegate);
+    m->delegate = nullptr;
     if (m->items) {
         for (ObjcId item : *m->items) finn_objc_release(item);
         delete m->items;
@@ -551,6 +1237,8 @@ void nsimage_dtor(ObjcId obj) {
     auto* img = reinterpret_cast<NSImageObj*>(obj);
     delete img->path;
     img->path = nullptr;
+    delete img->name;
+    img->name = nullptr;
 }
 
 void nstimer_dtor(ObjcId obj) {
@@ -610,6 +1298,17 @@ void nsapp_setAppearance(ObjcId self, ObjcSel, ObjcId appearance) {
     reinterpret_cast<NSAppObj*>(self)->appearance = appearance;
 }
 void nsapp_activateIgnoringOtherApps(ObjcId, ObjcSel, signed char) {}
+void nsapp_unhide_without_activation(ObjcId self, ObjcSel) {
+    auto* app = reinterpret_cast<NSAppObj*>(self);
+    if (!app || !app->windows) return;
+    for (ObjcId win_id : *app->windows) {
+        auto* w = reinterpret_cast<NSWindowObj*>(win_id);
+        w->visible = true;
+#ifdef FINN_DARWIN_QT6
+        if (w->window) w->window->show();
+#endif
+    }
+}
 void nsapp_setMainMenu(ObjcId self, ObjcSel, ObjcId menu) {
     auto* app = reinterpret_cast<NSAppObj*>(self);
     if (app->main_menu == menu) return;
@@ -624,6 +1323,7 @@ void nsapp_setMainMenu(ObjcId self, ObjcSel, ObjcId menu) {
         }
     }
 #endif
+    macos_menu_publish();
 }
 ObjcId nsapp_mainMenu(ObjcId self, ObjcSel) {
     return reinterpret_cast<const NSAppObj*>(self)->main_menu;
@@ -637,7 +1337,27 @@ void nsapp_run(ObjcId self, ObjcSel) {
     }
 #ifdef FINN_DARWIN_QT6
     if (QApplication* qa = ensure_qapp()) {
+        // Menu-bar-only apps may never activate a window, so publish the
+        // main menu up front; activation changes then keep the published
+        // tree in step with the focused guest window. Status-item menus
+        // publish independently of focus (their apps may be windowless).
+        macos_menu_publish();
+        macos_menu_publish_status();
+        start_macos_menu_action_poller(qa);
+        QObject::connect(qa, &QGuiApplication::focusWindowChanged, qa,
+                         [](QWindow* current) {
+                             if (current) macos_menu_publish();
+                             else macos_menu_unpublish();
+                         });
+        QObject::connect(qa, &QApplication::aboutToQuit, qa, []() {
+            macos_menu_unpublish();
+            macos_menu_unpublish_status();
+            macos_menu_unpublish_popup();
+        });
         qa->exec();
+        macos_menu_unpublish();
+        macos_menu_unpublish_status();
+        macos_menu_unpublish_popup();
         return;
     }
 #endif
@@ -672,6 +1392,7 @@ void init_view_defaults(NSViewObj* v, DarwinRect frame) {
     v->indeterminate = false;
     v->animating = false;
     v->wants_layer = false;
+    v->translates_autoresizing = true;  // AppKit default
 }
 
 ObjcId nsview_initWithFrame(ObjcId self, ObjcSel, DarwinRect frame) {
@@ -819,6 +1540,10 @@ ObjcId nsbutton_buttonWithTitleTargetAction(ObjcId, ObjcSel, ObjcId title,
 void nsbutton_setTitle(ObjcId self, ObjcSel, ObjcId title) {
     auto* v = reinterpret_cast<NSViewObj*>(self);
     const std::string text = nsstring_to_utf8(title);
+    if (std::getenv("FINN_DARWIN_STATUS_DEBUG")) {
+        std::fprintf(stderr, "finn-darwin[status-debug]: button setTitle: '%s'\n",
+                     text.c_str());
+    }
     if (!v->title) v->title = new std::string();
     *v->title = text;
 #ifdef FINN_DARWIN_QT6
@@ -831,6 +1556,27 @@ void nsbutton_setTitle(ObjcId self, ObjcSel, ObjcId title) {
 ObjcId nsbutton_title(ObjcId self, ObjcSel) {
     auto* v = reinterpret_cast<NSViewObj*>(self);
     return nsstring_from_utf8(v->title ? *v->title : "");
+}
+
+// Status-bar buttons commonly carry a clock in an attributed title. The
+// bridge keeps the plain string (attributes have no rendering here) and
+// synthesizes an NSAttributedString on read, so -title and
+// -attributedTitle stay consistent like on AppKit.
+void nsbutton_setAttributedTitle(ObjcId self, ObjcSel, ObjcId attr) {
+    if (!attr) { nsbutton_setTitle(self, nullptr, nullptr); return; }
+    ObjcId str = finn_objc_respondsToSelector(attr, finn_sel_registerName("string"))
+                     ? objc_send_name<ObjcId>(attr, "string")
+                     : attr;
+    nsbutton_setTitle(self, nullptr, str);
+}
+
+ObjcId nsbutton_attributedTitle(ObjcId self, ObjcSel) {
+    ObjcClass* cls = finn_objc_getClass("NSAttributedString");
+    if (!cls) return nullptr;
+    ObjcId title = nsbutton_title(self, nullptr);
+    return objc_send_name<ObjcId>(
+        objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(cls), "alloc"),
+        "initWithString:", title);
 }
 
 void nsbutton_setButtonType(ObjcId self, ObjcSel, std::uintptr_t btype) {
@@ -1264,6 +2010,7 @@ void nsmenuitem_setTitle(ObjcId self, ObjcSel, ObjcId title) {
 #ifdef FINN_DARWIN_QT6
     if (mi->qaction) mi->qaction->setText(QString::fromStdString(*mi->title));
 #endif
+    macos_menu_publish();
 }
 ObjcId nsmenuitem_title(ObjcId self, ObjcSel) {
     auto* mi = reinterpret_cast<const NSMenuItemObj*>(self);
@@ -1287,6 +2034,7 @@ void nsmenuitem_setSubmenu(ObjcId self, ObjcSel, ObjcId submenu) {
     finn_objc_retain(submenu);
     finn_objc_release(mi->submenu);
     mi->submenu = submenu;
+    macos_menu_publish();
 }
 ObjcId nsmenuitem_submenu(ObjcId self, ObjcSel) {
     return reinterpret_cast<const NSMenuItemObj*>(self)->submenu;
@@ -1301,6 +2049,7 @@ void nsmenuitem_setEnabled(ObjcId self, ObjcSel, signed char en) {
 #ifdef FINN_DARWIN_QT6
     if (mi->qaction) mi->qaction->setEnabled(mi->enabled);
 #endif
+    macos_menu_publish();
 }
 signed char nsmenuitem_isEnabled(ObjcId self, ObjcSel) {
     return reinterpret_cast<const NSMenuItemObj*>(self)->enabled ? 1 : 0;
@@ -1316,6 +2065,259 @@ ObjcId nsmenu_initWithTitle(ObjcId self, ObjcSel, ObjcId title) {
 ObjcId nsmenu_init(ObjcId self, ObjcSel) {
     return nsmenu_initWithTitle(self, nullptr, nullptr);
 }
+void nsmenu_setDelegate(ObjcId self, ObjcSel, ObjcId delegate) {
+    auto* m = reinterpret_cast<NSMenuObj*>(self);
+    if (m->delegate != delegate) {
+        finn_objc_retain(delegate);
+        finn_objc_release(m->delegate);
+        m->delegate = delegate;
+    }
+}
+ObjcId nsmenu_delegate(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSMenuObj*>(self)->delegate;
+}
+
+// --- NSBezierPath (rounded-rectangle storage; no path renderer) ---
+ObjcClass* g_cls_nsbezierpath = nullptr;
+ObjcId nsbezierpath_roundedRect(ObjcId, ObjcSel, DarwinRect rect, double x_radius,
+                                double y_radius) {
+    if (!g_cls_nsbezierpath) return nullptr;
+    ObjcId obj = finn_objc_alloc_object(g_cls_nsbezierpath, sizeof(NSBezierPathObj));
+    if (!obj) return nullptr;
+    auto* path = reinterpret_cast<NSBezierPathObj*>(obj);
+    path->rounded_rect = rect;
+    path->x_radius = x_radius;
+    path->y_radius = y_radius;
+    path->is_rounded_rect = true;
+    path->has_bounds = true;
+    return obj;
+}
+DarwinRect nsbezierpath_bounds(ObjcId self, ObjcSel) {
+    const auto* path = reinterpret_cast<const NSBezierPathObj*>(self);
+    return path->has_bounds ? path->rounded_rect : DarwinRect{{0, 0}, {0, 0}};
+}
+
+static ObjcId nsbezierpath_with_rect(ObjcId, ObjcSel, DarwinRect rect) {
+    if (!g_cls_nsbezierpath) return nullptr;
+    ObjcId obj = finn_objc_alloc_object(g_cls_nsbezierpath, sizeof(NSBezierPathObj));
+    if (!obj) return nullptr;
+    auto* path = reinterpret_cast<NSBezierPathObj*>(obj);
+    path->rounded_rect = rect;
+    path->has_bounds = true;
+    return obj;
+}
+
+static ObjcId nsbezierpath_empty(ObjcId, ObjcSel) {
+    return nsbezierpath_with_rect(nullptr, nullptr, DarwinRect{{0, 0}, {0, 0}});
+}
+
+void* nsbezierpath_cgpath(ObjcId self, ObjcSel) {
+    const DarwinRect r = nsbezierpath_bounds(self, nullptr);
+    return finn_cgpath_create_with_rect(r.origin.x, r.origin.y, r.size.width,
+                                        r.size.height);
+}
+
+// CATransaction brackets layer animations.  This runtime has no layer
+// animation engine, so begin/commit only track nesting (and the
+// disable-actions/duration values guests read back).
+namespace {
+thread_local int g_catransaction_depth = 0;
+thread_local bool g_catransaction_disabled = false;
+thread_local double g_catransaction_duration = 0.0;
+}  // namespace
+
+void catransaction_begin(ObjcId, ObjcSel) { ++g_catransaction_depth; }
+void catransaction_commit(ObjcId, ObjcSel) {
+    if (g_catransaction_depth > 0) --g_catransaction_depth;
+}
+void catransaction_set_disable_actions(ObjcId, ObjcSel, signed char flag) {
+    g_catransaction_disabled = flag != 0;
+}
+signed char catransaction_disable_actions(ObjcId, ObjcSel) {
+    return g_catransaction_disabled ? 1 : 0;
+}
+void catransaction_set_animation_duration(ObjcId, ObjcSel, double duration) {
+    g_catransaction_duration = duration;
+}
+double catransaction_animation_duration(ObjcId, ObjcSel) {
+    return g_catransaction_duration;
+}
+
+// No rasterizer:path fill/stroke draw nothing in this runtime (recorded
+// paths are used for bounds/hit-testing only).
+void nsbezierpath_fill(ObjcId, ObjcSel) {}
+void nsbezierpath_stroke(ObjcId, ObjcSel) {}
+
+// --- NSScreen (geometry from the host display; zero frame headless) ---
+struct NSScreenObj {
+    ObjcObject base;
+    DarwinRect frame;
+    DarwinRect visible_frame;
+    double backing_scale;
+};
+
+ObjcClass* g_cls_nsscreen = nullptr;
+
+#ifdef FINN_DARWIN_QT6
+static DarwinRect screen_rect_from_qrect(const QRect& r) {
+    return DarwinRect{{static_cast<double>(r.x()), static_cast<double>(r.y())},
+                      {static_cast<double>(r.width()), static_cast<double>(r.height())}};
+}
+#endif
+
+static ObjcId make_nsscreen(const DarwinRect& frame, const DarwinRect& visible, double scale) {
+    if (!g_cls_nsscreen) return nullptr;
+    auto* s = reinterpret_cast<NSScreenObj*>(
+        finn_objc_alloc_object(g_cls_nsscreen, sizeof(NSScreenObj)));
+    if (!s) return nullptr;
+    s->frame = frame;
+    s->visible_frame = visible;
+    s->backing_scale = scale > 0.0 ? scale : 1.0;
+    return reinterpret_cast<ObjcId>(s);
+}
+
+static ObjcId nsscreen_main_screen_obj() {
+#ifdef FINN_DARWIN_QT6
+    if (QGuiApplication::primaryScreen() != nullptr) {
+        QScreen* scr = QGuiApplication::primaryScreen();
+        return make_nsscreen(screen_rect_from_qrect(scr->geometry()),
+                             screen_rect_from_qrect(scr->availableGeometry()),
+                             scr->devicePixelRatio());
+    }
+#endif
+    return make_nsscreen(DarwinRect{{0, 0}, {0, 0}}, DarwinRect{{0, 0}, {0, 0}}, 1.0);
+}
+
+static ObjcId nsscreen_mainScreen(ObjcId, ObjcSel) {
+    static ObjcId main_screen = nullptr;
+    if (!main_screen) main_screen = nsscreen_main_screen_obj();
+    return main_screen;
+}
+
+static ObjcId nsscreen_screens(ObjcId, ObjcSel) {
+    ObjcId screen = nsscreen_mainScreen(nullptr, nullptr);
+    ObjcClass* arr_cls = finn_objc_getClass("NSArray");
+    if (!arr_cls || !screen) return nullptr;
+    ObjcId items[1] = {screen};
+    return objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(arr_cls),
+                                  "arrayWithObjects:count:", items,
+                                  static_cast<std::size_t>(1));
+}
+
+static DarwinRect nsscreen_frame(ObjcId self, ObjcSel) {
+    return self ? reinterpret_cast<const NSScreenObj*>(self)->frame
+                : DarwinRect{{0, 0}, {0, 0}};
+}
+static DarwinRect nsscreen_visibleFrame(ObjcId self, ObjcSel) {
+    return self ? reinterpret_cast<const NSScreenObj*>(self)->visible_frame
+                : DarwinRect{{0, 0}, {0, 0}};
+}
+static double nsscreen_backingScaleFactor(ObjcId self, ObjcSel) {
+    return self ? reinterpret_cast<const NSScreenObj*>(self)->backing_scale : 1.0;
+}
+
+// --- NSParagraphStyle storage (values are recorded and returned) ---
+struct NSParagraphStyleObj {
+    ObjcObject base;
+    std::int64_t alignment;
+    double line_spacing;
+    double paragraph_spacing;
+    double head_indent;
+    double first_line_head_indent;
+    double tail_indent;
+    double minimum_line_height;
+    double maximum_line_height;
+};
+
+static void nsparastyle_setAlignment(ObjcId self, ObjcSel, std::int64_t v) {
+    if (self) reinterpret_cast<NSParagraphStyleObj*>(self)->alignment = v;
+}
+static std::int64_t nsparastyle_alignment(ObjcId self, ObjcSel) {
+    return self ? reinterpret_cast<const NSParagraphStyleObj*>(self)->alignment : 0;
+}
+static void nsparastyle_setLineSpacing(ObjcId self, ObjcSel, double v) {
+    if (self) reinterpret_cast<NSParagraphStyleObj*>(self)->line_spacing = v;
+}
+static double nsparastyle_lineSpacing(ObjcId self, ObjcSel) {
+    return self ? reinterpret_cast<const NSParagraphStyleObj*>(self)->line_spacing : 0.0;
+}
+static void nsparastyle_setParagraphSpacing(ObjcId self, ObjcSel, double v) {
+    if (self) reinterpret_cast<NSParagraphStyleObj*>(self)->paragraph_spacing = v;
+}
+static double nsparastyle_paragraphSpacing(ObjcId self, ObjcSel) {
+    return self ? reinterpret_cast<const NSParagraphStyleObj*>(self)->paragraph_spacing : 0.0;
+}
+static void nsparastyle_setHeadIndent(ObjcId self, ObjcSel, double v) {
+    if (self) reinterpret_cast<NSParagraphStyleObj*>(self)->head_indent = v;
+}
+static double nsparastyle_headIndent(ObjcId self, ObjcSel) {
+    return self ? reinterpret_cast<const NSParagraphStyleObj*>(self)->head_indent : 0.0;
+}
+static void nsparastyle_setFirstLineHeadIndent(ObjcId self, ObjcSel, double v) {
+    if (self) reinterpret_cast<NSParagraphStyleObj*>(self)->first_line_head_indent = v;
+}
+static double nsparastyle_firstLineHeadIndent(ObjcId self, ObjcSel) {
+    return self ? reinterpret_cast<const NSParagraphStyleObj*>(self)->first_line_head_indent : 0.0;
+}
+static void nsparastyle_setTailIndent(ObjcId self, ObjcSel, double v) {
+    if (self) reinterpret_cast<NSParagraphStyleObj*>(self)->tail_indent = v;
+}
+static double nsparastyle_tailIndent(ObjcId self, ObjcSel) {
+    return self ? reinterpret_cast<const NSParagraphStyleObj*>(self)->tail_indent : 0.0;
+}
+static void nsparastyle_setMinimumLineHeight(ObjcId self, ObjcSel, double v) {
+    if (self) reinterpret_cast<NSParagraphStyleObj*>(self)->minimum_line_height = v;
+}
+static double nsparastyle_minimumLineHeight(ObjcId self, ObjcSel) {
+    return self ? reinterpret_cast<const NSParagraphStyleObj*>(self)->minimum_line_height : 0.0;
+}
+static void nsparastyle_setMaximumLineHeight(ObjcId self, ObjcSel, double v) {
+    if (self) reinterpret_cast<NSParagraphStyleObj*>(self)->maximum_line_height = v;
+}
+static double nsparastyle_maximumLineHeight(ObjcId self, ObjcSel) {
+    return self ? reinterpret_cast<const NSParagraphStyleObj*>(self)->maximum_line_height : 0.0;
+}
+void nsimage_setName(ObjcId self, ObjcSel, ObjcId name) {
+    auto* img = reinterpret_cast<NSImageObj*>(self);
+    if (!img->name) img->name = new std::string();
+    *img->name = nsstring_to_utf8(name);
+}
+ObjcId nsimage_name(ObjcId self, ObjcSel) {
+    auto* img = reinterpret_cast<NSImageObj*>(self);
+    return nsstring_from_utf8(img->name ? *img->name : "");
+}
+void nsimage_setTemplate(ObjcId self, ObjcSel, signed char is_template) {
+    reinterpret_cast<NSImageObj*>(self)->is_template = is_template != 0;
+}
+signed char nsimage_isTemplate(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSImageObj*>(self)->is_template ? 1 : 0;
+}
+ObjcId nscolor_rgba(ObjcId, ObjcSel, double, double, double, double);
+
+ObjcId nscolor_controlAccentColor(ObjcId self, ObjcSel sel) {
+#ifdef FINN_DARWIN_QT6
+    const QColor accent = finn::ui::FinnThemeManager::instance().tokens().accent;
+    return nscolor_rgba(self, sel, accent.redF(), accent.greenF(), accent.blueF(),
+                        accent.alphaF());
+#else
+    return nscolor_rgba(self, sel, 0.0, 102.0 / 255.0, 219.0 / 255.0, 1.0);
+#endif
+}
+void nscolor_set(ObjcId, ObjcSel) {
+    // Drawing-state color is not modelled (explicit CGContext color calls
+    // are); accepting the message keeps guest drawing code flowing.
+}
+ObjcId nsgraphicscontext_currentContext(ObjcId, ObjcSel) {
+    // No CGContext is attached to guest views in this runtime (drawing
+    // goes through the bridge's own Qt painting), so there is no current
+    // context to hand out; callers check for nil.
+    return nullptr;
+}
+void nsgraphicscontext_saveRestoreNoop(ObjcId, ObjcSel) {
+    // save/restoreGraphicsState pair with the nil context above: no
+    // graphics-state stack exists to push or pop.
+}
+
 void nsmenu_setTitle(ObjcId self, ObjcSel, ObjcId title) {
     auto* m = reinterpret_cast<NSMenuObj*>(self);
     if (!m->title) m->title = new std::string();
@@ -1323,6 +2325,7 @@ void nsmenu_setTitle(ObjcId self, ObjcSel, ObjcId title) {
 #ifdef FINN_DARWIN_QT6
     if (m->menu) m->menu->setTitle(QString::fromStdString(*m->title));
 #endif
+    macos_menu_publish();
 }
 ObjcId nsmenu_title(ObjcId self, ObjcSel) {
     auto* m = reinterpret_cast<const NSMenuObj*>(self);
@@ -1334,8 +2337,13 @@ void nsmenu_addItem(ObjcId self, ObjcSel, ObjcId item) {
     if (!m->items) m->items = new std::vector<ObjcId>();
     m->items->push_back(finn_objc_retain(item));
 #ifdef FINN_DARWIN_QT6
-    if (m->menu) populate_qt_menu(m->menu, m);
+    // Append only the new item to any live QMenu (context menus and the
+    // window-menu fallback). Global mode keeps m->menu null, so this is
+    // free there; the publish below coalesces unchanged trees.
+    if (m->menu) append_qt_menu_item(m->menu, item);
 #endif
+    macos_menu_publish();
+    macos_menu_publish_status();
 }
 ObjcId nsmenu_addItemWithTitleActionKey(ObjcId self, ObjcSel, ObjcId title, ObjcSel action,
                                         ObjcId key_eq) {
@@ -1366,6 +2374,30 @@ ObjcId nsmenu_itemArray(ObjcId self, ObjcSel) {
         }
     }
     return finn_objc_autorelease(arr);
+}
+
+// AppKit shows the menu synchronously and returns the chosen item's
+// result; here the menu is published to finn-shell's top bar (async) and
+// this returns immediately that a popup was presented.
+signed char nsmenu_popUpMenuPositioningItemAtLocationInView(ObjcId self, ObjcSel,
+                                                            ObjcId, DarwinPoint loc,
+                                                            ObjcId view) {
+    const DarwinPoint origin = macos_menu_popup_origin(view, loc);
+    return macos_menu_publish_popup(self, static_cast<int>(origin.x),
+                                    static_cast<int>(origin.y))
+               ? 1
+               : 0;
+}
+
+void nsmenu_popUpContextMenuWithEventForView(ObjcId self, ObjcSel, ObjcId event,
+                                             ObjcId view) {
+    DarwinPoint loc{0, 0};
+    if (event && finn_objc_respondsToSelector(event, finn_sel_registerName("locationInWindow"))) {
+        loc = objc_send_name<DarwinPoint>(event, "locationInWindow");
+    }
+    const DarwinPoint origin = macos_menu_popup_origin(view, loc);
+    macos_menu_publish_popup(self, static_cast<int>(origin.x),
+                             static_cast<int>(origin.y));
 }
 
 // --- NSWindow ---
@@ -1517,6 +2549,61 @@ void nswindow_orderOut(ObjcId self, ObjcSel, ObjcId) {
 signed char nswindow_isVisible(ObjcId self, ObjcSel) {
     return reinterpret_cast<const NSWindowObj*>(self)->visible ? 1 : 0;
 }
+DarwinRect nswindow_frame(ObjcId self, ObjcSel) {
+    return reinterpret_cast<const NSWindowObj*>(self)->frame;
+}
+ObjcId nswindow_screen(ObjcId, ObjcSel) {
+    ObjcClass* screen_cls = finn_objc_getClass("NSScreen");
+    if (!screen_cls) return nullptr;
+    return objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(screen_cls), "mainScreen");
+}
+std::uint64_t nswindow_occlusionState(ObjcId self, ObjcSel) {
+    // NSWindowOcclusionStateVisible (1<<1) when ordered front.
+    return reinterpret_cast<const NSWindowObj*>(self)->visible ? 2u : 0u;
+}
+void nswindow_setFrameTopLeftPoint(ObjcId self, ObjcSel, DarwinPoint point) {
+    auto* w = reinterpret_cast<NSWindowObj*>(self);
+    double screen_height = 0.0;
+    if (ObjcId screen = nswindow_screen(nullptr, nullptr)) {
+        screen_height = objc_send_name<DarwinRect>(screen, "frame").size.height;
+    }
+    w->frame.origin.x = point.x;
+    w->frame.origin.y = screen_height - point.y - w->frame.size.height;
+#ifdef FINN_DARWIN_QT6
+    if (w->window) {
+        const int h = w->window->height();
+        w->window->move(static_cast<int>(std::lround(point.x)),
+                        static_cast<int>(std::lround(point.y)));
+        (void)h;
+    }
+#endif
+}
+DarwinRect nswindow_convertRectFromScreen(ObjcId self, ObjcSel, DarwinRect rect) {
+    const auto* w = reinterpret_cast<const NSWindowObj*>(self);
+    return DarwinRect{{rect.origin.x - w->frame.origin.x,
+                       rect.origin.y - w->frame.origin.y},
+                      rect.size};
+}
+DarwinRect nswindow_convertRectToScreen(ObjcId self, ObjcSel, DarwinRect rect) {
+    const auto* w = reinterpret_cast<const NSWindowObj*>(self);
+    return DarwinRect{{rect.origin.x + w->frame.origin.x,
+                       rect.origin.y + w->frame.origin.y},
+                      rect.size};
+}
+void nswindow_invalidateShadow(ObjcId, ObjcSel) {
+    // Shadows are not rendered per-frame here; nothing to recompute.
+}
+signed char nswindow_makeFirstResponder(ObjcId self, ObjcSel, ObjcId responder) {
+    auto* w = reinterpret_cast<NSWindowObj*>(self);
+    if (w->first_responder != responder) {
+        finn_objc_release(w->first_responder);
+        w->first_responder = finn_objc_retain(responder);
+    }
+    return 1;
+}
+ObjcId nswindow_firstResponder(ObjcId self, ObjcSel) {
+    return reinterpret_cast<const NSWindowObj*>(self)->first_responder;
+}
 void nswindow_center(ObjcId, ObjcSel) {}
 void nswindow_close(ObjcId self, ObjcSel) {
     auto* w = reinterpret_cast<NSWindowObj*>(self);
@@ -1532,6 +2619,1032 @@ void nswindow_close(ObjcId self, ObjcSel) {
             objc_send_name<void>(w->delegate, "windowWillClose:", nullptr);
         }
     }
+}
+
+// --- NSWindowController (window-owning controller; holds a real NSWindow) ---
+void nswindowcontroller_dtor(ObjcId obj) {
+    auto* c = reinterpret_cast<NSWindowControllerObj*>(obj);
+    finn_objc_release(c->window);
+    c->window = nullptr;
+}
+ObjcId nswindowcontroller_init(ObjcId self, ObjcSel) { return self; }
+ObjcId nswindowcontroller_initWithWindow(ObjcId self, ObjcSel, ObjcId window) {
+    auto* c = reinterpret_cast<NSWindowControllerObj*>(self);
+    if (c->window != window) {
+        finn_objc_retain(window);
+        finn_objc_release(c->window);
+        c->window = window;
+    }
+    return self;
+}
+ObjcId nswindowcontroller_window(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSWindowControllerObj*>(self)->window;
+}
+void nswindowcontroller_setWindow(ObjcId self, ObjcSel, ObjcId window) {
+    nswindowcontroller_initWithWindow(self, nullptr, window);
+}
+
+// --- NSViewController (lazy view loading, as AppKit) ---
+void nsviewcontroller_dtor(ObjcId obj) {
+    auto* c = reinterpret_cast<NSViewControllerObj*>(obj);
+    finn_objc_release(c->view);
+    finn_objc_release(c->represented_object);
+    c->view = nullptr;
+    c->represented_object = nullptr;
+}
+ObjcId nsviewcontroller_init(ObjcId self, ObjcSel) { return self; }
+ObjcId nsviewcontroller_viewDidLoad(ObjcId self, ObjcSel) { return self; }
+void nsviewcontroller_loadView(ObjcId self, ObjcSel) {
+    auto* c = reinterpret_cast<NSViewControllerObj*>(self);
+    if (c->view) return;
+    ObjcClass* view_cls = finn_objc_getClass("NSView");
+    if (!view_cls) return;
+    ObjcId view = objc_send_name<ObjcId>(
+        reinterpret_cast<ObjcId>(view_cls), "alloc");
+    view = objc_send_name<ObjcId>(view, "initWithFrame:", DarwinRect{{0, 0}, {0, 0}});
+    c->view = finn_objc_retain(view);
+}
+ObjcId nsviewcontroller_view(ObjcId self, ObjcSel) {
+    auto* c = reinterpret_cast<NSViewControllerObj*>(self);
+    if (std::getenv("FINN_DARWIN_VIEW_DEBUG")) {
+        std::fprintf(stderr,
+                     "finn-darwin[vc-view]: self=%p isa=%s stored_view=%p stored_isa=%s\n",
+                     (void*)self, self && self->isa ? self->isa->name.c_str() : "?",
+                     (void*)c->view,
+                     c->view && c->view->isa ? c->view->isa->name.c_str() : "?");
+    }
+    if (!c->view) {
+        // Guest overrides of loadView run here; the base implementation
+        // above supplies a plain NSView when they do not.
+        if (finn_objc_respondsToSelector(self, finn_sel_registerName("loadView"))) {
+            objc_send_name<void>(self, "loadView");
+        }
+        if (!c->view) nsviewcontroller_loadView(self, nullptr);
+        if (!c->loaded) {
+            c->loaded = true;
+            if (finn_objc_respondsToSelector(self, finn_sel_registerName("viewDidLoad"))) {
+                objc_send_name<void>(self, "viewDidLoad");
+            }
+        }
+    }
+    return c->view;
+}
+void nsviewcontroller_setView(ObjcId self, ObjcSel, ObjcId view) {
+    auto* c = reinterpret_cast<NSViewControllerObj*>(self);
+    if (c->view == view) return;
+    finn_objc_retain(view);
+    finn_objc_release(c->view);
+    c->view = view;
+}
+ObjcId nsviewcontroller_representedObject(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSViewControllerObj*>(self)->represented_object;
+}
+void nsviewcontroller_setRepresentedObject(ObjcId self, ObjcSel, ObjcId object) {
+    auto* c = reinterpret_cast<NSViewControllerObj*>(self);
+    if (c->represented_object == object) return;
+    finn_objc_retain(object);
+    finn_objc_release(c->represented_object);
+    c->represented_object = object;
+}
+
+// --- NSWindow appearance/stack setters (stored, Qt-applied where the
+// compositor model allows; window level is compositor-owned here) ---
+void nswindow_setLevel(ObjcId self, ObjcSel, std::int64_t level) {
+    reinterpret_cast<NSWindowObj*>(self)->level = level;
+}
+std::int64_t nswindow_level(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSWindowObj*>(self)->level;
+}
+void nswindow_setCollectionBehavior(ObjcId self, ObjcSel, std::uint64_t behavior) {
+    reinterpret_cast<NSWindowObj*>(self)->collection_behavior = behavior;
+}
+std::uint64_t nswindow_collectionBehavior(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSWindowObj*>(self)->collection_behavior;
+}
+void nswindow_setAnimationBehavior(ObjcId self, ObjcSel, std::int64_t behavior) {
+    reinterpret_cast<NSWindowObj*>(self)->animation_behavior = behavior;
+}
+std::int64_t nswindow_animationBehavior(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSWindowObj*>(self)->animation_behavior;
+}
+void nswindow_setOpaque(ObjcId self, ObjcSel, signed char opaque) {
+    reinterpret_cast<NSWindowObj*>(self)->opaque = opaque != 0;
+}
+signed char nswindow_isOpaque(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSWindowObj*>(self)->opaque ? 1 : 0;
+}
+void nswindow_setMovableByWindowBackground(ObjcId self, ObjcSel, signed char movable) {
+    reinterpret_cast<NSWindowObj*>(self)->movable_by_background = movable != 0;
+}
+signed char nswindow_isMovableByWindowBackground(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSWindowObj*>(self)->movable_by_background ? 1 : 0;
+}
+void nswindow_setBackgroundColor(ObjcId self, ObjcSel, ObjcId color) {
+    auto* w = reinterpret_cast<NSWindowObj*>(self);
+    if (w->background_color != color) {
+        finn_objc_retain(color);
+        finn_objc_release(w->background_color);
+        w->background_color = color;
+    }
+#ifdef FINN_DARWIN_QT6
+    if (w->window && color) {
+        if (auto* nscolor = reinterpret_cast<NSColorObj*>(color)) {
+            QPalette palette = w->window->palette();
+            palette.setColor(QPalette::Window,
+                             QColor::fromRgbF(nscolor->r, nscolor->g, nscolor->b, nscolor->a));
+            w->window->setPalette(palette);
+        }
+    }
+#endif
+}
+ObjcId nswindow_backgroundColor(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSWindowObj*>(self)->background_color;
+}
+
+// --- NSView tracking areas (stored; mouse-tracking delivery is not
+// modelled by the bridge, so areas exist but generate no events) ---
+void nsview_addTrackingArea(ObjcId self, ObjcSel, ObjcId area) {
+    auto* v = reinterpret_cast<NSViewObj*>(self);
+    if (!v || !area) return;
+    if (!v->tracking_areas) v->tracking_areas = new std::vector<ObjcId>();
+    v->tracking_areas->push_back(finn_objc_retain(area));
+}
+ObjcId nsview_trackingAreas(ObjcId self, ObjcSel) {
+    auto* v = reinterpret_cast<NSViewObj*>(self);
+    ObjcId arr = objc_send_name<ObjcId>(
+        reinterpret_cast<ObjcId>(finn_objc_getClass("NSMutableArray")), "array");
+    if (v && v->tracking_areas) {
+        for (ObjcId area : *v->tracking_areas) {
+            objc_send_name<void>(arr, "addObject:", area);
+        }
+    }
+    return finn_objc_autorelease(arr);
+}
+
+// --- NSLayoutGuide / NSLayoutConstraint (recorded, not solved) -----------
+// The bridge lays views out by frame (guest setFrame: calls), so recorded
+// constraints are stored faithfully and activateConstraints: marks them
+// active, but no constraint solver runs. safeAreaLayoutGuide mirrors the
+// view frame when asked via its layoutFrame.
+ObjcClass* g_cls_nslayoutconstraint = nullptr;
+ObjcClass* g_cls_nslayoutguide = nullptr;
+
+void nslayoutconstraint_dtor(ObjcId obj) {
+    auto* c = reinterpret_cast<NSLayoutConstraintObj*>(obj);
+    finn_objc_release(c->first_item);
+    finn_objc_release(c->second_item);
+    c->first_item = nullptr;
+    c->second_item = nullptr;
+}
+ObjcId nslayoutconstraint_constraintWithItem(ObjcId cls, ObjcSel, ObjcId first_item,
+                                             std::int64_t first_attr, std::int64_t relation,
+                                             ObjcId second_item, std::int64_t second_attr,
+                                             double multiplier, double constant) {
+    (void)cls;
+    ObjcId obj = finn_objc_alloc_object(g_cls_nslayoutconstraint,
+                                        sizeof(NSLayoutConstraintObj));
+    if (!obj) return nullptr;
+    auto* c = reinterpret_cast<NSLayoutConstraintObj*>(obj);
+    c->first_item = finn_objc_retain(first_item);
+    c->first_attribute = first_attr;
+    c->relation = relation;
+    c->second_item = finn_objc_retain(second_item);
+    c->second_attribute = second_attr;
+    c->multiplier = multiplier;
+    c->constant = constant;
+    return obj;
+}
+ObjcId nslayoutconstraint_firstItem(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSLayoutConstraintObj*>(self)->first_item;
+}
+std::int64_t nslayoutconstraint_firstAttribute(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSLayoutConstraintObj*>(self)->first_attribute;
+}
+std::int64_t nslayoutconstraint_relation(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSLayoutConstraintObj*>(self)->relation;
+}
+ObjcId nslayoutconstraint_secondItem(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSLayoutConstraintObj*>(self)->second_item;
+}
+std::int64_t nslayoutconstraint_secondAttribute(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSLayoutConstraintObj*>(self)->second_attribute;
+}
+double nslayoutconstraint_multiplier(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSLayoutConstraintObj*>(self)->multiplier;
+}
+double nslayoutconstraint_constant(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSLayoutConstraintObj*>(self)->constant;
+}
+signed char nslayoutconstraint_isActive(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSLayoutConstraintObj*>(self)->active ? 1 : 0;
+}
+void nslayoutconstraint_setActive(ObjcId self, ObjcSel, signed char active) {
+    reinterpret_cast<NSLayoutConstraintObj*>(self)->active = active != 0;
+}
+void nslayoutconstraint_activateConstraints(ObjcId, ObjcSel, ObjcId constraints) {
+    if (!constraints) return;
+    std::int64_t count = 0;
+    if (finn_objc_respondsToSelector(constraints, finn_sel_registerName("count"))) {
+        count = objc_send_name<std::int64_t>(constraints, "count");
+    }
+    for (std::int64_t i = 0; i < count; ++i) {
+        ObjcId item = objc_send_name<ObjcId>(constraints, "objectAtIndex:", i);
+        if (item && finn_objc_respondsToSelector(item, finn_sel_registerName("setActive:"))) {
+            objc_send_name<void>(item, "setActive:", static_cast<signed char>(1));
+        }
+    }
+}
+void nslayoutconstraint_deactivateConstraints(ObjcId, ObjcSel, ObjcId constraints) {
+    if (!constraints) return;
+    std::int64_t count = 0;
+    if (finn_objc_respondsToSelector(constraints, finn_sel_registerName("count"))) {
+        count = objc_send_name<std::int64_t>(constraints, "count");
+    }
+    for (std::int64_t i = 0; i < count; ++i) {
+        ObjcId item = objc_send_name<ObjcId>(constraints, "objectAtIndex:", i);
+        if (item && finn_objc_respondsToSelector(item, finn_sel_registerName("setActive:"))) {
+            objc_send_name<void>(item, "setActive:", static_cast<signed char>(0));
+        }
+    }
+}
+
+// Basic visual-format parsing: orientation prefix (H:/V:), [view] terms
+// joined by '-' or direct adjacency, '|' superview edges ignored.
+// Spacing predicates and metrics values are not honoured — generated
+// constraints are equalities with 0 spacing between consecutive views.
+ObjcId nslayoutconstraint_constraintsWithVisualFormat(ObjcId, ObjcSel, ObjcId format,
+                                                      std::uint64_t, ObjcId, ObjcId views) {
+    ObjcId result = objc_send_name<ObjcId>(
+        reinterpret_cast<ObjcId>(finn_objc_getClass("NSMutableArray")), "array");
+    if (!format || !views) return result;
+    std::string text = nsstring_to_utf8(format);
+    bool vertical = false;
+    if (text.rfind("V:", 0) == 0) {
+        vertical = true;
+        text = text.substr(2);
+    } else if (text.rfind("H:", 0) == 0) {
+        text = text.substr(2);
+    }
+    std::vector<ObjcId> ordered;
+    for (std::size_t i = 0; i < text.size();) {
+        if (text[i] == '[') {
+            const std::size_t close = text.find(']', i);
+            if (close == std::string::npos) break;
+            std::string name = text.substr(i + 1, close - i - 1);
+            const std::size_t paren = name.find('(');
+            if (paren != std::string::npos) name = name.substr(0, paren);
+            ObjcId view = objc_send_name<ObjcId>(views, "objectForKey:",
+                                                 nsstring_from_utf8(name));
+            if (view) ordered.push_back(view);
+            i = close + 1;
+        } else {
+            ++i;
+        }
+    }
+    const std::int64_t first_attr = vertical ? 3 : 4;   // Bottom / Right
+    const std::int64_t second_attr = vertical ? 1 : 2;  // Top / Left
+    for (std::size_t i = 1; i < ordered.size(); ++i) {
+        ObjcId constraint = nslayoutconstraint_constraintWithItem(
+            nullptr, nullptr, ordered[i - 1], first_attr, 0, ordered[i], second_attr, 1.0, 0.0);
+        if (constraint) objc_send_name<void>(result, "addObject:", constraint);
+    }
+    return result;
+}
+void nslayoutguide_dtor(ObjcId obj) {
+    auto* g = reinterpret_cast<NSLayoutGuideObj*>(obj);
+    finn_objc_release(g->owner);
+    g->owner = nullptr;
+}
+ObjcId nslayoutguide_owningView(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSLayoutGuideObj*>(self)->owner;
+}
+DarwinRect nslayoutguide_layoutFrame(ObjcId self, ObjcSel) {
+    auto* g = reinterpret_cast<NSLayoutGuideObj*>(self);
+    if (g->owner && finn_objc_respondsToSelector(g->owner, finn_sel_registerName("frame"))) {
+        return objc_send_name<DarwinRect>(g->owner, "frame");
+    }
+    return DarwinRect{{0, 0}, {0, 0}};
+}
+ObjcId nsview_safeAreaLayoutGuide(ObjcId self, ObjcSel) {
+    auto* v = reinterpret_cast<NSViewObj*>(self);
+    if (!v->safe_area_guide && g_cls_nslayoutguide) {
+        ObjcId guide = finn_objc_alloc_object(g_cls_nslayoutguide,
+                                              sizeof(NSLayoutGuideObj));
+        if (guide) {
+            reinterpret_cast<NSLayoutGuideObj*>(guide)->owner = finn_objc_retain(self);
+            v->safe_area_guide = guide;
+        }
+    }
+    return v->safe_area_guide;
+}
+
+// --- NSView/NSButton appearance & accessibility storage --------------------
+// These setters store real values (read back by getters, as AppKit
+// guarantees); image/tint are applied to the Qt widget where it exists.
+// Tracking/constraint *behavior* beyond storage is documented at the
+// tracking-area and AutoLayout sites.
+static void nsview_set_owned_string(std::string** slot, ObjcId value) {
+    if (!*slot) *slot = new std::string();
+    **slot = nsstring_to_utf8(value);
+}
+static ObjcId nsview_string_field(ObjcId self, std::string* NSViewObj::*field) {
+    auto* v = reinterpret_cast<NSViewObj*>(self);
+    return nsstring_from_utf8(v->*field ? *(v->*field) : "");
+}
+static void nsview_set_owned_id(ObjcId* slot, ObjcId value) {
+    if (*slot == value) return;
+    finn_objc_retain(value);
+    finn_objc_release(*slot);
+    *slot = value;
+}
+
+void nsbutton_setImage(ObjcId self, ObjcSel, ObjcId image) {
+    auto* v = reinterpret_cast<NSViewObj*>(self);
+    if (std::getenv("FINN_DARWIN_STATUS_DEBUG")) {
+        std::fprintf(stderr, "finn-darwin[status-debug]: button setImage: %p\n",
+                     (void*)image);
+    }
+    nsview_set_owned_id(&v->image, image);
+#ifdef FINN_DARWIN_QT6
+    if (v->widget && image) {
+        if (auto* btn = qobject_cast<QPushButton*>(v->widget)) {
+            auto* img = reinterpret_cast<NSImageObj*>(image);
+            if (img && img->path && !img->path->empty()) {
+                btn->setIcon(QIcon(QString::fromStdString(*img->path)));
+            }
+        }
+    }
+#endif
+}
+ObjcId nsbutton_image(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSViewObj*>(self)->image;
+}
+void nsbutton_setAlternateImage(ObjcId self, ObjcSel, ObjcId image) {
+    nsview_set_owned_id(&reinterpret_cast<NSViewObj*>(self)->alternate_image, image);
+}
+ObjcId nsbutton_alternateImage(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSViewObj*>(self)->alternate_image;
+}
+void nsbutton_setKeyEquivalent(ObjcId self, ObjcSel, ObjcId key) {
+    nsview_set_owned_string(&reinterpret_cast<NSViewObj*>(self)->key_equivalent, key);
+}
+ObjcId nsbutton_keyEquivalent(ObjcId self, ObjcSel) {
+    return nsview_string_field(self, &NSViewObj::key_equivalent);
+}
+void nsbutton_setKeyEquivalentModifierMask(ObjcId self, ObjcSel, std::uint64_t mask) {
+    reinterpret_cast<NSViewObj*>(self)->key_equivalent_modifier_mask = mask;
+}
+std::uint64_t nsbutton_keyEquivalentModifierMask(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSViewObj*>(self)->key_equivalent_modifier_mask;
+}
+void nsbutton_setContentTintColor(ObjcId self, ObjcSel, ObjcId color) {
+    nsview_set_owned_id(&reinterpret_cast<NSViewObj*>(self)->content_tint_color, color);
+}
+ObjcId nsbutton_contentTintColor(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSViewObj*>(self)->content_tint_color;
+}
+
+void nsview_setToolTip(ObjcId self, ObjcSel, ObjcId tip) {
+    nsview_set_owned_string(&reinterpret_cast<NSViewObj*>(self)->tool_tip, tip);
+}
+ObjcId nsview_toolTip(ObjcId self, ObjcSel) {
+    return nsview_string_field(self, &NSViewObj::tool_tip);
+}
+void nsview_setAccessibilityLabel(ObjcId self, ObjcSel, ObjcId label) {
+    nsview_set_owned_string(&reinterpret_cast<NSViewObj*>(self)->accessibility_label, label);
+}
+ObjcId nsview_accessibilityLabel(ObjcId self, ObjcSel) {
+    return nsview_string_field(self, &NSViewObj::accessibility_label);
+}
+void nsview_setAccessibilityHelp(ObjcId self, ObjcSel, ObjcId help) {
+    nsview_set_owned_string(&reinterpret_cast<NSViewObj*>(self)->accessibility_help, help);
+}
+ObjcId nsview_accessibilityHelp(ObjcId self, ObjcSel) {
+    return nsview_string_field(self, &NSViewObj::accessibility_help);
+}
+void nsview_setMenu(ObjcId self, ObjcSel, ObjcId menu) {
+    nsview_set_owned_id(&reinterpret_cast<NSViewObj*>(self)->menu, menu);
+}
+ObjcId nsview_menu(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSViewObj*>(self)->menu;
+}
+void nsview_addConstraints(ObjcId self, ObjcSel, ObjcId constraints) {
+    auto* v = reinterpret_cast<NSViewObj*>(self);
+    if (!v || !constraints) return;
+    if (!v->constraints) v->constraints = new std::vector<ObjcId>();
+    std::int64_t count = 0;
+    if (finn_objc_respondsToSelector(constraints, finn_sel_registerName("count"))) {
+        count = objc_send_name<std::int64_t>(constraints, "count");
+    }
+    for (std::int64_t i = 0; i < count; ++i) {
+        ObjcId c = objc_send_name<ObjcId>(constraints, "objectAtIndex:", i);
+        if (c) v->constraints->push_back(finn_objc_retain(c));
+    }
+}
+ObjcId nsview_constraints(ObjcId self, ObjcSel) {
+    auto* v = reinterpret_cast<NSViewObj*>(self);
+    ObjcId arr = objc_send_name<ObjcId>(
+        reinterpret_cast<ObjcId>(finn_objc_getClass("NSMutableArray")), "array");
+    if (v && v->constraints) {
+        for (ObjcId c : *v->constraints) objc_send_name<void>(arr, "addObject:", c);
+    }
+    return finn_objc_autorelease(arr);
+}
+
+// --- NSViewController identifier ---
+void nsviewcontroller_setIdentifier(ObjcId self, ObjcSel, ObjcId identifier) {
+    auto* c = reinterpret_cast<NSViewControllerObj*>(self);
+    if (c->identifier != identifier) {
+        finn_objc_retain(identifier);
+        finn_objc_release(c->identifier);
+        c->identifier = identifier;
+    }
+}
+ObjcId nsviewcontroller_identifier(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSViewControllerObj*>(self)->identifier;
+}
+
+// --- NSTableColumn / NSTableView (column storage; no renderer) -------------
+void nstablecolumn_dtor(ObjcId obj) {
+    auto* c = reinterpret_cast<NSTableColumnObj*>(obj);
+    finn_objc_release(c->identifier);
+    c->identifier = nullptr;
+    delete c->title;
+    c->title = nullptr;
+}
+ObjcId nstablecolumn_init(ObjcId self, ObjcSel) { return self; }
+ObjcId nstablecolumn_initWithIdentifier(ObjcId self, ObjcSel, ObjcId identifier) {
+    auto* c = reinterpret_cast<NSTableColumnObj*>(self);
+    finn_objc_retain(identifier);
+    finn_objc_release(c->identifier);
+    c->identifier = identifier;
+    return self;
+}
+void nstablecolumn_setIdentifier(ObjcId self, ObjcSel, ObjcId identifier) {
+    auto* c = reinterpret_cast<NSTableColumnObj*>(self);
+    if (c->identifier != identifier) {
+        finn_objc_retain(identifier);
+        finn_objc_release(c->identifier);
+        c->identifier = identifier;
+    }
+}
+ObjcId nstablecolumn_identifier(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSTableColumnObj*>(self)->identifier;
+}
+void nstablecolumn_setTitle(ObjcId self, ObjcSel, ObjcId title) {
+    auto* c = reinterpret_cast<NSTableColumnObj*>(self);
+    if (!c->title) c->title = new std::string();
+    *c->title = nsstring_to_utf8(title);
+}
+ObjcId nstablecolumn_title(ObjcId self, ObjcSel) {
+    auto* c = reinterpret_cast<NSTableColumnObj*>(self);
+    return nsstring_from_utf8(c->title ? *c->title : "");
+}
+void nstablecolumn_setWidth(ObjcId self, ObjcSel, double width) {
+    reinterpret_cast<NSTableColumnObj*>(self)->width = width;
+}
+double nstablecolumn_width(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSTableColumnObj*>(self)->width;
+}
+
+void nstableview_dtor(ObjcId obj) {
+    auto* t = reinterpret_cast<NSTableViewObj*>(obj);
+    if (t->columns) {
+        for (ObjcId col : *t->columns) finn_objc_release(col);
+        delete t->columns;
+        t->columns = nullptr;
+    }
+    finn_objc_release(t->delegate);
+    finn_objc_release(t->data_source);
+    t->delegate = nullptr;
+    t->data_source = nullptr;
+}
+void nstableview_addTableColumn(ObjcId self, ObjcSel, ObjcId column) {
+    auto* t = reinterpret_cast<NSTableViewObj*>(self);
+    if (!t || !column) return;
+    if (!t->columns) t->columns = new std::vector<ObjcId>();
+    t->columns->push_back(finn_objc_retain(column));
+}
+void nstableview_removeTableColumn(ObjcId self, ObjcSel, ObjcId column) {
+    auto* t = reinterpret_cast<NSTableViewObj*>(self);
+    if (!t || !t->columns) return;
+    auto& vec = *t->columns;
+    vec.erase(std::remove(vec.begin(), vec.end(), column), vec.end());
+}
+ObjcId nstableview_tableColumns(ObjcId self, ObjcSel) {
+    auto* t = reinterpret_cast<NSTableViewObj*>(self);
+    ObjcId arr = objc_send_name<ObjcId>(
+        reinterpret_cast<ObjcId>(finn_objc_getClass("NSMutableArray")), "array");
+    if (t && t->columns) {
+        for (ObjcId col : *t->columns) objc_send_name<void>(arr, "addObject:", col);
+    }
+    return finn_objc_autorelease(arr);
+}
+std::int64_t nstableview_numberOfColumns(ObjcId self, ObjcSel) {
+    auto* t = reinterpret_cast<NSTableViewObj*>(self);
+    return (t && t->columns) ? static_cast<std::int64_t>(t->columns->size()) : 0;
+}
+void nstableview_setDelegate(ObjcId self, ObjcSel, ObjcId delegate) {
+    auto* t = reinterpret_cast<NSTableViewObj*>(self);
+    if (t->delegate != delegate) {
+        finn_objc_retain(delegate);
+        finn_objc_release(t->delegate);
+        t->delegate = delegate;
+    }
+}
+ObjcId nstableview_delegate(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSTableViewObj*>(self)->delegate;
+}
+void nstableview_setDataSource(ObjcId self, ObjcSel, ObjcId source) {
+    auto* t = reinterpret_cast<NSTableViewObj*>(self);
+    if (t->data_source != source) {
+        finn_objc_retain(source);
+        finn_objc_release(t->data_source);
+        t->data_source = source;
+    }
+}
+ObjcId nstableview_dataSource(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSTableViewObj*>(self)->data_source;
+}
+std::int64_t nstableview_numberOfRows(ObjcId self, ObjcSel) {
+    auto* t = reinterpret_cast<NSTableViewObj*>(self);
+    if (t->data_source &&
+        finn_objc_respondsToSelector(t->data_source,
+                                     finn_sel_registerName("numberOfRowsInTableView:"))) {
+        return objc_send_name<std::int64_t>(t->data_source, "numberOfRowsInTableView:", self);
+    }
+    return 0;
+}
+void nstableview_reloadData(ObjcId self, ObjcSel) {
+    // No renderer yet: querying the data source count is the observable
+    // part guests depend on; rows are not drawn by the bridge.
+    (void)nstableview_numberOfRows(self, nullptr);
+}
+void nstableview_scrollRowToVisible(ObjcId self, ObjcSel, std::int64_t row) {
+    reinterpret_cast<NSTableViewObj*>(self)->scroll_row = row;
+}
+void nstableview_setAllowsColumnResizing(ObjcId self, ObjcSel, signed char allow) {
+    reinterpret_cast<NSTableViewObj*>(self)->allows_column_resizing = allow != 0;
+}
+signed char nstableview_allowsColumnResizing(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSTableViewObj*>(self)->allows_column_resizing ? 1 : 0;
+}
+void nstableview_setDoubleAction(ObjcId self, ObjcSel, ObjcSel action) {
+    reinterpret_cast<NSTableViewObj*>(self)->double_action = action;
+}
+ObjcSel nstableview_doubleAction(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSTableViewObj*>(self)->double_action;
+}
+void nstableview_setBackgroundColor(ObjcId self, ObjcSel, ObjcId color) {
+    auto* t = reinterpret_cast<NSTableViewObj*>(self);
+    if (t->background_color != color) {
+        finn_objc_retain(color);
+        finn_objc_release(t->background_color);
+        t->background_color = color;
+    }
+}
+ObjcId nstableview_backgroundColor(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSTableViewObj*>(self)->background_color;
+}
+void nstableview_setFloatsGroupRows(ObjcId self, ObjcSel, signed char value) {
+    reinterpret_cast<NSTableViewObj*>(self)->floats_group_rows = value != 0;
+}
+signed char nstableview_floatsGroupRows(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSTableViewObj*>(self)->floats_group_rows ? 1 : 0;
+}
+void nstableview_setHeaderView(ObjcId self, ObjcSel, ObjcId header) {
+    auto* t = reinterpret_cast<NSTableViewObj*>(self);
+    if (t->header_view != header) {
+        finn_objc_retain(header);
+        finn_objc_release(t->header_view);
+        t->header_view = header;
+    }
+}
+ObjcId nstableview_headerView(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSTableViewObj*>(self)->header_view;
+}
+void nstableview_setIntercellSpacing(ObjcId self, ObjcSel, DarwinSize spacing) {
+    auto* t = reinterpret_cast<NSTableViewObj*>(self);
+    t->intercell_width = spacing.width;
+    t->intercell_height = spacing.height;
+}
+DarwinSize nstableview_intercellSpacing(ObjcId self, ObjcSel) {
+    auto* t = reinterpret_cast<NSTableViewObj*>(self);
+    return {t->intercell_width, t->intercell_height};
+}
+void nstableview_setRefusesFirstResponder(ObjcId self, ObjcSel, signed char value) {
+    reinterpret_cast<NSTableViewObj*>(self)->refuses_first_responder = value != 0;
+}
+signed char nstableview_refusesFirstResponder(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSTableViewObj*>(self)->refuses_first_responder ? 1 : 0;
+}
+void nstableview_setStyle(ObjcId self, ObjcSel, std::int64_t style) {
+    reinterpret_cast<NSTableViewObj*>(self)->style = style;
+}
+std::int64_t nstableview_style(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSTableViewObj*>(self)->style;
+}
+
+// --- NSView bounds/window/autoresizing + NSButton cell & friends -----------
+DarwinRect nsview_bounds(ObjcId self, ObjcSel) {
+    auto* v = reinterpret_cast<NSViewObj*>(self);
+    // The bridge has no scroll/bounds-origin state; bounds track frame size.
+    return DarwinRect{{0, 0}, v->frame.size};
+}
+bool nsview_tree_contains(ObjcId root, ObjcId target) {
+    if (!root || !target) return false;
+    if (root == target) return true;
+    auto* v = reinterpret_cast<NSViewObj*>(root);
+    if (v->subviews) {
+        for (ObjcId sub : *v->subviews) {
+            if (nsview_tree_contains(sub, target)) return true;
+        }
+    }
+    return false;
+}
+ObjcId nsview_window(ObjcId self, ObjcSel) {
+    if (!g_shared_app) return nullptr;
+    auto* app = reinterpret_cast<NSAppObj*>(g_shared_app);
+    if (!app->windows) return nullptr;
+    for (ObjcId candidate : *app->windows) {
+        auto* w = reinterpret_cast<NSWindowObj*>(candidate);
+        if (w->content_view && nsview_tree_contains(w->content_view, self)) {
+            return candidate;
+        }
+        if (w->content_view == self) return candidate;
+    }
+    return nullptr;
+}
+
+// Layout is recorded (constraints) rather than solved, so requesting layout
+// only marks the view; layoutSubtreeIfNeeded clears the mark.
+void nsview_setNeedsLayout(ObjcId self, ObjcSel, signed char flag) {
+    if (self) reinterpret_cast<NSViewObj*>(self)->needs_layout = (flag != 0);
+}
+signed char nsview_needsLayout(ObjcId self, ObjcSel) {
+    return (self && reinterpret_cast<const NSViewObj*>(self)->needs_layout) ? 1 : 0;
+}
+void nsview_layoutSubtreeIfNeeded(ObjcId self, ObjcSel) {
+    if (self) reinterpret_cast<NSViewObj*>(self)->needs_layout = false;
+}
+void nsview_setDrawsBackground(ObjcId self, ObjcSel, signed char flag) {
+    if (self) reinterpret_cast<NSViewObj*>(self)->draws_background = (flag != 0);
+}
+signed char nsview_drawsBackground(ObjcId self, ObjcSel) {
+    return (self && reinterpret_cast<const NSViewObj*>(self)->draws_background) ? 1 : 0;
+}
+// Guests commonly send -close to a window reached through a view (and guest
+// window subclasses whose superclass resolved to NSView in this runtime);
+// close the containing window, which is the action the send intends.
+void nsview_close(ObjcId self, ObjcSel) {
+    if (!self) return;
+    if (g_shared_app) {
+        auto* app = reinterpret_cast<NSAppObj*>(g_shared_app);
+        if (app->windows) {
+            for (ObjcId candidate : *app->windows) {
+                if (candidate == self) {
+                    // Receiver is itself a window: NSWindow's close wins
+                    // normal dispatch; send it explicitly here.
+                    nswindow_close(self, nullptr);
+                    return;
+                }
+            }
+        }
+    }
+    if (ObjcId window = nsview_window(self, nullptr)) {
+        objc_send_name<void>(window, "close");
+    }
+}
+void nsview_setAutoresizingMask(ObjcId self, ObjcSel, std::uint64_t mask) {
+    reinterpret_cast<NSViewObj*>(self)->autoresizing_mask = mask;
+}
+std::uint64_t nsview_autoresizingMask(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSViewObj*>(self)->autoresizing_mask;
+}
+ObjcId nsbutton_cell(ObjcId self, ObjcSel) {
+    auto* v = reinterpret_cast<NSViewObj*>(self);
+    if (!v->cell) {
+        ObjcClass* cell_cls = finn_objc_getClass("NSCell");
+        if (!cell_cls) return nullptr;
+        v->cell = objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(cell_cls), "alloc");
+        if (v->cell) {
+            v->cell = objc_send_name<ObjcId>(v->cell, "init");
+        }
+    }
+    return v->cell;
+}
+signed char nsbutton_sendActionOn(ObjcId self, ObjcSel, std::uint64_t mask) {
+    reinterpret_cast<NSViewObj*>(self)->send_action_on_mask = mask;
+    return (mask & 0x2ull) ? 1 : 0;  // NSLeftMouseDownMask bit: integrate into click chain
+}
+void nsbutton_setImagePosition(ObjcId self, ObjcSel, std::int64_t position) {
+    reinterpret_cast<NSViewObj*>(self)->image_position = position;
+}
+std::int64_t nsbutton_imagePosition(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSViewObj*>(self)->image_position;
+}
+void nsbutton_setAccessibilityTitle(ObjcId self, ObjcSel, ObjcId title) {
+    nsview_set_owned_string(&reinterpret_cast<NSViewObj*>(self)->accessibility_title, title);
+}
+ObjcId nsbutton_accessibilityTitle(ObjcId self, ObjcSel) {
+    return nsview_string_field(self, &NSViewObj::accessibility_title);
+}
+
+// --- NSWindow remaining storage setters ---
+void nswindow_setHasShadow(ObjcId self, ObjcSel, signed char shadow) {
+    reinterpret_cast<NSWindowObj*>(self)->has_shadow = shadow != 0;
+}
+signed char nswindow_hasShadow(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSWindowObj*>(self)->has_shadow ? 1 : 0;
+}
+void nswindow_setIgnoresMouseEvents(ObjcId self, ObjcSel, signed char ignore) {
+    reinterpret_cast<NSWindowObj*>(self)->ignores_mouse_events = ignore != 0;
+}
+signed char nswindow_ignoresMouseEvents(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSWindowObj*>(self)->ignores_mouse_events ? 1 : 0;
+}
+void nswindow_setReleasedWhenClosed(ObjcId self, ObjcSel, signed char released) {
+    reinterpret_cast<NSWindowObj*>(self)->released_when_closed = released != 0;
+}
+signed char nswindow_releasedWhenClosed(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSWindowObj*>(self)->released_when_closed ? 1 : 0;
+}
+void nswindow_setAccessibilityElement(ObjcId self, ObjcSel, signed char element) {
+    reinterpret_cast<NSWindowObj*>(self)->accessibility_element = element != 0;
+}
+signed char nswindow_accessibilityElement(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSWindowObj*>(self)->accessibility_element ? 1 : 0;
+}
+
+// EKAuthorizationStatusDenied (2): there is no event store to grant.
+std::int64_t ek_authorizationStatusForEntityType(ObjcId, ObjcSel, std::int64_t) {
+    return 2;
+}
+
+struct NSAnimationContextObj {
+    ObjcObject base;
+    double duration;
+    ObjcId timing_function;
+    std::int64_t grouping_behavior;
+    bool allows_implicit_animation;
+};
+
+ObjcClass* g_cls_nsanimationcontext = nullptr;
+thread_local ObjcId g_current_animation_context = nullptr;
+
+ObjcId nsanimationcontext_currentContext(ObjcId, ObjcSel) {
+    ObjcId result = g_current_animation_context;
+    if (!result && g_cls_nsanimationcontext) {
+        ObjcId ctx = finn_objc_alloc_object(g_cls_nsanimationcontext,
+                                            sizeof(NSAnimationContextObj));
+        if (ctx) {
+            auto* c = reinterpret_cast<NSAnimationContextObj*>(ctx);
+            c->duration = 0.0;
+            c->grouping_behavior = 0;
+            c->allows_implicit_animation = false;
+            g_current_animation_context = ctx;
+            result = ctx;
+        }
+    }
+    if (std::getenv("FINN_DARWIN_MSGDEBUG")) {
+        std::fprintf(stderr, "finn-darwin[msg-debug]: +currentContext -> %p\n", (void*)result);
+    }
+    return result;
+}
+void nsanimationcontext_setDuration(ObjcId self, ObjcSel, double duration) {
+    reinterpret_cast<NSAnimationContextObj*>(self)->duration = duration;
+}
+double nsanimationcontext_duration(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSAnimationContextObj*>(self)->duration;
+}
+void nsanimationcontext_setTimingFunction(ObjcId self, ObjcSel, ObjcId function) {
+    auto* c = reinterpret_cast<NSAnimationContextObj*>(self);
+    if (c->timing_function != function) {
+        finn_objc_retain(function);
+        finn_objc_release(c->timing_function);
+        c->timing_function = function;
+    }
+}
+ObjcId nsanimationcontext_timingFunction(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSAnimationContextObj*>(self)->timing_function;
+}
+void nsanimationcontext_setGroupingBehavior(ObjcId self, ObjcSel, std::int64_t behavior) {
+    reinterpret_cast<NSAnimationContextObj*>(self)->grouping_behavior = behavior;
+}
+std::int64_t nsanimationcontext_groupingBehavior(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSAnimationContextObj*>(self)->grouping_behavior;
+}
+void nsanimationcontext_setAllowsImplicitAnimation(ObjcId self, ObjcSel, signed char allow) {
+    reinterpret_cast<NSAnimationContextObj*>(self)->allows_implicit_animation = allow != 0;
+}
+signed char nsanimationcontext_allowsImplicitAnimation(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSAnimationContextObj*>(self)->allows_implicit_animation ? 1 : 0;
+}
+
+// --- NSAnimationContext: run the groups now (no animation clock here) -----
+void nsanimationcontext_runAnimationGroup(ObjcId, ObjcSel, ObjcId animations,
+                                          ObjcId completion) {
+    if (const char* skip = std::getenv("FINN_DARWIN_NO_ANIMATION_BLOCKS"); skip &&
+        std::string(skip) == "1") {
+        return;
+    }
+    auto run_block = [](ObjcId block) {
+        if (!block) return;
+        auto* layout = reinterpret_cast<DarwinBlockLayout*>(block);
+        if (std::getenv("FINN_DARWIN_ANIM_DEBUG")) {
+            std::fprintf(stderr,
+                         "finn-darwin[anim-debug]: block=%p isa=%p flags=%x invoke=%p desc=%p\n",
+                         (void*)block, layout->isa, layout->flags, (void*)layout->invoke,
+                         layout->descriptor);
+        }
+        if (layout && layout->invoke) {
+            reinterpret_cast<void (*)(void*)>(layout->invoke)(block);
+        }
+    };
+    // Inside the group block, +currentContext must return this group.
+    ObjcId previous = g_current_animation_context;
+    g_current_animation_context =
+        g_cls_nsanimationcontext
+            ? finn_objc_alloc_object(g_cls_nsanimationcontext,
+                                     sizeof(NSAnimationContextObj))
+            : nullptr;
+    run_block(animations);
+    run_block(completion);
+    g_current_animation_context = previous;
+}
+
+// --- NSView anchors / autoresizing / display / geometry conversions --------
+ObjcClass* g_cls_nslayoutanchor = nullptr;
+
+ObjcId nslayoutanchor_for(ObjcId owner, std::int64_t attribute) {
+    if (!g_cls_nslayoutanchor || !owner) return nullptr;
+    ObjcId anchor = finn_objc_alloc_object(g_cls_nslayoutanchor,
+                                           sizeof(NSLayoutAnchorObj));
+    if (!anchor) return nullptr;
+    auto* a = reinterpret_cast<NSLayoutAnchorObj*>(anchor);
+    a->owner = finn_objc_retain(owner);
+    a->attribute = attribute;
+    return anchor;
+}
+#define FINN_NS_ANCHOR_GETTER(fn_name, attr_value) \
+    ObjcId fn_name(ObjcId self, ObjcSel) { return nslayoutanchor_for(self, attr_value); }
+FINN_NS_ANCHOR_GETTER(nsview_topAnchor, 1)
+FINN_NS_ANCHOR_GETTER(nsview_leftAnchor, 2)
+FINN_NS_ANCHOR_GETTER(nsview_bottomAnchor, 3)
+FINN_NS_ANCHOR_GETTER(nsview_rightAnchor, 4)
+FINN_NS_ANCHOR_GETTER(nsview_leadingAnchor, 5)
+FINN_NS_ANCHOR_GETTER(nsview_trailingAnchor, 6)
+FINN_NS_ANCHOR_GETTER(nsview_widthAnchor, 7)
+FINN_NS_ANCHOR_GETTER(nsview_heightAnchor, 8)
+FINN_NS_ANCHOR_GETTER(nsview_centerXAnchor, 9)
+FINN_NS_ANCHOR_GETTER(nsview_centerYAnchor, 10)
+#undef FINN_NS_ANCHOR_GETTER
+void nslayoutanchor_dtor(ObjcId obj) {
+    auto* a = reinterpret_cast<NSLayoutAnchorObj*>(obj);
+    finn_objc_release(a->owner);
+    a->owner = nullptr;
+}
+ObjcId nslayoutanchor_constraint_common(ObjcId self, ObjcSel, ObjcId other, double constant,
+                                        std::int64_t relation) {
+    auto* a = reinterpret_cast<NSLayoutAnchorObj*>(self);
+    ObjcId other_item = nullptr;
+    std::int64_t other_attr = 0;
+    if (other) {
+        auto* o = reinterpret_cast<NSLayoutAnchorObj*>(other);
+        other_item = o->owner;
+        other_attr = o->attribute;
+    }
+    return nslayoutconstraint_constraintWithItem(nullptr, nullptr, a->owner,
+                                                 a->attribute, relation, other_item,
+                                                 other_attr, 1.0, constant);
+}
+ObjcId nslayoutanchor_constraintEqual(ObjcId self, ObjcSel sel, ObjcId other) {
+    return nslayoutanchor_constraint_common(self, sel, other, 0.0, 0);
+}
+ObjcId nslayoutanchor_constraintEqualConstant(ObjcId self, ObjcSel sel, ObjcId other,
+                                              double constant) {
+    (void)sel;
+    return nslayoutanchor_constraint_common(self, nullptr, other, constant, 0);
+}
+ObjcId nslayoutanchor_constraintLess(ObjcId self, ObjcSel sel, ObjcId other, double constant) {
+    (void)sel;
+    return nslayoutanchor_constraint_common(self, nullptr, other, constant, -1);
+}
+ObjcId nslayoutanchor_constraintGreater(ObjcId self, ObjcSel sel, ObjcId other, double constant) {
+    (void)sel;
+    return nslayoutanchor_constraint_common(self, nullptr, other, constant, 1);
+}
+
+void nsview_setTranslatesAutoresizingMaskIntoConstraints(ObjcId self, ObjcSel, signed char on) {
+    reinterpret_cast<NSViewObj*>(self)->translates_autoresizing = on != 0;
+}
+signed char nsview_translatesAutoresizingMaskIntoConstraints(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSViewObj*>(self)->translates_autoresizing ? 1 : 0;
+}
+void nsview_setNeedsDisplay(ObjcId self, ObjcSel) { (void)self; }
+void nsview_setNeedsDisplayInRect(ObjcId self, ObjcSel, DarwinRect) { (void)self; }
+
+DarwinPoint nsview_origin_in_window(ObjcId view) {
+    double x = 0, y = 0;
+    for (ObjcId v = view; v;) {
+        auto* vo = reinterpret_cast<NSViewObj*>(v);
+        x += vo->frame.origin.x;
+        y += vo->frame.origin.y;
+        v = vo->superview;
+    }
+    return {x, y};
+}
+DarwinPoint nsview_convertPointFromView(ObjcId self, ObjcSel, DarwinPoint point, ObjcId other) {
+    const DarwinPoint other_origin = other ? nsview_origin_in_window(other)
+                                           : DarwinPoint{0, 0};
+    const DarwinPoint self_origin = nsview_origin_in_window(self);
+    return {point.x + other_origin.x - self_origin.x,
+            point.y + other_origin.y - self_origin.y};
+}
+DarwinPoint nsview_convertPointToView(ObjcId self, ObjcSel, DarwinPoint point, ObjcId other) {
+    const DarwinPoint other_origin = other ? nsview_origin_in_window(other)
+                                           : DarwinPoint{0, 0};
+    const DarwinPoint self_origin = nsview_origin_in_window(self);
+    return {point.x + self_origin.x - other_origin.x,
+            point.y + self_origin.y - other_origin.y};
+}
+
+// --- EKEventStore (honestly empty: there is no calendar store here) -------
+void ek_invoke_completion(ObjcId block, bool granted) {
+    if (!block) return;
+    if (std::getenv("FINN_DARWIN_STATUS_DEBUG")) {
+        std::fprintf(stderr, "finn-darwin[status-debug]: EK completion granted=%d\n",
+                     granted ? 1 : 0);
+    }
+    ObjcId error = nullptr;
+    if (!granted) {
+        ObjcClass* err_cls = finn_objc_getClass("NSError");
+        if (err_cls) {
+            ObjcId err = objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(err_cls), "alloc");
+            error = objc_send_name<ObjcId>(err, "initWithDomain:code:userInfo:",
+                                           nsstring_from_utf8("EKErrorDomain"), 1, nullptr);
+        }
+    }
+    auto* layout = reinterpret_cast<DarwinBlockLayout*>(block);
+    if (layout && layout->invoke) {
+        using CompletionFn = void (*)(void*, bool, ObjcId);
+        reinterpret_cast<CompletionFn>(layout->invoke)(block, granted, error);
+    }
+}
+ObjcId ek_requestFullAccess(ObjcId, ObjcSel, ObjcId completion) {
+    // FINN_DARWIN_EK_GRANT=1 simulates the user granting calendar access
+    // (diagnostic aid; the store itself stays honestly empty).
+    ek_invoke_completion(completion, std::getenv("FINN_DARWIN_EK_GRANT") != nullptr);
+    return nullptr;
+}
+ObjcId ek_requestAccess(ObjcId, ObjcSel, std::int64_t, ObjcId completion) {
+    ek_invoke_completion(completion, std::getenv("FINN_DARWIN_EK_GRANT") != nullptr);
+    return nullptr;
+}
+ObjcId ek_empty_array(ObjcId, ObjcSel) {
+    return objc_send_name<ObjcId>(
+        reinterpret_cast<ObjcId>(finn_objc_getClass("NSMutableArray")), "array");
+}
+ObjcId ek_eventsMatchingPredicate(ObjcId self, ObjcSel sel, ObjcId) {
+    return ek_empty_array(self, sel);
+}
+ObjcId ek_calendars(ObjcId self, ObjcSel sel) { return ek_empty_array(self, sel); }
+ObjcId ek_eventWithIdentifier(ObjcId, ObjcSel, ObjcId) { return nullptr; }
+ObjcId ek_store_init(ObjcId self, ObjcSel) { return self; }
+signed char ek_store_reset(ObjcId, ObjcSel) { return 1; }
+ObjcId ek_calendars_for_entity_type(ObjcId self, ObjcSel sel, std::int64_t) {
+    return ek_empty_array(self, sel);
+}
+
+// NSPredicate carrying an EventKit fetch window.  The store has no
+// calendars behind it, so eventsMatchingPredicate: stays empty; the
+// predicate itself faithfully retains its start/end/calendars.
+struct EKPredicateObj {
+    ObjcObject base;
+    ObjcId start_date;
+    ObjcId end_date;
+    ObjcId calendars;
+};
+
+ObjcClass* g_cls_nspredicate = nullptr;
+
+void ek_predicate_dtor(ObjcId obj) {
+    auto* p = reinterpret_cast<EKPredicateObj*>(obj);
+    finn_objc_release(p->start_date);
+    finn_objc_release(p->end_date);
+    finn_objc_release(p->calendars);
+    p->start_date = p->end_date = p->calendars = nullptr;
+}
+
+ObjcId ek_predicate_for_events(ObjcId, ObjcSel, ObjcId start, ObjcId end, ObjcId calendars) {
+    if (!g_cls_nspredicate) return nullptr;
+    auto* p = reinterpret_cast<EKPredicateObj*>(
+        finn_objc_alloc_object(g_cls_nspredicate, sizeof(EKPredicateObj)));
+    if (!p) return nullptr;
+    p->start_date = finn_objc_retain(start);
+    p->end_date = finn_objc_retain(end);
+    p->calendars = finn_objc_retain(calendars);
+    return reinterpret_cast<ObjcId>(p);
 }
 
 // --- NSOpenPanel & NSSavePanel -> QFileDialog ---
@@ -1818,34 +3931,96 @@ signed char nsimage_isValid(ObjcId self, ObjcSel) {
 }
 
 // --- NSTimer -> QTimer ---
+double timer_now_epoch() {
+    return std::chrono::duration<double>(
+               std::chrono::system_clock::now().time_since_epoch())
+        .count();
+}
+
+void nstimer_fill(ObjcId self, double interval, ObjcId target, ObjcSel sel, ObjcId user_info,
+                  signed char repeats, double fire_date_epoch) {
+    auto* t = reinterpret_cast<NSTimerObj*>(self);
+    if (!t) return;
+    t->interval = std::max(0.0, interval);
+    t->target = target;
+    t->selector = sel;
+    if (t->user_info != user_info) {
+        finn_objc_release(t->user_info);
+        t->user_info = finn_objc_retain(user_info);
+    }
+    t->repeats = (repeats != 0);
+    t->fire_date = fire_date_epoch;
+    t->valid = true;
+    t->scheduled = false;
+}
+
+// Starts the backing QTimer so the first fire happens after `delay`
+// seconds and repeats every interval when repeats is set.
+void nstimer_start(ObjcId self, double delay) {
+#ifdef FINN_DARWIN_QT6
+    auto* t = reinterpret_cast<NSTimerObj*>(self);
+    if (!ensure_qapp()) return;
+    auto* qt = new QTimer();
+    qt->setSingleShot(!t->repeats);
+    const int delay_ms = std::max(1, static_cast<int>(std::lround(delay * 1000.0)));
+    const int interval_ms = std::max(1, static_cast<int>(std::lround(t->interval * 1000.0)));
+    QObject::connect(qt, &QTimer::timeout, [self, interval_ms]() mutable {
+        auto* tm = reinterpret_cast<NSTimerObj*>(self);
+        if (!tm->valid) return;
+        if (!tm->repeats) tm->valid = false;
+        if (tm->target && tm->selector) {
+            objc_send<void>(tm->target, tm->selector, self);
+        }
+        // After the first (possibly delayed) fire, repeat on the interval.
+        if (tm->repeats && tm->qtimer) {
+            tm->qtimer->setInterval(interval_ms);
+        }
+    });
+    qt->start(delay_ms);
+    t->qtimer = qt;
+#else
+    (void)self;
+    (void)delay;
+#endif
+}
+
+void nstimer_schedule(ObjcId self) {
+    auto* t = reinterpret_cast<NSTimerObj*>(self);
+    if (!t || !t->valid || t->scheduled) return;
+    t->scheduled = true;
+    double delay = t->interval;
+    if (t->fire_date > 0.0) {
+        delay = std::max(0.0, t->fire_date - timer_now_epoch());
+    }
+    nstimer_start(self, delay);
+}
+
 ObjcId nstimer_scheduledTimer(ObjcId, ObjcSel, double interval, ObjcId target, ObjcSel sel,
                               ObjcId user_info, signed char repeats) {
     auto* t = reinterpret_cast<NSTimerObj*>(
         finn_objc_alloc_object(g_cls_nstimer, sizeof(NSTimerObj)));
-    t->interval = std::max(0.0, interval);
-    t->target = target;
-    t->selector = sel;
-    t->user_info = finn_objc_retain(user_info);
-    t->repeats = (repeats != 0);
-    t->valid = true;
     ObjcId self = reinterpret_cast<ObjcId>(t);
-#ifdef FINN_DARWIN_QT6
-    if (ensure_qapp()) {
-        auto* qt = new QTimer();
-        qt->setSingleShot(!t->repeats);
-        const int ms = std::max(1, static_cast<int>(std::lround(t->interval * 1000.0)));
-        QObject::connect(qt, &QTimer::timeout, [self]() {
-            auto* tm = reinterpret_cast<NSTimerObj*>(self);
-            if (!tm->valid) return;
-            if (!tm->repeats) tm->valid = false;
-            if (tm->target && tm->selector) {
-                objc_send<void>(tm->target, tm->selector, self);
-            }
-        });
-        qt->start(ms);
-        t->qtimer = qt;
+    nstimer_fill(self, interval, target, sel, user_info, repeats, 0.0);
+    nstimer_schedule(self);
+    return self;
+}
+
+// Unscheduled timers: configured here, started by -[NSRunLoop addTimer:forMode:].
+ObjcId nstimer_init_with_time_interval(ObjcId self, ObjcSel, double interval, ObjcId target,
+                                       ObjcSel sel, ObjcId user_info, signed char repeats) {
+    nstimer_fill(self, interval, target, sel, user_info, repeats,
+                 timer_now_epoch() + std::max(0.0, interval));
+    return self;
+}
+
+ObjcId nstimer_init_with_fire_date(ObjcId self, ObjcSel, ObjcId fire_date, double interval,
+                                   ObjcId target, ObjcSel sel, ObjcId user_info,
+                                   signed char repeats) {
+    double epoch = timer_now_epoch() + std::max(0.0, interval);
+    if (fire_date) {
+        epoch = objc_send_name<double>(fire_date, "timeIntervalSince1970");
     }
-#endif
+    nstimer_fill(self, interval, target, sel, user_info, repeats, epoch);
     return self;
 }
 
@@ -1927,6 +4102,15 @@ std::intptr_t nsalert_runModal(ObjcId self, ObjcSel) {
     const std::string info = a->info ? *a->info : "";
     const bool help = a->shows_help;
     (void)help;
+    std::fprintf(stderr, "finn-darwin: NSAlert runModal: %s%s%s\n", msg.c_str(),
+                 info.empty() ? "" : " — ", info.c_str());
+    // Headless/offscreen runs have nobody to click the button; tests that
+    // drive past startup alerts opt in explicitly.
+    if (const char* auto_dismiss = std::getenv("FINN_DARWIN_ALERT_AUTO_DISMISS");
+        auto_dismiss && std::string(auto_dismiss) == "1") {
+        std::fprintf(stderr, "finn-darwin: NSAlert auto-dismissed (FINN_DARWIN_ALERT_AUTO_DISMISS=1)\n");
+        return 1000;  // NSAlertFirstButtonReturn
+    }
 #ifdef FINN_DARWIN_QT6
     (void)ensure_qapp();
     QMessageBox box;
@@ -1973,10 +4157,81 @@ ObjcId nsfont_system(ObjcId, ObjcSel, double size) {
     f->family = new std::string("Fixel Display");
     f->size = size;
     f->bold = false;
+    f->weight = 0;
     return reinterpret_cast<ObjcId>(f);
 }
 
+ObjcId nsfont_system_weight(ObjcId, ObjcSel, double size, std::int64_t weight) {
+    ObjcId font = nsfont_system(nullptr, nullptr, size);
+    if (font) {
+        auto* f = reinterpret_cast<NSFontObj*>(font);
+        f->weight = weight;
+        f->bold = weight >= 6;  // NSFontWeightSemibold and heavier
+    }
+    return font;
+}
+
+ObjcId nscolor_white_alpha(ObjcId self, ObjcSel sel, double white, double alpha) {
+    return nscolor_rgba(self, sel, white, white, white, alpha);
+}
+
+ObjcId nscolor_labelColor(ObjcId self, ObjcSel sel) {
+    bool dark = false;
+#ifdef FINN_DARWIN_QT6
+    dark = finn::ui::FinnThemeManager::instance().isDark();
+#endif
+    const double v = dark ? 1.0 : 0.0;
+    return nscolor_rgba(self, sel, v, v, v, 1.0);
+}
+
+ObjcId nscolor_colorWithName_dynamicProvider(ObjcId self, ObjcSel sel, ObjcId,
+                                             ObjcId provider) {
+    if (provider) {
+        auto* layout = reinterpret_cast<DarwinBlockLayout*>(provider);
+        if (layout && layout->invoke) {
+            using ProviderFn = ObjcId (*)(void*, ObjcId);
+            ProviderFn provider_fn = nullptr;
+            std::memcpy(&provider_fn, &layout->invoke, sizeof(provider_fn));
+            ObjcId resolved = provider_fn(provider, nullptr);
+            if (resolved) return resolved;
+        }
+    }
+    return nscolor_white(self, sel);
+}
+
+ObjcId nsimage_imageWithSize_flipped_drawingHandler(ObjcId, ObjcSel, DarwinSize size,
+                                                    signed char flipped, ObjcId handler) {
+    ObjcId img = finn_objc_alloc_object(g_cls_nsimage, sizeof(NSImageObj));
+    if (!img) return nullptr;
+    auto* obj = reinterpret_cast<NSImageObj*>(img);
+    obj->size = size;
+    obj->valid = true;
+    if (handler) {
+        auto* layout = reinterpret_cast<DarwinBlockLayout*>(handler);
+        if (layout && layout->invoke) {
+            using HandlerFn = void (*)(void*, DarwinRect, bool);
+            HandlerFn handler_fn = nullptr;
+            std::memcpy(&handler_fn, &layout->invoke, sizeof(handler_fn));
+            const DarwinRect rect{{0, 0}, size};
+            handler_fn(handler, rect, flipped != 0);
+        }
+    }
+    return img;
+}
+
 }  // namespace
+
+void darwin_timer_schedule(void* timer) {
+    nstimer_schedule(reinterpret_cast<ObjcId>(timer));
+}
+
+// File path backing an NSImage, if any (custom-drawn images have none).
+bool darwin_image_file_path(void* image, std::string* out_path) {
+    if (!image) return false;
+    const auto* img = reinterpret_cast<const NSImageObj*>(image);
+    if (out_path && img->path && !img->path->empty()) *out_path = *img->path;
+    return true;
+}
 
 bool appkit_qt_backend_available() {
 #ifdef FINN_DARWIN_QT6
@@ -1984,6 +4239,30 @@ bool appkit_qt_backend_available() {
 #else
     return false;
 #endif
+}
+
+// macOS global menu bar surface for tests and the loader. The wire format
+// and file locations live in common/macos_menu_bar.hpp / common/paths.hpp.
+bool darwin_publish_macos_menu_bar() { return macos_menu_publish(); }
+void darwin_unpublish_macos_menu_bar() { macos_menu_unpublish(); }
+bool darwin_dispatch_macos_menu_action(const std::string& path) {
+    return macos_menu_dispatch(path);
+}
+std::string darwin_serialize_main_menu() { return macos_menu_serialize_main(); }
+bool darwin_macos_menu_bar_global() { return macos_menu_global_mode(); }
+bool darwin_publish_macos_status_menus() { return macos_menu_publish_status(); }
+void darwin_unpublish_macos_status_menus() { macos_menu_unpublish_status(); }
+bool darwin_dispatch_macos_status_menu_action(int status_index, const std::string& path) {
+    return macos_menu_dispatch_status(status_index, path);
+}
+bool darwin_dispatch_macos_popup_menu_action(const std::string& path) {
+    return macos_menu_dispatch_popup(path);
+}
+std::string darwin_serialize_popup_menu() { return macos_menu_serialize_popup(); }
+std::string darwin_serialize_status_menus() { return macos_menu_serialize_status(); }
+void darwin_register_status_item(void* item, void* menu, const std::string& title) {
+    macos_menu_register_status(reinterpret_cast<ObjcId>(item),
+                               reinterpret_cast<ObjcId>(menu), title);
 }
 
 void init_appkit(int argc, char** argv) {
@@ -2001,6 +4280,8 @@ void init_appkit(int argc, char** argv) {
     finn_class_addMethod(g_cls_nsapp, finn_sel_registerName("setActivationPolicy:"), to_imp(&nsapp_setActivationPolicy));
     finn_class_addMethod(g_cls_nsapp, finn_sel_registerName("setAppearance:"), to_imp(&nsapp_setAppearance));
     finn_class_addMethod(g_cls_nsapp, finn_sel_registerName("activateIgnoringOtherApps:"), to_imp(&nsapp_activateIgnoringOtherApps));
+    finn_class_addMethod(g_cls_nsapp, finn_sel_registerName("unhideWithoutActivation"),
+                         to_imp(&nsapp_unhide_without_activation));
     finn_class_addMethod(g_cls_nsapp, finn_sel_registerName("setMainMenu:"), to_imp(&nsapp_setMainMenu));
     finn_class_addMethod(g_cls_nsapp, finn_sel_registerName("mainMenu"), to_imp(&nsapp_mainMenu));
     finn_class_addMethod(g_cls_nsapp, finn_sel_registerName("run"), to_imp(&nsapp_run));
@@ -2012,6 +4293,70 @@ void init_appkit(int argc, char** argv) {
     g_cls_nsview->cpp_destructor = &nsview_dtor;
     finn_class_addMethod(g_cls_nsview, finn_sel_registerName("initWithFrame:"), to_imp(&nsview_initWithFrame));
     finn_class_addMethod(g_cls_nsview, finn_sel_registerName("addSubview:"), to_imp(&nsview_addSubview));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("addTrackingArea:"),
+                         to_imp(&nsview_addTrackingArea));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("topAnchor"), to_imp(&nsview_topAnchor));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("leftAnchor"), to_imp(&nsview_leftAnchor));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("bottomAnchor"), to_imp(&nsview_bottomAnchor));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("rightAnchor"), to_imp(&nsview_rightAnchor));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("leadingAnchor"), to_imp(&nsview_leadingAnchor));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("trailingAnchor"), to_imp(&nsview_trailingAnchor));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("widthAnchor"), to_imp(&nsview_widthAnchor));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("heightAnchor"), to_imp(&nsview_heightAnchor));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("centerXAnchor"), to_imp(&nsview_centerXAnchor));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("centerYAnchor"), to_imp(&nsview_centerYAnchor));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("setTranslatesAutoresizingMaskIntoConstraints:"),
+                         to_imp(&nsview_setTranslatesAutoresizingMaskIntoConstraints));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("translatesAutoresizingMaskIntoConstraints"),
+                         to_imp(&nsview_translatesAutoresizingMaskIntoConstraints));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("setNeedsDisplay:"),
+                         to_imp(&nsview_setNeedsDisplay));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("setNeedsDisplayInRect:"),
+                         to_imp(&nsview_setNeedsDisplayInRect));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("convertPoint:fromView:"),
+                         to_imp(&nsview_convertPointFromView));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("convertPoint:toView:"),
+                         to_imp(&nsview_convertPointToView));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("bounds"),
+                         to_imp(&nsview_bounds));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("window"),
+                         to_imp(&nsview_window));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("setNeedsLayout:"),
+                         to_imp(&nsview_setNeedsLayout));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("needsLayout"),
+                         to_imp(&nsview_needsLayout));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("layoutSubtreeIfNeeded"),
+                         to_imp(&nsview_layoutSubtreeIfNeeded));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("close"),
+                         to_imp(&nsview_close));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("setAutoresizingMask:"),
+                         to_imp(&nsview_setAutoresizingMask));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("autoresizingMask"),
+                         to_imp(&nsview_autoresizingMask));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("trackingAreas"),
+                         to_imp(&nsview_trackingAreas));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("safeAreaLayoutGuide"),
+                         to_imp(&nsview_safeAreaLayoutGuide));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("setToolTip:"),
+                         to_imp(&nsview_setToolTip));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("toolTip"),
+                         to_imp(&nsview_toolTip));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("setAccessibilityLabel:"),
+                         to_imp(&nsview_setAccessibilityLabel));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("accessibilityLabel"),
+                         to_imp(&nsview_accessibilityLabel));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("setAccessibilityHelp:"),
+                         to_imp(&nsview_setAccessibilityHelp));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("accessibilityHelp"),
+                         to_imp(&nsview_accessibilityHelp));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("setMenu:"),
+                         to_imp(&nsview_setMenu));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("menu"),
+                         to_imp(&nsview_menu));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("addConstraints:"),
+                         to_imp(&nsview_addConstraints));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("constraints"),
+                         to_imp(&nsview_constraints));
     finn_class_addMethod(g_cls_nsview, finn_sel_registerName("setFrame:"), to_imp(&nsview_setFrame));
     finn_class_addMethod(g_cls_nsview, finn_sel_registerName("frame"), to_imp(&nsview_frame));
     finn_class_addMethod(g_cls_nsview, finn_sel_registerName("setHidden:"), to_imp(&nsview_setHidden));
@@ -2040,6 +4385,40 @@ void init_appkit(int argc, char** argv) {
     finn_class_addMethod(g_cls_nsbutton, finn_sel_registerName("initWithFrame:"), to_imp(&nsbutton_initWithFrame));
     finn_class_addMethod(g_cls_nsbutton, finn_sel_registerName("setTitle:"), to_imp(&nsbutton_setTitle));
     finn_class_addMethod(g_cls_nsbutton, finn_sel_registerName("title"), to_imp(&nsbutton_title));
+    finn_class_addMethod(g_cls_nsbutton, finn_sel_registerName("setImage:"), to_imp(&nsbutton_setImage));
+    finn_class_addMethod(g_cls_nsbutton, finn_sel_registerName("image"), to_imp(&nsbutton_image));
+    finn_class_addMethod(g_cls_nsbutton, finn_sel_registerName("setAlternateImage:"),
+                         to_imp(&nsbutton_setAlternateImage));
+    finn_class_addMethod(g_cls_nsbutton, finn_sel_registerName("alternateImage"),
+                         to_imp(&nsbutton_alternateImage));
+    finn_class_addMethod(g_cls_nsbutton, finn_sel_registerName("setKeyEquivalent:"),
+                         to_imp(&nsbutton_setKeyEquivalent));
+    finn_class_addMethod(g_cls_nsbutton, finn_sel_registerName("keyEquivalent"),
+                         to_imp(&nsbutton_keyEquivalent));
+    finn_class_addMethod(g_cls_nsbutton, finn_sel_registerName("setKeyEquivalentModifierMask:"),
+                         to_imp(&nsbutton_setKeyEquivalentModifierMask));
+    finn_class_addMethod(g_cls_nsbutton, finn_sel_registerName("keyEquivalentModifierMask"),
+                         to_imp(&nsbutton_keyEquivalentModifierMask));
+    finn_class_addMethod(g_cls_nsbutton, finn_sel_registerName("setContentTintColor:"),
+                         to_imp(&nsbutton_setContentTintColor));
+    finn_class_addMethod(g_cls_nsbutton, finn_sel_registerName("contentTintColor"),
+                         to_imp(&nsbutton_contentTintColor));
+    finn_class_addMethod(g_cls_nsbutton, finn_sel_registerName("cell"),
+                         to_imp(&nsbutton_cell));
+    finn_class_addMethod(g_cls_nsbutton, finn_sel_registerName("sendActionOn:"),
+                         to_imp(&nsbutton_sendActionOn));
+    finn_class_addMethod(g_cls_nsbutton, finn_sel_registerName("setImagePosition:"),
+                         to_imp(&nsbutton_setImagePosition));
+    finn_class_addMethod(g_cls_nsbutton, finn_sel_registerName("imagePosition"),
+                         to_imp(&nsbutton_imagePosition));
+    finn_class_addMethod(g_cls_nsbutton, finn_sel_registerName("setAccessibilityTitle:"),
+                         to_imp(&nsbutton_setAccessibilityTitle));
+    finn_class_addMethod(g_cls_nsbutton, finn_sel_registerName("accessibilityTitle"),
+                         to_imp(&nsbutton_accessibilityTitle));
+    finn_class_addMethod(g_cls_nsbutton, finn_sel_registerName("setAttributedTitle:"),
+                         to_imp(&nsbutton_setAttributedTitle));
+    finn_class_addMethod(g_cls_nsbutton, finn_sel_registerName("attributedTitle"),
+                         to_imp(&nsbutton_attributedTitle));
     finn_class_addMethod(g_cls_nsbutton, finn_sel_registerName("setButtonType:"), to_imp(&nsbutton_setButtonType));
     finn_class_addMethod(g_cls_nsbutton, finn_sel_registerName("buttonType"), to_imp(&nsbutton_buttonType));
     finn_class_addMethod(g_cls_nsbutton, finn_sel_registerName("setState:"), to_imp(&nsbutton_setState));
@@ -2080,6 +4459,10 @@ void init_appkit(int argc, char** argv) {
     finn_class_addMethod(g_cls_nsscrollview, finn_sel_registerName("setHasVerticalScroller:"), to_imp(&nsscrollview_setHasVScroller));
     finn_class_addMethod(g_cls_nsscrollview, finn_sel_registerName("hasVerticalScroller"), to_imp(&nsscrollview_hasVScroller));
     finn_class_addMethod(g_cls_nsscrollview, finn_sel_registerName("setHasHorizontalScroller:"), to_imp(&nsscrollview_setHasHScroller));
+    finn_class_addMethod(g_cls_nsscrollview, finn_sel_registerName("setDrawsBackground:"),
+                         to_imp(&nsview_setDrawsBackground));
+    finn_class_addMethod(g_cls_nsscrollview, finn_sel_registerName("drawsBackground"),
+                         to_imp(&nsview_drawsBackground));
     finn_objc_registerClassPair(g_cls_nsscrollview);
 
     // NSSlider
@@ -2133,7 +4516,499 @@ void init_appkit(int argc, char** argv) {
     finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("isVisible"), to_imp(&nswindow_isVisible));
     finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("center"), to_imp(&nswindow_center));
     finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("close"), to_imp(&nswindow_close));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("frame"), to_imp(&nswindow_frame));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("screen"), to_imp(&nswindow_screen));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("occlusionState"),
+                         to_imp(&nswindow_occlusionState));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("setFrameTopLeftPoint:"),
+                         to_imp(&nswindow_setFrameTopLeftPoint));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("convertRectFromScreen:"),
+                         to_imp(&nswindow_convertRectFromScreen));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("convertRectToScreen:"),
+                         to_imp(&nswindow_convertRectToScreen));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("invalidateShadow"),
+                         to_imp(&nswindow_invalidateShadow));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("makeFirstResponder:"),
+                         to_imp(&nswindow_makeFirstResponder));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("firstResponder"),
+                         to_imp(&nswindow_firstResponder));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("setLevel:"), to_imp(&nswindow_setLevel));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("level"), to_imp(&nswindow_level));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("setCollectionBehavior:"),
+                         to_imp(&nswindow_setCollectionBehavior));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("collectionBehavior"),
+                         to_imp(&nswindow_collectionBehavior));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("setAnimationBehavior:"),
+                         to_imp(&nswindow_setAnimationBehavior));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("animationBehavior"),
+                         to_imp(&nswindow_animationBehavior));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("setOpaque:"),
+                         to_imp(&nswindow_setOpaque));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("isOpaque"),
+                         to_imp(&nswindow_isOpaque));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("setMovableByWindowBackground:"),
+                         to_imp(&nswindow_setMovableByWindowBackground));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("isMovableByWindowBackground"),
+                         to_imp(&nswindow_isMovableByWindowBackground));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("setBackgroundColor:"),
+                         to_imp(&nswindow_setBackgroundColor));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("backgroundColor"),
+                         to_imp(&nswindow_backgroundColor));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("setHasShadow:"),
+                         to_imp(&nswindow_setHasShadow));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("hasShadow"),
+                         to_imp(&nswindow_hasShadow));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("setIgnoresMouseEvents:"),
+                         to_imp(&nswindow_setIgnoresMouseEvents));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("ignoresMouseEvents"),
+                         to_imp(&nswindow_ignoresMouseEvents));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("setReleasedWhenClosed:"),
+                         to_imp(&nswindow_setReleasedWhenClosed));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("releasedWhenClosed"),
+                         to_imp(&nswindow_releasedWhenClosed));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("isReleasedWhenClosed"),
+                         to_imp(&nswindow_releasedWhenClosed));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("setAccessibilityElement:"),
+                         to_imp(&nswindow_setAccessibilityElement));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("accessibilityElement"),
+                         to_imp(&nswindow_accessibilityElement));
     finn_objc_registerClassPair(g_cls_nswindow);
+
+    // NSWindowController
+    if (!finn_objc_getClass("NSWindowController")) {
+        g_cls_nswindowcontroller = finn_objc_allocateClassPair(
+            nsobj, "NSWindowController", sizeof(NSWindowControllerObj));
+        g_cls_nswindowcontroller->cpp_destructor = &nswindowcontroller_dtor;
+        finn_class_addMethod(g_cls_nswindowcontroller, finn_sel_registerName("init"),
+                             to_imp(&nswindowcontroller_init));
+        finn_class_addMethod(g_cls_nswindowcontroller, finn_sel_registerName("initWithWindow:"),
+                             to_imp(&nswindowcontroller_initWithWindow));
+        finn_class_addMethod(g_cls_nswindowcontroller, finn_sel_registerName("window"),
+                             to_imp(&nswindowcontroller_window));
+        finn_class_addMethod(g_cls_nswindowcontroller, finn_sel_registerName("setWindow:"),
+                             to_imp(&nswindowcontroller_setWindow));
+        finn_objc_registerClassPair(g_cls_nswindowcontroller);
+    } else {
+        g_cls_nswindowcontroller = finn_objc_getClass("NSWindowController");
+    }
+
+    // NSViewController (created here so the class carries the lazy-load
+    // methods before any guest subclass is realized against it)
+    if (!finn_objc_getClass("NSViewController")) {
+        g_cls_nsviewcontroller = finn_objc_allocateClassPair(
+            nsobj, "NSViewController", sizeof(NSViewControllerObj));
+        g_cls_nsviewcontroller->cpp_destructor = &nsviewcontroller_dtor;
+        finn_class_addMethod(g_cls_nsviewcontroller, finn_sel_registerName("init"),
+                             to_imp(&nsviewcontroller_init));
+        finn_class_addMethod(g_cls_nsviewcontroller, finn_sel_registerName("loadView"),
+                             to_imp(&nsviewcontroller_loadView));
+        finn_class_addMethod(g_cls_nsviewcontroller, finn_sel_registerName("view"),
+                             to_imp(&nsviewcontroller_view));
+        finn_class_addMethod(g_cls_nsviewcontroller, finn_sel_registerName("setView:"),
+                             to_imp(&nsviewcontroller_setView));
+        finn_class_addMethod(g_cls_nsviewcontroller, finn_sel_registerName("viewDidLoad"),
+                             to_imp(&nsviewcontroller_viewDidLoad));
+        finn_class_addMethod(g_cls_nsviewcontroller,
+                             finn_sel_registerName("representedObject"),
+                             to_imp(&nsviewcontroller_representedObject));
+        finn_class_addMethod(g_cls_nsviewcontroller,
+                             finn_sel_registerName("setRepresentedObject:"),
+                             to_imp(&nsviewcontroller_setRepresentedObject));
+        finn_class_addMethod(g_cls_nsviewcontroller, finn_sel_registerName("setIdentifier:"),
+                             to_imp(&nsviewcontroller_setIdentifier));
+        finn_class_addMethod(g_cls_nsviewcontroller, finn_sel_registerName("identifier"),
+                             to_imp(&nsviewcontroller_identifier));
+        finn_objc_registerClassPair(g_cls_nsviewcontroller);
+    } else {
+        g_cls_nsviewcontroller = finn_objc_getClass("NSViewController");
+    }
+
+    // NSLayoutConstraint / NSLayoutGuide (recorded layout objects)
+    if (!finn_objc_getClass("NSLayoutConstraint")) {
+        g_cls_nslayoutconstraint = finn_objc_allocateClassPair(
+            nsobj, "NSLayoutConstraint", sizeof(NSLayoutConstraintObj));
+        g_cls_nslayoutconstraint->cpp_destructor = &nslayoutconstraint_dtor;
+        finn_class_addClassMethod(
+            g_cls_nslayoutconstraint,
+            finn_sel_registerName("constraintWithItem:attribute:relatedBy:toItem:attribute:multiplier:constant:"),
+            to_imp(&nslayoutconstraint_constraintWithItem));
+        finn_class_addClassMethod(g_cls_nslayoutconstraint,
+                                  finn_sel_registerName("activateConstraints:"),
+                                  to_imp(&nslayoutconstraint_activateConstraints));
+        finn_class_addClassMethod(g_cls_nslayoutconstraint,
+                                  finn_sel_registerName("deactivateConstraints:"),
+                                  to_imp(&nslayoutconstraint_deactivateConstraints));
+        finn_class_addClassMethod(
+            g_cls_nslayoutconstraint,
+            finn_sel_registerName("constraintsWithVisualFormat:options:metrics:views:"),
+            to_imp(&nslayoutconstraint_constraintsWithVisualFormat));
+        finn_class_addMethod(g_cls_nslayoutconstraint, finn_sel_registerName("firstItem"),
+                             to_imp(&nslayoutconstraint_firstItem));
+        finn_class_addMethod(g_cls_nslayoutconstraint, finn_sel_registerName("firstAttribute"),
+                             to_imp(&nslayoutconstraint_firstAttribute));
+        finn_class_addMethod(g_cls_nslayoutconstraint, finn_sel_registerName("relation"),
+                             to_imp(&nslayoutconstraint_relation));
+        finn_class_addMethod(g_cls_nslayoutconstraint, finn_sel_registerName("secondItem"),
+                             to_imp(&nslayoutconstraint_secondItem));
+        finn_class_addMethod(g_cls_nslayoutconstraint, finn_sel_registerName("secondAttribute"),
+                             to_imp(&nslayoutconstraint_secondAttribute));
+        finn_class_addMethod(g_cls_nslayoutconstraint, finn_sel_registerName("multiplier"),
+                             to_imp(&nslayoutconstraint_multiplier));
+        finn_class_addMethod(g_cls_nslayoutconstraint, finn_sel_registerName("constant"),
+                             to_imp(&nslayoutconstraint_constant));
+        finn_class_addMethod(g_cls_nslayoutconstraint, finn_sel_registerName("isActive"),
+                             to_imp(&nslayoutconstraint_isActive));
+        finn_class_addMethod(g_cls_nslayoutconstraint, finn_sel_registerName("setActive:"),
+                             to_imp(&nslayoutconstraint_setActive));
+        finn_objc_registerClassPair(g_cls_nslayoutconstraint);
+    } else {
+        g_cls_nslayoutconstraint = finn_objc_getClass("NSLayoutConstraint");
+    }
+    if (!finn_objc_getClass("NSLayoutGuide")) {
+        g_cls_nslayoutguide = finn_objc_allocateClassPair(
+            nsobj, "NSLayoutGuide", sizeof(NSLayoutGuideObj));
+        g_cls_nslayoutguide->cpp_destructor = &nslayoutguide_dtor;
+        finn_class_addMethod(g_cls_nslayoutguide, finn_sel_registerName("owningView"),
+                             to_imp(&nslayoutguide_owningView));
+        finn_class_addMethod(g_cls_nslayoutguide, finn_sel_registerName("layoutFrame"),
+                             to_imp(&nslayoutguide_layoutFrame));
+        finn_class_addMethod(g_cls_nslayoutguide, finn_sel_registerName("topAnchor"), to_imp(&nsview_topAnchor));
+        finn_class_addMethod(g_cls_nslayoutguide, finn_sel_registerName("leftAnchor"), to_imp(&nsview_leftAnchor));
+        finn_class_addMethod(g_cls_nslayoutguide, finn_sel_registerName("bottomAnchor"), to_imp(&nsview_bottomAnchor));
+        finn_class_addMethod(g_cls_nslayoutguide, finn_sel_registerName("rightAnchor"), to_imp(&nsview_rightAnchor));
+        finn_class_addMethod(g_cls_nslayoutguide, finn_sel_registerName("leadingAnchor"), to_imp(&nsview_leadingAnchor));
+        finn_class_addMethod(g_cls_nslayoutguide, finn_sel_registerName("trailingAnchor"), to_imp(&nsview_trailingAnchor));
+        finn_class_addMethod(g_cls_nslayoutguide, finn_sel_registerName("widthAnchor"), to_imp(&nsview_widthAnchor));
+        finn_class_addMethod(g_cls_nslayoutguide, finn_sel_registerName("heightAnchor"), to_imp(&nsview_heightAnchor));
+        finn_class_addMethod(g_cls_nslayoutguide, finn_sel_registerName("centerXAnchor"), to_imp(&nsview_centerXAnchor));
+        finn_class_addMethod(g_cls_nslayoutguide, finn_sel_registerName("centerYAnchor"), to_imp(&nsview_centerYAnchor));
+        finn_objc_registerClassPair(g_cls_nslayoutguide);
+    } else {
+        g_cls_nslayoutguide = finn_objc_getClass("NSLayoutGuide");
+    }
+
+    // NSTableColumn / NSTableView (column storage; no table renderer yet)
+    {
+        ObjcClass* table_column = finn_objc_getClass("NSTableColumn");
+        if (!table_column) {
+            table_column = finn_objc_allocateClassPair(nsobj, "NSTableColumn",
+                                                      sizeof(NSTableColumnObj));
+            table_column->cpp_destructor = &nstablecolumn_dtor;
+            finn_class_addMethod(table_column, finn_sel_registerName("init"),
+                                 to_imp(&nstablecolumn_init));
+            finn_class_addMethod(table_column, finn_sel_registerName("initWithIdentifier:"),
+                                 to_imp(&nstablecolumn_initWithIdentifier));
+            finn_class_addMethod(table_column, finn_sel_registerName("setIdentifier:"),
+                                 to_imp(&nstablecolumn_setIdentifier));
+            finn_class_addMethod(table_column, finn_sel_registerName("identifier"),
+                                 to_imp(&nstablecolumn_identifier));
+            finn_class_addMethod(table_column, finn_sel_registerName("setTitle:"),
+                                 to_imp(&nstablecolumn_setTitle));
+            finn_class_addMethod(table_column, finn_sel_registerName("title"),
+                                 to_imp(&nstablecolumn_title));
+            finn_class_addMethod(table_column, finn_sel_registerName("setWidth:"),
+                                 to_imp(&nstablecolumn_setWidth));
+            finn_class_addMethod(table_column, finn_sel_registerName("width"),
+                                 to_imp(&nstablecolumn_width));
+            finn_objc_registerClassPair(table_column);
+        }
+        ObjcClass* table_view = finn_objc_getClass("NSTableView");
+        if (!table_view) {
+            ObjcClass* super_cls = finn_objc_getClass("NSControl");
+            if (!super_cls) super_cls = nsobj;
+            table_view = finn_objc_allocateClassPair(super_cls, "NSTableView",
+                                                    sizeof(NSTableViewObj));
+            table_view->cpp_destructor = &nstableview_dtor;
+            finn_class_addMethod(table_view, finn_sel_registerName("addTableColumn:"),
+                                 to_imp(&nstableview_addTableColumn));
+            finn_class_addMethod(table_view, finn_sel_registerName("removeTableColumn:"),
+                                 to_imp(&nstableview_removeTableColumn));
+            finn_class_addMethod(table_view, finn_sel_registerName("tableColumns"),
+                                 to_imp(&nstableview_tableColumns));
+            finn_class_addMethod(table_view, finn_sel_registerName("numberOfColumns"),
+                                 to_imp(&nstableview_numberOfColumns));
+            finn_class_addMethod(table_view, finn_sel_registerName("setDelegate:"),
+                                 to_imp(&nstableview_setDelegate));
+            finn_class_addMethod(table_view, finn_sel_registerName("delegate"),
+                                 to_imp(&nstableview_delegate));
+            finn_class_addMethod(table_view, finn_sel_registerName("setDataSource:"),
+                                 to_imp(&nstableview_setDataSource));
+            finn_class_addMethod(table_view, finn_sel_registerName("dataSource"),
+                                 to_imp(&nstableview_dataSource));
+            finn_objc_registerClassPair(table_view);
+        }
+        if (table_view) {
+            finn_class_addMethod(table_view, finn_sel_registerName("numberOfRows"),
+                                 to_imp(&nstableview_numberOfRows));
+            finn_class_addMethod(table_view, finn_sel_registerName("reloadData"),
+                                 to_imp(&nstableview_reloadData));
+            finn_class_addMethod(table_view, finn_sel_registerName("scrollRowToVisible:"),
+                                 to_imp(&nstableview_scrollRowToVisible));
+            finn_class_addMethod(table_view, finn_sel_registerName("setAllowsColumnResizing:"),
+                                 to_imp(&nstableview_setAllowsColumnResizing));
+            finn_class_addMethod(table_view, finn_sel_registerName("allowsColumnResizing"),
+                                 to_imp(&nstableview_allowsColumnResizing));
+            finn_class_addMethod(table_view, finn_sel_registerName("setDoubleAction:"),
+                                 to_imp(&nstableview_setDoubleAction));
+            finn_class_addMethod(table_view, finn_sel_registerName("doubleAction"),
+                                 to_imp(&nstableview_doubleAction));
+            finn_class_addMethod(table_view, finn_sel_registerName("setBackgroundColor:"),
+                                 to_imp(&nstableview_setBackgroundColor));
+            finn_class_addMethod(table_view, finn_sel_registerName("backgroundColor"),
+                                 to_imp(&nstableview_backgroundColor));
+            finn_class_addMethod(table_view, finn_sel_registerName("setFloatsGroupRows:"),
+                                 to_imp(&nstableview_setFloatsGroupRows));
+            finn_class_addMethod(table_view, finn_sel_registerName("floatsGroupRows"),
+                                 to_imp(&nstableview_floatsGroupRows));
+            finn_class_addMethod(table_view, finn_sel_registerName("setHeaderView:"),
+                                 to_imp(&nstableview_setHeaderView));
+            finn_class_addMethod(table_view, finn_sel_registerName("headerView"),
+                                 to_imp(&nstableview_headerView));
+            finn_class_addMethod(table_view, finn_sel_registerName("setIntercellSpacing:"),
+                                 to_imp(&nstableview_setIntercellSpacing));
+            finn_class_addMethod(table_view, finn_sel_registerName("intercellSpacing"),
+                                 to_imp(&nstableview_intercellSpacing));
+            finn_class_addMethod(table_view, finn_sel_registerName("setRefusesFirstResponder:"),
+                                 to_imp(&nstableview_setRefusesFirstResponder));
+            finn_class_addMethod(table_view, finn_sel_registerName("refusesFirstResponder"),
+                                 to_imp(&nstableview_refusesFirstResponder));
+            finn_class_addMethod(table_view, finn_sel_registerName("setStyle:"),
+                                 to_imp(&nstableview_setStyle));
+            finn_class_addMethod(table_view, finn_sel_registerName("style"),
+                                 to_imp(&nstableview_style));
+        }
+    }
+
+    {
+        ObjcClass* bezier = finn_objc_getClass("NSBezierPath");
+        if (!bezier) {
+            bezier = finn_objc_allocateClassPair(nsobj, "NSBezierPath",
+                                                sizeof(NSBezierPathObj));
+            finn_objc_registerClassPair(bezier);
+        }
+        g_cls_nsbezierpath = bezier;
+        if (bezier) {
+            finn_class_addClassMethod(
+                bezier, finn_sel_registerName("bezierPathWithRoundedRect:xRadius:yRadius:"),
+                to_imp(&nsbezierpath_roundedRect));
+            finn_class_addClassMethod(bezier, finn_sel_registerName("bezierPath"),
+                                      to_imp(&nsbezierpath_empty));
+            finn_class_addClassMethod(bezier, finn_sel_registerName("bezierPathWithRect:"),
+                                      to_imp(&nsbezierpath_with_rect));
+            finn_class_addClassMethod(bezier, finn_sel_registerName("bezierPathWithOvalInRect:"),
+                                      to_imp(&nsbezierpath_with_rect));
+            finn_class_addMethod(bezier, finn_sel_registerName("bounds"),
+                                 to_imp(&nsbezierpath_bounds));
+            finn_class_addMethod(bezier, finn_sel_registerName("fill"),
+                                 to_imp(&nsbezierpath_fill));
+            finn_class_addMethod(bezier, finn_sel_registerName("stroke"),
+                                 to_imp(&nsbezierpath_stroke));
+            finn_class_addMethod(bezier, finn_sel_registerName("CGPath"),
+                                 to_imp(&nsbezierpath_cgpath));
+        }
+    }
+    {
+        ObjcClass* transaction = finn_objc_getClass("CATransaction");
+        if (!transaction) {
+            transaction = finn_objc_allocateClassPair(nsobj, "CATransaction", 0);
+            finn_objc_registerClassPair(transaction);
+        }
+        if (transaction) {
+            finn_class_addClassMethod(transaction, finn_sel_registerName("begin"),
+                                      to_imp(&catransaction_begin));
+            finn_class_addClassMethod(transaction, finn_sel_registerName("commit"),
+                                      to_imp(&catransaction_commit));
+            finn_class_addClassMethod(transaction, finn_sel_registerName("setDisableActions:"),
+                                      to_imp(&catransaction_set_disable_actions));
+            finn_class_addClassMethod(transaction, finn_sel_registerName("disableActions"),
+                                      to_imp(&catransaction_disable_actions));
+            finn_class_addClassMethod(transaction, finn_sel_registerName("setAnimationDuration:"),
+                                      to_imp(&catransaction_set_animation_duration));
+            finn_class_addClassMethod(transaction, finn_sel_registerName("animationDuration"),
+                                      to_imp(&catransaction_animation_duration));
+        }
+    }
+    {
+        ObjcClass* screen = finn_objc_getClass("NSScreen");
+        if (!screen) {
+            screen = finn_objc_allocateClassPair(nsobj, "NSScreen", sizeof(NSScreenObj));
+            finn_objc_registerClassPair(screen);
+        }
+        g_cls_nsscreen = screen;
+        if (screen) {
+            finn_class_addClassMethod(screen, finn_sel_registerName("mainScreen"),
+                                      to_imp(&nsscreen_mainScreen));
+            finn_class_addClassMethod(screen, finn_sel_registerName("screens"),
+                                      to_imp(&nsscreen_screens));
+            finn_class_addMethod(screen, finn_sel_registerName("frame"),
+                                 to_imp(&nsscreen_frame));
+            finn_class_addMethod(screen, finn_sel_registerName("visibleFrame"),
+                                 to_imp(&nsscreen_visibleFrame));
+            finn_class_addMethod(screen, finn_sel_registerName("backingScaleFactor"),
+                                 to_imp(&nsscreen_backingScaleFactor));
+        }
+    }
+    {
+        ObjcClass* para = finn_objc_getClass("NSParagraphStyle");
+        if (!para) {
+            para = finn_objc_allocateClassPair(nsobj, "NSParagraphStyle",
+                                               sizeof(NSParagraphStyleObj));
+            finn_objc_registerClassPair(para);
+        }
+        auto add_getters = [](ObjcClass* cls) {
+            finn_class_addMethod(cls, finn_sel_registerName("alignment"),
+                                 to_imp(&nsparastyle_alignment));
+            finn_class_addMethod(cls, finn_sel_registerName("lineSpacing"),
+                                 to_imp(&nsparastyle_lineSpacing));
+            finn_class_addMethod(cls, finn_sel_registerName("paragraphSpacing"),
+                                 to_imp(&nsparastyle_paragraphSpacing));
+            finn_class_addMethod(cls, finn_sel_registerName("headIndent"),
+                                 to_imp(&nsparastyle_headIndent));
+            finn_class_addMethod(cls, finn_sel_registerName("firstLineHeadIndent"),
+                                 to_imp(&nsparastyle_firstLineHeadIndent));
+            finn_class_addMethod(cls, finn_sel_registerName("tailIndent"),
+                                 to_imp(&nsparastyle_tailIndent));
+            finn_class_addMethod(cls, finn_sel_registerName("minimumLineHeight"),
+                                 to_imp(&nsparastyle_minimumLineHeight));
+            finn_class_addMethod(cls, finn_sel_registerName("maximumLineHeight"),
+                                 to_imp(&nsparastyle_maximumLineHeight));
+        };
+        if (para) add_getters(para);
+        ObjcClass* mutable_para = finn_objc_getClass("NSMutableParagraphStyle");
+        if (!mutable_para && para) {
+            mutable_para = finn_objc_allocateClassPair(para, "NSMutableParagraphStyle", 0);
+            finn_objc_registerClassPair(mutable_para);
+        }
+        if (mutable_para) {
+            add_getters(mutable_para);
+            finn_class_addMethod(mutable_para, finn_sel_registerName("setAlignment:"),
+                                 to_imp(&nsparastyle_setAlignment));
+            finn_class_addMethod(mutable_para, finn_sel_registerName("setLineSpacing:"),
+                                 to_imp(&nsparastyle_setLineSpacing));
+            finn_class_addMethod(mutable_para, finn_sel_registerName("setParagraphSpacing:"),
+                                 to_imp(&nsparastyle_setParagraphSpacing));
+            finn_class_addMethod(mutable_para, finn_sel_registerName("setHeadIndent:"),
+                                 to_imp(&nsparastyle_setHeadIndent));
+            finn_class_addMethod(mutable_para, finn_sel_registerName("setFirstLineHeadIndent:"),
+                                 to_imp(&nsparastyle_setFirstLineHeadIndent));
+            finn_class_addMethod(mutable_para, finn_sel_registerName("setTailIndent:"),
+                                 to_imp(&nsparastyle_setTailIndent));
+            finn_class_addMethod(mutable_para, finn_sel_registerName("setMinimumLineHeight:"),
+                                 to_imp(&nsparastyle_setMinimumLineHeight));
+            finn_class_addMethod(mutable_para, finn_sel_registerName("setMaximumLineHeight:"),
+                                 to_imp(&nsparastyle_setMaximumLineHeight));
+        }
+    }
+    {
+        ObjcClass* graphics_ctx = finn_objc_getClass("NSGraphicsContext");
+        if (!graphics_ctx) {
+            graphics_ctx = finn_objc_allocateClassPair(nsobj, "NSGraphicsContext", 0);
+            finn_objc_registerClassPair(graphics_ctx);
+        }
+        if (graphics_ctx) {
+            finn_class_addClassMethod(graphics_ctx, finn_sel_registerName("currentContext"),
+                                      to_imp(&nsgraphicscontext_currentContext));
+            finn_class_addClassMethod(graphics_ctx, finn_sel_registerName("saveGraphicsState"),
+                                      to_imp(&nsgraphicscontext_saveRestoreNoop));
+            finn_class_addClassMethod(graphics_ctx, finn_sel_registerName("restoreGraphicsState"),
+                                      to_imp(&nsgraphicscontext_saveRestoreNoop));
+        }
+    }
+
+    // NSLayoutAnchor + EKEventStore
+    if (!finn_objc_getClass("NSLayoutAnchor")) {
+        g_cls_nslayoutanchor = finn_objc_allocateClassPair(
+            nsobj, "NSLayoutAnchor", sizeof(NSLayoutAnchorObj));
+        g_cls_nslayoutanchor->cpp_destructor = &nslayoutanchor_dtor;
+        finn_class_addMethod(g_cls_nslayoutanchor,
+                             finn_sel_registerName("constraintEqualToAnchor:"),
+                             to_imp(&nslayoutanchor_constraintEqual));
+        finn_class_addMethod(g_cls_nslayoutanchor,
+                             finn_sel_registerName("constraintEqualToAnchor:constant:"),
+                             to_imp(&nslayoutanchor_constraintEqualConstant));
+        finn_class_addMethod(g_cls_nslayoutanchor,
+                             finn_sel_registerName("constraintLessThanOrEqualToAnchor:constant:"),
+                             to_imp(&nslayoutanchor_constraintLess));
+        finn_class_addMethod(g_cls_nslayoutanchor,
+                             finn_sel_registerName("constraintGreaterThanOrEqualToAnchor:constant:"),
+                             to_imp(&nslayoutanchor_constraintGreater));
+        finn_objc_registerClassPair(g_cls_nslayoutanchor);
+    } else {
+        g_cls_nslayoutanchor = finn_objc_getClass("NSLayoutAnchor");
+    }
+    {
+        ObjcClass* ek_store = finn_objc_getClass("EKEventStore");
+        if (!ek_store) {
+            ek_store = finn_objc_allocateClassPair(nsobj, "EKEventStore", 0);
+            finn_objc_registerClassPair(ek_store);
+        }
+        if (ek_store) {
+            finn_class_addMethod(ek_store, finn_sel_registerName("init"),
+                                 to_imp(&ek_store_init));
+            finn_class_addMethod(ek_store,
+                                 finn_sel_registerName("requestFullAccessToEventsWithCompletion:"),
+                                 to_imp(&ek_requestFullAccess));
+            finn_class_addMethod(ek_store,
+                                 finn_sel_registerName("requestAccessToEntityType:completion:"),
+                                 to_imp(&ek_requestAccess));
+            finn_class_addMethod(ek_store, finn_sel_registerName("calendars"),
+                                 to_imp(&ek_calendars));
+            finn_class_addMethod(ek_store, finn_sel_registerName("eventsMatchingPredicate:"),
+                                 to_imp(&ek_eventsMatchingPredicate));
+            finn_class_addMethod(ek_store, finn_sel_registerName("eventWithIdentifier:"),
+                                 to_imp(&ek_eventWithIdentifier));
+            finn_class_addMethod(ek_store, finn_sel_registerName("reset"),
+                                 to_imp(&ek_store_reset));
+            finn_class_addMethod(ek_store, finn_sel_registerName("calendarsForEntityType:"),
+                                 to_imp(&ek_calendars_for_entity_type));
+            finn_class_addMethod(ek_store,
+                                 finn_sel_registerName("predicateForEventsWithStartDate:endDate:calendars:"),
+                                 to_imp(&ek_predicate_for_events));
+            if (!finn_objc_getClass("NSPredicate")) {
+                g_cls_nspredicate = finn_objc_allocateClassPair(nsobj, "NSPredicate",
+                                                               sizeof(EKPredicateObj));
+                g_cls_nspredicate->cpp_destructor = &ek_predicate_dtor;
+                finn_objc_registerClassPair(g_cls_nspredicate);
+            } else {
+                g_cls_nspredicate = finn_objc_getClass("NSPredicate");
+            }
+            finn_class_addClassMethod(ek_store,
+                                      finn_sel_registerName("authorizationStatusForEntityType:"),
+                                      to_imp(&ek_authorizationStatusForEntityType));
+        }
+    }
+    {
+        ObjcClass* anim_ctx = finn_objc_getClass("NSAnimationContext");
+        if (!anim_ctx) {
+            anim_ctx = finn_objc_allocateClassPair(nsobj, "NSAnimationContext",
+                                                  sizeof(NSAnimationContextObj));
+            finn_objc_registerClassPair(anim_ctx);
+        }
+        g_cls_nsanimationcontext = anim_ctx;
+        if (anim_ctx) {
+            finn_class_addClassMethod(anim_ctx,
+                                      finn_sel_registerName("runAnimationGroup:completionHandler:"),
+                                      to_imp(&nsanimationcontext_runAnimationGroup));
+            finn_class_addClassMethod(anim_ctx, finn_sel_registerName("currentContext"),
+                                      to_imp(&nsanimationcontext_currentContext));
+            finn_class_addMethod(anim_ctx, finn_sel_registerName("setDuration:"),
+                                 to_imp(&nsanimationcontext_setDuration));
+            finn_class_addMethod(anim_ctx, finn_sel_registerName("duration"),
+                                 to_imp(&nsanimationcontext_duration));
+            finn_class_addMethod(anim_ctx, finn_sel_registerName("setTimingFunction:"),
+                                 to_imp(&nsanimationcontext_setTimingFunction));
+            finn_class_addMethod(anim_ctx, finn_sel_registerName("timingFunction"),
+                                 to_imp(&nsanimationcontext_timingFunction));
+            finn_class_addMethod(anim_ctx, finn_sel_registerName("setGroupingBehavior:"),
+                                 to_imp(&nsanimationcontext_setGroupingBehavior));
+            finn_class_addMethod(anim_ctx, finn_sel_registerName("groupingBehavior"),
+                                 to_imp(&nsanimationcontext_groupingBehavior));
+            finn_class_addMethod(anim_ctx, finn_sel_registerName("setAllowsImplicitAnimation:"),
+                                 to_imp(&nsanimationcontext_setAllowsImplicitAnimation));
+            finn_class_addMethod(anim_ctx, finn_sel_registerName("allowsImplicitAnimation"),
+                                 to_imp(&nsanimationcontext_allowsImplicitAnimation));
+        }
+    }
 
     // NSMenu & NSMenuItem
     g_cls_nsmenu = finn_objc_allocateClassPair(nsobj, "NSMenu", sizeof(NSMenuObj));
@@ -2142,11 +5017,21 @@ void init_appkit(int argc, char** argv) {
     finn_class_addMethod(g_cls_nsmenu, finn_sel_registerName("initWithTitle:"), to_imp(&nsmenu_initWithTitle));
     finn_class_addMethod(g_cls_nsmenu, finn_sel_registerName("setTitle:"), to_imp(&nsmenu_setTitle));
     finn_class_addMethod(g_cls_nsmenu, finn_sel_registerName("title"), to_imp(&nsmenu_title));
+    finn_class_addMethod(g_cls_nsmenu, finn_sel_registerName("setDelegate:"),
+                         to_imp(&nsmenu_setDelegate));
+    finn_class_addMethod(g_cls_nsmenu, finn_sel_registerName("delegate"),
+                         to_imp(&nsmenu_delegate));
     finn_class_addMethod(g_cls_nsmenu, finn_sel_registerName("addItem:"), to_imp(&nsmenu_addItem));
     finn_class_addMethod(g_cls_nsmenu, finn_sel_registerName("addItemWithTitle:action:keyEquivalent:"), to_imp(&nsmenu_addItemWithTitleActionKey));
     finn_class_addMethod(g_cls_nsmenu, finn_sel_registerName("numberOfItems"), to_imp(&nsmenu_numberOfItems));
     finn_class_addMethod(g_cls_nsmenu, finn_sel_registerName("itemAtIndex:"), to_imp(&nsmenu_itemAtIndex));
     finn_class_addMethod(g_cls_nsmenu, finn_sel_registerName("itemArray"), to_imp(&nsmenu_itemArray));
+    finn_class_addMethod(g_cls_nsmenu,
+                         finn_sel_registerName("popUpMenuPositioningItem:atLocation:inView:"),
+                         to_imp(&nsmenu_popUpMenuPositioningItemAtLocationInView));
+    finn_class_addMethod(g_cls_nsmenu,
+                         finn_sel_registerName("popUpContextMenu:withEvent:forView:"),
+                         to_imp(&nsmenu_popUpContextMenuWithEventForView));
     finn_objc_registerClassPair(g_cls_nsmenu);
 
     g_cls_nsmenuitem = finn_objc_allocateClassPair(nsobj, "NSMenuItem", sizeof(NSMenuItemObj));
@@ -2218,6 +5103,15 @@ void init_appkit(int argc, char** argv) {
     // NSColor & NSFont
     g_cls_nscolor = finn_objc_allocateClassPair(nsobj, "NSColor", sizeof(NSColorObj));
     finn_class_addClassMethod(g_cls_nscolor, finn_sel_registerName("colorWithRed:green:blue:alpha:"), to_imp(&nscolor_rgba));
+    finn_class_addClassMethod(g_cls_nscolor, finn_sel_registerName("controlAccentColor"),
+                              to_imp(&nscolor_controlAccentColor));
+    finn_class_addMethod(g_cls_nscolor, finn_sel_registerName("set"), to_imp(&nscolor_set));
+    finn_class_addClassMethod(g_cls_nscolor, finn_sel_registerName("colorWithWhite:alpha:"),
+                              to_imp(&nscolor_white_alpha));
+    finn_class_addClassMethod(g_cls_nscolor, finn_sel_registerName("labelColor"),
+                              to_imp(&nscolor_labelColor));
+    finn_class_addClassMethod(g_cls_nscolor, finn_sel_registerName("colorWithName:dynamicProvider:"),
+                              to_imp(&nscolor_colorWithName_dynamicProvider));
     finn_class_addClassMethod(g_cls_nscolor, finn_sel_registerName("whiteColor"), to_imp(&nscolor_white));
     finn_class_addClassMethod(g_cls_nscolor, finn_sel_registerName("blackColor"), to_imp(&nscolor_black));
     finn_class_addClassMethod(g_cls_nscolor, finn_sel_registerName("clearColor"), to_imp(&nscolor_clear));
@@ -2226,6 +5120,8 @@ void init_appkit(int argc, char** argv) {
     g_cls_nsfont = finn_objc_allocateClassPair(nsobj, "NSFont", sizeof(NSFontObj));
     g_cls_nsfont->cpp_destructor = &nsfont_dtor;
     finn_class_addClassMethod(g_cls_nsfont, finn_sel_registerName("systemFontOfSize:"), to_imp(&nsfont_system));
+    finn_class_addClassMethod(g_cls_nsfont, finn_sel_registerName("systemFontOfSize:weight:"),
+                              to_imp(&nsfont_system_weight));
     finn_class_addClassMethod(g_cls_nsfont, finn_sel_registerName("boldSystemFontOfSize:"), to_imp(&nsfont_system));
     finn_objc_registerClassPair(g_cls_nsfont);
 
@@ -2233,6 +5129,15 @@ void init_appkit(int argc, char** argv) {
     g_cls_nsimage = finn_objc_allocateClassPair(nsobj, "NSImage", sizeof(NSImageObj));
     g_cls_nsimage->cpp_destructor = &nsimage_dtor;
     finn_class_addClassMethod(g_cls_nsimage, finn_sel_registerName("imageNamed:"), to_imp(&nsimage_imageNamed));
+    finn_class_addMethod(g_cls_nsimage, finn_sel_registerName("setName:"), to_imp(&nsimage_setName));
+    finn_class_addMethod(g_cls_nsimage, finn_sel_registerName("name"), to_imp(&nsimage_name));
+    finn_class_addMethod(g_cls_nsimage, finn_sel_registerName("setTemplate:"),
+                         to_imp(&nsimage_setTemplate));
+    finn_class_addMethod(g_cls_nsimage, finn_sel_registerName("isTemplate"),
+                         to_imp(&nsimage_isTemplate));
+    finn_class_addClassMethod(g_cls_nsimage,
+                              finn_sel_registerName("imageWithSize:flipped:drawingHandler:"),
+                              to_imp(&nsimage_imageWithSize_flipped_drawingHandler));
     finn_class_addMethod(g_cls_nsimage, finn_sel_registerName("initWithContentsOfFile:"), to_imp(&nsimage_initWithContentsOfFile));
     finn_class_addMethod(g_cls_nsimage, finn_sel_registerName("initWithSize:"), to_imp(&nsimage_initWithSize));
     finn_class_addMethod(g_cls_nsimage, finn_sel_registerName("size"), to_imp(&nsimage_size));
@@ -2247,6 +5152,10 @@ void init_appkit(int argc, char** argv) {
                               finn_sel_registerName("scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:"),
                               to_imp(&nstimer_scheduledTimer));
     finn_class_addMethod(g_cls_nstimer, finn_sel_registerName("invalidate"), to_imp(&nstimer_invalidate));
+    finn_class_addMethod(g_cls_nstimer, finn_sel_registerName("initWithTimeInterval:target:selector:userInfo:repeats:"),
+                         to_imp(&nstimer_init_with_time_interval));
+    finn_class_addMethod(g_cls_nstimer, finn_sel_registerName("initWithFireDate:interval:target:selector:userInfo:repeats:"),
+                         to_imp(&nstimer_init_with_fire_date));
     finn_class_addMethod(g_cls_nstimer, finn_sel_registerName("isValid"), to_imp(&nstimer_isValid));
     finn_class_addMethod(g_cls_nstimer, finn_sel_registerName("fire"), to_imp(&nstimer_fire));
     finn_class_addMethod(g_cls_nstimer, finn_sel_registerName("userInfo"), to_imp(&nstimer_userInfo));
@@ -2260,6 +5169,14 @@ void register_appkit_symbols(std::unordered_map<std::string, void*>* table) {
     (*table)["_NSApplicationMain"] = to_ptr(&shim_NSApplicationMain);
     (*table)["_NSApp"] = &g_shared_app;
     (*table)["_NSPasteboardTypeString"] = &g_pasteboard_type_string;
+    if (g_cls_nswindowcontroller) {
+        (*table)["_OBJC_CLASS_$_NSWindowController"] = g_cls_nswindowcontroller;
+        (*table)["_OBJC_METACLASS_$_NSWindowController"] = g_cls_nswindowcontroller->isa;
+    }
+    if (g_cls_nsviewcontroller) {
+        (*table)["_OBJC_CLASS_$_NSViewController"] = g_cls_nsviewcontroller;
+        (*table)["_OBJC_METACLASS_$_NSViewController"] = g_cls_nsviewcontroller->isa;
+    }
 }
 
 }  // namespace finn::darwin

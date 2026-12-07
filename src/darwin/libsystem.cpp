@@ -26,6 +26,7 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdarg>
 #include <cstddef>
 #include <cstdint>
@@ -34,6 +35,7 @@
 #include <cstring>
 #include <ctime>
 #include <mutex>
+#include <vector>
 #include <random>
 #include <thread>
 
@@ -229,6 +231,21 @@ int shim_closedir(void* dirp) {
 int* shim_errno() {
     g_darwin_errno = to_darwin_errno(errno);
     return &g_darwin_errno;
+}
+
+// Darwin libm's struct-return form writes sin/cos through out-params.
+void shim_sincos_stret(double x, double* sin_out, double* cos_out) {
+    const double s = std::sin(x);
+    const double c = std::cos(x);
+    if (sin_out) *sin_out = s;
+    if (cos_out) *cos_out = c;
+}
+
+// proc_pidinfo's full flavor/buffer protocols describe kernel structures
+// with no FinnOS equivalent; report ENOSYS so callers take their fallback.
+int shim_proc_pidinfo(int, int, std::uint64_t, void*, int) {
+    errno = ENOSYS;
+    return -1;
 }
 
 void shim_stack_chk_fail() {
@@ -1199,8 +1216,11 @@ int g_dispatch_global_q = 2;
 void* shim_dispatch_get_main_queue() { return &g_dispatch_main_q; }
 void* shim_dispatch_get_global_queue(long, unsigned long) { return &g_dispatch_global_q; }
 void* shim_dispatch_queue_create(const char*, void*) { return &g_dispatch_global_q; }
-void shim_dispatch_retain(void*) {}
-void shim_dispatch_release(void*) {}
+void dispatch_source_retain(void* object);
+void dispatch_source_release(void* object);
+
+void shim_dispatch_retain(void* object) { dispatch_source_retain(object); }
+void shim_dispatch_release(void* object) { dispatch_source_release(object); }
 
 void shim_dispatch_once(std::intptr_t* predicate, void* block) {
     if (!predicate || !block) return;
@@ -1231,6 +1251,302 @@ void shim_dispatch_async(void*, void* block) {
     if (!block) return;
     const auto* blk = reinterpret_cast<const DarwinBlockLayout*>(block);
     if (blk->invoke) blk->invoke(block);
+}
+
+void dispatch_invoke_block(void* block) {
+    if (!block) return;
+    const auto* blk = reinterpret_cast<const DarwinBlockLayout*>(block);
+    if (blk->invoke) blk->invoke(block);
+}
+
+// Heap copy of a block for long-lived registration (dispatch sources and
+// group notifications retain their handlers).  Mirrors _Block_copy:
+// memcpy the descriptor-sized block, then run the copy helper so __block
+// captures move to the heap.
+void* dispatch_block_copy(const void* block) {
+    if (!block) return nullptr;
+    const auto* blk = reinterpret_cast<const DarwinBlockLayout*>(block);
+    std::size_t size = sizeof(DarwinBlockLayout);
+    const void* desc_ptr = blk->descriptor;
+    if (desc_ptr && finn_guest_range_is_mapped(desc_ptr, 32)) {
+        const auto* desc = reinterpret_cast<const std::uintptr_t*>(desc_ptr);
+        if (desc[1] >= sizeof(DarwinBlockLayout) && desc[1] < 65536) {
+            size = static_cast<std::size_t>(desc[1]);
+        }
+    }
+    if (!finn_guest_range_is_mapped(block, size)) return nullptr;
+    void* copy = std::malloc(size);
+    if (!copy) return nullptr;
+    std::memcpy(copy, blk, size);
+    if ((blk->flags & 0x20000000u) != 0 && desc_ptr &&
+        finn_guest_range_is_mapped(desc_ptr, 32)) {
+        const auto* desc = reinterpret_cast<void* const*>(desc_ptr);
+        if (desc[2]) {
+            using CopyFn = void (*)(void*, const void*);
+            CopyFn fn = nullptr;
+            std::memcpy(&fn, &desc[2], sizeof(fn));
+            fn(copy, blk);
+        }
+    }
+    return copy;
+}
+
+// --- dispatch_walltime / queue attributes ---
+// DISPATCH_TIME_NOW is 0 in domain of dispatch_time (steady clock ns);
+// DISPATCH_TIME_FOREVER is ~0.  Walltime uses the realtime clock.
+std::uint64_t shim_dispatch_walltime(const struct timespec* when, std::int64_t delta_ns) {
+    std::uint64_t base = 0;
+    if (when) {
+        base = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::seconds(when->tv_sec) +
+                    std::chrono::nanoseconds(when->tv_nsec))
+                .count());
+    } else {
+        base = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::system_clock::now().time_since_epoch())
+                .count());
+    }
+    if (delta_ns < 0) {
+        const auto d = static_cast<std::uint64_t>(-delta_ns);
+        return d > base ? 0 : base - d;
+    }
+    return base + static_cast<std::uint64_t>(delta_ns);
+}
+
+void* shim_dispatch_queue_attr_make_with_qos_class(std::uint64_t qos_class,
+                                                   std::uint64_t relative_priority) {
+    // Queue attributes are opaque tokens; ours encode (qos, priority) in a
+    // stable per-(qos,priority) object the queue shims accept and ignore.
+    static void* tokens[64][8] = {};
+    const std::size_t q = static_cast<std::size_t>(qos_class) % 64;
+    const std::size_t p = static_cast<std::size_t>(relative_priority) % 8;
+    if (!tokens[q][p]) tokens[q][p] = std::malloc(16);
+    return tokens[q][p];
+}
+
+// --- dispatch groups ---
+struct DispatchGroupObj {
+    std::mutex mu;
+    std::condition_variable cv;
+    int count = 0;
+    std::vector<void*> notifications;
+};
+
+void* shim_dispatch_group_create() { return new DispatchGroupObj(); }
+
+void shim_dispatch_group_enter(void* group) {
+    auto* g = static_cast<DispatchGroupObj*>(group);
+    if (!g) return;
+    std::lock_guard<std::mutex> lk(g->mu);
+    ++g->count;
+}
+
+void shim_dispatch_group_leave(void* group) {
+    std::vector<void*> fire;
+    {
+        auto* g = static_cast<DispatchGroupObj*>(group);
+        if (!g) return;
+        std::lock_guard<std::mutex> lk(g->mu);
+        if (g->count > 0) --g->count;
+        if (g->count == 0) {
+            fire.swap(g->notifications);
+            g->cv.notify_all();
+        }
+    }
+    for (void* block : fire) dispatch_invoke_block(block);
+}
+
+// Returns 0 when the group empties by the deadline (DISPATCH_TIME_NOW=0
+// is non-blocking; DISPATCH_TIME_FOREVER=~0 waits indefinitely; any other
+// value is an absolute dispatch_time_t deadline).
+std::int64_t shim_dispatch_group_wait(void* group, std::uint64_t timeout) {
+    auto* g = static_cast<DispatchGroupObj*>(group);
+    if (!g) return 0;
+    std::unique_lock<std::mutex> lk(g->mu);
+    if (g->count == 0) return 0;
+    if (timeout == 0) return 1;
+    if (timeout == ~std::uint64_t{0}) {
+        g->cv.wait(lk, [&] { return g->count == 0; });
+        return 0;
+    }
+    const std::uint64_t now_ns = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch())
+            .count());
+    if (timeout <= now_ns) return g->count == 0 ? 0 : 1;
+    const bool done =
+        g->cv.wait_for(lk, std::chrono::nanoseconds(timeout - now_ns),
+                       [&] { return g->count == 0; });
+    return done ? 0 : 1;
+}
+
+void shim_dispatch_group_notify(void* group, void* /*queue*/, void* block) {
+    auto* g = static_cast<DispatchGroupObj*>(group);
+    if (!g || !block) return;
+    void* copy = dispatch_block_copy(block);
+    bool fire_now = false;
+    {
+        std::lock_guard<std::mutex> lk(g->mu);
+        if (g->count == 0) fire_now = true;
+        else g->notifications.push_back(copy);
+    }
+    if (fire_now) dispatch_invoke_block(copy);
+}
+
+// --- dispatch sources (timer) ---
+struct DispatchSourceTimerType {
+    std::uint64_t tag;
+};
+const DispatchSourceTimerType g_dispatch_source_type_timer{0x3154};// 'T1'
+
+struct DispatchSourceObj {
+    std::uint64_t magic = 0x46534f5552434531ull;  // FINNSOURC1-ish tag
+    bool is_timer = false;
+    std::atomic<int> refcount{1};
+    std::mutex mu;
+    std::condition_variable cv;
+    void* handler = nullptr;  // owned block copy
+    std::uint64_t start = 0;
+    std::uint64_t interval = 0;
+    bool cancelled = false;
+    bool started = false;
+    std::thread worker;
+};
+
+bool dispatch_source_is_valid(void* p) {
+    if (!p || !finn_guest_range_is_mapped(p, sizeof(std::uint64_t))) return false;
+    return *static_cast<const std::uint64_t*>(p) == 0x46534f5552434531ull;
+}
+
+void dispatch_source_thread_main(DispatchSourceObj* src) {
+    const std::uint64_t kForever = ~std::uint64_t{0};
+    std::uint64_t interval = 0;
+    {
+        std::lock_guard<std::mutex> lk(src->mu);
+        interval = src->interval;
+    }
+    using SteadyNs = std::chrono::nanoseconds;
+    auto steady_now_ns = [] {
+        return static_cast<std::uint64_t>(
+            std::chrono::duration_cast<SteadyNs>(std::chrono::steady_clock::now().time_since_epoch())
+                .count());
+    };
+    std::uint64_t next_fire = 0;
+    {
+        std::lock_guard<std::mutex> lk(src->mu);
+        if (src->start != 0 && src->start != kForever) {
+            next_fire = src->start;
+        } else {
+            next_fire = steady_now_ns() + interval;
+        }
+    }
+    for (;;) {
+        {
+            std::unique_lock<std::mutex> lk(src->mu);
+            if (src->cancelled) return;
+            const std::uint64_t now = steady_now_ns();
+            if (next_fire > now) {
+                if (src->cv.wait_for(lk, SteadyNs(next_fire - now),
+                                     [&] { return src->cancelled; })) {
+                    return;
+                }
+            }
+            if (src->cancelled) return;
+        }
+        void* handler = nullptr;
+        bool one_shot = false;
+        {
+            std::lock_guard<std::mutex> lk(src->mu);
+            handler = src->handler;
+            one_shot = (interval == 0 || interval == kForever);
+        }
+        if (handler) dispatch_invoke_block(handler);
+        if (one_shot) return;
+        next_fire += interval;
+        const std::uint64_t now = steady_now_ns();
+        if (next_fire <= now) next_fire = now + 1;
+    }
+}
+
+void dispatch_source_start(DispatchSourceObj* src) {
+    std::lock_guard<std::mutex> lk(src->mu);
+    if (src->started || src->cancelled) return;
+    src->started = true;
+    if (!src->is_timer) return;  // dormant: only timer sources are armed
+    src->worker = std::thread(dispatch_source_thread_main, src);
+}
+
+void dispatch_source_stop(DispatchSourceObj* src, bool from_worker) {
+    {
+        std::lock_guard<std::mutex> lk(src->mu);
+        src->cancelled = true;
+    }
+    src->cv.notify_all();
+    if (src->worker.joinable()) {
+        if (from_worker || src->worker.get_id() == std::this_thread::get_id()) {
+            src->worker.detach();
+        } else {
+            src->worker.join();
+        }
+    }
+}
+
+void* shim_dispatch_source_create(const void* type, std::uintptr_t /*handle*/,
+                                  std::uint64_t /*mask*/, void* /*queue*/) {
+    auto* src = new DispatchSourceObj();
+    src->is_timer = (type == &g_dispatch_source_type_timer);
+    if (!src->is_timer) {
+        std::fprintf(stderr,
+                     "finn-darwin: dispatch_source_create: unsupported source "
+                     "type (only timer sources are armed)\n");
+    }
+    return src;
+}
+
+void shim_dispatch_source_set_event_handler(void* source, void* block) {
+    if (!dispatch_source_is_valid(source)) return;
+    auto* src = static_cast<DispatchSourceObj*>(source);
+    std::lock_guard<std::mutex> lk(src->mu);
+    src->handler = dispatch_block_copy(block);
+}
+
+void shim_dispatch_source_set_timer(void* source, std::uint64_t start, std::uint64_t interval,
+                                    std::uint64_t /*leeway*/) {
+    if (!dispatch_source_is_valid(source)) return;
+    auto* src = static_cast<DispatchSourceObj*>(source);
+    std::lock_guard<std::mutex> lk(src->mu);
+    src->start = start;
+    src->interval = interval;
+}
+
+void shim_dispatch_source_cancel(void* source) {
+    if (!dispatch_source_is_valid(source)) return;
+    dispatch_source_stop(static_cast<DispatchSourceObj*>(source), false);
+}
+
+void shim_dispatch_resume(void* object) {
+    if (!dispatch_source_is_valid(object)) return;  // queues are always active here
+    dispatch_source_start(static_cast<DispatchSourceObj*>(object));
+}
+
+void dispatch_source_retain(void* object) {
+    if (!dispatch_source_is_valid(object)) return;
+    static_cast<DispatchSourceObj*>(object)->refcount.fetch_add(1, std::memory_order_relaxed);
+}
+
+void dispatch_source_release(void* object) {
+    if (!dispatch_source_is_valid(object)) return;
+    auto* src = static_cast<DispatchSourceObj*>(object);
+    if (src->refcount.fetch_sub(1, std::memory_order_acq_rel) != 1) return;
+    const bool on_worker =
+        src->worker.joinable() && src->worker.get_id() == std::this_thread::get_id();
+    dispatch_source_stop(src, on_worker);
+    if (!on_worker) delete src;
+    // On the worker thread the object stays allocated (leaked by design):
+    // the thread still holds `this` until it observes cancellation and
+    // returns, which is exactly libdispatch's lifetime guarantee.
 }
 
 // --- Darwin process introspection & sysctlbyname ---
@@ -1334,6 +1650,8 @@ void register_libsystem_symbols(std::unordered_map<std::string, void*>* table) {
     add_data("___stack_chk_guard", &g_stack_chk_guard);
     add_fn("___stack_chk_fail", &shim_stack_chk_fail);
     add_fn("___error", &shim_errno);
+    add_fn("___sincos_stret", &shim_sincos_stret);
+    add_fn("_proc_pidinfo", &shim_proc_pidinfo);
     add_fn("___cxa_atexit", &shim_cxa_atexit);
     add_fn("dyld_stub_binder", &shim_dyld_stub_binder);
     add_fn("_dyld_stub_binder", &shim_dyld_stub_binder);
@@ -1562,6 +1880,21 @@ void register_libsystem_symbols(std::unordered_map<std::string, void*>* table) {
     add_fn("_dispatch_once_f", &shim_dispatch_once_f);
     add_fn("_dispatch_sync", &shim_dispatch_sync);
     add_fn("_dispatch_async", &shim_dispatch_async);
+    add_fn("_dispatch_walltime", &shim_dispatch_walltime);
+    add_fn("_dispatch_queue_attr_make_with_qos_class",
+           &shim_dispatch_queue_attr_make_with_qos_class);
+    add_fn("_dispatch_group_create", &shim_dispatch_group_create);
+    add_fn("_dispatch_group_enter", &shim_dispatch_group_enter);
+    add_fn("_dispatch_group_leave", &shim_dispatch_group_leave);
+    add_fn("_dispatch_group_wait", &shim_dispatch_group_wait);
+    add_fn("_dispatch_group_notify", &shim_dispatch_group_notify);
+    add_fn("_dispatch_source_create", &shim_dispatch_source_create);
+    add_fn("_dispatch_source_set_event_handler", &shim_dispatch_source_set_event_handler);
+    add_fn("_dispatch_source_set_timer", &shim_dispatch_source_set_timer);
+    add_fn("_dispatch_source_cancel", &shim_dispatch_source_cancel);
+    add_fn("_dispatch_resume", &shim_dispatch_resume);
+    (*table)["__dispatch_source_type_timer"] =
+        const_cast<void*>(static_cast<const void*>(&g_dispatch_source_type_timer));
     add_fn("_sysctlbyname", &shim_sysctlbyname);
     add_fn("__NSGetArgc", &shim_ns_get_argc);
     add_fn("__NSGetArgv", &shim_ns_get_argv);

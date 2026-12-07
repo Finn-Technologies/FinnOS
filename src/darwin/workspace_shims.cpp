@@ -74,6 +74,16 @@ void* ws_block_copy_raw(const void* block) {
     if (!copy) return nullptr;
     std::memcpy(copy, blk, size);
     reinterpret_cast<DarwinBlockLayout*>(copy)->isa = g_block_malloc_class;
+    // Run the descriptor copy helper (retain captures, move __block
+    // storage to the heap) — memcpy alone leaves copied blocks pointing
+    // at dead stack captures.
+    if (blk->flags & 0x20000000u) {  // BLOCK_HAS_COPY_DISPOSE
+        const auto* desc = reinterpret_cast<void* const*>(blk->descriptor);
+        if (desc && desc[2]) {
+            using CopyFn = void (*)(void*, const void*);
+            reinterpret_cast<CopyFn>(desc[2])(copy, blk);
+        }
+    }
     return copy;
 }
 
@@ -133,6 +143,7 @@ struct StatusItemIvar {
     ObjcId button = nullptr;
     ObjcId menu = nullptr;
     double length = 0.0;
+    ObjcId autosave_name = nullptr;
 };
 
 ObjcId g_shared_status_bar = nullptr;
@@ -149,6 +160,8 @@ QLabel* g_status_label = nullptr;
 // whatever the guest sets with -setTitle:, falling back to the host's local
 // date/time (never an invented calendar value).
 void ensure_status_strip() {
+    // Global menu-bar mode: finn-shell's top bar owns status items now.
+    if (darwin_macos_menu_bar_global()) return;
     if (g_status_strip || !QApplication::instance()) return;
     auto* strip = new QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint |
                                            Qt::WindowStaysOnTopHint);
@@ -179,6 +192,9 @@ void update_status_strip(const std::string& title) {
 #endif
 
 ObjcId status_bar_shared(ObjcId, ObjcSel) {
+    if (std::getenv("FINN_DARWIN_STATUS_DEBUG")) {
+        std::fprintf(stderr, "finn-darwin[status-debug]: systemStatusBar\n");
+    }
     if (!g_shared_status_bar) {
         g_shared_status_bar = objc_send_name<ObjcId>(
             reinterpret_cast<ObjcId>(finn_objc_getClass("NSStatusBar")), "alloc");
@@ -190,6 +206,9 @@ ObjcId status_bar_shared(ObjcId, ObjcSel) {
 ObjcId status_bar_init(ObjcId self, ObjcSel) { return self; }
 
 ObjcId status_item_with_length(ObjcId, ObjcSel, double length) {
+    if (std::getenv("FINN_DARWIN_STATUS_DEBUG")) {
+        std::fprintf(stderr, "finn-darwin[status-debug]: statusItemWithLength: %f\n", length);
+    }
     ObjcClass* cls = finn_objc_getClass("NSStatusItem");
     if (!cls) return nullptr;
     ObjcId item = finn_objc_alloc_object(cls, sizeof(StatusItemIvar));
@@ -213,6 +232,11 @@ ObjcId status_item_with_length(ObjcId, ObjcSel, double length) {
 #ifdef FINN_DARWIN_QT6
     ensure_status_strip();
 #endif
+    darwin_register_status_item(item, nullptr,
+                                ivar->button ? nsstring_to_utf8(objc_send_name<ObjcId>(
+                                                   ivar->button, "title"))
+                                             : std::string{});
+    darwin_publish_macos_status_menus();
     return item;
 }
 
@@ -222,6 +246,10 @@ ObjcId status_item_button(ObjcId self, ObjcSel) {
 void status_item_setButton(ObjcId self, ObjcSel, ObjcId button) {
     if (!self) return;
     auto* ivar = reinterpret_cast<StatusItemIvar*>(self);
+    darwin_register_status_item(
+        self, ivar->menu,
+        button ? nsstring_to_utf8(objc_send_name<ObjcId>(button, "title")) : std::string{});
+    darwin_publish_macos_status_menus();
     if (ivar->button == button) return;
     finn_objc_retain(button);
     finn_objc_release(ivar->button);
@@ -231,8 +259,13 @@ ObjcId status_item_menu(ObjcId self, ObjcSel) {
     return self ? reinterpret_cast<StatusItemIvar*>(self)->menu : nullptr;
 }
 void status_item_setMenu(ObjcId self, ObjcSel, ObjcId menu) {
+    if (std::getenv("FINN_DARWIN_STATUS_DEBUG")) {
+        std::fprintf(stderr, "finn-darwin[status-debug]: setMenu: %p\n", (void*)menu);
+    }
     if (!self) return;
     auto* ivar = reinterpret_cast<StatusItemIvar*>(self);
+    darwin_register_status_item(self, menu, std::string{});
+    darwin_publish_macos_status_menus();
     if (ivar->menu == menu) return;
     finn_objc_retain(menu);
     finn_objc_release(ivar->menu);
@@ -244,6 +277,16 @@ double status_item_length(ObjcId self, ObjcSel) {
 void status_item_setLength(ObjcId self, ObjcSel, double length) {
     if (self) reinterpret_cast<StatusItemIvar*>(self)->length = length;
 }
+ObjcId status_item_autosave_name(ObjcId self, ObjcSel) {
+    return self ? reinterpret_cast<StatusItemIvar*>(self)->autosave_name : nullptr;
+}
+void status_item_set_autosave_name(ObjcId self, ObjcSel, ObjcId name) {
+    if (!self) return;
+    auto* ivar = reinterpret_cast<StatusItemIvar*>(self);
+    finn_objc_retain(name);
+    finn_objc_release(ivar->autosave_name);
+    ivar->autosave_name = name;
+}
 ObjcId status_item_title(ObjcId self, ObjcSel) {
     ObjcId button = status_item_button(self, nullptr);
     return button ? objc_send_name<ObjcId>(button, "title") : nullptr;
@@ -251,6 +294,11 @@ ObjcId status_item_title(ObjcId self, ObjcSel) {
 void status_item_setTitle(ObjcId self, ObjcSel, ObjcId title) {
     ObjcId button = status_item_button(self, nullptr);
     if (button) objc_send_name<void>(button, "setTitle:", title);
+    if (self) {
+        auto* ivar = reinterpret_cast<StatusItemIvar*>(self);
+        darwin_register_status_item(self, ivar->menu, nsstring_to_utf8(title));
+        darwin_publish_macos_status_menus();
+    }
 #ifdef FINN_DARWIN_QT6
     update_status_strip(nsstring_to_utf8(title));
 #endif
@@ -267,8 +315,10 @@ void status_item_dtor(ObjcId obj) {
     auto* ivar = reinterpret_cast<StatusItemIvar*>(obj);
     finn_objc_release(ivar->button);
     finn_objc_release(ivar->menu);
+    finn_objc_release(ivar->autosave_name);
     ivar->button = nullptr;
     ivar->menu = nullptr;
+    ivar->autosave_name = nullptr;
 }
 
 void register_status_item_classes() {
@@ -312,6 +362,10 @@ void register_status_item_classes() {
     finn_class_addMethod(item, finn_sel_registerName("setTitle:"), to_imp(&status_item_setTitle));
     finn_class_addMethod(item, finn_sel_registerName("image"), to_imp(&status_item_image));
     finn_class_addMethod(item, finn_sel_registerName("setImage:"), to_imp(&status_item_setImage));
+    finn_class_addMethod(item, finn_sel_registerName("autosaveName"),
+                         to_imp(&status_item_autosave_name));
+    finn_class_addMethod(item, finn_sel_registerName("setAutosaveName:"),
+                         to_imp(&status_item_set_autosave_name));
 }
 
 // --- Real local date for the menu-bar title --------------------------------
@@ -381,6 +435,12 @@ ObjcId workspace_shared(ObjcId, ObjcSel) {
     return shared;
 }
 
+ObjcId workspace_notificationCenter(ObjcId, ObjcSel) {
+    ObjcClass* center = finn_objc_getClass("NSNotificationCenter");
+    if (!center) return nullptr;
+    return objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(center), "defaultCenter");
+}
+
 // There is no LaunchServices database on FinnOS. Report the absence with nil
 // instead of inventing an application path.
 ObjcId workspace_urlForApplicationToOpenURL(ObjcId, ObjcSel, ObjcId url) {
@@ -425,6 +485,8 @@ void register_workspace_class() {
     }
     finn_class_addClassMethod(ws, finn_sel_registerName("sharedWorkspace"),
                               to_imp(&workspace_shared));
+    finn_class_addMethod(ws, finn_sel_registerName("notificationCenter"),
+                         to_imp(&workspace_notificationCenter));
     finn_class_addMethod(ws, finn_sel_registerName("URLForApplicationToOpenURL:"),
                          to_imp(&workspace_urlForApplicationToOpenURL));
 }
@@ -436,6 +498,35 @@ void bind_symbol(std::unordered_map<std::string, void*>* symbols, const char* na
 }
 
 }  // namespace
+
+std::string darwin_status_item_button_title(void* item) {
+    if (!item) return {};
+    auto* ivar = reinterpret_cast<StatusItemIvar*>(item);
+    if (!ivar->button) return {};
+    ObjcId title = objc_send_name<ObjcId>(ivar->button, "title");
+    if (title) {
+        std::string text = nsstring_to_utf8(title);
+        if (!text.empty()) return text;
+    }
+    // Apps that set an attributed title only leave `title` empty.
+    if (finn_objc_respondsToSelector(ivar->button, finn_sel_registerName("attributedTitle"))) {
+        ObjcId attr = objc_send_name<ObjcId>(ivar->button, "attributedTitle");
+        if (attr && finn_objc_respondsToSelector(attr, finn_sel_registerName("string"))) {
+            return nsstring_to_utf8(objc_send_name<ObjcId>(attr, "string"));
+        }
+    }
+    return {};
+}
+
+bool darwin_status_item_button_image(void* item, std::string* path_out) {
+    if (!item) return false;
+    auto* ivar = reinterpret_cast<StatusItemIvar*>(item);
+    if (!ivar->button) return false;
+    ObjcId image = objc_send_name<ObjcId>(ivar->button, "image");
+    if (!image) return false;
+    if (path_out) darwin_image_file_path(image, path_out);
+    return true;
+}
 
 void register_workspace_shims(std::unordered_map<std::string, void*>* symbols) {
     register_block_classes();

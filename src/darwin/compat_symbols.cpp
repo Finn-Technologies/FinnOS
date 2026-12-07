@@ -201,35 +201,40 @@ ObjcId string_from_range(NSUIntegerRange r) {
     return nsstring_from_utf8("{" + std::to_string(r.location) + ", " +
                               std::to_string(r.length) + "}");
 }
-ObjcId dictionary_of_variable_bindings(ObjcId self, ObjcSel sel, const char* first, ...) {
-    // _NSDictionaryOfVariableBindings(...) is a macro helper that builds a
-    // dictionary of NSValue-wrapped pointer variables by name. Our Foundation
-    // has no NSValue class; returning nil rather than a partial dictionary
-    // would break callers that expect a real container. Build a real
-    // NSDictionary of name -> pointer-as-number using NSNumber numberWithLong.
-    (void)self;
-    (void)sel;
+ObjcId dictionary_of_variable_bindings(ObjcId keys_string, ...) {
+    // _NSDictionaryOfVariableBindings(NSString *commaSeparatedKeys,
+    // id firstValue, ...) — the macro passes the stringified argument
+    // list ("v1, v2") followed by the objects and a nil terminator.
+    // NOTE: plain C function, no self/sel — do not add them here.
+    const std::string key_text = nsstring_to_utf8(keys_string);
+    std::vector<std::string> names;
+    std::size_t start = 0;
+    while (start <= key_text.size()) {
+        const std::size_t comma = key_text.find(',', start);
+        std::string token = key_text.substr(
+            start, comma == std::string::npos ? std::string::npos : comma - start);
+        const std::size_t b = token.find_first_not_of(" \t");
+        const std::size_t e = token.find_last_not_of(" \t");
+        token = (b == std::string::npos) ? "" : token.substr(b, e - b + 1);
+        if (!token.empty()) names.push_back(token);
+        if (comma == std::string::npos) break;
+        start = comma + 1;
+    }
     std::vector<ObjcId> keys;
     std::vector<ObjcId> values;
     va_list args;
-    va_start(args, first);
-    for (const char* name = first; name != nullptr; name = va_arg(args, const char*)) {
-        void* ptr = va_arg(args, void*);
+    va_start(args, keys_string);
+    for (const std::string& name : names) {
+        ObjcId value = va_arg(args, ObjcId);
         keys.push_back(nsstring_from_utf8(name));
-        ObjcId cls = reinterpret_cast<ObjcId>(finn_objc_getClass("NSNumber"));
-        if (!cls) continue;
-        ObjcId num = objc_send_name<ObjcId>(
-            cls, "numberWithUnsignedLongLong:",
-            static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(ptr)));
-        if (num) values.push_back(num);
+        values.push_back(value);
     }
     va_end(args);
-    if (keys.size() != values.size() || keys.empty()) return nullptr;
+    if (keys.empty() || keys.size() != values.size()) return nullptr;
     ObjcId dict_cls = reinterpret_cast<ObjcId>(finn_objc_getClass("NSDictionary"));
     if (!dict_cls) return nullptr;
-    ObjcId dict = objc_send_name<ObjcId>(dict_cls, "dictionaryWithObjects:forKeys:count:",
-                                         values.data(), keys.data(), values.size());
-    return dict;
+    return objc_send_name<ObjcId>(dict_cls, "dictionaryWithObjects:forKeys:count:",
+                                  values.data(), keys.data(), values.size());
 }
 
 // ---------------------------------------------------------------------------

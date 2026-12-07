@@ -13,6 +13,10 @@ namespace finn::darwin {
 // Initializes CoreGraphics CF types and registers the QuartzCore CALayer ObjC class.
 void init_coregraphics();
 
+// Creates a CGPath covering the rect (bounds only; paths are not stroked
+// by a rasterizer here), for -[NSBezierPath CGPath] and C callers.
+void* finn_cgpath_create_with_rect(double x, double y, double w, double h);
+
 // Populates the loader symbol table with CoreGraphics & QuartzCore C symbols.
 void register_coregraphics_symbols(std::unordered_map<std::string, void*>* table);
 

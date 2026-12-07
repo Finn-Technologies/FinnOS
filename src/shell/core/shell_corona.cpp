@@ -1,5 +1,6 @@
 #include "shell/core/shell_corona.hpp"
 
+#include "common/macos_menu_bar.hpp"
 #include "common/paths.hpp"
 #include "compat/desktop_entry.hpp"
 #include "session/client.hpp"
@@ -504,6 +505,9 @@ ShellCorona::ShellCorona(QObject* parent)
     connect(this, &ShellCorona::lockStateChanged, this, &ShellCorona::updateInputRegion);
     connect(this, &ShellCorona::oobeActiveChanged, this, &ShellCorona::updateInputRegion);
     connect(this, &ShellCorona::windowsChanged, this, &ShellCorona::updateInputRegion);
+    connect(this, &ShellCorona::macosMenuChanged, this, &ShellCorona::updateInputRegion);
+    connect(this, &ShellCorona::macosStatusChanged, this, &ShellCorona::updateInputRegion);
+    connect(this, &ShellCorona::macosPopupChanged, this, &ShellCorona::updateInputRegion);
     connect(this, &ShellCorona::dockDockedChanged, this, &ShellCorona::updateInputRegion);
     connect(&finn::ui::FinnThemeManager::instance(),
             &finn::ui::FinnThemeManager::themeChanged, this,
@@ -534,10 +538,25 @@ void ShellCorona::setDockProgress(double progress) {
     publishBlurRects();
 }
 
+double ShellCorona::outputScaleRatio() const {
+    if (compositor_out_h_ > 0 && shell_window_ && shell_window_->height() > 0) {
+        return std::clamp(
+            static_cast<double>(compositor_out_h_) / static_cast<double>(shell_window_->height()),
+            0.5, 4.0);
+    }
+    return 1.0;
+}
+
 void ShellCorona::publishBlurRects() {
     if (!shell_window_ || !waylandSession()) return;
     const int w = std::max(1, shell_window_->width());
     const int h = std::max(1, shell_window_->height());
+    const double sx = (compositor_out_w_ > 0)
+                          ? static_cast<double>(compositor_out_w_) / static_cast<double>(w)
+                          : 1.0;
+    const double sy = (compositor_out_h_ > 0)
+                          ? static_cast<double>(compositor_out_h_) / static_cast<double>(h)
+                          : 1.0;
 
     // Compute exact Dock pill rects for real-time compositor blur
     const QVariantList items = dockItems();
@@ -549,15 +568,17 @@ void ShellCorona::publishBlurRects() {
             break;
         }
     }
-    const qreal dpr = std::max(1.0, shell_window_->devicePixelRatio());
+    // Convert FinnTheme.scale from output pixels into shell-window logical
+    // pixels (dividing by sy = compositor_out_h / shell_h) so wp_fractional_scale_v1
+    // never double-scales the dock or popovers, even mid-scale-transition.
     const int base_apps_w = dock_apps_pill_width(n_items, has_sep);
     const int base_right_w = 130 + kDockGapPx +
                              (battery_available_ ? 164 : 130) + kDockGapPx + 154;
     const int base_total_w = base_apps_w + kDockGapPx + base_right_w;
-    const qreal raw_scale = std::clamp(finn::ui::FinnThemeManager::instance().tokens().scale,
-                                       0.75, 3.0);
+    const qreal raw_scale =
+        std::clamp(finn::ui::FinnThemeManager::instance().tokens().scale, 0.75, 3.0) / sy;
     const qreal max_dock_scale = std::max<qreal>(
-        0.5, static_cast<qreal>(w - 24) / std::max(1, base_total_w));
+        0.5 / sy, static_cast<qreal>(w - 24.0 / sx) / std::max(1, base_total_w));
     const qreal ui_scale = std::min(raw_scale, max_dock_scale);
     const auto scaled = [ui_scale](int value) {
         return static_cast<int>(std::lround(static_cast<qreal>(value) * ui_scale));
@@ -576,22 +597,26 @@ void ShellCorona::publishBlurRects() {
 
     const DockAnimatedBar bar = dock_animated_bar(w, h, dock_x, dock_total_w, dock_progress_);
     const double float_margin = std::round(20.0 * ui_scale);
-    const double fused_h = std::round((44.0 + 8.0 * bar.expand_t) * ui_scale);
+    const double docked_scale = std::min<double>(
+        raw_scale, std::max<double>(0.5 / sy, (static_cast<double>(w) - 24.0 / sx) / 713.0));
+    const double docked_h = std::max(28.0 / sy, 52.0 * docked_scale);
+    const double float_h = 44.0 * ui_scale;
+    const double fused_h = float_h + (docked_h - float_h) * bar.expand_t;
     const double fused_bottom = (static_cast<double>(h) - float_margin) + float_margin * bar.expand_t;
     const double fused_y = std::max(0.0, fused_bottom - fused_h);
     const double bar_center_y = fused_bottom - fused_h / 2.0;
     const int dock_y = std::max(0, static_cast<int>(std::lround(bar_center_y - kDockH / 2.0)));
 
     // Publish exact frosted-glass rects matching DesktopShell.qml / popover QML geometry
-    // so finn-comp blurs windows + wallpaper behind every glass surface in real time.
+    // in compositor output coordinates (logical * sx/sy).
     QByteArray out;
-    auto addRect = [&out, dpr](double rx, double ry, double rw, double rh, double rr) {
+    auto addRect = [&out, sx, sy](double rx, double ry, double rw, double rh, double rr) {
         if (rw <= 0.5 || rh <= 0.5) return;
-        const int px = static_cast<int>(std::lround(rx * dpr));
-        const int py = static_cast<int>(std::lround(ry * dpr));
-        const int pw = static_cast<int>(std::lround(rw * dpr));
-        const int ph = static_cast<int>(std::lround(rh * dpr));
-        const int pr = static_cast<int>(std::lround(rr * dpr));
+        const int px = static_cast<int>(std::lround(rx * sx));
+        const int py = static_cast<int>(std::lround(ry * sy));
+        const int pw = static_cast<int>(std::lround(rw * sx));
+        const int ph = static_cast<int>(std::lround(rh * sy));
+        const int pr = static_cast<int>(std::lround(rr * sy));
         out += QByteArray::number(px) + '\t' + QByteArray::number(py) + '\t' +
                QByteArray::number(pw) + '\t' + QByteArray::number(ph) + '\t' +
                QByteArray::number(pr) + '\n';
@@ -701,12 +726,6 @@ void ShellCorona::publishBlurRects() {
     // Publish each open/minimized window's taskbar icon center in compositor
     // output coordinates so finn-comp animates minimize straight into the icon
     // without ever knowing app IDs.
-    const double sx = (compositor_out_w_ > 0)
-                          ? static_cast<double>(compositor_out_w_) / static_cast<double>(w)
-                          : dpr;
-    const double sy = (compositor_out_h_ > 0)
-                          ? static_cast<double>(compositor_out_h_) / static_cast<double>(h)
-                          : dpr;
     const double row_w =
         n_items * static_cast<double>(kDockAppTileWidthPx) +
         std::max(0, n_items - 1) * static_cast<double>(kDockAppTileSpacingPx) +
@@ -752,6 +771,12 @@ void ShellCorona::updateInputRegion() {
 
     const int w = std::max(1, shell_window_->width());
     const int h = std::max(1, shell_window_->height());
+    const double sx = (compositor_out_w_ > 0)
+                          ? static_cast<double>(compositor_out_w_) / static_cast<double>(w)
+                          : 1.0;
+    const double sy = (compositor_out_h_ > 0)
+                          ? static_cast<double>(compositor_out_h_) / static_cast<double>(h)
+                          : 1.0;
     const QVariantList items = dockItems();
     const int n_items = static_cast<int>(items.size());
     bool has_sep = false;
@@ -761,14 +786,17 @@ void ShellCorona::updateInputRegion() {
             break;
         }
     }
+    // Convert FinnTheme.scale from output pixels into shell-window logical
+    // pixels (dividing by sy = compositor_out_h / shell_h) so wp_fractional_scale_v1
+    // never double-scales the dock or popovers, even mid-scale-transition.
     const int base_apps_w = dock_apps_pill_width(n_items, has_sep);
     const int base_right_w = 130 + kDockGapPx +
                              (battery_available_ ? 164 : 130) + kDockGapPx + 154;
     const int base_total_w = base_apps_w + kDockGapPx + base_right_w;
-    const qreal raw_scale = std::clamp(finn::ui::FinnThemeManager::instance().tokens().scale,
-                                       0.75, 3.0);
+    const qreal raw_scale =
+        std::clamp(finn::ui::FinnThemeManager::instance().tokens().scale, 0.75, 3.0) / sy;
     const qreal max_dock_scale = std::max<qreal>(
-        0.5, static_cast<qreal>(w - 24) / std::max(1, base_total_w));
+        0.5 / sy, static_cast<qreal>(w - 24.0 / sx) / std::max(1, base_total_w));
     const qreal ui_scale = std::min(raw_scale, max_dock_scale);
     const auto scaled = [ui_scale](int value) {
         return static_cast<int>(std::lround(static_cast<qreal>(value) * ui_scale));
@@ -795,6 +823,13 @@ void ShellCorona::updateInputRegion() {
         shell_window_->setMask(QRegion());
         return;
     }
+    // A transient guest popup is modal (as in AppKit): it owns the screen
+    // until picked or dismissed, so the mask covers everything and the
+    // QML dismiss area can receive the outside click.
+    if (macos_popup_visible_) {
+        shell_window_->setMask(QRegion(QRect(0, 0, w, h)));
+        return;
+    }
     QRegion reg;
     if (docked) {
         reg |= QRect(0, std::max(0, dock_bar_y - 8), w, dock_surface_h + 8);
@@ -816,6 +851,15 @@ void ShellCorona::updateInputRegion() {
             static_cast<int>(std::ceil(hover_blur_rect_.bottom())) + 16,
             dock_y + 4);
         reg |= QRect(hx, hy, hw, std::max(1, hbottom - hy));
+    }
+    // macOS global menu bar strip (and its open dropdown band): without
+    // these rects the mask would pass every top-bar click to the app.
+    if (macos_menu_visible_ || macos_status_visible_) {
+        const int bar_h = scaled(30);
+        reg |= QRect(0, 0, w, bar_h);
+        if (macos_menu_dropdown_open_) {
+            reg |= QRect(0, bar_h, w, scaled(340));
+        }
     }
     shell_window_->setMask(reg);
 }
@@ -1532,9 +1576,14 @@ bool ShellCorona::dockDocked() const {
     const int dock_total_w = apps_pill_w + kGap + right_group_w;
     const int dock_x = dock_layout_x(shell_w, apps_pill_w, right_group_w);
 
+    const int out_h = (compositor_out_h_ > 0) ? compositor_out_h_ : shell_h;
+    const double cur_scale = std::clamp(
+        static_cast<double>(finn::ui::FinnThemeManager::instance().tokens().scale), 0.75, 3.0);
+    const int float_dock_top = out_h - static_cast<int>(std::lround(64.0 * cur_scale));
     std::vector<DockWindowRect> rects;
     rects.reserve(open_windows_.size());
     for (const auto& w : open_windows_) {
+        if (!w.minimized && (w.y + w.height) >= float_dock_top) return true;
         rects.push_back(DockWindowRect{
             static_cast<int>(std::lround(w.x / sx)),
             static_cast<int>(std::lround(w.y / sy)),
@@ -1636,6 +1685,269 @@ void ShellCorona::pollOpenWindows() {
         emit windowsChanged();
         if (dockDocked() != was_docked) emit dockDockedChanged();
     }
+    pollMacosMenu();
+    pollMacosStatus();
+    pollMacosPopup();
+}
+
+namespace {
+
+QVariantList macosMenuItemsToVariant(const std::vector<finn::macos_menu::Item>& items,
+                                     const std::string& parent_path,
+                                     const std::string& id_prefix) {
+    QVariantList out;
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        const auto& item = items[i];
+        const std::string path =
+            finn::macos_menu::join_path(parent_path, static_cast<int>(i));
+        QVariantMap m;
+        m.insert(QStringLiteral("id"),
+                 QString::fromStdString(id_prefix + path));
+        m.insert(QStringLiteral("label"), QString::fromStdString(item.title));
+        m.insert(QStringLiteral("enabled"), item.enabled && !item.separator);
+        m.insert(QStringLiteral("separator"), item.separator);
+        m.insert(QStringLiteral("shortcut"),
+                 QString::fromStdString(finn::macos_menu::format_shortcut(
+                     item.key_equivalent)));
+        m.insert(QStringLiteral("children"),
+                 macosMenuItemsToVariant(item.children, path, id_prefix));
+        out.append(m);
+    }
+    return out;
+}
+
+}  // namespace
+
+void ShellCorona::pollMacosMenu() {
+    // finn-darwin publishes macos-menu-<pid>.tsv while its window is active
+    // (common/macos_menu_bar.hpp). The newest valid file wins; the bar is
+    // only visible while a finn-darwin window is the activated window, so
+    // another app's menus never linger over a native FinnOS app.
+    bool mac_focused = false;
+    for (const auto& w : open_windows_) {
+        if (w.activated && !w.minimized &&
+            (w.app_id == QLatin1String("finn-darwin") ||
+             w.app_id.startsWith(QLatin1String("macos:")) ||
+             w.app_id.contains(QLatin1String("finn-darwin")))) {
+            mac_focused = true;
+            break;
+        }
+    }
+
+    std::optional<finn::macos_menu::MenuBar> parsed;
+    QByteArray raw;
+    const QString dir = QString::fromStdString(finn::macos_menu_dir());
+    const QFileInfoList entries =
+        QDir(dir).entryInfoList({QStringLiteral("macos-menu-*.tsv")}, QDir::Files);
+    std::vector<QFileInfo> sorted(entries.begin(), entries.end());
+    std::sort(sorted.begin(), sorted.end(), [](const QFileInfo& a, const QFileInfo& b) {
+        return a.lastModified() > b.lastModified();
+    });
+    for (const QFileInfo& info : sorted) {
+        QFile f(info.absoluteFilePath());
+        if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) continue;
+        const QByteArray bytes = f.readAll();
+        auto candidate = finn::macos_menu::parse(
+            std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())));
+        if (candidate) {
+            parsed = std::move(*candidate);
+            raw = bytes;
+            break;
+        }
+    }
+
+    const bool visible = mac_focused && parsed.has_value() && !parsed->items.empty();
+    const QString app_name =
+        parsed ? QString::fromStdString(parsed->app_name) : QString{};
+    const int pid = parsed ? parsed->pid : 0;
+    if (raw == macos_menu_raw_ && visible == macos_menu_visible_ &&
+        app_name == macos_menu_app_name_ && pid == macos_menu_pid_) {
+        return;
+    }
+    macos_menu_raw_ = raw;
+    macos_menu_visible_ = visible;
+    macos_menu_app_name_ = app_name;
+    macos_menu_pid_ = pid;
+    macos_menu_items_ = parsed ? macosMenuItemsToVariant(parsed->items, "", "m:")
+                               : QVariantList{};
+    if (!visible) macos_menu_dropdown_open_ = false;
+    emit macosMenuChanged();
+}
+
+void ShellCorona::pollMacosStatus() {
+    // NSStatusItem menus (macos-status-<pid>.tsv) belong to menu-bar apps
+    // that may have no focused window, so there is no focus gate here: the
+    // newest publisher's items render at the right of the top bar until it
+    // exits and removes its file.
+    std::optional<finn::macos_menu::StatusMenuBar> parsed;
+    QByteArray raw;
+    const QString dir = QString::fromStdString(finn::macos_menu_dir());
+    const QFileInfoList entries =
+        QDir(dir).entryInfoList({QStringLiteral("macos-status-*.tsv")}, QDir::Files);
+    std::vector<QFileInfo> sorted(entries.begin(), entries.end());
+    std::sort(sorted.begin(), sorted.end(), [](const QFileInfo& a, const QFileInfo& b) {
+        return a.lastModified() > b.lastModified();
+    });
+    for (const QFileInfo& info : sorted) {
+        QFile f(info.absoluteFilePath());
+        if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) continue;
+        const QByteArray bytes = f.readAll();
+        auto candidate = finn::macos_menu::parse_status(
+            std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())));
+        if (candidate) {
+            parsed = std::move(*candidate);
+            raw = bytes;
+            break;
+        }
+    }
+
+    const bool visible = parsed.has_value() && !parsed->menus.empty();
+    const int pid = parsed ? parsed->pid : 0;
+    if (raw == macos_status_raw_ && visible == macos_status_visible_ &&
+        pid == macos_status_pid_) {
+        return;
+    }
+    macos_status_raw_ = raw;
+    macos_status_visible_ = visible;
+    macos_status_pid_ = pid;
+    macos_status_items_ = QVariantList{};
+    if (parsed) {
+        for (std::size_t i = 0; i < parsed->menus.size(); ++i) {
+            const auto& menu = parsed->menus[i];
+            QVariantMap m;
+            m.insert(QStringLiteral("id"),
+                     QStringLiteral("s:%1").arg(static_cast<int>(i)));
+            m.insert(QStringLiteral("label"), QString::fromStdString(menu.title));
+            m.insert(QStringLiteral("hasImage"), menu.has_image);
+            m.insert(QStringLiteral("imagePath"),
+                     QString::fromStdString(menu.image_path));
+            m.insert(QStringLiteral("enabled"), true);
+            m.insert(QStringLiteral("separator"), false);
+            m.insert(QStringLiteral("shortcut"), QString{});
+            m.insert(QStringLiteral("children"),
+                     macosMenuItemsToVariant(
+                         menu.items, "",
+                         QStringLiteral("s:%1:").arg(static_cast<int>(i)).toStdString()));
+            macos_status_items_.append(m);
+        }
+    }
+    emit macosStatusChanged();
+}
+
+void ShellCorona::pollMacosPopup() {
+    std::optional<finn::macos_menu::PopupMenu> parsed;
+    QByteArray raw;
+    const QString dir = QString::fromStdString(finn::macos_menu_dir());
+    const QFileInfoList entries =
+        QDir(dir).entryInfoList({QStringLiteral("macos-popup-*.tsv")}, QDir::Files);
+    std::vector<QFileInfo> sorted(entries.begin(), entries.end());
+    std::sort(sorted.begin(), sorted.end(), [](const QFileInfo& a, const QFileInfo& b) {
+        return a.lastModified() > b.lastModified();
+    });
+    for (const QFileInfo& info : sorted) {
+        QFile f(info.absoluteFilePath());
+        if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) continue;
+        const QByteArray bytes = f.readAll();
+        auto candidate = finn::macos_menu::parse_popup(
+            std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())));
+        if (candidate) {
+            parsed = std::move(*candidate);
+            raw = bytes;
+            break;
+        }
+    }
+
+    const QString key = parsed ? QStringLiteral("%1:%2").arg(parsed->pid).arg(
+                                     static_cast<qulonglong>(parsed->sequence))
+                               : QString{};
+    const bool dismissed = parsed.has_value() && key == macos_popup_dismissed_key_;
+    const bool visible = parsed.has_value() && !parsed->items.empty() && !dismissed;
+    const int pid = parsed ? parsed->pid : 0;
+    if (raw == macos_popup_raw_ && visible == macos_popup_visible_ &&
+        pid == macos_popup_pid_) {
+        return;
+    }
+    macos_popup_raw_ = raw;
+    macos_popup_visible_ = visible;
+    macos_popup_pid_ = pid;
+    macos_popup_x_ = parsed ? parsed->x : 0;
+    macos_popup_y_ = parsed ? parsed->y : 0;
+    macos_popup_items_ = parsed ? macosMenuItemsToVariant(parsed->items, "", "p:")
+                                : QVariantList{};
+    emit macosPopupChanged();
+}
+
+void ShellCorona::dismissMacosPopup() {
+    if (macos_popup_pid_ <= 0) return;
+    // Remember this (pid, sequence) so the next poll of the same file
+    // stays hidden; a new popup bumps the sequence and shows again.
+    const QString key = QStringLiteral("%1:%2")
+                            .arg(macos_popup_pid_)
+                            .arg(QString::fromLatin1(macos_popup_raw_).section(
+                                QLatin1Char('\t'), 3, 3));
+    macos_popup_dismissed_key_ = key;
+    if (!macos_popup_visible_) return;
+    macos_popup_visible_ = false;
+    emit macosPopupChanged();
+}
+
+void ShellCorona::triggerMacosMenuItem(const QString& path) {
+    // Item ids carry their surface: "m:<path>" main menu, "s:<idx>:<path>"
+    // status-item menu, "p:<path>" transient popup. Bare paths are treated
+    // as main menu (legacy).
+    bool status = false;
+    bool popup = false;
+    bool status_button = false;
+    int status_index = 0;
+    int pid = macos_menu_pid_;
+    QString sub_path = path;
+    if (path.startsWith(QLatin1String("b:"))) {
+        bool ok = false;
+        status_index = path.mid(2).toInt(&ok);
+        if (!ok) return;
+        status_button = true;
+        pid = macos_status_pid_;
+        sub_path = QStringLiteral("0");
+    } else if (path.startsWith(QLatin1String("p:"))) {
+        popup = true;
+        pid = macos_popup_pid_;
+        sub_path = path.mid(2);
+    } else if (path.startsWith(QLatin1String("s:"))) {
+        const QString rest = path.mid(2);
+        const int sep = rest.indexOf(QLatin1Char(':'));
+        if (sep <= 0) return;
+        bool ok = false;
+        status_index = rest.left(sep).toInt(&ok);
+        if (!ok) return;
+        status = true;
+        pid = macos_status_pid_;
+        sub_path = rest.mid(sep + 1);
+    } else if (path.startsWith(QLatin1String("m:"))) {
+        sub_path = path.mid(2);
+    }
+    if (pid <= 0 || sub_path.isEmpty()) return;
+    const QString action_path =
+        QString::fromStdString(finn::macos_menu_action_path(pid));
+    QDir().mkpath(QFileInfo(action_path).absolutePath());
+    const QString tmp_path = action_path + QStringLiteral(".tmp");
+    QFile f(tmp_path);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) return;
+    const std::string payload =
+        popup ? finn::macos_menu::serialize_popup_action(pid, sub_path.toStdString())
+              : status_button ? finn::macos_menu::serialize_status_button_action(
+                                    pid, status_index)
+                              : finn::macos_menu::serialize_action(
+                                    status, pid, status_index, sub_path.toStdString());
+    f.write(payload.c_str());
+    f.close();
+    QFile::rename(tmp_path, action_path);
+    if (popup) dismissMacosPopup();
+}
+
+void ShellCorona::setMacosMenuOpen(bool open) {
+    if (macos_menu_dropdown_open_ == open) return;
+    macos_menu_dropdown_open_ = open;
+    updateInputRegion();
 }
 
 void ShellCorona::sendWindowCommand(const QString& verb, const QString& windowId) {

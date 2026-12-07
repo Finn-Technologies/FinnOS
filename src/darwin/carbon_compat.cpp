@@ -166,11 +166,101 @@ void* shim_TISGetInputSourceProperty(void* source, const void* property) {
     // CFStringRef is toll-free bridged to NSString in this runtime.
     const std::string key = nsstring_to_utf8(reinterpret_cast<ObjcId>(
         const_cast<void*>(property)));
+    // The one input source this runtime honestly has: the US keyboard.
+    // (Values are the standard HIToolbox identifiers for that layout.)
+    static ObjcId s_us_name = nullptr;
+    static ObjcId s_us_id = nullptr;
+    static ObjcId s_bool_true = nullptr;
+    if (!s_us_name) {
+        s_us_name = nsstring_from_utf8("U.S.");
+        s_us_id = nsstring_from_utf8("com.apple.keylayout.US");
+        s_bool_true = objc_send_name<ObjcId>(
+            reinterpret_cast<ObjcId>(finn_objc_getClass("NSNumber")),
+            "numberWithBool:", static_cast<signed char>(1));
+    }
     if (key == "kTISPropertyUnicodeKeyLayoutData" || key == "UnicodeKeyLayoutData") {
         return &g_layout;
     }
+    if (key == "LocalizedName" || key == "kTISPropertyLocalizedName") return s_us_name;
+    if (key == "InputSourceID" || key == "kTISPropertyInputSourceID" ||
+        key == "InputModeID" || key == "kTISPropertyInputModeID") {
+        return s_us_id;
+    }
+    if (key == "InputSourceIsASCIICapable" || key == "kTISPropertyInputSourceIsASCIICapable" ||
+        key == "InputSourceIsEnableCapable" || key == "kTISPropertyInputSourceIsEnableCapable" ||
+        key == "InputSourceIsSelectCapable" || key == "kTISPropertyInputSourceIsSelectCapable") {
+        return s_bool_true;
+    }
     return nullptr;
 }
+
+void* shim_TISCopyCurrentKeyboardLayoutInputSource() {
+    return const_cast<void*>(static_cast<const void*>(&kKeyLayoutToken));
+}
+
+void* shim_TISCopyCurrentASCIICapableKeyboardInputSource() {
+    return const_cast<void*>(static_cast<const void*>(&kKeyLayoutToken));
+}
+
+// The filter dictionary is not consulted: this runtime has exactly one
+// input source (US), so every honest listing contains it and nothing else.
+void* shim_TISCreateInputSourceList(const void*, bool) {
+    ObjcId list = objc_send_name<ObjcId>(
+        reinterpret_cast<ObjcId>(finn_objc_getClass("NSMutableArray")), "array");
+    if (list) {
+        objc_send_name<void>(list, "addObject:",
+                             reinterpret_cast<ObjcId>(const_cast<void*>(
+                                 static_cast<const void*>(&kKeyLayoutToken))));
+    }
+    return list;
+}
+
+// Accessibility (AXUIElement): FinnOS has no accessibility daemon to talk
+// to, so every query fails with kAXErrorFailure and nulls its out-param,
+// exactly as a headless/trust-less process observes on macOS. Guests that
+// check the AXError (the documented contract) disable AX features instead
+// of dereferencing a fabricated element.
+inline constexpr std::int32_t kAXErrorFailureCompat = -25200;
+
+template <typename T>
+std::int32_t ax_fail(T** out) {
+    if (out) *out = nullptr;
+    return kAXErrorFailureCompat;
+}
+
+std::int32_t shim_AXUIElementCreateSystemWide(void** out) { return ax_fail(out); }
+std::int32_t shim_AXUIElementCreateApplication(int, void** out) { return ax_fail(out); }
+std::int32_t shim_AXUIElementCopyAttributeValue(void*, const void*, void** out) {
+    return ax_fail(out);
+}
+std::int32_t shim_AXUIElementCopyAttributeNames(void*, void** out) { return ax_fail(out); }
+std::int32_t shim_AXUIElementCopyMultipleAttributeValues(void*, void*, std::int64_t, void** out) {
+    return ax_fail(out);
+}
+std::int32_t shim_AXUIElementCopyElementAtPosition(void*, double, double, void** out) {
+    return ax_fail(out);
+}
+std::int32_t shim_AXObserverCreate(void*, void*, void*, void** out) { return ax_fail(out); }
+std::int32_t shim_AXObserverAddNotification(void*, void*, const void*, void*, void*) {
+    return kAXErrorFailureCompat;
+}
+std::int32_t shim_AXObserverGetRunLoopSource(void*, void** out) { return ax_fail(out); }
+bool shim_AXIsProcessTrustedWithOptions(const void*) { return false; }
+bool shim_AXIsProcessTrusted() { return false; }
+
+// TIS property-key and notification-name constants. Values are the
+// HIToolbox CFString contents; the runtime compares them by content, and
+// the notifications are simply never posted (there is no input-source
+// server on this platform to post them).
+ObjcId g_tis_property_localized_name = nullptr;
+ObjcId g_tis_property_input_source_id = nullptr;
+ObjcId g_tis_property_input_mode_id = nullptr;
+ObjcId g_tis_property_unicode_key_layout_data = nullptr;
+ObjcId g_tis_property_is_ascii_capable = nullptr;
+ObjcId g_tis_property_is_enable_capable = nullptr;
+ObjcId g_tis_property_is_select_capable = nullptr;
+ObjcId g_tis_notify_enabled_changed = nullptr;
+ObjcId g_tis_notify_selected_changed = nullptr;
 
 char keycode_to_ascii(std::uint16_t code) {
     static constexpr char kMap[128] = {
@@ -309,14 +399,41 @@ void button_cell_set_title(ObjcId, ObjcSel, ObjcId) {}
 std::uint64_t event_key_code(ObjcId, ObjcSel) { return 0; }
 std::uint64_t event_modifier_flags(ObjcId, ObjcSel) { return 0; }
 
+// Local event monitors are recorded (the handler token is returned for
+// later removal) but no event tap exists in this runtime to fire them.
+std::vector<ObjcId> g_event_monitors;
+ObjcId event_add_local_monitor(ObjcId, ObjcSel, std::uint64_t, ObjcId handler) {
+    if (handler) {
+        finn_objc_retain(handler);
+        g_event_monitors.push_back(handler);
+    }
+    ObjcClass* tok = finn_objc_getClass("NSObject");
+    return tok ? objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(tok), "alloc") : nullptr;
+}
+void event_remove_monitor(ObjcId, ObjcSel, ObjcId token) {
+    finn_objc_release(token);
+}
+
 struct TrackingAreaObj {
+    ObjcObject base;
     double x = 0, y = 0, w = 0, h = 0;
 };
 
-ObjcId tracking_area_init(ObjcId self, ObjcSel, TrackingAreaObj rect,
+// Guest passes an NSRect (four doubles, SIMD registers on arm64) — keep
+// the parameter type exactly that, distinct from the storage struct.
+struct TrackingRect {
+    double x, y, w, h;
+};
+
+ObjcId tracking_area_init(ObjcId self, ObjcSel, TrackingRect rect,
                           std::uint64_t, ObjcId, ObjcId) {
     auto* area = reinterpret_cast<TrackingAreaObj*>(self);
-    if (area) *area = rect;
+    if (area) {
+        area->x = rect.x;
+        area->y = rect.y;
+        area->w = rect.w;
+        area->h = rect.h;
+    }
     return self;
 }
 
@@ -358,6 +475,10 @@ void register_carbon_classes() {
     finn_class_addMethod(event, finn_sel_registerName("keyCode"), to_imp(&event_key_code));
     finn_class_addMethod(event, finn_sel_registerName("modifierFlags"),
                          to_imp(&event_modifier_flags));
+    finn_class_addClassMethod(event, finn_sel_registerName("addLocalMonitorForEventsMatchingMask:handler:"),
+                              to_imp(&event_add_local_monitor));
+    finn_class_addClassMethod(event, finn_sel_registerName("removeMonitor:"),
+                              to_imp(&event_remove_monitor));
     finn_objc_registerClassPair(event);
 
     ObjcClass* font_manager = finn_objc_allocateClassPair(nsobj, "NSFontManager", 0);
@@ -365,7 +486,8 @@ void register_carbon_classes() {
                               to_imp(&font_manager_shared));
     finn_objc_registerClassPair(font_manager);
 
-    ObjcClass* tracking_area = finn_objc_allocateClassPair(nsobj, "NSTrackingArea", 0);
+    ObjcClass* tracking_area = finn_objc_allocateClassPair(nsobj, "NSTrackingArea",
+                                                           sizeof(TrackingAreaObj));
     finn_class_addMethod(tracking_area,
                          finn_sel_registerName("initWithRect:options:owner:userInfo:"),
                          to_imp(&tracking_area_init));
@@ -408,9 +530,40 @@ void register_late_classes() {
         "NSPopover", "NSTextFieldCell", "NSTableRowView",
     };
     for (const char* name : kNames) {
+        // True AppKit superclasses where the bridge has the superclass:
+        // registering these under NSObject would sever inherited methods
+        // (e.g. NSPanel -> NSWindow initWithContentRect:...).
+        static const std::pair<const char*, const char*> kSuper[] = {
+            {"NSPanel", "NSWindow"},
+            {"NSPopUpButton", "NSButton"},
+            {"NSStatusBarButton", "NSButton"},
+            {"NSTableView", "NSControl"},
+            {"NSScroller", "NSControl"},
+            {"NSSegmentedControl", "NSControl"},
+            {"NSDatePicker", "NSControl"},
+            {"NSImageView", "NSControl"},
+            {"NSBox", "NSView"},
+            {"NSGridView", "NSView"},
+            {"NSStackView", "NSView"},
+            {"WKWebView", "NSView"},
+        };
+        ObjcClass* super_cls = nsobj;
+        for (const auto& [cls_name, super_name] : kSuper) {
+            if (std::string_view(name) == cls_name) {
+                if (ObjcClass* wanted = finn_objc_getClass(super_name)) super_cls = wanted;
+                break;
+            }
+        }
         if (!finn_objc_getClass(name)) {
-            ObjcClass* cls = finn_objc_allocateClassPair(nsobj, name, 0);
+            ObjcClass* cls = finn_objc_allocateClassPair(super_cls, name, 0);
             if (cls) finn_objc_registerClassPair(cls);
+        } else if (super_cls != nsobj) {
+            // Repair a class registered earlier under the wrong superclass.
+            ObjcClass* cls = finn_objc_getClass(name);
+            if (cls && cls->superclass == nsobj) {
+                cls->superclass = super_cls;
+                if (cls->isa) cls->isa->superclass = super_cls->isa;
+            }
         }
     }
 }
@@ -463,10 +616,14 @@ void register_named_constants(std::unordered_map<std::string, void*>* table) {
     if (!empty_array) {
         empty_array = finn_objc_retain(objc_send_name<ObjcId>(
             reinterpret_cast<ObjcId>(finn_objc_getClass("NSArray")), "array"));
+        // Foundation's empty singletons are immortal: guest ARC releases
+        // of returned values must never deallocate the shared object.
+        finn_objc_make_immortal(empty_array);
     }
     if (!empty_dict) {
         empty_dict = finn_objc_retain(objc_send_name<ObjcId>(
             reinterpret_cast<ObjcId>(finn_objc_getClass("NSDictionary")), "dictionary"));
+        finn_objc_make_immortal(empty_dict);
     }
     (*table)["___NSArray0__"] = empty_array;
     (*table)["___NSArray0__struct"] = empty_array;
@@ -835,7 +992,11 @@ void register_carbon_symbols(std::unordered_map<std::string, void*>* table) {
     (*table)["_xar_extract_tofile"] = to_ptr(&shim_xar_extract_tofile);
 
     // bzip2 is a real host library; bind its documented C API directly.
-    void* bz = ::dlopen("libbz2.so.1.0", RTLD_LAZY | RTLD_GLOBAL);
+    void* bz = nullptr;
+    for (const char* lib : {"libbz2.so.1.0", "libbz2.dylib", "/usr/lib/libbz2.dylib"}) {
+        bz = ::dlopen(lib, RTLD_LAZY | RTLD_GLOBAL);
+        if (bz) break;
+    }
     if (bz) {
         for (const char* name : {"BZ2_bzReadOpen", "BZ2_bzRead", "BZ2_bzReadClose"}) {
             void* fn = ::dlsym(bz, name);
@@ -854,7 +1015,45 @@ void register_carbon_symbols(std::unordered_map<std::string, void*>* table) {
     (*table)["_LMGetKbdType"] = to_ptr(&shim_LMGetKbdType);
     (*table)["_TISCopyCurrentASCIICapableKeyboardLayoutInputSource"] =
         to_ptr(&shim_TISCopyCurrentASCIICapableKeyboardLayoutInputSource);
+    (*table)["_TISCopyCurrentKeyboardLayoutInputSource"] =
+        to_ptr(&shim_TISCopyCurrentKeyboardLayoutInputSource);
+    (*table)["_TISCopyCurrentASCIICapableKeyboardInputSource"] =
+        to_ptr(&shim_TISCopyCurrentASCIICapableKeyboardInputSource);
+    (*table)["_TISCreateInputSourceList"] = to_ptr(&shim_TISCreateInputSourceList);
     (*table)["_TISGetInputSourceProperty"] = to_ptr(&shim_TISGetInputSourceProperty);
+    g_tis_property_localized_name = nsstring_from_utf8("LocalizedName");
+    g_tis_property_input_source_id = nsstring_from_utf8("InputSourceID");
+    g_tis_property_input_mode_id = nsstring_from_utf8("InputModeID");
+    g_tis_property_unicode_key_layout_data = nsstring_from_utf8("UnicodeKeyLayoutData");
+    g_tis_property_is_ascii_capable = nsstring_from_utf8("InputSourceIsASCIICapable");
+    g_tis_property_is_enable_capable = nsstring_from_utf8("InputSourceIsEnableCapable");
+    g_tis_property_is_select_capable = nsstring_from_utf8("InputSourceIsSelectCapable");
+    g_tis_notify_enabled_changed =
+        nsstring_from_utf8("kTISNotifyEnabledKeyboardInputSourcesChanged");
+    g_tis_notify_selected_changed =
+        nsstring_from_utf8("kTISNotifySelectedKeyboardInputSourceChanged");
+    (*table)["_kTISPropertyLocalizedName"] = &g_tis_property_localized_name;
+    (*table)["_kTISPropertyInputSourceID"] = &g_tis_property_input_source_id;
+    (*table)["_kTISPropertyInputModeID"] = &g_tis_property_input_mode_id;
+    (*table)["_kTISPropertyUnicodeKeyLayoutData"] = &g_tis_property_unicode_key_layout_data;
+    (*table)["_kTISPropertyInputSourceIsASCIICapable"] = &g_tis_property_is_ascii_capable;
+    (*table)["_kTISPropertyInputSourceIsEnableCapable"] = &g_tis_property_is_enable_capable;
+    (*table)["_kTISPropertyInputSourceIsSelectCapable"] = &g_tis_property_is_select_capable;
+    (*table)["_kTISNotifyEnabledKeyboardInputSourcesChanged"] = &g_tis_notify_enabled_changed;
+    (*table)["_kTISNotifySelectedKeyboardInputSourceChanged"] = &g_tis_notify_selected_changed;
+    (*table)["_AXUIElementCreateSystemWide"] = to_ptr(&shim_AXUIElementCreateSystemWide);
+    (*table)["_AXUIElementCreateApplication"] = to_ptr(&shim_AXUIElementCreateApplication);
+    (*table)["_AXUIElementCopyAttributeValue"] = to_ptr(&shim_AXUIElementCopyAttributeValue);
+    (*table)["_AXUIElementCopyAttributeNames"] = to_ptr(&shim_AXUIElementCopyAttributeNames);
+    (*table)["_AXUIElementCopyMultipleAttributeValues"] =
+        to_ptr(&shim_AXUIElementCopyMultipleAttributeValues);
+    (*table)["_AXUIElementCopyElementAtPosition"] =
+        to_ptr(&shim_AXUIElementCopyElementAtPosition);
+    (*table)["_AXObserverCreate"] = to_ptr(&shim_AXObserverCreate);
+    (*table)["_AXObserverAddNotification"] = to_ptr(&shim_AXObserverAddNotification);
+    (*table)["_AXObserverGetRunLoopSource"] = to_ptr(&shim_AXObserverGetRunLoopSource);
+    (*table)["_AXIsProcessTrustedWithOptions"] = to_ptr(&shim_AXIsProcessTrustedWithOptions);
+    (*table)["_AXIsProcessTrusted"] = to_ptr(&shim_AXIsProcessTrusted);
     (*table)["_UCKeyTranslate"] = to_ptr(&shim_UCKeyTranslate);
     (*table)["___availability_version_check"] = to_ptr(&shim_availability_version_check);
     // Some binaries import the C name directly without the extra Mach-O underscore.

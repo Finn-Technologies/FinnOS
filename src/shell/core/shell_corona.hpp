@@ -147,6 +147,7 @@ class ShellCorona final : public QObject {
     Q_OBJECT
 
     Q_PROPERTY(bool waylandSession READ waylandSession CONSTANT)
+    Q_PROPERTY(double outputScaleRatio READ outputScaleRatio NOTIFY windowsChanged)
     Q_PROPERTY(QString activePanel READ activePanel NOTIFY panelChanged)
     Q_PROPERTY(bool locked READ locked NOTIFY lockStateChanged)
     Q_PROPERTY(bool verifyingUnlock READ verifyingUnlock NOTIFY lockStateChanged)
@@ -198,6 +199,23 @@ class ShellCorona final : public QObject {
     // Open windows (foreign-toplevel) & live Dock taskbar items (pinned + unpinned open apps)
     Q_PROPERTY(QVariantList openWindows READ openWindows NOTIFY windowsChanged)
     Q_PROPERTY(QVariantList dockItems READ dockItems NOTIFY windowsChanged)
+    // macOS global menu bar: the focused finn-darwin app's published menu
+    // tree, rendered at the top of the screen by MacOSMenuBar.qml.
+    Q_PROPERTY(bool macosMenuVisible READ macosMenuVisible NOTIFY macosMenuChanged)
+    Q_PROPERTY(QString macosMenuAppName READ macosMenuAppName NOTIFY macosMenuChanged)
+    Q_PROPERTY(int macosMenuPid READ macosMenuPid NOTIFY macosMenuChanged)
+    Q_PROPERTY(QVariantList macosMenuItems READ macosMenuItems NOTIFY macosMenuChanged)
+    // NSStatusItem menus published by finn-darwin (menu-bar apps), shown at
+    // the right of the same top bar regardless of window focus.
+    Q_PROPERTY(bool macosStatusVisible READ macosStatusVisible NOTIFY macosStatusChanged)
+    Q_PROPERTY(int macosStatusPid READ macosStatusPid NOTIFY macosStatusChanged)
+    Q_PROPERTY(QVariantList macosStatusItems READ macosStatusItems NOTIFY macosStatusChanged)
+    // Transient popUpMenu* popup published by finn-darwin.
+    Q_PROPERTY(bool macosPopupVisible READ macosPopupVisible NOTIFY macosPopupChanged)
+    Q_PROPERTY(int macosPopupPid READ macosPopupPid NOTIFY macosPopupChanged)
+    Q_PROPERTY(int macosPopupX READ macosPopupX NOTIFY macosPopupChanged)
+    Q_PROPERTY(int macosPopupY READ macosPopupY NOTIFY macosPopupChanged)
+    Q_PROPERTY(QVariantList macosPopupItems READ macosPopupItems NOTIFY macosPopupChanged)
     // True when a window reaches the taskbar: the dock then slides down to the
     // bottom edge and its glass surfaces unify into one full-width bar.
     Q_PROPERTY(bool dockDocked READ dockDocked NOTIFY dockDockedChanged)
@@ -214,6 +232,7 @@ public:
     NotificationListModel* notificationModel() const { return notif_model_; }
 
     bool waylandSession() const;
+    double outputScaleRatio() const;
     void attachWindow(QQuickWindow* window);
     void updateInputRegion();
     void publishBlurRects();
@@ -268,7 +287,23 @@ public:
     QVariantList dockItems() const;
     bool dockDocked() const;
 
+    bool macosMenuVisible() const { return macos_menu_visible_; }
+    QString macosMenuAppName() const { return macos_menu_app_name_; }
+    int macosMenuPid() const { return macos_menu_pid_; }
+    QVariantList macosMenuItems() const { return macos_menu_items_; }
+    bool macosStatusVisible() const { return macos_status_visible_; }
+    int macosStatusPid() const { return macos_status_pid_; }
+    QVariantList macosStatusItems() const { return macos_status_items_; }
+    bool macosPopupVisible() const { return macos_popup_visible_; }
+    int macosPopupPid() const { return macos_popup_pid_; }
+    int macosPopupX() const { return macos_popup_x_; }
+    int macosPopupY() const { return macos_popup_y_; }
+    QVariantList macosPopupItems() const { return macos_popup_items_; }
+
     // Shell actions callable from SystemUI QML across Desktop/Tablet/Mobile/TV
+    Q_INVOKABLE void triggerMacosMenuItem(const QString& path);
+    Q_INVOKABLE void setMacosMenuOpen(bool open);
+    Q_INVOKABLE void dismissMacosPopup();
     Q_INVOKABLE void togglePanel(const QString& panelName);
     Q_INVOKABLE void openPanel(const QString& panelName);
     Q_INVOKABLE void closePanels();
@@ -317,6 +352,9 @@ signals:
     void statusChanged();
     void windowsChanged();
     void dockDockedChanged();
+    void macosMenuChanged();
+    void macosStatusChanged();
+    void macosPopupChanged();
     void oobeActiveChanged();
     void desktopContextMenuRequested(int x, int y);
 
@@ -325,6 +363,9 @@ private:
     void refreshHardwareStatus();
     void syncFromDesktopServices();
     void pollOpenWindows();
+    void pollMacosMenu();
+    void pollMacosStatus();
+    void pollMacosPopup();
     void sendWindowCommand(const QString& verb, const QString& windowId);
     void loadUsers();
     void setupLockWatchers();
@@ -384,6 +425,23 @@ private:
     QString media_time_text_;
 
     std::vector<TrackedWindowItem> open_windows_;
+    QVariantList macos_menu_items_;
+    QString macos_menu_app_name_;
+    int macos_menu_pid_ = 0;
+    bool macos_menu_visible_ = false;
+    bool macos_menu_dropdown_open_ = false;
+    QByteArray macos_menu_raw_;
+    QVariantList macos_status_items_;
+    int macos_status_pid_ = 0;
+    bool macos_status_visible_ = false;
+    QByteArray macos_status_raw_;
+    QVariantList macos_popup_items_;
+    int macos_popup_pid_ = 0;
+    int macos_popup_x_ = 0;
+    int macos_popup_y_ = 0;
+    bool macos_popup_visible_ = false;
+    QByteArray macos_popup_raw_;
+    QString macos_popup_dismissed_key_;
     int compositor_out_w_ = 0;
     int compositor_out_h_ = 0;
 

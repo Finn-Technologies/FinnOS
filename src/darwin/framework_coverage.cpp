@@ -33,16 +33,20 @@ const std::vector<FrameworkGap>& framework_table() {
 const std::vector<SymbolGap>& symbol_table() {
     static const std::vector<SymbolGap> table = {
         {"_swift_getTypeByMangledName",
-         "Swift runtime: mangled-name type metadata lookup is not implemented; "
-         "this blocks ordinary compiled Swift binaries"},
+         "Swift runtime: ordinary mangled-name metadata lookup is implemented; "
+         "compressed symbolic-reference types fall back to opaque metadata, so "
+         "some compiled Swift binaries remain blocked"},
         {"_swift_getTypeByMangledNameInContext",
-         "Swift runtime: mangled-name type metadata lookup is not implemented; "
-         "this blocks ordinary compiled Swift binaries"},
+         "Swift runtime: mangled-name metadata lookup is implemented for "
+         "ordinary manglings; compressed symbolic references fall back to "
+         "opaque metadata"},
         {"_swift_getTypeByMangledNameInContext2",
-         "Swift runtime: mangled-name type metadata lookup is not implemented; "
-         "this blocks ordinary compiled Swift binaries"},
+         "Swift runtime: the InContext2 mangled-name metadata entry point "
+         "resolves ordinary manglings like InContext; compressed symbolic "
+         "references remain opaque metadata"},
         {"_swift_getWitnessTable",
-         "Swift runtime: protocol witness table lookup is not implemented"},
+         "Swift runtime: witness-table lookup covers ordinary conformances; "
+         "compressed symbolic references remain opaque metadata"},
         {"_swift_allocError", "Swift runtime: error existentials are not implemented"},
         {"_swift_willThrow", "Swift runtime: error existentials are not implemented"},
         {"_swift_errorRetain", "Swift runtime: error existentials are not implemented"},

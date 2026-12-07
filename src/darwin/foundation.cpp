@@ -1,5 +1,6 @@
 #include "darwin/foundation.hpp"
 
+#include "darwin/appkit_bridge.hpp"
 #include "darwin/plist.hpp"
 
 #include <unistd.h>
@@ -18,6 +19,7 @@
 #include <fstream>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <sstream>
 #include <thread>
 #include <vector>
@@ -48,6 +50,13 @@ void* to_ptr(Fn fn) {
 struct DarwinRange {
     std::size_t location;
     std::size_t length;
+};
+
+struct DrawRect {
+    double x;
+    double y;
+    double width;
+    double height;
 };
 
 // --- Backing C++ structs laid out after ObjcObject::isa ---
@@ -96,6 +105,8 @@ struct NSAttributedStringObj {
 struct NSDateFormatterObj {
     ObjcObject base;
     std::string* format;
+    ObjcId calendar;
+    std::int64_t formatting_context;
 };
 
 // Instances are calloc-zeroed by the ObjC allocator; no C++ constructor runs.
@@ -115,6 +126,17 @@ struct NSDateComponentsObj {
 struct NSCalendarObj {
     ObjcObject base;
     std::string* identifier;
+};
+
+struct NSLocaleObj {
+    ObjcObject base;
+    std::string* identifier;
+};
+
+struct NSMutableIndexSetObj {
+    ObjcObject base;
+    // Sorted, merged, non-adjacent [lo, hi) ranges.
+    std::vector<std::pair<std::uint64_t, std::uint64_t>>* ranges;
 };
 
 struct NSErrorObj {
@@ -151,6 +173,7 @@ struct NotificationObserver {
     ObjcSel selector;
     std::string name;
     ObjcId object;
+    ObjcId block = nullptr;  // non-null for block-based registrations
 };
 
 // Clang 13+ constant Objective-C literal layouts in __DATA,__objc_* sections
@@ -279,6 +302,8 @@ ObjcId make_nsnumber_double(double v);
 ObjcId nsnull_null(ObjcId, ObjcSel);
 bool is_nsstring_obj(ObjcId obj);
 void nsarray_addObject(ObjcId self, ObjcSel, ObjcId item);
+std::size_t nsarray_count(ObjcId self, ObjcSel);
+ObjcId nsarray_objectAtIndex(ObjcId self, ObjcSel, std::size_t idx);
 void nsdict_setObjectForKey(ObjcId self, ObjcSel, ObjcId val, ObjcId key);
 ObjcId nsdict_objectForKey(ObjcId self, ObjcSel, ObjcId key);
 ObjcId json_parse_bytes(std::string_view input, bool mutable_containers, std::string* err_out);
@@ -504,6 +529,12 @@ signed char nsobject_isKindOfClass(ObjcId self, ObjcSel, ObjcClass* cls) {
 signed char nsobject_respondsToSelector(ObjcId self, ObjcSel, ObjcSel sel) {
     return finn_objc_respondsToSelector(self, sel) ? 1 : 0;
 }
+signed char nsobject_instancesRespondToSelector(ObjcId self, ObjcSel, ObjcSel sel) {
+    // Receiver is a Class: probe its instance method chain, not the
+    // metaclass chain that -respondsToSelector: would walk.
+    auto* cls = reinterpret_cast<ObjcClass*>(self);
+    return finn_class_instances_respond_to_selector(cls, sel) ? 1 : 0;
+}
 ObjcId nsobject_performSelector(ObjcId self, ObjcSel, ObjcSel sel) {
     return objc_send<ObjcId>(self, sel);
 }
@@ -519,6 +550,252 @@ ObjcId nsobject_description(ObjcId self, ObjcSel) {
     const char* cname = (self && self->isa) ? self->isa->name.c_str() : "NSObject";
     std::snprintf(buf, sizeof(buf), "<%s: %p>", cname, static_cast<void*>(self));
     return nsstring_from_utf8(buf);
+}
+
+// --- Key-value coding, bindings, and a bounded KVO -------------------------
+// The accessor search is the documented KVC order (get<Key>, <key>,
+// is<Key>; set<Key>:), with NSDictionary objectForKey:/setObject:forKey:
+// taking precedence for dictionary objects. Bindings store
+// (name, source, keyPath) and perform the initial transfer synchronously;
+// observers registered for a key are notified from setValue:forKey: with
+// the standard change dictionary. Ivar-direct access is not modelled (our
+// bridge objects have no ObjC ivar metadata), and unknown keys read as nil
+// rather than raising, since this runtime cannot unwind guest frames.
+
+struct KvoBinding {
+    std::string name;
+    ObjcId source = nullptr;
+    std::string key_path;
+};
+struct KvoObserver {
+    ObjcId observer = nullptr;
+    std::string key_path;
+    ObjcId context = nullptr;
+    std::uintptr_t options = 0;
+};
+
+std::mutex g_kvo_mutex;
+std::map<ObjcId, std::vector<KvoBinding>> g_kvo_bindings;
+std::map<ObjcId, std::vector<KvoObserver>> g_kvo_observers;
+
+std::string kvc_capitalized(const std::string& key) {
+    std::string out = key;
+    if (!out.empty()) out[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(out[0])));
+    return out;
+}
+
+ObjcId kvc_value_for_key(ObjcId obj, const std::string& key);
+ObjcId kvc_value_for_key_path(ObjcId obj, const std::string& path);
+bool kvc_set_value_for_key(ObjcId obj, const std::string& key, ObjcId value);
+bool kvc_set_value_for_key_path(ObjcId obj, const std::string& path, ObjcId value);
+
+void kvo_notify(ObjcId obj, const std::string& key, ObjcId value) {
+    // Live binding propagation: destinations bound to this keyPath receive
+    // the new value (the synchronous half of CocoaBindings; the KVO
+    // observer registration below is the guest-visible half).
+    {
+        std::vector<std::pair<ObjcId, KvoBinding>> to_update;
+        {
+            std::lock_guard<std::mutex> lk(g_kvo_mutex);
+            for (const auto& [dest, bindings] : g_kvo_bindings) {
+                for (const KvoBinding& b : bindings) {
+                    if (b.source == obj &&
+                        (b.key_path == key ||
+                         (b.key_path.size() > key.size() &&
+                          b.key_path.compare(0, key.size(), key) == 0 &&
+                          b.key_path[key.size()] == '.'))) {
+                        to_update.emplace_back(dest, b);
+                    }
+                }
+            }
+        }
+        for (const auto& [dest, binding] : to_update) {
+            ObjcId fresh = kvc_value_for_key_path(obj, binding.key_path);
+            (void)value;
+            kvc_set_value_for_key_path(dest, binding.name, fresh);
+        }
+    }
+    std::vector<KvoObserver> entries;
+    {
+        std::lock_guard<std::mutex> lk(g_kvo_mutex);
+        auto it = g_kvo_observers.find(obj);
+        if (it == g_kvo_observers.end()) return;
+        entries = it->second;
+    }
+    for (const KvoObserver& entry : entries) {
+        const bool exact = entry.key_path == key;
+        const bool nested =
+            entry.key_path.size() > key.size() &&
+            entry.key_path.compare(0, key.size(), key) == 0 &&
+            entry.key_path[key.size()] == '.';
+        if (!exact && !nested) continue;
+        if (!finn_objc_respondsToSelector(
+                entry.observer, finn_sel_registerName("observeValueForKeyPath:ofObject:change:context:"))) {
+            continue;
+        }
+        ObjcId change = objc_send_name<ObjcId>(
+            reinterpret_cast<ObjcId>(finn_objc_getClass("NSMutableDictionary")), "dictionary");
+        if (change) {
+            ObjcId kind = objc_send_name<ObjcId>(
+                reinterpret_cast<ObjcId>(finn_objc_getClass("NSNumber")), "numberWithInt:", 1);
+            objc_send_name<void>(change, "setObject:forKey:", kind,
+                                 nsstring_from_utf8("kind"));
+            if (value && (entry.options & 1u)) {
+                objc_send_name<void>(change, "setObject:forKey:", value,
+                                     nsstring_from_utf8("new"));
+            }
+        }
+        objc_send_name<void>(entry.observer, "observeValueForKeyPath:ofObject:change:context:",
+                             nsstring_from_utf8(entry.key_path), obj, change, entry.context);
+    }
+}
+
+ObjcId kvc_value_for_key(ObjcId obj, const std::string& key) {
+    if (!obj || key.empty()) return nullptr;
+    if (finn_objc_respondsToSelector(obj, finn_sel_registerName("objectForKey:"))) {
+        return objc_send_name<ObjcId>(obj, "objectForKey:", nsstring_from_utf8(key));
+    }
+    const std::string cap = kvc_capitalized(key);
+    for (const std::string& getter :
+         {std::string("get") + cap, key, std::string("is") + cap}) {
+        const ObjcSel sel = finn_sel_registerName(getter.c_str());
+        if (finn_objc_respondsToSelector(obj, sel)) {
+            return objc_send_name<ObjcId>(obj, sel);
+        }
+    }
+    // Direct protocol: valueForKey: itself would recurse; the remaining
+    // documented fallback is ivar access, which this runtime cannot see.
+    return nullptr;
+}
+
+ObjcId kvc_value_for_key_path(ObjcId obj, const std::string& path) {
+    ObjcId current = obj;
+    std::size_t start = 0;
+    while (current && start <= path.size()) {
+        const std::size_t dot = path.find('.', start);
+        const std::string key =
+            path.substr(start, dot == std::string::npos ? std::string::npos : dot - start);
+        current = kvc_value_for_key(current, key);
+        if (dot == std::string::npos) break;
+        start = dot + 1;
+    }
+    return current;
+}
+
+bool kvc_set_value_for_key(ObjcId obj, const std::string& key, ObjcId value) {
+    if (!obj || key.empty()) return false;
+    bool done = false;
+    if (finn_objc_respondsToSelector(obj, finn_sel_registerName("setObject:forKey:"))) {
+        objc_send_name<void>(obj, "setObject:forKey:", value, nsstring_from_utf8(key));
+        done = true;
+    } else {
+        const std::string setter = "set" + kvc_capitalized(key) + ":";
+        const ObjcSel sel = finn_sel_registerName(setter.c_str());
+        if (finn_objc_respondsToSelector(obj, sel)) {
+            objc_send_name<void>(obj, sel, value);
+            done = true;
+        }
+    }
+    if (done) kvo_notify(obj, key, value);
+    return done;
+}
+
+bool kvc_set_value_for_key_path(ObjcId obj, const std::string& path, ObjcId value) {
+    const std::size_t dot = path.rfind('.');
+    if (dot == std::string::npos) return kvc_set_value_for_key(obj, path, value);
+    ObjcId parent = kvc_value_for_key_path(obj, path.substr(0, dot));
+    if (!parent) return false;
+    return kvc_set_value_for_key(parent, path.substr(dot + 1), value);
+}
+
+ObjcId nsobject_valueForKey(ObjcId self, ObjcSel, ObjcId key) {
+    return kvc_value_for_key(self, nsstring_to_utf8(key));
+}
+void nsobject_setValueForKey(ObjcId self, ObjcSel, ObjcId value, ObjcId key) {
+    kvc_set_value_for_key(self, nsstring_to_utf8(key), value);
+}
+ObjcId nsobject_valueForKeyPath(ObjcId self, ObjcSel, ObjcId path) {
+    return kvc_value_for_key_path(self, nsstring_to_utf8(path));
+}
+void nsobject_setValueForKeyPath(ObjcId self, ObjcSel, ObjcId value, ObjcId path) {
+    kvc_set_value_for_key_path(self, nsstring_to_utf8(path), value);
+}
+
+ObjcId nsobject_bindToObject(ObjcId self, ObjcSel, ObjcId binding, ObjcId source,
+                             ObjcId key_path, ObjcId) {
+    const std::string name = nsstring_to_utf8(binding);
+    const std::string path = nsstring_to_utf8(key_path);
+    {
+        std::lock_guard<std::mutex> lk(g_kvo_mutex);
+        auto& vec = g_kvo_bindings[self];
+        if (vec.empty()) finn_objc_retain(self);  // keep the registry key stable
+        vec.erase(std::remove_if(vec.begin(), vec.end(),
+                                 [&](const KvoBinding& b) { return b.name == name; }),
+                  vec.end());
+        if (source) finn_objc_retain(source);
+        vec.push_back(KvoBinding{name, source, path});
+    }
+    if (source && !name.empty()) {
+        ObjcId value = kvc_value_for_key_path(source, path);
+        kvc_set_value_for_key_path(self, name, value);
+    }
+    return self;
+}
+
+void nsobject_unregisterBinding(ObjcId self, ObjcSel, ObjcId binding) {
+    const std::string name = nsstring_to_utf8(binding);
+    std::lock_guard<std::mutex> lk(g_kvo_mutex);
+    auto it = g_kvo_bindings.find(self);
+    if (it == g_kvo_bindings.end()) return;
+    it->second.erase(std::remove_if(it->second.begin(), it->second.end(),
+                                    [&](const KvoBinding& b) { return b.name == name; }),
+                     it->second.end());
+}
+
+void nsobject_addObserver(ObjcId self, ObjcSel, ObjcId observer, ObjcId key_path,
+                          std::uintptr_t options, ObjcId context) {
+    if (!observer) return;
+    const std::string path = nsstring_to_utf8(key_path);
+    {
+        std::lock_guard<std::mutex> lk(g_kvo_mutex);
+        auto& vec = g_kvo_observers[self];
+        if (vec.empty()) finn_objc_retain(self);
+        vec.push_back(KvoObserver{observer, path, context, options});
+        finn_objc_retain(observer);
+        if (context) finn_objc_retain(context);
+    }
+    // NSKeyValueObservingOptionInitial (4): immediate notification.
+    if ((options & 4u) && finn_objc_respondsToSelector(
+                              observer,
+                              finn_sel_registerName("observeValueForKeyPath:ofObject:change:context:"))) {
+        ObjcId change = objc_send_name<ObjcId>(
+            reinterpret_cast<ObjcId>(finn_objc_getClass("NSMutableDictionary")), "dictionary");
+        if (change) {
+            ObjcId kind = objc_send_name<ObjcId>(
+                reinterpret_cast<ObjcId>(finn_objc_getClass("NSNumber")), "numberWithInt:", 1);
+            objc_send_name<void>(change, "setObject:forKey:", kind, nsstring_from_utf8("kind"));
+            ObjcId current = kvc_value_for_key_path(self, path);
+            if (current) {
+                objc_send_name<void>(change, "setObject:forKey:", current,
+                                     nsstring_from_utf8("new"));
+            }
+        }
+        objc_send_name<void>(observer, "observeValueForKeyPath:ofObject:change:context:",
+                             nsstring_from_utf8(path), self, change, context);
+    }
+}
+
+void nsobject_removeObserver(ObjcId self, ObjcSel, ObjcId observer, ObjcId key_path) {
+    (void)observer;
+    const std::string path = nsstring_to_utf8(key_path);
+    std::lock_guard<std::mutex> lk(g_kvo_mutex);
+    auto it = g_kvo_observers.find(self);
+    if (it == g_kvo_observers.end()) return;
+    it->second.erase(std::remove_if(it->second.begin(), it->second.end(),
+                                    [&](const KvoObserver& o) {
+                                        return o.observer == observer && o.key_path == path;
+                                    }),
+                     it->second.end());
 }
 
 // --- NSString / NSMutableString / NSConstantString ---
@@ -557,6 +834,13 @@ ObjcId nsstring_initWithUTF8(ObjcId self, ObjcSel, const char* cstr) {
 ObjcId nsstring_stringWithString(ObjcId self, ObjcSel, ObjcId other) {
     const bool mut = (reinterpret_cast<ObjcClass*>(self) == g_cls_nsmutablestring);
     return make_nsstring(nsstring_to_utf8(other), mut);
+}
+
+ObjcId nsstring_initWithString(ObjcId self, ObjcSel, ObjcId other) {
+    auto* s = reinterpret_cast<NSStringObj*>(self);
+    delete s->value;
+    s->value = new std::string(nsstring_to_utf8(other));
+    return self;
 }
 
 ObjcId nsstring_initWithDataEncoding(ObjcId self, ObjcSel, ObjcId data, std::uintptr_t) {
@@ -698,8 +982,140 @@ DarwinRange nsstring_rangeOfString(ObjcId self, ObjcSel, ObjcId sub) {
     return {pos, b.size()};
 }
 
+// Text rasterization has no backend in this runtime (drawing goes through
+// Qt widgets); drawing into a rect is therefore a recorded no-op, exactly
+// like the NSBezierPath fill/stroke entries.  The method exists so guests
+// that draw status-item titles do not stall on an unimplemented selector.
+void nsstring_draw_in_rect(ObjcId self, ObjcSel, DrawRect rect, ObjcId attrs) {
+    (void)self;
+    (void)rect;
+    (void)attrs;
+}
+
 ObjcId nsstring_byAppendingString(ObjcId self, ObjcSel, ObjcId other) {
     return make_nsstring(nsstring_to_utf8(self) + nsstring_to_utf8(other));
+}
+
+// printf-style formatting (the %@ / %d / %f subset guests actually use,
+// with length modifiers and width/precision passed through to snprintf).
+ObjcId nsstring_byAppendingFormat(ObjcId self, ObjcSel, ObjcId format, ...) {
+    std::string out = nsstring_to_utf8(self);
+    const std::string fmt = nsstring_to_utf8(format);
+    va_list ap;
+    va_start(ap, format);
+    char buf[1024];
+    std::size_t i = 0;
+    while (i < fmt.size()) {
+        if (fmt[i] != '%') {
+            out.push_back(fmt[i++]);
+            continue;
+        }
+        std::size_t j = i + 1;
+        if (j < fmt.size() && fmt[j] == '%') {
+            out.push_back('%');
+            i = j + 1;
+            continue;
+        }
+        std::string spec = "%";
+        while (j < fmt.size() && std::strchr("-+ #0", fmt[j]) != nullptr) spec.push_back(fmt[j++]);
+        while (j < fmt.size() && (std::isdigit(static_cast<unsigned char>(fmt[j])) || fmt[j] == '*')) {
+            if (fmt[j] == '*') {
+                const int width = va_arg(ap, int);
+                const std::string w = std::to_string(width);
+                spec += w;
+                ++j;
+            } else {
+                spec.push_back(fmt[j++]);
+            }
+        }
+        if (j < fmt.size() && fmt[j] == '.') {
+            spec.push_back(fmt[j++]);
+            while (j < fmt.size() && (std::isdigit(static_cast<unsigned char>(fmt[j])) || fmt[j] == '*')) {
+                if (fmt[j] == '*') {
+                    const int prec = va_arg(ap, int);
+                    spec += std::to_string(prec);
+                    ++j;
+                } else {
+                    spec.push_back(fmt[j++]);
+                }
+            }
+        }
+        std::string length;
+        while (j < fmt.size() && std::strchr("hljztqL", fmt[j]) != nullptr) {
+            length.push_back(fmt[j]);
+            spec.push_back(fmt[j++]);
+        }
+        if (j >= fmt.size()) break;
+        const char conv = fmt[j++];
+        i = j;
+        if (conv == '@') {
+            std::string text;
+            ObjcId arg = va_arg(ap, ObjcId);
+            if (!arg) {
+                text = "(null)";
+            } else if (is_nsstring_obj(arg)) {
+                text = nsstring_to_utf8(arg);
+            } else if (finn_objc_respondsToSelector(arg, finn_sel_registerName("description"))) {
+                ObjcId desc = objc_send_name<ObjcId>(arg, "description");
+                text = desc ? nsstring_to_utf8(desc) : std::string{};
+            }
+            std::string sspec = spec + "s";
+            std::snprintf(buf, sizeof(buf), sspec.c_str(), text.c_str());
+            out += buf;
+            continue;
+        }
+        std::string sspec = spec + conv;
+        switch (conv) {
+            case 'd': case 'i': {
+                if (length == "ll" || length == "q") {
+                    std::snprintf(buf, sizeof(buf), sspec.c_str(), va_arg(ap, long long));
+                } else if (!length.empty()) {
+                    std::snprintf(buf, sizeof(buf), sspec.c_str(), va_arg(ap, long));
+                } else {
+                    std::snprintf(buf, sizeof(buf), sspec.c_str(), va_arg(ap, int));
+                }
+                break;
+            }
+            case 'u': case 'x': case 'X': case 'o': {
+                if (length == "ll" || length == "q" || length == "z" || length == "t") {
+                    std::snprintf(buf, sizeof(buf), sspec.c_str(),
+                                  va_arg(ap, unsigned long long));
+                } else if (!length.empty()) {
+                    std::snprintf(buf, sizeof(buf), sspec.c_str(), va_arg(ap, unsigned long));
+                } else {
+                    std::snprintf(buf, sizeof(buf), sspec.c_str(), va_arg(ap, unsigned int));
+                }
+                break;
+            }
+            case 'f': case 'F': case 'e': case 'E': case 'g': case 'G': case 'a': case 'A': {
+                const double v = va_arg(ap, double);
+                std::snprintf(buf, sizeof(buf), sspec.c_str(), v);
+                break;
+            }
+            case 'c': {
+                const int v = va_arg(ap, int);
+                std::snprintf(buf, sizeof(buf), sspec.c_str(), v);
+                break;
+            }
+            case 's': {
+                const char* v = va_arg(ap, const char*);
+                std::snprintf(buf, sizeof(buf), sspec.c_str(), v ? v : "(null)");
+                break;
+            }
+            case 'p': {
+                const void* v = va_arg(ap, const void*);
+                std::snprintf(buf, sizeof(buf), sspec.c_str(), v);
+                break;
+            }
+            default:
+                out.push_back('%');
+                out.push_back(conv);
+                continue;
+        }
+        out += buf;
+    }
+    va_end(ap);
+    return make_nsstring(out);
 }
 
 ObjcId nsstring_byAppendingPathComponent(ObjcId self, ObjcSel, ObjcId comp) {
@@ -894,6 +1310,16 @@ ObjcId nsarray_arrayWithObjectsCount(ObjcId self, ObjcSel, const ObjcId* objs, s
     return arr;
 }
 
+ObjcId nsarray_array_with_array(ObjcId self, ObjcSel, ObjcId other) {
+    if (!other) return make_nsarray(reinterpret_cast<ObjcClass*>(self) == g_cls_nsmutablearray);
+    ObjcId arr = make_nsarray(false);
+    const std::size_t cnt = nsarray_count(other, nullptr);
+    for (std::size_t i = 0; i < cnt; ++i) {
+        nsarray_addObject(arr, nullptr, nsarray_objectAtIndex(other, nullptr, i));
+    }
+    return arr;
+}
+
 std::size_t nsarray_count(ObjcId self, ObjcSel) {
     if (!self) return 0;
     if (self->isa == g_cls_nsconstarray) {
@@ -912,6 +1338,21 @@ ObjcId nsarray_objectAtIndex(ObjcId self, ObjcSel, std::size_t idx) {
     const auto* a = reinterpret_cast<const NSArrayObj*>(self);
     if (!a->items || idx >= a->items->size()) return nullptr;
     return (*a->items)[idx];
+}
+
+ObjcId nsarray_arrayByAddingObjectsFromArray(ObjcId self, ObjcSel, ObjcId other) {
+    ObjcId out = objc_send_name<ObjcId>(
+        reinterpret_cast<ObjcId>(finn_objc_getClass("NSMutableArray")), "array");
+    if (!out) return nullptr;
+    const std::size_t mine = nsarray_count(self, nullptr);
+    for (std::size_t i = 0; i < mine; ++i) {
+        nsarray_addObject(out, nullptr, nsarray_objectAtIndex(self, nullptr, i));
+    }
+    const std::size_t theirs = nsarray_count(other, nullptr);
+    for (std::size_t i = 0; i < theirs; ++i) {
+        nsarray_addObject(out, nullptr, nsarray_objectAtIndex(other, nullptr, i));
+    }
+    return out;
 }
 
 // NSFastEnumerationState as defined by NSEnumerator.h (64-bit ABI).
@@ -940,6 +1381,33 @@ std::size_t nsarray_fastEnumerate(ObjcId self, ObjcSel, NSFastEnumerationState* 
         fast_state->mutationsPtr = &fast_state->extra[4];
     }
     return n;
+}
+
+void nsarray_sort_using_comparator(ObjcId self, ObjcSel, ObjcId block) {
+    if (!self || !block) return;
+    const auto* layout = reinterpret_cast<const DarwinBlockLayout*>(block);
+    if (!layout || !layout->invoke) return;
+    auto* arr = reinterpret_cast<NSArrayObj*>(self);
+    if (!arr->items) return;
+    using ComparatorFn = std::intptr_t (*)(void*, ObjcId, ObjcId);
+    ComparatorFn fn = nullptr;
+    std::memcpy(&fn, &layout->invoke, sizeof(fn));
+    std::sort(arr->items->begin(), arr->items->end(), [&](ObjcId a, ObjcId b) {
+        return fn(block, a, b) < 0;
+    });
+}
+
+ObjcId nsarray_sorted_using_comparator(ObjcId self, ObjcSel, ObjcId block) {
+    ObjcId out = make_nsarray(false);
+    if (!self) return out;
+    const auto* src = reinterpret_cast<const NSArrayObj*>(self);
+    if (src->items) {
+        auto* dst = reinterpret_cast<NSArrayObj*>(out);
+        *dst->items = *src->items;
+        for (ObjcId item : *dst->items) finn_objc_retain(item);
+    }
+    nsarray_sort_using_comparator(out, nullptr, block);
+    return out;
 }
 
 ObjcId nsarray_firstObject(ObjcId self, ObjcSel) {
@@ -1173,6 +1641,40 @@ ObjcId nsdict_mutableCopy(ObjcId self, ObjcSel) {
     return out;
 }
 
+void nsdict_add_entries_from_dictionary(ObjcId self, ObjcSel, ObjcId other) {
+    if (!self || !other) return;
+    ObjcId keys = nsdict_allKeys(other, nullptr);
+    const std::size_t cnt = nsarray_count(keys, nullptr);
+    for (std::size_t i = 0; i < cnt; ++i) {
+        ObjcId key = nsarray_objectAtIndex(keys, nullptr, i);
+        nsdict_setObjectForKey(self, nullptr, nsdict_objectForKey(other, nullptr, key), key);
+    }
+    finn_objc_release(keys);
+}
+
+std::size_t nsdict_fast_enumerate(ObjcId self, ObjcSel, NSFastEnumerationState* fast_state,
+                                  ObjcId* buffer, std::size_t limit) {
+    const std::size_t total = nsdict_count(self, nullptr);
+    const std::size_t index = fast_state ? static_cast<std::size_t>(fast_state->state) : 0;
+    if (index >= total || !buffer) {
+        if (fast_state) fast_state->itemsPtr = buffer;
+        return 0;
+    }
+    ObjcId keys = nsdict_allKeys(self, nullptr);
+    const std::size_t n = std::min(limit, total - index);
+    for (std::size_t i = 0; i < n; ++i) {
+        ObjcId key = nsarray_objectAtIndex(keys, nullptr, index + i);
+        buffer[i] = key ? finn_objc_autorelease(finn_objc_retain(key)) : nullptr;
+    }
+    finn_objc_release(keys);
+    if (fast_state) {
+        fast_state->state = index + n;
+        fast_state->itemsPtr = buffer;
+        fast_state->mutationsPtr = &fast_state->extra[4];
+    }
+    return n;
+}
+
 // --- NSNumber ---
 ObjcId make_nsnumber_int(std::int64_t v) {
     auto* n = reinterpret_cast<NSNumberObj*>(
@@ -1209,6 +1711,39 @@ ObjcId nsnumber_withBool(ObjcId, ObjcSel, signed char v) { return make_nsnumber_
 ObjcId nsnumber_withInteger(ObjcId, ObjcSel, std::intptr_t v) { return make_nsnumber_int(v); }
 ObjcId nsnumber_withDouble(ObjcId, ObjcSel, double v) { return make_nsnumber_double(v); }
 ObjcId nsnumber_withFloat(ObjcId, ObjcSel, float v) { return make_nsnumber_double(v); }
+
+// alloc+init forms: configure the allocated instance in place.
+ObjcId nsnumber_initWithDouble(ObjcId self, ObjcSel, double v) {
+    auto* n = reinterpret_cast<NSNumberObj*>(self);
+    n->dval = v;
+    n->ival = static_cast<std::int64_t>(v);
+    n->is_float = true;
+    n->is_bool = false;
+    return self;
+}
+ObjcId nsnumber_initWithFloat(ObjcId self, ObjcSel, float v) { return nsnumber_initWithDouble(self, finn_sel_registerName("initWithDouble:"), v); }
+ObjcId nsnumber_initWithInt(ObjcId self, ObjcSel, int v) {
+    auto* n = reinterpret_cast<NSNumberObj*>(self);
+    n->ival = v;
+    n->dval = v;
+    n->is_float = false;
+    n->is_bool = false;
+    return self;
+}
+ObjcId nsnumber_initWithLongLong(ObjcId self, ObjcSel, long long v) {
+    return nsnumber_initWithInt(self, finn_sel_registerName("initWithInt:"), static_cast<int>(v));
+}
+ObjcId nsnumber_initWithUnsignedLongLong(ObjcId self, ObjcSel, unsigned long long v) {
+    return nsnumber_initWithInt(self, finn_sel_registerName("initWithInt:"), static_cast<int>(v));
+}
+ObjcId nsnumber_initWithBool(ObjcId self, ObjcSel, signed char v) {
+    auto* n = reinterpret_cast<NSNumberObj*>(self);
+    n->ival = v != 0 ? 1 : 0;
+    n->dval = v != 0 ? 1.0 : 0.0;
+    n->is_float = false;
+    n->is_bool = true;
+    return self;
+}
 
 int nsnumber_intValue(ObjcId self, ObjcSel) {
     std::int64_t iv = 0;
@@ -1588,6 +2123,23 @@ static ObjcId attributed_string(ObjcId self, ObjcSel) {
     return make_nsstring(a->text ? *a->text : std::string{});
 }
 
+// No text layout engine exists here; report a deterministic estimate
+// (7pt per UTF-8 byte at the default system font) clamped to the
+// proposed size. Callers use this for sizing only.
+struct AttrPoint { double x, y; };
+struct AttrSize { double width, height; };
+struct AttrRect { AttrPoint origin; AttrSize size; };
+static AttrRect attributed_bounding_rect_with_size(ObjcId self, ObjcSel, AttrSize proposed,
+                                                   std::int64_t, ObjcId) {
+    const auto* a = reinterpret_cast<const NSAttributedStringObj*>(self);
+    const double len = static_cast<double>(a->text ? a->text->size() : 0);
+    double width = len * 7.0;
+    if (proposed.width > 0) width = std::min(width, proposed.width);
+    double height = 16.0;
+    if (proposed.height > 0) height = std::min(height, proposed.height);
+    return AttrRect{{0, 0}, {width, height}};
+}
+
 static std::size_t attributed_length(ObjcId self, ObjcSel) {
     const auto* a = reinterpret_cast<const NSAttributedStringObj*>(self);
     return a->text ? a->text->size() : 0;
@@ -1816,6 +2368,30 @@ static ObjcId dateformatter_format(ObjcId self, ObjcSel) {
     return make_nsstring(f->format ? *f->format : std::string{});
 }
 
+static ObjcId dateformatter_set_calendar(ObjcId self, ObjcSel, ObjcId calendar) {
+    auto* f = reinterpret_cast<NSDateFormatterObj*>(self);
+    if (f->calendar != calendar) {
+        finn_objc_retain(calendar);
+        finn_objc_release(f->calendar);
+        f->calendar = calendar;
+    }
+    return self;
+}
+
+static ObjcId dateformatter_calendar(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSDateFormatterObj*>(self)->calendar;
+}
+
+static ObjcId dateformatter_set_formatting_context(ObjcId self, ObjcSel,
+                                                    std::int64_t context) {
+    reinterpret_cast<NSDateFormatterObj*>(self)->formatting_context = context;
+    return self;
+}
+
+static std::int64_t dateformatter_formatting_context(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSDateFormatterObj*>(self)->formatting_context;
+}
+
 static ObjcId dateformatter_string_from_date(ObjcId self, ObjcSel, ObjcId date) {
     if (!date || date->isa != g_cls_nsdate) return nullptr;
     const auto* f = reinterpret_cast<const NSDateFormatterObj*>(self);
@@ -1923,6 +2499,14 @@ static ObjcId calendar_with_identifier(ObjcId, ObjcSel, ObjcId ident) {
     return calendar_current(nullptr, nullptr);
 }
 
+static ObjcId calendar_autoupdating_current(ObjcId, ObjcSel) {
+    return calendar_current(nullptr, nullptr);
+}
+
+static ObjcId calendar_init_with_identifier(ObjcId, ObjcSel, ObjcId ident) {
+    return calendar_with_identifier(nullptr, nullptr, ident);
+}
+
 static ObjcId calendar_identifier(ObjcId self, ObjcSel) {
     const auto* c = reinterpret_cast<const NSCalendarObj*>(self);
     return make_nsstring(c->identifier ? *c->identifier : std::string{});
@@ -2004,6 +2588,536 @@ static ObjcId calendar_add_unit(ObjcId self, ObjcSel, std::uintptr_t unit,
         finn_objc_alloc_object(g_cls_nsdate, sizeof(NSDateObj)));
     d->since_1970 = static_cast<double>(epoch);
     return reinterpret_cast<ObjcId>(d);
+}
+
+// --- NSCalendar era/date constructors (Gregorian, UTC) ---
+
+static ObjcId nsdate_from_epoch(double secs) {
+    auto* d = reinterpret_cast<NSDateObj*>(
+        finn_objc_alloc_object(g_cls_nsdate, sizeof(NSDateObj)));
+    if (d) d->since_1970 = secs;
+    return reinterpret_cast<ObjcId>(d);
+}
+
+// Howard Hinnant's days-from-civil (proleptic Gregorian).
+static std::int64_t days_from_civil(std::int64_t y, unsigned m, unsigned d) {
+    y -= m <= 2;
+    const std::int64_t era = (y >= 0 ? y : y - 399) / 400;
+    const unsigned yoe = static_cast<unsigned>(y - era * 400);
+    const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + static_cast<std::int64_t>(doe) - 719468;
+}
+
+static ObjcId calendar_date_with_era(ObjcId, ObjcSel, std::int64_t era, std::int64_t year,
+                                     std::int64_t month, std::int64_t day, std::int64_t hour,
+                                     std::int64_t minute, std::int64_t second,
+                                     std::int64_t nanosecond) {
+    // Astronomical year numbering: era 1 = AD (year as given), era 0 = BC
+    // (1 BC = year 0, 2 BC = year -1, ...).
+    const std::int64_t astro_year = (era >= 1) ? year : 1 - year;
+    const std::int64_t days =
+        days_from_civil(astro_year, static_cast<unsigned>(month),
+                        static_cast<unsigned>(day));
+    const double secs = static_cast<double>(days) * 86400.0 +
+                        static_cast<double>(hour * 3600 + minute * 60 + second) +
+                        static_cast<double>(nanosecond) / 1e9;
+    return nsdate_from_epoch(secs);
+}
+
+static void calendar_get_era_year_month_day(ObjcId self, ObjcSel, std::int64_t* era,
+                                             std::int64_t* year, std::int64_t* month,
+                                             std::int64_t* day, ObjcId date) {
+    if (era) *era = calendar_component(self, nullptr, 1u << 1, date);
+    if (year) *year = calendar_component(self, nullptr, 1u << 2, date);
+    if (month) *month = calendar_component(self, nullptr, 1u << 3, date);
+    if (day) *day = calendar_component(self, nullptr, 1u << 4, date);
+}
+
+static ObjcId calendar_start_of_day(ObjcId, ObjcSel, ObjcId date) {
+    if (!date || date->isa != g_cls_nsdate) return nullptr;
+    const double t = reinterpret_cast<const NSDateObj*>(date)->since_1970;
+    const double midnight = std::floor(t / 86400.0) * 86400.0;
+    return nsdate_from_epoch(midnight);
+}
+
+static ObjcId calendar_next_date_after(ObjcId self, ObjcSel, ObjcId date, ObjcId matching,
+                                       std::uintptr_t) {
+    if (!date || date->isa != g_cls_nsdate || !matching ||
+        matching->isa != g_cls_nsdatecomponents) {
+        return nullptr;
+    }
+    const auto* c = reinterpret_cast<const NSDateComponentsObj*>(matching);
+    const double start = reinterpret_cast<const NSDateObj*>(date)->since_1970;
+    double day0 = std::floor(start / 86400.0) * 86400.0 + 86400.0;
+    // Time-of-day for candidates: matching hour/min/sec when specified
+    // (non-zero here — zero fields are indistinguishable from unspecified
+    // in this runtime's components), else the after-date's time of day.
+    struct tm tm_after{};
+    date_to_tm(date, &tm_after);
+    const std::int64_t hour = c->hour ? c->hour : tm_after.tm_hour;
+    const std::int64_t minute = c->minute ? c->minute : tm_after.tm_min;
+    const std::int64_t second = c->second ? c->second : tm_after.tm_sec;
+    for (int delta = 0; delta < 366; ++delta) {
+        const double candidate =
+            day0 + delta * 86400.0 + hour * 3600.0 + minute * 60.0 + second;
+        if (candidate <= start) continue;
+        ObjcId candidate_date = nsdate_from_epoch(candidate);
+        bool matches = true;
+        if (c->year && calendar_component(self, nullptr, 1u << 2, candidate_date) != c->year) matches = false;
+        if (c->month && calendar_component(self, nullptr, 1u << 3, candidate_date) != c->month) matches = false;
+        if (c->day && calendar_component(self, nullptr, 1u << 4, candidate_date) != c->day) matches = false;
+        if (c->weekday && calendar_component(self, nullptr, 1u << 8, candidate_date) != c->weekday) matches = false;
+        if (matches) return candidate_date;
+        finn_objc_release(candidate_date);
+    }
+    return nullptr;
+}
+
+// --- NSLocale / NSMutableIndexSet (bounded real subsets) ---
+ObjcClass* g_cls_nslocale = nullptr;
+ObjcClass* g_cls_nsmutableindexset = nullptr;
+
+static ObjcId nslocale_current(ObjcId, ObjcSel) {
+    static ObjcId current = nullptr;
+    if (!current && g_cls_nslocale) {
+        auto* obj = reinterpret_cast<NSLocaleObj*>(
+            finn_objc_alloc_object(g_cls_nslocale, sizeof(NSLocaleObj)));
+        if (obj) {
+            obj->identifier = new std::string("en_US");
+            current = reinterpret_cast<ObjcId>(obj);
+        }
+    }
+    return current;
+}
+
+static ObjcId nslocale_init_with_identifier(ObjcId self, ObjcSel, ObjcId ident) {
+    auto* obj = reinterpret_cast<NSLocaleObj*>(self);
+    if (obj) {
+        delete obj->identifier;
+        obj->identifier = new std::string(nsstring_to_utf8(ident));
+    }
+    return self;
+}
+
+static ObjcId nslocale_identifier(ObjcId self, ObjcSel) {
+    const auto* obj = reinterpret_cast<const NSLocaleObj*>(self);
+    return make_nsstring(obj->identifier ? *obj->identifier : std::string{"en_US"});
+}
+
+static std::vector<std::pair<std::uint64_t, std::uint64_t>>& indexset_ranges(NSMutableIndexSetObj* obj) {
+    if (!obj->ranges) obj->ranges = new std::vector<std::pair<std::uint64_t, std::uint64_t>>();
+    return *obj->ranges;
+}
+
+static void indexset_add_range_vec(std::vector<std::pair<std::uint64_t, std::uint64_t>>& ranges,
+                                   std::uint64_t loc, std::uint64_t len) {
+    if (len == 0) return;
+    const std::uint64_t lo = loc, hi = loc + len;
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> out;
+    bool placed = false;
+    for (auto& [rlo, rhi] : ranges) {
+        if (rhi < lo) {
+            out.emplace_back(rlo, rhi);
+        } else if (hi < rlo) {
+            if (!placed) {
+                out.emplace_back(lo, hi);
+                placed = true;
+            }
+            out.emplace_back(rlo, rhi);
+        } else {
+            // Overlapping or adjacent: merge into the pending range.
+            if (!placed) {
+                out.emplace_back(std::min(rlo, lo), std::max(rhi, hi));
+                placed = true;
+            } else {
+                out.back().first = std::min(out.back().first, rlo);
+                out.back().second = std::max(out.back().second, std::max(rhi, hi));
+            }
+        }
+    }
+    if (!placed) out.emplace_back(lo, hi);
+    ranges.swap(out);
+}
+
+static void indexset_remove_range_vec(std::vector<std::pair<std::uint64_t, std::uint64_t>>& ranges,
+                                      std::uint64_t loc, std::uint64_t len) {
+    if (len == 0) return;
+    const std::uint64_t lo = loc, hi = loc + len;
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> out;
+    for (auto& [rlo, rhi] : ranges) {
+        if (rhi <= lo || rlo >= hi) {
+            out.emplace_back(rlo, rhi);
+            continue;
+        }
+        if (rlo < lo) out.emplace_back(rlo, lo);
+        if (hi < rhi) out.emplace_back(hi, rhi);
+    }
+    ranges.swap(out);
+}
+
+static ObjcId nsindexset_with_range(ObjcId, ObjcSel, std::uint64_t loc, std::uint64_t len) {
+    auto* obj = reinterpret_cast<NSMutableIndexSetObj*>(
+        finn_objc_alloc_object(g_cls_nsmutableindexset, sizeof(NSMutableIndexSetObj)));
+    if (!obj) return nullptr;
+    indexset_add_range_vec(indexset_ranges(obj), loc, len);
+    return reinterpret_cast<ObjcId>(obj);
+}
+
+static ObjcId nsindexset_with_index(ObjcId, ObjcSel, std::uint64_t index) {
+    return nsindexset_with_range(nullptr, nullptr, index, 1);
+}
+
+static ObjcId nsindexset_init_with_range(ObjcId self, ObjcSel, std::uint64_t loc, std::uint64_t len) {
+    auto* obj = reinterpret_cast<NSMutableIndexSetObj*>(self);
+    if (obj) indexset_add_range_vec(indexset_ranges(obj), loc, len);
+    return self;
+}
+
+static ObjcId nsindexset_init_with_index(ObjcId self, ObjcSel, std::uint64_t index) {
+    auto* obj = reinterpret_cast<NSMutableIndexSetObj*>(self);
+    if (obj) indexset_add_range_vec(indexset_ranges(obj), index, 1);
+    return self;
+}
+
+static const std::vector<std::pair<std::uint64_t, std::uint64_t>>* indexset_ranges_of(ObjcId self) {
+    if (!self) return nullptr;
+    return reinterpret_cast<const NSMutableIndexSetObj*>(self)->ranges;
+}
+
+static std::uint64_t nsindexset_count(ObjcId self, ObjcSel) {
+    std::uint64_t total = 0;
+    if (const auto* ranges = indexset_ranges_of(self)) {
+        for (auto& [lo, hi] : *ranges) total += hi - lo;
+    }
+    return total;
+}
+
+static signed char nsindexset_contains(ObjcId self, ObjcSel, std::uint64_t index) {
+    if (const auto* ranges = indexset_ranges_of(self)) {
+        for (auto& [lo, hi] : *ranges) {
+            if (index >= lo && index < hi) return 1;
+        }
+    }
+    return 0;
+}
+
+static void nsindexset_add_index(ObjcId self, ObjcSel, std::uint64_t index) {
+    auto* obj = reinterpret_cast<NSMutableIndexSetObj*>(self);
+    if (obj) indexset_add_range_vec(indexset_ranges(obj), index, 1);
+}
+
+static void nsindexset_add_indexes_in_range(ObjcId self, ObjcSel, DarwinRange range) {
+    auto* obj = reinterpret_cast<NSMutableIndexSetObj*>(self);
+    if (obj) indexset_add_range_vec(indexset_ranges(obj), range.location, range.length);
+}
+
+static void nsindexset_remove_indexes_in_range(ObjcId self, ObjcSel, DarwinRange range) {
+    auto* obj = reinterpret_cast<NSMutableIndexSetObj*>(self);
+    if (obj) indexset_remove_range_vec(indexset_ranges(obj), range.location, range.length);
+}
+
+static void nsindexset_remove_index(ObjcId self, ObjcSel, std::uint64_t index) {
+    auto* obj = reinterpret_cast<NSMutableIndexSetObj*>(self);
+    if (obj) indexset_remove_range_vec(indexset_ranges(obj), index, 1);
+}
+
+static void nsindexset_add_indexes(ObjcId self, ObjcSel, ObjcId other) {
+    auto* obj = reinterpret_cast<NSMutableIndexSetObj*>(self);
+    if (!obj) return;
+    if (const auto* ranges = indexset_ranges_of(other)) {
+        const auto copy = *ranges;
+        for (auto& [lo, hi] : copy) indexset_add_range_vec(indexset_ranges(obj), lo, hi - lo);
+    }
+}
+
+static void nsindexset_remove_indexes(ObjcId self, ObjcSel, ObjcId other) {
+    auto* obj = reinterpret_cast<NSMutableIndexSetObj*>(self);
+    if (!obj) return;
+    if (const auto* ranges = indexset_ranges_of(other)) {
+        const auto copy = *ranges;
+        for (auto& [lo, hi] : copy) indexset_remove_range_vec(indexset_ranges(obj), lo, hi - lo);
+    }
+}
+
+static std::uint64_t nsindexset_first_index(ObjcId self, ObjcSel) {
+    if (const auto* ranges = indexset_ranges_of(self)) {
+        if (!ranges->empty()) return ranges->front().first;
+    }
+    return UINT64_MAX;  // NSNotFound
+}
+
+static std::uint64_t nsindexset_last_index(ObjcId self, ObjcSel) {
+    if (const auto* ranges = indexset_ranges_of(self)) {
+        if (!ranges->empty()) return ranges->back().second - 1;
+    }
+    return UINT64_MAX;  // NSNotFound
+}
+
+static void nsindexset_enumerate_ranges_using_block(ObjcId self, ObjcSel, ObjcId block) {
+    if (!block) return;
+    const auto* layout = reinterpret_cast<const DarwinBlockLayout*>(block);
+    if (!layout || !layout->invoke) return;
+    using RangeBlockFn = void (*)(void*, DarwinRange, signed char*);
+    RangeBlockFn fn = nullptr;
+    std::memcpy(&fn, &layout->invoke, sizeof(fn));
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> copy;
+    if (const auto* ranges = indexset_ranges_of(self)) copy = *ranges;
+    for (auto& [lo, hi] : copy) {
+        signed char stop = 0;
+        fn(block, DarwinRange{static_cast<std::size_t>(lo), static_cast<std::size_t>(hi - lo)},
+           &stop);
+        if (stop) break;
+    }
+}
+
+static void nsindexset_dtor(ObjcId obj) {
+    auto* o = reinterpret_cast<NSMutableIndexSetObj*>(obj);
+    delete o->ranges;
+    o->ranges = nullptr;
+}
+
+// --- NSSet / NSMutableSet (vector-backed, isEqual: membership) ---
+struct NSSetObj {
+    ObjcObject base;
+    std::vector<ObjcId>* items;
+};
+
+ObjcClass* g_cls_nsset = nullptr;
+ObjcClass* g_cls_nsmutableset = nullptr;
+
+static bool set_contains_id(const std::vector<ObjcId>& items, ObjcId target) {
+    if (!target) return false;
+    for (ObjcId item : items) {
+        if (item == target) return true;
+        if (item && finn_objc_respondsToSelector(item, finn_sel_registerName("isEqual:")) &&
+            objc_send_name<signed char>(item, "isEqual:", target) != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static ObjcId make_nsset(bool mut) {
+    auto* s = reinterpret_cast<NSSetObj*>(finn_objc_alloc_object(
+        mut ? g_cls_nsmutableset : g_cls_nsset, sizeof(NSSetObj)));
+    if (s) s->items = new std::vector<ObjcId>();
+    return reinterpret_cast<ObjcId>(s);
+}
+
+static void nsset_dtor(ObjcId obj) {
+    auto* s = reinterpret_cast<NSSetObj*>(obj);
+    if (s->items) {
+        for (ObjcId item : *s->items) finn_objc_release(item);
+        delete s->items;
+        s->items = nullptr;
+    }
+}
+
+static std::vector<ObjcId>& nsset_items(ObjcId self) {
+    auto* s = reinterpret_cast<NSSetObj*>(self);
+    if (!s->items) s->items = new std::vector<ObjcId>();
+    return *s->items;
+}
+
+static void nsset_add_id(ObjcId self, ObjcId item) {
+    if (!self || !item) return;
+    auto& items = nsset_items(self);
+    if (!set_contains_id(items, item)) items.push_back(finn_objc_retain(item));
+}
+
+static ObjcId nsset_set(ObjcId, ObjcSel) { return make_nsset(false); }
+
+static ObjcId nsset_set_with_object(ObjcId, ObjcSel, ObjcId obj) {
+    ObjcId set = make_nsset(false);
+    nsset_add_id(set, obj);
+    return set;
+}
+
+static ObjcId nsset_set_with_objects(ObjcId, ObjcSel, ObjcId first, ...) {
+    ObjcId set = make_nsset(false);
+    va_list ap;
+    va_start(ap, first);
+    for (ObjcId cur = first; cur; cur = va_arg(ap, ObjcId)) nsset_add_id(set, cur);
+    va_end(ap);
+    return set;
+}
+
+static ObjcId nsset_set_with_array(ObjcId, ObjcSel, ObjcId arr) {
+    ObjcId set = make_nsset(false);
+    if (arr) {
+        const std::size_t cnt = nsarray_count(arr, nullptr);
+        for (std::size_t i = 0; i < cnt; ++i) {
+            nsset_add_id(set, nsarray_objectAtIndex(arr, nullptr, i));
+        }
+    }
+    return set;
+}
+
+static ObjcId nsset_init(ObjcId self, ObjcSel) {
+    (void)nsset_items(self);
+    return self;
+}
+
+static ObjcId nsset_init_with_object(ObjcId self, ObjcSel, ObjcId obj) {
+    nsset_add_id(self, obj);
+    return self;
+}
+
+static ObjcId nsset_init_with_objects_count(ObjcId self, ObjcSel, const ObjcId* objs,
+                                            std::size_t count) {
+    if (objs) {
+        for (std::size_t i = 0; i < count; ++i) nsset_add_id(self, objs[i]);
+    }
+    return self;
+}
+
+static std::size_t nsset_count(ObjcId self, ObjcSel) {
+    if (!self) return 0;
+    const auto* s = reinterpret_cast<const NSSetObj*>(self);
+    return s->items ? s->items->size() : 0;
+}
+
+static signed char nsset_contains_object(ObjcId self, ObjcSel, ObjcId target) {
+    if (!self) return 0;
+    const auto* s = reinterpret_cast<const NSSetObj*>(self);
+    return (s->items && set_contains_id(*s->items, target)) ? 1 : 0;
+}
+
+static ObjcId nsset_all_objects(ObjcId self, ObjcSel) {
+    ObjcId arr = make_nsarray(false);
+    if (self) {
+        const auto* s = reinterpret_cast<const NSSetObj*>(self);
+        if (s->items) {
+            for (ObjcId item : *s->items) nsarray_addObject(arr, nullptr, item);
+        }
+    }
+    return arr;
+}
+
+static ObjcId nsset_any_object(ObjcId self, ObjcSel) {
+    if (!self) return nullptr;
+    const auto* s = reinterpret_cast<const NSSetObj*>(self);
+    return (s->items && !s->items->empty()) ? s->items->front() : nullptr;
+}
+
+static signed char nsset_is_equal_to_set(ObjcId self, ObjcSel, ObjcId other) {
+    if (self == other) return 1;
+    if (!self || !other) return 0;
+    if (nsset_count(self, nullptr) != nsset_count(other, nullptr)) return 0;
+    const auto* o = reinterpret_cast<const NSSetObj*>(other);
+    const auto* s = reinterpret_cast<const NSSetObj*>(self);
+    if (!s->items || s->items->empty()) return !o->items || o->items->empty();
+    if (!o->items) return 0;
+    for (ObjcId item : *s->items) {
+        if (!set_contains_id(*o->items, item)) return 0;
+    }
+    return 1;
+}
+
+static std::size_t nsset_fast_enumerate(ObjcId self, ObjcSel, NSFastEnumerationState* fast_state,
+                                        ObjcId* buffer, std::size_t limit) {
+    const std::size_t total = nsset_count(self, nullptr);
+    const std::size_t index = fast_state ? static_cast<std::size_t>(fast_state->state) : 0;
+    if (index >= total || !buffer) {
+        if (fast_state) fast_state->itemsPtr = buffer;
+        return 0;
+    }
+    const auto* s = reinterpret_cast<const NSSetObj*>(self);
+    const std::size_t n = std::min(limit, total - index);
+    for (std::size_t i = 0; i < n; ++i) buffer[i] = (*s->items)[index + i];
+    if (fast_state) {
+        fast_state->state = index + n;
+        fast_state->itemsPtr = buffer;
+        fast_state->mutationsPtr = &fast_state->extra[4];
+    }
+    return n;
+}
+
+static ObjcId nsset_mutable_copy(ObjcId self, ObjcSel) {
+    ObjcId out = make_nsset(true);
+    if (self) {
+        const auto* s = reinterpret_cast<const NSSetObj*>(self);
+        if (s->items) {
+            for (ObjcId item : *s->items) nsset_add_id(out, item);
+        }
+    }
+    return out;
+}
+
+static ObjcId nsset_set_by_adding_object(ObjcId self, ObjcSel, ObjcId obj) {
+    ObjcId out = make_nsset(false);
+    if (self) {
+        const auto* s = reinterpret_cast<const NSSetObj*>(self);
+        if (s->items) {
+            for (ObjcId item : *s->items) nsset_add_id(out, item);
+        }
+    }
+    nsset_add_id(out, obj);
+    return out;
+}
+
+static void nsset_add_object(ObjcId self, ObjcSel, ObjcId obj) { nsset_add_id(self, obj); }
+
+static void nsset_remove_object(ObjcId self, ObjcSel, ObjcId target) {
+    if (!self || !target) return;
+    auto& items = nsset_items(self);
+    for (auto it = items.begin(); it != items.end(); ++it) {
+        if (*it == target ||
+            (*it && objc_send_name<signed char>(*it, "isEqual:", target) != 0)) {
+            finn_objc_release(*it);
+            items.erase(it);
+            return;
+        }
+    }
+}
+
+static void nsset_remove_all_objects(ObjcId self, ObjcSel) {
+    if (!self) return;
+    auto& items = nsset_items(self);
+    for (ObjcId item : items) finn_objc_release(item);
+    items.clear();
+}
+
+static void nsset_add_objects_from_array(ObjcId self, ObjcSel, ObjcId arr) {
+    if (!arr) return;
+    const std::size_t cnt = nsarray_count(arr, nullptr);
+    for (std::size_t i = 0; i < cnt; ++i) {
+        nsset_add_id(self, nsarray_objectAtIndex(arr, nullptr, i));
+    }
+}
+
+static void nsset_intersect_with_set(ObjcId self, ObjcSel, ObjcId other) {
+    if (!self) return;
+    auto& items = nsset_items(self);
+    std::vector<ObjcId> keep;
+    if (other) {
+        const auto* o = reinterpret_cast<const NSSetObj*>(other);
+        if (o->items) {
+            for (ObjcId item : items) {
+                if (set_contains_id(*o->items, item)) keep.push_back(item);
+                else finn_objc_release(item);
+            }
+        } else {
+            for (ObjcId item : items) finn_objc_release(item);
+        }
+    } else {
+        for (ObjcId item : items) finn_objc_release(item);
+    }
+    items.swap(keep);
+}
+
+static void nsset_minus_set(ObjcId self, ObjcSel, ObjcId other) {
+    if (!self || !other) return;
+    const auto* o = reinterpret_cast<const NSSetObj*>(other);
+    if (!o->items) return;
+    auto& items = nsset_items(self);
+    std::vector<ObjcId> keep;
+    for (ObjcId item : items) {
+        if (set_contains_id(*o->items, item)) finn_objc_release(item);
+        else keep.push_back(item);
+    }
+    items.swap(keep);
 }
 
 // --- NSJSONSerialization (RFC 8259 parser & serializer) ---
@@ -2642,7 +3756,21 @@ ObjcId nsbundle_mainBundle(ObjcId, ObjcSel) {
 
 ObjcId nsbundle_bundlePath(ObjcId self, ObjcSel) {
     const auto* b = reinterpret_cast<const NSBundleObj*>(self);
-    return make_nsstring((b && b->path) ? *b->path : "");
+    std::string path = (b && b->path) ? *b->path : "";
+    // Many apps refuse to run outside /Applications (Itsycal shows a modal
+    // "move to Applications" alert and stops). FinnOS installs bundles
+    // under ~/.local/share/finn/macos/Applications, so report the
+    // canonical /Applications/<App>.app location for bundles that live in
+    // an Applications directory. Resource lookup inside the runtime keeps
+    // using the real path (NSBundleObj::path); only this getter as
+    // reported to the guest is virtualized.
+    if (!path.empty()) {
+        const fs::path p(path);
+        if (p.parent_path().filename() == "Applications") {
+            path = "/Applications/" + p.filename().string();
+        }
+    }
+    return make_nsstring(path);
 }
 
 ObjcId nsbundle_bundleIdentifier(ObjcId self, ObjcSel) {
@@ -3021,6 +4149,16 @@ double nsuserdefaults_doubleForKey(ObjcId, ObjcSel, ObjcId key) {
     return 0.0;
 }
 
+ObjcId nsuserdefaults_arrayForKey(ObjcId, ObjcSel, ObjcId key) {
+    ObjcId val = nsuserdefaults_objectForKey(nullptr, nullptr, key);
+    return (val && is_nsarray_obj(val)) ? val : nullptr;
+}
+
+ObjcId nsuserdefaults_dictionaryForKey(ObjcId, ObjcSel, ObjcId key) {
+    ObjcId val = nsuserdefaults_objectForKey(nullptr, nullptr, key);
+    return (val && is_nsdict_obj(val)) ? val : nullptr;
+}
+
 void nsuserdefaults_setObjectForKey(ObjcId, ObjcSel, ObjcId val, ObjcId key) {
     ensure_defaults_loaded();
     const std::string k = nsstring_to_utf8(key);
@@ -3153,9 +4291,30 @@ void nsnotifcenter_post_notification(ObjcId, ObjcSel, ObjcId notification) {
     const auto snapshot = g_observers;
     for (const auto& o : snapshot) {
         if ((o.name.empty() || o.name == n) && (!o.object || o.object == notif->object)) {
-            objc_send<void>(o.observer, o.selector, notification);
+            if (o.block) {
+                auto* layout = reinterpret_cast<DarwinBlockLayout*>(o.block);
+                if (layout && layout->invoke) {
+                    reinterpret_cast<void (*)(void*, ObjcId)>(layout->invoke)(o.block,
+                                                                               notification);
+                }
+            } else {
+                objc_send<void>(o.observer, o.selector, notification);
+            }
         }
     }
+}
+
+// Block-based observation: the queue argument is honoured by synchronous
+// delivery on the posting thread (no operation queue exists here); the
+// returned token is the retained block itself, and removeObserver:
+// matches it by identity.
+ObjcId nsnotifcenter_addObserverForName(ObjcId, ObjcSel, ObjcId name, ObjcId obj,
+                                        ObjcId, ObjcId block) {
+    if (!block) return nullptr;
+    ObjcId retained = finn_objc_retain(block);
+    g_observers.push_back(
+        {retained, nullptr, nsstring_to_utf8(name), finn_objc_retain(obj), retained});
+    return retained;
 }
 void nsnotifcenter_post(ObjcId, ObjcSel, ObjcId name, ObjcId obj, ObjcId user_info) {
     const std::string n = nsstring_to_utf8(name);
@@ -3167,11 +4326,23 @@ void nsnotifcenter_post(ObjcId, ObjcSel, ObjcId name, ObjcId obj, ObjcId user_in
     const auto snapshot = g_observers;
     for (const auto& o : snapshot) {
         if ((o.name.empty() || o.name == n) && (!o.object || o.object == obj)) {
-            objc_send<void>(o.observer, o.selector, reinterpret_cast<ObjcId>(notif));
+            if (o.block) {
+                auto* layout = reinterpret_cast<DarwinBlockLayout*>(o.block);
+                if (layout && layout->invoke) {
+                    reinterpret_cast<void (*)(void*, ObjcId)>(layout->invoke)(
+                        o.block, reinterpret_cast<ObjcId>(notif));
+                }
+            } else {
+                objc_send<void>(o.observer, o.selector, reinterpret_cast<ObjcId>(notif));
+            }
         }
     }
     // Foundation posts an autoreleased notification; observers may retain it.
     finn_objc_autorelease(reinterpret_cast<ObjcId>(notif));
+}
+
+void nsnotifcenter_post_name_object(ObjcId self, ObjcSel sel, ObjcId name, ObjcId obj) {
+    nsnotifcenter_post(self, sel, name, obj, nullptr);
 }
 
 ObjcId nsrunloop_main(ObjcId, ObjcSel) {
@@ -3192,7 +4363,9 @@ signed char nsrunloop_runModeBeforeDate(ObjcId self, ObjcSel, ObjcId, ObjcId dat
     nsrunloop_runUntilDate(self, nullptr, date);
     return 1;
 }
-void nsrunloop_addTimer(ObjcId, ObjcSel, ObjcId, ObjcId) {}
+void nsrunloop_addTimer(ObjcId, ObjcSel, ObjcId timer, ObjcId) {
+    darwin_timer_schedule(timer);
+}
 
 // --- C Foundation / CoreFoundation APIs ---
 #if defined(__linux__) && defined(__aarch64__)
@@ -3632,11 +4805,25 @@ void init_foundation(const std::string& bundle_path) {
     finn_class_addMethod(g_cls_nsobject, finn_sel_registerName("superclass"), to_imp(&nsobject_superclass));
     finn_class_addMethod(g_cls_nsobject, finn_sel_registerName("isKindOfClass:"), to_imp(&nsobject_isKindOfClass));
     finn_class_addMethod(g_cls_nsobject, finn_sel_registerName("respondsToSelector:"), to_imp(&nsobject_respondsToSelector));
+    finn_class_addClassMethod(g_cls_nsobject, finn_sel_registerName("instancesRespondToSelector:"),
+                              to_imp(&nsobject_instancesRespondToSelector));
     finn_class_addMethod(g_cls_nsobject, finn_sel_registerName("performSelector:"), to_imp(&nsobject_performSelector));
     finn_class_addMethod(g_cls_nsobject, finn_sel_registerName("performSelector:withObject:"), to_imp(&nsobject_performSelectorWithObject));
     finn_class_addMethod(g_cls_nsobject, finn_sel_registerName("isEqual:"), to_imp(&nsobject_isEqual));
     finn_class_addMethod(g_cls_nsobject, finn_sel_registerName("hash"), to_imp(&nsobject_hash));
     finn_class_addMethod(g_cls_nsobject, finn_sel_registerName("description"), to_imp(&nsobject_description));
+    finn_class_addMethod(g_cls_nsobject, finn_sel_registerName("valueForKey:"), to_imp(&nsobject_valueForKey));
+    finn_class_addMethod(g_cls_nsobject, finn_sel_registerName("setValue:forKey:"), to_imp(&nsobject_setValueForKey));
+    finn_class_addMethod(g_cls_nsobject, finn_sel_registerName("valueForKeyPath:"), to_imp(&nsobject_valueForKeyPath));
+    finn_class_addMethod(g_cls_nsobject, finn_sel_registerName("setValue:forKeyPath:"), to_imp(&nsobject_setValueForKeyPath));
+    finn_class_addMethod(g_cls_nsobject, finn_sel_registerName("bind:toObject:withKeyPath:options:"),
+                         to_imp(&nsobject_bindToObject));
+    finn_class_addMethod(g_cls_nsobject, finn_sel_registerName("unregisterBinding:"),
+                         to_imp(&nsobject_unregisterBinding));
+    finn_class_addMethod(g_cls_nsobject, finn_sel_registerName("addObserver:forKeyPath:options:context:"),
+                         to_imp(&nsobject_addObserver));
+    finn_class_addMethod(g_cls_nsobject, finn_sel_registerName("removeObserver:forKeyPath:"),
+                         to_imp(&nsobject_removeObserver));
     finn_objc_registerClassPair(g_cls_nsobject);
 
     // NSString / NSMutableString / NSConstantString
@@ -3648,6 +4835,7 @@ void init_foundation(const std::string& bundle_path) {
     finn_class_addClassMethod(g_cls_nsstring, finn_sel_registerName("stringWithContentsOfFile:encoding:error:"), to_imp(&nsstring_stringWithContentsOfFile));
     finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("init"), to_imp(&nsstring_init));
     finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("initWithUTF8String:"), to_imp(&nsstring_initWithUTF8));
+    finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("initWithString:"), to_imp(&nsstring_initWithString));
     finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("initWithData:encoding:"), to_imp(&nsstring_initWithDataEncoding));
     finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("initWithContentsOfFile:encoding:error:"), to_imp(&nsstring_initWithContentsOfFile));
     finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("writeToFile:atomically:encoding:error:"), to_imp(&nsstring_writeToFile));
@@ -3661,7 +4849,11 @@ void init_foundation(const std::string& bundle_path) {
     finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("hasSuffix:"), to_imp(&nsstring_hasSuffix));
     finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("containsString:"), to_imp(&nsstring_containsString));
     finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("rangeOfString:"), to_imp(&nsstring_rangeOfString));
+    finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("drawInRect:withAttributes:"),
+                         to_imp(&nsstring_draw_in_rect));
     finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("stringByAppendingString:"), to_imp(&nsstring_byAppendingString));
+    finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("stringByAppendingFormat:"),
+                         to_imp(&nsstring_byAppendingFormat));
     finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("stringByAppendingPathComponent:"), to_imp(&nsstring_byAppendingPathComponent));
     finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("stringByDeletingLastPathComponent"), to_imp(&nsstring_byDeletingLastPathComponent));
     finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("stringByDeletingPathExtension"), to_imp(&nsstring_byDeletingPathExtension));
@@ -3700,16 +4892,22 @@ void init_foundation(const std::string& bundle_path) {
     g_cls_nsarray->cpp_destructor = &nsarray_dtor;
     finn_class_addClassMethod(g_cls_nsarray, finn_sel_registerName("array"), to_imp(&nsarray_array));
     finn_class_addClassMethod(g_cls_nsarray, finn_sel_registerName("arrayWithObjects:count:"), to_imp(&nsarray_arrayWithObjectsCount));
+    finn_class_addClassMethod(g_cls_nsarray, finn_sel_registerName("arrayWithArray:"),
+                              to_imp(&nsarray_array_with_array));
     finn_class_addMethod(g_cls_nsarray, finn_sel_registerName("init"), to_imp(&nsarray_init));
     finn_class_addMethod(g_cls_nsarray, finn_sel_registerName("count"), to_imp(&nsarray_count));
     finn_class_addMethod(g_cls_nsarray, finn_sel_registerName("countByEnumeratingWithState:objects:count:"), to_imp(&nsarray_fastEnumerate));
     finn_class_addMethod(g_cls_nsarray, finn_sel_registerName("objectAtIndex:"), to_imp(&nsarray_objectAtIndex));
+    finn_class_addMethod(g_cls_nsarray, finn_sel_registerName("arrayByAddingObjectsFromArray:"),
+                         to_imp(&nsarray_arrayByAddingObjectsFromArray));
     finn_class_addMethod(g_cls_nsarray, finn_sel_registerName("objectAtIndexedSubscript:"), to_imp(&nsarray_objectAtIndex));
     finn_class_addMethod(g_cls_nsarray, finn_sel_registerName("firstObject"), to_imp(&nsarray_firstObject));
     finn_class_addMethod(g_cls_nsarray, finn_sel_registerName("lastObject"), to_imp(&nsarray_lastObject));
     finn_class_addMethod(g_cls_nsarray, finn_sel_registerName("containsObject:"), to_imp(&nsarray_containsObject));
     finn_class_addMethod(g_cls_nsarray, finn_sel_registerName("componentsJoinedByString:"), to_imp(&nsarray_componentsJoinedByString));
     finn_class_addMethod(g_cls_nsarray, finn_sel_registerName("mutableCopy"), to_imp(&nsarray_mutableCopy));
+    finn_class_addMethod(g_cls_nsarray, finn_sel_registerName("sortedArrayUsingComparator:"),
+                         to_imp(&nsarray_sorted_using_comparator));
     finn_objc_registerClassPair(g_cls_nsarray);
 
     g_cls_nsmutablearray = finn_objc_allocateClassPair(g_cls_nsarray, "NSMutableArray");
@@ -3718,6 +4916,8 @@ void init_foundation(const std::string& bundle_path) {
     finn_class_addMethod(g_cls_nsmutablearray, finn_sel_registerName("removeLastObject"), to_imp(&nsarray_removeLastObject));
     finn_class_addMethod(g_cls_nsmutablearray, finn_sel_registerName("removeObjectAtIndex:"), to_imp(&nsarray_removeObjectAtIndex));
     finn_class_addMethod(g_cls_nsmutablearray, finn_sel_registerName("removeAllObjects"), to_imp(&nsarray_removeAllObjects));
+    finn_class_addMethod(g_cls_nsmutablearray, finn_sel_registerName("sortUsingComparator:"),
+                         to_imp(&nsarray_sort_using_comparator));
     finn_objc_registerClassPair(g_cls_nsmutablearray);
 
     g_cls_nsconstarray = finn_objc_allocateClassPair(g_cls_nsarray, "NSConstantArray");
@@ -3743,6 +4943,10 @@ void init_foundation(const std::string& bundle_path) {
     finn_class_addMethod(g_cls_nsmutabledict, finn_sel_registerName("setObject:forKeyedSubscript:"), to_imp(&nsdict_setObjectForKeyedSubscript));
     finn_class_addMethod(g_cls_nsmutabledict, finn_sel_registerName("removeObjectForKey:"), to_imp(&nsdict_removeObjectForKey));
     finn_class_addMethod(g_cls_nsmutabledict, finn_sel_registerName("removeAllObjects"), to_imp(&nsdict_removeAllObjects));
+    finn_class_addMethod(g_cls_nsmutabledict, finn_sel_registerName("addEntriesFromDictionary:"),
+                         to_imp(&nsdict_add_entries_from_dictionary));
+    finn_class_addMethod(g_cls_nsdict, finn_sel_registerName("countByEnumeratingWithState:objects:count:"),
+                         to_imp(&nsdict_fast_enumerate));
     finn_objc_registerClassPair(g_cls_nsmutabledict);
 
     g_cls_nsconstdict = finn_objc_allocateClassPair(g_cls_nsdict, "NSConstantDictionary");
@@ -3772,6 +4976,17 @@ void init_foundation(const std::string& bundle_path) {
     finn_class_addMethod(g_cls_nsnumber, finn_sel_registerName("isEqual:"), to_imp(&nsnumber_isEqual));
     finn_class_addMethod(g_cls_nsnumber, finn_sel_registerName("stringValue"), to_imp(&nsnumber_stringValue));
     finn_class_addMethod(g_cls_nsnumber, finn_sel_registerName("description"), to_imp(&nsnumber_stringValue));
+    finn_class_addMethod(g_cls_nsnumber, finn_sel_registerName("initWithDouble:"), to_imp(&nsnumber_initWithDouble));
+    finn_class_addMethod(g_cls_nsnumber, finn_sel_registerName("initWithFloat:"), to_imp(&nsnumber_initWithFloat));
+    finn_class_addMethod(g_cls_nsnumber, finn_sel_registerName("initWithInt:"), to_imp(&nsnumber_initWithInt));
+    finn_class_addMethod(g_cls_nsnumber, finn_sel_registerName("initWithLong:"), to_imp(&nsnumber_initWithLongLong));
+    finn_class_addMethod(g_cls_nsnumber, finn_sel_registerName("initWithLongLong:"), to_imp(&nsnumber_initWithLongLong));
+    finn_class_addMethod(g_cls_nsnumber, finn_sel_registerName("initWithUnsignedInt:"), to_imp(&nsnumber_initWithUnsignedLongLong));
+    finn_class_addMethod(g_cls_nsnumber, finn_sel_registerName("initWithUnsignedLong:"), to_imp(&nsnumber_initWithUnsignedLongLong));
+    finn_class_addMethod(g_cls_nsnumber, finn_sel_registerName("initWithUnsignedLongLong:"), to_imp(&nsnumber_initWithUnsignedLongLong));
+    finn_class_addMethod(g_cls_nsnumber, finn_sel_registerName("initWithInteger:"), to_imp(&nsnumber_initWithLongLong));
+    finn_class_addMethod(g_cls_nsnumber, finn_sel_registerName("initWithUnsignedInteger:"), to_imp(&nsnumber_initWithUnsignedLongLong));
+    finn_class_addMethod(g_cls_nsnumber, finn_sel_registerName("initWithBool:"), to_imp(&nsnumber_initWithBool));
     finn_objc_registerClassPair(g_cls_nsnumber);
 
     g_cls_nsconstint = finn_objc_allocateClassPair(g_cls_nsnumber, "NSConstantIntegerNumber");
@@ -3862,6 +5077,9 @@ void init_foundation(const std::string& bundle_path) {
                          finn_sel_registerName("attributedSubstringFromRange:"),
                          to_imp(&attributed_substring));
     finn_class_addMethod(g_cls_nsattributedstring,
+                         finn_sel_registerName("boundingRectWithSize:options:context:"),
+                         to_imp(&attributed_bounding_rect_with_size));
+    finn_class_addMethod(g_cls_nsattributedstring,
                          finn_sel_registerName("isEqualToAttributedString:"),
                          to_imp(&attributed_is_equal));
     finn_class_addMethod(g_cls_nsattributedstring, finn_sel_registerName("description"),
@@ -3898,12 +5116,23 @@ void init_foundation(const std::string& bundle_path) {
     g_cls_nsdateformatter = finn_objc_allocateClassPair(
         g_cls_nsobject, "NSDateFormatter", sizeof(NSDateFormatterObj));
     g_cls_nsdateformatter->cpp_destructor = [](ObjcId obj) {
-        delete reinterpret_cast<NSDateFormatterObj*>(obj)->format;
+        auto* f = reinterpret_cast<NSDateFormatterObj*>(obj);
+        delete f->format;
+        finn_objc_release(f->calendar);
+        f->calendar = nullptr;
     };
     finn_class_addMethod(g_cls_nsdateformatter, finn_sel_registerName("init"),
                          to_imp(&dateformatter_init));
     finn_class_addMethod(g_cls_nsdateformatter, finn_sel_registerName("setDateFormat:"),
                          to_imp(&dateformatter_set_format));
+    finn_class_addMethod(g_cls_nsdateformatter, finn_sel_registerName("setCalendar:"),
+                         to_imp(&dateformatter_set_calendar));
+    finn_class_addMethod(g_cls_nsdateformatter, finn_sel_registerName("calendar"),
+                         to_imp(&dateformatter_calendar));
+    finn_class_addMethod(g_cls_nsdateformatter, finn_sel_registerName("setFormattingContext:"),
+                         to_imp(&dateformatter_set_formatting_context));
+    finn_class_addMethod(g_cls_nsdateformatter, finn_sel_registerName("formattingContext"),
+                         to_imp(&dateformatter_formatting_context));
     finn_class_addMethod(g_cls_nsdateformatter, finn_sel_registerName("dateFormat"),
                          to_imp(&dateformatter_format));
     finn_class_addMethod(g_cls_nsdateformatter, finn_sel_registerName("stringFromDate:"),
@@ -3966,6 +5195,10 @@ void init_foundation(const std::string& bundle_path) {
                               to_imp(&calendar_current));
     finn_class_addClassMethod(g_cls_nscalendar, finn_sel_registerName("calendarWithIdentifier:"),
                               to_imp(&calendar_with_identifier));
+    finn_class_addClassMethod(g_cls_nscalendar, finn_sel_registerName("autoupdatingCurrentCalendar"),
+                              to_imp(&calendar_autoupdating_current));
+    finn_class_addMethod(g_cls_nscalendar, finn_sel_registerName("initWithCalendarIdentifier:"),
+                         to_imp(&calendar_init_with_identifier));
     finn_class_addMethod(g_cls_nscalendar, finn_sel_registerName("calendarIdentifier"),
                          to_imp(&calendar_identifier));
     finn_class_addMethod(g_cls_nscalendar, finn_sel_registerName("component:fromDate:"),
@@ -3977,7 +5210,133 @@ void init_foundation(const std::string& bundle_path) {
     finn_class_addMethod(g_cls_nscalendar,
                          finn_sel_registerName("dateByAddingUnit:value:toDate:options:"),
                          to_imp(&calendar_add_unit));
+    finn_class_addMethod(g_cls_nscalendar,
+                         finn_sel_registerName("dateWithEra:year:month:day:hour:minute:second:nanosecond:"),
+                         to_imp(&calendar_date_with_era));
+    finn_class_addMethod(g_cls_nscalendar,
+                         finn_sel_registerName("getEra:year:month:day:fromDate:"),
+                         to_imp(&calendar_get_era_year_month_day));
+    finn_class_addMethod(g_cls_nscalendar, finn_sel_registerName("startOfDayForDate:"),
+                         to_imp(&calendar_start_of_day));
+    finn_class_addMethod(g_cls_nscalendar,
+                         finn_sel_registerName("nextDateAfterDate:matchingComponents:options:"),
+                         to_imp(&calendar_next_date_after));
     finn_objc_registerClassPair(g_cls_nscalendar);
+
+    // NSLocale (single current locale; identifier stored per instance)
+    g_cls_nslocale = finn_objc_allocateClassPair(g_cls_nsobject, "NSLocale",
+                                                sizeof(NSLocaleObj));
+    g_cls_nslocale->cpp_destructor = [](ObjcId obj) {
+        delete reinterpret_cast<NSLocaleObj*>(obj)->identifier;
+    };
+    finn_class_addClassMethod(g_cls_nslocale, finn_sel_registerName("currentLocale"),
+                              to_imp(&nslocale_current));
+    finn_class_addMethod(g_cls_nslocale, finn_sel_registerName("initWithLocaleIdentifier:"),
+                         to_imp(&nslocale_init_with_identifier));
+    finn_class_addMethod(g_cls_nslocale, finn_sel_registerName("localeIdentifier"),
+                         to_imp(&nslocale_identifier));
+    finn_objc_registerClassPair(g_cls_nslocale);
+
+    // NSIndexSet / NSMutableIndexSet (merged-range storage, see above)
+    {
+        auto add_common = [](ObjcClass* cls) {
+            finn_class_addClassMethod(cls, finn_sel_registerName("indexSetWithIndexesInRange:"),
+                                      to_imp(&nsindexset_with_range));
+            finn_class_addClassMethod(cls, finn_sel_registerName("indexSetWithIndex:"),
+                                      to_imp(&nsindexset_with_index));
+            finn_class_addMethod(cls, finn_sel_registerName("initWithIndexesInRange:"),
+                                 to_imp(&nsindexset_init_with_range));
+            finn_class_addMethod(cls, finn_sel_registerName("initWithIndex:"),
+                                 to_imp(&nsindexset_init_with_index));
+            finn_class_addMethod(cls, finn_sel_registerName("count"), to_imp(&nsindexset_count));
+            finn_class_addMethod(cls, finn_sel_registerName("containsIndex:"),
+                                 to_imp(&nsindexset_contains));
+            finn_class_addMethod(cls, finn_sel_registerName("firstIndex"),
+                                 to_imp(&nsindexset_first_index));
+            finn_class_addMethod(cls, finn_sel_registerName("lastIndex"),
+                                 to_imp(&nsindexset_last_index));
+            finn_class_addMethod(cls, finn_sel_registerName("enumerateRangesUsingBlock:"),
+                                 to_imp(&nsindexset_enumerate_ranges_using_block));
+        };
+        ObjcClass* indexset = finn_objc_allocateClassPair(g_cls_nsobject, "NSIndexSet",
+                                                          sizeof(NSMutableIndexSetObj));
+        indexset->cpp_destructor = &nsindexset_dtor;
+        add_common(indexset);
+        finn_objc_registerClassPair(indexset);
+
+        g_cls_nsmutableindexset = finn_objc_allocateClassPair(indexset, "NSMutableIndexSet", 0);
+        g_cls_nsmutableindexset->cpp_destructor = &nsindexset_dtor;
+        add_common(g_cls_nsmutableindexset);
+        finn_class_addMethod(g_cls_nsmutableindexset, finn_sel_registerName("addIndex:"),
+                             to_imp(&nsindexset_add_index));
+        finn_class_addMethod(g_cls_nsmutableindexset, finn_sel_registerName("addIndexes:"),
+                             to_imp(&nsindexset_add_indexes));
+        finn_class_addMethod(g_cls_nsmutableindexset,
+                             finn_sel_registerName("addIndexesInRange:"),
+                             to_imp(&nsindexset_add_indexes_in_range));
+        finn_class_addMethod(g_cls_nsmutableindexset, finn_sel_registerName("removeIndex:"),
+                             to_imp(&nsindexset_remove_index));
+        finn_class_addMethod(g_cls_nsmutableindexset, finn_sel_registerName("removeIndexes:"),
+                             to_imp(&nsindexset_remove_indexes));
+        finn_class_addMethod(g_cls_nsmutableindexset,
+                             finn_sel_registerName("removeIndexesInRange:"),
+                             to_imp(&nsindexset_remove_indexes_in_range));
+        finn_objc_registerClassPair(g_cls_nsmutableindexset);
+    }
+
+    // NSSet / NSMutableSet
+    {
+        auto add_common = [](ObjcClass* cls) {
+            finn_class_addClassMethod(cls, finn_sel_registerName("set"), to_imp(&nsset_set));
+            finn_class_addClassMethod(cls, finn_sel_registerName("setWithObject:"),
+                                      to_imp(&nsset_set_with_object));
+            finn_class_addClassMethod(cls, finn_sel_registerName("setWithObjects:"),
+                                      to_imp(&nsset_set_with_objects));
+            finn_class_addClassMethod(cls, finn_sel_registerName("setWithArray:"),
+                                      to_imp(&nsset_set_with_array));
+            finn_class_addMethod(cls, finn_sel_registerName("init"), to_imp(&nsset_init));
+            finn_class_addMethod(cls, finn_sel_registerName("initWithObject:"),
+                                 to_imp(&nsset_init_with_object));
+            finn_class_addMethod(cls, finn_sel_registerName("initWithObjects:count:"),
+                                 to_imp(&nsset_init_with_objects_count));
+            finn_class_addMethod(cls, finn_sel_registerName("count"), to_imp(&nsset_count));
+            finn_class_addMethod(cls, finn_sel_registerName("containsObject:"),
+                                 to_imp(&nsset_contains_object));
+            finn_class_addMethod(cls, finn_sel_registerName("allObjects"),
+                                 to_imp(&nsset_all_objects));
+            finn_class_addMethod(cls, finn_sel_registerName("anyObject"),
+                                 to_imp(&nsset_any_object));
+            finn_class_addMethod(cls, finn_sel_registerName("isEqualToSet:"),
+                                 to_imp(&nsset_is_equal_to_set));
+            finn_class_addMethod(cls, finn_sel_registerName("countByEnumeratingWithState:objects:count:"),
+                                 to_imp(&nsset_fast_enumerate));
+            finn_class_addMethod(cls, finn_sel_registerName("mutableCopy"),
+                                 to_imp(&nsset_mutable_copy));
+            finn_class_addMethod(cls, finn_sel_registerName("setByAddingObject:"),
+                                 to_imp(&nsset_set_by_adding_object));
+        };
+        g_cls_nsset = finn_objc_allocateClassPair(g_cls_nsobject, "NSSet", sizeof(NSSetObj));
+        g_cls_nsset->cpp_destructor = &nsset_dtor;
+        add_common(g_cls_nsset);
+        finn_objc_registerClassPair(g_cls_nsset);
+
+        g_cls_nsmutableset = finn_objc_allocateClassPair(g_cls_nsset, "NSMutableSet", 0);
+        g_cls_nsmutableset->cpp_destructor = &nsset_dtor;
+        add_common(g_cls_nsmutableset);
+        finn_class_addMethod(g_cls_nsmutableset, finn_sel_registerName("addObject:"),
+                             to_imp(&nsset_add_object));
+        finn_class_addMethod(g_cls_nsmutableset, finn_sel_registerName("removeObject:"),
+                             to_imp(&nsset_remove_object));
+        finn_class_addMethod(g_cls_nsmutableset, finn_sel_registerName("removeAllObjects"),
+                             to_imp(&nsset_remove_all_objects));
+        finn_class_addMethod(g_cls_nsmutableset, finn_sel_registerName("addObjectsFromArray:"),
+                             to_imp(&nsset_add_objects_from_array));
+        finn_class_addMethod(g_cls_nsmutableset, finn_sel_registerName("intersectSet:"),
+                             to_imp(&nsset_intersect_with_set));
+        finn_class_addMethod(g_cls_nsmutableset, finn_sel_registerName("minusSet:"),
+                             to_imp(&nsset_minus_set));
+        finn_objc_registerClassPair(g_cls_nsmutableset);
+    }
 
     // NSJSONSerialization
     g_cls_nsjson = finn_objc_allocateClassPair(g_cls_nsobject, "NSJSONSerialization");
@@ -4053,6 +5412,8 @@ void init_foundation(const std::string& bundle_path) {
     finn_class_addMethod(g_cls_nsuserdefaults, finn_sel_registerName("integerForKey:"), to_imp(&nsuserdefaults_integerForKey));
     finn_class_addMethod(g_cls_nsuserdefaults, finn_sel_registerName("boolForKey:"), to_imp(&nsuserdefaults_boolForKey));
     finn_class_addMethod(g_cls_nsuserdefaults, finn_sel_registerName("doubleForKey:"), to_imp(&nsuserdefaults_doubleForKey));
+    finn_class_addMethod(g_cls_nsuserdefaults, finn_sel_registerName("arrayForKey:"), to_imp(&nsuserdefaults_arrayForKey));
+    finn_class_addMethod(g_cls_nsuserdefaults, finn_sel_registerName("dictionaryForKey:"), to_imp(&nsuserdefaults_dictionaryForKey));
     finn_class_addMethod(g_cls_nsuserdefaults, finn_sel_registerName("setObject:forKey:"), to_imp(&nsuserdefaults_setObjectForKey));
     finn_class_addMethod(g_cls_nsuserdefaults, finn_sel_registerName("setInteger:forKey:"), to_imp(&nsuserdefaults_setIntegerForKey));
     finn_class_addMethod(g_cls_nsuserdefaults, finn_sel_registerName("setBool:forKey:"), to_imp(&nsuserdefaults_setBoolForKey));
@@ -4078,9 +5439,14 @@ void init_foundation(const std::string& bundle_path) {
     g_cls_nsnotificationcenter = finn_objc_allocateClassPair(g_cls_nsobject, "NSNotificationCenter");
     finn_class_addClassMethod(g_cls_nsnotificationcenter, finn_sel_registerName("defaultCenter"), to_imp(&nsnotifcenter_default));
     finn_class_addMethod(g_cls_nsnotificationcenter, finn_sel_registerName("addObserver:selector:name:object:"), to_imp(&nsnotifcenter_addObserver));
+    finn_class_addMethod(g_cls_nsnotificationcenter,
+                         finn_sel_registerName("addObserverForName:object:queue:usingBlock:"),
+                         to_imp(&nsnotifcenter_addObserverForName));
     finn_class_addMethod(g_cls_nsnotificationcenter, finn_sel_registerName("removeObserver:"), to_imp(&nsnotifcenter_removeObserver));
     finn_class_addMethod(g_cls_nsnotificationcenter, finn_sel_registerName("removeObserver:name:object:"), to_imp(&nsnotifcenter_removeObserverNameObject));
     finn_class_addMethod(g_cls_nsnotificationcenter, finn_sel_registerName("postNotificationName:object:userInfo:"), to_imp(&nsnotifcenter_post));
+    finn_class_addMethod(g_cls_nsnotificationcenter, finn_sel_registerName("postNotificationName:object:"),
+                         to_imp(&nsnotifcenter_post_name_object));
     finn_class_addMethod(g_cls_nsnotificationcenter, finn_sel_registerName("postNotification:"), to_imp(&nsnotifcenter_post_notification));
     finn_objc_registerClassPair(g_cls_nsnotificationcenter);
 

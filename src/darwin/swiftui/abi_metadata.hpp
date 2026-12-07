@@ -88,7 +88,10 @@ struct SwiftWitnessTable {
 // A value witness table.  The compiled SwiftUI body getters fetch function
 // pointers from offsets 0x08, 0x10 and 0x40 of this table to copy/destroy the
 // opaque view values they construct.  We provide real, safe implementations
-// (see swift_runtime_ext.cpp) for those slots.
+// (see swift_runtime_ext.cpp) for those slots.  Layout matches the real
+// TargetValueWitnessTable: six scalar witnesses, two buffer witnesses,
+// then size/stride/flags (compiler-emitted allocate_value_buffer helpers
+// read size at +0x40 and flags at +0x50; flags 0 = inline value buffer).
 struct SwiftValueWitnessTable {
     void* destroy;          // 0x00
     void* initializeWithCopy;// 0x08
@@ -96,9 +99,13 @@ struct SwiftValueWitnessTable {
     void* initializeWithTake;// 0x18
     void* assignWithTake;   // 0x20
     void* deinitialize;     // 0x28
-    void* size;             // 0x30 (value, not function)
-    void* stride;           // 0x38 (value, not function)
-    void* extraInhabitant;  // 0x40
+    void* initializeBufferWithCopy;  // 0x30
+    void* initializeBufferWithTake;  // 0x38
+    void* size;             // 0x40 (value, not function)
+    void* stride;           // 0x48 (value, not function)
+    std::uint32_t flags;    // 0x50 (value)
+    std::uint32_t reserved; // 0x54
+    void* extraInhabitant;  // 0x58
 };
 
 // Struct metadata returned by mangled-name lookup.  Swift value metadata keeps
@@ -148,6 +155,9 @@ const SwiftConformanceRecord* find_conformance(std::string_view key);
 
 // Returns the registered metadata objects so unit tests can inspect them.
 const std::unordered_map<std::string, const void*>& all_metadata();
+
+// The shared opaque value-witness table (abi_metadata.cpp).
+const SwiftValueWitnessTable* finn_opaque_vwt();
 
 }  // namespace finn::darwin::swiftui
 

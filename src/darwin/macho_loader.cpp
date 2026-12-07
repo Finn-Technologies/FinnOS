@@ -1378,6 +1378,8 @@ bool MachoLoader::load_image(const std::string& path, bool is_main,
     }
 
     // Realize Objective-C classes, selectors, categories, and __cfstring literals
+    finn_register_guest_image(reinterpret_cast<std::uintptr_t>(img->map_base),
+                              img->preferred_base);
     realize_objc_sections(objc_secs, symbols_);
 
     // Apply final segment page protections and flush instruction cache

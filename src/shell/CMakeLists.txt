@@ -18,6 +18,7 @@ set(SHELL_QML_FILES
     ui/common/NotificationStack.qml
     ui/common/LockScreenOverlay.qml
     ui/desktop/DesktopShell.qml
+    ui/desktop/MacOSMenuBar.qml
     ui/desktop/DesktopDock.qml
     ui/desktop/HomeMenuPopover.qml
     ui/desktop/SpotlightPopover.qml

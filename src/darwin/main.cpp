@@ -44,6 +44,7 @@ int cmd_status() {
               << (finn::darwin::appkit_qt_backend_available()
                       ? "Qt6/Wayland bridge active (NSWindow/NSMenu/NSButton/NSTextView/NSScrollView/NSSlider/NSOpenPanel/NSTimer)\n"
                       : "headless CLI build (AppKit Qt6 bridge compiles on Linux target)\n")
+              << "  menubar:    global screen-top menu bar via finn-shell (per-pid state file; FINN_DARWIN_WINDOW_MENU=1 restores the per-window bar)\n"
               << "  installer:  HTTP(S) direct download, .dmg (UDIF), .pkg (XAR+cpio), .zip (zlib), .app\n"
               << "  limits:     the following are reported honestly, never faked:\n"
                << finn::darwin::coverage_report()

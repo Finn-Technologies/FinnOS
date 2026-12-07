@@ -108,11 +108,28 @@ struct CALayerObj {
     CGRect bounds;
     ObjcId background_color;
     double corner_radius;
+    // Fixed buffer, not std::string: guest subclasses write ivars at
+    // real-CALayer offsets that can overlap this field, and a corrupted
+    // std::string (pointer+length) segfaults on assignment where a
+    // clobbered char buffer is merely wrong text.
+    char corner_curve[64];
     float opacity;
     bool hidden;
     bool masks_to_bounds;
     ObjcId superlayer;
     std::vector<ObjcId>* sublayers;
+};
+
+struct CGPathObj {
+    CGRect bounding_box;
+};
+
+struct CAShapeLayerObj {
+    CALayerObj base;
+    CGPathObj* path;
+    ObjcId fill_color;
+    ObjcId stroke_color;
+    double line_width;
 };
 
 ObjcClass* g_cls_cgcolorspace = nullptr;
@@ -572,6 +589,19 @@ void shim_CGContextRelease(void* ctx_ptr) {
     finn_objc_release(static_cast<ObjcId>(ctx_ptr));
 }
 
+// --- CGPath (rectangular paths; no rasterizer consumes them here) ---
+CGPathObj* shim_CGPathCreateWithRect(CGRect rect, const void* /*transform*/) {
+    return new CGPathObj{shim_CGRectStandardize(rect)};
+}
+
+void shim_CGPathRelease(CGPathObj* path) {
+    delete path;
+}
+
+CGRect shim_CGPathGetBoundingBox(const CGPathObj* path) {
+    return path ? path->bounding_box : g_cg_rect_zero;
+}
+
 // --- QuartzCore CALayer ---
 void calayer_dtor(ObjcId obj) {
     auto* l = reinterpret_cast<CALayerObj*>(obj);
@@ -641,6 +671,19 @@ void calayer_setCornerRadius(ObjcId self, ObjcSel, double r) {
     reinterpret_cast<CALayerObj*>(self)->corner_radius = r;
 }
 
+void calayer_setCornerCurve(ObjcId self, ObjcSel, ObjcId curve) {
+    auto* l = reinterpret_cast<CALayerObj*>(self);
+    const std::string value = curve ? nsstring_to_utf8(curve) : std::string{};
+    std::snprintf(l->corner_curve, sizeof(l->corner_curve), "%s", value.c_str());
+}
+
+ObjcId calayer_cornerCurve(ObjcId self, ObjcSel) {
+    auto* l = reinterpret_cast<CALayerObj*>(self);
+    return nsstring_from_utf8(std::string_view(l->corner_curve,
+                                               strnlen(l->corner_curve,
+                                                       sizeof(l->corner_curve))));
+}
+
 float calayer_opacity(ObjcId self, ObjcSel) {
     return reinterpret_cast<const CALayerObj*>(self)->opacity;
 }
@@ -707,7 +750,61 @@ void calayer_removeFromSuperlayer(ObjcId self, ObjcSel) {
 
 void calayer_setNeedsDisplay(ObjcId, ObjcSel) {}
 
+// --- CAShapeLayer (path/fill/stroke storage; layers are not rasterized) ---
+ObjcClass* g_cls_cashapelayer = nullptr;
+
+void cashapelayer_dtor(ObjcId obj) {
+    auto* l = reinterpret_cast<CAShapeLayerObj*>(obj);
+    finn_objc_release(l->fill_color);
+    finn_objc_release(l->stroke_color);
+    l->fill_color = l->stroke_color = nullptr;
+    calayer_dtor(obj);
+}
+
+ObjcId cashapelayer_layer(ObjcId self, ObjcSel) {
+    ObjcId obj = finn_objc_alloc_object(reinterpret_cast<ObjcClass*>(self),
+                                        sizeof(CAShapeLayerObj));
+    if (!obj) return nullptr;
+    auto* l = reinterpret_cast<CAShapeLayerObj*>(obj);
+    l->line_width = 1.0;
+    calayer_init(obj, nullptr);
+    return obj;
+}
+
+void cashapelayer_setPath(ObjcId self, ObjcSel, CGPathObj* path) {
+    reinterpret_cast<CAShapeLayerObj*>(self)->path = path;
+}
+CGPathObj* cashapelayer_path(ObjcId self, ObjcSel) {
+    return reinterpret_cast<const CAShapeLayerObj*>(self)->path;
+}
+void cashapelayer_setFillColor(ObjcId self, ObjcSel, ObjcId color) {
+    auto* l = reinterpret_cast<CAShapeLayerObj*>(self);
+    finn_objc_release(l->fill_color);
+    l->fill_color = finn_objc_retain(color);
+}
+ObjcId cashapelayer_fillColor(ObjcId self, ObjcSel) {
+    return reinterpret_cast<const CAShapeLayerObj*>(self)->fill_color;
+}
+void cashapelayer_setStrokeColor(ObjcId self, ObjcSel, ObjcId color) {
+    auto* l = reinterpret_cast<CAShapeLayerObj*>(self);
+    finn_objc_release(l->stroke_color);
+    l->stroke_color = finn_objc_retain(color);
+}
+ObjcId cashapelayer_strokeColor(ObjcId self, ObjcSel) {
+    return reinterpret_cast<const CAShapeLayerObj*>(self)->stroke_color;
+}
+void cashapelayer_setLineWidth(ObjcId self, ObjcSel, double width) {
+    reinterpret_cast<CAShapeLayerObj*>(self)->line_width = width;
+}
+double cashapelayer_lineWidth(ObjcId self, ObjcSel) {
+    return reinterpret_cast<const CAShapeLayerObj*>(self)->line_width;
+}
+
 }  // namespace
+
+void* finn_cgpath_create_with_rect(double x, double y, double w, double h) {
+    return shim_CGPathCreateWithRect(CGRect{{x, y}, {w, h}}, nullptr);
+}
 
 void init_coregraphics() {
     if (g_cls_calayer) return;
@@ -737,6 +834,8 @@ void init_coregraphics() {
     finn_class_addMethod(g_cls_calayer, finn_sel_registerName("setBackgroundColor:"), to_imp(&calayer_setBackgroundColor));
     finn_class_addMethod(g_cls_calayer, finn_sel_registerName("cornerRadius"), to_imp(&calayer_cornerRadius));
     finn_class_addMethod(g_cls_calayer, finn_sel_registerName("setCornerRadius:"), to_imp(&calayer_setCornerRadius));
+    finn_class_addMethod(g_cls_calayer, finn_sel_registerName("setCornerCurve:"), to_imp(&calayer_setCornerCurve));
+    finn_class_addMethod(g_cls_calayer, finn_sel_registerName("cornerCurve"), to_imp(&calayer_cornerCurve));
     finn_class_addMethod(g_cls_calayer, finn_sel_registerName("opacity"), to_imp(&calayer_opacity));
     finn_class_addMethod(g_cls_calayer, finn_sel_registerName("setOpacity:"), to_imp(&calayer_setOpacity));
     finn_class_addMethod(g_cls_calayer, finn_sel_registerName("isHidden"), to_imp(&calayer_isHidden));
@@ -749,6 +848,29 @@ void init_coregraphics() {
     finn_class_addMethod(g_cls_calayer, finn_sel_registerName("removeFromSuperlayer"), to_imp(&calayer_removeFromSuperlayer));
     finn_class_addMethod(g_cls_calayer, finn_sel_registerName("setNeedsDisplay"), to_imp(&calayer_setNeedsDisplay));
     finn_objc_registerClassPair(g_cls_calayer);
+
+    g_cls_cashapelayer = finn_objc_allocateClassPair(g_cls_calayer, "CAShapeLayer",
+                                                    sizeof(CAShapeLayerObj) - sizeof(CALayerObj));
+    g_cls_cashapelayer->cpp_destructor = &cashapelayer_dtor;
+    finn_class_addClassMethod(g_cls_cashapelayer, finn_sel_registerName("layer"),
+                              to_imp(&cashapelayer_layer));
+    finn_class_addMethod(g_cls_cashapelayer, finn_sel_registerName("setPath:"),
+                         to_imp(&cashapelayer_setPath));
+    finn_class_addMethod(g_cls_cashapelayer, finn_sel_registerName("path"),
+                         to_imp(&cashapelayer_path));
+    finn_class_addMethod(g_cls_cashapelayer, finn_sel_registerName("setFillColor:"),
+                         to_imp(&cashapelayer_setFillColor));
+    finn_class_addMethod(g_cls_cashapelayer, finn_sel_registerName("fillColor"),
+                         to_imp(&cashapelayer_fillColor));
+    finn_class_addMethod(g_cls_cashapelayer, finn_sel_registerName("setStrokeColor:"),
+                         to_imp(&cashapelayer_setStrokeColor));
+    finn_class_addMethod(g_cls_cashapelayer, finn_sel_registerName("strokeColor"),
+                         to_imp(&cashapelayer_strokeColor));
+    finn_class_addMethod(g_cls_cashapelayer, finn_sel_registerName("setLineWidth:"),
+                         to_imp(&cashapelayer_setLineWidth));
+    finn_class_addMethod(g_cls_cashapelayer, finn_sel_registerName("lineWidth"),
+                         to_imp(&cashapelayer_lineWidth));
+    finn_objc_registerClassPair(g_cls_cashapelayer);
 
     g_cs_name_srgb = nsstring_from_utf8("kCGColorSpaceSRGB");
     g_cs_name_generic_rgb = nsstring_from_utf8("kCGColorSpaceGenericRGB");
@@ -777,6 +899,9 @@ void register_coregraphics_symbols(std::unordered_map<std::string, void*>* table
     (*table)["_CGRectContainsPoint"] = to_ptr(&shim_CGRectContainsPoint);
     (*table)["_CGRectContainsRect"] = to_ptr(&shim_CGRectContainsRect);
     (*table)["_CGRectIntersectsRect"] = to_ptr(&shim_CGRectIntersectsRect);
+    (*table)["_CGPathCreateWithRect"] = to_ptr(&shim_CGPathCreateWithRect);
+    (*table)["_CGPathRelease"] = to_ptr(&shim_CGPathRelease);
+    (*table)["_CGPathGetBoundingBox"] = to_ptr(&shim_CGPathGetBoundingBox);
     (*table)["_CGRectInset"] = to_ptr(&shim_CGRectInset);
     (*table)["_CGRectOffset"] = to_ptr(&shim_CGRectOffset);
     (*table)["_CGRectGetMinX"] = to_ptr(&shim_CGRectGetMinX);

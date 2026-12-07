@@ -9,6 +9,7 @@
 
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace finn::darwin {
 
@@ -18,6 +19,44 @@ bool appkit_qt_backend_available();
 // Registers AppKit & CoreGraphics Objective-C classes and C entrypoints.
 void init_appkit(int argc, char** argv);
 void register_appkit_symbols(std::unordered_map<std::string, void*>* table);
+
+// macOS global menu bar (screen-top bar rendered by finn-shell).
+// darwin_serialize_main_menu() returns the wire-format tree (empty when
+// the app has no main menu); darwin_publish_macos_menu_bar() writes it to
+// the per-pid state file (coalesced: unchanged trees are not rewritten);
+// darwin_dispatch_macos_menu_action() invokes the item at a dotted path.
+bool darwin_publish_macos_menu_bar();
+void darwin_unpublish_macos_menu_bar();
+bool darwin_dispatch_macos_menu_action(const std::string& path);
+std::string darwin_serialize_main_menu();
+
+// Screen-top global menu bar mode (false = legacy per-window QMenuBar).
+bool darwin_macos_menu_bar_global();
+
+// Starts an NSTimer created with an unscheduled init (NSRunLoop addTimer:).
+void darwin_timer_schedule(void* timer);
+
+// NSStatusItem menus: the workspace-shims TU registers items as apps create
+// them; the bridge publishes their popup menus in the same top bar (right
+// side) and dispatches picks by (status index, dotted path).
+void darwin_register_status_item(void* item, void* menu, const std::string& title);
+bool darwin_publish_macos_status_menus();
+void darwin_unpublish_macos_status_menus();
+bool darwin_dispatch_macos_status_menu_action(int status_index, const std::string& path);
+std::string darwin_serialize_status_menus();
+bool darwin_dispatch_macos_popup_menu_action(const std::string& path);
+std::string darwin_serialize_popup_menu();
+
+// Implemented in workspace_shims.cpp next to the StatusItem ivar layout:
+// the button's current title (apps often set it on the button directly).
+std::string darwin_status_item_button_title(void* item);
+
+// True when the item's button carries an image; on return *path_out holds
+// the image's file path when it is file-backed (empty for drawn images).
+bool darwin_status_item_button_image(void* item, std::string* path_out);
+
+// File path backing an NSImage (appkit_bridge.cpp), empty when drawn.
+bool darwin_image_file_path(void* image, std::string* path_out);
 
 }  // namespace finn::darwin
 

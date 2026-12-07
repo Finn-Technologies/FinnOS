@@ -833,7 +833,7 @@ bool read_swift_string(const void* self, std::string& out) {
     SwiftStringBits bits;
     std::memcpy(&bits, self, sizeof(bits));
     const auto tag1 = static_cast<std::uint8_t>(bits.word1 >> 56);
-    if ((tag1 & 0xe0u) == 0xe0u) {  // small/inline form
+    if (((tag1 >> 4) == 0xEu || (tag1 >> 4) == 0xAu)) {  // small/inline form
         const std::size_t n = tag1 & 0x1fu;
         out.assign(n, '\0');
         std::memcpy(&out[0], &bits.word0, std::min<std::size_t>(8, n));

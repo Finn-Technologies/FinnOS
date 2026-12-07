@@ -13,18 +13,22 @@ Item {
     // Fixed right-edge anchor matching dock_rule.hpp so opening new apps expands
     // the dock strictly to the left without shifting Search/Home/Overview,
     // Hardware, or Date/Time pills.
+    // Divide FinnTheme.scale by ShellCorona.outputScaleRatio (output_h / shell_h)
+    // so wp_fractional_scale_v1 never double-scales the dock/popovers.
+    readonly property real windowScale: Math.max(0.5, ShellCorona.outputScaleRatio)
+    readonly property real effectiveScale: FinnTheme.scale / windowScale
     // Clamp dock and popover scales so they never overflow the display width or
     // height even at 250%-300% scale on smaller outputs, and animate smoothly.
-    readonly property real targetDockScale: Math.min(FinnTheme.scale, Math.max(0.5, (width - 24) / Math.max(1, dock.width)))
+    readonly property real targetDockScale: Math.min(effectiveScale, Math.max(0.5 / windowScale, (width - 24 / windowScale) / Math.max(1, dock.width)))
     property real uiScale: targetDockScale
     Behavior on uiScale {
         enabled: !FinnTheme.reducedMotion
         NumberAnimation { duration: 240; easing.type: Easing.OutQuint }
     }
     readonly property real targetPopoverScale: Math.min(
-        FinnTheme.scale,
-        Math.max(0.5, (width - 32) / 600.0),
-        Math.max(0.5, (height - unifiedTaskbar.barHeight - 48) / 480.0))
+        effectiveScale,
+        Math.max(0.5 / windowScale, (width - 32 / windowScale) / 600.0),
+        Math.max(0.5 / windowScale, (height - unifiedTaskbar.barHeight - 48 / windowScale) / 480.0))
     property real popoverScale: targetPopoverScale
     Behavior on popoverScale {
         enabled: !FinnTheme.reducedMotion
@@ -86,6 +90,12 @@ Item {
                 ShellCorona.closePanels()
             }
         }
+    }
+
+    // macOS global menu bar: only present while a finn-darwin window is
+    // focused (its height collapses to zero otherwise).
+    MacOSMenuBar {
+        scaleFactor: root.uiScale
     }
 
     // Home Menu Popover (Figma 4:24 / 4:60: 585x460, scaled above taskbar)
@@ -157,7 +167,13 @@ Item {
         readonly property real restLeft: dock.x + (dock.width - scaledW) / 2.0
         readonly property real restRight: restLeft + scaledW
         readonly property real floatMargin: Math.round(20 * root.uiScale)
-        readonly property real barHeight: Math.round((44 + 8 * dock.expandT) * root.uiScale)
+        // Exact match with finn::comp::compute_docked_bar_height(width, scale)
+        // so maximized windows stop at the exact top edge of the docked bar at
+        // every display scale, regardless of how many icons are on the dock.
+        readonly property real dockedBarScale: Math.min(root.effectiveScale, Math.max(0.5 / root.windowScale, (root.width - 24 / root.windowScale) / 713.0))
+        readonly property real dockedBarHeight: Math.max(28 / root.windowScale, 52 * dockedBarScale)
+        readonly property real floatingBarHeight: 44 * root.uiScale
+        readonly property real barHeight: floatingBarHeight + (dockedBarHeight - floatingBarHeight) * dock.expandT
         readonly property real barBottom: (parent.height - floatMargin) + floatMargin * dock.expandT
         readonly property real barCenterY: barBottom - barHeight / 2.0
         x: restLeft * (1.0 - dock.expandT)

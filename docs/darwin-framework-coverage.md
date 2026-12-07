@@ -105,6 +105,52 @@ these framework surfaces are real:
   trap.
 - **Installer**: HTTP(S), `.app`, `.pkg`, `.zip` and `.dmg`.
 
+## Global menu bar (screen-top)
+
+As on macOS, a guest app's **main menu is not in its window**: `finn-darwin`
+publishes the `NSMenu` tree to a per-pid state file
+(`/run/finn/state/macos-menu-<pid>.tsv`, format in
+`src/common/macos_menu_bar.hpp`) and `finn-shell` renders it in the
+screen-top bar (`MacOSMenuBar.qml`) while a `finn-darwin` window is
+focused — bold app menu first, then File/Edit/…, clock at right. Picking
+an item writes `macos-menu-action-<pid>`; `finn-darwin` polls it on the Qt
+event loop (one stat per 100 ms tick), dispatches the item through the
+same target/delegate/action path as a `QMenuBar` action, and removes the
+file. Publishing is coalesced (an unchanged tree is never rewritten) and
+triggered from `setMainMenu:`, `addItem:`, and the menu/item title,
+enabled and submenu setters; the file is removed on window deactivation
+and exit so a stale app's menus never linger. `FINN_DARWIN_WINDOW_MENU=1`
+restores the legacy per-window `QMenuBar` in the guest chrome;
+`FINN_MACOS_MENU_BAR=0` disables publishing. `NSMenu` population is
+incremental now (`addItem:` appends one `QAction` instead of rebuilding
+the whole menu, which was O(n²) at startup).
+
+Limits, honestly: the shell shows the main bar only while a `finn-darwin`
+window is the activated window. `NSStatusItem` popup menus **are**
+bridged: `finn-darwin` registers status items as apps create them
+(`workspace_shims`), publishes their menus to
+`macos-status-<pid>.tsv` (button title included, via `-title` or
+`-attributedTitle`), and `finn-shell` renders them at the right of the
+top bar regardless of focus; picks dispatch by (status index, path).
+The legacy always-on-top status strip is suppressed in global mode.
+Manual `popUpMenuPositioningItem:atLocation:inView:` /
+`popUpContextMenu:withEvent:forView:` popups publish to
+`macos-popup-<pid>.tsv` and render as a transient modal popup at the
+guest-requested position (the call itself returns immediately instead
+of blocking like AppKit, and the origin is approximated from view
+frames). Hovering another title while a menu is open switches menus,
+as on macOS; submenus open on click, three levels deep.
+
+Verified end-to-end with a compiled test app (app/File menus, separator,
+disabled item, nested Export submenu, status item with attributed
+button title, Quit) on the aarch64 dev VM and on a macOS host: publish,
+per-item dispatch including the nested submenu and the status-item
+Quit, disabled-item refusal, status Quit exit 0, and file removal on
+exit. Screenshots of the shell bar and open dropdown are in the change
+record; `tests/unit/test_macos_menu_bar.cpp` covers the wire format and
+`test_darwin` covers publish/coalesce/dispatch for both surfaces
+in-process.
+
 ## How missing capabilities fail
 
 `src/darwin/framework_coverage.cpp` is a single data-driven registry of
@@ -207,12 +253,242 @@ bundled dylibs (Sparkle, MASShortcut) that the loader really maps; the smaller
 | AquaSKK 4.7.3 | succeeds (real `.pkg`) | 80 | — | not yet addressed; libc++ string/locale/exception typeinfo |
 | Figma Agent | succeeds (real `.dmg`) | 190 | — | **architecture mismatch**: x86_64-only binary on an aarch64 host; no amount of symbol coverage can run it here, and this runtime does not claim to emulate x86_64 |
 
+Retest on 2026-12-07 (aarch64 dev VM, `finn-darwin` built from this tree,
+isolated `HOME`): Itsycal (current release, real `.zip`) installs and
+`diagnose` exits 0 — 479 imported symbols, 0 missing, ~90 ms — and the app
+**stays alive** under `run` offscreen. Deeper probing the same day
+(host + VM) found the real startup sequence: a modal "Move Itsycal to
+the Applications folder" alert (now satisfied by reporting the canonical
+`/Applications/<App>.app` bundle path for bundles installed under an
+`Applications` directory), CocoaBindings `bind:` calls (now backed by a
+real KVC/KVO slice in Foundation), and several bridge crashes on the way
+(`_NSDictionaryOfVariableBindings` argument order, a 40-byte
+`NSTrackingArea` allocation, guest-subclass instance sizes smaller than
+bridge superclass layouts, and foreign-pointer releases — all fixed;
+release validation now checks the live-allocation set). Under
+AddressSanitizer it then runs 20 s clean and **does** call
+`systemStatusBar`/`statusItemWithLength:`; Release builds originally
+segfaulted in the guest animation-block/bind path (a bogus `self`
+reaching `objc_msgSend` from a guest block — plus a `_Block_copy` that
+never ran copy helpers and a wrong `BYREF` flag constant, both fixed,
+with `objc_msgSend` now validating receiver/selector before any
+dereference). It survives full runs in both builds now. The
+guest-layout mismatch behind the old `EventCenter` stalls is fixed:
+guest ivar offsets are baked assuming an 8-byte superclass, while
+bridge superclasses are larger C++ structs, so subclass ivars
+collided with bridge fields (a view controller's `view` slot held its
+`EventCenter`). Class realization now patches ivar offset slots by
+the per-level delta (`realized superclass size − ro.instanceStart`)
+and sizes allocations for bridge superclass + own ivar span; the
+intermittent startup SIGBUS is also fixed (the mapped-pointer probe
+now uses a kernel-mediated one-byte read instead of `msync`, which
+reported success for past-EOF file pages). Itsycal now sets its
+status-item button image and **publishes a status file**
+(image-only items are first-class in the wire format: the status line
+carries a has-image flag and file path, and the shell renders a glyph
+for custom-drawn images it cannot rasterize), and a button click
+dispatches the guest's `statusItemClicked:` action, opening its
+popover window path (remaining sends there: none beyond a bogus
+`setDuration:` from a corrupted guest block capture, which degrades
+to a safe no-op). Its clock/menu are driven by manual
+`popUpMenuPositioningItem:` popups and a calendar update path whose
+EventKit predicate/fetch surface is implemented against the
+honestly-empty store (access is denied by default;
+`FINN_DARWIN_EK_GRANT=1` simulates a grant for diagnosis). Maccy 2.8.0
+(real `.zip`) installs; `diagnose` exits 2 with 1,309 missing symbols
+across 26 frameworks (SwiftUI/Combine wall; down from 1,742 after the
+TIS/AX/Swift-runtime batches below). Rectangle 2.0.5 (real `.dmg`) cannot
+be extracted on the VM without `7z` — the installer reports that
+honestly — so the `.app` was extracted on a Mac and installed directly:
+`diagnose` exits 2 with 467 missing symbols (down from 2.0.4's 1,101 in
+the table above; SwiftUI/Combine metadata remains the wall).
+
+The 2026-12-07 runtime batch behind those counts: `_swift_deletedMethodError`
+(libswift trap semantics), `___sincos_stret`, `_proc_pidinfo` (honest
+`ENOSYS`), `_objc_exception_throw` (uncaught-exception terminate),
+cross-platform `libbz2` binding, TIS copy/list/property functions with
+the standard US-layout values and `kTISProperty*` constants, and the AX
+family returning `kAXErrorFailure` with nulled out-params (there is no
+accessibility daemon; `AXIsProcessTrusted` is honestly false). Still
+missing by cluster (Maccy): SwiftUI descriptors ~595, Swift stdlib
+manglings ~918, Swift C-runtime ~65 (array/generic-metadata/dynamic-cast
+ABI surfaces where a wrong guess corrupts guest state, so they stay
+reported rather than faked), Carbon TIS remainder, Vision/AppIntents
+classes.
+
+The 2026-12-07 follow-up batches behind the 1,309/467 counts: Swift
+`print` now decodes the variadic `Any` existential buffer with its real
+call-site layout (`_ContiguousArrayStorage` count at +16, 32-byte
+elements, metadata at +24) including small/static/heap `String`
+representations, so compiled hello-world programs print and exit 0;
+`_swift_getTypeByMangledNameInContext2` and
+`...InMetadataState2` aliases (layout verified at Maccy call sites);
+`Int`/`UInt`/`Bool`/`Double`/`Float` nominal metadata; the
+`__swiftEmpty{ArrayStorage,DictionarySingleton,SetSingleton}` immortal
+empty-collection singletons; `__swift_stdlib_operatingSystemVersion`
+(14.0.0, matching the `NSProcessInfo` string);
+`__swift_stdlib_reportUnimplementedInitializer` trap semantics;
+`+instancesRespondToSelector:` on `NSObject`; libdispatch
+`dispatch_walltime`, QoS queue attributes, groups (real
+enter/leave/wait/notify), and timer sources (real threads honouring
+start/interval, suspend-until-resume and cancel; other source types are
+reported and dormant); Foundation gained multi-range
+`NSIndexSet`/`NSMutableIndexSet`, a real `NSSet`/`NSMutableSet`,
+`-[NSDictionary addEntriesFromDictionary:]` and dictionary fast
+enumeration, `-[NSMutableArray sortUsingComparator:]`,
+`-[NSUserDefaults arrayForKey:]`/`dictionaryForKey:` and
+`NSObject +instancesRespondToSelector:`; AppKit gained unscheduled
+`NSTimer` inits actually started by `-[NSRunLoop addTimer:forMode:]`,
+`NSScreen` geometry from the host display (zero frame headless),
+paragraph-style storage, `NSView` layout marks and containing-window
+`close`, scroll-view `drawsBackground`, `NSBezierPath` fill/stroke entry
+points (recorded paths only — there is no rasterizer), and status-item
+`setAutosaveName:`. Guest superclass resolution also now follows
+two-hop superref→classref slot chains to the real superclass. Verified
+on the host and in an isolated VM copy: clean builds, `test_darwin`
+(including new live index-set/set/dictionary/sort/timer/dispatch
+checks), Itsycal alive through repeated 12–20 s runs with only a
+bogus `setDuration:` send left (a corrupted guest block capture,
+degrading to a safe no-op), MenuTest popup + status-Quit end to end, both Swift probes
+printing correctly, and `diagnose` at 1,309 (Maccy) / 467 (Rectangle)
+missing symbols in ~15 ms each.
+
+The next 2026-12-07 batch fixed the guest-layout mismatch itself.
+Guest ivar offsets are baked assuming an 8-byte superclass, while
+bridge superclasses are larger C++ structs whose fields sit at those
+low offsets, so subclass ivars overwrote bridge fields (a view
+controller's `view` slot held its `EventCenter`). Class realization
+now performs the non-fragile-ABI adjustment libobjc does: each
+class's ivar offset slots are shifted by
+`realized superclass size − ro.instanceStart` (once per ivar list),
+and allocations are sized for bridge superclass + own ivar span.
+With that, Itsycal's constraint setup, `EventCenter` fetches, and
+popover window path run clean (one bogus `setDuration:` send from a
+corrupted guest block capture remains, degrading to a safe no-op).
+The intermittent startup SIGBUS is fixed too: the mapped-pointer
+probe now uses a kernel-mediated one-byte read (`vm_read_overwrite` /
+`process_vm_readv`) instead of `msync`, which reported success for
+past-EOF file pages whose reads fault. Status items are now
+first-class for icon-only apps: the status wire line carries a
+has-image flag and image path (custom-drawn images publish presence
+only — there is no rasterizer — and the shell renders a generic
+glyph), button clicks dispatch a new `b` action kind that fires the
+guest button's target/action, and the action poller now consumes
+actions before publishing (publishing an empty main menu previously
+deleted pending actions for menu-bar-only apps). Foundation gained
+`-[NSString stringByAppendingFormat:]` (printf subset incl. `%@`),
+`+[NSArray arrayWithArray:]`, `+[NSSet setWithArray:]`,
+`-[NSArray sortedArrayUsingComparator:]`, and
+`+[NSObject instancesRespondToSelector:]` was already covered above;
+AppKit gained `NSTimer` run-loop scheduling (previous batch),
+`-[NSWindow frame/screen/occlusionState/setFrameTopLeftPoint:/convertRectFromScreen:/convertRectToScreen:/invalidateShadow/makeFirstResponder:/firstResponder]`,
+`-[NSApplication unhideWithoutActivation]`, `NSBezierPath`
+rect/oval/empty constructors and `-CGPath`, a real `CGPath`
+rect storage with `CGPathCreateWithRect/GetBoundingBox/Release`, and
+`CAShapeLayer` path/fill/stroke/line-width storage. Empty-collection
+singletons (`___NSArray0__`, `___NSDictionary0__`) are now immortal
+(their refcount is pinned) so guest ARC releases cannot deallocate
+the shared objects. EventKit gained `reset` and
+`calendarsForEntityType:` against the honestly-empty store
+(`FINN_DARWIN_EK_GRANT=1` simulates a grant for diagnosis; denied by
+default). Verified on host and in an isolated VM copy through clean
+builds (the Linux `process_vm_readv` probe initially needed
+`_GNU_SOURCE`/`errno` fixes found by the VM compiler), ASan-clean
+20 s-class Itsycal runs publishing its status file and answering
+button clicks, MenuTest end to end, and unchanged Maccy/Rectangle
+diagnose counts (1,317 / 477).
+
+The next batch implemented the static-variable (`vgZ`) cluster, with
+the return convention verified at compiled call sites: Swift writes
+these results through the caller-set indirect-result buffer in x8 (the
+following getter then reads self from that buffer via x20), so every
+entry is an sret-capturing naked trampoline like the Date inits.
+Covered: `Date.distantFuture`/`distantPast`/`now` (values verified
+against host Foundation), `Locale.current`/`autoupdatingCurrent`
+(identifier derived from `LC_ALL`/`LC_MESSAGES`/`LANG` with suffixes
+stripped, `en_US` fallback) plus the `Locale.identifier` getter,
+`JSONEncoder.OutputFormatting.sortedKeys`/`prettyPrinted` and their
+`rawValue`, `String.Encoding.utf8` and its `rawValue`, the three
+`CharacterSet` statics (converted from by-value returns, which the
+call sites show were wrong), `NSNumber` integer/boolean literals and
+the `Bool`→`NSNumber` bridge (via the real ObjC factory methods), and
+`NSSound.beep()` (terminal bell, same recorded behaviour as `_NSBeep`).
+Two latent bugs surfaced and were fixed: `CharacterSet.contains`
+takes its scalar in x0 and self via the x20 buffer (host checks moved
+to a `cs_contains_value` helper), and `is_live_backing` now
+range-checks candidates before dereferencing the heap header. A
+compiled probe exercising the whole cluster prints the host-verified
+values on host and VM and is clean under ASan. Maccy: 1,317 → 1,309;
+Rectangle: 477 → 467.
+
+The following batch converted the `URL` shims to the real buffer ABI
+(the open risk noted in the previous batch). Verified at host-compiled
+call sites: `URL` is indirect — methods receive self's projected
+buffer in x20, URL results arrive through the x8 sret buffer, `==`
+takes projected-buffer pointers, and `Optional<URL>` keeps the
+16-byte stride with nil encoded as two zero words (host
+`MemoryLayout`/`withUnsafeBytes` dump). Getters capture x20 in naked
+tail-branch trampolines (reading x20 inside a plain C++ body proved
+unreliable: some builds' prologues reuse the register, which silently
+failed getter self-resolution in the unit-test binary). `URL` also
+gained a real value-witness table (16-byte memcpy copies, tag slot
+reading the zero-word nil encoding) replacing the shared opaque
+no-op table that had been zeroing guest value buffers. Two helper
+bugs were fixed on the way: empty-authority URLs (`file:///`) lost
+their `//` on reassembly, and `path` now strips a trailing slash
+except for `/`. `appendingPathComponent(_:isDirectory:)` and the
+`.standardized` property landed with it. Compiled probes match host
+Foundation byte-for-byte on host, in the ASan test binary, and under
+ASan CLI; the `test_darwin` live probe now covers the URL cluster.
+Rectangle: 468 → 467 (the `isDirectory` symbol); Maccy unchanged at
+1,309 (its URL symbols were already registered).
+
+The next batch implemented the verified `vg` getter cluster:
+`String.count` (grapheme count over the real small/heap/static string
+encodings — the non-ASCII small-string kind 0xA is now recognized by
+all decoders), `String.capitalized`, `String.removingPercentEncoding`
+(nil on malformed input, direct-register optional encoding),
+`Array.count`, and `String.hashValue` (self-consistent through the
+runtime's SipHash hasher). `Foundation.Notification` is implemented
+end to end: the `NSNotification`→`Notification` bridge writes the
+real 64-byte layout (name, `Any` existential with null-metadata=nil
+encoding, userInfo storage pointer), the type carries a real
+copy/destroy value-witness table sized to match, getters resolve
+self from the projected value buffer / heap box / direct pointer by
+scoring plausible bodies, and `String`↔`NSString` bridges landed
+with it. Compiled probes verify the round trip (post → observe →
+`name.rawValue` and nil-object checks) on host and under ASan;
+`__DataStorage` and `URLComponents` getters remain open because our
+`Data` representation is not the real storage-object layout and
+`URLComponents` has no constructors yet. Maccy: 1,328 → 1,317;
+Rectangle: 484 → 477.
+
+The next 2026-12-07 batch worked the diagnose lists down by cluster:
+103 nominal descriptors (`...VMn`) and 81 metadata accessors
+(`...VMa`, as per-type trampolines returning real metadata boxes)
+from the Maccy/Rectangle lists, plus 166 conformance records
+(`...Mc`, verified at call sites to be loaded as data and passed to
+`_swift_getWitnessTable`). Two latent runtime bugs surfaced while
+verifying with compiled Swift probes: the overlay's metadata blocks
+had no value-witness pointer at meta−8 (compiler-emitted
+`allocate_value_buffer` dereferences it unconditionally), and its
+`...VMa` symbols were registered as data objects instead of the
+accessor functions guests call — both fixed, along with the opaque
+value-witness table layout (buffer-witness fields, size at +0x40,
+flags at +0x50). Date getters/`UUID.uuidString` are implemented with
+their verified ABIs (sret writes captured before any prologue can
+clobber x8 — naked trampolines on arm64 — and getter self read from
+the projected value buffer when it lives in a guest image, falling
+back to the direct register otherwise); compiled probes print
+`1234.5`, the exact reference-date interval, and stable v4 UUIDs.
+Maccy diagnose: 1,653 → 1,328; Rectangle: 541 → 484.
+
 ## Verification
 
 On the host (Apple Silicon with Xcode) the unit suite includes a live test that
-compiles a Swift binary with `xcrun swiftc`, diagnoses it and checks that launch
-fails cleanly with an explained error. It skips itself when `swiftc` is not
-available.
+compiles Swift binaries with `xcrun swiftc`, diagnoses them (hello-world is
+now runnable with 0 missing symbols), runs them and checks their exit
+status. It skips itself when `swiftc` is not available.
 
 ```sh
 make -C tests/unit test_darwin && ./tests/unit/test_darwin

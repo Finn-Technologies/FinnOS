@@ -60,6 +60,7 @@ struct ObjcClass {
     std::unordered_map<const char*, ObjcImp> methods;
     void (*cpp_destructor)(ObjcId) = nullptr;
     void* mach_class_ptr = nullptr;    // Original Mach-O class_t pointer when realized from image
+    std::uint32_t mach_instance_size = 0;  // Guest ro.instance_size (0 for bridge classes)
 };
 
 // Assembly trampolines in objc_msgsend.S
@@ -90,11 +91,18 @@ bool finn_class_addClassMethod(ObjcClass* cls, ObjcSel sel, ObjcImp imp, const c
 ObjcClass* finn_object_getClass(ObjcId obj);
 bool finn_objc_isKindOfClass(ObjcId obj, ObjcClass* cls);
 bool finn_objc_respondsToSelector(ObjcId obj, ObjcSel sel);
+// True when instances of `cls` respond to `sel` (walks the class chain
+// itself rather than a metaclass chain, for +instancesRespondToSelector:).
+bool finn_class_instances_respond_to_selector(ObjcClass* cls, ObjcSel sel);
 
 // Object allocation and ARC memory management
 ObjcId finn_objc_alloc_object(ObjcClass* cls, std::size_t total_size = 0);
 ObjcId finn_objc_retain(ObjcId obj);
 void finn_objc_release(ObjcId obj);
+// Marks a heap object immortal (refcount pinned so release never reaches
+// zero), for process-lifetime singletons guests may release repeatedly
+// (Foundation's empty-collection singletons behave this way).
+void finn_objc_make_immortal(ObjcId obj);
 ObjcId finn_objc_autorelease(ObjcId obj);
 void* finn_objc_autoreleasePoolPush();
 void finn_objc_autoreleasePoolPop(void* token);
@@ -133,6 +141,18 @@ struct ObjcImageSections {
 
 void realize_objc_sections(const ObjcImageSections& sections,
                            const std::unordered_map<std::string, void*>& symbols);
+
+// Records a mapped guest image so unrebased guest VAs found in superclass
+// slots (bind fixups to same-image classes the loader left in preferred
+// base space) can be translated to host addresses during realization.
+void finn_register_guest_image(std::uintptr_t host_base, std::uintptr_t preferred_base);
+
+// True when every page covering [ptr, ptr+len) is mapped. Probes with
+// msync so unreadable/unmapped guest pointers are never dereferenced.
+bool finn_guest_range_is_mapped(const void* ptr, std::size_t len);
+
+// True when ptr lies inside a registered guest image mapping.
+bool finn_guest_pointer_in_image(const void* ptr);
 
 // Registers the NSConstantString class pointer used by __DATA,__cfstring literals.
 void set_cfstring_constant_class(ObjcClass* cls);

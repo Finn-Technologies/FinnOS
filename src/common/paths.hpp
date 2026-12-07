@@ -45,6 +45,40 @@ inline constexpr const char* kUnlockRequestPath = "/run/finn/state/unlock";
 // flag before writing kLockRequestPath.
 inline constexpr const char* kSessionLockPath = "/run/finn/state/session-lock";
 
+// macOS global menu bar IPC (see common/macos_menu_bar.hpp for the format).
+// finn-darwin publishes one file per pid while its window is active;
+// finn-shell polls the newest and renders it in the screen-top menu bar,
+// then writes the action file for that pid when an item is chosen.
+inline constexpr const char* kMacosMenuFilePrefix = "macos-menu-";
+inline constexpr const char* kMacosMenuActionFilePrefix = "macos-menu-action-";
+inline constexpr const char* kMacosStatusFilePrefix = "macos-status-";
+inline constexpr const char* kMacosPopupFilePrefix = "macos-popup-";
+
+/// Directory holding the macOS menu state/action files. FINN_MACOS_MENU_DIR
+/// overrides it (tests run finn-darwin outside a framebuffer session).
+inline std::string macos_menu_dir() {
+    if (const char* env = std::getenv("FINN_MACOS_MENU_DIR"); env && *env) {
+        return std::string(env);
+    }
+    return std::string(kCompositorStateDir);
+}
+
+inline std::string macos_menu_state_path(int pid) {
+    return macos_menu_dir() + "/" + kMacosMenuFilePrefix + std::to_string(pid) + ".tsv";
+}
+
+inline std::string macos_menu_action_path(int pid) {
+    return macos_menu_dir() + "/" + kMacosMenuActionFilePrefix + std::to_string(pid);
+}
+
+inline std::string macos_status_state_path(int pid) {
+    return macos_menu_dir() + "/" + kMacosStatusFilePrefix + std::to_string(pid) + ".tsv";
+}
+
+inline std::string macos_popup_state_path(int pid) {
+    return macos_menu_dir() + "/" + kMacosPopupFilePrefix + std::to_string(pid) + ".tsv";
+}
+
 inline constexpr const char* kSessionDirectory = "finn";
 inline constexpr const char* kSessionSocket = "session.sock";
 

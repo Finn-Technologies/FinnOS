@@ -1,4 +1,6 @@
 #include "darwin/appkit_bridge.hpp"
+#include "common/macos_menu_bar.hpp"
+#include "common/paths.hpp"
 #include "darwin/compat_symbols.hpp"
 #include "darwin/coregraphics.hpp"
 #include "darwin/foundation.hpp"
@@ -19,6 +21,7 @@
 #include "darwin/swiftui/foundation_overlay.hpp"
 #include "darwin/swiftui/render_graph.hpp"
 #include "darwin/swiftui/stdlib_metadata.hpp"
+#include "darwin/workspace_shims.hpp"
 
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -1310,24 +1313,71 @@ bool test_live_swift_honest_diagnosis() {
     const auto d = diag_loader.diagnose(bin.string());
     CHECK(d.valid);
     CHECK(d.arch_compatible);
-    CHECK(!d.runnable);
-    bool saw_metadata_gap = false;
-    for (const auto& g : d.symbol_gaps) {
-        if (g.name.find("swift_getTypeByMangledNameInContext2") != std::string::npos &&
-            g.reason.find("metadata") != std::string::npos) {
-            saw_metadata_gap = true;
-        }
-    }
-    CHECK(saw_metadata_gap);
+    // The InContext2 alias plus the corrected Swift `print` existential
+    // decoding make this binary genuinely runnable (verified end to end:
+    // it prints "hello from Swift" and returns 0).
+    CHECK(d.runnable);
+    CHECK(d.missing_symbols.empty());
 
     char arg0[] = "swift_probe";
     char* argv[] = {arg0, nullptr};
     MachoLoader runner;
     std::string err;
     const int rc = runner.load_and_run(bin.string(), 1, argv, &err);
-    CHECK(rc != 0);
-    CHECK(err.find("cannot launch") != std::string::npos);
-    CHECK(err.find("not implemented") != std::string::npos);
+    CHECK(rc == 0);
+
+    // Variadic print across String/Int/Bool/Double plus print() over the
+    // empty array storage must also run end to end.
+    const fs::path src2 = tmp.path("swift_probe2.swift");
+    const fs::path bin2 = tmp.path("swift_probe2");
+    {
+        std::ofstream out(src2);
+        out << "import Foundation\n"
+               "print(\"a\", 1, \"b\", separator: \"-\", terminator: \"!\")\n"
+               "print()\n"
+               "print(3.5, true)\n"
+               "print(Date(timeIntervalSince1970: 1234.5).timeIntervalSince1970)\n"
+               "print(UUID().uuidString)\n"
+               "let center = NotificationCenter.default\n"
+               "let tname = Notification.Name(\"T.N\")\n"
+               "let tok = center.addObserver(forName: tname, object: nil, queue: nil) { note in\n"
+               "    print(note.name.rawValue)\n"
+               "    print(note.object != nil)\n"
+               "}\n"
+               "center.post(name: tname, object: nil, userInfo: nil)\n"
+               "_ = tok\n"
+
+               "print(JSONEncoder.OutputFormatting.sortedKeys.rawValue)\n"
+               "print(JSONEncoder.OutputFormatting.prettyPrinted.rawValue)\n"
+               "print(String.Encoding.utf8.rawValue)\n"
+               "print(Date.distantFuture.timeIntervalSince1970)\n"
+               "print(Date.distantPast.timeIntervalSince1970)\n"
+               "print(Date.now.timeIntervalSince1970 > 1700000000)\n"
+               "print(Locale.current.identifier.isEmpty)\n"
+               "print(NSNumber(integerLiteral: 42).intValue)\n"
+               "print(CharacterSet.whitespaces.contains(\" \"))\n"
+               "print(CharacterSet.alphanumerics.contains(\"!\"))\n"
+
+               "let ourl = URL(string: \"https://example.com/a/b.txt?q=1\")!\n"
+               "print(ourl.absoluteString)\n"
+               "print(ourl.path)\n"
+               "print(ourl.appendingPathComponent(\"c\").absoluteString)\n"
+               "print(ourl.appendingPathComponent(\"d\", isDirectory: true).absoluteString)\n"
+               "print(ourl.deletingLastPathComponent().absoluteString)\n"
+               "print(ourl == ourl.appendingPathComponent(\"c\"))\n";
+    }
+    const std::string cmd2 = "xcrun swiftc -O \"" + src2.string() + "\" -o \"" +
+                             bin2.string() + "\" 2>/dev/null";
+    if (std::system(cmd2.c_str()) == 0) {
+        MachoLoader diag2;
+        const auto d2 = diag2.diagnose(bin2.string());
+        CHECK(d2.runnable);
+        char arg20[] = "swift_probe2";
+        char* argv2[] = {arg20, nullptr};
+        MachoLoader runner2;
+        std::string err2;
+        CHECK(runner2.load_and_run(bin2.string(), 1, argv2, &err2) == 0);
+    }
     return true;
 }
 
@@ -1348,6 +1398,7 @@ bool test_live_macho_comprehensive() {
     {
         std::ofstream out(src_m);
         out << "#import <Foundation/Foundation.h>\n"
+            << "#import <dispatch/dispatch.h>\n"
             << "#import <CoreGraphics/CoreGraphics.h>\n"
             << "#import <QuartzCore/QuartzCore.h>\n"
             << "#import <AppKit/AppKit.h>\n"
@@ -1473,6 +1524,108 @@ bool test_live_macho_comprehensive() {
             << "    unsigned char md[CC_SHA256_DIGEST_LENGTH];\n"
             << "    CC_SHA256(\"abc\", 3, md);\n"
             << "    if (md[0] != 0xba || md[1] != 0x78 || md[31] != 0xad) return 30;\n"
+            << "\n"
+            << "    // 10. IndexSet ranges, NSSet, dict merge/enumeration, sort, defaults, timer init, screen, layout marks\n"
+            << "    NSMutableIndexSet *iset = [NSMutableIndexSet indexSetWithIndexesInRange:NSMakeRange(2, 3)];\n"
+            << "    [iset addIndex:10];\n"
+            << "    if ([iset count] != 4) return 31;\n"
+            << "    if ([iset firstIndex] != 2 || [iset lastIndex] != 10) return 32;\n"
+            << "    [iset addIndexes:[NSMutableIndexSet indexSetWithIndexesInRange:NSMakeRange(20, 2)]];\n"
+            << "    if ([iset count] != 6) return 33;\n"
+            << "    [iset removeIndexesInRange:NSMakeRange(3, 2)];\n"
+            << "    if ([iset count] != 4 || [iset containsIndex:3]) return 34;\n"
+            << "    __block NSUInteger rangeTotal = 0;\n"
+            << "    __block NSUInteger rangeCount = 0;\n"
+            << "    [iset enumerateRangesUsingBlock:^(NSRange r, BOOL *stop) { rangeTotal += r.length; rangeCount++; (void)stop; }];\n"
+            << "    if (rangeTotal != 4 || rangeCount != 3) return 35;\n"
+            << "    NSSet *set = [NSSet setWithObjects:@\"a\", @\"b\", @\"a\", nil];\n"
+            << "    if ([set count] != 2) return 36;\n"
+            << "    if (![set containsObject:@\"a\"]) return 37;\n"
+            << "    NSMutableSet *mset = [set mutableCopy];\n"
+            << "    [mset addObject:@\"c\"];\n"
+            << "    [mset removeObject:@\"a\"];\n"
+            << "    if ([mset count] != 2 || [mset containsObject:@\"a\"]) return 38;\n"
+            << "    NSSet *emptySet = [NSSet set];\n"
+            << "    if ([emptySet count] != 0 || [emptySet anyObject] != nil) return 39;\n"
+            << "    NSMutableDictionary *d1 = [@{@\"x\": @1} mutableCopy];\n"
+            << "    [d1 addEntriesFromDictionary:@{@\"y\": @2}];\n"
+            << "    if ([d1 count] != 2) return 40;\n"
+            << "    NSUInteger seenKeys = 0;\n"
+            << "    for (id k in d1) { if (![k isEqualToString:@\"x\"] && ![k isEqualToString:@\"y\"]) return 41; seenKeys++; }\n"
+            << "    if (seenKeys != 2) return 42;\n"
+            << "    NSMutableArray *nums = [@[@3, @1, @2] mutableCopy];\n"
+            << "    [nums sortUsingComparator:^NSComparisonResult(id a, id b) { return [a compare:b]; }];\n"
+            << "    if (![[nums objectAtIndex:0] isEqualToNumber:@1]) return 43;\n"
+            << "    if (![[nums lastObject] isEqualToNumber:@3]) return 44;\n"
+            << "    [[NSUserDefaults standardUserDefaults] setObject:@[@\"v\"] forKey:@\"finntest-arr\"];\n"
+            << "    NSArray *defArr = [[NSUserDefaults standardUserDefaults] arrayForKey:@\"finntest-arr\"];\n"
+            << "    if (!defArr || [defArr count] != 1) return 45;\n"
+            << "    [[NSUserDefaults standardUserDefaults] removeObjectForKey:@\"finntest-arr\"];\n"
+            << "    NSTimer *timer = [[NSTimer alloc] initWithTimeInterval:5 target:nil selector:nil userInfo:nil repeats:NO];\n"
+            << "    if (!timer || [timer timeInterval] != 5.0) return 46;\n"
+            << "    if (![timer isValid]) return 47;\n"
+            << "    [timer invalidate];\n"
+            << "    if ([timer isValid]) return 48;\n"
+            << "    if (![NSScreen mainScreen]) return 49;\n"
+            << "    if ([[NSScreen screens] count] < 1) return 50;\n"
+            << "    NSView *plainView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];\n"
+            << "    [plainView setNeedsLayout:YES];\n"
+            << "    if (![plainView needsLayout]) return 51;\n"
+            << "    [plainView layoutSubtreeIfNeeded];\n"
+            << "    if ([plainView needsLayout]) return 52;\n"
+            << "    NSMutableParagraphStyle *pstyle = [[NSMutableParagraphStyle alloc] init];\n"
+            << "    [pstyle setAlignment:NSCenterTextAlignment];\n"
+            << "    if ([pstyle alignment] != NSCenterTextAlignment) return 53;\n"
+            << "    NSScrollView *scrollView = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];\n"
+            << "    [scrollView setDrawsBackground:YES];\n"
+            << "    if (![scrollView drawsBackground]) return 54;\n"
+            << "    NSStatusItem *statusItem = [[NSStatusBar systemStatusBar] statusItemWithLength:-1.0];\n"
+            << "    if (!statusItem) return 55;\n"
+            << "    [statusItem setAutosaveName:@\"FinnTestItem\"];\n"
+            << "    if (![[statusItem autosaveName] isEqualToString:@\"FinnTestItem\"]) return 56;\n"
+            << "    dispatch_group_t grp = dispatch_group_create();\n"
+            << "    dispatch_group_enter(grp);\n"
+            << "    __block BOOL groupNotified = NO;\n"
+            << "    dispatch_group_notify(grp, dispatch_get_global_queue(0, 0), ^{ groupNotified = YES; });\n"
+            << "    if (dispatch_group_wait(grp, DISPATCH_TIME_NOW) == 0) return 57;\n"
+            << "    dispatch_group_leave(grp);\n"
+            << "    if (dispatch_group_wait(grp, dispatch_time(DISPATCH_TIME_NOW, 1000000000ull)) != 0) return 58;\n"
+            << "    if (!groupNotified) return 59;\n"
+            << "    if (dispatch_walltime(NULL, 0) == 0) return 60;\n"
+            << "    dispatch_source_t timerSrc = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_global_queue(0, 0));\n"
+            << "    if (!timerSrc) return 61;\n"
+            << "    __block volatile int ticks = 0;\n"
+            << "    dispatch_source_set_event_handler(timerSrc, ^{ ticks++; });\n"
+            << "    dispatch_source_set_timer(timerSrc, dispatch_time(DISPATCH_TIME_NOW, 10ull * NSEC_PER_MSEC), 10ull * NSEC_PER_MSEC, 0);\n"
+            << "    dispatch_resume(timerSrc);\n"
+            << "    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:2.0];\n"
+            << "    while (ticks < 3 && [[NSDate date] timeIntervalSince1970] < [deadline timeIntervalSince1970]) { [NSThread sleepForTimeInterval:0.01]; }\n"
+            << "    dispatch_source_cancel(timerSrc);\n"
+            << "    if (ticks < 3) return 62;\n"
+            << "    NSString *fmt = [@\"day \" stringByAppendingFormat:@\"%d %@ %.1f%%\", 7, @\"Dec\", 3.25];\n"
+            << "    if (![fmt isEqualToString:@\"day 7 Dec 3.2%\"]) return 63;\n"
+            << "    NSString *fmt2 = [@\"\" stringByAppendingFormat:@\"%05d-%lld\", 42, 9000000000LL];\n"
+            << "    if (![fmt2 isEqualToString:@\"00042-9000000000\"]) return 64;\n"
+            << "    NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 100, 50) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];\n"
+            << "    if (!win) return 65;\n"
+            << "    [win makeFirstResponder:win];\n"
+            << "    if ([win firstResponder] != win) return 66;\n"
+            << "    if ([win occlusionState] & 2) return 67;\n"
+            << "    [win makeKeyAndOrderFront:nil];\n"
+            << "    if (!([win occlusionState] & 2)) return 68;\n"
+            << "    NSRect winFrame = [win frame];\n"
+            << "    if (winFrame.size.width != 100 || winFrame.size.height != 50) return 69;\n"
+            << "    [win setFrameTopLeftPoint:NSMakePoint(30, 40)];\n"
+            << "    NSRect movedFrame = [win frame];\n"
+            << "    if (movedFrame.origin.x != 30) return 70;\n"
+            << "    NSRect conv = [win convertRectFromScreen:NSMakeRect(movedFrame.origin.x, movedFrame.origin.y, 10, 10)];\n"
+            << "    if (conv.origin.x != 0 || conv.origin.y != 0) return 71;\n"
+            << "    [CATransaction begin];\n"
+            << "    [CATransaction setDisableActions:YES];\n"
+            << "    if (![CATransaction disableActions]) return 72;\n"
+            << "    [CATransaction commit];\n"
+            << "    NSBezierPath *bp = [NSBezierPath bezierPathWithRect:NSMakeRect(1, 2, 30, 40)];\n"
+            << "    if (!NSEqualRect([bp bounds], NSMakeRect(1, 2, 30, 40))) return 73;\n"
             << "\n"
             << "    return 0;\n"
             << "  }\n"
@@ -1901,6 +2054,411 @@ bool test_swiftui_symbols() {
     return true;
 }
 
+int g_menu_action_count = 0;
+void test_menu_action_counter(ObjcId, ObjcSel, ObjcId) { ++g_menu_action_count; }
+
+bool test_macos_global_menu_bar() {
+    using namespace finn::darwin;
+    init_foundation();
+
+    // Publish into a scratch dir, never the live compositor state dir.
+    const fs::path dir = fs::temp_directory_path() /
+                         ("finn-menu-test-" + std::to_string(::getpid()));
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    CHECK(!ec);
+    ::setenv("FINN_MACOS_MENU_DIR", dir.c_str(), 1);
+    ::unsetenv("FINN_DARWIN_WINDOW_MENU");
+    ::unsetenv("FINN_MACOS_MENU_BAR");
+
+    ObjcClass* counter_cls =
+        finn_objc_allocateClassPair(finn_objc_getClass("NSObject"), "FinnMenuCounter");
+    CHECK(counter_cls != nullptr);
+    CHECK(finn_class_addMethod(counter_cls, finn_sel_registerName("menuAction:"),
+                               test_to_imp(&test_menu_action_counter)));
+    finn_objc_registerClassPair(counter_cls);
+    ObjcId counter = finn_objc_alloc_object(counter_cls);
+    const ObjcSel sel = finn_sel_registerName("menuAction:");
+
+    ObjcClass* menu_cls = finn_objc_getClass("NSMenu");
+    ObjcClass* item_cls = finn_objc_getClass("NSMenuItem");
+    auto make_menu = [&](const char* title) {
+        return objc_send_name<ObjcId>(
+            objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(menu_cls), "alloc"),
+            "initWithTitle:", nsstring_from_utf8(title));
+    };
+    auto add_leaf = [&](ObjcId menu, const char* title, const char* key) {
+        ObjcId leaf = objc_send_name<ObjcId>(
+            menu, "addItemWithTitle:action:keyEquivalent:", nsstring_from_utf8(title),
+            sel, nsstring_from_utf8(key));
+        objc_send_name<void>(leaf, "setTarget:", counter);
+        return leaf;
+    };
+
+    ObjcId app_menu = make_menu("TestApp");
+    add_leaf(app_menu, "About TestApp", "");
+    objc_send_name<void>(app_menu, "addItem:",
+                         objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(item_cls),
+                                                "separatorItem"));
+    add_leaf(app_menu, "Quit TestApp", "q");
+
+    ObjcId file_menu = make_menu("File");
+    ObjcId new_item = add_leaf(file_menu, "New", "n");
+    ObjcId disabled = add_leaf(file_menu, "Disabled", "");
+    objc_send_name<void>(disabled, "setEnabled:", static_cast<signed char>(0));
+
+    ObjcId main_menu = make_menu("");
+    auto add_top = [&](ObjcId menu, const char* title) {
+        ObjcId top_item = objc_send_name<ObjcId>(
+            objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(item_cls), "alloc"),
+            "initWithTitle:action:keyEquivalent:", nsstring_from_utf8(title), nullptr,
+            nsstring_from_utf8(""));
+        objc_send_name<void>(top_item, "setSubmenu:", menu);
+        objc_send_name<void>(main_menu, "addItem:", top_item);
+    };
+    add_top(app_menu, "TestApp");
+    add_top(file_menu, "File");
+
+    ObjcId app = objc_send_name<ObjcId>(
+        reinterpret_cast<ObjcId>(finn_objc_getClass("NSApplication")),
+        "sharedApplication");
+    CHECK(app != nullptr);
+    objc_send_name<void>(app, "setMainMenu:", main_menu);
+
+    // The serialized tree mirrors the NSMenu tree with dotted paths.
+    const std::string serialized = darwin_serialize_main_menu();
+    const auto parsed = finn::macos_menu::parse(serialized);
+    CHECK(parsed.has_value());
+    CHECK(parsed->pid == static_cast<int>(::getpid()));
+    CHECK(parsed->items.size() == 2);
+    CHECK(parsed->items[0].title == "TestApp");
+    CHECK(parsed->items[0].children.size() == 3);
+    CHECK(parsed->items[0].children[1].separator);
+    const auto* new_parsed = finn::macos_menu::find_by_path(*parsed, "1.0");
+    CHECK(new_parsed != nullptr && new_parsed->title == "New");
+    CHECK(new_parsed->key_equivalent == "n");
+
+    // Publishing writes the per-pid state file for finn-shell to render.
+    CHECK(darwin_publish_macos_menu_bar());
+    const std::string state_path =
+        finn::macos_menu_state_path(static_cast<int>(::getpid()));
+    CHECK(fs::exists(state_path));
+    std::ifstream in(state_path);
+    const std::string on_disk{std::istreambuf_iterator<char>(in),
+                              std::istreambuf_iterator<char>()};
+    in.close();
+    const auto disk_parsed = finn::macos_menu::parse(on_disk);
+    CHECK(disk_parsed.has_value() && disk_parsed->items.size() == 2);
+    const std::uint64_t seq1 = disk_parsed->sequence;
+    CHECK(seq1 > 0);
+
+    // Coalescing: republishing an unchanged tree must not rewrite the file
+    // (sequence in the bytes is the proof - a rewrite would bump it).
+    CHECK(darwin_publish_macos_menu_bar());
+    std::ifstream in2(state_path);
+    const std::string on_disk2{std::istreambuf_iterator<char>(in2),
+                               std::istreambuf_iterator<char>()};
+    CHECK(on_disk == on_disk2);
+
+    // A mutation republishes with a bumped sequence.
+    objc_send_name<void>(new_item, "setTitle:", nsstring_from_utf8("New Event"));
+    const auto reparsed = finn::macos_menu::parse(darwin_serialize_main_menu());
+    CHECK(reparsed.has_value());
+    const auto* renamed = finn::macos_menu::find_by_path(*reparsed, "1.0");
+    CHECK(renamed != nullptr && renamed->title == "New Event");
+
+    // Dispatch by path invokes the same action the QMenuBar would.
+    g_menu_action_count = 0;
+    CHECK(darwin_dispatch_macos_menu_action("1.0"));
+    CHECK(g_menu_action_count == 1);
+    CHECK(darwin_dispatch_macos_menu_action("0.0"));
+    CHECK(g_menu_action_count == 2);
+    CHECK(!darwin_dispatch_macos_menu_action("0.1"));   // separator
+    CHECK(!darwin_dispatch_macos_menu_action("1.1"));   // disabled
+    CHECK(!darwin_dispatch_macos_menu_action("0"));     // submenu parent
+    CHECK(!darwin_dispatch_macos_menu_action("9.9"));   // out of range
+    CHECK(!darwin_dispatch_macos_menu_action("bogus"));
+    CHECK(g_menu_action_count == 2);
+
+    // Unpublish removes the state file so the shell bar hides.
+    darwin_unpublish_macos_menu_bar();
+    CHECK(!fs::exists(state_path));
+
+    ::unsetenv("FINN_MACOS_MENU_DIR");
+    fs::remove_all(dir, ec);
+    return true;
+}
+
+bool test_macos_status_menu_bar() {
+    using namespace finn::darwin;
+    init_foundation();
+    std::unordered_map<std::string, void*> symbols;
+    register_workspace_shims(&symbols);
+
+    const fs::path dir = fs::temp_directory_path() /
+                         ("finn-status-test-" + std::to_string(::getpid()));
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    CHECK(!ec);
+    ::setenv("FINN_MACOS_MENU_DIR", dir.c_str(), 1);
+
+    ObjcClass* counter_cls =
+        finn_objc_allocateClassPair(finn_objc_getClass("NSObject"), "FinnStatusCounter");
+    CHECK(counter_cls != nullptr);
+    CHECK(finn_class_addMethod(counter_cls, finn_sel_registerName("statusAction:"),
+                               test_to_imp(&test_menu_action_counter)));
+    finn_objc_registerClassPair(counter_cls);
+    ObjcId counter = finn_objc_alloc_object(counter_cls);
+
+    ObjcClass* menu_cls = finn_objc_getClass("NSMenu");
+    ObjcId menu = objc_send_name<ObjcId>(
+        objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(menu_cls), "alloc"),
+        "initWithTitle:", nsstring_from_utf8("Status"));
+    ObjcId leaf = objc_send_name<ObjcId>(
+        menu, "addItemWithTitle:action:keyEquivalent:", nsstring_from_utf8("Quit StatusApp"),
+        finn_sel_registerName("statusAction:"), nsstring_from_utf8("q"));
+    objc_send_name<void>(leaf, "setTarget:", counter);
+    objc_send_name<void>(
+        menu, "addItem:",
+        objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(finn_objc_getClass("NSMenuItem")),
+                               "separatorItem"));
+
+    ObjcId bar = objc_send_name<ObjcId>(
+        reinterpret_cast<ObjcId>(finn_objc_getClass("NSStatusBar")), "systemStatusBar");
+    CHECK(bar != nullptr);
+    ObjcId item = objc_send_name<ObjcId>(bar, "statusItemWithLength:", 24.0);
+    CHECK(item != nullptr);
+    ObjcId button = objc_send_name<ObjcId>(item, "button");
+    CHECK(button != nullptr);
+    objc_send_name<void>(button, "setTitle:", nsstring_from_utf8("Mon 7 Dec"));
+    objc_send_name<void>(item, "setMenu:", menu);
+
+    CHECK(darwin_publish_macos_status_menus());
+    const std::string state_path =
+        finn::macos_status_state_path(static_cast<int>(::getpid()));
+    CHECK(fs::exists(state_path));
+    std::ifstream in(state_path);
+    const std::string text{std::istreambuf_iterator<char>(in),
+                           std::istreambuf_iterator<char>()};
+    in.close();
+    const auto parsed = finn::macos_menu::parse_status(text);
+    CHECK(parsed.has_value());
+    CHECK(parsed->menus.size() == 1);
+    CHECK(parsed->menus[0].title == "Mon 7 Dec");
+    CHECK(parsed->menus[0].items.size() == 2);
+    CHECK(parsed->menus[0].items[1].separator);
+
+    g_menu_action_count = 0;
+    CHECK(darwin_dispatch_macos_status_menu_action(0, "0"));
+    CHECK(g_menu_action_count == 1);
+    CHECK(!darwin_dispatch_macos_status_menu_action(0, "1"));  // separator
+    CHECK(!darwin_dispatch_macos_status_menu_action(3, "0"));  // no such item
+    CHECK(g_menu_action_count == 1);
+
+    // Manual popup: popUpMenuPositioningItem: publishes the same menu as a
+    // transient popup; dispatching its item clears the popup file.
+    struct PopupPoint { double x, y; };
+    const signed char popped = objc_send_name<signed char>(
+        menu, "popUpMenuPositioningItem:atLocation:inView:", nullptr,
+        PopupPoint{10, 20}, nullptr);
+    CHECK(popped == 1);
+    const std::string popup_path =
+        finn::macos_popup_state_path(static_cast<int>(::getpid()));
+    CHECK(fs::exists(popup_path));
+    {
+        std::ifstream pin(popup_path);
+        const std::string ptext{std::istreambuf_iterator<char>(pin),
+                                std::istreambuf_iterator<char>()};
+        const auto pparsed = finn::macos_menu::parse_popup(ptext);
+        CHECK(pparsed.has_value());
+        CHECK(pparsed->items.size() == 2);
+    }
+    CHECK(darwin_dispatch_macos_popup_menu_action("0"));
+    CHECK(g_menu_action_count == 2);
+    CHECK(!fs::exists(popup_path));
+
+    darwin_unpublish_macos_status_menus();
+    CHECK(!fs::exists(state_path));
+    ::unsetenv("FINN_MACOS_MENU_DIR");
+    fs::remove_all(dir, ec);
+    return true;
+}
+
+std::map<ObjcId, std::string> g_kvc_storage;
+int g_kvo_seen = 0;
+std::string g_kvo_last_new;
+
+ObjcId test_kvc_get_name(ObjcId self, ObjcSel) {
+    auto it = g_kvc_storage.find(self);
+    return finn::darwin::nsstring_from_utf8(it == g_kvc_storage.end() ? "" : it->second);
+}
+void test_kvc_set_name(ObjcId self, ObjcSel, ObjcId value) {
+    g_kvc_storage[self] = nsstring_to_utf8(value);
+}
+void test_kvc_observe(ObjcId, ObjcSel, ObjcId, ObjcId, ObjcId change, ObjcId) {
+    ++g_kvo_seen;
+    if (change) {
+        ObjcId v = objc_send_name<ObjcId>(change, "objectForKey:",
+                                          finn::darwin::nsstring_from_utf8("new"));
+        g_kvo_last_new = v ? nsstring_to_utf8(v) : std::string{};
+    }
+}
+
+bool test_kvc_bindings_and_kvo() {
+    using namespace finn::darwin;
+    init_foundation();
+    ObjcClass* holder = finn_objc_allocateClassPair(finn_objc_getClass("NSObject"),
+                                                    "FinnKvcHolder");
+    CHECK(holder != nullptr);
+    CHECK(finn_class_addMethod(holder, finn_sel_registerName("name"),
+                               test_to_imp(&test_kvc_get_name)));
+    CHECK(finn_class_addMethod(holder, finn_sel_registerName("setName:"),
+                               test_to_imp(&test_kvc_set_name)));
+    CHECK(finn_class_addMethod(
+        holder,
+        finn_sel_registerName("observeValueForKeyPath:ofObject:change:context:"),
+        test_to_imp(&test_kvc_observe)));
+    finn_objc_registerClassPair(holder);
+    ObjcId src = finn_objc_alloc_object(holder);
+    ObjcId dst = finn_objc_alloc_object(holder);
+    ObjcId obs = finn_objc_alloc_object(holder);
+
+    // KVC through explicit accessors (getName search order finds "name").
+    objc_send_name<void>(src, "setValue:forKey:", nsstring_from_utf8("Alpha"),
+                         nsstring_from_utf8("name"));
+    CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(src, "valueForKey:",
+                                                  nsstring_from_utf8("name"))) == "Alpha");
+    CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(
+              src, "valueForKeyPath:", nsstring_from_utf8("name"))) == "Alpha");
+    // NSDictionary KVC.
+    ObjcId keys[1] = {nsstring_from_utf8("k")};
+    ObjcId vals[1] = {nsstring_from_utf8("v")};
+    ObjcId dict = objc_send_name<ObjcId>(
+        reinterpret_cast<ObjcId>(finn_objc_getClass("NSDictionary")),
+        "dictionaryWithObjects:forKeys:count:", vals, keys, std::size_t{1});
+    CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(dict, "valueForKey:",
+                                                  nsstring_from_utf8("k"))) == "v");
+
+    // bind: performs the initial transfer synchronously.
+    ObjcId bound = objc_send_name<ObjcId>(
+        dst, "bind:toObject:withKeyPath:options:", nsstring_from_utf8("name"), src,
+        nsstring_from_utf8("name"), nullptr);
+    CHECK(bound == dst);
+    CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(dst, "valueForKey:",
+                                                  nsstring_from_utf8("name"))) == "Alpha");
+
+    // KVO: observer sees the next setValue:forKey: with the new value, and
+    // the binding propagates it to the destination.
+    g_kvo_seen = 0;
+    g_kvo_last_new.clear();
+    objc_send_name<void>(src, "addObserver:forKeyPath:options:context:", obs,
+                         nsstring_from_utf8("name"), std::uintptr_t{1}, nullptr);
+    objc_send_name<void>(src, "setValue:forKey:", nsstring_from_utf8("Beta"),
+                         nsstring_from_utf8("name"));
+    CHECK(g_kvo_seen == 1);
+    CHECK(g_kvo_last_new == "Beta");
+    CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(dst, "valueForKey:",
+                                                  nsstring_from_utf8("name"))) == "Beta");
+
+    objc_send_name<void>(src, "removeObserver:forKeyPath:", obs,
+                         nsstring_from_utf8("name"));
+    objc_send_name<void>(dst, "unregisterBinding:", nsstring_from_utf8("name"));
+    return true;
+}
+
+bool test_swift_runtime_batch() {
+    using namespace finn::darwin;
+    std::unordered_map<std::string, void*> table;
+    register_swift_runtime_symbols(&table);
+    auto sym = [&](const char* n) { return table.at(n); };
+
+    // allocBox: one pointer payload at +16, released via swift_release.
+    using AllocBoxFn = void* (*)(void*);
+    using AllocObjFn = void* (*)(void*, std::size_t, std::size_t);
+    using ReleaseFn = void (*)(void*);
+    auto* alloc_box = from_void_ptr<AllocBoxFn>(sym("_swift_allocBox"));
+    auto* alloc_obj = from_void_ptr<AllocObjFn>(sym("_swift_allocObject"));
+    auto* release = from_void_ptr<ReleaseFn>(sym("_swift_release"));
+    const std::size_t live0 = swift_live_object_count();
+    void* box = alloc_box(reinterpret_cast<void*>(std::uintptr_t{0x1234}));
+    CHECK(box != nullptr);
+    CHECK(reinterpret_cast<void**>(box)[2] ==
+          reinterpret_cast<void*>(std::uintptr_t{0x1234}));
+    release(box);
+    CHECK(swift_live_object_count() == live0);
+
+    // dynamicCast walks the descriptor parent chain (fake metadata pair
+    // in this runtime's layout: kind word, descriptor pointer, parent
+    // as a relative pointer inside the descriptor).
+    struct FakeDesc {
+        std::uint32_t flags = 0;
+        std::int32_t parent_rel = 0;
+    };
+    struct FakeMeta {
+        std::uintptr_t kind = 0x200;
+        const FakeDesc* desc = nullptr;
+    };
+    FakeMeta meta_b{};
+    FakeDesc desc_b{};
+    FakeMeta meta_a{};
+    FakeDesc desc_a{};
+    meta_a.desc = &desc_a;
+    desc_a.parent_rel = static_cast<std::int32_t>(
+        reinterpret_cast<std::int8_t*>(&meta_b) -
+        reinterpret_cast<std::int8_t*>(&desc_a.parent_rel));
+    FakeMeta meta_other{};
+    void* obj = alloc_obj(&meta_a, 32, 7);
+    CHECK(obj != nullptr);
+    using DynCastFn = void* (*)(void*, void*);
+    auto* dyn_cast = from_void_ptr<DynCastFn>(sym("_swift_dynamicCast"));
+    CHECK(dyn_cast(obj, &meta_a) == obj);
+    CHECK(dyn_cast(obj, &meta_b) == obj);
+    CHECK(dyn_cast(obj, &meta_other) == nullptr);
+    release(obj);
+
+    // Generic allocation copies the template kind/descriptor.
+    using AllocGenFn = void* (*)(void*);
+    auto* alloc_gen = from_void_ptr<AllocGenFn>(sym("_swift_allocateGenericValueMetadata"));
+    meta_other.kind = 0x202;
+    meta_other.desc = &desc_b;
+    void* generic = alloc_gen(&meta_other);
+    CHECK(generic != nullptr);
+    CHECK(reinterpret_cast<std::uintptr_t*>(generic)[0] == 0x202);
+    CHECK(reinterpret_cast<void**>(generic)[1] ==
+          reinterpret_cast<void*>(const_cast<FakeDesc*>(&desc_b)));
+    ::free(generic);
+
+    // setDeallocating makes the next release free regardless of count.
+    using SetDeallocFn = void (*)(void*);
+    void* obj2 = alloc_obj(&meta_a, 32, 7);
+    CHECK(obj2 != nullptr);
+    const std::size_t live1 = swift_live_object_count();
+    from_void_ptr<SetDeallocFn>(sym("_swift_setDeallocating"))(obj2);
+    release(obj2);
+    CHECK(swift_live_object_count() == live1 - 1);
+
+    // Unowned retain/release are no-ops; conformsToProtocol is honestly
+    // false (no guest conformances are registered).
+    using UnownedFn = void* (*)(void*);
+    CHECK(from_void_ptr<UnownedFn>(sym("_swift_unownedRetain"))(obj2) == obj2);
+    using ConformsFn = bool (*)(void*, const void*);
+    CHECK(!from_void_ptr<ConformsFn>(sym("_swift_conformsToProtocol"))(obj2, &meta_a));
+
+    // stdlib_random advances (splitmix64 outputs are a bijection).
+    using RandomFn = std::uint64_t (*)();
+    auto* rnd = from_void_ptr<RandomFn>(sym("_swift_stdlib_random"));
+    CHECK(rnd() != rnd());
+
+    // isClassType reads the kind word exactly.
+    using IsClassFn = bool (*)(const void*);
+    auto* is_class = from_void_ptr<IsClassFn>(sym("_swift_isClassType"));
+    CHECK(is_class(&meta_other));
+    CHECK(!is_class(&meta_a));
+    return true;
+}
+
 }  // namespace
 
 int main() {
@@ -1920,6 +2478,10 @@ int main() {
     ok &= test_carbon_compat();
     ok &= test_swiftui_symbols();
     ok &= test_compat_symbols();
+    ok &= test_macos_global_menu_bar();
+    ok &= test_macos_status_menu_bar();
+    ok &= test_kvc_bindings_and_kvo();
+    ok &= test_swift_runtime_batch();
     ok &= test_live_swift_honest_diagnosis();
 #if defined(__APPLE__) && defined(__aarch64__)
     ok &= test_live_macho_comprehensive();

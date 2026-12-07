@@ -1,15 +1,27 @@
+#if defined(__linux__)
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#endif
+
 #include "darwin/objc_runtime.hpp"
 
 #include "darwin/compat_symbols.hpp"
 
+#include <cerrno>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <dlfcn.h>
 
 #if defined(__APPLE__)
 #include <libkern/OSCacheControl.h>
+#include <mach/mach.h>
 #include <pthread.h>
+#elif defined(__linux__)
+#include <sys/uio.h>
 #endif
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -38,8 +50,23 @@ struct RuntimeState {
     std::unordered_map<std::string, ObjcClass*> classes;
     std::unordered_map<void*, ObjcClass*> mach_class_map;
     std::unordered_map<std::string, void*> msgsend_stubs;
+    std::unordered_set<const void*> interned_sels;
     std::vector<ObjcClass*> owned_classes;
     std::vector<std::string*> owned_sel_strings;
+    // Base pointers (header starts) of live finn_objc_alloc_object
+    // allocations. Release validates against this set before reading any
+    // header bytes: guests routinely release foreign/autoreleased pointers
+    // that are not ours, and dereferencing their "header" is a wild read.
+    std::unordered_set<void*> live_allocs;
+    // Bases freed through finn_objc_release (bounded; cleared when huge).
+    // Message-dispatch validation must not read isa from these: the memory
+    // may already be recycled, and ASan rightly reports the read as UAF.
+    std::unordered_set<void*> freed_allocs;
+    // ro->ivars addresses whose offset slots were already delta-patched
+    // (guards against a class realized under two different address keys).
+    std::unordered_set<std::uintptr_t> patched_ivar_lists;
+    // (preferred_base, host_base) per mapped guest image.
+    std::vector<std::pair<std::uintptr_t, std::uintptr_t>> guest_images;
     ObjcClass* cfstring_class = nullptr;
 
     // Executable stub pool for _objc_msgSend$<selector> trampolines
@@ -60,14 +87,18 @@ static bool guest_pointer_is_mapped(std::uintptr_t value);
 ObjcHeapHeader* heap_header_of(ObjcId obj) {
     if (!obj) return nullptr;
     const auto addr = reinterpret_cast<std::uintptr_t>(obj);
-    // Guest code may release a pointer that is not one of our heap objects.
-    // Validate both the object and its header page before reading the magic.
-    if (!guest_pointer_is_mapped(addr) ||
-        !guest_pointer_is_mapped(addr - sizeof(ObjcHeapHeader))) {
-        return nullptr;
+    auto* base = reinterpret_cast<void*>(addr - sizeof(ObjcHeapHeader));
+    {
+        std::lock_guard<std::mutex> lk(rt().mu);
+        if (rt().live_allocs.find(base) == rt().live_allocs.end()) {
+            if (std::getenv("FINN_DARWIN_RELEASE_DEBUG")) {
+                std::fprintf(stderr, "finn-darwin[release-debug]: foreign release %p ignored\n",
+                             (void*)obj);
+            }
+            return nullptr;
+        }
     }
-    auto* hdr = reinterpret_cast<ObjcHeapHeader*>(
-        reinterpret_cast<std::uint8_t*>(obj) - sizeof(ObjcHeapHeader));
+    auto* hdr = reinterpret_cast<ObjcHeapHeader*>(base);
     if (hdr->magic != kObjcHeapMagic) return nullptr;
     return hdr;
 }
@@ -112,6 +143,19 @@ struct MachObjcRelativeMethod {
     std::int32_t imp_offset;
 };
 
+struct MachObjcIvarList {
+    std::uint32_t entsize;
+    std::uint32_t count;
+};
+
+struct MachObjcIvar {
+    std::int32_t* offset;
+    const char* name;
+    const char* type;
+    std::uint32_t alignment;
+    std::uint32_t size;
+};
+
 struct MachObjcCategory {
     const char* name;
     std::uintptr_t cls;
@@ -121,8 +165,14 @@ struct MachObjcCategory {
     std::uintptr_t properties;
 };
 
+static std::uintptr_t rebase_guest_va(std::uintptr_t va);
+
 void import_mach_method_list(ObjcClass* target_cls, std::uintptr_t list_addr) {
     if (!target_cls || list_addr == 0) return;
+    if (!guest_pointer_is_mapped(list_addr)) {
+        list_addr = rebase_guest_va(list_addr);
+    }
+    if (!guest_pointer_is_mapped(list_addr)) return;
     const auto* list = reinterpret_cast<const MachObjcMethodList*>(list_addr);
     const std::uint32_t flags = list->entsize_and_flags;
     const bool is_relative = (flags & 0x80000000u) != 0;
@@ -163,14 +213,56 @@ void import_mach_method_list(ObjcClass* target_cls, std::uintptr_t list_addr) {
 
 // A guest Mach-O's ObjC sections can contain pointers whose target was not
 // mapped (e.g. a class reference into a weak-framework dylib we don't load).
-// Never dereference such a pointer: validate that its page is mapped first.
+// Never dereference such a pointer: validate that the byte is readable
+// first.  The probe must not itself fault: an msync-based check reports
+// success for file-backed pages past EOF, and reading those delivers
+// SIGBUS to the process (the intermittent startup crash).  A one-byte
+// kernel-mediated read (vm_read_overwrite / process_vm_readv) fails
+// cleanly for unmapped and past-EOF addresses alike.
 static bool guest_pointer_is_mapped(std::uintptr_t value) {
     if (value == 0) return false;
+#if defined(__APPLE__)
+    unsigned char byte = 0;
+    vm_size_t copied = 0;
+    return ::vm_read_overwrite(::mach_task_self(), static_cast<vm_address_t>(value), 1,
+                              reinterpret_cast<vm_address_t>(&byte), &copied) == KERN_SUCCESS &&
+           copied == 1;
+#elif defined(__linux__)
+    unsigned char byte = 0;
+    struct iovec local{&byte, 1};
+    struct iovec remote{reinterpret_cast<void*>(value), 1};
+    const ssize_t n = ::process_vm_readv(::getpid(), &local, 1, &remote, 1, 0);
+    if (n == 1) return true;
+    if (n < 0 && errno != EPERM && errno != ESRCH) return false;
+    const long page_size = ::sysconf(_SC_PAGESIZE);
+    if (page_size <= 0) return false;
+    const std::uintptr_t page = value & ~static_cast<std::uintptr_t>(page_size - 1);
+    unsigned char vec = 0;
+    return ::mincore(reinterpret_cast<void*>(page), static_cast<std::size_t>(page_size),
+                     &vec) == 0 &&
+           vec != 0;
+#else
     const long page_size = ::sysconf(_SC_PAGESIZE);
     if (page_size <= 0) return false;
     const std::uintptr_t page = value & ~static_cast<std::uintptr_t>(page_size - 1);
     return ::msync(reinterpret_cast<void*>(page),
                    static_cast<std::size_t>(page_size), MS_ASYNC) == 0;
+#endif
+}
+
+static std::uintptr_t rebase_guest_va(std::uintptr_t va) {
+    auto& state = rt();
+    std::lock_guard<std::mutex> lk(state.mu);
+    for (const auto& [preferred, host] : state.guest_images) {
+        if (va >= preferred && va < preferred + 0x10000000ull) {
+            const std::uintptr_t rebased = host + (va - preferred);
+            if (rebased == va) return va;
+            // Only rebase when the result is actually mapped; a stale or
+            // overlapping registration must not poison a valid pointer.
+            return guest_pointer_is_mapped(rebased) ? rebased : va;
+        }
+    }
+    return va;
 }
 
 ObjcClass* lookup_or_realize_mach_class(std::uintptr_t raw_ptr) {
@@ -181,30 +273,363 @@ ObjcClass* lookup_or_realize_mach_class(std::uintptr_t raw_ptr) {
     for (ObjcClass* c : state.owned_classes) {
         if (reinterpret_cast<std::uintptr_t>(c) == raw_ptr) return c;
     }
+    // Translate an unrebased guest VA (preferred base space, left behind
+    // by bind fixups to same-image classes) to its host mapping. Done
+    // only after the known-class checks above so already-host pointers
+    // that happen to fall in the preferred range are not poisoned, and
+    // only when the rebased address plausibly is a class struct (its ro
+    // name is a readable identifier) while the original is not.
+    {
+        const std::uintptr_t rebased = rebase_guest_va(raw_ptr);
+        auto plausible_class = [](std::uintptr_t p) {
+            if (!p || !guest_pointer_is_mapped(p) || !guest_pointer_is_mapped(p + 39)) {
+                return false;
+            }
+            const auto* mc2 = reinterpret_cast<const MachObjcClass*>(p);
+            const std::uintptr_t ro_raw = mc2->data_bits & ~static_cast<std::uintptr_t>(0x7u);
+            const std::uintptr_t ro_candidates[2] = {ro_raw, rebase_guest_va(ro_raw)};
+            for (std::uintptr_t ro2 : ro_candidates) {
+                if (!ro2 || !guest_pointer_is_mapped(ro2) ||
+                    !guest_pointer_is_mapped(ro2 + 55)) {
+                    continue;
+                }
+                const auto* ro = reinterpret_cast<const MachObjcClassRo*>(ro2);
+                if (ro->instance_size > (1u << 20)) continue;
+                bool bm_ok = true;
+                if (ro->base_methods != 0) {
+                    bm_ok = false;
+                    for (std::uintptr_t bm :
+                         {ro->base_methods, rebase_guest_va(ro->base_methods)}) {
+                        if (!bm || !guest_pointer_is_mapped(bm) ||
+                            !guest_pointer_is_mapped(bm + 7)) {
+                            continue;
+                        }
+                        const auto* mh = reinterpret_cast<const std::uint32_t*>(bm);
+                        const std::uint32_t entsize = mh[0] & 0xffffu;
+                        if (entsize >= 12 && entsize <= 32 && mh[1] <= 100000) {
+                            bm_ok = true;
+                            break;
+                        }
+                    }
+                }
+                if (!bm_ok) continue;
+                for (std::uintptr_t nm_addr :
+                     {reinterpret_cast<std::uintptr_t>(ro->name),
+                      rebase_guest_va(reinterpret_cast<std::uintptr_t>(ro->name))}) {
+                    if (!nm_addr || !guest_pointer_is_mapped(nm_addr) ||
+                        !guest_pointer_is_mapped(nm_addr + 63)) {
+                        continue;
+                    }
+                    const char* nm = reinterpret_cast<const char*>(nm_addr);
+                    bool printable = true;
+                    for (int i = 0; i < 64 && nm[i]; ++i) {
+                        const char ch = nm[i];
+                        const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                                        (ch >= '0' && ch <= '9') || ch == '_' || ch == '$';
+                        if (!ok) printable = false;
+                    }
+                    if (printable) return true;
+                }
+            }
+            return false;
+        };
+        const bool rebased_known =
+            rebased != raw_ptr &&
+            state.mach_class_map.count(reinterpret_cast<void*>(rebased)) != 0;
+        if (rebased != raw_ptr &&
+            (rebased_known || (plausible_class(rebased) && !plausible_class(raw_ptr)))) {
+            if (std::getenv("FINN_DARWIN_CLASS_DEBUG")) {
+                std::fprintf(stderr,
+                             "finn-darwin[class-debug]: rebase raw=%p rebased=%p plausible_raw=%d plausible_rebased=%d known=%d\n",
+                             (void*)raw_ptr, (void*)rebased, plausible_class(raw_ptr) ? 1 : 0,
+                             plausible_class(rebased) ? 1 : 0, rebased_known ? 1 : 0);
+            }
+            raw_ptr = rebased;
+        }
+    }
+    if (guest_pointer_is_mapped(raw_ptr)) {
+        void* indirect = *reinterpret_cast<void**>(raw_ptr);
+        // Try the slot contents as-is first (already-bound bridge class
+        // pointers live in the same numeric range as guest preferred VAs,
+        // so rebasing unconditionally would corrupt them), then rebased.
+        for (int attempt = 0; attempt < 2 && indirect; ++attempt) {
+            if (attempt == 1) {
+                indirect = reinterpret_cast<void*>(
+                    rebase_guest_va(reinterpret_cast<std::uintptr_t>(indirect)));
+                if (!indirect || indirect == *reinterpret_cast<void**>(raw_ptr)) break;
+            }
+            for (ObjcClass* c : state.owned_classes) {
+                if (reinterpret_cast<void*>(c) == indirect && !c->is_meta) return c;
+            }
+            if (auto it = state.mach_class_map.find(indirect);
+                it != state.mach_class_map.end() && !it->second->is_meta) {
+                return it->second;
+            }
+        }
+        // The slot may point straight at a guest class struct (same-image
+        // superclass): realize it recursively instead of interpreting the
+        // slot itself as a class struct. Only when the slot address is NOT
+        // itself a plausible class struct (a real class struct's isa also
+        // plausibly reads as a name — its metaclass's).
+        auto ro_name_plausible = [](std::uintptr_t p) {
+            if (!p || !guest_pointer_is_mapped(p) || !guest_pointer_is_mapped(p + 39)) {
+                return false;
+            }
+            const auto* mc2 = reinterpret_cast<const MachObjcClass*>(p);
+            const std::uintptr_t ro2 = mc2->data_bits & ~static_cast<std::uintptr_t>(0x7u);
+            if (!ro2 || !guest_pointer_is_mapped(ro2) || !guest_pointer_is_mapped(ro2 + 55)) {
+                return false;
+            }
+            const auto* ro = reinterpret_cast<const MachObjcClassRo*>(ro2);
+            if (ro->instance_size > (1u << 20)) return false;
+            if (ro->base_methods != 0) {
+                if (!guest_pointer_is_mapped(ro->base_methods) ||
+                    !guest_pointer_is_mapped(ro->base_methods + 7)) {
+                    return false;
+                }
+                const auto* mh = reinterpret_cast<const std::uint32_t*>(ro->base_methods);
+                const std::uint32_t entsize = mh[0] & 0xffffu;
+                if (entsize < 12 || entsize > 32 || mh[1] > 100000) return false;
+            }
+            const char* nm = ro->name;
+            if (!nm || !guest_pointer_is_mapped(reinterpret_cast<std::uintptr_t>(nm)) ||
+                !guest_pointer_is_mapped(reinterpret_cast<std::uintptr_t>(nm) + 63)) {
+                return false;
+            }
+            for (int i = 0; i < 64 && nm[i]; ++i) {
+                const char ch = nm[i];
+                const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                                (ch >= '0' && ch <= '9') || ch == '_' || ch == '$';
+                if (!ok) return false;
+            }
+            return true;
+        };
+        void* raw_indirect = *reinterpret_cast<void**>(raw_ptr);
+        if (raw_indirect && raw_indirect != reinterpret_cast<void*>(raw_ptr) &&
+            guest_pointer_is_mapped(reinterpret_cast<std::uintptr_t>(raw_indirect)) &&
+            !ro_name_plausible(raw_ptr) &&
+            ro_name_plausible(reinterpret_cast<std::uintptr_t>(raw_indirect))) {
+            if (ObjcClass* cls = lookup_or_realize_mach_class(
+                    reinterpret_cast<std::uintptr_t>(raw_indirect))) {
+                return cls;
+            }
+        }
+        // Indirect superclass slots can chain two hops: a class's
+        // superclass field points at a __objc_superrefs slot, whose
+        // contents point at a __objc_classrefs slot, whose contents are
+        // the (bridge or Mach-O) superclass.  Follow slot contents a
+        // bounded number of times, resolving owned/realized classes and
+        // plausible Mach-O class structs at each hop.  A real class
+        // struct is plausible itself and stops the walk immediately.
+        if (!ro_name_plausible(raw_ptr)) {
+            void* chain_cur = reinterpret_cast<void*>(raw_ptr);
+            void* visited[4] = {};
+            for (int depth = 0; depth < 4; ++depth) {
+                bool seen = false;
+                for (void* v : visited) {
+                    if (v == chain_cur) seen = true;
+                }
+                if (seen || !chain_cur) break;
+                visited[depth] = chain_cur;
+                if (depth > 0) {
+                    for (ObjcClass* c : state.owned_classes) {
+                        if (reinterpret_cast<void*>(c) == chain_cur && !c->is_meta) return c;
+                    }
+                    if (auto it = state.mach_class_map.find(chain_cur);
+                        it != state.mach_class_map.end() && !it->second->is_meta) {
+                        return it->second;
+                    }
+                    if (guest_pointer_is_mapped(reinterpret_cast<std::uintptr_t>(chain_cur)) &&
+                        ro_name_plausible(reinterpret_cast<std::uintptr_t>(chain_cur))) {
+                        if (ObjcClass* cls = lookup_or_realize_mach_class(
+                                reinterpret_cast<std::uintptr_t>(chain_cur))) {
+                            return cls;
+                        }
+                    }
+                    const std::uintptr_t reb = rebase_guest_va(
+                        reinterpret_cast<std::uintptr_t>(chain_cur));
+                    if (reb != reinterpret_cast<std::uintptr_t>(chain_cur) &&
+                        guest_pointer_is_mapped(reb) && ro_name_plausible(reb)) {
+                        if (ObjcClass* cls = lookup_or_realize_mach_class(reb)) {
+                            return cls;
+                        }
+                    }
+                }
+                if (!guest_pointer_is_mapped(reinterpret_cast<std::uintptr_t>(chain_cur))) {
+                    break;
+                }
+                chain_cur = *reinterpret_cast<void**>(chain_cur);
+            }
+        }
+    }
+    if (auto it = state.mach_class_map.find(reinterpret_cast<void*>(raw_ptr));
+        it != state.mach_class_map.end()) {
+        return it->second;
+    }
+
     if (auto it = state.mach_class_map.find(reinterpret_cast<void*>(raw_ptr));
         it != state.mach_class_map.end()) {
         return it->second;
     }
 
     const auto* mc = reinterpret_cast<const MachObjcClass*>(raw_ptr);
-    const std::uintptr_t ro_ptr = mc->data_bits & ~static_cast<std::uintptr_t>(0x7u);
+    std::uintptr_t ro_ptr = mc->data_bits & ~static_cast<std::uintptr_t>(0x7u);
+    {
+        auto ro_name_ok = [](std::uintptr_t rp) {
+            if (!rp || !guest_pointer_is_mapped(rp) || !guest_pointer_is_mapped(rp + 55)) {
+                return false;
+            }
+            const auto* r = reinterpret_cast<const MachObjcClassRo*>(rp);
+            for (std::uintptr_t nm_addr :
+                 {reinterpret_cast<std::uintptr_t>(r->name),
+                  rebase_guest_va(reinterpret_cast<std::uintptr_t>(r->name))}) {
+                if (!nm_addr || !guest_pointer_is_mapped(nm_addr)) continue;
+                const char* nm = reinterpret_cast<const char*>(nm_addr);
+                bool printable = true;
+                for (int i = 0; i < 64 && nm[i]; ++i) {
+                    const char ch = nm[i];
+                    const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                                    (ch >= '0' && ch <= '9') || ch == '_' || ch == '$';
+                    if (!ok) printable = false;
+                }
+                if (printable) return true;
+            }
+            return false;
+        };
+        const std::uintptr_t rebased_ro = rebase_guest_va(ro_ptr);
+        if (!ro_name_ok(ro_ptr) && rebased_ro != ro_ptr && ro_name_ok(rebased_ro)) {
+            ro_ptr = rebased_ro;
+        }
+    }
     if (ro_ptr == 0 || !guest_pointer_is_mapped(ro_ptr)) return nullptr;
     const auto* ro = reinterpret_cast<const MachObjcClassRo*>(ro_ptr);
+    if (ro->instance_size > (1u << 20)) return nullptr;
+    const char* ro_name_ptr = reinterpret_cast<const char*>(
+        guest_pointer_is_mapped(reinterpret_cast<std::uintptr_t>(ro->name))
+            ? reinterpret_cast<std::uintptr_t>(ro->name)
+            : rebase_guest_va(reinterpret_cast<std::uintptr_t>(ro->name)));
     const char* cname = (ro->name != 0 &&
-                         guest_pointer_is_mapped(reinterpret_cast<std::uintptr_t>(ro->name)))
-                            ? reinterpret_cast<const char*>(ro->name)
+                         guest_pointer_is_mapped(reinterpret_cast<std::uintptr_t>(ro_name_ptr)))
+                            ? ro_name_ptr
                             : "UnnamedMachClass";
 
     ObjcClass* super_cls = nullptr;
     if (mc->superclass != 0) {
         super_cls = lookup_or_realize_mach_class(mc->superclass);
     }
+    if (std::getenv("FINN_DARWIN_CLASS_DEBUG") &&
+        (std::getenv("FINN_DARWIN_CLASS_DEBUG")[0] == '2' ||
+         std::strstr(cname, "Window") || std::strstr(cname, "ViewController") ||
+         std::strstr(cname, "EventCenter") || std::strstr(cname, "MoView"))) {
+        void* indirect = guest_pointer_is_mapped(mc->superclass)
+                             ? *reinterpret_cast<void**>(mc->superclass)
+                             : nullptr;
+        // Parse the superclass struct's own ro name when it is a direct
+        // Mach-O class pointer, to see the raw chain before resolution.
+        const char* super_name = "?";
+        if (mc->superclass && guest_pointer_is_mapped(mc->superclass)) {
+            const auto* smc = reinterpret_cast<const MachObjcClass*>(mc->superclass);
+            const std::uintptr_t sro = smc->data_bits & ~static_cast<std::uintptr_t>(0x7u);
+            if (sro && guest_pointer_is_mapped(sro)) {
+                const char* nm = reinterpret_cast<const MachObjcClassRo*>(sro)->name;
+                if (nm && guest_pointer_is_mapped(reinterpret_cast<std::uintptr_t>(nm))) {
+                    super_name = nm;
+                }
+            }
+        }
+        std::fprintf(stderr,
+                     "finn-darwin[class-debug]: %s superclass_raw=%p mapped=%d indirect=%p super_name=%s resolved=%s ro_instance_size=%u super_instance_size=%zu\n",
+                     cname, (void*)mc->superclass,
+                     guest_pointer_is_mapped(mc->superclass) ? 1 : 0, indirect, super_name,
+                     super_cls ? super_cls->name.c_str() : "<null>", ro->instance_size,
+                     super_cls ? super_cls->instance_size : std::size_t{0});
+        if (std::strstr(cname, "EventCenter") && mc->superclass) {
+            const std::uintptr_t rebased_super = rebase_guest_va(mc->superclass);
+            const char* rebased_name = "?";
+            if (rebased_super != mc->superclass &&
+                guest_pointer_is_mapped(rebased_super)) {
+                const auto* smc2 =
+                    reinterpret_cast<const MachObjcClass*>(rebased_super);
+                const std::uintptr_t sro2 = smc2->data_bits & ~static_cast<std::uintptr_t>(0x7u);
+                if (sro2 && guest_pointer_is_mapped(sro2)) {
+                    const char* nm2 = reinterpret_cast<const MachObjcClassRo*>(sro2)->name;
+                    if (nm2 && guest_pointer_is_mapped(reinterpret_cast<std::uintptr_t>(nm2))) {
+                        rebased_name = nm2;
+                    }
+                }
+            }
+            std::fprintf(stderr,
+                         "finn-darwin[class-debug]: EventCenter rebased_super=%p rebased_name=%s\n",
+                         (void*)rebased_super, rebased_name);
+        }
+    }
     if (!super_cls && std::strcmp(cname, "NSObject") != 0) {
         super_cls = finn_objc_getClass("NSObject");
     }
 
     ObjcClass* cls = finn_objc_allocateClassPair(super_cls, cname, 0);
-    cls->instance_size = std::max<std::size_t>(sizeof(ObjcObject), ro->instance_size);
+    cls->mach_instance_size = ro->instance_size;
+    // Non-fragile ivar layout: guest ivar offsets are baked assuming the
+    // superclass occupies ro->instance_start bytes (8 for framework
+    // classes with hidden ivars), while bridge superclasses are larger
+    // C++ structs whose fields live at those same low offsets (e.g.
+    // NSViewControllerObj.view at +8).  Without adjustment, a guest
+    // subclass ivar at +8 overwrites the bridge superclass's field.
+    // Shift this class's ivar offset slots by the per-level delta and
+    // size the allocation for bridge superclass + own ivar span.  Each
+    // realized class is patched exactly once (mach_class_map below).
+    {
+        std::size_t assumed_super = ro->instance_start;
+        if (assumed_super == 0 && super_cls) {
+            assumed_super = super_cls->mach_instance_size != 0
+                                ? super_cls->mach_instance_size
+                                : sizeof(ObjcObject);
+        }
+        const std::int64_t delta =
+            super_cls ? static_cast<std::int64_t>(super_cls->instance_size) -
+                            static_cast<std::int64_t>(assumed_super)
+                      : 0;
+        const std::size_t own_span =
+            ro->instance_size > assumed_super ? ro->instance_size - assumed_super : 0;
+        cls->instance_size =
+            std::max({static_cast<std::size_t>(sizeof(ObjcObject)),
+                      super_cls ? super_cls->instance_size + own_span
+                                : static_cast<std::size_t>(ro->instance_size),
+                      delta == 0 ? static_cast<std::size_t>(ro->instance_size)
+                                 : std::size_t{0}});
+        if (delta != 0 && ro->ivars != 0 &&
+            state.patched_ivar_lists.insert(ro->ivars).second &&
+            guest_pointer_is_mapped(ro->ivars) && guest_pointer_is_mapped(ro->ivars + 7)) {
+            const auto* list = reinterpret_cast<const MachObjcIvarList*>(ro->ivars);
+            const std::uint32_t entsize = list->entsize;
+            const std::uint32_t count = list->count;
+            if (entsize >= sizeof(MachObjcIvar) && count <= 4096 &&
+                guest_pointer_is_mapped(ro->ivars + 8 +
+                                        static_cast<std::uintptr_t>(count) * entsize - 1)) {
+                for (std::uint32_t i = 0; i < count; ++i) {
+                    const auto* ivar = reinterpret_cast<const MachObjcIvar*>(
+                        ro->ivars + 8 + static_cast<std::uintptr_t>(i) * entsize);
+                    std::int32_t* slot = ivar->offset;
+                    if (!slot || !guest_pointer_is_mapped(
+                                      reinterpret_cast<std::uintptr_t>(slot))) {
+                        continue;
+                    }
+                    const std::int64_t patched = static_cast<std::int64_t>(*slot) + delta;
+                    if (patched >= 0 && patched < (1 << 20)) {
+                        *slot = static_cast<std::int32_t>(patched);
+                    }
+                }
+            }
+        }
+        if (std::getenv("FINN_DARWIN_CLASS_DEBUG") && delta != 0) {
+            std::fprintf(stderr,
+                         "finn-darwin[class-debug]: %s ivar delta=%lld assumed_super=%zu "
+                         "super_size=%zu instance_size=%zu\n",
+                         cname, static_cast<long long>(delta), assumed_super,
+                         super_cls ? super_cls->instance_size : std::size_t{0},
+                         cls->instance_size);
+        }
+    }
     cls->mach_class_ptr = reinterpret_cast<void*>(raw_ptr);
     state.mach_class_map[reinterpret_cast<void*>(raw_ptr)] = cls;
 
@@ -250,12 +675,73 @@ void* shim_block_copy(const void* aBlock) {
     if (!copy) return nullptr;
     std::memcpy(copy, blk, size);
     copy->isa = &g_concrete_malloc_block_isa;
+    // Run the descriptor copy helper when present: it retains captured
+    // objects and moves __block storage to the heap. Skipping it (the old
+    // behavior) left heap copies pointing at dead stack byref storage.
+    if (blk->flags & 0x20000000u) {  // BLOCK_HAS_COPY_DISPOSE
+        const auto* desc = reinterpret_cast<void* const*>(blk->descriptor);
+        if (desc && desc[2]) {
+            using CopyFn = void (*)(void*, const void*);
+            reinterpret_cast<CopyFn>(desc[2])(copy, blk);
+        }
+    }
     return copy;
 }
 
 void shim_block_release(const void*) {}
-void shim_block_object_assign(void* dst, const void* src, int) {
-    if (dst) *reinterpret_cast<const void**>(dst) = src;
+// libclosure field flags (Block_private.h): low bits select the field
+// kind (3=object, 7=block), bit 3 (8) is BLOCK_FIELD_IS_BYREF for
+// __block variables, and 0x1000000 is BLOCK_FIELD_IS_BYREF_LAYOUT (an
+// additional layout hint, not the byref bit itself).
+enum : int {
+    kBlockFieldIsObject = 3,
+    kBlockFieldIsBlock = 7,
+    kBlockFieldIsByref = 8,
+    kBlockFieldIsByrefLayout = 0x1000000,
+};
+
+struct BlockByref {
+    void* isa;
+    BlockByref* forwarding;
+    int flags;
+    std::uint32_t size;
+};
+
+void shim_block_object_assign(void* dst, const void* src, int flags) {
+    if (!dst || !src) return;
+    auto* slot = reinterpret_cast<void**>(dst);
+    if (flags & kBlockFieldIsByref) {
+        // Move the byref storage to the heap and swing both the source
+        // slot's forwarding pointer and the destination at it. Storing
+        // the stack address instead (the old behavior) leaves the heap
+        // block dereferencing dead stack once the creating frame returns
+        // — the bogus-self msgSend seen in Release builds.
+        auto* src_ref = const_cast<BlockByref*>(reinterpret_cast<const BlockByref*>(src));
+        BlockByref* actual = src_ref->forwarding ? src_ref->forwarding : src_ref;
+        if (actual != src_ref && actual->forwarding == actual) {
+            *slot = actual;  // already heap-resident
+            return;
+        }
+        const std::size_t size =
+            actual->size >= sizeof(BlockByref) && actual->size <= 64 * 1024
+                ? actual->size
+                : sizeof(BlockByref);
+        auto* copy = static_cast<BlockByref*>(std::malloc(size));
+        if (!copy) return;
+        std::memcpy(copy, actual, size);
+        copy->forwarding = copy;
+        if (src_ref != actual) src_ref->forwarding = copy;
+        *slot = copy;
+        return;
+    }
+    const int kind = flags & 0x7;
+    if (kind == kBlockFieldIsBlock) {
+        *slot = shim_block_copy(src);
+    } else if (kind == kBlockFieldIsObject) {
+        *slot = finn_objc_retain(reinterpret_cast<ObjcId>(const_cast<void*>(src)));
+    } else {
+        *slot = const_cast<void*>(src);
+    }
 }
 void shim_block_object_dispose(const void*, int) {}
 
@@ -353,6 +839,16 @@ void shim_objc_enumerationMutation(ObjcId) {
     std::fprintf(stderr, "finn-darwin: Objective-C collection mutated during enumeration\n");
 }
 
+// An exception reaching objc_exception_throw has no handler in the guest.
+// This runtime cannot unwind through guest frames, so reproduce the
+// uncaught-exception outcome (log + terminate) instead of returning.
+[[noreturn]] void shim_objc_exception_throw(ObjcId exc) {
+    const char* cls =
+        (exc && exc->isa && !exc->isa->name.empty()) ? exc->isa->name.c_str() : "nil";
+    std::fprintf(stderr, "finn-darwin: uncaught Objective-C exception (%s), terminating\n", cls);
+    std::abort();
+}
+
 const char* shim_class_getName(ObjcClass* cls) {
     return cls ? cls->name.c_str() : "nil";
 }
@@ -362,9 +858,65 @@ ObjcClass* shim_class_getSuperclass(ObjcClass* cls) {
 }
 
 ObjcId shim_unimplemented_sel(ObjcId self, ObjcSel sel) {
-    const char* cls_name = (self && self->isa) ? self->isa->name.c_str() : "nil";
+    // self may be a bogus pointer (corrupted guest capture): only read
+    // isa when the allocation is provably ours (or a Mach-O class).
+    const char* cls_name = "nil";
+    bool self_ok = false;
+    if (self) {
+        auto& state = rt();
+        std::lock_guard<std::mutex> lk(state.mu);
+        const auto base = reinterpret_cast<void*>(
+            reinterpret_cast<std::uintptr_t>(self) - sizeof(ObjcHeapHeader));
+        self_ok = state.live_allocs.count(base) != 0 ||
+                  state.mach_class_map.count(reinterpret_cast<void*>(self)) != 0 ||
+                  std::find(state.owned_classes.begin(), state.owned_classes.end(),
+                            reinterpret_cast<ObjcClass*>(self)) != state.owned_classes.end();
+    }
+    if (self_ok && self->isa && self->isa->name.c_str()) {
+        cls_name = self->isa->name.c_str();
+    }
     std::fprintf(stderr, "finn-darwin: unimplemented selector [%s %s]\n",
                  cls_name, sel ? sel : "<null>");
+    if (std::getenv("FINN_DARWIN_UNIMPL_DEBUG")) {
+        void* ra = __builtin_return_address(0);
+        std::uintptr_t guest_va = reinterpret_cast<std::uintptr_t>(ra);
+        {
+            auto& state = rt();
+            std::lock_guard<std::mutex> lk(state.mu);
+            for (const auto& [preferred, host] : state.guest_images) {
+                const std::uintptr_t r = reinterpret_cast<std::uintptr_t>(ra);
+                if (r >= host && r < host + 0x10000000ull) {
+                    guest_va = preferred + (r - host);
+                }
+            }
+        }
+        std::uint64_t words[6] = {};
+        if (self_ok && finn_guest_range_is_mapped(self, sizeof(words))) {
+            std::memcpy(words, self, sizeof(words));
+        }
+        const char* isa_name = "?";
+        void* isa_candidate = nullptr;
+        if (self && finn_guest_range_is_mapped(self, sizeof(void*))) {
+            std::memcpy(&isa_candidate, self, sizeof(void*));
+            auto& state = rt();
+            std::lock_guard<std::mutex> lk(state.mu);
+            for (ObjcClass* c : state.owned_classes) {
+                if (reinterpret_cast<void*>(c) == isa_candidate) isa_name = c->name.c_str();
+            }
+            if (auto it = state.mach_class_map.find(isa_candidate);
+                it != state.mach_class_map.end()) {
+                isa_name = it->second->name.c_str();
+            }
+        }
+        std::fprintf(stderr,
+                     "finn-darwin[unimpl-debug]: self=%p isa=%p(%s) caller_guest_va=0x%llx caller=%p "
+                     "qwords=[%llx %llx %llx %llx %llx %llx]\n",
+                     (void*)self, isa_candidate, isa_name,
+                     static_cast<unsigned long long>(guest_va), ra,
+                     (unsigned long long)words[0], (unsigned long long)words[1],
+                     (unsigned long long)words[2], (unsigned long long)words[3],
+                     (unsigned long long)words[4], (unsigned long long)words[5]);
+    }
     return nullptr;
 }
 
@@ -374,9 +926,119 @@ extern "C" {
 
 ObjcImp finn_objc_lookup_imp(ObjcId self, ObjcSel sel) {
     if (!self || !sel) return nullptr;
+    auto& state = rt();
+    // Validate selector and receiver before any dereference: guest code
+    // (usually inside blocks whose captures were copied) can reach
+    // objc_msgSend with a corrupted self/sel pair — e.g. selector bytes
+    // being passed as the object — which used to walk a garbage isa chain
+    // and segfault inside strcmp. A bogus pair degrades to the
+    // unimplemented-selector sentinel instead.
+    {
+        std::lock_guard<std::mutex> lk(state.mu);
+        const bool sel_interned = state.interned_sels.count(sel) != 0;
+        bool sel_ok = sel_interned;
+        if (!sel_ok && guest_pointer_is_mapped(reinterpret_cast<std::uintptr_t>(sel))) {
+            sel_ok = true;
+            for (int i = 0; i < 512; ++i) {
+                const char c = sel[i];
+                if (c == '\0') break;
+                const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                                  (c >= '0' && c <= '9') || c == '_' || c == ':' ||
+                                  c == '$';
+                if (!ok) {
+                    sel_ok = false;
+                    break;
+                }
+                if (i == 511) sel_ok = false;
+            }
+        }
+        const auto base = reinterpret_cast<void*>(
+            reinterpret_cast<std::uintptr_t>(self) - sizeof(ObjcHeapHeader));
+        const bool self_live = state.live_allocs.count(base) != 0;
+        const bool self_mach =
+            state.mach_class_map.count(reinterpret_cast<void*>(self)) != 0;
+        const bool self_owned = std::find(state.owned_classes.begin(),
+                                          state.owned_classes.end(),
+                                          reinterpret_cast<ObjcClass*>(self)) !=
+                                state.owned_classes.end();
+        bool self_isa_known = false;
+        if (!self_owned && !self_live && !self_mach &&
+            guest_pointer_is_mapped(reinterpret_cast<std::uintptr_t>(self))) {
+            // Only dereference self when it is provably a live allocation,
+            // a Mach-O class, or inside a mapped guest image (static guest
+            // structs such as CFString literals). A freed heap pointer
+            // must never be read here.
+            bool in_guest_image = false;
+            for (const auto& [preferred, host] : state.guest_images) {
+                (void)preferred;
+                const std::uintptr_t s = reinterpret_cast<std::uintptr_t>(self);
+                if (s >= host && s < host + 0x10000000ull) in_guest_image = true;
+            }
+            // Guest stack blocks (and other mapped non-heap receivers whose
+            // isa is a known class) are also safe to probe: the address is
+            // mapped and is not a freed heap allocation.
+            const auto self_base = reinterpret_cast<void*>(
+                reinterpret_cast<std::uintptr_t>(self) - sizeof(ObjcHeapHeader));
+            const bool not_freed = state.freed_allocs.count(self_base) == 0;
+            if (in_guest_image || not_freed) {
+                void* isa = *reinterpret_cast<void**>(self);
+                self_isa_known =
+                    std::find(state.owned_classes.begin(), state.owned_classes.end(),
+                              reinterpret_cast<ObjcClass*>(isa)) !=
+                        state.owned_classes.end() ||
+                    state.mach_class_map.count(isa) != 0;
+                if (!self_isa_known) {
+                    for (const auto& [mach_ptr, realized] : state.mach_class_map) {
+                        (void)mach_ptr;
+                        if (reinterpret_cast<void*>(realized) == isa ||
+                            reinterpret_cast<void*>(realized->isa) == isa) {
+                            self_isa_known = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if (!sel_ok || (!self_live && !self_mach && !self_owned && !self_isa_known)) {
+            if (std::getenv("FINN_DARWIN_MSGDEBUG")) {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wframe-address"
+                void* ra0 = __builtin_return_address(0);
+                void* ra1 = __builtin_return_address(1);
+                void* ra2 = __builtin_return_address(2);
+#pragma GCC diagnostic pop
+                auto describe = [](void* ra, const char*& sym, unsigned long long& off) {
+                    Dl_info info{};
+                    sym = "?";
+                    off = 0;
+                    if (ra && dladdr(ra, &info) && info.dli_sname) {
+                        sym = info.dli_sname;
+                        off = static_cast<unsigned long long>(
+                            reinterpret_cast<std::uintptr_t>(ra) -
+                            reinterpret_cast<std::uintptr_t>(info.dli_fbase));
+                    }
+                };
+                const char *s0, *s1, *s2;
+                unsigned long long o0, o1, o2;
+                describe(ra0, s0, o0);
+                describe(ra1, s1, o1);
+                describe(ra2, s2, o2);
+                void* ra2_base = nullptr;
+                {
+                    Dl_info info{};
+                    if (ra2 && dladdr(ra2, &info)) ra2_base = info.dli_fbase;
+                }
+                std::fprintf(stderr,
+                             "finn-darwin[msg-debug]: bogus msgSend self=%p sel=%p (%s) sel_text=%.48s at %s+%llu <- %s+%llu <- %s+%llu ra2=%p fbase=%p\n",
+                             (void*)self, (void*)sel,
+                             sel_interned ? "interned" : "not-interned",
+                             sel_ok ? sel : "?", s0, o0, s1, o1, s2, o2, ra2, ra2_base);
+            }
+            return reinterpret_cast<ObjcImp>(&shim_unimplemented_sel);
+        }
+    }
     // Handle direct class messages sent to a raw Mach-O class_t pointer
     ObjcClass* cls = nullptr;
-    auto& state = rt();
     if (auto it = state.mach_class_map.find(self); it != state.mach_class_map.end()) {
         cls = it->second->isa;
     } else {
@@ -386,10 +1048,26 @@ ObjcImp finn_objc_lookup_imp(ObjcId self, ObjcSel sel) {
     // Fast pointer lookup first (selectors are interned), with strcmp fallback
     for (ObjcClass* cur = cls; cur != nullptr; cur = cur->superclass) {
         if (auto it = cur->methods.find(sel); it != cur->methods.end()) {
+            if (std::getenv("FINN_DARWIN_VIEW_DEBUG") && sel &&
+                std::strcmp(sel, "view") == 0) {
+                std::fprintf(stderr,
+                             "finn-darwin[view-debug]: self=%p isa=%s found_in=%s imp=%p\n",
+                             (void*)self, cls->name.c_str(), cur->name.c_str(),
+                             (void*)it->second);
+            }
             return it->second;
         }
         for (const auto& [k, imp] : cur->methods) {
-            if (std::strcmp(k, sel) == 0) return imp;
+            if (std::strcmp(k, sel) == 0) {
+                if (std::getenv("FINN_DARWIN_VIEW_DEBUG") && sel &&
+                    std::strcmp(sel, "view") == 0) {
+                    std::fprintf(stderr,
+                                 "finn-darwin[view-debug]: self=%p isa=%s found_in=%s imp=%p (strcmp)\n",
+                                 (void*)self, cls->name.c_str(), cur->name.c_str(),
+                                 (void*)imp);
+                }
+                return imp;
+            }
         }
     }
     return reinterpret_cast<ObjcImp>(&shim_unimplemented_sel);
@@ -428,6 +1106,7 @@ ObjcSel finn_sel_registerName(const char* name) {
     auto* owned = new std::string(key);
     state.owned_sel_strings.push_back(owned);
     state.selectors[key] = owned->c_str();
+    state.interned_sels.insert(owned->c_str());
     return owned->c_str();
 }
 
@@ -510,9 +1189,38 @@ bool finn_objc_isKindOfClass(ObjcId obj, ObjcClass* target) {
 
 bool finn_objc_respondsToSelector(ObjcId obj, ObjcSel sel) {
     if (!obj || !sel) return false;
+    // Guests (and bridge code reading guest-layout ivar storage) can hand
+    // us pointers that are not live objects at all — e.g. a field read at
+    // a bridge-struct offset inside a guest-subclass instance whose real
+    // ivar layout differs. Never walk the isa chain of a bogus pointer.
+    {
+        auto& state = rt();
+        std::lock_guard<std::mutex> lk(state.mu);
+        const auto base = reinterpret_cast<void*>(
+            reinterpret_cast<std::uintptr_t>(obj) - sizeof(ObjcHeapHeader));
+        const bool live = state.live_allocs.find(base) != state.live_allocs.end();
+        const bool mach_class =
+            state.mach_class_map.find(reinterpret_cast<void*>(obj)) != state.mach_class_map.end();
+        const bool owned_class =
+            std::find(state.owned_classes.begin(), state.owned_classes.end(),
+                      reinterpret_cast<ObjcClass*>(obj)) != state.owned_classes.end();
+        if (!live && !mach_class && !owned_class) return false;
+    }
     for (ObjcClass* cur = obj->isa; cur != nullptr; cur = cur->superclass) {
         if (cur->methods.find(sel) != cur->methods.end()) return true;
         for (const auto& [k, imp] : cur->methods) {
+            if (std::strcmp(k, sel) == 0) return true;
+        }
+    }
+    return false;
+}
+
+bool finn_class_instances_respond_to_selector(ObjcClass* cls, ObjcSel sel) {
+    if (!cls || !sel) return false;
+    for (ObjcClass* cur = cls; cur != nullptr; cur = cur->superclass) {
+        if (cur->methods.find(sel) != cur->methods.end()) return true;
+        for (const auto& [k, imp] : cur->methods) {
+            (void)imp;
             if (std::strcmp(k, sel) == 0) return true;
         }
     }
@@ -530,6 +1238,17 @@ ObjcId finn_objc_alloc_object(ObjcClass* cls, std::size_t total_size) {
     hdr->refcount.store(1, std::memory_order_relaxed);
     auto* obj = reinterpret_cast<ObjcId>(raw + sizeof(ObjcHeapHeader));
     obj->isa = cls;
+    {
+        std::lock_guard<std::mutex> lk(rt().mu);
+        rt().live_allocs.insert(raw);
+        rt().freed_allocs.erase(raw);
+    }
+    if (std::getenv("FINN_DARWIN_ALLOC_DEBUG") &&
+        (cls->name == "EventCenter" || cls->name == "MoCalendar" ||
+         cls->name == "AgendaViewController" || cls->name == "ViewController")) {
+        std::fprintf(stderr, "finn-darwin[alloc-debug]: %s alloc %p size=%zu\n",
+                     cls->name.c_str(), (void*)obj, body);
+    }
     return obj;
 }
 
@@ -538,6 +1257,12 @@ ObjcId finn_objc_retain(ObjcId obj) {
         hdr->refcount.fetch_add(1, std::memory_order_relaxed);
     }
     return obj;
+}
+
+void finn_objc_make_immortal(ObjcId obj) {
+    if (auto* hdr = heap_header_of(obj)) {
+        hdr->refcount.store(INT64_MAX / 2, std::memory_order_relaxed);
+    }
 }
 
 void finn_objc_release(ObjcId obj) {
@@ -550,6 +1275,12 @@ void finn_objc_release(ObjcId obj) {
             obj->isa->cpp_destructor(obj);
         }
         hdr->magic = 0;
+        {
+            std::lock_guard<std::mutex> lk(rt().mu);
+            rt().live_allocs.erase(hdr);
+            if (rt().freed_allocs.size() > (1u << 20)) rt().freed_allocs.clear();
+            rt().freed_allocs.insert(hdr);
+        }
         std::free(hdr);
     }
 }
@@ -603,6 +1334,7 @@ void* get_or_create_msgsend_stub(std::string_view selector_name) {
         auto* owned = new std::string(key);
         state.owned_sel_strings.push_back(owned);
         state.selectors[key] = owned->c_str();
+        state.interned_sels.insert(owned->c_str());
         sel_ptr = owned->c_str();
     }
 
@@ -666,8 +1398,57 @@ void* get_or_create_msgsend_stub(std::string_view selector_name) {
     return dst;
 }
 
+bool finn_guest_range_is_mapped(const void* ptr, std::size_t len) {
+    if (!ptr || len == 0) return false;
+    const auto first = reinterpret_cast<std::uintptr_t>(ptr);
+    const auto last = first + len - 1;
+    if (last < first) return false;
+    return guest_pointer_is_mapped(first) && guest_pointer_is_mapped(last);
+}
+
+bool finn_guest_pointer_in_image(const void* ptr) {
+    if (!ptr) return false;
+    const auto p = reinterpret_cast<std::uintptr_t>(ptr);
+    auto& state = rt();
+    std::lock_guard<std::mutex> lk(state.mu);
+    for (const auto& [preferred, host] : state.guest_images) {
+        (void)preferred;
+        if (p >= host && p < host + 0x10000000ull) return true;
+    }
+    return false;
+}
+
+void finn_register_guest_image(std::uintptr_t host_base, std::uintptr_t preferred_base) {
+    if (!host_base || !preferred_base) return;
+    auto& state = rt();
+    std::lock_guard<std::mutex> lk(state.mu);
+    // Latest image wins for a preferred base: sequential loads in one
+    // process reuse 0x100000000, and stale entries would mis-rebase.
+    state.guest_images.erase(
+        std::remove_if(state.guest_images.begin(), state.guest_images.end(),
+                       [&](const auto& e) { return e.first == preferred_base; }),
+        state.guest_images.end());
+    state.guest_images.emplace_back(preferred_base, host_base);
+}
+
 void realize_objc_sections(const ObjcImageSections& sections,
                            const std::unordered_map<std::string, void*>&) {
+    // Slot values in classlist/classrefs/superrefs may still be unrebased
+    // guest VAs (preferred base space) for same-image classes. Resolve
+    // those through the guest-image registry when the straight lookup
+    // only yields the placeholder class.
+    auto lookup_with_rebase = [](std::uintptr_t value) -> ObjcClass* {
+        ObjcClass* resolved = lookup_or_realize_mach_class(value);
+        const std::uintptr_t rebased = rebase_guest_va(value);
+        if (rebased != value) {
+            ObjcClass* r2 = lookup_or_realize_mach_class(rebased);
+            if (r2 && r2->name != "UnnamedMachClass" &&
+                (!resolved || resolved->name == "UnnamedMachClass")) {
+                return r2;
+            }
+        }
+        return resolved;
+    };
     // 1. Intern every selector reference in __DATA,__objc_selrefs
     if (sections.selrefs.addr && sections.selrefs.size >= sizeof(void*)) {
         const std::size_t count = sections.selrefs.size / sizeof(void*);
@@ -682,18 +1463,18 @@ void realize_objc_sections(const ObjcImageSections& sections,
         const std::size_t count = sections.classlist.size / sizeof(void*);
         auto* slots = reinterpret_cast<std::uintptr_t*>(sections.classlist.addr);
         for (std::size_t i = 0; i < count; ++i) {
-            if (slots[i]) (void)lookup_or_realize_mach_class(slots[i]);
+            if (slots[i]) (void)lookup_with_rebase(slots[i]);
         }
     }
 
     // 3. Patch __DATA,__objc_classrefs and __objc_superrefs to FinnOS ObjcClass*
-    auto patch_class_refs = [](ObjcSectionSpan span) {
+    auto patch_class_refs = [&lookup_with_rebase](ObjcSectionSpan span) {
         if (!span.addr || span.size < sizeof(void*)) return;
         const std::size_t count = span.size / sizeof(void*);
         auto* slots = reinterpret_cast<std::uintptr_t*>(span.addr);
         for (std::size_t i = 0; i < count; ++i) {
             if (slots[i] == 0) continue;
-            if (ObjcClass* resolved = lookup_or_realize_mach_class(slots[i])) {
+            if (ObjcClass* resolved = lookup_with_rebase(slots[i])) {
                 slots[i] = reinterpret_cast<std::uintptr_t>(resolved);
             }
         }
@@ -708,7 +1489,7 @@ void realize_objc_sections(const ObjcImageSections& sections,
         for (std::size_t i = 0; i < count; ++i) {
             if (!slots[i]) continue;
             const auto* cat = reinterpret_cast<const MachObjcCategory*>(slots[i]);
-            if (ObjcClass* target = lookup_or_realize_mach_class(cat->cls)) {
+            if (ObjcClass* target = lookup_with_rebase(cat->cls)) {
                 import_mach_method_list(target, cat->instance_methods);
                 import_mach_method_list(target->isa, cat->class_methods);
             }
@@ -786,6 +1567,7 @@ void register_objc_symbols(std::unordered_map<std::string, void*>* table) {
     add("_objc_autoreleasePoolPush", &finn_objc_autoreleasePoolPush);
     add("_objc_autoreleasePoolPop", &finn_objc_autoreleasePoolPop);
     add("_objc_enumerationMutation", &shim_objc_enumerationMutation);
+    add("_objc_exception_throw", &shim_objc_exception_throw);
     add("_objc_getClass", &finn_objc_getClass);
     add("_objc_lookUpClass", &finn_objc_getClass);
     add("_objc_getMetaClass", &finn_objc_getMetaClass);

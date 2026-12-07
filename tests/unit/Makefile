@@ -52,12 +52,15 @@ ANDROID_SRCS  = ../../src/android/zip_reader.cpp ../../src/android/android_forma
                 ../../src/android/apk_format.cpp ../../src/android/dex_runtime.cpp \
                 ../../src/android/art_bridge.cpp ../../src/android/ui_bridge.cpp \
                 ../../src/android/android_installer.cpp \
+                ../../src/android/apk_signature.cpp ../../src/android/dex_vm.cpp \
+                ../../src/android/framework.cpp ../../src/android/framework_android.cpp \
+                ../../src/android/microg_provider.cpp ../../src/android/jni_bridge.cpp \
                 ../../src/compat/android_runner.cpp \
                 ../../src/compat/desktop_entry.cpp
 BINS          = test_app_registry test_animation test_spring test_compositor \
                 test_display_modes test_session_client test_search test_compat test_windows_modules \
                 test_darwin test_ohos test_android test_sys_files test_oobe \
-                test_recovery test_bootloader test_store test_shell_dock test_catalog_watch
+                test_recovery test_bootloader test_store test_shell_dock test_catalog_watch test_macos_menu_bar
 
 all: $(BINS)
 
@@ -79,7 +82,12 @@ test_shell_dock: test_shell_dock.cpp ../../src/shell/dock_rule.hpp
 test_catalog_watch: test_catalog_watch.cpp ../../src/shell/catalog_watch.hpp
 	$(CXX) $(CXXFLAGS) $(SAN) -I../../src -o $@ test_catalog_watch.cpp
 
+test_macos_menu_bar: test_macos_menu_bar.cpp ../../src/common/macos_menu_bar.hpp \
+		../../src/common/paths.hpp
+	$(CXX) $(CXXFLAGS) $(SAN) -I../../src -o $@ test_macos_menu_bar.cpp
+
 test_compositor: test_compositor.cpp ../../src/comp/core/backdrop_crop.hpp \
+		../../src/comp/core/snap_layout.hpp \
 		../../src/comp/core/workspace_model.cpp \
 		../../src/comp/core/workspace_model.hpp \
 		../../src/comp/core/input_router.cpp \
