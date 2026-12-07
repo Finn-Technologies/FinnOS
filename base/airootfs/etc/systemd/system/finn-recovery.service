@@ -2,8 +2,9 @@
 Description=FinnOS Recovery Mode (recovery-mode)
 ConditionKernelCommandLine=finn.recovery
 After=systemd-user-sessions.service plymouth-quit.service
-Before=getty@tty1.service display-manager.service
-Conflicts=getty@tty1.service finn-comp.service
+After=getty@tty1.service
+Before=display-manager.service
+Conflicts=getty@tty1.service
 
 [Service]
 Type=simple
