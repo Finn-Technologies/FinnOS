@@ -876,7 +876,8 @@ ApkSignatureInfo verify_apk_signatures(const std::string& path) {
     std::size_t eocd_off = std::string::npos;
     for (std::size_t i = data.size() - tail; i + 22u <= data.size(); ++i) {
         if (le32(data.data() + i) == 0x06054b50u) {
-            const std::size_t comment = le32(data.data() + i + 20u) & 0xffffu;
+            const std::size_t comment =
+                std::size_t(data[i + 20u]) | (std::size_t(data[i + 21u]) << 8);
             if (i + 22u + comment == data.size()) eocd_off = i;
         }
     }
