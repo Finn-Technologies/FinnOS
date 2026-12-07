@@ -127,7 +127,7 @@ package() {
 EOF
 
 echo "==> building finnos-runtime $VERSION-$ARCH"
-( cd "$BUILD" && makepkg --nodeps --nocheck --force --cleanbuild )
+( cd "$BUILD" && PKGEXT='.pkg.tar.zst' makepkg --nodeps --nocheck --force --cleanbuild )
 
 PKG="$(find "$BUILD" -maxdepth 1 -name "finnos-runtime-$VERSION-*-$ARCH.pkg.tar.zst" -print -quit)"
 [ -n "$PKG" ] || die "makepkg produced no package"
