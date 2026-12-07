@@ -2027,6 +2027,11 @@ bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
                    event->type() == QEvent::TouchEnd) {
             auto* te = static_cast<QTouchEvent*>(event);
             const auto pts = te->points();
+            // Built-in touchpads are not handled here: the udev rule
+            // excludes them from the seat and finn-comp claims them
+            // through a libinput path context (see startLibinputGestures),
+            // which delivers proper pointer motion/buttons/scroll. The
+            // touch handling below is for touchscreens only.
             if (!pts.isEmpty()) {
                 QPointF center(0.0, 0.0);
                 for (const auto& pt : pts) center += pt.position();
@@ -2094,6 +2099,82 @@ void CompositorServer::startLibinputGestures() {
         connect(libinput_notifier_, &QSocketNotifier::activated, this,
                 &CompositorServer::handleLibinputEvents);
     }
+    // Touchpads are excluded from the seat by udev rule (99-finn-touchpad)
+    // because Qt's seat-bound libinput backend never registers them as
+    // pointer devices. Claim them here by path instead; the same event
+    // processing (tap config + pointer forwarding) applies.
+    struct libinput* pli = libinput_path_create_context(&kIface, nullptr);
+    if (pli) {
+        libinput_path_ctx_ = pli;
+        // NOTE: libinput_get_fd() on a fresh path context can still be -1
+        // (no epoll fd until the first device is added), so the notifier
+        // is created lazily by scanTouchpadDevices() after devices exist.
+        scanTouchpadDevices();
+        input_sys_watcher_ = new QFileSystemWatcher(this);
+        input_sys_watcher_->addPath(QStringLiteral("/sys/class/input"));
+        connect(input_sys_watcher_, &QFileSystemWatcher::directoryChanged, this,
+                [this](const QString&) { scanTouchpadDevices(); });
+    }
+#endif
+}
+
+void CompositorServer::scanTouchpadDevices() {
+#ifdef FINN_HAVE_LIBINPUT
+    if (!libinput_path_ctx_ || !udev_ctx_) return;
+    auto* li = static_cast<struct libinput*>(libinput_path_ctx_);
+    auto* udev = static_cast<struct udev*>(udev_ctx_);
+    // /sys/class/input/event* entries are symlinks to directories;
+    // QDir::Dirs without FollowSymlinks silently drops them, which left
+    // the path context empty. isDir() follows the symlink.
+    const QFileInfoList entries = QDir(QStringLiteral("/sys/class/input"))
+        .entryInfoList(QStringList{QStringLiteral("event*")},
+                       QDir::AllEntries | QDir::NoDotAndDotDot);
+    bool added_any = false;
+    for (const QFileInfo& info : entries) {
+        if (!info.isDir()) continue;
+        struct udev_device* dev =
+            udev_device_new_from_syspath(udev, info.filePath().toUtf8().constData());
+        if (!dev) continue;
+        // ID_INPUT_TOUCHPAD may be recorded on the parent input device
+        // rather than the event node, so walk the parent chain.
+        // udev_device_get_parent() returns a borrowed reference owned by
+        // the child — it must NOT be unreffed (doing so corrupts libudev's
+        // chain and crashes in get_property_value on the next hop).
+        bool is_pad = false;
+        for (struct udev_device* probe = dev; probe && !is_pad;
+             probe = udev_device_get_parent(probe)) {
+            const char* prop =
+                udev_device_get_property_value(probe, "ID_INPUT_TOUCHPAD");
+            is_pad = prop && std::strcmp(prop, "1") == 0;
+        }
+        const char* node = udev_device_get_devnode(dev);
+        const QString path = node ? QString::fromLatin1(node)
+                                  : QStringLiteral("/dev/input/") + info.fileName();
+        udev_device_unref(dev);
+        if (!is_pad || libinput_path_devices_.contains(path)) continue;
+        if (libinput_path_add_device(li, path.toUtf8().constData())) {
+            libinput_path_devices_.insert(path);
+            added_any = true;
+        } else {
+            qWarning("finn-comp touchpad scan: failed to claim %s",
+                     qPrintable(path));
+        }
+    }
+    // Path-context devices stay suspended until resumed; without this,
+    // libinput processes the initial queue (device-added, gesture state)
+    // but never emits pointer motion/buttons for the pad.
+    if (added_any) libinput_resume(li);
+    // Create the dispatch notifier once libinput has an epoll fd (it may
+    // not exist until the first device was added above).
+    if (!libinput_path_notifier_) {
+        const int fd = libinput_get_fd(li);
+        if (fd >= 0) {
+            libinput_path_notifier_ =
+                new QSocketNotifier(fd, QSocketNotifier::Read, this);
+            connect(libinput_path_notifier_, &QSocketNotifier::activated, this,
+                    &CompositorServer::handleLibinputEvents);
+        }
+    }
 #endif
 }
 
@@ -2103,6 +2184,20 @@ void CompositorServer::stopLibinputGestures() {
         libinput_notifier_->setEnabled(false);
         libinput_notifier_->deleteLater();
         libinput_notifier_ = nullptr;
+    }
+    if (libinput_path_notifier_) {
+        libinput_path_notifier_->setEnabled(false);
+        libinput_path_notifier_->deleteLater();
+        libinput_path_notifier_ = nullptr;
+    }
+    if (input_sys_watcher_) {
+        delete input_sys_watcher_;
+        input_sys_watcher_ = nullptr;
+    }
+    if (libinput_path_ctx_) {
+        libinput_unref(static_cast<struct libinput*>(libinput_path_ctx_));
+        libinput_path_ctx_ = nullptr;
+        libinput_path_devices_.clear();
     }
     if (libinput_ctx_) {
         libinput_unref(static_cast<struct libinput*>(libinput_ctx_));
@@ -2117,12 +2212,27 @@ void CompositorServer::stopLibinputGestures() {
 
 void CompositorServer::handleLibinputEvents() {
 #ifdef FINN_HAVE_LIBINPUT
-    auto* li = static_cast<struct libinput*>(libinput_ctx_);
+    auto process = [this](struct libinput* li, bool from_path) {
     if (!li) return;
     libinput_dispatch(li);
+    bool path_device_removed = false;
     while (struct libinput_event* ev = libinput_get_event(li)) {
         const enum libinput_event_type type = libinput_event_get_type(ev);
-        if (type == LIBINPUT_EVENT_DEVICE_ADDED) {
+        if (type == LIBINPUT_EVENT_DEVICE_REMOVED) {
+            // A replugged touchpad typically reuses the same /dev/input
+            // path; forget it here so the rescan below can claim the new
+            // device instance at that path.
+            if (from_path) {
+                if (auto* dev = libinput_event_get_device(ev)) {
+                    if (const char* sn = libinput_device_get_sysname(dev)) {
+                        libinput_path_devices_.remove(
+                            QStringLiteral("/dev/input/") +
+                            QString::fromLatin1(sn));
+                        path_device_removed = true;
+                    }
+                }
+            }
+        } else if (type == LIBINPUT_EVENT_DEVICE_ADDED) {
             // Touchpads are claimed by this libinput context (Qt's evdev
             // handler only claims ID_INPUT_MOUSE devices, so a built-in
             // touchpad reaches us, not Qt). Enable tap-to-click and
@@ -2140,7 +2250,16 @@ void CompositorServer::handleLibinputEvents() {
                         libinput_device_get_udev_device(dev)) {
                     const char* mouse_prop = udev_device_get_property_value(
                         udev_dev, "ID_INPUT_MOUSE");
-                    if (mouse_prop && std::strcmp(mouse_prop, "1") == 0) {
+                    const char* pad_prop = udev_device_get_property_value(
+                        udev_dev, "ID_INPUT_TOUCHPAD");
+                    const bool is_mouse =
+                        mouse_prop && std::strcmp(mouse_prop, "1") == 0;
+                    const bool is_pad =
+                        pad_prop && std::strcmp(pad_prop, "1") == 0;
+                    // Touchpads are excluded from the seat by udev rule,
+                    // so even one also tagged as a mouse reaches only the
+                    // path context; never treat it as Qt-claimed.
+                    if (is_mouse && !is_pad) {
                         if (const char* sn = libinput_device_get_sysname(dev)) {
                             libinput_qt_claimed_.insert(QString::fromLatin1(sn));
                         }
@@ -2180,9 +2299,11 @@ void CompositorServer::handleLibinputEvents() {
             if (auto* ev_dev = libinput_event_get_device(ev)) {
                 ev_sysname = libinput_device_get_sysname(ev_dev);
             }
+            // Path-context devices are ours alone (the udev rule keeps
+            // them out of the seat), so their events always forward.
             const bool qt_claims =
-                ev_sysname && libinput_qt_claimed_.contains(
-                                  QString::fromLatin1(ev_sysname));
+                !from_path && ev_sysname &&
+                libinput_qt_claimed_.contains(QString::fromLatin1(ev_sysname));
             if (output_window_ && !qt_claims) {
                 auto sendMouse = [this](QEvent::Type etype, const QPointF& local,
                                         Qt::MouseButton btn) {
@@ -2318,6 +2439,14 @@ void CompositorServer::handleLibinputEvents() {
             gesture_scale_ = 1.0;
         }
         libinput_event_destroy(ev);
+    }
+    if (path_device_removed) scanTouchpadDevices();
+    };
+    if (libinput_ctx_) {
+        process(static_cast<struct libinput*>(libinput_ctx_), false);
+    }
+    if (libinput_path_ctx_) {
+        process(static_cast<struct libinput*>(libinput_path_ctx_), true);
     }
 #endif
 }

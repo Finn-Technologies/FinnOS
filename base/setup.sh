@@ -251,6 +251,16 @@ if [ -z "$missing" ]; then
         udevadm control --reload-rules 2>/dev/null || true
         udevadm trigger --subsystem-match=backlight 2>/dev/null || true
     fi
+    # Touchpads are claimed by finn-comp via a libinput path context (Qt's
+    # seat-bound backend never registers them as pointer devices, so
+    # cursor motion/tap/scroll would be lost). Exclude them from the seat.
+    if [ -f "$ROOT/base/airootfs/etc/udev/rules.d/99-finn-touchpad.rules" ]; then
+        install -d -m755 /etc/udev/rules.d
+        install -m644 "$ROOT/base/airootfs/etc/udev/rules.d/99-finn-touchpad.rules" \
+            /etc/udev/rules.d/99-finn-touchpad.rules
+        udevadm control --reload-rules 2>/dev/null || true
+        udevadm trigger --subsystem-match=input 2>/dev/null || true
+    fi
     systemctl enable finn-comp finn-session finn-shell
     if [ -x /usr/local/bin/finn-wallpaper ]; then
         systemctl enable finn-wallpaper

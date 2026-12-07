@@ -355,8 +355,13 @@ private:
     Qt::MouseButtons libinput_buttons_ = Qt::NoButton;
     QSet<QString> libinput_qt_claimed_;
     void* libinput_ctx_ = nullptr;
+    void* libinput_path_ctx_ = nullptr;
+    QSet<QString> libinput_path_devices_;
     void* udev_ctx_ = nullptr;
     QSocketNotifier* libinput_notifier_ = nullptr;
+    QSocketNotifier* libinput_path_notifier_ = nullptr;
+    QFileSystemWatcher* input_sys_watcher_ = nullptr;
+    void scanTouchpadDevices();
 
     // Compositor-managed Figma morphing pointer state
     PointerMorphController pointer_morph_;
