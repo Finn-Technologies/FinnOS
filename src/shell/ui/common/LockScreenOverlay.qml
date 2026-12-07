@@ -38,6 +38,19 @@ Item {
         }
     }
 
+    // The one-shot forceActiveFocus above can be lost when the lock
+    // engages before the shell surface's keyboard activation settles,
+    // leaving typing nowhere to go until the field is clicked. Re-assert
+    // focus periodically while locked so typing always lands here.
+    Timer {
+        interval: 600
+        running: root.locked
+        repeat: true
+        onTriggered: {
+            if (!passInput.activeFocus) passInput.forceActiveFocus()
+        }
+    }
+
     Behavior on opacity {
         enabled: !FinnTheme.reducedMotion
         NumberAnimation {

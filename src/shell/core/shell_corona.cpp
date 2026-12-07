@@ -828,6 +828,17 @@ ShellCorona::~ShellCorona() {
 }
 
 void ShellCorona::startSystemIntegration() {
+    // A fresh shell starts unlocked; clear any stale compositor lock state
+    // left by a previous shell instance (e.g. after a crash while locked).
+    if (!locked_) {
+        const QString state_dir = QString::fromLatin1(finn::kCompositorStateDir);
+        QDir().mkpath(state_dir);
+        QFile notify(QString::fromLatin1(finn::kUnlockRequestPath));
+        if (notify.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            notify.write("unlock\n");
+            notify.close();
+        }
+    }
     setupLockWatchers();
     setupCatalogWatchers();
     maybeLaunchFirstBootOobe();
