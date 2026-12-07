@@ -109,11 +109,12 @@ Window {
             readonly property bool isHiDpiBuffered: surfHiDpiScaleX > 1.05 || surfHiDpiScaleY > 1.05
             readonly property rect xdgGeomRaw: (surfaceObject && surfaceObject.windowGeometry !== undefined)
                 ? surfaceObject.windowGeometry : Qt.rect(0, 0, 0, 0)
-            readonly property rect xdgGeom: Qt.rect(
-                Math.round(xdgGeomRaw.x * surfHiDpiScaleX),
-                Math.round(xdgGeomRaw.y * surfHiDpiScaleY),
-                Math.round(xdgGeomRaw.width * surfHiDpiScaleX),
-                Math.round(xdgGeomRaw.height * surfHiDpiScaleY))
+            // xdg_surface.set_window_geometry is in surface-local
+            // (destination) coordinates per the xdg-shell spec, NOT buffer
+            // coordinates. Dividing it by the buffer/destination ratio
+            // (as an earlier change here did) over-stretches the surface at
+            // any scale other than 1 and crops the right/bottom edges.
+            readonly property rect xdgGeom: xdgGeomRaw
             readonly property bool hasCsdShadowMargin: xdgGeom.width > 0 && xdgGeom.height > 0 &&
                 (xdgGeom.x > 0 || xdgGeom.y > 0)
 
@@ -205,6 +206,8 @@ Window {
                             ssdTitleMenu.openAt(mouse.x, mouse.y, [
                                 { id: "minimize", label: qsTranslate("FinnOS", "Minimize") },
                                 { id: "maximize", label: model.maximized ? qsTranslate("FinnOS", "Restore") : qsTranslate("FinnOS", "Maximize") },
+                                { id: "snap-left", label: qsTranslate("FinnOS", "Snap left") },
+                                { id: "snap-right", label: qsTranslate("FinnOS", "Snap right") },
                                 { separator: true },
                                 { id: "close", label: qsTranslate("FinnOS", "Close"), danger: true }
                             ])
@@ -248,6 +251,7 @@ Window {
                         maximized: model.maximized || model.fullscreen
                         onMinimizeRequested: FinnComp.minimizeWindow(windowId)
                         onMaximizeRequested: FinnComp.toggleMaximize(windowId)
+                        onSnapLayoutRequested: function(preset) { FinnComp.applySnapLayout(windowId, preset) }
                         onCloseRequested: FinnComp.closeWindow(windowId)
                     }
                 }
@@ -268,6 +272,8 @@ Window {
                 onTriggered: function(itemId) {
                     if (itemId === "minimize") FinnComp.minimizeWindow(windowId)
                     else if (itemId === "maximize") FinnComp.toggleMaximize(windowId)
+                    else if (itemId === "snap-left") FinnComp.applySnapLayout(windowId, 0)
+                    else if (itemId === "snap-right") FinnComp.applySnapLayout(windowId, 1)
                     else if (itemId === "close") FinnComp.closeWindow(windowId)
                 }
             }
@@ -285,10 +291,25 @@ Window {
                     id: surfaceItem
                     readonly property real availH: winDelegate.height -
                         ((serverDecorated && !fullscreen) ? (outputWindow.ssdBarHeight - topCropPx) : 0)
-                    anchors.top: parent.top
-                    anchors.topMargin: (serverDecorated && !fullscreen)
+                    readonly property real topMargin: (serverDecorated && !fullscreen)
                         ? (outputWindow.ssdBarHeight - topCropPx) : 0
-                    anchors.left: parent.left
+                    // Align the surface by its xdg window geometry (not the
+                    // buffer corner) via item offset + Scale transform:
+                    // clients with shadow-margin insets (Chromium/GDK)
+                    // then fill the window exactly with no clipping or
+                    // empty border, and pointer/resize hit areas line up
+                    // with the drawn content. Window geometry is already
+                    // in destination coordinates (see xdgGeom above).
+                    readonly property bool hasGeom: winDelegate.xdgGeomRaw.width > 16
+                        && winDelegate.xdgGeomRaw.height > 16
+                    readonly property real geoDestW: hasGeom ? winDelegate.xdgGeomRaw.width : 0
+                    readonly property real geoDestH: hasGeom ? winDelegate.xdgGeomRaw.height : 0
+                    readonly property real geoScaleX: (hasGeom && geoDestW > 0)
+                        ? winDelegate.width / geoDestW : 1.0
+                    readonly property real geoScaleY: (hasGeom && geoDestH > 0)
+                        ? availH / geoDestH : 1.0
+                    x: hasGeom ? -winDelegate.xdgGeomRaw.x * geoScaleX : 0
+                    y: topMargin - (hasGeom ? winDelegate.xdgGeomRaw.y * geoScaleY : 0)
                     surface: surfaceObject ? surfaceObject.surface : null
                     inputEventsEnabled: true
                     touchEventsEnabled: true
@@ -307,12 +328,14 @@ Window {
                     transform: Scale {
                         origin.x: 0
                         origin.y: 0
-                        xScale: (surfaceItem.width > 16 &&
-                                 Math.abs(winDelegate.width - surfaceItem.width) > 0.5)
-                            ? (winDelegate.width / surfaceItem.width) : 1.0
-                        yScale: (surfaceItem.height > 16 &&
-                                 Math.abs(surfaceItem.availH - surfaceItem.height) > 0.5)
-                            ? (surfaceItem.availH / surfaceItem.height) : 1.0
+                        xScale: surfaceItem.hasGeom ? surfaceItem.geoScaleX
+                            : ((surfaceItem.width > 16 &&
+                                Math.abs(winDelegate.width - surfaceItem.width) > 0.5)
+                                ? (winDelegate.width / surfaceItem.width) : 1.0)
+                        yScale: surfaceItem.hasGeom ? surfaceItem.geoScaleY
+                            : ((surfaceItem.height > 16 &&
+                                Math.abs(surfaceItem.availH - surfaceItem.height) > 0.5)
+                                ? (surfaceItem.availH / surfaceItem.height) : 1.0)
                     }
                 }
             }
@@ -320,7 +343,12 @@ Window {
             // Software-renderer fallback corner mask: applies the exact Start Menu /
             // Taskbar superellipse corner radius to every non-fullscreen app window
             // (including GTK4 CSD windows inside their xdgGeom bounds).
+            // enabled:false is load-bearing: wheel events are delivered only
+            // to the topmost item at the pointer, so this purely visual
+            // overlay would otherwise swallow mouse-wheel scrolling for the
+            // client surface below it.
             CompositorBackdrop {
+                enabled: false
                 visible: FinnComp.softwareRenderer && !fullscreen && !maximized && zIndex < 4000
                 x: (!serverDecorated && winDelegate.hasCsdShadowMargin) ? winDelegate.xdgGeom.x : 0
                 y: (!serverDecorated && winDelegate.hasCsdShadowMargin) ? winDelegate.xdgGeom.y : 0
@@ -338,7 +366,9 @@ Window {
 
             // Crisp hairline border overlay on top of clipped SSD surface so all 4
             // rounded corners share the exact FinnApplicationWindow rim.
+            // enabled:false for the same wheel-delivery reason as the mask above.
             FinnSquircle {
+                enabled: false
                 visible: serverDecorated && !fullscreen && !maximized
                 anchors.fill: parent
                 z: 6
@@ -352,39 +382,10 @@ Window {
                 shadow: false
             }
 
-            // Floating FinnOS controls for client-decorated windows that
-            // negotiated xdg-decoration (Chromium/Electron/GTK4): their
-            // own frames often draw only a close button, so offer the
-            // standard [maximize][minimize][close] pill at the top-right
-            // corner. FinnUI apps never negotiate xdg-decoration and SSD
-            // windows already have the pill in their titlebar.
-            Item {
-                visible: csdNegotiated && !serverDecorated && !fullscreen
-                anchors.top: parent.top
-                anchors.right: parent.right
-                // Align to the client's window geometry (not the buffer
-                // corner) so shadow-margin insets don't float the pill
-                // over the desktop.
-                anchors.topMargin: Math.max(6, Math.round(6 * outputWindow.uiScale))
-                    + (winDelegate.hasCsdShadowMargin ? winDelegate.xdgGeom.y : 0)
-                anchors.rightMargin: Math.max(6, Math.round(6 * outputWindow.uiScale))
-                    + (winDelegate.hasCsdShadowMargin
-                        ? Math.max(0, parent.width - (winDelegate.xdgGeom.x + winDelegate.xdgGeom.width))
-                        : 0)
-                width: Math.round(88 * outputWindow.uiScale)
-                height: Math.round(28 * outputWindow.uiScale)
-                z: 8
-                opacity: focused ? 1.0 : 0.74
-
-                FinnWindowControls {
-                    anchors.centerIn: parent
-                    scale: outputWindow.uiScale
-                    maximized: model.maximized || model.fullscreen
-                    onMinimizeRequested: FinnComp.minimizeWindow(windowId)
-                    onMaximizeRequested: FinnComp.toggleMaximize(windowId)
-                    onCloseRequested: FinnComp.closeWindow(windowId)
-                }
-            }
+            // No floating FinnOS pill over client-decorated windows: they
+            // keep their own native frames and window buttons. Compositor
+            // chrome (the SSD header above) only appears for windows that
+            // asked for server-side decoration or Win32 clients.
 
             property bool _wasFocused: false
             readonly property bool _isFocused: focused
@@ -464,8 +465,276 @@ Window {
         }
     }
 
-    // Topmost compositor-rendered Figma morphing pointer (above SessionLock at 7000)
+    // Drag-to-edge snap preview ghost. The compositor only notifies on
+    // zone changes, so this rectangle repaints a handful of times per
+    // drag; the Behaviors just ease it between zones.
+    FinnSquircle {
+        parent: zoomedScene
+        z: 4600
+        visible: FinnComp.snapPreviewActive || opacity > 0.01
+        opacity: FinnComp.snapPreviewActive ? 1.0 : 0.0
+        x: FinnComp.snapPreviewX
+        y: FinnComp.snapPreviewY
+        width: FinnComp.snapPreviewWidth
+        height: FinnComp.snapPreviewHeight
+        radius: FinnComp.snapPreviewZone === 1 ? 0 : outputWindow.appWindowRadius
+        color: FinnTheme.withAlpha(FinnTheme.accent, 0.16)
+        borderColor: FinnTheme.accent
+        borderWidth: 1.5 * outputWindow.uiScale
+        specularRim: false
+        shadow: false
+
+        Behavior on opacity {
+            enabled: !FinnTheme.reducedMotion
+            NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+        }
+        Behavior on x {
+            enabled: !FinnTheme.reducedMotion
+            NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+        }
+        Behavior on y {
+            enabled: !FinnTheme.reducedMotion
+            NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+        }
+        Behavior on width {
+            enabled: !FinnTheme.reducedMotion
+            NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+        }
+        Behavior on height {
+            enabled: !FinnTheme.reducedMotion
+            NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+        }
+    }
+
+    // Split-screen picker: after a snap, the still-open side of the
+    // layout offers the other windows on this desktop. The dim layer
+    // dismisses on any press outside the panel; candidates come from the
+    // same window model as the scene (no extra polling), and their live
+    // surfaces are drawn cover-fitted and input-disabled.
+    Rectangle {
+        parent: zoomedScene
+        anchors.fill: parent
+        z: 6490
+        visible: FinnComp.snapAssistActive
+        color: "#090B10"
+        opacity: 0.30
+
+        MouseArea {
+            anchors.fill: parent
+            onPressed: FinnComp.cancelSnapAssist()
+        }
+    }
+
+    Item {
+        id: assistPanel
+        parent: zoomedScene
+        z: 6500
+        visible: FinnComp.snapAssistActive || opacity > 0.01
+        opacity: FinnComp.snapAssistActive ? 1.0 : 0.0
+
+        readonly property real inset: Math.round(12 * outputWindow.uiScale)
+        x: FinnComp.snapAssistX + inset
+        y: FinnComp.snapAssistY + inset
+        width: Math.max(180 * outputWindow.uiScale, FinnComp.snapAssistWidth - inset * 2)
+        height: Math.min(
+            Math.max(120 * outputWindow.uiScale, assistCol.implicitHeight + inset * 2),
+            Math.max(120 * outputWindow.uiScale, FinnComp.snapAssistHeight - inset * 2))
+
+        Behavior on opacity {
+            enabled: !FinnTheme.reducedMotion
+            NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+        }
+
+        FinnSquircle {
+            anchors.fill: parent
+            radius: outputWindow.appWindowRadius
+            color: FinnTheme.withAlpha(FinnTheme.bone, 0.96)
+            borderColor: FinnTheme.hair
+            borderWidth: 0.75 * outputWindow.uiScale
+            specularRim: true
+            shadow: true
+            shadowAlpha: FinnTheme.dark ? 44 : 22
+        }
+
+        Column {
+            id: assistCol
+            anchors.fill: parent
+            anchors.margins: assistPanel.inset
+            spacing: Math.round(8 * outputWindow.uiScale)
+
+            Item {
+                width: parent.width
+                height: Math.round(24 * outputWindow.uiScale)
+
+                Row {
+                    anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: Math.round(8 * outputWindow.uiScale)
+
+                    Text {
+                        text: qsTranslate("FinnOS", "Split screen")
+                        color: FinnTheme.ink
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: Math.round(14 * outputWindow.uiScale)
+                        font.weight: Font.Medium
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+
+                    Text {
+                        text: qsTranslate("FinnOS", "Step %1 of %2")
+                            .arg(FinnComp.snapAssistSlotIndex)
+                            .arg(FinnComp.snapAssistSlotCount)
+                        color: FinnTheme.mute
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: Math.round(12 * outputWindow.uiScale)
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                }
+
+                FinnIconButton {
+                    iconName: "x"
+                    buttonSize: Math.round(24 * outputWindow.uiScale)
+                    iconSize: Math.round(14 * outputWindow.uiScale)
+                    radius: FinnTheme.radiusXs
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    onClicked: FinnComp.cancelSnapAssist()
+                }
+            }
+
+            Text {
+                visible: FinnComp.snapAssistCandidateCount === 0
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: qsTranslate("FinnOS",
+                    "No other windows on this desktop yet. Open another window and snap again, or close this picker.")
+                color: FinnTheme.dim
+                font.family: FinnTheme.fontFamily
+                font.pixelSize: Math.round(12 * outputWindow.uiScale)
+            }
+
+            Flickable {
+                id: assistFlick
+                visible: FinnComp.snapAssistCandidateCount > 0
+                width: parent.width
+                height: Math.min(assistFlow.implicitHeight,
+                    Math.max(90 * outputWindow.uiScale,
+                             FinnComp.snapAssistHeight - 90 * outputWindow.uiScale))
+                contentWidth: width
+                contentHeight: assistFlow.implicitHeight
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+
+                Flow {
+                    id: assistFlow
+                    width: assistFlick.width
+                    spacing: Math.round(10 * outputWindow.uiScale)
+
+                    Repeater {
+                        model: FinnCompWindows
+                        delegate: Item {
+                            id: assistTile
+                            visible: FinnComp.snapAssistActive
+                                && windowId !== FinnComp.snapAssistAnchorId
+                                && !minimized
+                                && (desktopIndex < 0 || desktopIndex === FinnComp.currentDesktop)
+                                && FinnComp.snapAssistPlacedIds.indexOf(windowId) < 0
+                            width: Math.round(176 * outputWindow.uiScale)
+                            height: Math.round(132 * outputWindow.uiScale)
+
+                            FinnSquircle {
+                                anchors.fill: parent
+                                radius: FinnTheme.radiusMd
+                                color: FinnTheme.tile
+                                borderColor: assistTileMa.containsMouse ? FinnTheme.accent : FinnTheme.hairSoft
+                                borderWidth: assistTileMa.containsMouse ? 1.5 : 0.75
+                                specularRim: false
+                                shadow: false
+                            }
+
+                            Column {
+                                anchors.fill: parent
+                                anchors.margins: Math.round(8 * outputWindow.uiScale)
+                                spacing: Math.round(6 * outputWindow.uiScale)
+
+                                Item {
+                                    id: thumbArea
+                                    width: parent.width
+                                    height: Math.round(88 * outputWindow.uiScale)
+                                    clip: true
+
+                                    readonly property real natW: (surfaceObject && surfaceObject.surface && surfaceObject.surface.destinationSize.width > 0)
+                                        ? surfaceObject.surface.destinationSize.width
+                                        : (surfaceObject && surfaceObject.surface ? surfaceObject.surface.bufferSize.width : 0)
+                                    readonly property real natH: (surfaceObject && surfaceObject.surface && surfaceObject.surface.destinationSize.height > 0)
+                                        ? surfaceObject.surface.destinationSize.height
+                                        : (surfaceObject && surfaceObject.surface ? surfaceObject.surface.bufferSize.height : 0)
+                                    readonly property real coverScale: natW > 0 && natH > 0
+                                        ? Math.max(width / natW, height / natH) : 1
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        visible: thumbArea.natW <= 0
+                                        color: FinnTheme.surfaceHover
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: title.length > 0 ? title.charAt(0) : "?"
+                                            color: FinnTheme.mute
+                                            font.family: FinnTheme.fontFamily
+                                            font.pixelSize: Math.round(22 * outputWindow.uiScale)
+                                            font.weight: Font.Medium
+                                        }
+                                    }
+
+                                    WaylandQuickItem {
+                                        visible: thumbArea.natW > 0
+                                        x: (thumbArea.width - thumbArea.natW * thumbArea.coverScale) / 2
+                                        y: (thumbArea.height - thumbArea.natH * thumbArea.coverScale) / 2
+                                        width: thumbArea.natW > 0 ? thumbArea.natW : thumbArea.width
+                                        height: thumbArea.natH > 0 ? thumbArea.natH : thumbArea.height
+                                        surface: surfaceObject ? surfaceObject.surface : null
+                                        inputEventsEnabled: false
+                                        touchEventsEnabled: false
+                                        transform: Scale {
+                                            origin.x: 0
+                                            origin.y: 0
+                                            xScale: thumbArea.coverScale
+                                            yScale: thumbArea.coverScale
+                                        }
+                                    }
+                                }
+
+                                Text {
+                                    width: parent.width
+                                    text: title
+                                    color: FinnTheme.ink
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: Math.round(12 * outputWindow.uiScale)
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            MouseArea {
+                                id: assistTileMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: FinnComp.pickSnapAssistWindow(windowId)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Topmost compositor-rendered Figma morphing pointer (above SessionLock at 7000).
+    // enabled:false is load-bearing: the cursor always sits exactly at the
+    // pointer position, so as the topmost item it would otherwise swallow
+    // every wheel event (ignored wheel events propagate to the parent, never
+    // to the window surface below).
     CompositorCursor {
+        enabled: false
         visible: FinnComp.cursorVisible
         x: Math.round(FinnComp.cursorX - FinnComp.cursorHotspotX)
         y: Math.round(FinnComp.cursorY - FinnComp.cursorHotspotY)

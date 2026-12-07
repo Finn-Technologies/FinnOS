@@ -79,13 +79,21 @@ CI (`make lint`) fails if any known app id appears under `src/comp`.
 ## Display
 
 `finn-comp` is a Qt 6 `QWaylandQuickCompositor` implementing `xdg-shell`,
-`xdg-decoration`, `text-input-v3`, and `wp_viewporter`. Native Qt 6 `FinnSDK`
-apps use custom client-side chrome (`FinnApplicationWindow` or `FinnWindow`,
-with `AdaptiveFormFactor` across `Desktop`/`Tablet`/`Mobile`/`TV`); unmodified
-toolkits keep their own titlebars, and third-party CSD windows
-additionally get a floating FinnOS controls pill, since those frames often
-draw only a close button (FinnUI apps draw their own controls and are
-excluded). Display mode lists come from the connected
+`xdg-decoration`, `text-input-v3`, `wp_viewporter`, and `wp_fractional_scale_v1`
+(served by finn-comp itself; Qt 6.12 has no fractional-scale support). Native
+Qt 6 `FinnSDK` apps use custom client-side chrome (`FinnApplicationWindow` or
+`FinnWindow`, with `AdaptiveFormFactor` across `Desktop`/`Tablet`/`Mobile`/`TV`);
+unmodified toolkits keep their own titlebars and buttons — finn-comp draws
+chrome only for clients that explicitly request server-side decoration (and
+for Win32 clients, whose legacy captions it crops). Chromium-family and GDK
+clients take their native button layout from
+`org.gnome.desktop.wm/preferences/button-layout`, which `finn-session` writes
+via dconf so their own [minimize][maximize][close] buttons actually appear.
+Window multitasking is compositor-owned for every client kind:
+dragging to an edge or corner previews the landing rectangle, resting on
+the maximize button offers snap layouts (in the shared QML controls pill,
+and by compositor file request from FinnUI apps), and a snap leaves a
+split-screen picker over the still-open side for the next window. Display mode lists come from the connected
 DRM connector's kernel-advertised modes and EDID; `finn-display` validates
 requests against the same probe and changes the mode by rewriting the KMS
 config that Qt reloads live. Display scale is a separate app-level setting:

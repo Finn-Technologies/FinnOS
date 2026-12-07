@@ -10,9 +10,12 @@
 
 #include "comp/core/backdrop_analysis.hpp"
 #include "comp/core/scene_stack.hpp"
+#include "comp/core/snap_layout.hpp"
 #include "ui/finn/form_factor.hpp"
 #include "ui/finn/spring.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <string>
@@ -20,12 +23,16 @@
 
 namespace finn::comp {
 
-struct RectI {
-    int x = 0;
-    int y = 0;
-    int width = 0;
-    int height = 0;
-};
+// Single source of truth for the docked taskbar height in output pixels.
+// Matches DesktopShell.qml's dockedBarHeight at every display width and scale
+// so maximized and snapped windows meet the docked bar with zero overlap.
+inline int compute_docked_bar_height(int output_width, double ui_scale) noexcept {
+    const double clamped_scale = std::clamp(ui_scale, 0.5, 3.0);
+    const double max_dock_scale =
+        std::max(0.5, static_cast<double>(std::max(24, output_width) - 24) / 713.0);
+    const double eff_dock_scale = std::min(clamped_scale, max_dock_scale);
+    return std::max(28, static_cast<int>(std::lround(52.0 * eff_dock_scale)));
+}
 
 struct OutputInfo {
     std::uint32_t id = 0;
@@ -36,16 +43,6 @@ struct OutputInfo {
     int refresh_mhz = 60000;
     bool tv_hint = false;
     bool primary = true;
-};
-
-enum class SnapEdge {
-    None,
-    Left,
-    Right,
-    TopLeft,
-    TopRight,
-    BottomLeft,
-    BottomRight,
 };
 
 enum ResizeEdge : std::uint8_t {
@@ -59,7 +56,7 @@ enum ResizeEdge : std::uint8_t {
 // Hit-tests whether screen point (px, py) lies on the resize border of rect g.
 // Corners use a wider hit zone (corner_px) so diagonal resizing is easy to grab.
 std::uint8_t hit_test_window_edges(const RectI& g, int px, int py,
-                                   int edge_px = 6, int corner_px = 14) noexcept;
+                                   int edge_px = 12, int corner_px = 20) noexcept;
 
 struct WindowNode {
     std::uint64_t id = 0;
@@ -126,6 +123,11 @@ public:
     void set_reduced_motion(bool reduced) { reduced_motion_ = reduced; }
     bool reduced_motion() const { return reduced_motion_; }
 
+    // Display UI scale (e.g. 1.0, 1.25, 1.5, 1.75, 2.0) used to size the
+    // exclusive dock zone even when wl_output.scale stays at 1.
+    void set_ui_scale(double scale);
+    double ui_scale() const { return ui_scale_; }
+
     // Layer exclusive zones update primary output usable work area
     void set_exclusive_margins(int top, int bottom, int left, int right);
 
@@ -169,6 +171,29 @@ public:
     void snap_window(std::uint64_t id, SnapEdge edge);
     void toggle_show_desktop();
 
+    // Split-screen assist (Windows-style second-window picker): after a
+    // window is snapped, the remaining slots of the layout stay open for
+    // the user to fill from the other windows on this desktop. The
+    // compositor renders the picker; this model owns the state, the
+    // candidate list, and the slot rectangles, and cancels the assist
+    // when the anchor window goes away, is maximized/fullscreened/
+    // minimized, the desktop switches, or Overview opens.
+    bool snap_assist_active() const { return snap_assist_.active; }
+    std::uint64_t snap_assist_anchor_id() const { return snap_assist_.anchor_id; }
+    int snap_assist_slot_index() const {
+        return snap_assist_.active ? snap_assist_.next_slot : 0;
+    }
+    int snap_assist_slot_count() const { return snap_assist_.layout_slots.count; }
+    const std::vector<std::uint64_t>& snap_assist_placed_ids() const {
+        return snap_assist_.placed_ids;
+    }
+    RectI snap_assist_slot_rect() const;
+    std::vector<std::uint64_t> snap_assist_candidates() const;
+    bool begin_snap_assist(std::uint64_t id, SnapLayoutPreset preset);
+    bool begin_snap_assist(std::uint64_t id, SnapLayoutPreset preset, SnapEdge first_edge);
+    bool snap_assist_pick(std::uint64_t id);
+    void cancel_snap_assist();
+
     // KWin Overview / Present Windows
     bool overview_active() const { return overview_active_; }
     void toggle_overview();
@@ -197,6 +222,7 @@ private:
     int desktop_count_ = 4;
     int current_desktop_ = 0;
     int cascade_step_ = 0;
+    double ui_scale_ = 1.0;
     int excl_top_ = 0;
     int excl_bottom_ = 52;  // Desktop docked taskbar height (44px row + 2*4px inset)
     int excl_left_ = 0;
@@ -204,6 +230,17 @@ private:
 
     std::uint64_t next_id_ = 1;
     std::uint64_t focused_id_ = 0;
+
+    struct SnapAssistState {
+        bool active = false;
+        SnapLayoutPreset preset = SnapLayoutPreset::HalvesLeft;
+        SnapLayoutSlots layout_slots{};
+        int next_slot = 0;  // slot the picker fills next
+        std::uint64_t anchor_id = 0;
+        std::vector<std::uint64_t> placed_ids;  // anchor first, then each pick
+    };
+    SnapAssistState snap_assist_;
+    void cancel_snap_assist_for_anchor(std::uint64_t id);
 };
 
 }  // namespace finn::comp

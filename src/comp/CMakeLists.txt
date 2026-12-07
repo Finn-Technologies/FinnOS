@@ -22,6 +22,7 @@ set(CMAKE_AUTOMOC ON)
 # Pure C++20 compositor core library (no Qt Wayland dependency; unit-tested on host & target)
 add_library(finncomp_core STATIC
     core/scene_stack.hpp
+    core/snap_layout.hpp
     core/workspace_model.cpp
     core/workspace_model.hpp
     core/input_router.cpp
@@ -90,6 +91,60 @@ target_link_libraries(finn-comp PRIVATE
 if(Qt6WaylandCompositor_FOUND)
     target_compile_definitions(finn-comp PRIVATE FINN_HAVE_QT_WAYLAND_COMPOSITOR=1)
     target_link_libraries(finn-comp PRIVATE Qt6::WaylandCompositor)
+
+    # wp_fractional_scale_v1: Qt 6.12 has no fractional-scale support, so
+    # generate the protocol code and serve it from fractional_scale.cpp.
+    # Without it Chromium-family/GDK clients cannot follow the display
+    # scale (wl_output.scale stays 1) except via a forced device scale
+    # factor, which crops their frames inside their own buffers.
+    find_program(WAYLAND_SCANNER_EXECUTABLE wayland-scanner)
+    if(PkgConfig_FOUND AND WAYLAND_SCANNER_EXECUTABLE)
+        pkg_check_modules(WAYLAND_PROTOCOLS QUIET wayland-protocols)
+        pkg_check_modules(WAYLAND_SERVER QUIET IMPORTED_TARGET wayland-server)
+    endif()
+    if(WAYLAND_SCANNER_EXECUTABLE AND WAYLAND_PROTOCOLS_FOUND AND WAYLAND_SERVER_FOUND)
+        pkg_get_variable(FINN_WL_PROTOCOLS_DIR wayland-protocols pkgdatadir)
+        set(FINN_FRACTIONAL_XML "${FINN_WL_PROTOCOLS_DIR}/staging/fractional-scale/fractional-scale-v1.xml")
+        if(EXISTS "${FINN_FRACTIONAL_XML}")
+            set(FINN_FRACTIONAL_GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+            file(MAKE_DIRECTORY "${FINN_FRACTIONAL_GEN_DIR}")
+            add_custom_command(
+                OUTPUT "${FINN_FRACTIONAL_GEN_DIR}/finn-fractional-scale-v1-protocol.h"
+                       "${FINN_FRACTIONAL_GEN_DIR}/finn-fractional-scale-v1-protocol.c"
+                COMMAND "${WAYLAND_SCANNER_EXECUTABLE}" server-header "${FINN_FRACTIONAL_XML}"
+                        "${FINN_FRACTIONAL_GEN_DIR}/finn-fractional-scale-v1-protocol.h"
+                COMMAND "${WAYLAND_SCANNER_EXECUTABLE}" private-code "${FINN_FRACTIONAL_XML}"
+                        "${FINN_FRACTIONAL_GEN_DIR}/finn-fractional-scale-v1-protocol.c"
+                DEPENDS "${FINN_FRACTIONAL_XML}"
+                COMMENT "Generating wp_fractional_scale_v1 protocol code")
+            target_sources(finn-comp PRIVATE
+                fractional_scale.cpp
+                "${FINN_FRACTIONAL_GEN_DIR}/finn-fractional-scale-v1-protocol.c")
+            target_include_directories(finn-comp PRIVATE "${FINN_FRACTIONAL_GEN_DIR}")
+            target_compile_definitions(finn-comp PRIVATE FINN_HAVE_FRACTIONAL_SCALE=1)
+            target_link_libraries(finn-comp PRIVATE PkgConfig::WAYLAND_SERVER)
+        endif()
+        set(FINN_GESTURES_XML "${FINN_WL_PROTOCOLS_DIR}/unstable/pointer-gestures/pointer-gestures-unstable-v1.xml")
+        if(EXISTS "${FINN_GESTURES_XML}")
+            set(FINN_GESTURES_GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+            file(MAKE_DIRECTORY "${FINN_GESTURES_GEN_DIR}")
+            add_custom_command(
+                OUTPUT "${FINN_GESTURES_GEN_DIR}/finn-pointer-gestures-v1-protocol.h"
+                       "${FINN_GESTURES_GEN_DIR}/finn-pointer-gestures-v1-protocol.c"
+                COMMAND "${WAYLAND_SCANNER_EXECUTABLE}" server-header "${FINN_GESTURES_XML}"
+                        "${FINN_GESTURES_GEN_DIR}/finn-pointer-gestures-v1-protocol.h"
+                COMMAND "${WAYLAND_SCANNER_EXECUTABLE}" private-code "${FINN_GESTURES_XML}"
+                        "${FINN_GESTURES_GEN_DIR}/finn-pointer-gestures-v1-protocol.c"
+                DEPENDS "${FINN_GESTURES_XML}"
+                COMMENT "Generating zwp_pointer_gestures_v1 protocol code")
+            target_sources(finn-comp PRIVATE
+                pointer_gestures.cpp
+                "${FINN_GESTURES_GEN_DIR}/finn-pointer-gestures-v1-protocol.c")
+            target_include_directories(finn-comp PRIVATE "${FINN_GESTURES_GEN_DIR}")
+            target_compile_definitions(finn-comp PRIVATE FINN_HAVE_POINTER_GESTURES=1)
+            target_link_libraries(finn-comp PRIVATE PkgConfig::WAYLAND_SERVER)
+        endif()
+    endif()
 endif()
 
 if(Qt6GuiPrivate_FOUND)

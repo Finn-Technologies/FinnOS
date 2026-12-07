@@ -343,6 +343,23 @@ bool FinnThemeBridge::waylandSession() const {
                                                     Qt::CaseInsensitive);
 }
 
+bool FinnThemeBridge::requestSnapLayout(const QString& windowTitle, int preset) {
+    if (!waylandSession()) return false;
+    if (preset < 0 || preset > 5) return false;
+    QString clean_title = windowTitle;
+    clean_title.replace(QLatin1Char('\t'), QLatin1Char(' '));
+    clean_title.replace(QLatin1Char('\n'), QLatin1Char(' '));
+    const QString dir = QString::fromLatin1(finn::kCompositorStateDir);
+    QDir().mkpath(dir);
+    QFile f(dir + QStringLiteral("/window-layout"));
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        return false;
+    }
+    f.write(QStringLiteral("%1\t%2\n").arg(clean_title).arg(preset).toUtf8());
+    f.close();
+    return true;
+}
+
 void FinnThemeBridge::setDark(bool dark) {
     has_dark_override_ = false;
     FinnThemeManager::instance().setDark(dark);

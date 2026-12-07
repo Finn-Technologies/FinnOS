@@ -8,6 +8,17 @@
 
 #include "common/paths.hpp"
 #include "comp/backdrop_item.hpp"
+#ifdef FINN_HAVE_FRACTIONAL_SCALE
+#include "comp/fractional_scale.hpp"
+#endif
+#ifdef FINN_HAVE_POINTER_GESTURES
+#include "comp/pointer_gestures.hpp"
+#endif
+#if defined(FINN_HAVE_FRACTIONAL_SCALE) || defined(FINN_HAVE_POINTER_GESTURES)
+#include <wayland-server-core.h>
+#include <wayland-server-protocol.h>
+#define FINN_HAVE_WAYLAND_SERVER 1
+#endif
 #include "comp/core/backdrop_crop.hpp"
 #include "comp/core/screen_zoom.hpp"
 #include "comp/cursor_item.hpp"
@@ -37,6 +48,7 @@
 #include <QTouchEvent>
 #include <QWheelEvent>
 #include <QGuiApplication>
+#include <cstdio>
 #ifdef FINN_HAVE_GUI_PRIVATE
 #include <qpa/qwindowsysteminterface.h>
 #endif
@@ -217,6 +229,7 @@ CompositorServer::CompositorServer(QObject* parent)
 
     auto& theme = finn::ui::FinnThemeManager::instance();
     ui_scale_ = std::clamp(theme.settings().scale, 0.75, 3.0);
+    workspace_.set_ui_scale(ui_scale_);
     connect(&theme, &finn::ui::FinnThemeManager::themeChanged,
             this, &CompositorServer::syncSettings);
     wallpaper_dimming_.setDuration(finn::ui::motion::theme_ms);
@@ -383,17 +396,35 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
         wayland_compositor_ = new QWaylandQuickCompositor(this);
         wayland_compositor_->setSocketName(sock_info.fileName().toUtf8());
         wayland_compositor_->setRetainedSelectionEnabled(true);
+#ifdef FINN_HAVE_FRACTIONAL_SCALE
+        fractional_scale_ =
+            std::make_unique<FractionalScaleManager>(wayland_compositor_->display());
+        fractional_scale_->setPreferredScale(ui_scale_);
+#endif
+#ifdef FINN_HAVE_POINTER_GESTURES
+        pointer_gestures_ =
+            std::make_unique<PointerGesturesManager>(wayland_compositor_->display());
+#endif
 
         xdg_shell_ = new QWaylandXdgShell(wayland_compositor_);
         xdg_decoration_ = new QWaylandXdgDecorationManagerV1();
         xdg_decoration_->setExtensionContainer(wayland_compositor_);
         xdg_decoration_->setParent(wayland_compositor_);
-        // Prefer server-side decorations so third-party Qt/SDL/Wayland apps get
-        // FinnOS's native titlebar and [maximize][minimize][close] button order.
-        // Frameless FinnSDK apps do not negotiate xdg_decoration, and GTK apps
-        // that explicitly request CSD receive FinnOS's GTK theme + button order.
-        xdg_decoration_->setPreferredMode(QWaylandXdgToplevel::ServerSideDecoration);
-        text_input_ = new QWaylandTextInputManagerV3(wayland_compositor_);
+        // Prefer client-side decorations: third-party apps keep their own
+        // native frames (with their own [minimize][maximize][close] buttons).
+        // Clients that explicitly request server-side decoration still get
+        // the FinnOS titlebar via should_use_ssd() below, and Win32 clients
+        // still get the cropped SSD wrap. Frameless FinnSDK apps do not
+        // negotiate xdg_decoration at all.
+        xdg_decoration_->setPreferredMode(QWaylandXdgToplevel::ClientSideDecoration);
+        // Deliberately do not advertise zwp_text_input_manager_v3: FinnOS
+        // has no input-method server, and with the manager present Qt
+        // routes key events through the (absent) IM for clients that
+        // enable text input (Firefox/GDK), silently dropping typed text.
+        // Without it those clients fall back to plain wl_keyboard key
+        // events, which is how Chromium/Qt clients already receive keys.
+        // (text_input_ stays null; on-screen keyboards/IME panels would
+        // need a real IM host first.)
         // Qt 6's software scene graph clips wp_viewporter destination rects instead
         // of scaling the SHM buffer; omit wp_viewporter on the software backend so
         // HiDPI clients fall back to wl_surface.set_buffer_scale, which renders cleanly.
@@ -434,16 +465,11 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                         workspace_.add_window(title.toStdString(), init_w, init_h, ssd, false);
                     if (auto* w = workspace_.find_window(wid)) {
                         w->top_crop_px = top_crop;
-                        // Third-party CSD windows that never negotiate
-                        // xdg-decoration (Firefox/GDK) get the integrated
-                        // FinnOS titlebar; FinnUI apps (finn-*) draw their
-                        // own controls and are excluded. Clients that do
-                        // negotiate CSD correct this via
-                        // decorationModeChanged (floating pill instead).
-                        if (!ssd && !toplevel->appId().isEmpty() &&
-                            !toplevel->appId().startsWith(QStringLiteral("finn-"))) {
-                            w->server_decorated = true;
-                        }
+                        // No forced FinnOS titlebar: clients that never
+                        // negotiate xdg-decoration (Firefox/GDK, FinnUI)
+                        // keep their own native frames and buttons. Only
+                        // explicit ServerSideDecoration requests and Win32
+                        // clients (should_use_ssd) get compositor chrome.
                     }
                     if (start_fullscreen) {
                         workspace_.set_fullscreen(wid, true, false);
@@ -475,8 +501,8 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                                 const int crop = is_win32_client(toplevel) ? 36 : 0;
                                 // A client that negotiates CSD via
                                 // xdg-decoration (Chromium/Electron/GTK4)
-                                // gets the floating controls pill; clients
-                                // that never negotiate (FinnUI apps) don't.
+                                // keeps its native frame and buttons; no
+                                // FinnOS chrome is floated over it.
                                 const bool csd =
                                     toplevel->decorationMode() ==
                                     QWaylandXdgToplevel::ClientSideDecoration;
@@ -487,6 +513,10 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                                         w->top_crop_px = crop;
                                         changed = true;
                                     }
+                                    // Recorded for window-state consumers;
+                                    // the scene no longer floats a FinnOS
+                                    // pill over CSD windows — native frames
+                                    // carry their own working buttons.
                                     if (csd && !w->csd_negotiated) {
                                         w->csd_negotiated = true;
                                         changed = true;
@@ -515,7 +545,17 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                                 syncKeyboardFocus();
                             }
                         });
-                        auto sync_surface_size = [this, wid, toplevel, surf]() {
+                        // QPointer guards: this lambda is connected to SURFACE
+                        // signals but dereferences the TOPLEVEL. A client that
+                        // destroys its toplevel and then commits the final
+                        // unmap frame fires these signals with the toplevel
+                        // already freed (observed SIGSEGV in fullscreen()).
+                        auto sync_surface_size = [this, wid,
+                                                  topPtr = QPointer<QWaylandXdgToplevel>(toplevel),
+                                                  surfPtr = QPointer<QWaylandSurface>(surf)]() {
+                                    QWaylandXdgToplevel* toplevel = topPtr.data();
+                                    QWaylandSurface* surf = surfPtr.data();
+                                    if (!toplevel || !surf) return;
                                     const QSize logical_sz = surf->destinationSize();
                                     const QSize buf_sz = surf->bufferSize();
                                     if (logical_sz.width() <= 0 || logical_sz.height() <= 0) return;
@@ -598,19 +638,6 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                                     if (w->server_decorated != ssd || w->top_crop_px != crop) {
                                         w->server_decorated = ssd;
                                         w->top_crop_px = crop;
-                                        changed = true;
-                                    }
-                                    // Non-FinnUI CSD windows that never
-                                    // negotiate xdg-decoration (Firefox/GDK:
-                                    // they draw only a close button) get the
-                                    // integrated FinnOS titlebar. Clients
-                                    // that do negotiate CSD correct this via
-                                    // decorationModeChanged (pill instead);
-                                    // FinnUI apps draw their own controls.
-                                    if (!ssd && !w->csd_negotiated && !w->server_decorated &&
-                                        !toplevel->appId().isEmpty() &&
-                                        !toplevel->appId().startsWith(QStringLiteral("finn-"))) {
-                                        w->server_decorated = true;
                                         changed = true;
                                     }
                                     if (changed) {
@@ -698,6 +725,7 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                     connect(toplevel, &QObject::destroyed, this, [this, wid]() {
                         if (grab_.window_id == wid) {
                             grab_ = {};
+                            clearSnapPreview();
                         }
                         toplevel_map_.remove(wid);
                         surface_thumbs_.remove(wid);
@@ -726,6 +754,7 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                         syncKeyboardFocus();
                         writeWindowStateFile();
                         scheduleBackdropRefresh();
+                        publishSnapAssist();
                     });
                     writeWindowStateFile();
                     scheduleBackdropRefresh(wid);
@@ -829,8 +858,65 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
             // while listening for wl_keyboard.enter/key only on the parent
             // xdg_toplevel wl_surface. If focus lands on a child subsurface,
             // redirect keyboard focus to its owning toplevel surface.
+            // Also mirror focus enter/leave/modifiers to any sibling wl_keyboard
+            // resources of the same client: Qt6's QWaylandKeyboard only targets
+            // one resource per client (QMultiMap::value), starving clients that
+            // bind wl_seat twice (e.g. GTK + Gecko).
             connect(seat, &QWaylandSeat::keyboardFocusChanged, this,
-                    [this, seat](QWaylandSurface* newFocus, QWaylandSurface*) {
+                    [this, seat](QWaylandSurface* newFocus, QWaylandSurface* oldFocus) {
+#ifdef FINN_HAVE_WAYLAND_SERVER
+                        auto collect_sibling_kbds = [](wl_client* client) {
+                            std::vector<wl_resource*> kbds;
+                            if (!client) return kbds;
+                            wl_client_for_each_resource(
+                                client,
+                                [](wl_resource* res, void* data) -> wl_iterator_result {
+                                    const char* cls = wl_resource_get_class(res);
+                                    if (cls && std::strcmp(cls, "wl_keyboard") == 0) {
+                                        static_cast<std::vector<wl_resource*>*>(data)->push_back(res);
+                                    }
+                                    return WL_ITERATOR_CONTINUE;
+                                },
+                                &kbds);
+                            std::sort(kbds.begin(), kbds.end(), [](wl_resource* a, wl_resource* b) {
+                                return wl_resource_get_id(a) < wl_resource_get_id(b);
+                            });
+                            // Qt6 QWaylandKeyboard already targets the most recently bound
+                            // resource (highest id); return all earlier siblings.
+                            if (!kbds.empty()) kbds.pop_back();
+                            return kbds;
+                        };
+                        if (oldFocus && oldFocus->resource()) {
+                            auto sibs = collect_sibling_kbds(wl_resource_get_client(oldFocus->resource()));
+                            if (!sibs.empty()) {
+                                const std::uint32_t serial = wayland_compositor_->nextSerial();
+                                for (wl_resource* kbd : sibs) {
+                                    wl_keyboard_send_leave(kbd, serial, oldFocus->resource());
+                                }
+                            }
+                        }
+                        if (newFocus && newFocus->resource()) {
+                            auto sibs = collect_sibling_kbds(wl_resource_get_client(newFocus->resource()));
+                            if (!sibs.empty()) {
+                                const std::uint32_t serial = wayland_compositor_->nextSerial();
+                                wl_array empty_keys;
+                                wl_array_init(&empty_keys);
+                                const Qt::KeyboardModifiers qmods = QGuiApplication::keyboardModifiers();
+                                std::uint32_t depressed = 0;
+                                if (qmods & Qt::ShiftModifier) depressed |= (1u << 0);
+                                if (qmods & Qt::ControlModifier) depressed |= (1u << 2);
+                                if (qmods & Qt::AltModifier) depressed |= (1u << 3);
+                                if (qmods & Qt::MetaModifier) depressed |= (1u << 6);
+                                for (wl_resource* kbd : sibs) {
+                                    wl_keyboard_send_modifiers(kbd, serial, depressed, 0, 0, 0);
+                                    wl_keyboard_send_enter(kbd, serial, newFocus->resource(), &empty_keys);
+                                }
+                                wl_array_release(&empty_keys);
+                            }
+                        }
+#else
+                        Q_UNUSED(oldFocus);
+#endif
                         if (!newFocus) return;
                         for (auto it = toplevel_map_.constBegin(); it != toplevel_map_.constEnd(); ++it) {
                             if (it.value() && it.value()->xdgSurface() &&
@@ -858,7 +944,16 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                             }
                         }
                         if (redirect && redirect != newFocus) {
-                            seat->setKeyboardFocus(redirect);
+                            QPointer<QWaylandSurface> safe_redirect(redirect);
+                            QMetaObject::invokeMethod(
+                                this,
+                                [this, seat, safe_redirect]() {
+                                    if (!seat || !safe_redirect) return;
+                                    if (seat->keyboardFocus() != safe_redirect.data()) {
+                                        seat->setKeyboardFocus(safe_redirect.data());
+                                    }
+                                },
+                                Qt::QueuedConnection);
                         }
                     });
         }
@@ -949,11 +1044,10 @@ void CompositorServer::setOutputSize(int width, int height) {
     // apply the user display scale directly, so setting wl_output.scale=2 at
     // >=175% would double-scale apps to 4x and break live 200%->125% switches.
     const int out_scale = 1;
-    // Match DesktopShell.qml's clamped dockScale so maximized windows kiss the
-    // docked taskbar cleanly with zero gap and zero overlap at every scale.
-    const double max_dock_scale = std::max(0.5, static_cast<double>(width - 24) / 713.0);
-    const double eff_dock_scale = std::min(ui_scale_, max_dock_scale);
-    const int docked_bar_h = std::max(28, static_cast<int>(std::lround(52.0 * eff_dock_scale)));
+    // Match DesktopShell.qml's dockedBarHeight so maximized and snapped windows
+    // kiss the docked taskbar cleanly with zero gap and zero overlap at every scale.
+    workspace_.set_ui_scale(ui_scale_);
+    const int docked_bar_h = compute_docked_bar_height(width, ui_scale_);
     OutputInfo out;
     out.id = 1;
     out.name = "primary";
@@ -977,7 +1071,6 @@ void CompositorServer::setOutputSize(int width, int height) {
                   ua.width / out_scale, ua.height / out_scale));
         const bool usable_changed = prev_usable.width != ua.width || prev_usable.height != ua.height;
         if (usable_changed || size_changed) {
-            const int ssd_h = std::max(24, static_cast<int>(std::lround(36.0 * ui_scale_)));
             for (auto it = toplevel_map_.constBegin(); it != toplevel_map_.constEnd(); ++it) {
                 const std::uint64_t wid = it.key();
                 auto* top = it.value();
@@ -1021,19 +1114,11 @@ void CompositorServer::setOutputSize(int width, int height) {
                     }
                     if (!changed) continue;
                 }
-                QList<QWaylandXdgToplevel::State> st;
-                if (w->focused) st.append(QWaylandXdgToplevel::ActivatedState);
-                if (w->maximized) st.append(QWaylandXdgToplevel::MaximizedState);
-                if (w->fullscreen) st.append(QWaylandXdgToplevel::FullscreenState);
-                const int content_h = (w->server_decorated && !w->fullscreen)
-                                          ? std::max(120, w->target_geometry.height - ssd_h)
-                                          : w->target_geometry.height;
-                top->sendConfigure(QSize(std::max(1, w->target_geometry.width / out_scale),
-                                         std::max(1, content_h / out_scale)),
-                                   st);
+                sendToplevelConfigure(wid);
             }
             ensureFrameTimerRunning();
             window_model_->syncAll();
+            writeWindowStateFile();
         }
     }
 #endif
@@ -1136,7 +1221,54 @@ void CompositorServer::pollSessionLockFiles() {
     }
 }
 
+// FinnUI apps draw their own maximize button and cannot reach this
+// process, so their hover snap-layout menu asks through a state-dir file
+// (same trust boundary as window-cmd: 0775 root:finn, written by finn).
+// Content is one line: "<window title>\t<preset>\n". The press that
+// clicked the menu tile already focused the window in the compositor's
+// press handler, so resolution prefers the focused window: focused title
+// match, then any title match, then the focused window itself.
+void CompositorServer::pollWindowLayout() {
+    const QString path =
+        QString::fromLatin1(finn::kCompositorStateDir) + QStringLiteral("/window-layout");
+    if (!QFileInfo::exists(path)) return;
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) return;
+    const QString line = QString::fromUtf8(f.readLine()).trimmed();
+    f.close();
+    QFile::remove(path);
+    if (line.isEmpty()) return;
+
+    const int tab = line.lastIndexOf(QLatin1Char('\t'));
+    QString title;
+    QString preset_text = line;
+    if (tab > 0) {
+        title = line.left(tab).trimmed();
+        preset_text = line.mid(tab + 1).trimmed();
+    }
+    bool ok = false;
+    const int preset = preset_text.toInt(&ok);
+    if (!ok) return;
+
+    const std::uint64_t focused = workspace_.focused_window_id();
+    std::uint64_t target = 0;
+    if (const auto* fw = workspace_.find_window(focused);
+        fw && !title.isEmpty() && QString::fromStdString(fw->title) == title) {
+        target = focused;
+    } else if (!title.isEmpty()) {
+        for (const auto& w : workspace_.windows()) {
+            if (QString::fromStdString(w.title) == title) {
+                target = w.id;
+                break;
+            }
+        }
+    }
+    if (target == 0) target = focused;
+    if (target != 0) applySnapLayout(static_cast<quint64>(target), preset);
+}
+
 void CompositorServer::pollWindowCommands() {
+    pollWindowLayout();
     const QString cmd_path =
         QString::fromLatin1(finn::kCompositorStateDir) + QStringLiteral("/window-cmd");
     if (!QFileInfo::exists(cmd_path)) return;
@@ -1155,6 +1287,7 @@ void CompositorServer::pollWindowCommands() {
     if (!ok || wid == 0) return;
 
     if (verb == QLatin1String("focus")) {
+        workspace_.cancel_snap_assist();
         workspace_.set_minimized(wid, false);
         workspace_.focus_window(wid);
         syncKeyboardFocus();
@@ -1184,6 +1317,7 @@ void CompositorServer::pollWindowCommands() {
     window_model_->syncWindowRoles();
     writeWindowStateFile();
     scheduleBackdropRefresh(wid);
+    publishSnapAssist();
 }
 
 void CompositorServer::pollSettingsAndIdle() {
@@ -1227,6 +1361,9 @@ void CompositorServer::syncSettings() {
     const double next_ui_scale = std::clamp(s.scale, 0.75, 3.0);
     if (std::abs(next_ui_scale - ui_scale_) > 0.01) {
         ui_scale_ = next_ui_scale;
+#ifdef FINN_HAVE_FRACTIONAL_SCALE
+        if (fractional_scale_) fractional_scale_->setPreferredScale(ui_scale_);
+#endif
         emit uiScaleChanged();
         dirty = true;
         if (output_window_) {
@@ -1311,6 +1448,10 @@ void CompositorServer::stepFrame() {
         emit cursorChanged();
     }
 
+    // Window list changes (add/remove/minimize via toplevel traffic) all
+    // animate, so this also keeps the split picker in step with them.
+    publishSnapAssist();
+
     if (!win_anim && !cursor_anim) {
         frame_timer_.stop();
         writeWindowStateFile();
@@ -1346,11 +1487,16 @@ void CompositorServer::reportWindowMoved(quint64 id, int x, int y) {
 
 void CompositorServer::focusWindow(quint64 id) {
     noteUserActivity();
+    // Explicit focus requests (dock, shell, scene click-to-focus) take the
+    // user out of the split picker; picker picks go through
+    // pickSnapAssistWindow() instead and are unaffected.
+    workspace_.cancel_snap_assist();
     workspace_.focus_window(id);
     syncKeyboardFocus();
     window_model_->syncGeometryFrames();
     writeWindowStateFile();
     scheduleBackdropRefresh();
+    publishSnapAssist();
 }
 
 void CompositorServer::syncKeyboardFocus() {
@@ -1430,11 +1576,40 @@ std::uint64_t CompositorServer::hitTestWindowAt(int x, int y) const {
         if (auto* top = toplevel_map_.value(w.id, nullptr)) {
             if (auto* xdg = top->xdgSurface()) {
                 if (auto* surf = xdg->surface()) {
-                    const int top_bar = (w.server_decorated && !w.fullscreen) ? 36 : 0;
+                    const int top_bar =
+                        (w.server_decorated && !w.fullscreen)
+                            ? std::max(0, static_cast<int>(std::lround(36.0 * ui_scale_)) -
+                                              w.top_crop_px)
+                            : 0;
                     const double local_x = static_cast<double>(x - g.x);
                     const double local_y = static_cast<double>(y - g.y - top_bar);
-                    if (local_y >= 0.0 && !surf->inputRegionContains(QPointF(local_x, local_y))) {
-                        continue;
+                    if (local_y >= 0.0) {
+                        // inputRegionContains expects surface-local
+                        // (destination) coordinates; convert from output
+                        // pixels via the window geometry rect. Without
+                        // this, scaled clients (dest != output size) fail
+                        // the hit test over their right/bottom half.
+                        double dest_x = local_x;
+                        double dest_y = local_y;
+                        const QRect geo = xdg->windowGeometry();
+                        const QSize dest = surf->destinationSize();
+                        const QSize buf = surf->bufferSize();
+                        if (geo.width() > 0 && geo.height() > 0 && dest.width() > 0 &&
+                            dest.height() > 0 && buf.width() > 0 && buf.height() > 0) {
+                            const double gx = geo.x() * double(dest.width()) / buf.width();
+                            const double gy = geo.y() * double(dest.height()) / buf.height();
+                            const double gw = geo.width() * double(dest.width()) / buf.width();
+                            const double gh = geo.height() * double(dest.height()) / buf.height();
+                            const double cw = std::max(1, g.width);
+                            const double ch = std::max(1, g.height - top_bar);
+                            if (gw > 0.0 && gh > 0.0) {
+                                dest_x = gx + local_x * (gw / cw);
+                                dest_y = gy + local_y * (gh / ch);
+                            }
+                        }
+                        if (!surf->inputRegionContains(QPointF(dest_x, dest_y))) {
+                            continue;
+                        }
                     }
                 }
             }
@@ -1478,6 +1653,70 @@ void CompositorServer::closeWindow(quint64 id) {
 #endif
     workspace_.remove_window(id);
     window_model_->syncAll();
+    publishSnapAssist();
+}
+
+void CompositorServer::publishSnapAssist() {
+    SnapAssistSignature sig;
+    sig.active = workspace_.snap_assist_active();
+    sig.anchor = static_cast<quint64>(workspace_.snap_assist_anchor_id());
+    const RectI slot = workspace_.snap_assist_slot_rect();
+    sig.x = slot.x;
+    sig.y = slot.y;
+    sig.w = slot.width;
+    sig.h = slot.height;
+    sig.index = workspace_.snap_assist_slot_index();
+    sig.count = workspace_.snap_assist_slot_count();
+    if (sig.active) {
+        sig.candidates =
+            static_cast<int>(workspace_.snap_assist_candidates().size());
+        for (const std::uint64_t placed : workspace_.snap_assist_placed_ids()) {
+            sig.placed.append(QVariant::fromValue(static_cast<quint64>(placed)));
+        }
+    }
+    snap_assist_candidate_count_ = sig.candidates;
+    if (sig == snap_assist_signature_) return;
+    snap_assist_signature_ = sig;
+    emit snapAssistChanged();
+}
+
+void CompositorServer::updateSnapPreview(SnapZone zone, std::uint64_t window_id) {
+    if (zone == snap_preview_zone_) return;
+    snap_preview_zone_ = zone;
+    snap_preview_rect_ = RectI{};
+    if (zone != SnapZone::None) {
+        const RectI ua = workspace_.primary_output().usable_area;
+        if (zone == SnapZone::Maximize) {
+            snap_preview_rect_ = ua;
+        } else if (const auto* w = workspace_.find_window(window_id)) {
+            snap_preview_rect_ = snap_rect_for(ua, snap_edge_for_zone(zone),
+                                               w->min_width, w->min_height);
+        }
+    }
+    emit snapPreviewChanged();
+}
+
+void CompositorServer::clearSnapPreview() {
+    if (snap_preview_zone_ == SnapZone::None) return;
+    snap_preview_zone_ = SnapZone::None;
+    snap_preview_rect_ = RectI{};
+    emit snapPreviewChanged();
+}
+
+void CompositorServer::applySnapZone(std::uint64_t window_id, SnapZone zone) {
+    if (zone == SnapZone::Maximize) {
+        workspace_.set_maximized(window_id, true);
+    } else {
+        workspace_.begin_snap_assist(window_id, snap_preset_for_zone(zone),
+                                     snap_edge_for_zone(zone));
+    }
+    clearSnapPreview();
+    sendToplevelConfigure(window_id);
+    ensureFrameTimerRunning();
+    window_model_->syncGeometryFrames();
+    writeWindowStateFile();
+    scheduleBackdropRefresh(window_id);
+    publishSnapAssist();
 }
 
 void CompositorServer::sendToplevelConfigure(std::uint64_t wid, bool resizing) {
@@ -1569,9 +1808,15 @@ void CompositorServer::updateResizeHoverCursor(double px, double py) {
         const int z = w.z_index(static_cast<int>(i) + (w.focused ? 500 : 0));
         if (z > best_z) {
             best_z = z;
-            hit_edges = (w.maximized || !w.server_decorated)
-                            ? static_cast<std::uint8_t>(ResizeEdgeNone)
-                            : hit_test_window_edges(g, ix, iy);
+            if (w.maximized) {
+                hit_edges = ResizeEdgeNone;
+            } else {
+                // Allow edge/corner resize on both SSD and CSD windows; CSD
+                // windows use a tighter grab band so inner controls stay clickable.
+                const int edge_px = w.server_decorated ? 12 : 6;
+                const int corner_px = w.server_decorated ? 20 : 12;
+                hit_edges = hit_test_window_edges(g, ix, iy, edge_px, corner_px);
+            }
         }
     }
     if (hit_edges != ResizeEdgeNone) {
@@ -1587,6 +1832,13 @@ void CompositorServer::startWindowMove(quint64 id) {
     noteUserActivity();
     auto* w = workspace_.find_window(id);
     if (!w) return;
+    // Grabbing a titlebar to rearrange by hand ends any open split
+    // picker: the user has taken over the layout themselves.
+    if (workspace_.snap_assist_active()) {
+        workspace_.cancel_snap_assist();
+        publishSnapAssist();
+    }
+    clearSnapPreview();
     workspace_.focus_window(id);
     grab_ = {};
     grab_.mode = GrabMode::Move;
@@ -1609,6 +1861,10 @@ void CompositorServer::startWindowResize(quint64 id, int edges) {
     if (mask == ResizeEdgeNone) return;
     auto* w = workspace_.find_window(id);
     if (!w || w->maximized || w->fullscreen) return;
+    if (workspace_.snap_assist_active()) {
+        workspace_.cancel_snap_assist();
+        publishSnapAssist();
+    }
     workspace_.focus_window(id);
     grab_ = {};
     grab_.mode = GrabMode::Resize;
@@ -1630,12 +1886,14 @@ void CompositorServer::toggleMaximize(quint64 id) {
     window_model_->syncGeometryFrames();
     writeWindowStateFile();
     scheduleBackdropRefresh(id);
+    publishSnapAssist();
 }
 
 void CompositorServer::minimizeWindow(quint64 id) {
     noteUserActivity();
     if (grab_.window_id == id) {
         grab_ = {};
+        clearSnapPreview();
     }
     pollDockTargets();
     captureWindowPreviewNow(id);
@@ -1644,20 +1902,63 @@ void CompositorServer::minimizeWindow(quint64 id) {
     window_model_->syncGeometryFrames();
     writeWindowStateFile();
     scheduleBackdropRefresh(id);
+    publishSnapAssist();
 }
 
 void CompositorServer::snapWindowLeft(quint64 id) {
     noteUserActivity();
-    workspace_.snap_window(id, SnapEdge::Left);
+    workspace_.begin_snap_assist(id, SnapLayoutPreset::HalvesLeft);
+    sendToplevelConfigure(id);
     if (!frame_timer_.isActive()) { frame_clock_.restart(); frame_timer_.start(); }
     window_model_->syncGeometryFrames();
+    writeWindowStateFile();
+    scheduleBackdropRefresh(id);
+    publishSnapAssist();
 }
 
 void CompositorServer::snapWindowRight(quint64 id) {
     noteUserActivity();
-    workspace_.snap_window(id, SnapEdge::Right);
+    workspace_.begin_snap_assist(id, SnapLayoutPreset::HalvesRight);
+    sendToplevelConfigure(id);
     if (!frame_timer_.isActive()) { frame_clock_.restart(); frame_timer_.start(); }
     window_model_->syncGeometryFrames();
+    writeWindowStateFile();
+    scheduleBackdropRefresh(id);
+    publishSnapAssist();
+}
+
+void CompositorServer::applySnapLayout(quint64 id, int preset) {
+    noteUserActivity();
+    if (preset < static_cast<int>(SnapLayoutPreset::HalvesLeft) ||
+        preset > static_cast<int>(SnapLayoutPreset::Quarters)) {
+        return;
+    }
+    if (!workspace_.find_window(id)) return;
+    workspace_.begin_snap_assist(id, static_cast<SnapLayoutPreset>(preset));
+    sendToplevelConfigure(id);
+    ensureFrameTimerRunning();
+    window_model_->syncGeometryFrames();
+    writeWindowStateFile();
+    scheduleBackdropRefresh(id);
+    publishSnapAssist();
+}
+
+void CompositorServer::pickSnapAssistWindow(quint64 id) {
+    noteUserActivity();
+    if (!workspace_.snap_assist_pick(id)) return;
+    sendToplevelConfigure(id);
+    syncKeyboardFocus();
+    ensureFrameTimerRunning();
+    window_model_->syncGeometryFrames();
+    writeWindowStateFile();
+    scheduleBackdropRefresh(id);
+    publishSnapAssist();
+}
+
+void CompositorServer::cancelSnapAssist() {
+    if (!workspace_.snap_assist_active()) return;
+    workspace_.cancel_snap_assist();
+    publishSnapAssist();
 }
 
 void CompositorServer::toggleOverview() {
@@ -1666,6 +1967,7 @@ void CompositorServer::toggleOverview() {
     if (!frame_timer_.isActive()) { frame_clock_.restart(); frame_timer_.start(); }
     window_model_->syncGeometryFrames();
     emit stateChanged();
+    publishSnapAssist();
 }
 
 void CompositorServer::switchDesktop(int index) {
@@ -1674,6 +1976,7 @@ void CompositorServer::switchDesktop(int index) {
     if (!frame_timer_.isActive()) { frame_clock_.restart(); frame_timer_.start(); }
     window_model_->syncGeometryFrames();
     emit stateChanged();
+    publishSnapAssist();
 }
 
 void CompositorServer::handleShortcutKey(quint32 modifiers, quint32 keysym) {
@@ -1699,6 +2002,93 @@ void CompositorServer::dispatchTrackpadPinch(int fingers, double scale) {
     const ShortcutAction act =
         input_router_.recognize_trackpad_pinch(fingers, scale, session_locked_);
     executeShortcutAction(act);
+}
+
+void CompositorServer::forwardClientPinch(int phase, int fingers,
+                                          double dx, double dy,
+                                          double scale, double rotation,
+                                          bool cancelled) {
+    noteUserActivity();
+    if (session_locked_ || workspace_.overview_active() || fingers != 2) return;
+#ifdef FINN_HAVE_QT_WAYLAND_COMPOSITOR
+    if (!wayland_compositor_) return;
+    auto* seat = wayland_compositor_->defaultSeat();
+    if (!seat) return;
+
+    const QPointF pos = desktopPoint(QPointF(cursor_x_, cursor_y_));
+    std::uint64_t wid =
+        hitTestWindowAt(static_cast<int>(std::lround(pos.x())),
+                        static_cast<int>(std::lround(pos.y())));
+    if (wid == 0) wid = workspace_.focused_window_id();
+    QWaylandSurface* target_surf = nullptr;
+    if (auto* top = toplevel_map_.value(wid, nullptr)) {
+        if (auto* xdg = top->xdgSurface()) target_surf = xdg->surface();
+    }
+    if (!target_surf) return;
+
+    // Ensure the target surface has pointer focus (and a valid focusResource
+    // via sendMouseMoveEvent) so browsers/editors receive pinch or Ctrl+wheel.
+    if (auto* view = target_surf->primaryView()) {
+        if (!seat->mouseFocus() || !seat->mouseFocus()->surface() ||
+            seat->mouseFocus()->surface()->client() != target_surf->client()) {
+            const auto* w = workspace_.find_window(wid);
+            const QPointF local = w ? QPointF(pos.x() - w->target_geometry.x,
+                                              pos.y() - w->target_geometry.y)
+                                    : QPointF(0, 0);
+            seat->sendMouseMoveEvent(view, local, pos);
+        }
+    }
+
+#ifdef FINN_HAVE_POINTER_GESTURES
+    if (pointer_gestures_ && target_surf->resource() &&
+        pointer_gestures_->hasPinchListener(target_surf->resource())) {
+        const std::uint32_t now_ms = wayland_compositor_->currentTimeMsecs();
+        if (phase == 0) {
+            pointer_gestures_->sendPinchBegin(
+                target_surf->resource(), wayland_compositor_->nextSerial(),
+                now_ms, static_cast<std::uint32_t>(fingers));
+        } else if (phase == 1) {
+            pointer_gestures_->sendPinchUpdate(
+                target_surf->resource(), now_ms, dx, dy, scale, rotation);
+        } else {
+            pointer_gestures_->sendPinchEnd(
+                target_surf->resource(), wayland_compositor_->nextSerial(),
+                now_ms, cancelled);
+        }
+        return;
+    }
+#endif
+
+    // Fallback for clients that do not bind zwp_pointer_gestures_v1: convert
+    // cumulative log-scale changes into Ctrl+wheel zoom detents.
+    if (phase == 0) {
+        pinch_zoom_accum_ = 0.0;
+        pinch_last_scale_ = 1.0;
+    } else if (phase == 1 && scale > 0.01 && pinch_last_scale_ > 0.01) {
+        pinch_zoom_accum_ += std::log(scale / pinch_last_scale_);
+        pinch_last_scale_ = scale;
+        constexpr double kStep = 0.08;
+        const int detents = static_cast<int>(pinch_zoom_accum_ / kStep);
+        if (detents != 0) {
+            pinch_zoom_accum_ -= detents * kStep;
+            // Linux evdev KEY_LEFTCTRL = 29; Wayland keycodes are evdev codes.
+            constexpr uint kEvdevLeftCtrl = 29;
+            seat->sendKeyPressEvent(kEvdevLeftCtrl);
+            seat->sendMouseWheelEvent(Qt::Vertical, detents * 120);
+            seat->sendKeyReleaseEvent(kEvdevLeftCtrl);
+        }
+    } else if (phase == 2) {
+        pinch_zoom_accum_ = 0.0;
+        pinch_last_scale_ = 1.0;
+    }
+#else
+    Q_UNUSED(phase);
+    Q_UNUSED(dx);
+    Q_UNUSED(dy);
+    Q_UNUSED(scale);
+    Q_UNUSED(rotation);
+    Q_UNUSED(cancelled);
+#endif
 }
 
 void CompositorServer::writeShellActionFile(const QString& action) {
@@ -1779,6 +2169,7 @@ void CompositorServer::executeShortcutAction(ShortcutAction act) {
         default:
             break;
     }
+    publishSnapAssist();
 }
 
 double CompositorServer::screenZoom() const {
@@ -1838,6 +2229,133 @@ bool CompositorServer::handleScreenZoomKey(QEvent* event) {
 bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
     if (watched == output_window_ && event) {
         if (handleScreenZoomKey(event)) return true;
+        if (event->type() == QEvent::KeyPress && workspace_.snap_assist_active()) {
+            auto* ke = static_cast<QKeyEvent*>(event);
+            if (ke->key() == Qt::Key_Escape && !ke->isAutoRepeat()) {
+                cancelSnapAssist();
+                return true;
+            }
+        }
+#ifdef FINN_HAVE_QT_WAYLAND_COMPOSITOR
+        // Forward keyboard events directly at seat level rather than relying
+        // on Qt Quick activeFocusItem: clients that render in a child
+        // wl_subsurface (such as Firefox) otherwise have activeFocus on the
+        // subsurface item while wl_keyboard focus is on the parent toplevel,
+        // causing WaylandQuickItem::keyPressEvent to drop every keystroke.
+        if (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) {
+            noteUserActivity();
+            if (wayland_compositor_) {
+                if (auto* seat = wayland_compositor_->defaultSeat()) {
+                    if (!seat->keyboardFocus()) {
+                        syncKeyboardFocus();
+                    }
+                    if (seat->keyboardFocus()) {
+                        auto* ke = static_cast<QKeyEvent*>(event);
+                        seat->sendFullKeyEvent(ke);
+#ifdef FINN_HAVE_WAYLAND_SERVER
+                        // Mirror key/modifier events to any sibling wl_keyboard
+                        // resources for clients that bind wl_seat multiple times
+                        // (Qt6 QWaylandKeyboard only delivers to one resource).
+                        if (wl_resource* surf_res = seat->keyboardFocus()->resource()) {
+                            wl_client* client = wl_resource_get_client(surf_res);
+                            std::vector<wl_resource*> kbds;
+                            if (client) {
+                                wl_client_for_each_resource(
+                                    client,
+                                    [](wl_resource* res, void* data) -> wl_iterator_result {
+                                        const char* cls = wl_resource_get_class(res);
+                                        if (cls && std::strcmp(cls, "wl_keyboard") == 0) {
+                                            static_cast<std::vector<wl_resource*>*>(data)->push_back(res);
+                                        }
+                                        return WL_ITERATOR_CONTINUE;
+                                    },
+                                    &kbds);
+                            }
+                            if (kbds.size() > 1) {
+                                std::sort(kbds.begin(), kbds.end(), [](wl_resource* a, wl_resource* b) {
+                                    return wl_resource_get_id(a) < wl_resource_get_id(b);
+                                });
+                                kbds.pop_back();  // already sent by QWaylandKeyboard
+                                const std::uint32_t raw_sc = ke->nativeScanCode();
+                                // Qt's nativeScanCode() carries the +8 XKB offset on Linux
+                                // (matching QWaylandKeyboardPrivate::toWaylandKey).
+                                const std::uint32_t evdev_key =
+                                    (raw_sc >= 8) ? (raw_sc - 8) : raw_sc;
+                                const std::uint32_t state =
+                                    (event->type() == QEvent::KeyPress)
+                                        ? WL_KEYBOARD_KEY_STATE_PRESSED
+                                        : WL_KEYBOARD_KEY_STATE_RELEASED;
+                                const std::uint32_t serial = wayland_compositor_->nextSerial();
+                                const std::uint32_t time_ms = wayland_compositor_->currentTimeMsecs();
+                                const Qt::KeyboardModifiers qmods = ke->modifiers();
+                                std::uint32_t depressed = 0;
+                                if (qmods & Qt::ShiftModifier) depressed |= (1u << 0);
+                                if (qmods & Qt::ControlModifier) depressed |= (1u << 2);
+                                if (qmods & Qt::AltModifier) depressed |= (1u << 3);
+                                if (qmods & Qt::MetaModifier) depressed |= (1u << 6);
+                                for (wl_resource* kbd : kbds) {
+                                    if (!ke->isAutoRepeat()) {
+                                        wl_keyboard_send_key(kbd, serial, time_ms, evdev_key, state);
+                                    }
+                                    wl_keyboard_send_modifiers(kbd, serial, depressed, 0, 0, 0);
+                                }
+                            }
+                        }
+#endif
+                        return true;
+                    }
+                }
+            }
+        }
+        // Forward wheel / two-finger scroll directly at seat level using our
+        // input-region-aware hit test. The fullscreen finn-shell overlay sits
+        // above all app windows (z=5000), so QML wheel delivery always lands
+        // on the shell's WaylandQuickItem and gets dropped outside panels.
+        if (event->type() == QEvent::Wheel) {
+            noteUserActivity();
+            auto* we = static_cast<QWheelEvent*>(event);
+            const QPointF pos = desktopPoint(we->position());
+            const int ix = static_cast<int>(std::lround(pos.x()));
+            const int iy = static_cast<int>(std::lround(pos.y()));
+            const std::uint64_t hit_wid = hitTestWindowAt(ix, iy);
+            if (hit_wid != 0 && wayland_compositor_) {
+                if (auto* seat = wayland_compositor_->defaultSeat()) {
+                    if (auto* top = toplevel_map_.value(hit_wid, nullptr)) {
+                        if (auto* xdg = top->xdgSurface()) {
+                            if (auto* surf = xdg->surface()) {
+                                if (auto* view = surf->primaryView()) {
+                                    if (!seat->mouseFocus() || !seat->mouseFocus()->surface() ||
+                                        seat->mouseFocus()->surface()->client() != surf->client()) {
+                                        const auto* w = workspace_.find_window(hit_wid);
+                                        const int top_bar =
+                                            (w && w->server_decorated && !w->fullscreen)
+                                                ? std::max(0, static_cast<int>(std::lround(36.0 * ui_scale_)) -
+                                                                  w->top_crop_px)
+                                                : 0;
+                                        const QPointF local =
+                                            w ? QPointF(pos.x() - w->target_geometry.x,
+                                                        std::max(0.0, pos.y() - w->target_geometry.y - top_bar))
+                                              : QPointF(0, 0);
+                                        seat->sendMouseMoveEvent(view, local, pos);
+                                    }
+                                }
+                                int dy = we->angleDelta().y();
+                                int dx = we->angleDelta().x();
+                                if (dy == 0 && dx == 0) {
+                                    dy = we->pixelDelta().y() * 8;
+                                    dx = we->pixelDelta().x() * 8;
+                                }
+                                if (dy != 0) seat->sendMouseWheelEvent(Qt::Vertical, dy);
+                                if (dx != 0) seat->sendMouseWheelEvent(Qt::Horizontal, dx);
+                                we->accept();
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+#endif
         if (event->type() == QEvent::Resize && screen_zoom_level_ != 0) emit screenZoomChanged();
         if (event->type() == QEvent::MouseMove ||
             event->type() == QEvent::MouseButtonPress ||
@@ -1887,6 +2405,17 @@ bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
                         const int nx = grab_.start_geometry.x + static_cast<int>(std::lround(dx));
                         const int ny = std::max(0, grab_.start_geometry.y + static_cast<int>(std::lround(dy)));
                         workspace_.move_window(grab_.window_id, nx, ny, false);
+                        // Edge/corner snap preview: the zone (and therefore
+                        // the ghost rectangle) only changes a few times per
+                        // drag, so this costs one zone test per motion
+                        // event and one repaint per zone change.
+                        if (!session_locked_ && !workspace_.overview_active()) {
+                            const RectI ua = workspace_.primary_output().usable_area;
+                            updateSnapPreview(
+                                snap_zone_at(ua, static_cast<int>(std::lround(pos.x())),
+                                             static_cast<int>(std::lround(pos.y()))),
+                                grab_.window_id);
+                        }
                         window_model_->syncGeometryFrames();
                         if (!window_state_flush_timer_.isActive()) {
                             window_state_flush_timer_.start();
@@ -1973,9 +2502,25 @@ bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
                     const GrabMode finished_mode = grab_.mode;
                     const std::uint64_t finished_wid = grab_.window_id;
                     const bool did_move = grab_.moved;
+                    const SnapZone release_zone =
+                        (finished_mode == GrabMode::Move && did_move) ? snap_preview_zone_
+                                                                      : SnapZone::None;
+                    const double release_dx = pos.x() - grab_.start_pointer.x();
+                    const double release_dy = pos.y() - grab_.start_pointer.y();
                     grab_ = {};
                     if (finished_mode == GrabMode::Resize) {
                         sendToplevelConfigure(finished_wid, false);
+                    }
+                    clearSnapPreview();
+                    // Dropping on a previewed zone snaps (and, for halves
+                    // and corners, opens the split picker for the rest).
+                    // The travel guard keeps a plain titlebar click that
+                    // happens to rest on an edge from snapping.
+                    if (release_zone != SnapZone::None &&
+                        std::hypot(release_dx, release_dy) >= 4.0) {
+                        applySnapZone(finished_wid, release_zone);
+                        updateResizeHoverCursor(pos.x(), pos.y());
+                        return true;
                     }
                     if (did_move) {
                         writeWindowStateFile();
@@ -2001,6 +2546,49 @@ bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
                 !session_locked_ && !workspace_.overview_active()) {
                 const int ix = static_cast<int>(std::lround(pos.x()));
                 const int iy = static_cast<int>(std::lround(pos.y()));
+                // Check edge/corner resize border first (including the 2px
+                // outer halo where updateResizeHoverCursor already shows a
+                // resize arrow) for both SSD and CSD windows.
+                if (me->button() == Qt::LeftButton) {
+                    std::uint64_t border_wid = 0;
+                    std::uint8_t border_edges = ResizeEdgeNone;
+                    int best_bz = std::numeric_limits<int>::min();
+                    const auto& wins = workspace_.windows();
+                    const int cur_desktop = workspace_.current_desktop();
+                    for (std::size_t i = 0; i < wins.size(); ++i) {
+                        const auto& w = wins[i];
+                        if (!w.mapped || w.minimized || w.fullscreen) continue;
+                        if (w.desktop_index >= 0 && w.desktop_index != cur_desktop) continue;
+                        const RectI& g = w.target_geometry;
+                        if (ix < g.x - 2 || ix >= g.x + g.width + 2 ||
+                            iy < g.y - 2 || iy >= g.y + g.height + 2) {
+                            continue;
+                        }
+                        const int z = w.z_index(static_cast<int>(i) + (w.focused ? 500 : 0));
+                        if (z > best_bz) {
+                            best_bz = z;
+                            border_wid = w.id;
+                            if (w.maximized) {
+                                border_edges = ResizeEdgeNone;
+                            } else {
+                                const int edge_px = w.server_decorated ? 12 : 6;
+                                const int corner_px = w.server_decorated ? 20 : 12;
+                                border_edges = hit_test_window_edges(g, ix, iy, edge_px, corner_px);
+                            }
+                        }
+                    }
+                    if (border_wid != 0 && border_edges != ResizeEdgeNone) {
+                        if (border_wid != workspace_.focused_window_id()) {
+                            workspace_.focus_window(border_wid);
+                            window_model_->syncGeometryFrames();
+                            writeWindowStateFile();
+                            scheduleBackdropRefresh();
+                        }
+                        syncKeyboardFocus();
+                        startWindowResize(border_wid, border_edges);
+                        return true;
+                    }
+                }
                 const std::uint64_t hit_wid = hitTestWindowAt(ix, iy);
                 if (hit_wid != 0) {
                     if (hit_wid != workspace_.focused_window_id()) {
@@ -2010,17 +2598,6 @@ bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
                         scheduleBackdropRefresh();
                     }
                     syncKeyboardFocus();
-                    // Allow edge/corner resize on SSD windows directly from the compositor.
-                    if (me->button() == Qt::LeftButton) {
-                        if (const auto* w = workspace_.find_window(hit_wid);
-                            w && w->server_decorated && !w->maximized && !w->fullscreen) {
-                            const std::uint8_t edges = hit_test_window_edges(w->target_geometry, ix, iy);
-                            if (edges != ResizeEdgeNone) {
-                                startWindowResize(hit_wid, edges);
-                                return true;
-                            }
-                        }
-                    }
                 } else if (me->button() == Qt::RightButton) {
                     writeShellActionFile(QStringLiteral("context-menu\t%1\t%2").arg(ix).arg(iy));
                 }
@@ -2044,7 +2621,7 @@ bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
             auto* ng = static_cast<QNativeGestureEvent*>(event);
             switch (ng->gestureType()) {
                 case Qt::BeginNativeGesture:
-                    gesture_fingers_ = std::max(3, ng->fingerCount());
+                    gesture_fingers_ = ng->fingerCount() > 0 ? ng->fingerCount() : 2;
                     gesture_dx_ = 0.0;
                     gesture_dy_ = 0.0;
                     gesture_scale_ = 1.0;
@@ -2055,8 +2632,14 @@ bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
                     gesture_dy_ += ng->delta().y();
                     break;
                 case Qt::ZoomNativeGesture:
+                    if (!gesture_pinch_active_ && gesture_fingers_ == 2) {
+                        forwardClientPinch(0, 2, 0.0, 0.0, 1.0, 0.0, false);
+                    }
                     gesture_pinch_active_ = true;
                     gesture_scale_ *= (1.0 + ng->value());
+                    if (gesture_fingers_ == 2) {
+                        forwardClientPinch(1, 2, 0.0, 0.0, gesture_scale_, 0.0, false);
+                    }
                     break;
                 case Qt::SwipeNativeGesture: {
                     const double deg = ng->value();
@@ -2068,7 +2651,11 @@ bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
                 }
                 case Qt::EndNativeGesture:
                     if (gesture_pinch_active_) {
-                        dispatchTrackpadPinch(gesture_fingers_, gesture_scale_);
+                        if (gesture_fingers_ == 2) {
+                            forwardClientPinch(2, 2, 0.0, 0.0, gesture_scale_, 0.0, false);
+                        } else {
+                            dispatchTrackpadPinch(gesture_fingers_, gesture_scale_);
+                        }
                     } else if (std::abs(gesture_dx_) > 1.0 || std::abs(gesture_dy_) > 1.0) {
                         dispatchTrackpadSwipe(gesture_fingers_, gesture_dx_, gesture_dy_);
                     }
@@ -2448,17 +3035,21 @@ void CompositorServer::handleLibinputEvents() {
                         scroll_accum_x_ -= steps_x;
                     }
                     if (steps_x != 0 || steps_y != 0) {
+                        // libinput reports positive vertical axis values for
+                        // scroll-down, while Qt QWheelEvent angleDelta().y()
+                        // is negative for scroll-down and positive for up.
+                        const QPoint angle_delta(-steps_x * 120, -steps_y * 120);
                         const QPointF global = output_window_->position() + at;
 #ifdef FINN_HAVE_GUI_PRIVATE
 #if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
                         QWindowSystemInterface::handleWheelEvent(
                             output_window_, at, global, QPoint(),
-                            QPoint(steps_x * 120, steps_y * 120),
+                            angle_delta,
                             QGuiApplication::queryKeyboardModifiers());
 #else
                         QWindowSystemInterface::handleWheelEvent(
                             output_window_, at, global,
-                            QPoint(steps_x * 120, steps_y * 120), QPoint(),
+                            angle_delta, QPoint(),
                             QGuiApplication::queryKeyboardModifiers(),
                             Qt::Vertical);
 #endif
@@ -2466,7 +3057,7 @@ void CompositorServer::handleLibinputEvents() {
                         QCoreApplication::postEvent(
                             output_window_,
                             new QWheelEvent(at, global, QPoint(),
-                                            QPoint(steps_x * 120, steps_y * 120),
+                                            angle_delta,
                                             libinput_buttons_,
                                             QGuiApplication::queryKeyboardModifiers(),
                                             Qt::NoScrollPhase, false));
@@ -2495,12 +3086,27 @@ void CompositorServer::handleLibinputEvents() {
             auto* g = libinput_event_get_gesture_event(ev);
             gesture_fingers_ = libinput_event_gesture_get_finger_count(g);
             gesture_scale_ = 1.0;
+            if (gesture_fingers_ == 2) {
+                forwardClientPinch(0, 2, 0.0, 0.0, 1.0, 0.0, false);
+            }
         } else if (type == LIBINPUT_EVENT_GESTURE_PINCH_UPDATE) {
             auto* g = libinput_event_get_gesture_event(ev);
             gesture_scale_ = libinput_event_gesture_get_scale(g);
+            if (gesture_fingers_ == 2) {
+                forwardClientPinch(
+                    1, 2,
+                    libinput_event_gesture_get_dx(g),
+                    libinput_event_gesture_get_dy(g),
+                    gesture_scale_,
+                    libinput_event_gesture_get_angle_delta(g),
+                    false);
+            }
         } else if (type == LIBINPUT_EVENT_GESTURE_PINCH_END) {
             auto* g = libinput_event_get_gesture_event(ev);
-            if (!libinput_event_gesture_get_cancelled(g)) {
+            const bool cancelled = libinput_event_gesture_get_cancelled(g) != 0;
+            if (gesture_fingers_ == 2) {
+                forwardClientPinch(2, 2, 0.0, 0.0, gesture_scale_, 0.0, cancelled);
+            } else if (!cancelled) {
                 dispatchTrackpadPinch(gesture_fingers_, gesture_scale_);
             }
             gesture_fingers_ = 0;

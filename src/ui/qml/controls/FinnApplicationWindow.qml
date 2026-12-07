@@ -312,6 +312,13 @@ Window {
                 z: 20
                 maximized: root.visibility === Window.Maximized || root.visibility === Window.FullScreen
                 onMinimizeRequested: root.showMinimized()
+                onSnapLayoutRequested: function(preset) {
+                    // The click that chose the tile already focused this
+                    // window in the compositor; ask it to snap us (and to
+                    // offer the remaining sides for split screen).
+                    root.requestActivate()
+                    FinnTheme.requestSnapLayout(root.title.length > 0 ? root.title : root.appTitle, preset)
+                }
                 onMaximizeRequested: {
                     if (root.visibility === Window.Maximized || root.visibility === Window.FullScreen) {
                         root.showNormal()

@@ -297,14 +297,13 @@ double effective_display_scale(const finn::sys::SettingsData& s) {
     return scale;
 }
 
-// Chromium-family apps (Brave/Chrome/Chromium/Edge/Vivaldi) draw their own
-// frame by default and, on Wayland, hide the maximize/minimize buttons in
-// it. Setting browser.custom_chrome_frame=false makes them use system
-// decorations instead, so finn-comp's integrated titlebar (with the full
-// [maximize][minimize][close] pill) applies. Merge that one key into every
+// Chromium-family apps (Brave/Chrome/Chromium/Edge/Vivaldi) keep their own
+// native frame (browser.custom_chrome_frame=true): their tab strip draws
+// the real [minimize][maximize][close] buttons, and finn-comp must not
+// replace them with a FinnOS titlebar. Merge that one key into every
 // existing Chromium-family profile Preferences file (native + Flatpak),
 // preserving all other preferences. Atomic via temp file + rename.
-void ensure_chromium_system_titlebar(const fs::path& home) {
+void ensure_chromium_native_frame(const fs::path& home) {
     const auto merge_one = [](const fs::path& prefs) {
         std::error_code ec;
         if (!fs::is_regular_file(prefs, ec)) return;
@@ -320,19 +319,19 @@ void ensure_chromium_system_titlebar(const fs::path& home) {
             if (colon == std::string::npos) return;
             const std::size_t v = contents.find_first_not_of(" \t\r\n", colon + 1);
             if (v == std::string::npos) return;
-            if (contents.compare(v, 5, "false") == 0) return;
-            if (contents.compare(v, 4, "true") != 0) return;
-            contents.replace(v, 4, "false");
+            if (contents.compare(v, 4, "true") == 0) return;
+            if (contents.compare(v, 5, "false") != 0) return;
+            contents.replace(v, 5, "true");
         } else {
             const std::string browser_key = "\"browser\"";
             const std::size_t bpos = contents.find(browser_key);
             if (bpos != std::string::npos) {
                 const std::size_t brace = contents.find('{', bpos + browser_key.size());
                 if (brace == std::string::npos) return;
-                contents.insert(brace + 1, "\"custom_chrome_frame\":false,");
+                contents.insert(brace + 1, "\"custom_chrome_frame\":true,");
             } else {
                 if (contents.empty() || contents[0] != '{') return;
-                contents.insert(1, "\"browser\":{\"custom_chrome_frame\":false},");
+                contents.insert(1, "\"browser\":{\"custom_chrome_frame\":true},");
             }
         }
         const fs::path tmp = prefs.string() + ".tmp-finn";
@@ -379,6 +378,49 @@ void ensure_chromium_system_titlebar(const fs::path& home) {
     }
 }
 
+// Chromium-family (Brave/Electron) and GDK clients take their native
+// frame's button layout from org.gnome.desktop.wm.preferences/button-layout
+// via GSettings/dconf. With no value written there they draw only the
+// close button in their own frames. Write it once per broker process;
+// dconf persists it and sandboxed apps read it through the session bus.
+void ensure_button_layout() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+
+    std::string bus;
+    if (const char* b = std::getenv("DBUS_SESSION_BUS_ADDRESS")) bus = b;
+    std::string runtime;
+    if (const char* r = std::getenv("XDG_RUNTIME_DIR")) runtime = r;
+    if (bus.empty() && !runtime.empty()) bus = "unix:path=" + runtime + "/bus";
+    if (bus.empty()) return;
+
+    std::vector<std::string> env_strings;
+    for (char** ep = environ; ep && *ep; ++ep) {
+        std::string entry(*ep);
+        if (entry.rfind("DBUS_SESSION_BUS_ADDRESS=", 0) == 0 ||
+            entry.rfind("XDG_RUNTIME_DIR=", 0) == 0) {
+            continue;
+        }
+        env_strings.push_back(entry);
+    }
+    env_strings.push_back("DBUS_SESSION_BUS_ADDRESS=" + bus);
+    if (!runtime.empty()) env_strings.push_back("XDG_RUNTIME_DIR=" + runtime);
+    std::vector<char*> envp;
+    envp.reserve(env_strings.size() + 1);
+    for (auto& s : env_strings) envp.push_back(s.data());
+    envp.push_back(nullptr);
+
+    char arg0[] = "dconf";
+    char arg1[] = "write";
+    char arg2[] = "/org/gnome/desktop/wm/preferences/button-layout";
+    char arg3[] = "':maximize,minimize,close'";
+    char* argv[] = {arg0, arg1, arg2, arg3, nullptr};
+    pid_t pid = 0;
+    // Reaped by the broker main loop's waitpid(-1) sweep.
+    (void)::posix_spawnp(&pid, "dconf", nullptr, nullptr, argv, envp.data());
+}
+
 void sync_gtk_theme_config(bool dark, double scale) {
     const char* home = std::getenv("HOME");
     if (!home || !*home) return;
@@ -386,8 +428,9 @@ void sync_gtk_theme_config(bool dark, double scale) {
     // On Wayland, GTK3/GTK4/Firefox scale via GDK_DPI_SCALE & gtk-xft-dpi.
     const int xft_dpi = static_cast<int>(std::lround(96.0 * 1024.0 * scale));
 
-    // Chromium-family apps use the integrated FinnOS titlebar (see helper).
-    ensure_chromium_system_titlebar(home);
+    // Chromium-family apps keep their native frame (see helper).
+    ensure_chromium_native_frame(home);
+    ensure_button_layout();
 
     // Everything written below depends only on (dark, scale, HOME). Rewriting
     // ~10 config files plus two CSS copies on every launch wasted milliseconds
@@ -743,21 +786,18 @@ void sync_gtk_theme_config(bool dark, double scale) {
 
     // Chromium / Google Chrome / Electron Wayland flags:
     // Ensures com.google.Chrome (which defaults to X11 and fails without Xwayland)
-    // and Chromium/Electron apps launch natively on Wayland at the system
-    // scale. finn-comp keeps wl_output.scale=1 (Qt/GTK scale via env vars),
-    // so Chromium needs an explicit device scale factor; the system-titlebar
-    // preference merged above gives it the integrated FinnOS titlebar.
+    // and Chromium/Electron apps launch natively on Wayland. Deliberately no
+    // --force-device-scale-factor: finn-comp advertises wl_output.scale=1, and
+    // forcing a different device scale makes Chromium lay its frame out at
+    // the forced scale into a buffer sized for the output scale, cropping
+    // the right/bottom of the window inside its own buffer. Chromium follows
+    // the advertised output scale like every other Wayland client.
     {
-        char scale_buf[32];
-        std::snprintf(scale_buf, sizeof(scale_buf), "%.4g", scale);
         std::string flags =
             "--ozone-platform=wayland\n"
             "--ozone-platform-hint=auto\n"
             "--enable-features=UseOzonePlatform,WaylandWindowDecorations\n"
             "--no-first-run\n";
-        if (std::abs(scale - 1.0) > 0.01) {
-            flags += std::string("--force-device-scale-factor=") + scale_buf + "\n";
-        }
         const std::vector<fs::path> flag_paths = {
             fs::path(home) / ".var" / "app" / "com.google.Chrome" / "config" / "chrome-flags.conf",
             fs::path(home) / ".config" / "chrome-flags.conf",
@@ -1058,15 +1098,13 @@ bool spawn_argv(const std::vector<std::string>& argv,
             }
         }
         if (is_chromium_flatpak) {
-            // Launch Chromium/Chrome natively on Wayland at the system
-            // scale (wl_output.scale stays 1; see sync_gtk_theme_config).
+            // Launch Chromium/Chrome natively on Wayland at the advertised
+            // output scale (wl_output.scale stays 1; forcing a device scale
+            // factor crops the window inside Chromium's own buffer).
             app_flags.push_back("--ozone-platform=wayland");
             app_flags.push_back("--ozone-platform-hint=auto");
             app_flags.push_back("--enable-features=UseOzonePlatform,WaylandWindowDecorations");
             app_flags.push_back("--no-first-run");
-            if (std::abs(display_scale - 1.0) > 0.01) {
-                app_flags.push_back(std::string("--force-device-scale-factor=") + sbuf);
-            }
             app_flags.push_back("--window-size=1100,720");
             fp_flags.push_back("--filesystem=xdg-download");
             fp_flags.push_back("--filesystem=xdg-desktop");
@@ -1104,12 +1142,15 @@ bool spawn_argv(const std::vector<std::string>& argv,
             if (!has_flag_prefix("--enable-features")) {
                 effective_argv.push_back("--enable-features=UseOzonePlatform,WaylandWindowDecorations");
             }
-            if (!has_flag_prefix("--force-device-scale-factor=") &&
-                std::abs(display_scale - 1.0) > 0.01) {
-                char scale_buf[32];
-                std::snprintf(scale_buf, sizeof(scale_buf), "%.4g", display_scale);
-                effective_argv.push_back(
-                    std::string("--force-device-scale-factor=") + scale_buf);
+            if (has_flag_prefix("--force-device-scale-factor=")) {
+                // A forced device scale that disagrees with the advertised
+                // output scale crops the window inside Chromium's buffer;
+                // strip it so the client follows the output scale.
+                effective_argv.erase(std::remove_if(effective_argv.begin(), effective_argv.end(),
+                                                    [](const std::string& a) {
+                                                        return a.rfind("--force-device-scale-factor=", 0) == 0;
+                                                    }),
+                                     effective_argv.end());
             }
         }
     }

@@ -128,6 +128,7 @@ Window {
                     maximized: model.maximized || model.fullscreen
                     onMinimizeRequested: FinnComp.minimizeWindow(windowId)
                     onMaximizeRequested: FinnComp.toggleMaximize(windowId)
+                    onSnapLayoutRequested: function(preset) { FinnComp.applySnapLayout(windowId, preset) }
                     onCloseRequested: FinnComp.closeWindow(windowId)
                 }
 
@@ -147,6 +148,235 @@ Window {
                         FinnComp.toggleOverview()
                     }
                     FinnComp.focusWindow(windowId)
+                }
+            }
+        }
+    }
+
+    // Drag-to-edge snap preview ghost (see WaylandCompositorScene.qml).
+    FinnSquircle {
+        parent: zoomedScene
+        z: 4600
+        visible: FinnComp.snapPreviewActive || opacity > 0.01
+        opacity: FinnComp.snapPreviewActive ? 1.0 : 0.0
+        x: FinnComp.snapPreviewX
+        y: FinnComp.snapPreviewY
+        width: FinnComp.snapPreviewWidth
+        height: FinnComp.snapPreviewHeight
+        radius: FinnComp.snapPreviewZone === 1 ? 0 : FinnTheme.radiusLg
+        color: FinnTheme.withAlpha(FinnTheme.accent, 0.16)
+        borderColor: FinnTheme.accent
+        borderWidth: 1.5
+        specularRim: false
+        shadow: false
+
+        Behavior on opacity {
+            enabled: !FinnTheme.reducedMotion
+            NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
+        }
+        Behavior on x {
+            enabled: !FinnTheme.reducedMotion
+            NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+        }
+        Behavior on y {
+            enabled: !FinnTheme.reducedMotion
+            NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+        }
+        Behavior on width {
+            enabled: !FinnTheme.reducedMotion
+            NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+        }
+        Behavior on height {
+            enabled: !FinnTheme.reducedMotion
+            NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+        }
+    }
+
+    // Split-screen picker (preview tiles carry titles; there are no live
+    // client surfaces in the harness). Mirrors WaylandCompositorScene.qml.
+    Rectangle {
+        parent: zoomedScene
+        anchors.fill: parent
+        z: 6490
+        visible: FinnComp.snapAssistActive
+        color: "#090B10"
+        opacity: 0.30
+
+        MouseArea {
+            anchors.fill: parent
+            onPressed: FinnComp.cancelSnapAssist()
+        }
+    }
+
+    Item {
+        id: assistPanel
+        parent: zoomedScene
+        z: 6500
+        visible: FinnComp.snapAssistActive || opacity > 0.01
+        opacity: FinnComp.snapAssistActive ? 1.0 : 0.0
+
+        readonly property real inset: 12
+        x: FinnComp.snapAssistX + inset
+        y: FinnComp.snapAssistY + inset
+        width: Math.max(180, FinnComp.snapAssistWidth - inset * 2)
+        height: Math.min(
+            Math.max(120, assistCol.implicitHeight + inset * 2),
+            Math.max(120, FinnComp.snapAssistHeight - inset * 2))
+
+        Behavior on opacity {
+            enabled: !FinnTheme.reducedMotion
+            NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+        }
+
+        FinnSquircle {
+            anchors.fill: parent
+            radius: FinnTheme.radiusLg
+            color: FinnTheme.withAlpha(FinnTheme.bone, 0.96)
+            borderColor: FinnTheme.hair
+            borderWidth: 0.75
+            specularRim: true
+            shadow: true
+            shadowAlpha: FinnTheme.dark ? 44 : 22
+        }
+
+        Column {
+            id: assistCol
+            anchors.fill: parent
+            anchors.margins: assistPanel.inset
+            spacing: 8
+
+            Item {
+                width: parent.width
+                height: 24
+
+                Row {
+                    anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 8
+
+                    Text {
+                        text: qsTranslate("FinnOS", "Split screen")
+                        color: FinnTheme.ink
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 14
+                        font.weight: Font.Medium
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+
+                    Text {
+                        text: qsTranslate("FinnOS", "Step %1 of %2")
+                            .arg(FinnComp.snapAssistSlotIndex)
+                            .arg(FinnComp.snapAssistSlotCount)
+                        color: FinnTheme.mute
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 12
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                }
+
+                FinnIconButton {
+                    iconName: "x"
+                    buttonSize: 24
+                    iconSize: 14
+                    radius: FinnTheme.radiusXs
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    onClicked: FinnComp.cancelSnapAssist()
+                }
+            }
+
+            Text {
+                visible: FinnComp.snapAssistCandidateCount === 0
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: qsTranslate("FinnOS",
+                    "No other windows on this desktop yet. Open another window and snap again, or close this picker.")
+                color: FinnTheme.dim
+                font.family: FinnTheme.fontFamily
+                font.pixelSize: 12
+            }
+
+            Flickable {
+                id: assistFlick
+                visible: FinnComp.snapAssistCandidateCount > 0
+                width: parent.width
+                height: Math.min(assistFlow.implicitHeight,
+                    Math.max(90, FinnComp.snapAssistHeight - 90))
+                contentWidth: width
+                contentHeight: assistFlow.implicitHeight
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+
+                Flow {
+                    id: assistFlow
+                    width: assistFlick.width
+                    spacing: 10
+
+                    Repeater {
+                        model: FinnCompWindows
+                        delegate: Item {
+                            id: assistTile
+                            visible: FinnComp.snapAssistActive
+                                && windowId !== FinnComp.snapAssistAnchorId
+                                && !minimized
+                                && (desktopIndex < 0 || desktopIndex === FinnComp.currentDesktop)
+                                && FinnComp.snapAssistPlacedIds.indexOf(windowId) < 0
+                            width: 176
+                            height: 132
+
+                            FinnSquircle {
+                                anchors.fill: parent
+                                radius: FinnTheme.radiusMd
+                                color: FinnTheme.tile
+                                borderColor: assistTileMa.containsMouse ? FinnTheme.accent : FinnTheme.hairSoft
+                                borderWidth: assistTileMa.containsMouse ? 1.5 : 0.75
+                                specularRim: false
+                                shadow: false
+                            }
+
+                            Column {
+                                anchors.fill: parent
+                                anchors.margins: 8
+                                spacing: 6
+
+                                FinnSquircle {
+                                    width: parent.width
+                                    height: 88
+                                    radius: FinnTheme.radiusSm
+                                    color: FinnTheme.surfaceHover
+                                    borderWidth: 0
+                                    specularRim: false
+                                    shadow: false
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: title.length > 0 ? title.charAt(0) : "?"
+                                        color: FinnTheme.mute
+                                        font.family: FinnTheme.fontFamily
+                                        font.pixelSize: 26
+                                        font.weight: Font.Medium
+                                    }
+                                }
+
+                                Text {
+                                    width: parent.width
+                                    text: title
+                                    color: FinnTheme.ink
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: 12
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            MouseArea {
+                                id: assistTileMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: FinnComp.pickSnapAssistWindow(windowId)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -226,8 +456,10 @@ Window {
         }
     }
 
-    // Topmost compositor-rendered Figma morphing pointer (above SessionLock at 7000)
+    // Topmost compositor-rendered Figma morphing pointer (above SessionLock at 7000).
+    // enabled:false: purely visual; must never intercept wheel/input events.
     CompositorCursor {
+        enabled: false
         visible: FinnComp.cursorVisible
         x: Math.round(FinnComp.cursorX - FinnComp.cursorHotspotX)
         y: Math.round(FinnComp.cursorY - FinnComp.cursorHotspotY)

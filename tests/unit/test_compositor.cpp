@@ -11,6 +11,7 @@
 #include "comp/core/screen_zoom.hpp"
 #include "comp/core/workspace_model.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
@@ -401,6 +402,23 @@ bool test_maximize_restore_drag_unmaximize_and_resize() {
         CHECK(hnode->target_geometry.height == 1912 - 52 * 2);
     }
 
+    // 1c. With wl_output.scale=1 and fractional ui_scale (1.0..2.5), maximized
+    // windows must stop at the exact top edge of the scaled docked taskbar.
+    {
+        WorkspaceModel scaled_ws;
+        scaled_ws.set_outputs({{1, "primary", {0, 0, 1920, 1080}, {0, 0, 1920, 1028}, 1.0, 60000, false, true}});
+        const auto sw = scaled_ws.add_window("ScaledWindow", 800, 500);
+        scaled_ws.set_maximized(sw, true);
+        for (double sc : {1.0, 1.25, 1.5, 1.75, 2.0, 2.5}) {
+            scaled_ws.set_ui_scale(sc);
+            const int expected_bar = compute_docked_bar_height(1920, sc);
+            const auto* snode = scaled_ws.find_window(sw);
+            CHECK(snode != nullptr);
+            CHECK(scaled_ws.primary_output().usable_area.height == 1080 - expected_bar);
+            CHECK(snode->target_geometry.height == 1080 - expected_bar);
+        }
+    }
+
     // 2. Unmaximize restores exact original (310, 145, 640, 420), never top-left (0, 0)
     ws.set_maximized(wid, false);
     CHECK(!w->maximized);
@@ -459,6 +477,127 @@ bool test_maximize_restore_drag_unmaximize_and_resize() {
     CHECK(std::fabs(w->spring_scale.value() - 1.0) < 0.01);
     CHECK(std::fabs(w->spring_x.value() - 180.0) < 1.0);
     CHECK(std::fabs(w->spring_y.value() - 60.0) < 1.0);
+    return true;
+}
+
+bool test_snap_layouts_and_assist() {
+    using namespace finn::comp;
+
+    // Usable area of the default 1280x832 output: 1280x780 (52px dock).
+    const RectI ua{0, 0, 1280, 780};
+
+    // Drag zones: edges, corners (which reach further down the side),
+    // top-center maximize, and the untouched middle.
+    CHECK(snap_zone_at(ua, 640, 390) == SnapZone::None);
+    CHECK(snap_zone_at(ua, 2, 390) == SnapZone::Left);
+    CHECK(snap_zone_at(ua, 1278, 390) == SnapZone::Right);
+    CHECK(snap_zone_at(ua, 640, 2) == SnapZone::Maximize);
+    CHECK(snap_zone_at(ua, 640, 778) == SnapZone::None);  // bottom edge: no zone
+    CHECK(snap_zone_at(ua, 2, 20) == SnapZone::TopLeft);
+    CHECK(snap_zone_at(ua, 2, 760) == SnapZone::BottomLeft);
+    CHECK(snap_zone_at(ua, 1278, 20) == SnapZone::TopRight);
+    CHECK(snap_zone_at(ua, 1278, 760) == SnapZone::BottomRight);
+    CHECK(snap_zone_at(ua, 12, 2) == SnapZone::Maximize);     // top band only
+    CHECK(snap_zone_at(ua, 12, 12) == SnapZone::None);        // past both bands
+    CHECK(snap_zone_at(ua, 12, 390) == SnapZone::None);       // past edge band
+
+    // Single-window snap rectangles (gap 8, as in the live compositor).
+    const RectI left = snap_rect_for(ua, SnapEdge::Left);
+    CHECK(left.x == 0 && left.y == 0 && left.width == 636 && left.height == 780);
+    const RectI right = snap_rect_for(ua, SnapEdge::Right);
+    CHECK(right.x == 1280 - 636 && right.width == 636);
+    const RectI tl = snap_rect_for(ua, SnapEdge::TopLeft);
+    CHECK(tl.width == 636 && tl.height == 386);  // (780-8)/2
+    const RectI wide = snap_rect_for(ua, SnapEdge::LeftTwoThirds);
+    CHECK(wide.width == 848);  // floor(1272 * 2 / 3)
+    const RectI third_l = snap_rect_for(ua, SnapEdge::LeftThird);
+    const RectI third_c = snap_rect_for(ua, SnapEdge::CenterThird);
+    const RectI third_r = snap_rect_for(ua, SnapEdge::RightThird);
+    CHECK(third_l.width == 422 && third_c.width == 421 && third_r.width == 421);
+    CHECK(third_c.x == 422 + 8 && third_r.x == 1280 - 421);
+
+    // Minimum sizes grow from the snapped edge, never off-screen.
+    const RectI big_left = snap_rect_for(ua, SnapEdge::Left, 800, 0);
+    CHECK(big_left.x == 0 && big_left.width == 800);
+    const RectI big_right = snap_rect_for(ua, SnapEdge::Right, 800, 0);
+    CHECK(big_right.x == 480 && big_right.width == 800);
+    const RectI huge = snap_rect_for(ua, SnapEdge::Left, 5000, 5000);
+    CHECK(huge.width == 1280 && huge.height == 780);
+
+    // Preset tiling: slots meet edge to edge with the gap between them.
+    const auto halves = snap_layout_slot_rects(ua, SnapLayoutPreset::HalvesLeft);
+    CHECK(halves[1].x - (halves[0].x + halves[0].width) == 8);
+    const auto thirds = snap_layout_slot_rects(ua, SnapLayoutPreset::Thirds);
+    CHECK(thirds[1].x - (thirds[0].x + thirds[0].width) == 8);
+    CHECK(thirds[2].x - (thirds[1].x + thirds[1].width) == 8);
+    CHECK(thirds[2].x + thirds[2].width == 1280);
+    const auto wide_left = snap_layout_slot_rects(ua, SnapLayoutPreset::WideLeft);
+    CHECK(wide_left[0].width == 848);
+    CHECK(wide_left[1].x == 848 + 8 && wide_left[1].x + wide_left[1].width == 1280);
+    const auto quarters = snap_layout_slot_rects(ua, SnapLayoutPreset::Quarters);
+    CHECK(quarters[0].width == 636 && quarters[0].height == 386);
+    CHECK(quarters[3].y + quarters[3].height == 780);
+
+    // Assist state machine over a real workspace.
+    WorkspaceModel ws;
+    const auto w1 = ws.add_window("One", 700, 480);
+    const auto w2 = ws.add_window("Two", 700, 480);
+    const auto w3 = ws.add_window("Three", 700, 480);
+
+    CHECK(!ws.snap_assist_active());
+    CHECK(ws.begin_snap_assist(w1, SnapLayoutPreset::HalvesLeft));
+    CHECK(ws.snap_assist_active());
+    CHECK(ws.find_window(w1)->snap == SnapEdge::Left);
+    CHECK(ws.snap_assist_anchor_id() == w1);
+    CHECK(ws.snap_assist_slot_index() == 1 && ws.snap_assist_slot_count() == 2);
+    const RectI slot = ws.snap_assist_slot_rect();
+    CHECK(slot.x == 1280 - 636 && slot.width == 636 && slot.height == 780);
+    const auto cands = ws.snap_assist_candidates();
+    CHECK(cands.size() == 2 &&
+          std::find(cands.begin(), cands.end(), w2) != cands.end() &&
+          std::find(cands.begin(), cands.end(), w3) != cands.end());
+
+    // Only candidates may be picked.
+    CHECK(!ws.snap_assist_pick(w1));
+    CHECK(!ws.snap_assist_pick(9999));
+    CHECK(ws.snap_assist_pick(w2));
+    CHECK(ws.find_window(w2)->snap == SnapEdge::Right);
+    CHECK(ws.find_window(w2)->target_geometry == slot);
+    CHECK(ws.focused_window_id() == w2);
+    CHECK(!ws.snap_assist_active());  // both halves filled
+
+    // Thirds walks two more slots before the assist ends.
+    CHECK(ws.begin_snap_assist(w1, SnapLayoutPreset::Thirds));
+    CHECK(ws.find_window(w1)->snap == SnapEdge::LeftThird);
+    CHECK(ws.snap_assist_pick(w3));
+    CHECK(ws.find_window(w3)->snap == SnapEdge::CenterThird);
+    CHECK(ws.snap_assist_active());
+    CHECK(ws.snap_assist_slot_rect().x == 1280 - 421);
+    CHECK(ws.snap_assist_pick(w2));
+    CHECK(ws.find_window(w2)->snap == SnapEdge::RightThird);
+    CHECK(!ws.snap_assist_active());
+
+    // Dragging to a corner rotates the quarter slots to start there.
+    ws.snap_window(w1, SnapEdge::BottomRight);
+    CHECK(ws.begin_snap_assist(w1, SnapLayoutPreset::Quarters, SnapEdge::BottomRight));
+    const RectI bl = ws.snap_assist_slot_rect();
+    const RectI expect_bl = snap_rect_for(ua, SnapEdge::BottomLeft);
+    CHECK(bl == expect_bl);
+
+    // Guards: losing the anchor, minimizing it, or leaving the desktop
+    // ends the assist instead of offering a picker for a gone window.
+    ws.cancel_snap_assist();
+    CHECK(ws.begin_snap_assist(w1, SnapLayoutPreset::HalvesLeft));
+    ws.set_minimized(w1, true);
+    CHECK(!ws.snap_assist_active());
+    ws.set_minimized(w1, false);
+    CHECK(ws.begin_snap_assist(w1, SnapLayoutPreset::HalvesLeft));
+    ws.switch_desktop(1);
+    CHECK(!ws.snap_assist_active());
+    ws.switch_desktop(0);
+    CHECK(ws.begin_snap_assist(w1, SnapLayoutPreset::HalvesLeft));
+    ws.remove_window(w1);
+    CHECK(!ws.snap_assist_active());
     return true;
 }
 
@@ -530,6 +669,7 @@ int main() {
     ok &= test_raise_on_interaction();
     ok &= test_backdrop_crop_alignment();
     ok &= test_maximize_restore_drag_unmaximize_and_resize();
+    ok &= test_snap_layouts_and_assist();
     ok &= test_surface_backdrop_analysis();
     if (!ok) return 1;
     std::puts("test_compositor: ok");

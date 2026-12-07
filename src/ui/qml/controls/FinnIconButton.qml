@@ -15,6 +15,7 @@ Item {
     property string tooltipText: ""
 
     signal clicked()
+    signal hoverChanged(bool hovered)
 
     implicitWidth: buttonSize
     implicitHeight: buttonSize
@@ -81,6 +82,8 @@ Item {
         onPressed: { pressSpring.preset = "snappy"; pressSpring.target = 0.97 }
         onReleased: { pressSpring.preset = "snappy"; pressSpring.target = 1.0 }
         onCanceled: { pressSpring.preset = "snappy"; pressSpring.target = 1.0 }
+        onEntered: root.hoverChanged(true)
+        onExited: root.hoverChanged(false)
         onClicked: root.clicked()
     }
 

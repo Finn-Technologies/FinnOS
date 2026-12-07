@@ -92,6 +92,13 @@ void WorkspaceModel::set_exclusive_margins(int top, int bottom, int left, int ri
     }
 }
 
+void WorkspaceModel::set_ui_scale(double scale) {
+    const double clamped = std::clamp(scale, 0.5, 3.0);
+    if (std::abs(clamped - ui_scale_) < 0.001) return;
+    ui_scale_ = clamped;
+    recompute_form_factor();
+}
+
 void WorkspaceModel::recompute_form_factor() {
     const auto out = primary_output();
     const auto next = finn::ui::resolve_adaptive_form_factor(
@@ -104,11 +111,16 @@ void WorkspaceModel::recompute_form_factor() {
 
     // Update default shell exclusive zones for this form factor (scaled into
     // compositor output pixels). On Desktop, maximized/snapped windows dock
-    // the taskbar to its 52 dp unified bar, so their bottom edge meets its
-    // top border with zero gap and zero overlap.
-    const double scale = (out.scale > 0.0) ? out.scale : 1.0;
+    // the taskbar to its 52 dp unified bar scaled by ui_scale_, so their
+    // bottom edge meets its top border with zero gap and zero overlap even
+    // when wl_output.scale stays at 1.
+    const double scale = std::max(out.scale > 0.0 ? out.scale : 1.0, ui_scale_);
+    const int bottom_px =
+        (form_factor_ == finn::ui::AdaptiveFormFactor::Desktop)
+            ? compute_docked_bar_height(out.geometry.width, scale)
+            : static_cast<int>(std::lround(m.bottom_dock_bar_height * scale));
     set_exclusive_margins(static_cast<int>(std::lround(m.top_bar_height * scale)),
-                          static_cast<int>(std::lround(m.bottom_dock_bar_height * scale)), 0, 0);
+                          bottom_px, 0, 0);
 
     for (auto& w : windows_) {
         if (w.desktop_index >= desktop_count_) {
@@ -129,6 +141,9 @@ void WorkspaceModel::switch_desktop(int index) {
     if (clamped == current_desktop_) return;
     current_desktop_ = clamped;
     overview_active_ = false;
+    // The picker only ever offers windows from the desktop the anchor was
+    // snapped on; leaving it ends the assist.
+    cancel_snap_assist();
     // Focus top MRU window on the newly active desktop
     std::uint64_t next_focus = 0;
     for (std::uint64_t wid : mru_order_) {
@@ -301,6 +316,7 @@ bool WorkspaceModel::remove_window(std::uint64_t id) {
     const auto it = std::find_if(windows_.begin(), windows_.end(),
                                  [id](const WindowNode& w) { return w.id == id; });
     if (it == windows_.end()) return false;
+    cancel_snap_assist_for_anchor(id);
     windows_.erase(it);
     mru_order_.erase(std::remove(mru_order_.begin(), mru_order_.end(), id),
                      mru_order_.end());
@@ -463,6 +479,7 @@ void WorkspaceModel::restore_for_drag(std::uint64_t id, int x, int y) {
 void WorkspaceModel::set_maximized(std::uint64_t id, bool maximized) {
     auto* w = find_window(id);
     if (!w || w->maximized == maximized) return;
+    if (maximized) cancel_snap_assist_for_anchor(id);
     if (maximized) {
         if (!w->fullscreen && w->snap == SnapEdge::None) {
             w->saved_geometry = w->target_geometry;
@@ -486,6 +503,7 @@ void WorkspaceModel::toggle_maximize(std::uint64_t id) {
 void WorkspaceModel::set_fullscreen(std::uint64_t id, bool fullscreen, bool animate) {
     auto* w = find_window(id);
     if (!w) return;
+    if (fullscreen) cancel_snap_assist_for_anchor(id);
     if (fullscreen) {
         if (!w->fullscreen && !w->maximized && w->snap == SnapEdge::None) {
             w->saved_geometry = w->target_geometry;
@@ -503,6 +521,7 @@ void WorkspaceModel::set_fullscreen(std::uint64_t id, bool fullscreen, bool anim
 void WorkspaceModel::set_minimized(std::uint64_t id, bool minimized) {
     auto* w = find_window(id);
     if (!w || w->minimized == minimized) return;
+    if (minimized) cancel_snap_assist_for_anchor(id);
     w->minimized = minimized;
     retarget_window_springs(*w, true);
     if (minimized && focused_id_ == id) {
@@ -532,44 +551,134 @@ void WorkspaceModel::set_minimize_target(std::uint64_t id, int cx, int cy) {
 void WorkspaceModel::snap_window(std::uint64_t id, SnapEdge edge) {
     auto* w = find_window(id);
     if (!w) return;
-    const RectI ua = primary_output().usable_area;
-    if (w->snap == SnapEdge::None && !w->maximized) {
+    if (w->snap == SnapEdge::None && !w->maximized && !w->fullscreen) {
         w->saved_geometry = w->target_geometry;
     }
     w->maximized = false;
     w->snap = edge;
-    const int gap = 8;
-    const int half_w = std::max(240, (ua.width - gap) / 2);
-    const int half_h = std::max(160, (ua.height - gap) / 2);
-    switch (edge) {
-        case SnapEdge::Left:
-            w->target_geometry = {ua.x, ua.y, half_w, ua.height};
-            break;
-        case SnapEdge::Right:
-            w->target_geometry = {ua.x + ua.width - half_w, ua.y, half_w, ua.height};
-            break;
-        case SnapEdge::TopLeft:
-            w->target_geometry = {ua.x, ua.y, half_w, half_h};
-            break;
-        case SnapEdge::TopRight:
-            w->target_geometry = {ua.x + ua.width - half_w, ua.y, half_w, half_h};
-            break;
-        case SnapEdge::BottomLeft:
-            w->target_geometry = {ua.x, ua.y + ua.height - half_h, half_w, half_h};
-            break;
-        case SnapEdge::BottomRight:
-            w->target_geometry = {ua.x + ua.width - half_w, ua.y + ua.height - half_h,
-                                  half_w, half_h};
-            break;
-        case SnapEdge::None:
-            w->target_geometry = w->saved_geometry;
-            break;
+    if (edge == SnapEdge::None) {
+        w->target_geometry = w->saved_geometry;
+    } else {
+        w->target_geometry = snap_rect_for(primary_output().usable_area, edge,
+                                           w->min_width, w->min_height);
     }
     retarget_window_springs(*w, true);
 }
 
+void WorkspaceModel::cancel_snap_assist_for_anchor(std::uint64_t id) {
+    if (snap_assist_.active && snap_assist_.anchor_id == id) {
+        cancel_snap_assist();
+    }
+}
+
+void WorkspaceModel::cancel_snap_assist() {
+    snap_assist_ = SnapAssistState{};
+}
+
+RectI WorkspaceModel::snap_assist_slot_rect() const {
+    if (!snap_assist_.active) return RectI{};
+    const auto* anchor = find_window(snap_assist_.anchor_id);
+    const int min_w = anchor ? anchor->min_width : 0;
+    const int min_h = anchor ? anchor->min_height : 0;
+    const int idx = std::clamp(snap_assist_.next_slot, 0, snap_assist_.layout_slots.count - 1);
+    return snap_layout_slot_rect_for(primary_output().usable_area, snap_assist_.preset,
+                                     snap_assist_.layout_slots.edges[static_cast<std::size_t>(idx)],
+                                     min_w, min_h);
+}
+
+std::vector<std::uint64_t> WorkspaceModel::snap_assist_candidates() const {
+    std::vector<std::uint64_t> out;
+    if (!snap_assist_.active) return out;
+    const auto placed = [&snap_assist = snap_assist_](std::uint64_t id) {
+        return std::find(snap_assist.placed_ids.begin(), snap_assist.placed_ids.end(),
+                         id) != snap_assist.placed_ids.end();
+    };
+    for (std::uint64_t wid : mru_order_) {
+        if (wid == snap_assist_.anchor_id || placed(wid)) continue;
+        const auto* w = find_window(wid);
+        if (!w || !w->mapped) continue;
+        if (w->desktop_index >= 0 && w->desktop_index != current_desktop_) continue;
+        out.push_back(wid);
+    }
+    return out;
+}
+
+bool WorkspaceModel::begin_snap_assist(std::uint64_t id, SnapLayoutPreset preset) {
+    SnapLayoutSlots layout_slots = snap_layout_slots(preset);
+    if (layout_slots.count == 0) return false;
+    return begin_snap_assist(id, preset, layout_slots.edges[0]);
+}
+
+bool WorkspaceModel::begin_snap_assist(std::uint64_t id, SnapLayoutPreset preset,
+                                       SnapEdge first_edge) {
+    auto* w = find_window(id);
+    if (!w) return false;
+    SnapLayoutSlots layout_slots = snap_layout_slots(preset);
+    if (layout_slots.count <= 1) {
+        snap_window(id, layout_slots.count == 1 ? layout_slots.edges[0] : first_edge);
+        cancel_snap_assist();
+        return false;
+    }
+    // Rotate so the corner/edge the user actually chose fills first and
+    // the picker walks the remaining slots clockwise from there.
+    int start = 0;
+    for (int i = 0; i < layout_slots.count; ++i) {
+        if (layout_slots.edges[static_cast<std::size_t>(i)] == first_edge) {
+            start = i;
+            break;
+        }
+    }
+    if (start > 0) {
+        std::rotate(layout_slots.edges.begin(), layout_slots.edges.begin() + start,
+                    layout_slots.edges.begin() + layout_slots.count);
+    }
+    if (w->fullscreen) set_fullscreen(id, false, false);
+    snap_window(id, layout_slots.edges[0]);
+    snap_assist_ = SnapAssistState{};
+    snap_assist_.active = true;
+    snap_assist_.preset = preset;
+    snap_assist_.layout_slots = layout_slots;
+    snap_assist_.next_slot = 1;
+    snap_assist_.anchor_id = id;
+    snap_assist_.placed_ids = {id};
+    return true;
+}
+
+bool WorkspaceModel::snap_assist_pick(std::uint64_t id) {
+    if (!snap_assist_.active) return false;
+    const std::vector<std::uint64_t> candidates = snap_assist_candidates();
+    if (std::find(candidates.begin(), candidates.end(), id) == candidates.end()) {
+        return false;
+    }
+    auto* w = find_window(id);
+    if (!w) return false;
+    const RectI ua = primary_output().usable_area;
+    const int slot = snap_assist_.next_slot;
+    const SnapEdge edge = snap_assist_.layout_slots.edges[static_cast<std::size_t>(slot)];
+    const RectI rect = snap_layout_slot_rect_for(ua, snap_assist_.preset, edge,
+                                                 w->min_width, w->min_height);
+    if (w->snap == SnapEdge::None && !w->maximized && !w->fullscreen) {
+        w->saved_geometry = w->target_geometry;
+    }
+    w->fullscreen = false;
+    w->maximized = false;
+    w->minimized = false;
+    w->snap = edge;
+    w->target_geometry = rect;
+    snap_assist_.placed_ids.push_back(id);
+    ++snap_assist_.next_slot;
+    if (snap_assist_.next_slot >= snap_assist_.layout_slots.count) {
+        snap_assist_.active = false;
+        snap_assist_.anchor_id = 0;
+    }
+    focus_window(id);
+    retarget_window_springs(*w, true);
+    return true;
+}
+
 void WorkspaceModel::toggle_show_desktop() {
     show_desktop_active_ = !show_desktop_active_;
+    if (show_desktop_active_) cancel_snap_assist();
     for (auto& w : windows_) {
         if (w.desktop_index == current_desktop_ || w.desktop_index < 0) {
             w.minimized = show_desktop_active_;
@@ -614,6 +723,7 @@ void WorkspaceModel::toggle_overview() {
     if (overview_active_) {
         exit_overview(focused_id_);
     } else {
+        cancel_snap_assist();
         overview_active_ = true;
         compute_overview_layout();
     }

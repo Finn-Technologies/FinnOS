@@ -216,6 +216,12 @@ public:
                                 int sizePx = 24) const;
     Q_INVOKABLE QColor withAlpha(const QColor& color, double alpha01) const;
     Q_INVOKABLE void reload();
+    // Ask finn-comp to snap this app's window into a hover-menu layout
+    // (preset is a SnapLayoutPreset value). QML has no file I/O, so the
+    // request crosses through the compositor state directory like the
+    // other file IPC; the compositor resolves the window by title,
+    // preferring the focused one. No-op outside a Wayland session.
+    Q_INVOKABLE bool requestSnapLayout(const QString& windowTitle, int preset);
 
     // Runtime override (used by CLI flags / tests without clobbering user settings)
     void setRuntimeFormFactorOverride(const QString& ff);

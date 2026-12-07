@@ -50,6 +50,11 @@ class QQuickWindow;
 
 namespace finn::comp {
 
+#ifdef FINN_HAVE_FRACTIONAL_SCALE
+class FractionalScaleManager;
+class PointerGesturesManager;
+#endif
+
 // Reactive QAbstractListModel exposing WorkspaceModel windows to CompositorScene.qml
 class CompositorWindowListModel final : public QAbstractListModel {
     Q_OBJECT
@@ -133,6 +138,27 @@ class CompositorServer final : public QObject {
     Q_PROPERTY(double uiScale READ uiScale NOTIFY uiScaleChanged)
     Q_PROPERTY(QString cursorShapeName READ cursorShapeName NOTIFY cursorChanged)
     Q_PROPERTY(QVariantList activePopups READ activePopups NOTIFY popupsChanged)
+    // Drag-to-edge snap preview ghost. Zone is a SnapZone value (0 none,
+    // 1 maximize, 2 left, 3 right, 4-7 quarters); the rect is the landing
+    // rectangle for the dragged window. Notified only when the zone
+    // changes, never per pointer-motion event.
+    Q_PROPERTY(bool snapPreviewActive READ snapPreviewActive NOTIFY snapPreviewChanged)
+    Q_PROPERTY(int snapPreviewZone READ snapPreviewZone NOTIFY snapPreviewChanged)
+    Q_PROPERTY(int snapPreviewX READ snapPreviewX NOTIFY snapPreviewChanged)
+    Q_PROPERTY(int snapPreviewY READ snapPreviewY NOTIFY snapPreviewChanged)
+    Q_PROPERTY(int snapPreviewWidth READ snapPreviewWidth NOTIFY snapPreviewChanged)
+    Q_PROPERTY(int snapPreviewHeight READ snapPreviewHeight NOTIFY snapPreviewChanged)
+    // Split-screen assist picker state, mirrored from WorkspaceModel.
+    Q_PROPERTY(bool snapAssistActive READ snapAssistActive NOTIFY snapAssistChanged)
+    Q_PROPERTY(quint64 snapAssistAnchorId READ snapAssistAnchorId NOTIFY snapAssistChanged)
+    Q_PROPERTY(int snapAssistX READ snapAssistX NOTIFY snapAssistChanged)
+    Q_PROPERTY(int snapAssistY READ snapAssistY NOTIFY snapAssistChanged)
+    Q_PROPERTY(int snapAssistWidth READ snapAssistWidth NOTIFY snapAssistChanged)
+    Q_PROPERTY(int snapAssistHeight READ snapAssistHeight NOTIFY snapAssistChanged)
+    Q_PROPERTY(int snapAssistSlotIndex READ snapAssistSlotIndex NOTIFY snapAssistChanged)
+    Q_PROPERTY(int snapAssistSlotCount READ snapAssistSlotCount NOTIFY snapAssistChanged)
+    Q_PROPERTY(int snapAssistCandidateCount READ snapAssistCandidateCount NOTIFY snapAssistChanged)
+    Q_PROPERTY(QVariantList snapAssistPlacedIds READ snapAssistPlacedIds NOTIFY snapAssistChanged)
 
 public:
     explicit CompositorServer(QObject* parent = nullptr);
@@ -173,6 +199,31 @@ public:
     int cursorVersion() const { return cursor_version_; }
     QString cursorShapeName() const;
     QVariantList activePopups() const { return active_popups_; }
+    bool snapPreviewActive() const { return snap_preview_zone_ != SnapZone::None; }
+    int snapPreviewZone() const { return static_cast<int>(snap_preview_zone_); }
+    int snapPreviewX() const { return snap_preview_rect_.x; }
+    int snapPreviewY() const { return snap_preview_rect_.y; }
+    int snapPreviewWidth() const { return snap_preview_rect_.width; }
+    int snapPreviewHeight() const { return snap_preview_rect_.height; }
+    bool snapAssistActive() const { return workspace_.snap_assist_active(); }
+    quint64 snapAssistAnchorId() const {
+        return static_cast<quint64>(workspace_.snap_assist_anchor_id());
+    }
+    int snapAssistX() const { return workspace_.snap_assist_slot_rect().x; }
+    int snapAssistY() const { return workspace_.snap_assist_slot_rect().y; }
+    int snapAssistWidth() const { return workspace_.snap_assist_slot_rect().width; }
+    int snapAssistHeight() const { return workspace_.snap_assist_slot_rect().height; }
+    int snapAssistSlotIndex() const { return workspace_.snap_assist_slot_index(); }
+    int snapAssistSlotCount() const { return workspace_.snap_assist_slot_count(); }
+    int snapAssistCandidateCount() const { return snap_assist_candidate_count_; }
+    QVariantList snapAssistPlacedIds() const {
+        QVariantList out;
+        if (!workspace_.snap_assist_active()) return out;
+        for (const std::uint64_t id : workspace_.snap_assist_placed_ids()) {
+            out.append(QVariant::fromValue(static_cast<quint64>(id)));
+        }
+        return out;
+    }
     PointerMorphFrame evaluateCursorFrame() const { return pointer_morph_.evaluate(); }
     double cursorCustomBlend() const { return pointer_morph_.custom_blend(); }
     QImage customCursorImage() const { return custom_cursor_image_; }
@@ -192,6 +243,12 @@ public:
     Q_INVOKABLE void reportWindowMoved(quint64 id, int x, int y);
     Q_INVOKABLE void snapWindowLeft(quint64 id);
     Q_INVOKABLE void snapWindowRight(quint64 id);
+    // Hover-maximize snap layouts (preset is a SnapLayoutPreset value) and
+    // the split-screen picker actions. applySnapLayout snaps the window to
+    // a layout's first slot and opens the picker for the rest.
+    Q_INVOKABLE void applySnapLayout(quint64 id, int preset);
+    Q_INVOKABLE void pickSnapAssistWindow(quint64 id);
+    Q_INVOKABLE void cancelSnapAssist();
     Q_INVOKABLE void toggleOverview();
     Q_INVOKABLE void switchDesktop(int index);
     Q_INVOKABLE void handleShortcutKey(quint32 modifiers, quint32 keysym);
@@ -214,6 +271,8 @@ signals:
     void cursorChanged();
     void uiScaleChanged();
     void popupsChanged();
+    void snapPreviewChanged();
+    void snapAssistChanged();
 
 private:
     void pollSettingsAndIdle();
@@ -224,6 +283,14 @@ private:
     bool handleScreenZoomKey(QEvent* event);
     void pollCaptureRequests();
     void pollWindowCommands();
+    void pollWindowLayout();
+    // Emits snapAssistChanged only when the assist signature (anchor,
+    // slot rect, step, placed ids, candidate count) actually changed, so
+    // QML bindings stay quiet while nothing relevant moved.
+    void publishSnapAssist();
+    void updateSnapPreview(SnapZone zone, std::uint64_t window_id);
+    void clearSnapPreview();
+    void applySnapZone(std::uint64_t window_id, SnapZone zone);
     void pollSessionLockFiles();
     void pollOverlayBlurRects();
     void pollDockTargets();
@@ -270,6 +337,18 @@ private:
     InteractiveGrab grab_;
     bool resize_hover_active_ = false;
     QElapsedTimer resize_configure_clock_;
+    SnapZone snap_preview_zone_ = SnapZone::None;
+    RectI snap_preview_rect_{};
+    int snap_assist_candidate_count_ = 0;
+    struct SnapAssistSignature {
+        bool active = false;
+        quint64 anchor = 0;
+        int x = 0, y = 0, w = 0, h = 0;
+        int index = 0, count = 0, candidates = 0;
+        QVariantList placed;
+        bool operator==(const SnapAssistSignature&) const = default;
+    };
+    SnapAssistSignature snap_assist_signature_;
 
     WorkspaceModel workspace_;
     InputRouter input_router_;
@@ -351,6 +430,8 @@ private:
     double gesture_dy_ = 0.0;
     double gesture_scale_ = 1.0;
     bool gesture_pinch_active_ = false;
+    double pinch_zoom_accum_ = 0.0;
+    double pinch_last_scale_ = 1.0;
     QPointF touch_start_center_;
     int touch_max_fingers_ = 0;
     Qt::MouseButtons libinput_buttons_ = Qt::NoButton;
@@ -397,6 +478,14 @@ private:
     QWaylandTextInputManagerV3* text_input_ = nullptr;
     QWaylandViewporter* viewporter_ = nullptr;
     QHash<std::uint64_t, QWaylandXdgToplevel*> toplevel_map_;
+#ifdef FINN_HAVE_FRACTIONAL_SCALE
+    std::unique_ptr<FractionalScaleManager> fractional_scale_;
+#endif
+#ifdef FINN_HAVE_POINTER_GESTURES
+    std::unique_ptr<PointerGesturesManager> pointer_gestures_;
+#endif
+    void forwardClientPinch(int phase, int fingers, double dx, double dy,
+                            double scale, double rotation, bool cancelled);
     QPointer<QWaylandSurface> cursor_surface_;
     int cursor_surface_hot_x_ = 0;
     int cursor_surface_hot_y_ = 0;
