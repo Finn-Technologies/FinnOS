@@ -105,6 +105,16 @@ SettingsController::SettingsController(QObject* parent)
     connect(&services_, &finn::sys::FinnDesktopServices::stateUpdated,
             this, &SettingsController::hardwareChanged);
 
+    connect(&display_process_, &QProcess::errorOccurred, this,
+            [this](QProcess::ProcessError error) {
+                if (error != QProcess::FailedToStart) return;
+                display_switching_ = false;
+                emit displayChanged();
+                emit toastRequested(
+                    QCoreApplication::translate("FinnOS", "Could not start finn-display"),
+                    QStringLiteral("warning"));
+            });
+
     connect(&display_process_, &QProcess::finished, this,
             [this](int exit_code, QProcess::ExitStatus) {
                 const QString message =
@@ -1169,15 +1179,10 @@ void SettingsController::applyCustomDisplayMode(int width, int height, int refre
 
     QString bin = QStandardPaths::findExecutable(QStringLiteral("finn-display"));
     if (bin.isEmpty()) bin = QStringLiteral("/usr/local/bin/finn-display");
+    // Async start: blocking the UI thread in waitForStarted froze Settings
+    // for up to 5 s on every resolution change.
     display_process_.start(bin, {QStringLiteral("--custom"), QStringLiteral("--set"),
                                  QStringLiteral("%1@%2").arg(res).arg(refreshRate)});
-    if (!display_process_.waitForStarted(5000)) {
-        display_switching_ = false;
-        emit displayChanged();
-        emit toastRequested(
-            QCoreApplication::translate("FinnOS", "Could not start finn-display"),
-            QStringLiteral("warning"));
-    }
 }
 
 void SettingsController::applyResolution(const QString& resolution) {
@@ -1228,13 +1233,6 @@ void SettingsController::applyDisplayMode(const QString& resolution, int refresh
     QString bin = QStandardPaths::findExecutable(QStringLiteral("finn-display"));
     if (bin.isEmpty()) bin = QStringLiteral("/usr/local/bin/finn-display");
     display_process_.start(bin, {QStringLiteral("--set"), mode_arg});
-    if (!display_process_.waitForStarted(5000)) {
-        display_switching_ = false;
-        emit displayChanged();
-        emit toastRequested(
-            QCoreApplication::translate("FinnOS", "Could not start finn-display"),
-            QStringLiteral("warning"));
-    }
 }
 
 void SettingsController::previewAlertSound() {

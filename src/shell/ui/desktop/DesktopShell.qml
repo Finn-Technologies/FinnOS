@@ -71,6 +71,7 @@ Item {
     FinnContextMenu {
         id: desktopContextMenu
         z: 45
+        scaleFactor: root.popoverScale
         onTriggered: function(itemId) {
             ShellCorona.closePanels()
             if (itemId === "files") ShellCorona.launchApp("files")

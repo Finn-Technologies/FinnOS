@@ -9,6 +9,7 @@ endif()
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick)
 find_package(Qt6 COMPONENTS WaylandCompositor ShaderTools QUIET)
+find_package(Qt6 COMPONENTS GuiPrivate QUIET)
 find_package(PkgConfig QUIET)
 if(PkgConfig_FOUND)
     pkg_check_modules(LIBSYSTEMD QUIET IMPORTED_TARGET libsystemd)
@@ -89,6 +90,11 @@ target_link_libraries(finn-comp PRIVATE
 if(Qt6WaylandCompositor_FOUND)
     target_compile_definitions(finn-comp PRIVATE FINN_HAVE_QT_WAYLAND_COMPOSITOR=1)
     target_link_libraries(finn-comp PRIVATE Qt6::WaylandCompositor)
+endif()
+
+if(Qt6GuiPrivate_FOUND)
+    target_compile_definitions(finn-comp PRIVATE FINN_HAVE_GUI_PRIVATE=1)
+    target_link_libraries(finn-comp PRIVATE Qt6::GuiPrivate)
 endif()
 
 if(LIBSYSTEMD_FOUND)

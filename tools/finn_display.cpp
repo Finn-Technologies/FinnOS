@@ -274,35 +274,45 @@ int set_mode(const std::string& requested, bool custom) {
     }
 
     const auto wanted_state = std::make_pair(wanted.width, wanted.height);
-    const bool live_adopted = before_state != wanted_state &&
-                              wait_for_compositor(wanted.width, wanted.height, 150);
-    if (first_config || (!live_adopted && (previous_mode != mode || before_state != wanted_state))) {
-        // Some KMS backends cannot reallocate framebuffers when Qt hot-reloads
-        // the config. Restart once so the persisted mode is applied at startup.
-        if (!privileged({"systemctl", "restart", "finn-comp"})) {
-            std::cerr << "KMS config was installed, but finn-comp could not be restarted.\n";
-            return 3;
-        }
-        if (!wait_for_compositor(wanted.width, wanted.height, 10000)) {
-            if (!previous_config.empty()) {
-                write_privileged(kConfigPath, previous_config);
-            } else {
-                privileged({"rm", "-f", kConfigPath});
-            }
-            std::ofstream restore(settings, std::ios::trunc);
-            restore << previous_settings;
-            restore.close();
-            privileged({"systemctl", "restart", "finn-comp"});
-            wait_for_compositor(before_state.first, before_state.second, 10000);
-            std::cerr << "Compositor rejected " << mode << "; restored the previous mode.\n";
-            return 4;
-        }
-        std::cout << "Requested " << mode << " on " << connector
-                  << " (compositor restarted to apply it).\n";
+    // Qt's eglfs_kms/linuxfb backend watches kms.json and modesets live. A
+    // modeset takes far longer than a frame: give the backend a generous
+    // window to adopt it WITHOUT restarting finn-comp, because restarting
+    // the compositor disconnects every Wayland client and closes all apps.
+    const bool same_dimensions = before_state == wanted_state;
+    bool live_adopted = false;
+    if (same_dimensions) {
+        // Refresh-rate-only change: the reported geometry cannot change, so
+        // adoption is confirmed by the compositor staying alive on the same
+        // geometry after the backend has had time to apply the config.
+        live_adopted = wait_for_compositor(wanted.width, wanted.height, 1000);
+    } else {
+        live_adopted = wait_for_compositor(wanted.width, wanted.height, 5000);
+    }
+    if (live_adopted) {
+        std::cout << "Requested " << mode << " on " << connector << ".\n";
         return 0;
     }
-    std::cout << "Requested " << mode << " on " << connector << ".\n";
-    return 0;
+    // The backend did not adopt the mode live. Restore the previous config
+    // and settings in place (which the backend also reloads live) instead of
+    // restarting the compositor and closing every open app. The mode is
+    // reported as rejected; the user keeps the working display and all apps.
+    (void)first_config;
+    if (!previous_config.empty()) {
+        write_privileged(kConfigPath, previous_config);
+    } else {
+        privileged({"rm", "-f", kConfigPath});
+    }
+    {
+        std::ofstream restore(settings, std::ios::trunc);
+        restore << previous_settings;
+        restore.close();
+    }
+    if (before_state.first > 0 && before_state.second > 0) {
+        wait_for_compositor(before_state.first, before_state.second, 3000);
+    }
+    std::cerr << "Compositor did not adopt " << mode
+              << "; restored the previous mode without closing any apps.\n";
+    return 4;
 }
 }  // namespace
 

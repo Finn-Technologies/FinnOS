@@ -48,12 +48,24 @@ tar --no-mac-metadata -C "$ROOT" -cf - \
     --exclude='build' \
     --exclude='tests/unit/test_app_registry' \
     --exclude='tests/unit/test_animation' \
+    --exclude='tests/unit/test_spring' \
+    --exclude='tests/unit/test_compositor' \
+    --exclude='tests/unit/test_display_modes' \
     --exclude='tests/unit/test_session_client' \
     --exclude='tests/unit/test_search' \
     --exclude='tests/unit/test_compat' \
+    --exclude='tests/unit/test_windows_modules' \
     --exclude='tests/unit/test_darwin' \
     --exclude='tests/unit/test_ohos' \
+    --exclude='tests/unit/test_android' \
     --exclude='tests/unit/test_sys_files' \
+    --exclude='tests/unit/test_oobe' \
+    --exclude='tests/unit/test_recovery' \
+    --exclude='tests/unit/test_bootloader' \
+    --exclude='tests/unit/test_store' \
+    --exclude='tests/unit/test_shell_dock' \
+    --exclude='tests/unit/test_catalog_watch' \
+    --exclude='tests/unit/*.dSYM' \
     . | rsh "$HOST" "mkdir -p $REMOTE && tar -C $REMOTE -xf -"
 
 echo "==> preparing the build environment"

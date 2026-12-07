@@ -35,6 +35,11 @@
 #include <QSignalBlocker>
 #include <QStandardPaths>
 #include <QTouchEvent>
+#include <QWheelEvent>
+#include <QGuiApplication>
+#ifdef FINN_HAVE_GUI_PRIVATE
+#include <qpa/qwindowsysteminterface.h>
+#endif
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -48,6 +53,7 @@
 #ifdef FINN_HAVE_LIBINPUT
 #include <libinput.h>
 #include <libudev.h>
+#include <linux/input-event-codes.h>
 #endif
 
 #ifdef FINN_HAVE_QT_WAYLAND_COMPOSITOR
@@ -247,6 +253,7 @@ CompositorServer::CompositorServer(QObject* parent)
     connect(&state_watcher_, &QFileSystemWatcher::directoryChanged, this,
             [this](const QString&) {
                 pollWindowCommands();
+                pollSessionLockFiles();
                 pollOverlayBlurRects();
                 pollDockTargets();
                 pollCaptureRequests();
@@ -263,6 +270,7 @@ CompositorServer::CompositorServer(QObject* parent)
             state_watcher_.addPath(dir);
         }
         pollWindowCommands();
+        pollSessionLockFiles();
         pollOverlayBlurRects();
         pollDockTargets();
         pollCaptureRequests();
@@ -325,6 +333,7 @@ void CompositorServer::request_lock() {
     }
     session_locked_ = true;
     emit stateChanged();
+    syncKeyboardFocus();
 }
 
 void CompositorServer::ensureWaylandSocketPermissions() {
@@ -512,10 +521,12 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                                                 (w->target_geometry.width != sz.width() ||
                                                  w->target_geometry.height != total_h)) {
                                                 const auto ua = workspace_.primary_output().usable_area;
-                                                const int cx = ua.x + std::max(0, (ua.width - sz.width()) / 2);
-                                                const int cy = ua.y + std::max(0, (ua.height - total_h) / 2);
+                                                const int fit_w = std::min(sz.width(), ua.width);
+                                                const int fit_h = std::min(total_h, ua.height);
+                                                const int cx = ua.x + std::max(0, (ua.width - fit_w) / 2);
+                                                const int cy = ua.y + std::max(0, (ua.height - fit_h) / 2);
                                                 workspace_.move_window(wid, cx, cy, false);
-                                                workspace_.resize_window(wid, sz.width(), total_h, false);
+                                                workspace_.resize_window(wid, fit_w, fit_h, false);
                                                 window_model_->syncWindowRoles();
                                                 writeWindowStateFile();
                                                 scheduleBackdropRefresh(wid);
@@ -528,7 +539,10 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                                             w->spring_w.settled() && w->spring_h.settled() &&
                                             (w->target_geometry.width != sz.width() ||
                                              w->target_geometry.height != total_h)) {
-                                            workspace_.resize_window(wid, sz.width(), total_h, false);
+                                            const auto ua = workspace_.primary_output().usable_area;
+                                            workspace_.resize_window(
+                                                wid, std::min(sz.width(), ua.width),
+                                                std::min(total_h, ua.height), false);
                                             window_model_->syncWindowRoles();
                                             writeWindowStateFile();
                                             scheduleBackdropRefresh(wid);
@@ -928,7 +942,38 @@ void CompositorServer::setOutputSize(int width, int height) {
                 } else if (w->maximized) {
                     w->target_geometry = out.usable_area;
                 } else {
-                    continue;
+                    // Normal windows keep their geometry across a mode
+                    // switch unless it no longer fits: shrink and move
+                    // them fully inside the new output so titlebars stay
+                    // reachable instead of stranded off-screen.
+                    RectI& g = w->target_geometry;
+                    const RectI& area = out.geometry;
+                    bool changed = false;
+                    if (g.width > area.width) {
+                        g.width = area.width;
+                        changed = true;
+                    }
+                    if (g.height > area.height) {
+                        g.height = area.height;
+                        changed = true;
+                    }
+                    if (g.x < area.x) {
+                        g.x = area.x;
+                        changed = true;
+                    }
+                    if (g.y < area.y) {
+                        g.y = area.y;
+                        changed = true;
+                    }
+                    if (g.x + g.width > area.x + area.width) {
+                        g.x = area.x + area.width - g.width;
+                        changed = true;
+                    }
+                    if (g.y + g.height > area.y + area.height) {
+                        g.y = area.y + area.height - g.height;
+                        changed = true;
+                    }
+                    if (!changed) continue;
                 }
                 QList<QWaylandXdgToplevel::State> st;
                 if (w->focused) st.append(QWaylandXdgToplevel::ActivatedState);
@@ -1016,6 +1061,33 @@ void CompositorServer::writeWindowStateFile() {
     f.close();
     ::chmod(tmp_path.toUtf8().constData(), 0644);
     ::rename(tmp_path.toUtf8().constData(), dst_path.toUtf8().constData());
+}
+
+// finn-shell writes these files on UI-initiated lock/unlock. Keeping the
+// compositor's session-locked flag in step is what re-enables desktop
+// right-click menus, click-to-focus and shortcuts after an unlock (they
+// stayed dead after the first lock until finn-comp was restarted), and
+// routes keyboard focus to the lock overlay while locked.
+void CompositorServer::pollSessionLockFiles() {
+    const QString unlock_path = QString::fromLatin1(finn::kUnlockRequestPath);
+    if (QFileInfo::exists(unlock_path)) {
+        QFile::remove(unlock_path);
+        if (session_locked_) {
+            session_locked_ = false;
+            emit stateChanged();
+            syncKeyboardFocus();
+        }
+        return;
+    }
+    const QString lock_path = QString::fromLatin1(finn::kSessionLockPath);
+    if (QFileInfo::exists(lock_path)) {
+        QFile::remove(lock_path);
+        if (!session_locked_) {
+            session_locked_ = true;
+            emit stateChanged();
+            syncKeyboardFocus();
+        }
+    }
 }
 
 void CompositorServer::pollWindowCommands() {
@@ -1251,6 +1323,27 @@ void CompositorServer::syncKeyboardFocus() {
     if (!wayland_compositor_) return;
     auto* seat = wayland_compositor_->defaultSeat();
     if (!seat) return;
+    if (session_locked_) {
+        // While locked, keys belong to the fullscreen overlay surface that
+        // renders the lock screen, never to the app behind it: typing a
+        // password must not land in a background app's text field. The
+        // overlay is identified generically as the mapped fullscreen
+        // window, so the compositor still knows no app ids.
+        QWaylandSurface* target = nullptr;
+        for (const auto& w : workspace_.windows()) {
+            if (!w.mapped || !w.fullscreen) continue;
+            if (auto* top = toplevel_map_.value(w.id, nullptr)) {
+                if (auto* xdg = top->xdgSurface()) {
+                    target = xdg->surface();
+                    break;
+                }
+            }
+        }
+        if (seat->keyboardFocus() != target) {
+            seat->setKeyboardFocus(target);
+        }
+        return;
+    }
     if (fid == 0) {
         if (seat->keyboardFocus() != nullptr) {
             seat->setKeyboardFocus(nullptr);
@@ -2029,7 +2122,170 @@ void CompositorServer::handleLibinputEvents() {
     libinput_dispatch(li);
     while (struct libinput_event* ev = libinput_get_event(li)) {
         const enum libinput_event_type type = libinput_event_get_type(ev);
-        if (type == LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN) {
+        if (type == LIBINPUT_EVENT_DEVICE_ADDED) {
+            // Touchpads are claimed by this libinput context (Qt's evdev
+            // handler only claims ID_INPUT_MOUSE devices, so a built-in
+            // touchpad reaches us, not Qt). Enable tap-to-click and
+            // clickfinger here: libinput ships with tap disabled, so
+            // without this taps never become button events at all.
+            auto* dev = libinput_event_get_device(ev);
+            if (dev) {
+                // Devices Qt's evdev handler claims (ID_INPUT_MOUSE) already
+                // deliver events through the seat; forwarding them again
+                // would double every press/release and break MouseArea
+                // click pairing in clients. Remember them and skip their
+                // pointer events below. Touchpads without the mouse tag
+                // are exactly the devices Qt misses, and those we forward.
+                if (struct udev_device* udev_dev =
+                        libinput_device_get_udev_device(dev)) {
+                    const char* mouse_prop = udev_device_get_property_value(
+                        udev_dev, "ID_INPUT_MOUSE");
+                    if (mouse_prop && std::strcmp(mouse_prop, "1") == 0) {
+                        if (const char* sn = libinput_device_get_sysname(dev)) {
+                            libinput_qt_claimed_.insert(QString::fromLatin1(sn));
+                        }
+                    }
+                }
+                // Tap/click config calls are no-ops returning an error on
+                // devices without those features, and the getters report
+                // support (finger count / method mask), so this is safe
+                // for every pointer device.
+                if (libinput_device_config_tap_get_finger_count(dev) > 0) {
+                    libinput_device_config_tap_set_enabled(
+                        dev, LIBINPUT_CONFIG_TAP_ENABLED);
+                    libinput_device_config_tap_set_button_map(
+                        dev, LIBINPUT_CONFIG_TAP_MAP_LRM);
+                }
+                if (libinput_device_config_click_get_methods(dev) &
+                    LIBINPUT_CONFIG_CLICK_METHOD_CLICKFINGER) {
+                    libinput_device_config_click_set_method(
+                        dev, LIBINPUT_CONFIG_CLICK_METHOD_CLICKFINGER);
+                }
+            }
+        } else if (type == LIBINPUT_EVENT_POINTER_MOTION ||
+                   type == LIBINPUT_EVENT_POINTER_MOTION_ABSOLUTE ||
+                   type == LIBINPUT_EVENT_POINTER_BUTTON ||
+                   type == LIBINPUT_EVENT_POINTER_AXIS ||
+                   type == LIBINPUT_EVENT_POINTER_SCROLL_WHEEL ||
+                   type == LIBINPUT_EVENT_POINTER_SCROLL_FINGER ||
+                   type == LIBINPUT_EVENT_POINTER_SCROLL_CONTINUOUS) {
+            // Forward pointer events to the output window through the same
+            // QPA entry point Qt's evdev handler uses, so the seat, the
+            // compositor cursor and window interactions all see touchpad
+            // motion, clicks (including taps) and two-finger scroll.
+            // Devices Qt already claimed (ID_INPUT_MOUSE, recorded above)
+            // are skipped so their events are never delivered twice.
+            noteUserActivity();
+            const char* ev_sysname = nullptr;
+            if (auto* ev_dev = libinput_event_get_device(ev)) {
+                ev_sysname = libinput_device_get_sysname(ev_dev);
+            }
+            const bool qt_claims =
+                ev_sysname && libinput_qt_claimed_.contains(
+                                  QString::fromLatin1(ev_sysname));
+            if (output_window_ && !qt_claims) {
+                auto sendMouse = [this](QEvent::Type etype, const QPointF& local,
+                                        Qt::MouseButton btn) {
+                    const QPointF global = output_window_->position() + local;
+#ifdef FINN_HAVE_GUI_PRIVATE
+                    QWindowSystemInterface::handleMouseEvent(
+                        output_window_, local, global, libinput_buttons_, btn,
+                        etype, QGuiApplication::queryKeyboardModifiers());
+#else
+                    QCoreApplication::postEvent(
+                        output_window_,
+                        new QMouseEvent(etype, local, global,
+                                        libinput_buttons_, btn,
+                                        QGuiApplication::queryKeyboardModifiers()));
+#endif
+                };
+                const QPointF at(cursor_x_, cursor_y_);
+                if (type == LIBINPUT_EVENT_POINTER_MOTION) {
+                    auto* p = libinput_event_get_pointer_event(ev);
+                    const double nx = std::clamp(
+                        cursor_x_ + libinput_event_pointer_get_dx(p), 0.0,
+                        static_cast<double>(
+                            std::max(0, output_window_->width() - 1)));
+                    const double ny = std::clamp(
+                        cursor_y_ + libinput_event_pointer_get_dy(p), 0.0,
+                        static_cast<double>(
+                            std::max(0, output_window_->height() - 1)));
+                    sendMouse(QEvent::MouseMove, QPointF(nx, ny),
+                              Qt::NoButton);
+                } else if (type == LIBINPUT_EVENT_POINTER_MOTION_ABSOLUTE) {
+                    auto* p = libinput_event_get_pointer_event(ev);
+                    const QPointF local(
+                        libinput_event_pointer_get_absolute_x_transformed(
+                            p, static_cast<uint32_t>(output_window_->width())),
+                        libinput_event_pointer_get_absolute_y_transformed(
+                            p, static_cast<uint32_t>(output_window_->height())));
+                    sendMouse(QEvent::MouseMove, local, Qt::NoButton);
+                } else if (type == LIBINPUT_EVENT_POINTER_BUTTON) {
+                    auto* p = libinput_event_get_pointer_event(ev);
+                    const Qt::MouseButton btn =
+                        libinput_event_pointer_get_button(p) == BTN_RIGHT
+                            ? Qt::RightButton
+                            : libinput_event_pointer_get_button(p) == BTN_MIDDLE
+                                  ? Qt::MiddleButton
+                                  : Qt::LeftButton;
+                    if (libinput_event_pointer_get_button_state(p) ==
+                        LIBINPUT_BUTTON_STATE_PRESSED) {
+                        libinput_buttons_ |= btn;
+                        sendMouse(QEvent::MouseButtonPress, at, btn);
+                    } else {
+                        libinput_buttons_ &= ~btn;
+                        sendMouse(QEvent::MouseButtonRelease, at, btn);
+                    }
+                } else {
+                    auto* p = libinput_event_get_pointer_event(ev);
+                    // Wheel detents arrive as discrete clicks; two-finger
+                    // touchpad scroll arrives as millimetres of travel
+                    // (~one scroll line per millimetre).
+                    const bool is_wheel =
+                        libinput_event_pointer_get_axis_source(p) ==
+                        LIBINPUT_POINTER_AXIS_SOURCE_WHEEL;
+                    const int steps_y =
+                        is_wheel
+                            ? libinput_event_pointer_get_axis_value_discrete(
+                                  p, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL)
+                            : static_cast<int>(std::lround(
+                                  libinput_event_pointer_get_axis_value(
+                                      p, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL)));
+                    const int steps_x =
+                        is_wheel
+                            ? libinput_event_pointer_get_axis_value_discrete(
+                                  p, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL)
+                            : static_cast<int>(std::lround(
+                                  libinput_event_pointer_get_axis_value(
+                                      p, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL)));
+                    if (steps_x != 0 || steps_y != 0) {
+                        const QPointF global = output_window_->position() + at;
+#ifdef FINN_HAVE_GUI_PRIVATE
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+                        QWindowSystemInterface::handleWheelEvent(
+                            output_window_, at, global, QPoint(),
+                            QPoint(steps_x * 120, steps_y * 120),
+                            QGuiApplication::queryKeyboardModifiers());
+#else
+                        QWindowSystemInterface::handleWheelEvent(
+                            output_window_, at, global,
+                            QPoint(steps_x * 120, steps_y * 120), QPoint(),
+                            QGuiApplication::queryKeyboardModifiers(),
+                            Qt::Vertical);
+#endif
+#else
+                        QCoreApplication::postEvent(
+                            output_window_,
+                            new QWheelEvent(at, global, QPoint(),
+                                            QPoint(steps_x * 120, steps_y * 120),
+                                            libinput_buttons_,
+                                            QGuiApplication::queryKeyboardModifiers(),
+                                            Qt::NoScrollPhase, false));
+#endif
+                    }
+                }
+            }
+        } else if (type == LIBINPUT_EVENT_GESTURE_SWIPE_BEGIN) {
             auto* g = libinput_event_get_gesture_event(ev);
             gesture_fingers_ = libinput_event_gesture_get_finger_count(g);
             gesture_dx_ = 0.0;

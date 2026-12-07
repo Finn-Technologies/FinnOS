@@ -19,6 +19,7 @@
 #include <QTimer>
 #include <algorithm>
 #include <cmath>
+#include <memory>
 
 #include "session/client.hpp"
 #include "system/nmcli_security.hpp"
@@ -95,22 +96,35 @@ void FinnDesktopServices::runProbe(
     // These utilities expose localized text rather than a structured API.
     env.insert(QStringLiteral("LC_ALL"), QStringLiteral("C"));
     proc->setProcessEnvironment(env);
+    // A hung helper (e.g. nmcli waiting on an unresponsive NetworkManager)
+    // must not wedge this probe tag forever: kill it after 15 s and let the
+    // normal finish path clear the in-flight marker exactly once.
+    auto done = std::make_shared<bool>(false);
+    auto finish = [this, proc, tag, on_done, done](int code, const QString& out) {
+        if (*done) return;
+        *done = true;
+        in_flight_.removeAll(tag);
+        proc->deleteLater();
+        on_done(code, out);
+    };
     connect(proc, &QProcess::finished, this,
-            [this, proc, tag, on_done](int code, QProcess::ExitStatus status) {
-                in_flight_.removeAll(tag);
+            [this, proc, finish](int code, QProcess::ExitStatus status) {
                 const QString out =
                     QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
-                proc->deleteLater();
-                on_done(status == QProcess::NormalExit ? code : -1, out);
+                finish(status == QProcess::NormalExit ? code : -1, out);
             });
     connect(proc, &QProcess::errorOccurred, this,
-            [this, proc, tag, on_done](QProcess::ProcessError error) {
+            [finish](QProcess::ProcessError error) {
                 if (error != QProcess::FailedToStart) return;
-                in_flight_.removeAll(tag);
-                proc->deleteLater();
-                on_done(-1, {});
+                finish(-1, {});
             });
+    auto* watchdog = new QTimer(proc);
+    watchdog->setSingleShot(true);
+    watchdog->setInterval(15000);
+    connect(watchdog, &QTimer::timeout, proc,
+            [proc]() { proc->kill(); });
     proc->start(program, args);
+    watchdog->start();
 }
 
 void FinnDesktopServices::refreshAll() {
@@ -610,6 +624,12 @@ void FinnDesktopServices::connectWifi(const QString& ssid,
         emit wifiConnectFinished(false, ssid, msg);
         return;
     }
+    if (wifi_connect_proc_ && wifi_connect_proc_->state() != QProcess::NotRunning) {
+        const QString msg = QStringLiteral("A Wi-Fi connection is already in progress");
+        emit commandError(msg);
+        emit wifiConnectFinished(false, ssid, msg);
+        return;
+    }
 
     // Pass passphrases via `nmcli --ask` stdin rather than argv so secrets
     // never appear in `/proc/<pid>/cmdline`.
@@ -621,10 +641,22 @@ void FinnDesktopServices::connectWifi(const QString& ssid,
          << QStringLiteral("connect") << ssid;
 
     auto* proc = new QProcess(this);
+    wifi_connect_proc_ = proc;
     // nmcli localizes human-readable output; keep machine parsing stable.
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     env.insert(QStringLiteral("LC_ALL"), QStringLiteral("C"));
     proc->setProcessEnvironment(env);
+    // Association can hang indefinitely when NetworkManager or the driver
+    // firmware stalls. Bound the attempt: kill nmcli after 30 s and report
+    // a real failure instead of leaving the UI in "connecting" forever.
+    auto timed_out = std::make_shared<bool>(false);
+    auto* watchdog = new QTimer(proc);
+    watchdog->setSingleShot(true);
+    watchdog->setInterval(30000);
+    connect(watchdog, &QTimer::timeout, proc, [proc, timed_out]() {
+        *timed_out = true;
+        proc->kill();
+    });
     connect(proc, &QProcess::started, proc, [proc, password]() {
         if (!password.isEmpty()) {
             QByteArray secret = password.toUtf8();
@@ -635,37 +667,44 @@ void FinnDesktopServices::connectWifi(const QString& ssid,
         proc->closeWriteChannel();
     });
     connect(proc, &QProcess::finished, this,
-            [this, proc, ssid](int code, QProcess::ExitStatus status) {
+            [this, proc, ssid, timed_out](int code, QProcess::ExitStatus status) {
                 const QString err =
                     QString::fromUtf8(proc->readAllStandardError()).trimmed();
                 const QString out =
                     QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
+                if (wifi_connect_proc_ == proc) wifi_connect_proc_ = nullptr;
                 proc->deleteLater();
-                const bool ok = (status == QProcess::NormalExit && code == 0);
+                const bool ok =
+                    !*timed_out && status == QProcess::NormalExit && code == 0;
                 if (ok) {
                     emit wifiConnectFinished(
                         true, ssid, QStringLiteral("Connected to %1").arg(ssid));
                 } else {
                     const QString detail = !err.isEmpty() ? err : out;
                     const QString msg =
-                        detail.isEmpty()
-                            ? QStringLiteral("Failed to connect to %1 (exit %2)")
-                                  .arg(ssid)
-                                  .arg(code)
-                            : detail;
+                        *timed_out
+                            ? QStringLiteral("Timed out connecting to %1").arg(ssid)
+                            : detail.isEmpty()
+                                  ? QStringLiteral("Failed to connect to %1 (exit %2)")
+                                        .arg(ssid)
+                                        .arg(code)
+                                  : detail;
                     emit commandError(msg);
                     emit wifiConnectFinished(false, ssid, msg);
                 }
                 refreshNetwork();
             });
     connect(proc, &QProcess::errorOccurred, this,
-            [this, proc, ssid](QProcess::ProcessError) {
+            [this, proc, ssid](QProcess::ProcessError error) {
+                if (error != QProcess::FailedToStart) return;
+                if (wifi_connect_proc_ == proc) wifi_connect_proc_ = nullptr;
                 const QString msg = QStringLiteral("Failed to launch nmcli for %1").arg(ssid);
                 proc->deleteLater();
                 emit commandError(msg);
                 emit wifiConnectFinished(false, ssid, msg);
             });
     proc->start(QStringLiteral("nmcli"), args);
+    watchdog->start();
 }
 
 void FinnDesktopServices::setBluetoothPowered(bool powered) {

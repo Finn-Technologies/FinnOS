@@ -12,6 +12,9 @@
 #include <cmath>
 #include <csignal>
 #include <cstdlib>
+#if defined(Q_OS_LINUX)
+#include <unistd.h>
+#endif
 
 #ifdef __APPLE__
 #include <mach/mach.h>
@@ -248,6 +251,63 @@ void MonitorController::sampleCpuAndMem() {
 }
 
 void MonitorController::sampleProcesses() {
+#if defined(Q_OS_LINUX)
+    // Read /proc directly instead of shelling out to `ps` and blocking the
+    // UI thread in waitForFinished on every 1.5 s sample. CPU percent is
+    // the lifetime average (utime+stime over uptime), matching `ps` %CPU.
+    {
+        double uptime_secs = 0.0;
+        QFile up_f(QStringLiteral("/proc/uptime"));
+        if (up_f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            uptime_secs = QString::fromUtf8(up_f.readLine()).section(QLatin1Char(' '), 0, 0).toDouble();
+        }
+        const long page_size = ::sysconf(_SC_PAGESIZE) > 0 ? ::sysconf(_SC_PAGESIZE) : 4096;
+        const double total_ticks = uptime_secs * 100.0;  // USER_HZ
+        QVariantList list;
+        const QStringList pid_dirs =
+            QDir(QStringLiteral("/proc")).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+        for (const QString& dir_name : pid_dirs) {
+            bool is_num = false;
+            const int pid = dir_name.toInt(&is_num);
+            if (!is_num || pid <= 0) continue;
+            QFile stat_f(QStringLiteral("/proc/%1/stat").arg(dir_name));
+            if (!stat_f.open(QIODevice::ReadOnly | QIODevice::Text)) continue;
+            const QString stat = QString::fromUtf8(stat_f.readAll());
+            const int open_paren = stat.indexOf(QLatin1Char('('));
+            const int close_paren = stat.lastIndexOf(QLatin1Char(')'));
+            if (open_paren < 0 || close_paren <= open_paren) continue;
+            QString name = stat.mid(open_paren + 1, close_paren - open_paren - 1);
+            const QStringList rest =
+                stat.mid(close_paren + 1).split(QLatin1Char(' '), Qt::SkipEmptyParts);
+            if (rest.size() < 22) continue;
+            const double cpu_ticks = rest.at(11).toDouble() + rest.at(12).toDouble();
+            const double cpu = total_ticks > 0.0 ? 100.0 * cpu_ticks / total_ticks : 0.0;
+            const qint64 rss_kb = rest.at(21).toLongLong() * page_size / 1024;
+            name = name.section(QLatin1Char('/'), -1);
+            QVariantMap m;
+            m.insert(QStringLiteral("pid"), pid);
+            m.insert(QStringLiteral("cpu"), cpu);
+            m.insert(QStringLiteral("cpuText"), QStringLiteral("%1%").arg(cpu, 0, 'f', 1));
+            m.insert(QStringLiteral("memText"), QStringLiteral("%1 MB").arg(rss_kb / 1024.0, 0, 'f', 1));
+            m.insert(QStringLiteral("rssKb"), rss_kb);
+            m.insert(QStringLiteral("name"), name);
+            list.append(m);
+        }
+        proc_count_ = static_cast<int>(list.size());
+        std::sort(list.begin(), list.end(), [](const QVariant& a, const QVariant& b) {
+            if (std::abs(a.toMap().value(QStringLiteral("cpu")).toDouble() -
+                         b.toMap().value(QStringLiteral("cpu")).toDouble()) > 0.05) {
+                return a.toMap().value(QStringLiteral("cpu")).toDouble() >
+                       b.toMap().value(QStringLiteral("cpu")).toDouble();
+            }
+            return a.toMap().value(QStringLiteral("rssKb")).toLongLong() >
+                   b.toMap().value(QStringLiteral("rssKb")).toLongLong();
+        });
+        if (list.size() > 40) list = list.mid(0, 40);
+        all_procs_ = std::move(list);
+        return;
+    }
+#endif
     QProcess ps;
     ps.start(QStringLiteral("ps"), {QStringLiteral("-axo"), QStringLiteral("pid=,pcpu=,rss=,comm=")});
     if (!ps.waitForFinished(1000)) return;

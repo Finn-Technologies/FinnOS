@@ -17,6 +17,17 @@ Item {
     property var items: []
     property int minMenuWidth: 184
     property int maxMenuWidth: 260
+    // Display-scale factor for hosts that are not already scaled by a
+    // scaled ancestor (the desktop shell and the compositor set this from
+    // the live UI scale; FinnApplicationWindow leaves it at 1 because its
+    // frame already applies the scale). The card scales about its
+    // top-left click point and stays clamped on screen at any scale.
+    property real scaleFactor: 1.0
+    readonly property real effectiveScaleFactor: Math.max(0.5, Math.min(3.0, scaleFactor))
+    readonly property real animatedScaleFactor: {
+        if (FinnTheme.reducedMotion) return effectiveScaleFactor
+        return effectiveScaleFactor * (opened ? 1.0 : 0.96)
+    }
 
     signal triggered(string itemId)
     signal closed()
@@ -57,8 +68,10 @@ Item {
 
     readonly property real cardWidth: Math.min(root.maxMenuWidth, Math.max(root.minMenuWidth, menuCol.implicitWidth + 12))
     readonly property real cardHeight: menuCol.implicitHeight + 12
-    readonly property real clampedX: Math.max(8, Math.min(root.width - cardWidth - 8, root.menuX))
-    readonly property real clampedY: Math.max(8, Math.min(root.height - cardHeight - 8, root.menuY))
+    readonly property real scaledCardWidth: cardWidth * effectiveScaleFactor
+    readonly property real scaledCardHeight: cardHeight * effectiveScaleFactor
+    readonly property real clampedX: Math.max(8, Math.min(root.width - scaledCardWidth - 8, root.menuX))
+    readonly property real clampedY: Math.max(8, Math.min(root.height - scaledCardHeight - 8, root.menuY))
 
     FinnSquircle {
         id: card
@@ -73,7 +86,7 @@ Item {
         shadow: true
         shadowAlpha: FinnTheme.dark ? 44 : 22
         opacity: root.opened ? 1.0 : 0.0
-        scale: root.opened ? 1.0 : (FinnTheme.reducedMotion ? 1.0 : 0.96)
+        scale: root.animatedScaleFactor
         transformOrigin: Item.TopLeft
 
         Behavior on opacity {
@@ -208,10 +221,14 @@ Item {
                             cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                             onClicked: {
                                 const actionId = rowWrap.modelData.id || ""
-                                root.close()
+                                // Emit triggered BEFORE close(): close()
+                                // emits closed(), and hosts clear their
+                                // pending callback on closed() — closing
+                                // first silently ate every menu action.
                                 if (actionId.length > 0) {
                                     root.triggered(actionId)
                                 }
+                                root.close()
                             }
                         }
                     }

@@ -74,6 +74,18 @@ QString item_text(const StoreAppItem& item, const std::string& text) {
     return qstr(text);
 }
 
+// Provider descriptions arrive with HTML-era whitespace (non-breaking
+// spaces, runs of blanks) that made the About text render with glued
+// words and huge word gaps. Collapse horizontal whitespace runs to one
+// space and turn non-breaking spaces into ordinary ones for display.
+QString display_description(const StoreAppItem& item, const std::string& text) {
+    QString out = item_text(item, text);
+    out.replace(QChar(0x00A0), QLatin1Char(' '));
+    static const QRegularExpression kRuns(QStringLiteral("[ \\t\\r]+"));
+    out.replace(kRuns, QStringLiteral(" "));
+    return out.trimmed();
+}
+
 // The one canonical category for an item, from every category string
 // its provider reported (falling back to the primary category field).
 QString canonical_for_item(const StoreAppItem& item) {
@@ -294,7 +306,7 @@ QVariant StoreController::data(const QModelIndex& index, int role) const {
         case IdRole:             return id;
         case NameRole:           return item_text(a, a.name);
         case SubtitleRole:       return item_text(a, a.subtitle);
-        case DescriptionRole:    return item_text(a, a.description);
+        case DescriptionRole:    return display_description(a, a.description);
         case DeveloperRole:      return qstr(a.developer);
         case VersionRole:        return qstr(a.version);
         case CategoryRole:       return qstr(a.category);
@@ -801,7 +813,7 @@ QVariantMap StoreController::itemToMap(const StoreAppItem& a, bool includeSimila
     m.insert(QStringLiteral("appId"), id);
     m.insert(QStringLiteral("name"), item_text(a, a.name));
     m.insert(QStringLiteral("subtitle"), item_text(a, a.subtitle));
-    m.insert(QStringLiteral("description"), item_text(a, a.description));
+    m.insert(QStringLiteral("description"), display_description(a, a.description));
     m.insert(QStringLiteral("developer"), qstr(a.developer));
     m.insert(QStringLiteral("version"), qstr(a.version));
     m.insert(QStringLiteral("category"), qstr(a.category));

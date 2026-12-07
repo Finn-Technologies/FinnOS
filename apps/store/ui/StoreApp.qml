@@ -1729,6 +1729,7 @@ FinnApplicationWindow {
                             font.pixelSize: 13
                             lineHeight: 1.45
                             wrapMode: Text.WordWrap
+                            horizontalAlignment: Text.AlignLeft
                         }
                     }
                 }

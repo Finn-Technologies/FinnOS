@@ -189,8 +189,10 @@ STORE_SRCS = ../../apps/store/providers/protobuf_wire.cpp \
              ../../apps/store/providers/winget_provider.cpp \
              ../../apps/store/providers/curated_catalog.cpp
 
+# GCC 16/libstdc++ mis-reports maybe-uninitialized inside <regex> internals
+# for the provider sources at -O2; suppress only for this target.
 test_store: test_store.cpp $(STORE_SRCS)
-	$(CXX) $(CXXFLAGS) $(SAN) -I../../apps/store -I../../src -o $@ test_store.cpp $(STORE_SRCS)
+	$(CXX) $(CXXFLAGS) $(SAN) -Wno-maybe-uninitialized -I../../apps/store -I../../src -o $@ test_store.cpp $(STORE_SRCS)
 
 run: $(BINS)
 	./test_app_registry

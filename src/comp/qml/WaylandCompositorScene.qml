@@ -264,6 +264,7 @@ Window {
             FinnContextMenu {
                 id: ssdTitleMenu
                 z: 30
+                scaleFactor: outputWindow.uiScale
                 onTriggered: function(itemId) {
                     if (itemId === "minimize") FinnComp.minimizeWindow(windowId)
                     else if (itemId === "maximize") FinnComp.toggleMaximize(windowId)

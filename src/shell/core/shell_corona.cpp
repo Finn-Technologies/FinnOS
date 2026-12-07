@@ -894,7 +894,7 @@ void ShellCorona::setupCatalogWatchers() {
         QStringLiteral("/usr/share/applications"),
     };
     for (const QString& d : dirs) {
-        QDir().mkpath(d.startsWith(home + QStringLiteral("/.local/share/finn")) ? d : QString());
+        if (d.startsWith(home + QStringLiteral("/.local/share/finn"))) QDir().mkpath(d);
         addWatchPath(d);
     }
     const QStringList files = {
@@ -2036,6 +2036,15 @@ void ShellCorona::lockNow() {
     locked_ = true;
     unlock_error_.clear();
     emit lockStateChanged();
+    // Tell finn-comp the session locked through the shell UI so it routes
+    // keyboard focus to this overlay instead of the app behind it.
+    const QString state_dir = QString::fromLatin1(finn::kCompositorStateDir);
+    QDir().mkpath(state_dir);
+    QFile notify(QString::fromLatin1(finn::kSessionLockPath));
+    if (notify.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        notify.write("lock\n");
+        notify.close();
+    }
 }
 
 void ShellCorona::selectUser(const QString& username) {
@@ -2225,6 +2234,16 @@ void ShellCorona::finishUnlockSuccess() {
     locked_ = false;
     unlock_error_.clear();
     emit lockStateChanged();
+    // Tell finn-comp the session is unlocked. Without this the compositor
+    // keeps its session-locked flag forever, which disables desktop
+    // right-click menus, click-to-focus and shortcuts until it restarts.
+    const QString state_dir = QString::fromLatin1(finn::kCompositorStateDir);
+    QDir().mkpath(state_dir);
+    QFile notify(QString::fromLatin1(finn::kUnlockRequestPath));
+    if (notify.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        notify.write("unlock\n");
+        notify.close();
+    }
 }
 
 void ShellCorona::finishUnlockFailure(const QString& reason) {

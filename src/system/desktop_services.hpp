@@ -141,6 +141,7 @@ private:
     int pending_volume_ = -1;
     int pending_brightness_ = -1;
     QStringList in_flight_;
+    QProcess* wifi_connect_proc_ = nullptr;
 };
 
 }  // namespace finn::sys

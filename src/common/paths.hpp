@@ -36,6 +36,14 @@ inline constexpr const char* kCompositorStateDir = "/run/finn/state";
 // finn-shell watches the state directory, opens the lock overlay and removes
 // the file. It is a request, not an assertion that the screen is locked.
 inline constexpr const char* kLockRequestPath = "/run/finn/state/lock-request";
+// finn-shell writes this after a successful unlock; finn-comp polls the
+// state directory, clears its session-locked state and removes the file.
+inline constexpr const char* kUnlockRequestPath = "/run/finn/state/unlock";
+// finn-shell writes this when it locks through its own UI (menu, suspend);
+// finn-comp polls it to set its session-locked state and route keyboard
+// focus to the lock overlay. Compositor-initiated locks already set the
+// flag before writing kLockRequestPath.
+inline constexpr const char* kSessionLockPath = "/run/finn/state/session-lock";
 
 inline constexpr const char* kSessionDirectory = "finn";
 inline constexpr const char* kSessionSocket = "session.sock";

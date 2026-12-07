@@ -223,6 +223,7 @@ private:
     bool handleScreenZoomKey(QEvent* event);
     void pollCaptureRequests();
     void pollWindowCommands();
+    void pollSessionLockFiles();
     void pollOverlayBlurRects();
     void pollDockTargets();
     void writePreviewThumbnail(std::uint64_t wid, const QImage& img, bool force = false);
@@ -351,6 +352,8 @@ private:
     bool gesture_pinch_active_ = false;
     QPointF touch_start_center_;
     int touch_max_fingers_ = 0;
+    Qt::MouseButtons libinput_buttons_ = Qt::NoButton;
+    QSet<QString> libinput_qt_claimed_;
     void* libinput_ctx_ = nullptr;
     void* udev_ctx_ = nullptr;
     QSocketNotifier* libinput_notifier_ = nullptr;

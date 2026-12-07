@@ -102,6 +102,8 @@ class FinnThemeBridge final : public QObject {
     Q_PROPERTY(int blurNotification READ blurNotification CONSTANT)
     Q_PROPERTY(int motionSurfaceOpen READ motionSurfaceOpen CONSTANT)
     Q_PROPERTY(int motionSurfaceClose READ motionSurfaceClose CONSTANT)
+    Q_PROPERTY(int motionScrimIn READ motionScrimIn CONSTANT)
+    Q_PROPERTY(int motionScrimOut READ motionScrimOut CONSTANT)
     Q_PROPERTY(int motionHoverIn READ motionHoverIn CONSTANT)
     Q_PROPERTY(int motionPressIn READ motionPressIn CONSTANT)
     Q_PROPERTY(int motionNote READ motionNote CONSTANT)
@@ -197,6 +199,8 @@ public:
     int blurNotification() const { return finn::ui::blur::blur_notification; }
     int motionSurfaceOpen() const { return finn::ui::motion::surface_open_ms; }
     int motionSurfaceClose() const { return finn::ui::motion::surface_close_ms; }
+    int motionScrimIn() const { return finn::ui::motion::scrim_in_ms; }
+    int motionScrimOut() const { return finn::ui::motion::scrim_out_ms; }
     int motionHoverIn() const { return finn::ui::motion::hover_in_ms; }
     int motionPressIn() const { return finn::ui::motion::press_in_ms; }
     int motionNote() const { return finn::ui::motion::note_ms; }

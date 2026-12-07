@@ -20,6 +20,12 @@ Window {
         ? FinnTheme.formFactorSetting
         : "desktop"
     readonly property var metrics: FinnTheme.formFactorMetrics(formFactor, width, height)
+    readonly property real targetNotifScale: Math.min(FinnTheme.scale, Math.max(0.5, (width - 32) / 380.0))
+    property real notifScale: targetNotifScale
+    Behavior on notifScale {
+        enabled: !FinnTheme.reducedMotion
+        NumberAnimation { duration: 240; easing.type: Easing.OutQuint }
+    }
 
     // Layer 1: Cover-fitted desktop wallpaper (rendered in standalone/screenshot mode;
     // in live Wayland sessions finn-comp renders the background wallpaper layer behind apps)
@@ -61,9 +67,11 @@ Window {
         visible: !ShellCorona.locked && !ShellCorona.oobeActive && ShellNotifications.count > 0
         formFactor: root.formFactor
         anchors.top: parent.top
-        anchors.topMargin: root.formFactor === "mobile" ? 42 : (root.formFactor === "tv" ? 84 : 18)
+        anchors.topMargin: Math.round((root.formFactor === "mobile" ? 42 : (root.formFactor === "tv" ? 84 : 18)) * root.notifScale)
         anchors.right: root.formFactor === "mobile" ? undefined : parent.right
-        anchors.rightMargin: root.formFactor === "tv" ? 48 : 18
+        anchors.rightMargin: Math.round((root.formFactor === "tv" ? 48 : 18) * root.notifScale)
+        scale: root.notifScale
+        transformOrigin: root.formFactor === "mobile" ? Item.Top : Item.TopRight
         anchors.horizontalCenter: root.formFactor === "mobile" ? parent.horizontalCenter : undefined
         width: root.formFactor === "mobile" ? Math.min(360, parent.width - 24) : 340
     }

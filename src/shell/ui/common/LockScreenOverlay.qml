@@ -16,6 +16,18 @@ Item {
     readonly property bool isMobile: formFactor === "mobile"
     readonly property bool isTv: formFactor === "tv"
 
+    // Follow the live display scale like the dock and popovers do, clamped
+    // so the clock and credential columns never overflow smaller outputs.
+    readonly property real targetLockScale: Math.min(
+        FinnTheme.scale,
+        Math.max(0.5, (height - 64) / 720.0),
+        Math.max(0.5, (width - 32) / 520.0))
+    property real lockScale: targetLockScale
+    Behavior on lockScale {
+        enabled: !FinnTheme.reducedMotion
+        NumberAnimation { duration: 240; easing.type: Easing.OutQuint }
+    }
+
     visible: opacity > 0.01
     opacity: locked ? 1.0 : 0.0
 
@@ -67,7 +79,9 @@ Item {
     Column {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
-        anchors.topMargin: root.isMobile ? 96 : (root.isTv ? 110 : 132)
+        anchors.topMargin: Math.round((root.isMobile ? 96 : (root.isTv ? 110 : 132)) * root.lockScale)
+        scale: root.lockScale
+        transformOrigin: Item.Top
         spacing: 6
 
         Text {
@@ -93,7 +107,9 @@ Item {
     Column {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: root.isMobile ? 48 : (root.isTv ? 72 : 39)
+        anchors.bottomMargin: Math.round((root.isMobile ? 48 : (root.isTv ? 72 : 39)) * root.lockScale)
+        scale: root.lockScale
+        transformOrigin: Item.Bottom
         spacing: 20
 
         // User Avatar (60x60) + Name (20px Regular)
@@ -224,14 +240,34 @@ Item {
             }
         }
 
-        // Error feedback label (only visible on wrong password)
-        Text {
+        // Error feedback label (only visible on wrong password). Backed by
+        // a translucent pill so the danger text stays readable over bright
+        // wallpaper areas instead of washing out.
+        Item {
             visible: ShellCorona.unlockError.length > 0
             anchors.horizontalCenter: parent.horizontalCenter
-            text: ShellCorona.unlockError
-            color: FinnTheme.danger
-            font.family: FinnTheme.fontFamily
-            font.pixelSize: root.isTv ? 16 : 12
+            width: errTxt.implicitWidth + 20
+            height: errTxt.implicitHeight + 8
+
+            FinnSquircle {
+                anchors.fill: parent
+                radius: height / 2
+                color: FinnTheme.dark ? FinnTheme.withAlpha("#0B0E14", 0.55)
+                                       : FinnTheme.withAlpha("#FFFFFF", 0.78)
+                borderWidth: 0
+                specularRim: false
+                shadow: false
+            }
+
+            Text {
+                id: errTxt
+                anchors.centerIn: parent
+                text: ShellCorona.unlockError
+                color: FinnTheme.danger
+                font.family: FinnTheme.fontFamily
+                font.pixelSize: root.isTv ? 16 : 12
+                font.weight: Font.Medium
+            }
         }
 
         Item { width: 1; height: ShellCorona.unlockError.length > 0 ? 0 : 4 }
