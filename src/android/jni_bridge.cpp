@@ -113,9 +113,13 @@ FfiApi& ffi_api() {
 
 int ffi_default_abi() {
     if (const char* env = std::getenv("FINN_JNI_FFI_ABI")) return std::atoi(env);
-    // libffi x86_64 FFI_UNIX64 and aarch64 FFI_VFP both have enum value 1
-    // in current libffi (verified empirically against system libffi).
+#if defined(__x86_64__) || defined(_M_X64)
+    // libffi x86_64: FFI_FIRST_ABI=1, FFI_UNIX64=2 (FFI_DEFAULT_ABI).
+    return 2;
+#else
+    // libffi aarch64: FFI_FIRST_ABI=0, FFI_SYSV=1 (FFI_DEFAULT_ABI).
     return 1;
+#endif
 }
 
 void set_pending(Impl& st, std::int32_t ref) { st.pending_exception = ref; }
