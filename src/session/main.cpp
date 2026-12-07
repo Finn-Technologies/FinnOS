@@ -1240,9 +1240,9 @@ bool open_path_or_url(const finn::AppRegistry& reg, std::string_view target,
         }
     }
     if (ends_with_ci(t, ".exe") || ends_with_ci(t, ".msi")) {
-        if (const finn::App* store = reg.find("store")) {
-            return spawn_argv({store->command, "--install", t}, {}, error);
-        }
+        // Windows installers open directly in finn-win / Wine (interactive,
+        // no silent switches). They never route through Store: Finn Store is
+        // a catalogue, not the handler for a local .exe/.msi file.
         const auto plan =
             finn::compat::build_wine_launch(t, {}, {}, read_xdisplay());
         if (!plan.ok) {

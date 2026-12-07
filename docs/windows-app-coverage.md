@@ -7,7 +7,9 @@ records what the launcher code actually inspects and plans, and what it does
 not do. The implementation lives in `src/compat/wine_runner.*`,
 `src/compat/wine_prefix.*`, `src/compat/msi_installer.*`,
 `src/compat/windows_registry.*` and `src/compat/desktop_entry.*`, and is shared
-by `finn-session`, Finn Store and Finn Files.
+by `finn-session` and Finn Files. A local `.exe`/`.msi` file opens directly in
+`finn-win` / Wine (double-click in Files, `finn-open`, or the `finn-win.desktop`
+MIME handler); it is never routed through Finn Store.
 
 Everything in these modules is pure C++20 and headless. A "plan" is data — an
 `argv` vector plus environment pairs for `posix_spawn`. Building a plan never
@@ -78,9 +80,13 @@ Per-app prefixes live separately under
    is a **claim**, not proof of installation: the referenced icon/executable is
    resolved inside `drive_*` and checked against the filesystem before a
    launcher is marked installed.
-3. An MSI chosen in Finn Store or Finn Files gets an `msiexec /i … /qn
-   /norestart` plan; uninstall by product code or original MSIX/MSI path gets
-   `msiexec /x …`. The caller (Store/session) performs the actual process
+3. A `.exe`/`.msi` file opened from Finn Files (or via `finn-open` /
+   `APP.OPEN`) runs directly and interactively under `finn-win` / Wine —
+   `msiexec /i …` for an MSI, the executable itself otherwise, with no silent
+   switches and no Store step in between. The silent `/qn /norestart` plans
+   (`build_install_plan`, `finn-win install`) remain for explicit CLI/tooling
+   installs; uninstall by product code or original MSIX/MSI path gets
+   `msiexec /x …`. The caller (session/Files) performs the actual process
    launch; these modules only produce data.
 
 ## Not implemented — reported, never faked

@@ -1,12 +1,17 @@
 // finn-store: macOS App Store-inspired Native Qt 6 / FinnUI Software Center.
 // Supports --install <path> for seamless cross-OS package sideloading,
 // --tab <discover|native|flatpak|android|windows|updates>, and --screenshot <png>.
+// Local Windows installers (.exe/.msi) are the one exception: they open
+// directly in finn-win / Wine and never load the Store UI (see below).
 
 #include "store_controller.hpp"
 #include "ui/qml/finn_qml_app.hpp"
 
+#include <QFileInfo>
 #include <QImage>
+#include <QProcess>
 #include <QQuickWindow>
+#include <QStandardPaths>
 #include <QTimer>
 #include <QUrl>
 
@@ -29,6 +34,34 @@ int main(int argc, char** argv) {
             initial_tab = QString::fromLocal8Bit(argv[++i]);
         } else if (std::strcmp(argv[i], "--search") == 0 && i + 1 < argc) {
             initial_search = QString::fromLocal8Bit(argv[++i]);
+        }
+    }
+
+    // A local .exe/.msi passed to --install opens directly in its own
+    // Windows installer (finn-win / Wine, interactive) and this process
+    // exits without ever loading the Store UI. Legacy callers that still
+    // hand Windows files to finn-store therefore behave exactly like
+    // double-clicking the file in Files.
+    if (!install_path.isEmpty()) {
+        const QString lower = install_path.toLower();
+        const bool is_msi = lower.endsWith(QStringLiteral(".msi"));
+        if (is_msi || lower.endsWith(QStringLiteral(".exe"))) {
+            const QString abs = QFileInfo(install_path).absoluteFilePath();
+            QString win_bin = QStandardPaths::findExecutable(QStringLiteral("finn-win"));
+            if (win_bin.isEmpty()) win_bin = QStringLiteral("/usr/local/bin/finn-win");
+            if (QProcess::startDetached(win_bin, {abs})) return 0;
+            const QString wine_bin = QStandardPaths::findExecutable(QStringLiteral("wine"));
+            if (!wine_bin.isEmpty()) {
+                const QStringList args = is_msi
+                    ? QStringList{QStringLiteral("msiexec"), QStringLiteral("/i"), abs}
+                    : QStringList{abs};
+                if (QProcess::startDetached(wine_bin, args)) return 0;
+            }
+            std::fprintf(stderr,
+                         "finn-store: Windows installer runtime (finn-win / Wine) "
+                         "not available for %s\n",
+                         qPrintable(abs));
+            return 1;
         }
     }
 
