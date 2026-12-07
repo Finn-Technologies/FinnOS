@@ -14,12 +14,18 @@
 #include "providers/curated_catalog.hpp"
 #include "providers/flathub_provider.hpp"
 #include "providers/install_telemetry.hpp"
+#include "providers/store_categories.hpp"
+#include "providers/store_reviews.hpp"
+#include "providers/store_search.hpp"
 #include "providers/winget_provider.hpp"
 #include "session/app_registry.hpp"
 #include "session/client.hpp"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
+#include <QDate>
+#include <QDateTime>
+#include <QNetworkDiskCache>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -66,6 +72,14 @@ QString item_text(const StoreAppItem& item, const std::string& text) {
         return QCoreApplication::translate("FinnOS", text.c_str());
     }
     return qstr(text);
+}
+
+// The one canonical category for an item, from every category string
+// its provider reported (falling back to the primary category field).
+QString canonical_for_item(const StoreAppItem& item) {
+    std::vector<std::string> cats = item.categories;
+    if (cats.empty() && !item.category.empty()) cats.push_back(item.category);
+    return qstr(finn::store::primary_canonical_category(cats));
 }
 
 StoreEcosystem map_app_source(const finn::App& app) {
@@ -242,11 +256,20 @@ StoreController::StoreController(QObject* parent)
       nam_(new QNetworkAccessManager(this)),
       search_debounce_(new QTimer(this)) {
     search_debounce_->setSingleShot(true);
-    search_debounce_->setInterval(350);
+    search_debounce_->setInterval(250);
     connect(search_debounce_, &QTimer::timeout, this, [this]() {
         const QString q = search_query_.trimmed();
         if (q.size() >= 2) searchOnline(q);
     });
+
+    // On-disk HTTP cache: repeat category/search visits and icon
+    // downloads stay instant across launches instead of re-fetching.
+    auto* disk_cache = new QNetworkDiskCache(this);
+    const QString cache_dir = QDir::homePath() + QStringLiteral("/.cache/finn/store/http");
+    QDir().mkpath(cache_dir);
+    disk_cache->setCacheDirectory(cache_dir);
+    disk_cache->setMaximumCacheSize(64 * 1024 * 1024);
+    nam_->setCache(disk_cache);
 
     curated_ = finn::store::build_curated_catalog();
     probeRuntimes();
@@ -287,6 +310,8 @@ QVariant StoreController::data(const QModelIndex& index, int role) const {
         case EditorialTagRole:   return item_text(a, a.editorial_tag);
         case AccentHexRole:      return qstr(a.accent_hex);
         case InstallRefRole:     return qstr(a.install_ref);
+        case ReviewCountRole:    return a.review_count;
+        case CanonicalCategoryRole: return canonical_for_item(a);
         case ProgressRole:       return task.progress;
         case TaskStateRole:      return task.state;
         default:                 return {};
@@ -314,6 +339,8 @@ QHash<int, QByteArray> StoreController::roleNames() const {
         {EditorialTagRole, "editorialTag"},
         {AccentHexRole, "accentHex"},
         {InstallRefRole, "installRef"},
+        {ReviewCountRole, "reviewCount"},
+        {CanonicalCategoryRole, "categoryId"},
         {ProgressRole, "taskProgress"},
         {TaskStateRole, "taskState"},
     };
@@ -333,34 +360,99 @@ void StoreController::setSearchQuery(const QString& q) {
     emit filterChanged();
     rebuildFiltered();
 
-    const QString needle = search_query_.trimmed().toLower();
+    const QString needle = search_query_.trimmed();
     if (needle.size() >= 2) {
-        // Only query online cross-OS stores if no Native FinnOS app matches (or on a non-native tab).
-        bool has_native_match = false;
-        if (active_tab_ == QLatin1String("discover") || active_tab_ == QLatin1String("native")) {
-            for (const auto& a : all_items_) {
-                if (a.ecosystem != StoreEcosystem::Native) continue;
-                if (qstr(a.name).toLower().contains(needle) ||
-                    qstr(a.subtitle).toLower().contains(needle) ||
-                    qstr(a.category).toLower().contains(needle)) {
-                    has_native_match = true;
-                    break;
-                }
-            }
-        }
-        if (!has_native_match && active_tab_ != QLatin1String("native")) {
-            search_debounce_->start();
-        } else {
-            search_debounce_->stop();
-        }
+        // Local results are already on screen (ranked). Debounce the
+        // online query behind them; a newer keystroke supersedes any
+        // in-flight search instead of queueing behind it.
+        search_debounce_->start();
     } else {
         search_debounce_->stop();
+        if (!remote_search_.empty()) {
+            // Clearing the query restores the browse catalog that the
+            // search results had been merged over.
+            remote_search_.clear();
+            search_total_hits_ = 0;
+            rebuildCatalog();
+            emit flathubBrowseChanged();
+        }
+    }
+}
+
+void StoreController::setBusy(bool busy, const QString& message, const QString& kind) {
+    busy_ = busy;
+    busy_message_ = busy ? message : QString();
+    loading_kind_ = busy ? kind : QString();
+    emit busyChanged();
+}
+
+bool StoreController::hasMoreResults() const {
+    if (!search_query_.trimmed().isEmpty() && search_total_hits_ > 0) {
+        return search_page_ < search_total_pages_;
+    }
+    return flathubHasMore();
+}
+
+void StoreController::loadMore() {
+    if (busy_) return;
+    if (!search_query_.trimmed().isEmpty() && search_page_ < search_total_pages_) {
+        queryFlathub(search_query_.trimmed(), search_page_ + 1, true);
+        return;
+    }
+    loadMoreFlathub();
+}
+
+void StoreController::setSortMode(const QString& mode) {
+    const QString clean = mode.trimmed().toLower();
+    if (clean.isEmpty() || clean == sort_mode_) return;
+    if (clean != QLatin1String("relevance") && clean != QLatin1String("rating") &&
+        clean != QLatin1String("name")) {
+        return;
+    }
+    sort_mode_ = clean;
+    emit filterChanged();
+    rebuildFiltered();
+}
+
+void StoreController::setSelectedCategory(const QString& id) {
+    const QString clean = id.trimmed().toLower();
+    if (clean.isEmpty() || clean == selected_category_) return;
+    selected_category_ = clean;
+    emit categoriesChanged();
+    rebuildFiltered();
+    if (active_tab_ == QLatin1String("discover")) return;
+    if (clean == QLatin1String("all")) {
+        // Back to the last special collection (Popular by default).
+        const QString endpoint = finn::store::is_special_collection(
+                                     flathub_collection_.toLatin1())
+                                     ? flathub_collection_
+                                     : QStringLiteral("popular");
+        if (endpoint != flathub_collection_ || remote_flathub_.empty()) {
+            fetchFlathubCollection(endpoint, 1, false);
+        } else {
+            flathub_collection_ = endpoint;
+            emit flathubBrowseChanged();
+        }
+        return;
+    }
+    const QString endpoint =
+        qstr(finn::store::flathub_collection_for_category(clean.toStdString()));
+    if (!endpoint.isEmpty() && endpoint != flathub_collection_) {
+        fetchFlathubCollection(endpoint, 1, false);
     }
 }
 
 void StoreController::setFlathubCollection(const QString& col) {
     const QString clean = col.trimmed();
-    if (clean.isEmpty() || clean == flathub_collection_) return;
+    if (clean.isEmpty()) return;
+    // A special collection (Popular/Trending/...) clears any category
+    // filter; a category endpoint leaves selectedCategory to its setter.
+    if (finn::store::is_special_collection(clean.toLatin1()) &&
+        selected_category_ != QLatin1String("all")) {
+        selected_category_ = QStringLiteral("all");
+        emit categoriesChanged();
+    }
+    if (clean == flathub_collection_) return;
     flathub_collection_ = clean;
     emit flathubBrowseChanged();
     fetchFlathubCollection(flathub_collection_, 1, false);
@@ -395,10 +487,17 @@ void StoreController::refreshLanguage() {
 
 void StoreController::reload() {
     probeRuntimes();
+    // Session caches are stale after an install/reload; the on-disk
+    // HTTP cache still serves repeat visits instantly.
+    browse_cache_.clear();
+    search_cache_.clear();
+    remote_search_.clear();
     rebuildCatalog();
+    // Only the catalog this UI displays (Native + Flathub) is fetched.
+    // Android/Windows providers keep their install paths below for
+    // sideloaded/local items, but their remote catalogs are not pulled
+    // into a grid that then discards them.
     fetchFlathubCollection(flathub_collection_, 1, false);
-    fetchAndroidCollection(android_collection_);
-    fetchWingetCollection(winget_collection_);
 }
 
 void StoreController::probeRuntimes() {
@@ -452,6 +551,10 @@ void StoreController::rebuildCatalog() {
         }
     };
     upsert_remote(remote_flathub_);
+    // Search hits overlay the browse catalog by id (fresh metadata
+    // wins) without destroying it, so clearing a search restores the
+    // browse results exactly as they were.
+    upsert_remote(remote_search_);
 
     // Collection and search refreshes can omit an item with an open page or an
     // active install. Keep it addressable until the page or task closes.
@@ -517,10 +620,44 @@ void StoreController::rebuildCatalog() {
     }
 
     all_items_ = std::move(merged);
+    rebuildCategories();
     rebuildDiscoverShelves();
     rebuildFiltered();
     refreshSelectedDetail();
     emit catalogChanged();
+}
+
+void StoreController::rebuildCategories() {
+    // Counts describe the catalog currently loaded (curated + the
+    // browse/search page on screen) — the UI labels them as such and
+    // never presents them as Flathub-wide totals.
+    QHash<QString, int> counts;
+    for (const auto& a : all_items_) {
+        if (a.ecosystem != StoreEcosystem::Native && a.ecosystem != StoreEcosystem::Flatpak) {
+            continue;
+        }
+        counts[canonical_for_item(a)] += 1;
+    }
+
+    QVariantList out;
+    QVariantMap all_entry;
+    all_entry.insert(QStringLiteral("id"), QStringLiteral("all"));
+    all_entry.insert(QStringLiteral("label"),
+                     QCoreApplication::translate("FinnOS", "All Apps"));
+    all_entry.insert(QStringLiteral("icon"), QStringLiteral("grid"));
+    all_entry.insert(QStringLiteral("count"), static_cast<int>(all_items_.size()));
+    out.append(all_entry);
+
+    for (const auto& def : finn::store::store_categories()) {
+        QVariantMap m;
+        m.insert(QStringLiteral("id"), qstr(def.id));
+        m.insert(QStringLiteral("label"), QCoreApplication::translate("FinnOS", def.label));
+        m.insert(QStringLiteral("icon"), qstr(def.icon));
+        m.insert(QStringLiteral("count"), counts.value(qstr(def.id), 0));
+        out.append(m);
+    }
+    categories_ = std::move(out);
+    emit categoriesChanged();
 }
 
 void StoreController::rebuildDiscoverShelves() {
@@ -534,76 +671,122 @@ void StoreController::rebuildDiscoverShelves() {
         const QVariantMap m = itemToMap(a);
         if (a.featured_hero) heroes.append(m);
         if (a.ecosystem == StoreEcosystem::Native && (a.curated || a.installed)) {
-            if (essentials_list.size() < 6) essentials_list.append(m);
+            if (essentials_list.size() < 8) essentials_list.append(m);
         } else if (a.ecosystem == StoreEcosystem::Flatpak) {
-            const QString cat = qstr(a.category).toLower();
-            if ((cat.contains(QLatin1String("develop")) || cat.contains(QLatin1String("graphic")) ||
-                 cat.contains(QLatin1String("media")) || cat.contains(QLatin1String("audio"))) &&
-                creative_list.size() < 6) {
-                creative_list.append(m);
-            }
-            if (popular_list.size() < 8) {
-                popular_list.append(m);
-            }
+            if (popular_list.size() < 8) popular_list.append(m);
+        }
+        const QString canon = canonical_for_item(a);
+        if ((canon == QLatin1String("development") || canon == QLatin1String("graphics") ||
+             canon == QLatin1String("audio-video")) &&
+            creative_list.size() < 8) {
+            creative_list.append(m);
         }
     }
-
     hero_items_ = std::move(heroes);
     QVariantList shelves;
     auto push_shelf = [&](const QString& title, const QString& subtitle,
-                          const QString& tabId, const QVariantList& items) {
+                          const QString& tabId, const QString& categoryId,
+                          const QVariantList& items) {
         if (items.isEmpty()) return;
         QVariantMap s;
         s.insert(QStringLiteral("title"), title);
         s.insert(QStringLiteral("subtitle"), subtitle);
         s.insert(QStringLiteral("tabId"), tabId);
+        s.insert(QStringLiteral("categoryId"), categoryId);
         s.insert(QStringLiteral("items"), items);
         shelves.append(s);
     };
     push_shelf(QCoreApplication::translate("FinnOS", "Popular Now"),
                QCoreApplication::translate("FinnOS", "Most loved desktop apps ready to install in one click"),
-               QStringLiteral("apps"), popular_list);
+               QStringLiteral("apps"), QStringLiteral("all"), popular_list);
     push_shelf(QCoreApplication::translate("FinnOS", "Essentials"),
                QCoreApplication::translate("FinnOS", "Built-in everyday tools crafted for speed and clarity"),
-               QStringLiteral("apps"), essentials_list);
+               QStringLiteral("apps"), QStringLiteral("all"), essentials_list);
     push_shelf(QCoreApplication::translate("FinnOS", "Create & Code"),
                QCoreApplication::translate("FinnOS", "Design, video, audio, and development studios"),
-               QStringLiteral("apps"), creative_list);
+               QStringLiteral("apps"), QStringLiteral("graphics"), creative_list);
     discover_shelves_ = std::move(shelves);
 }
 
 void StoreController::rebuildFiltered() {
+    const std::vector<std::string> tokens =
+        finn::store::search_tokens(search_query_.trimmed().toStdString());
     const QString needle = search_query_.trimmed().toLower();
-    auto matches_query = [&](const StoreAppItem& a) -> bool {
-        if (needle.isEmpty()) return true;
-        return item_text(a, a.name).toLower().contains(needle) ||
-               item_text(a, a.subtitle).toLower().contains(needle) ||
-               qstr(a.name).toLower().contains(needle) ||
-               qstr(a.subtitle).toLower().contains(needle) ||
-               qstr(a.developer).toLower().contains(needle) ||
-               qstr(a.category).toLower().contains(needle) ||
-               qstr(a.install_ref).toLower().contains(needle);
-    };
+    const bool has_query = !tokens.empty();
+    const bool browsing = active_tab_ == QLatin1String("apps") ||
+                          active_tab_ == QLatin1String("discover") ||
+                          active_tab_ == QLatin1String("flatpak");
 
-    std::vector<StoreAppItem> next;
+    struct Scored {
+        int score = 0;
+        const StoreAppItem* item = nullptr;
+    };
+    std::vector<Scored> scored;
+    scored.reserve(all_items_.size());
+
     for (const auto& a : all_items_) {
         if (a.ecosystem != StoreEcosystem::Native && a.ecosystem != StoreEcosystem::Flatpak) {
             continue;
         }
         bool tab_ok = true;
-        if (active_tab_ == QLatin1String("apps") || active_tab_ == QLatin1String("discover") ||
-            active_tab_ == QLatin1String("flatpak")) {
+        if (browsing) {
             tab_ok = true;
         } else if (active_tab_ == QLatin1String("native")) {
             tab_ok = (a.ecosystem == StoreEcosystem::Native);
         } else if (active_tab_ == QLatin1String("updates")) {
-            tab_ok = a.update_available || a.installed;
+            tab_ok = a.update_available;
         } else if (active_tab_ == QLatin1String("installed")) {
             tab_ok = a.installed;
         }
-        if (!tab_ok || !matches_query(a)) continue;
-        next.push_back(a);
+        if (!tab_ok) continue;
+
+        // Category filter applies to browsing (not while searching,
+        // where the query already narrows the field).
+        if (browsing && needle.isEmpty() &&
+            selected_category_ != QLatin1String("all") &&
+            canonical_for_item(a) != selected_category_) {
+            continue;
+        }
+
+        int score = 0;
+        if (has_query) {
+            const std::string name = item_text(a, a.name).toStdString();
+            const std::string sub = item_text(a, a.subtitle).toStdString();
+            score = finn::store::search_score(tokens, name, sub, a.developer, a.category,
+                                              a.keywords, a.install_ref);
+            // Translated curated text is covered above via item_text;
+            // raw provider text still counts for untranslated fields.
+            if (score < 0) {
+                score = finn::store::search_score(tokens, a.name, a.subtitle, a.developer,
+                                                  a.category, a.keywords, a.install_ref);
+            }
+            if (score < 0) continue;
+        }
+        scored.push_back(Scored{score, &a});
     }
+
+    const auto by_name = [](const Scored& x, const Scored& y) {
+        return qstr(x.item->name).toLower() < qstr(y.item->name).toLower();
+    };
+    if (sort_mode_ == QLatin1String("name")) {
+        std::stable_sort(scored.begin(), scored.end(), by_name);
+    } else if (sort_mode_ == QLatin1String("rating")) {
+        std::stable_sort(scored.begin(), scored.end(), [](const Scored& x, const Scored& y) {
+            if (x.item->rating != y.item->rating) return x.item->rating > y.item->rating;
+            return qstr(x.item->name).toLower() < qstr(y.item->name).toLower();
+        });
+    } else if (has_query) {
+        // Relevance first, then rating, then name — deterministic.
+        std::stable_sort(scored.begin(), scored.end(), [](const Scored& x, const Scored& y) {
+            if (x.score != y.score) return x.score > y.score;
+            if (x.item->rating != y.item->rating) return x.item->rating > y.item->rating;
+            return qstr(x.item->name).toLower() < qstr(y.item->name).toLower();
+        });
+    }
+
+    std::vector<StoreAppItem> next;
+    next.reserve(scored.size());
+    for (const auto& s : scored) next.push_back(*s.item);
 
     beginResetModel();
     filtered_ = std::move(next);
@@ -611,7 +794,7 @@ void StoreController::rebuildFiltered() {
     emit catalogChanged();
 }
 
-QVariantMap StoreController::itemToMap(const StoreAppItem& a) const {
+QVariantMap StoreController::itemToMap(const StoreAppItem& a, bool includeSimilar) const {
     const QString id = qstr(a.id);
     const auto task = tasks_.value(id);
     QVariantMap m;
@@ -622,6 +805,9 @@ QVariantMap StoreController::itemToMap(const StoreAppItem& a) const {
     m.insert(QStringLiteral("developer"), qstr(a.developer));
     m.insert(QStringLiteral("version"), qstr(a.version));
     m.insert(QStringLiteral("category"), qstr(a.category));
+    m.insert(QStringLiteral("categoryId"), canonical_for_item(a));
+    m.insert(QStringLiteral("keywords"), qstr(a.keywords));
+    m.insert(QStringLiteral("contentRating"), qstr(a.content_rating));
     m.insert(QStringLiteral("ecosystemId"), QString::fromLatin1(finn::store::ecosystem_id(a.ecosystem)));
     m.insert(QStringLiteral("ecosystemLabel"), QString::fromLatin1(finn::store::ecosystem_label(a.ecosystem)));
     m.insert(QStringLiteral("iconName"), qstr(a.icon));
@@ -648,7 +834,59 @@ QVariantMap StoreController::itemToMap(const StoreAppItem& a) const {
     QStringList shots;
     for (const auto& s : a.screenshots) shots.append(qstr(s));
     m.insert(QStringLiteral("screenshots"), shots);
+
+    // Reviews: provider-reported entries verbatim. Nothing is
+    // synthesised when a provider reports none.
+    const QVariantList reviews = reviewsForItem(a);
+    m.insert(QStringLiteral("reviews"), reviews);
+    QVariantList distribution;
+    {
+        std::vector<finn::store::StoreReview> all;
+        for (const auto& r : a.reviews) all.push_back(r);
+        for (const int c : finn::store::star_distribution(all)) distribution.append(c);
+    }
+    m.insert(QStringLiteral("ratingDistribution"), distribution);
+
+    if (includeSimilar) {
+        const QString canon = canonical_for_item(a);
+        std::vector<const StoreAppItem*> similar;
+        for (const auto& other : all_items_) {
+            if (other.id == a.id) continue;
+            if (other.ecosystem != StoreEcosystem::Native &&
+                other.ecosystem != StoreEcosystem::Flatpak) {
+                continue;
+            }
+            if (canonical_for_item(other) == canon) similar.push_back(&other);
+        }
+        std::stable_sort(similar.begin(), similar.end(),
+                         [](const StoreAppItem* x, const StoreAppItem* y) {
+                             if (x->rating != y->rating) return x->rating > y->rating;
+                             return x->name < y->name;
+                         });
+        QVariantList similar_maps;
+        for (const auto* s : similar) {
+            if (similar_maps.size() >= 8) break;
+            similar_maps.append(itemToMap(*s, false));
+        }
+        m.insert(QStringLiteral("similarApps"), similar_maps);
+    }
     return m;
+}
+
+QVariantList StoreController::reviewsForItem(const StoreAppItem& item) const {
+    QVariantList out;
+    for (const auto& r : item.reviews) {
+        QVariantMap m;
+        m.insert(QStringLiteral("id"), qstr(r.id));
+        m.insert(QStringLiteral("author"), qstr(r.author));
+        m.insert(QStringLiteral("rating"), r.rating);
+        m.insert(QStringLiteral("text"), qstr(r.text));
+        m.insert(QStringLiteral("date"), qstr(r.date));
+        m.insert(QStringLiteral("source"), qstr(r.source));
+        m.insert(QStringLiteral("local"), false);
+        out.append(m);
+    }
+    return out;
 }
 
 const StoreAppItem* StoreController::findItem(const QString& id) const {
@@ -662,7 +900,7 @@ const StoreAppItem* StoreController::findItem(const QString& id) const {
 void StoreController::refreshSelectedDetail() {
     if (selected_app_id_.isEmpty()) return;
     if (const auto* item = findItem(selected_app_id_)) {
-        selected_app_ = itemToMap(*item);
+        selected_app_ = itemToMap(*item, true);
         emit selectedAppChanged();
     }
 }
@@ -671,7 +909,7 @@ void StoreController::openAppDetail(const QString& appId) {
     const auto* item = findItem(appId);
     if (!item) return;
     selected_app_id_ = appId;
-    selected_app_ = itemToMap(*item);
+    selected_app_ = itemToMap(*item, true);
     emit selectedAppChanged();
 
     // Enrich Flathub details lazily with real screenshots & version
@@ -698,6 +936,49 @@ QVariantMap StoreController::taskStates() const {
         });
     }
     return states;
+}
+
+QVariantList StoreController::activeDownloads() const {
+    QVariantList out;
+    for (auto it = tasks_.cbegin(); it != tasks_.cend(); ++it) {
+        const StoreAppItem* item = findItem(it.key());
+        QVariantMap m;
+        m.insert(QStringLiteral("appId"), it.key());
+        m.insert(QStringLiteral("name"), item ? item_text(*item, item->name) : it.key());
+        m.insert(QStringLiteral("state"), it->state);
+        m.insert(QStringLiteral("progress"), it->progress);
+        m.insert(QStringLiteral("speed"), it->speed);
+        m.insert(QStringLiteral("eta"), it->eta);
+        out.append(m);
+    }
+    std::stable_sort(out.begin(), out.end(), [](const QVariant& x, const QVariant& y) {
+        return x.toMap().value(QStringLiteral("name")).toString() <
+               y.toMap().value(QStringLiteral("name")).toString();
+    });
+    return out;
+}
+
+bool StoreController::taskCancelled(const QString& appId) const {
+    return cancelled_tasks_.contains(appId);
+}
+
+void StoreController::cancelTask(const QString& appId) {
+    if (!tasks_.contains(appId)) return;
+    cancelled_tasks_.insert(appId);
+    if (auto* proc = active_processes_.value(appId)) {
+        proc->kill();
+    }
+    if (auto* reply = active_download_replies_.value(appId)) {
+        reply->abort();
+    }
+    if (!active_processes_.contains(appId) && !active_download_replies_.contains(appId)) {
+        // Nothing owns the task any more (e.g. a resolve step); clear
+        // it directly instead of leaving a stuck spinner.
+        cancelled_tasks_.remove(appId);
+        clearTaskState(appId);
+        emit toastRequested(QCoreApplication::translate("FinnOS", "Cancelled"),
+                            QStringLiteral("info"));
+    }
 }
 
 void StoreController::setTaskState(const QString& appId, double progress, const QString& state,
@@ -733,10 +1014,15 @@ void StoreController::notifyTaskChanged(const QString& appId) {
 void StoreController::downloadFileFast(const QString& appId, const QString& url,
                                        const QString& destPath,
                                        double progressStart, double progressSpan,
-                                       std::function<void(bool ok, const QString& err)> onDone) {
+                                       std::function<void(bool ok, const QString& err)> onDone,
+                                       const QHash<QString, QString>& headers) {
     const QFileInfo fi(destPath);
     QDir().mkpath(fi.absolutePath());
-    QFile::remove(destPath);
+    // A partial file from an earlier attempt is resumed, not deleted:
+    // aria2c --continue and the HTTP Range fallback both pick up where
+    // the last transfer stopped.
+    const qint64 existing_bytes =
+        QFileInfo::exists(destPath) ? QFileInfo(destPath).size() : 0;
 
     // Prefer 16-connection parallel aria2c for 5x-10x faster downloads + live speed telemetry
     if (finn::compat::executable_exists("aria2c")) {
@@ -744,11 +1030,15 @@ void StoreController::downloadFileFast(const QString& appId, const QString& url,
         auto* proc = new QProcess(this);
         proc->setProcessChannelMode(QProcess::MergedChannels);
         auto last_err = std::make_shared<QString>();
+        auto last_emit_ms = std::make_shared<qint64>(0);
         connect(proc, &QProcess::readyReadStandardOutput, this,
-                [this, proc, appId, progressStart, progressSpan, last_err]() {
+                [this, proc, appId, progressStart, progressSpan, last_err, last_emit_ms]() {
                     const QString chunk = QString::fromUtf8(proc->readAllStandardOutput());
                     const auto sample = finn::store::parse_aria2_progress(chunk.toStdString());
                     if (sample.matched) {
+                        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+                        if (now - *last_emit_ms < 200) return;
+                        *last_emit_ms = now;
                         const auto current = tasks_.value(appId);
                         const double p = sample.has_percent
                             ? (progressStart + progressSpan * (sample.percent / 100.0))
@@ -764,69 +1054,157 @@ void StoreController::downloadFileFast(const QString& appId, const QString& url,
                     }
                 });
         connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
-                [proc, destPath, onDone, last_err](int code, QProcess::ExitStatus status) {
+                [this, proc, appId, destPath, onDone, last_err](int code, QProcess::ExitStatus status) {
                     proc->deleteLater();
+                    active_processes_.remove(appId);
+                    if (taskCancelled(appId)) {
+                        cancelled_tasks_.remove(appId);
+                        clearTaskState(appId);
+                        emit toastRequested(QCoreApplication::translate("FinnOS", "Cancelled"),
+                                            QStringLiteral("info"));
+                        return;
+                    }
                     const bool ok = (status == QProcess::NormalExit && code == 0 &&
                                      QFileInfo::exists(destPath) && QFileInfo(destPath).size() > 0);
                     onDone(ok, ok ? QString() : (last_err->isEmpty() ? QStringLiteral("aria2c download failed (code %1)").arg(code) : *last_err));
                 });
-        proc->start(QStringLiteral("aria2c"), {
+        QStringList args = {
             QStringLiteral("-x16"),
             QStringLiteral("-s16"),
             QStringLiteral("-k1M"),
+            QStringLiteral("--min-split-size=1M"),
+            QStringLiteral("--file-allocation=none"),
+            QStringLiteral("--continue=true"),
             QStringLiteral("--allow-overwrite=true"),
             QStringLiteral("--auto-file-renaming=false"),
+            QStringLiteral("--max-tries=5"),
+            QStringLiteral("--retry-wait=2"),
+            QStringLiteral("--timeout=30"),
+            QStringLiteral("--connect-timeout=15"),
+            QStringLiteral("--enable-http-keep-alive=true"),
             QStringLiteral("--summary-interval=1"),
             QStringLiteral("--console-log-level=notice"),
             QStringLiteral("--user-agent=FinnStore/1.0"),
             QStringLiteral("-d"), fi.absolutePath(),
             QStringLiteral("-o"), fi.fileName(),
-            url,
-        });
+        };
+        for (auto it = headers.constBegin(); it != headers.constEnd(); ++it) {
+            args.append(QStringLiteral("--header=%1: %2").arg(it.key(), it.value()));
+        }
+        args.append(url);
+        active_processes_.insert(appId, proc);
+        proc->start(QStringLiteral("aria2c"), args);
         if (proc->waitForStarted(3000)) return;
+        active_processes_.remove(appId);
         proc->deleteLater();
     }
 
-    // Fallback: QNetworkAccessManager with live MB/s calculation
+    // Fallback: streamed QNetworkAccessManager download (never buffered
+    // whole in RAM), resuming with Range when a partial file exists,
+    // with interval-smoothed speed/ETA telemetry.
     setTaskState(appId, progressStart, QStringLiteral("Downloading..."));
     QNetworkRequest dlreq{QUrl(url)};
     dlreq.setRawHeader("User-Agent", "FinnStore/1.0");
     dlreq.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                        QNetworkRequest::NoLessSafeRedirectPolicy);
+    for (auto it = headers.constBegin(); it != headers.constEnd(); ++it) {
+        dlreq.setRawHeader(it.key().toLatin1(), it.value().toLatin1());
+    }
+    if (existing_bytes > 0) {
+        const std::string range_header = finn::store::resume_range_header(existing_bytes);
+        if (!range_header.empty()) {
+            dlreq.setRawHeader("Range", QByteArray(range_header.data(), static_cast<qsizetype>(range_header.size())));
+        }
+    }
     QNetworkReply* dl = nam_->get(dlreq);
-    auto timer = std::make_shared<QElapsedTimer>();
-    timer->start();
-    connect(dl, &QNetworkReply::downloadProgress, this,
-            [this, appId, progressStart, progressSpan, timer](qint64 rec, qint64 tot) {
-                const double secs = std::max(0.1, static_cast<double>(timer->elapsed()) / 1000.0);
-                const QString spd = qstr(finn::store::format_speed_bps(static_cast<double>(rec) / secs));
-                const QString eta = qstr(finn::store::format_eta_seconds(
-                    finn::store::compute_eta_seconds(rec, tot, secs)));
-                if (tot > 0) {
-                    const double p = progressStart + progressSpan * (static_cast<double>(rec) / static_cast<double>(tot));
-                    setTaskState(appId, p, QCoreApplication::translate("FinnOS", "Downloading"), spd, eta);
-                } else {
-                    setTaskState(appId, progressStart + progressSpan * 0.3,
-                                 QCoreApplication::translate("FinnOS", "Downloading"), spd, {});
-                }
-            });
-    connect(dl, &QNetworkReply::finished, this, [dl, destPath, onDone]() {
-        const QByteArray bytes = dl->readAll();
-        const bool ok = (dl->error() == QNetworkReply::NoError && !bytes.isEmpty());
+    active_download_replies_.insert(appId, dl);
+
+    struct StreamState {
+        QFile file;
+        bool opened = false;
+        qint64 base_bytes = 0;     // bytes already on disk before this transfer
+        qint64 written = 0;        // bytes written by this transfer
+        qint64 total = -1;         // full object size when known
+        double smoothed_bps = 0.0;
+        qint64 sample_bytes = 0;
+        qint64 sample_ms = 0;
+        qint64 last_emit_ms = 0;
+    };
+    auto stream = std::make_shared<StreamState>();
+    const auto ensure_open = [stream, dl, destPath, existing_bytes]() {
+        if (stream->opened) return;
+        const int status = dl->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const qint64 content_length = dl->header(QNetworkRequest::ContentLengthHeader).toLongLong();
+        if (existing_bytes > 0 && status == 206) {
+            stream->base_bytes = existing_bytes;
+            stream->file.setFileName(destPath);
+            stream->opened = stream->file.open(QIODevice::WriteOnly | QIODevice::Append);
+            stream->total = content_length > 0 ? existing_bytes + content_length : -1;
+        } else {
+            stream->base_bytes = 0;
+            stream->file.setFileName(destPath);
+            stream->opened = stream->file.open(QIODevice::WriteOnly | QIODevice::Truncate);
+            stream->total = content_length > 0 ? content_length : -1;
+        }
+        stream->sample_ms = QDateTime::currentMSecsSinceEpoch();
+    };
+    const auto emit_progress = [this, appId, progressStart, progressSpan, stream]() {
+        const qint64 received = stream->base_bytes + stream->written;
+        const QString spd = qstr(finn::store::format_speed_bps(stream->smoothed_bps));
+        QString eta;
+        if (stream->total > received && stream->smoothed_bps > 0.0) {
+            const double secs_left = static_cast<double>(stream->total - received) / stream->smoothed_bps;
+            eta = qstr(finn::store::format_eta_seconds(
+                static_cast<int>(std::llround(secs_left))));
+        }
+        double p = progressStart + progressSpan * 0.3;
+        if (stream->total > 0) {
+            p = progressStart + progressSpan *
+                (static_cast<double>(received) / static_cast<double>(stream->total));
+        }
+        setTaskState(appId, p, QCoreApplication::translate("FinnOS", "Downloading"), spd, eta);
+    };
+    connect(dl, &QNetworkReply::readyRead, this, [dl, stream, ensure_open, emit_progress]() {
+        ensure_open();
+        if (!stream->opened) return;
+        const QByteArray chunk = dl->readAll();
+        stream->file.write(chunk);
+        stream->written += chunk.size();
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        const qint64 dt_ms = now - stream->sample_ms;
+        if (dt_ms >= 250) {
+            const double instant = static_cast<double>(stream->written - stream->sample_bytes) /
+                                   (static_cast<double>(dt_ms) / 1000.0);
+            stream->smoothed_bps = finn::store::ema_speed_bps(stream->smoothed_bps, instant);
+            stream->sample_bytes = stream->written;
+            stream->sample_ms = now;
+        }
+        if (now - stream->last_emit_ms >= 200) {
+            stream->last_emit_ms = now;
+            emit_progress();
+        }
+    });
+    connect(dl, &QNetworkReply::finished, this,
+            [this, dl, appId, destPath, onDone, stream, ensure_open]() {
+        ensure_open();
+        if (stream->opened) {
+            const QByteArray tail = dl->readAll();
+            if (!tail.isEmpty()) stream->file.write(tail);
+            stream->file.close();
+        }
+        active_download_replies_.remove(appId);
         const QString err = dl->errorString();
+        const bool ok_error = (dl->error() == QNetworkReply::NoError);
         dl->deleteLater();
-        if (!ok) {
-            onDone(false, err.isEmpty() ? QStringLiteral("Download failed") : err);
+        if (taskCancelled(appId)) {
+            cancelled_tasks_.remove(appId);
+            clearTaskState(appId);
+            emit toastRequested(QCoreApplication::translate("FinnOS", "Cancelled"),
+                                QStringLiteral("info"));
             return;
         }
-        QFile f(destPath);
-        if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-            onDone(false, QStringLiteral("Cannot write downloaded file"));
-            return;
-        }
-        f.write(bytes);
-        f.close();
-        onDone(true, {});
+        const bool ok = ok_error && QFileInfo::exists(destPath) && QFileInfo(destPath).size() > 0;
+        onDone(ok, ok ? QString() : (err.isEmpty() ? QStringLiteral("Download failed") : err));
     });
 }
 
@@ -978,7 +1356,13 @@ void StoreController::runProcessInstall(const QString& appId, const QString& pro
     connect(proc, &QProcess::errorOccurred, this, [this, proc, appId, program, pty](QProcess::ProcessError error) {
         if (error != QProcess::FailedToStart) return;
         if (pty->notifier) pty->notifier->setEnabled(false);
+        active_processes_.remove(appId);
         proc->deleteLater();
+        if (taskCancelled(appId)) {
+            cancelled_tasks_.remove(appId);
+            clearTaskState(appId);
+            return;
+        }
         failTask(appId, QCoreApplication::translate("FinnOS", "Could not start %1").arg(program));
     });
     connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
@@ -986,7 +1370,15 @@ void StoreController::runProcessInstall(const QString& appId, const QString& pro
                 drain_pty();
                 if (pty->notifier) pty->notifier->setEnabled(false);
                 *output_tail = (*output_tail + QString::fromUtf8(proc->readAllStandardOutput())).right(4096);
+                active_processes_.remove(appId);
                 proc->deleteLater();
+                if (taskCancelled(appId)) {
+                    cancelled_tasks_.remove(appId);
+                    clearTaskState(appId);
+                    emit toastRequested(QCoreApplication::translate("FinnOS", "Cancelled"),
+                                        QStringLiteral("info"));
+                    return;
+                }
                 if (status == QProcess::NormalExit && code == 0) {
                     if (onSuccess) onSuccess();
                     if (!successMsg.isEmpty()) {
@@ -1006,6 +1398,7 @@ void StoreController::runProcessInstall(const QString& appId, const QString& pro
                 if (msg.isEmpty()) msg = QCoreApplication::translate("FinnOS", "Operation failed (exit code %1)").arg(code);
                 failTask(appId, msg);
             });
+    active_processes_.insert(appId, proc);
     proc->start(program, args);
     if (pty->slave_fd >= 0) {
         ::close(pty->slave_fd);
@@ -1021,14 +1414,9 @@ void StoreController::runProcessInstall(const QString& appId, const QString& pro
 
 void StoreController::searchOnline(const QString& query) {
     const QString q = query.trimmed();
-    setSearchQuery(q);
+    if (q != search_query_) setSearchQuery(q);
     if (q.size() < 2) return;
-
-    busy_ = true;
-    busy_message_ = QStringLiteral("Searching for \"%1\"...").arg(q);
-    emit busyChanged();
-
-    queryFlathub(q);
+    queryFlathub(q, 1, false);
 }
 
 void StoreController::fetchFlathubCollection(const QString& collection, int page, bool append) {
@@ -1043,22 +1431,54 @@ void StoreController::fetchFlathubCollection(const QString& collection, int page
         : (QString::fromLatin1(finn::store::kFlathubApiBase) + QStringLiteral("/collection/category/") +
            collection + QStringLiteral("?page=%1&per_page=48").arg(page));
 
-    busy_ = true;
-    busy_message_ = QStringLiteral("Loading Flathub catalog...");
-    emit busyChanged();
+    // Any new browse supersedes an in-flight one, cache hit or not.
+    if (browse_reply_) browse_reply_->abort();
+    const int generation = ++browse_generation_;
+
+    const QString cache_key = collection + QLatin1Char('#') + QString::number(page);
+    if (auto cached = browse_cache_.constFind(cache_key); cached != browse_cache_.constEnd()) {
+        // Instant stale-while-revalidate: the previous page stays on
+        // screen and is served from the session cache immediately.
+        if (loading_kind_ == QLatin1String("browse") || loading_kind_ == QLatin1String("more")) {
+            setBusy(false);
+        }
+        if (append) {
+            QSet<QString> seen;
+            for (const auto& a : remote_flathub_) seen.insert(qstr(a.id));
+            for (const auto& a : cached.value()) {
+                if (!seen.contains(qstr(a.id))) remote_flathub_.push_back(a);
+            }
+        } else {
+            remote_flathub_ = cached.value();
+        }
+        flathub_page_ = page;
+        rebuildCatalog();
+        emit flathubBrowseChanged();
+        return;
+    }
+
+    setBusy(true,
+            append ? QStringLiteral("Loading more apps...")
+                   : QStringLiteral("Loading apps..."),
+            append ? QStringLiteral("more") : QStringLiteral("browse"));
 
     QNetworkRequest req{QUrl(endpoint)};
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                      QNetworkRequest::NoLessSafeRedirectPolicy);
     QNetworkReply* reply = nam_->get(req);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, collection, page, append]() {
+    browse_reply_ = reply;
+    connect(reply, &QNetworkReply::finished, this,
+            [this, reply, collection, page, append, generation, cache_key]() {
+        if (browse_reply_ == reply) browse_reply_ = nullptr;
         const QByteArray raw = reply->readAll();
         const bool ok = (reply->error() == QNetworkReply::NoError);
         reply->deleteLater();
-        busy_ = false;
-        busy_message_.clear();
-        emit busyChanged();
-        if (!ok || raw.isEmpty() || collection != flathub_collection_) return;
+        if (generation != browse_generation_) return;  // superseded
+        setBusy(false);
+        if (!ok || raw.isEmpty() || collection != flathub_collection_) {
+            emit flathubBrowseChanged();
+            return;
+        }
 
         auto parsed = finn::store::parse_flathub_hits_json(
             std::string_view(raw.constData(), static_cast<std::size_t>(raw.size())));
@@ -1073,10 +1493,15 @@ void StoreController::fetchFlathubCollection(const QString& collection, int page
         flathub_total_hits_ = thm.hasMatch() ? thm.captured(1).toInt()
                                              : static_cast<int>(parsed.size());
 
+        if (browse_cache_.size() > 24) browse_cache_.clear();
+        browse_cache_.insert(cache_key, parsed);
+
         if (append) {
-            remote_flathub_.insert(remote_flathub_.end(),
-                                   std::make_move_iterator(parsed.begin()),
-                                   std::make_move_iterator(parsed.end()));
+            QSet<QString> seen;
+            for (const auto& a : remote_flathub_) seen.insert(qstr(a.id));
+            for (auto& a : parsed) {
+                if (!seen.contains(qstr(a.id))) remote_flathub_.push_back(std::move(a));
+            }
         } else {
             remote_flathub_ = std::move(parsed);
         }
@@ -1085,31 +1510,98 @@ void StoreController::fetchFlathubCollection(const QString& collection, int page
     });
 }
 
-void StoreController::queryFlathub(const QString& query) {
+void StoreController::queryFlathub(const QString& query, int page, bool append) {
+    // Supersede any in-flight search first, cache hit or not, so a
+    // slow older reply can never overwrite these results.
+    if (search_reply_) search_reply_->abort();
+    const int generation = ++search_generation_;
+
+    const QString cache_key =
+        QStringLiteral("q:") + query.toLower() + QLatin1Char('#') + QString::number(page);
+    if (auto cached = search_cache_.constFind(cache_key);
+        cached != search_cache_.constEnd()) {
+        if (loading_kind_ == QLatin1String("search") || loading_kind_ == QLatin1String("more")) {
+            setBusy(false);
+        }
+        if (append) {
+            QSet<QString> seen;
+            for (const auto& a : remote_search_) seen.insert(qstr(a.id));
+            for (const auto& a : cached.value()) {
+                if (!seen.contains(qstr(a.id))) remote_search_.push_back(a);
+            }
+        } else {
+            remote_search_ = cached.value();
+        }
+        search_page_ = page;
+        rebuildCatalog();
+        emit flathubBrowseChanged();
+        return;
+    }
+
+    setBusy(true,
+            append ? QStringLiteral("Loading more results...")
+                   : QStringLiteral("Searching for \"%1\"...").arg(query),
+            append ? QStringLiteral("more") : QStringLiteral("search"));
+
+    QJsonObject body_obj;
+    body_obj.insert(QStringLiteral("query"), query);
+    body_obj.insert(QStringLiteral("hits_per_page"), 48);
+    body_obj.insert(QStringLiteral("page"), page);
+    const QByteArray body = QJsonDocument(body_obj).toJson(QJsonDocument::Compact);
+
     QNetworkRequest req(QUrl(QString::fromLatin1(finn::store::kFlathubApiBase) + QStringLiteral("/search")));
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
-    const QByteArray body = QStringLiteral("{\"query\":\"%1\",\"hits_per_page\":20}")
-                                .arg(QString(query).replace(QLatin1Char('"'), QStringLiteral("\\\"")))
-                                .toUtf8();
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                     QNetworkRequest::NoLessSafeRedirectPolicy);
     QNetworkReply* reply = nam_->post(req, body);
-    connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+    search_reply_ = reply;
+    connect(reply, &QNetworkReply::finished, this,
+            [this, reply, page, append, generation, cache_key]() {
+        if (search_reply_ == reply) search_reply_ = nullptr;
         const QByteArray raw = reply->readAll();
         const bool ok = (reply->error() == QNetworkReply::NoError);
         reply->deleteLater();
-        busy_ = false;
-        busy_message_.clear();
-        emit busyChanged();
-        if (ok && !raw.isEmpty()) {
-            remote_flathub_ = finn::store::parse_flathub_hits_json(
-                std::string_view(raw.constData(), static_cast<std::size_t>(raw.size())));
-            rebuildCatalog();
+        if (generation != search_generation_) return;  // superseded
+        setBusy(false);
+        if (!ok || raw.isEmpty()) {
+            emit flathubBrowseChanged();
+            return;
         }
+        auto parsed = finn::store::parse_flathub_hits_json(
+            std::string_view(raw.constData(), static_cast<std::size_t>(raw.size())));
+
+        static const QRegularExpression tpRe(QStringLiteral("\"totalPages\"\\s*:\\s*(\\d+)"));
+        static const QRegularExpression thRe(QStringLiteral("\"totalHits\"\\s*:\\s*(\\d+)"));
+        const QString text = QString::fromUtf8(raw);
+        const auto tpm = tpRe.match(text);
+        const auto thm = thRe.match(text);
+        search_page_ = page;
+        search_total_pages_ = tpm.hasMatch() ? std::max(1, tpm.captured(1).toInt()) : page;
+        search_total_hits_ = thm.hasMatch() ? thm.captured(1).toInt()
+                                            : static_cast<int>(parsed.size());
+
+        if (search_cache_.size() > 24) search_cache_.clear();
+        search_cache_.insert(cache_key, parsed);
+
+        if (append) {
+            QSet<QString> seen;
+            for (const auto& a : remote_search_) seen.insert(qstr(a.id));
+            for (auto& a : parsed) {
+                if (!seen.contains(qstr(a.id))) remote_search_.push_back(std::move(a));
+            }
+        } else {
+            remote_search_ = std::move(parsed);
+        }
+        rebuildCatalog();
+        emit flathubBrowseChanged();
     });
 }
 
 void StoreController::fetchFlathubDetails(const QString& appId, const QString& flatpakId) {
     QNetworkRequest req(QUrl(QString::fromLatin1(finn::store::kFlathubApiBase) +
                              QStringLiteral("/appstream/") + flatpakId));
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                     QNetworkRequest::NoLessSafeRedirectPolicy);
     QNetworkReply* reply = nam_->get(req);
     connect(reply, &QNetworkReply::finished, this, [this, reply, appId]() {
         const QByteArray raw = reply->readAll();
@@ -1332,10 +1824,23 @@ void StoreController::installApp(const QString& appId) {
         const QString fpid = qstr(item->install_ref);
         const QString success = QCoreApplication::translate("FinnOS", "Installed %1").arg(qstr(item->name));
         const auto install = [this, appId, fpid, success]() {
+            flathub_remote_ready_ = true;
+            // --no-related skips locale/separate related refs (often the
+            // majority of a first-download payload); required runtime
+            // and app refs still install, OSTree deltas still apply,
+            // and apps fall back to the default locale.
             runProcessInstall(appId, QStringLiteral("flatpak"),
                               {QStringLiteral("install"), QStringLiteral("-y"), QStringLiteral("--user"),
+                               QStringLiteral("--no-related"),
                                QStringLiteral("flathub"), fpid}, success);
         };
+
+        if (flathub_remote_ready_) {
+            // Remote already verified this session — start the real
+            // (parallel, delta-aware) download immediately.
+            install();
+            return;
+        }
 
         setTaskState(appId, -1, QCoreApplication::translate("FinnOS", "Preparing"));
         auto* remotes = new QProcess(this);
@@ -1513,45 +2018,27 @@ void StoreController::installAuroraAndroidApp(const StoreAppItem& item) {
             const QString base_path = stage + QStringLiteral("/base.apk");
             setTaskState(appId, 0.45, QStringLiteral("Downloading APK..."));
 
-            QNetworkRequest dlreq(QUrl(qstr(bundle.base_apk.download_url)));
+            // Same fast path as every other download: parallel aria2c
+            // when present, streamed + resumable otherwise (this used
+            // to buffer the whole APK in RAM first).
+            QHash<QString, QString> dl_headers;
             if (!bundle.cookie_name.empty()) {
-                dlreq.setRawHeader("Cookie", QByteArray::fromStdString(
-                    bundle.cookie_name + "=" + bundle.cookie_value));
+                dl_headers.insert(QStringLiteral("Cookie"),
+                                  qstr(bundle.cookie_name + "=" + bundle.cookie_value));
             }
-            QNetworkReply* dl = nam_->get(dlreq);
-            auto timer = std::make_shared<QElapsedTimer>();
-            timer->start();
-            connect(dl, &QNetworkReply::downloadProgress, this, [this, appId, timer](qint64 rec, qint64 tot) {
-                const double secs = std::max(0.1, static_cast<double>(timer->elapsed()) / 1000.0);
-                const QString spd = qstr(finn::store::format_speed_bps(static_cast<double>(rec) / secs));
-                const QString eta = qstr(finn::store::format_eta_seconds(
-                    finn::store::compute_eta_seconds(rec, tot, secs)));
-                if (tot > 0) {
-                    setTaskState(appId, 0.45 + 0.45 * (static_cast<double>(rec) / tot),
-                                 QCoreApplication::translate("FinnOS", "Downloading APK"), spd, eta);
-                }
-            });
-            connect(dl, &QNetworkReply::finished, this, [this, dl, appId, base_path, name, rt]() {
-                const QByteArray bytes = dl->readAll();
-                const bool dl_ok = (dl->error() == QNetworkReply::NoError);
-                dl->deleteLater();
-                if (!dl_ok || bytes.isEmpty()) {
-                    clearTaskState(appId);
-                    emit toastRequested(QStringLiteral("APK download failed"), QStringLiteral("error"));
-                    return;
-                }
-                QFile out(base_path);
-                if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-                    clearTaskState(appId);
-                    emit toastRequested(QStringLiteral("Failed to write downloaded APK"), QStringLiteral("error"));
-                    return;
-                }
-                out.write(bytes);
-                out.close();
-                runProcessInstall(appId, qstr(rt.finn_android_bin),
-                                  {QStringLiteral("install"), base_path},
-                                  QStringLiteral("Installed %1").arg(name));
-            });
+            downloadFileFast(appId, qstr(bundle.base_apk.download_url), base_path, 0.45, 0.45,
+                             [this, appId, base_path, name, rt](bool dl_ok, const QString&) {
+                                 if (!dl_ok) {
+                                     clearTaskState(appId);
+                                     emit toastRequested(QStringLiteral("APK download failed"),
+                                                         QStringLiteral("error"));
+                                     return;
+                                 }
+                                 runProcessInstall(appId, qstr(rt.finn_android_bin),
+                                                   {QStringLiteral("install"), base_path},
+                                                   QStringLiteral("Installed %1").arg(name));
+                             },
+                             dl_headers);
         });
     });
 }
@@ -1918,18 +2405,14 @@ void StoreController::checkForUpdates() {
         emit toastRequested(QStringLiteral("All installed apps are up to date"), QStringLiteral("info"));
         return;
     }
-    busy_ = true;
-    busy_message_ = QStringLiteral("Checking for Flatpak updates...");
-    emit busyChanged();
+    setBusy(true, QStringLiteral("Checking for Flatpak updates..."), QStringLiteral("updates"));
 
     auto* proc = new QProcess(this);
     connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
             this, [this, proc](int code, QProcess::ExitStatus) {
                 const QByteArray out = proc->readAllStandardOutput();
                 proc->deleteLater();
-                busy_ = false;
-                busy_message_.clear();
-                emit busyChanged();
+                setBusy(false);
                 updatable_flatpaks_.clear();
                 if (code == 0) {
                     for (const auto& id : finn::store::parse_flatpak_updates_output(
@@ -1962,11 +2445,13 @@ void StoreController::browseLocalPackage() {
         nullptr,
         QStringLiteral("Install Package File"),
         QStandardPaths::writableLocation(QStandardPaths::DownloadLocation),
-        QStringLiteral("Installable Packages (*.exe *.msi *.apk *.xapk *.apkm *.apks *.flatpak *.flatpakref *.flatpakrepo *.appimage *.finnapp);;All Files (*)"));
+        QStringLiteral("Installable Packages (*.apk *.xapk *.apkm *.apks *.flatpak *.flatpakref *.flatpakrepo *.appimage *.finnapp);;All Files (*)"));
     if (path.isEmpty()) return;
 
-    // Inspect and confirm every local package (.exe, .msi, .apk, .flatpak, .AppImage, .finnapp)
-    // in Store's unified Install Package sheet.
+    // Inspect and confirm every local package (.apk, .flatpak, .AppImage, .finnapp)
+    // in Store's unified Install Package sheet. Windows .exe/.msi files are
+    // deliberately absent: they open directly in finn-win / Wine (double-click
+    // in Files, or finn-open) and are never installed through Store.
     inspectLocalPackage(path);
 }
 
@@ -2023,16 +2508,18 @@ void StoreController::inspectLocalPackage(const QString& path) {
         pv.runtime_ready = rt.finn_android_installed;
         pv.runtime_note = rt.summary;
     } else if (ends_with_ci(fi.fileName(), ".exe") || ends_with_ci(fi.fileName(), ".msi")) {
-        const auto rt = finn::compat::probe_wine_runtime();
-        pv.valid = true;
+        // Not installable through Store, by design: a local Windows installer
+        // opens directly in finn-win / Wine. Leave pv.valid false so the
+        // Install Package sheet refuses it and says where to run it instead.
         pv.format_label = ends_with_ci(fi.fileName(), ".msi")
                               ? "Windows MSI Installer (.msi)"
                               : "Windows Executable (.exe)";
         pv.ecosystem = StoreEcosystem::Windows;
         pv.app_name = fi.completeBaseName().toStdString();
-        pv.summary = "Runs inside FinnOS's finn-win Windows compatibility prefix";
-        pv.runtime_ready = rt.ready;
-        pv.runtime_note = rt.summary;
+        pv.summary = "Opens directly in the finn-win Windows installer";
+        pv.runtime_ready = false;
+        pv.error = "Windows installers open directly — double-click the file in "
+                   "Files (or run finn-open on it) instead of installing it through Store";
     } else if (fi.isDir() && ends_with_ci(fi.fileName(), ".app")) {
         const auto app = finn::compat::inspect_macos_app_bundle(p);
         const auto rt = finn::compat::probe_macos_runtime();
@@ -2159,42 +2646,10 @@ void StoreController::confirmInstallLocalPackage() {
         runProcessInstall(qp, qstr(plan.argv[0]), args, QStringLiteral("Installed %1").arg(name));
         return;
     }
-    if (local_preview_.ecosystem == StoreEcosystem::Windows) {
-        const auto plan = finn::compat::build_wine_launch(p);
-        if (!plan.ok) {
-            emit toastRequested(qstr(plan.error), QStringLiteral("error"));
-            return;
-        }
-        QStringList args;
-        for (std::size_t i = 1; i < plan.argv.size(); ++i) args.append(qstr(plan.argv[i]));
-        const QString prefix = qstr(finn::compat::probe_wine_runtime().default_prefix);
-        const auto before_exes = std::make_shared<QSet<QString>>(snapshot_wine_exes(prefix));
-        runProcessInstall(
-            qp, qstr(plan.argv[0]), args, QStringLiteral("Installed %1").arg(name),
-            [prefix, before_exes, qp, name]() {
-                QString target_exe = find_best_windows_exe(prefix, *before_exes, name);
-                if (target_exe.isEmpty() && ends_with_ci(qp, ".exe")) {
-                    // Standalone portable .exe: copy into user Windows apps folder & register
-                    const QString apps_root =
-                        QDir::homePath() + QStringLiteral("/.local/share/finn/windows/apps");
-                    QDir().mkpath(apps_root);
-                    const QString dst = apps_root + QLatin1Char('/') + QFileInfo(qp).fileName();
-                    QFile::remove(dst);
-                    if (QFile::copy(qp, dst)) {
-                        target_exe = dst;
-                    } else {
-                        target_exe = qp;
-                    }
-                }
-                if (!target_exe.isEmpty()) {
-                    QString slug = name.toLower();
-                    slug.replace(QRegularExpression(QStringLiteral("[^a-z0-9]+")), QStringLiteral("-"));
-                    if (slug.isEmpty()) slug = QStringLiteral("app");
-                    register_windows_app_and_mimes(
-                        QStringLiteral("win:") + slug, slug, name, target_exe, {});
-                }
-            });
-    }
+    // No Windows branch: local .exe/.msi previews are invalid (see
+    // inspectLocalPackage) and confirmInstallLocalPackage returns above on
+    // !valid. Windows installers run directly via finn-win / Wine, never
+    // through Store's local-package install.
 }
 
 }  // namespace finn::apps

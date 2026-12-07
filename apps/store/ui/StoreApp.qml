@@ -1,7 +1,15 @@
-// Store — Redesigned FinnOS Software Center.
-// Seamless FinnOS + Linux app experience following FinnUI design tokens,
-// with zero platform tags, editorial Discover shelves, category exploration,
-// full-space app detail views, and local .exe / .apk / .finnapp / .flatpak sideloading.
+// Store — redesigned FinnOS software centre.
+//
+// Discover leads with an editorial hero, browsable canonical
+// categories ("Productivity", "Games", ...) and horizontal shelves.
+// Apps is a virtualised grid with collection + category chips,
+// relevance-ranked search (local instantly, online behind it) and
+// infinite scrolling over both. Every app shows its real provider
+// rating when one is reported (Flathub reports none — never faked),
+// and the detail page carries a Ratings & Reviews section showing
+// provider-reported reviews only (honestly empty when none exist).
+// Downloads run through a parallel/resumable engine: active tasks
+// collect in the Downloads panel with speed, ETA and Cancel.
 
 import QtQuick
 import QtQuick.Layouts
@@ -12,34 +20,36 @@ FinnApplicationWindow {
     width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 1080
     height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 700
     appTitle: qsTranslate("FinnOS", "Store")
-    pageTitle: StoreCtrl.detailOpen
-        ? ""
-        : (StoreCtrl.searchQuery.trim().length > 0
-            ? qsTranslate("FinnOS", "Results for \"%1\"").arg(StoreCtrl.searchQuery.trim())
-            : tabTitle(StoreCtrl.activeTab))
+    fullBleedContent: true
     activeNavId: StoreCtrl.activeTab
     showSidebarSearch: true
     mobileDetailOpen: true
 
     property int heroIndex: 0
+    property bool heroHovered: false
+    property bool downloadsOpen: false
+    property int shotIndex: 0
+    property int shotViewerIndex: 0
+    property bool shotViewerOpen: false
+    property int _dlCount: 0
 
-    readonly property var categoryPills: [
-        { id: "popular",     label: qsTranslate("FinnOS", "Popular") },
-        { id: "trending",    label: qsTranslate("FinnOS", "Trending") },
-        { id: "recently-updated", label: qsTranslate("FinnOS", "New & Updated") },
-        { id: "Office",      label: qsTranslate("FinnOS", "Productivity") },
-        { id: "Development", label: qsTranslate("FinnOS", "Developer") },
-        { id: "Graphics",    label: qsTranslate("FinnOS", "Graphics") },
-        { id: "AudioVideo",  label: qsTranslate("FinnOS", "Audio & Video") },
-        { id: "Game",        label: qsTranslate("FinnOS", "Games") },
-        { id: "Utility",     label: qsTranslate("FinnOS", "Utilities") }
+    readonly property var collections: [
+        { id: "popular",          label: qsTranslate("FinnOS", "Popular") },
+        { id: "trending",         label: qsTranslate("FinnOS", "Trending") },
+        { id: "recently-updated", label: qsTranslate("FinnOS", "New & Updated") }
+    ]
+    readonly property var sortModes: [
+        { id: "relevance", label: qsTranslate("FinnOS", "Relevance") },
+        { id: "name",      label: qsTranslate("FinnOS", "Name") }
     ]
 
     navItems: [
         { id: "discover",  label: qsTranslate("FinnOS", "Discover"),  icon: "compass",  badgeColor: "#007BFF", section: "browse" },
         { id: "apps",      label: qsTranslate("FinnOS", "Apps"),      icon: "grid",     badgeColor: "#0A84FF", section: "browse" },
         { id: "installed", label: qsTranslate("FinnOS", "Installed"), icon: "package",  badgeColor: "#16A34A", section: "library" },
-        { id: "updates",   label: qsTranslate("FinnOS", "Updates"),   icon: "download", badgeColor: "#D97706", section: "library" }
+        { id: "updates",   label: StoreCtrl.updatesCount > 0
+            ? qsTranslate("FinnOS", "Updates (%1)").arg(StoreCtrl.updatesCount)
+            : qsTranslate("FinnOS", "Updates"), icon: "download", badgeColor: "#D97706", section: "library" }
     ]
 
     function tabTitle(tabId) {
@@ -58,9 +68,57 @@ FinnApplicationWindow {
         return "image://finn-icon/" + clean
     }
 
+    // Canonical category id -> storefront label. Falls back to the raw
+    // provider string only when no canonical id is known.
+    function categoryLabel(categoryId, rawCategory) {
+        const labels = {
+            "productivity": qsTranslate("FinnOS", "Productivity"),
+            "development":  qsTranslate("FinnOS", "Developer"),
+            "graphics":     qsTranslate("FinnOS", "Graphics"),
+            "audio-video":  qsTranslate("FinnOS", "Audio & Video"),
+            "games":        qsTranslate("FinnOS", "Games"),
+            "internet":     qsTranslate("FinnOS", "Internet"),
+            "utilities":    qsTranslate("FinnOS", "Utilities"),
+            "system":       qsTranslate("FinnOS", "System"),
+            "education":    qsTranslate("FinnOS", "Education"),
+            "science":      qsTranslate("FinnOS", "Science"),
+            "apps":         qsTranslate("FinnOS", "Apps")
+        }
+        if (categoryId && Object.prototype.hasOwnProperty.call(labels, categoryId))
+            return labels[categoryId]
+        return rawCategory && rawCategory.length > 0 ? qsTranslate("FinnOS", rawCategory)
+                                                     : qsTranslate("FinnOS", "App")
+    }
+
+    function fmtCount(n) {
+        n = Number(n) || 0
+        if (n >= 1000000) return (n / 1000000).toFixed(1).replace(/\.0$/, "") + "M"
+        if (n >= 1000) return (n / 1000).toFixed(1).replace(/\.0$/, "") + "k"
+        return "" + n
+    }
+
+    function gridColumns(w) {
+        return w >= 960 ? 3 : (w >= 620 ? 2 : 1)
+    }
+
+    function scrollShotsTo(i) {
+        var n = StoreCtrl.selectedApp && StoreCtrl.selectedApp.screenshots
+            ? StoreCtrl.selectedApp.screenshots.length : 0
+        if (n === 0 || typeof shotsFlick === "undefined") return
+        i = Math.max(0, Math.min(n - 1, i))
+        shotScrollAnim.from = shotsFlick.contentX
+        shotScrollAnim.to = i * 352
+        shotScrollAnim.restart()
+    }
+
+    function searching() {
+        return StoreCtrl.searchQuery.trim().length > 0
+    }
+
     onNavSelected: (id) => {
         if (StoreCtrl.detailOpen) StoreCtrl.closeAppDetail()
         StoreCtrl.activeTab = id
+        win.sidebarSearchText = ""
         StoreCtrl.searchQuery = ""
     }
     onSidebarSearchTextChanged: {
@@ -75,53 +133,31 @@ FinnApplicationWindow {
         function onToastRequested(message, severity) {
             win.showToast(message, severity || "info")
         }
+        function onSelectedAppChanged() {
+            win.shotIndex = 0
+            win.shotViewerIndex = 0
+            win.shotViewerOpen = false
+            if (typeof shotsFlick !== "undefined") shotsFlick.contentX = 0
+        }
+        function onTaskStatesChanged() {
+            var n = StoreCtrl.activeDownloads.length
+            if (n > 0 && win._dlCount === 0) win.downloadsOpen = true
+            if (n === 0) win.downloadsOpen = false
+            win._dlCount = n
+        }
+
     }
 
     Timer {
         interval: 6500
-        running: !StoreCtrl.detailOpen && StoreCtrl.activeTab === "discover" &&
+        running: !StoreCtrl.detailOpen && !win.heroHovered && StoreCtrl.activeTab === "discover" &&
                  StoreCtrl.searchQuery.trim().length === 0 && StoreCtrl.heroItems.length > 1
         repeat: true
         onTriggered: win.heroIndex = (win.heroIndex + 1) % Math.max(1, StoreCtrl.heroItems.length)
     }
 
-    headerActions: [
-        FinnButton {
-            visible: !StoreCtrl.detailOpen && StoreCtrl.activeTab === "updates"
-            text: qsTranslate("FinnOS", "Check Updates")
-            variant: "secondary"
-            implicitHeight: 28
-            radius: 6
-            onClicked: StoreCtrl.checkForUpdates()
-        },
-        FinnButton {
-            visible: !StoreCtrl.detailOpen && StoreCtrl.activeTab === "updates" && StoreCtrl.updatesCount > 0
-            text: "Update All (" + StoreCtrl.updatesCount + ")"
-            variant: "primary"
-            implicitHeight: 28
-            radius: 6
-            onClicked: StoreCtrl.updateAll()
-        },
-        FinnButton {
-            visible: !StoreCtrl.detailOpen && StoreCtrl.searchQuery.trim().length >= 2
-            text: StoreCtrl.busy ? qsTranslate("FinnOS", "Searching...") : qsTranslate("FinnOS", "Search Online")
-            variant: "primary"
-            implicitHeight: 28
-            radius: 6
-            enabled: !StoreCtrl.busy
-            onClicked: StoreCtrl.searchOnline(StoreCtrl.searchQuery)
-        },
-        FinnButton {
-            visible: !StoreCtrl.detailOpen
-            text: qsTranslate("FinnOS", "Install File")
-            variant: "secondary"
-            implicitHeight: 28
-            radius: 6
-            onClicked: StoreCtrl.browseLocalPackage()
-        }
-    ]
 
-    // ── REUSABLE APP ICON COMPONENT ─────────────────────────────────────────
+    // ── APP ICON ────────────────────────────────────────────────────────────
     component StoreAppIcon: FinnSquircle {
         id: iconWrap
         property string iconName: ""
@@ -143,6 +179,15 @@ FinnApplicationWindow {
             smooth: true
             asynchronous: true
             cache: true
+            // Decode near display size, not at the provider's full size.
+            sourceSize.width: Math.max(32, Math.round(Math.max(iconWrap.width, iconWrap.height) * 2))
+            sourceSize.height: Math.max(32, Math.round(Math.max(iconWrap.width, iconWrap.height) * 2))
+            opacity: status === Image.Ready ? 1.0 : 0.0
+
+            Behavior on opacity {
+                enabled: !FinnTheme.reducedMotion
+                NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+            }
         }
 
         FinnIcon {
@@ -154,25 +199,7 @@ FinnApplicationWindow {
         }
     }
 
-    function categoryLabel(category) {
-        const labels = {
-            "audio": qsTranslate("FinnOS", "Audio"),
-            "development": qsTranslate("FinnOS", "Development"),
-            "education": qsTranslate("FinnOS", "Education"),
-            "game": qsTranslate("FinnOS", "Games"),
-            "graphics": qsTranslate("FinnOS", "Graphics"),
-            "network": qsTranslate("FinnOS", "Internet"),
-            "office": qsTranslate("FinnOS", "Productivity"),
-            "science": qsTranslate("FinnOS", "Science"),
-            "system": qsTranslate("FinnOS", "System"),
-            "utility": qsTranslate("FinnOS", "Utilities"),
-            "video": qsTranslate("FinnOS", "Video")
-        }
-        const key = category.toLowerCase()
-        return Object.prototype.hasOwnProperty.call(labels, key) ? labels[key] : qsTranslate("FinnOS", category)
-    }
-
-    // ── REUSABLE ACTION PILL (GET / OPEN / UPDATE / PROGRESS) ───────────────
+    // ── GET / OPEN / UPDATE / PROGRESS PILL ────────────────────────────────
     component StoreActionButton: Item {
         id: actRoot
         property string appId: ""
@@ -182,13 +209,25 @@ FinnApplicationWindow {
         readonly property var task: StoreCtrl.taskStates[appId]
         readonly property real taskProgress: task ? task.progress : -1
         readonly property bool taskActive: !!task
-        implicitWidth: taskActive ? 104 : 74
+        implicitWidth: taskActive ? 106 : 74
         implicitHeight: 28
+
+        Behavior on implicitWidth {
+            enabled: !FinnTheme.reducedMotion
+            NumberAnimation { duration: 200; easing.type: Easing.OutCubic }
+        }
+
+        FinnSpring {
+            id: pressSpring
+            preset: "snappy"
+        }
+        Component.onCompleted: pressSpring.snap(1.0)
 
         FinnSquircle {
             id: actPill
             anchors.fill: parent
             radius: FinnTheme.radiusPill
+            scale: pressSpring.value
             color: actRoot.taskActive
                 ? (FinnTheme.dark ? FinnTheme.surfaceInput : FinnTheme.surfaceCanvas)
                 : (actRoot.updateAvailable
@@ -203,7 +242,6 @@ FinnApplicationWindow {
             borderWidth: 0.5
             specularRim: false
 
-            // Progress fill clipped cleanly to the pill capsule
             Item {
                 visible: actRoot.taskProgress > 0
                 anchors.left: parent.left
@@ -247,6 +285,9 @@ FinnApplicationWindow {
                 hoverEnabled: true
                 enabled: !actRoot.taskActive
                 cursorShape: Qt.PointingHandCursor
+                onPressed: { pressSpring.preset = "snappy"; pressSpring.target = 0.94 }
+                onReleased: { pressSpring.preset = "snappy"; pressSpring.target = 1.0 }
+                onCanceled: { pressSpring.preset = "snappy"; pressSpring.target = 1.0 }
                 onClicked: (mouse) => {
                     mouse.accepted = true
                     if (actRoot.installed && !actRoot.updateAvailable) {
@@ -259,357 +300,714 @@ FinnApplicationWindow {
         }
     }
 
-    // ── REUSABLE APP ROW CARD ───────────────────────────────────────────────
-    component StoreAppCard: FinnSquircle {
-        id: card
+    // ── FILTER CHIP ─────────────────────────────────────────────────────────
+    component Chip: Item {
+        id: chipRoot
+        property string label: ""
+        property string iconName: ""
+        property bool selected: false
+        property int fontPx: 12
+        signal clicked()
+
+        implicitWidth: chipRow.implicitWidth + 24
+        implicitHeight: 30
+
+        FinnSpring {
+            id: chipSpring
+            preset: "snappy"
+        }
+        Component.onCompleted: chipSpring.snap(1.0)
+
+        FinnSquircle {
+            anchors.fill: parent
+            radius: FinnTheme.radiusPill
+            scale: chipSpring.value
+            color: chipRoot.selected
+                ? FinnTheme.accent
+                : (chipMouse.containsMouse ? FinnTheme.surfaceHover : (FinnTheme.dark ? FinnTheme.tile : "#FFFFFF"))
+
+            Behavior on color {
+                enabled: !FinnTheme.reducedMotion
+                ColorAnimation { duration: 140 }
+            }
+
+            borderColor: chipRoot.selected ? FinnTheme.accent : FinnTheme.hair
+            borderWidth: 0.5
+            specularRim: false
+
+            Row {
+                id: chipRow
+                anchors.centerIn: parent
+                spacing: 6
+
+                FinnIcon {
+                    visible: chipRoot.iconName.length > 0
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: chipRoot.iconName
+                    fallbackName: "grid"
+                    size: 14
+                    tint: chipRoot.selected ? "#FFFFFF" : FinnTheme.dim
+                }
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: chipRoot.label
+                    color: chipRoot.selected ? "#FFFFFF" : FinnTheme.ink
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: chipRoot.fontPx
+                    font.weight: Font.Medium
+                }
+            }
+
+            MouseArea {
+                id: chipMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onPressed: { chipSpring.preset = "snappy"; chipSpring.target = 0.96 }
+                onReleased: { chipSpring.preset = "snappy"; chipSpring.target = 1.0 }
+                onCanceled: { chipSpring.preset = "snappy"; chipSpring.target = 1.0 }
+                onClicked: chipRoot.clicked()
+            }
+        }
+    }
+
+    // ── VERTICAL APP CARD (grid + shelves) ─────────────────────────────────
+    component GridAppCard: Item {
+        id: gcardRoot
         property var appData: ({})
         readonly property var liveTask: StoreCtrl.taskStates[appData.appId || ""]
-        height: 76
-        radius: FinnTheme.radiusLg
-        color: cardMouse.containsMouse
-            ? (FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.06) : "#FFFFFF")
-            : (FinnTheme.dark ? FinnTheme.tile : "#FFFFFF")
-        borderColor: cardMouse.containsMouse ? FinnTheme.hair : FinnTheme.hairSoft
-        borderWidth: 0.75
-        specularRim: false
+        property bool entered: false
+        activeFocusOnTab: true
 
-        Behavior on color {
-            enabled: !FinnTheme.reducedMotion
-            ColorAnimation { duration: 120 }
+        FinnSpring {
+            id: cardPressSpring
+            preset: "snappy"
         }
 
-        MouseArea {
-            id: cardMouse
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: StoreCtrl.openAppDetail(card.appData.appId || "")
+        Component.onCompleted: {
+            cardPressSpring.snap(1.0)
+            if (FinnTheme.reducedMotion) entered = true
+            else Qt.callLater(function() { gcardRoot.entered = true })
         }
+        Keys.onReturnPressed: StoreCtrl.openAppDetail(gcardRoot.appData.appId || "")
+        Keys.onSpacePressed: StoreCtrl.openAppDetail(gcardRoot.appData.appId || "")
 
-        RowLayout {
+        FinnSquircle {
+            id: gcard
             anchors.fill: parent
-            anchors.leftMargin: 12
-            anchors.rightMargin: 14
-            spacing: 12
+            anchors.margins: 6
+            radius: FinnTheme.radiusLg
+            color: gcardMouse.containsMouse
+                ? (FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.06) : "#FFFFFF")
+                : (FinnTheme.dark ? FinnTheme.tile : "#FFFFFF")
+            borderColor: gcardMouse.containsMouse ? FinnTheme.withAlpha(FinnTheme.accent, 0.45) : FinnTheme.hairSoft
+            borderWidth: 0.75
+            specularRim: false
+            scale: cardPressSpring.value
+            opacity: gcardRoot.entered ? 1.0 : 0.0
+            transform: Translate {
+                y: gcardRoot.entered ? 0 : 10
+                Behavior on y {
+                    enabled: !FinnTheme.reducedMotion
+                    NumberAnimation { duration: 260; easing.type: Easing.OutCubic }
+                }
+            }
 
-            StoreAppIcon {
-                Layout.preferredWidth: 48
-                Layout.preferredHeight: 48
-                iconName: card.appData.iconName || ""
-                accentHex: card.appData.accentHex || "#007BFF"
-                iconRadius: 11
+            Behavior on opacity {
+                enabled: !FinnTheme.reducedMotion
+                NumberAnimation { duration: 240; easing.type: Easing.OutCubic }
+            }
+            Behavior on color {
+                enabled: !FinnTheme.reducedMotion
+                ColorAnimation { duration: 120 }
+            }
+
+            FinnFocusRing {
+                shown: gcardRoot.activeFocus
+                radiusValue: FinnTheme.radiusLg
+                ringWidth: 2
+            }
+
+            MouseArea {
+                id: gcardMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onPressed: { cardPressSpring.preset = "snappy"; cardPressSpring.target = 0.97 }
+                onReleased: { cardPressSpring.preset = "snappy"; cardPressSpring.target = 1.0 }
+                onCanceled: { cardPressSpring.preset = "snappy"; cardPressSpring.target = 1.0 }
+                onClicked: StoreCtrl.openAppDetail(gcardRoot.appData.appId || "")
             }
 
             ColumnLayout {
-                Layout.fillWidth: true
-                spacing: 2
+                anchors.fill: parent
+                anchors.margins: 12
+                spacing: 8
 
                 RowLayout {
                     Layout.fillWidth: true
-                    spacing: 5
+                    spacing: 10
 
-                    Text {
+                    StoreAppIcon {
+                        Layout.preferredWidth: 48
+                        Layout.preferredHeight: 48
+                        iconName: gcardRoot.appData.iconName || ""
+                        accentHex: gcardRoot.appData.accentHex || "#007BFF"
+                        iconRadius: 11
+                    }
+
+                    ColumnLayout {
                         Layout.fillWidth: true
-                        text: card.appData.name || ""
-                        color: FinnTheme.ink
-                        font.family: FinnTheme.fontFamily
-                        font.pixelSize: 13
-                        font.weight: Font.Medium
-                        elide: Text.ElideRight
+                        spacing: 1
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: gcardRoot.appData.name || ""
+                            color: FinnTheme.ink
+                            font.family: FinnTheme.fontFamily
+                            font.pixelSize: 13
+                            font.weight: Font.Medium
+                            elide: Text.ElideRight
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: gcardRoot.liveTask
+                                ? gcardRoot.liveTask.state
+                                : (gcardRoot.appData.developer || "")
+                            color: gcardRoot.liveTask ? FinnTheme.accent : FinnTheme.mute
+                            font.family: FinnTheme.fontFamily
+                            font.pixelSize: 11
+                            elide: Text.ElideRight
+                        }
                     }
                 }
 
                 Text {
                     Layout.fillWidth: true
-                    text: card.appData.subtitle || ""
+                    Layout.preferredHeight: 26
+                    text: gcardRoot.appData.subtitle || ""
                     color: FinnTheme.dim
                     font.family: FinnTheme.fontFamily
                     font.pixelSize: 11
+                    wrapMode: Text.WordWrap
+                    maximumLineCount: 2
                     elide: Text.ElideRight
                 }
 
                 Text {
-                    Layout.fillWidth: true
-                    visible: !!card.liveTask || (card.appData.category || "").length > 0
-                    text: card.liveTask
-                        ? card.liveTask.state
-                        : ((card.appData.category || "") + ((card.appData.developer || "").length > 0 ? (" · " + card.appData.developer) : ""))
-                    color: card.liveTask ? FinnTheme.accent : FinnTheme.mute
+                    text: win.categoryLabel(gcardRoot.appData.categoryId, gcardRoot.appData.category)
+                    color: FinnTheme.mute
                     font.family: FinnTheme.fontFamily
-                    font.pixelSize: 10
-                    elide: Text.ElideRight
+                    font.pixelSize: 11
                 }
-            }
 
-            StoreActionButton {
-                appId: card.appData.appId || ""
-                installed: !!card.appData.installed
-                updateAvailable: !!card.appData.updateAvailable
+                Item { Layout.fillHeight: true }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: gcardRoot.appData.sizeLabel || ""
+                        color: FinnTheme.mute
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 11
+                        elide: Text.ElideRight
+                    }
+
+                    StoreActionButton {
+                        appId: gcardRoot.appData.appId || ""
+                        installed: !!gcardRoot.appData.installed
+                        updateAvailable: !!gcardRoot.appData.updateAvailable
+                    }
+                }
             }
         }
     }
 
-    // ── MAIN CONTENT AREA ───────────────────────────────────────────────────
+    // ── SKELETON CARD (while first results load) ───────────────────────────
+    component SkeletonCard: FinnSquircle {
+        id: skel
+        radius: FinnTheme.radiusLg
+        color: FinnTheme.dark ? FinnTheme.tile : "#FFFFFF"
+        borderColor: FinnTheme.hairSoft
+        borderWidth: 0.5
+        specularRim: false
+
+        ColumnLayout {
+            id: skelCol
+            anchors.fill: parent
+            anchors.margins: 12
+            spacing: 10
+
+            RowLayout {
+                spacing: 10
+                Rectangle {
+                    width: 48; height: 48; radius: 11
+                    color: FinnTheme.withAlpha(FinnTheme.ink, 0.10)
+                }
+                ColumnLayout {
+                    spacing: 6
+                    Rectangle { width: 110; height: 10; radius: 5; color: FinnTheme.withAlpha(FinnTheme.ink, 0.10) }
+                    Rectangle { width: 70; height: 9; radius: 4.5; color: FinnTheme.withAlpha(FinnTheme.ink, 0.07) }
+                }
+            }
+            Rectangle { width: 150; height: 9; radius: 4.5; color: FinnTheme.withAlpha(FinnTheme.ink, 0.07) }
+            Rectangle { width: 100; height: 9; radius: 4.5; color: FinnTheme.withAlpha(FinnTheme.ink, 0.07) }
+            Item { Layout.fillHeight: true }
+            Rectangle { width: 74; height: 28; radius: 14; color: FinnTheme.withAlpha(FinnTheme.ink, 0.10) }
+        }
+
+        SequentialAnimation on opacity {
+            running: skel.visible && !FinnTheme.reducedMotion
+            loops: Animation.Infinite
+            NumberAnimation { from: 0.55; to: 1.0; duration: 700; easing.type: Easing.InOutQuad }
+            NumberAnimation { from: 1.0; to: 0.55; duration: 700; easing.type: Easing.InOutQuad }
+        }
+    }
+
+    // ── MAIN CONTENT ────────────────────────────────────────────────────────
     Item {
         id: storeRoot
         anchors.fill: parent
         clip: true
 
         Keys.onEscapePressed: {
-            if (StoreCtrl.localPackageOpen) StoreCtrl.closeLocalPackage()
+            if (win.shotViewerOpen) win.shotViewerOpen = false
+            else if (StoreCtrl.localPackageOpen) StoreCtrl.closeLocalPackage()
             else if (StoreCtrl.detailOpen) StoreCtrl.closeAppDetail()
+            else if (win.downloadsOpen) win.downloadsOpen = false
         }
 
-        // ── BROWSE & DISCOVER VIEW ──────────────────────────────────────────
+        // Custom header row. fullBleedContent hides the window-chrome
+        // title (the sidebar already says "Store"), so this bar owns
+        // the page title + actions, and on the detail page the Back
+        // button takes the top slot instead.
+        Item {
+            id: headerBar
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.topMargin: 24
+            anchors.leftMargin: 12
+            anchors.rightMargin: win.isMobile || win.isTv ? 12 : 108
+            height: StoreCtrl.detailOpen ? 0 : 30
+            visible: !StoreCtrl.detailOpen
+
+            RowLayout {
+                anchors.fill: parent
+                spacing: 10
+
+                Text {
+                    Layout.alignment: Qt.AlignVCenter
+                    text: win.searching()
+                        ? qsTranslate("FinnOS", "Results for \"%1\"").arg(StoreCtrl.searchQuery.trim())
+                        : win.tabTitle(StoreCtrl.activeTab)
+                    color: FinnTheme.ink
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 16
+                    elide: Text.ElideRight
+                }
+
+                Item { Layout.fillWidth: true }
+
+                FinnButton {
+                    visible: StoreCtrl.activeTab === "updates"
+                    text: qsTranslate("FinnOS", "Check Updates")
+                    variant: "secondary"
+                    implicitHeight: 28
+                    radius: 6
+                    onClicked: StoreCtrl.checkForUpdates()
+                }
+                FinnButton {
+                    visible: StoreCtrl.activeTab === "updates" && StoreCtrl.updatesCount > 0
+                    text: qsTranslate("FinnOS", "Update All (%1)").arg(StoreCtrl.updatesCount)
+                    variant: "primary"
+                    implicitHeight: 28
+                    radius: 6
+                    onClicked: StoreCtrl.updateAll()
+                }
+                FinnButton {
+                    text: qsTranslate("FinnOS", "Install File")
+                    variant: "secondary"
+                    implicitHeight: 28
+                    radius: 6
+                    onClicked: StoreCtrl.browseLocalPackage()
+                }
+            }
+        }
+
+        // ══ DISCOVER ════════════════════════════════════════════════════════
         Flickable {
-            id: scroller
-            anchors.fill: parent
+            id: discoverScroller
+            anchors.top: headerBar.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.topMargin: 10
+            anchors.leftMargin: 12
+            anchors.rightMargin: 12
             contentWidth: width
-            contentHeight: contentCol.implicitHeight + 32
+            contentHeight: discoverCol.implicitHeight + 32
             clip: true
             boundsBehavior: Flickable.StopAtBounds
-            enabled: !StoreCtrl.detailOpen
-            opacity: StoreCtrl.detailOpen ? 0.0 : 1.0
-            scale: StoreCtrl.detailOpen ? 0.985 : 1.0
-            transformOrigin: Item.Center
+            visible: opacity > 0.01
+            enabled: !StoreCtrl.detailOpen && StoreCtrl.activeTab === "discover" && !win.searching()
+            opacity: (!StoreCtrl.detailOpen && StoreCtrl.activeTab === "discover" && !win.searching()) ? 1.0 : 0.0
+            transform: Translate {
+                y: (!StoreCtrl.detailOpen && StoreCtrl.activeTab === "discover" && !win.searching()) ? 0 : 12
+                Behavior on y {
+                    enabled: !FinnTheme.reducedMotion
+                    NumberAnimation { duration: 240; easing.type: Easing.OutCubic }
+                }
+            }
 
             Behavior on opacity {
                 enabled: !FinnTheme.reducedMotion
-                NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
-            }
-            Behavior on scale {
-                enabled: !FinnTheme.reducedMotion
-                NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
+                NumberAnimation { duration: 200; easing.type: Easing.OutCubic }
             }
 
             Column {
-                id: contentCol
+                id: discoverCol
                 width: parent.width
                 spacing: 22
 
-                // ── DISCOVER VIEW ───────────────────────────────────────────
-                Column {
+                Item { width: 1; height: 2 }
+
+                // Editorial hero
+                FinnSquircle {
+                    id: heroCard
+                    readonly property var hero: StoreCtrl.heroItems.length > 0
+                        ? StoreCtrl.heroItems[Math.min(win.heroIndex, StoreCtrl.heroItems.length - 1)]
+                        : null
+                    readonly property color heroAccent: hero ? (hero.accentHex || FinnTheme.accent) : FinnTheme.accent
+                    visible: hero !== null
                     width: parent.width
-                    spacing: 22
-                    visible: StoreCtrl.activeTab === "discover" && StoreCtrl.searchQuery.trim().length === 0
+                    height: 204
+                    radius: FinnTheme.radiusLg + 4
+                    borderColor: heroMa.containsMouse ? FinnTheme.withAlpha(heroCard.heroAccent, 0.55) : FinnTheme.hair
+                    borderWidth: 0.75
+                    specularRim: false
+                    clip: true
 
-                    // Editorial Hero Showcase
-                    FinnSquircle {
-                        id: heroCard
-                        readonly property var hero: StoreCtrl.heroItems.length > 0
-                            ? StoreCtrl.heroItems[Math.min(win.heroIndex, StoreCtrl.heroItems.length - 1)]
-                            : null
-                        visible: hero !== null
-                        width: parent.width
-                        height: 192
-                        radius: FinnTheme.radiusLg + 4
-                        color: heroMa.containsPress ? FinnTheme.surfacePressed
-                             : (heroMa.containsMouse ? Qt.tint(FinnTheme.tile, FinnTheme.surfaceHover) : FinnTheme.tile)
-                        borderColor: heroMa.containsMouse ? FinnTheme.withAlpha(FinnTheme.accent, 0.45) : FinnTheme.hair
-                        borderWidth: 0.75
-                        specularRim: false
-                        clip: true
-
-                        MouseArea {
-                            id: heroMa
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: if (heroCard.hero) StoreCtrl.openAppDetail(heroCard.hero.appId)
+                    Rectangle {
+                        anchors.fill: parent
+                        gradient: Gradient {
+                            GradientStop { position: 0.0; color: FinnTheme.withAlpha(heroCard.heroAccent, 0.16) }
+                            GradientStop { position: 1.0; color: FinnTheme.dark ? FinnTheme.tile : "#FFFFFF" }
                         }
+                    }
 
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.margins: 24
-                            spacing: 20
+                    MouseArea {
+                        id: heroMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onEntered: win.heroHovered = true
+                        onExited: win.heroHovered = false
+                        onClicked: if (heroCard.hero) StoreCtrl.openAppDetail(heroCard.hero.appId)
+                    }
 
-                            ColumnLayout {
-                                Layout.fillWidth: true
+                    SequentialAnimation {
+                        id: heroInAnim
+                        ParallelAnimation {
+                            NumberAnimation { target: heroInner; property: "opacity"; from: 0.35; to: 1.0; duration: 240; easing.type: Easing.OutCubic }
+                            NumberAnimation { target: heroInner; property: "x"; from: 16; to: 0; duration: 280; easing.type: Easing.OutCubic }
+                        }
+                    }
+                    Connections {
+                        target: win
+                        function onHeroIndexChanged() {
+                            if (!FinnTheme.reducedMotion) heroInAnim.restart()
+                        }
+                    }
+
+                    RowLayout {
+                        id: heroInner
+                        anchors.fill: parent
+                        anchors.margins: 24
+                        spacing: 20
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+
+                            RowLayout {
                                 spacing: 8
 
-                                Text {
-                                    text: (heroCard.hero && heroCard.hero.editorialTag && heroCard.hero.editorialTag.length > 0)
-                                        ? heroCard.hero.editorialTag
-                                        : "Featured"
-                                    color: heroCard.hero ? (heroCard.hero.accentHex || FinnTheme.accent) : FinnTheme.accent
-                                    font.family: FinnTheme.fontFamily
-                                    font.pixelSize: 12
-                                    font.weight: Font.Medium
-                                }
+                                FinnSquircle {
+                                    radius: FinnTheme.radiusPill
+                                    color: FinnTheme.withAlpha(heroCard.heroAccent, 0.18)
+                                    borderColor: "transparent"
+                                    borderWidth: 0
+                                    specularRim: false
+                                    implicitWidth: heroTag.implicitWidth + 18
+                                    implicitHeight: 22
 
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: heroCard.hero ? heroCard.hero.name : ""
-                                    color: FinnTheme.ink
-                                    font.family: FinnTheme.fontFamily
-                                    font.pixelSize: 24
-                                    font.weight: Font.DemiBold
-                                    elide: Text.ElideRight
-                                }
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: heroCard.hero ? heroCard.hero.subtitle : ""
-                                    color: FinnTheme.dim
-                                    font.family: FinnTheme.fontFamily
-                                    font.pixelSize: 13
-                                    wrapMode: Text.WordWrap
-                                    maximumLineCount: 2
-                                    elide: Text.ElideRight
-                                }
-
-                                Item { Layout.preferredHeight: 6 }
-
-                                RowLayout {
-                                    spacing: 10
-
-                                    StoreActionButton {
-                                        appId: heroCard.hero ? (heroCard.hero.appId || "") : ""
-                                        installed: heroCard.hero ? !!heroCard.hero.installed : false
-                                        updateAvailable: heroCard.hero ? !!heroCard.hero.updateAvailable : false
+                                    Text {
+                                        id: heroTag
+                                        anchors.centerIn: parent
+                                        text: (heroCard.hero && heroCard.hero.editorialTag && heroCard.hero.editorialTag.length > 0)
+                                            ? heroCard.hero.editorialTag
+                                            : qsTranslate("FinnOS", "Featured")
+                                        color: heroCard.heroAccent
+                                        font.family: FinnTheme.fontFamily
+                                        font.pixelSize: 10
+                                        font.weight: Font.DemiBold
                                     }
+                                }
 
-                                    // Hero carousel dot switcher
-                                    Row {
-                                        visible: StoreCtrl.heroItems.length > 1
-                                        spacing: 6
-                                        Layout.leftMargin: 8
+                            }
 
-                                        Repeater {
-                                            model: StoreCtrl.heroItems.length
-                                            delegate: Rectangle {
-                                                width: index === win.heroIndex ? 18 : 6
-                                                height: 6
-                                                radius: 3
-                                                color: index === win.heroIndex
-                                                    ? FinnTheme.accent
-                                                    : FinnTheme.withAlpha(FinnTheme.ink, 0.22)
-                                                Behavior on width {
-                                                    enabled: !FinnTheme.reducedMotion
-                                                    NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
-                                                }
-                                                MouseArea {
-                                                    anchors.fill: parent
-                                                    anchors.margins: -4
-                                                    cursorShape: Qt.PointingHandCursor
-                                                    onClicked: (m) => { m.accepted = true; win.heroIndex = index }
-                                                }
+                            Text {
+                                Layout.fillWidth: true
+                                text: heroCard.hero ? heroCard.hero.name : ""
+                                color: FinnTheme.ink
+                                font.family: FinnTheme.fontFamily
+                                font.pixelSize: 26
+                                font.weight: Font.DemiBold
+                                elide: Text.ElideRight
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: heroCard.hero ? heroCard.hero.subtitle : ""
+                                color: FinnTheme.dim
+                                font.family: FinnTheme.fontFamily
+                                font.pixelSize: 13
+                                wrapMode: Text.WordWrap
+                                maximumLineCount: 2
+                                elide: Text.ElideRight
+                            }
+
+                            Item { Layout.preferredHeight: 6 }
+
+                            RowLayout {
+                                spacing: 10
+
+                                StoreActionButton {
+                                    appId: heroCard.hero ? (heroCard.hero.appId || "") : ""
+                                    installed: heroCard.hero ? !!heroCard.hero.installed : false
+                                    updateAvailable: heroCard.hero ? !!heroCard.hero.updateAvailable : false
+                                }
+
+                                FinnIconButton {
+                                    visible: StoreCtrl.heroItems.length > 1
+                                    iconName: "chevron-left"
+                                    buttonSize: 28
+                                    iconSize: 16
+                                    onClicked: win.heroIndex = (win.heroIndex - 1 + StoreCtrl.heroItems.length) % StoreCtrl.heroItems.length
+                                }
+                                FinnIconButton {
+                                    visible: StoreCtrl.heroItems.length > 1
+                                    iconName: "chevron-right"
+                                    buttonSize: 28
+                                    iconSize: 16
+                                    onClicked: win.heroIndex = (win.heroIndex + 1) % StoreCtrl.heroItems.length
+                                }
+
+                                Row {
+                                    visible: StoreCtrl.heroItems.length > 1
+                                    spacing: 6
+                                    Layout.leftMargin: 6
+
+                                    Repeater {
+                                        model: StoreCtrl.heroItems.length
+                                        delegate: Rectangle {
+                                            width: index === win.heroIndex ? 18 : 6
+                                            height: 6
+                                            radius: 3
+                                            color: index === win.heroIndex
+                                                ? FinnTheme.accent
+                                                : FinnTheme.withAlpha(FinnTheme.ink, 0.22)
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            Behavior on width {
+                                                enabled: !FinnTheme.reducedMotion
+                                                NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+                                            }
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                anchors.margins: -4
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: (m) => { m.accepted = true; win.heroIndex = index }
                                             }
                                         }
                                     }
                                 }
                             }
+                        }
 
-                            StoreAppIcon {
-                                Layout.preferredWidth: 88
-                                Layout.preferredHeight: 88
-                                iconName: heroCard.hero ? (heroCard.hero.iconName || "") : ""
-                                accentHex: heroCard.hero ? (heroCard.hero.accentHex || "#007BFF") : "#007BFF"
-                                iconRadius: 20
-                            }
+                        StoreAppIcon {
+                            Layout.preferredWidth: 92
+                            Layout.preferredHeight: 92
+                            Layout.alignment: Qt.AlignVCenter
+                            iconName: heroCard.hero ? (heroCard.hero.iconName || "") : ""
+                            accentHex: heroCard.hero ? (heroCard.hero.accentHex || "#007BFF") : "#007BFF"
+                            iconRadius: 21
                         }
                     }
+                }
 
-                    // Quick Category Chips
+                // Category tiles — canonical categories, live counts
+                Column {
+                    width: parent.width
+                    spacing: 12
+                    visible: StoreCtrl.categories.length > 1
+
+                    Text {
+                        text: qsTranslate("FinnOS", "Browse by category")
+                        color: FinnTheme.ink
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 17
+                        font.weight: Font.DemiBold
+                    }
+
                     Flickable {
                         width: parent.width
-                        height: 34
-                        contentWidth: catRow.implicitWidth
+                        height: 98
+                        contentWidth: catTileRow.implicitWidth
                         clip: true
                         boundsBehavior: Flickable.StopAtBounds
 
                         Row {
-                            id: catRow
-                            spacing: 8
+                            id: catTileRow
+                            spacing: 10
 
                             Repeater {
-                                model: win.categoryPills
-                                delegate: FinnSquircle {
-                                    height: 30
-                                    width: catLbl.implicitWidth + 24
-                                    radius: FinnTheme.radiusPill
-                                    color: catMouse.containsMouse
-                                        ? FinnTheme.surfaceHover
-                                        : (FinnTheme.dark ? FinnTheme.tile : "#FFFFFF")
-                                    borderColor: FinnTheme.hair
-                                    borderWidth: 0.5
-                                    specularRim: false
+                                model: StoreCtrl.categories.filter(function(c) { return c.id !== "all" })
+                                delegate: Item {
+                                    id: tileRoot
+                                    width: 150
+                                    height: 96
 
-                                    Text {
-                                        id: catLbl
-                                        anchors.centerIn: parent
-                                        text: modelData.label
-                                        color: FinnTheme.ink
-                                        font.family: FinnTheme.fontFamily
-                                        font.pixelSize: 12
-                                        font.weight: Font.Medium
+                                    FinnSpring {
+                                        id: tileSpring
+                                        preset: "snappy"
                                     }
+                                    Component.onCompleted: tileSpring.snap(1.0)
 
-                                    MouseArea {
-                                        id: catMouse
+                                    FinnSquircle {
                                         anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: {
-                                            StoreCtrl.flathubCollection = modelData.id
-                                            StoreCtrl.activeTab = "apps"
+                                        radius: FinnTheme.radiusLg
+                                        scale: tileSpring.value
+                                        color: tileMouse.containsMouse
+                                            ? (FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.06) : "#FFFFFF")
+                                            : (FinnTheme.dark ? FinnTheme.tile : "#FFFFFF")
+                                        borderColor: tileMouse.containsMouse ? FinnTheme.withAlpha(FinnTheme.accent, 0.45) : FinnTheme.hairSoft
+                                        borderWidth: 0.75
+                                        specularRim: false
+
+                                        ColumnLayout {
+                                            anchors.fill: parent
+                                            anchors.margins: 12
+                                            spacing: 8
+
+                                            FinnIcon {
+                                                name: modelData.icon || "grid"
+                                                fallbackName: "grid"
+                                                size: 22
+                                                tint: FinnTheme.accent
+                                            }
+                                            Text {
+                                                Layout.fillWidth: true
+                                                text: modelData.label
+                                                color: FinnTheme.ink
+                                                font.family: FinnTheme.fontFamily
+                                                font.pixelSize: 13
+                                                font.weight: Font.Medium
+                                                elide: Text.ElideRight
+                                            }
+                                            Text {
+                                                Layout.fillWidth: true
+                                                visible: Number(modelData.count || 0) > 0
+                                                text: qsTranslate("FinnOS", "%1 apps here").arg(win.fmtCount(modelData.count))
+                                                color: FinnTheme.mute
+                                                font.family: FinnTheme.fontFamily
+                                                font.pixelSize: 11
+                                            }
+                                        }
+
+                                        MouseArea {
+                                            id: tileMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onPressed: { tileSpring.preset = "snappy"; tileSpring.target = 0.96 }
+                                            onReleased: { tileSpring.preset = "snappy"; tileSpring.target = 1.0 }
+                                            onCanceled: { tileSpring.preset = "snappy"; tileSpring.target = 1.0 }
+                                            onClicked: {
+                                                StoreCtrl.selectedCategory = modelData.id
+                                                StoreCtrl.activeTab = "apps"
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
+                }
 
-                    // Editorial Shelves (Popular Now, Essentials, Create & Code)
-                    Repeater {
-                        model: StoreCtrl.discoverShelves
-                        delegate: Column {
-                            width: contentCol.width
-                            spacing: 12
+                // Editorial shelves — horizontal, virtualised
+                Repeater {
+                    model: StoreCtrl.discoverShelves
+                    delegate: Column {
+                        width: discoverCol.width
+                        spacing: 12
 
-                            RowLayout {
-                                width: parent.width
+                        RowLayout {
+                            width: parent.width
 
-                                Column {
-                                    Layout.fillWidth: true
-                                    spacing: 2
+                            Column {
+                                Layout.fillWidth: true
+                                spacing: 2
 
-                                    Text {
-                                        text: modelData.title || ""
-                                        color: FinnTheme.ink
-                                        font.family: FinnTheme.fontFamily
-                                        font.pixelSize: 17
-                                        font.weight: Font.DemiBold
-                                    }
-
-                                    Text {
-                                        text: modelData.subtitle || ""
-                                        color: FinnTheme.dim
-                                        font.family: FinnTheme.fontFamily
-                                        font.pixelSize: 12
-                                    }
+                                Text {
+                                    text: modelData.title || ""
+                                    color: FinnTheme.ink
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: 17
+                                    font.weight: Font.DemiBold
                                 }
 
-                                FinnButton {
-                                    text: qsTranslate("FinnOS", "See All")
-                                    variant: "ghost"
-                                    implicitHeight: 28
-                                    onClicked: StoreCtrl.activeTab = modelData.tabId || "apps"
+                                Text {
+                                    text: modelData.subtitle || ""
+                                    color: FinnTheme.dim
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: 12
                                 }
                             }
 
-                            Grid {
-                                width: parent.width
-                                columns: width >= 620 ? 2 : 1
-                                columnSpacing: 12
-                                rowSpacing: 10
+                            FinnButton {
+                                text: qsTranslate("FinnOS", "See All")
+                                variant: "ghost"
+                                implicitHeight: 28
+                                onClicked: {
+                                    if (modelData.categoryId && modelData.categoryId !== "all")
+                                        StoreCtrl.selectedCategory = modelData.categoryId
+                                    StoreCtrl.activeTab = modelData.tabId || "apps"
+                                }
+                            }
+                        }
+
+                        Flickable {
+                            width: parent.width
+                            height: 176
+                            contentWidth: shelfRow.implicitWidth
+                            contentHeight: 176
+                            boundsBehavior: Flickable.StopAtBounds
+                            clip: true
+
+                            Row {
+                                id: shelfRow
+                                spacing: 0
 
                                 Repeater {
                                     model: modelData.items || []
-                                    delegate: StoreAppCard {
-                                        width: parent.columns === 2
-                                            ? Math.floor((parent.width - parent.columnSpacing) / 2)
-                                            : parent.width
+                                    delegate: GridAppCard {
+                                        width: 214
+                                        height: 176
                                         appData: modelData
                                     }
                                 }
@@ -618,175 +1016,293 @@ FinnApplicationWindow {
                     }
                 }
 
-                // ── APPS / INSTALLED / UPDATES / SEARCH GRID ────────────────
-                Column {
-                    width: parent.width
-                    spacing: 14
-                    visible: StoreCtrl.activeTab !== "discover" || StoreCtrl.searchQuery.trim().length > 0
+                Item { width: 1; height: 6 }
+            }
+        }
 
-                    // Category filter bar on Apps tab
-                    Flickable {
-                        visible: StoreCtrl.activeTab === "apps" && StoreCtrl.searchQuery.trim().length === 0
-                        width: parent.width
-                        height: 34
-                        contentWidth: filterRow.implicitWidth
-                        clip: true
-                        boundsBehavior: Flickable.StopAtBounds
+        // ══ APPS / INSTALLED / UPDATES / SEARCH RESULTS ════════════════════
+        ColumnLayout {
+            id: gridSurface
+            anchors.top: headerBar.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.topMargin: 10
+            anchors.leftMargin: 12
+            anchors.rightMargin: 12
+            spacing: 10
+            visible: opacity > 0.01
+            enabled: !StoreCtrl.detailOpen &&
+                     (StoreCtrl.activeTab !== "discover" || win.searching())
+            opacity: (!StoreCtrl.detailOpen &&
+                      (StoreCtrl.activeTab !== "discover" || win.searching())) ? 1.0 : 0.0
 
-                        Row {
-                            id: filterRow
-                            spacing: 8
+            Behavior on opacity {
+                enabled: !FinnTheme.reducedMotion
+                NumberAnimation { duration: 200; easing.type: Easing.OutCubic }
+            }
 
-                            Repeater {
-                                model: win.categoryPills
-                                delegate: FinnSquircle {
-                                    readonly property bool selected: StoreCtrl.flathubCollection === modelData.id
-                                    height: 30
-                                    width: fLbl.implicitWidth + 24
-                                    radius: FinnTheme.radiusPill
-                                    color: selected
-                                        ? FinnTheme.accent
-                                        : (fMouse.containsMouse ? FinnTheme.surfaceHover : (FinnTheme.dark ? FinnTheme.tile : "#FFFFFF"))
-                                    borderColor: selected ? FinnTheme.accent : FinnTheme.hair
-                                    borderWidth: 0.5
-                                    specularRim: false
+            Item { width: 1; height: 2 }
 
-                                    Text {
-                                        id: fLbl
-                                        anchors.centerIn: parent
-                                        text: modelData.label
-                                        color: selected ? "#FFFFFF" : FinnTheme.ink
-                                        font.family: FinnTheme.fontFamily
-                                        font.pixelSize: 12
-                                        font.weight: Font.Medium
-                                    }
+            // Collection + category controls (Apps tab browsing only)
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                visible: StoreCtrl.activeTab === "apps" && !win.searching()
 
-                                    MouseArea {
-                                        id: fMouse
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: StoreCtrl.flathubCollection = modelData.id
-                                    }
-                                }
-                            }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Repeater {
+                        model: win.collections
+                        delegate: Chip {
+                            label: modelData.label
+                            selected: StoreCtrl.selectedCategory === "all" &&
+                                      StoreCtrl.flathubCollection === modelData.id
+                            onClicked: StoreCtrl.flathubCollection = modelData.id
                         }
                     }
-
-                    // Busy indicator strip
+                    Item { Layout.fillWidth: true }
                     Text {
-                        visible: StoreCtrl.busy && StoreCtrl.busyMessage.length > 0
-                        text: StoreCtrl.busyMessage
-                        color: FinnTheme.accent
+                        visible: StoreCtrl.flathubTotalHits > 0
+                        text: qsTranslate("FinnOS", "%1 apps").arg(win.fmtCount(StoreCtrl.flathubTotalHits))
+                        color: FinnTheme.mute
                         font.family: FinnTheme.fontFamily
-                        font.pixelSize: 12
+                        font.pixelSize: 11
                     }
+                }
 
-                    // 2-Column App Grid
-                    Grid {
-                        width: parent.width
-                        columns: width >= 620 ? 2 : 1
-                        columnSpacing: 12
-                        rowSpacing: 10
+                Flickable {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 32
+                    contentWidth: catChipRow.implicitWidth
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+
+                    Row {
+                        id: catChipRow
+                        spacing: 8
 
                         Repeater {
-                            model: StoreCtrl
-                            delegate: StoreAppCard {
-                                width: parent.columns === 2
-                                    ? Math.floor((parent.width - parent.columnSpacing) / 2)
-                                    : parent.width
-                                appData: ({
-                                    appId: model.appId,
-                                    name: model.name,
-                                    subtitle: model.subtitle,
-                                    developer: model.developer,
-                                    category: model.category,
-                                    iconName: model.iconName,
-                                    accentHex: model.accentHex,
-                                    installed: model.installed,
-                                    updateAvailable: model.updateAvailable
-                                })
+                            model: StoreCtrl.categories
+                            delegate: Chip {
+                                label: modelData.id === "all"
+                                    ? modelData.label
+                                    : (Number(modelData.count || 0) > 0
+                                        ? modelData.label + " · " + win.fmtCount(modelData.count)
+                                        : modelData.label)
+                                iconName: modelData.icon || ""
+                                selected: StoreCtrl.selectedCategory === modelData.id
+                                onClicked: StoreCtrl.selectedCategory = modelData.id
                             }
                         }
                     }
+                }
+            }
 
-                    // Empty state
-                    FinnSquircle {
-                        visible: StoreCtrl.totalCount === 0 && !StoreCtrl.busy
-                        width: parent.width
-                        height: 140
-                        radius: FinnTheme.radiusLg
-                        color: FinnTheme.dark ? FinnTheme.tile : "#FFFFFF"
-                        borderColor: FinnTheme.hairSoft
-                        borderWidth: 0.5
-                        specularRim: false
+            // Results / sort header
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                visible: win.searching() || StoreCtrl.activeTab === "installed" || StoreCtrl.activeTab === "updates"
 
-                        Column {
-                            anchors.centerIn: parent
-                            spacing: 6
+                Text {
+                    Layout.fillWidth: true
+                    visible: !win.searching()
+                    text: win.searching()
+                        ? (StoreCtrl.busy && StoreCtrl.loadingKind === "search"
+                            ? qsTranslate("FinnOS", "Searching…")
+                            : qsTranslate("FinnOS", "%1 results for \"%2\"").arg(StoreCtrl.totalCount).arg(StoreCtrl.searchQuery.trim()))
+                        : (StoreCtrl.activeTab === "updates"
+                            ? (StoreCtrl.updatesCount > 0
+                                ? qsTranslate("FinnOS", "%1 updates available").arg(StoreCtrl.updatesCount)
+                                : qsTranslate("FinnOS", "Everything is up to date"))
+                            : qsTranslate("FinnOS", "%1 installed").arg(StoreCtrl.installedCount))
+                    color: FinnTheme.ink
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 13
+                    font.weight: Font.Medium
+                    elide: Text.ElideRight
+                }
 
-                            Text {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                text: StoreCtrl.activeTab === "updates"
-                                    ? "Everything is up to date"
-                                    : "No matching apps found"
-                                color: FinnTheme.ink
-                                font.family: FinnTheme.fontFamily
-                                font.pixelSize: 15
-                                font.weight: Font.Medium
-                            }
+                Repeater {
+                    model: win.sortModes
+                    delegate: Chip {
+                        label: modelData.label
+                        fontPx: 11
+                        implicitHeight: 26
+                        selected: StoreCtrl.sortMode === modelData.id
+                        onClicked: StoreCtrl.sortMode = modelData.id
+                    }
+                }
+            }
 
-                            Text {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                text: StoreCtrl.searchQuery.trim().length > 0
-                                    ? "Try a different keyword or click Search Online."
-                                    : "You can also install local packages using Install File."
-                                color: FinnTheme.dim
-                                font.family: FinnTheme.fontFamily
-                                font.pixelSize: 12
-                            }
+            // Loading strip (previous results stay visible underneath)
+            RowLayout {
+                id: loadStripRow
+                Layout.fillWidth: true
+                spacing: 10
+                visible: StoreCtrl.busy && StoreCtrl.busyMessage.length > 0
+
+                Rectangle {
+                    Layout.preferredWidth: 140
+                    Layout.preferredHeight: 3
+                    radius: 1.5
+                    color: FinnTheme.hair
+                    clip: true
+
+                    Rectangle {
+                        width: 44
+                        height: parent.height
+                        radius: 1.5
+                        color: FinnTheme.accent
+                        x: -44
+
+                        SequentialAnimation on x {
+                            running: loadStripRow.visible && !FinnTheme.reducedMotion
+                            loops: Animation.Infinite
+                            NumberAnimation { from: -44; to: 140; duration: 1100; easing.type: Easing.InOutQuad }
                         }
                     }
+                }
 
-                    // Load More button
-                    Item {
-                        visible: StoreCtrl.activeTab === "apps" &&
-                                 StoreCtrl.searchQuery.trim().length === 0 &&
-                                 StoreCtrl.flathubHasMore
-                        width: parent.width
-                        height: 44
+                Text {
+                    text: StoreCtrl.busyMessage
+                    color: FinnTheme.accent
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 12
+                    elide: Text.ElideRight
+                }
+            }
 
-                        FinnButton {
-                            anchors.centerIn: parent
-                            text: StoreCtrl.busy ? qsTranslate("FinnOS", "Loading...") : qsTranslate("FinnOS", "Load More Apps")
-                            variant: "secondary"
-                            enabled: !StoreCtrl.busy
-                            onClicked: StoreCtrl.loadMoreFlathub()
-                        }
+            // Virtualised results grid — only on-screen delegates exist.
+            GridView {
+                id: appGrid
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                visible: StoreCtrl.totalCount > 0
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                reuseItems: true
+                cacheBuffer: 600
+                cellWidth: Math.floor(width / Math.max(1, win.gridColumns(width)))
+                cellHeight: 176
+                model: StoreCtrl
+                onAtYEndChanged: {
+                    if (atYEnd && StoreCtrl.hasMoreResults && !StoreCtrl.busy)
+                        StoreCtrl.loadMore()
+                }
+
+                delegate: GridAppCard {
+                    width: appGrid.cellWidth
+                    height: appGrid.cellHeight
+                    appData: ({
+                        appId: model.appId,
+                        name: model.name,
+                        subtitle: model.subtitle,
+                        developer: model.developer,
+                        category: model.category,
+                        categoryId: model.categoryId,
+                        iconName: model.iconName,
+                        accentHex: model.accentHex,
+                        installed: model.installed,
+                        updateAvailable: model.updateAvailable,
+                        rating: model.rating,
+                        reviewCount: model.reviewCount,
+                        sizeLabel: model.sizeLabel,
+                        version: model.version
+                    })
+                }
+
+                footer: Item {
+                    visible: StoreCtrl.hasMoreResults || (StoreCtrl.busy && StoreCtrl.loadingKind === "more")
+                    width: appGrid.width
+                    height: 52
+
+                    FinnButton {
+                        anchors.centerIn: parent
+                        text: StoreCtrl.busy ? qsTranslate("FinnOS", "Loading…") : qsTranslate("FinnOS", "Load More Apps")
+                        variant: "secondary"
+                        enabled: !StoreCtrl.busy
+                        onClicked: StoreCtrl.loadMore()
+                    }
+                }
+            }
+
+            // Skeleton grid while the first page loads
+            Grid {
+                Layout.fillWidth: true
+                visible: StoreCtrl.busy && StoreCtrl.totalCount === 0
+                columns: win.gridColumns(parent.width)
+                columnSpacing: 12
+                rowSpacing: 12
+
+                Repeater {
+                    model: 6
+                    delegate: SkeletonCard {
+                        width: Math.floor((gridSurface.width - 24 * Math.max(0, win.gridColumns(gridSurface.width) - 1)) / Math.max(1, win.gridColumns(gridSurface.width)))
+                        height: 164
+                    }
+                }
+            }
+
+            FinnEmptyState {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                visible: !StoreCtrl.busy && StoreCtrl.totalCount === 0
+                iconName: StoreCtrl.activeTab === "updates" ? "download" : "search"
+                headline: StoreCtrl.activeTab === "updates"
+                    ? qsTranslate("FinnOS", "Everything is up to date")
+                    : (win.searching()
+                        ? qsTranslate("FinnOS", "No results for \"%1\"").arg(StoreCtrl.searchQuery.trim())
+                        : qsTranslate("FinnOS", "No apps here yet"))
+                description: StoreCtrl.activeTab === "updates"
+                    ? qsTranslate("FinnOS", "Installed apps will appear here when an update is available.")
+                    : (win.searching()
+                        ? qsTranslate("FinnOS", "Try fewer or different words — results update as you type.")
+                        : qsTranslate("FinnOS", "You can also install a local package with Install File."))
+                actionText: win.searching() ? qsTranslate("FinnOS", "Clear Search")
+                    : (StoreCtrl.activeTab === "updates" ? qsTranslate("FinnOS", "Check for Updates") : "")
+                onActionClicked: {
+                    if (win.searching()) {
+                        win.sidebarSearchText = ""
+                        StoreCtrl.searchQuery = ""
+                    } else {
+                        StoreCtrl.checkForUpdates()
                     }
                 }
             }
         }
 
-        // ── FULL-SPACE APP DETAIL VIEW ──────────────────────────────────────
+        // ══ APP DETAIL ══════════════════════════════════════════════════════
         Flickable {
             id: detailView
-            anchors.fill: parent
+            anchors.top: headerBar.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.topMargin: 10
+            anchors.leftMargin: 12
+            anchors.rightMargin: 12
             contentWidth: width
             contentHeight: detailCol.implicitHeight + 36
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             visible: opacity > 0.01
+            enabled: StoreCtrl.detailOpen
             opacity: StoreCtrl.detailOpen ? 1.0 : 0.0
-            y: StoreCtrl.detailOpen ? 0 : 18
+            transform: Translate {
+                y: StoreCtrl.detailOpen ? 0 : 18
+                Behavior on y {
+                    enabled: !FinnTheme.reducedMotion
+                    NumberAnimation { duration: 240; easing.type: Easing.OutCubic }
+                }
+            }
 
             Behavior on opacity {
                 enabled: !FinnTheme.reducedMotion
-                NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
-            }
-            Behavior on y {
-                enabled: !FinnTheme.reducedMotion
-                NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
+                NumberAnimation { duration: 190; easing.type: Easing.OutCubic }
             }
 
             readonly property var app: StoreCtrl.selectedApp
@@ -794,7 +1310,7 @@ FinnApplicationWindow {
             Column {
                 id: detailCol
                 width: parent.width
-                spacing: 20
+                spacing: 18
 
                 FinnButton {
                     text: qsTranslate("FinnOS", "Back")
@@ -804,17 +1320,18 @@ FinnApplicationWindow {
                     onClicked: StoreCtrl.closeAppDetail()
                 }
 
-                // Header Hero
+                // Header
                 RowLayout {
                     width: parent.width
                     spacing: 18
 
                     StoreAppIcon {
-                        Layout.preferredWidth: 76
-                        Layout.preferredHeight: 76
+                        Layout.preferredWidth: 84
+                        Layout.preferredHeight: 84
+                        Layout.alignment: Qt.AlignTop
                         iconName: detailView.app.iconName || ""
                         accentHex: detailView.app.accentHex || "#007BFF"
-                        iconRadius: 18
+                        iconRadius: 19
                     }
 
                     ColumnLayout {
@@ -826,7 +1343,7 @@ FinnApplicationWindow {
                             text: detailView.app.name || ""
                             color: FinnTheme.ink
                             font.family: FinnTheme.fontFamily
-                            font.pixelSize: 22
+                            font.pixelSize: 23
                             font.weight: Font.DemiBold
                             elide: Text.ElideRight
                         }
@@ -840,37 +1357,138 @@ FinnApplicationWindow {
                             wrapMode: Text.WordWrap
                         }
 
+                        RowLayout {
+                            spacing: 6
+
+                            FinnIcon {
+                                visible: !!detailView.app.verified
+                                name: "shield"
+                                fallbackName: "grid"
+                                size: 13
+                                tint: FinnTheme.accent
+                                Layout.alignment: Qt.AlignVCenter
+                            }
+                            Text {
+                                text: (detailView.app.developer || "") +
+                                      (detailView.app.verified ? " · " + qsTranslate("FinnOS", "Verified Publisher") : "")
+                                color: detailView.app.verified ? FinnTheme.accent : FinnTheme.mute
+                                font.family: FinnTheme.fontFamily
+                                font.pixelSize: 12
+                                font.weight: Font.Medium
+                            }
+                        }
+
                         Text {
-                            text: (detailView.app.developer || "") +
-                                  (detailView.app.verified ? " · " + qsTranslate("FinnOS", "Verified Publisher") : "")
-                            color: detailView.app.verified ? FinnTheme.accent : FinnTheme.mute
+                            text: win.categoryLabel(detailView.app.categoryId, detailView.app.category)
+                            color: FinnTheme.mute
                             font.family: FinnTheme.fontFamily
-                            font.pixelSize: 11
-                            font.weight: Font.Medium
+                            font.pixelSize: 12
                         }
                     }
 
-                    ColumnLayout {
-                        spacing: 8
-                        Layout.alignment: Qt.AlignVCenter
+                }
 
-                        StoreActionButton {
-                            implicitWidth: 104
-                            implicitHeight: 32
-                            appId: detailView.app.appId || ""
-                            installed: !!detailView.app.installed
-                            updateAvailable: !!detailView.app.updateAvailable
-                            canRetry: !!detailView.app.taskError && (!installed || updateAvailable)
+                RowLayout {
+                    width: parent.width
+                    spacing: 10
+
+                    StoreActionButton {
+                        implicitWidth: 116
+                        implicitHeight: 34
+                        appId: detailView.app.appId || ""
+                        installed: !!detailView.app.installed
+                        updateAvailable: !!detailView.app.updateAvailable
+                        canRetry: !!detailView.app.taskError && (!installed || updateAvailable)
+                    }
+
+                    FinnButton {
+                        visible: !!detailView.app.taskState
+                        text: qsTranslate("FinnOS", "Cancel")
+                        variant: "danger"
+                        implicitHeight: 34
+                        onClicked: StoreCtrl.cancelTask(detailView.app.appId || "")
+                    }
+
+                    FinnButton {
+                        visible: !!detailView.app.installed &&
+                                 (detailView.app.ecosystemId || "") !== "native" &&
+                                 !detailView.app.taskState
+                        text: qsTranslate("FinnOS", "Uninstall")
+                        variant: "secondary"
+                        implicitHeight: 34
+                        onClicked: StoreCtrl.uninstallApp(detailView.app.appId || "")
+                    }
+
+                    Item { Layout.fillWidth: true }
+                }
+
+                // Live download progress (speed + ETA while a task runs)
+                FinnSquircle {
+                    visible: !!detailView.app.taskState
+                    width: parent.width
+                    implicitHeight: progressCol.implicitHeight + 24
+                    radius: FinnTheme.radiusLg
+                    color: FinnTheme.dark ? FinnTheme.tile : "#FFFFFF"
+                    borderColor: FinnTheme.withAlpha(FinnTheme.accent, 0.35)
+                    borderWidth: 0.75
+                    specularRim: false
+
+                    ColumnLayout {
+                        id: progressCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.margins: 12
+                        spacing: 8
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 10
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: detailView.app.taskState || ""
+                                color: FinnTheme.ink
+                                font.family: FinnTheme.fontFamily
+                                font.pixelSize: 12
+                                font.weight: Font.Medium
+                                elide: Text.ElideRight
+                            }
+                            Text {
+                                visible: !!detailView.app.taskSpeed
+                                text: detailView.app.taskSpeed || ""
+                                color: FinnTheme.accent
+                                font.family: FinnTheme.fontFamily
+                                font.pixelSize: 12
+                                font.weight: Font.Medium
+                            }
+                            Text {
+                                visible: !!detailView.app.taskEta
+                                text: qsTranslate("FinnOS", "%1 left").arg(detailView.app.taskEta || "")
+                                color: FinnTheme.dim
+                                font.family: FinnTheme.fontFamily
+                                font.pixelSize: 12
+                            }
                         }
 
-                        FinnButton {
-                            visible: !!detailView.app.installed &&
-                                     (detailView.app.ecosystemId || "") !== "native"
-                            text: qsTranslate("FinnOS", "Uninstall")
-                            enabled: !detailView.app.taskState
-                            variant: "ghost"
-                            implicitHeight: 28
-                            onClicked: StoreCtrl.uninstallApp(detailView.app.appId || "")
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 6
+                            radius: 3
+                            color: FinnTheme.withAlpha(FinnTheme.ink, 0.10)
+
+                            Rectangle {
+                                visible: Number(detailView.app.taskProgress || 0) > 0
+                                height: parent.height
+                                radius: 3
+                                width: parent.width * Math.max(0, Math.min(1, Number(detailView.app.taskProgress || 0)))
+                                color: FinnTheme.accent
+
+                                Behavior on width {
+                                    enabled: !FinnTheme.reducedMotion
+                                    NumberAnimation { duration: 200; easing.type: Easing.OutCubic }
+                                }
+                            }
                         }
                     }
                 }
@@ -885,170 +1503,202 @@ FinnApplicationWindow {
                     font.pixelSize: 12
                 }
 
-                // Clean Metrics Strip (expands with live download speed & ETA while installing)
-                FinnSquircle {
+                // Metric tiles
+                RowLayout {
                     width: parent.width
-                    height: metricsCol.implicitHeight + 24
-                    radius: FinnTheme.radiusLg
-                    color: FinnTheme.tile
-                    borderColor: FinnTheme.hairSoft
-                    borderWidth: 0.75
-                    specularRim: false
+                    spacing: 10
 
-                    Column {
-                        id: metricsCol
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.top: parent.top
-                        anchors.margins: 12
-                        spacing: 12
+                    Repeater {
+                        model: [
+                            { label: qsTranslate("FinnOS", "Category"),
+                              val: win.categoryLabel(detailView.app.categoryId, detailView.app.category) },
+                            { label: qsTranslate("FinnOS", "Size"),
+                              val: detailView.app.sizeLabel && detailView.app.sizeLabel.length > 0 ? detailView.app.sizeLabel : "—" },
+                            { label: qsTranslate("FinnOS", "Version"),
+                              val: detailView.app.version && detailView.app.version.length > 0 ? detailView.app.version : qsTranslate("FinnOS", "Latest") },
+                            { label: qsTranslate("FinnOS", "Status"),
+                              val: detailView.app.taskState || (detailView.app.taskError ? qsTranslate("FinnOS", "Operation failed")
+                                  : (detailView.app.installed ? qsTranslate("FinnOS", "Installed") : qsTranslate("FinnOS", "Available"))) }
+                        ]
+                        delegate: FinnSquircle {
+                            Layout.fillWidth: true
+                            implicitHeight: 62
+                            radius: FinnTheme.radiusLg
+                            color: FinnTheme.dark ? FinnTheme.tile : "#FFFFFF"
+                            borderColor: FinnTheme.hairSoft
+                            borderWidth: 0.75
+                            specularRim: false
 
-                        RowLayout {
-                            width: parent.width
-                            spacing: 8
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.margins: 10
+                                spacing: 4
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    horizontalAlignment: Text.AlignHCenter
+                                    text: modelData.label
+                                    color: FinnTheme.mute
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: 11
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    horizontalAlignment: Text.AlignHCenter
+                                    text: modelData.val
+                                    color: FinnTheme.ink
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: 13
+                                    font.weight: Font.Medium
+                                    elide: Text.ElideRight
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Screenshots — scrollable carousel; press one to view it full size
+                Column {
+                    width: parent.width
+                    spacing: 10
+                    visible: !!(detailView.app.screenshots && detailView.app.screenshots.length > 0)
+
+                    RowLayout {
+                        width: parent.width
+                        spacing: 8
+
+                        Text {
+                            text: qsTranslate("FinnOS", "Screenshots")
+                            color: FinnTheme.ink
+                            font.family: FinnTheme.fontFamily
+                            font.pixelSize: 16
+                            font.weight: Font.DemiBold
+                        }
+                        Item { Layout.fillWidth: true }
+                        Text {
+                            visible: !!(detailView.app.screenshots && detailView.app.screenshots.length > 1)
+                            text: (win.shotIndex + 1) + " / " + (detailView.app.screenshots ? detailView.app.screenshots.length : 0)
+                            color: FinnTheme.mute
+                            font.family: FinnTheme.fontFamily
+                            font.pixelSize: 11
+                        }
+                        FinnIconButton {
+                            visible: !!(detailView.app.screenshots && detailView.app.screenshots.length > 1)
+                            iconName: "chevron-left"
+                            buttonSize: 28
+                            iconSize: 16
+                            onClicked: {
+                                var n = detailView.app.screenshots.length
+                                win.scrollShotsTo((win.shotIndex - 1 + n) % n)
+                            }
+                        }
+                        FinnIconButton {
+                            visible: !!(detailView.app.screenshots && detailView.app.screenshots.length > 1)
+                            iconName: "chevron-right"
+                            buttonSize: 28
+                            iconSize: 16
+                            onClicked: {
+                                var n = detailView.app.screenshots.length
+                                win.scrollShotsTo((win.shotIndex + 1) % n)
+                            }
+                        }
+                    }
+
+                    NumberAnimation {
+                        id: shotScrollAnim
+                        target: shotsFlick
+                        property: "contentX"
+                        duration: 240
+                        easing.type: Easing.OutCubic
+                    }
+
+                    Flickable {
+                        id: shotsFlick
+                        width: parent.width
+                        height: 214
+                        contentWidth: shotRow.implicitWidth
+                        contentHeight: 214
+                        clip: true
+                        boundsBehavior: Flickable.StopAtBounds
+                        onContentXChanged: {
+                            var n = detailView.app.screenshots ? detailView.app.screenshots.length : 0
+                            if (n > 0)
+                                win.shotIndex = Math.max(0, Math.min(n - 1, Math.round(contentX / 352)))
+                        }
+
+                        Row {
+                            id: shotRow
+                            spacing: 12
 
                             Repeater {
-                                model: [
-                                    { label: qsTranslate("FinnOS", "Category"), val: (detailView.app.category ? win.categoryLabel(detailView.app.category) : qsTranslate("FinnOS", "App")), weight: 1.0 },
-                                    { label: qsTranslate("FinnOS", "Version"),  val: detailView.app.version || qsTranslate("FinnOS", "Latest"), weight: 0.9 },
-                                    { label: qsTranslate("FinnOS", "Size"),     val: detailView.app.sizeLabel || "—", weight: 0.7 },
-                                    { label: qsTranslate("FinnOS", "Status"), val: detailView.app.taskState || (detailView.app.taskError ? qsTranslate("FinnOS", "Operation failed")
-                                        : (detailView.app.installed ? qsTranslate("FinnOS", "Installed") : qsTranslate("FinnOS", "Available"))), weight: 1.6 }
-                                ]
-                                delegate: ColumnLayout {
-                                    Layout.fillWidth: true
-                                    Layout.preferredWidth: modelData.weight * 100
-                                    spacing: 4
+                                model: detailView.app.screenshots || []
+                                delegate: FinnSquircle {
+                                    width: 340
+                                    height: 214
+                                    radius: FinnTheme.radiusLg
+                                    color: FinnTheme.dark ? FinnTheme.surfaceInput : FinnTheme.surfaceCanvas
+                                    borderColor: FinnTheme.hair
+                                    borderWidth: 0.5
+                                    specularRim: false
+                                    clip: true
 
-                                    Text {
-                                        Layout.fillWidth: true
-                                        horizontalAlignment: Text.AlignHCenter
-                                        text: modelData.label
-                                        color: FinnTheme.mute
-                                        font.family: FinnTheme.fontFamily
-                                        font.pixelSize: 11
-                                        font.weight: Font.Normal
+                                    Image {
+                                        anchors.fill: parent
+                                        source: modelData
+                                        fillMode: Image.PreserveAspectCrop
+                                        asynchronous: true
+                                        smooth: true
+                                        sourceSize.width: 680
+                                        sourceSize.height: 428
                                     }
-                                    Text {
-                                        Layout.fillWidth: true
-                                        horizontalAlignment: Text.AlignHCenter
-                                        text: modelData.val
-                                        color: FinnTheme.ink
-                                        font.family: FinnTheme.fontFamily
-                                        font.pixelSize: 13
-                                        font.weight: Font.Medium
-                                        elide: Text.ElideRight
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            win.shotViewerIndex = index
+                                            win.shotViewerOpen = true
+                                        }
                                     }
-                                }
-                            }
-                        }
-
-                        Rectangle {
-                            visible: !!detailView.app.taskState
-                            width: parent.width
-                            height: 1
-                            color: FinnTheme.hairSoft
-                        }
-
-                        RowLayout {
-                            visible: !!detailView.app.taskState
-                            width: parent.width
-                            spacing: 8
-
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                Layout.preferredWidth: 1
-                                spacing: 4
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    horizontalAlignment: Text.AlignHCenter
-                                    text: qsTranslate("FinnOS", "Download Speed")
-                                    color: FinnTheme.mute
-                                    font.family: FinnTheme.fontFamily
-                                    font.pixelSize: 11
-                                    font.weight: Font.Normal
-                                }
-                                Text {
-                                    Layout.fillWidth: true
-                                    horizontalAlignment: Text.AlignHCenter
-                                    text: detailView.app.taskSpeed || "—"
-                                    color: detailView.app.taskSpeed ? FinnTheme.accent : FinnTheme.dim
-                                    font.family: FinnTheme.fontFamily
-                                    font.pixelSize: 13
-                                    font.weight: Font.Medium
-                                }
-                            }
-
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                Layout.preferredWidth: 1
-                                spacing: 4
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    horizontalAlignment: Text.AlignHCenter
-                                    text: qsTranslate("FinnOS", "ETA")
-                                    color: FinnTheme.mute
-                                    font.family: FinnTheme.fontFamily
-                                    font.pixelSize: 11
-                                    font.weight: Font.Normal
-                                }
-                                Text {
-                                    Layout.fillWidth: true
-                                    horizontalAlignment: Text.AlignHCenter
-                                    text: detailView.app.taskEta || "—"
-                                    color: detailView.app.taskEta ? FinnTheme.ink : FinnTheme.dim
-                                    font.family: FinnTheme.fontFamily
-                                    font.pixelSize: 13
-                                    font.weight: Font.Medium
                                 }
                             }
                         }
                     }
-                }
-
-                // Screenshots Carousel
-                Flickable {
-                    visible: !!(detailView.app.screenshots && detailView.app.screenshots.length > 0)
-                    width: parent.width
-                    height: 220
-                    contentWidth: shotRow.implicitWidth
-                    clip: true
-                    boundsBehavior: Flickable.StopAtBounds
 
                     Row {
-                        id: shotRow
-                        spacing: 12
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        spacing: 6
+                        visible: !!(detailView.app.screenshots && detailView.app.screenshots.length > 1)
 
                         Repeater {
-                            model: detailView.app.screenshots || []
-                            delegate: FinnSquircle {
-                                width: 340
-                                height: 214
-                                radius: FinnTheme.radiusLg
-                                color: FinnTheme.dark ? FinnTheme.surfaceInput : FinnTheme.surfaceCanvas
-                                borderColor: FinnTheme.hair
-                                borderWidth: 0.5
-                                specularRim: false
-                                clip: true
-
-                                Image {
+                            model: detailView.app.screenshots ? detailView.app.screenshots.length : 0
+                            delegate: Rectangle {
+                                width: index === win.shotIndex ? 18 : 6
+                                height: 6
+                                radius: 3
+                                anchors.verticalCenter: parent.verticalCenter
+                                color: index === win.shotIndex
+                                    ? FinnTheme.accent
+                                    : FinnTheme.withAlpha(FinnTheme.ink, 0.22)
+                                Behavior on width {
+                                    enabled: !FinnTheme.reducedMotion
+                                    NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+                                }
+                                MouseArea {
                                     anchors.fill: parent
-                                    source: modelData
-                                    fillMode: Image.PreserveAspectCrop
-                                    asynchronous: true
-                                    smooth: true
+                                    anchors.margins: -4
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: win.scrollShotsTo(index)
                                 }
                             }
                         }
                     }
                 }
 
-                // Description Card
+                // About
                 FinnSquircle {
                     width: parent.width
-                    height: descInner.implicitHeight + 28
+                    implicitHeight: aboutCol.implicitHeight + 28
                     radius: FinnTheme.radiusLg
                     color: FinnTheme.dark ? FinnTheme.tile : "#FFFFFF"
                     borderColor: FinnTheme.hairSoft
@@ -1056,7 +1706,7 @@ FinnApplicationWindow {
                     specularRim: false
 
                     Column {
-                        id: descInner
+                        id: aboutCol
                         anchors.left: parent.left
                         anchors.right: parent.right
                         anchors.top: parent.top
@@ -1082,15 +1732,464 @@ FinnApplicationWindow {
                         }
                     }
                 }
+
+                // ── INFORMATION ────────────────────────────────────────────
+                FinnSquircle {
+                    width: parent.width
+                    implicitHeight: infoCol.implicitHeight + 28
+                    radius: FinnTheme.radiusLg
+                    color: FinnTheme.dark ? FinnTheme.tile : "#FFFFFF"
+                    borderColor: FinnTheme.hairSoft
+                    borderWidth: 0.75
+                    specularRim: false
+
+                    ColumnLayout {
+                        id: infoCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.margins: 14
+                        spacing: 10
+
+                        Text {
+                            text: qsTranslate("FinnOS", "Information")
+                            color: FinnTheme.ink
+                            font.family: FinnTheme.fontFamily
+                            font.pixelSize: 14
+                            font.weight: Font.DemiBold
+                        }
+
+                        Repeater {
+                            model: [
+                                { label: qsTranslate("FinnOS", "Developer"), val: detailView.app.developer || "—", show: true },
+                                { label: qsTranslate("FinnOS", "Category"), val: win.categoryLabel(detailView.app.categoryId, detailView.app.category), show: true },
+                                { label: qsTranslate("FinnOS", "Version"), val: detailView.app.version || "", show: !!(detailView.app.version) },
+                                { label: qsTranslate("FinnOS", "Size"), val: detailView.app.sizeLabel || "", show: !!(detailView.app.sizeLabel) },
+                                { label: qsTranslate("FinnOS", "Source"), val: detailView.app.ecosystemLabel || "", show: !!(detailView.app.ecosystemLabel) },
+                                { label: qsTranslate("FinnOS", "Publisher"), val: detailView.app.verifiedSource || "", show: !!(detailView.app.verifiedSource) },
+                                { label: qsTranslate("FinnOS", "Age rating"), val: detailView.app.contentRating || "", show: !!(detailView.app.contentRating) }
+                            ].filter(function(r) { return r.show })
+                            delegate: RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 12
+
+                                Text {
+                                    Layout.preferredWidth: 120
+                                    text: modelData.label
+                                    color: FinnTheme.mute
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: 12
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: modelData.val
+                                    color: FinnTheme.ink
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: 12
+                                    elide: Text.ElideRight
+                                }
+                            }
+                        }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+                            visible: !!(detailView.app.permissions && detailView.app.permissions.length > 0)
+
+                            Text {
+                                text: qsTranslate("FinnOS", "Permissions")
+                                color: FinnTheme.mute
+                                font.family: FinnTheme.fontFamily
+                                font.pixelSize: 12
+                            }
+
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 6
+
+                                Repeater {
+                                    model: detailView.app.permissions || []
+                                    delegate: FinnSquircle {
+                                        radius: FinnTheme.radiusPill
+                                        color: FinnTheme.dark ? FinnTheme.surfaceInput : FinnTheme.surfaceCanvas
+                                        borderColor: FinnTheme.hair
+                                        borderWidth: 0.5
+                                        specularRim: false
+                                        implicitWidth: permLbl.implicitWidth + 20
+                                        implicitHeight: 24
+
+                                        Text {
+                                            id: permLbl
+                                            anchors.centerIn: parent
+                                            text: modelData
+                                            color: FinnTheme.dim
+                                            font.family: FinnTheme.fontFamily
+                                            font.pixelSize: 11
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ── SIMILAR APPS ────────────────────────────────────────────
+                Column {
+                    width: parent.width
+                    spacing: 12
+                    visible: !!(detailView.app.similarApps && detailView.app.similarApps.length > 0)
+
+                    Text {
+                        text: qsTranslate("FinnOS", "Similar Apps")
+                        color: FinnTheme.ink
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 16
+                        font.weight: Font.DemiBold
+                    }
+
+                    Flickable {
+                        width: parent.width
+                        height: 176
+                        contentWidth: similarRow.implicitWidth
+                        contentHeight: 176
+                        boundsBehavior: Flickable.StopAtBounds
+                        clip: true
+
+                        Row {
+                            id: similarRow
+                            spacing: 0
+
+                            Repeater {
+                                model: detailView.app.similarApps || []
+                                delegate: GridAppCard {
+                                    width: 214
+                                    height: 176
+                                    appData: modelData
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Item { width: 1; height: 8 }
             }
         }
 
-        // ── LOCAL PACKAGE INSTALL SHEET (.exe, .msi, .apk, .flatpak, .finnapp) ──
+        // ══ SCREENSHOT VIEWER (press a screenshot to open) ═════════════════
         Rectangle {
-            visible: StoreCtrl.localPackageOpen
+            id: shotViewer
+            anchors.fill: parent
+            z: 400
+            color: FinnTheme.withAlpha("#000000", 0.92)
+            visible: opacity > 0.01
+            opacity: win.shotViewerOpen ? 1.0 : 0.0
+            activeFocusOnTab: win.shotViewerOpen
+
+            Behavior on opacity {
+                enabled: !FinnTheme.reducedMotion
+                NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+            }
+            onVisibleChanged: if (visible) forceActiveFocus()
+            Keys.onEscapePressed: win.shotViewerOpen = false
+            Keys.onLeftPressed: {
+                var n = detailView.app.screenshots ? detailView.app.screenshots.length : 0
+                if (n > 1) win.shotViewerIndex = (win.shotViewerIndex - 1 + n) % n
+            }
+            Keys.onRightPressed: {
+                var n = detailView.app.screenshots ? detailView.app.screenshots.length : 0
+                if (n > 1) win.shotViewerIndex = (win.shotViewerIndex + 1) % n
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                onClicked: win.shotViewerOpen = false
+            }
+
+            Image {
+                anchors.centerIn: parent
+                width: Math.min(parent.width - 48, 1180)
+                height: Math.min(parent.height - 96, 760)
+                source: (detailView.app.screenshots && win.shotViewerIndex >= 0 &&
+                         win.shotViewerIndex < detailView.app.screenshots.length)
+                    ? detailView.app.screenshots[win.shotViewerIndex] : ""
+                fillMode: Image.PreserveAspectFit
+                asynchronous: true
+                smooth: true
+                cache: true
+                sourceSize.width: 1920
+                sourceSize.height: 1200
+                transformOrigin: Item.Center
+                scale: win.shotViewerOpen ? 1.0 : 0.96
+
+                Behavior on scale {
+                    enabled: !FinnTheme.reducedMotion
+                    NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
+                }
+            }
+
+            FinnIconButton {
+                visible: !!(detailView.app.screenshots && detailView.app.screenshots.length > 1)
+                anchors.left: parent.left
+                anchors.leftMargin: 16
+                anchors.verticalCenter: parent.verticalCenter
+                iconName: "chevron-left"
+                buttonSize: 36
+                iconSize: 20
+                onClicked: {
+                    var n = detailView.app.screenshots.length
+                    win.shotViewerIndex = (win.shotViewerIndex - 1 + n) % n
+                }
+            }
+            FinnIconButton {
+                visible: !!(detailView.app.screenshots && detailView.app.screenshots.length > 1)
+                anchors.right: parent.right
+                anchors.rightMargin: 16
+                anchors.verticalCenter: parent.verticalCenter
+                iconName: "chevron-right"
+                buttonSize: 36
+                iconSize: 20
+                onClicked: {
+                    var n = detailView.app.screenshots.length
+                    win.shotViewerIndex = (win.shotViewerIndex + 1) % n
+                }
+            }
+            FinnIconButton {
+                anchors.top: parent.top
+                anchors.right: parent.right
+                anchors.margins: 16
+                iconName: "x"
+                buttonSize: 32
+                iconSize: 18
+                onClicked: win.shotViewerOpen = false
+            }
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 20
+                visible: !!(detailView.app.screenshots && detailView.app.screenshots.length > 1)
+                text: (win.shotViewerIndex + 1) + " / " + (detailView.app.screenshots ? detailView.app.screenshots.length : 0)
+                color: "#FFFFFF"
+                font.family: FinnTheme.fontFamily
+                font.pixelSize: 12
+            }
+        }
+
+        // ══ DOWNLOADS PANEL ═════════════════════════════════════════════════
+        Item {
+            id: downloadsPanel
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.rightMargin: 16
+            anchors.bottomMargin: 16
+            width: 330
+            z: 300
+            visible: StoreCtrl.activeDownloads.length > 0
+
+            // Collapsed pill
+            FinnSquircle {
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                visible: !win.downloadsOpen
+                implicitWidth: dlPillRow.implicitWidth + 28
+                implicitHeight: 38
+                radius: FinnTheme.radiusPill
+                color: FinnTheme.dark ? FinnTheme.tile : "#FFFFFF"
+                borderColor: FinnTheme.hair
+                borderWidth: 0.75
+                specularRim: false
+                shadow: true
+
+                Row {
+                    id: dlPillRow
+                    anchors.centerIn: parent
+                    spacing: 8
+
+                    FinnIcon {
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: "download"
+                        size: 16
+                        tint: FinnTheme.accent
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTranslate("FinnOS", "%1 downloading").arg(StoreCtrl.activeDownloads.length)
+                        color: FinnTheme.ink
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 12
+                        font.weight: Font.Medium
+                    }
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: win.downloadsOpen = true
+                }
+            }
+
+            // Expanded panel
+            FinnSquircle {
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                width: parent.width
+                implicitHeight: dlPanelCol.implicitHeight + 28
+                radius: FinnTheme.radiusLg + 2
+                color: FinnTheme.dark ? FinnTheme.tile : "#FFFFFF"
+                borderColor: FinnTheme.hair
+                borderWidth: 0.75
+                specularRim: true
+                shadow: true
+                visible: opacity > 0.01
+                opacity: win.downloadsOpen ? 1.0 : 0.0
+                transform: Translate {
+                    y: win.downloadsOpen ? 0 : 12
+                    Behavior on y {
+                        enabled: !FinnTheme.reducedMotion
+                        NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
+                    }
+                }
+
+                Behavior on opacity {
+                    enabled: !FinnTheme.reducedMotion
+                    NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+                }
+
+                ColumnLayout {
+                    id: dlPanelCol
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: 14
+                    spacing: 10
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        Text {
+                            text: qsTranslate("FinnOS", "Downloads")
+                            color: FinnTheme.ink
+                            font.family: FinnTheme.fontFamily
+                            font.pixelSize: 14
+                            font.weight: Font.DemiBold
+                        }
+                        FinnSquircle {
+                            radius: FinnTheme.radiusPill
+                            color: FinnTheme.accent
+                            borderColor: "transparent"
+                            borderWidth: 0
+                            specularRim: false
+                            implicitWidth: dlCountLbl.implicitWidth + 14
+                            implicitHeight: 18
+
+                            Text {
+                                id: dlCountLbl
+                                anchors.centerIn: parent
+                                text: StoreCtrl.activeDownloads.length + ""
+                                color: "#FFFFFF"
+                                font.family: FinnTheme.fontFamily
+                                font.pixelSize: 10
+                                font.weight: Font.DemiBold
+                            }
+                        }
+                        Item { Layout.fillWidth: true }
+                        FinnIconButton {
+                            iconName: "x"
+                            buttonSize: 26
+                            iconSize: 14
+                            onClicked: win.downloadsOpen = false
+                        }
+                    }
+
+                    Repeater {
+                        model: StoreCtrl.activeDownloads
+                        delegate: ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 5
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: modelData.name || ""
+                                    color: FinnTheme.ink
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                    elide: Text.ElideRight
+                                }
+                                Text {
+                                    visible: Number(modelData.progress || 0) >= 0
+                                    text: qsTranslate("FinnOS", "%1%").arg(Math.round(Number(modelData.progress || 0) * 100))
+                                    color: FinnTheme.accent
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: 11
+                                    font.weight: Font.Medium
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 5
+                                radius: 2.5
+                                color: FinnTheme.withAlpha(FinnTheme.ink, 0.10)
+
+                                Rectangle {
+                                    height: parent.height
+                                    radius: 2.5
+                                    width: parent.width * Math.max(0, Math.min(1, Number(modelData.progress || 0)))
+                                    color: FinnTheme.accent
+
+                                    Behavior on width {
+                                        enabled: !FinnTheme.reducedMotion
+                                        NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+                                    }
+                                }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: (modelData.state || "") +
+                                          ((modelData.speed || "").length > 0 ? " · " + modelData.speed : "") +
+                                          ((modelData.eta || "").length > 0 ? " · " + qsTranslate("FinnOS", "%1 left").arg(modelData.eta) : "")
+                                    color: FinnTheme.mute
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: 11
+                                    elide: Text.ElideRight
+                                }
+
+                                FinnButton {
+                                    text: qsTranslate("FinnOS", "Cancel")
+                                    variant: "ghost"
+                                    implicitHeight: 24
+                                    onClicked: StoreCtrl.cancelTask(modelData.appId || "")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ══ LOCAL PACKAGE SHEET ════════════════════════════════════════════
+        Rectangle {
             anchors.fill: parent
             z: 200
             color: FinnTheme.withAlpha("#000000", 0.38)
+            visible: opacity > 0.01
+            opacity: StoreCtrl.localPackageOpen ? 1.0 : 0.0
+
+            Behavior on opacity {
+                enabled: !FinnTheme.reducedMotion
+                NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+            }
 
             MouseArea {
                 anchors.fill: parent
@@ -1100,13 +2199,20 @@ FinnApplicationWindow {
             FinnSquircle {
                 anchors.centerIn: parent
                 width: Math.min(460, parent.width - 40)
-                height: pkgCol.implicitHeight + 40
+                implicitHeight: pkgCol.implicitHeight + 40
                 radius: FinnTheme.radiusLg + 4
                 color: FinnTheme.bone
                 borderColor: FinnTheme.hair
                 borderWidth: 1
                 specularRim: true
                 shadow: true
+                transformOrigin: Item.Center
+                scale: StoreCtrl.localPackageOpen ? 1.0 : 0.96
+
+                Behavior on scale {
+                    enabled: !FinnTheme.reducedMotion
+                    NumberAnimation { duration: 220; easing.type: Easing.OutBack }
+                }
 
                 MouseArea { anchors.fill: parent }
 

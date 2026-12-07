@@ -10,6 +10,9 @@
 #include "providers/flathub_provider.hpp"
 #include "providers/install_telemetry.hpp"
 #include "providers/protobuf_wire.hpp"
+#include "providers/store_categories.hpp"
+#include "providers/store_reviews.hpp"
+#include "providers/store_search.hpp"
 #include "providers/winget_provider.hpp"
 
 #include <cstdio>
@@ -115,6 +118,8 @@ bool test_flathub_and_winget_parsers() {
           "summary": "Fast, Private & Safe Web Browser",
           "developer_name": "Mozilla",
           "icon": "https://dl.flathub.org/media/firefox.png",
+          "categories": ["Network", "WebBrowser"],
+          "keywords": ["browser", "privacy"],
           "verification_verified": true,
           "verification_website": "mozilla.org"
         }
@@ -125,11 +130,22 @@ bool test_flathub_and_winget_parsers() {
     CHECK(fh[0].id == "flatpak:org.mozilla.firefox");
     CHECK(fh[0].verified);
     CHECK(fh[0].verified_source == "mozilla.org");
+    CHECK(fh[0].categories.size() == 2);
+    CHECK(fh[0].category == "Network");
+    CHECK(fh[0].keywords.find("privacy") != std::string::npos);
+    // Flathub reports no rating: the parser must leave it unrated.
+    CHECK(fh[0].rating == 0.0);
+    CHECK(fh[0].review_count == 0);
 
-    const std::string appstream = R"({"version":"132.0","description":"<p>Browse freely.</p>","screenshots":[{"sizes":[{"src":"https://dl.flathub.org/shot1.png"}]}]})";
+    // A null release description ahead of the real one must not shadow it.
+    const std::string appstream = R"({"releases":[{"version":"132.0","description":null}],"content_rating_details":{"en_US":{"minimumAge":3,"minimumAgeText":"Early Childhood","categories":[{"description":"No way to chat"}]}},"version":"132.0","description":"<p>Browse freely and privately every day.</p>","categories":["Network","WebBrowser"],"keywords":["explorer"],"screenshots":[{"sizes":[{"src":"https://dl.flathub.org/shot1.png"}]}]})";
     CHECK(enrich_flathub_appstream_json(appstream, &fh[0]));
     CHECK(fh[0].version == "132.0");
+    CHECK(fh[0].description.find("Browse freely") != std::string::npos);
     CHECK(fh[0].screenshots.size() == 1);
+    CHECK(fh[0].content_rating == "Early Childhood");
+    CHECK(fh[0].keywords == "explorer");
+    CHECK(fh[0].reviews.empty());
 
     const auto upd = parse_flatpak_updates_output("org.mozilla.firefox\t132.0\ncom.obsproject.Studio\t31.0\n");
     CHECK(upd.size() == 2);
@@ -225,6 +241,111 @@ bool test_install_telemetry_parsers() {
     CHECK(format_eta_seconds(10) == "10s");
     CHECK(format_eta_seconds(75) == "1m 15s");
     CHECK(compute_eta_seconds(0, 100, 5.0) == -1);
+
+    // Resume Range header + EMA-smoothed live speed
+    CHECK(resume_range_header(0).empty());
+    CHECK(resume_range_header(-5).empty());
+    CHECK(resume_range_header(1024) == "bytes=1024-");
+    CHECK(ema_speed_bps(0.0, 100.0) == 100.0);
+    CHECK(ema_speed_bps(100.0, 200.0, 0.5) == 150.0);
+    CHECK(ema_speed_bps(100.0, -1.0) == 100.0);
+    return true;
+}
+
+bool test_store_categories() {
+    using namespace finn::store;
+    CHECK(canonical_category_id("Office") == "productivity");
+    CHECK(canonical_category_id("Productivity") == "productivity");
+    CHECK(canonical_category_id("Development") == "development");
+    CHECK(canonical_category_id("Developer") == "development");
+    CHECK(canonical_category_id("Graphics") == "graphics");
+    CHECK(canonical_category_id("AudioVideo") == "audio-video");
+    CHECK(canonical_category_id("Audio & Video") == "audio-video");
+    CHECK(canonical_category_id("Media") == "audio-video");
+    CHECK(canonical_category_id("Game") == "games");
+    CHECK(canonical_category_id("Network") == "internet");
+    CHECK(canonical_category_id("WebBrowser") == "internet");
+    CHECK(canonical_category_id("Chat") == "internet");
+    CHECK(canonical_category_id("Utility") == "utilities");
+    CHECK(canonical_category_id("System") == "system");
+    CHECK(canonical_category_id("Education") == "education");
+    CHECK(canonical_category_id("Science") == "science");
+    CHECK(canonical_category_id("Internet") == "internet");
+    // Unknown/empty values fall to the catch-all, never a guessed shelf.
+    CHECK(canonical_category_id("Weather") == "apps");
+    CHECK(canonical_category_id("") == "apps");
+    CHECK(primary_canonical_category({"WebBrowser", "Network"}) == "internet");
+    CHECK(primary_canonical_category({"SomethingOdd", "Game"}) == "games");
+    CHECK(primary_canonical_category({}) == "apps");
+
+    CHECK(flathub_collection_for_category("productivity") == "Office");
+    CHECK(flathub_collection_for_category("audio-video") == "AudioVideo");
+    CHECK(flathub_collection_for_category("games") == "Game");
+    CHECK(flathub_collection_for_category("internet") == "Network");
+    CHECK(flathub_collection_for_category("all").empty());
+    CHECK(is_special_collection("popular"));
+    CHECK(is_special_collection("recently-updated"));
+    CHECK(!is_special_collection("Office"));
+    for (const auto& def : store_categories()) {
+        CHECK(category_label_for(def.id) == def.label);
+        CHECK(!category_icon_for(def.id).empty());
+        CHECK(!flathub_collection_for_category(def.id).empty());
+    }
+    return true;
+}
+
+bool test_store_search_scoring() {
+    using namespace finn::store;
+    const auto toks = search_tokens("  Visual   Studio Code! ");
+    CHECK(toks.size() == 3);
+    CHECK(toks[0] == "visual" && toks[2] == "code");
+    CHECK(search_tokens("!!!").empty());
+
+    const int named = search_score(toks, "Visual Studio Code", "", "Microsoft", "", "", "");
+    const int scattered =
+        search_score(toks, "Editor", "visual code studio stuff", "", "", "", "");
+    CHECK(named > 0);
+    CHECK(named > scattered);  // name prefix + phrase beats summary mentions
+
+    // AND semantics: every token must match somewhere.
+    CHECK(search_score(search_tokens("visual blender"), "Visual Studio Code", "", "", "", "", "") == -1);
+    // Developer-only match still counts, below a name match.
+    const int dev = search_score(search_tokens("mozilla"), "Firefox", "Browser", "Mozilla", "", "", "");
+    const int by_name = search_score(search_tokens("firefox"), "Firefox", "Browser", "Mozilla", "", "", "");
+    CHECK(dev > 0 && by_name > dev);
+    // Keywords participate (AppStream keywords are a search aid).
+    CHECK(search_score(search_tokens("privacy"), "Firefox", "Browser", "", "", "privacy security", "") > 0);
+    CHECK(search_score(search_tokens(""), "Anything", "", "", "", "", "") == 0);
+    return true;
+}
+
+bool test_store_reviews_parser() {
+    using namespace finn::store;
+    const std::string payload = R"({"reviews":[
+      {"author":"Ada","rating":5,"text":"Best browser, zero fuss.","date":"2026-11-02"},
+      {"name":"Ben","stars":4,"body":"Fast, but sync took a day."},
+      {"user_name":"Cid","score":"3","comment":"Fine for banking."},
+      {"author":"Dee","text":"No rating, just words."},
+      {"rating":0,"text":""}
+    ]})";
+    const auto reviews = parse_provider_reviews(payload, "ExampleStore");
+    CHECK(reviews.size() == 4);
+    CHECK(reviews[0].author == "Ada");
+    CHECK(reviews[0].rating == 5.0);
+    CHECK(reviews[0].source == "ExampleStore");
+    CHECK(reviews[0].date == "2026-11-02");
+    CHECK(reviews[1].text.find("sync") != std::string::npos);
+    CHECK(reviews[2].rating == 3.0);
+    CHECK(reviews[3].rating == 0.0);
+
+    const auto dist = star_distribution(reviews);
+    CHECK(dist[0] == 1);  // 5 stars
+    CHECK(dist[1] == 1);  // 4 stars
+    CHECK(dist[2] == 1);  // 3 stars
+    CHECK(dist[3] == 0 && dist[4] == 0);
+
+    // No reviews field (today's Flathub payloads): nothing invented.
+    CHECK(parse_provider_reviews(R"({"name":"Firefox"})", "Flathub").empty());
     return true;
 }
 
@@ -236,6 +357,9 @@ int main() {
     ok &= test_flathub_and_winget_parsers();
     ok &= test_curated_catalog_ecosystems();
     ok &= test_install_telemetry_parsers();
+    ok &= test_store_categories();
+    ok &= test_store_search_scoring();
+    ok &= test_store_reviews_parser();
     if (!ok) return 1;
     std::puts("test_store: ok");
     return 0;

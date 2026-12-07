@@ -212,6 +212,26 @@ inline FlatpakProgressSample parse_flatpak_progress(std::string_view output_tail
     return result;
 }
 
+// HTTP Range header for resuming a partial download from byte offset
+// `existing_bytes`. Empty when there is nothing to resume, so callers
+// only ever send a Range the server can honour with a 206.
+inline std::string resume_range_header(std::int64_t existing_bytes) {
+    if (existing_bytes <= 0) return {};
+    return "bytes=" + std::to_string(existing_bytes) + "-";
+}
+
+// Exponentially smoothed instantaneous throughput. Download progress
+// callbacks arrive in bursts; averaging since the start of the
+// transfer understates the current rate after a slow start (and
+// overstates it after a stall). EMA with alpha ~0.4 tracks the live
+// rate within a few samples while staying stable enough to display.
+inline double ema_speed_bps(double previous_bps, double instant_bps, double alpha = 0.4) {
+    if (!std::isfinite(instant_bps) || instant_bps < 0.0) return previous_bps;
+    if (!(previous_bps > 0.0) || !std::isfinite(previous_bps)) return instant_bps;
+    const double a = std::clamp(alpha, 0.0, 1.0);
+    return previous_bps * (1.0 - a) + instant_bps * a;
+}
+
 inline Aria2ProgressSample parse_aria2_progress(std::string_view chunk) {
     Aria2ProgressSample result;
     const std::string clean = strip_ansi_and_nbsp(chunk);

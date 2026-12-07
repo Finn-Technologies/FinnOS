@@ -43,6 +43,18 @@ inline const char* ecosystem_label(StoreEcosystem eco) {
     return "Native FinnOS";
 }
 
+// One user review of an app, as reported by a provider or written by
+// the local user. Reviews are only ever created from real payloads or
+// real local input — the Store never fabricates review text/authors.
+struct StoreReview {
+    std::string id;
+    std::string author;
+    double rating = 0.0;     // 1..5, or 0 for a text-only review
+    std::string text;
+    std::string date;        // provider/local ISO date string, may be empty
+    std::string source;      // e.g. "Flathub", provider name, or "You" (local)
+};
+
 struct StoreAppItem {
     std::string id;            // Stable store ID (e.g. "files", "flatpak:org.mozilla.firefox", "android:org.thoughtcrime.securesms", "winget:7zip.7zip")
     std::string name;
@@ -70,6 +82,10 @@ struct StoreAppItem {
     std::string download_url;
     std::string sha256;
     std::string session_app_id;   // Matched AppRegistry::id when installed
+    std::vector<std::string> categories;  // Every category the provider reported, in order
+    std::string keywords;         // Provider keywords joined with spaces (search aid)
+    std::string content_rating;   // e.g. "Everyone" from AppStream content rating, may be empty
+    std::vector<StoreReview> reviews;  // Provider-reported reviews (empty when none reported)
 };
 
 struct LocalPackagePreview {

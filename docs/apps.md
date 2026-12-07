@@ -52,9 +52,23 @@ int main(int argc, char** argv) {
 }
 ```
 
-## Store installation feedback
+## Store
 
-Store shows **Preparing** while setting up the Flatpak remote and **Installing** while the installer runs. Progress fills directly inside the action pill (**Get** / **Update**) with a percentage when the installer reports one. While an app's detail page is open during an install, the metrics strip also displays measured **Download Speed** and **ETA** whenever reported by the transfer backend. If the installer fails, its message stays on the app detail page and **Retry** starts the installation again.
+### Finding apps
+
+Discover leads with an editorial hero, browsable category tiles and horizontal shelves (Popular Now, Essentials, Create & Code). Categories are canonical (`providers/store_categories.hpp`): every provider string — Flathub's Freedesktop categories, curated storefront words, registry categories — folds into one taxonomy (Productivity, Developer, Graphics, Audio & Video, Games, Internet, Utilities, System, Education, Science), so tiles, chips, counts and detail pages agree. Counts describe the catalogue currently loaded, never Flathub-wide totals.
+
+The Apps grid is virtualised (`GridView`, reused delegates, display-sized icon decode) and pages itself: scrolling to the end loads the next Flathub page, with a **Load More Apps** fallback. Browse and search responses are kept in a session cache and served stale-while-revalidate — revisiting a collection or search is instant, the previous results stay on screen while the next page loads (with skeleton cards only when nothing is shown yet), and a superseded request is aborted so a slow earlier query can never overwrite newer results. Clearing a search restores the browse catalogue exactly as it was. Search is ranked locally first (every word must match; name matches outrank summary mentions — `providers/store_search.hpp`) and refined by the online Flathub query behind it; results can be sorted by relevance or name.
+
+### No ratings or reviews shown
+
+Store shows no star ratings or review counts anywhere: no provider in the current catalogue reports them (Flathub's API reports none), and the curated catalogue carries no ratings either — the previously fabricated curated numbers were removed. The detail page therefore has no Ratings & Reviews section; screenshots are a scrollable carousel (press one to view it full size), followed by About and Information.
+
+### Downloads & installation feedback
+
+Downloads go through one fast path (`downloadFileFast`): parallel `aria2c` (16 connections, 1 MiB splits, no pre-allocation, `--continue` resume, retries) when present, otherwise a streamed `QNetworkAccessManager` transfer that writes chunks to disk as they arrive (never buffers the whole file in RAM), resumes partial files with an HTTP `Range` request, and reports interval-smoothed speed and ETA. Catalog and icon traffic uses a 64 MiB on-disk HTTP cache. Flatpak installs skip locale/separate related refs (`--no-related`; required runtime/app refs and OSTree deltas still apply) and verify the Flathub remote once per session instead of spawning `flatpak remotes` on every install.
+
+Store shows **Preparing** while setting up the Flatpak remote and **Installing** while the installer runs. Progress fills directly inside the action pill (**Get** / **Update**) with a percentage when the installer reports one, and every active task also appears in the floating **Downloads** panel with its measured speed, ETA and a working **Cancel** (cancelling stops the transfer/installer process; partial downloads resume on retry). If the installer fails, its message stays on the app detail page and **Retry** starts the installation again. The Updates tab lists only apps with an update available.
 
 ## App catalogue & registration
 

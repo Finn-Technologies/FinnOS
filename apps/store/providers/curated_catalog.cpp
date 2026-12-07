@@ -18,8 +18,6 @@ std::vector<StoreAppItem> build_curated_catalog() {
         a.category = "Productivity";
         a.ecosystem = StoreEcosystem::Native;
         a.icon = "files";
-        a.rating = 4.9;
-        a.review_count = 1240;
         a.size_label = "4.2 MB";
         a.verified = true;
         a.verified_source = "FinnOS";
@@ -43,8 +41,6 @@ std::vector<StoreAppItem> build_curated_catalog() {
         a.category = "Internet";
         a.ecosystem = StoreEcosystem::Native;
         a.icon = "flourish";
-        a.rating = 4.9;
-        a.review_count = 1120;
         a.size_label = "6.8 MB";
         a.verified = true;
         a.verified_source = "FinnOS";
@@ -68,8 +64,6 @@ std::vector<StoreAppItem> build_curated_catalog() {
         a.category = "Developer";
         a.ecosystem = StoreEcosystem::Native;
         a.icon = "terminal";
-        a.rating = 4.9;
-        a.review_count = 980;
         a.size_label = "3.6 MB";
         a.verified = true;
         a.verified_source = "FinnOS";
@@ -92,8 +86,6 @@ std::vector<StoreAppItem> build_curated_catalog() {
         a.category = "Productivity";
         a.ecosystem = StoreEcosystem::Native;
         a.icon = "notes";
-        a.rating = 4.8;
-        a.review_count = 740;
         a.size_label = "2.9 MB";
         a.verified = true;
         a.verified_source = "FinnOS";
@@ -115,8 +107,6 @@ std::vector<StoreAppItem> build_curated_catalog() {
         a.category = "Media";
         a.ecosystem = StoreEcosystem::Native;
         a.icon = "viewer";
-        a.rating = 4.8;
-        a.review_count = 510;
         a.size_label = "3.1 MB";
         a.verified = true;
         a.verified_source = "FinnOS";
@@ -138,8 +128,6 @@ std::vector<StoreAppItem> build_curated_catalog() {
         a.category = "System";
         a.ecosystem = StoreEcosystem::Native;
         a.icon = "monitor";
-        a.rating = 4.9;
-        a.review_count = 620;
         a.size_label = "3.4 MB";
         a.verified = true;
         a.verified_source = "FinnOS";
@@ -161,8 +149,6 @@ std::vector<StoreAppItem> build_curated_catalog() {
         a.category = "Utilities";
         a.ecosystem = StoreEcosystem::Native;
         a.icon = "calculator";
-        a.rating = 4.8;
-        a.review_count = 410;
         a.size_label = "2.1 MB";
         a.verified = true;
         a.verified_source = "FinnOS";
@@ -175,7 +161,7 @@ std::vector<StoreAppItem> build_curated_catalog() {
 
     // ── Linux (Flatpak / Flathub) ────────────────────────────────────────────
     auto add_fp = [&](const char* fpid, const char* name, const char* sub, const char* dev,
-                      const char* cat, double rating, const char* sz, const char* vsrc,
+                      const char* cat, const char* sz, const char* vsrc,
                       const char* hex, std::vector<std::string> perms, bool hero = false,
                       const char* tag = "") {
         StoreAppItem a;
@@ -188,7 +174,6 @@ std::vector<StoreAppItem> build_curated_catalog() {
         a.category = cat;
         a.ecosystem = StoreEcosystem::Flatpak;
         a.icon = "linux-app";
-        a.rating = rating;
         a.size_label = sz;
         a.verified = true;
         a.verified_source = vsrc;
@@ -201,23 +186,23 @@ std::vector<StoreAppItem> build_curated_catalog() {
     };
 
     add_fp("org.mozilla.firefox", "Firefox", "Fast, private web browser by Mozilla",
-           "Mozilla", "Internet", 4.8, "98 MB", "mozilla.org", "#f97316",
+           "Mozilla", "Internet", "98 MB", "mozilla.org", "#f97316",
            {"Flatpak Sandbox", "Wayland", "Network", "Audio", "Downloads"},
            true, "EDITOR'S CHOICE");
     add_fp("com.visualstudio.code", "Visual Studio Code", "Code editing. Redefined.",
-           "Microsoft", "Developer", 4.9, "135 MB", "flathub.org", "#0284c7",
+           "Microsoft", "Developer", "135 MB", "flathub.org", "#0284c7",
            {"Flatpak Sandbox", "Wayland", "Filesystem", "Network"}, false, "DEVELOPER");
     add_fp("org.gimp.GIMP", "GIMP", "Create images and edit photographs",
-           "The GIMP Team", "Graphics", 4.7, "112 MB", "gimp.org", "#8b5cf6",
+           "The GIMP Team", "Graphics", "112 MB", "gimp.org", "#8b5cf6",
            {"Flatpak Sandbox", "Wayland", "Host Files"});
     add_fp("com.obsproject.Studio", "OBS Studio", "Live streaming and screen recording",
-           "OBS Project", "Media", 4.9, "84 MB", "obsproject.com", "#334155",
+           "OBS Project", "Media", "84 MB", "obsproject.com", "#334155",
            {"Flatpak Sandbox", "PipeWire ScreenCast", "Audio", "GPU"});
     add_fp("org.videolan.VLC", "VLC", "Play any video or audio format",
-           "VideoLAN", "Media", 4.8, "62 MB", "videolan.org", "#ea580c",
+           "VideoLAN", "Media", "62 MB", "videolan.org", "#ea580c",
            {"Flatpak Sandbox", "Wayland", "Audio", "Media Files"});
     add_fp("org.blender.Blender", "Blender", "Free and open 3D creation suite",
-           "Blender Foundation", "Graphics", 4.9, "280 MB", "blender.org", "#d97706",
+           "Blender Foundation", "Graphics", "280 MB", "blender.org", "#d97706",
            {"Flatpak Sandbox", "Vulkan / OpenGL GPU", "Host Files"});
 
     return out;

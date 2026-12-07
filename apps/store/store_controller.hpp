@@ -15,6 +15,7 @@
 #include <QNetworkAccessManager>
 #include <QObject>
 #include <QProcess>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QTimer>
@@ -49,6 +50,13 @@ class StoreController : public QAbstractListModel {
     Q_PROPERTY(int flathubTotalHits READ flathubTotalHits NOTIFY flathubBrowseChanged)
     Q_PROPERTY(QString androidCollection READ androidCollection WRITE setAndroidCollection NOTIFY flathubBrowseChanged)
     Q_PROPERTY(QString wingetCollection READ wingetCollection WRITE setWingetCollection NOTIFY flathubBrowseChanged)
+    Q_PROPERTY(QVariantList categories READ categories NOTIFY categoriesChanged)
+    Q_PROPERTY(QString selectedCategory READ selectedCategory WRITE setSelectedCategory NOTIFY categoriesChanged)
+    Q_PROPERTY(QString sortMode READ sortMode WRITE setSortMode NOTIFY filterChanged)
+    Q_PROPERTY(QString loadingKind READ loadingKind NOTIFY busyChanged)
+    Q_PROPERTY(bool hasMoreResults READ hasMoreResults NOTIFY flathubBrowseChanged)
+    Q_PROPERTY(int searchTotalHits READ searchTotalHits NOTIFY flathubBrowseChanged)
+    Q_PROPERTY(QVariantList activeDownloads READ activeDownloads NOTIFY taskStatesChanged)
 
 public:
     enum Roles {
@@ -71,6 +79,8 @@ public:
         EditorialTagRole,
         AccentHexRole,
         InstallRefRole,
+        ReviewCountRole,
+        CanonicalCategoryRole,
         ProgressRole,
         TaskStateRole,
     };
@@ -107,6 +117,15 @@ public:
     void setAndroidCollection(const QString& col);
     QString wingetCollection() const { return winget_collection_; }
     void setWingetCollection(const QString& col);
+    QVariantList categories() const { return categories_; }
+    QString selectedCategory() const { return selected_category_; }
+    void setSelectedCategory(const QString& id);
+    QString sortMode() const { return sort_mode_; }
+    void setSortMode(const QString& mode);
+    QString loadingKind() const { return loading_kind_; }
+    bool hasMoreResults() const;
+    int searchTotalHits() const { return search_total_hits_; }
+    QVariantList activeDownloads() const;
 
     void refreshLanguage();
     Q_INVOKABLE void reload();
@@ -123,6 +142,8 @@ public:
     Q_INVOKABLE void inspectLocalPackage(const QString& path);
     Q_INVOKABLE void closeLocalPackage();
     Q_INVOKABLE void confirmInstallLocalPackage();
+    Q_INVOKABLE void loadMore();
+    Q_INVOKABLE void cancelTask(const QString& appId);
 
     QVariantMap taskStates() const;
 
@@ -135,6 +156,7 @@ signals:
     void selectedAppChanged();
     void localPackageChanged();
     void flathubBrowseChanged();
+    void categoriesChanged();
     void toastRequested(const QString& message, const QString& severity);
 
 private:
@@ -150,7 +172,7 @@ private:
     void rebuildFiltered();
     void rebuildDiscoverShelves();
     void refreshSelectedDetail();
-    QVariantMap itemToMap(const finn::store::StoreAppItem& item) const;
+    QVariantMap itemToMap(const finn::store::StoreAppItem& item, bool includeSimilar = false) const;
     const finn::store::StoreAppItem* findItem(const QString& id) const;
 
     void setTaskState(const QString& appId, double progress, const QString& state,
@@ -160,15 +182,21 @@ private:
     void notifyTaskChanged(const QString& appId);
     void downloadFileFast(const QString& appId, const QString& url, const QString& destPath,
                           double progressStart, double progressSpan,
-                          std::function<void(bool ok, const QString& err)> onDone);
+                          std::function<void(bool ok, const QString& err)> onDone,
+                          const QHash<QString, QString>& headers = {});
     void runProcessInstall(const QString& appId, const QString& program,
                            const QStringList& args, const QString& successMsg,
                            std::function<void()> onSuccess = nullptr,
                            const QString& phase = QStringLiteral("Installing"));
 
+    void setBusy(bool busy, const QString& message = {}, const QString& kind = {});
+    void rebuildCategories();
+    QVariantList reviewsForItem(const finn::store::StoreAppItem& item) const;
+    bool taskCancelled(const QString& appId) const;
+
     // Live network providers
     void fetchFlathubCollection(const QString& collection, int page, bool append);
-    void queryFlathub(const QString& query);
+    void queryFlathub(const QString& query, int page = 1, bool append = false);
     void fetchFlathubDetails(const QString& appId, const QString& flatpakId);
     void fetchAndroidCollection(const QString& collection);
     void queryAndroidFDroid(const QString& query);
@@ -227,6 +255,34 @@ private:
     QString android_collection_ = QStringLiteral("popular");
     QString winget_collection_ = QStringLiteral("popular");
     QTimer* search_debounce_ = nullptr;
+
+    // Redesign state: canonical categories, sorting, paged+cancelled
+    // network loads with in-session caches (stale results stay on
+    // screen while the next page/collection loads).
+    QVariantList categories_;
+    QString selected_category_ = QStringLiteral("all");
+    QString sort_mode_ = QStringLiteral("relevance");
+    QString loading_kind_;
+    int search_page_ = 1;
+    int search_total_pages_ = 1;
+    int search_total_hits_ = 0;
+    std::vector<finn::store::StoreAppItem> remote_search_;
+    int browse_generation_ = 0;
+    int search_generation_ = 0;
+    QNetworkReply* browse_reply_ = nullptr;
+    QNetworkReply* search_reply_ = nullptr;
+    QHash<QString, std::vector<finn::store::StoreAppItem>> browse_cache_;
+    QHash<QString, std::vector<finn::store::StoreAppItem>> search_cache_;
+    bool flathub_remote_ready_ = false;
+
+    // Live install/download processes so a task can be cancelled, plus
+    // the ids the user cancelled (their finish handlers must not turn
+    // a deliberate cancel into an error toast / reload).
+    QHash<QString, QProcess*> active_processes_;
+    QHash<QString, QNetworkReply*> active_download_replies_;
+    QSet<QString> cancelled_tasks_;
+    QHash<QString, qint64> last_task_emit_ms_;
+
 };
 
 }  // namespace finn::apps
