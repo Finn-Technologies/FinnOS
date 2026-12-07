@@ -2496,9 +2496,30 @@ void CompositorServer::scheduleBackdropRefresh(std::uint64_t dirty_window_id) {
 }
 
 void CompositorServer::flushBackdropRefresh() {
-    [[maybe_unused]] const bool wp_reloaded = reloadWallpaperQuarter();
+    // Only bump backdropVersion (which invalidates every backdrop item's
+    // cached blur sample and forces a full re-blur repaint) when the
+    // wallpaper, window metadata, or a surface thumbnail actually
+    // changed. Bumping unconditionally made every flush invalidate all
+    // samples at display rate — a CPU/memory burn loop under the
+    // software renderer with several windows open.
+    bool backdrop_changed = reloadWallpaperQuarter();
 #ifdef FINN_HAVE_QT_WAYLAND_COMPOSITOR
-    bool backdrop_meta_changed = wp_reloaded;
+    bool backdrop_meta_changed = backdrop_changed;
+    bool thumb_changed = false;
+    const auto thumb_checksum = [](const QImage& im) {
+        std::uint64_t h = 1469598103934665603ULL;
+        const int step_x = std::max(1, im.width() / 32);
+        const int step_y = std::max(1, im.height() / 32);
+        for (int y = 0; y < im.height(); y += step_y) {
+            const auto* row =
+                reinterpret_cast<const QRgb*>(im.constScanLine(y));
+            for (int x = 0; x < im.width(); x += step_x) {
+                h ^= static_cast<std::uint64_t>(row[x]);
+                h *= 1099511628211ULL;
+            }
+        }
+        return h;
+    };
     if (!dirty_thumbs_.isEmpty()) {
         const QSet<std::uint64_t> pending = dirty_thumbs_;
         dirty_thumbs_.clear();
@@ -2558,7 +2579,16 @@ void CompositorServer::flushBackdropRefresh() {
                         if (scaled.format() != QImage::Format_ARGB32_Premultiplied) {
                             scaled = scaled.convertToFormat(QImage::Format_ARGB32_Premultiplied);
                         }
-                        surface_thumbs_.insert(wid, std::move(scaled));
+                        const auto existing = surface_thumbs_.constFind(wid);
+                        const bool same_thumb =
+                            existing != surface_thumbs_.constEnd() &&
+                            existing.value().size() == scaled.size() &&
+                            thumb_checksum(existing.value()) ==
+                                thumb_checksum(scaled);
+                        if (!same_thumb) {
+                            surface_thumbs_.insert(wid, std::move(scaled));
+                            thumb_changed = true;
+                        }
                         if (grab_.mode == GrabMode::None && !frame_timer_.isActive()) {
                             writePreviewThumbnail(wid, img, false);
                         }
@@ -2567,12 +2597,15 @@ void CompositorServer::flushBackdropRefresh() {
             }
         }
     }
+    backdrop_changed = backdrop_meta_changed || thumb_changed;
     if (backdrop_meta_changed) {
         window_model_->syncWindowRoles();
     }
 #endif
-    ++backdrop_version_;
-    emit backdropChanged();
+    if (backdrop_changed) {
+        ++backdrop_version_;
+        emit backdropChanged();
+    }
 }
 
 void CompositorServer::writePreviewThumbnail(std::uint64_t wid, const QImage& img, bool force) {
