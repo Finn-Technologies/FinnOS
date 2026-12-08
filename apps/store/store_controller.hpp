@@ -56,7 +56,8 @@ class StoreController : public QAbstractListModel {
     Q_PROPERTY(QString loadingKind READ loadingKind NOTIFY busyChanged)
     Q_PROPERTY(bool hasMoreResults READ hasMoreResults NOTIFY flathubBrowseChanged)
     Q_PROPERTY(int searchTotalHits READ searchTotalHits NOTIFY flathubBrowseChanged)
-    Q_PROPERTY(QVariantList activeDownloads READ activeDownloads NOTIFY taskStatesChanged)
+    // Which downloads exist, apart from how far each one has got.
+    Q_PROPERTY(QStringList activeDownloadIds READ activeDownloadIds NOTIFY activeDownloadsChanged)
 
 public:
     enum Roles {
@@ -125,7 +126,7 @@ public:
     QString loadingKind() const { return loading_kind_; }
     bool hasMoreResults() const;
     int searchTotalHits() const { return search_total_hits_; }
-    QVariantList activeDownloads() const;
+    QStringList activeDownloadIds() const;
 
     void refreshLanguage();
     Q_INVOKABLE void reload();
@@ -152,6 +153,7 @@ signals:
     void catalogChanged();
     void busyChanged();
     void taskStatesChanged();
+    void activeDownloadsChanged();
     void runtimeChanged();
     void selectedAppChanged();
     void localPackageChanged();

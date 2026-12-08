@@ -940,7 +940,9 @@ void StoreController::closeAppDetail() {
 QVariantMap StoreController::taskStates() const {
     QVariantMap states;
     for (auto it = tasks_.cbegin(); it != tasks_.cend(); ++it) {
+        const StoreAppItem* item = findItem(it.key());
         states.insert(it.key(), QVariantMap{
+            {QStringLiteral("name"), item ? item_text(*item, item->name) : it.key()},
             {QStringLiteral("progress"), it->progress},
             {QStringLiteral("state"), it->state},
             {QStringLiteral("speed"), it->speed},
@@ -950,24 +952,18 @@ QVariantMap StoreController::taskStates() const {
     return states;
 }
 
-QVariantList StoreController::activeDownloads() const {
-    QVariantList out;
-    for (auto it = tasks_.cbegin(); it != tasks_.cend(); ++it) {
-        const StoreAppItem* item = findItem(it.key());
-        QVariantMap m;
-        m.insert(QStringLiteral("appId"), it.key());
-        m.insert(QStringLiteral("name"), item ? item_text(*item, item->name) : it.key());
-        m.insert(QStringLiteral("state"), it->state);
-        m.insert(QStringLiteral("progress"), it->progress);
-        m.insert(QStringLiteral("speed"), it->speed);
-        m.insert(QStringLiteral("eta"), it->eta);
-        out.append(m);
-    }
-    std::stable_sort(out.begin(), out.end(), [](const QVariant& x, const QVariant& y) {
-        return x.toMap().value(QStringLiteral("name")).toString() <
-               y.toMap().value(QStringLiteral("name")).toString();
+QStringList StoreController::activeDownloadIds() const {
+    QStringList ids = tasks_.keys();
+    const auto displayName = [this](const QString& id) {
+        const StoreAppItem* item = findItem(id);
+        return item ? item_text(*item, item->name) : id;
+    };
+    std::sort(ids.begin(), ids.end(), [&displayName](const QString& a, const QString& b) {
+        const QString left = displayName(a);
+        const QString right = displayName(b);
+        return left == right ? a < b : left < right;
     });
-    return out;
+    return ids;
 }
 
 bool StoreController::taskCancelled(const QString& appId) const {
@@ -996,13 +992,16 @@ void StoreController::cancelTask(const QString& appId) {
 void StoreController::setTaskState(const QString& appId, double progress, const QString& state,
                                    const QString& speed, const QString& eta) {
     task_errors_.remove(appId);
+    const bool added = !tasks_.contains(appId);
     tasks_[appId] = ActiveTask{progress, state, speed, eta};
     notifyTaskChanged(appId);
+    if (added) emit activeDownloadsChanged();
 }
 
 void StoreController::clearTaskState(const QString& appId) {
-    tasks_.remove(appId);
+    const bool removed = tasks_.remove(appId);
     notifyTaskChanged(appId);
+    if (removed) emit activeDownloadsChanged();
 }
 
 void StoreController::failTask(const QString& appId, const QString& message) {

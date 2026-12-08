@@ -11,6 +11,7 @@ and the changes to it are worth reading.
   A registered browser still opens PDFs on systems where Viewer has been removed.
 - Runtime package updates, VM deployments and offline installations now install the touchpad, backlight and storage udev rules together.
 - Dock app icons keep the same `6 px` to the pill edge on all four sides. They sat `4 px` from the top and `8 px` from the bottom.
+- Rows in the Store's downloads panel stay in place while a download runs. The panel rebuilt every row on each progress update, which made the progress bar jump and the Cancel button flicker.
 
 ## 0.0.2 (2026-12-07)
 
