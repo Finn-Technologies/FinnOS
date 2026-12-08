@@ -84,7 +84,8 @@ See [docs/sdk/api-overview.md](sdk/api-overview.md) and [docs/sdk/publishing.md]
 
 ### Viewer
 
-Open a PDF from Files to read it in Viewer. Scroll through the pages, select a
+Open a PDF from Files to read it in Viewer. If Viewer has been removed, Files
+uses the installed browser fallback. Scroll through the pages, select a
 thumbnail or enter a page number. Fit the page or its width, search with Ctrl+F,
 copy selected text with Ctrl+C, and toggle fullscreen with F11. The document
 details show its file size, page count and any title or author in the PDF.

@@ -123,6 +123,24 @@ bool test_missing_installed_list() {
     return true;
 }
 
+bool test_pdf_reader_and_browser_fallback() {
+    const TempDir dir;
+    const std::string catalogue = dir.write(
+        "apps.registry",
+        "browser | Browser | web.svg | /bin/browser | Web | desktop | Internet\n"
+        "viewer | Viewer | image.svg | /bin/viewer | Documents | native | Graphics\n");
+
+    auto registry = finn::AppRegistry::load(catalogue, dir.write("installed", "viewer\nbrowser\n"));
+    CHECK(registry && registry->pdf_reader() && registry->pdf_reader()->id == "viewer");
+
+    registry = finn::AppRegistry::load(catalogue, dir.write("installed", "browser\n"));
+    CHECK(registry && registry->pdf_reader() && registry->pdf_reader()->id == "browser");
+
+    registry = finn::AppRegistry::load(catalogue, dir.write("installed", ""));
+    CHECK(registry && registry->pdf_reader() == nullptr);
+    return true;
+}
+
 bool test_missing_catalogue() {
     const TempDir dir;
     const auto registry =
@@ -250,6 +268,7 @@ bool test_windows_uninstall_and_args_are_merged() {
 int main() {
     bool ok = true;
     ok &= test_catalogue_and_installed();
+    ok &= test_pdf_reader_and_browser_fallback();
     ok &= test_missing_installed_list();
     ok &= test_missing_catalogue();
     ok &= test_fields_are_trimmed();

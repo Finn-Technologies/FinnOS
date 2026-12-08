@@ -6,6 +6,7 @@ and the changes to it are worth reading.
 ## Unreleased
 
 - Files opens PDFs in Viewer with continuous scrolling, thumbnails, search and text copying.
+  A registered browser still opens PDFs on systems where Viewer has been removed.
 
 ## 0.0.2 (2026-12-07)
 

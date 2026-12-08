@@ -62,6 +62,8 @@ public:
     const std::vector<App>& apps() const { return apps_; }
     const App* find(std::string_view id) const;
     bool installed(std::string_view id) const;
+    const App* browser() const;
+    const App* pdf_reader() const;
 
     void merge_desktop_entries(bool check_try_exec = true);
     // Registers verified AppImages found in the standard user applications

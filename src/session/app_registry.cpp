@@ -600,6 +600,20 @@ const App* AppRegistry::find(std::string_view id) const {
     return nullptr;
 }
 
+const App* AppRegistry::browser() const {
+    for (const App& app : apps_) {
+        if (app.installed && app.launchable() && app.source != AppSource::kNative &&
+            app.category == "Internet") return &app;
+    }
+    return nullptr;
+}
+
+const App* AppRegistry::pdf_reader() const {
+    const App* viewer = find("viewer");
+    if (viewer && viewer->installed && viewer->launchable()) return viewer;
+    return browser();
+}
+
 bool AppRegistry::installed(std::string_view id) const {
     const App* app = find(id);
     return app != nullptr && app->installed;
