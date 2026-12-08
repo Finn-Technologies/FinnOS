@@ -2017,6 +2017,12 @@ public:
         connect(&finn::sys::FinnDesktopServices::instance(),
                 &finn::sys::FinnDesktopServices::stateUpdated,
                 this, &OobeWindow::syncNetwork);
+        connect(&finn::sys::FinnDesktopServices::instance(),
+                &finn::sys::FinnDesktopServices::wifiConnectFinished, this,
+                [this](bool, const QString&, const QString& message) {
+                    wifi_message_ = message;
+                    wifi_status_->setText(message);
+                });
         finn::sys::FinnDesktopServices::instance().refreshAll();
 
         setStep(update_mode_ ? 9 : 0);
@@ -2646,6 +2652,10 @@ private:
         stack_lay->setContentsMargins(0, 0, 0, 0);
         stack_lay->addWidget(wifi_prog_list_, 0, 0);
         stack_lay->addWidget(wifi_blur_ov_, 0, 0);
+        wifi_status_ = new QLabel(list_wrap);
+        wifi_status_->setWordWrap(true);
+        wifi_status_->setTextFormat(Qt::PlainText);
+        stack_lay->addWidget(wifi_status_, 1, 0);
 
         return createSplitStepPage(QStringLiteral("wifi-02"),
                                    oobe_tr(QStringLiteral("wifi_prompt"), selected_locale_),
@@ -3193,10 +3203,20 @@ private:
         return passphrase;
     }
 
+    void connectWifiNetwork(QString ssid, bool secured) {
+        // A refresh can destroy the originating row while the modal prompt is open.
+        const QString password = secured ? promptWifiPassphrase(ssid) : QString();
+        if (secured && password.isEmpty()) return;
+        wifi_message_ = tr("Connecting to %1…").arg(ssid);
+        wifi_status_->setText(wifi_message_);
+        finn::sys::FinnDesktopServices::instance().connectWifi(ssid, password);
+    }
+
     void syncNetwork() {
         if (!wifi_prog_list_) return;
         const auto& net = finn::sys::FinnDesktopServices::instance().network();
 
+        wifi_status_->setText(net.nm_running ? wifi_message_ : tr("NetworkManager is unavailable"));
         auto* lay = wifi_prog_list_->listLayout();
         while (QLayoutItem* item = lay->takeAt(0)) {
             if (QWidget* w = item->widget()) w->deleteLater();
@@ -3214,13 +3234,7 @@ private:
             auto* row = new OobeOptionRow(w.ssid, w.active,
                                           wifi_prog_list_->hostWidget());
             connect(row, &OobeOptionRow::clicked, this, [this, w]() {
-                if (w.active) return;
-                QString pwd;
-                if (w.secured) {
-                    pwd = promptWifiPassphrase(w.ssid);
-                    if (pwd.isEmpty()) return;
-                }
-                finn::sys::FinnDesktopServices::instance().connectWifi(w.ssid, pwd);
+                if (!w.active) connectWifiNetwork(w.ssid, w.secured);
             });
             lay->addWidget(row);
         }
@@ -3838,6 +3852,8 @@ private:
     QLabel* lang_prompt_lbl_ = nullptr;
     QLabel* region_prompt_lbl_ = nullptr;
     QLabel* kb_prompt_lbl_ = nullptr;
+    QString wifi_message_;
+    QLabel* wifi_status_ = nullptr;
     QLabel* wifi_prompt_lbl_ = nullptr;
     QLabel* account_prompt_lbl_ = nullptr;
     QLabel* appearance_prompt_lbl_ = nullptr;

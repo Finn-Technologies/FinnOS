@@ -104,6 +104,11 @@ SettingsController::SettingsController(QObject* parent)
 
     connect(&services_, &finn::sys::FinnDesktopServices::stateUpdated,
             this, &SettingsController::hardwareChanged);
+    connect(&services_, &finn::sys::FinnDesktopServices::wifiConnectFinished,
+            this, [this](bool, const QString&, const QString& message) {
+                wifi_message_ = message;
+                emit hardwareChanged();
+            });
 
     connect(&display_process_, &QProcess::errorOccurred, this,
             [this](QProcess::ProcessError error) {
@@ -1001,8 +1006,9 @@ void SettingsController::scanWifi() {
 
 void SettingsController::connectWifi(const QString& ssid, const QString& password) {
     if (!services_.network().wifi_hardware || ssid.trimmed().isEmpty()) return;
-    services_.connectWifi(ssid.trimmed(), password);
-    emit toastRequested(QStringLiteral("Connecting to %1...").arg(ssid.trimmed()), QStringLiteral("info"));
+    wifi_message_ = tr("Connecting to %1…").arg(ssid);
+    emit hardwareChanged();
+    services_.connectWifi(ssid, password);
 }
 
 void SettingsController::toggleBluetooth() {

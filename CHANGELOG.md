@@ -3,6 +3,10 @@
 The shape of this file is the shape of the project: the system is small,
 and the changes to it are worth reading.
 
+## Unreleased
+
+- Settings, first-time setup and recovery show the result of each Wi-Fi connection. Recovery scans and connects asynchronously with the shared NetworkManager timeouts.
+
 ## 0.0.2 (2026-12-07)
 
 ### Added
