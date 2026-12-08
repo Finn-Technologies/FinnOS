@@ -3,6 +3,10 @@
 The shape of this file is the shape of the project: the system is small,
 and the changes to it are worth reading.
 
+## Unreleased
+
+- An app that crashes or is killed no longer takes the desktop down with it. `finn-comp` read the closed app's surface while moving keyboard focus and crashed, closing every other app.
+
 ## 0.0.2 (2026-12-07)
 
 ### Added
