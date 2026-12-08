@@ -9,6 +9,7 @@ and the changes to it are worth reading.
 - Settings, first-time setup and recovery show the result of each Wi-Fi connection. Recovery scans and connects asynchronously with the shared NetworkManager timeouts.
 - Files opens PDFs in Viewer with continuous scrolling, thumbnails, search and text copying.
   A registered browser still opens PDFs on systems where Viewer has been removed.
+- Runtime package updates, VM deployments and offline installations now install the touchpad, backlight and storage udev rules together.
 
 ## 0.0.2 (2026-12-07)
 
