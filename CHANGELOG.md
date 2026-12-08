@@ -3,6 +3,10 @@
 The shape of this file is the shape of the project: the system is small,
 and the changes to it are worth reading.
 
+## Unreleased
+
+- Rows in the Store's downloads panel stay in place while a download runs. The panel rebuilt every row on each progress update, which made the progress bar jump and the Cancel button flicker.
+
 ## 0.0.2 (2026-12-07)
 
 ### Added

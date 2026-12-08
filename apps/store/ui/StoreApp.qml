@@ -139,8 +139,8 @@ FinnApplicationWindow {
             win.shotViewerOpen = false
             if (typeof shotsFlick !== "undefined") shotsFlick.contentX = 0
         }
-        function onTaskStatesChanged() {
-            var n = StoreCtrl.activeDownloads.length
+        function onActiveDownloadsChanged() {
+            var n = StoreCtrl.activeDownloadIds.length
             if (n > 0 && win._dlCount === 0) win.downloadsOpen = true
             if (n === 0) win.downloadsOpen = false
             win._dlCount = n
@@ -1984,7 +1984,7 @@ FinnApplicationWindow {
             anchors.bottomMargin: 16
             width: 330
             z: 300
-            visible: StoreCtrl.activeDownloads.length > 0
+            visible: StoreCtrl.activeDownloadIds.length > 0
 
             // Collapsed pill
             FinnSquircle {
@@ -2013,7 +2013,7 @@ FinnApplicationWindow {
                     }
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
-                        text: qsTranslate("FinnOS", "%1 downloading").arg(StoreCtrl.activeDownloads.length)
+                        text: qsTranslate("FinnOS", "%1 downloading").arg(StoreCtrl.activeDownloadIds.length)
                         color: FinnTheme.ink
                         font.family: FinnTheme.fontFamily
                         font.pixelSize: 12
@@ -2087,7 +2087,7 @@ FinnApplicationWindow {
                             Text {
                                 id: dlCountLbl
                                 anchors.centerIn: parent
-                                text: StoreCtrl.activeDownloads.length + ""
+                                text: StoreCtrl.activeDownloadIds.length + ""
                                 color: "#FFFFFF"
                                 font.family: FinnTheme.fontFamily
                                 font.pixelSize: 10
@@ -2104,8 +2104,11 @@ FinnApplicationWindow {
                     }
 
                     Repeater {
-                        model: StoreCtrl.activeDownloads
+                        model: StoreCtrl.activeDownloadIds
                         delegate: ColumnLayout {
+                            id: downloadRow
+                            required property string modelData
+                            readonly property var task: StoreCtrl.taskStates[modelData] || ({})
                             Layout.fillWidth: true
                             spacing: 5
 
@@ -2115,7 +2118,7 @@ FinnApplicationWindow {
 
                                 Text {
                                     Layout.fillWidth: true
-                                    text: modelData.name || ""
+                                    text: downloadRow.task.name || ""
                                     color: FinnTheme.ink
                                     font.family: FinnTheme.fontFamily
                                     font.pixelSize: 12
@@ -2123,8 +2126,8 @@ FinnApplicationWindow {
                                     elide: Text.ElideRight
                                 }
                                 Text {
-                                    visible: Number(modelData.progress || 0) >= 0
-                                    text: qsTranslate("FinnOS", "%1%").arg(Math.round(Number(modelData.progress || 0) * 100))
+                                    visible: Number(downloadRow.task.progress || 0) >= 0
+                                    text: qsTranslate("FinnOS", "%1%").arg(Math.round(Number(downloadRow.task.progress || 0) * 100))
                                     color: FinnTheme.accent
                                     font.family: FinnTheme.fontFamily
                                     font.pixelSize: 11
@@ -2141,7 +2144,7 @@ FinnApplicationWindow {
                                 Rectangle {
                                     height: parent.height
                                     radius: 2.5
-                                    width: parent.width * Math.max(0, Math.min(1, Number(modelData.progress || 0)))
+                                    width: parent.width * Math.max(0, Math.min(1, Number(downloadRow.task.progress || 0)))
                                     color: FinnTheme.accent
 
                                     Behavior on width {
@@ -2157,9 +2160,9 @@ FinnApplicationWindow {
 
                                 Text {
                                     Layout.fillWidth: true
-                                    text: (modelData.state || "") +
-                                          ((modelData.speed || "").length > 0 ? " · " + modelData.speed : "") +
-                                          ((modelData.eta || "").length > 0 ? " · " + qsTranslate("FinnOS", "%1 left").arg(modelData.eta) : "")
+                                    text: (downloadRow.task.state || "") +
+                                          ((downloadRow.task.speed || "").length > 0 ? " · " + downloadRow.task.speed : "") +
+                                          ((downloadRow.task.eta || "").length > 0 ? " · " + qsTranslate("FinnOS", "%1 left").arg(downloadRow.task.eta) : "")
                                     color: FinnTheme.mute
                                     font.family: FinnTheme.fontFamily
                                     font.pixelSize: 11
@@ -2170,7 +2173,7 @@ FinnApplicationWindow {
                                     text: qsTranslate("FinnOS", "Cancel")
                                     variant: "ghost"
                                     implicitHeight: 24
-                                    onClicked: StoreCtrl.cancelTask(modelData.appId || "")
+                                    onClicked: StoreCtrl.cancelTask(downloadRow.modelData)
                                 }
                             }
                         }
