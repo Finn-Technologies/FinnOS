@@ -51,6 +51,8 @@ On a running Linux VM (`vm/deploy.sh`):
 - `vm/shot.sh out.png` captures the live desktop for pixel verification.
 - Drag a pinned Dock app across several slots and back. Its neighbours should make room as it moves, and its new position should be saved on release. Drag out of the Dock vertically and release to cancel. Repeat with Reduced Motion and confirm a click still launches or focuses the app.
 
+- Open two apps with editable fields. Close the focused app, focus the surviving window and type into it. The compositor should stay active and deliver the keystrokes to that window.
+
 ## Honest testing gaps
 
 - **Physical bare-metal DRM/KMS & `Qt6WaylandCompositor` runtime**: The rewritten Qt 6 compositor and QML shell have been verified via ASan/UBSan unit tests and Qt 6 offscreen rendering, with Linux VM testing ongoing; broad bare-metal GPU (Intel, AMD, NVIDIA) and multi-monitor hotplug matrices are untested. `test_display_modes` covers synthetic sysfs/EDID parsing and mode validation, not an actual KMS modeset or Qt's config hot-reload.

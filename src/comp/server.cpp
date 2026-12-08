@@ -964,17 +964,17 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                             if (!kbds.empty()) kbds.pop_back();
                             return kbds;
                         };
-                        if (live_resource(oldFocus)) {
-                            auto sibs = collect_sibling_kbds(wl_resource_get_client(live_resource(oldFocus)));
+                        if (auto* old_resource = live_resource(oldFocus)) {
+                            auto sibs = collect_sibling_kbds(wl_resource_get_client(old_resource));
                             if (!sibs.empty()) {
                                 const std::uint32_t serial = wayland_compositor_->nextSerial();
                                 for (wl_resource* kbd : sibs) {
-                                    wl_keyboard_send_leave(kbd, serial, live_resource(oldFocus));
+                                    wl_keyboard_send_leave(kbd, serial, old_resource);
                                 }
                             }
                         }
-                        if (live_resource(newFocus)) {
-                            auto sibs = collect_sibling_kbds(wl_resource_get_client(live_resource(newFocus)));
+                        if (auto* new_resource = live_resource(newFocus)) {
+                            auto sibs = collect_sibling_kbds(wl_resource_get_client(new_resource));
                             if (!sibs.empty()) {
                                 const std::uint32_t serial = wayland_compositor_->nextSerial();
                                 wl_array empty_keys;
@@ -987,18 +987,22 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                                 if (qmods & Qt::MetaModifier) depressed |= (1u << 6);
                                 for (wl_resource* kbd : sibs) {
                                     wl_keyboard_send_modifiers(kbd, serial, depressed, 0, 0, 0);
-                                    wl_keyboard_send_enter(kbd, serial, live_resource(newFocus), &empty_keys);
+                                    wl_keyboard_send_enter(kbd, serial, new_resource, &empty_keys);
                                 }
                                 wl_array_release(&empty_keys);
                             }
                         }
+                        auto client_for = live_client;
 #else
                         Q_UNUSED(oldFocus);
+                        // Builds without the optional protocol extensions can check
+                        // the Qt compositor's list before consulting a surface.
+                        auto client_for = [this](QWaylandSurface* surface) -> QWaylandClient* {
+                            return wayland_compositor_->surfaces().contains(surface) ? surface->client() : nullptr;
+                        };
 #endif
-                        if (!newFocus) return;
-#ifdef FINN_HAVE_WAYLAND_SERVER
-                        if (!live_resource(newFocus)) return;
-#endif
+                        auto* focus_client = client_for(newFocus);
+                        if (!focus_client) return;
                         for (auto it = toplevel_map_.constBegin(); it != toplevel_map_.constEnd(); ++it) {
                             if (it.value() && it.value()->xdgSurface() &&
                                 it.value()->xdgSurface()->surface() == newFocus) {
@@ -1010,7 +1014,7 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                         QWaylandSurface* redirect = nullptr;
                         if (auto* focused_top = toplevel_map_.value(workspace_.focused_window_id(), nullptr)) {
                             if (focused_top->xdgSurface() && focused_top->xdgSurface()->surface() &&
-                                live_client(focused_top->xdgSurface()->surface()) == live_client(newFocus)) {
+                                client_for(focused_top->xdgSurface()->surface()) == focus_client) {
                                 redirect = focused_top->xdgSurface()->surface();
                             }
                         }
@@ -1018,7 +1022,7 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                             for (auto it = toplevel_map_.constBegin(); it != toplevel_map_.constEnd(); ++it) {
                                 if (it.value() && it.value()->xdgSurface() &&
                                     it.value()->xdgSurface()->surface() &&
-                                    live_client(it.value()->xdgSurface()->surface()) == live_client(newFocus)) {
+                                    client_for(it.value()->xdgSurface()->surface()) == focus_client) {
                                     redirect = it.value()->xdgSurface()->surface();
                                     break;
                                 }
@@ -2138,6 +2142,11 @@ void CompositorServer::forwardClientPinch(int phase, int fingers,
         }
         return;
     }
+#else
+    Q_UNUSED(dx);
+    Q_UNUSED(dy);
+    Q_UNUSED(rotation);
+    Q_UNUSED(cancelled);
 #endif
 
     // Fallback for clients that do not bind zwp_pointer_gestures_v1: convert
