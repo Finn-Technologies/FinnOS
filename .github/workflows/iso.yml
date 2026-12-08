@@ -370,7 +370,7 @@ jobs:
               pacman-key --init
               pacman-key --populate archlinuxarm
               pacman -Syu --noconfirm --needed \
-                arch-install-scripts squashfs-tools libisoburn dosfstools mtools \
+                arch-install-scripts squashfs-tools libisoburn dosfstools mtools grub \
                 base-devel cmake ninja pkgconf git curl \
                 qt6-base qt6-svg qt6-wayland qt6-declarative qt6-shadertools \
                 qt6-tools qt6-webengine layer-shell-qt libinput wayland \
@@ -430,14 +430,12 @@ jobs:
         env:
           MTOOLS_SKIP_CHECK: '1'
         run: |
-          mkdir -p /tmp/boot-images-arm64
+          FINNOS_ARM_ISO=finnos-aarch64.iso python3 -m unittest discover -s tests -p test_arm_optical.py
           xorriso -osirrox on -indev finnos-aarch64.iso \
-            -extract_boot_images /tmp/boot-images-arm64
-          efi="$(ls /tmp/boot-images-arm64/eltorito_img*_uefi.img \
-            /tmp/boot-images-arm64/*efi*.img 2>/dev/null | head -1)"
-          test -n "$efi"
-          echo "checking the ARM64 EFI image: $efi"
-          mdir -i "$efi" ::/EFI/BOOT
+            -extract /boot/arm64-eltorito.img /tmp/arm64-optical.img
+          mdir -i /tmp/arm64-optical.img ::/EFI/BOOT/BOOTAA64.EFI
+          start=$(sfdisk -J finnos-aarch64.iso | jq -er '.partitiontable.partitions[] | select((.type | ascii_downcase) == "ef" or (.type | ascii_downcase) == "c12a7328-f81f-11d2-ba4b-00a0c93ec93b") | .start')
+          efi="finnos-aarch64.iso@@$((start * 512))"
           mdir -i "$efi" -b ::/loader/entries
           mdir -i "$efi" ::/EFI/BOOT | grep -qiE 'BOOTAA64[ .]EFI' || {
             echo "BOOTAA64.EFI is missing from the ARM64 EFI image" >&2

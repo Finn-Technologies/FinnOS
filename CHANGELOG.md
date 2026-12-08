@@ -3,6 +3,10 @@
 The shape of this file is the shape of the project: the system is small,
 and the changes to it are worth reading.
 
+## Unreleased
+
+- ARM64 optical media load GRUB from a 16 MiB EFI image. The installer kernel and initramfs are read from the main disc volume.
+
 ## 0.0.2 (2026-12-07)
 
 ### Added
