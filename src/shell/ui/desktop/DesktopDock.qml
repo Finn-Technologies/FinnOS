@@ -720,12 +720,12 @@ Row {
                             }
                         }
 
-                        // App icon centered vertically inside the 44px dock container (shifts smoothly while dragging)
+                        // Centre the resting icon so the indicator fits in the lower inset.
                         Item {
                             width: 32
                             height: 32
                             x: Math.round((parent.width - width) / 2) + tileWrap.dragOffsetX
-                            y: tileWrap.dragging && !FinnTheme.reducedMotion ? -17 : 4
+                            y: tileWrap.dragging && !FinnTheme.reducedMotion ? -17 : Math.round((parent.height - height) / 2)
                             z: tileWrap.dragging ? 20 : 1
                             scale: tileWrap.dragging ? 1 : (iconMa.containsPress ? 0.94 : 1.0)
                             Behavior on scale {
@@ -747,7 +747,7 @@ Row {
                             visible: tileWrap.hasWindows
                             anchors.horizontalCenter: parent.horizontalCenter
                             anchors.bottom: parent.bottom
-                            anchors.bottomMargin: 2
+                            anchors.bottomMargin: 1
                             spacing: 3
 
                             readonly property color blueColor: FinnTheme.accent

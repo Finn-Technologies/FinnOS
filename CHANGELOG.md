@@ -3,6 +3,10 @@
 The shape of this file is the shape of the project: the system is small,
 and the changes to it are worth reading.
 
+## Unreleased
+
+- Dock app icons keep the same `6 px` to the pill edge on all four sides. They sat `4 px` from the top and `8 px` from the bottom.
+
 ## 0.0.2 (2026-12-07)
 
 ### Added

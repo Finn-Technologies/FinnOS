@@ -37,6 +37,8 @@ OOBE frames are:
   translucent `glass` surface (`#FFFFFF@70%` in Figma; tokenized `bone`/`glass`
   in `ui/_tokens.fui`), `32×32` (`r=8`) app tiles, `130 px` Home/Hardware pills,
   `154 px` Time pill, `15 px` gaps.
+- App icons in the dock sit `6 px` from the pill edge on all four sides. The
+  running indicator uses the space under the icon.
 - Window: `12 px` radius (`FinnWindow` `kRadiusXl`), tokenized `bone`/`tile`
   canvas, crisp `1 px` `hair` border; `FinnWindowControls` draws the `88×28`
   (`r=6`, matching `20:106`) window controls pill (Maximize/Restore, Minimize,
