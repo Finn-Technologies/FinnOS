@@ -1,13 +1,81 @@
-# FinnOS in VMware Fusion on Apple Silicon
+# FinnOS in VMware Fusion
 
-Fusion on Apple Silicon requires an ARM64 UEFI guest. FinnOS now builds an
-`aarch64` UEFI install ISO in CI and attaches it to tagged releases; boot that
-ISO as an ARM64 UEFI CD-ROM for a normal installation. The workflow below
-builds the release source in an ARM64 Lima/QEMU guest and converts a copy of
-its disk for Fusion; it is the configuration verified on the 0.0.1B source
-build.
-[Broadcom compatibility notes](https://knowledge.broadcom.com/external/article/315602/)
-· [FinnOS 0.0.1B release](https://github.com/Finn-Technologies/FinnOS/releases/tag/v0.0.1B)
+## Release 0.0.2 on Fusion 26.0.1
+
+On 8 December 2026 the ARM64 release installed with a workaround on Apple
+Silicon. Both the published checksum and the GitHub asset digest matched the
+downloaded ISO. The ARM64 firmware reported “No Media” for the connected SATA
+CD-ROM. Its EFI shell listed a CD-ROM block device without a filesystem. The
+Linux kernel had not started, and the serial log was empty at that point.
+
+The release has a 195 MiB EFI image and a zero sector count in its El Torito
+catalog. A diagnostic copy with only the count changed to 65,532 reached the
+systemd-boot menu, then returned to firmware. A separate, read-only CD with a
+16 MiB FAT16 boot image and standalone ARM64 GRUB loaded the original ISO's
+kernel and initramfs using the release GRUB menu.
+
+The VM used four CPUs, 6144 MiB of RAM, UEFI with Secure Boot off, NAT
+with an e1000e adapter, serial output to a file and the PCI bridges shown
+below. The only writable drive was a new 64 GiB NVMe disk created with
+`vmware-vdiskmanager`. The boot helper occupied SATA 0:0 and the unmodified
+release ISO occupied SATA 0:1. Recovery identified the target as
+`/dev/nvme0n1`. **Install FinnOS → Erase disk** installed the offline
+system and displayed “FinnOS is installed.” After shutdown, both CD-ROMs
+were detached. The NVMe boot reached first-time setup and detected Ethernet.
+
+After account setup the desktop started with the shipped renderer. On restart,
+the operator pressed Return on the highlighted **FinnOS (A)** entry and
+unlocked the session. The desktop returned. The following checks ran in
+Terminal on that boot.
+
+| Guest check | Observed result |
+| --- | --- |
+| `uname -m` and `systemd-detect-virt` | `aarch64` and `vmware` |
+| `finn-update status` | FinnOS 0.0.2 stable, committed slot A, systemd-boot A/B layout |
+| `systemctl is-active finn-comp finn-session finn-shell` | All three active |
+| `systemctl --failed` | Zero failed units |
+| `ip -br -4 addr` | `enp2s0` up with a NAT IPv4 address |
+| `ls -l /etc/udev/rules.d/99-finn-touchpad.rules` | File present, 926 bytes |
+
+### Reproduce the 0.0.2 boot helper
+
+In an ARM64 Linux checkout with GRUB, dosfstools, mtools and xorriso installed,
+build a separate optical image from the release menu. The helper carries no
+installation payload. Its volume label must differ from the release's
+`FINNOS` label so GRUB finds the original CD.
+
+```sh
+helper_dir=$(mktemp -d)
+git show v0.0.2:base/boot/grub/grub.cfg > "$helper_dir/grub.cfg"
+mkdir -p "$helper_dir/cd/boot"
+(
+    cd "$helper_dir" || exit 1
+    grub-mkstandalone -O arm64-efi --locales='' --fonts='' --themes='' \
+        --modules='part_gpt part_msdos fat iso9660 search search_label normal linux' \
+        -o BOOTAA64.EFI "boot/grub/grub.cfg=$PWD/grub.cfg" &&
+    truncate -s 16M cd/boot/esp.img &&
+    mkfs.fat -F 16 -n FINNHELP cd/boot/esp.img &&
+    mmd -i cd/boot/esp.img ::/EFI ::/EFI/BOOT &&
+    mcopy -i cd/boot/esp.img BOOTAA64.EFI ::/EFI/BOOT/ &&
+    xorriso -as mkisofs -V FINNHELP -e boot/esp.img -no-emul-boot \
+        -o finnos-boot-helper.iso cd &&
+    xorriso -indev finnos-boot-helper.iso -report_el_torito plain
+)
+```
+
+The tested helper's UEFI entry reported 32,768 sectors. Copy
+`$helper_dir/finnos-boot-helper.iso` to the Mac. Create a new guest using
+the ARM64 VMX below and a fresh disk in its bundle. The disk creation command
+was `vmware-vdiskmanager -c -s 64GB -a lsilogic -t 0 FinnOS.vmdk`. The
+VMX attaches this file to `nvme0:0`. Connect the helper and original ISO
+as SATA CD-ROM images at power on, with the helper first in the CD boot
+order. Verify the installer names only the new NVMe disk before choosing
+**Erase disk**. After it reports completion, shut down, disconnect both CD
+devices and start the guest from the disk.
+
+[Download FinnOS 0.0.2](https://github.com/Finn-Technologies/FinnOS/releases/tag/v0.0.2)
+
+## Release 0.0.1B through Lima disk conversion
 
 FinnOS 0.0.1B (`857fab9`) was verified on an Apple M5 with Fusion 26.0.1.
 The guest booted from its virtual NVMe disk, acquired an IPv4 address over NAT,
@@ -17,7 +85,7 @@ covered boot, networking and the welcome screen. The account setup, accelerated
 graphics and the installer’s A/B recovery and update workflow are outside this
 check.
 
-## Build in a copy of the Lima guest
+### Build 0.0.1B in a copy of the Lima guest
 
 Start with the ARM64 development VM from the [Lima instructions](README.md#on-an-apple-silicon-mac-aarch64).
 Shut it down before cloning. Use a development disk without completed
@@ -49,7 +117,7 @@ check still counts the excluded files, verify the space required for the kernel
 and initramfs and see the one-transaction space-check workaround in
 [`vm/lima-setup.sh`](lima-setup.sh).
 
-## Prepare the copied disk for Fusion
+### Prepare the copied 0.0.1B disk for Fusion
 
 Enter the staging guest with `limactl shell finnos-fusion-build`. Run the
 following in that guest. The Lima disk has a FAT EFI partition mounted at
@@ -109,7 +177,7 @@ sync
 GUEST
 ```
 
-## Create the Fusion VM
+### Create the Fusion VM for the converted 0.0.1B disk
 
 Return to the Mac shell, stop the staging guest and convert its quiescent
 QCOW2 disk. The block looks up the staging disk again, so it also works in a
