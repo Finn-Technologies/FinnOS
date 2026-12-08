@@ -69,7 +69,7 @@ ifneq ($(shell pkg-config --exists Qt6Gui 2>/dev/null && echo yes),)
 BINS += test_viewer_controller
 test_viewer_controller: test_viewer_controller.cpp ../../apps/viewer/viewer_controller.cpp ../../apps/viewer/viewer_controller.hpp
 	$(shell pkg-config --variable=libexecdir Qt6Core)/moc ../../apps/viewer/viewer_controller.hpp -o moc_viewer_controller.cpp
-	$(CXX) $(CXXFLAGS) $(SAN) -I../../src $(shell pkg-config --cflags Qt6Gui) -o $@ \
+	$(CXX) $(CXXFLAGS) $(SAN) -fPIC -I../../src $(shell pkg-config --cflags Qt6Gui) -o $@ \
 		test_viewer_controller.cpp ../../apps/viewer/viewer_controller.cpp moc_viewer_controller.cpp $(shell pkg-config --libs Qt6Gui)
 endif
 
