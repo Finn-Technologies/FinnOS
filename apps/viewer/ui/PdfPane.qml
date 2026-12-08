@@ -11,6 +11,7 @@ Item {
     property bool locked: false
     property bool details: false
     property bool wasMaximized: false
+    property string fitMode: "width"
     readonly property bool ready: pdf.status === PdfDocument.Ready && pdf.pageCount > 0
     readonly property bool fullscreen: Window.window.visibility === Window.FullScreen
 
@@ -25,8 +26,20 @@ Item {
         }
     }
 
-    function fitWidth() {
-        if (ready && pages.width > 0) pages.scaleToWidth(pages.width, pages.height)
+    function applyFit() {
+        if (!ready || pages.width <= 16 || pages.height <= 8) return
+        if (fitMode === "width") pages.scaleToWidth(pages.width - 16, pages.height)
+        else if (fitMode === "page") pages.scaleToPage(pages.width - 16, pages.height - 8)
+    }
+
+    function fit(mode) {
+        fitMode = mode
+        applyFit()
+    }
+
+    function zoom(factor) {
+        fitMode = "manual"
+        pages.renderScale = Math.min(5, Math.max(0.2, pages.renderScale * factor))
     }
     PdfDocument {
         id: pdf
@@ -34,7 +47,7 @@ Item {
         onPasswordRequired: root.locked = true
         onStatusChanged: if (status === PdfDocument.Ready) {
             root.locked = false
-            Qt.callLater(root.fitWidth)
+            Qt.callLater(root.applyFit)
         }
     }
     Shortcut { sequence: StandardKey.Copy; enabled: root.ready && pages.selectedText.length > 0; onActivated: pages.copySelectionToClipboard() }
@@ -50,10 +63,10 @@ Item {
             Layout.preferredHeight: implicitHeight
             spacing: 5
             FinnButton { text: qsTr("Pages"); checked: thumbs.visible; enabled: root.ready; onClicked: thumbs.shown = !thumbs.shown }
-            FinnButton { text: "−"; enabled: root.ready && pages.renderScale > 0.2; onClicked: pages.renderScale = Math.max(0.2, pages.renderScale / 1.25) }
-            FinnButton { text: "+"; enabled: root.ready && pages.renderScale < 5; onClicked: pages.renderScale = Math.min(5, pages.renderScale * 1.25) }
-            FinnButton { text: qsTr("Fit page"); enabled: root.ready; onClicked: pages.scaleToPage(pages.width, pages.height) }
-            FinnButton { text: qsTr("Fit width"); enabled: root.ready; onClicked: root.fitWidth() }
+            FinnButton { text: "−"; enabled: root.ready && pages.renderScale > 0.2; onClicked: root.zoom(1 / 1.25) }
+            FinnButton { text: "+"; enabled: root.ready && pages.renderScale < 5; onClicked: root.zoom(1.25) }
+            FinnButton { text: qsTr("Fit page"); enabled: root.ready; onClicked: root.fit("page") }
+            FinnButton { text: qsTr("Fit width"); enabled: root.ready; onClicked: root.fit("width") }
             FinnButton { text: qsTr("Copy"); enabled: root.ready && pages.selectedText.length > 0; onClicked: pages.copySelectionToClipboard() }
             FinnButton { text: qsTr("Details"); checked: root.details; onClicked: root.details = !root.details }
             FinnButton { text: root.fullscreen ? qsTr("Exit fullscreen") : qsTr("Fullscreen"); onClicked: root.toggleFullscreen() }
@@ -143,6 +156,8 @@ Item {
                     Layout.fillHeight: true
                     document: pdf
                     searchString: search.text
+                    onWidthChanged: Qt.callLater(root.applyFit)
+                    onHeightChanged: Qt.callLater(root.applyFit)
                 }
             }
             ColumnLayout {
