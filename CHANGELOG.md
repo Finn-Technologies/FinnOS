@@ -12,6 +12,7 @@ and the changes to it are worth reading.
 - Runtime package updates, VM deployments and offline installations now install the touchpad, backlight and storage udev rules together.
 - Dock app icons keep the same `6 px` to the pill edge on all four sides. They sat `4 px` from the top and `8 px` from the bottom.
 - Rows in the Store's downloads panel stay in place while a download runs. The panel rebuilt every row on each progress update, which made the progress bar jump and the Cancel button flicker.
+- The desktop right-click menu stays beside the pointer when the shell and display use different coordinate scales.
 
 ## 0.0.2 (2026-12-07)
 

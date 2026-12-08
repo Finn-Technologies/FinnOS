@@ -1611,11 +1611,13 @@ void ShellCorona::pollOpenWindows() {
             if (act.startsWith(QLatin1String("context-menu\t"))) {
                 const QStringList parts = act.split(QLatin1Char('\t'));
                 if (parts.size() >= 3) {
-                    const int cx = parts[1].toInt();
-                    const int cy = parts[2].toInt();
+                    const int shell_w = shell_window_ ? shell_window_->width() : compositor_out_w_;
                     const int shell_h = shell_window_ ? shell_window_->height() : compositor_out_h_;
-                    const int dock_guard = static_cast<int>(std::lround(76.0 * std::clamp(
-                        static_cast<double>(finn::ui::FinnThemeManager::instance().tokens().scale), 0.75, 3.0)));
+                    const int cx = compositor_to_shell(parts[1].toInt(), compositor_out_w_, shell_w);
+                    const int cy = compositor_to_shell(parts[2].toInt(), compositor_out_h_, shell_h);
+                    const int dock_guard = compositor_to_shell(static_cast<int>(std::lround(76.0 * std::clamp(
+                        static_cast<double>(finn::ui::FinnThemeManager::instance().tokens().scale), 0.75, 3.0))),
+                        compositor_out_h_, shell_h);
                     if (shell_h <= 0 || cy < shell_h - dock_guard) {
                         openPanel(QStringLiteral("desktop-menu"));
                         emit desktopContextMenuRequested(cx, cy);

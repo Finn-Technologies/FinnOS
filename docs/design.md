@@ -39,6 +39,7 @@ OOBE frames are:
   `154 px` Time pill, `15 px` gaps.
 - App icons in the dock sit `6 px` from the pill edge on all four sides. The
   running indicator uses the space under the icon.
+- The desktop context menu follows the right-click position in shell-window coordinates. The compositor reports output pixels, which can differ from those coordinates on a scaled display.
 - Window: `12 px` radius (`FinnWindow` `kRadiusXl`), tokenized `bone`/`tile`
   canvas, crisp `1 px` `hair` border; `FinnWindowControls` draws the `88×28`
   (`r=6`, matching `20:106`) window controls pill (Maximize/Restore, Minimize,

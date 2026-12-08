@@ -19,6 +19,7 @@ namespace {
     } while (false)
 
 using finn::shell::DockWindowRect;
+using finn::shell::compositor_to_shell;
 using finn::shell::dock_bar_top;
 using finn::shell::dock_items_top;
 using finn::shell::dock_surface_height;
@@ -227,6 +228,18 @@ bool test_left_only_dock_expansion() {
 
 }  // namespace
 
+// The compositor reports a right-click in output pixels; the shell window is
+// can have fewer logical pixels than the compositor output.
+bool test_compositor_point_follows_the_shell_scale() {
+    CHECK(compositor_to_shell(900, 1920, 1280) == 600);
+    CHECK(compositor_to_shell(900, 2560, 1280) == 450);
+    CHECK(compositor_to_shell(900, 1280, 1280) == 900);
+    // Before either size is known there is nothing to convert by.
+    CHECK(compositor_to_shell(900, 0, 1280) == 900);
+    CHECK(compositor_to_shell(900, 1920, 0) == 900);
+    return true;
+}
+
 int main() {
     bool ok = true;
     ok &= test_empty_and_distant_windows();
@@ -235,6 +248,7 @@ int main() {
     ok &= test_docked_bar_geometry();
     ok &= test_liquid_transition_continuity();
     ok &= test_left_only_dock_expansion();
+    ok &= test_compositor_point_follows_the_shell_scale();
     if (!ok) return 1;
     std::puts("test_shell_dock: ok");
     return 0;
