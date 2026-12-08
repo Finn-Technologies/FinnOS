@@ -19,3 +19,9 @@ class WifiUiTest(unittest.TestCase):
         network = text.split("void connectWifiNetwork(", 1)[1].split("HostEnvironment host_env_", 1)[0]
         self.assertNotIn("waitForFinished", network, "Network discovery blocks the GUI thread")
         self.assertTrue(".connectWifi(" in network, "Recovery bypasses the association watchdog")
+
+    def test_setup_passphrase_stops_enter_before_wizard_navigation(self):
+        text = (ROOT / "apps/oobe/main.cpp").read_text()
+        overlay = text.split("class WifiPassphraseOverlay", 1)[1].split("class WifiPassphraseCard", 1)[0]
+        self.assertIn("Qt::Key_Return", overlay)
+        self.assertIn("Qt::Key_Enter", overlay)

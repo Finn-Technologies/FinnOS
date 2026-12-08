@@ -3115,6 +3115,11 @@ private:
                     ev->accept();
                     return;
                 }
+                // The line edit submits on Return. Keep that same key from advancing setup.
+                if (ev->key() == Qt::Key_Return || ev->key() == Qt::Key_Enter) {
+                    ev->accept();
+                    return;
+                }
                 QWidget::keyPressEvent(ev);
             }
         private:
