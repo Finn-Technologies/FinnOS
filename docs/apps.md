@@ -88,6 +88,9 @@ Open a PDF from Files to read it in Viewer. Scroll through the pages, select a
 thumbnail or enter a page number. Fit the page or its width, search with Ctrl+F,
 copy selected text with Ctrl+C, and toggle fullscreen with F11. The document
 details show its file size, page count and any title or author in the PDF.
-Viewer prompts before loading a PDF of 128 MiB or larger on a memory-limited
-machine. A protected file asks for its document password. Image folders keep
+Viewer prompts before loading a PDF of 128 MiB or larger. A protected file asks for its document password. Image folders keep
 their gallery, zoom and rotation controls.
+
+![Viewer reading a PDF in light appearance](images/viewer-pdf-light.png)
+
+![Viewer reading the same PDF in dark appearance](images/viewer-pdf-dark.png)
