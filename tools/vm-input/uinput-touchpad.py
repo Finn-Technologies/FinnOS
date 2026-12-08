@@ -66,11 +66,15 @@ def exercise(pad, gesture, tracking_id):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("gesture", choices=("motion", "tap", "click", "scroll", "all"))
+    parser.add_argument("--wait", action="store_true", help="keep the device attached until Enter")
     args = parser.parse_args()
     with UInput(CAPABILITIES, name="FinnOS virtual touchpad", bustype=e.BUS_I8042,
                 input_props=[e.INPUT_PROP_POINTER, e.INPUT_PROP_BUTTONPAD]) as device:
         print(device.device.path, flush=True)
-        time.sleep(2)
+        if args.wait:
+            input("Press Enter when the receiving client is ready. ")
+        else:
+            time.sleep(2)
         gestures = ("motion", "tap", "click", "scroll") if args.gesture == "all" else [args.gesture]
         for index, gesture in enumerate(gestures):
             print(f"{time.time():.3f} {gesture}", flush=True)

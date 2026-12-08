@@ -60,3 +60,13 @@ by name (`motion`, `tap`, `click`, `scroll`). Check the receiving client
 for pointer motion, two distinct button press/release pairs and scroll events.
 The printed event node can be inspected with `udevadm info` while the device
 is present. The device closes when the script exits.
+
+
+For the built-in-at-boot case, run the simulator with `--wait all`, restart
+`finn-comp` in the test guest, then open a scrollable client before pressing
+Enter in the simulator. On the ARM64 Lima guest, the device had
+`ID_INPUT_TOUCHPAD=1` and `ID_SEAT=seat99`. A Wayland client received motion,
+tap, physical click and vertical scrolling. The trace contained duplicate
+button-down and axis events. Adding the device after startup in a separate
+run delivered no events to the client. Physical laptop input still needs a
+retest.
