@@ -23,6 +23,20 @@ release ISO occupied SATA 0:1. Recovery identified the target as
 system and displayed “FinnOS is installed.” After shutdown, both CD-ROMs
 were detached. The NVMe boot reached first-time setup and detected Ethernet.
 
+After account setup the desktop started with the shipped renderer. On restart,
+the operator pressed Return on the highlighted **FinnOS (A)** entry and
+unlocked the session. The desktop returned. The following checks ran in
+Terminal on that boot.
+
+| Guest check | Observed result |
+| --- | --- |
+| `uname -m` and `systemd-detect-virt` | `aarch64` and `vmware` |
+| `finn-update status` | FinnOS 0.0.2 stable, committed slot A, systemd-boot A/B layout |
+| `systemctl is-active finn-comp finn-session finn-shell` | All three active |
+| `systemctl --failed` | Zero failed units |
+| `ip -br -4 addr` | `enp2s0` up with a NAT IPv4 address |
+| `ls -l /etc/udev/rules.d/99-finn-touchpad.rules` | File present, 926 bytes |
+
 ### Reproduce the 0.0.2 boot helper
 
 In an ARM64 Linux checkout with GRUB, dosfstools, mtools and xorriso installed,
