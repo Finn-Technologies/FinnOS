@@ -3,6 +3,10 @@
 The shape of this file is the shape of the project: the system is small,
 and the changes to it are worth reading.
 
+## Unreleased
+
+- Touchpads added after startup can move the pointer, click and scroll. Tap and physical clicks send one button press each, and two-finger scrolling uses the distance reported for that gesture.
+
 ## 0.0.2 (2026-12-07)
 
 ### Added

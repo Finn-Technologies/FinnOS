@@ -8,6 +8,7 @@
 #ifndef FINN_COMP_SERVER_HPP
 #define FINN_COMP_SERVER_HPP
 
+#include "comp/core/finger_scroll.hpp"
 #include "comp/core/input_router.hpp"
 #include "comp/core/pointer_morph.hpp"
 #include "comp/core/scene_stack.hpp"
@@ -435,11 +436,8 @@ private:
     QPointF touch_start_center_;
     int touch_max_fingers_ = 0;
     Qt::MouseButtons libinput_buttons_ = Qt::NoButton;
-    // Fractional two-finger scroll travel (mm) carried between events:
-    // libinput emits smooth sub-mm deltas that must accumulate into whole
-    // wheel detents instead of being rounded away per-event.
-    double scroll_accum_x_ = 0.0;
-    double scroll_accum_y_ = 0.0;
+    FingerScroll finger_scroll_x_;
+    FingerScroll finger_scroll_y_;
     QSet<QString> libinput_qt_claimed_;
     void* libinput_ctx_ = nullptr;
     void* libinput_path_ctx_ = nullptr;
@@ -447,7 +445,8 @@ private:
     void* udev_ctx_ = nullptr;
     QSocketNotifier* libinput_notifier_ = nullptr;
     QSocketNotifier* libinput_path_notifier_ = nullptr;
-    QFileSystemWatcher* input_sys_watcher_ = nullptr;
+    void* udev_monitor_ = nullptr;
+    QSocketNotifier* udev_monitor_notifier_ = nullptr;
     void scanTouchpadDevices();
 
     // Compositor-managed Figma morphing pointer state

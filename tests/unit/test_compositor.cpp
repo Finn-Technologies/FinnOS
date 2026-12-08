@@ -3,6 +3,7 @@
 // desktops, snapping, Overview, spring physics), and InputRouter (shortcuts,
 // edge gestures, auto-lock, and session-lock security gating).
 
+#include "comp/core/finger_scroll.hpp"
 #include "comp/core/backdrop_analysis.hpp"
 #include "comp/core/backdrop_crop.hpp"
 #include "comp/core/input_router.hpp"
@@ -658,8 +659,32 @@ bool test_surface_backdrop_analysis() {
 
 }  // namespace
 
+// libinput reports finger scroll in pointer-motion units, about 15 of which
+// make one wheel detent (120 angle units). Qt's compositor forwards angle / 12
+// to clients as an integer, so only multiples of 12 may be handed to it.
+bool test_finger_scroll_angle() {
+    finn::comp::FingerScroll scroll;
+    // 15 units down is one detent down; Qt's angle is negative for down.
+    int total = 0;
+    for (int i = 0; i < 10; ++i) {
+        const int angle = scroll.take(1.5);
+        if (angle % 12 != 0) return false;
+        total += angle;
+    }
+    if (total != -120) return false;
+    // Direction reverses cleanly, and tiny movements are carried, not lost.
+    finn::comp::FingerScroll up;
+    int rise = 0;
+    for (int i = 0; i < 30; ++i) rise += up.take(-0.5);
+    if (rise != 120) return false;
+    // A zero axis value ends the gesture; the next one starts independently.
+    finn::comp::FingerScroll separate;
+    return separate.take(1.0) == 0 && separate.take(0.0) == 0 && separate.take(0.5) == 0;
+}
+
 int main() {
     bool ok = true;
+    ok &= test_finger_scroll_angle();
     ok &= test_screen_zoom_geometry();
     ok &= test_scene_stack_order_and_lock();
     ok &= test_workspace_desktop_and_virtual_desktops();
