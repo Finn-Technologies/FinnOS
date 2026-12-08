@@ -605,8 +605,7 @@ stage_boot_menus() {
 # Native ARM64 ISO builder: Arch Linux ARM does not package archiso (mkarchiso),
 # but ships mkinitcpio-archiso, arch-install-scripts (pacstrap), squashfs-tools,
 # dosfstools, mtools, and libisoburn (xorriso). Build the exact same /finn/aarch64
-# live layout and UEFI systemd-boot ESP partition so ARM64 ISOs boot on UTM,
-# Parallels, VMware Fusion, QEMU/AAVMF, and bare-metal UEFI hardware.
+# live layout with separate UEFI boot images for optical and disk media.
 build_native_aarch64() {
   local tool
   for tool in pacstrap arch-chroot mksquashfs xorriso mkfs.vfat mmd mcopy grub-mkstandalone; do
