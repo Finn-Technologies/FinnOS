@@ -49,3 +49,14 @@ Keyboard injection still uses ydotoold (its keyboard device works):
 ```sh
 sudo -u finn env YDOTOOL_SOCKET=/tmp/.ydotool_socket ydotool type 'text'
 ```
+
+## Two-slot touchpad
+
+Install `python-evdev` in the development guest. With a scrollable client
+under the pointer, run `sudo python3 tools/vm-input/uinput-touchpad.py all`.
+The device emits motion, a tap, a physical left click and parallel vertical
+motion in two independent multitouch slots. Each gesture can also be selected
+by name (`motion`, `tap`, `click`, `scroll`). Check the receiving client
+for pointer motion, two distinct button press/release pairs and scroll events.
+The printed event node can be inspected with `udevadm info` while the device
+is present. The device closes when the script exits.
