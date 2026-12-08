@@ -1,4 +1,6 @@
-# FinnOS in VMware ## Release 0.0.2 on Fusion 26.0.1
+# FinnOS in VMware Fusion
+
+## Release 0.0.2 on Fusion 26.0.1
 
 On 8 December 2026 the ARM64 release installed with a workaround on Apple
 Silicon. Both the published checksum and the GitHub asset digest matched the
@@ -20,6 +22,42 @@ release ISO occupied SATA 0:1. Recovery identified the target as
 `/dev/nvme0n1`. **Install FinnOS → Erase disk** installed the offline
 system and displayed “FinnOS is installed.” After shutdown, both CD-ROMs
 were detached. The NVMe boot reached first-time setup and detected Ethernet.
+
+### Reproduce the 0.0.2 boot helper
+
+In an ARM64 Linux checkout with GRUB, dosfstools, mtools and xorriso installed,
+build a separate optical image from the release menu. The helper carries no
+installation payload. Its volume label must differ from the release's
+`FINNOS` label so GRUB finds the original CD.
+
+```sh
+helper_dir=$(mktemp -d)
+git show v0.0.2:base/boot/grub/grub.cfg > "$helper_dir/grub.cfg"
+mkdir -p "$helper_dir/cd/boot"
+(
+    cd "$helper_dir" || exit 1
+    grub-mkstandalone -O arm64-efi --locales='' --fonts='' --themes='' \
+        --modules='part_gpt part_msdos fat iso9660 search search_label normal linux' \
+        -o BOOTAA64.EFI "boot/grub/grub.cfg=$PWD/grub.cfg" &&
+    truncate -s 16M cd/boot/esp.img &&
+    mkfs.fat -F 16 -n FINNHELP cd/boot/esp.img &&
+    mmd -i cd/boot/esp.img ::/EFI ::/EFI/BOOT &&
+    mcopy -i cd/boot/esp.img BOOTAA64.EFI ::/EFI/BOOT/ &&
+    xorriso -as mkisofs -V FINNHELP -e boot/esp.img -no-emul-boot \
+        -o finnos-boot-helper.iso cd &&
+    xorriso -indev finnos-boot-helper.iso -report_el_torito plain
+)
+```
+
+The tested helper's UEFI entry reported 32,768 sectors. Copy
+`$helper_dir/finnos-boot-helper.iso` to the Mac. Create a new guest using
+the ARM64 VMX below and a fresh disk in its bundle. The disk creation command
+was `vmware-vdiskmanager -c -s 64GB -a lsilogic -t 0 FinnOS.vmdk`. The
+VMX attaches this file to `nvme0:0`. Connect the helper and original ISO
+as SATA CD-ROM images at power on, with the helper first in the CD boot
+order. Verify the installer names only the new NVMe disk before choosing
+**Erase disk**. After it reports completion, shut down, disconnect both CD
+devices and start the guest from the disk.
 
 [Download FinnOS 0.0.2](https://github.com/Finn-Technologies/FinnOS/releases/tag/v0.0.2)
 
