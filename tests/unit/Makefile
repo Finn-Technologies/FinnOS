@@ -1,3 +1,4 @@
+.DEFAULT_GOAL := all
 CC       ?= cc
 CXX      ?= c++
 CXXFLAGS ?= -std=c++20 -O2 -g -Wall -Wextra -Wpedantic -Werror
@@ -61,6 +62,16 @@ BINS          = test_app_registry test_animation test_spring test_compositor \
                 test_display_modes test_session_client test_search test_compat test_windows_modules \
                 test_darwin test_ohos test_android test_sys_files test_oobe \
                 test_recovery test_bootloader test_store test_shell_dock test_catalog_watch test_macos_menu_bar
+
+# The host-only suite also runs on machines without Qt. Native build jobs
+# provide Qt and exercise the same PDF and gallery controller used by Viewer.
+ifneq ($(shell pkg-config --exists Qt6Gui 2>/dev/null && echo yes),)
+BINS += test_viewer_controller
+test_viewer_controller: test_viewer_controller.cpp ../../apps/viewer/viewer_controller.cpp ../../apps/viewer/viewer_controller.hpp
+	$(shell pkg-config --variable=libexecdir Qt6Core)/moc ../../apps/viewer/viewer_controller.hpp -o moc_viewer_controller.cpp
+	$(CXX) $(CXXFLAGS) $(SAN) -fPIC -I../../src $(shell pkg-config --cflags Qt6Gui) -o $@ \
+		test_viewer_controller.cpp ../../apps/viewer/viewer_controller.cpp moc_viewer_controller.cpp $(shell pkg-config --libs Qt6Gui)
+endif
 
 all: $(BINS)
 
@@ -203,6 +214,9 @@ test_store: test_store.cpp $(STORE_SRCS)
 	$(CXX) $(CXXFLAGS) $(SAN) -Wno-maybe-uninitialized -I../../apps/store -I../../src -o $@ test_store.cpp $(STORE_SRCS)
 
 run: $(BINS)
+ifneq ($(filter test_viewer_controller,$(BINS)),)
+	./test_viewer_controller
+endif
 	./test_app_registry
 	./test_animation
 	./test_spring
@@ -225,6 +239,6 @@ run: $(BINS)
 	python3 test_tokens.py
 
 clean:
-	rm -f $(BINS) test_darwin_msgsend.o
+	rm -f $(BINS) test_darwin_msgsend.o moc_viewer_controller.cpp
 
 .PHONY: all run clean

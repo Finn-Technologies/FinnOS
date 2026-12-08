@@ -1318,12 +1318,7 @@ bool open_path_or_url(const finn::AppRegistry& reg, std::string_view target,
     }
     if (t.rfind("http://", 0) == 0 || t.rfind("https://", 0) == 0) {
         // Launch first installed Linux browser (.desktop Internet app) or xdg-open.
-        for (const auto& app : reg.apps()) {
-            if (app.installed && app.source != finn::AppSource::kNative &&
-                app.category == "Internet") {
-                return spawn_app(app, t, error);
-            }
-        }
+        if (const finn::App* browser = reg.browser()) return spawn_app(*browser, t, error);
         return spawn_argv({"xdg-open", t}, {}, error);
     }
 
@@ -1412,13 +1407,14 @@ bool open_path_or_url(const finn::AppRegistry& reg, std::string_view target,
         ends_with_ci(t, ".7z") || ends_with_ci(t, ".zst")) {
         if (const finn::App* archive = reg.find("archive")) return spawn_app(*archive, t, error);
     }
-    if (ends_with_ci(t, ".pdf") || ends_with_ci(t, ".html") || ends_with_ci(t, ".htm")) {
-        for (const auto& app : reg.apps()) {
-            if (app.installed && app.source != finn::AppSource::kNative &&
-                app.category == "Internet") {
-                return spawn_app(app, t, error);
-            }
-        }
+    if (ends_with_ci(t, ".pdf")) {
+        if (const finn::App* reader = reg.pdf_reader()) return spawn_app(*reader, t, error);
+        // The PDF desktop entry calls this broker, so xdg-open would return here.
+        if (error) *error = "no PDF reader is installed";
+        return false;
+    }
+    if (ends_with_ci(t, ".html") || ends_with_ci(t, ".htm")) {
+        if (const finn::App* browser = reg.browser()) return spawn_app(*browser, t, error);
     }
     if (ends_with_ci(t, ".desktop")) {
         const auto entry = finn::compat::parse_desktop_file(t, "desktop", false);

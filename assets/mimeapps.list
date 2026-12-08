@@ -1,4 +1,5 @@
 [Default Applications]
+application/pdf=finn-viewer.desktop
 inode/directory=finn-files.desktop
 image/png=finn-viewer.desktop
 image/jpeg=finn-viewer.desktop

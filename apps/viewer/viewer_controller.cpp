@@ -3,9 +3,12 @@
 #include "viewer_controller.hpp"
 #include "common/paths.hpp"
 
+#include <QClipboard>
 #include <QDir>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QImageReader>
+#include <QLocale>
 #include <QUrl>
 #include <QVariantMap>
 #include <algorithm>
@@ -26,9 +29,34 @@ ViewerController::ViewerController(QObject* parent) : QObject(parent) {
     }
 }
 
+void ViewerController::copyPdfSelection(const QString& text) {
+    if (is_pdf_ && !text.isEmpty()) QGuiApplication::clipboard()->setText(text);
+}
+
 void ViewerController::openPath(const QString& path) {
-    QFileInfo fi(path);
+    const QUrl url(path);
+    const QFileInfo fi(url.isLocalFile() ? url.toLocalFile() : path);
+    if (!fi.isDir() && fi.suffix().compare(QLatin1String("pdf"), Qt::CaseInsensitive) == 0) {
+        gallery_.clear();
+        current_index_ = -1;
+        is_pdf_ = true;
+        large_pdf_ = fi.size() >= 128LL * 1024 * 1024;
+        pdf_error_.clear();
+        current_name_ = fi.fileName();
+        current_url_.clear();
+        dims_text_.clear();
+        size_text_ = fi.exists() ? QLocale().formattedDataSize(fi.size()) : QString();
+        if (!fi.isFile() || !fi.isReadable()) pdf_error_ = tr("This PDF cannot be opened.");
+        else if (fi.size() == 0) pdf_error_ = tr("This PDF is empty.");
+        else current_url_ = QUrl::fromLocalFile(fi.absoluteFilePath()).toString();
+        emit galleryChanged();
+        emit currentChanged();
+        return;
+    }
     if (!fi.exists()) return;
+    is_pdf_ = false;
+    large_pdf_ = false;
+    pdf_error_.clear();
     if (fi.isDir()) {
         scanFolder(fi.absoluteFilePath());
     } else {
@@ -40,7 +68,8 @@ void ViewerController::scanFolder(const QString& dir_path, const QString& select
     QDir d(dir_path);
     const QFileInfoList files = d.entryInfoList(
         {QStringLiteral("*.webp"), QStringLiteral("*.png"), QStringLiteral("*.jpg"),
-         QStringLiteral("*.jpeg"), QStringLiteral("*.svg")},
+         QStringLiteral("*.jpeg"), QStringLiteral("*.svg"), QStringLiteral("*.gif"),
+         QStringLiteral("*.bmp")},
         QDir::Files, QDir::Name);
 
     gallery_.clear();

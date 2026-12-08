@@ -7,6 +7,8 @@ and the changes to it are worth reading.
 
 - ARM64 optical media load GRUB from a 16 MiB EFI image. The installer kernel and initramfs are read from the main disc volume.
 - Settings, first-time setup and recovery show the result of each Wi-Fi connection. Recovery scans and connects asynchronously with the shared NetworkManager timeouts.
+- Files opens PDFs in Viewer with continuous scrolling, thumbnails, search and text copying.
+  A registered browser still opens PDFs on systems where Viewer has been removed.
 
 ## 0.0.2 (2026-12-07)
 

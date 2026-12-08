@@ -84,3 +84,17 @@ See [docs/sdk/api-overview.md](sdk/api-overview.md) and [docs/sdk/publishing.md]
 ### Wi-Fi connection feedback
 
 Settings, setup and recovery show association results on the network page. Secured networks prompt for a passphrase. Discovery and association run asynchronously with 15-second and 30-second watchdogs. Setup and recovery also offer offline installation.
+
+### Viewer
+
+Open a PDF from Files to read it in Viewer. If Viewer has been removed, Files
+uses the installed browser fallback. Scroll through the pages, select a
+thumbnail or enter a page number. Fit the page or its width, search with Ctrl+F,
+copy selected text with Ctrl+C, and toggle fullscreen with F11. The document
+details show its file size, page count and any title or author in the PDF.
+Viewer prompts before loading a PDF of 128 MiB or larger. A protected file asks for its document password. Image folders keep
+their gallery, zoom and rotation controls.
+
+![Viewer reading a PDF in light appearance](images/viewer-pdf-light.png)
+
+![Viewer reading the same PDF in dark appearance](images/viewer-pdf-dark.png)

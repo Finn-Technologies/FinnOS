@@ -34,7 +34,7 @@
 | `finn-terminal` | Terminal (native POSIX PTY VT100/ANSI terminal) |
 | `finn-notes` | Notes (Markdown/plain-text editor) |
 | `finn-store` | Store (Curated, Flathub/Flatpak, Aurora/Play/F-Droid Android APKs, `winget-pkgs` Windows, local package sideloading) |
-| `finn-viewer` | Viewer (raster and SVG image viewer) |
+| `finn-viewer` | Viewer (PDF, raster and SVG viewer) |
 | `finn-monitor` | Monitor (CPU sparkline, memory, live process manager) |
 | `finn-calculator` | Calculator (standard & scientific calculator with history tape) |
 | `finn-archive` | Archive (browse, extract, and create `.zip` / `.tar*` archives) |
@@ -85,7 +85,7 @@
 | **Terminal** | `finn-terminal` | Native POSIX PTY terminal emulator with scrollback & VT100/ANSI grid |
 | **Notes** | `finn-notes` | Markdown & plain-text editor |
 | **Store** | `finn-store` | Unified Curated, Flathub/Flatpak, Android (Aurora/Play/F-Droid), Windows (`winget`), and local package sideloading hub |
-| **Viewer** | `finn-viewer` | Raster & SVG image viewer with folder gallery |
+| **Viewer** | `finn-viewer` | PDF reader and image viewer with folder gallery |
 | **Monitor** | `finn-monitor` | System CPU sparkline, RAM telemetry & process control |
 | **Calculator** | `finn-calculator` | Standard & scientific calculator with history tape |
 | **Archive** | `finn-archive` | `.zip` and `.tar*` archive viewer, extractor & creator |

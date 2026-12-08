@@ -87,7 +87,7 @@ sha256sums=('SKIP')
 depends=('glibc' 'systemd-libs' 'freetype2' 'fontconfig' 'libwebp'
          'libdrm' 'libinput' 'libxkbcommon' 'wayland' 'mesa' 'libglvnd' 'seatd'
          'pipewire' 'pipewire-pulse' 'wireplumber'
-         'qt6-base' 'qt6-wayland' 'qt6-svg' 'layer-shell-qt' 'xorg-xwayland')
+         'qt6-base' 'qt6-wayland' 'qt6-svg' 'qt6-webengine' 'layer-shell-qt' 'xorg-xwayland')
 makedepends=('base-devel' 'cmake' 'ninja' 'pkgconf' 'wayland' 'wayland-protocols'
              'qt6-tools' 'qt6-declarative')
 options=(!strip)

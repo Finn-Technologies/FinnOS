@@ -127,3 +127,8 @@ FinnOS uses the user’s language preference, the system locale, and `LANG` in t
 - **Partial accessibility & localization**: High Contrast and Reduced Motion apply live; `text_scale`, `color_filter`, `sticky_keys`, `filter_keys`, `orca` screen reader integration, localization catalogs beyond Turkish and full coverage of first-party apps, and cellular modem/telephony (`ModemManager`) are not yet implemented.
 - **No bespoke `finnd` daemon and no weather backend**: Privileged system-wide `pacman` installs are not driven by `Finn Store` (which supports Curated, Flathub/Flatpak, Android APKs, `winget`, and local sideloading); for CLI and developer packages, **Homebrew** comes preinstalled at `/home/linuxbrew/.linuxbrew` (`scripts/install-homebrew.sh`, `/etc/profile.d/homebrew.sh`, `finn-session.service`) and is handed off to the primary user during OOBE. The clock pill displays real local time without fabricated weather.
 - **No AI in the tree**: FinnAI is reserved, off by default, and not implemented.
+
+
+Viewer handles local PDFs using Qt PDF and its Qt Quick multipage view.
+The session broker routes PDF paths from Files to the same viewer used for
+images. PDF search, selection and rendering run locally. Documents are read-only.
