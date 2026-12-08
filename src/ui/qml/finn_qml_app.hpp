@@ -5,6 +5,7 @@
 #ifndef FINN_UI_QML_FINN_QML_APP_HPP
 #define FINN_UI_QML_FINN_QML_APP_HPP
 
+#include <QApplication>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QString>
@@ -52,7 +53,9 @@ private:
 
     void watchDesktopLocale(const QString& display_name);
 
-    QGuiApplication app_;
+    // A widget application: Store and Flourish open QFileDialog, and Qt aborts
+    // if a widget is created without one.
+    QApplication app_;
     QQmlApplicationEngine engine_;
     FinnThemeBridge* theme_ = nullptr;
     LaunchOptions options_;

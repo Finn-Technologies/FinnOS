@@ -3,6 +3,10 @@
 The shape of this file is the shape of the project: the system is small,
 and the changes to it are worth reading.
 
+## Unreleased
+
+- **Install File** in Store, and the file pickers in Flourish, open a dialog. The app aborted instead, because its QML harness could not create widgets.
+
 ## 0.0.2 (2026-12-07)
 
 ### Added
