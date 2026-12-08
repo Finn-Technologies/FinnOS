@@ -12,6 +12,9 @@ namespace finn::apps {
 class ViewerController : public QObject {
     Q_OBJECT
 
+    Q_PROPERTY(bool isPdf READ isPdf NOTIFY currentChanged)
+    Q_PROPERTY(QString pdfError READ pdfError NOTIFY currentChanged)
+    Q_PROPERTY(bool largePdf READ largePdf NOTIFY currentChanged)
     Q_PROPERTY(QVariantList gallery READ gallery NOTIFY galleryChanged)
     Q_PROPERTY(int currentIndex READ currentIndex WRITE setCurrentIndex NOTIFY currentChanged)
     Q_PROPERTY(QString currentUrl READ currentUrl NOTIFY currentChanged)
@@ -26,6 +29,9 @@ class ViewerController : public QObject {
 public:
     explicit ViewerController(QObject* parent = nullptr);
 
+    bool isPdf() const { return is_pdf_; }
+    QString pdfError() const { return pdf_error_; }
+    bool largePdf() const { return large_pdf_; }
     QVariantList gallery() const { return gallery_; }
     int currentIndex() const { return current_index_; }
     void setCurrentIndex(int idx);
@@ -60,6 +66,9 @@ private:
     void scanFolder(const QString& dir_path, const QString& select_file = {});
     void updateCurrentMeta();
 
+    bool is_pdf_ = false;
+    bool large_pdf_ = false;
+    QString pdf_error_;
     QVariantList gallery_;
     int current_index_ = -1;
     QString current_url_;

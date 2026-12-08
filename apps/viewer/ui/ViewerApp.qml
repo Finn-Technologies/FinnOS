@@ -8,7 +8,7 @@ FinnApplicationWindow {
     width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 940
     height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 590
     appTitle: qsTranslate("FinnOS", "Viewer")
-    pageTitle: activeNavId === "gallery"
+    pageTitle: ViewerCtrl.isPdf ? ViewerCtrl.currentName : activeNavId === "gallery"
         ? (ViewerCtrl.currentName.length > 0 ? ViewerCtrl.currentName : "Gallery")
         : "Image Details"
     activeNavId: "gallery"
@@ -22,40 +22,50 @@ FinnApplicationWindow {
         onTriggered: ViewerCtrl.nextImage()
     }
 
-    navItems: [
+    navItems: ViewerCtrl.isPdf ? [] : [
         { id: "gallery", label: qsTranslate("FinnOS", "Gallery"), icon: "image", badgeColor: "#E11D48", section: "view" },
         { id: "details", label: qsTranslate("FinnOS", "Details"), icon: "info", badgeColor: "#7C3AED", section: "view" }
     ]
 
     headerActions: [
         FinnIconButton {
+            visible: !ViewerCtrl.isPdf
             iconName: "chevron-left"
             buttonSize: 28
             iconSize: 15
             onClicked: ViewerCtrl.prevImage()
         },
         FinnIconButton {
+            visible: !ViewerCtrl.isPdf
             iconName: "chevron-right"
             buttonSize: 28
             iconSize: 15
             onClicked: ViewerCtrl.nextImage()
         },
         FinnButton {
+            visible: !ViewerCtrl.isPdf
             text: win.slideshowActive ? qsTranslate("FinnOS", "Stop") : qsTranslate("FinnOS", "Slideshow")
             variant: win.slideshowActive ? "primary" : "secondary"
             implicitHeight: 28
             onClicked: win.slideshowActive = !win.slideshowActive
         },
         FinnButton {
+            visible: !ViewerCtrl.isPdf
             text: qsTranslate("FinnOS", "Flip")
             implicitHeight: 28
             onClicked: ViewerCtrl.toggleFlipH()
         }
     ]
 
+    Loader {
+        anchors.fill: parent
+        active: ViewerCtrl.isPdf
+        sourceComponent: Component { PdfPane {} }
+    }
+
     // Gallery Lightbox View
     Column {
-        visible: win.activeNavId === "gallery"
+        visible: !ViewerCtrl.isPdf && win.activeNavId === "gallery"
         anchors.fill: parent
         spacing: 12
 
@@ -75,7 +85,7 @@ FinnApplicationWindow {
                 anchors.centerIn: parent
                 width: parent.width - 36
                 height: parent.height - 56
-                source: ViewerCtrl.currentUrl
+                source: ViewerCtrl.isPdf ? "" : ViewerCtrl.currentUrl
                 fillMode: Image.PreserveAspectFit
                 smooth: true
                 mirror: ViewerCtrl.flipH
@@ -198,7 +208,7 @@ FinnApplicationWindow {
 
     // Image Metadata Inspector View
     Column {
-        visible: win.activeNavId === "details"
+        visible: !ViewerCtrl.isPdf && win.activeNavId === "details"
         anchors.fill: parent
         spacing: 12
 

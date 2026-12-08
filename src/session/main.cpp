@@ -1396,7 +1396,7 @@ bool open_path_or_url(const finn::AppRegistry& reg, std::string_view target,
     }
     if (ends_with_ci(t, ".png") || ends_with_ci(t, ".jpg") || ends_with_ci(t, ".jpeg") ||
         ends_with_ci(t, ".webp") || ends_with_ci(t, ".svg") || ends_with_ci(t, ".bmp") ||
-        ends_with_ci(t, ".gif")) {
+        ends_with_ci(t, ".gif") || ends_with_ci(t, ".pdf")) {
         if (const finn::App* viewer = reg.find("viewer")) return spawn_app(*viewer, t, error);
     }
     if (ends_with_ci(t, ".txt") || ends_with_ci(t, ".md") || ends_with_ci(t, ".cpp") ||
@@ -1412,7 +1412,7 @@ bool open_path_or_url(const finn::AppRegistry& reg, std::string_view target,
         ends_with_ci(t, ".7z") || ends_with_ci(t, ".zst")) {
         if (const finn::App* archive = reg.find("archive")) return spawn_app(*archive, t, error);
     }
-    if (ends_with_ci(t, ".pdf") || ends_with_ci(t, ".html") || ends_with_ci(t, ".htm")) {
+    if (ends_with_ci(t, ".html") || ends_with_ci(t, ".htm")) {
         for (const auto& app : reg.apps()) {
             if (app.installed && app.source != finn::AppSource::kNative &&
                 app.category == "Internet") {

@@ -18,7 +18,7 @@ files | Files | files.svg | /usr/local/bin/finn-files | File manager
 terminal | Terminal | terminal.svg | /usr/local/bin/finn-terminal | Terminal emulator
 notes | Notes | notes.svg | /usr/local/bin/finn-notes | Notes and text editor
 store | Store | store.svg | /usr/local/bin/finn-store | Software, Flatpak & Windows apps
-viewer | Viewer | viewer.svg | /usr/local/bin/finn-viewer | Image and SVG viewer
+viewer | Viewer | viewer.svg | /usr/local/bin/finn-viewer | PDF, image and SVG viewer
 monitor | Monitor | monitor.svg | /usr/local/bin/finn-monitor | System activity and processes
 calculator | Calculator | calculator.svg | /usr/local/bin/finn-calculator | Standard and scientific calculator
 archive | Archive | archive.svg | /usr/local/bin/finn-archive | Archive manager for zip and tar

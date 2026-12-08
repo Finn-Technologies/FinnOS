@@ -3,6 +3,10 @@
 The shape of this file is the shape of the project: the system is small,
 and the changes to it are worth reading.
 
+## Unreleased
+
+- Files opens PDFs in Viewer with continuous scrolling, thumbnails, search and text copying.
+
 ## 0.0.2 (2026-12-07)
 
 ### Added

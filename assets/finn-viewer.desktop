@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
 Name=Viewer
-Comment=Open images in FinnOS Viewer
+Comment=Read PDFs and view images
 Exec=/usr/local/bin/finn-open %u
 Icon=image
 NoDisplay=true
 Terminal=false
-MimeType=image/png;image/jpeg;image/webp;image/gif;image/bmp;image/svg+xml;
+MimeType=application/pdf;image/png;image/jpeg;image/webp;image/gif;image/bmp;image/svg+xml;
 Categories=Graphics;Viewer;

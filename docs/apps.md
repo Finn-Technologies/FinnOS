@@ -80,3 +80,14 @@ Store shows **Preparing** while setting up the Flatpak remote and **Installing**
 In Store, the **Back** button with a left chevron returns from an app detail page to the current catalogue view.
 
 See [docs/sdk/api-overview.md](sdk/api-overview.md) and [docs/sdk/publishing.md](sdk/publishing.md) for full API and packaging details.
+
+
+### Viewer
+
+Open a PDF from Files to read it in Viewer. Scroll through the pages, select a
+thumbnail or enter a page number. Fit the page or its width, search with Ctrl+F,
+copy selected text with Ctrl+C, and toggle fullscreen with F11. The document
+details show its file size, page count and any title or author in the PDF.
+Viewer prompts before loading a PDF of 128 MiB or larger on a memory-limited
+machine. A protected file asks for its document password. Image folders keep
+their gallery, zoom and rotation controls.
