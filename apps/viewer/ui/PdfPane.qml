@@ -50,7 +50,7 @@ Item {
             Qt.callLater(root.applyFit)
         }
     }
-    Shortcut { sequence: StandardKey.Copy; enabled: root.ready && pages.selectedText.length > 0; onActivated: pages.copySelectionToClipboard() }
+    Shortcut { sequence: StandardKey.Copy; enabled: root.ready && pages.selectedText.length > 0; onActivated: ViewerCtrl.copyPdfSelection(pages.selectedText) }
     Shortcut { sequence: "F11"; onActivated: root.toggleFullscreen() }
     Shortcut { sequence: "Escape"; enabled: root.fullscreen; onActivated: root.toggleFullscreen() }
     Shortcut { sequence: StandardKey.Find; enabled: root.ready; onActivated: search.focusInput() }
@@ -67,7 +67,7 @@ Item {
             FinnButton { text: "+"; enabled: root.ready && pages.renderScale < 5; onClicked: root.zoom(1.25) }
             FinnButton { text: qsTr("Fit page"); enabled: root.ready; onClicked: root.fit("page") }
             FinnButton { text: qsTr("Fit width"); enabled: root.ready; onClicked: root.fit("width") }
-            FinnButton { text: qsTr("Copy"); enabled: root.ready && pages.selectedText.length > 0; onClicked: pages.copySelectionToClipboard() }
+            FinnButton { text: qsTr("Copy"); enabled: root.ready && pages.selectedText.length > 0; onClicked: ViewerCtrl.copyPdfSelection(pages.selectedText) }
             FinnButton { text: qsTr("Details"); checked: root.details; onClicked: root.details = !root.details }
             FinnButton { text: root.fullscreen ? qsTr("Exit fullscreen") : qsTr("Fullscreen"); onClicked: root.toggleFullscreen() }
         }

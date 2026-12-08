@@ -3,8 +3,10 @@
 #include "viewer_controller.hpp"
 #include "common/paths.hpp"
 
+#include <QClipboard>
 #include <QDir>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QImageReader>
 #include <QLocale>
 #include <QUrl>
@@ -25,6 +27,10 @@ ViewerController::ViewerController(QObject* parent) : QObject(parent) {
             if (!gallery_.isEmpty()) break;
         }
     }
+}
+
+void ViewerController::copyPdfSelection(const QString& text) {
+    if (is_pdf_ && !text.isEmpty()) QGuiApplication::clipboard()->setText(text);
 }
 
 void ViewerController::openPath(const QString& path) {

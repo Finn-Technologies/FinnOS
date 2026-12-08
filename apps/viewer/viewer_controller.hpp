@@ -46,6 +46,7 @@ public:
     bool flipH() const { return flip_h_; }
     bool flipV() const { return flip_v_; }
 
+    Q_INVOKABLE void copyPdfSelection(const QString& text);
     Q_INVOKABLE void openPath(const QString& path);
     Q_INVOKABLE void nextImage();
     Q_INVOKABLE void prevImage();

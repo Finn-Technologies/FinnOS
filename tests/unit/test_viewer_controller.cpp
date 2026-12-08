@@ -1,6 +1,7 @@
 #include "../../apps/viewer/viewer_controller.hpp"
 
-#include <QCoreApplication>
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QFile>
 #include <QImage>
 #include <QTemporaryDir>
@@ -8,7 +9,8 @@
 #include <cassert>
 
 int main(int argc, char** argv) {
-    QCoreApplication app(argc, argv);
+    qputenv("QT_QPA_PLATFORM", "offscreen");
+    QGuiApplication app(argc, argv);
     QTemporaryDir dir;
     assert(dir.isValid());
     finn::apps::ViewerController viewer;
@@ -28,6 +30,10 @@ int main(int argc, char** argv) {
     assert(viewer.currentName() == "Field notes #1.PDF" && viewer.pdfError().isEmpty());
     assert(QUrl(viewer.currentUrl()).toLocalFile() == pdf && !viewer.largePdf());
     assert(viewer.gallery().isEmpty());
+    viewer.copyPdfSelection("Selected page text");
+    assert(QGuiApplication::clipboard()->text() == "Selected page text");
+    viewer.copyPdfSelection({});
+    assert(QGuiApplication::clipboard()->text() == "Selected page text");
     assert(file.resize(128LL * 1024 * 1024));
     viewer.openPath(pdf);
     assert(viewer.largePdf());
