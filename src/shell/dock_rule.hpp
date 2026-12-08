@@ -147,6 +147,14 @@ inline int dock_surface_height(bool docked) {
     return docked ? kDockBarHeightPx : kDockHeightPx;
 }
 
+// The compositor reports positions in output pixels. The shell window is
+// can be smaller than the output, so a point used unconverted
+// lands too far down and to the right.
+inline int compositor_to_shell(int value, int output_extent, int shell_extent) {
+    if (output_extent <= 0 || shell_extent <= 0) return value;
+    return static_cast<int>(static_cast<long long>(value) * shell_extent / output_extent);
+}
+
 // True when any visible window touches the resting taskbar.
 // When dock_width > 0, the window must also horizontally overlap the resting
 // pill row [dock_x, dock_x + dock_width); otherwise only vertical reach is

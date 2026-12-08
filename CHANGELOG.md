@@ -3,6 +3,10 @@
 The shape of this file is the shape of the project: the system is small,
 and the changes to it are worth reading.
 
+## Unreleased
+
+- The desktop right-click menu stays beside the pointer when the shell and display use different coordinate scales.
+
 ## 0.0.2 (2026-12-07)
 
 ### Added
