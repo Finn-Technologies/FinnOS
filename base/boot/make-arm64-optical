@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Fusion bounds El Torito access by the catalog's 16-bit sector count.
+# Keep only the loader here. GRUB reads the kernel and initramfs from ISO9660.
+set -euo pipefail
+menu=$1
+output=$2
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+grub-mkstandalone -O arm64-efi --locales='' --fonts='' --themes='' \
+    --modules='part_gpt part_msdos fat iso9660 search search_label normal linux' \
+    -o "$work/BOOTAA64.EFI" "boot/grub/grub.cfg=$menu"
+truncate -s 16M "$output"
+mkfs.vfat -F 16 -n FINNBOOT "$output" >/dev/null
+mmd -i "$output" ::/EFI ::/EFI/BOOT
+mcopy -i "$output" "$work/BOOTAA64.EFI" ::/EFI/BOOT/

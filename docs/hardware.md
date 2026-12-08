@@ -5,7 +5,7 @@ Verified virtualized environments and honest bare-metal hardware limits.
 ## Supported architectures
 
 - **`x86_64`** — Primary target: live ISO (`bios.syslinux` + `uefi.systemd-boot`), `finn-bootx64.efi`, Wine/Proton/DXVK/VKD3D, VMware/VirtualBox/QEMU guest tools, and GitHub Actions CI, runtime, ISO, and OTA release builds.
-- **`aarch64`** — First-class target: live UEFI ISO (`uefi.systemd-boot` via `base/mkfinniso --arch=aarch64`), `finn-bootaa64.efi`, GitHub Actions ARM64 CI, runtime package, ISO, and OTA release builds, the aarch64 development VM (Apple Silicon Lima/QEMU), and optional Hangover ARM64 WoW64 (`scripts/install-hangover-arm64.sh`).
+- **`aarch64`** — First-class target: live UEFI ISO (GRUB for optical boot and systemd-boot on the appended disk partition, built by `base/mkfinniso --arch=aarch64`), `finn-bootaa64.efi`, GitHub Actions ARM64 CI, runtime package, ISO, and OTA release builds, the aarch64 development VM (Apple Silicon Lima/QEMU), and optional Hangover ARM64 WoW64 (`scripts/install-hangover-arm64.sh`).
 
 32-bit `x86` and 32-bit `arm` are not supported (`base/packages.x86` and `base/packages.arm` are compatibility symlinks only).
 
@@ -30,3 +30,13 @@ supported configurations.
 - **Touchscreens, styluses & mobile radios**: `InputRouter` handles touch/gesture events in software, but physical touchscreens, pen tablets, and cellular modems (`ModemManager`) are untested/unimplemented.
 - **Power & suspend/resume**: `LockScreenOverlay.qml` listens for `logind` `PrepareForSuspend`, and `Settings` reads real sysfs backlight/battery and `NetworkManager`/`BlueZ`/`PipeWire`, but physical laptop S0ix/S3 suspend-resume reliability is not yet verified across hardware models.
 - **Audio, cameras & printers**: Sound in Settings uses PipeWire via `wpctl`. First-time setup adds the primary account to the `audio` group when present so the boot-started user session can access ALSA devices. See [Sound is unavailable in a VM](troubleshooting.md#sound-is-unavailable-in-a-vm) for guest checks. Camera privacy controls and CUPS printer management are planned.
+
+
+The ARM64 native builder gives optical firmware a 16 MiB FAT16 boot image with
+32,768 sectors in the El Torito catalog. GRUB reads the full kernel and initramfs
+from the ISO9660 volume. The appended FAT32 partition retains systemd-boot and
+both payloads for disk-style boot. The v0.0.2 release used a 195 MiB EFI image
+for both paths. Fusion 26.0.1 reported “No Media” for its zero-count optical
+entry. Changing only the count to 65,532 exposed systemd-boot but bounded
+access before the full payload. A 16 MiB optical helper booted the release
+kernel and reached FinnOS Recovery on the same VM.

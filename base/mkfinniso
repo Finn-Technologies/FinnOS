@@ -609,9 +609,9 @@ stage_boot_menus() {
 # Parallels, VMware Fusion, QEMU/AAVMF, and bare-metal UEFI hardware.
 build_native_aarch64() {
   local tool
-  for tool in pacstrap arch-chroot mksquashfs xorriso mkfs.vfat mmd mcopy; do
+  for tool in pacstrap arch-chroot mksquashfs xorriso mkfs.vfat mmd mcopy grub-mkstandalone; do
     command -v "$tool" >/dev/null 2>&1 ||
-      die "missing $tool (install arch-install-scripts squashfs-tools libisoburn dosfstools mtools)"
+      die "missing $tool (install arch-install-scripts squashfs-tools libisoburn dosfstools mtools grub)"
   done
   [ "$(id -u)" = 0 ] || die "native ARM64 ISO build has to run as root: sudo base/mkfinniso --arch=aarch64"
   say "mode: native-aarch64 (pacstrap + mkinitcpio-archiso + xorriso)"
@@ -757,6 +757,9 @@ EOF
   mcopy -i "$efiboot" "$iso/finn/boot/$ARCH/vmlinuz-linux" "::/finn/boot/$ARCH/vmlinuz-linux"
   mcopy -i "$efiboot" "$iso/finn/boot/$ARCH/initramfs-linux.img" "::/finn/boot/$ARCH/initramfs-linux.img"
 
+  mkdir -p "$iso/boot"
+  "$HERE/boot/make-arm64-optical" "$menus/grub/grub.cfg" "$iso/boot/arm64-eltorito.img"
+
   say "writing $OUT"
   rm -f "$OUT"
   xorriso -as mkisofs \
@@ -767,12 +770,12 @@ EOF
       -publisher 'Finn Technologies <https://finnos.org>' \
       -appid 'FinnOS Live/Install Medium' \
       -eltorito-alt-boot \
-      -e --interval:appended_partition_2:all:: \
+      -e boot/arm64-eltorito.img \
       -no-emul-boot \
       -isohybrid-gpt-basdat \
       -append_partition 2 0xef "$efiboot" \
       -o "$OUT" "$iso" >/dev/null
-  BOOTS="UEFI (systemd-bootaa64)"
+  BOOTS="UEFI (GRUB optical, systemd-boot disk)"
 }
 
 build_native() {
