@@ -768,7 +768,7 @@ EOF
       -volid FINNOS \
       -publisher 'Finn Technologies <https://finnos.org>' \
       -appid 'FinnOS Live/Install Medium' \
-      -eltorito-alt-boot \
+      -eltorito-platform efi \
       -e boot/arm64-eltorito.img \
       -no-emul-boot \
       -isohybrid-gpt-basdat \
