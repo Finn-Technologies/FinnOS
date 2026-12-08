@@ -156,6 +156,7 @@ Item {
                     Layout.fillHeight: true
                     document: pdf
                     searchString: search.text
+                    onSelectedTextChanged: if (selectedText.length > 0) forceActiveFocus()
                     onWidthChanged: Qt.callLater(root.applyFit)
                     onHeightChanged: Qt.callLater(root.applyFit)
                 }
