@@ -18,7 +18,7 @@
 #include "common/paths.hpp"
 #include "finn_terminal_widget.hpp"
 #include "recovery/recovery_engine.hpp"
-#include "system/nmcli_security.hpp"
+#include "system/desktop_services.hpp"
 #include "system/sys_files.hpp"
 #include "world_keyboards.hpp"
 
@@ -1607,6 +1607,14 @@ public:
         setExclusiveZone(-1);
         setKeyboardMode(KeyboardMode::Exclusive);
         setAccessibleName(QStringLiteral("FinnOS Recovery Mode"));
+        auto& services = finn::sys::FinnDesktopServices::instance();
+        connect(&services, &finn::sys::FinnDesktopServices::stateUpdated,
+                this, &RecoveryWindow::showNetwork);
+        connect(&services, &finn::sys::FinnDesktopServices::wifiConnectFinished, this,
+                [this](bool, const QString&, const QString& message) {
+                    net_message_ = message;
+                    if (net_status_lbl_) net_status_lbl_->setText(message);
+                });
 
         host_env_.firmware = detect_firmware_mode();
         host_env_.image = discover_offline_image();
@@ -3261,6 +3269,7 @@ private:
         connect(rescan, &QAbstractButton::clicked, this, &RecoveryWindow::refreshNetwork);
         net_status_lbl_ = new QLabel(host);
         net_status_lbl_->setFont(oobe_font(12, QFont::Normal));
+        net_status_lbl_->setTextFormat(Qt::PlainText);
         net_status_lbl_->setWordWrap(true);
         bar->addWidget(rescan);
         bar->addWidget(net_status_lbl_, 1);
@@ -3313,143 +3322,58 @@ private:
         return (dlg.exec() == QDialog::Accepted) ? field->text() : QString();
     }
 
-    void connectWifiNetwork(const QString& ssid, bool secured) {
-        QString pwd;
-        if (secured) {
-            pwd = promptWifiPassphrase(ssid);
-            if (pwd.isEmpty()) return;
-        }
-        if (net_status_lbl_) net_status_lbl_->setText(QStringLiteral("Connecting to %1...").arg(ssid));
-        auto* proc = new QProcess(this);
-        proc->setProcessChannelMode(QProcess::MergedChannels);
-        QStringList args = {QStringLiteral("dev"), QStringLiteral("wifi"),
-                            QStringLiteral("connect"), ssid};
-        if (!pwd.isEmpty()) args << QStringLiteral("password") << pwd;
-        connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
-                this, [this, proc, ssid](int code, QProcess::ExitStatus st) {
-                    const QString out = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
-                    proc->deleteLater();
-                    if (st == QProcess::NormalExit && code == 0) {
-                        if (net_status_lbl_) net_status_lbl_->setText(QStringLiteral("Connected to %1.").arg(ssid));
-                        refreshNetwork();
-                    } else {
-                        const QString tail = out.section(QLatin1Char('\n'), -1).trimmed();
-                        if (net_status_lbl_) {
-                            net_status_lbl_->setText(tail.isEmpty()
-                                ? QStringLiteral("Failed to connect (exit %1).").arg(code)
-                                : tail);
-                        }
-                    }
-                });
-        proc->start(QStringLiteral("nmcli"), args);
+    void connectWifiNetwork(QString ssid, bool secured) {
+        const QString password = secured ? promptWifiPassphrase(ssid) : QString();
+        if (secured && password.isEmpty()) return;
+        net_message_ = tr("Connecting to %1…").arg(ssid);
+        net_status_lbl_->setText(net_message_);
+        finn::sys::FinnDesktopServices::instance().connectWifi(ssid, password);
     }
 
     void refreshNetwork() {
-        if (!net_prog_list_) return;
-        auto* lay = net_prog_list_->listLayout();
-        while (QLayoutItem* it = lay->takeAt(0)) { if (QWidget* w = it->widget()) w->deleteLater(); delete it; }
-
-        if (QStandardPaths::findExecutable(QStringLiteral("nmcli")).isEmpty()) {
-            auto* row = new OobeOptionRow(QStringLiteral("Offline installation ready"),
-                                          false, net_prog_list_->hostWidget());
-            row->setEnabled(false);
-            lay->addWidget(row);
-            lay->addStretch(1);
-            if (net_status_lbl_) net_status_lbl_->setText(QStringLiteral("NetworkManager is unavailable; offline install works without network."));
-            if (net_blur_ov_) { net_blur_ov_->setVisible(false); net_blur_ov_->invalidateCache(); }
-            return;
-        }
-
-        if (net_status_lbl_) net_status_lbl_->setText(QStringLiteral("Scanning networks..."));
-
-        bool wired_ok = false;
-        {
-            QProcess p;
-            p.start(QStringLiteral("nmcli"),
-                    {QStringLiteral("-t"), QStringLiteral("-f"), QStringLiteral("TYPE,STATE,CONNECTION"),
-                     QStringLiteral("dev"), QStringLiteral("status")});
-            if (p.waitForFinished(1500)) {
-                for (const QString& ln : QString::fromUtf8(p.readAllStandardOutput()).split(QLatin1Char('\n'))) {
-                    const QStringList cols = ln.split(QLatin1Char(':'));
-                    if (cols.size() >= 3 && cols[0] == QLatin1String("ethernet") &&
-                        cols[1] == QLatin1String("connected")) {
-                        wired_ok = true;
-                        break;
-                    }
-                }
-            }
-        }
-
-        auto* proc = new QProcess(this);
-        proc->setProcessChannelMode(QProcess::MergedChannels);
-        connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
-                this, [this, proc, wired_ok](int, QProcess::ExitStatus) {
-                    const QString raw = QString::fromUtf8(proc->readAllStandardOutput());
-                    proc->deleteLater();
-                    if (!net_prog_list_) return;
-                    auto* list_lay = net_prog_list_->listLayout();
-                    while (QLayoutItem* it = list_lay->takeAt(0)) { if (QWidget* w = it->widget()) w->deleteLater(); delete it; }
-
-                    int row_count = 0;
-                    QString active_ssid;
-                    if (wired_ok) {
-                        auto* eth = new OobeOptionRow(QStringLiteral("Ethernet"),
-                                                      true, net_prog_list_->hostWidget());
-                        list_lay->addWidget(eth);
-                        ++row_count;
-                    }
-
-                    QStringList seen;
-                    for (const QString& ln : raw.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
-                        const QStringList cols = ln.split(QLatin1Char(':'));
-                        if (cols.size() < 4) continue;
-                        const bool active = (cols[0] == QLatin1String("yes"));
-                        const QString ssid = cols[1].trimmed();
-                        const QString sec = cols[3].trimmed();
-                        if (ssid.isEmpty() || seen.contains(ssid)) continue;
-                        seen.append(ssid);
-                        if (active) active_ssid = ssid;
-                        const bool secured = finn::sys::nmcli_security_is_secured(sec.toStdString());
-                        auto* row = new OobeOptionRow(ssid, active, net_prog_list_->hostWidget());
-                        connect(row, &OobeOptionRow::clicked, this, [this, ssid, active, secured]() {
-                            if (!active) connectWifiNetwork(ssid, secured);
-                        });
-                        list_lay->addWidget(row);
-                        ++row_count;
-                    }
-
-                    if (row_count == 0) {
-                        auto* empty = new OobeOptionRow(QStringLiteral("No Wi-Fi networks found"),
-                                                        false, net_prog_list_->hostWidget());
-                        empty->setEnabled(false);
-                        list_lay->addWidget(empty);
-                        ++row_count;
-                    }
-                    list_lay->addStretch(1);
-
-                    if (net_link_) {
-                        if (!active_ssid.isEmpty()) net_link_->setLabelText(QStringLiteral("Wi-Fi: %1").arg(active_ssid));
-                        else if (wired_ok) net_link_->setLabelText(QStringLiteral("Network: Ethernet"));
-                        else                         net_link_->setLabelText(QStringLiteral("Network"));
-                    }
-                    if (net_status_lbl_) {
-                        net_status_lbl_->setText(
-                            !active_ssid.isEmpty() ? QStringLiteral("Connected to %1.").arg(active_ssid)
-                            : wired_ok ? QStringLiteral("Ethernet connected.")
-                            : QStringLiteral("Network is optional — FinnOS installs offline."));
-                    }
-                    if (net_blur_ov_) {
-                        net_blur_ov_->setVisible(row_count > 6);
-                        net_blur_ov_->invalidateCache();
-                    }
-                });
-        proc->start(QStringLiteral("nmcli"),
-                    {QStringLiteral("-t"), QStringLiteral("-f"),
-                     QStringLiteral("ACTIVE,SSID,SIGNAL,SECURITY"),
-                     QStringLiteral("dev"), QStringLiteral("wifi"),
-                     QStringLiteral("list"), QStringLiteral("--rescan"), QStringLiteral("auto")});
+        net_message_.clear();
+        net_status_lbl_->setText(tr("Scanning networks…"));
+        finn::sys::FinnDesktopServices::instance().refreshNetwork();
     }
 
+    void showNetwork() {
+        if (!net_prog_list_) return;
+        const auto& net = finn::sys::FinnDesktopServices::instance().network();
+        auto* lay = net_prog_list_->listLayout();
+        while (QLayoutItem* item = lay->takeAt(0)) {
+            if (QWidget* widget = item->widget()) widget->deleteLater();
+            delete item;
+        }
+        auto* host = net_prog_list_->hostWidget();
+        if (net.wired_connected) lay->addWidget(new OobeOptionRow(tr("Ethernet"), true, host));
+        QStringList seen;
+        for (const auto& wifi : net.networks) {
+            if (seen.contains(wifi.ssid)) continue;
+            seen.append(wifi.ssid);
+            auto* row = new OobeOptionRow(wifi.ssid, wifi.active, host);
+            connect(row, &OobeOptionRow::clicked, this, [this, wifi]() {
+                if (!wifi.active) connectWifiNetwork(wifi.ssid, wifi.secured);
+            });
+            lay->addWidget(row);
+        }
+        if (lay->count() == 0) {
+            auto* row = new OobeOptionRow(tr("No Wi-Fi networks found"), false, host);
+            row->setEnabled(false);
+            lay->addWidget(row);
+        }
+        net_blur_ov_->setVisible(lay->count() > 6);
+        net_blur_ov_->invalidateCache();
+        lay->addStretch(1);
+        if (net_link_) {
+            net_link_->setLabelText(!net.active_wifi_ssid.isEmpty() ? tr("Wi-Fi: %1").arg(net.active_wifi_ssid)
+                                    : net.wired_connected ? tr("Network: Ethernet") : tr("Network"));
+        }
+        net_status_lbl_->setText(!net.nm_running ? tr("NetworkManager is unavailable. Offline installation is available.")
+                                 : !net_message_.isEmpty() ? net_message_
+                                 : net.wired_connected ? tr("Ethernet connected.") : tr("Network is optional."));
+    }
+
+    QString net_message_;
     HostEnvironment host_env_;
     std::vector<DiskInfo> disks_;
     std::vector<DetectedOs> detected_oses_;

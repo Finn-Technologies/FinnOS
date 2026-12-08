@@ -8,18 +8,20 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 endif()
 
 set(CMAKE_AUTOMOC ON)
+find_package(Qt6 REQUIRED COMPONENTS DBus Network)
 
 add_executable(recovery-mode
     main.cpp
     finn_terminal_widget.hpp
     finn_terminal_widget.cpp
     ../../src/recovery/recovery_engine.cpp
+    ../../src/system/desktop_services.cpp
     ../../src/system/sys_files.cpp
 )
 target_include_directories(recovery-mode PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../../src
 )
-target_link_libraries(recovery-mode PRIVATE FinnSDK::FinnUI ${CMAKE_DL_LIBS})
+target_link_libraries(recovery-mode PRIVATE FinnSDK::FinnUI Qt6::DBus Qt6::Network ${CMAKE_DL_LIBS})
 if(UNIX AND NOT APPLE)
     target_link_libraries(recovery-mode PRIVATE util)
 endif()

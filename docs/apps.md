@@ -80,3 +80,7 @@ Store shows **Preparing** while setting up the Flatpak remote and **Installing**
 In Store, the **Back** button with a left chevron returns from an app detail page to the current catalogue view.
 
 See [docs/sdk/api-overview.md](sdk/api-overview.md) and [docs/sdk/publishing.md](sdk/publishing.md) for full API and packaging details.
+
+### Wi-Fi connection feedback
+
+Settings, setup and recovery show association results on the network page. Secured networks prompt for a passphrase. Discovery and association run asynchronously with 15-second and 30-second watchdogs. Setup and recovery also offer offline installation.

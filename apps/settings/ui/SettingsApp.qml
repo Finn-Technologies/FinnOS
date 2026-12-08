@@ -2057,7 +2057,7 @@ FinnApplicationWindow {
                                 }
 
                                 FinnToggle {
-                                    enabled: SettingsCtrl.wifiAvailable
+                                    enabled: SettingsCtrl.wifiAvailable && SettingsCtrl.networkManagerRunning
                                     checked: SettingsCtrl.wifiAvailable && SettingsCtrl.wifiEnabled
                                     onToggled: SettingsCtrl.toggleWifi()
                                     anchors.verticalCenter: parent.verticalCenter
@@ -2124,6 +2124,17 @@ FinnApplicationWindow {
                             }
                         }
                     }
+                }
+
+                Text {
+                    width: parent.width
+                    visible: text.length > 0
+                    text: SettingsCtrl.networkManagerRunning ? SettingsCtrl.wifiMessage
+                        : qsTranslate("FinnOS", "NetworkManager is unavailable")
+                    wrapMode: Text.Wrap
+                    color: FinnTheme.ink
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 13
                 }
 
                 // Inline password prompt for secured SSID

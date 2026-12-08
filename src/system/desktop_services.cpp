@@ -292,6 +292,8 @@ void FinnDesktopServices::refreshNetwork() {
             next.active_wifi_ssid.clear();
             if (code != 0) {
                 next.nm_running = false;
+                next.networks.clear();
+                next.wifi_enabled = false;
                 next.wifi_hardware = iface_wifi_hw;
                 next.wired_connected = iface_wired_connected;
                 next.wired_label = iface_wired_label;
@@ -334,7 +336,7 @@ void FinnDesktopServices::refreshNetwork() {
                     {QStringLiteral("-t"), QStringLiteral("-f"),
                      QStringLiteral("WIFI"), QStringLiteral("general")},
                     [this](int rcode, const QString& rout) {
-                        if (rcode == 0) {
+                        if (rcode == 0 && network_.nm_running) {
                             network_.wifi_enabled =
                                 rout.trimmed().compare(QStringLiteral("enabled"),
                                                        Qt::CaseInsensitive) == 0;
@@ -347,9 +349,9 @@ void FinnDesktopServices::refreshNetwork() {
                      QStringLiteral("IN-USE,SSID,SIGNAL,SECURITY"),
                      QStringLiteral("dev"), QStringLiteral("wifi"),
                      QStringLiteral("list"), QStringLiteral("--rescan"),
-                     QStringLiteral("no")},
+                     QStringLiteral("auto")},
                     [this](int wcode, const QString& wout) {
-                        if (wcode != 0) return;
+                        if (wcode != 0 || !network_.nm_running) return;
                         QVector<WifiNetwork> list;
                         for (const QString& line :
                              wout.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {

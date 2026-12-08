@@ -57,6 +57,8 @@ class SettingsController : public QObject {
 
     Q_PROPERTY(bool wifiAvailable READ wifiAvailable NOTIFY hardwareChanged)
     Q_PROPERTY(bool wifiEnabled READ wifiEnabled NOTIFY hardwareChanged)
+    Q_PROPERTY(bool networkManagerRunning READ networkManagerRunning NOTIFY hardwareChanged)
+    Q_PROPERTY(QString wifiMessage READ wifiMessage NOTIFY hardwareChanged)
     Q_PROPERTY(bool wifiConnected READ wifiConnected NOTIFY hardwareChanged)
     Q_PROPERTY(QString wifiSsid READ wifiSsid NOTIFY hardwareChanged)
     Q_PROPERTY(QVariantList wifiNetworks READ wifiNetworks NOTIFY hardwareChanged)
@@ -177,6 +179,8 @@ public:
     QString dnsSummary() const;
     QVariantList networkInterfaces() const;
 
+    bool networkManagerRunning() const { return services_.network().nm_running; }
+    QString wifiMessage() const { return wifi_message_; }
     bool wifiAvailable() const { return services_.network().wifi_hardware; }
     bool wifiEnabled() const { return services_.network().wifi_enabled; }
     bool wifiConnected() const { return wifiEnabled() && !services_.network().active_wifi_ssid.isEmpty(); }
@@ -353,6 +357,7 @@ private:
     QProcess display_process_;
     QFileSystemWatcher wallpaper_watcher_;
 
+    QString wifi_message_;
     QString device_name_;
     QString os_name_;
     QString os_version_;
