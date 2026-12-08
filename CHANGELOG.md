@@ -15,6 +15,7 @@ and the changes to it are worth reading.
 - The desktop right-click menu stays beside the pointer when the shell and display use different coordinate scales.
 - **Install File** in Store, and the file pickers in Flourish, open a dialog. The app aborted instead, because its QML harness could not create widgets.
 - Touchpads added after startup can move the pointer, click and scroll. Tap and physical clicks send one button press each, and two-finger scrolling uses the distance reported for that gesture.
+- An app that crashes or is killed no longer takes the desktop down with it. `finn-comp` read the closed app's surface while moving keyboard focus and crashed, closing every other app.
 
 ## 0.0.2 (2026-12-07)
 

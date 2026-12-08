@@ -52,6 +52,7 @@ On a running Linux VM (`vm/deploy.sh`):
 - Drag a pinned Dock app across several slots and back. Its neighbours should make room as it moves, and its new position should be saved on release. Drag out of the Dock vertically and release to cancel. Repeat with Reduced Motion and confirm a click still launches or focuses the app.
 
 - Test a touchpad present at compositor startup and one attached afterward. Move the pointer, tap once, physically click once and scroll vertically with two fingers. A Wayland input trace should contain one press and release for each click, with vertical scroll events and no horizontal motion during the vertical gesture.
+- Open two apps with editable fields. Close the focused app, focus the surviving window and type into it. The compositor should stay active and deliver the keystrokes to that window.
 
 ## Honest testing gaps
 

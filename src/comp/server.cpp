@@ -59,6 +59,8 @@
 #include <fcntl.h>
 #include <grp.h>
 #include <limits>
+#include <map>
+#include <set>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -90,6 +92,78 @@ namespace {
 std::uint64_t monotonic_now_ms() {
     return static_cast<std::uint64_t>(QDateTime::currentMSecsSinceEpoch());
 }
+
+#ifdef FINN_HAVE_WAYLAND_SERVER
+// While libwayland destroys a client, its resource table still lists the
+// resources already freed, so nothing of a closing client may be looked up.
+std::set<const wl_client*> closing_clients;
+
+struct ClientWatch {
+    wl_listener closing;
+    wl_listener closed;
+};
+
+void on_client_closing(wl_listener*, void* data) {
+    closing_clients.insert(static_cast<wl_client*>(data));
+}
+
+void on_client_closed(wl_listener* listener, void* data) {
+    closing_clients.erase(static_cast<wl_client*>(data));
+    ClientWatch* watch = wl_container_of(listener, watch, closed);
+    delete watch;
+}
+
+void watch_client(wl_client* client) {
+    if (!client || wl_client_get_destroy_listener(client, on_client_closing)) return;
+    auto* watch = new ClientWatch{};
+    watch->closing.notify = on_client_closing;
+    watch->closed.notify = on_client_closed;
+    wl_client_add_destroy_listener(client, &watch->closing);
+    wl_client_add_destroy_late_listener(client, &watch->closed);
+}
+
+// Focus changes can still name a surface after its client has gone, and by then
+// the QWaylandSurface may itself be freed. Liveness is therefore recorded here,
+// from libwayland, and the pointer is only ever used as a key.
+std::map<const QWaylandSurface*, wl_resource*> surface_resources;
+
+struct SurfaceWatch {
+    wl_listener destroyed;
+    const QWaylandSurface* surface;
+};
+
+void on_surface_destroyed(wl_listener* listener, void*) {
+    SurfaceWatch* watch = wl_container_of(listener, watch, destroyed);
+    surface_resources.erase(watch->surface);
+    wl_list_remove(&watch->destroyed.link);
+    delete watch;
+}
+
+void watch_surface(QWaylandSurface* surface) {
+    wl_resource* resource = surface ? surface->resource() : nullptr;
+    if (!resource) return;
+    watch_client(wl_resource_get_client(resource));
+    auto* watch = new SurfaceWatch{};
+    watch->destroyed.notify = on_surface_destroyed;
+    watch->surface = surface;
+    wl_resource_add_destroy_listener(resource, &watch->destroyed);
+    surface_resources[surface] = resource;
+}
+
+wl_resource* live_resource(const QWaylandSurface* surface) {
+    const auto found = surface_resources.find(surface);
+    if (found == surface_resources.end() ||
+        closing_clients.count(wl_resource_get_client(found->second))) {
+        return nullptr;
+    }
+    return found->second;
+}
+
+wl_client* live_client(const QWaylandSurface* surface) {
+    wl_resource* resource = live_resource(surface);
+    return resource ? wl_resource_get_client(resource) : nullptr;
+}
+#endif
 
 }  // namespace
 
@@ -394,6 +468,10 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
         qputenv("XDG_RUNTIME_DIR", sock_info.absolutePath().toUtf8());
 
         wayland_compositor_ = new QWaylandQuickCompositor(this);
+#ifdef FINN_HAVE_WAYLAND_SERVER
+        connect(wayland_compositor_, &QWaylandCompositor::surfaceCreated, this,
+                [](QWaylandSurface* surface) { watch_surface(surface); });
+#endif
         wayland_compositor_->setSocketName(sock_info.fileName().toUtf8());
         wayland_compositor_->setRetainedSelectionEnabled(true);
 #ifdef FINN_HAVE_FRACTIONAL_SCALE
@@ -886,17 +964,17 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                             if (!kbds.empty()) kbds.pop_back();
                             return kbds;
                         };
-                        if (oldFocus && oldFocus->resource()) {
-                            auto sibs = collect_sibling_kbds(wl_resource_get_client(oldFocus->resource()));
+                        if (auto* old_resource = live_resource(oldFocus)) {
+                            auto sibs = collect_sibling_kbds(wl_resource_get_client(old_resource));
                             if (!sibs.empty()) {
                                 const std::uint32_t serial = wayland_compositor_->nextSerial();
                                 for (wl_resource* kbd : sibs) {
-                                    wl_keyboard_send_leave(kbd, serial, oldFocus->resource());
+                                    wl_keyboard_send_leave(kbd, serial, old_resource);
                                 }
                             }
                         }
-                        if (newFocus && newFocus->resource()) {
-                            auto sibs = collect_sibling_kbds(wl_resource_get_client(newFocus->resource()));
+                        if (auto* new_resource = live_resource(newFocus)) {
+                            auto sibs = collect_sibling_kbds(wl_resource_get_client(new_resource));
                             if (!sibs.empty()) {
                                 const std::uint32_t serial = wayland_compositor_->nextSerial();
                                 wl_array empty_keys;
@@ -909,15 +987,22 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                                 if (qmods & Qt::MetaModifier) depressed |= (1u << 6);
                                 for (wl_resource* kbd : sibs) {
                                     wl_keyboard_send_modifiers(kbd, serial, depressed, 0, 0, 0);
-                                    wl_keyboard_send_enter(kbd, serial, newFocus->resource(), &empty_keys);
+                                    wl_keyboard_send_enter(kbd, serial, new_resource, &empty_keys);
                                 }
                                 wl_array_release(&empty_keys);
                             }
                         }
+                        auto client_for = live_client;
 #else
                         Q_UNUSED(oldFocus);
+                        // Builds without the optional protocol extensions can check
+                        // the Qt compositor's list before consulting a surface.
+                        auto client_for = [this](QWaylandSurface* surface) -> QWaylandClient* {
+                            return wayland_compositor_->surfaces().contains(surface) ? surface->client() : nullptr;
+                        };
 #endif
-                        if (!newFocus) return;
+                        auto* focus_client = client_for(newFocus);
+                        if (!focus_client) return;
                         for (auto it = toplevel_map_.constBegin(); it != toplevel_map_.constEnd(); ++it) {
                             if (it.value() && it.value()->xdgSurface() &&
                                 it.value()->xdgSurface()->surface() == newFocus) {
@@ -929,7 +1014,7 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                         QWaylandSurface* redirect = nullptr;
                         if (auto* focused_top = toplevel_map_.value(workspace_.focused_window_id(), nullptr)) {
                             if (focused_top->xdgSurface() && focused_top->xdgSurface()->surface() &&
-                                focused_top->xdgSurface()->surface()->client() == newFocus->client()) {
+                                client_for(focused_top->xdgSurface()->surface()) == focus_client) {
                                 redirect = focused_top->xdgSurface()->surface();
                             }
                         }
@@ -937,7 +1022,7 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                             for (auto it = toplevel_map_.constBegin(); it != toplevel_map_.constEnd(); ++it) {
                                 if (it.value() && it.value()->xdgSurface() &&
                                     it.value()->xdgSurface()->surface() &&
-                                    it.value()->xdgSurface()->surface()->client() == newFocus->client()) {
+                                    client_for(it.value()->xdgSurface()->surface()) == focus_client) {
                                     redirect = it.value()->xdgSurface()->surface();
                                     break;
                                 }
@@ -2040,23 +2125,28 @@ void CompositorServer::forwardClientPinch(int phase, int fingers,
     }
 
 #ifdef FINN_HAVE_POINTER_GESTURES
-    if (pointer_gestures_ && target_surf->resource() &&
-        pointer_gestures_->hasPinchListener(target_surf->resource())) {
+    if (pointer_gestures_ && live_resource(target_surf) &&
+        pointer_gestures_->hasPinchListener(live_resource(target_surf))) {
         const std::uint32_t now_ms = wayland_compositor_->currentTimeMsecs();
         if (phase == 0) {
             pointer_gestures_->sendPinchBegin(
-                target_surf->resource(), wayland_compositor_->nextSerial(),
+                live_resource(target_surf), wayland_compositor_->nextSerial(),
                 now_ms, static_cast<std::uint32_t>(fingers));
         } else if (phase == 1) {
             pointer_gestures_->sendPinchUpdate(
-                target_surf->resource(), now_ms, dx, dy, scale, rotation);
+                live_resource(target_surf), now_ms, dx, dy, scale, rotation);
         } else {
             pointer_gestures_->sendPinchEnd(
-                target_surf->resource(), wayland_compositor_->nextSerial(),
+                live_resource(target_surf), wayland_compositor_->nextSerial(),
                 now_ms, cancelled);
         }
         return;
     }
+#else
+    Q_UNUSED(dx);
+    Q_UNUSED(dy);
+    Q_UNUSED(rotation);
+    Q_UNUSED(cancelled);
 #endif
 
     // Fallback for clients that do not bind zwp_pointer_gestures_v1: convert
@@ -2256,7 +2346,7 @@ bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
                         // Mirror key/modifier events to any sibling wl_keyboard
                         // resources for clients that bind wl_seat multiple times
                         // (Qt6 QWaylandKeyboard only delivers to one resource).
-                        if (wl_resource* surf_res = seat->keyboardFocus()->resource()) {
+                        if (wl_resource* surf_res = live_resource(seat->keyboardFocus())) {
                             wl_client* client = wl_resource_get_client(surf_res);
                             std::vector<wl_resource*> kbds;
                             if (client) {
