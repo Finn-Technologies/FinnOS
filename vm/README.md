@@ -10,6 +10,8 @@ vm/shot.sh out.png        # capture the VM desktop
 
 `deploy.sh` streams the tree over SSH as a tar archive, installs build dependencies, builds in `~/finnos`, runs `sudo make install`, stages `/etc/sudoers.d/finn-oobe`, installs the systemd units, enables linger for `finn`, and restarts `finn-comp`/`finn-session`/`finn-shell`.
 
+Runtime installation copies the udev rules from `base/airootfs/etc/udev/rules.d/`. Deployment reloads the rules and re-triggers input and backlight devices before restarting the session. The offline installer copies the same rules into the target root for its first boot.
+
 ## On an Apple Silicon Mac (`aarch64`)
 
 ```sh

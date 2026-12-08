@@ -7,12 +7,38 @@ import struct
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 class BaseImageTest(unittest.TestCase):
+
+    def test_runtime_installers_ship_all_udev_rules(self):
+        root = Path(ROOT)
+        rules = root / "base/airootfs/etc/udev/rules.d"
+        expected = {rule.name: rule.read_bytes() for rule in rules.iterdir() if rule.is_file()}
+        self.assertTrue(expected)
+        with tempfile.TemporaryDirectory() as stage:
+            subprocess.run(["make", "-s", "install-udev-rules", "DESTDIR=" + stage],
+                           cwd=root, check=True)
+            installed = Path(stage) / "etc/udev/rules.d"
+            self.assertEqual({f.name: f.read_bytes() for f in installed.iterdir()}, expected)
+
+        # Package and VM deployment both install through the top-level Makefile.
+        self.assertRegex((root / "Makefile").read_text(), r"(?m)^install:.*\binstall-udev-rules\b")
+        for script, command in (("scripts/build-runtime-pkg.sh", "make install DESTDIR="),
+                                ("vm/deploy.sh", "$SUDO make install"),
+                                ("base/setup.sh", 'make -C "$ROOT" install-udev-rules')):
+            with self.subTest(script=script):
+                self.assertIn(command, (root / script).read_text())
+        # The installer can also fetch individual files when it has no source tree.
+        chroot = (root / "vm/finn-chroot.sh").read_text()
+        for name in expected:
+            with self.subTest(chroot_rule=name):
+                self.assertIn("get /etc/udev/rules.d/" + name +
+                              " base/airootfs/etc/udev/rules.d/" + name, chroot)
 
     def test_x86_64_release_manifest_includes_flatpak(self):
         manifest = os.path.join(ROOT, "base", "packages.x86_64")

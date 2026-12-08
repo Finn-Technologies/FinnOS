@@ -275,6 +275,12 @@ if [ "$REPAIR_ONLY" != 1 ]; then
     systemctl enable plymouth-start.service 2>/dev/null ||
         echo "WARN: plymouth-start.service is not available"
 
+    step "device rules"
+    mkdir -p /etc/udev/rules.d
+    get /etc/udev/rules.d/60-finn-io.rules base/airootfs/etc/udev/rules.d/60-finn-io.rules
+    get /etc/udev/rules.d/90-finn-backlight.rules base/airootfs/etc/udev/rules.d/90-finn-backlight.rules
+    get /etc/udev/rules.d/99-finn-touchpad.rules base/airootfs/etc/udev/rules.d/99-finn-touchpad.rules
+
     step "the system units"
     get /etc/systemd/system/finn-comp.service base/finn-comp.service
     get /etc/systemd/system/finn-session.service base/finn-session.service

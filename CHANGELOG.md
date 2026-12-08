@@ -3,6 +3,10 @@
 The shape of this file is the shape of the project: the system is small,
 and the changes to it are worth reading.
 
+## Unreleased
+
+- Runtime package updates, VM deployments and offline installations now install the touchpad, backlight and storage udev rules together.
+
 ## 0.0.2 (2026-12-07)
 
 ### Added

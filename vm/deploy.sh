@@ -171,9 +171,9 @@ rsh "$HOST" "cd $REMOTE && \
              $SUDO install -Dm644 base/finn-growfs.service /etc/systemd/system/finn-growfs.service && \
              $SUDO install -Dm644 base/finn-tmpfiles.conf /usr/lib/tmpfiles.d/finn.conf && \
              $SUDO install -Dm644 base/airootfs/etc/polkit-1/rules.d/50-finn-power.rules /etc/polkit-1/rules.d/50-finn-power.rules && \
-             $SUDO install -Dm644 base/airootfs/etc/udev/rules.d/90-finn-backlight.rules /etc/udev/rules.d/90-finn-backlight.rules && \
-             $SUDO udevadm control --reload-rules 2>/dev/null || true && \
-             $SUDO udevadm trigger --subsystem-match=backlight 2>/dev/null || true && \
+             $SUDO udevadm control --reload-rules && \
+             $SUDO udevadm trigger --action=add --subsystem-match=backlight && \
+             $SUDO udevadm trigger --subsystem-match=input && \
              if [ -e /dev/fb0 ] && $SUDO grep -q 'virgl.*: no' /sys/kernel/debug/dri/0/virtio-gpu-features 2>/dev/null; then \
                  $SUDO install -d -m755 /etc/finn /etc/systemd/system/finn-comp.service.d && \
                  $SUDO rm -f /etc/systemd/system/finn-comp.service.d/10-qemu-fb.conf && \

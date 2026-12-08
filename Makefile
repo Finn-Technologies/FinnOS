@@ -6,7 +6,7 @@ VM        ?= finn@10.211.55.6
 CMAKE_FLAGS ?= -DCMAKE_BUILD_TYPE=Release -DQT_NO_PRIVATE_MODULE_WARNING=ON
 
 .PHONY: all configure ui qtplugin compositor session boot darwin ohos android shell apps tools \
-        test test-unit bench check lint install clean deploy help
+        test test-unit bench check lint install install-udev-rules clean deploy help
 
 all: session configure
 	cmake --build $(BUILD_DIR)
@@ -76,7 +76,11 @@ lint:
 	@scripts/lint.sh
 	@./tools/check-branding.sh
 
-install: all
+install-udev-rules:
+	install -d -m755 "$(DESTDIR)/etc/udev/rules.d"
+	install -m644 base/airootfs/etc/udev/rules.d/*.rules "$(DESTDIR)/etc/udev/rules.d/"
+
+install: all install-udev-rules
 	$(MAKE) -C src/session install PREFIX=$(PREFIX) DESTDIR=$(DESTDIR)
 	DESTDIR=$(DESTDIR) cmake --install $(BUILD_DIR) --prefix $(PREFIX)
 	install -d $(DESTDIR)/usr/share/finn
