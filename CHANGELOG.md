@@ -14,6 +14,7 @@ and the changes to it are worth reading.
 - Rows in the Store's downloads panel stay in place while a download runs. The panel rebuilt every row on each progress update, which made the progress bar jump and the Cancel button flicker.
 - The desktop right-click menu stays beside the pointer when the shell and display use different coordinate scales.
 - **Install File** in Store, and the file pickers in Flourish, open a dialog. The app aborted instead, because its QML harness could not create widgets.
+- Touchpads added after startup can move the pointer, click and scroll. Tap and physical clicks send one button press each, and two-finger scrolling uses the distance reported for that gesture.
 
 ## 0.0.2 (2026-12-07)
 

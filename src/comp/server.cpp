@@ -2752,14 +2752,26 @@ void CompositorServer::startLibinputGestures() {
     struct libinput* pli = libinput_path_create_context(&kIface, nullptr);
     if (pli) {
         libinput_path_ctx_ = pli;
-        // NOTE: libinput_get_fd() on a fresh path context can still be -1
-        // (no epoll fd until the first device is added), so the notifier
-        // is created lazily by scanTouchpadDevices() after devices exist.
+        // Subscribe before enumerating so a newly attached pad cannot fall
+        // between the initial scan and the first processed udev event.
+        auto* monitor = udev_monitor_new_from_netlink(udev, "udev");
+        if (monitor &&
+            udev_monitor_filter_add_match_subsystem_devtype(monitor, "input", nullptr) >= 0 &&
+            udev_monitor_enable_receiving(monitor) >= 0) {
+            udev_monitor_ = monitor;
+            udev_monitor_notifier_ = new QSocketNotifier(
+                udev_monitor_get_fd(monitor), QSocketNotifier::Read, this);
+            connect(udev_monitor_notifier_, &QSocketNotifier::activated, this, [this, monitor]() {
+                while (auto* device = udev_monitor_receive_device(monitor)) {
+                    udev_device_unref(device);
+                }
+                scanTouchpadDevices();
+            });
+        } else {
+            if (monitor) udev_monitor_unref(monitor);
+            qWarning("finn-comp: touchpad hotplug monitoring unavailable");
+        }
         scanTouchpadDevices();
-        input_sys_watcher_ = new QFileSystemWatcher(this);
-        input_sys_watcher_->addPath(QStringLiteral("/sys/class/input"));
-        connect(input_sys_watcher_, &QFileSystemWatcher::directoryChanged, this,
-                [this](const QString&) { scanTouchpadDevices(); });
     }
 #endif
 }
@@ -2775,7 +2787,6 @@ void CompositorServer::scanTouchpadDevices() {
     const QFileInfoList entries = QDir(QStringLiteral("/sys/class/input"))
         .entryInfoList(QStringList{QStringLiteral("event*")},
                        QDir::AllEntries | QDir::NoDotAndDotDot);
-    bool added_any = false;
     for (const QFileInfo& info : entries) {
         if (!info.isDir()) continue;
         struct udev_device* dev =
@@ -2800,16 +2811,11 @@ void CompositorServer::scanTouchpadDevices() {
         if (!is_pad || libinput_path_devices_.contains(path)) continue;
         if (libinput_path_add_device(li, path.toUtf8().constData())) {
             libinput_path_devices_.insert(path);
-            added_any = true;
         } else {
             qWarning("finn-comp touchpad scan: failed to claim %s",
                      qPrintable(path));
         }
     }
-    // Path-context devices stay suspended until resumed; without this,
-    // libinput processes the initial queue (device-added, gesture state)
-    // but never emits pointer motion/buttons for the pad.
-    if (added_any) libinput_resume(li);
     // Create the dispatch notifier once libinput has an epoll fd (it may
     // not exist until the first device was added above).
     if (!libinput_path_notifier_) {
@@ -2836,9 +2842,14 @@ void CompositorServer::stopLibinputGestures() {
         libinput_path_notifier_->deleteLater();
         libinput_path_notifier_ = nullptr;
     }
-    if (input_sys_watcher_) {
-        delete input_sys_watcher_;
-        input_sys_watcher_ = nullptr;
+    if (udev_monitor_notifier_) {
+        udev_monitor_notifier_->setEnabled(false);
+        udev_monitor_notifier_->deleteLater();
+        udev_monitor_notifier_ = nullptr;
+    }
+    if (udev_monitor_) {
+        udev_monitor_unref(static_cast<struct udev_monitor*>(udev_monitor_));
+        udev_monitor_ = nullptr;
     }
     if (libinput_path_ctx_) {
         libinput_unref(static_cast<struct libinput*>(libinput_path_ctx_));
@@ -2930,7 +2941,6 @@ void CompositorServer::handleLibinputEvents() {
         } else if (type == LIBINPUT_EVENT_POINTER_MOTION ||
                    type == LIBINPUT_EVENT_POINTER_MOTION_ABSOLUTE ||
                    type == LIBINPUT_EVENT_POINTER_BUTTON ||
-                   type == LIBINPUT_EVENT_POINTER_AXIS ||
                    type == LIBINPUT_EVENT_POINTER_SCROLL_WHEEL ||
                    type == LIBINPUT_EVENT_POINTER_SCROLL_FINGER ||
                    type == LIBINPUT_EVENT_POINTER_SCROLL_CONTINUOUS) {
@@ -3005,40 +3015,21 @@ void CompositorServer::handleLibinputEvents() {
                     }
                 } else {
                     auto* p = libinput_event_get_pointer_event(ev);
-                    // Wheel detents arrive as discrete clicks; two-finger
-                    // touchpad scroll arrives as millimetres of travel
-                    // (~one scroll line per millimetre).
-                    const bool is_wheel =
-                        libinput_event_pointer_get_axis_source(p) ==
-                        LIBINPUT_POINTER_AXIS_SOURCE_WHEEL;
-                    // Two-finger scroll arrives as smooth sub-mm deltas
-                    // (often <0.5mm per event); rounding each event on its
-                    // own discards nearly all of it, so Linux clients see
-                    // no scrolling at all. Accumulate fractional travel
-                    // per axis and emit whole wheel detents (~1 per mm),
-                    // carrying the remainder to the next event.
-                    int steps_y = 0;
-                    int steps_x = 0;
-                    if (is_wheel) {
-                        steps_y = libinput_event_pointer_get_axis_value_discrete(
-                            p, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL);
-                        steps_x = libinput_event_pointer_get_axis_value_discrete(
-                            p, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL);
-                    } else {
-                        scroll_accum_y_ += libinput_event_pointer_get_axis_value(
-                            p, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL);
-                        scroll_accum_x_ += libinput_event_pointer_get_axis_value(
-                            p, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL);
-                        steps_y = static_cast<int>(scroll_accum_y_);
-                        steps_x = static_cast<int>(scroll_accum_x_);
-                        scroll_accum_y_ -= steps_y;
-                        scroll_accum_x_ -= steps_x;
-                    }
-                    if (steps_x != 0 || steps_y != 0) {
-                        // libinput reports positive vertical axis values for
-                        // scroll-down, while Qt QWheelEvent angleDelta().y()
-                        // is negative for scroll-down and positive for up.
-                        const QPoint angle_delta(-steps_x * 120, -steps_y * 120);
+                    // Asking for an axis the event does not carry is a
+                    // libinput client bug, so check before reading.
+                    const auto angle = [p, type](enum libinput_pointer_axis axis,
+                                                 FingerScroll& finger) {
+                        if (!libinput_event_pointer_has_axis(p, axis)) return 0;
+                        if (type == LIBINPUT_EVENT_POINTER_SCROLL_WHEEL) {
+                            return -static_cast<int>(std::lround(
+                                libinput_event_pointer_get_scroll_value_v120(p, axis)));
+                        }
+                        return finger.take(libinput_event_pointer_get_scroll_value(p, axis));
+                    };
+                    const QPoint angle_delta(
+                        angle(LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL, finger_scroll_x_),
+                        angle(LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL, finger_scroll_y_));
+                    if (!angle_delta.isNull()) {
                         const QPointF global = output_window_->position() + at;
 #ifdef FINN_HAVE_GUI_PRIVATE
 #if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
