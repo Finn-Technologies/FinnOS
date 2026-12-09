@@ -1248,16 +1248,23 @@ int cmd_passwd(const std::vector<std::string>& args) {
     const int gate = gate_mutation(list, false);
     if (gate != kOk) return gate;
 
-    const Account* target = nullptr;
+    // Consume the secret before any target check can refuse, so a rejected
+    // reset never leaves the plaintext password on disk.
     std::string error;
-    if (!find_human_target(list, username, target, error)) {
+    const auto password = take_password_file(password_file, error);
+    if (!password) {
         std::cerr << "finn-accounts: " << error << '\n';
         return kFailure;
     }
 
-    const auto password = take_password_file(password_file, error);
-    if (!password) {
+    const Account* target = nullptr;
+    if (!find_human_target(list, username, target, error)) {
         std::cerr << "finn-accounts: " << error << '\n';
+        return kFailure;
+    }
+    if (!finn::sys::may_reset_password(list, username, caller_sudo_user())) {
+        std::cerr << "finn-accounts: refusing to reset the primary account's password "
+                     "from another login\n";
         return kFailure;
     }
     if (!valid_password(*password, error)) {

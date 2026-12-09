@@ -98,6 +98,13 @@ std::string canonical_wheel_sudoers();
 std::string generate_password(std::mt19937_64&, std::size_t length = 20);
 std::vector<AccountRow> parse_account_rows(std::string_view text);
 bool is_admin_caller(uid_t euid, std::string_view sudo_user, const AccountList&);
+// A caller may always reset an ordinary account's password, including their
+// own. The primary account is the break-glass identity, so only a session
+// running as that account may reset it from another login. Unknown targets are
+// refused. This is deliberately not the current/primary guard used for
+// demote/disable/delete: self-service password change must keep working.
+bool may_reset_password(const AccountList&, std::string_view target,
+                        std::string_view sudo_user);
 
 // Command construction for the root helper. Each function returns the argv of
 // exactly one process so the caller can fork/execvp it without a shell, and so

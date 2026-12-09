@@ -432,6 +432,22 @@ bool is_admin_caller(uid_t euid, std::string_view sudo_user, const AccountList& 
     return false;
 }
 
+bool may_reset_password(const AccountList& list, std::string_view target,
+                        std::string_view sudo_user) {
+    const Account* account = nullptr;
+    for (const Account& candidate : list.accounts) {
+        if (std::string_view(candidate.username) == target) {
+            account = &candidate;
+            break;
+        }
+    }
+    if (account == nullptr) return false;
+    if (!account->is_primary) return true;
+    // The invoking account may change its own password; nobody else may
+    // overwrite the break-glass account's password from a different login.
+    return !sudo_user.empty() && sudo_user == target;
+}
+
 std::string canonical_wheel_sudoers() { return "%wheel ALL=(ALL:ALL) ALL\n"; }
 
 std::string generate_password(std::mt19937_64& rng, std::size_t length) {

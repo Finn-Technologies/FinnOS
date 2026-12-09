@@ -533,6 +533,25 @@ bool test_delete_argv_keeps_home_by_default() {
     return true;
 }
 
+bool test_password_reset_policy() {
+    auto list =
+        fixture_accounts({{"oskar", true, true}, {"bob", false, true}, {"anna", false, true}});
+    list.accounts[0].is_primary = true;
+    // Another login may not reset the break-glass account's password.
+    CHECK(!finn::sys::may_reset_password(list, "oskar", "bob"));
+    CHECK(!finn::sys::may_reset_password(list, "oskar", ""));
+    // Self-service password change keeps working for the primary user.
+    CHECK(finn::sys::may_reset_password(list, "oskar", "oskar"));
+    // An ordinary account may be reset by any caller, including root direct.
+    CHECK(finn::sys::may_reset_password(list, "bob", "oskar"));
+    CHECK(finn::sys::may_reset_password(list, "bob", ""));
+    CHECK(finn::sys::may_reset_password(list, "anna", "bob"));
+    // Unknown and system identities are refused.
+    CHECK(!finn::sys::may_reset_password(list, "nobody", "oskar"));
+    CHECK(!finn::sys::may_reset_password(list, "root", "oskar"));
+    return true;
+}
+
 bool test_admin_caller() {
     auto list = fixture_accounts({{"oskar", true, true}, {"bob", false, true}});
     CHECK(finn::sys::is_admin_caller(0, "", list));
@@ -575,6 +594,7 @@ int main() {
     if (!test_usermod_role_argv_replaces_groups()) return 1;
     if (!test_set_enabled_argv()) return 1;
     if (!test_delete_argv_keeps_home_by_default()) return 1;
+    if (!test_password_reset_policy()) return 1;
     if (!test_admin_caller()) return 1;
     std::puts("accounts: all tests passed");
     return 0;
