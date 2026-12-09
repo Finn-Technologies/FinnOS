@@ -30,12 +30,12 @@
 #include <QStandardPaths>
 #include <QStorageInfo>
 #include <QSysInfo>
+#include <QTemporaryFile>
 #include <QThread>
 #include <QTimer>
 #include <QUrl>
 #include <algorithm>
 #include <cmath>
-#include <grp.h>
 #include <pwd.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -89,18 +89,15 @@ SettingsController::SettingsController(QObject* parent)
     setupWallpaperWatchers();
     probeCompatRuntimes();
     loadPersistedSettings();
-    probeSystemUsers();
 
-    // Check once whether passwordless sudo is available so the Users UI knows
-    // whether to prompt for an administrator password.
-    if (::geteuid() == 0) {
-        sudo_password_required_ = false;
-    } else {
-        const QString sudo_bin = QStandardPaths::findExecutable(QStringLiteral("sudo"));
-        if (!sudo_bin.isEmpty()) {
-            sudo_password_required_ = (QProcess::execute(sudo_bin, {QStringLiteral("-n"), QStringLiteral("true")}) != 0);
-        }
-    }
+    // login.defs is advisory, as in list_accounts: an unreadable file leaves
+    // the compiled policy in force rather than failing the whole page.
+    std::string policy_error;
+    finn::sys::load_login_defs(account_paths_.login_defs, account_policy_, &policy_error);
+
+    // Fill the list and check once whether passwordless sudo is available, so
+    // the Users UI knows whether to prompt for an administrator password.
+    refreshUsers();
 
     connect(&services_, &finn::sys::FinnDesktopServices::stateUpdated,
             this, &SettingsController::hardwareChanged);
@@ -1894,268 +1891,523 @@ QString readUserAvatarColor(const QString& homeDir, bool isCurrent) {
     return QStringLiteral("blue");
 }
 
+QString csvField(const QString& value) {
+    QString escaped = value;
+    escaped.replace(QLatin1Char('"'), QStringLiteral("\"\""));
+    return QStringLiteral("\"") + escaped + QStringLiteral("\"");
+}
+
+QString lastLine(const QString& text) {
+    QString last;
+    for (const QString& line : text.split(QLatin1Char('\n'))) {
+        const QString trimmed = line.trimmed();
+        if (!trimmed.isEmpty()) last = trimmed;
+    }
+    return last;
+}
+
+// The helper prefixes its own diagnostics; the toast is for a person, so the
+// program name is dropped and the explanation kept.
+QString helperErrorMessage(const QByteArray& out, const QByteArray& err) {
+    QString message = lastLine(QString::fromUtf8(err));
+    if (message.isEmpty()) message = lastLine(QString::fromUtf8(out));
+    const QString prefix = QStringLiteral("finn-accounts: ");
+    if (message.startsWith(prefix)) message.remove(0, prefix.size());
+    return message;
+}
+
+struct HelperResults {
+    QVariantList rows;
+    QString csv;
+};
+
+// The helper prints one header line and one row per account:
+// username, password, ok (1/0), error. The saved file keeps exactly those
+// columns — the helper's own report — quoted so a comma or a quote in a name
+// or an error cannot split a record.
+HelperResults parseHelperResults(const QByteArray& out) {
+    HelperResults parsed;
+    QString csv = QStringLiteral("username,password,ok,error\n");
+    int username_col = -1;
+    int password_col = -1;
+    int ok_col = -1;
+    int error_col = -1;
+    for (const QString& raw : QString::fromUtf8(out).split(QLatin1Char('\n'))) {
+        if (raw.isEmpty()) continue;
+        const QStringList fields = raw.split(QLatin1Char('\t'));
+        if (username_col < 0) {
+            const int username = fields.indexOf(QStringLiteral("username"));
+            const int password = fields.indexOf(QStringLiteral("password"));
+            const int ok = fields.indexOf(QStringLiteral("ok"));
+            if (username >= 0 && password >= 0 && ok >= 0) {
+                username_col = username;
+                password_col = password;
+                ok_col = ok;
+                error_col = fields.indexOf(QStringLiteral("error"));
+            }
+            continue;
+        }
+        if (fields.size() <= ok_col) continue;
+        const QString username = fields.value(username_col);
+        const QString password = fields.value(password_col);
+        const QString ok_text = fields.value(ok_col);
+        const QString error = error_col < 0
+                                  ? fields.mid(ok_col + 1).join(QLatin1Char('\t'))
+                                  : fields.value(error_col);
+        const bool ok = ok_text == QLatin1String("1") ||
+                        ok_text.compare(QLatin1String("true"), Qt::CaseInsensitive) == 0;
+        QVariantMap row;
+        row.insert(QStringLiteral("username"), username);
+        row.insert(QStringLiteral("password"), password);
+        row.insert(QStringLiteral("ok"), ok);
+        row.insert(QStringLiteral("error"), error);
+        row.insert(QStringLiteral("status"), ok ? QCoreApplication::translate("FinnOS", "Created")
+                                                : QCoreApplication::translate("FinnOS", "Failed"));
+        parsed.rows.append(row);
+        csv += csvField(username) + QLatin1Char(',') + csvField(password) + QLatin1Char(',') +
+               csvField(ok_text) + QLatin1Char(',') + csvField(error) + QLatin1Char('\n');
+    }
+    if (!parsed.rows.isEmpty()) parsed.csv = csv;
+    return parsed;
+}
+
 } // namespace
 
-void SettingsController::probeSystemUsers() {
+void SettingsController::probeAccounts() {
     system_users_.clear();
 
-    QSet<QString> admin_members;
-    for (const char* grp_name : {"wheel", "sudo"}) {
-        if (const struct group* gr = ::getgrnam(grp_name)) {
-            if (gr->gr_mem) {
-                for (char** m = gr->gr_mem; *m; ++m) {
-                    admin_members.insert(QString::fromLocal8Bit(*m));
-                }
-            }
-        }
-    }
-
-    const struct passwd* cur_pw = ::getpwuid(::getuid());
+    const struct passwd* cur_pw = ::getpwuid(::geteuid());
     const QString cur_name = (cur_pw && cur_pw->pw_name)
         ? QString::fromLocal8Bit(cur_pw->pw_name)
         : current_user_;
 
-    QVariantList others;
-    ::setpwent();
-    while (const struct passwd* pw = ::getpwent()) {
-        if (!pw->pw_name || !pw->pw_shell) continue;
-        if (pw->pw_uid < 500 || pw->pw_uid >= 65534) continue;
-        const QString sh = QString::fromLocal8Bit(pw->pw_shell);
-        if (sh.isEmpty() || sh.endsWith(QLatin1String("/nologin")) ||
-            sh.endsWith(QLatin1String("/false")) || sh.endsWith(QLatin1String("/sync"))) {
-            continue;
-        }
-        const QString uname = QString::fromLocal8Bit(pw->pw_name);
-        QString display = pw->pw_gecos
-            ? QString::fromLocal8Bit(pw->pw_gecos).section(QLatin1Char(','), 0, 0).trimmed()
-            : QString();
-        if (display.isEmpty()) {
-            display = uname;
-            if (!display.isEmpty()) display[0] = display[0].toUpper();
-        }
-        const QString home_dir = pw->pw_dir ? QString::fromLocal8Bit(pw->pw_dir) : QString();
-        const bool is_cur = (uname == cur_name);
-        QVariantMap u;
-        u.insert(QStringLiteral("username"), uname);
-        u.insert(QStringLiteral("displayName"), display);
-        u.insert(QStringLiteral("uid"), static_cast<int>(pw->pw_uid));
-        u.insert(QStringLiteral("homeDir"), home_dir);
-        u.insert(QStringLiteral("isCurrent"), is_cur);
-        u.insert(QStringLiteral("isAdmin"), admin_members.contains(uname));
-        u.insert(QStringLiteral("avatarColor"), readUserAvatarColor(home_dir, is_cur));
-        if (is_cur) {
-            system_users_.prepend(u);
-        } else {
-            others.append(u);
-        }
+    const finn::sys::AccountList list = finn::sys::list_accounts(
+        account_paths_, account_policy_, cur_name.toStdString());
+    if (!list.error.empty()) {
+        // An unreadable passwd leaves the page empty; inventing rows would
+        // make a missing subsystem look like a working one.
+        emit toastRequested(QCoreApplication::translate("FinnOS", "Could not read the account list"),
+                            QStringLiteral("warning"));
+        emit usersChanged();
+        return;
     }
-    ::endpwent();
-    for (const QVariant& v : others) system_users_.append(v);
+
+    for (const finn::sys::Account& account : list.accounts) {
+        const QString username = QString::fromStdString(account.username);
+        const QString home_dir = QString::fromStdString(account.home);
+        bool enabled = account.enabled;
+        bool enabled_known = account.enabled_known;
+        bool active_session = account.active_session;
+        if (status_known_) {
+            const auto status = status_map_.constFind(username);
+            if (status != status_map_.constEnd()) {
+                enabled = status->value(QStringLiteral("enabled"), enabled).toBool();
+                enabled_known =
+                    status->value(QStringLiteral("enabledKnown"), enabled_known).toBool();
+                active_session =
+                    status->value(QStringLiteral("activeSession"), active_session).toBool();
+            }
+        }
+        QVariantMap entry;
+        entry.insert(QStringLiteral("username"), username);
+        entry.insert(QStringLiteral("displayName"), QString::fromStdString(account.full_name));
+        entry.insert(QStringLiteral("uid"), static_cast<int>(account.uid));
+        entry.insert(QStringLiteral("homeDir"), home_dir);
+        entry.insert(QStringLiteral("isCurrent"), account.is_current);
+        entry.insert(QStringLiteral("isPrimary"), account.is_primary);
+        entry.insert(QStringLiteral("isAdmin"), account.is_admin);
+        entry.insert(QStringLiteral("customSudo"), account.custom_sudo);
+        entry.insert(QStringLiteral("enabled"), enabled);
+        entry.insert(QStringLiteral("enabledKnown"), enabled_known);
+        entry.insert(QStringLiteral("activeSession"), active_session);
+        entry.insert(QStringLiteral("isManaged"), account.is_managed);
+        entry.insert(QStringLiteral("avatarColor"),
+                     readUserAvatarColor(home_dir, account.is_current));
+        system_users_.append(entry);
+    }
     emit usersChanged();
 }
 
-void SettingsController::refreshUsers() {
-    probeSystemUsers();
+bool SettingsController::currentUserIsAdmin() const {
+    for (const QVariant& value : system_users_) {
+        const QVariantMap account = value.toMap();
+        if (account.value(QStringLiteral("isCurrent")).toBool()) {
+            return account.value(QStringLiteral("isAdmin")).toBool();
+        }
+    }
+    return false;
 }
 
-void SettingsController::runPrivilegedUserScript(const QString& script,
-                                                 const QStringList& args,
-                                                 const QString& secretPayload,
-                                                 const QString& adminPassword,
-                                                 const QString& successMsg) {
+void SettingsController::refreshUsers() {
+    if (::geteuid() == 0) {
+        sudo_password_required_ = false;
+    } else {
+        const QString sudo_bin = QStandardPaths::findExecutable(QStringLiteral("sudo"));
+        if (!sudo_bin.isEmpty()) {
+            sudo_password_required_ =
+                QProcess::execute(sudo_bin, {QStringLiteral("-n"), QStringLiteral("true")}) != 0;
+        }
+    }
+    probeAccounts();
+}
+
+void SettingsController::unlockAccountStatus(const QString& adminPassword) {
+    runHelper(QStringLiteral("list"), {QStringLiteral("--status")}, {}, adminPassword, false);
+}
+
+QVariantList SettingsController::parseAccountRows(const QString& text) {
+    QVariantList rows;
+    for (const finn::sys::AccountRow& row : finn::sys::parse_account_rows(text.toStdString())) {
+        QVariantMap entry;
+        entry.insert(QStringLiteral("fullName"), QString::fromStdString(row.full_name));
+        entry.insert(QStringLiteral("username"), QString::fromStdString(row.username));
+        entry.insert(QStringLiteral("isAdmin"), row.is_admin);
+        entry.insert(QStringLiteral("error"), QString::fromStdString(row.error));
+        rows.append(entry);
+    }
+    return rows;
+}
+
+void SettingsController::runHelper(const QString& verb, const QStringList& args,
+                                   const QByteArray& secret, const QString& adminPassword,
+                                   bool quiet) {
     if (user_action_busy_) return;
 
-    QString secret_path;
-    if (!secretPayload.isEmpty()) {
-        const QString run_dir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
-        const QString base_dir = !run_dir.isEmpty() ? run_dir : QDir::tempPath();
-        secret_path = base_dir + QStringLiteral("/finn-user-secret-%1.tmp").arg(::getpid());
-        QFile sf(secret_path);
-        if (!sf.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-            emit toastRequested(QStringLiteral("Failed to stage credentials"), QStringLiteral("error"));
-            return;
-        }
-        ::chmod(secret_path.toLocal8Bit().constData(), 0600);
-        sf.write(secretPayload.toUtf8());
-        sf.close();
-    }
+    QString helper = qEnvironmentVariable("FINN_ACCOUNTS_HELPER");
+    if (helper.isEmpty()) helper = QStringLiteral("/usr/local/libexec/finn-accounts");
 
-    QString program;
+    QString program = helper;
     QStringList full_args;
-    bool write_sudo_pw = false;
-
+    bool write_password = false;
     if (::geteuid() == 0) {
-        program = QStringLiteral("/bin/bash");
-        full_args << QStringLiteral("-c") << script << QStringLiteral("finn-user-mgmt");
+        full_args << verb;
     } else {
         const QString sudo_bin = QStandardPaths::findExecutable(QStringLiteral("sudo"));
         if (sudo_bin.isEmpty()) {
-            if (!secret_path.isEmpty()) QFile::remove(secret_path);
-            emit toastRequested(QStringLiteral("sudo is not available on this system"), QStringLiteral("error"));
+            emit toastRequested(
+                QCoreApplication::translate("FinnOS", "sudo is not available on this system"),
+                QStringLiteral("error"));
             return;
         }
         program = sudo_bin;
-        if (!sudo_password_required_) {
-            full_args << QStringLiteral("-n");
-        } else if (!adminPassword.isEmpty()) {
-            full_args << QStringLiteral("-S") << QStringLiteral("-p") << QString();
-            write_sudo_pw = true;
+        if (!adminPassword.isEmpty()) {
+            full_args << QStringLiteral("-S") << QStringLiteral("-p") << QString() << helper
+                      << verb;
+            write_password = true;
         } else {
-            if (!secret_path.isEmpty()) QFile::remove(secret_path);
-            emit toastRequested(QStringLiteral("Enter your administrator password to apply user changes"),
-                                QStringLiteral("warning"));
+            full_args << QStringLiteral("-n") << helper << verb;
+        }
+    }
+
+    // A secret travels through a file the helper unlinks after reading it; an
+    // empty file is how it is told to generate a password, so the file must be
+    // created even when the payload is empty.
+    QString secret_path;
+    QStringList helper_args = args;
+    if (!args.isEmpty() &&
+        (args.constLast() == QLatin1String("--file") ||
+         args.constLast() == QLatin1String("--password-file"))) {
+        const QString run_dir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+        const QString base_dir = (!run_dir.isEmpty() && QFileInfo(run_dir).isDir())
+                                     ? run_dir
+                                     : QDir::tempPath();
+        QTemporaryFile file(base_dir + QStringLiteral("/finn-accounts-XXXXXX"));
+        file.setAutoRemove(false);
+        if (!file.open()) {
+            emit toastRequested(
+                QCoreApplication::translate("FinnOS", "Failed to stage credentials"),
+                QStringLiteral("error"));
             return;
         }
-        full_args << QStringLiteral("/bin/bash") << QStringLiteral("-c") << script
-                  << QStringLiteral("finn-user-mgmt");
+        const bool written = file.write(secret) == secret.size();
+        secret_path = file.fileName();
+        file.close();
+        if (!written) {
+            QFile::remove(secret_path);
+            emit toastRequested(
+                QCoreApplication::translate("FinnOS", "Failed to stage credentials"),
+                QStringLiteral("error"));
+            return;
+        }
+        QFile::setPermissions(secret_path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+        helper_args << secret_path;
     }
-    full_args.append(args);
-    if (!secret_path.isEmpty()) full_args.append(secret_path);
+    full_args.append(helper_args);
 
     user_action_busy_ = true;
     emit usersChanged();
 
     auto* proc = new QProcess(this);
-    proc->setProcessChannelMode(QProcess::MergedChannels);
-    connect(proc, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
-            [this, proc, secret_path, successMsg](int code, QProcess::ExitStatus st) {
+    connect(proc, &QProcess::errorOccurred, this,
+            [this, proc, secret_path](QProcess::ProcessError error) {
+                if (error != QProcess::FailedToStart) return;
                 if (!secret_path.isEmpty()) QFile::remove(secret_path);
-                const QString out = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
+                user_action_busy_ = false;
+                emit toastRequested(
+                    QCoreApplication::translate("FinnOS", "Could not start finn-accounts"),
+                    QStringLiteral("error"));
+                emit usersChanged();
+                proc->deleteLater();
+            });
+    connect(proc, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
+            [this, proc, verb, secret_path, adminPassword, quiet](
+                int code, QProcess::ExitStatus status) {
+                if (!secret_path.isEmpty()) QFile::remove(secret_path);
+                const QByteArray out = proc->readAllStandardOutput();
+                const QByteArray err = proc->readAllStandardError();
                 proc->deleteLater();
                 user_action_busy_ = false;
-                probeSystemUsers();
-                if (st == QProcess::NormalExit && code == 0) {
-                    emit toastRequested(successMsg, QStringLiteral("success"));
-                } else {
-                    const QString last = out.section(QLatin1Char('\n'), -1).trimmed();
-                    emit toastRequested(last.isEmpty()
-                                            ? QStringLiteral("User operation failed (exit %1)").arg(code)
-                                            : last,
-                                        QStringLiteral("error"));
+                const bool ok = status == QProcess::NormalExit && code == 0;
+                handleHelperFinished(verb, ok, out, err);
+                if (!ok || quiet) return;
+                if (verb == QLatin1String("list")) {
+                    emit toastRequested(
+                        QCoreApplication::translate("FinnOS", "Account status unlocked"),
+                        QStringLiteral("success"));
+                    return;
                 }
+                QString message;
+                if (verb == QLatin1String("create")) {
+                    message = QCoreApplication::translate("FinnOS", "Account created");
+                } else if (verb == QLatin1String("import")) {
+                    message = QCoreApplication::translate("FinnOS", "Accounts created");
+                } else if (verb == QLatin1String("set-role")) {
+                    message = QCoreApplication::translate("FinnOS", "Account role updated");
+                } else if (verb == QLatin1String("set-enabled")) {
+                    message = QCoreApplication::translate("FinnOS", "Account status updated");
+                } else if (verb == QLatin1String("passwd")) {
+                    message = QCoreApplication::translate("FinnOS", "Account password updated");
+                } else if (verb == QLatin1String("delete")) {
+                    message = QCoreApplication::translate("FinnOS", "Account deleted");
+                }
+                emit toastRequested(message, QStringLiteral("success"));
+                refreshStatus(adminPassword);
             });
     proc->start(program, full_args);
-    if (write_sudo_pw) {
+    if (write_password) {
         proc->write((adminPassword + QLatin1Char('\n')).toUtf8());
         proc->closeWriteChannel();
     }
 }
 
-void SettingsController::createUser(const QString& fullName,
-                                    const QString& username,
-                                    const QString& password,
-                                    bool isAdmin,
-                                    const QString& adminPassword,
-                                    const QString& avatarColor) {
-    const QString uname = username.trimmed().toLower();
-    static const QRegularExpression kUserRe(QStringLiteral("^[a-z_][a-z0-9_-]{0,31}$"));
-    if (!kUserRe.match(uname).hasMatch() || uname == QLatin1String("root")) {
-        emit toastRequested(QStringLiteral("Username must start with a lowercase letter and use only a-z, 0-9, _, -"),
+void SettingsController::handleHelperFinished(const QString& verb, bool ok,
+                                              const QByteArray& out, const QByteArray& err) {
+    if (ok) {
+        sudo_password_required_ = false;
+        if (verb == QLatin1String("list")) {
+            // The header is the helper's contract; a row is merged only when
+            // its column was named, so a format change cannot silently mark
+            // every account as enabled.
+            QHash<QString, QVariantMap> statuses;
+            bool header_found = false;
+            int username_col = -1;
+            int enabled_col = -1;
+            int known_col = -1;
+            int active_col = -1;
+            for (const QString& raw : QString::fromUtf8(out).split(QLatin1Char('\n'))) {
+                if (raw.isEmpty()) continue;
+                const QStringList fields = raw.split(QLatin1Char('\t'));
+                if (!header_found) {
+                    const int username = fields.indexOf(QStringLiteral("username"));
+                    const int enabled = fields.indexOf(QStringLiteral("enabled"));
+                    const int known = fields.indexOf(QStringLiteral("enabledKnown"));
+                    const int active = fields.indexOf(QStringLiteral("activeSession"));
+                    if (username >= 0 && enabled >= 0 && known >= 0 && active >= 0) {
+                        username_col = username;
+                        enabled_col = enabled;
+                        known_col = known;
+                        active_col = active;
+                        header_found = true;
+                    }
+                    continue;
+                }
+                if (fields.size() <= username_col) continue;
+                QVariantMap status;
+                status.insert(QStringLiteral("enabled"),
+                              fields.value(enabled_col) == QLatin1String("true"));
+                status.insert(QStringLiteral("enabledKnown"),
+                              fields.value(known_col) == QLatin1String("true"));
+                status.insert(QStringLiteral("activeSession"),
+                              fields.value(active_col) == QLatin1String("true"));
+                statuses.insert(fields.value(username_col), status);
+            }
+            if (header_found) {
+                status_map_ = statuses;
+                status_known_ = true;
+                probeAccounts();
+            }
+        } else if (verb == QLatin1String("create") || verb == QLatin1String("import")) {
+            const HelperResults results = parseHelperResults(out);
+            if (!results.rows.isEmpty()) {
+                import_results_ = results.rows;
+                import_results_csv_ = results.csv;
+            }
+        }
+        emit usersChanged();
+        return;
+    }
+
+    const QString combined =
+        QString::fromUtf8(err) + QLatin1Char('\n') + QString::fromUtf8(out);
+    if (combined.contains(QLatin1String("Sorry, try again"))) {
+        sudo_password_required_ = true;
+        emit toastRequested(QCoreApplication::translate("FinnOS", "Incorrect admin password"),
+                            QStringLiteral("error"));
+    } else if (combined.contains(QLatin1String("a password is required"))) {
+        sudo_password_required_ = true;
+        emit toastRequested(
+            QCoreApplication::translate("FinnOS", "Administrator password required"),
+            QStringLiteral("warning"));
+    } else {
+        QString message = helperErrorMessage(out, err);
+        if (message.isEmpty()) {
+            message = QCoreApplication::translate("FinnOS", "Account operation failed");
+        }
+        emit toastRequested(message, QStringLiteral("error"));
+    }
+    emit usersChanged();
+}
+
+void SettingsController::refreshStatus(const QString& adminPassword) {
+    runHelper(QStringLiteral("list"), {QStringLiteral("--status")}, {}, adminPassword, true);
+}
+
+void SettingsController::createAccount(const QString& fullName, const QString& username,
+                                       const QString& password, bool isAdmin,
+                                       const QString& avatarColor, const QString& adminPassword) {
+    const QStringList args{
+        QStringLiteral("--full-name"), fullName,
+        QStringLiteral("--username"), username,
+        QStringLiteral("--role"), isAdmin ? QStringLiteral("admin") : QStringLiteral("standard"),
+        QStringLiteral("--avatar-color"), sanitizeAvatarColorId(avatarColor),
+        QStringLiteral("--password-file"),
+    };
+    runHelper(QStringLiteral("create"), args, password.toUtf8(), adminPassword, false);
+}
+
+void SettingsController::createAccounts(const QString& text, const QString& adminPassword) {
+    const QVariantList rows = parseAccountRows(text);
+    if (rows.isEmpty()) {
+        emit toastRequested(QCoreApplication::translate("FinnOS", "Enter at least one account"),
                             QStringLiteral("warning"));
         return;
     }
-    if (::getpwnam(uname.toLocal8Bit().constData()) != nullptr) {
-        emit toastRequested(QStringLiteral("User '%1' already exists").arg(uname), QStringLiteral("warning"));
+
+    QString tsv;
+    QString first_error;
+    for (const QVariant& value : rows) {
+        const QVariantMap row = value.toMap();
+        const QString error = row.value(QStringLiteral("error")).toString();
+        if (!error.isEmpty()) {
+            if (first_error.isEmpty()) first_error = error;
+            continue;
+        }
+        tsv += row.value(QStringLiteral("fullName")).toString() + QLatin1Char('\t') +
+               row.value(QStringLiteral("username")).toString() + QLatin1Char('\t') +
+               (row.value(QStringLiteral("isAdmin")).toBool() ? QStringLiteral("admin")
+                                                             : QStringLiteral("standard")) +
+               QLatin1Char('\t') + QLatin1Char('\n');
+    }
+    // The helper re-validates the batch, but refusing here keeps the password
+    // prompt and the privileged process out of a request already known to fail.
+    if (!first_error.isEmpty()) {
+        emit toastRequested(
+            QCoreApplication::translate("FinnOS", "Cannot create accounts: %1").arg(first_error),
+            QStringLiteral("warning"));
         return;
     }
-    if (isAdmin && password.isEmpty()) {
-        emit toastRequested(QStringLiteral("Administrator accounts require a password"), QStringLiteral("warning"));
-        return;
-    }
-    QString safe_name = fullName.trimmed();
-    safe_name.remove(QRegularExpression(QStringLiteral("[:,;\\r\\n\\t]")));
-    if (safe_name.isEmpty()) {
-        safe_name = uname;
-        safe_name[0] = safe_name[0].toUpper();
-    }
-    const QString safe_avatar = sanitizeAvatarColorId(avatarColor);
 
-    const QString script = QStringLiteral(
-        "set -e\n"
-        "UNAME=\"$1\"; FNAME=\"$2\"; ADMIN=\"$3\"; AVATAR=\"$4\"; PWFILE=\"$5\"\n"
-        "GROUPS_LIST=\"\"\n"
-        "if [ \"$ADMIN\" = \"1\" ]; then GROUPS_LIST=\"wheel\"; fi\n"
-        "for g in input video render seat finn; do\n"
-        "  if getent group \"$g\" >/dev/null 2>&1; then\n"
-        "    GROUPS_LIST=\"${GROUPS_LIST:+${GROUPS_LIST},}${g}\"\n"
-        "  fi\n"
-        "done\n"
-        "if [ -n \"$GROUPS_LIST\" ]; then\n"
-        "  useradd -m -c \"$FNAME\" -G \"$GROUPS_LIST\" -s /bin/bash \"$UNAME\"\n"
-        "else\n"
-        "  useradd -m -c \"$FNAME\" -s /bin/bash \"$UNAME\"\n"
-        "fi\n"
-        "if [ \"$ADMIN\" = \"1\" ]; then\n"
-        "  mkdir -p /etc/sudoers.d\n"
-        "  if [ ! -f /etc/sudoers.d/10-wheel ]; then\n"
-        "    printf '%%wheel ALL=(ALL:ALL) ALL\\n' > /etc/sudoers.d/10-wheel\n"
-        "    chmod 0440 /etc/sudoers.d/10-wheel\n"
-        "  fi\n"
-        "fi\n"
-        "if [ -n \"$PWFILE\" ] && [ -f \"$PWFILE\" ]; then\n"
-        "  PW=$(cat \"$PWFILE\")\n"
-        "  rm -f \"$PWFILE\"\n"
-        "  printf '%s:%s\\n' \"$UNAME\" \"$PW\" | chpasswd\n"
-        "else\n"
-        "  passwd -d \"$UNAME\" >/dev/null 2>&1 || true\n"
-        "fi\n"
-        "UHOME=$(getent passwd \"$UNAME\" | cut -d: -f6)\n"
-        "UGRP=$(id -gn \"$UNAME\" 2>/dev/null || echo \"$UNAME\")\n"
-        "if [ -n \"$UHOME\" ] && [ -d \"$UHOME\" ]; then\n"
-        "  install -d -m 0755 -o \"$UNAME\" -g \"$UGRP\" \"$UHOME/.config/finn\"\n"
-        "  printf 'done\\n' > \"$UHOME/.config/finn/oobe_complete\"\n"
-        "  printf 'avatar_color=%s\\n' \"$AVATAR\" > \"$UHOME/.config/finn/settings\"\n"
-        "  chown -R \"$UNAME:$UGRP\" \"$UHOME/.config/finn\"\n"
-        "fi\n"
-    );
-
-    runPrivilegedUserScript(script,
-                            {uname, safe_name, isAdmin ? QStringLiteral("1") : QStringLiteral("0"), safe_avatar},
-                            password,
-                            adminPassword,
-                            QStringLiteral("Created user %1 (@%2)").arg(safe_name, uname));
+    runHelper(QStringLiteral("import"), {QStringLiteral("--file")}, tsv.toUtf8(),
+              adminPassword, false);
 }
 
-void SettingsController::changeUserPassword(const QString& username,
-                                            const QString& newPassword,
-                                            const QString& adminPassword) {
-    const QString uname = username.trimmed();
-    if (uname.isEmpty() || uname == QLatin1String("root") ||
-        ::getpwnam(uname.toLocal8Bit().constData()) == nullptr) {
-        emit toastRequested(QStringLiteral("Invalid user account"), QStringLiteral("error"));
-        return;
-    }
-    if (newPassword.isEmpty()) {
-        emit toastRequested(QStringLiteral("New password cannot be empty"), QStringLiteral("warning"));
-        return;
-    }
-    const QString script = QStringLiteral(
-        "set -e\n"
-        "UNAME=\"$1\"; PWFILE=\"$2\"\n"
-        "PW=$(cat \"$PWFILE\")\n"
-        "rm -f \"$PWFILE\"\n"
-        "printf '%s:%s\\n' \"$UNAME\" \"$PW\" | chpasswd\n"
-    );
-    runPrivilegedUserScript(script, {uname}, newPassword, adminPassword,
-                            QStringLiteral("Updated password for %1").arg(uname));
+void SettingsController::setAccountRole(const QString& username, bool isAdmin,
+                                        const QString& adminPassword) {
+    const QStringList args{
+        QStringLiteral("--username"), username,
+        QStringLiteral("--role"), isAdmin ? QStringLiteral("admin") : QStringLiteral("standard"),
+    };
+    runHelper(QStringLiteral("set-role"), args, {}, adminPassword, false);
 }
 
-void SettingsController::deleteUser(const QString& username, const QString& adminPassword) {
-    const QString uname = username.trimmed();
-    const struct passwd* cur_pw = ::getpwuid(::getuid());
-    const QString cur_name = (cur_pw && cur_pw->pw_name)
-        ? QString::fromLocal8Bit(cur_pw->pw_name)
-        : current_user_;
-    if (uname.isEmpty() || uname == QLatin1String("root") || uname == cur_name) {
-        emit toastRequested(QStringLiteral("Cannot remove the active user or root"), QStringLiteral("warning"));
+void SettingsController::setAccountEnabled(const QString& username, bool enabled,
+                                           const QString& adminPassword) {
+    const QStringList args{
+        QStringLiteral("--username"), username,
+        QStringLiteral("--enabled"), enabled ? QStringLiteral("true") : QStringLiteral("false"),
+    };
+    runHelper(QStringLiteral("set-enabled"), args, {}, adminPassword, false);
+}
+
+void SettingsController::changeAccountPassword(const QString& username,
+                                               const QString& newPassword,
+                                               const QString& adminPassword, bool mustChange) {
+    QStringList args{QStringLiteral("--username"), username};
+    if (mustChange) args << QStringLiteral("--must-change");
+    args << QStringLiteral("--password-file");
+    runHelper(QStringLiteral("passwd"), args, newPassword.toUtf8(), adminPassword, false);
+}
+
+void SettingsController::deleteAccount(const QString& username, const QString& adminPassword,
+                                       bool removeHome) {
+    QStringList args{QStringLiteral("--username"), username};
+    if (removeHome) args << QStringLiteral("--remove-home");
+    runHelper(QStringLiteral("delete"), args, {}, adminPassword, false);
+}
+
+void SettingsController::copyImportResults() {
+    if (import_results_csv_.isEmpty()) {
+        emit toastRequested(
+            QCoreApplication::translate("FinnOS", "There are no account results to copy"),
+            QStringLiteral("warning"));
         return;
     }
-    const QString script = QStringLiteral(
-        "set -e\n"
-        "userdel -r \"$1\"\n"
-    );
-    runPrivilegedUserScript(script, {uname}, QString(), adminPassword,
-                            QStringLiteral("Removed user %1").arg(uname));
+    QClipboard* clipboard = QGuiApplication::clipboard();
+    if (clipboard == nullptr) {
+        emit toastRequested(QCoreApplication::translate("FinnOS", "Clipboard is not available"),
+                            QStringLiteral("warning"));
+        return;
+    }
+    clipboard->setText(import_results_csv_);
+    emit toastRequested(
+        QCoreApplication::translate("FinnOS", "Account results copied to the clipboard"),
+        QStringLiteral("success"));
+}
+
+void SettingsController::saveImportResults() {
+    if (import_results_csv_.isEmpty()) {
+        emit toastRequested(
+            QCoreApplication::translate("FinnOS", "There are no account results to save"),
+            QStringLiteral("warning"));
+        return;
+    }
+    QString directory = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+    if (directory.isEmpty()) directory = QDir::homePath();
+    QDir().mkpath(directory);
+    const QString path = directory + QStringLiteral("/finn-accounts-%1.csv")
+                                           .arg(QDateTime::currentDateTime().toString(
+                                               QStringLiteral("yyyy-MM-dd-HHmmss")));
+
+    // QSaveFile writes a temporary file and renames it, so the generated
+    // passwords are never briefly world-readable in the download folder.
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) {
+        emit toastRequested(
+            QCoreApplication::translate("FinnOS", "Could not write %1").arg(path),
+            QStringLiteral("error"));
+        return;
+    }
+    file.write(import_results_csv_.toUtf8());
+    file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    if (!file.commit()) {
+        emit toastRequested(
+            QCoreApplication::translate("FinnOS", "Could not write %1").arg(path),
+            QStringLiteral("error"));
+        return;
+    }
+    emit toastRequested(
+        QCoreApplication::translate("FinnOS", "Account results saved to %1").arg(path),
+        QStringLiteral("success"));
 }
 
 }  // namespace finn::apps

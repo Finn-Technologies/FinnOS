@@ -14,6 +14,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+#include "system/accounts.hpp"
 #include "system/desktop_services.hpp"
 
 namespace finn::apps {
@@ -114,7 +115,11 @@ class SettingsController : public QObject {
     // Users & Accounts
     Q_PROPERTY(QVariantList systemUsers READ systemUsers NOTIFY usersChanged)
     Q_PROPERTY(bool userActionBusy READ userActionBusy NOTIFY usersChanged)
-    Q_PROPERTY(bool sudoPasswordRequired READ sudoPasswordRequired CONSTANT)
+    Q_PROPERTY(bool sudoPasswordRequired READ sudoPasswordRequired NOTIFY usersChanged)
+    Q_PROPERTY(bool accountStatusKnown READ accountStatusKnown NOTIFY usersChanged)
+    Q_PROPERTY(bool currentUserIsAdmin READ currentUserIsAdmin NOTIFY usersChanged)
+    Q_PROPERTY(QVariantList importResults READ importResults NOTIFY usersChanged)
+    Q_PROPERTY(QString importResultsCsv READ importResultsCsv NOTIFY usersChanged)
 
     // Wallpapers
     Q_PROPERTY(QVariantList availableWallpapers READ availableWallpapers NOTIFY wallpapersChanged)
@@ -303,19 +308,28 @@ public:
     QVariantList systemUsers() const { return system_users_; }
     bool userActionBusy() const { return user_action_busy_; }
     bool sudoPasswordRequired() const { return sudo_password_required_; }
+    bool accountStatusKnown() const { return status_known_; }
+    bool currentUserIsAdmin() const;
+    QVariantList importResults() const { return import_results_; }
+    QString importResultsCsv() const { return import_results_csv_; }
 
     Q_INVOKABLE void refreshUsers();
-    Q_INVOKABLE void createUser(const QString& fullName,
-                                const QString& username,
-                                const QString& password,
-                                bool isAdmin,
-                                const QString& adminPassword = QString(),
-                                const QString& avatarColor = QStringLiteral("blue"));
-    Q_INVOKABLE void changeUserPassword(const QString& username,
-                                        const QString& newPassword,
-                                        const QString& adminPassword = QString());
-    Q_INVOKABLE void deleteUser(const QString& username,
-                                const QString& adminPassword = QString());
+    Q_INVOKABLE void unlockAccountStatus(const QString& adminPassword);
+    Q_INVOKABLE QVariantList parseAccountRows(const QString& text);
+    Q_INVOKABLE void createAccount(const QString& fullName, const QString& username,
+                                   const QString& password, bool isAdmin,
+                                   const QString& avatarColor, const QString& adminPassword);
+    Q_INVOKABLE void createAccounts(const QString& text, const QString& adminPassword);
+    Q_INVOKABLE void setAccountRole(const QString& username, bool isAdmin,
+                                    const QString& adminPassword);
+    Q_INVOKABLE void setAccountEnabled(const QString& username, bool enabled,
+                                       const QString& adminPassword);
+    Q_INVOKABLE void changeAccountPassword(const QString& username, const QString& newPassword,
+                                           const QString& adminPassword, bool mustChange);
+    Q_INVOKABLE void deleteAccount(const QString& username, const QString& adminPassword,
+                                   bool removeHome);
+    Q_INVOKABLE void copyImportResults();
+    Q_INVOKABLE void saveImportResults();
     Q_INVOKABLE void setSystemLanguage(const QString& localeCode);
     Q_INVOKABLE void setKeyboardLayout(const QString& layout, const QString& variant = QString());
     Q_INVOKABLE void copySystemSummary();
@@ -343,12 +357,12 @@ private:
     void probeCompatRuntimes();
     void probeUpdateStatus();
     void loadPersistedSettings();
-    void probeSystemUsers();
-    void runPrivilegedUserScript(const QString& script,
-                                 const QStringList& args,
-                                 const QString& secretPayload,
-                                 const QString& adminPassword,
-                                 const QString& successMsg);
+    void probeAccounts();
+    void runHelper(const QString& verb, const QStringList& args, const QByteArray& secret,
+                   const QString& adminPassword, bool quiet);
+    void handleHelperFinished(const QString& verb, bool ok, const QByteArray& out,
+                              const QByteArray& err);
+    void refreshStatus(const QString& adminPassword);
 
     void setupWallpaperWatchers();
     QString userWallpapersDir() const;
@@ -396,9 +410,15 @@ private:
 
     QVariantList wallpapers_;
     QVariantList compat_runtimes_;
+    finn::sys::AccountPaths account_paths_;
+    finn::sys::AccountPolicy account_policy_;
     QVariantList system_users_;
     bool user_action_busy_ = false;
     bool sudo_password_required_ = true;
+    bool status_known_ = false;
+    QHash<QString, QVariantMap> status_map_;
+    QVariantList import_results_;
+    QString import_results_csv_;
     QString update_status_;
     QString update_detail_;
     QString update_channel_ = QStringLiteral("stable");
