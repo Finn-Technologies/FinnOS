@@ -146,8 +146,12 @@ class OobeApplyHelperTest(unittest.TestCase):
 
         with open(os.path.join(ROOT, "src", "shell", "core", "shell_corona.cpp"), encoding="utf-8") as f:
             corona_text = f.read()
-        self.assertIn("kPrimaryUserPath", corona_text)
+        # The shell refreshes its session user after OOBE, but it no longer reads
+        # the primary_user file: the lock screen belongs to the account that owns
+        # the running session, and the handoff above restarts the session as the
+        # provisioned user.
         self.assertIn("loadUsers();", corona_text)
+        self.assertNotIn("kPrimaryUserPath", corona_text)
 
     def test_single_sudoers_policy_and_admin_password_requirement(self):
         # Every installer and user-provisioning path agrees on /etc/sudoers.d/10-wheel.

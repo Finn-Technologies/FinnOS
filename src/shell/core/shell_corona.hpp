@@ -336,7 +336,6 @@ public:
     Q_INVOKABLE void mediaNext();
 
     Q_INVOKABLE void lockNow();
-    Q_INVOKABLE void selectUser(const QString& username);
     Q_INVOKABLE void attemptUnlock(const QString& password);
     Q_INVOKABLE void reboot();
     Q_INVOKABLE void powerOff();
@@ -373,8 +372,6 @@ private:
     void maybeLaunchFirstBootOobe();
     void consumeLockRequest();
     void pollOtaStatus();
-    void startPasswordlessCheck(const QString& user);
-    void startSuAuth(const QString& user, const QString& password);
     void finishUnlockSuccess();
     void finishUnlockFailure(const QString& reason);
 

@@ -16,6 +16,7 @@ and the changes to it are worth reading.
 - **Install File** in Store, and the file pickers in Flourish, open a dialog. The app aborted instead, because its QML harness could not create widgets.
 - Touchpads added after startup can move the pointer, click and scroll. Tap and physical clicks send one button press each, and two-finger scrolling uses the distance reported for that gesture.
 - An app that crashes or is killed no longer takes the desktop down with it. `finn-comp` read the closed app's surface while moving keyboard focus and crashed, closing every other app.
+- The lock screen shows and unlocks only the account that owns the running session. It listed every interactive account, offered `su` for the others, and let an empty password through the passwordless check; there is no user switch until the Stage 2 login work.
 
 ## 0.0.2 (2026-12-07)
 

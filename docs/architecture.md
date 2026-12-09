@@ -9,7 +9,7 @@ The processes, shared libraries, boot chain, compatibility layers, and honest cu
 | `libfinnui` & `libfinnui_qml` (`FinnSDK`) | Qt 6 C++20 + QML UI framework (`SOVERSION 1`): generated tokens from `ui/_tokens.fui`, `FinnThemeBridge`, 120 Hz analytic spring physics (`spring.hpp`), `AdaptiveFormFactor` (`Desktop`/`Tablet`/`Mobile`/`TV`), `FinnSquircle`, HugeIcons `image://finn-icon/`, 29 C++ widgets, 19 AOT-compiled `FinnUI 1.0` QML controls | shared libraries |
 | `libfinnplatformtheme` & `libfinnstyle` | Custom Qt 6 `QPlatformTheme` and `QProxyStyle` injected via `QT_QPA_PLATFORMTHEME=finn` & `QT_STYLE_OVERRIDE=finn` | Qt 6 plugins |
 | `finn-session` (`src/session/`) | Unified `AppRegistry` across 7 sources, `SO_PEERCRED` line-oriented launch/uninstall/compat broker (`posix_spawnp`) | `finn` |
-| `finn-shell` (`src/shell/`) | Qt Quick System UI (`ShellCorona` + `DesktopShell.qml`): 4-pill dock, Home Menu, Spotlight search + inline math, Control Center, receding 3-card Notification stack, workspace Overview, multi-user Lock Screen, first-boot OOBE launch | `finn` |
+| `finn-shell` (`src/shell/`) | Qt Quick System UI (`ShellCorona` + `DesktopShell.qml`): 4-pill dock, Home Menu, Spotlight search + inline math, Control Center, receding 3-card Notification stack, workspace Overview, current-user Lock Screen, first-boot OOBE launch | `finn` |
 | `finn-wallpaper` (`apps/wallpaper/`) | Standalone WebP wallpaper surface (`background` layer; on Wayland under `finn-comp`, the compositor renders the wallpaper directly unless `FINN_WALLPAPER_STANDALONE=1`) | `finn` |
 | `finn-update` (`src/ota/`) | A/B OTA client (`finn_ota`): pure-Python RFC 8032 Ed25519 manifest verification, resumable HTTP Range downloads, `zstd --patch-from` deltas, `systemd-boot` & `GRUB` slot switching, `finn-boot-health.service` | root (units) / `finn` (read-only status) |
 | `finn-darwin` (`src/darwin/`) | Clean-room 64-bit Mach-O/Universal loader, `objc_msgSend` asm, subset `libSystem`/Foundation/CoreGraphics/Swift/SwiftUI, `AppKit-on-Qt6` bridge, `.app`/`.pkg`/`.zip`/`.dmg` installer | `finn` |
@@ -59,7 +59,7 @@ Setup uses the chosen language and region to suggest a layout, scrolls it into v
 
 ## The lock screen
 
-`LockScreenOverlay.qml` in `finn-shell` paints an opaque, cover-fitted lock wallpaper (falling back to the desktop wallpaper, then `/usr/share/finn/wallpaper/default.webp`), a real user list (`/var/lib/finn/primary_user` + `getpwent` UID 500..65533), and real authentication via `unix_chkpwd` (current user), `passwd -S` (`NP` passwordless check), or `su` over a POSIX PTY (other users), plus reboot/poweroff via `finn-session`.
+`LockScreenOverlay.qml` in `finn-shell` paints an opaque, cover-fitted lock wallpaper (falling back to the desktop wallpaper, then `/usr/share/finn/wallpaper/default.webp`), shows the account that owns the running session (resolved with `getpwuid(geteuid())`), and verifies that account's password with PAM's setuid `unix_chkpwd`; an empty field is refused before any check runs. No other account is listed or authenticated — there is no multi-user switch until the Stage 2 login work — and reboot/poweroff go through `finn-session`.
 
 Triggers:
 - **Manual**: Home Menu / Lock action.

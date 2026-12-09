@@ -1,0 +1,47 @@
+"""The lock screen authenticates only the user whose session is running.
+
+There is one session and one account at the lock screen: the account that
+owns the running session. The overlay used to list every interactive
+account and offer `su` for the others, and an empty password could pass a
+`passwd -S` check for a passwordless account. Neither is an unlock: this
+suite holds the code to the current session user, checked with
+`unix_chkpwd`, and refuses an empty password.
+"""
+
+import pathlib
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+
+class LockScreenTest(unittest.TestCase):
+    def test_no_cross_user_authentication(self):
+        source = (ROOT / "src/shell/core/shell_corona.cpp").read_text()
+        self.assertNotIn("startSuAuth", source)
+        self.assertNotIn("startPasswordlessCheck", source)
+        self.assertNotIn("selectUser", source)
+
+    def test_lock_screen_shows_no_user_switcher(self):
+        qml = (ROOT / "src/shell/ui/common/LockScreenOverlay.qml").read_text()
+        self.assertNotIn("ShellCorona.selectUser", qml)
+        self.assertNotIn("userAccounts.length > 1", qml)
+
+    def test_unlock_uses_current_session_user(self):
+        source = (ROOT / "src/shell/core/shell_corona.cpp").read_text()
+        unlock = source[source.index("void ShellCorona::attemptUnlock"):]
+        self.assertIn("unix_chkpwd", unlock)
+        self.assertIn("getpwuid", unlock)
+
+    def test_load_users_reads_only_the_session_account(self):
+        source = (ROOT / "src/shell/core/shell_corona.cpp").read_text()
+        start = source.index("void ShellCorona::loadUsers")
+        end = source.index("\nvoid ShellCorona::", start + 1)
+        body = source[start:end]
+        self.assertNotIn("getpwent", body)
+        self.assertNotIn("primary_user", body)
+        self.assertNotIn("getpwnam", body)
+        self.assertIn("geteuid", body)
+
+
+if __name__ == "__main__":
+    unittest.main()
