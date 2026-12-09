@@ -17,7 +17,6 @@
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QMetaObject>
 #include <QQuickWindow>
 #include <QRegion>
 #include <QStandardPaths>
