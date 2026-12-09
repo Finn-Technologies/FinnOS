@@ -1,0 +1,84 @@
+// Account model and policy shared by the finn-accounts helper and Settings.
+// Pure C++20 with no Qt so the helper and tests/unit build on a host without it.
+
+#ifndef FINN_SYSTEM_ACCOUNTS_HPP
+#define FINN_SYSTEM_ACCOUNTS_HPP
+
+#include <sys/types.h>
+
+#include <cstddef>
+#include <optional>
+#include <random>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace finn::sys {
+
+struct AccountPaths {
+    std::string passwd = "/etc/passwd";
+    std::string group = "/etc/group";
+    std::string shadow = "/etc/shadow";
+    std::string login_defs = "/etc/login.defs";
+    std::string primary_user = "/var/lib/finn/primary_user";
+    std::string sudoers = "/etc/sudoers";
+    std::string sudoers_dir = "/etc/sudoers.d";
+    std::string run_dir = "/run";
+};
+
+struct AccountPolicy {
+    uid_t local_uid_min = 1000;
+    uid_t local_uid_max = 1999;
+    uid_t managed_uid_min = 2000;
+    uid_t managed_uid_max = 2999;
+    std::vector<std::string> allowed_shells = {"/bin/bash", "/bin/zsh", "/bin/sh"};
+    std::vector<std::string> base_groups = {"input", "video", "render", "seat", "finn", "audio"};
+    std::string admin_group = "wheel";
+    std::string sudo_group = "sudo";
+};
+
+struct Account {
+    std::string username;
+    std::string full_name;
+    uid_t uid = 0;
+    gid_t gid = 0;
+    std::string home;
+    std::string shell;
+    bool is_admin = false;
+    bool is_primary = false;
+    bool is_current = false;
+    bool is_managed = false;
+    bool custom_sudo = false;
+    bool enabled = true;
+    bool enabled_known = true;
+    bool active_session = false;
+};
+
+struct AccountRow {
+    std::string full_name;
+    std::string username;
+    bool is_admin = false;
+    std::string error;
+};
+
+struct AccountList {
+    std::vector<Account> accounts;
+    std::set<uid_t> used_uids;
+    std::string error;
+};
+
+bool load_login_defs(const std::string& path, AccountPolicy& policy, std::string* error);
+AccountList list_accounts(const AccountPaths&, const AccountPolicy&, std::string_view current_user);
+bool is_valid_username(std::string_view username);
+std::string sanitize_full_name(std::string_view name);
+std::optional<uid_t> next_local_uid(const AccountList&, const AccountPolicy&);
+bool is_last_enabled_admin(const AccountList&, std::string_view username);
+std::string canonical_wheel_sudoers();
+std::string generate_password(std::mt19937_64&, std::size_t length = 20);
+std::vector<AccountRow> parse_account_rows(std::string_view text);
+bool is_admin_caller(uid_t euid, std::string_view sudo_user, const AccountList&);
+
+}  // namespace finn::sys
+
+#endif  // FINN_SYSTEM_ACCOUNTS_HPP
