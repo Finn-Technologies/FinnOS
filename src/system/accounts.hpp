@@ -4,6 +4,8 @@
 #ifndef FINN_SYSTEM_ACCOUNTS_HPP
 #define FINN_SYSTEM_ACCOUNTS_HPP
 
+#include "common/paths.hpp"
+
 #include <sys/types.h>
 
 #include <cstddef>
@@ -21,7 +23,7 @@ struct AccountPaths {
     std::string group = "/etc/group";
     std::string shadow = "/etc/shadow";
     std::string login_defs = "/etc/login.defs";
-    std::string primary_user = "/var/lib/finn/primary_user";
+    std::string primary_user = finn::kPrimaryUserPath;
     std::string sudoers = "/etc/sudoers";
     std::string sudoers_dir = "/etc/sudoers.d";
     std::string run_dir = "/run";
@@ -66,6 +68,10 @@ struct AccountList {
     std::vector<Account> accounts;
     std::set<uid_t> used_uids;
     std::string error;
+    // False when the group file could not be read. A list built without group
+    // membership cannot prove which accounts are admins, so authorization
+    // decisions must refuse rather than trust the empty is_admin flags.
+    bool admin_known = true;
 };
 
 bool load_login_defs(const std::string& path, AccountPolicy& policy, std::string* error);
@@ -73,6 +79,9 @@ AccountList list_accounts(const AccountPaths&, const AccountPolicy&, std::string
 bool is_valid_username(std::string_view username);
 std::string sanitize_full_name(std::string_view name);
 std::optional<uid_t> next_local_uid(const AccountList&, const AccountPolicy&);
+// Only meaningful when AccountList::admin_known is true. When it is false the
+// caller does not know the admin set and must not authorize a delete, demote,
+// or disable on the result.
 bool is_last_enabled_admin(const AccountList&, std::string_view username);
 std::string canonical_wheel_sudoers();
 std::string generate_password(std::mt19937_64&, std::size_t length = 20);

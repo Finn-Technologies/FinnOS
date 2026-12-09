@@ -153,9 +153,11 @@ struct AdminGroups {
     std::set<gid_t> gids;
 };
 
-AdminGroups read_admin_groups(const std::string& path, const AccountPolicy& policy) {
+AdminGroups read_admin_groups(const std::string& path, const AccountPolicy& policy,
+                              bool& known) {
     AdminGroups result;
     const auto text = read_file(path);
+    known = text.has_value();
     if (!text) return result;
     for (const std::string& raw : split_lines(*text)) {
         if (raw.empty()) continue;
@@ -283,7 +285,9 @@ AccountList list_accounts(const AccountPaths& paths, const AccountPolicy& policy
     std::string ignored;
     load_login_defs(paths.login_defs, effective, &ignored);
 
-    const AdminGroups admin_groups = read_admin_groups(paths.group, effective);
+    bool admin_known = true;
+    const AdminGroups admin_groups = read_admin_groups(paths.group, effective, admin_known);
+    list.admin_known = admin_known;
     const std::string primary_user = read_primary_user(paths.primary_user);
     std::map<std::string, ShadowEntry> shadow;
     const bool shadow_readable = read_shadow(paths.shadow, shadow);
@@ -393,9 +397,12 @@ bool is_last_enabled_admin(const AccountList& list, std::string_view username) {
 }
 
 bool is_admin_caller(uid_t euid, std::string_view sudo_user, const AccountList& list) {
-    // Direct root is allowed for provisioning and tests; a sudo invocation is
-    // only allowed when the recorded invoking user is an enabled admin.
-    if (sudo_user.empty()) return euid == 0;
+    // SUDO_USER is only evidence when the process is already root: an
+    // unprivileged caller can export it freely. Direct root is allowed for
+    // provisioning and tests; a sudo invocation is only allowed when the
+    // recorded invoking user is an enabled admin.
+    if (euid != 0) return false;
+    if (sudo_user.empty()) return true;
     for (const Account& account : list.accounts) {
         if (std::string_view(account.username) == sudo_user) {
             return account.is_admin && account.enabled;

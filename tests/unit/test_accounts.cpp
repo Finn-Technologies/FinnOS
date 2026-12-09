@@ -182,6 +182,7 @@ bool test_full_name_sanitizing() {
 
 bool test_account_filtering() {
     auto list = finn::sys::list_accounts(fixture_paths(), fixture_policy(), "oskar");
+    CHECK(list.admin_known);
     CHECK(list.accounts.size() == 3);
     CHECK(list.accounts[0].username == "oskar");
     CHECK(list.accounts[0].is_primary);
@@ -350,6 +351,43 @@ bool test_shadow_status() {
     return true;
 }
 
+bool test_admin_status_unknown() {
+    TempDir dir;
+    write_fixture(dir.path());
+    auto paths = paths_for(dir.path());
+    paths.group = (dir.path() / "missing-group").string();
+    auto list = finn::sys::list_accounts(paths, fixture_policy(), "oskar");
+    CHECK(!list.admin_known);
+    CHECK(list.accounts.size() == 3);
+    for (const auto& account : list.accounts) CHECK(!account.is_admin);
+    // Without the group file the admin set is unknown; the last-admin guard
+    // cannot prove anything and callers must refuse the mutation.
+    CHECK(!finn::sys::is_last_enabled_admin(list, "oskar"));
+
+    auto known = finn::sys::list_accounts(paths_for(dir.path()), fixture_policy(), "oskar");
+    CHECK(known.admin_known);
+    const auto* anna = find_account(known, "anna");
+    CHECK(anna != nullptr && anna->is_admin);
+    return true;
+}
+
+bool test_list_accounts_applies_login_defs() {
+    TempDir dir;
+    write_fixture(dir.path());
+    write_text(dir.path() / "login.defs", "UID_MIN 1100\nUID_MAX 60000\n");
+    auto list = finn::sys::list_accounts(paths_for(dir.path()), fixture_policy(), "oskar");
+    // oskar (1001) is below the host's raised floor, so it is not a human
+    // account, but its UID stays reserved. Removing the load_login_defs call
+    // would surface oskar again at the default floor of 1000.
+    CHECK(find_account(list, "oskar") == nullptr);
+    CHECK(find_account(list, "anna") == nullptr);
+    CHECK(list.accounts.empty());
+    CHECK(list.used_uids.count(1001) == 1);
+    CHECK(list.used_uids.count(1002) == 1);
+    CHECK(list.admin_known);
+    return true;
+}
+
 bool test_custom_sudo_flag() {
     TempDir dir;
     write_fixture(dir.path());
@@ -448,9 +486,15 @@ bool test_canonical_wheel_sudoers() {
 bool test_admin_caller() {
     auto list = fixture_accounts({{"oskar", true, true}, {"bob", false, true}});
     CHECK(finn::sys::is_admin_caller(0, "", list));
-    CHECK(finn::sys::is_admin_caller(1001, "oskar", list));
+    CHECK(finn::sys::is_admin_caller(0, "oskar", list));
+    // An unprivileged caller can export SUDO_USER freely; it is only
+    // evidence when the process is already root.
+    CHECK(!finn::sys::is_admin_caller(1001, "oskar", list));
     CHECK(!finn::sys::is_admin_caller(1003, "bob", list));
     CHECK(!finn::sys::is_admin_caller(1003, "", list));
+    CHECK(!finn::sys::is_admin_caller(0, "bob", list));
+    list.accounts[0].enabled = false;
+    CHECK(!finn::sys::is_admin_caller(0, "oskar", list));
     return true;
 }
 
@@ -470,6 +514,8 @@ int main() {
     if (!test_login_defs_raises_floor_and_lowers_ceiling()) return 1;
     if (!test_login_defs_missing_file()) return 1;
     if (!test_shadow_status()) return 1;
+    if (!test_admin_status_unknown()) return 1;
+    if (!test_list_accounts_applies_login_defs()) return 1;
     if (!test_custom_sudo_flag()) return 1;
     if (!test_managed_account_range()) return 1;
     if (!test_missing_passwd_reports_error()) return 1;
