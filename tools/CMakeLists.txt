@@ -22,6 +22,12 @@ add_executable(finn-display
 )
 target_include_directories(finn-display PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 
+add_executable(finn-accounts
+    finn-accounts.cpp
+    ../src/system/accounts.cpp
+)
+target_include_directories(finn-accounts PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+
 add_executable(finn-cursors
     finn_cursors.cpp
 )
@@ -33,5 +39,6 @@ target_link_libraries(finn-cursors PRIVATE
 
 include(GNUInstallDirs)
 install(TARGETS finn-open finn-cursors finn-display RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+install(TARGETS finn-accounts RUNTIME DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
 install(PROGRAMS finn-guest-tools finn-sdk DESTINATION "${CMAKE_INSTALL_BINDIR}")
 install(PROGRAMS finn-oobe-apply DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")

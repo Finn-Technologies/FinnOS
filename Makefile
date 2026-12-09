@@ -53,7 +53,7 @@ apps: configure
 		recovery-mode finn-oobe
 
 tools: configure
-	cmake --build $(BUILD_DIR) --target finn-open finn-cursors finn-display
+	cmake --build $(BUILD_DIR) --target finn-open finn-cursors finn-display finn-accounts
 
 # The host suite: the registry, the tokens and the base image wiring. It needs
 # no display and no device.

@@ -1,5 +1,6 @@
 #include "system/accounts.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -483,6 +484,55 @@ bool test_canonical_wheel_sudoers() {
     return true;
 }
 
+bool test_useradd_argv_is_safe() {
+    finn::sys::CreateRequest request;
+    request.full_name = "Anna:Root;$(id)";
+    request.username = "anna";
+    request.is_admin = true;
+    request.avatar_color = "blue";
+    const auto argv = finn::sys::useradd_argv(request, 1002, fixture_policy());
+    CHECK(argv[0] == "useradd");
+    CHECK(std::find(argv.begin(), argv.end(), "-u") != argv.end());
+    CHECK(std::find(argv.begin(), argv.end(), "1002") != argv.end());
+    CHECK(std::find(argv.begin(), argv.end(), "wheel,input,video,render,seat,finn,audio") !=
+          argv.end());
+    // The dangerous characters stay inside one argument: there is no shell to
+    // expand $(id) or split on ';'.
+    CHECK(std::find(argv.begin(), argv.end(), "AnnaRoot$(id)") != argv.end());
+    CHECK(std::find(argv.begin(), argv.end(), "-c") != argv.end());
+    CHECK(std::find(argv.begin(), argv.end(), "-m") != argv.end());
+    CHECK(argv.back() == "anna");
+    return true;
+}
+
+bool test_usermod_role_argv_replaces_groups() {
+    const std::vector<std::string> admin_expected{
+        "usermod", "-G", "wheel,input,video,render,seat,finn,audio", "anna"};
+    const std::vector<std::string> standard_expected{
+        "usermod", "-G", "input,video,render,seat,finn,audio", "anna"};
+    CHECK(finn::sys::usermod_role_argv("anna", true, fixture_policy()) == admin_expected);
+    CHECK(finn::sys::usermod_role_argv("anna", false, fixture_policy()) == standard_expected);
+    return true;
+}
+
+bool test_set_enabled_argv() {
+    const auto disabled = finn::sys::set_enabled_argv("anna", false);
+    CHECK(disabled.first == (std::vector<std::string>{"usermod", "-L", "anna"}));
+    CHECK(disabled.second == (std::vector<std::string>{"chage", "-E", "0", "anna"}));
+    const auto enabled = finn::sys::set_enabled_argv("anna", true);
+    CHECK(enabled.first == (std::vector<std::string>{"usermod", "-U", "anna"}));
+    CHECK(enabled.second == (std::vector<std::string>{"chage", "-E", "-1", "anna"}));
+    return true;
+}
+
+bool test_delete_argv_keeps_home_by_default() {
+    CHECK(finn::sys::delete_argv("anna", false) ==
+          (std::vector<std::string>{"userdel", "anna"}));
+    CHECK(finn::sys::delete_argv("anna", true) ==
+          (std::vector<std::string>{"userdel", "-r", "anna"}));
+    return true;
+}
+
 bool test_admin_caller() {
     auto list = fixture_accounts({{"oskar", true, true}, {"bob", false, true}});
     CHECK(finn::sys::is_admin_caller(0, "", list));
@@ -521,6 +571,10 @@ int main() {
     if (!test_missing_passwd_reports_error()) return 1;
     if (!test_parse_account_rows()) return 1;
     if (!test_canonical_wheel_sudoers()) return 1;
+    if (!test_useradd_argv_is_safe()) return 1;
+    if (!test_usermod_role_argv_replaces_groups()) return 1;
+    if (!test_set_enabled_argv()) return 1;
+    if (!test_delete_argv_keeps_home_by_default()) return 1;
     if (!test_admin_caller()) return 1;
     std::puts("accounts: all tests passed");
     return 0;

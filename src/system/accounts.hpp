@@ -14,6 +14,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace finn::sys {
@@ -64,6 +65,16 @@ struct AccountRow {
     std::string error;
 };
 
+// A request to create one account. The helper and the command builders take
+// this instead of loose strings so the same sanitizing and group policy apply
+// to a single create and to a bulk import.
+struct CreateRequest {
+    std::string full_name;
+    std::string username;
+    std::string avatar_color;
+    bool is_admin = false;
+};
+
 struct AccountList {
     std::vector<Account> accounts;
     std::set<uid_t> used_uids;
@@ -87,6 +98,22 @@ std::string canonical_wheel_sudoers();
 std::string generate_password(std::mt19937_64&, std::size_t length = 20);
 std::vector<AccountRow> parse_account_rows(std::string_view text);
 bool is_admin_caller(uid_t euid, std::string_view sudo_user, const AccountList&);
+
+// Command construction for the root helper. Each function returns the argv of
+// exactly one process so the caller can fork/execvp it without a shell, and so
+// the shape can be tested without forking anything.
+//
+// useradd -m -u <uid> -c <sanitized full name> -G <groups> -s /bin/bash <user>
+std::vector<std::string> useradd_argv(const CreateRequest&, uid_t uid, const AccountPolicy&);
+// usermod -G <groups> <user>; the list is replaced, not appended, so demotion
+// removes the admin group. Extra local groups are not preserved in v1.
+std::vector<std::string> usermod_role_argv(std::string_view username, bool admin,
+                                           const AccountPolicy&);
+// {usermod -L <user>, chage -E 0 <user>} to disable, the -U/-1 pair to enable.
+// Both must run; the helper reports the first failure.
+std::pair<std::vector<std::string>, std::vector<std::string>>
+set_enabled_argv(std::string_view username, bool enabled);
+std::vector<std::string> delete_argv(std::string_view username, bool remove_home);
 
 }  // namespace finn::sys
 

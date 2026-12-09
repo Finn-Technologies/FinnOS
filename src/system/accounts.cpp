@@ -94,6 +94,27 @@ bool parse_uid(std::string_view text, uid_t& out) {
     return true;
 }
 
+std::vector<std::string> account_groups(const AccountPolicy& policy, bool admin) {
+    std::vector<std::string> groups;
+    if (admin && !policy.admin_group.empty()) {
+        const bool already_base =
+            std::find(policy.base_groups.begin(), policy.base_groups.end(),
+                      policy.admin_group) != policy.base_groups.end();
+        if (!already_base) groups.push_back(policy.admin_group);
+    }
+    groups.insert(groups.end(), policy.base_groups.begin(), policy.base_groups.end());
+    return groups;
+}
+
+std::string joined(const std::vector<std::string>& values, char separator) {
+    std::string result;
+    for (const std::string& value : values) {
+        if (!result.empty()) result.push_back(separator);
+        result += value;
+    }
+    return result;
+}
+
 bool parse_long(std::string_view text, long& out) {
     if (text.empty()) return false;
     long value = 0;
@@ -421,6 +442,46 @@ std::string generate_password(std::mt19937_64& rng, std::size_t length) {
         password.push_back(kPasswordCharset[pick(rng)]);
     }
     return password;
+}
+
+std::vector<std::string> useradd_argv(const CreateRequest& request, uid_t uid,
+                                      const AccountPolicy& policy) {
+    // The full name is sanitized here rather than trusted from the caller: it
+    // lands in the GECOS field, where ':' and control characters would split a
+    // passwd line or reach a terminal.
+    return {"useradd",
+            "-m",
+            "-u",
+            std::to_string(uid),
+            "-c",
+            sanitize_full_name(request.full_name),
+            "-G",
+            joined(account_groups(policy, request.is_admin), ','),
+            "-s",
+            "/bin/bash",
+            request.username};
+}
+
+std::vector<std::string> usermod_role_argv(std::string_view username, bool admin,
+                                           const AccountPolicy& policy) {
+    return {"usermod", "-G", joined(account_groups(policy, admin), ','),
+            std::string(username)};
+}
+
+std::pair<std::vector<std::string>, std::vector<std::string>>
+set_enabled_argv(std::string_view username, bool enabled) {
+    const std::string user(username);
+    if (enabled) {
+        return {{"usermod", "-U", user}, {"chage", "-E", "-1", user}};
+    }
+    return {{"usermod", "-L", user}, {"chage", "-E", "0", user}};
+}
+
+std::vector<std::string> delete_argv(std::string_view username, bool remove_home) {
+    std::vector<std::string> argv{"userdel"};
+    if (remove_home) argv.push_back("-r");
+    argv.emplace_back(username);
+    return argv;
 }
 
 std::vector<AccountRow> parse_account_rows(std::string_view text) {
