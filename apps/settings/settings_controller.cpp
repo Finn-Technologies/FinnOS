@@ -6,6 +6,7 @@
 #include "common/paths.hpp"
 #include "compat/android_runner.hpp"
 #include "compat/wine_runner.hpp"
+#include "session/client.hpp"
 #include "system/display_modes.hpp"
 #include "system/sys_files.hpp"
 
@@ -2056,6 +2057,17 @@ void SettingsController::refreshUsers() {
         }
     }
     probeAccounts();
+}
+
+void SettingsController::logOut() {
+    // The broker records a request for the login service and exits. Every
+    // process it launched lives in its cgroup, so the session stops as one
+    // unit; this controller is one of those processes.
+    finn::SessionClient client;
+    std::string error;
+    if (!client.logout(&error)) {
+        emit toastRequested(QString::fromStdString(error), QStringLiteral("error"));
+    }
 }
 
 void SettingsController::unlockAccountStatus(const QString& adminPassword) {

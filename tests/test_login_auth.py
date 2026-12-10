@@ -6,6 +6,7 @@ PAM stack with no way in that skips the password. Nothing here needs a display,
 PAM, or a root session.
 """
 
+import json
 import os
 import shutil
 import subprocess
@@ -147,6 +148,27 @@ class LoginUnitEnableTest(unittest.TestCase):
                 # throwaway root and does not resolve on this host.
                 self.assertTrue(os.path.lexists(link),
                                 f"{name} was not enabled for graphical.target")
+
+
+class SettingsLogoutTest(unittest.TestCase):
+    """Signing out is a session action, not an account edit: every account may
+    do it, and the lock screen still offers no switcher."""
+
+    def test_settings_logs_out_through_the_broker(self):
+        header = (ROOT / "apps/settings/settings_controller.hpp").read_text()
+        source = (ROOT / "apps/settings/settings_controller.cpp").read_text()
+        page = (ROOT / "apps/settings/ui/AccountsPage.qml").read_text()
+        self.assertIn("Q_INVOKABLE void logOut();", header)
+        self.assertIn("client.logout", source)
+        self.assertIn("SettingsCtrl.logOut()", page)
+        lock = (ROOT / "src/shell/ui/common/LockScreenOverlay.qml").read_text()
+        self.assertNotIn("Switch user", lock)
+        self.assertNotIn("logOut", lock)
+
+    def test_logout_strings_are_in_the_catalog(self):
+        catalog = json.loads((ROOT / "src/ui/i18n/tr.json").read_text())
+        for key in ("Log out…", "Log out of %1?"):
+            self.assertIn(key, catalog)
 
 
 if __name__ == "__main__":

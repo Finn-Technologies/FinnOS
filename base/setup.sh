@@ -272,16 +272,10 @@ if [ -z "$missing" ]; then
     # setup again before they are built must not turn a working desktop off.
     #
     # finn-login-auth is a socket owner, not a graphical unit, so it has no
-    # ordering on the session; the warning says what the machine will do
-    # without it. The greeter is the display-manager alias, and its own
-    # ExecCondition keeps it off while OOBE has not run.
-    if [ -x /usr/local/libexec/finn-login-auth ]; then
-        systemctl enable finn-login-auth ||
-            echo "WARN: could not enable finn-login-auth"
-    else
-        echo "WARN: finn-login-auth not enabled: /usr/local/libexec/finn-login-auth is missing"
-        echo "      the boot shows the provisioning/finn session until it exists"
-    fi
+    # ordering on the session. The greeter is the display-manager alias, and
+    # its own ExecCondition keeps it off while OOBE has not run.
+    systemctl enable finn-login-auth ||
+        echo "WARN: could not enable finn-login-auth"
     if [ -x /usr/local/bin/finn-greeter ]; then
         systemctl enable finn-greeter ||
             echo "WARN: could not enable finn-greeter"

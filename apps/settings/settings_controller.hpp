@@ -314,6 +314,10 @@ public:
     QString importResultsCsv() const { return import_results_csv_; }
 
     Q_INVOKABLE void refreshUsers();
+    // Asks the session broker to end this login. The login service stops this
+    // process as part of the teardown, so this never navigates or closes a
+    // window: a window that closed itself would look like a crash.
+    Q_INVOKABLE void logOut();
     Q_INVOKABLE void unlockAccountStatus(const QString& adminPassword);
     Q_INVOKABLE QVariantList parseAccountRows(const QString& text);
     Q_INVOKABLE void createAccount(const QString& fullName, const QString& username,

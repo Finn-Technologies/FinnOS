@@ -1,9 +1,10 @@
 # Local accounts
 
 FinnOS manages local human accounts on one machine. There is one interactive
-session at a time: the machine boots into one account, and the lock screen can
-unlock only the account that owns the running session. Settings → Users creates
-and edits the accounts that exist alongside it; it does not log them in. See
+session at a time: accounts sign in at the greeter (see
+[login.md](login.md)), and the lock screen can unlock only the account that owns
+the running session. Settings → Users creates and edits the accounts and can
+log the current one out; it does not sign anyone in. See
 [Current limits](#current-limits) for what that rules out.
 
 Accounts are ordinary Linux accounts in `/etc/passwd`, `/etc/group` and
@@ -191,18 +192,19 @@ The settings page never passes the administrator's sudo password to the helper;
 
 These are real gaps, not missing documentation:
 
-- **No multi-user login.** `finn-session`, `finn-shell` and the wallpaper
-  service run as one session account, set by the first-time setup drop-in. An
-  account created here cannot start a desktop yet, and there is no logout,
-  switch-user or session picker. The lock screen authenticates only the account
-  that owns the running session.
+- **One session, no fast switching.** `finn-session`, `finn-shell` and the
+  wallpaper service run as the account that signed in, set by the login
+  drop-in. A second account signs in only after the current one logs out; there
+  is no concurrent desktop, switch-user menu, or account picker on the lock
+  screen. Settings → Users → Log out returns to the greeter.
 - **No network accounts.** Accounts are local to the machine: no directory
   service, SSO, Kerberos, LDAP, roaming home directories, or account sync
   between machines.
-- **No password policy.** The helper only rejects empty and control-character
-  passwords and generates a strong default when asked. There is no minimum
-  length, complexity rule, rotation, or expiry UI; **Require change at next
-  login** is the only expiry control.
+- **No account password policy.** The helper only rejects empty and
+  control-character passwords and generates a strong default when asked. There
+  is no minimum length, complexity rule, rotation, or expiry UI here; **Require
+  change at next login** is the only expiry control. The login screen's forced
+  change does require at least 8 bytes (see [login.md](login.md)).
 - **No self-service password change from Settings.** Every mutating verb,
   including `passwd`, needs an enabled administrator as the sudo caller, so a
   standard account cannot change its own password from this page; only `list`
@@ -215,8 +217,9 @@ These are real gaps, not missing documentation:
 - **The managed UID range is reserved, not implemented.** Nothing creates or
   synchronises accounts in `2000`–`2999` yet.
 
-Session login is Stage 2, a LAN account hub is Stage 3, and a real directory is
-later still; [roadmap.md](roadmap.md) tracks them.
+A LAN account hub is Stage 3 and a real directory is later still;
+[roadmap.md](roadmap.md) tracks them. One-machine login is Stage 2 and is
+covered in [login.md](login.md).
 
 ## Translation
 

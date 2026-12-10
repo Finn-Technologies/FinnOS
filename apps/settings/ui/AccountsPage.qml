@@ -40,6 +40,9 @@ Column {
     property bool unlockOpen: false
     property string accountFilter: ""
 
+    // Logging out asks once, inline, because it ends every running app.
+    property bool logoutOpen: false
+
     // The context menu acts on the row it was opened from.
     property string menuTarget: ""
 
@@ -799,6 +802,16 @@ Column {
                         onClicked: accountsPage.openPasswordPanel(
                                        accountsPage.currentAccount.username)
                     }
+
+                    FinnButton {
+                        // Signing out is not an administration action: every
+                        // account gets it, and the page never closes itself.
+                        text: qsTranslate("FinnOS", "Log out…")
+                        variant: "ghost"
+                        implicitHeight: 24
+                        enabled: !SettingsCtrl.userActionBusy
+                        onClicked: accountsPage.logoutOpen = true
+                    }
                 }
 
                 FinnDivider {
@@ -865,6 +878,79 @@ Column {
                                     SettingsCtrl.refreshUsers()
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            // Logging out ends the session, not just this window: the login
+            // service stops finn-session and every app in its cgroup. The
+            // confirmation says so before the request is written.
+            Item {
+                visible: accountsPage.logoutOpen
+                width: parent.width
+                height: 56
+
+                FinnDivider {
+                    anchors.top: parent.top
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                }
+
+                Text {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 12
+                    anchors.right: logoutActions.left
+                    anchors.rightMargin: 8
+                    anchors.top: parent.top
+                    anchors.topMargin: 9
+                    text: qsTranslate("FinnOS", "Log out of %1?")
+                              .arg(accountsPage.currentAccount.displayName)
+                    color: FinnTheme.ink
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 12
+                    font.weight: Font.Medium
+                    elide: Text.ElideRight
+                }
+
+                Text {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 12
+                    anchors.right: logoutActions.left
+                    anchors.rightMargin: 8
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: 9
+                    text: qsTranslate("FinnOS", "Every running app will close.")
+                    color: FinnTheme.mute
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 10
+                    font.weight: Font.Normal
+                    elide: Text.ElideRight
+                }
+
+                Row {
+                    id: logoutActions
+                    anchors.right: parent.right
+                    anchors.rightMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 4
+
+                    FinnButton {
+                        text: qsTranslate("FinnOS", "Cancel")
+                        implicitHeight: 24
+                        implicitWidth: 56
+                        onClicked: accountsPage.logoutOpen = false
+                    }
+
+                    FinnButton {
+                        text: qsTranslate("FinnOS", "Log out")
+                        variant: "danger"
+                        implicitHeight: 24
+                        implicitWidth: 64
+                        enabled: !SettingsCtrl.userActionBusy
+                        onClicked: {
+                            accountsPage.logoutOpen = false
+                            SettingsCtrl.logOut()
                         }
                     }
                 }
