@@ -169,6 +169,9 @@ rsh "$HOST" "cd $REMOTE && \
              $SUDO install -Dm644 base/finn-wallpaper.service /etc/systemd/system/finn-wallpaper.service && \
              $SUDO install -Dm644 base/finn-failure.service /etc/systemd/system/finn-failure.service && \
              $SUDO install -Dm644 base/finn-growfs.service /etc/systemd/system/finn-growfs.service && \
+             $SUDO install -Dm644 base/finn-login-auth.service /etc/systemd/system/finn-login-auth.service && \
+             $SUDO install -Dm644 base/finn-greeter.service /etc/systemd/system/finn-greeter.service && \
+             $SUDO install -Dm644 base/airootfs/etc/pam.d/finn-login-auth /etc/pam.d/finn-login-auth && \
              $SUDO install -Dm644 base/finn-tmpfiles.conf /usr/lib/tmpfiles.d/finn.conf && \
              $SUDO install -Dm644 base/airootfs/etc/polkit-1/rules.d/50-finn-power.rules /etc/polkit-1/rules.d/50-finn-power.rules && \
              $SUDO udevadm control --reload-rules && \
@@ -183,8 +186,20 @@ rsh "$HOST" "cd $REMOTE && \
                  printf '[Service]\nEnvironment=QT_QPA_PLATFORM=linuxfb\nEnvironment=QT_QPA_FB_DRM=1\nEnvironment=QT_QPA_FB_HIDECURSOR=1\nEnvironment=QT_QPA_KMS_CONFIG=/etc/finn/kms.json\nEnvironment=QT_QPA_EGLFS_KMS_CONFIG=/etc/finn/kms.json\nEnvironment=QT_QUICK_BACKEND=software\n' | $SUDO tee /etc/systemd/system/finn-comp.service.d/renderer.conf >/dev/null; \
              fi && \
              $SUDO systemd-tmpfiles --create /usr/lib/tmpfiles.d/finn.conf && \
+             ( $SUDO getent group greeter >/dev/null 2>&1 || $SUDO groupadd -r greeter ) && \
+             ( $SUDO id greeter >/dev/null 2>&1 || $SUDO useradd -r -g greeter -G finn -d /var/lib/finn-greeter -s /usr/sbin/nologin greeter ) && \
              $SUDO systemctl daemon-reload && \
              $SUDO systemctl enable seatd finn-comp finn-session finn-shell finn-wallpaper getty@tty2.service && \
+             if [ -x /usr/local/libexec/finn-login-auth ]; then \
+                 $SUDO systemctl enable finn-login-auth || echo 'WARN: could not enable finn-login-auth'; \
+             else \
+                 echo 'WARN: finn-login-auth not enabled: /usr/local/libexec/finn-login-auth is missing'; \
+             fi && \
+             if [ -x /usr/local/bin/finn-greeter ]; then \
+                 $SUDO systemctl enable finn-greeter || echo 'WARN: could not enable finn-greeter'; \
+             else \
+                 echo 'WARN: finn-greeter not enabled: /usr/local/bin/finn-greeter is missing'; \
+             fi && \
              $SUDO systemctl set-default graphical.target"
 
 if [ "$RESTART" = "1" ]; then
@@ -193,7 +208,6 @@ if [ "$RESTART" = "1" ]; then
                  [ -n \"\$PRIMARY_USER\" ] && id -u \"\$PRIMARY_USER\" >/dev/null 2>&1 || PRIMARY_USER=finn; \
                  PRIMARY_UID=\$(id -u \"\$PRIMARY_USER\"); \
                  $SUDO usermod -aG audio \"\$PRIMARY_USER\" 2>/dev/null || true; \
-                 $SUDO loginctl enable-linger \"\$PRIMARY_USER\" 2>/dev/null || true; \
                  AUDIO_GID=\$(getent group audio | cut -d: -f3); \
                  MANAGER_PID=\$(systemctl show -p MainPID --value \"user@\${PRIMARY_UID}.service\"); \
                  if [ -n \"\$AUDIO_GID\" ] && [ \"\${MANAGER_PID:-0}\" -gt 0 ] && \
@@ -204,10 +218,16 @@ if [ "$RESTART" = "1" ]; then
                  $SUDO systemctl start seatd \"user@\${PRIMARY_UID}.service\" && \
                  $SUDO -u \"\$PRIMARY_USER\" XDG_RUNTIME_DIR=\"/run/user/\${PRIMARY_UID}\" DBUS_SESSION_BUS_ADDRESS=\"unix:path=/run/user/\${PRIMARY_UID}/bus\" systemctl --user restart pipewire.socket pipewire-pulse.socket pipewire.service pipewire-pulse.service wireplumber.service 2>/dev/null || true && \
                  $SUDO systemctl stop getty@tty1.service finn-failure.service 2>/dev/null || true && \
-                 $SUDO systemctl reset-failed finn-comp finn-session finn-shell finn-wallpaper 2>/dev/null || true && \
-                 $SUDO systemctl restart finn-comp && sleep 2 && \
-                 $SUDO systemctl restart finn-session finn-shell finn-wallpaper && sleep 1 && \
-                 systemctl is-active finn-comp finn-session finn-shell finn-wallpaper && \
+                 if [ -e /run/finn/login-user ]; then \
+                     $SUDO systemctl reset-failed finn-comp finn-session finn-shell finn-wallpaper 2>/dev/null || true; \
+                     $SUDO systemctl restart finn-session finn-shell finn-wallpaper && \
+                     systemctl is-active finn-session finn-shell finn-wallpaper; \
+                 else \
+                     $SUDO systemctl reset-failed finn-comp finn-session finn-shell finn-wallpaper 2>/dev/null || true; \
+                     $SUDO systemctl restart finn-comp && sleep 2 && \
+                     $SUDO systemctl restart finn-greeter && sleep 1 && \
+                     systemctl is-active finn-comp finn-greeter; \
+                 fi; \
                  $SUDO journalctl -u finn-comp -n 8 --no-pager -o cat"
 fi
 

@@ -7,6 +7,9 @@ OnFailure=finn-failure.service
 
 [Service]
 Type=simple
+# The User= block below is the provisioning default — OOBE runs before any
+# login exists. Every real login replaces it with 10-login-user.conf, which
+# also supplies the runtime dir.
 User=finn
 Group=finn
 Environment=XDG_RUNTIME_DIR=/run/user/1000
@@ -22,6 +25,9 @@ Environment=QT_QPA_PLATFORMTHEME=finn
 Environment=QT_STYLE_OVERRIDE=finn
 Environment=XCURSOR_THEME=finn-light
 Environment=XCURSOR_SIZE=24
+# No session without a login: the marker is what says whose session this is,
+# and the units run as that account through the login drop-in.
+ExecCondition=/usr/local/libexec/finn-login-auth --may-start-session
 ExecStart=/usr/local/bin/finn-session
 Restart=on-failure
 RestartSec=2

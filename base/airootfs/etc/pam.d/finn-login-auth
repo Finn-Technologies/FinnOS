@@ -1,0 +1,11 @@
+# PAM stack for finn-login-auth, the only password door into a FinnOS session.
+#
+# No session is opened: the compositor keeps the seat and the session services
+# are system units, so a logind-managed session would belong to a process that
+# does not own the display. Nothing is optional per account: an account without
+# a password must not authenticate, and no environment module runs between this
+# stack and the session. The account phase is what returns PAM_NEW_AUTHTOK_REQD
+# for an expired password; the password phase changes it.
+auth      required  pam_unix.so
+account   required  pam_unix.so
+password  required  pam_unix.so
