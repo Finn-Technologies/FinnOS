@@ -44,6 +44,22 @@ inline constexpr const char* kUnlockRequestPath = "/run/finn/state/unlock";
 // focus to the lock overlay. Compositor-initiated locks already set the
 // flag before writing kLockRequestPath.
 inline constexpr const char* kSessionLockPath = "/run/finn/state/session-lock";
+// finn-login-auth (root) writes this socket, mode 0660 root:greeter; the
+// greeter is its only client. Login is the only reason a program needs root
+// authority from the session side.
+inline constexpr const char* kLoginSocketPath = "/run/finn/login.sock";
+// The only "a user is logged in" fact. Root writes this two-line file on a
+// successful login; finn-login-auth, the session units' ExecCondition, and
+// finn-session read it. It lives on tmpfs, so a reboot always returns to the
+// greeter.
+inline constexpr const char* kLoginMarkerPath = "/run/finn/login-user";
+// finn-session writes this when the user logs out; finn-login-auth watches the
+// state directory, consumes it, and stops the session. tmpfs, like the other
+// state requests beside it.
+inline constexpr const char* kLogoutRequestPath = "/run/finn/state/logout-request";
+// finn-login-auth: the root helper that owns PAM and the login files. Both the
+// argv plans and the session units name it by this one path.
+inline constexpr const char* kLoginAuthBinPath = "/usr/local/libexec/finn-login-auth";
 
 // macOS global menu bar IPC (see common/macos_menu_bar.hpp for the format).
 // finn-darwin publishes one file per pid while its window is active;

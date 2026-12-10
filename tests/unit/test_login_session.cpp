@@ -1,0 +1,290 @@
+#include "system/login_session.hpp"
+
+#include <chrono>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+namespace {
+
+using finn::sys::LoginUser;
+using finn::sys::Reply;
+
+#define CHECK(condition)                                                        \
+    do {                                                                        \
+        if (!(condition)) {                                                     \
+            std::fprintf(stderr, "%s:%d: check failed: %s\n", __FILE__,         \
+                         __LINE__, #condition);                                  \
+            return false;                                                       \
+        }                                                                       \
+    } while (false)
+
+bool test_dropin_names_exactly_one_user() {
+    LoginUser user{"anna", 1001, 1001, "/home/anna", "/bin/bash"};
+    const std::string body = finn::sys::dropin_body(user);
+    CHECK(body.find("User=anna\n") != std::string::npos);
+    CHECK(body.find("Group=1001\n") != std::string::npos);
+    CHECK(body.find("Wants=user-runtime-dir@1001.service\n") != std::string::npos);
+    CHECK(body.find("Environment=XDG_RUNTIME_DIR=/run/user/1001\n") != std::string::npos);
+    CHECK(body.find("Environment=LOGNAME=anna\n") != std::string::npos);
+    CHECK(body.find("SupplementaryGroups=finn\n") != std::string::npos);
+    CHECK(body.find("User=finn") == std::string::npos);   // the group, never the user
+    return true;
+}
+
+bool test_marker_is_two_lines_or_nothing() {
+    LoginUser user{"anna", 1001, 1001, "/home/anna", "/bin/bash"};
+    const auto parsed = finn::sys::parse_marker(finn::sys::marker_body(user));
+    CHECK(parsed && parsed->username == "anna" && parsed->uid == 1001);
+    CHECK(!finn::sys::parse_marker("anna\n1001\nroot\n").has_value());
+    CHECK(!finn::sys::parse_marker("anna\n1001").has_value());     // no trailing newline
+    CHECK(!finn::sys::parse_marker("anna 1001\n").has_value());
+    CHECK(!finn::sys::parse_marker("").has_value());
+    return true;
+}
+
+bool test_marker_rejects_anything_but_a_uid() {
+    CHECK(!finn::sys::parse_marker("\n1001\n").has_value());
+    CHECK(!finn::sys::parse_marker("anna\n\n").has_value());
+    CHECK(!finn::sys::parse_marker("anna\n-1\n").has_value());
+    CHECK(!finn::sys::parse_marker("anna\n10x1\n").has_value());
+    CHECK(!finn::sys::parse_marker("anna\n99999999999999999999\n").has_value());
+    CHECK(!finn::sys::parse_marker("\n").has_value());
+    return true;
+}
+
+bool test_boot_predicates() {
+    CHECK(finn::sys::may_start_session(false, false));            // OOBE pending
+    CHECK(!finn::sys::may_start_greeter(false, true, false, "BOOT_IMAGE=/vmlinuz"));
+    CHECK(!finn::sys::may_start_session(true, false));           // OOBE done, no login
+    CHECK(finn::sys::may_start_greeter(true, true, false, "BOOT_IMAGE=/vmlinuz"));
+    CHECK(finn::sys::may_start_session(true, true));             // logged in
+    CHECK(!finn::sys::may_start_greeter(true, true, true, "BOOT_IMAGE=/vmlinuz"));
+    CHECK(!finn::sys::may_start_greeter(true, true, false, "archisobasedir=arch"));
+    CHECK(!finn::sys::may_start_greeter(true, false, false, "BOOT_IMAGE=/vmlinuz"));
+    // Recovery and an unreadable marker (installed=false) are not a greeter.
+    CHECK(!finn::sys::may_start_greeter(true, true, false, "finn.recovery"));
+    return true;
+}
+
+bool test_peer_check_covers_supplementary_groups() {
+    const gid_t greeter_gid = 968;
+    CHECK(finn::sys::peer_is_greeter(970, greeter_gid, "Groups:\t968 100\n", greeter_gid));
+    CHECK(finn::sys::peer_is_greeter(970, 970, "Groups:\t970 968\n", greeter_gid));
+    CHECK(!finn::sys::peer_is_greeter(1000, 1000, "Groups:\t1000 10\n", greeter_gid));
+    CHECK(finn::sys::peer_is_greeter(0, 0, "", greeter_gid));     // root: VM client, tooling
+    // A malformed or missing group line never grants access.
+    CHECK(!finn::sys::peer_is_greeter(1000, 1000, "", greeter_gid));
+    CHECK(!finn::sys::peer_is_greeter(1000, 1000, "Groups:\n", greeter_gid));
+    CHECK(!finn::sys::peer_is_greeter(1000, 1000, "Groups:\tabc 968\n", greeter_gid));
+    CHECK(!finn::sys::peer_is_greeter(1000, 1000, "GroupsOther:\t968\n", greeter_gid));
+    // A group id too large for the parse is not a match, and must not throw.
+    CHECK(!finn::sys::peer_is_greeter(1000, 1000, "Groups:\t99999999999999999999\n", greeter_gid));
+    return true;
+}
+
+bool test_framing_rows_and_prompts() {
+    finn::sys::RequestHeader header;
+    CHECK(finn::sys::format_request({finn::sys::Verb::Auth, "anna", 9, 0, ""},
+                                    "pa\nssword", "") == "AUTH anna 9\npa\nssword");
+    CHECK(finn::sys::parse_request_header("AUTH anna 9", &header, nullptr));
+    CHECK(header.verb == finn::sys::Verb::Auth && header.first_bytes == 9);
+    CHECK(!finn::sys::parse_request_header("AUTH anna", &header, nullptr));
+    CHECK(!finn::sys::parse_request_header("AUTH anna 99999", &header, nullptr));
+    CHECK(!finn::sys::parse_request_header("HELLO", &header, nullptr));
+    finn::sys::Account account;
+    account.username = "anna"; account.full_name = "Anna\tRoot"; account.uid = 1001;
+    CHECK(finn::sys::account_line(account, "blue") == "anna\tAnnaRoot\t1001\tblue\n");
+    CHECK(!finn::sys::parse_account_line("anna\tAnna\tnotauid\tblue").has_value());
+    int seconds = 0;
+    CHECK(finn::sys::parse_reply("ERR locked 30\n", &seconds) == Reply::Locked);
+    CHECK(seconds == 30);
+    // The PAM plan answers the prompt text a stack actually prints, and fails
+    // the conversation on anything it does not recognise.
+    finn::sys::Credentials cred{"old-secret", "new-secret"};
+    CHECK(finn::sys::answer_prompt(finn::sys::PromptPhase::Auth, "Password: ", cred) == "old-secret");
+    CHECK(!finn::sys::answer_prompt(finn::sys::PromptPhase::Auth, "Login: ", cred).has_value());
+    CHECK(finn::sys::answer_prompt(finn::sys::PromptPhase::Change, "New password: ", cred) == "new-secret");
+    CHECK(finn::sys::answer_prompt(finn::sys::PromptPhase::Change, "Retype new password: ", cred) == "new-secret");
+    CHECK(finn::sys::answer_prompt(finn::sys::PromptPhase::Change, "(current) UNIX password: ", cred) == "old-secret");
+    CHECK(!finn::sys::answer_prompt(finn::sys::PromptPhase::Change, "Verification code: ", cred).has_value());
+    return true;
+}
+
+bool test_plans_clear_the_lock_and_leave_the_greeter_to_the_handler() {
+    const std::string helper = finn::kLoginAuthBinPath;
+    const auto start = finn::sys::session_start_plan(
+        LoginUser{"anna", 1001, 1001, "/home/anna", "/bin/bash"});
+    CHECK((start.front() == std::vector<std::string>{helper, "--clear-lock-state"}));
+    // The handler replies before it stops the greeter, so the stop is not in the plan.
+    CHECK((start.back() == std::vector<std::string>{"systemctl", "restart",
+                                                   "finn-session", "finn-shell",
+                                                   "finn-wallpaper"}));
+    const auto stop = finn::sys::session_stop_plan("anna", 1001);
+    CHECK((stop[2] == std::vector<std::string>{"loginctl", "terminate-user", "anna"}));
+    CHECK((stop.back() == std::vector<std::string>{helper, "--clear-lock-state"}));
+    return true;
+}
+
+bool test_reconcile_marker() {
+    using finn::sys::MarkerAction;
+    CHECK(finn::sys::reconcile_marker({true, false, false}) == MarkerAction::Clear);
+    CHECK(finn::sys::reconcile_marker({true, true, false}) == MarkerAction::Keep);
+    CHECK(finn::sys::reconcile_marker({true, false, true}) == MarkerAction::Keep);
+    CHECK(finn::sys::reconcile_marker({false, false, false}) == MarkerAction::Keep);
+    return true;
+}
+
+bool test_failure_limiter() {
+    using clock = std::chrono::steady_clock;
+    finn::sys::FailureLimiter limiter;
+    const clock::time_point t0 = clock::time_point{} + std::chrono::seconds(1000);
+    // Four failures are allowed; the fifth locks for 30 s.
+    for (int i = 0; i < 4; ++i) {
+        limiter.note_failure("anna", t0);
+        CHECK(limiter.retry_after("anna", t0) == 0);
+    }
+    limiter.note_failure("anna", t0);
+    CHECK(limiter.retry_after("anna", t0) == 30);
+    CHECK(limiter.retry_after("anna", t0 + std::chrono::seconds(29)) == 1);
+    CHECK(limiter.retry_after("anna", t0 + std::chrono::seconds(30)) == 0);
+    // The lock expired, but the next failure doubles the wait.
+    limiter.note_failure("anna", t0 + std::chrono::seconds(30));
+    CHECK(limiter.retry_after("anna", t0 + std::chrono::seconds(30)) == 60);
+    // Repeated failures cap at 300 s.
+    for (int i = 0; i < 10; ++i) limiter.note_failure("anna", t0 + std::chrono::seconds(30));
+    CHECK(limiter.retry_after("anna", t0 + std::chrono::seconds(30)) == 300);
+    // Another account is unaffected and a success clears only its own entry.
+    CHECK(limiter.retry_after("bob", t0) == 0);
+    limiter.note_failure("bob", t0);
+    CHECK(limiter.retry_after("bob", t0) == 0);
+    limiter.note_success("bob");
+    limiter.note_failure("bob", t0);
+    CHECK(limiter.retry_after("bob", t0) == 0);
+    limiter.clear();
+    CHECK(limiter.retry_after("anna", t0) == 0);
+    return true;
+}
+
+bool test_logout_request_is_owner_checked() {
+    LoginUser user{"anna", 1001, 1001, "/home/anna", "/bin/bash"};
+    CHECK(finn::sys::logout_request_matches(finn::sys::marker_body(user), user.uid, user));
+    // The state directory is group-writable: the owner is what stops another
+    // account from writing a request that ends someone else's session.
+    CHECK(!finn::sys::logout_request_matches(finn::sys::marker_body(user), 1002, user));
+    CHECK(!finn::sys::logout_request_matches("bob\n1002\n", 1002, user));
+    CHECK(!finn::sys::logout_request_matches("", 0, LoginUser{}));
+    return true;
+}
+
+bool test_framing_round_trips() {
+    // LIST carries no argument, CHPASS carries two payloads, POWER one action.
+    const auto list = finn::sys::format_request({finn::sys::Verb::List, "", 0, 0, ""}, "", "");
+    CHECK(list == "LIST\n");
+    finn::sys::RequestHeader header;
+    CHECK(finn::sys::parse_request_header("LIST", &header, nullptr));
+    CHECK(header.verb == finn::sys::Verb::List);
+
+    const std::string chpass = finn::sys::format_request(
+        {finn::sys::Verb::Chpass, "anna", 10, 10, ""}, "old-secret", "new-secret");
+    CHECK(chpass == "CHPASS anna 10 10\nold-secretnew-secret");
+    const std::string chpass_header = chpass.substr(0, chpass.find('\n'));
+    CHECK(finn::sys::parse_request_header(chpass_header, &header, nullptr));
+    CHECK(header.verb == finn::sys::Verb::Chpass);
+    CHECK(header.first_bytes == 10 && header.second_bytes == 10);
+
+    CHECK(finn::sys::format_request({finn::sys::Verb::Power, "", 0, 0, "reboot"}, "", "") ==
+          "POWER reboot\n");
+    CHECK(finn::sys::parse_request_header("POWER poweroff", &header, nullptr));
+    CHECK(header.verb == finn::sys::Verb::Power && header.power == "poweroff");
+
+    std::string error;
+    CHECK(!finn::sys::parse_request_header("POWER format", &header, &error));
+    CHECK(!error.empty());
+    CHECK(!finn::sys::parse_request_header("AUTH anna 9 extra", &header, &error));
+    CHECK(!finn::sys::parse_request_header("AUTH anna 513", &header, &error));
+    CHECK(!finn::sys::parse_request_header("AUTH anna 1234", &header, &error));
+    CHECK(!finn::sys::parse_request_header("AUTH  anna 9", &header, &error));
+    CHECK(!finn::sys::parse_request_header("AUTH anna -9", &header, &error));
+    CHECK(!finn::sys::parse_request_header("AUTH anna\n9", &header, &error));
+    CHECK(!finn::sys::parse_request_header("LIST extra", &header, &error));
+    CHECK(!finn::sys::parse_request_header(std::string(1025, 'x'), &header, &error));
+    return true;
+}
+
+bool test_account_rows() {
+    finn::sys::AccountLine row{"anna", "Anna Root", "blue", 1001};
+    finn::sys::Account account;
+    account.username = "anna"; account.full_name = "Anna Root"; account.uid = 1001;
+    CHECK(finn::sys::account_line(account, "blue") == "anna\tAnna Root\t1001\tblue\n");
+    const auto parsed = finn::sys::parse_account_line("anna\tAnna Root\t1001\tblue\n");
+    CHECK(parsed && parsed->username == row.username);
+    CHECK(parsed && parsed->display_name == row.display_name);
+    CHECK(parsed && parsed->uid == row.uid);
+    CHECK(parsed && parsed->avatar == row.avatar);
+    // Three fields and five fields are different files, not accounts.
+    CHECK(!finn::sys::parse_account_line("anna\tAnna\t1001").has_value());
+    CHECK(!finn::sys::parse_account_line("anna\tAnna\t1001\tblue\textra").has_value());
+    CHECK(!finn::sys::parse_account_line("").has_value());
+    // A blank line is not a row either.
+    CHECK(!finn::sys::parse_account_line("\t\t\t\n").has_value());
+    return true;
+}
+
+bool test_replies_round_trip() {
+    const Reply all[] = {
+        Reply::Ok,           Reply::LoggedIn,        Reply::LoggedOut,
+        Reply::PasswordChanged, Reply::Count,       Reply::AuthFailed,
+        Reply::PasswordChangeRequired, Reply::PasswordChangeNotRequired,
+        Reply::PasswordTooShort, Reply::Locked,     Reply::AccountStatusUnknown,
+        Reply::SessionStartFailed, Reply::Unavailable, Reply::ProtocolError,
+        Reply::SessionActive};
+    for (const Reply reply : all) {
+        const int seconds = reply == Reply::Locked || reply == Reply::Count ? 7 : 0;
+        const std::string line = finn::sys::reply_line(reply, seconds);
+        int parsed_seconds = 0;
+        CHECK(finn::sys::parse_reply(line, &parsed_seconds) == reply);
+        CHECK(parsed_seconds == seconds);
+        CHECK(!line.empty() && line.back() == '\n');
+    }
+    CHECK(finn::sys::reply_line(Reply::Locked, 30) == "ERR locked 30\n");
+    CHECK(finn::sys::reply_line(Reply::Count, 3) == "OK count=3\n");
+    // An unknown line is a protocol error, never a silent success.
+    CHECK(finn::sys::parse_reply("OK maybe") == Reply::ProtocolError);
+    CHECK(finn::sys::parse_reply("ERR") == Reply::ProtocolError);
+    CHECK(finn::sys::parse_reply("ERR locked\n") == Reply::ProtocolError);
+    return true;
+}
+
+bool test_power_argv_is_argv_only() {
+    CHECK((finn::sys::power_argv("reboot") ==
+           std::vector<std::string>{"systemctl", "reboot"}));
+    CHECK((finn::sys::power_argv("poweroff") ==
+           std::vector<std::string>{"systemctl", "poweroff"}));
+    CHECK((finn::sys::power_argv("suspend") ==
+           std::vector<std::string>{"systemctl", "suspend"}));
+    CHECK(finn::sys::power_argv("reboot; rm -rf /").empty());
+    CHECK(finn::sys::power_argv("").empty());
+    return true;
+}
+
+}  // namespace
+
+int main() {
+    if (!test_dropin_names_exactly_one_user()) return 1;
+    if (!test_marker_is_two_lines_or_nothing()) return 1;
+    if (!test_marker_rejects_anything_but_a_uid()) return 1;
+    if (!test_boot_predicates()) return 1;
+    if (!test_peer_check_covers_supplementary_groups()) return 1;
+    if (!test_framing_rows_and_prompts()) return 1;
+    if (!test_plans_clear_the_lock_and_leave_the_greeter_to_the_handler()) return 1;
+    if (!test_reconcile_marker()) return 1;
+    if (!test_failure_limiter()) return 1;
+    if (!test_logout_request_is_owner_checked()) return 1;
+    if (!test_framing_round_trips()) return 1;
+    if (!test_account_rows()) return 1;
+    if (!test_replies_round_trip()) return 1;
+    if (!test_power_argv_is_argv_only()) return 1;
+    std::puts("login_session: all tests passed");
+    return 0;
+}

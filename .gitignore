@@ -47,6 +47,7 @@
 /tests/unit/test_display_modes
 /tests/unit/test_accounts
 /tests/unit/test_unlock_command
+/tests/unit/test_login_session
 *.dSYM/
 
 # Captures. A session's PPM and PNG files are artefacts, not the OS.
