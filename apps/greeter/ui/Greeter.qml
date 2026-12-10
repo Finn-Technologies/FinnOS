@@ -10,7 +10,8 @@ import FinnUI 1.0
 // account is locked. The five states below are GreeterCtrl's facts, never a
 // guess about what the service would say:
 //
-//   Connecting  the service has not answered; there is nothing to sign in to
+//   Connecting  the service has not answered, or its list cannot be used;
+//               there is nothing to sign in to
 //   Accounts    the accounts that may sign in, one password field
 //   Changing    the service demands a new password before it starts a session
 //   Locked      too many attempts; the countdown is the service's own number
@@ -219,7 +220,7 @@ Window {
                     anchors.margins: 24
                     spacing: 16
 
-                    // ---- Connecting: the service has not answered ----
+                    // ---- Connecting: no usable answer from the service yet ----
                     Column {
                         visible: root.stage === "connecting"
                         width: parent.width
@@ -227,7 +228,7 @@ Window {
 
                         Text {
                             width: parent.width
-                            text: qsTranslate("FinnOS", "Waiting for the login service…")
+                            text: qsTranslate("FinnOS", "Preparing sign-in…")
                             color: FinnTheme.ink
                             font.family: FinnTheme.fontFamily
                             font.pixelSize: 16

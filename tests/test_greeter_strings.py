@@ -37,7 +37,7 @@ GREETER_KEYS = [
     "Confirm new password",
     "Change password and sign in",
     "Passwords do not match",
-    "Waiting for the login service…",
+    "Preparing sign-in…",
     "Your password has expired. Choose a new password.",
     "Starting your session…",
     "Signing in as %1",
