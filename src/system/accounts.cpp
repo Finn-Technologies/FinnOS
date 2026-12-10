@@ -55,6 +55,18 @@ std::string capitalized(std::string_view text) {
     return result;
 }
 
+// Distributions disagree about whether a login shell lives in /bin or
+// /usr/bin, so compare the executable name rather than the literal path.
+bool shell_allowed(std::string_view shell, const std::vector<std::string>& allowed) {
+    const std::string basename = fs::path(std::string(shell)).filename().string();
+    if (basename.empty()) return false;
+    for (const std::string& candidate : allowed) {
+        if (shell == candidate) return true;
+        if (fs::path(candidate).filename().string() == basename) return true;
+    }
+    return false;
+}
+
 std::vector<std::string> split(std::string_view text, char separator) {
     std::vector<std::string> fields;
     std::size_t start = 0;
@@ -333,9 +345,7 @@ AccountList list_accounts(const AccountPaths& paths, const AccountPolicy& policy
         if (account.username == "root" || account.username == "nobody") continue;
         if (uid < effective.local_uid_min || uid > effective.managed_uid_max) continue;
         if (fields[5].empty() || fields[5] == "/") continue;
-        const auto shell = std::find(effective.allowed_shells.begin(),
-                                     effective.allowed_shells.end(), fields[6]);
-        if (shell == effective.allowed_shells.end()) continue;
+        if (!shell_allowed(fields[6], effective.allowed_shells)) continue;
         // The bootstrap finn account is a machine identity once someone else
         // owns the primary session.
         if (account.username == "finn" && current_user != "finn" && primary_user != "finn") {

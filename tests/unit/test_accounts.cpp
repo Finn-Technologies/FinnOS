@@ -67,7 +67,8 @@ void write_fixture(const fs::path& dir) {
                "git:x:965:965:git daemon user:/:/usr/bin/git-shell\n"
                "nobody:x:65534:65534:nobody:/:/usr/sbin/nologin\n"
                "carol:x:1004:1004:Carol:/home/carol:/usr/bin/nologin\n"
-               "dave:x:1005:1005:Dave:/:/bin/bash\n");
+               "dave:x:1005:1005:Dave:/:/bin/bash\n"
+               "zsh:x:1006:1006:Z:/home/zsh:/usr/bin/zsh\n");
     write_text(dir / "group",
                "wheel:x:10:oskar,anna\n"
                "sudo:x:27:\n"
@@ -184,13 +185,16 @@ bool test_full_name_sanitizing() {
 bool test_account_filtering() {
     auto list = finn::sys::list_accounts(fixture_paths(), fixture_policy(), "oskar");
     CHECK(list.admin_known);
-    CHECK(list.accounts.size() == 3);
+    CHECK(list.accounts.size() == 4);
     CHECK(list.accounts[0].username == "oskar");
     CHECK(list.accounts[0].is_primary);
     CHECK(list.accounts[1].username == "anna");
     CHECK(list.accounts[1].is_admin);
     CHECK(list.accounts[2].username == "bob");
     CHECK(!list.accounts[2].is_admin);
+    // A shell in /usr/bin is as much a login shell as /bin.
+    CHECK(list.accounts[3].username == "zsh");
+    CHECK(list.accounts[3].shell == "/usr/bin/zsh");
     for (const auto& account : list.accounts) {
         CHECK(account.username != "git");
         CHECK(account.username != "nobody");
@@ -329,7 +333,7 @@ bool test_shadow_status() {
                "anna:$6$hash:19000:0:99999:7::1\n"
                "bob:$6$hash:19000:0:99999:7:::\n");
     auto list = finn::sys::list_accounts(paths_for(dir.path()), fixture_policy(), "oskar");
-    CHECK(list.accounts.size() == 3);
+    CHECK(list.accounts.size() == 4);
     const auto* oskar = find_account(list, "oskar");
     const auto* anna = find_account(list, "anna");
     const auto* bob = find_account(list, "bob");
@@ -344,7 +348,7 @@ bool test_shadow_status() {
     auto unreadable = paths_for(dir.path());
     unreadable.shadow = (dir.path() / "missing-shadow").string();
     auto unknown = finn::sys::list_accounts(unreadable, fixture_policy(), "oskar");
-    CHECK(unknown.accounts.size() == 3);
+    CHECK(unknown.accounts.size() == 4);
     for (const auto& account : unknown.accounts) {
         CHECK(!account.enabled_known);
         CHECK(account.enabled);
@@ -359,7 +363,7 @@ bool test_admin_status_unknown() {
     paths.group = (dir.path() / "missing-group").string();
     auto list = finn::sys::list_accounts(paths, fixture_policy(), "oskar");
     CHECK(!list.admin_known);
-    CHECK(list.accounts.size() == 3);
+    CHECK(list.accounts.size() == 4);
     for (const auto& account : list.accounts) CHECK(!account.is_admin);
     // Without the group file the admin set is unknown; the last-admin guard
     // cannot prove anything and callers must refuse the mutation.
