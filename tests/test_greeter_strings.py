@@ -68,9 +68,12 @@ class GreeterStringsTest(unittest.TestCase):
         cls.catalog = json.loads(cls.raw)
 
     def test_every_greeter_string_has_a_catalog_entry(self):
+        # The whitespace after `translate(` is deliberate: the controller wraps
+        # long sentences onto a second line, and a pattern that only matched
+        # `translate("FinnOS"` on one line would silently skip those keys.
         sources = {
-            QML: r'qsTranslate\("FinnOS",\s*"((?:[^"\\]|\\.)*)"\)',
-            CONTROLLER: r'translate\("FinnOS",\s*"((?:[^"\\]|\\.)*)"\)',
+            QML: r'qsTranslate\(\s*"FinnOS",\s*"((?:[^"\\]|\\.)*)"\)',
+            CONTROLLER: r'translate\(\s*"FinnOS",\s*"((?:[^"\\]|\\.)*)"\)',
         }
         for rel, pattern in sources.items():
             path = ROOT / rel
@@ -116,6 +119,23 @@ class GreeterStringsTest(unittest.TestCase):
         # The context is FinnOS, not the file name: a qsTr here would be looked
         # up under the QML file's own context and never find its key.
         self.assertNotIn("qsTr(", qml)
+
+    def test_the_greeter_sends_only_the_power_verbs_the_service_accepts(self):
+        # Task 5's power() accepts exactly these three; a fourth verb would be
+        # dropped silently by the controller, so the screen must not invent one.
+        qml = read(ROOT / QML)
+        verbs = set(re.findall(r'GreeterCtrl\.power\("((?:[^"\\]|\\.)*)"\)', qml))
+        self.assertEqual(verbs, {"reboot", "poweroff", "suspend"})
+
+    def test_the_key_list_names_only_strings_the_sources_use(self):
+        # GREETER_KEYS is the contract: a key nothing says is a sentence this
+        # change is pretending to translate, and a key the source says without
+        # being listed escapes review.
+        source = read(ROOT / QML)
+        if (ROOT / CONTROLLER).exists():
+            source += read(ROOT / CONTROLLER)
+        unused = [k for k in GREETER_KEYS if f'"{k}"' not in source]
+        self.assertEqual(unused, [], "listed greeter keys no source uses")
 
 
 if __name__ == "__main__":

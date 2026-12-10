@@ -49,11 +49,15 @@ Window {
         readonly property string stage: {
             if (!GreeterCtrl.serviceAvailable) return "connecting"
             if (GreeterCtrl.sessionStarting) return "starting"
-            if (GreeterCtrl.passwordChangeRequired && !root.changeCancelled) return "changing"
+            if (GreeterCtrl.passwordChangeRequired
+                    && root.changeCancelledFor !== GreeterCtrl.selectedUser) return "changing"
             if (GreeterCtrl.lockoutSeconds > 0) return "locked"
             return "accounts"
         }
         readonly property bool showingAccounts: stage === "accounts" || stage === "locked"
+        // Power is not offered while a request is open or a session is starting;
+        // each button dims itself through its own `enabled`.
+        readonly property bool powerEnabled: !GreeterCtrl.busy && stage !== "starting"
         readonly property string errorLine: {
             if (stage === "locked")
                 return qsTranslate("FinnOS", "Too many attempts. Try again in %1 s")
@@ -62,18 +66,42 @@ Window {
         }
 
         // Cancel on the password-change screen goes back to the account list.
-        // The controller has no cancel verb, so a new sign-in asks again: the
-        // service, not this window, decides that a change is still due.
-        property bool changeCancelled: false
+        // The dismissal belongs to one account: the change step is the service's
+        // demand for the account whose password just matched, so it is hidden
+        // only for that name and never for the next account the user picks.
+        property string changeCancelledFor: ""
         // The confirm field is this window's own question; the service never
         // sees it, so the mismatch is answered here.
         property bool passwordsDiffer: false
 
         onStageChanged: {
-            if (stage === "accounts")
-                Qt.callLater(function() { passInput.forceActiveFocus() })
-            if (stage === "changing")
-                Qt.callLater(function() { newInput.forceActiveFocus() })
+            // Entering the account list without a selection (the list arrived
+            // before the screen did) fills it in before focus or a credential
+            // can be sent under the empty name.
+            if (stage === "accounts") root.ensureSelection()
+            // Leaving the change step drops the plaintext new password: it is
+            // only needed while the service is being asked to accept it.
+            if (stage !== "changing") {
+                newInput.text = ""
+                confirmInput.text = ""
+                root.passwordsDiffer = false
+            }
+            Qt.callLater(root.focusStage)
+        }
+
+        // The controller retries LIST once and preselects the first account; a
+        // selection that arrived without it (or was dropped) is filled in here,
+        // so no credential is ever sent under an empty user name and the name
+        // line is never blank.
+        Connections {
+            target: GreeterCtrl
+            function onAccountsChanged() { root.ensureSelection() }
+            function onServiceAvailableChanged() { root.ensureSelection() }
+            function onBusyChanged() {
+                // Disabling a field would drop focus; busy makes it read-only
+                // instead, and this puts the caret back when the answer lands.
+                if (!GreeterCtrl.busy) Qt.callLater(root.focusStage)
+            }
         }
 
         function accountRow(username) {
@@ -92,11 +120,19 @@ Window {
             const row = accountRow(username)
             return row && row.avatar ? row.avatar : "blue"
         }
+        function ensureSelection() {
+            if (GreeterCtrl.selectedUser.length > 0) return
+            if (GreeterCtrl.accounts.length === 0) return
+            selectAccount(GreeterCtrl.accounts[0].username)
+        }
+        function focusStage() {
+            if (stage === "changing") newInput.forceActiveFocus()
+            else if (showingAccounts) passInput.forceActiveFocus()
+        }
         function selectAccount(username) {
-            root.changeCancelled = false
             root.passwordsDiffer = false
             GreeterCtrl.selectUser(username)
-            passInput.forceActiveFocus()
+            Qt.callLater(root.focusStage)
         }
         // Escape drops the credential and whatever the service last said. It
         // never submits an empty password.
@@ -110,8 +146,9 @@ Window {
         function submitPassword() {
             if (!GreeterCtrl.serviceAvailable || GreeterCtrl.busy) return
             if (root.stage === "locked") return
+            if (GreeterCtrl.selectedUser.length === 0) return
             if (passInput.text.length === 0) return
-            root.changeCancelled = false
+            root.changeCancelledFor = ""
             const secret = passInput.text
             // The field does not keep the credential once it is handed over;
             // a wrong password is retyped, not left on screen.
@@ -119,6 +156,12 @@ Window {
             GreeterCtrl.submitPassword(secret)
         }
         function submitNewPassword() {
+            // The same guards as the sign-in form: a change is one request, and
+            // Enter must not send it twice while the first is still open.
+            if (!GreeterCtrl.serviceAvailable || GreeterCtrl.busy) return
+            if (root.stage !== "changing") return
+            if (GreeterCtrl.lockoutSeconds > 0) return
+            if (GreeterCtrl.selectedUser.length === 0) return
             if (newInput.text.length === 0 || confirmInput.text.length === 0) return
             if (newInput.text !== confirmInput.text) {
                 root.passwordsDiffer = true
@@ -129,23 +172,17 @@ Window {
             GreeterCtrl.submitNewPassword(newInput.text)
         }
         function cancelPasswordChange() {
-            root.changeCancelled = true
+            if (GreeterCtrl.busy) return
+            root.changeCancelledFor = GreeterCtrl.selectedUser
             root.passwordsDiffer = false
             newInput.text = ""
             confirmInput.text = ""
             GreeterCtrl.selectUser(GreeterCtrl.selectedUser)
-            Qt.callLater(function() { passInput.forceActiveFocus() })
+            Qt.callLater(root.focusStage)
         }
 
         Component.onCompleted: GreeterCtrl.connectService()
         Keys.onEscapePressed: root.clearCredential()
-
-        // The login surface is the window: flat canvas, no wallpaper, nothing
-        // an app could mistake for a desktop.
-        Rectangle {
-            anchors.fill: parent
-            color: FinnTheme.surfaceCanvas
-        }
 
         Column {
             id: holder
@@ -215,6 +252,8 @@ Window {
                             anchors.horizontalCenter: parent.horizontalCenter
                             text: qsTranslate("FinnOS", "Retry")
                             variant: "secondary"
+                            enabled: !GreeterCtrl.busy
+                            Accessible.name: text
                             onClicked: GreeterCtrl.connectService()
                         }
                     }
@@ -277,8 +316,7 @@ Window {
                                     anchors.top: face.bottom
                                     anchors.topMargin: 8
                                     width: parent.width
-                                    text: modelData.displayName && modelData.displayName.length > 0
-                                        ? modelData.displayName : modelData.username
+                                    text: root.displayNameFor(modelData.username)
                                     color: tile.current ? FinnTheme.ink : FinnTheme.dim
                                     font.family: FinnTheme.fontFamily
                                     font.pixelSize: 12
@@ -292,6 +330,7 @@ Window {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
+                                    Accessible.name: root.displayNameFor(modelData.username)
                                     onClicked: root.selectAccount(modelData.username)
                                 }
 
@@ -340,13 +379,18 @@ Window {
                             anchors.leftMargin: 12
                             anchors.rightMargin: 12
                             echoMode: TextInput.Password
-                            enabled: !GreeterCtrl.busy
+                            // A disabled field loses focus, and the caret never
+                            // comes back after the answer; read-only keeps the
+                            // keyboard here and the guards refuse the request.
+                            enabled: GreeterCtrl.selectedUser.length > 0
+                            readOnly: GreeterCtrl.busy
                             color: FinnTheme.ink
                             font.family: FinnTheme.fontFamily
                             font.pixelSize: 14
                             font.weight: Font.Normal
                             selectByMouse: true
                             clip: true
+                            Accessible.name: qsTranslate("FinnOS", "Password")
                             onAccepted: root.submitPassword()
                             Keys.onEscapePressed: root.clearCredential()
 
@@ -379,7 +423,9 @@ Window {
                         variant: "primary"
                         implicitHeight: 32
                         enabled: !GreeterCtrl.busy && root.stage === "accounts"
+                            && GreeterCtrl.selectedUser.length > 0
                             && passInput.text.length > 0
+                        Accessible.name: text
                         onClicked: root.submitPassword()
                     }
 
@@ -388,6 +434,19 @@ Window {
                         visible: root.stage === "changing"
                         width: parent.width
                         spacing: 12
+
+                        // The change belongs to one account, and the screen says
+                        // which: the same name line the sign-in card shows.
+                        Text {
+                            width: parent.width
+                            text: root.displayNameFor(GreeterCtrl.selectedUser)
+                            color: FinnTheme.ink
+                            font.family: FinnTheme.fontFamily
+                            font.pixelSize: 18
+                            font.weight: Font.Medium
+                            horizontalAlignment: Text.AlignHCenter
+                            elide: Text.ElideRight
+                        }
 
                         Text {
                             width: parent.width
@@ -426,13 +485,15 @@ Window {
                                 anchors.leftMargin: 12
                                 anchors.rightMargin: 12
                                 echoMode: TextInput.Password
-                                enabled: !GreeterCtrl.busy
+                                enabled: GreeterCtrl.selectedUser.length > 0
+                                readOnly: GreeterCtrl.busy
                                 color: FinnTheme.ink
                                 font.family: FinnTheme.fontFamily
                                 font.pixelSize: 14
                                 font.weight: Font.Normal
                                 selectByMouse: true
                                 clip: true
+                                Accessible.name: qsTranslate("FinnOS", "New password")
                                 onAccepted: confirmInput.forceActiveFocus()
                                 onTextChanged: {
                                     if (root.passwordsDiffer
@@ -477,13 +538,15 @@ Window {
                                 anchors.leftMargin: 12
                                 anchors.rightMargin: 12
                                 echoMode: TextInput.Password
-                                enabled: !GreeterCtrl.busy
+                                enabled: GreeterCtrl.selectedUser.length > 0
+                                readOnly: GreeterCtrl.busy
                                 color: FinnTheme.ink
                                 font.family: FinnTheme.fontFamily
                                 font.pixelSize: 14
                                 font.weight: Font.Normal
                                 selectByMouse: true
                                 clip: true
+                                Accessible.name: qsTranslate("FinnOS", "Confirm new password")
                                 onAccepted: root.submitNewPassword()
                                 onTextChanged: {
                                     if (root.passwordsDiffer
@@ -500,6 +563,21 @@ Window {
                                     visible: parent.text.length === 0
                                 }
                             }
+                        }
+
+                        // The change can be refused with a lockout: show the
+                        // service's countdown here, not only on the sign-in card.
+                        Text {
+                            visible: GreeterCtrl.lockoutSeconds > 0
+                            width: parent.width
+                            text: qsTranslate("FinnOS", "Too many attempts. Try again in %1 s")
+                                .arg(GreeterCtrl.lockoutSeconds)
+                            color: FinnTheme.danger
+                            font.family: FinnTheme.fontFamily
+                            font.pixelSize: 12
+                            font.weight: Font.Medium
+                            wrapMode: Text.WordWrap
+                            horizontalAlignment: Text.AlignHCenter
                         }
 
                         Text {
@@ -524,6 +602,8 @@ Window {
                                 text: qsTranslate("FinnOS", "Cancel")
                                 variant: "ghost"
                                 implicitHeight: 32
+                                enabled: !GreeterCtrl.busy
+                                Accessible.name: text
                                 onClicked: root.cancelPasswordChange()
                             }
 
@@ -532,7 +612,10 @@ Window {
                                 variant: "primary"
                                 implicitHeight: 32
                                 enabled: !GreeterCtrl.busy
+                                    && GreeterCtrl.lockoutSeconds === 0
+                                    && GreeterCtrl.selectedUser.length > 0
                                     && newInput.text.length > 0 && confirmInput.text.length > 0
+                                Accessible.name: text
                                 onClicked: root.submitNewPassword()
                             }
                         }
@@ -579,7 +662,9 @@ Window {
         }
 
         // Power stays reachable in every state, including when nobody may sign
-        // in: a machine with no accounts still has to be restartable.
+        // in: a machine with no accounts still has to be restartable. It is not
+        // reachable in the middle of a request or a session start — a power
+        // action there would race the request the service is answering.
         Row {
             anchors.right: parent.right
             anchors.bottom: parent.bottom
@@ -590,6 +675,7 @@ Window {
                 iconName: "restart"
                 buttonSize: 40
                 iconSize: 18
+                enabled: root.powerEnabled
                 Accessible.name: qsTranslate("FinnOS", "Restart")
                 onClicked: GreeterCtrl.power("reboot")
             }
@@ -598,6 +684,7 @@ Window {
                 iconName: "moon"
                 buttonSize: 40
                 iconSize: 18
+                enabled: root.powerEnabled
                 Accessible.name: qsTranslate("FinnOS", "Suspend")
                 onClicked: GreeterCtrl.power("suspend")
             }
@@ -607,6 +694,7 @@ Window {
                 buttonSize: 40
                 iconSize: 18
                 dangerHover: true
+                enabled: root.powerEnabled
                 Accessible.name: qsTranslate("FinnOS", "Shut Down")
                 onClicked: GreeterCtrl.power("poweroff")
             }
