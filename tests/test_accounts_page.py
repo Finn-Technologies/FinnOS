@@ -1,11 +1,11 @@
-"""Users page state machine, exercised with Qt's own QML engine.
+"""Users page state machine and layout, exercised with Qt's own QML engine.
 
 The page publishes creation results through `SettingsCtrl.importResults`, whose
 notify signal is `usersChanged` — the same signal the controller emits *before*
 the helper starts. This suite feeds that exact order (pre-flight emit, then a
 finished batch) so the page cannot mistake one for the other, and checks the
-password-form signal, the results table, the one-panel-at-a-time structure and
-the guards without a display.
+signed-in card, the account list's detail panel, the add and manage panels,
+the generated-password table, the guards, and keyboard access without a display.
 
 PyQt6 is not a build requirement of the tree, so the module skips when it or a
 QML engine is unavailable instead of failing the suite.
@@ -135,6 +135,15 @@ Item {
 }
 """
 
+FOCUS_RING = """import QtQuick
+
+Item {
+    property bool shown: false
+    property real radiusValue: 8
+    property int ringWidth: 2
+}
+"""
+
 TOGGLE = """import QtQuick
 
 Item {
@@ -222,6 +231,7 @@ FILES = {
     "FinnButton.qml": BUTTON,
     "FinnBadge.qml": BADGE,
     "FinnDivider.qml": DIVIDER,
+    "FinnFocusRing.qml": FOCUS_RING,
     "FinnToggle.qml": TOGGLE,
     "FinnIconButton.qml": ICON_BUTTON,
     "FinnIcon.qml": ICON,
@@ -237,6 +247,7 @@ FinnAvatar 1.0 FinnAvatar.qml
 FinnButton 1.0 FinnButton.qml
 FinnBadge 1.0 FinnBadge.qml
 FinnDivider 1.0 FinnDivider.qml
+FinnFocusRing 1.0 FinnFocusRing.qml
 FinnToggle 1.0 FinnToggle.qml
 FinnIconButton 1.0 FinnIconButton.qml
 FinnIcon 1.0 FinnIcon.qml
@@ -255,7 +266,7 @@ def write_stub_module(directory):
 
 
 def account(username, *, current=False, primary=False, admin=False, custom=False,
-            enabled=True):
+            enabled=True, color="blue"):
     return {
         "username": username,
         "displayName": username.title(),
@@ -269,7 +280,7 @@ def account(username, *, current=False, primary=False, admin=False, custom=False
         "enabledKnown": True,
         "activeSession": current,
         "isManaged": False,
-        "avatarColor": "blue",
+        "avatarColor": color,
     }
 
 
@@ -292,8 +303,10 @@ class AccountsPageTest(unittest.TestCase):
             os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
             from PyQt6.QtGui import QGuiApplication
             from PyQt6.QtQml import QQmlEngine
+            from PyQt6.QtTest import QTest
         except ImportError as error:
             raise unittest.SkipTest("PyQt6 is not available: %s" % error)
+        cls.QTest = QTest
         try:
             cls.app = QGuiApplication.instance() or QGuiApplication([])
         except Exception as error:  # no usable platform plugin
@@ -329,7 +342,7 @@ class AccountsPageTest(unittest.TestCase):
                 super().__init__()
                 self._users = [
                     account("admin", current=True, primary=True, admin=True),
-                    account("kim"),
+                    account("kim", color="red"),
                 ]
                 self._busy = False
                 self._known = True
@@ -461,6 +474,7 @@ class AccountsPageTest(unittest.TestCase):
         self.window = QQuickWindow()
         self.window.resize(800, 500)
         self.window.show()
+        self.window.requestActivate()
         self.page.setParentItem(self.window.contentItem())
         self.app.processEvents()
 
@@ -512,13 +526,11 @@ class AccountsPageTest(unittest.TestCase):
             item = item.parentItem()
         return True
 
-    @staticmethod
-    def ancestors(item):
-        from PyQt6.QtQuick import QQuickItem
-
-        while isinstance(item, QQuickItem):
-            yield item
-            item = item.parentItem()
+    def item(self, object_name):
+        for candidate in self.visuals():
+            if candidate.objectName() == object_name and self.shown(candidate):
+                return candidate
+        return None
 
     def buttons(self, label):
         return [item for item in self.visuals()
@@ -550,22 +562,50 @@ class AccountsPageTest(unittest.TestCase):
         QMetaObject.invokeMethod(candidates[which], "clicked")
         self.app.processEvents()
 
-    def texts(self, label):
-        return [item for item in self.visuals()
-                if item.metaObject().className().startswith("QQuickText")
-                and item.property("text") == label and self.shown(item)]
+    def click_icon(self, object_name):
+        from PyQt6.QtCore import QMetaObject
 
-    def textedit(self):
-        for item in self.visuals():
-            if item.metaObject().className().startswith("QQuickTextEdit"):
-                return item
+        candidates = self.icon_buttons(object_name)
+        self.assertTrue(candidates, "no visible icon button %r" % object_name)
+        QMetaObject.invokeMethod(candidates[0], "clicked")
+        self.app.processEvents()
+
+    def click_item(self, object_name):
+        """Press a named button whose label is shared with another panel."""
+        from PyQt6.QtCore import QMetaObject
+
+        target = self.item(object_name)
+        self.assertIsNotNone(target, "no visible item %r" % object_name)
+        QMetaObject.invokeMethod(target, "clicked")
+        self.app.processEvents()
+
+    def rows(self):
+        return [item for item in self.visuals()
+                if item.objectName() == "accountRow" and self.shown(item)]
+
+    def row(self, username):
+        for candidate in self.rows():
+            value = candidate.property("account")
+            if value and value.get("username") == username:
+                return candidate
         return None
+
+    def click_row(self, username):
+        from PyQt6.QtCore import QPointF, Qt
+
+        target = self.row(username)
+        self.assertIsNotNone(target, "no visible row for %s" % username)
+        point = target.mapToScene(QPointF(target.width() / 2,
+                                          target.height() / 2)).toPoint()
+        self.QTest.mouseClick(self.window, Qt.MouseButton.LeftButton,
+                              Qt.KeyboardModifier.NoModifier, point)
+        self.app.processEvents()
 
     def open_bulk_form(self, text):
         self.set_prop("showAddForm", True)
         self.set_prop("addMode", "many")
         self.app.processEvents()
-        editor = self.textedit()
+        editor = self.item("manyText")
         self.assertIsNotNone(editor, "the bulk editor is missing")
         editor.setProperty("text", text)
         self.app.processEvents()
@@ -585,11 +625,13 @@ class AccountsPageTest(unittest.TestCase):
             result = result[0]
         return result
 
-    def menu_items(self, target):
-        result = self.evaluate("menuItemsFor(arg)", target)
-        if hasattr(result, "toVariant"):
-            result = result.toVariant()
-        return {item["id"]: item for item in result if "id" in item}
+    def users(self, *accounts):
+        self.ctrl.systemUsers = list(accounts)
+        self.app.processEvents()
+
+    def press(self, key):
+        self.QTest.keyClick(self.window, key)
+        self.app.processEvents()
 
     # -- the pre-flight / completion contract ----------------------------
 
@@ -620,6 +662,9 @@ class AccountsPageTest(unittest.TestCase):
         self.assertIs(self.prop("resultsHidden"), False)
         self.assertEqual(self.prop("pendingCreate"), "")
         self.assertIn("pw-kim", self.prop("resultSignature"))
+        self.assertTrue(self.texts("New accounts"))
+        self.assertTrue(any(item.property("text") == "pw-kim"
+                            for item in self.widgets("QQuickTextEdit")))
 
     def test_bulk_creation_clears_on_completed_ok_rows(self):
         editor = self.open_bulk_form("Anna Root, anna, admin\n")
@@ -669,100 +714,139 @@ class AccountsPageTest(unittest.TestCase):
         self.assertGreater(self.prop("implicitHeight"), 0,
                            "SettingsApp sizes the Flickable from implicitHeight")
         self.assertEqual(self.prop("accountCount"), 2)
+        self.assertEqual(self.prop("otherAccountCount"), 1)
         self.assertIs(self.prop("hasOtherAccounts"), True)
         self.assertTrue(self.texts("Users"), "the page header title is missing")
-        self.assertTrue(self.texts("This account"), "the identity card has no label")
+        self.assertTrue(self.texts("Signed in as"), "the signed-in card has no label")
         self.assertTrue(self.texts("Accounts"), "the list section has no label")
 
-        # One identity card and two calm rows, each with a trailing menu
-        # button, and no inline row action links.
+        # Exactly one other account is a row; the signed-in account is the
+        # card above and is never listed again.
+        rows = self.rows()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].property("height"), 64)
+        self.assertIs(rows[0].property("activeFocusOnTab"), True)
+
         self.assertTrue(self.buttons("Add user"))
         self.assertTrue(self.buttons("Change password"))
-        self.assertEqual(len(self.widgets("FinnAvatar")), 3)
-        self.assertEqual(len(self.icon_buttons("accountMenuTrigger")), 2)
-        self.assertFalse(self.buttons("Password"), "a row still carries inline links")
-        self.assertFalse(self.buttons("Make standard"))
+        self.assertEqual(len(self.widgets("FinnAvatar")), 2)
+        self.assertFalse(self.icon_buttons("accountMenuTrigger"),
+                         "a row still carries a context-menu trigger")
+        self.assertFalse(self.widgets("FinnContextMenu"),
+                         "the page still instantiates the context menu")
+        self.assertEqual(len([icon for icon in self.widgets("FinnIcon")
+                              if icon.property("name") == "chevron-right"]), 1)
 
-    def test_one_panel_at_a_time(self):
-        self.set_prop("showAddForm", True)
-        self.app.processEvents()
-        self.assertTrue(self.buttons("Create"))
+    def test_account_rows_have_touch_targets(self):
+        row_item = self.rows()[0]
+        self.assertGreaterEqual(row_item.property("height"), 60)
+        for label in ("Add user", "Change password", "Log out…"):
+            for button in self.buttons(label):
+                self.assertGreaterEqual(button.property("implicitHeight"), 32,
+                                        "%r is below the 32 px touch target" % label)
 
-        # Opening a row action closes the add panel rather than stacking a
-        # second form below it.
-        kim = self.ctrl.systemUsers[1]
-        self.evaluate("openAccountMenu(arg, null)", kim)
-        self.evaluate("handleMenuAction('password')")
+    def test_signed_in_card_uses_the_account_avatar(self):
+        self.users(account("admin", current=True, primary=True, admin=True,
+                           color="green"),
+                   account("kim", color="red"))
+        colors = [avatar.property("colorId") for avatar in self.widgets("FinnAvatar")]
+        self.assertIn("green", colors)
+        self.assertIn("red", colors)
+        self.assertNotIn("blue", colors)
 
-        self.assertIs(self.prop("showAddForm"), False,
-                      "the add panel stayed open beside the manage panel")
-        self.assertIs(self.prop("manageOpen"), True)
-        self.assertEqual(self.prop("manageAction"), "password")
-        self.assertTrue(self.texts("Change password for Kim"))
-        self.assertTrue(self.buttons("Save password"))
-        self.assertFalse(self.buttons("Create"))
+    # -- selection and the detail panel ----------------------------------
 
-        self.click("Cancel")
-        self.assertEqual(self.prop("manageAction"), "")
-        self.assertIs(self.prop("manageOpen"), False)
+    def test_a_row_selects_the_detail_panel(self):
+        self.click_row("kim")
 
-    def test_unlock_reveal_resets_when_the_status_arrives(self):
+        self.assertEqual(self.prop("selectedUsername"), "kim")
+        self.assertIs(self.prop("detailOpen"), True)
+        self.assertEqual(len(self.widgets("FinnAvatar")), 3,
+                         "the detail panel does not repeat the identity")
+        self.assertTrue(self.texts("@kim · /home/kim"))
+        for name in ("detailRole", "detailEnabled", "detailPassword", "detailRemove"):
+            self.assertIsNotNone(self.item(name),
+                                 "the detail panel does not offer %r" % name)
+        self.assertEqual(self.item("detailRole").property("text"), "Make admin")
+        self.assertEqual(self.item("detailEnabled").property("text"), "Disable")
+
+        self.click_icon("detailClose")
+        self.assertEqual(self.prop("selectedUsername"), "")
+        self.assertIs(self.prop("detailOpen"), False)
+
+    def test_detail_actions_follow_the_guards(self):
+        # The break-glass account's password is only editable from its own
+        # login, and role/delete are refused for it entirely.
+        self.users(account("admin", current=True, primary=True, admin=True),
+                   account("backup", primary=True, admin=True))
+        self.click_row("backup")
+        self.assertTrue(self.texts("The primary account cannot be changed here."))
+        for name in ("detailRole", "detailEnabled", "detailPassword", "detailRemove"):
+            self.assertIsNone(self.item(name),
+                              "the primary account still offers %r" % name)
+
+        # A direct sudoers rule is not the role the page manages.
+        self.users(account("admin", current=True, primary=True, admin=True),
+                   account("legacy", custom=True))
+        self.click_row("legacy")
+        self.assertTrue(self.texts(
+            "This account has a custom sudo rule; its role cannot be changed here."))
+        self.assertTrue(self.texts("Admin (custom rule)"))
+        for name in ("detailRole", "detailEnabled", "detailRemove"):
+            self.assertIsNone(self.item(name),
+                              "the custom-sudo account still offers %r" % name)
+        self.assertIsNotNone(self.item("detailPassword"),
+                             "password reset is still allowed for a custom-sudo account")
+
+    def test_unknown_status_locks_the_detail_actions(self):
         self.ctrl._known = False
         self.ctrl.usersChanged.emit()
         self.app.processEvents()
-        self.set_prop("unlockOpen", True)
-        self.app.processEvents()
 
-        self.ctrl._known = True
-        self.ctrl.usersChanged.emit()
-        self.app.processEvents()
+        self.click_row("kim")
+        self.assertTrue(self.texts(
+            "Role and status changes are locked until the account status is unlocked."))
+        for name in ("detailRole", "detailEnabled", "detailRemove"):
+            self.assertIsNone(self.item(name),
+                              "an unknown status still offers %r" % name)
+        self.assertIsNotNone(self.item("detailPassword"))
 
-        self.assertIs(self.prop("unlockOpen"), False,
-                      "a half-open unlock form outlived the banner")
+    def test_non_admin_loses_the_mutations(self):
+        self.users(account("admin", current=True, primary=True),
+                   account("kim"))
 
-    def test_manage_confirm_rechecks_its_guard(self):
-        self.evaluate("openAccountMenu(arg, null)", self.ctrl.systemUsers[1])
-        self.evaluate("handleMenuAction('enabled')")
-        self.assertEqual(self.prop("manageAction"), "disable")
-        self.assertIs(self.evaluate("manageConfirmEnabled()"), True)
+        self.assertIs(self.ctrl.currentUserIsAdmin, False)
+        self.assertFalse(self.buttons("Add user"))
+        self.assertFalse(self.buttons("Change password"))
+        self.assertTrue(self.buttons("Log out…"))
+        self.assertEqual(self.prop("currentAccount")["username"], "admin")
 
-        # The status went hidden while the panel was open; the helper would
-        # now refuse, so the button must refuse too.
-        self.ctrl._known = False
-        self.ctrl.usersChanged.emit()
-        self.app.processEvents()
-        self.assertIs(self.evaluate("manageConfirmEnabled()"), False,
-                      "the panel still offered a change the helper would refuse")
-        self.assertIs(self.buttons("Disable")[0].property("enabled"), False)
+        self.click_row("kim")
+        self.assertTrue(self.texts("Only an administrator can change this account."))
+        for name in ("detailRole", "detailEnabled", "detailPassword", "detailRemove"):
+            self.assertIsNone(self.item(name),
+                              "a non-administrator was offered %r" % name)
 
-    def test_empty_state_replaces_the_one_row_list(self):
-        self.ctrl.systemUsers = [account("admin", current=True, primary=True, admin=True)]
-        self.app.processEvents()
+    def test_empty_state_replaces_the_list(self):
+        self.users(account("admin", current=True, primary=True, admin=True))
 
         self.assertIs(self.prop("hasOtherAccounts"), False)
+        self.assertEqual(self.prop("otherAccountCount"), 0)
+        self.assertEqual(self.rows(), [])
         states = self.widgets("FinnEmptyState")
         self.assertEqual(len(states), 1)
         self.assertEqual(states[0].property("headline"), "No other accounts yet")
 
-        # The lone current account is not also a 56 px row with its own menu
-        # button: the identity card's avatar is the only avatar on the page,
-        # and no row trigger exists.
-        self.assertEqual(len(self.widgets("FinnAvatar")), 1,
-                         "the one-account list row was drawn beside the empty state")
-        self.assertFalse(self.icon_buttons("accountMenuTrigger"),
-                         "the one-account row kept its trailing menu button")
-
-        # The empty state explains, the header acts: FinnEmptyState hard-codes
-        # a primary action button, so an action here would draw the page's
-        # second primary Add user.
+        # The lone current account is not also a row: only the signed-in
+        # card's avatar is drawn.
+        self.assertEqual(len(self.widgets("FinnAvatar")), 1)
         self.assertEqual(states[0].property("actionText"), "",
                          "the empty state drew a second Add user button")
         self.assertEqual(len(self.buttons("Add user")), 1,
                          "the one-account screen does not show exactly one Add user action")
 
     def test_header_add_user_is_the_one_primary_on_a_fresh_machine(self):
-        self.ctrl.systemUsers = [account("admin", current=True, primary=True, admin=True)]
-        self.app.processEvents()
+        self.users(account("admin", current=True, primary=True, admin=True))
 
         buttons = self.buttons("Add user")
         self.assertEqual(len(buttons), 1,
@@ -780,10 +864,17 @@ class AccountsPageTest(unittest.TestCase):
         self.assertIs(self.prop("showAddForm"), True)
         self.assertTrue(self.buttons("Create"))
 
+    @staticmethod
+    def ancestors(item):
+        from PyQt6.QtQuick import QQuickItem
+
+        while isinstance(item, QQuickItem):
+            yield item
+            item = item.parentItem()
+
     def test_manage_panel_leaves_one_active_add_user(self):
-        self.evaluate("openAccountMenu(arg, null)", self.ctrl.systemUsers[1])
-        self.evaluate("handleMenuAction('role')")
-        self.app.processEvents()
+        self.click_row("kim")
+        self.click("Make admin")
 
         self.assertIs(self.prop("manageOpen"), True)
         self.assertTrue(self.buttons("Make admin"))
@@ -792,6 +883,185 @@ class AccountsPageTest(unittest.TestCase):
         self.assertEqual(len(adds), 1)
         self.assertIs(adds[0].property("enabled"), False,
                       "a second primary Add user stayed active beside the manage panel")
+
+    def test_one_panel_at_a_time(self):
+        self.set_prop("showAddForm", True)
+        self.app.processEvents()
+        self.assertTrue(self.buttons("Create"))
+
+        # Opening a row action closes the add panel rather than stacking a
+        # second form below it.
+        self.evaluate("openPasswordPanel('kim')")
+        self.app.processEvents()
+
+        self.assertIs(self.prop("showAddForm"), False,
+                      "the add panel stayed open beside the manage panel")
+        self.assertIs(self.prop("manageOpen"), True)
+        self.assertEqual(self.prop("manageAction"), "password")
+        self.assertTrue(self.texts("Change password for Kim"))
+        self.assertTrue(self.buttons("Save password"))
+        self.assertFalse(self.buttons("Create"))
+
+        self.click("Cancel")
+        self.assertEqual(self.prop("manageAction"), "")
+        self.assertIs(self.prop("manageOpen"), False)
+
+    def test_only_one_manage_form_at_a_time(self):
+        self.click_row("kim")
+        kim = self.row("kim").property("account")
+
+        self.evaluate("openPasswordPanel('kim')")
+        self.assertEqual(self.prop("passwdTarget"), "kim")
+        self.evaluate("openDeletePanel(arg)", kim)
+        self.assertEqual(self.prop("passwdTarget"), "",
+                         "the password form survived the delete panel")
+        self.assertEqual(self.prop("deleteTarget"), "kim")
+        self.assertEqual(self.prop("manageAction"), "delete")
+
+        self.evaluate("openEnabledForm(arg)", kim)
+        self.assertEqual(self.prop("deleteTarget"), "",
+                         "the delete panel survived the disable panel")
+        self.assertEqual(self.prop("manageAction"), "disable")
+
+        self.evaluate("openRoleForm(arg)", kim)
+        self.assertEqual(self.prop("pendingTarget"), "kim")
+        self.assertEqual(self.prop("manageAction"), "role")
+
+    def test_manage_confirm_rechecks_its_guard(self):
+        self.click_row("kim")
+        self.click("Disable")
+        self.assertEqual(self.prop("manageAction"), "disable")
+        self.assertIs(self.evaluate("manageConfirmEnabled()"), True)
+
+        # The status went hidden while the panel was open; the helper would
+        # now refuse, so the button must refuse too.
+        self.ctrl._known = False
+        self.ctrl.usersChanged.emit()
+        self.app.processEvents()
+        self.assertIs(self.evaluate("manageConfirmEnabled()"), False,
+                      "the panel still offered a change the helper would refuse")
+        self.assertIs(self.buttons("Disable")[0].property("enabled"), False)
+
+    def test_manage_role_and_enable_close_on_the_changed_list(self):
+        self.click_row("kim")
+        self.click("Make admin")
+        self.click("Make admin")  # the panel's confirm
+
+        self.assertEqual(self.ctrl.calls[-1], ("role", "kim", True, ""))
+        self.assertIs(self.prop("manageOpen"), True)
+
+        kim = dict(self.row("kim").property("account"))
+        kim["isAdmin"] = True
+        self.users(self.ctrl.systemUsers[0], kim)
+        self.assertIs(self.prop("manageOpen"), False,
+                      "the role form stayed open after the list showed the change")
+
+        self.click("Disable")
+        self.click("Disable")
+        self.assertEqual(self.ctrl.calls[-1], ("enabled", "kim", False, ""))
+        kim["enabled"] = False
+        self.users(self.ctrl.systemUsers[0], kim)
+        self.assertIs(self.prop("manageOpen"), False)
+
+    def test_delete_and_remove_home(self):
+        self.click_row("kim")
+        self.click("Remove")
+        self.assertEqual(self.prop("manageAction"), "delete")
+
+        toggle = self.item("delRemoveHome")
+        self.assertIsNotNone(toggle)
+        toggle.setProperty("checked", True)
+        self.app.processEvents()
+        self.click("Remove")
+
+        self.assertEqual(self.ctrl.calls[-1], ("delete", "kim", True))
+        self.users(account("admin", current=True, primary=True, admin=True))
+        self.assertIs(self.prop("manageOpen"), False)
+        self.assertEqual(self.prop("selectedUsername"), "",
+                         "the detail panel outlived its account")
+
+    def test_password_form_opens_fields_and_closes_only_on_signal(self):
+        self.click_row("kim")
+        self.click_item("detailPassword")
+        self.assertEqual(self.prop("manageAction"), "password")
+        self.assertIsNotNone(self.item("pwNewInput"))
+        self.assertIsNotNone(self.item("pwMustChange"))
+
+        self.item("pwNewInput").setProperty("text", "new-secret")
+        self.item("pwMustChange").setProperty("checked", True)
+        self.click("Save password")
+
+        self.assertEqual(self.ctrl.calls[-1],
+                         ("passwd", "kim", "new-secret", "", True))
+        self.assertIs(self.prop("manageOpen"), True,
+                      "a refusal has to leave the form open for another try")
+
+        self.ctrl.passwordChanged.emit("sam")
+        self.assertIs(self.prop("manageOpen"), True)
+
+        self.ctrl.passwordChanged.emit("kim")
+        self.assertIs(self.prop("manageOpen"), False)
+        self.assertEqual(self.prop("passwdTarget"), "")
+
+    # -- the add panel ---------------------------------------------------
+
+    def test_add_panel_segments_one_and_many(self):
+        self.click("Add user")
+        self.assertIs(self.prop("showAddForm"), True)
+        self.assertEqual(self.prop("addMode"), "single")
+        self.assertIsNotNone(self.item("addFullName"))
+        self.assertIsNotNone(self.item("addUsername"))
+        self.assertIsNotNone(self.item("addPassword"))
+        self.assertIsNotNone(self.item("addIsAdmin"))
+        self.assertIsNone(self.item("manyText"))
+
+        self.click("Many accounts")
+        self.assertEqual(self.prop("addMode"), "many")
+        self.assertIsNotNone(self.item("manyText"))
+        self.assertIsNone(self.item("addUsername"))
+
+        self.click("One account")
+        self.assertEqual(self.prop("addMode"), "single")
+        self.assertIsNotNone(self.item("addUsername"))
+
+    def test_single_create_passes_every_value(self):
+        self.click("Add user")
+        self.item("addFullName").setProperty("text", "Alex Rivera")
+        self.item("addUsername").setProperty("text", "alex")
+        self.item("addPassword").setProperty("text", "secret")
+        self.item("addIsAdmin").setProperty("checked", True)
+        self.item("addAdminPw").setProperty("text", "root-secret")
+        self.set_prop("newAvatarColor", "green")
+        self.app.processEvents()
+
+        self.click("Create")
+
+        self.assertEqual(self.ctrl.calls[-1],
+                         ("create", "Alex Rivera", "alex", "secret", True,
+                          "green", "root-secret"))
+        self.assertEqual(self.item("addAdminPw").property("text"), "")
+
+    def test_many_preview_blocks_create_while_a_row_is_invalid(self):
+        self.click("Add user")
+        self.click("Many accounts")
+        editor = self.item("manyText")
+        editor.setProperty("text", "Ben Doe, ben, admin\nCara Reed, cara, standard\n")
+        self.app.processEvents()
+
+        self.assertEqual(self.prop("previewRows")[0]["username"], "ben")
+        self.assertTrue(self.texts("Ben Doe"))
+        self.assertIs(self.buttons("Create accounts")[0].property("enabled"), True)
+
+        self.set_prop("previewRows", [{
+            "fullName": "Cara Reed",
+            "username": "cara",
+            "isAdmin": False,
+            "error": "the username is already taken",
+        }])
+        self.app.processEvents()
+        self.assertEqual(self.prop("previewErrorCount"), 1)
+        self.assertIs(self.buttons("Create accounts")[0].property("enabled"), False,
+                      "Create stayed active while a preview row had an error")
 
     def test_preview_error_stays_inside_the_card(self):
         # 550 px page width leaves the 518 px content width the Settings window
@@ -824,81 +1094,240 @@ class AccountsPageTest(unittest.TestCase):
                              self.prop("contentWidth"),
                              "the preview error is drawn outside the card")
 
+    def test_generated_passwords_are_shown_and_can_be_hidden(self):
+        self.ctrl.complete([row("anna", "pw-anna", True, "Created")])
+        self.assertTrue(self.texts("New accounts"))
+
+        passwords = [item for item in self.widgets("QQuickTextEdit")
+                     if item.property("text") == "pw-anna"]
+        self.assertEqual(len(passwords), 1,
+                         "the generated password is not selectable on screen")
+
+        self.click("Copy CSV")
+        self.assertIn(("copy",), self.ctrl.calls)
+        self.click("Save CSV")
+        self.assertIn(("save",), self.ctrl.calls)
+
+        self.click("Hide")
+        self.assertIs(self.prop("resultsHidden"), True)
+        self.assertFalse(self.texts("New accounts"))
+
+    # -- search ----------------------------------------------------------
+
     def test_search_field_appears_only_for_a_long_list(self):
         self.assertFalse(self.widgets("FinnSearchField"))
-        self.ctrl.systemUsers = [account("admin", current=True, primary=True, admin=True)] + [
-            account("user%d" % i) for i in range(6)
-        ]
-        self.app.processEvents()
+
+        self.users(*([account("admin", current=True, primary=True, admin=True)]
+                     + [account("user%d" % i) for i in range(4)]))
+        self.assertFalse(self.widgets("FinnSearchField"),
+                         "five accounts in total do not need a search row")
+
+        self.users(*([account("admin", current=True, primary=True, admin=True)]
+                     + [account("user%d" % i) for i in range(5)]))
+        self.assertEqual(self.prop("otherAccountCount"), 5)
         self.assertTrue(self.widgets("FinnSearchField"))
 
-    # -- the row menu ----------------------------------------------------
+        self.set_prop("accountFilter", "user1")
+        self.app.processEvents()
+        self.assertEqual(len(self.rows()), 1)
+        self.assertIsNotNone(self.row("user1"))
 
-    def test_menu_follows_the_guards(self):
-        admin = self.ctrl.systemUsers[0]
-        kim = self.ctrl.systemUsers[1]
+        self.set_prop("accountFilter", "nobody")
+        self.app.processEvents()
+        self.assertEqual(self.rows(), [])
+        self.assertTrue(self.texts("No accounts match."))
 
-        own = self.menu_items(admin)
-        self.assertTrue(own["password"]["enabled"])
-        self.assertFalse(own["role"]["enabled"])
-        self.assertFalse(own["enabled"]["enabled"])
-        self.assertFalse(own["delete"]["enabled"])
+        # A filter must not outlive the search field that shows it.
+        self.users(account("admin", current=True, primary=True, admin=True),
+                   account("kim"))
+        self.assertFalse(self.widgets("FinnSearchField"))
+        self.assertEqual(self.prop("accountFilter"), "")
 
-        other = self.menu_items(kim)
-        self.assertTrue(other["password"]["enabled"])
-        self.assertTrue(other["role"]["enabled"])
-        self.assertTrue(other["enabled"]["enabled"])
-        self.assertTrue(other["delete"]["enabled"])
+    # -- the status banner -----------------------------------------------
 
-        # The last enabled administrator cannot demote or remove itself, and
-        # an unknown status locks every role change.
+    def test_unlock_reveal_resets_when_the_status_arrives(self):
+        from PyQt6.QtCore import Qt
+
         self.ctrl._known = False
         self.ctrl.usersChanged.emit()
         self.app.processEvents()
-        locked = self.menu_items(kim)
-        self.assertFalse(locked["role"]["enabled"])
-        self.assertFalse(locked["delete"]["enabled"])
 
-    def test_menu_action_opens_the_manage_panel(self):
-        kim = self.ctrl.systemUsers[1]
-        self.evaluate("openAccountMenu(arg, null)", kim)
-        self.assertEqual(self.prop("menuTarget"), "kim")
+        locks = [icon for icon in self.widgets("FinnIcon")
+                 if icon.property("name") == "lock"]
+        self.assertEqual(len(locks), 1, "the status banner has no lock icon")
 
-        self.evaluate("handleMenuAction('role')")
-        self.assertEqual(self.prop("manageAction"), "role")
-        self.assertEqual(self.prop("manageTarget"), "kim")
-        self.assertTrue(self.buttons("Make admin"),
-                        "the panel's confirming button does not name the action")
+        self.click("Unlock")
+        self.assertIs(self.prop("unlockOpen"), True)
+        self.assertTrue(self.buttons("Cancel"))
+        self.assertIsNotNone(self.item("unlockPassword"))
+
+        # Escape closes this reveal and drops the typed password too.
+        password_input = [item for item in self.visuals()
+                          if item.objectName() == "unlockPassword"][0]
+        password_input.setProperty("text", "typed-then-dropped")
+        self.press(Qt.Key.Key_Escape)
+        self.assertIs(self.prop("unlockOpen"), False)
+        self.assertEqual(password_input.property("text"), "")
+
+        self.click("Unlock")
+        self.item("unlockPassword").setProperty("text", "root-secret")
+        self.click("Unlock")
+        self.assertEqual(self.ctrl.calls[-1], ("unlock", "root-secret"))
+        self.assertEqual(self.item("unlockPassword").property("text"), "")
+
+        self.ctrl._known = True
+        self.ctrl.usersChanged.emit()
+        self.app.processEvents()
+        self.assertIs(self.prop("unlockOpen"), False,
+                      "a half-open unlock form outlived the banner")
+
+    def test_status_banner_is_admin_only(self):
+        self.ctrl._known = False
+        self.ctrl.usersChanged.emit()
+        self.app.processEvents()
+        self.assertTrue(self.buttons("Unlock"))
+
+        self.users(account("admin", current=True, primary=True),
+                   account("kim"))
+        self.assertFalse(self.buttons("Unlock"),
+                         "a non-administrator was offered the unlock form")
+
+    # -- manage: logout --------------------------------------------------
+
+    def test_signed_in_actions_clear_an_unrelated_selection(self):
+        self.click_row("kim")
+        self.assertIs(self.prop("detailOpen"), True)
+
+        self.click_item("signedInPassword")
+        self.assertIs(self.prop("detailOpen"), False,
+                      "the detail panel outlived the signed-in card's action")
+        self.assertEqual(self.prop("manageAction"), "password")
+        self.assertTrue(self.texts("Change password for Admin"))
 
         self.click("Cancel")
-        self.assertEqual(self.prop("manageAction"), "")
+        self.click_row("kim")
+        self.click_item("signedInLogout")
+        self.assertIs(self.prop("detailOpen"), False)
+        self.assertIs(self.prop("logoutOpen"), True)
 
-    def test_menu_does_not_open_a_guarded_panel(self):
-        current = self.ctrl.systemUsers[0]
-        self.evaluate("openAccountMenu(arg, null)", current)
-        self.evaluate("handleMenuAction('delete')")
-        self.assertEqual(self.prop("deleteTarget"), "")
-        self.assertIs(self.prop("manageOpen"), False)
+    def test_logout_confirms_once_and_calls_the_controller(self):
+        self.click("Log out…")
+        self.assertIs(self.prop("logoutOpen"), True)
+        self.assertIs(self.prop("manageOpen"), True)
+        self.assertEqual(self.prop("manageAction"), "logout")
+        self.assertTrue(self.texts("Log out of Admin?"))
+        self.assertTrue(self.texts("Every running app will close."))
 
-    # -- password form ---------------------------------------------------
+        self.click("Log out")
+        self.assertIs(self.prop("logoutOpen"), False)
+        self.assertEqual(self.ctrl.calls.count(("logout",)), 1)
 
-    def test_password_signal_closes_only_its_own_form(self):
+    def test_panels_are_exclusive(self):
+        self.set_prop("showAddForm", True)
         self.set_prop("passwdTarget", "kim")
+        self.set_prop("deleteTarget", "kim")
         self.app.processEvents()
 
-        self.ctrl.passwordChanged.emit("sam")
-        self.assertEqual(self.prop("passwdTarget"), "kim")
-
-        self.ctrl.passwordChanged.emit("kim")
+        self.click("Log out…")
+        self.assertIs(self.prop("logoutOpen"), True)
+        self.assertIs(self.prop("showAddForm"), False)
         self.assertEqual(self.prop("passwdTarget"), "")
+        self.assertEqual(self.prop("deleteTarget"), "")
 
-    def test_password_failure_keeps_the_form_open(self):
-        self.set_prop("passwdTarget", "kim")
+        self.click("Add user")
+        self.assertIs(self.prop("logoutOpen"), False)
+        self.assertIs(self.prop("showAddForm"), True)
+
+    # -- keyboard --------------------------------------------------------
+
+    def test_rows_open_with_keyboard_and_escape_closes_panels(self):
+        from PyQt6.QtCore import Qt
+
+        # Tab leaves the signed-in card's quiet actions and lands on the row.
+        self.buttons("Log out…")[0].forceActiveFocus()
         self.app.processEvents()
+        self.press(Qt.Key.Key_Tab)
+        target = self.window.activeFocusItem()
+        self.assertIsNotNone(target, "Tab left the page without reaching a row")
+        self.assertEqual(target.objectName(), "accountRow")
+        self.assertTrue(target.hasActiveFocus())
 
-        self.click("Save password")
-        self.assertEqual(self.ctrl.calls[-1][0], "passwd")
-        self.assertEqual(self.prop("passwdTarget"), "kim")
+        rings = [ring for ring in self.visuals()
+                 if ring.objectName() == "rowFocusRing" and ring.property("shown")]
+        self.assertEqual(len(rings), 1, "a keyboard-focused row has no focus ring")
+
+        self.press(Qt.Key.Key_Return)
+        self.assertIs(self.prop("detailOpen"), True)
+        self.assertEqual(self.prop("selectedUsername"), "kim")
+
+        self.press(Qt.Key.Key_Escape)
+        self.assertIs(self.prop("detailOpen"), False,
+                      "Escape did not close the detail panel")
+
+        self.click("Add user")
+        self.assertIs(self.prop("showAddForm"), True)
+        self.press(Qt.Key.Key_Escape)
+        self.assertIs(self.prop("showAddForm"), False,
+                      "Escape did not close the add panel")
+
+        self.click_row("kim")
+        self.click("Disable")
+        self.assertIs(self.prop("manageOpen"), True)
+        self.press(Qt.Key.Key_Escape)
+        self.assertIs(self.prop("manageOpen"), False,
+                      "Escape did not close the manage panel")
+        self.assertIs(self.prop("detailOpen"), True,
+                      "Escape closed the detail together with the form")
+
+    # -- layout ----------------------------------------------------------
+
+    def test_narrow_page_does_not_overflow(self):
+        from PyQt6.QtCore import QPointF
+
+        for page_width in (550, 360):
+            self.set_prop("showAddForm", False)
+            self.set_prop("addMode", "single")
+            self.set_prop("selectedUsername", "")
+            self.evaluate("closeManagePanel()")
+            self.users(account("admin", current=True, primary=True, admin=True),
+                       account("kim", color="red"))
+            self.window.resize(page_width, 500)
+            self.app.processEvents()
+            self.assertEqual(self.prop("width"), page_width)
+
+            for state in ("base", "add", "many", "detail", "manage", "search", "results"):
+                if state == "add":
+                    self.set_prop("showAddForm", True)
+                elif state == "many":
+                    self.set_prop("addMode", "many")
+                elif state == "detail":
+                    self.set_prop("showAddForm", False)
+                    self.set_prop("selectedUsername", "kim")
+                elif state == "manage":
+                    self.evaluate("openEnabledForm(arg)", self.row("kim").property("account"))
+                elif state == "search":
+                    self.evaluate("closeManagePanel()")
+                    self.users(*([account("admin", current=True, primary=True, admin=True)]
+                                 + [account("user%d" % i) for i in range(6)]))
+                elif state == "results":
+                    self.ctrl.complete([row("averylongusername",
+                                            "averylonggeneratedpassword123",
+                                            True, "Created")])
+                self.app.processEvents()
+
+                offenders = []
+                for item in self.visuals():
+                    if item.property("visible") is False:
+                        continue
+                    if item.objectName() == "rowFocusRing":
+                        continue
+                    corner = item.mapToItem(self.page, QPointF(0, 0))
+                    if corner.x() < -0.5 or corner.x() + item.width() > page_width + 0.5:
+                        offenders.append((item.metaObject().className(),
+                                          item.property("text"), corner.x(), item.width()))
+                self.assertEqual(offenders, [],
+                                 "%d px %s state overflows: %s"
+                                 % (page_width, state, offenders))
 
     # -- guards ----------------------------------------------------------
 
@@ -922,67 +1351,35 @@ class AccountsPageTest(unittest.TestCase):
         self.assertIs(self.guard("canChangeAccount", admins[1]), True)
         self.assertIs(self.guard("passwordChangeAllowed", admins[0]), True)
 
-        self.ctrl.systemUsers = [account("admin", current=True, primary=True, admin=True),
-                                 account("sam", admin=True)]
-        self.app.processEvents()
+        self.users(account("admin", current=True, primary=True, admin=True),
+                   account("sam", admin=True))
         self.assertEqual(self.prop("enabledAdminCount"), 2)
         self.assertIs(self.guard("canChangeAccount", self.ctrl.systemUsers[1]), True)
 
-    def test_non_admin_loses_the_mutations(self):
-        self.ctrl.systemUsers = [account("admin", current=True, primary=True),
-                                 account("kim")]
-        self.app.processEvents()
-
-        self.assertIs(self.ctrl.currentUserIsAdmin, False)
-        self.assertFalse(self.buttons("Add user"))
-        self.assertFalse(self.buttons("Change password"))
-        self.assertFalse(self.buttons("Make admin"))
-        self.assertFalse(self.buttons("Remove"))
-        self.assertFalse(self.icon_buttons("accountMenuTrigger"))
-        self.assertEqual(self.prop("currentAccount")["username"], "admin")
-        # Signing out is not an administration action.
-        self.assertTrue(self.buttons("Log out…"))
-
-    def test_logout_confirms_once_and_calls_the_controller(self):
-        self.click("Log out…")
-        self.assertIs(self.prop("logoutOpen"), True)
-        self.assertTrue(self.texts("Log out of Admin?"))
-        self.click("Log out")
-        self.assertIs(self.prop("logoutOpen"), False)
-        self.assertEqual(self.ctrl.calls.count(("logout",)), 1)
-
-    def test_panels_are_exclusive(self):
-        self.set_prop("showAddForm", True)
-        self.set_prop("passwdTarget", "kim")
-        self.set_prop("deleteTarget", "kim")
-        self.app.processEvents()
-
-        self.click("Log out…")
-        self.assertIs(self.prop("logoutOpen"), True)
-        self.assertIs(self.prop("showAddForm"), False)
-        self.assertEqual(self.prop("passwdTarget"), "")
-        self.assertEqual(self.prop("deleteTarget"), "")
-
-        self.click("Add user")
-        self.assertIs(self.prop("logoutOpen"), False)
-        self.assertIs(self.prop("showAddForm"), True)
-
-    def test_custom_sudo_badge_disables_role_and_delete(self):
-        self.ctrl.systemUsers = [
-            account("admin", current=True, primary=True, admin=True),
-            account("legacy", custom=True),
-        ]
-        self.app.processEvents()
-
-        self.assertTrue(self.texts("Admin (custom rule)"),
-                        "the direct-sudo account has no badge")
+    def test_custom_sudo_and_unknown_status_disable_changes(self):
+        self.users(account("admin", current=True, primary=True, admin=True),
+                   account("legacy", custom=True))
+        self.assertTrue(self.texts("Admin (custom rule)"))
         self.assertIs(self.guard("canChangeAccount", self.ctrl.systemUsers[1]), False)
 
-        items = self.menu_items(self.ctrl.systemUsers[1])
-        self.assertIs(items["role"]["enabled"], False,
-                      "the role action is enabled for a custom-sudo account")
-        self.assertIs(items["delete"]["enabled"], False,
-                      "the remove action is enabled for a custom-sudo account")
+        self.users(account("admin", current=True, primary=True, admin=True),
+                   account("kim"))
+        self.ctrl._known = False
+        self.ctrl.usersChanged.emit()
+        self.app.processEvents()
+        self.assertIs(self.guard("canChangeAccount", self.ctrl.systemUsers[1]), False)
+
+    def test_busy_disables_actions_without_hiding_the_panel(self):
+        self.click_row("kim")
+        self.click_item("detailPassword")
+        self.ctrl._busy = True
+        self.ctrl.usersChanged.emit()
+        self.app.processEvents()
+
+        self.assertIs(self.prop("manageOpen"), True,
+                      "a busy helper closed the form")
+        self.assertIs(self.buttons("Save password")[0].property("enabled"), False)
+        self.assertIs(self.buttons("Add user")[0].property("enabled"), False)
 
 
 MENU = ROOT / "src/ui/qml/controls/FinnContextMenu.qml"
@@ -998,11 +1395,11 @@ MENU_ITEMS = [
 
 
 class ContextMenuKeyboardTest(unittest.TestCase):
-    """The real FinnContextMenu, driven by key events.
+    """The shipped FinnContextMenu, driven by key events.
 
-    The page test uses a stub menu, so this class loads the shipped component
-    and presses real keys: the row menu's role/disable/delete actions are only
-    reachable through it, and they must not be pointer-only.
+    The Users page no longer opens a context menu, but other surfaces still
+    use this control, so its keyboard contract stays covered here while the
+    Users page's own keyboard access is tested above.
     """
 
     @classmethod
