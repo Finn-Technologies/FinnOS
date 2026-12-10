@@ -59,6 +59,7 @@ public:
                      std::string* error);
     bool compat_status(CompatStatus* out, std::string* error);
     bool power_action(std::string_view action, std::string* error);
+    bool logout(std::string* error);
 
 private:
     bool request_line(std::string_view req, std::string* reply, std::string* error);

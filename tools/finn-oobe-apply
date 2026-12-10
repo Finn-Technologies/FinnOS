@@ -220,7 +220,6 @@ if [ "$DRY_SYSTEM" -eq 0 ]; then
     fi
 
     USER_HOME="$(getent passwd "$USERNAME_VAL" | cut -d: -f6)"
-    USER_UID="$(id -u "$USERNAME_VAL")"
     USER_GRP="$(id -gn "$USERNAME_VAL" 2>/dev/null || printf '%s' "$USERNAME_VAL")"
     if [ -n "$USER_HOME" ] && [ -d "$USER_HOME" ]; then
         for d in Desktop Documents Downloads Music Pictures Videos Public Templates; do
@@ -260,41 +259,31 @@ UDEOF
         chmod 0755 /home/linuxbrew 2>/dev/null || true
     fi
 
-    if [ "$USERNAME_VAL" != "finn" ] && [ -n "$USER_UID" ]; then
-        # Ensure XDG_RUNTIME_DIR exists immediately so session handoff works on first try.
-        install -d -m 0700 -o "$USERNAME_VAL" -g "$USER_GRP" "/run/user/${USER_UID}" 2>/dev/null || true
-        for svc in finn-session finn-shell finn-wallpaper; do
-            drop_dir="/etc/systemd/system/${svc}.service.d"
-            mkdir -p "$drop_dir"
-            cat > "${drop_dir}/10-oobe-user.conf" <<EOF
-[Unit]
-After=user-runtime-dir@${USER_UID}.service
-Wants=user-runtime-dir@${USER_UID}.service
-
-[Service]
-User=${USERNAME_VAL}
-Group=${USER_GRP}
-SupplementaryGroups=finn
-WorkingDirectory=${USER_HOME}
-Environment=HOME=${USER_HOME}
-Environment=USER=${USERNAME_VAL}
-Environment=XDG_RUNTIME_DIR=/run/user/${USER_UID}
-EOF
-        done
-        loginctl enable-linger "$USERNAME_VAL" >/dev/null 2>&1 || true
-        systemctl start "user@${USER_UID}.service" >/dev/null 2>&1 || true
+    # One writer for the session drop-in: the login service. --no-restart keeps the
+    # asynchronous handoff below, which is what avoids killing this helper's own
+    # cgroup when the session restarts. No linger request: the primary is an
+    # interactive greeter account, and a lingered user survives its own logout.
+    if [ "$USERNAME_VAL" != "finn" ]; then
         passwd -l finn >/dev/null 2>&1 || true
-        systemctl daemon-reload >/dev/null 2>&1 || true
-        # Hand off the live session from temporary `finn` to the newly created user
-        # right after finn-oobe exits so Lock Screen, apps, and home directory belong
-        # to the real user immediately (not the just-locked `finn` account).
-        if [ "${FINN_OOBE_NO_RESTART:-0}" != "1" ] && command -v systemd-run >/dev/null 2>&1; then
-            systemctl stop finn-oobe-handoff.timer finn-oobe-handoff.service >/dev/null 2>&1 || true
-            systemctl reset-failed finn-oobe-handoff.timer finn-oobe-handoff.service >/dev/null 2>&1 || true
-            systemd-run --unit=finn-oobe-handoff --on-active=1s \
-                systemctl restart finn-session.service finn-shell.service finn-wallpaper.service \
-                >/dev/null 2>&1 || true
-        fi
+    fi
+    if ! /usr/local/libexec/finn-login-auth --login-user "$USERNAME_VAL" --no-restart; then
+        echo "finn-oobe-apply: could not prepare the session for $USERNAME_VAL" >&2
+        # Leave the machine at a login screen rather than sealing a completion with
+        # no session behind it. The marker is written at the end of this script, so
+        # exiting here means OOBE runs again next boot.
+        systemctl start finn-greeter.service >/dev/null 2>&1 || true
+        exit 1
+    fi
+
+    # Hand off the live session from temporary `finn` to the newly created user
+    # right after finn-oobe exits so Lock Screen, apps, and home directory belong
+    # to the real user immediately (not the just-locked `finn` account).
+    if [ "${FINN_OOBE_NO_RESTART:-0}" != "1" ] && command -v systemd-run >/dev/null 2>&1; then
+        systemctl stop finn-oobe-handoff.timer finn-oobe-handoff.service >/dev/null 2>&1 || true
+        systemctl reset-failed finn-oobe-handoff.timer finn-oobe-handoff.service >/dev/null 2>&1 || true
+        systemd-run --unit=finn-oobe-handoff --on-active=1s \
+            systemctl restart finn-session.service finn-shell.service finn-wallpaper.service \
+            >/dev/null 2>&1 || true
     fi
 else
     # Test-root recording for deterministic host unit tests.

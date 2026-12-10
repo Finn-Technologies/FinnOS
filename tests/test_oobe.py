@@ -139,8 +139,11 @@ class OobeApplyHelperTest(unittest.TestCase):
         with open(HELPER, encoding="utf-8") as f:
             helper_text = f.read()
         self.assertIn("/etc/sudoers.d/10-wheel", helper_text)
-        self.assertIn("SupplementaryGroups=finn", helper_text)
-        self.assertIn("user-runtime-dir@", helper_text)
+        # The session drop-in is the login service's to write; the helper only
+        # invokes it, so the group and runtime-dir rules live in one place.
+        self.assertNotIn("SupplementaryGroups=", helper_text)
+        self.assertNotIn("user-runtime-dir@", helper_text)
+        self.assertIn("finn-login-auth --login-user", helper_text)
         self.assertIn("finn-oobe-handoff", helper_text)
         self.assertIn("/var/lib/finn/primary_user", helper_text)
 

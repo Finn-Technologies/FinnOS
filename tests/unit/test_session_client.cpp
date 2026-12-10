@@ -32,6 +32,7 @@ void serve_requests(const std::string& path, std::atomic<bool>* ready) {
         "APP.OPEN https://finnos.org/docs\n",
         "COMPAT.STATUS\n",
         "POWER.ACTION bad\n",
+        "LOGOUT\n",
     };
     const char* replies[] = {
         "OK count=1\nfiles|1|Finn Files|files.svg\n",
@@ -40,8 +41,9 @@ void serve_requests(const std::string& path, std::atomic<bool>* ready) {
         "OK opened\n",
         "OK arch=aarch64|wayland=/run/finn/wayland-0|display=|xwayland=0|wine=0|flatpak=1|wine_summary=unavailable\n",
         "ERR unsupported power action: bad\n",
+        "OK logging out\n",
     };
-    for (int i = 0; i < 6; ++i) {
+    for (int i = 0; i < 7; ++i) {
         const int client = ::accept(fd, nullptr, nullptr);
         assert(client >= 0);
         char request[128] = {};
@@ -90,6 +92,7 @@ int main() {
     assert(!st.wine_ready);
     assert(!client.power_action("bad", &error));
     assert(error == "unsupported power action: bad");
+    assert(client.logout(&error));
     server.join();
     std::puts("test_session_client: ok");
     return 0;

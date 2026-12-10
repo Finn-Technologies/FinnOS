@@ -20,6 +20,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <pwd.h>
 #include <signal.h>
 #include <spawn.h>
 #include <sys/socket.h>
@@ -253,6 +254,35 @@ bool write_all(int fd, std::string_view text) {
         }
     }
     return true;
+}
+
+std::string current_username() {
+    const struct passwd* entry = ::getpwuid(::getuid());
+    if (entry == nullptr || entry->pw_name == nullptr) return {};
+    return entry->pw_name;
+}
+
+// finn-login-auth watches the state directory and is the only reader. Write the
+// whole file and rename it over the request so the watcher never acts on a
+// half-written one; the file owner is what proves the request's author, so it
+// is created as the session user, and O_NOFOLLOW refuses a planted symlink.
+bool write_logout_request(const std::string& username, uid_t uid) {
+    if (username.empty()) return false;
+    const std::string temp = std::string(finn::kLogoutRequestPath) + ".tmp";
+    const std::string body = username + "\n" + std::to_string(uid) + "\n";
+    const int fd = ::open(temp.c_str(),
+                          O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
+    if (fd < 0) return false;
+    bool ok = write_all(fd, body);
+    if (ok && ::fsync(fd) != 0) ok = false;
+    if (::close(fd) != 0) ok = false;
+    if (!ok) {
+        (void)::unlink(temp.c_str());
+        return false;
+    }
+    if (::rename(temp.c_str(), finn::kLogoutRequestPath) == 0) return true;
+    (void)::unlink(temp.c_str());
+    return false;
 }
 
 // Reads in 8 KiB chunks rather than one byte per read() syscall; the broker
@@ -1522,6 +1552,19 @@ void handle_client(int fd) {
             return;
         }
         (void)write_all(fd, "OK launched\n");
+        return;
+    }
+
+    if (line == "LOGOUT") {
+        // The broker is the app-facing door; the root login service reads the
+        // logout-request. Write it whole and rename it so the watcher never
+        // sees a half-written file. The reply goes out before the broker exits.
+        if (!write_logout_request(current_username(), ::getuid())) {
+            (void)write_all(fd, "ERR could not record the logout\n");
+            return;
+        }
+        (void)write_all(fd, "OK logging out\n");
+        g_quit = 1;
         return;
     }
 
