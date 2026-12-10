@@ -919,12 +919,15 @@ private:
             cleanup_socket();
             return false;
         }
-        if (::fchmod(listener_, 0660) != 0) {
+        // AF_UNIX permissions live on the path inode, not on the socket fd:
+        // fchmod/fchown on the fd return 0 on Linux without changing it. The
+        // path was just created by bind() under the root-owned /run/finn.
+        if (::chmod(paths_.socket.c_str(), 0660) != 0) {
             log_note("cannot set the socket mode: " + std::string(std::strerror(errno)));
             cleanup_socket();
             return false;
         }
-        if (::fchown(listener_, ::getuid(), greeter_gid_) != 0) {
+        if (::lchown(paths_.socket.c_str(), ::getuid(), greeter_gid_) != 0) {
             log_note("cannot set the socket owner: " + std::string(std::strerror(errno)));
             cleanup_socket();
             return false;
@@ -1166,10 +1169,18 @@ private:
                 return;
             }
         }
-        std::string body = finn::sys::reply_line(
-            Reply::Count, static_cast<int>(list.accounts.size()));
+        // Disabled, expired and passwordless accounts cannot sign in on this
+        // screen, so they are not offered at all. The list is the only account
+        // surface the greeter has and it must not promise a form that fails.
+        std::vector<const Account*> offered;
+        offered.reserve(list.accounts.size());
         for (const Account& account : list.accounts) {
-            body += finn::sys::account_line(account, avatar_for(account));
+            if (finn::sys::account_offered_to_greeter(account)) offered.push_back(&account);
+        }
+        std::string body = finn::sys::reply_line(
+            Reply::Count, static_cast<int>(offered.size()));
+        for (const Account* account : offered) {
+            body += finn::sys::account_line(*account, avatar_for(*account));
         }
         send_all(fd, body);
         log_line({}, "LIST", reply_kind(Reply::Count));
@@ -1409,7 +1420,12 @@ private:
             return;
         }
         int status = pam.authenticate();
-        if (status != PAM_SUCCESS) {
+        // The expired account re-authenticates with the old password, and PAM
+        // marks the token change as required instead of returning plain
+        // success. That is the expected answer here; anything else is a real
+        // authentication failure.
+        if (status != PAM_SUCCESS && status != PAM_NEW_AUTHTOK_REQD) {
+            log_note("CHPASS pam_authenticate returned " + std::to_string(status));
             pam.close(status);
             note_failure(username);
             log_line(username, "CHPASS", reply_kind(Reply::AuthFailed));
@@ -1417,11 +1433,9 @@ private:
             return;
         }
         if (!set_old_authtok(pam, credentials.value.old_password)) {
-            pam.close(PAM_SYSTEM_ERR);
-            note_failure(username);
-            log_line(username, "CHPASS", reply_kind(Reply::AuthFailed));
-            send_reply(fd, Reply::AuthFailed);
-            return;
+            // pam_unix still prompts for the current password in the change
+            // phase; the conversation answers that prompt from the same pair.
+            log_note("CHPASS could not set PAM_OLDAUTHTOK; answering the change prompts");
         }
         // pam_chauthtok prompts for the new secret; only now may the
         // conversation see the change phase.
@@ -1430,6 +1444,7 @@ private:
         pam.close(status);
 
         if (status != PAM_SUCCESS) {
+            log_note("CHPASS pam_chauthtok returned " + std::to_string(status));
             note_failure(username);
             log_line(username, "CHPASS", reply_kind(Reply::AuthFailed));
             send_reply(fd, Reply::AuthFailed);

@@ -430,6 +430,10 @@ std::string account_line(const Account& account, std::string_view avatar) {
            "\t" + std::to_string(account.uid) + "\t" + sanitize_full_name(avatar) + "\n";
 }
 
+bool account_offered_to_greeter(const Account& account) {
+    return account.enabled_known && account.enabled && !account.passwordless;
+}
+
 std::optional<AccountLine> parse_account_line(std::string_view line) {
     while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.remove_suffix(1);
     if (line.empty()) return std::nullopt;

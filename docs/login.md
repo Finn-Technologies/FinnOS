@@ -99,9 +99,11 @@ not `root`/`nobody`, bootstrap `finn` hidden when it is not the primary) are
 candidates. A name that is not one of them shares one failure bucket with every
 other unknown name. An account whose enabled state cannot be proved answers
 `ERR account-status-unknown`; the greeter does not offer a
-guess. A disabled or expired account answers `ERR auth-failed`, exactly like a
-wrong password — the login screen is not an oracle for account state. An empty
-password is counted as a failure before PAM runs.
+guess. `LIST` offers only enabled accounts with a known state and a password;
+disabled, expired and passwordless accounts are not shown. An `AUTH` for one of
+them answers `ERR auth-failed`, exactly like a wrong password — the login screen
+is not an oracle for account state. An empty password is counted as a failure
+before PAM runs.
 
 The rate limiter is in memory: five failures lock a name for 30 seconds, each
 further failure doubles the wait up to 300 seconds, and a success clears the
@@ -116,10 +118,12 @@ Only the change PAM itself demanded is allowed. When `pam_acct_mgmt` returns
 password for ten minutes and answers `ERR password-change-required`. The greeter
 then shows the change screen and sends `CHPASS` with the old and new passwords.
 The service checks that the pending change belongs to that name and has not
-expired, re-authenticates with `pam_unix`, sets the old token, and runs
-`pam_chauthtok`; the prompts are answered by their text (`New password`,
-`Retype new password`), never by position. The greeter then signs in with the
-new password: a change that cannot log in is not reported as success.
+expired, re-authenticates with `pam_unix`, sets the old token where PAM accepts
+it (otherwise the change prompts ask for the current password and the same pair
+answers them), and runs `pam_chauthtok`; the prompts are answered by their text
+(`New password`, `Retype new password`), never by position. The greeter then
+signs in with the new password: a change that cannot log in is not reported as
+success.
 
 A voluntary password change on this socket is refused with
 `ERR password-change-not-required`. Changing a password voluntarily belongs to

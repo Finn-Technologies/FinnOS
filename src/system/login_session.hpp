@@ -126,6 +126,10 @@ struct AccountLine {
     uid_t uid = 0;
 };
 std::string account_line(const Account&, std::string_view avatar);
+// What LIST may offer: a human account whose enabled state is known, that is
+// enabled, and that has a password to check. An unknown state is a refusal, not
+// an entry, and a passwordless account cannot authenticate on this screen.
+bool account_offered_to_greeter(const Account&);
 std::optional<AccountLine> parse_account_line(std::string_view);
 
 enum class PromptPhase { Auth, Change };

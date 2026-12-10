@@ -372,6 +372,7 @@ AccountList list_accounts(const AccountPaths& paths, const AccountPolicy& policy
                                 (entry.password.front() == '!' || entry.password.front() == '*');
             const bool expired =
                 entry.expire && *entry.expire >= 0 && *entry.expire < today;
+            account.passwordless = entry.password.empty();
             account.enabled = !locked && !expired;
             account.enabled_known = true;
         } else {

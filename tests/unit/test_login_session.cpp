@@ -398,6 +398,27 @@ bool test_account_rows() {
     return true;
 }
 
+bool test_account_offer_policy() {
+    finn::sys::Account account;
+    account.username = "anna";
+    account.enabled_known = true;
+    account.enabled = true;
+    CHECK(finn::sys::account_offered_to_greeter(account));
+
+    finn::sys::Account disabled = account;
+    disabled.enabled = false;                       // disabled or expired
+    CHECK(!finn::sys::account_offered_to_greeter(disabled));
+
+    finn::sys::Account passwordless = account;
+    passwordless.passwordless = true;
+    CHECK(!finn::sys::account_offered_to_greeter(passwordless));
+
+    finn::sys::Account unknown = account;
+    unknown.enabled_known = false;
+    CHECK(!finn::sys::account_offered_to_greeter(unknown));
+    return true;
+}
+
 bool test_replies_round_trip() {
     const Reply all[] = {
         Reply::Ok,           Reply::LoggedIn,        Reply::LoggedOut,
@@ -457,6 +478,7 @@ int main() {
     if (!test_readers_report_a_closed_peer()) return 1;
     if (!test_readers_report_an_expired_read()) return 1;
     if (!test_account_rows()) return 1;
+    if (!test_account_offer_policy()) return 1;
     if (!test_replies_round_trip()) return 1;
     if (!test_power_argv_is_argv_only()) return 1;
     std::puts("login_session: all tests passed");

@@ -55,6 +55,10 @@ struct Account {
     bool custom_sudo = false;
     bool enabled = true;
     bool enabled_known = true;
+    // True when the shadow entry exists with an empty password field. Such an
+    // account has no password to authenticate with, so the greeter must not
+    // offer it even though a locked check would call the entry "enabled".
+    bool passwordless = false;
     bool active_session = false;
 };
 

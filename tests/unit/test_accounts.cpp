@@ -581,6 +581,27 @@ bool test_admin_caller() {
     return true;
 }
 
+bool test_passwordless_is_marked() {
+    TempDir temp;
+    const fs::path dir = temp.path();
+    write_text(dir / "passwd",
+               "anna:x:1001:1001:Anna:/home/anna:/bin/bash\n"
+               "eve:x:1002:1002:Eve:/home/eve:/bin/bash\n");
+    write_text(dir / "group", "wheel:x:10:anna\n");
+    write_text(dir / "shadow",
+               "anna:$6$hash:19000:0:99999:7:::\n"
+               "eve::19000:0:99999:7:::\n");
+    const AccountList list =
+        finn::sys::list_accounts(paths_for(dir), AccountPolicy{}, "anna");
+    CHECK(list.error.empty());
+    const Account* anna = find_account(list, "anna");
+    const Account* eve = find_account(list, "eve");
+    CHECK(anna != nullptr && !anna->passwordless);
+    CHECK(eve != nullptr && eve->passwordless);
+    CHECK(eve->enabled_known && eve->enabled);  // locked check alone would offer it
+    return true;
+}
+
 }  // namespace
 
 int main() {
@@ -611,6 +632,7 @@ int main() {
     if (!test_rollback_delete_keeps_a_preexisting_home()) return 1;
     if (!test_password_reset_policy()) return 1;
     if (!test_admin_caller()) return 1;
+    if (!test_passwordless_is_marked()) return 1;
     std::puts("accounts: all tests passed");
     return 0;
 }
