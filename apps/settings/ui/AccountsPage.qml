@@ -1153,7 +1153,7 @@ Column {
                     horizontalAlignment: TextInput.AlignRight
                     echoMode: TextInput.Password
                     color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; clip: true
-                    Text { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: addIsAdmin.checked ? qsTranslate("FinnOS", "Required for administrator") : qsTranslate("FinnOS", "Optional (no password)"); color: FinnTheme.mute; font: parent.font; visible: parent.text.length === 0 }
+                    Text { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: addIsAdmin.checked ? qsTranslate("FinnOS", "Required for administrator") : qsTranslate("FinnOS", "Optional (generated if empty)"); color: FinnTheme.mute; font: parent.font; visible: parent.text.length === 0 }
                 }
                 FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
             }

@@ -316,7 +316,7 @@
   "Open windows": "Açık pencereler",
   "Operation failed": "İşlem başarısız",
   "Operation failed (exit code %1)": "İşlem başarısız (çıkış kodu %1)",
-  "Optional (no password)": "İsteğe bağlı (parola yok)",
+  "Optional (generated if empty)": "İsteğe bağlı (boşsa oluşturulur)",
   "Other": "Diğer",
   "Output device": "Çıkış aygıtı",
   "Output volume": "Çıkış sesi düzeyi",
