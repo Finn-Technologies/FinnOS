@@ -259,6 +259,15 @@ UDEOF
         chmod 0755 /home/linuxbrew 2>/dev/null || true
     fi
 
+    # Record the provisioned primary user before the login service runs: its
+    # account list hides the bootstrap finn account once someone else owns the
+    # primary session, so without this file the handoff could not find a
+    # non-finn account. Lock Screen also learns the real interactive account
+    # here, before any service handoff completes.
+    PRIMARY_USER_FILE="$(rpath /var/lib/finn/primary_user)"
+    printf '%s\n' "$USERNAME_VAL" > "$PRIMARY_USER_FILE"
+    chmod 0644 "$PRIMARY_USER_FILE"
+
     # One writer for the session drop-in: the login service. --no-restart keeps the
     # asynchronous handoff below, which is what avoids killing this helper's own
     # cgroup when the session restarts. No linger request: the primary is an
@@ -267,23 +276,29 @@ UDEOF
         passwd -l finn >/dev/null 2>&1 || true
     fi
     if ! /usr/local/libexec/finn-login-auth --login-user "$USERNAME_VAL" --no-restart; then
-        echo "finn-oobe-apply: could not prepare the session for $USERNAME_VAL" >&2
-        # Leave the machine at a login screen rather than sealing a completion with
-        # no session behind it. The marker is written at the end of this script, so
-        # exiting here means OOBE runs again next boot.
-        systemctl start finn-greeter.service >/dev/null 2>&1 || true
+        echo "finn-oobe-apply: could not prepare the session for $USERNAME_VAL; OOBE will run again next boot" >&2
+        # The system marker is written at the end of this script, so leaving it
+        # unwritten makes OOBE run again. The per-user marker was written above
+        # and would suppress it, so it goes too: a failed handoff must not strand
+        # a machine with no session and no OOBE.
+        if [ -n "$USER_HOME" ]; then
+            rm -f "$USER_HOME/.config/finn/oobe_complete"
+        fi
         exit 1
     fi
 
-    # Hand off the live session from temporary `finn` to the newly created user
-    # right after finn-oobe exits so Lock Screen, apps, and home directory belong
-    # to the real user immediately (not the just-locked `finn` account).
-    if [ "${FINN_OOBE_NO_RESTART:-0}" != "1" ] && command -v systemd-run >/dev/null 2>&1; then
-        systemctl stop finn-oobe-handoff.timer finn-oobe-handoff.service >/dev/null 2>&1 || true
-        systemctl reset-failed finn-oobe-handoff.timer finn-oobe-handoff.service >/dev/null 2>&1 || true
-        systemd-run --unit=finn-oobe-handoff --on-active=1s \
-            systemctl restart finn-session.service finn-shell.service finn-wallpaper.service \
-            >/dev/null 2>&1 || true
+    if [ "$USERNAME_VAL" != "finn" ]; then
+        # Hand off the live session from temporary `finn` to the newly created
+        # user right after finn-oobe exits so Lock Screen, apps, and home
+        # directory belong to the real user immediately (not the just-locked
+        # `finn` account). A `finn` primary needs no restart.
+        if [ "${FINN_OOBE_NO_RESTART:-0}" != "1" ] && command -v systemd-run >/dev/null 2>&1; then
+            systemctl stop finn-oobe-handoff.timer finn-oobe-handoff.service >/dev/null 2>&1 || true
+            systemctl reset-failed finn-oobe-handoff.timer finn-oobe-handoff.service >/dev/null 2>&1 || true
+            systemd-run --unit=finn-oobe-handoff --on-active=1s \
+                systemctl restart finn-session.service finn-shell.service finn-wallpaper.service \
+                >/dev/null 2>&1 || true
+        fi
     fi
 else
     # Test-root recording for deterministic host unit tests.
@@ -304,12 +319,6 @@ mkdir -p "$SUDOERS_DIR"
 rm -f "$(rpath /etc/sudoers.d/wheel)" "$(rpath /etc/sudoers.d/finn)"
 printf '%%wheel ALL=(ALL:ALL) ALL\n' > "$(rpath /etc/sudoers.d/10-wheel)"
 chmod 0440 "$(rpath /etc/sudoers.d/10-wheel)"
-
-# Record the provisioned primary user so finn-shell Lock Screen always knows
-# the real interactive account even before any service handoff completes.
-PRIMARY_USER_FILE="$(rpath /var/lib/finn/primary_user)"
-printf '%s\n' "$USERNAME_VAL" > "$PRIMARY_USER_FILE"
-chmod 0644 "$PRIMARY_USER_FILE"
 
 # 7. Seal completion marker and permanently retire first-boot privilege rules.
 printf 'done\n' > "$COMPLETE_MARKER"

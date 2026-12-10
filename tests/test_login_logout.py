@@ -26,6 +26,10 @@ class LogoutVerbTest(unittest.TestCase):
         self.assertIn("write_logout_request", logout)
         self.assertIn("kLogoutRequestPath", source[source.index("bool write_logout_request"):])
         self.assertNotIn('"/run/finn/state/logout-request"', source)
+        # The success reply leaves before the broker stops, and a request that
+        # cannot be recorded is refused rather than reported as a logout.
+        self.assertIn("ERR could not record the logout", logout)
+        self.assertLess(logout.index("OK logging out"), logout.index("g_quit = 1"))
 
 
 class OobeHandoffTest(unittest.TestCase):
@@ -43,10 +47,30 @@ class OobeHandoffTest(unittest.TestCase):
         handoff = helper[helper.index("finn-login-auth --login-user"):]
         self.assertIn("exit 1", handoff[:600])
 
-    def test_oobe_starts_the_greeter_when_the_handoff_fails(self):
+    def test_oobe_failure_reopens_oobe_and_does_not_start_the_greeter(self):
         helper = (ROOT / "tools/finn-oobe-apply").read_text()
-        handoff = helper[helper.index("finn-login-auth --login-user"):]
-        self.assertIn("systemctl start finn-greeter.service", handoff[:600])
+        handoff = helper.index("finn-login-auth --login-user")
+        failure = helper[handoff:]
+        # The per-user marker was written before the handoff and would suppress
+        # the next OOBE run, so the failure branch removes it. The greeter is no
+        # help before the system marker exists, so it is not started.
+        self.assertIn(".config/finn/oobe_complete", failure)
+        self.assertIn("rm -f \"$USER_HOME/.config/finn/oobe_complete\"", failure)
+        self.assertIn("OOBE will run again", failure)
+        self.assertNotIn("systemctl start finn-greeter.service", helper)
+        # The failure exits before the system completion marker is written.
+        self.assertIn("exit 1", failure)
+        self.assertLess(handoff + failure.index("exit 1"),
+                        helper.index('> "$COMPLETE_MARKER"'))
+
+    def test_oobe_records_the_primary_user_before_the_handoff(self):
+        helper = (ROOT / "tools/finn-oobe-apply").read_text()
+        primary = helper.index('PRIMARY_USER_FILE="$(rpath /var/lib/finn/primary_user)"')
+        handoff = helper.index("finn-login-auth --login-user")
+        self.assertLess(primary, handoff)
+        self.assertIn('printf \'%s\\n\' "$USERNAME_VAL" > "$PRIMARY_USER_FILE"',
+                      helper[primary:handoff])
+        self.assertIn('chmod 0644 "$PRIMARY_USER_FILE"', helper[primary:handoff])
 
     def test_oobe_keeps_the_out_of_cgroup_restart(self):
         helper = (ROOT / "tools/finn-oobe-apply").read_text()
