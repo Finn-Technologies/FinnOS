@@ -62,8 +62,7 @@ BINS          = test_app_registry test_animation test_spring test_compositor \
                 test_display_modes test_session_client test_search test_compat test_windows_modules \
                 test_darwin test_ohos test_android test_sys_files test_oobe \
                 test_recovery test_bootloader test_store test_shell_dock test_catalog_watch test_macos_menu_bar \
-                test_accounts test_unlock_command
-                test_accounts test_login_session
+                test_accounts test_unlock_command test_login_session
 
 # The host-only suite also runs on machines without Qt. Native build jobs
 # provide Qt and exercise the same PDF and gallery controller used by Viewer.

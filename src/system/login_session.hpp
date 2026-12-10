@@ -30,7 +30,7 @@ struct LoginPaths {
     std::string logout_request = finn::kLogoutRequestPath;
     std::string oobe_complete = finn::kSystemOobeCompletePath;
     std::string installed = finn::kInstalledPath;
-    std::string systemd_dir = "/etc/systemd/system";
+    std::string systemd_dir = finn::kSystemdUnitDir;
     std::string cmdline = "/proc/cmdline";
 };
 inline constexpr const char* kLoginDropinName = "10-login-user.conf";

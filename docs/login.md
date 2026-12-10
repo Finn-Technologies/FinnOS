@@ -55,7 +55,7 @@ Its screen has five states, each driven by a fact from the controller:
 
 | State | What it means |
 |---|---|
-| **Connecting** | the service has not answered yet; the screen offers **Retry** and power, not a password field |
+| **Connecting** | the service has not answered, or the account list it sent cannot be used; the screen offers **Retry** and power, not a password field |
 | **Accounts** | the service returned an account list; one account is selected and one password field is shown |
 | **Changing** | the password was right and PAM demands a new one before the session may start |
 | **Locked** | too many attempts; the screen shows the service's own countdown |
@@ -150,13 +150,13 @@ and the next `AUTH` is allowed through instead of answering `ERR session-active`
 forever. A marker with a live session is kept, and a second `AUTH` is refused
 with `ERR session-active`.
 
-The compositor's lock state is cleared on both boundaries. Both the session
-start plan and the session stop plan begin with
-`finn-login-auth --clear-lock-state`, which removes
-`/run/finn/state/lock-request` and `/run/finn/state/session-lock` and writes
-`/run/finn/state/unlock` until `finn-comp` consumes it. A machine that signs in
-or out while the lock screen is up therefore arrives at an unlocked desktop or
-an unlocked greeter, never a desktop that swallows every click.
+The compositor's lock state is cleared on both boundaries. The session start
+plan begins with `finn-login-auth --clear-lock-state` and the session stop plan
+ends with it; either call removes `/run/finn/state/lock-request` and
+`/run/finn/state/session-lock` and writes `/run/finn/state/unlock` until
+`finn-comp` consumes it. A machine that signs in or out while the lock screen is
+up therefore arrives at an unlocked desktop or an unlocked greeter, never a
+desktop that swallows every click.
 
 ## Logout
 
@@ -177,11 +177,13 @@ login socket:
    service logs `LOGOUT logged-out` only after the plan succeeds. A partially
    failed logout logs `failed` and does not claim success.
 
-The interactive account does not keep a linger: a normal login runs
-`loginctl disable-linger <name>`, so the user manager goes away with the
-session. The bootstrap `finn` account keeps its linger from setup, which is why
-`/run/user/1000` can remain after logging in as someone else — it is the
-provisioning account, not a second session.
+The interactive account holds no linger after first-time setup: the OOBE/console
+handoff (`finn-login-auth --login-user`, which `finn-oobe-apply` calls) runs
+`loginctl disable-linger <name>` for the new account, and nothing enables linger
+for a greeter login, so an interactive account has none. The bootstrap `finn`
+account keeps the linger setup gave it, which is why `/run/user/1000` can remain
+after logging in as someone else — it is the provisioning account, not a second
+session.
 
 Settings does not close its own window after asking to log out. The login
 service stops `finn-session` and everything under it; a window that vanished
@@ -217,7 +219,7 @@ display-manager login.
   environment.
 - **The limiter forgets.** Restarting `finn-login-auth` clears every lock and
   failure count.
-- **No aarch64 VM.** The login path was verified on x86_64; the aarch64 build is compile-checked only, because no aarch64 VM was available for this stage.
+- **No aarch64 build or run.** The login path was verified on x86_64 only; nothing was built or run on aarch64 for this stage.
 - **Turkish is the only shipped catalogue.** Every greeter and logout string is
   in `src/ui/i18n/tr.json`; other locales fall back to English, so the login
   flow is not fully translated into any other language.

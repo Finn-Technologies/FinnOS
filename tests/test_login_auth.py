@@ -106,8 +106,12 @@ class LoginUnitTest(unittest.TestCase):
         source = (ROOT / "tools/finn-login-auth.cpp").read_text()
         self.assertNotIn('"--password"', source)
         self.assertIn("SO_PEERCRED", source)
-        self.assertIn("fchmod", source)
-        self.assertLess(source.index("fchmod"), source.index("listen("))
+        # AF_UNIX permissions belong to the path: both calls must be on the
+        # socket path and must happen before listen().
+        self.assertIn("chmod(paths_.socket", source)
+        self.assertIn("lchown(paths_.socket", source)
+        self.assertLess(source.index("chmod(paths_.socket"), source.index("listen("))
+        self.assertLess(source.index("lchown(paths_.socket"), source.index("listen("))
 
     def test_the_disc_check_carries_both_units(self):
         iso = (ROOT / "base/mkfinniso").read_text()

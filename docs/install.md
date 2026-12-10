@@ -53,9 +53,11 @@ Both copies are compared by `base/mkfinniso --check` and must never drift:
 |---|---|
 | `finn-comp.service` | Starts `finn-comp` (Qt 6 Wayland compositor) as root (`ConditionKernelCommandLine=!finn.recovery`) |
 | `finn-recovery.service` | Starts `recovery-mode` directly on `tty1` when `finn.recovery` is passed on the kernel cmdline |
-| `finn-session.service` | Starts `finn-session` user broker as `finn` |
-| `finn-shell.service` | Starts `finn-shell` desktop System UI as `finn` |
-| `finn-wallpaper.service` | Starts `finn-wallpaper` (`background` layer) as `finn` |
+| `finn-login-auth.service` | Starts the root login service: PAM, `/run/finn/login.sock`, the login marker and the session drop-in |
+| `finn-greeter.service` | Starts `finn-greeter` as the unprivileged `greeter` account; `display-manager.service` alias |
+| `finn-session.service` | Starts `finn-session` user broker as the signed-in account (`finn` before OOBE) |
+| `finn-shell.service` | Starts `finn-shell` desktop System UI as the signed-in account (`finn` before OOBE) |
+| `finn-wallpaper.service` | Starts `finn-wallpaper` (`background` layer) as the signed-in account (`finn` before OOBE) |
 | `finn-failure.service` | Rescue fallback if the compositor fails |
 | `finn-boot-health.service` | Verifies healthy boot (`finn-comp`, `finn-session`, `/run/finn/wayland-0`) and commits OTA A/B slot |
 | `finn-update-check.service` / `.timer` | Periodic OTA update check via `finn-update` |

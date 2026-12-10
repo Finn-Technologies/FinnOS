@@ -2066,7 +2066,9 @@ void SettingsController::logOut() {
     finn::SessionClient client;
     std::string error;
     if (!client.logout(&error)) {
-        emit toastRequested(QString::fromStdString(error), QStringLiteral("error"));
+        emit toastRequested(
+            QCoreApplication::translate("FinnOS", "Could not log out. Try again."),
+            QStringLiteral("error"));
     }
 }
 

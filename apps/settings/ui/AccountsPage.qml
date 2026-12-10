@@ -241,6 +241,7 @@ Column {
         accountsPage.deleteTarget = ""
         accountsPage.closePendingForm()
         accountsPage.pendingCreate = ""
+        accountsPage.logoutOpen = false
         accountsPage.showAddForm = true
         accountsPage.previewRows = SettingsCtrl.parseAccountRows(manyText.text)
     }
@@ -258,6 +259,7 @@ Column {
         accountsPage.showAddForm = false
         accountsPage.deleteTarget = ""
         accountsPage.closePendingForm()
+        accountsPage.logoutOpen = false
         accountsPage.passwdTarget = username
         pwNewInput.text = ""
         pwMustChange.checked = false
@@ -269,6 +271,7 @@ Column {
         accountsPage.passwdTarget = ""
         accountsPage.deleteTarget = ""
         accountsPage.closePendingForm()
+        accountsPage.logoutOpen = false
         accountsPage.pendingTarget = account.username
         accountsPage.pendingRoleIsAdmin = !account.isAdmin
         accountsPage.pendingAction = "role"
@@ -280,6 +283,7 @@ Column {
         accountsPage.passwdTarget = ""
         accountsPage.deleteTarget = ""
         accountsPage.closePendingForm()
+        accountsPage.logoutOpen = false
         accountsPage.pendingTarget = account.username
         accountsPage.pendingAction = account.enabled === false ? "enable" : "disable"
     }
@@ -289,9 +293,18 @@ Column {
         accountsPage.showAddForm = false
         accountsPage.passwdTarget = ""
         accountsPage.closePendingForm()
+        accountsPage.logoutOpen = false
         accountsPage.deleteTarget = account.username
         delRemoveHome.checked = false
         manageAdminPw.text = ""
+    }
+
+    function openLogoutPanel() {
+        accountsPage.showAddForm = false
+        accountsPage.passwdTarget = ""
+        accountsPage.deleteTarget = ""
+        accountsPage.closePendingForm()
+        accountsPage.logoutOpen = true
     }
 
     function closePendingForm() {
@@ -810,7 +823,7 @@ Column {
                         variant: "ghost"
                         implicitHeight: 24
                         enabled: !SettingsCtrl.userActionBusy
-                        onClicked: accountsPage.logoutOpen = true
+                        onClicked: accountsPage.openLogoutPanel()
                     }
                 }
 

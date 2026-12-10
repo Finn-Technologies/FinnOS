@@ -10,8 +10,10 @@ Runs `python3 -m unittest discover` in `tests/` (needs no display):
 - `test_ota.py` — RFC 8032 Ed25519 sign/verify, HTTP Range resume, `zstd` delta patching + fallback, staged rollout bucketing, and `systemd-boot`/`GRUB` A/B rollback simulation.
 - `test_recovery_installer.py` — 15 end-to-end offline installer scenarios (`vm/finn-install.sh`, `vm/finn-chroot.sh`, GPT/MBR, UEFI/BIOS, dual-boot resize, A/B slots, reinstall, bootloader repair).
 - `test_uefi_boot_harness.py` — live QEMU + EDK2 OVMF verification of `finn-bootx64.efi` GOP boot picker and systemd BLI EFI variables (skips or requires `qemu-system-x86_64` + OVMF).
-- `test_login_auth.py` — login units, greeter account on every install path, the PAM stack, the socket framing and `base/setup.sh` gate, plus the Settings logout wiring.
+- `test_login_auth.py` — login units, greeter account on every install path, the PAM stack, the `base/setup.sh` gate, the socket mode assertion, and the Settings logout wiring.
 - `test_greeter_strings.py` — every greeter sentence is a catalogue key with a Turkish value, and the source only says strings the list names.
+- `test_greeter_wiring.py` — the greeter is a client of the login service, not a second authority, and it is not an app.
+- `test_accounts_page.py` — the Users page state machine, panel exclusivity, and logout confirmation (skips without PyQt6).
 - `test_icons.py`, `test_chroot_password.py`, `test_wine_prefix_path.py`, `test_downloadable_apps.py`, `test_release.py`, `test_x86_boot.py`.
 - `test_accounts.py` — `finn-accounts --dry-run` and fixture-based account policy (filter, UID allocation, guards, argv shape).
 - `test_accounts_page.py` — the Users QML page's batch/preview/result state machine with Qt's QML engine (skips when PyQt6 is unavailable).
@@ -33,6 +35,8 @@ Built and executed under `-fsanitize=address,undefined` in `tests/unit/`:
 - `test_ohos` — `.hap` ZIP reader, `module.json`, Panda `.abc` VM, ArkUI/NAPI
 - `test_android` — APK/AXML/`resources.arsc` parser, DEX verifier/disassembler, installer
 - `test_spring`, `test_animation`, `test_search`, `test_sys_files`, `test_shell_dock` (the pure taskbar docking rule), plus `test_tokens.py`
+- `test_accounts` — human-account filter and UID policy, shadow status (including passwordless), roles, guards, and argv builders
+- `test_login_session` — login marker/drop-ins, predicates, framing, the socket readers, the offer policy for LIST, and the limiter
 
 ## Lint & ISO checks
 
@@ -83,4 +87,4 @@ Login and logout need the VM and a real PAM stack:
 - **Last-enabled-admin UI branch**: On the test VM the only enabled administrator is also the primary account, so the page refuses that row through the current/primary guard and the last-enabled-admin branch cannot be reached there. `tests/unit/test_accounts.cpp` covers the branch directly; a VM with a second non-primary admin would exercise it end to end.
 - **Mutating `finn-accounts` verbs**: `create`, `import`, `set-role`, `set-enabled`, `passwd`, `delete`, and rollback are covered by VM manual checks only, not by the automated suite. The host tests cover the pure policy, argv builders, and the QML state machine around them.
 - **Fast user switching**: not implemented, so it is not tested. The login path is one account at a time; a concurrent desktop or switch-user menu has no coverage because it does not exist.
-- **aarch64 VM login**: not built or run on that architecture; the PAM prompt sequence and seat handoff are verified on `x86_64`.
+- **aarch64 VM login**: no aarch64 build or run was performed; the PAM prompt sequence and seat handoff are verified on `x86_64` only.

@@ -432,6 +432,10 @@ class AccountsPageTest(unittest.TestCase):
                 self.calls.append(("delete", username, remove_home))
 
             @pyqtSlot()
+            def logOut(self):
+                self.calls.append(("logout",))
+
+            @pyqtSlot()
             def copyImportResults(self):
                 self.calls.append(("copy",))
 
@@ -936,6 +940,32 @@ class AccountsPageTest(unittest.TestCase):
         self.assertFalse(self.buttons("Remove"))
         self.assertFalse(self.icon_buttons("accountMenuTrigger"))
         self.assertEqual(self.prop("currentAccount")["username"], "admin")
+        # Signing out is not an administration action.
+        self.assertTrue(self.buttons("Log out…"))
+
+    def test_logout_confirms_once_and_calls_the_controller(self):
+        self.click("Log out…")
+        self.assertIs(self.prop("logoutOpen"), True)
+        self.assertTrue(self.texts("Log out of Admin?"))
+        self.click("Log out")
+        self.assertIs(self.prop("logoutOpen"), False)
+        self.assertEqual(self.ctrl.calls.count(("logout",)), 1)
+
+    def test_panels_are_exclusive(self):
+        self.set_prop("showAddForm", True)
+        self.set_prop("passwdTarget", "kim")
+        self.set_prop("deleteTarget", "kim")
+        self.app.processEvents()
+
+        self.click("Log out…")
+        self.assertIs(self.prop("logoutOpen"), True)
+        self.assertIs(self.prop("showAddForm"), False)
+        self.assertEqual(self.prop("passwdTarget"), "")
+        self.assertEqual(self.prop("deleteTarget"), "")
+
+        self.click("Add user")
+        self.assertIs(self.prop("logoutOpen"), False)
+        self.assertIs(self.prop("showAddForm"), True)
 
     def test_custom_sudo_badge_disables_role_and_delete(self):
         self.ctrl.systemUsers = [

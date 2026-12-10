@@ -281,7 +281,7 @@ if [ -z "$missing" ]; then
             echo "WARN: could not enable finn-greeter"
     else
         echo "WARN: finn-greeter not enabled: /usr/local/bin/finn-greeter is missing"
-        echo "      the boot shows the provisioning/finn session until it exists"
+        echo "      after setup there is no login screen, and no session starts without one"
     fi
     if [ -x /usr/local/bin/finn-wallpaper ]; then
         systemctl enable finn-wallpaper

@@ -16,6 +16,9 @@ inline constexpr const char* kInstalledPath = "/var/lib/finn/installed";
 inline constexpr const char* kSettingsPath = "/var/lib/finn/settings";
 inline constexpr const char* kSystemOobeCompletePath = "/var/lib/finn/oobe_complete";
 inline constexpr const char* kPrimaryUserPath = "/var/lib/finn/primary_user";
+// The unit directory the login service writes its session drop-in into; the
+// installer and the service must agree on it.
+inline constexpr const char* kSystemdUnitDir = "/etc/systemd/system";
 inline constexpr const char* kRecoverySessionMarkerPath = "/run/finn/recovery-session";
 inline constexpr const char* kIconDir = "/usr/share/finn/icons";
 inline constexpr const char* kIconsDir = kIconDir;
