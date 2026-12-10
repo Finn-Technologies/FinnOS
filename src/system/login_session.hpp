@@ -53,6 +53,10 @@ struct SessionFacts {
 };
 enum class MarkerAction { Keep, Clear };
 MarkerAction reconcile_marker(const SessionFacts&);
+// `loginctl show-user <name> -p State` prints exactly `State=active` once the
+// user manager is up; every other answer, including an empty one, means no
+// session to keep.
+bool logind_state_is_active(std::string_view);
 
 std::string dropin_body(const LoginUser&);
 std::string marker_body(const LoginUser&);
@@ -91,7 +95,10 @@ enum class Reply {
     // A second AUTH while a login is live. The wire reply is `ERR
     // session-active`; the value lives here so the greeter and the service
     // parse it through the same table.
-    SessionActive
+    SessionActive,
+    // The peer is not the greeter. This is a transport refusal, not a login
+    // outcome, but it still travels on the reply line.
+    PermissionDenied
 };
 std::string reply_line(Reply, int seconds = 0);
 Reply parse_reply(std::string_view line, int* seconds = nullptr);
@@ -118,11 +125,17 @@ public:
     void note_failure(std::string_view, std::chrono::steady_clock::time_point);
     void note_success(std::string_view);
     void clear();
+    // Forgets an entry whose lock has ended and whose last failure is old
+    // enough that its escalation no longer means anything. The resident
+    // service calls this on its tick; without it a map keyed by a name from
+    // the network would grow until the machine is rebooted.
+    void prune(std::chrono::steady_clock::time_point now);
 
 private:
     struct Entry {
         int failures = 0;
         std::chrono::steady_clock::time_point until;
+        std::chrono::steady_clock::time_point last;
     };
     std::map<std::string, Entry> entries_;
 };

@@ -38,6 +38,23 @@ target_link_libraries(finn-cursors PRIVATE
 )
 
 include(GNUInstallDirs)
+
+# The login service needs PAM headers and libpam; a host without them must
+# still configure and build the rest of the tree. The VM is where it is built
+# and installed.
+find_library(PAM_LIBRARY pam)
+find_path(PAM_INCLUDE_DIR security/pam_appl.h)
+if(PAM_LIBRARY AND PAM_INCLUDE_DIR)
+    add_executable(finn-login-auth finn-login-auth.cpp ../src/system/login_session.cpp
+                                       ../src/system/accounts.cpp)
+    target_include_directories(finn-login-auth PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src ${PAM_INCLUDE_DIR})
+    target_link_libraries(finn-login-auth PRIVATE ${PAM_LIBRARY})
+    install(TARGETS finn-login-auth RUNTIME DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
+else()
+    message(STATUS "pam not found: finn-login-auth is not built on this host")
+endif()
+
 install(TARGETS finn-open finn-cursors finn-display RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 install(TARGETS finn-accounts RUNTIME DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
 install(PROGRAMS finn-guest-tools finn-sdk DESTINATION "${CMAKE_INSTALL_BINDIR}")

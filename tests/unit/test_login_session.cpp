@@ -135,6 +135,18 @@ bool test_reconcile_marker() {
     return true;
 }
 
+bool test_reconcile_sees_a_live_session() {
+    // `loginctl show-user anna -p State` prints State=active once the user
+    // manager is up; anything else is not a session.
+    CHECK(finn::sys::logind_state_is_active("State=active\n"));
+    CHECK(finn::sys::logind_state_is_active("  State=active  "));
+    CHECK(!finn::sys::logind_state_is_active("State=online\n"));
+    CHECK(!finn::sys::logind_state_is_active("State=active\nState=online\n"));
+    CHECK(!finn::sys::logind_state_is_active("state=active\n"));
+    CHECK(!finn::sys::logind_state_is_active(""));
+    return true;
+}
+
 bool test_failure_limiter() {
     using clock = std::chrono::steady_clock;
     finn::sys::FailureLimiter limiter;
@@ -163,6 +175,25 @@ bool test_failure_limiter() {
     CHECK(limiter.retry_after("bob", t0) == 0);
     limiter.clear();
     CHECK(limiter.retry_after("anna", t0) == 0);
+    return true;
+}
+
+bool test_failure_limiter_forgets_only_stale_entries() {
+    using clock = std::chrono::steady_clock;
+    finn::sys::FailureLimiter limiter;
+    const clock::time_point t0 = clock::time_point{} + std::chrono::seconds(1000);
+    for (int i = 0; i < 5; ++i) limiter.note_failure("anna", t0);
+    CHECK(limiter.retry_after("anna", t0) == 30);
+    // The lock ends after 30 s, but the count stays so the next failure
+    // escalates. Pruning during that hour must not reset a live series.
+    limiter.prune(t0 + std::chrono::minutes(10));
+    limiter.note_failure("anna", t0 + std::chrono::minutes(10));
+    CHECK(limiter.retry_after("anna", t0 + std::chrono::minutes(10)) == 60);
+    // An hour after the last failure the entry is gone, so the next failure
+    // starts a fresh series and the map cannot grow forever.
+    limiter.prune(t0 + std::chrono::minutes(70));
+    for (int i = 0; i < 4; ++i) limiter.note_failure("anna", t0 + std::chrono::minutes(70));
+    CHECK(limiter.retry_after("anna", t0 + std::chrono::minutes(70)) == 0);
     return true;
 }
 
@@ -238,7 +269,7 @@ bool test_replies_round_trip() {
         Reply::PasswordChangeRequired, Reply::PasswordChangeNotRequired,
         Reply::PasswordTooShort, Reply::Locked,     Reply::AccountStatusUnknown,
         Reply::SessionStartFailed, Reply::Unavailable, Reply::ProtocolError,
-        Reply::SessionActive};
+        Reply::SessionActive, Reply::PermissionDenied};
     for (const Reply reply : all) {
         const int seconds = reply == Reply::Locked || reply == Reply::Count ? 7 : 0;
         const std::string line = finn::sys::reply_line(reply, seconds);
@@ -279,7 +310,9 @@ int main() {
     if (!test_framing_rows_and_prompts()) return 1;
     if (!test_plans_clear_the_lock_and_leave_the_greeter_to_the_handler()) return 1;
     if (!test_reconcile_marker()) return 1;
+    if (!test_reconcile_sees_a_live_session()) return 1;
     if (!test_failure_limiter()) return 1;
+    if (!test_failure_limiter_forgets_only_stale_entries()) return 1;
     if (!test_logout_request_is_owner_checked()) return 1;
     if (!test_framing_round_trips()) return 1;
     if (!test_account_rows()) return 1;

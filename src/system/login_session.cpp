@@ -26,6 +26,9 @@ constexpr std::size_t kMaxUsernameBytes = 255;
 constexpr int kFailureLimit = 5;
 constexpr int kLockSeconds = 30;
 constexpr int kMaxLockSeconds = 300;
+// An entry stays after its lock ends so the next failure escalates; this is
+// how long "the next failure" can be and still count as the same series.
+constexpr auto kFailureMemory = std::chrono::hours(1);
 
 std::string_view trimmed(std::string_view text) {
     const std::size_t first = text.find_first_not_of(" \t\r\n");
@@ -168,6 +171,12 @@ MarkerAction reconcile_marker(const SessionFacts& facts) {
         return MarkerAction::Clear;
     }
     return MarkerAction::Keep;
+}
+
+bool logind_state_is_active(std::string_view text) {
+    // Exact after trimming: `State=online` and an empty answer both mean the
+    // user manager has no session that could own the display.
+    return trimmed(text) == "State=active";
 }
 
 bool may_start_session(bool oobe_complete, bool login_active) {
@@ -336,6 +345,8 @@ std::string reply_line(Reply reply, int seconds) {
             return "ERR protocol-error\n";
         case Reply::SessionActive:
             return "ERR session-active\n";
+        case Reply::PermissionDenied:
+            return "ERR permission-denied\n";
     }
     return "ERR protocol-error\n";
 }
@@ -354,6 +365,7 @@ Reply parse_reply(std::string_view line, int* seconds) {
     if (text == "ERR account-status-unknown") return Reply::AccountStatusUnknown;
     if (text == "ERR session-start-failed") return Reply::SessionStartFailed;
     if (text == "ERR session-active") return Reply::SessionActive;
+    if (text == "ERR permission-denied") return Reply::PermissionDenied;
     if (text == "ERR unavailable") return Reply::Unavailable;
     if (text == "ERR protocol-error") return Reply::ProtocolError;
 
@@ -444,6 +456,7 @@ int FailureLimiter::retry_after(std::string_view key,
 void FailureLimiter::note_failure(std::string_view key,
                                   std::chrono::steady_clock::time_point now) {
     Entry& entry = entries_[std::string(key)];
+    entry.last = now;
     ++entry.failures;
     if (entry.failures < kFailureLimit) {
         entry.until = now;
@@ -464,6 +477,20 @@ void FailureLimiter::note_success(std::string_view key) {
 
 void FailureLimiter::clear() {
     entries_.clear();
+}
+
+void FailureLimiter::prune(std::chrono::steady_clock::time_point now) {
+    for (auto it = entries_.begin(); it != entries_.end();) {
+        // Never while a lock is live: retry_after reads the entry, and the
+        // count is what makes the next failure wait longer.
+        const bool unlocked = it->second.until <= now;
+        const bool stale = now - it->second.last >= kFailureMemory;
+        if (unlocked && stale) {
+            it = entries_.erase(it);
+        } else {
+            ++it;
+        }
+    }
 }
 
 std::vector<std::vector<std::string>> session_start_plan(const LoginUser& user) {
