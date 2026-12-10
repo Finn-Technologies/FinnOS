@@ -5,6 +5,11 @@ import FinnUI 1.0
 // Items format:
 //   { id: "copy", label: "Copy", icon: "copy", shortcut: "Ctrl+C", enabled: true, danger: false }
 //   { separator: true }
+//
+// Pointer users pick an item with the mouse. A keyboard user who opened the
+// menu (its trigger or a key) moves the selection with Up/Down and activates it
+// with Return or Space; Escape closes without acting. A disabled item is
+// skipped, exactly as its MouseArea is disabled.
 Item {
     id: root
     anchors.fill: parent
@@ -15,6 +20,10 @@ Item {
     property real menuX: 0
     property real menuY: 0
     property var items: []
+    // Keyboard selection. -1 means "nothing selected yet"; the highlight is
+    // only drawn after a key was used, so a mouse-opened menu looks unchanged.
+    property int selectedIndex: -1
+    property bool keyboardNav: false
     property int minMenuWidth: 184
     property int maxMenuWidth: 260
     // Display-scale factor for hosts that are not already scaled by a
@@ -38,6 +47,8 @@ Item {
         }
         menuX = x
         menuY = y
+        selectedIndex = -1
+        keyboardNav = false
         opened = true
         root.forceActiveFocus()
     }
@@ -48,11 +59,90 @@ Item {
         closed()
     }
 
+    function isSelectable(index) {
+        if (index < 0 || index >= root.items.length) return false
+        const item = root.items[index]
+        return item.separator !== true && item.enabled !== false
+    }
+
+    function firstSelectableIndex() {
+        for (let i = 0; i < root.items.length; ++i) {
+            if (root.isSelectable(i)) return i
+        }
+        return -1
+    }
+
+    function lastSelectableIndex() {
+        for (let i = root.items.length - 1; i >= 0; --i) {
+            if (root.isSelectable(i)) return i
+        }
+        return -1
+    }
+
+    function moveSelection(delta) {
+        if (root.items.length === 0) return
+        root.keyboardNav = true
+        if (root.selectedIndex < 0) {
+            root.selectedIndex = delta > 0 ? root.firstSelectableIndex()
+                                           : root.lastSelectableIndex()
+            return
+        }
+        let index = root.selectedIndex
+        for (let step = 0; step < root.items.length; ++step) {
+            index = (index + delta + root.items.length) % root.items.length
+            if (root.isSelectable(index)) {
+                root.selectedIndex = index
+                return
+            }
+        }
+    }
+
+    function activateSelection() {
+        let index = root.selectedIndex
+        if (!root.isSelectable(index)) index = root.firstSelectableIndex()
+        if (index < 0) return
+        const actionId = root.items[index].id || ""
+        if (actionId.length === 0) return
+        // Emit before closing, for the same reason the pointer path does.
+        root.triggered(actionId)
+        root.close()
+    }
+
     Keys.onEscapePressed: function(event) {
         if (root.opened) {
             event.accepted = true
             root.close()
         }
+    }
+
+    Keys.onUpPressed: function(event) {
+        if (!root.opened) return
+        event.accepted = true
+        root.moveSelection(-1)
+    }
+
+    Keys.onDownPressed: function(event) {
+        if (!root.opened) return
+        event.accepted = true
+        root.moveSelection(1)
+    }
+
+    Keys.onReturnPressed: function(event) {
+        if (!root.opened) return
+        event.accepted = true
+        root.activateSelection()
+    }
+
+    Keys.onEnterPressed: function(event) {
+        if (!root.opened) return
+        event.accepted = true
+        root.activateSelection()
+    }
+
+    Keys.onSpacePressed: function(event) {
+        if (!root.opened) return
+        event.accepted = true
+        root.activateSelection()
     }
 
     // Dismiss on any click outside the menu card.
@@ -158,7 +248,10 @@ Item {
                                     ? FinnTheme.withAlpha(FinnTheme.danger, 0.18)
                                     : FinnTheme.withAlpha(FinnTheme.accent, 0.16)
                             }
-                            if (rowMa.containsMouse) {
+                            if (rowMa.containsMouse
+                                    || (root.keyboardNav
+                                        && root.opened
+                                        && index === root.selectedIndex)) {
                                 return rowWrap.isDanger
                                     ? FinnTheme.withAlpha(FinnTheme.danger, 0.11)
                                     : FinnTheme.withAlpha(FinnTheme.ink, FinnTheme.dark ? 0.08 : 0.06)

@@ -1,25 +1,47 @@
 import QtQuick
 import FinnUI 1.0
 
-// FinnOS Settings: Users & Accounts page. Profile hero, avatar picker,
-// account list, role / enabled / delete controls, the single and bulk add
-// forms, the generated-password result table, and the inline password /
-// remove forms. Every mutation goes through the finn-accounts helper, so the
-// page never draws a control that the helper would refuse.
+// FinnOS Settings: Users page.
+//
+// Scan-first at the Settings window's width: one header whose primary action
+// adds an account, a slim banner while the account status is hidden, the
+// current account's identity card, and a list whose trailing button opens a
+// context menu. At most one inline panel is open at a time, so the page never
+// stacks five forms in one narrow column.
+//
+// Every mutation goes through the finn-accounts helper, so the page never
+// draws a control that the helper would refuse. The row menu, the manage
+// panel and the helper share the same guards (current, primary, custom-sudo,
+// last enabled administrator, unknown status), and the page only hides what
+// the helper would reject.
 Column {
     id: accountsPage
     visible: true
     width: parent ? parent.width : implicitWidth
-    spacing: 10
+    spacing: 12
 
-    property color groupBg: FinnTheme.dark ? FinnTheme.tile : "#FFFFFF"
-    property color groupBorder: FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.08) : "#0D000000"
+    // The page fills a full-width Flickable, so it owns its horizontal inset.
+    readonly property int inset: 16
+    readonly property int contentWidth: Math.max(0, width - 2 * inset)
 
+    // Cards are one surface and one hairline, straight from the design tokens:
+    // a settings page must not invent its own fill or border colour.
+    readonly property color groupBg: FinnTheme.tile
+    readonly property color groupBorder: FinnTheme.hair
+
+    // ---- page state ---------------------------------------------------
     property bool showAddForm: false
     property string addMode: "single"
     property string passwdTarget: ""
     property string deleteTarget: ""
     property string newAvatarColor: "blue"
+
+    // The status banner reveals its password field only while it is needed.
+    property bool unlockOpen: false
+    property string accountFilter: ""
+
+    // The context menu acts on the row it was opened from.
+    property string menuTarget: ""
 
     // A role or enabled change waits here for its administrator password.
     property string pendingTarget: ""
@@ -43,6 +65,15 @@ Column {
         }
         return count
     }
+
+    readonly property int accountCount: {
+        var list = SettingsCtrl.systemUsers
+        return list ? list.length : 0
+    }
+
+    // Only a second account makes a list; a lone current account gets the
+    // empty state instead of a one-row table.
+    readonly property bool hasOtherAccounts: accountCount > 1
 
     readonly property int enabledAdminCount: {
         var count = 0
@@ -71,6 +102,35 @@ Column {
         }
     }
 
+    // A search field is only worth its row once the list is long enough to
+    // scan rather than read.
+    readonly property bool showAccountSearch: accountCount > 5
+
+    readonly property var visibleAccounts: {
+        var list = SettingsCtrl.systemUsers || []
+        var query = accountsPage.accountFilter.trim().toLowerCase()
+        if (query.length === 0) return list
+        var out = []
+        for (var i = 0; i < list.length; ++i) {
+            var account = list[i]
+            var name = account.displayName ? account.displayName.toLowerCase() : ""
+            var user = account.username ? account.username.toLowerCase() : ""
+            if (name.indexOf(query) >= 0 || user.indexOf(query) >= 0) out.push(account)
+        }
+        return out
+    }
+
+    // Exactly one manage panel is open; the three targets cannot coexist
+    // because every opener clears the others first.
+    readonly property bool manageOpen: manageTarget.length > 0
+    readonly property string manageAction: passwdTarget.length > 0
+        ? "password"
+        : (deleteTarget.length > 0 ? "delete" : pendingAction)
+    readonly property string manageTarget: passwdTarget.length > 0
+        ? passwdTarget
+        : (deleteTarget.length > 0 ? deleteTarget : pendingTarget)
+    readonly property bool manageDestructive: manageAction === "delete" || manageAction === "disable"
+
     function accountFor(username) {
         var list = SettingsCtrl.systemUsers
         if (list) {
@@ -86,8 +146,8 @@ Column {
         return enabledAdminCount <= 1
     }
 
-    // One guard for role, enable/disable and delete, so a row button and an
-    // open form cannot disagree about whether the helper would accept the
+    // One guard for role, enable/disable and delete, so a row action and an
+    // open panel cannot disagree about whether the helper would accept the
     // change. The helper refuses the current, primary and custom-sudo
     // accounts and the last enabled administrator; the page hides the same.
     function canChangeAccount(account) {
@@ -106,53 +166,10 @@ Column {
         return account.isCurrent || !account.isPrimary
     }
 
-    function openRoleForm(account) {
-        if (!canChangeAccount(account)) return
-        accountsPage.showAddForm = false
-        accountsPage.passwdTarget = ""
-        accountsPage.deleteTarget = ""
-        accountsPage.pendingTarget = account.username
-        accountsPage.pendingRoleIsAdmin = !account.isAdmin
-        accountsPage.pendingAction = "role"
-    }
-
-    function openEnabledForm(account) {
-        if (!canChangeAccount(account)) return
-        accountsPage.showAddForm = false
-        accountsPage.passwdTarget = ""
-        accountsPage.deleteTarget = ""
-        accountsPage.pendingTarget = account.username
-        accountsPage.pendingAction = account.enabled === false ? "enable" : "disable"
-    }
-
-    function closePendingForm() {
-        accountsPage.pendingTarget = ""
-        accountsPage.pendingAction = ""
-        pendingAdminPw.text = ""
-    }
-
-    // username + password + outcome names a batch; the same rows republished
-    // by a refresh must not count as a new one.
-    function accountResultsSignature() {
-        var rows = SettingsCtrl.importResults
-        var signature = ""
-        for (var i = 0; rows && i < rows.length; ++i) {
-            signature += rows[i].username + "\t" + rows[i].password + "\t"
-                       + rows[i].status + "\t" + (rows[i].ok ? "1" : "0") + "\n"
-        }
-        return signature
-    }
-
-    function avatarColorFor(username) {
-        var list = SettingsCtrl.systemUsers
-        if (list) {
-            for (var i = 0; i < list.length; ++i) {
-                if (list[i].username === username) {
-                    return list[i].isCurrent ? FinnTheme.avatarColor : (list[i].avatarColor || "blue")
-                }
-            }
-        }
-        return FinnTheme.avatarColor
+    function roleLabelFor(account) {
+        if (!account) return ""
+        if (account.customSudo) return qsTranslate("FinnOS", "Admin (custom rule)")
+        return account.isAdmin ? qsTranslate("FinnOS", "Admin") : qsTranslate("FinnOS", "Standard")
     }
 
     function displayNameFor(username) {
@@ -176,6 +193,219 @@ Column {
             return qsTranslate("FinnOS", "Disable %1 (@%2)?").arg(name).arg(pendingTarget)
         }
         return qsTranslate("FinnOS", "Enable %1 (@%2)?").arg(name).arg(pendingTarget)
+    }
+
+    function manageTitle() {
+        if (manageAction === "password") {
+            return qsTranslate("FinnOS", "Change password for %1").arg(displayNameFor(passwdTarget))
+        }
+        if (manageAction === "delete") {
+            return qsTranslate("FinnOS", "Remove %1 (@%2)?")
+                    .arg(displayNameFor(deleteTarget)).arg(deleteTarget)
+        }
+        return pendingTitle()
+    }
+
+    // The confirming button repeats the action's own label, so the panel
+    // never asks the reader to translate "OK" back into a verb.
+    function manageConfirmLabel() {
+        if (manageAction === "password") return qsTranslate("FinnOS", "Save password")
+        if (manageAction === "delete") return qsTranslate("FinnOS", "Remove")
+        if (manageAction === "disable") return qsTranslate("FinnOS", "Disable")
+        if (manageAction === "enable") return qsTranslate("FinnOS", "Enable")
+        return pendingRoleIsAdmin ? qsTranslate("FinnOS", "Make admin")
+                                  : qsTranslate("FinnOS", "Make standard")
+    }
+
+    // Every panel confirms through the same guard its menu entry used, so a
+    // role change that became unsafe while the panel was open (the target
+    // became the last administrator, the status went hidden) cannot be sent.
+    function manageConfirmEnabled() {
+        if (SettingsCtrl.userActionBusy) return false
+        if (manageAction === "password") return passwordChangeAllowed(accountFor(passwdTarget))
+        if (manageAction === "delete") return canChangeAccount(accountFor(deleteTarget))
+        if (manageAction === "role" || manageAction === "enable" || manageAction === "disable") {
+            return canChangeAccount(accountFor(pendingTarget))
+        }
+        return false
+    }
+
+    // ---- opening and closing ------------------------------------------
+
+    function openAddPanel() {
+        if (!SettingsCtrl.currentUserIsAdmin) return
+        accountsPage.passwdTarget = ""
+        accountsPage.deleteTarget = ""
+        accountsPage.closePendingForm()
+        accountsPage.pendingCreate = ""
+        accountsPage.showAddForm = true
+        accountsPage.previewRows = SettingsCtrl.parseAccountRows(manyText.text)
+    }
+
+    function closeAddPanel() {
+        accountsPage.showAddForm = false
+        accountsPage.pendingCreate = ""
+        addAdminPw.text = ""
+        manyAdminPw.text = ""
+    }
+
+    function openPasswordPanel(username) {
+        var account = accountsPage.accountFor(username)
+        if (!account || !accountsPage.passwordChangeAllowed(account)) return
+        accountsPage.showAddForm = false
+        accountsPage.deleteTarget = ""
+        accountsPage.closePendingForm()
+        accountsPage.passwdTarget = username
+        pwNewInput.text = ""
+        pwMustChange.checked = false
+    }
+
+    function openRoleForm(account) {
+        if (!canChangeAccount(account)) return
+        accountsPage.showAddForm = false
+        accountsPage.passwdTarget = ""
+        accountsPage.deleteTarget = ""
+        accountsPage.closePendingForm()
+        accountsPage.pendingTarget = account.username
+        accountsPage.pendingRoleIsAdmin = !account.isAdmin
+        accountsPage.pendingAction = "role"
+    }
+
+    function openEnabledForm(account) {
+        if (!canChangeAccount(account)) return
+        accountsPage.showAddForm = false
+        accountsPage.passwdTarget = ""
+        accountsPage.deleteTarget = ""
+        accountsPage.closePendingForm()
+        accountsPage.pendingTarget = account.username
+        accountsPage.pendingAction = account.enabled === false ? "enable" : "disable"
+    }
+
+    function openDeletePanel(account) {
+        if (!canChangeAccount(account)) return
+        accountsPage.showAddForm = false
+        accountsPage.passwdTarget = ""
+        accountsPage.closePendingForm()
+        accountsPage.deleteTarget = account.username
+        delRemoveHome.checked = false
+        manageAdminPw.text = ""
+    }
+
+    function closePendingForm() {
+        accountsPage.pendingTarget = ""
+        accountsPage.pendingAction = ""
+        manageAdminPw.text = ""
+    }
+
+    function closeManagePanel() {
+        accountsPage.passwdTarget = ""
+        accountsPage.deleteTarget = ""
+        accountsPage.closePendingForm()
+        pwNewInput.text = ""
+        pwMustChange.checked = false
+        delRemoveHome.checked = false
+        manageAdminPw.text = ""
+    }
+
+    // ---- the row menu --------------------------------------------------
+
+    // The helper's rules, drawn once: a menu item is only enabled when the
+    // matching call would be accepted. The wrappers below re-check the guard,
+    // so a stale menu cannot outlive a status or role change.
+    function menuItemsFor(account) {
+        if (!account) return []
+        return [
+            { id: "password", label: qsTranslate("FinnOS", "Change password"), icon: "lock",
+              enabled: accountsPage.passwordChangeAllowed(account) },
+            { separator: true },
+            { id: "role",
+              label: account.isAdmin ? qsTranslate("FinnOS", "Make standard")
+                                     : qsTranslate("FinnOS", "Make admin"),
+              enabled: accountsPage.canChangeAccount(account) },
+            { id: "enabled",
+              label: account.enabled === false ? qsTranslate("FinnOS", "Enable")
+                                               : qsTranslate("FinnOS", "Disable"),
+              enabled: accountsPage.canChangeAccount(account) },
+            { separator: true },
+            { id: "delete", label: qsTranslate("FinnOS", "Remove"), icon: "trash", danger: true,
+              enabled: accountsPage.canChangeAccount(account) }
+        ]
+    }
+
+    function openAccountMenu(account, sourceItem) {
+        if (!account) return
+        accountsPage.menuTarget = account.username
+        var items = accountsPage.menuItemsFor(account)
+        if (!sourceItem || !accountMenu.parent) {
+            accountMenu.openAt(0, 0, items)
+            return
+        }
+        // The menu lives in window coordinates (see its parent below), so the
+        // button's position is mapped there rather than read as page-local.
+        var corner = sourceItem.mapToItem(accountMenu, sourceItem.width, sourceItem.height)
+        accountMenu.openAt(corner.x - 180, corner.y + 4, items)
+    }
+
+    function handleMenuAction(action) {
+        var account = accountsPage.accountFor(accountsPage.menuTarget)
+        if (!account) return
+        if (action === "password") accountsPage.openPasswordPanel(account.username)
+        else if (action === "role") accountsPage.openRoleForm(account)
+        else if (action === "enabled") accountsPage.openEnabledForm(account)
+        else if (action === "delete") accountsPage.openDeletePanel(account)
+    }
+
+    // ---- submission ----------------------------------------------------
+
+    // username + password + outcome names a batch; the same rows republished
+    // by a refresh must not count as a new one.
+    function accountResultsSignature() {
+        var rows = SettingsCtrl.importResults
+        var signature = ""
+        for (var i = 0; rows && i < rows.length; ++i) {
+            signature += rows[i].username + "\t" + rows[i].password + "\t"
+                       + rows[i].status + "\t" + (rows[i].ok ? "1" : "0") + "\n"
+        }
+        return signature
+    }
+
+    function submitCreate() {
+        if (SettingsCtrl.userActionBusy) return
+        if (accountsPage.addMode === "single") {
+            accountsPage.pendingCreate = "single"
+            SettingsCtrl.createAccount(addFullName.text, addUsername.text,
+                                       addPassword.text, addIsAdmin.checked,
+                                       accountsPage.newAvatarColor, addAdminPw.text)
+            addAdminPw.text = ""
+        } else {
+            accountsPage.pendingCreate = "many"
+            SettingsCtrl.createAccounts(manyText.text, manyAdminPw.text)
+            manyAdminPw.text = ""
+        }
+    }
+
+    function confirmManage() {
+        if (!accountsPage.manageConfirmEnabled()) return
+        if (manageAction === "password") {
+            // The panel stays open: the controller's toast is the error
+            // channel, and only the passwordChanged signal for this account
+            // closes it, so a refusal costs nothing.
+            SettingsCtrl.changeAccountPassword(accountsPage.passwdTarget,
+                                               pwNewInput.text, manageAdminPw.text,
+                                               pwMustChange.checked)
+        } else if (manageAction === "role") {
+            SettingsCtrl.setAccountRole(accountsPage.pendingTarget,
+                                        accountsPage.pendingRoleIsAdmin,
+                                        manageAdminPw.text)
+        } else if (manageAction === "enable" || manageAction === "disable") {
+            SettingsCtrl.setAccountEnabled(accountsPage.pendingTarget,
+                                           manageAction === "enable",
+                                           manageAdminPw.text)
+        } else if (manageAction === "delete") {
+            SettingsCtrl.deleteAccount(accountsPage.deleteTarget, manageAdminPw.text,
+                                       delRemoveHome.checked)
+        }
+        manageAdminPw.text = ""
     }
 
     Connections {
@@ -206,6 +436,9 @@ Column {
                     && accountsPage.accountFor(accountsPage.passwdTarget) === null) {
                 accountsPage.passwdTarget = ""
             }
+            // The banner disappears once the status is known; a reveal it had
+            // already opened must not stay half-open behind it.
+            if (SettingsCtrl.accountStatusKnown) accountsPage.unlockOpen = false
         }
 
         function onImportResultsChanged() {
@@ -253,163 +486,289 @@ Column {
             if (username !== accountsPage.passwdTarget) return
             accountsPage.passwdTarget = ""
             pwNewInput.text = ""
-            pwAdminInput.text = ""
+            manageAdminPw.text = ""
             pwMustChange.checked = false
         }
     }
 
-    // 0) Account status gate. Without the helper's status listing the page
-    // cannot tell a disabled account from an enabled one, so role, disable and
-    // delete stay unavailable until an administrator unlocks it.
-    FinnSquircle {
-        visible: SettingsCtrl.currentUserIsAdmin && !SettingsCtrl.accountStatusKnown
-        width: parent.width
-        height: statusGateRow.implicitHeight + 20
-        radius: 6
-        color: groupBg
-        borderColor: groupBorder
-        borderWidth: 0.5
-        specularRim: false
+    // A menu left open while the page is hidden would float over the next
+    // Settings page, so leaving the page closes it.
+    onVisibleChanged: if (!visible) accountMenu.close()
 
-        Row {
-            id: statusGateRow
+    // ====================================================================
+    // 1. Page header: the primary Add user action and a quiet refresh.
+    // ====================================================================
+    Item {
+        x: accountsPage.inset
+        width: accountsPage.contentWidth
+        height: 48
+
+        Column {
             anchors.left: parent.left
-            anchors.leftMargin: 12
-            anchors.right: parent.right
-            anchors.rightMargin: 8
+            anchors.right: headerActions.left
+            anchors.rightMargin: 12
             anchors.verticalCenter: parent.verticalCenter
-            spacing: 8
+            spacing: 2
 
             Text {
-                width: Math.max(120, statusGateRow.width - statusPassword.width - unlockStatusBtn.width - 16)
-                anchors.verticalCenter: parent.verticalCenter
-                text: qsTranslate("FinnOS", "Account status is hidden. Enter the administrator password to manage roles and disabled accounts.")
+                text: qsTranslate("FinnOS", "Users")
+                color: FinnTheme.ink
+                font.family: FinnTheme.fontFamily
+                font.pixelSize: 16
+                font.weight: Font.Normal
+                elide: Text.ElideRight
+                width: parent.width
+            }
+
+            Text {
+                text: qsTranslate("FinnOS", "The people who can sign in to this device.")
                 color: FinnTheme.dim
                 font.family: FinnTheme.fontFamily
                 font.pixelSize: 11
-                wrapMode: Text.WordWrap
+                font.weight: Font.Normal
+                elide: Text.ElideRight
+                width: parent.width
+            }
+        }
+
+        Row {
+            id: headerActions
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 8
+
+            FinnButton {
+                // The page's primary action is always offered to an
+                // administrator: a fresh machine with a single account must
+                // still have it in the header, and the empty state beside it
+                // is explanatory only. It is disabled, not hidden, while a
+                // panel is open, so no second primary is drawn as active.
+                visible: SettingsCtrl.currentUserIsAdmin
+                text: qsTranslate("FinnOS", "Add user")
+                variant: "primary"
+                implicitHeight: 28
+                enabled: !SettingsCtrl.userActionBusy
+                         && !accountsPage.showAddForm && !accountsPage.manageOpen
+                onClicked: accountsPage.openAddPanel()
             }
 
-            TextInput {
-                id: statusPassword
-                width: 140
-                anchors.verticalCenter: parent.verticalCenter
-                echoMode: TextInput.Password
-                color: FinnTheme.ink
-                font.family: FinnTheme.fontFamily
-                font.pixelSize: 12
-                clip: true
-                selectByMouse: true
+            FinnIconButton {
+                iconName: "refresh"
+                tooltipText: qsTranslate("FinnOS", "Refresh")
+                buttonSize: 28
+                iconSize: 16
+                enabled: !SettingsCtrl.userActionBusy
+                Accessible.name: qsTranslate("FinnOS", "Refresh")
+                Accessible.role: Accessible.Button
+                onClicked: SettingsCtrl.refreshUsers()
+            }
+        }
+    }
+
+    // ====================================================================
+    // 2. Account status banner: only while the helper's status is hidden.
+    // ====================================================================
+    FinnSquircle {
+        x: accountsPage.inset
+        width: accountsPage.contentWidth
+        visible: SettingsCtrl.currentUserIsAdmin && !SettingsCtrl.accountStatusKnown
+        height: statusCol.implicitHeight
+        radius: 6
+        color: FinnTheme.withAlpha(FinnTheme.warning, 0.10)
+        borderColor: FinnTheme.withAlpha(FinnTheme.warning, 0.30)
+        borderWidth: 1
+        specularRim: false
+
+        Column {
+            id: statusCol
+            width: parent.width
+            spacing: 0
+
+            Item {
+                width: parent.width
+                height: Math.max(40, statusText.implicitHeight + 16)
+
                 Text {
+                    id: statusText
+                    anchors.left: parent.left
+                    anchors.leftMargin: 12
+                    anchors.right: statusToggle.left
+                    anchors.rightMargin: 12
                     anchors.verticalCenter: parent.verticalCenter
-                    text: qsTranslate("FinnOS", "Admin password")
-                    color: FinnTheme.mute
-                    font: parent.font
-                    visible: parent.text.length === 0
+                    text: qsTranslate("FinnOS", "Account status is hidden. Enter the administrator password to manage roles and disabled accounts.")
+                    color: FinnTheme.ink
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 11
+                    font.weight: Font.Normal
+                    wrapMode: Text.WordWrap
+                }
+
+                FinnButton {
+                    id: statusToggle
+                    anchors.right: parent.right
+                    anchors.rightMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: !accountsPage.unlockOpen
+                    text: qsTranslate("FinnOS", "Unlock")
+                    implicitHeight: 24
+                    enabled: !SettingsCtrl.userActionBusy
+                    onClicked: {
+                        accountsPage.unlockOpen = true
+                        unlockPassword.forceActiveFocus()
+                    }
                 }
             }
 
-            FinnButton {
-                id: unlockStatusBtn
-                anchors.verticalCenter: parent.verticalCenter
-                text: qsTranslate("FinnOS", "Unlock")
-                implicitHeight: 22
-                implicitWidth: 62
-                enabled: !SettingsCtrl.userActionBusy
-                onClicked: {
-                    SettingsCtrl.unlockAccountStatus(statusPassword.text)
-                    statusPassword.text = ""
+            Item {
+                visible: accountsPage.unlockOpen
+                width: parent.width
+                height: 40
+
+                TextInput {
+                    id: unlockPassword
+                    anchors.left: parent.left
+                    anchors.leftMargin: 12
+                    anchors.right: unlockActions.left
+                    anchors.rightMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    height: 24
+                    echoMode: TextInput.Password
+                    color: FinnTheme.ink
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 12
+                    clip: true
+                    selectByMouse: true
+
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTranslate("FinnOS", "Admin password")
+                        color: FinnTheme.mute
+                        font: parent.font
+                        visible: parent.text.length === 0
+                    }
+                }
+
+                Row {
+                    id: unlockActions
+                    anchors.right: parent.right
+                    anchors.rightMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 4
+
+                    FinnButton {
+                        text: qsTranslate("FinnOS", "Cancel")
+                        implicitHeight: 24
+                        implicitWidth: 56
+                        onClicked: {
+                            accountsPage.unlockOpen = false
+                            unlockPassword.text = ""
+                        }
+                    }
+
+                    FinnButton {
+                        text: qsTranslate("FinnOS", "Unlock")
+                        implicitHeight: 24
+                        implicitWidth: 62
+                        enabled: !SettingsCtrl.userActionBusy
+                        onClicked: {
+                            SettingsCtrl.unlockAccountStatus(unlockPassword.text)
+                            unlockPassword.text = ""
+                        }
+                    }
                 }
             }
         }
     }
 
-    // 1) Current User Profile Hero + Live PFP Swatch Picker
+    // ====================================================================
+    // 3. This account: a compact identity card, not a hero.
+    // ====================================================================
+    Item {
+        x: accountsPage.inset
+        width: accountsPage.contentWidth
+        height: 24
+
+        Text {
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            text: qsTranslate("FinnOS", "This account")
+            color: FinnTheme.ink
+            font.family: FinnTheme.fontFamily
+            font.pixelSize: 12
+            font.weight: Font.Medium
+        }
+    }
+
     FinnSquircle {
-        width: parent.width
-        height: profileHeroCol.implicitHeight
+        x: accountsPage.inset
+        width: accountsPage.contentWidth
+        height: identityCol.implicitHeight
         radius: 6
         color: groupBg
         borderColor: groupBorder
-        borderWidth: 0.5
+        borderWidth: 1
         specularRim: false
 
         Column {
-            id: profileHeroCol
+            id: identityCol
             width: parent.width
             spacing: 0
 
-            // Profile header
             Item {
                 width: parent.width
-                height: 84
+                height: 64
 
                 Row {
                     anchors.left: parent.left
-                    anchors.leftMargin: 14
-                    anchors.right: heroPwBtn.left
+                    anchors.leftMargin: 12
+                    anchors.right: identityActions.left
                     anchors.rightMargin: 12
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: 14
+                    spacing: 12
 
                     FinnAvatar {
-                        width: 56
-                        height: 56
+                        width: 40
+                        height: 40
                         colorId: FinnTheme.avatarColor
                         anchors.verticalCenter: parent.verticalCenter
                     }
 
                     Column {
                         anchors.verticalCenter: parent.verticalCenter
+                        width: Math.max(40, parent.width - 52)
                         spacing: 3
-                        width: Math.max(40, parent.width - 70)
 
                         Row {
                             spacing: 6
                             width: parent.width
 
                             Text {
+                                id: identityName
                                 text: accountsPage.currentAccount.displayName
                                 color: FinnTheme.ink
                                 font.family: FinnTheme.fontFamily
-                                font.pixelSize: 16
-                                font.weight: Font.Medium
+                                font.pixelSize: 14
+                                font.weight: Font.Normal
                                 elide: Text.ElideRight
-                                width: Math.min(implicitWidth, parent.width - rolePill.width - 6)
+                                width: Math.max(0, Math.min(implicitWidth,
+                                                             parent.width - identityRole.width - 6))
                                 anchors.verticalCenter: parent.verticalCenter
                             }
 
-                            Rectangle {
-                                id: rolePill
-                                width: rolePillTxt.implicitWidth + 12
-                                height: 18
-                                radius: 9
-                                color: accountsPage.currentAccount.isAdmin || accountsPage.currentAccount.customSudo
-                                    ? FinnTheme.withAlpha(FinnTheme.accent, 0.14)
-                                    : FinnTheme.surfaceInput
+                            FinnBadge {
+                                id: identityRole
+                                text: accountsPage.roleLabelFor(accountsPage.currentAccount)
+                                tone: (accountsPage.currentAccount.isAdmin
+                                       || accountsPage.currentAccount.customSudo)
+                                      ? "accent" : "neutral"
                                 anchors.verticalCenter: parent.verticalCenter
-
-                                Text {
-                                    id: rolePillTxt
-                                    anchors.centerIn: parent
-                                    text: accountsPage.currentAccount.customSudo
-                                        ? qsTranslate("FinnOS", "Admin (custom rule)")
-                                        : (accountsPage.currentAccount.isAdmin
-                                            ? qsTranslate("FinnOS", "Admin")
-                                            : qsTranslate("FinnOS", "Standard"))
-                                    color: accountsPage.currentAccount.isAdmin || accountsPage.currentAccount.customSudo
-                                        ? FinnTheme.accent
-                                        : FinnTheme.dim
-                                    font.family: FinnTheme.fontFamily
-                                    font.pixelSize: 10
-                                    font.weight: Font.Medium
-                                }
                             }
                         }
 
                         Text {
                             text: "@" + accountsPage.currentAccount.username +
-                                  (accountsPage.currentAccount.homeDir && accountsPage.currentAccount.homeDir.length > 0
+                                  (accountsPage.currentAccount.homeDir
+                                   && accountsPage.currentAccount.homeDir.length > 0
                                       ? " · " + accountsPage.currentAccount.homeDir
                                       : "")
                             color: FinnTheme.mute
@@ -422,27 +781,23 @@ Column {
                     }
                 }
 
-                FinnButton {
-                    id: heroPwBtn
-                    // The helper only accepts password changes from an
-                    // administrator, so a standard account is not offered one.
-                    visible: SettingsCtrl.currentUserIsAdmin
+                Row {
+                    id: identityActions
                     anchors.right: parent.right
-                    anchors.rightMargin: 12
+                    anchors.rightMargin: 8
                     anchors.verticalCenter: parent.verticalCenter
-                    text: qsTranslate("FinnOS", "Change password")
-                    implicitHeight: 26
-                    implicitWidth: 112
-                    enabled: !SettingsCtrl.userActionBusy
-                    onClicked: {
-                        accountsPage.showAddForm = false
-                        accountsPage.deleteTarget = ""
-                        accountsPage.closePendingForm()
-                        var target = accountsPage.currentAccount.username
-                        accountsPage.passwdTarget = (accountsPage.passwdTarget === target) ? "" : target
-                        pwNewInput.text = ""
-                        pwAdminInput.text = ""
-                        pwMustChange.checked = false
+
+                    FinnButton {
+                        // The helper only accepts password changes from an
+                        // administrator, so a standard account is not offered
+                        // one.
+                        visible: SettingsCtrl.currentUserIsAdmin
+                        text: qsTranslate("FinnOS", "Change password")
+                        variant: "ghost"
+                        implicitHeight: 24
+                        enabled: !SettingsCtrl.userActionBusy
+                        onClicked: accountsPage.openPasswordPanel(
+                                       accountsPage.currentAccount.username)
                     }
                 }
 
@@ -453,32 +808,19 @@ Column {
                 }
             }
 
-            // Live Profile Picture color variant picker
             Item {
                 width: parent.width
-                height: 44
+                height: 40
 
-                Column {
+                Text {
                     anchors.left: parent.left
                     anchors.leftMargin: 12
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: 1
-
-                    Text {
-                        text: qsTranslate("FinnOS", "Profile picture")
-                        color: FinnTheme.ink
-                        font.family: FinnTheme.fontFamily
-                        font.pixelSize: 12
-                        font.weight: Font.Normal
-                    }
-
-                    Text {
-                        text: qsTranslate("FinnOS", "Shown on lock screen, Home menu, and sidebar")
-                        color: FinnTheme.mute
-                        font.family: FinnTheme.fontFamily
-                        font.pixelSize: 10
-                        font.weight: Font.Normal
-                    }
+                    text: qsTranslate("FinnOS", "Avatar color")
+                    color: FinnTheme.dim
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 11
+                    font.weight: Font.Normal
                 }
 
                 Row {
@@ -490,21 +832,21 @@ Column {
                     Repeater {
                         model: FinnTheme.avatarPresets
                         delegate: Item {
-                            width: 26
-                            height: 26
+                            width: 20
+                            height: 20
                             readonly property bool selected: FinnTheme.avatarColor === modelData.id
 
                             Rectangle {
                                 anchors.fill: parent
                                 radius: width / 2
                                 color: "transparent"
-                                border.width: parent.selected ? 1.5 : (swMa.containsMouse ? 1.0 : 0)
+                                border.width: parent.selected ? 1.5 : (swatchMa.containsMouse ? 1.0 : 0)
                                 border.color: parent.selected ? FinnTheme.ink : FinnTheme.hair
                             }
 
                             Rectangle {
                                 anchors.centerIn: parent
-                                width: parent.selected ? 18 : 20
+                                width: parent.selected ? 12 : 14
                                 height: width
                                 radius: width / 2
                                 gradient: Gradient {
@@ -514,7 +856,7 @@ Column {
                             }
 
                             MouseArea {
-                                id: swMa
+                                id: swatchMa
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
@@ -530,119 +872,101 @@ Column {
         }
     }
 
-    // 2) All Accounts grouped list
+    // ====================================================================
+    // 4. Accounts: section header, optional filter, list or empty state.
+    // ====================================================================
+    Item {
+        x: accountsPage.inset
+        width: accountsPage.contentWidth
+        height: 24
+
+        Row {
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 6
+
+            Text {
+                text: qsTranslate("FinnOS", "Accounts")
+                color: FinnTheme.ink
+                font.family: FinnTheme.fontFamily
+                font.pixelSize: 12
+                font.weight: Font.Medium
+                anchors.verticalCenter: parent.verticalCenter
+            }
+
+            Rectangle {
+                width: Math.max(18, accountsCountText.implicitWidth + 10)
+                height: 16
+                radius: 8
+                color: FinnTheme.surfaceInput
+                anchors.verticalCenter: parent.verticalCenter
+
+                Text {
+                    id: accountsCountText
+                    anchors.centerIn: parent
+                    text: accountsPage.accountCount
+                    color: FinnTheme.mute
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 10
+                    font.weight: Font.Medium
+                }
+            }
+        }
+
+        FinnSearchField {
+            visible: accountsPage.showAccountSearch
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.min(180, Math.max(120, Math.floor(parent.width * 0.45)))
+            height: 24
+            fontSize: 11
+            glassStyle: false
+            placeholderText: qsTranslate("FinnOS", "Filter accounts")
+            onTextEdited: (t) => accountsPage.accountFilter = t
+        }
+    }
+
     FinnSquircle {
-        width: parent.width
-        height: userListCol.implicitHeight
+        x: accountsPage.inset
+        width: accountsPage.contentWidth
+        height: listCol.implicitHeight
         radius: 6
         color: groupBg
         borderColor: groupBorder
-        borderWidth: 0.5
+        borderWidth: 1
         specularRim: false
 
         Column {
-            id: userListCol
+            id: listCol
             width: parent.width
             spacing: 0
 
-            Item {
-                width: parent.width
-                height: 36
-
-                Row {
-                    x: 12
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 6
-
-                    Text {
-                        text: qsTranslate("FinnOS", "All accounts")
-                        color: FinnTheme.ink
-                        font.family: FinnTheme.fontFamily
-                        font.pixelSize: 12
-                        font.weight: Font.Medium
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-
-                    Rectangle {
-                        width: Math.max(18, countTxt.implicitWidth + 10)
-                        height: 16
-                        radius: 8
-                        color: FinnTheme.surfaceInput
-                        anchors.verticalCenter: parent.verticalCenter
-
-                        Text {
-                            id: countTxt
-                            anchors.centerIn: parent
-                            text: SettingsCtrl.systemUsers.length
-                            color: FinnTheme.mute
-                            font.family: FinnTheme.fontFamily
-                            font.pixelSize: 10
-                            font.weight: Font.Medium
-                        }
-                    }
-                }
-
-                Row {
-                    anchors.right: parent.right
-                    anchors.rightMargin: 8
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 4
-
-                    FinnButton {
-                        visible: SettingsCtrl.currentUserIsAdmin
-                        text: accountsPage.showAddForm ? qsTranslate("FinnOS", "Close") : qsTranslate("FinnOS", "Add user")
-                        variant: accountsPage.showAddForm ? "secondary" : "primary"
-                        implicitHeight: 22
-                        implicitWidth: 68
-                        enabled: !SettingsCtrl.userActionBusy
-                        onClicked: {
-                            accountsPage.showAddForm = !accountsPage.showAddForm
-                            accountsPage.passwdTarget = ""
-                            accountsPage.deleteTarget = ""
-                            accountsPage.closePendingForm()
-                            accountsPage.pendingCreate = ""
-                            if (accountsPage.showAddForm) {
-                                accountsPage.previewRows = SettingsCtrl.parseAccountRows(manyText.text)
-                            }
-                        }
-                    }
-                    FinnButton {
-                        text: qsTranslate("FinnOS", "Refresh")
-                        implicitHeight: 22
-                        implicitWidth: 60
-                        enabled: !SettingsCtrl.userActionBusy
-                        onClicked: SettingsCtrl.refreshUsers()
-                    }
-                }
-
-                FinnDivider {
-                    visible: SettingsCtrl.systemUsers.length > 0
-                    anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right
-                }
-            }
-
             Repeater {
-                model: SettingsCtrl.systemUsers
+                // A lone current account gets the empty state below, not a
+                // one-row table with its own menu button.
+                model: accountsPage.hasOtherAccounts ? accountsPage.visibleAccounts : []
+
                 delegate: Item {
                     id: accountRow
-                    width: userListCol.width
-                    height: 62
+                    width: listCol.width
+                    height: 56
 
-                    readonly property bool isAdminAccount: modelData.isAdmin || modelData.customSudo
-                    readonly property string roleLabel: modelData.customSudo
-                        ? qsTranslate("FinnOS", "Admin (custom rule)")
-                        : (modelData.isAdmin ? qsTranslate("FinnOS", "Admin") : qsTranslate("FinnOS", "Standard"))
+                    readonly property var account: modelData
+                    readonly property bool isCurrent: modelData.isCurrent === true
 
                     FinnSquircle {
-                        readonly property bool isLastUser: index === SettingsCtrl.systemUsers.length - 1
+                        readonly property bool isLastRow: index
+                            === accountsPage.visibleAccounts.length - 1
+                                     && accountsPage.hasOtherAccounts
+                                     && accountsPage.visibleAccounts.length > 0
                         visible: rowMa.containsMouse
                         anchors.fill: parent
                         anchors.leftMargin: 0.5
                         anchors.rightMargin: 0.5
-                        anchors.bottomMargin: isLastUser ? 0.5 : 0
+                        anchors.bottomMargin: isLastRow ? 0.5 : 0
                         radius: 0
-                        bottomLeftRadius: isLastUser ? 5.5 : 0
-                        bottomRightRadius: isLastUser ? 5.5 : 0
+                        bottomLeftRadius: isLastRow ? 5.5 : 0
+                        bottomRightRadius: isLastRow ? 5.5 : 0
                         borderWidth: 0
                         specularRim: false
                         color: FinnTheme.surfaceHover
@@ -658,62 +982,77 @@ Column {
                     Row {
                         anchors.left: parent.left
                         anchors.leftMargin: 12
-                        anchors.right: SettingsCtrl.currentUserIsAdmin ? rowActions.left : parent.right
-                        anchors.rightMargin: 10
+                        anchors.right: rowMenuTrigger.left
+                        anchors.rightMargin: 8
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 10
 
                         FinnAvatar {
-                            width: 34
-                            height: 34
-                            colorId: modelData.isCurrent ? FinnTheme.avatarColor : (modelData.avatarColor || "blue")
+                            width: 32
+                            height: 32
+                            colorId: accountRow.isCurrent
+                                ? FinnTheme.avatarColor
+                                : (modelData.avatarColor || "blue")
                             anchors.verticalCenter: parent.verticalCenter
                         }
 
                         Column {
                             anchors.verticalCenter: parent.verticalCenter
+                            width: Math.max(40, parent.width - 42)
                             spacing: 2
-                            width: Math.max(40, parent.width - 44)
 
                             Row {
                                 spacing: 5
                                 width: parent.width
 
                                 Text {
+                                    id: rowName
                                     text: modelData.displayName
                                     color: FinnTheme.ink
                                     font.family: FinnTheme.fontFamily
                                     font.pixelSize: 13
                                     font.weight: Font.Normal
                                     elide: Text.ElideRight
-                                    width: Math.min(implicitWidth, parent.width - youPill.width - 5)
+                                    width: Math.max(0, Math.min(implicitWidth,
+                                                                 parent.width - rowBadges.width - 5))
                                     anchors.verticalCenter: parent.verticalCenter
                                 }
 
-                                Rectangle {
-                                    id: youPill
-                                    visible: modelData.isCurrent
-                                    width: youTxt.implicitWidth + 10
-                                    height: 16
-                                    radius: 8
-                                    color: FinnTheme.withAlpha(FinnTheme.accent, 0.14)
+                                Row {
+                                    id: rowBadges
+                                    spacing: 4
                                     anchors.verticalCenter: parent.verticalCenter
 
-                                    Text {
-                                        id: youTxt
-                                        anchors.centerIn: parent
+                                    FinnBadge {
+                                        text: accountsPage.roleLabelFor(accountRow.account)
+                                        tone: (modelData.isAdmin || modelData.customSudo)
+                                              ? "accent" : "neutral"
+                                    }
+
+                                    FinnBadge {
+                                        visible: accountRow.isCurrent
                                         text: qsTranslate("FinnOS", "You")
-                                        color: FinnTheme.accent
-                                        font.family: FinnTheme.fontFamily
-                                        font.pixelSize: 10
-                                        font.weight: Font.Medium
+                                        tone: "accent"
+                                    }
+
+                                    FinnBadge {
+                                        visible: modelData.enabled === false
+                                        text: qsTranslate("FinnOS", "Disabled")
+                                        tone: "danger"
+                                    }
+
+                                    FinnBadge {
+                                        visible: modelData.activeSession === true
+                                        text: qsTranslate("FinnOS", "Active session")
+                                        tone: "success"
                                     }
                                 }
                             }
 
                             Text {
                                 text: "@" + modelData.username +
-                                      (modelData.homeDir && modelData.homeDir.length > 0 ? " · " + modelData.homeDir : "")
+                                      (modelData.homeDir && modelData.homeDir.length > 0
+                                          ? " · " + modelData.homeDir : "")
                                 color: FinnTheme.mute
                                 font.family: FinnTheme.fontFamily
                                 font.pixelSize: 11
@@ -721,304 +1060,141 @@ Column {
                                 elide: Text.ElideRight
                                 width: parent.width
                             }
-
-                            Row {
-                                spacing: 4
-
-                                Rectangle {
-                                    width: roleTxt.implicitWidth + 10
-                                    height: 16
-                                    radius: 8
-                                    color: accountRow.isAdminAccount
-                                        ? FinnTheme.withAlpha(FinnTheme.accent, 0.14)
-                                        : FinnTheme.surfaceInput
-                                    anchors.verticalCenter: parent.verticalCenter
-
-                                    Text {
-                                        id: roleTxt
-                                        anchors.centerIn: parent
-                                        text: accountRow.roleLabel
-                                        color: accountRow.isAdminAccount ? FinnTheme.accent : FinnTheme.dim
-                                        font.family: FinnTheme.fontFamily
-                                        font.pixelSize: 10
-                                        font.weight: Font.Normal
-                                    }
-                                }
-
-                                Rectangle {
-                                    visible: modelData.enabled === false
-                                    width: disabledTxt.implicitWidth + 10
-                                    height: 16
-                                    radius: 8
-                                    color: FinnTheme.withAlpha(FinnTheme.danger, 0.12)
-                                    anchors.verticalCenter: parent.verticalCenter
-
-                                    Text {
-                                        id: disabledTxt
-                                        anchors.centerIn: parent
-                                        text: qsTranslate("FinnOS", "Disabled")
-                                        color: FinnTheme.danger
-                                        font.family: FinnTheme.fontFamily
-                                        font.pixelSize: 10
-                                        font.weight: Font.Medium
-                                    }
-                                }
-
-                                Rectangle {
-                                    visible: modelData.activeSession === true
-                                    width: sessionTxt.implicitWidth + 10
-                                    height: 16
-                                    radius: 8
-                                    color: FinnTheme.withAlpha(FinnTheme.success, 0.12)
-                                    anchors.verticalCenter: parent.verticalCenter
-
-                                    Text {
-                                        id: sessionTxt
-                                        anchors.centerIn: parent
-                                        text: qsTranslate("FinnOS", "Active session")
-                                        color: FinnTheme.success
-                                        font.family: FinnTheme.fontFamily
-                                        font.pixelSize: 10
-                                        font.weight: Font.Medium
-                                    }
-                                }
-                            }
                         }
                     }
 
-                    Row {
-                        id: rowActions
-                        visible: SettingsCtrl.currentUserIsAdmin
+                    // A calm list row carries no inline actions; the trailing
+                    // button opens the menu that holds them.
+                    FinnIconButton {
+                        id: rowMenuTrigger
+                        objectName: "accountMenuTrigger"
                         anchors.right: parent.right
-                        anchors.rightMargin: 8
+                        anchors.rightMargin: 6
                         anchors.verticalCenter: parent.verticalCenter
-                        spacing: 4
+                        visible: SettingsCtrl.currentUserIsAdmin
+                        buttonSize: 28
+                        iconSize: 16
+                        iconName: ""
+                        enabled: !SettingsCtrl.userActionBusy
+                        Accessible.name: qsTranslate("FinnOS", "Account actions for %1")
+                                              .arg(modelData.displayName)
+                        Accessible.role: Accessible.Button
+                        onClicked: accountsPage.openAccountMenu(accountRow.account, rowMenuTrigger)
 
-                        FinnButton {
-                            // A break-glass account's password is resettable only
-                            // from its own login, so another login gets no form.
-                            visible: accountsPage.passwordChangeAllowed(modelData)
-                            text: qsTranslate("FinnOS", "Password")
-                            implicitHeight: 22
-                            implicitWidth: 66
-                            enabled: !SettingsCtrl.userActionBusy
-                            onClicked: {
-                                accountsPage.showAddForm = false
-                                accountsPage.deleteTarget = ""
-                                accountsPage.closePendingForm()
-                                accountsPage.passwdTarget = (accountsPage.passwdTarget === modelData.username) ? "" : modelData.username
-                                pwNewInput.text = ""
-                                pwAdminInput.text = ""
-                                pwMustChange.checked = false
-                            }
-                        }
-
-                        FinnButton {
-                            text: modelData.isAdmin ? qsTranslate("FinnOS", "Make standard") : qsTranslate("FinnOS", "Make admin")
-                            implicitHeight: 22
-                            implicitWidth: 96
-                            enabled: accountsPage.canChangeAccount(modelData)
-                            onClicked: accountsPage.openRoleForm(modelData)
-                        }
-
-                        FinnButton {
-                            text: modelData.enabled === false ? qsTranslate("FinnOS", "Enable") : qsTranslate("FinnOS", "Disable")
-                            implicitHeight: 22
-                            implicitWidth: 64
-                            enabled: accountsPage.canChangeAccount(modelData)
-                            onClicked: accountsPage.openEnabledForm(modelData)
-                        }
-
-                        FinnButton {
-                            visible: !modelData.isCurrent
-                            text: qsTranslate("FinnOS", "Remove")
-                            variant: "danger"
-                            implicitHeight: 22
-                            implicitWidth: 60
-                            enabled: accountsPage.canChangeAccount(modelData)
-                            onClicked: {
-                                accountsPage.showAddForm = false
-                                accountsPage.passwdTarget = ""
-                                accountsPage.closePendingForm()
-                                accountsPage.deleteTarget = (accountsPage.deleteTarget === modelData.username) ? "" : modelData.username
-                                delAdminInput.text = ""
-                                delRemoveHome.checked = false
-                            }
+                        // The tree ships no overflow glyph, so the ellipsis is
+                        // drawn here rather than importing an icon that does
+                        // not exist.
+                        Text {
+                            anchors.centerIn: parent
+                            anchors.verticalCenterOffset: -2
+                            text: "…"
+                            color: rowMenuTrigger.enabled ? FinnTheme.ink : FinnTheme.mute
+                            font.family: FinnTheme.fontFamily
+                            font.pixelSize: 15
+                            font.weight: Font.Medium
                         }
                     }
 
                     FinnDivider {
-                        visible: index < SettingsCtrl.systemUsers.length - 1
-                        anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right
+                        visible: index < accountsPage.visibleAccounts.length - 1
+                        anchors.bottom: parent.bottom
+                        anchors.left: parent.left
+                        anchors.right: parent.right
                     }
                 }
             }
-        }
-    }
-
-    // 3) Inline role / enabled confirmation
-    FinnSquircle {
-        visible: accountsPage.pendingTarget.length > 0
-        width: parent.width
-        height: pendingCol.implicitHeight
-        radius: 6
-        color: groupBg
-        borderColor: accountsPage.pendingAction === "disable" ? FinnTheme.danger : groupBorder
-        borderWidth: 0.5
-        specularRim: false
-
-        Column {
-            id: pendingCol
-            width: parent.width
-            spacing: 0
 
             Item {
-                width: parent.width; height: 38
+                visible: !accountsPage.hasOtherAccounts
+                width: parent.width
+                height: emptyState.implicitHeight
+
+                FinnEmptyState {
+                    id: emptyState
+                    anchors.fill: parent
+                    iconName: "user"
+                    headline: qsTranslate("FinnOS", "No other accounts yet")
+                    description: qsTranslate("FinnOS", "Add a second account for someone else who uses this device.")
+                    // Explanatory only: the header already carries the page's
+                    // one Add user action, and FinnEmptyState hard-codes a
+                    // primary button, so an action here would draw a second.
+                    actionText: ""
+                }
+            }
+
+            Item {
+                visible: accountsPage.hasOtherAccounts
+                         && accountsPage.visibleAccounts.length === 0
+                width: parent.width
+                height: 48
+
                 Text {
-                    anchors.left: parent.left
-                    anchors.leftMargin: 12
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.right: parent.right
-                    anchors.rightMargin: 12
-                    text: qsTranslate("FinnOS", "Confirm account change")
-                    color: FinnTheme.ink
+                    anchors.centerIn: parent
+                    text: qsTranslate("FinnOS", "No accounts match.")
+                    color: FinnTheme.mute
                     font.family: FinnTheme.fontFamily
                     font.pixelSize: 12
-                    font.weight: Font.Medium
-                    elide: Text.ElideRight
-                }
-                FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
-            }
-
-            Item {
-                width: parent.width; height: 32
-                Row {
-                    x: 12
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 5
-                    FinnAvatar {
-                        width: 20
-                        height: 20
-                        colorId: accountsPage.avatarColorFor(accountsPage.pendingTarget)
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: accountsPage.pendingTitle()
-                        color: FinnTheme.ink
-                        font.family: FinnTheme.fontFamily
-                        font.pixelSize: 12
-                        font.weight: Font.Normal
-                    }
-                }
-                FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
-            }
-
-            Item {
-                visible: accountsPage.pendingAction === "disable"
-                width: parent.width; height: 28
-                Text {
-                    anchors.left: parent.left
-                    anchors.leftMargin: 12
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.right: parent.right
-                    anchors.rightMargin: 12
-                    text: qsTranslate("FinnOS", "A disabled account cannot sign in. Its home folder and files are kept.")
-                    color: FinnTheme.danger
-                    font.family: FinnTheme.fontFamily
-                    font.pixelSize: 10
-                    elide: Text.ElideRight
-                }
-                FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
-            }
-
-            Item {
-                visible: SettingsCtrl.sudoPasswordRequired
-                width: parent.width; height: 32
-                Text { x: 12; anchors.verticalCenter: parent.verticalCenter; text: qsTranslate("FinnOS", "Admin password"); color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
-                TextInput {
-                    selectByMouse: true
-                    id: pendingAdminPw
-                    anchors.right: parent.right; anchors.rightMargin: 12
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: Math.min(260, parent.width * 0.55); horizontalAlignment: TextInput.AlignRight
-                    echoMode: TextInput.Password; color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; clip: true
-                    Text { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: qsTranslate("FinnOS", "Required to authorize"); color: FinnTheme.mute; font: parent.font; visible: parent.text.length === 0 }
-                }
-                FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
-            }
-
-            Item {
-                width: parent.width; height: 36
-                Row {
-                    anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
-                    spacing: 4
-                    FinnButton {
-                        text: qsTranslate("FinnOS", "Cancel")
-                        implicitHeight: 22; implicitWidth: 56
-                        onClicked: {
-                            accountsPage.closePendingForm()
-                            pendingAdminPw.text = ""
-                        }
-                    }
-                    FinnButton {
-                        text: qsTranslate("FinnOS", "Confirm")
-                        variant: "primary"
-                        implicitHeight: 22; implicitWidth: 68
-                        enabled: !SettingsCtrl.userActionBusy
-                        onClicked: {
-                            if (accountsPage.pendingAction === "role") {
-                                SettingsCtrl.setAccountRole(accountsPage.pendingTarget,
-                                                             accountsPage.pendingRoleIsAdmin,
-                                                             pendingAdminPw.text)
-                            } else {
-                                SettingsCtrl.setAccountEnabled(accountsPage.pendingTarget,
-                                                               accountsPage.pendingAction === "enable",
-                                                               pendingAdminPw.text)
-                            }
-                            pendingAdminPw.text = ""
-                        }
-                    }
+                    font.weight: Font.Normal
                 }
             }
         }
     }
 
-    // 4) Inline Add User grouped form (with live PFP preview + color picker)
+    // ====================================================================
+    // 5. Add account panel: one panel, Single or Many.
+    // ====================================================================
     FinnSquircle {
+        x: accountsPage.inset
+        width: accountsPage.contentWidth
         visible: accountsPage.showAddForm
-        width: parent.width
-        height: addFormCol.implicitHeight
+        height: addCol.implicitHeight
         radius: 6
         color: groupBg
         borderColor: groupBorder
-        borderWidth: 0.5
+        borderWidth: 1
         specularRim: false
 
         Column {
-            id: addFormCol
+            id: addCol
             width: parent.width
             spacing: 0
 
             Item {
                 width: parent.width
-                height: 36
-                Text { x: 12; anchors.verticalCenter: parent.verticalCenter; text: qsTranslate("FinnOS", "New user"); color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Medium }
+                height: 40
+
+                Text {
+                    x: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTranslate("FinnOS", "Add account")
+                    color: FinnTheme.ink
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 12
+                    font.weight: Font.Medium
+                }
 
                 Row {
-                    anchors.right: parent.right; anchors.rightMargin: 8
+                    anchors.right: parent.right
+                    anchors.rightMargin: 8
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: 4
+                    spacing: 2
+
                     FinnButton {
                         text: qsTranslate("FinnOS", "Single")
                         checked: accountsPage.addMode === "single"
-                        implicitHeight: 22; implicitWidth: 58
-                        onClicked: accountsPage.addMode = "single"
+                        implicitHeight: 24
+                        implicitWidth: 58
+                        onClicked: {
+                            accountsPage.addMode = "single"
+                            accountsPage.previewRows = []
+                        }
                     }
+
                     FinnButton {
                         text: qsTranslate("FinnOS", "Many")
                         checked: accountsPage.addMode === "many"
-                        implicitHeight: 22; implicitWidth: 58
+                        implicitHeight: 24
+                        implicitWidth: 58
                         onClicked: {
                             accountsPage.addMode = "many"
                             accountsPage.previewRows = SettingsCtrl.parseAccountRows(manyText.text)
@@ -1026,14 +1202,18 @@ Column {
                     }
                 }
 
-                FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
+                FinnDivider {
+                    anchors.bottom: parent.bottom
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                }
             }
 
             // ---- Single account ----
             Item {
                 visible: accountsPage.addMode === "single"
                 width: parent.width
-                height: 54
+                height: 48
 
                 Row {
                     x: 12
@@ -1041,17 +1221,17 @@ Column {
                     spacing: 10
 
                     FinnAvatar {
-                        width: 36
-                        height: 36
+                        width: 32
+                        height: 32
                         colorId: accountsPage.newAvatarColor
                         anchors.verticalCenter: parent.verticalCenter
                     }
 
                     Text {
-                        text: qsTranslate("FinnOS", "Profile picture")
-                        color: FinnTheme.ink
+                        text: qsTranslate("FinnOS", "Avatar color")
+                        color: FinnTheme.dim
                         font.family: FinnTheme.fontFamily
-                        font.pixelSize: 12
+                        font.pixelSize: 11
                         font.weight: Font.Normal
                         anchors.verticalCenter: parent.verticalCenter
                     }
@@ -1066,21 +1246,21 @@ Column {
                     Repeater {
                         model: FinnTheme.avatarPresets
                         delegate: Item {
-                            width: 22
-                            height: 22
+                            width: 20
+                            height: 20
                             readonly property bool selected: accountsPage.newAvatarColor === modelData.id
 
                             Rectangle {
                                 anchors.fill: parent
                                 radius: width / 2
                                 color: "transparent"
-                                border.width: parent.selected ? 1.5 : (newSwMa.containsMouse ? 1.0 : 0)
+                                border.width: parent.selected ? 1.5 : (newSwatchMa.containsMouse ? 1.0 : 0)
                                 border.color: parent.selected ? FinnTheme.ink : FinnTheme.hair
                             }
 
                             Rectangle {
                                 anchors.centerIn: parent
-                                width: parent.selected ? 14 : 16
+                                width: parent.selected ? 12 : 14
                                 height: width
                                 radius: width / 2
                                 gradient: Gradient {
@@ -1090,7 +1270,7 @@ Column {
                             }
 
                             MouseArea {
-                                id: newSwMa
+                                id: newSwatchMa
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
@@ -1100,94 +1280,223 @@ Column {
                     }
                 }
 
-                FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
+                FinnDivider {
+                    anchors.bottom: parent.bottom
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                }
             }
 
             Item {
                 visible: accountsPage.addMode === "single"
                 width: parent.width
                 height: 32
-                Text { x: 12; anchors.verticalCenter: parent.verticalCenter; text: qsTranslate("FinnOS", "Full name"); color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
+
+                Text {
+                    x: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTranslate("FinnOS", "Full name")
+                    color: FinnTheme.ink
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 12
+                    font.weight: Font.Normal
+                }
+
                 TextInput {
-                    selectByMouse: true
                     id: addFullName
-                    anchors.right: parent.right; anchors.rightMargin: 12
+                    selectByMouse: true
+                    anchors.right: parent.right
+                    anchors.rightMargin: 12
                     anchors.verticalCenter: parent.verticalCenter
                     width: Math.min(260, parent.width * 0.55)
                     horizontalAlignment: TextInput.AlignRight
-                    color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; clip: true
-                    Text { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: qsTranslate("FinnOS", "e.g. Alex Rivera"); color: FinnTheme.mute; font: parent.font; visible: parent.text.length === 0 }
+                    color: FinnTheme.ink
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 12
+                    clip: true
+
+                    Text {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTranslate("FinnOS", "e.g. Alex Rivera")
+                        color: FinnTheme.mute
+                        font: parent.font
+                        visible: parent.text.length === 0
+                    }
                 }
-                FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
+
+                FinnDivider {
+                    anchors.bottom: parent.bottom
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                }
             }
 
             Item {
                 visible: accountsPage.addMode === "single"
                 width: parent.width
                 height: 32
-                Text { x: 12; anchors.verticalCenter: parent.verticalCenter; text: qsTranslate("FinnOS", "Username"); color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
+
+                Text {
+                    x: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTranslate("FinnOS", "Username")
+                    color: FinnTheme.ink
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 12
+                    font.weight: Font.Normal
+                }
+
                 TextInput {
-                    selectByMouse: true
                     id: addUsername
-                    anchors.right: parent.right; anchors.rightMargin: 12
+                    selectByMouse: true
+                    anchors.right: parent.right
+                    anchors.rightMargin: 12
                     anchors.verticalCenter: parent.verticalCenter
                     width: Math.min(260, parent.width * 0.55)
                     horizontalAlignment: TextInput.AlignRight
-                    color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; clip: true
-                    Text { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: qsTranslate("FinnOS", "lowercase, no spaces"); color: FinnTheme.mute; font: parent.font; visible: parent.text.length === 0 }
+                    color: FinnTheme.ink
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 12
+                    clip: true
+
+                    Text {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTranslate("FinnOS", "lowercase, no spaces")
+                        color: FinnTheme.mute
+                        font: parent.font
+                        visible: parent.text.length === 0
+                    }
                 }
-                FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
+
+                FinnDivider {
+                    anchors.bottom: parent.bottom
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                }
             }
 
             Item {
                 visible: accountsPage.addMode === "single"
                 width: parent.width
                 height: 32
-                Text { x: 12; anchors.verticalCenter: parent.verticalCenter; text: qsTranslate("FinnOS", "Password"); color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
+
+                Text {
+                    x: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTranslate("FinnOS", "Password")
+                    color: FinnTheme.ink
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 12
+                    font.weight: Font.Normal
+                }
+
                 TextInput {
-                    selectByMouse: true
                     id: addPassword
-                    anchors.right: parent.right; anchors.rightMargin: 12
+                    selectByMouse: true
+                    anchors.right: parent.right
+                    anchors.rightMargin: 12
                     anchors.verticalCenter: parent.verticalCenter
                     width: Math.min(260, parent.width * 0.55)
                     horizontalAlignment: TextInput.AlignRight
                     echoMode: TextInput.Password
-                    color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; clip: true
-                    Text { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: qsTranslate("FinnOS", "Optional (generated if empty)"); color: FinnTheme.mute; font: parent.font; visible: parent.text.length === 0 }
+                    color: FinnTheme.ink
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 12
+                    clip: true
+
+                    Text {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTranslate("FinnOS", "Optional (generated if empty)")
+                        color: FinnTheme.mute
+                        font: parent.font
+                        visible: parent.text.length === 0
+                    }
                 }
-                FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
+
+                FinnDivider {
+                    anchors.bottom: parent.bottom
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                }
             }
 
             Item {
                 visible: accountsPage.addMode === "single"
                 width: parent.width
                 height: 32
-                Text { x: 12; anchors.verticalCenter: parent.verticalCenter; text: qsTranslate("FinnOS", "Administrator"); color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
+
+                Text {
+                    x: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTranslate("FinnOS", "Administrator")
+                    color: FinnTheme.ink
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 12
+                    font.weight: Font.Normal
+                }
+
                 FinnToggle {
                     id: addIsAdmin
-                    anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
+                    anchors.right: parent.right
+                    anchors.rightMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
                     checked: false
                 }
-                FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
+
+                FinnDivider {
+                    anchors.bottom: parent.bottom
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                }
             }
 
             Item {
                 visible: accountsPage.addMode === "single" && SettingsCtrl.sudoPasswordRequired
                 width: parent.width
                 height: 32
-                Text { x: 12; anchors.verticalCenter: parent.verticalCenter; text: qsTranslate("FinnOS", "Admin password"); color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
+
+                Text {
+                    x: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTranslate("FinnOS", "Admin password")
+                    color: FinnTheme.ink
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 12
+                    font.weight: Font.Normal
+                }
+
                 TextInput {
-                    selectByMouse: true
                     id: addAdminPw
-                    anchors.right: parent.right; anchors.rightMargin: 12
+                    selectByMouse: true
+                    anchors.right: parent.right
+                    anchors.rightMargin: 12
                     anchors.verticalCenter: parent.verticalCenter
                     width: Math.min(260, parent.width * 0.55)
                     horizontalAlignment: TextInput.AlignRight
                     echoMode: TextInput.Password
-                    color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; clip: true
-                    Text { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: qsTranslate("FinnOS", "Required to authorize"); color: FinnTheme.mute; font: parent.font; visible: parent.text.length === 0 }
+                    color: FinnTheme.ink
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 12
+                    clip: true
+
+                    Text {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTranslate("FinnOS", "Required to authorize")
+                        color: FinnTheme.mute
+                        font: parent.font
+                        visible: parent.text.length === 0
+                    }
                 }
-                FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
+
+                FinnDivider {
+                    anchors.bottom: parent.bottom
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                }
             }
 
             // ---- Many accounts ----
@@ -1241,38 +1550,109 @@ Column {
                 id: previewCol
                 visible: accountsPage.addMode === "many" && accountsPage.previewRows.length > 0
                 width: parent.width
+                spacing: 0
+
+                Item {
+                    width: previewCol.width
+                    height: 24
+
+                    Row {
+                        x: 12
+                        width: parent.width - 24
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 8
+
+                        Text {
+                            width: Math.max(60, (previewCol.width - 24) * 0.40)
+                            text: qsTranslate("FinnOS", "Name")
+                            color: FinnTheme.mute
+                            font.family: FinnTheme.fontFamily
+                            font.pixelSize: 10
+                            font.weight: Font.Medium
+                            elide: Text.ElideRight
+                        }
+
+                        Text {
+                            width: Math.max(60, (previewCol.width - 24) * 0.30)
+                            text: qsTranslate("FinnOS", "Username")
+                            color: FinnTheme.mute
+                            font.family: FinnTheme.fontFamily
+                            font.pixelSize: 10
+                            font.weight: Font.Medium
+                            elide: Text.ElideRight
+                        }
+
+                        Text {
+                            width: 96
+                            text: qsTranslate("FinnOS", "Role")
+                            color: FinnTheme.mute
+                            font.family: FinnTheme.fontFamily
+                            font.pixelSize: 10
+                            font.weight: Font.Medium
+                        }
+                    }
+                }
 
                 Repeater {
                     model: accountsPage.previewRows
+
                     delegate: Item {
+                        id: previewRow
                         width: previewCol.width
-                        height: 22
+                        // An error row grows by its own line; the three columns
+                        // above never share their width with the message.
+                        height: previewRow.hasError ? 40 : 24
 
-                        Row {
+                        readonly property bool hasError: modelData.error !== undefined
+                                                          && modelData.error.length > 0
+                        readonly property real cellWidth: Math.max(0, previewCol.width - 24)
+
+                        Column {
                             x: 12
-                            width: parent.width - 24
+                            width: previewRow.cellWidth
                             anchors.verticalCenter: parent.verticalCenter
-                            spacing: 8
+                            spacing: 2
 
-                            Text {
-                                text: modelData.fullName + " · @" + modelData.username + " · "
-                                      + (modelData.isAdmin ? qsTranslate("FinnOS", "Admin") : qsTranslate("FinnOS", "Standard"))
-                                color: modelData.error ? FinnTheme.mute : FinnTheme.ink
-                                font.family: FinnTheme.fontFamily
-                                font.pixelSize: 11
-                                elide: Text.ElideRight
-                                width: Math.max(80, parent.width - previewError.width - 8)
+                            Row {
+                                width: parent.width
+                                spacing: 8
+
+                                Text {
+                                    width: Math.max(60, previewRow.cellWidth * 0.40)
+                                    text: modelData.fullName
+                                    color: previewRow.hasError ? FinnTheme.mute : FinnTheme.ink
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: 11
+                                    elide: Text.ElideRight
+                                }
+
+                                Text {
+                                    width: Math.max(60, previewRow.cellWidth * 0.30)
+                                    text: "@" + modelData.username
+                                    color: FinnTheme.mute
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: 11
+                                    elide: Text.ElideRight
+                                }
+
+                                Text {
+                                    width: 96
+                                    text: modelData.isAdmin ? qsTranslate("FinnOS", "Admin")
+                                                            : qsTranslate("FinnOS", "Standard")
+                                    color: FinnTheme.dim
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: 11
+                                }
                             }
 
                             Text {
-                                id: previewError
-                                visible: modelData.error && modelData.error.length > 0
-                                text: modelData.error || ""
+                                visible: previewRow.hasError
+                                width: parent.width
+                                text: previewRow.hasError ? modelData.error : ""
                                 color: FinnTheme.danger
                                 font.family: FinnTheme.fontFamily
                                 font.pixelSize: 10
                                 elide: Text.ElideRight
-                                width: Math.min(implicitWidth, parent.width * 0.5)
                             }
                         }
                     }
@@ -1282,7 +1662,8 @@ Column {
             Item {
                 visible: accountsPage.addMode === "many" && accountsPage.previewErrorCount > 0
                 width: parent.width
-                height: 26
+                height: 24
+
                 Text {
                     x: 12
                     anchors.verticalCenter: parent.verticalCenter
@@ -1297,74 +1678,99 @@ Column {
                 visible: accountsPage.addMode === "many" && SettingsCtrl.sudoPasswordRequired
                 width: parent.width
                 height: 32
-                Text { x: 12; anchors.verticalCenter: parent.verticalCenter; text: qsTranslate("FinnOS", "Admin password"); color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
+
+                Text {
+                    x: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTranslate("FinnOS", "Admin password")
+                    color: FinnTheme.ink
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 12
+                    font.weight: Font.Normal
+                }
+
                 TextInput {
-                    selectByMouse: true
                     id: manyAdminPw
-                    anchors.right: parent.right; anchors.rightMargin: 12
+                    selectByMouse: true
+                    anchors.right: parent.right
+                    anchors.rightMargin: 12
                     anchors.verticalCenter: parent.verticalCenter
                     width: Math.min(260, parent.width * 0.55)
                     horizontalAlignment: TextInput.AlignRight
                     echoMode: TextInput.Password
-                    color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; clip: true
-                    Text { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: qsTranslate("FinnOS", "Required to authorize"); color: FinnTheme.mute; font: parent.font; visible: parent.text.length === 0 }
+                    color: FinnTheme.ink
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 12
+                    clip: true
+
+                    Text {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTranslate("FinnOS", "Required to authorize")
+                        color: FinnTheme.mute
+                        font: parent.font
+                        visible: parent.text.length === 0
+                    }
                 }
-                FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
+
+                FinnDivider {
+                    anchors.bottom: parent.bottom
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                }
             }
 
             Item {
                 width: parent.width
-                height: 36
+                height: 44
+
                 Row {
-                    anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
+                    anchors.right: parent.right
+                    anchors.rightMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
                     spacing: 4
+
                     FinnButton {
                         text: qsTranslate("FinnOS", "Cancel")
-                        implicitHeight: 22; implicitWidth: 56
-                        onClicked: {
-                            accountsPage.showAddForm = false
-                            accountsPage.pendingCreate = ""
-                            addAdminPw.text = ""
-                            manyAdminPw.text = ""
-                        }
+                        implicitHeight: 24
+                        implicitWidth: 56
+                        onClicked: accountsPage.closeAddPanel()
                     }
+
                     FinnButton {
-                        text: SettingsCtrl.userActionBusy ? qsTranslate("FinnOS", "Creating...") : qsTranslate("FinnOS", "Create")
+                        text: SettingsCtrl.userActionBusy
+                              ? qsTranslate("FinnOS", "Creating...")
+                              : (accountsPage.addMode === "single"
+                                 ? qsTranslate("FinnOS", "Create")
+                                 : qsTranslate("FinnOS", "Create accounts"))
                         variant: "primary"
-                        implicitHeight: 22; implicitWidth: 68
+                        implicitHeight: 24
+                        implicitWidth: accountsPage.addMode === "single" ? 68 : 112
                         enabled: {
                             if (SettingsCtrl.userActionBusy) return false
                             if (accountsPage.addMode === "single") return true
-                            return accountsPage.previewRows.length > 0 && accountsPage.previewErrorCount === 0
+                            return accountsPage.previewRows.length > 0
+                                   && accountsPage.previewErrorCount === 0
                         }
-                        onClicked: {
-                            if (accountsPage.addMode === "single") {
-                                accountsPage.pendingCreate = "single"
-                                SettingsCtrl.createAccount(addFullName.text, addUsername.text,
-                                                           addPassword.text, addIsAdmin.checked,
-                                                           accountsPage.newAvatarColor, addAdminPw.text)
-                                addAdminPw.text = ""
-                            } else {
-                                accountsPage.pendingCreate = "many"
-                                SettingsCtrl.createAccounts(manyText.text, manyAdminPw.text)
-                                manyAdminPw.text = ""
-                            }
-                        }
+                        onClicked: accountsPage.submitCreate()
                     }
                 }
             }
         }
     }
 
-    // 5) Generated passwords, kept until Hide or a new batch
+    // ====================================================================
+    // 6. The generated passwords, kept until Hide or a new batch.
+    // ====================================================================
     FinnSquircle {
+        x: accountsPage.inset
+        width: accountsPage.contentWidth
         visible: !accountsPage.resultsHidden && SettingsCtrl.importResults.length > 0
-        width: parent.width
         height: resultsCol.implicitHeight
         radius: 6
         color: groupBg
         borderColor: groupBorder
-        borderWidth: 0.5
+        borderWidth: 1
         specularRim: false
 
         Column {
@@ -1374,7 +1780,7 @@ Column {
 
             Item {
                 width: parent.width
-                height: 36
+                height: 40
 
                 Row {
                     x: 12
@@ -1391,14 +1797,14 @@ Column {
                     }
 
                     Rectangle {
-                        width: Math.max(18, resultCountTxt.implicitWidth + 10)
+                        width: Math.max(18, resultCountText.implicitWidth + 10)
                         height: 16
                         radius: 8
                         color: FinnTheme.surfaceInput
                         anchors.verticalCenter: parent.verticalCenter
 
                         Text {
-                            id: resultCountTxt
+                            id: resultCountText
                             anchors.centerIn: parent
                             text: SettingsCtrl.importResults.length
                             color: FinnTheme.mute
@@ -1417,25 +1823,31 @@ Column {
 
                     FinnButton {
                         text: qsTranslate("FinnOS", "Copy CSV")
-                        implicitHeight: 22
+                        implicitHeight: 24
                         implicitWidth: 72
                         onClicked: SettingsCtrl.copyImportResults()
                     }
+
                     FinnButton {
                         text: qsTranslate("FinnOS", "Save CSV")
-                        implicitHeight: 22
+                        implicitHeight: 24
                         implicitWidth: 72
                         onClicked: SettingsCtrl.saveImportResults()
                     }
+
                     FinnButton {
                         text: qsTranslate("FinnOS", "Hide")
-                        implicitHeight: 22
+                        implicitHeight: 24
                         implicitWidth: 54
                         onClicked: accountsPage.resultsHidden = true
                     }
                 }
 
-                FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
+                FinnDivider {
+                    anchors.bottom: parent.bottom
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                }
             }
 
             Item {
@@ -1444,8 +1856,8 @@ Column {
 
                 Row {
                     x: 12
-                    spacing: 8
                     anchors.verticalCenter: parent.verticalCenter
+                    spacing: 8
 
                     Text {
                         width: Math.max(80, (resultsCol.width - 24) * 0.28)
@@ -1455,6 +1867,7 @@ Column {
                         font.pixelSize: 10
                         font.weight: Font.Medium
                     }
+
                     Text {
                         width: Math.max(80, (resultsCol.width - 24) * 0.28)
                         text: qsTranslate("FinnOS", "Password")
@@ -1463,6 +1876,7 @@ Column {
                         font.pixelSize: 10
                         font.weight: Font.Medium
                     }
+
                     Text {
                         text: qsTranslate("FinnOS", "Status")
                         color: FinnTheme.mute
@@ -1475,9 +1889,10 @@ Column {
 
             Repeater {
                 model: SettingsCtrl.importResults
+
                 delegate: Item {
                     width: resultsCol.width
-                    height: 26
+                    height: 28
 
                     Row {
                         x: 12
@@ -1494,6 +1909,7 @@ Column {
                             font.pixelSize: 11
                             elide: Text.ElideRight
                         }
+
                         TextEdit {
                             id: resultPassword
                             // The generated password reaches the screen here and
@@ -1513,6 +1929,7 @@ Column {
                             font.family: FinnTheme.monoFontFamily
                             font.pixelSize: 11
                         }
+
                         Text {
                             id: resultStatus
                             text: modelData.status
@@ -1520,6 +1937,7 @@ Column {
                             font.family: FinnTheme.fontFamily
                             font.pixelSize: 11
                         }
+
                         Text {
                             visible: modelData.error && modelData.error.length > 0
                             text: modelData.error || ""
@@ -1534,21 +1952,24 @@ Column {
 
                     FinnDivider {
                         visible: index < SettingsCtrl.importResults.length - 1
-                        anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        anchors.left: parent.left
+                        anchors.right: parent.right
                     }
                 }
             }
 
             Item {
                 width: parent.width
-                height: 30
+                height: 32
+
                 Text {
                     anchors.left: parent.left
                     anchors.leftMargin: 12
-                    anchors.verticalCenter: parent.verticalCenter
                     anchors.right: parent.right
                     anchors.rightMargin: 12
-                    text: qsTranslate("FinnOS", "The passwords below stay until you choose Hide or start a new batch. Copy or save them now.")
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTranslate("FinnOS", "These passwords stay until you choose Hide or start a new batch. Copy or save them now.")
                     color: FinnTheme.mute
                     font.family: FinnTheme.fontFamily
                     font.pixelSize: 10
@@ -1558,160 +1979,78 @@ Column {
         }
     }
 
-    // 6) Inline Change Password grouped form
+    // ====================================================================
+    // 7. Manage account panel: password, role, enable/disable or remove.
+    // ====================================================================
     FinnSquircle {
-        visible: accountsPage.passwdTarget.length > 0
-        width: parent.width
-        height: pwFormCol.implicitHeight
+        x: accountsPage.inset
+        width: accountsPage.contentWidth
+        visible: accountsPage.manageOpen
+        height: manageCol.implicitHeight
         radius: 6
         color: groupBg
-        borderColor: groupBorder
-        borderWidth: 0.5
+        borderColor: accountsPage.manageDestructive ? FinnTheme.danger : groupBorder
+        borderWidth: 1
         specularRim: false
 
         Column {
-            id: pwFormCol
+            id: manageCol
             width: parent.width
             spacing: 0
 
             Item {
-                width: parent.width; height: 38
-                Row {
+                width: parent.width
+                height: 44
+
+                Text {
                     x: 12
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: 8
-                    FinnAvatar {
-                        width: 22
-                        height: 22
-                        colorId: accountsPage.avatarColorFor(accountsPage.passwdTarget)
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-                    Text {
-                        text: qsTranslate("FinnOS", "Change password for ") + accountsPage.displayNameFor(accountsPage.passwdTarget) + " (@" + accountsPage.passwdTarget + ")"
-                        color: FinnTheme.ink
-                        font.family: FinnTheme.fontFamily
-                        font.pixelSize: 12
-                        font.weight: Font.Medium
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
+                    anchors.right: parent.right
+                    anchors.rightMargin: 12
+                    text: accountsPage.manageTitle()
+                    color: accountsPage.manageDestructive ? FinnTheme.danger : FinnTheme.ink
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 12
+                    font.weight: Font.Medium
+                    elide: Text.ElideRight
                 }
-                FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
+
+                FinnDivider {
+                    anchors.bottom: parent.bottom
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                }
             }
 
             Item {
-                width: parent.width; height: 32
-                Text { x: 12; anchors.verticalCenter: parent.verticalCenter; text: qsTranslate("FinnOS", "New password"); color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
-                TextInput {
-                    selectByMouse: true
-                    id: pwNewInput
-                    anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter
-                    width: Math.min(260, parent.width * 0.55); horizontalAlignment: TextInput.AlignRight
-                    echoMode: TextInput.Password; color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; clip: true
-                    Text { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: qsTranslate("FinnOS", "Enter new password"); color: FinnTheme.mute; font: parent.font; visible: parent.text.length === 0 }
-                }
-                FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
-            }
+                visible: accountsPage.manageAction === "disable"
+                width: parent.width
+                height: 28
 
-            Item {
-                width: parent.width; height: 32
-                Text { x: 12; anchors.verticalCenter: parent.verticalCenter; text: qsTranslate("FinnOS", "Require change at next login"); color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
-                FinnToggle {
-                    id: pwMustChange
-                    anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
-                    checked: false
-                }
-                FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
-            }
-
-            Item {
-                visible: SettingsCtrl.sudoPasswordRequired
-                width: parent.width; height: 32
-                Text { x: 12; anchors.verticalCenter: parent.verticalCenter; text: qsTranslate("FinnOS", "Admin password"); color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
-                TextInput {
-                    selectByMouse: true
-                    id: pwAdminInput
-                    anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter
-                    width: Math.min(260, parent.width * 0.55); horizontalAlignment: TextInput.AlignRight
-                    echoMode: TextInput.Password; color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; clip: true
-                    Text { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: qsTranslate("FinnOS", "Required to authorize"); color: FinnTheme.mute; font: parent.font; visible: parent.text.length === 0 }
-                }
-                FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
-            }
-
-            Item {
-                width: parent.width; height: 36
-                Row {
-                    anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
-                    spacing: 4
-                    FinnButton {
-                        text: qsTranslate("FinnOS", "Cancel")
-                        implicitHeight: 22; implicitWidth: 56
-                        onClicked: {
-                            accountsPage.passwdTarget = ""
-                            pwNewInput.text = ""
-                            pwAdminInput.text = ""
-                            pwMustChange.checked = false
-                        }
-                    }
-                    FinnButton {
-                        text: qsTranslate("FinnOS", "Save"); variant: "primary"; implicitHeight: 22; implicitWidth: 56
-                        enabled: !SettingsCtrl.userActionBusy
-                        onClicked: {
-                            // The form stays open: the controller's toast is the
-                            // error channel, and a failure must not lose the form.
-                            SettingsCtrl.changeAccountPassword(accountsPage.passwdTarget,
-                                                                pwNewInput.text, pwAdminInput.text,
-                                                                pwMustChange.checked)
-                            pwAdminInput.text = ""
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // 7) Inline Remove User confirmation
-    FinnSquircle {
-        visible: accountsPage.deleteTarget.length > 0
-        width: parent.width
-        height: delFormCol.implicitHeight
-        radius: 6
-        color: groupBg
-        borderColor: FinnTheme.danger
-        borderWidth: 0.5
-        specularRim: false
-
-        Column {
-            id: delFormCol
-            width: parent.width
-            spacing: 0
-
-            Item {
-                width: parent.width; height: 38
-                Row {
+                Text {
                     x: 12
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: 8
-                    FinnAvatar {
-                        width: 22
-                        height: 22
-                        colorId: accountsPage.avatarColorFor(accountsPage.deleteTarget)
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-                    Text {
-                        text: qsTranslate("FinnOS", "Remove %1 (@%2)?").arg(accountsPage.displayNameFor(accountsPage.deleteTarget)).arg(accountsPage.deleteTarget)
-                        color: FinnTheme.danger
-                        font.family: FinnTheme.fontFamily
-                        font.pixelSize: 12
-                        font.weight: Font.Medium
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
+                    anchors.right: parent.right
+                    anchors.rightMargin: 12
+                    text: qsTranslate("FinnOS", "A disabled account cannot sign in. Its home folder and files are kept.")
+                    color: FinnTheme.danger
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 10
+                    elide: Text.ElideRight
                 }
-                FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
+
+                FinnDivider {
+                    anchors.bottom: parent.bottom
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                }
             }
 
             Item {
-                width: parent.width; height: 28
+                visible: accountsPage.manageAction === "delete"
+                width: parent.width
+                height: 28
+
                 Text {
                     x: 12
                     anchors.verticalCenter: parent.verticalCenter
@@ -1723,60 +2062,208 @@ Column {
                     font.pixelSize: 10
                     elide: Text.ElideRight
                 }
-                FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
+
+                FinnDivider {
+                    anchors.bottom: parent.bottom
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                }
             }
 
             Item {
-                width: parent.width; height: 32
-                Text { x: 12; anchors.verticalCenter: parent.verticalCenter; text: qsTranslate("FinnOS", "Also delete the home folder"); color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
+                visible: accountsPage.manageAction === "password"
+                width: parent.width
+                height: 32
+
+                Text {
+                    x: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTranslate("FinnOS", "New password")
+                    color: FinnTheme.ink
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 12
+                    font.weight: Font.Normal
+                }
+
+                TextInput {
+                    id: pwNewInput
+                    selectByMouse: true
+                    anchors.right: parent.right
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Math.min(260, parent.width * 0.55)
+                    horizontalAlignment: TextInput.AlignRight
+                    echoMode: TextInput.Password
+                    color: FinnTheme.ink
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 12
+                    clip: true
+
+                    Text {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTranslate("FinnOS", "Enter new password")
+                        color: FinnTheme.mute
+                        font: parent.font
+                        visible: parent.text.length === 0
+                    }
+                }
+
+                FinnDivider {
+                    anchors.bottom: parent.bottom
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                }
+            }
+
+            Item {
+                visible: accountsPage.manageAction === "password"
+                width: parent.width
+                height: 32
+
+                Text {
+                    x: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTranslate("FinnOS", "Require change at next login")
+                    color: FinnTheme.ink
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 12
+                    font.weight: Font.Normal
+                }
+
                 FinnToggle {
-                    id: delRemoveHome
-                    anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
+                    id: pwMustChange
+                    anchors.right: parent.right
+                    anchors.rightMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
                     checked: false
                 }
-                FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
+
+                FinnDivider {
+                    anchors.bottom: parent.bottom
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                }
+            }
+
+            Item {
+                visible: accountsPage.manageAction === "delete"
+                width: parent.width
+                height: 32
+
+                Text {
+                    x: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTranslate("FinnOS", "Also delete the home folder")
+                    color: FinnTheme.ink
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 12
+                    font.weight: Font.Normal
+                }
+
+                FinnToggle {
+                    id: delRemoveHome
+                    anchors.right: parent.right
+                    anchors.rightMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    checked: false
+                }
+
+                FinnDivider {
+                    anchors.bottom: parent.bottom
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                }
             }
 
             Item {
                 visible: SettingsCtrl.sudoPasswordRequired
-                width: parent.width; height: 32
-                Text { x: 12; anchors.verticalCenter: parent.verticalCenter; text: qsTranslate("FinnOS", "Admin password"); color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; font.weight: Font.Normal }
-                TextInput {
-                    selectByMouse: true
-                    id: delAdminInput
-                    anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter
-                    width: Math.min(260, parent.width * 0.55); horizontalAlignment: TextInput.AlignRight
-                    echoMode: TextInput.Password; color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; clip: true
-                    Text { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: qsTranslate("FinnOS", "Required to authorize"); color: FinnTheme.mute; font: parent.font; visible: parent.text.length === 0 }
+                width: parent.width
+                height: 32
+
+                Text {
+                    x: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTranslate("FinnOS", "Admin password")
+                    color: FinnTheme.ink
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 12
+                    font.weight: Font.Normal
                 }
-                FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
+
+                TextInput {
+                    id: manageAdminPw
+                    selectByMouse: true
+                    anchors.right: parent.right
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Math.min(260, parent.width * 0.55)
+                    horizontalAlignment: TextInput.AlignRight
+                    echoMode: TextInput.Password
+                    color: FinnTheme.ink
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 12
+                    clip: true
+
+                    Text {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTranslate("FinnOS", "Required to authorize")
+                        color: FinnTheme.mute
+                        font: parent.font
+                        visible: parent.text.length === 0
+                    }
+                }
+
+                FinnDivider {
+                    anchors.bottom: parent.bottom
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                }
             }
 
             Item {
-                width: parent.width; height: 36
+                width: parent.width
+                height: 44
+
                 Row {
-                    anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
+                    anchors.right: parent.right
+                    anchors.rightMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
                     spacing: 4
+
                     FinnButton {
                         text: qsTranslate("FinnOS", "Cancel")
-                        implicitHeight: 22; implicitWidth: 56
-                        onClicked: {
-                            accountsPage.deleteTarget = ""
-                            delAdminInput.text = ""
-                            delRemoveHome.checked = false
-                        }
+                        implicitHeight: 24
+                        implicitWidth: 56
+                        onClicked: accountsPage.closeManagePanel()
                     }
+
                     FinnButton {
-                        text: qsTranslate("FinnOS", "Remove"); variant: "danger"; implicitHeight: 22; implicitWidth: 64
-                        enabled: accountsPage.canChangeAccount(accountsPage.accountFor(accountsPage.deleteTarget))
-                        onClicked: {
-                            SettingsCtrl.deleteAccount(accountsPage.deleteTarget, delAdminInput.text,
-                                                       delRemoveHome.checked)
-                            delAdminInput.text = ""
-                        }
+                        text: accountsPage.manageConfirmLabel()
+                        variant: accountsPage.manageDestructive ? "danger" : "primary"
+                        implicitHeight: 24
+                        enabled: accountsPage.manageConfirmEnabled()
+                        onClicked: accountsPage.confirmManage()
                     }
                 }
             }
         }
+    }
+
+    // ====================================================================
+    // The one overlay primitive: the per-row context menu.
+    // ====================================================================
+    FinnContextMenu {
+        id: accountMenu
+        objectName: "accountMenu"
+        // Window coordinates rather than the scrolling page, so the menu lands
+        // under the row's button and stays inside the visible window.
+        parent: accountsPage.Window.window ? accountsPage.Window.window.contentItem : null
+        // The window's own frame applies the live UI scale; a menu parented
+        // outside that frame has to carry it, as DesktopShell's does.
+        scaleFactor: Math.max(0.5, Math.min(3.0,
+                                     FinnTheme.scale / Math.max(0.5, FinnTheme.launchScale)))
+        onTriggered: function(itemId) { accountsPage.handleMenuAction(itemId) }
     }
 }
