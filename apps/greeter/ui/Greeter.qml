@@ -317,10 +317,14 @@ Window {
                                     anchors.top: face.bottom
                                     anchors.topMargin: 8
                                     width: parent.width
+                                    // With one account the full name already sits
+                                    // under the card; the small tile label would
+                                    // only repeat it and elide.
+                                    visible: GreeterCtrl.accounts.length > 1
                                     text: root.displayNameFor(modelData.username)
                                     color: tile.current ? FinnTheme.ink : FinnTheme.dim
                                     font.family: FinnTheme.fontFamily
-                                    font.pixelSize: 12
+                                    font.pixelSize: 10
                                     font.weight: Font.Normal
                                     horizontalAlignment: Text.AlignHCenter
                                     elide: Text.ElideRight
