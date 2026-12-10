@@ -67,12 +67,21 @@ Triggers:
 - **Suspend**: `finn-shell` listens for systemd-logind's `PrepareForSuspend` D-Bus signal and locks before sleep when `lock_on_sleep` is enabled.
 - **Unlock**: after a successful password check `finn-shell` writes `/run/finn/state/unlock`; `finn-comp` consumes it, clears its session-locked state, and restores keyboard focus to the previously focused app. Locks initiated from the shell UI (`/run/finn/state/session-lock`) are signalled back the same way. While locked, the compositor routes keyboard focus to the fullscreen lock overlay surface (identified generically as the mapped fullscreen window), never to apps behind the lock screen.
 
+## Local accounts
+
+Settings → Users manages local Linux accounts through `/usr/local/libexec/finn-accounts`, never by editing `/etc/passwd` itself. `src/system/accounts.{hpp,cpp}` holds the single copy of the policy: the UID range (`1000`–`1999` for new local accounts, `2000`–`2999` reserved), the shell allowlist, the service-account filter, `/var/lib/finn/primary_user`, `wheel` as the admin group, password generation, and the argv builders for `useradd`, `usermod`, `chage` and `userdel`.
+
+The helper is the only path Settings uses to change an account. It needs root; when it runs through `sudo`, the invoking `SUDO_USER` must be an enabled administrator in the same account list, and an unreadable group file makes it refuse rather than guess. It refuses the current account, the primary account and the last enabled administrator for demote, disable and delete, and it refuses a delete while `/run/user/<uid>` exists unless `--force` is passed. Passwords are staged in a `0600` runtime file with a random name, unlinked as the helper reads it, and piped to `chpasswd`; they are never an argument or an environment variable. See [accounts.md](accounts.md).
+
+Accounts are administrable, not switchable: `finn-session`, `finn-shell` and `finn-wallpaper` still run as one session account, so a newly created account cannot start a desktop until the Stage 2 login work.
+
 ## Authority
 
 - **Display socket**: `/run/finn/wayland-0` (`0660 root:finn`). `finn-comp` runs as root so it can access DRM/KMS and input devices; user apps run as `finn` and connect using an absolute `WAYLAND_DISPLAY=/run/finn/wayland-0`.
 - **State directory**: `/run/finn/state` (`0775 root:finn`) for lock, capture, window-control, and blur-rect IPC.
 - **Session socket**: `$XDG_RUNTIME_DIR/finn/session.sock` (`0600`, user `finn`), enforced via `SO_PEERCRED` (`uid == getuid() || uid == 0`), spawning apps with `posix_spawnp`.
 - **One-shot OOBE helper**: `tools/finn-oobe-apply` is invoked once by `finn-oobe` via a scoped `/etc/sudoers.d/finn-oobe` rule that retires itself upon writing `/var/lib/finn/oobe_complete`.
+- **Account helper**: `/usr/local/libexec/finn-accounts` is the only account-mutating path (`root`, reached through the canonical `%wheel` sudo rule). It uses argv exec with no shell, checks `SUDO_USER` against the enabled admin list, and has no network listener.
 - There is no TCP listener and no hidden second door.
 
 ## Screen Zoom

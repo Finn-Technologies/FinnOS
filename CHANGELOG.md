@@ -9,6 +9,8 @@ and the changes to it are worth reading.
 - Settings, first-time setup and recovery show the result of each Wi-Fi connection. Recovery scans and connects asynchronously with the shared NetworkManager timeouts.
 - Files opens PDFs in Viewer with continuous scrolling, thumbnails, search and text copying.
   A registered browser still opens PDFs on systems where Viewer has been removed.
+- Settings → Users now hides system accounts, supports administrator/standard roles, disabling, bulk creation with generated passwords, and keeps home directories unless explicitly deleted.
+- Added the `finn-accounts` helper and shared account policy. Settings makes every account change through it, as root, with passwords on a pipe rather than an argument; see `docs/accounts.md`.
 - Runtime package updates, VM deployments and offline installations now install the touchpad, backlight and storage udev rules together.
 - Dock app icons keep the same `6 px` to the pill edge on all four sides. They sat `4 px` from the top and `8 px` from the bottom.
 - Rows in the Store's downloads panel stay in place while a download runs. The panel rebuilt every row on each progress update, which made the progress bar jump and the Cancel button flicker.
