@@ -48,9 +48,11 @@ GREETER_KEYS = [
     "The new password must be at least 8 characters.",
     "A session is already running on this machine.",
     "The login service is not running.",
+    "The login service could not complete that request.",
+    "The login service answered unexpectedly.",
+    "The login service refused this request.",
     "Account status is unavailable. An administrator must check /etc/shadow.",
     "This machine is already setting a new password for that account.",
-    "The password change cannot be made from here.",
     "Your session could not start. Try again.",
 ]
 

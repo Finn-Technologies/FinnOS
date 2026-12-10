@@ -3,6 +3,7 @@
 #include "system/login_session.hpp"
 
 #include <QCoreApplication>
+#include <QDebug>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QLocalSocket>
@@ -57,23 +58,29 @@ public:
     }
 
     std::optional<QByteArray> read_line(int timeout_ms) {
-        QByteArray line;
         QElapsedTimer clock;
         clock.start();
         for (;;) {
-            const qsizetype newline = line.indexOf('\n');
-            if (newline >= 0) return line.left(newline);
-            if (line.size() > kMaxReplyLineBytes) return std::nullopt;
+            // LIST is one reply of several lines; a read may deliver the whole
+            // reply at once, so keep the bytes past this line for the next call
+            // instead of discarding them.
+            const qsizetype newline = buffer_.indexOf('\n');
+            if (newline >= 0) {
+                const QByteArray line = buffer_.left(newline);
+                buffer_.remove(0, newline + 1);
+                return line;
+            }
+            if (buffer_.size() > kMaxReplyLineBytes) return std::nullopt;
             const int remaining = timeout_ms - static_cast<int>(clock.elapsed());
             if (remaining <= 0) return std::nullopt;
             if (socket_.bytesAvailable() == 0 && !socket_.waitForReadyRead(remaining)) {
                 if (socket_.bytesAvailable() == 0) return std::nullopt;
             }
-            line += socket_.readAll();
+            buffer_ += socket_.readAll();
             // A peer that closed with nothing buffered ended the reply: a
             // partial line is a missing reply, never half of an answer.
             if (socket_.state() != QLocalSocket::ConnectedState &&
-                socket_.bytesAvailable() == 0) {
+                socket_.bytesAvailable() == 0 && !buffer_.contains('\n')) {
                 return std::nullopt;
             }
         }
@@ -81,6 +88,7 @@ public:
 
 private:
     QLocalSocket socket_;
+    QByteArray buffer_;
 };
 
 // A secret is wiped before its buffer is released, on every path out of the
@@ -121,8 +129,10 @@ QString reply_error(Reply reply) {
             return QCoreApplication::translate(
                 "FinnOS", "A session is already running on this machine.");
         case Reply::Unavailable:
+            // The service answered; it could not carry the request out. This
+            // is not the same fact as "nothing is listening".
             return QCoreApplication::translate(
-                "FinnOS", "The login service is not running.");
+                "FinnOS", "The login service could not complete that request.");
         case Reply::AccountStatusUnknown:
             return QCoreApplication::translate(
                 "FinnOS",
@@ -135,6 +145,10 @@ QString reply_error(Reply reply) {
             // in flight that this screen could finish.
             return QCoreApplication::translate(
                 "FinnOS", "This machine is already setting a new password for that account.");
+        case Reply::PermissionDenied:
+            // A transport refusal: the peer was not the greeter.
+            return QCoreApplication::translate(
+                "FinnOS", "The login service refused this request.");
         case Reply::ProtocolError:
         case Reply::Ok:
         case Reply::LoggedIn:
@@ -143,14 +157,16 @@ QString reply_error(Reply reply) {
         case Reply::Count:
         case Reply::PasswordChangeRequired:
         case Reply::Locked:
-            // A reply this request did not ask for is a protocol error, and this
-            // client cannot carry the request out; the wire text is never shown.
+            // A reply this request did not ask for is a protocol error. Say
+            // that, rather than borrowing the password-change sentence: the
+            // wire text itself is never shown.
             return QCoreApplication::translate(
-                "FinnOS", "The password change cannot be made from here.");
+                "FinnOS", "The login service answered unexpectedly.");
     }
     // The switch covers every Reply; this is the compiler's copy of the last
     // sentence, not a case the service can reach.
-    return QCoreApplication::translate("FinnOS", "The password change cannot be made from here.");
+    return QCoreApplication::translate(
+        "FinnOS", "The login service answered unexpectedly.");
 }
 
 }  // namespace
@@ -171,19 +187,24 @@ void GreeterController::connectService() {
         return;
     }
     setServiceAvailable(false);
-    setError(QCoreApplication::translate("FinnOS", "The login service is not running."));
+    if (error_.isEmpty()) {
+        setError(QCoreApplication::translate("FinnOS", "The login service is not running."));
+    }
     // Only LIST retries, and only once: every other request is a decision the
     // user made and must not be repeated behind their back.
     retry_timer_.start();
 }
 
 void GreeterController::retry_list() {
+    setError({});
     if (loadAccounts() == ListResult::Done) {
         setServiceAvailable(true);
         return;
     }
     setServiceAvailable(false);
-    setError(QCoreApplication::translate("FinnOS", "The login service is not running."));
+    if (error_.isEmpty()) {
+        setError(QCoreApplication::translate("FinnOS", "The login service is not running."));
+    }
 }
 
 GreeterController::ListResult GreeterController::loadAccounts() {
@@ -229,11 +250,14 @@ GreeterController::ListResult GreeterController::loadAccounts() {
 }
 
 GreeterController::ListResult GreeterController::list_failed(Reply reply) {
-    // The service answered, so it is reachable; it gave nothing this screen can
-    // list, and a stale list would be a lie about who may sign in.
+    // The service answered, but no usable list came back. That is not a form
+    // the user can sign in with: the screen must offer Connecting/Retry, so
+    // the next attempt can recover without restarting the greeter. A stale
+    // list would be a lie about who may sign in, so none is kept.
     setAccounts({});
     setError(reply_error(reply));
-    return ListResult::Done;
+    qWarning() << "finn-greeter: LIST could not be used; retrying";
+    return ListResult::Unreachable;
 }
 
 std::optional<QByteArray> GreeterController::request(const QByteArray& frame) {
