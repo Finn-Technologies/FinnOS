@@ -11,7 +11,10 @@ FinnApplicationWindow {
     height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 540
     appTitle: qsTranslate("FinnOS", "Settings")
     property bool aboutUpdateOpen: InitialPage === "updates"
-    pageTitle: activeNavId === "about"
+    // The rebuilt Users page carries its own header, so the window chrome
+    // shows the app name there instead of repeating the page title.
+    pageTitle: activeNavId === "users" ? ""
+        : activeNavId === "about"
         ? (aboutUpdateOpen ? qsTranslate("FinnOS", "Software Update") : qsTranslate("FinnOS", "About this device"))
         : titleForPage(activeNavId)
     activeNavId: (InitialPage && InitialPage.length > 0 && InitialPage !== "updates") ? InitialPage : "about"

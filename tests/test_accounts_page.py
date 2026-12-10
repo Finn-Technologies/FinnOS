@@ -34,7 +34,9 @@ QtObject {
     property double scale: 1.0
     property double launchScale: 1.0
     property var avatarPresets: [
-        { id: "blue", topColor: "#7FB2FF", bottomColor: "#2B5FD9" }
+        { id: "blue", topColor: "#7FB2FF", bottomColor: "#2B5FD9" },
+        { id: "mint", topColor: "#34D399", bottomColor: "#059669" },
+        { id: "coral", topColor: "#FB7185", bottomColor: "#E11D48" }
     ]
     property color tile: "#FFFFFF"
     property color surfaceCanvas: "#F2F4F8"
@@ -753,6 +755,21 @@ class AccountsPageTest(unittest.TestCase):
         self.assertIn("green", colors)
         self.assertIn("red", colors)
         self.assertNotIn("blue", colors)
+
+    def test_signed_in_card_offers_every_avatar_colour(self):
+        flow = self.item("signedInSwatches")
+        self.assertIsNotNone(flow, "the signed-in card has no avatar colour row")
+        swatches = [child for child in flow.childItems()
+                    if child.property("width") == 28]
+        self.assertEqual(len(swatches), 3,
+                         "the avatar colour row does not show every preset")
+        self.assertTrue(all(child.property("height") == 28 for child in swatches),
+                        "an avatar swatch has no 28 px touch target")
+
+    def test_window_chrome_does_not_repeat_the_users_title(self):
+        source = (ROOT / "apps/settings/ui/SettingsApp.qml").read_text()
+        self.assertIn('pageTitle: activeNavId === "users" ? ""', source,
+                      "the window chrome repeats the Users page header")
 
     # -- selection and the detail panel ----------------------------------
 

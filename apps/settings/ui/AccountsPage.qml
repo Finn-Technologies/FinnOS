@@ -780,7 +780,9 @@ Column {
                     anchors.right: parent.right
                     anchors.rightMargin: 10
                     anchors.verticalCenter: parent.verticalCenter
-                    width: Math.min(248, Math.max(140, parent.width - 160))
+                    // Eight 32 px targets and seven 4 px gaps: keep the whole
+                    // palette on one row instead of wrapping the last colour.
+                    width: Math.min(284, Math.max(140, parent.width - 160))
                     spacing: 4
 
                     Repeater {
@@ -855,8 +857,8 @@ Column {
                     height: 32
                     radius: 6
                     color: FinnTheme.surfaceInput
-                    borderColor: focused ? FinnTheme.accent : FinnTheme.hairSoft
-                    borderWidth: focused ? 1.2 : 0.5
+                    borderColor: focused ? FinnTheme.accent : FinnTheme.hair
+                    borderWidth: 1
                     specularRim: false
 
                     TextInput {
@@ -918,8 +920,8 @@ Column {
                     height: 32
                     radius: 6
                     color: FinnTheme.surfaceInput
-                    borderColor: focused ? FinnTheme.accent : FinnTheme.hairSoft
-                    borderWidth: focused ? 1.2 : 0.5
+                    borderColor: focused ? FinnTheme.accent : FinnTheme.hair
+                    borderWidth: 1
                     specularRim: false
 
                     TextInput {
@@ -981,8 +983,8 @@ Column {
                     height: 32
                     radius: 6
                     color: FinnTheme.surfaceInput
-                    borderColor: focused ? FinnTheme.accent : FinnTheme.hairSoft
-                    borderWidth: focused ? 1.2 : 0.5
+                    borderColor: focused ? FinnTheme.accent : FinnTheme.hair
+                    borderWidth: 1
                     specularRim: false
 
                     TextInput {
@@ -1076,8 +1078,8 @@ Column {
                     height: 32
                     radius: 6
                     color: FinnTheme.surfaceInput
-                    borderColor: focused ? FinnTheme.accent : FinnTheme.hairSoft
-                    borderWidth: focused ? 1.2 : 0.5
+                    borderColor: focused ? FinnTheme.accent : FinnTheme.hair
+                    borderWidth: 1
                     specularRim: false
 
                     TextInput {
@@ -1130,8 +1132,8 @@ Column {
                     anchors.bottomMargin: 8
                     radius: 6
                     color: FinnTheme.surfaceInput
-                    borderColor: manyText.activeFocus ? FinnTheme.accent : FinnTheme.hairSoft
-                    borderWidth: manyText.activeFocus ? 1.2 : 0.5
+                    borderColor: manyText.activeFocus ? FinnTheme.accent : FinnTheme.hair
+                    borderWidth: 1
                     specularRim: false
                 }
 
@@ -1317,8 +1319,8 @@ Column {
                     height: 32
                     radius: 6
                     color: FinnTheme.surfaceInput
-                    borderColor: focused ? FinnTheme.accent : FinnTheme.hairSoft
-                    borderWidth: focused ? 1.2 : 0.5
+                    borderColor: focused ? FinnTheme.accent : FinnTheme.hair
+                    borderWidth: 1
                     specularRim: false
 
                     TextInput {
@@ -1699,8 +1701,8 @@ Column {
                     height: 32
                     radius: 6
                     color: FinnTheme.surfaceInput
-                    borderColor: focused ? FinnTheme.accent : FinnTheme.hairSoft
-                    borderWidth: focused ? 1.2 : 0.5
+                    borderColor: focused ? FinnTheme.accent : FinnTheme.hair
+                    borderWidth: 1
                     specularRim: false
 
                     TextInput {
@@ -1765,111 +1767,193 @@ Column {
     FinnSquircle {
         x: accountsPage.inset
         width: accountsPage.contentWidth
-        height: 72
+        height: identityCol.implicitHeight
         radius: FinnTheme.radiusMd
         color: accountsPage.groupBg
         borderColor: accountsPage.groupBorder
         borderWidth: 1
         specularRim: false
 
-        Row {
-            anchors.left: parent.left
-            anchors.leftMargin: 12
-            anchors.right: identityActions.left
-            anchors.rightMargin: 12
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 12
+        Column {
+            id: identityCol
+            width: parent.width
+            spacing: 0
 
-            FinnAvatar {
-                width: 40
-                height: 40
-                colorId: accountsPage.avatarColorFor(accountsPage.currentAccount)
-                anchors.verticalCenter: parent.verticalCenter
-            }
-
-            Column {
-                anchors.verticalCenter: parent.verticalCenter
-                width: Math.max(40, parent.width - 52)
-                spacing: 2
-
-                Text {
-                    text: qsTranslate("FinnOS", "Signed in as")
-                    color: FinnTheme.mute
-                    font.family: FinnTheme.fontFamily
-                    font.pixelSize: 11
-                    font.weight: Font.Normal
-                    elide: Text.ElideRight
-                    width: parent.width
-                }
+            Item {
+                width: parent.width
+                height: 72
 
                 Row {
-                    spacing: 6
-                    width: parent.width
+                    anchors.left: parent.left
+                    anchors.leftMargin: 12
+                    anchors.right: identityActions.left
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 12
 
-                    Text {
-                        id: identityName
-                        text: accountsPage.currentAccount.displayName
-                        color: FinnTheme.ink
-                        font.family: FinnTheme.fontFamily
-                        font.pixelSize: 14
-                        font.weight: Font.Normal
-                        elide: Text.ElideRight
-                        width: Math.max(0, Math.min(implicitWidth,
-                                                     parent.width - identityRole.width - 6))
+                    FinnAvatar {
+                        width: 40
+                        height: 40
+                        colorId: accountsPage.avatarColorFor(accountsPage.currentAccount)
                         anchors.verticalCenter: parent.verticalCenter
                     }
 
-                    FinnBadge {
-                        id: identityRole
-                        text: accountsPage.roleLabelFor(accountsPage.currentAccount)
-                        tone: (accountsPage.currentAccount.isAdmin
-                               || accountsPage.currentAccount.customSudo)
-                              ? "accent" : "neutral"
+                    Column {
                         anchors.verticalCenter: parent.verticalCenter
+                        width: Math.max(40, parent.width - 52)
+                        spacing: 2
+
+                        Text {
+                            text: qsTranslate("FinnOS", "Signed in as")
+                            color: FinnTheme.mute
+                            font.family: FinnTheme.fontFamily
+                            font.pixelSize: 11
+                            font.weight: Font.Normal
+                            elide: Text.ElideRight
+                            width: parent.width
+                        }
+
+                        Row {
+                            spacing: 6
+                            width: parent.width
+
+                            Text {
+                                id: identityName
+                                text: accountsPage.currentAccount.displayName
+                                color: FinnTheme.ink
+                                font.family: FinnTheme.fontFamily
+                                font.pixelSize: 14
+                                font.weight: Font.Normal
+                                elide: Text.ElideRight
+                                width: Math.max(0, Math.min(implicitWidth,
+                                                             parent.width - identityRole.width - 6))
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+
+                            FinnBadge {
+                                id: identityRole
+                                text: accountsPage.roleLabelFor(accountsPage.currentAccount)
+                                tone: (accountsPage.currentAccount.isAdmin
+                                       || accountsPage.currentAccount.customSudo)
+                                      ? "accent" : "neutral"
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                        }
+
+                        Text {
+                            text: accountsPage.identityLineFor(accountsPage.currentAccount)
+                            color: FinnTheme.mute
+                            font.family: FinnTheme.fontFamily
+                            font.pixelSize: 12
+                            font.weight: Font.Normal
+                            elide: Text.ElideRight
+                            width: parent.width
+                        }
                     }
                 }
 
+                Column {
+                    id: identityActions
+                    anchors.right: parent.right
+                    anchors.rightMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 4
+
+                    FinnButton {
+                        objectName: "signedInPassword"
+                        // The helper only accepts password changes from an
+                        // administrator, so a standard account is not offered one.
+                        visible: SettingsCtrl.currentUserIsAdmin
+                        text: qsTranslate("FinnOS", "Change password")
+                        variant: "ghost"
+                        implicitHeight: 32
+                        enabled: !SettingsCtrl.userActionBusy
+                        onClicked: accountsPage.openPasswordPanel(
+                                       accountsPage.currentAccount.username)
+                    }
+
+                    FinnButton {
+                        objectName: "signedInLogout"
+                        // Signing out is not an administration action: every
+                        // account gets it, and the page never closes itself.
+                        text: qsTranslate("FinnOS", "Log out…")
+                        variant: "ghost"
+                        implicitHeight: 32
+                        enabled: !SettingsCtrl.userActionBusy
+                        onClicked: accountsPage.openLogoutPanel()
+                    }
+                }
+            }
+
+            FinnDivider {
+                width: parent.width
+            }
+
+            Item {
+                width: parent.width
+                height: 44
+
                 Text {
-                    text: accountsPage.identityLineFor(accountsPage.currentAccount)
-                    color: FinnTheme.mute
+                    x: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTranslate("FinnOS", "Avatar color")
+                    color: FinnTheme.dim
                     font.family: FinnTheme.fontFamily
                     font.pixelSize: 12
                     font.weight: Font.Normal
-                    elide: Text.ElideRight
-                    width: parent.width
                 }
-            }
-        }
 
-        Column {
-            id: identityActions
-            anchors.right: parent.right
-            anchors.rightMargin: 8
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 4
+                Flow {
+                    id: signedInSwatches
+                    objectName: "signedInSwatches"
+                    anchors.right: parent.right
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    // Eight 28 px targets and seven 4 px gaps fit in 252 px.
+                    width: Math.min(260, Math.max(140, parent.width - 160))
+                    spacing: 4
 
-            FinnButton {
-                objectName: "signedInPassword"
-                // The helper only accepts password changes from an
-                // administrator, so a standard account is not offered one.
-                visible: SettingsCtrl.currentUserIsAdmin
-                text: qsTranslate("FinnOS", "Change password")
-                variant: "ghost"
-                implicitHeight: 32
-                enabled: !SettingsCtrl.userActionBusy
-                onClicked: accountsPage.openPasswordPanel(
-                               accountsPage.currentAccount.username)
-            }
+                    Repeater {
+                        model: FinnTheme.avatarPresets
+                        delegate: Item {
+                            width: 28
+                            height: 28
+                            readonly property bool selected: accountsPage.currentAccount.avatarColor === modelData.id
 
-            FinnButton {
-                objectName: "signedInLogout"
-                // Signing out is not an administration action: every account
-                // gets it, and the page never closes itself.
-                text: qsTranslate("FinnOS", "Log out…")
-                variant: "ghost"
-                implicitHeight: 32
-                enabled: !SettingsCtrl.userActionBusy
-                onClicked: accountsPage.openLogoutPanel()
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 22
+                                height: 22
+                                radius: width / 2
+                                color: "transparent"
+                                border.width: parent.selected ? 1.5 : (signedInSwatchMa.containsMouse ? 1.0 : 0)
+                                border.color: parent.selected ? FinnTheme.ink : FinnTheme.hair
+                            }
+
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: parent.selected ? 16 : 18
+                                height: width
+                                radius: width / 2
+                                gradient: Gradient {
+                                    GradientStop { position: 0.0; color: modelData.topColor }
+                                    GradientStop { position: 1.0; color: modelData.bottomColor }
+                                }
+                            }
+
+                            MouseArea {
+                                id: signedInSwatchMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    FinnTheme.setAvatarColor(modelData.id)
+                                    SettingsCtrl.refreshUsers()
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -2463,8 +2547,8 @@ Column {
                     height: 32
                     radius: 6
                     color: FinnTheme.surfaceInput
-                    borderColor: focused ? FinnTheme.accent : FinnTheme.hairSoft
-                    borderWidth: focused ? 1.2 : 0.5
+                    borderColor: focused ? FinnTheme.accent : FinnTheme.hair
+                    borderWidth: 1
                     specularRim: false
 
                     TextInput {
@@ -2590,8 +2674,8 @@ Column {
                     height: 32
                     radius: 6
                     color: FinnTheme.surfaceInput
-                    borderColor: focused ? FinnTheme.accent : FinnTheme.hairSoft
-                    borderWidth: focused ? 1.2 : 0.5
+                    borderColor: focused ? FinnTheme.accent : FinnTheme.hair
+                    borderWidth: 1
                     specularRim: false
 
                     TextInput {
