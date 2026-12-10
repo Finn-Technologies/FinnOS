@@ -121,6 +121,11 @@ std::vector<std::string> usermod_role_argv(std::string_view username, bool admin
 std::pair<std::vector<std::string>, std::vector<std::string>>
 set_enabled_argv(std::string_view username, bool enabled);
 std::vector<std::string> delete_argv(std::string_view username, bool remove_home);
+// `useradd -m` keeps a home directory that already exists. Rolling back such a
+// create must not delete what it did not create, so pass whether the home was
+// there before useradd ran.
+std::vector<std::string> rollback_delete_argv(std::string_view username,
+                                              bool home_preexisted);
 
 }  // namespace finn::sys
 

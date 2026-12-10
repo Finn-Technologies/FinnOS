@@ -451,7 +451,7 @@
   "Terminal emulator": "Uçbirim öykünücüsü",
   "Test keyboard layout": "Klavye düzenini dene",
   "The account cannot sign in afterwards. Its home folder is kept unless you also delete it.": "Hesap bundan sonra oturum açamaz. Ayrıca silmezseniz ev dizini korunur.",
-  "The passwords below are shown once. Copy or save them before leaving this page.": "Aşağıdaki parolalar yalnızca bir kez gösterilir. Bu sayfadan ayrılmadan önce kopyalayın veya kaydedin.",
+  "The passwords below stay until you choose Hide or start a new batch. Copy or save them now.": "Aşağıdaki parolalar, Gizle'yi seçene veya yeni bir toplu işlem başlatana kadar kalır. Şimdi kopyalayın veya kaydedin.",
   "Theme": "Tema",
   "There are no account results to copy": "Kopyalanacak hesap sonucu yok",
   "There are no account results to save": "Kaydedilecek hesap sonucu yok",

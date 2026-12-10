@@ -510,6 +510,11 @@ std::vector<std::string> delete_argv(std::string_view username, bool remove_home
     return argv;
 }
 
+std::vector<std::string> rollback_delete_argv(std::string_view username,
+                                              bool home_preexisted) {
+    return delete_argv(username, !home_preexisted);
+}
+
 std::vector<AccountRow> parse_account_rows(std::string_view text) {
     std::vector<AccountRow> rows;
     std::set<std::string> seen;

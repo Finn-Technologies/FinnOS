@@ -483,6 +483,16 @@ int open_child_dir(int parent_fd, const char* name, const fs::path& display_path
     return fd;
 }
 
+// useradd -m reuses /home/<user> when it already exists. Record that before the
+// account is made, so a failed create never deletes a directory it did not
+// create. An unreadable path counts as pre-existing: leaving a home behind is
+// recoverable, deleting the wrong one is not.
+bool default_home_preexisted(const std::string& username) {
+    std::error_code ec;
+    const bool exists = fs::exists(fs::path("/home") / username, ec);
+    return ec || exists;
+}
+
 bool write_home_markers(const std::string& username, const std::string& avatar_color,
                         std::string& error) {
     const struct passwd* pw = ::getpwnam(username.c_str());
@@ -867,6 +877,7 @@ int cmd_create(const std::vector<std::string>& args) {
         report_warning(warning);
     }
 
+    const bool home_preexisted = default_home_preexisted(username);
     const ProcessResult added = run_process(useradd, {});
     if (!added.ok()) {
         emit_result_header();
@@ -877,8 +888,9 @@ int cmd_create(const std::vector<std::string>& args) {
     const ProcessResult password_set = set_password(username, planned.password);
     if (!password_set.ok()) {
         // An account created without its password is unusable; remove it
-        // rather than leave a half-made identity behind.
-        run_process(finn::sys::delete_argv(username, true), {});
+        // rather than leave a half-made identity behind. Its home goes only
+        // when this create made it.
+        run_process(finn::sys::rollback_delete_argv(username, home_preexisted), {});
         emit_result_header();
         emit_result_row(username, {}, false,
                         process_error({"chpasswd"}, password_set));
@@ -1065,18 +1077,23 @@ int cmd_import(const std::vector<std::string>& args) {
         report_warning(warning);
     }
 
-    std::vector<std::string> created;
+    struct CreatedAccount {
+        std::string username;
+        bool home_preexisted = false;
+    };
+    std::vector<CreatedAccount> created;
     std::size_t failed_index = rows.size();
     std::string failure;
 
     for (std::size_t i = 0; i < rows.size(); ++i) {
+        const bool home_preexisted = default_home_preexisted(rows[i].username);
         const ProcessResult added = run_process(useradd[i], {});
         if (!added.ok()) {
             failed_index = i;
             failure = process_error(useradd[i], added);
             break;
         }
-        created.push_back(rows[i].username);
+        created.push_back({rows[i].username, home_preexisted});
         const ProcessResult password_set = set_password(rows[i].username, rows[i].password);
         if (!password_set.ok()) {
             failed_index = i;
@@ -1092,13 +1109,14 @@ int cmd_import(const std::vector<std::string>& args) {
 
     if (failed_index != rows.size()) {
         // Remove exactly what this import created, newest first; existing
-        // accounts were never touched.
+        // accounts and their homes were never touched.
         std::string rollback_error;
         for (auto it = created.rbegin(); it != created.rend(); ++it) {
-            const ProcessResult removed =
-                run_process(finn::sys::delete_argv(*it, true), {});
+            const std::vector<std::string> argv = finn::sys::rollback_delete_argv(
+                it->username, it->home_preexisted);
+            const ProcessResult removed = run_process(argv, {});
             if (!removed.ok()) {
-                rollback_error = process_error({"userdel", "-r", *it}, removed);
+                rollback_error = process_error(argv, removed);
             }
         }
         emit_result_header();

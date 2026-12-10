@@ -1356,7 +1356,7 @@ Column {
         }
     }
 
-    // 5) Generated passwords, shown once per batch
+    // 5) Generated passwords, kept until Hide or a new batch
     FinnSquircle {
         visible: !accountsPage.resultsHidden && SettingsCtrl.importResults.length > 0
         width: parent.width
@@ -1548,7 +1548,7 @@ Column {
                     anchors.verticalCenter: parent.verticalCenter
                     anchors.right: parent.right
                     anchors.rightMargin: 12
-                    text: qsTranslate("FinnOS", "The passwords below are shown once. Copy or save them before leaving this page.")
+                    text: qsTranslate("FinnOS", "The passwords below stay until you choose Hide or start a new batch. Copy or save them now.")
                     color: FinnTheme.mute
                     font.family: FinnTheme.fontFamily
                     font.pixelSize: 10

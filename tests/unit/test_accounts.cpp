@@ -537,6 +537,16 @@ bool test_delete_argv_keeps_home_by_default() {
     return true;
 }
 
+bool test_rollback_delete_keeps_a_preexisting_home() {
+    // useradd -m reuses an existing /home/<user>; rolling that create back
+    // must not take the directory with it.
+    CHECK(finn::sys::rollback_delete_argv("anna", true) ==
+          (std::vector<std::string>{"userdel", "anna"}));
+    CHECK(finn::sys::rollback_delete_argv("anna", false) ==
+          (std::vector<std::string>{"userdel", "-r", "anna"}));
+    return true;
+}
+
 bool test_password_reset_policy() {
     auto list =
         fixture_accounts({{"oskar", true, true}, {"bob", false, true}, {"anna", false, true}});
@@ -598,6 +608,7 @@ int main() {
     if (!test_usermod_role_argv_replaces_groups()) return 1;
     if (!test_set_enabled_argv()) return 1;
     if (!test_delete_argv_keeps_home_by_default()) return 1;
+    if (!test_rollback_delete_keeps_a_preexisting_home()) return 1;
     if (!test_password_reset_policy()) return 1;
     if (!test_admin_caller()) return 1;
     std::puts("accounts: all tests passed");
