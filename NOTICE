@@ -221,6 +221,12 @@ FinnOS install media and target root filesystems are constructed from Arch Linux
 | `python`, `git`, `procps-ng`, `file`, `nano`, `vim`, `base-devel`, `pkgconf`, `cmake`, `ninja` | On-device build/SDK toolchain and Homebrew prerequisites | `UNVERIFIED` exact SPDX per package from host |
 | **Homebrew** (`/home/linuxbrew/.linuxbrew`, staged by `scripts/install-homebrew.sh`) | Preinstalled user CLI & developer package manager (`https://brew.sh`, `https://github.com/Homebrew/brew`) | `BSD-2-Clause` |
 
+### App-alternatives research data
+| Source | Role | License |
+|---|---|---|
+| `microsoft/winget-pkgs` (`https://github.com/microsoft/winget-pkgs`) | Installer filenames and package metadata used to verify the patterns | `MIT` |
+| Vendor download pages, Chocolatey community package listings, Ninite, PortableApps.com, Flathub | Popularity and availability evidence for `research/top200.tsv` and `assets/app-alternatives.tsv` | Public web pages; only names, versions and URLs are recorded |
+
 ---
 
 ## 5. GPL / LGPL Source Offer Note

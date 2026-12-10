@@ -1,0 +1,511 @@
+pattern	class	target	windows_name	replacement_name	note	source
+Chrome(Standalone)?Setup(32|64)?\.exe	native	com.google.Chrome	Google Chrome	Google Chrome	Official Chrome build for Linux	https://www.google.com/chrome/
+MicrosoftEdgeEnterprise(X64|X86|ARM64)\.msi	native	com.microsoft.Edge	Microsoft Edge	Microsoft Edge	Official Edge build for Linux	https://www.microsoft.com/edge/business/download
+Firefox Setup [0-9.]+(esr)?\.exe	native	org.mozilla.firefox	Mozilla Firefox	Firefox	Available for Linux	https://www.mozilla.org/firefox/all/
+Opera(Setup|_[0-9.]+_Setup(_x64|_arm64)?)\.exe	native	com.opera.Opera	Opera	Opera	Available for Linux	https://winget.run/pkg/Opera/Opera
+BraveBrowser[A-Za-z]*(32|Arm64)?\.exe	native	com.brave.Browser	Brave	Brave	Available for Linux	https://winget.run/pkg/Brave/Brave
+Vivaldi\.[0-9.]+(\.x64|\.arm64)?\.exe	native	com.vivaldi.Vivaldi	Vivaldi	Vivaldi	Available for Linux	https://vivaldi.com/download/
+DiscordSetup\.exe	native	com.discordapp.Discord	Discord	Discord	Official Linux client	https://discord.com/download
+MSTeams-(x64|x86|arm64)\.msix	alternative	com.github.IsmaelMartinez.teams_for_linux	Microsoft Teams	Portal for Teams	Unofficial Teams client; official web app: teams.microsoft.com	https://winget.run/pkg/Microsoft/Teams
+Teams(_windows_x64|Setup)\.exe	alternative	com.github.IsmaelMartinez.teams_for_linux	Microsoft Teams (klassisch)	Portal for Teams	Classic client; the new Teams is its successor	https://winget.run/pkg/Microsoft/Teams
+Teams_windows(_x64)?\.msi	alternative	com.github.IsmaelMartinez.teams_for_linux	Microsoft Teams (klassisch, MSI)	Portal for Teams	Classic client; the new Teams is its successor	https://winget.run/pkg/Microsoft/Teams
+ZoomInstaller(Full)?\.(exe|msi)	native	us.zoom.Zoom	Zoom Workplace	Zoom	Official Linux client	https://zoom.us/download
+td-setup-win-(x64|x86|arm)-[0-9.]+\.exe	native	org.telegram.desktop	Telegram	Telegram Desktop	Official Linux client	https://desktop.telegram.org/
+signal-desktop-win-[0-9.]+\.exe	native	org.signal.Signal	Signal	Signal Desktop	Official Linux client	https://signal.org/download/windows/
+WhatsAppSetup\.exe	web	https://web.whatsapp.com	WhatsApp	WhatsApp Web	Official web version; no official Linux app	https://www.whatsapp.com/download
+Thunderbird Setup [0-9.]+\.exe	native	org.mozilla.thunderbird	Thunderbird	Thunderbird	Available for Linux	https://www.thunderbird.net/download/
+Slack(Setup\.exe|\.msix)	native	com.slack.Slack	Slack	Slack	Official Linux client	https://slack.com/downloads/windows
+Skype-[0-9.]+\.msi	alternative	com.github.IsmaelMartinez.teams_for_linux	Skype	Portal for Teams	Skype was discontinued in May 2025; Teams is the successor	https://www.skype.com/
+Webex\.msi	web	https://web.webex.com	Cisco Webex	Webex Web-App	No Linux client; official web app in the browser	https://www.webex.com/downloads.html
+pidgin-[0-9.]+(-offline)?\.exe	native	im.pidgin.Pidgin	Pidgin	Pidgin	Available for Linux	https://pidgin.im/download/windows/
+trillian-v[0-9.]+\.msi	alternative	im.pidgin.Pidgin	Trillian	Pidgin	Trillian discontinued for Linux; Pidgin as a multi-protocol client	https://www.trillian.im/download/
+G2MSetup[0-9.]+(_[A-Z]{2})?\.msi	web	https://app.goto.com	GoTo	GoTo Web	No Linux client; official web app	https://www.goto.com/download
+RingCentral(-x64)?\.msi	web	https://app.ringcentral.com	RingCentral	RingCentral Web	No Linux client; official web app	https://www.ringcentral.com/apps/rc-apps-download.html
+anki-[0-9.]+-(windows(-qt6)?\.exe|win-(x64|arm64)\.msi)	native	net.ankiweb.Anki	Anki	Anki	Official Linux build with the same interface.	https://apps.ankiweb.net/
+GeoGebra-Windows-Installer-[0-9-]+\.exe	native	org.geogebra.GeoGebra	GeoGebra	GeoGebra	Official Linux build with the same Java interface.	https://www.geogebra.org/download
+LibreOffice_[0-9.]+_Win_(x86|x86-64)\.msi	native	org.libreoffice.LibreOffice	LibreOffice	LibreOffice	Official Linux build with the same interface.	https://www.libreoffice.org/download/
+MuseScore-(Studio-)?[0-9][0-9.]*(-(x64|x86_64))?\.msi	native	org.musescore.MuseScore	MuseScore	MuseScore Studio	Official Linux build with the same interface.	https://musescore.org/
+Zotero-[0-9.]+(_x64)?_setup\.exe	native	org.zotero.Zotero	Zotero	Zotero	Official Linux build with the same interface.	https://www.zotero.org/
+mendeley-reference-manager-[0-9.]+\.exe	alternative	org.zotero.Zotero	Mendeley	Zotero	Mendeley has no Linux client; Zotero replaces reference management and PDF annotation.	https://www.mendeley.com/
+calibre-64bit-[0-9.]+\.msi	native	com.calibre_ebook.calibre	Calibre	calibre	Official Linux build with the same interface.	https://calibre-ebook.com/
+KindleForPC-installer-[0-9.]+\.exe	web	https://read.amazon.com	Amazon Kindle	Kindle Cloud Reader	No Linux client; the official Kindle Cloud Reader runs in the browser.	https://www.amazon.com/kindle-dbs/fd/kcp
+draw\.io-[0-9.]+-windows-installer\.exe	native	com.jgraph.drawio.desktop	draw.io	draw.io	Official Linux build of the desktop app.	https://www.drawio.com/
+basic-miktex-[0-9.]+-x64\.exe	skip		MiKTeX	Not needed	MiKTeX offers Linux packages but is not in the FinnOS repositories; TeX Live from the FinnOS repositories covers the same use case.	https://miktex.org/download
+texstudio-[0-9.]+-win-qt6(-signed)?\.exe	native	org.texstudio.TeXstudio	TeXstudio	TeXstudio	Official Linux build with the same interface.	https://www.texstudio.org/
+JabRef-[0-9.]+\.msi	native	org.jabref.jabref	JabRef	JabRef	Official Linux build with the same interface.	https://www.jabref.org/
+matlab_R[0-9]{4}[ab]_Windows\.exe	alternative	org.octave.Octave	MATLAB	GNU Octave	MATLAB is paid and not on Flathub; Octave is largely syntax-compatible.	https://www.mathworks.com/products/matlab.html
+RStudio-[0-9.]+-[0-9]+\.exe	web	https://posit.cloud	RStudio	Posit Cloud	RStudio Desktop is not on Flathub; Posit Cloud is the official browser version.	https://posit.co/download/rstudio-desktop/
+JupyterLab-Setup-Windows-x64\.exe	native	org.jupyter.JupyterLab	Jupyter Notebook	JupyterLab Desktop	Official Linux build of JupyterLab Desktop, the same app as the Windows installer.	https://flathub.org/apps/org.jupyter.JupyterLab
+stellarium-[0-9.]+-qt6-win64\.exe	native	org.stellarium.Stellarium	Stellarium	Stellarium	Official Linux build with the same interface.	https://stellarium.org/
+kstars-stable-[0-9.]+-[0-9]+-windows-cl-msvc[0-9]+-x86_64\.exe	native	org.kde.kstars	KStars	KStars	Official Linux build with the same interface.	https://kstars.kde.org/
+celestia-[0-9.]+\.exe	alternative	org.stellarium.Stellarium	Celestia	Stellarium	Celestia is missing from Flathub; Stellarium is the closest full-featured planetarium replacement.	https://celestia.space/
+gcompris-qt-[0-9.]+-win64-gcc\.(msi|exe)	native	org.kde.gcompris	GCompris	GCompris	Official Linux build with the same learning activities.	https://gcompris.net/
+Scratch [0-9.]+ Setup\.exe	native	edu.mit.Scratch	Scratch	Scratch	Official Linux build of the desktop app.	https://scratch.mit.edu/download
+xournalpp-[0-9.]+-windows-setup-AMD64\.exe	native	com.github.xournalpp.xournalpp	Xournal++	Xournal++	Official Linux build with the same interface.	https://xournalpp.github.io/
+kicad-[0-9.]+-x86_64\.exe	native	org.kicad.KiCad	KiCad	KiCad	Official Linux build with the same interface.	https://www.kicad.org/
+arduino-ide_[0-9.]+_Windows_64bit\.exe	native	cc.arduino.IDE2	Arduino IDE	Arduino IDE	Official Linux build with the same interface.	https://www.arduino.cc/en/software
+scilab-[0-9.]+\.bin\.x64\.exe	native	org.scilab.Scilab	Scilab	Scilab	Official Linux build with the same interface.	https://www.scilab.org/
+octave-[0-9.]+-w64-installer\.exe	native	org.octave.Octave	GNU Octave	GNU Octave	Official Linux build with the same interface.	https://octave.org/
+FreeCAD_[0-9.]+-Windows-x86_64-installer\.exe	native	org.freecad.FreeCAD	FreeCAD	FreeCAD	Official Linux build with the same interface.	https://www.freecad.org/
+Avogadro2-[0-9.]+-win64\.exe	native	org.openchemistry.Avogadro2	Avogadro	Avogadro	Official Linux build with the same interface.	https://avogadro.cc/
+EN[0-9]+Inst\.msi	alternative	org.zotero.Zotero	EndNote	Zotero	EndNote is paid and Windows/macOS-only; Zotero is the free alternative.	https://endnote.com/
+Spyder-Windows-x86_64\.exe	native	org.spyder_ide.spyder	Spyder	Spyder	Official Linux build with the same interface.	https://www.spyder-ide.org/
+JASP-[0-9.]+-Windows\.(msix|exe)	native	org.jaspstats.JASP	JASP	JASP	Official Linux build with the same interface.	https://jasp-stats.org/
+KMPlayer64?_[0-9.]+\.exe	alternative	io.mpv.Mpv	KMPlayer	mpv	Alternative to KMPlayer	https://www.kmplayer.com/
+GOMPlayer-SetupV?[0-9.]+\.exe	alternative	io.mpv.Mpv	GOM Player	mpv	Alternative to GOM Player	https://www.gomlab.com/
+5KPlayerSetup-[0-9.]+\.exe	alternative	io.mpv.Mpv	5KPlayer	mpv	Alternative to 5KPlayer	https://www.5kplayer.com/
+avidemux_[0-9.]+_win64\.exe	native	org.avidemux.Avidemux	Avidemux	Avidemux	Available for Linux	https://avidemux.sourceforge.net/
+mixxx-[0-9.]+-x64\.msi	native	org.mixxx.Mixxx	Mixxx	Mixxx	Available for Linux	https://mixxx.org/
+install_virtualdj_[0-9]+_b[0-9]+\.msi	alternative	org.mixxx.Mixxx	VirtualDJ	Mixxx	Alternative to VirtualDJ	https://virtualdj.com/
+Serato DJ Pro [0-9.]+ \(64-bit\)\.exe	alternative	org.mixxx.Mixxx	Serato DJ Pro	Mixxx	Alternative to Serato DJ Pro	https://serato.com/dj
+Traktor_[0-9.]+_[0-9]+_Setup\.exe	alternative	org.mixxx.Mixxx	Traktor	Mixxx	Alternative to Traktor	https://www.native-instruments.com/en/products/traktor/
+mp3tagv[0-9]+setup\.exe	alternative	org.musicbrainz.Picard	Mp3tag	MusicBrainz Picard	Alternative to Mp3tag	https://www.mp3tag.de/en/
+Adobe[ _]Audition[ _](20[0-9]{2}[ _]v?)?[0-9.]+\.exe	alternative	org.audacityteam.Audacity	Adobe Audition	Audacity	Alternative to Adobe Audition	https://www.adobe.com/products/audition.html
+CakewalkSetup\.exe	alternative	org.ardour.Ardour	Cakewalk	Ardour	Alternative to Cakewalk	https://www.bandlab.com/products/cakewalk
+mixcraft[0-9]+installer\.exe	alternative	org.ardour.Ardour	Mixcraft	Ardour	Alternative to Mixcraft	https://acoustica.com/products/mixcraft
+VirtualDub-[0-9.]+\.zip	alternative	org.avidemux.Avidemux	VirtualDub	Avidemux	Alternative to VirtualDub	http://virtualdub.org/
+any-video-converter(-\w+)?-[0-9.]+\.exe	alternative	fr.handbrake.ghb	Any Video Converter	HandBrake	Alternative to Any Video Converter	https://www.any-video-converter.com/
+DVDFab[0-9]+\.exe	alternative	fr.handbrake.ghb	DVDFab	HandBrake	Alternative to DVDFab	https://www.dvdfab.cn/
+FreemakeVideoConverterSetup\.exe	alternative	fr.handbrake.ghb	Freemake Video Converter	HandBrake	Alternative to Freemake	https://www.freemake.com/free_video_converter/
+VidCoder-[0-9.]+(-x64)?\.exe	alternative	fr.handbrake.ghb	VidCoder	HandBrake	Alternative to VidCoder	https://vidcoder.net/
+XSplit_Broadcaster_[0-9.]+\.exe	alternative	com.obsproject.Studio	XSplit Broadcaster	OBS Studio	Alternative to XSplit	https://www.xsplit.com/broadcaster
+bandicam_[0-9.]+\.exe	alternative	com.obsproject.Studio	Bandicam	OBS Studio	Alternative to Bandicam	https://www.bandicam.com/
+filmora_[0-9.]+_x64\.exe	alternative	org.kde.kdenlive	Wondershare Filmora	Kdenlive	Alternative to Filmora	https://filmora.wondershare.com/
+MovaviVideoEditorPlus[0-9]*\.exe	alternative	org.kde.kdenlive	Movavi Video Editor	Kdenlive	Alternative to Movavi	https://www.movavi.com/videoeditor/
+vegaspro[0-9]+\.exe	alternative	org.kde.kdenlive	VEGAS Pro	Kdenlive	Alternative to VEGAS Pro	https://www.vegascreativesoftware.com/
+mypaint-[0-9.]+-installer\.exe	native	org.mypaint.MyPaint	MyPaint	MyPaint	Available for Linux	https://mypaint.app/
+RawTherapee_[0-9.]+\.exe	native	com.rawtherapee.RawTherapee	RawTherapee	RawTherapee	Available for Linux	https://www.rawtherapee.com/
+nomacs-[0-9.]+-win64\.exe	native	org.nomacs.ImageLounge	nomacs	nomacs	Available for Linux	https://nomacs.org/
+Painter[0-9]+Installer\.exe	alternative	org.kde.krita	Corel Painter	Krita	Alternative to Corel Painter	https://www.painterartist.com/
+CSP_VER[0-9]+_app\.exe	alternative	org.kde.krita	Clip Studio Paint	Krita	Alternative to Clip Studio Paint	https://www.clipstudio.net/
+SketchBook_Pro_[0-9.]+_Win\.exe	alternative	org.mypaint.MyPaint	Sketchbook	MyPaint	Alternative to Sketchbook	https://www.sketchbook.com/
+CaptureOne\.Win\.[0-9.]+\.exe	alternative	org.darktable.Darktable	Capture One	darktable	Alternative to Capture One	https://www.captureone.com/
+DxO_PhotoLab_[0-9.]+\.exe	alternative	org.darktable.Darktable	DxO PhotoLab	darktable	Alternative to DxO PhotoLab	https://www.dxo.com/dxo-photolab/
+zoner-photo-studio-[0-9]+-en\.exe	alternative	org.kde.digikam	Zoner Photo Studio	digiKam	Alternative to Zoner Photo Studio	https://www.zoner.fi/
+Honeyview_[0-9.]+\.exe	alternative	org.gnome.Loupe	Honeyview	Loupe	Alternative to Honeyview	https://www.bandisoft.com/honeyview/
+Adobe[ _]Bridge[ _][0-9]+\.exe	alternative	org.kde.digikam	Adobe Bridge	digiKam	Alternative to Adobe Bridge	https://www.adobe.com/products/bridge.html
+houdini-[0-9.]+-win64\.exe	alternative	org.blender.Blender	Houdini	Blender	Alternative to Houdini	https://www.sidefx.com/products/houdini/
+rhino_en-us_[0-9.]+\.exe	alternative	org.freecad.FreeCAD	Rhinoceros	FreeCAD	Alternative to Rhino	https://www.rhino3d.com/
+Simplify3D-[0-9.]+-x64\.exe	alternative	com.ultimaker.cura	Simplify3D	UltiMaker Cura	Alternative to Simplify3D	https://www.simplify3d.com/
+FontForge-[0-9]+-Windows\.exe	native	org.fontforge.FontForge	FontForge	FontForge	Available for Linux	https://fontforge.org/
+geany-[0-9.]+_setup\.exe	native	org.geany.Geany	Geany	Geany	Available for Linux	https://www.geany.org/
+kate-[0-9.]+-[0-9]+-windows[^.]*\.exe	native	org.kde.kate	Kate	Kate	Available for Linux	https://kate-editor.org/
+KDiff3.*\.exe	native	org.kde.kdiff3	KDiff3	KDiff3	Available for Linux	https://kdiff3.sourceforge.net/
+emacs-[0-9.]+-installer\.exe	native	org.gnu.emacs	GNU Emacs	GNU Emacs	Available for Linux	https://www.gnu.org/software/emacs/
+nvim-win(64|arm64)\.msi	native	io.neovim.nvim	Neovim	Neovim	Available for Linux	https://neovim.io/
+qt-creator-opensource-windows-x86_64-[0-9.]+\.exe	native	io.qt.QtCreator	Qt Creator	Qt Creator	Available for Linux	https://www.qt.io/development-tools
+codeblocks-[0-9.]+mingw-setup\.exe	native	org.codeblocks.codeblocks	Code::Blocks	Code::Blocks	Available for Linux	https://www.codeblocks.org/
+BlueJ-windows-[0-9.]+\.msi	native	org.bluej.BlueJ	BlueJ	BlueJ	Available for Linux	https://www.bluej.org/
+processing-[0-9.]+-windows-x64\.zip	native	org.processing.processingide	Processing	Processing	Available for Linux	https://processing.org/
+MeshLab[0-9.]+-windows_x86_64\.exe	native	net.meshlab.MeshLab	MeshLab	MeshLab	Available for Linux	https://www.meshlab.net/
+Brackets\.Release\.[0-9.]+-64bit\.exe	alternative	com.vscodium.codium	Brackets	VSCodium	Alternative to Brackets	https://brackets.io/
+ue_[a-z]+_64\.exe	alternative	com.sublimehq.SublimeText	UltraEdit	Sublime Text	Alternative to UltraEdit	https://www.ultraedit.com/
+Notepad3_[0-9._]+_x64_Setup\.exe	alternative	com.github.dail8859.NotepadNext	Notepad3	Notepad Next	Alternative to Notepad3	https://rizonesoft.com/downloads/notepad3/
+HeidiSQL_[0-9.]+(_64)?_Setup\.exe	alternative	io.dbeaver.DBeaverCommunity	HeidiSQL	DBeaver Community	Alternative to HeidiSQL	https://www.heidisql.com/
+navicat(15|16|17)_(premium|enterprise)_[a-z]+_x64\.exe	alternative	io.dbeaver.DBeaverCommunity	Navicat	DBeaver Community	Alternative to Navicat	https://www.navicat.com/
+TablePlus-[0-9.]+\.exe	alternative	io.dbeaver.DBeaverCommunity	TablePlus	DBeaver Community	Alternative to TablePlus	https://tableplus.com/
+robo3t-[0-9.]+-windows-x86_64-[0-9a-z]+\.exe	alternative	com.mongodb.Compass	Robo 3T	MongoDB Compass	Alternative to Robo 3T	https://robomongo.org/
+kiTTY_[0-9.]+\.exe	alternative	uk.org.greenend.chiark.sgtatham.putty	KiTTY	PuTTY	Alternative to KiTTY	https://www.9bis.net/kitty/
+BitviseSSHClient-[0-9.]+-installer\.exe	alternative	uk.org.greenend.chiark.sgtatham.putty	Bitvise SSH Client	PuTTY	Alternative to Bitvise	https://www.bitvise.com/ssh-client
+Termius-Setup-[0-9.]+\.exe	alternative	io.github.mfat.sshpilot	Termius	SSH Pilot	Alternative to Termius	https://termius.com/
+SolarWinds-Solar-PuTTY-[0-9.]+\.exe	alternative	uk.org.greenend.chiark.sgtatham.putty	Solar-PuTTY	PuTTY	Alternative to Solar-PuTTY	https://www.solarwinds.com/free-tools/solar-putty
+SecureCRT-[0-9.]+-x64\.exe	alternative	io.github.mfat.sshpilot	SecureCRT	SSH Pilot	Alternative to SecureCRT	https://www.vandyke.com/products/securecrt/
+MoonlightSetup-[0-9.]+\.exe	native	com.moonlight_stream.Moonlight	Moonlight	Moonlight	Available for Linux	https://moonlight-stream.org/
+Sunshine-[0-9.]+-installer\.msi	native	dev.lizardbyte.app.Sunshine	Sunshine	Sunshine	Available for Linux	https://app.lizardbyte.dev/Sunshine/
+LogMeInHamachi[^.]*\.exe	alternative	dev.deedles.Trayscale	LogMeIn Hamachi	Trayscale	Alternative to Hamachi	https://www.vpn.net/
+Radmin_VPN_[0-9.]+\.exe	alternative	dev.deedles.Trayscale	Radmin VPN	Trayscale	Alternative to Radmin VPN	https://www.radmin-vpn.com/
+netscan_setup\.exe	alternative	org.angryip.ipscan	SoftPerfect Network Scanner	Angry IP Scanner	Alternative to SoftPerfect NetScan	https://www.softperfect.com/products/networkscanner/
+VNC-Viewer-[0-9.]+-Windows\.exe	alternative	org.tigervnc.vncviewer	RealVNC Viewer	TigerVNC Viewer	Alternative to RealVNC Viewer	https://www.realvnc.com/en/connect/download/viewer/
+freeoffice[0-9]*\.msi	alternative	org.libreoffice.LibreOffice	SoftMaker FreeOffice	LibreOffice	Alternative to SoftMaker FreeOffice	https://www.freeoffice.com/
+PDFXVE[0-9]+\.exe	alternative	org.kde.okular	PDF-XChange Editor	Okular	Alternative to PDF-XChange Editor	https://www.pdf-xchange.com/product/pdf-xchange-editor
+PDFGear[^.]*\.exe	alternative	org.kde.okular	PDFgear	Okular	Alternative to PDFgear	https://www.pdfgear.com/
+pdfsam-[0-9.]+\.exe	alternative	com.github.jeromerobert.pdfarranger	PDFsam	PDF Arranger	Alternative to PDFsam	https://pdfsam.org/
+naps2-[0-9.]+-win-x64\.msi	alternative	org.gnome.SimpleScan	NAPS2	Simple Scan	Alternative to NAPS2	https://www.naps2.com/
+master-pdf-editor-[0-9.]+-qt5-x86_64\.exe	native	net.code_industry.MasterPDFEditor	Master PDF Editor	Master PDF Editor	Available for Linux	https://code-industry.net/masterpdfeditor/
+standard-notes-[0-9.]+-win(-(x64|ia32|arm64))?\.exe	native	org.standardnotes.standardnotes	Standard Notes	Standard Notes	Available for Linux	https://standardnotes.com/
+mattermost-desktop-[0-9.]+-win-x64\.msi	native	com.mattermost.Desktop	Mattermost	Mattermost	Available for Linux	https://mattermost.com/
+Element-Setup-[0-9.]+\.exe	native	im.riot.Riot	Element	Element	Available for Linux	https://element.io/
+TeamSpeak3-Client-win64-[0-9.]+\.exe	native	com.teamspeak.TeamSpeak3	TeamSpeak 3	TeamSpeak 3	Available for Linux	https://www.teamspeak.com/
+mumble-[0-9.]+\.msi	native	info.mumble.Mumble	Mumble	Mumble	Available for Linux	https://www.mumble.info/
+ViberSetup\.exe	native	com.viber.Viber	Viber	Viber	Available for Linux	https://www.viber.com/
+WeChatSetup\.exe	native	com.tencent.WeChat	WeChat	WeChat	Available for Linux	https://www.wechat.com/
+Nextcloud-[0-9.]+-x64\.msi	native	com.nextcloud.desktopclient.nextcloud	Nextcloud	Nextcloud	Available for Linux	https://nextcloud.com/install/
+SynologyDriveClient-[0-9.]+-[0-9]+-win-x64\.msi	native	com.synology.SynologyDrive	Synology Drive Client	Synology Drive Client	Available for Linux	https://www.synology.com/en-global/support/download
+syncthing-windows-amd64-v[0-9.]+\.zip	alternative	me.kozec.syncthingtk	Syncthing	Syncthing-GTK	Syncthing GUI for Linux	https://syncthing.net/
+FreeFileSync_[0-9.]+_Install\.exe	native	org.freefilesync.FreeFileSync	FreeFileSync	FreeFileSync	Available for Linux	https://freefilesync.org/
+duplicati-[0-9.]+[^.]*win-x64\.msi	alternative	org.gnome.DejaDup	Duplicati	Deja Dup Backups	Alternative to Duplicati	https://www.duplicati.com/
+Reflect_[0-9.]+_x64\.exe	alternative	org.gnome.DejaDup	Macrium Reflect	Deja Dup Backups	Alternative to Macrium Reflect	https://www.macrium.com/reflectfree
+AOMEIBackupper[^.]*\.exe	alternative	org.gnome.DejaDup	AOMEI Backupper	Deja Dup Backups	Alternative to AOMEI Backupper	https://www.ubackup.com/
+EaseUS[_-]Todo[_-]Backup[^.]*\.exe	alternative	org.gnome.DejaDup	EaseUS Todo Backup	Deja Dup Backups	Alternative to EaseUS Todo Backup	https://www.easeus.com/backup-software/
+VeraCrypt Setup [0-9.]+\.exe	alternative	io.github.mpobaschnig.Vaults	VeraCrypt	Vaults	Alternative to VeraCrypt	https://www.veracrypt.fr/
+Cryptomator-[0-9.]+-x64\.msi	native	org.cryptomator.Cryptomator	Cryptomator	Cryptomator	Available for Linux	https://cryptomator.org/
+MEGAsyncSetup64\.exe	web	https://mega.nz	MEGA	MEGA (Web)	Official web app	https://mega.nz/
+rcsetup[0-9]+\.exe	skip		Recuva	Not needed	Windows-only recovery tool	https://www.ccleaner.com/recuva
+rufus-[0-9.]+\.exe	alternative	org.fedoraproject.MediaWriter	Rufus	Fedora Media Writer	Alternative to Rufus	https://rufus.ie/
+ventoy-[0-9.]+-windows\.zip	alternative	org.kde.isoimagewriter	Ventoy	ISO Image Writer	Alternative to Ventoy	https://www.ventoy.net/
+CrystalDiskInfo[0-9_]+[A-Za-z]*\.exe	alternative	org.linux_hardware.hw-probe	CrystalDiskInfo	hw-probe	Alternative to CrystalDiskInfo	https://crystalmark.info/en/software/crystaldiskinfo/
+CrystalDiskMark[0-9_]+[A-Za-z]*\.exe	alternative	io.github.jonmagon.kdiskmark	CrystalDiskMark	KDiskMark	Alternative to CrystalDiskMark	https://crystalmark.info/en/software/crystaldiskmark/
+spsetup[0-9]+\.exe	alternative	net.nokyan.Resources	Speccy	Resources	Alternative to Speccy	https://www.ccleaner.com/speccy
+hwmonitor_[0-9.]+\.exe	alternative	net.nokyan.Resources	HWMonitor	Resources	Alternative to HWMonitor	https://www.cpuid.com/softwares/hwmonitor.html
+GPU-Z\.[0-9.]+\.exe	alternative	net.nokyan.Resources	GPU-Z	Resources	Alternative to GPU-Z	https://www.techpowerup.com/gpuz/
+aida64_(extreme|engineer|business)_[0-9.]+\.exe	alternative	net.nokyan.Resources	AIDA64	Resources	Alternative to AIDA64	https://www.aida64.com/
+TreeSize[^.]*\.exe	alternative	org.gnome.baobab	TreeSize Free	Baobab	Alternative to TreeSize	https://www.jam-software.com/treesize_free
+SpaceSniffer[^.]*\.zip	alternative	org.gnome.baobab	SpaceSniffer	Baobab	Alternative to SpaceSniffer	http://www.uderzo.it/main_products/space_sniffer/
+BANDIZIP-SETUP[^.]*\.exe	alternative	io.github.peazip.PeaZip	Bandizip	PeaZip	Alternative to Bandizip	https://www.bandisoft.com/bandizip/
+ultrasearch_[0-9.]+\.exe	alternative	io.github.cboxdoerfer.FSearch	UltraSearch	FSearch	Alternative to UltraSearch	https://www.jam-software.com/ultrasearch_free
+picpick_[0-9.]+\.exe	alternative	org.flameshot.Flameshot	PicPick	Flameshot	Alternative to PicPick	https://picpick.app/
+Lightshot-[0-9.]+\.exe	alternative	org.flameshot.Flameshot	Lightshot	Flameshot	Alternative to Lightshot	https://app.prntscr.com/
+ProcessExplorer\.zip	alternative	io.missioncenter.MissionCenter	Process Explorer	Mission Center	Alternative to Process Explorer	https://learn.microsoft.com/sysinternals/downloads/process-explorer
+procmon64?\.zip	alternative	io.missioncenter.MissionCenter	Process Monitor	Mission Center	Alternative to Process Monitor	https://learn.microsoft.com/sysinternals/downloads/procmon
+AutoHotkey_[0-9.]+_setup\.exe	skip		AutoHotkey	Not needed	Windows-only automation tool	https://www.autohotkey.com/
+QuickLook-[0-9.]+\.msix	skip		QuickLook	Not needed	Files preview in the file manager	https://github.com/QL-Win/QuickLook
+Nero[^.]*\.exe	alternative	org.gnome.Brasero	Nero Burning ROM	Brasero	Alternative to Nero	https://www.nero.com/
+ImgBurn.*\.exe	alternative	org.gnome.Brasero	ImgBurn	Brasero	Alternative to ImgBurn	https://www.imgburn.com/
+cdbxp_setup_[0-9.]+\.exe	alternative	org.gnome.Brasero	CDBurnerXP	Brasero	Alternative to CDBurnerXP	https://cdburnerxp.se/
+VMware-workstation-full-[0-9.]+\.exe	alternative	org.gnome.Boxes	VMware Workstation	GNOME Boxes	Alternative to VMware Workstation	https://www.vmware.com/products/workstation-pro.html
+tuxpaint-[0-9.]+-installer\.exe	native	org.tuxpaint.Tuxpaint	Tux Paint	Tux Paint	Available for Linux	https://www.tuxpaint.org/
+kturtle-[0-9.]+-[0-9]+-windows[^.]*\.exe	native	org.kde.kturtle	KTurtle	KTurtle	Available for Linux	https://apps.kde.org/kturtle/
+kalgebra-[0-9.]+-[0-9]+-windows[^.]*\.exe	native	org.kde.kalgebra	KAlgebra	KAlgebra	Available for Linux	https://apps.kde.org/kalgebra/
+marble-[0-9.]+-[0-9]+-windows[^.]*\.exe	native	org.kde.marble	Marble	Marble	Available for Linux	https://apps.kde.org/marble/
+kgeography-[0-9.]+-[0-9]+-windows[^.]*\.exe	native	org.kde.kgeography	KGeography	KGeography	Available for Linux	https://apps.kde.org/kgeography/
+klavaro-[0-9.]+-win-setup\.exe	native	net.sourceforge.Klavaro	Klavaro	Klavaro	Available for Linux	https://klavaro.sourceforge.io/
+tuxtype-[0-9.]+-win(32|64)-installer\.exe	native	com.tux4kids.tuxtype	Tux Typing	Tux Typing	Available for Linux	https://www.tux4kids.com/tuxtyping.html
+cartesduciel-[0-9.]+-setup\.exe	alternative	org.stellarium.Stellarium	Cartes du Ciel	Stellarium	Alternative to Cartes du Ciel	https://www.ap-i.net/skychart/
+KoduSetup\.msi	alternative	edu.mit.Scratch	Kodu Game Lab	Scratch	Alternative to Kodu	https://www.kodugamelab.com/
+sqlitebrowser-.*-win64\.msi	native	org.sqlitebrowser.sqlitebrowser	DB Browser for SQLite	DB Browser for SQLite	Available for Linux	https://sqlitebrowser.org/
+RedisInsight-v?[0-9.]+-win[^.]*\.exe	native	com.redis.RedisInsight	RedisInsight	RedisInsight	Available for Linux	https://redis.io/insight/
+Another-Redis-Desktop-Manager-win-[0-9.]+(-x64)?\.exe	alternative	com.redis.RedisInsight	Another Redis Desktop Manager	RedisInsight	Alternative to Another Redis Desktop Manager	https://github.com/qishibo/AnotherRedisDesktopManager
+Insomnia.*\.exe	native	rest.insomnia.Insomnia	Insomnia	Insomnia	Available for Linux	https://insomnia.rest/
+Fritzing\.[0-9.]+\.(exe|msi)	alternative	org.kicad.KiCad	Fritzing	KiCad	Alternative to Fritzing	https://fritzing.org/
+OpenSCAD-[0-9.]+-x86-64-Installer\.exe	native	org.openscad.OpenSCAD	OpenSCAD	OpenSCAD	Available for Linux	https://openscad.org/
+LibreCAD-(Installer-)?v?[0-9.]+(-win(32|64)-msvc)?\.exe	native	org.librecad.librecad	LibreCAD	LibreCAD	Available for Linux	https://librecad.org/
+SweetHome3D-[0-9.]+-windows-x64\.exe	native	com.sweethome3d.Sweethome3d	Sweet Home 3D	Sweet Home 3D	Available for Linux	https://www.sweethome3d.com/
+scribus-[0-9.]+-windows-x64\.exe	native	net.scribus.Scribus	Scribus	Scribus	Available for Linux	https://www.scribus.net/
+UnityHubSetup\.exe	native	com.unity.UnityHub	Unity Hub	Unity Hub	Available for Linux	https://unity.com/
+Zed(-[0-9.]+)?-(x86_64|aarch64)\.exe	native	dev.zed.Zed	Zed	Zed	Available for Linux	https://zed.dev/
+floorp-windows-x86_64\.installer\.exe	native	one.ablaze.floorp	Floorp	Floorp	Official Linux build on Flathub; same browser and profile import.	https://floorp.app/
+zen\.installer(-arm64)?\.exe	native	app.zen_browser.zen	Zen Browser	Zen Browser	Official Linux build on Flathub; same Firefox-based browser.	https://zen-browser.app/
+ungoogled-chromium_[0-9.]+-[0-9.]+_installer_x64\.exe	native	io.github.ungoogled_software.ungoogled_chromium	Ungoogled Chromium	Ungoogled Chromium	Chromium without Google services; packaged on Flathub.	https://ungoogled-software.github.io/
+rocketchat-[0-9.]+-win-x64\.exe	native	chat.rocket.RocketChat	Rocket.Chat	Rocket.Chat	Official Linux client on Flathub.	https://rocket.chat/
+jitsi-meet\.exe	native	org.jitsi.jitsi-meet	Jitsi Meet	Jitsi Meet	Official desktop client for Linux on Flathub.	https://jitsi.org/
+MailspringSetup\.exe	native	com.getmailspring.Mailspring	Mailspring	Mailspring	Official Linux client on Flathub.	https://getmailspring.com/
+session-desktop-win-x64-[0-9.]+\.exe	native	network.loki.Session	Session	Session	Private messenger; official Linux build on Flathub.	https://getsession.org/
+simplex-desktop-windows-x86_64\.msi	native	chat.simplex.simplex	SimpleX Chat	SimpleX	Official Linux build on Flathub; no user identifiers.	https://simplex.chat/
+Ferdium-win-AutoSetup-[0-9.]+(-x64)?\.exe	native	org.ferdium.Ferdium	Ferdium	Ferdium	Messenger hub; official Linux build on Flathub.	https://ferdium.org/
+Zulip-[0-9.]+-x64\.msi	native	org.zulip.Zulip	Zulip	Zulip	Official Linux client on Flathub.	https://zulip.com/
+lmms-[0-9.]+-win64\.exe	native	io.lmms.LMMS	LMMS	LMMS	Official Linux build on Flathub; same project files.	https://lmms.io/
+OpenShot-v[0-9.]+-x86_64\.exe	native	org.openshot.OpenShot	OpenShot	OpenShot	Official Linux build on Flathub; same interface.	https://www.openshot.org/
+LosslessCut-win-x64\.7z	native	no.mifi.losslesscut	LosslessCut	LosslessCut	Lossless video cutting; official Linux build on Flathub.	https://mifi.no/losslesscut/
+Hydrogen-[0-9.]+-win64\.exe	native	org.hydrogenmusic.Hydrogen	Hydrogen	Hydrogen	Drum machine; official Linux build on Flathub.	http://hydrogen-music.org/
+OnionShare-win64-[0-9.]+\.msi	native	org.onionshare.OnionShare	OnionShare	OnionShare	Share files and services over Tor; official Flathub build.	https://onionshare.org/
+LocalSend-[0-9.]+-windows-x86-64\.exe	native	org.localsend.localsend_app	LocalSend	LocalSend	Local file transfer over the LAN; official Flathub build.	https://localsend.org/
+BarrierSetup-[0-9.]+-release\.exe	native	com.github.debauchee.barrier	Barrier	Barrier	Share one keyboard and mouse across machines; Flathub build.	https://github.com/debauchee/barrier
+deskflow-[0-9.]+-win-x64\.msi	native	org.deskflow.deskflow	Deskflow	Deskflow	Active Barrier successor; official Linux build on Flathub.	https://deskflow.org/
+copyq-[0-9.]+-setup\.exe	native	com.github.hluk.copyq	CopyQ	CopyQ	Clipboard manager with history; official Flathub build.	https://hluk.github.io/CopyQ/
+windows_czkawka_gui_gtk_[0-9]+\.zip	native	com.github.qarmin.czkawka	Czkawka	Czkawka	Finds duplicates and large files; official Linux build.	https://github.com/qarmin/czkawka
+pdfarranger-[0-9.]+-windows-installer\.msi	native	com.github.jeromerobert.pdfarranger	PDF Arranger	PDF Arranger	Merge, split and reorder PDF pages; official Flathub build.	https://github.com/jeromerobert/pdfarranger
+Flameshot-[0-9.]+-win64\.msi	native	org.flameshot.Flameshot	Flameshot	Flameshot	Screenshot tool with annotation; official Flathub build.	https://flameshot.org/
+pencil2d-win64-v[0-9.]+\.zip	native	org.pencil2d.Pencil2D	Pencil2D	Pencil2D	2D hand-drawn animation; official Linux build on Flathub.	https://www.pencil2d.org/
+SynfigStudio-[0-9.]+-[0-9.]+-win64-[0-9a-f]+\.exe	native	org.synfig.SynfigStudio	Synfig Studio	Synfig Studio	2D vector animation; official Linux build on Flathub.	https://www.synfig.org/
+darktable-[0-9.]+-win64\.exe	native	org.darktable.Darktable	darktable	darktable	RAW workflow and catalog; official Flathub build.	https://www.darktable.org/
+notesnook_win_x64\.exe	native	com.notesnook.Notesnook	Notesnook	Notesnook	Encrypted note taking; official Flathub build.	https://notesnook.com/
+marktext-win-x64-[0-9.]+-setup\.exe	native	com.github.marktext.marktext	MarkText	MarkText	Markdown editor; official Flathub build.	https://www.marktext.cc/
+Logseq-win-x64-[0-9.]+-nsis\.exe	native	com.logseq.Logseq	Logseq	Logseq	Outliner and knowledge base; official Flathub build.	https://logseq.com/
+smplayer-[0-9.]+-x64-unsigned\.exe	alternative	org.videolan.VLC	SMPlayer	VLC	SMPlayer has no Flatpak; VLC covers playback with subtitles and hardware decoding.	https://www.smplayer.info/
+Zulip-Web-Setup-[0-9.]+\.exe	native	org.zulip.Zulip	Zulip (NSIS installer)	Zulip	NSIS variant of the same client; official Linux build on Flathub.	https://zulip.com/
+rocketchat-[0-9.]+-win-x64\.msi	native	chat.rocket.RocketChat	Rocket.Chat (MSI)	Rocket.Chat	MSI variant of the same client; official Linux build on Flathub.	https://rocket.chat/
+Flameshot-[0-9.]+-win64\.zip	native	org.flameshot.Flameshot	Flameshot (portable)	Flameshot	Portable variant; official Linux build on Flathub.	https://flameshot.org/
+RawTherapee_[0-9.]+_win64_arm64_release\.exe	native	com.rawtherapee.RawTherapee	RawTherapee (ARM64)	RawTherapee	ARM64 variant of the same app; official Linux build on Flathub.	https://www.rawtherapee.com/
+darktable-[0-9.]+-woa64\.exe	native	org.darktable.Darktable	darktable (ARM64)	darktable	Windows-on-ARM variant; official Linux build on Flathub.	https://www.darktable.org/
+SynfigStudio-[0-9.]+-[0-9.]+-win32-[0-9a-f]+\.exe	native	org.synfig.SynfigStudio	Synfig Studio (32-bit)	Synfig Studio	32-bit variant of the same app; official Linux build on Flathub.	https://www.synfig.org/
+LocalSend-[0-9.]+-windows-x86-64\.zip	native	org.localsend.localsend_app	LocalSend (portable)	LocalSend	Portable ZIP variant; official Linux build on Flathub.	https://localsend.org/
+mattermost-desktop-[0-9.]+-win-arm64\.msi	native	com.mattermost.Desktop	Mattermost (ARM64)	Mattermost	ARM64 variant; official Linux client on Flathub.	https://mattermost.com/download/
+Ferdium-win-AutoSetup-[0-9.]+-arm64\.exe	native	org.ferdium.Ferdium	Ferdium (ARM64)	Ferdium	ARM64 variant; official Linux build on Flathub.	https://ferdium.org/
+ungoogled-chromium_[0-9.]+-[0-9.]+_installer_arm64\.exe	native	io.github.ungoogled_software.ungoogled_chromium	Ungoogled Chromium (ARM64)	Ungoogled Chromium	ARM64 variant of the same browser; packaged on Flathub.	https://ungoogled-software.github.io/
+Apache-NetBeans-[0-9.]+-bin-windows-x64\.exe	native	org.apache.netbeans	Apache NetBeans	Apache NetBeans	Official Linux build of the same IDE.	https://netbeans.apache.org/front/main/download/
+thonny-[0-9.]+-x64\.exe	native	org.thonny.Thonny	Thonny	Thonny	Same Python IDE available for Linux.	https://thonny.org/
+bruno_[0-9.]+_x64_win\.exe	native	com.usebruno.Bruno	Bruno	Bruno	Offline API client with a Linux build on Flathub.	https://www.usebruno.com/downloads
+HTTPie-Setup-[0-9.]+\.exe	web	https://httpie.io/app	HTTPie	HTTPie Web	Official browser client; the desktop app has no Linux package.	https://httpie.io/desktop
+SoapUI-x64-[0-9.]+\.exe	alternative	com.usebruno.Bruno	SoapUI	Bruno	Bruno covers REST, GraphQL and SOAP testing.	https://www.soapui.org/downloads/soapui/
+navicat[0-9]+_premium_en_x64\.exe	alternative	io.dbeaver.DBeaverCommunity	Navicat Premium	DBeaver Community	DBeaver covers the common database administration tasks.	https://www.navicat.com/en/download/navicat-premium
+sqldeveloper-[0-9.]+-[0-9.]+-x64\.zip	alternative	io.dbeaver.DBeaverCommunity	Oracle SQL Developer	DBeaver Community	DBeaver supports Oracle among many other databases.	https://www.oracle.com/database/sqldeveloper/technologies/download/
+zeal-[0-9.]+-windows-x64\.msi	native	org.zealdocs.Zeal	Zeal	Zeal	Same offline documentation browser available for Linux.	https://zealdocs.org/
+meld-[0-9.]+\.exe	native	org.gnome.meld	Meld	Meld	Same visual diff and merge tool available for Linux.	https://meldmerge.org/
+DiffMerge_[0-9.]+\.stable_x64\.msi	alternative	org.gnome.meld	DiffMerge	Meld	Meld compares files and folders including three-way merges.	https://www.sourcegear.com/diffmerge/
+Windows\.Pulsar\.Setup\.[0-9.]+\.exe	native	dev.pulsar_edit.Pulsar	Pulsar	Pulsar	Community successor of Atom with a Linux build.	https://pulsar-edit.dev/
+Lapce-windows\.msi	alternative	dev.zed.Zed	Lapce	Zed	Zed is a fast native editor with comparable collaboration features.	https://lapce.dev/
+Jan_[0-9.]+_x64-setup\.exe	alternative	io.gpt4all.gpt4all	Jan	GPT4All	GPT4All runs local language models with a desktop interface.	https://jan.ai/
+Installer_QElectroTech-[0-9.]+_x86_64-win64\+git[0-9]+-[0-9]+\.exe	native	org.qelectrotech.QElectroTech	QElectroTech	QElectroTech	Same electrical diagram editor available for Linux.	https://qelectrotech.org/download.html
+solvespace_x64\.exe	alternative	org.openscad.OpenSCAD	SolveSpace	OpenSCAD	OpenSCAD is the closest scriptable parametric CAD alternative.	https://solvespace.com/download.pl
+Texmaker_[0-9.]+_Win_x64\.msi	alternative	org.kde.kile	Texmaker	Kile	Kile is the KDE LaTeX editor with a comparable feature set.	https://www.xm1math.net/texmaker/download.html
+gnucash-[0-9.]+\.setup\.exe	native	org.gnucash.GnuCash	GnuCash	GnuCash	Same accounting application available for Linux.	https://www.gnucash.org/download.phtml
+okular-release_[0-9.]+-[0-9]+-windows-cl-msvc[0-9]+-x86_64-sideload\.appx	native	org.kde.okular	Okular	Okular	Same document viewer available as a Flatpak.	https://okular.kde.org/
+Cyberduck-Installer-[0-9.]+\.exe	alternative	org.filezillaproject.Filezilla	Cyberduck	FileZilla	FileZilla covers FTP, FTPS and SFTP with a Linux build.	https://cyberduck.io/download/
+nmap-[0-9.]+-setup\.exe	native	org.nmap.Zenmap	Zenmap	Zenmap	The Nmap installer bundles the Zenmap GUI, which is available for Linux.	https://nmap.org/download.html
+Fing-[0-9.]+\.exe	alternative	org.angryip.ipscan	Fing	Angry IP Scanner	Angry IP Scanner discovers hosts and open ports on the local network.	https://www.fing.com/products/fing-desktop/
+mitmproxy-[0-9.]+-windows-x64-installer\.exe	native	org.mitmproxy.mitmproxy	mitmproxy	mitmproxy	Same intercepting proxy available for Linux.	https://mitmproxy.org/
+charles-proxy-[0-9.]+-win-x86_64\.appx	alternative	org.mitmproxy.mitmproxy	Charles Proxy	mitmproxy	mitmproxy offers request interception, replay and scripting.	https://www.charlesproxy.com/download/
+ZAP_[0-9_]+_windows\.exe	native	org.zaproxy.ZAP	OWASP ZAP	ZAP	Same web security scanner available for Linux.	https://www.zaproxy.org/download/
+Nessus-[0-9.]+-x64\.msi	skip		Nessus	Not needed	Server-side vulnerability scanner; run it in a container instead of installing a desktop client.	https://www.tenable.com/downloads/nessus
+gpg4win-[0-9.]+(-beta[0-9]+)?\.exe	alternative	org.kde.kleopatra	Gpg4win	Kleopatra	Kleopatra is part of Gpg4win and is available as a Flatpak.	https://www.gpg4win.org/download.html
+ghidra_[0-9.]+_PUBLIC_[0-9]+\.zip	native	org.ghidra_sre.Ghidra	Ghidra	Ghidra	Same reverse-engineering suite available for Linux.	https://ghidra-sre.org/
+binaryninja_free_win64\.exe	alternative	org.ghidra_sre.Ghidra	Binary Ninja	Ghidra	Ghidra is the free reverse-engineering alternative.	https://binary.ninja/
+010EditorWin(32|64)Installer[0-9.]+\.exe	alternative	org.gnome.GHex	010 Editor	GHex	GHex is the GNOME hex editor for binary files.	https://www.sweetscape.com/010editor/
+depends(32|64)?\.exe	skip		Dependency Walker	Not needed	Dependency inspection is covered by ldd and lddtree from the base system.	http://www.dependencywalker.com/
+CheatEngine[0-9]+\.exe	skip		Cheat Engine	Not needed	Memory scanning is available through scanmem and GameConqueror from the repositories.	https://www.cheatengine.org/
+Autoruns(64)?\.exe	skip		Autoruns	Not needed	Startup entries are managed by systemd and the desktop session settings.	https://learn.microsoft.com/sysinternals/downloads/autoruns
+radare2\.exe	skip		radare2	Not needed	Command-line reverse-engineering toolkit; install radare2 from the repositories.	https://rada.re/n/
+x(32|64)dbg\.exe	skip		x64dbg	Not needed	Windows debugger; use gdb and rr from the base system for native debugging.	https://x64dbg.com/
+LTspice64\.msi	skip		LTspice	Not needed	No native Linux build; ngspice from the repositories covers analog circuit simulation.	https://www.analog.com/en/resources/design-tools-and-calculators/ltspice-simulator.html
+AcroRdrDC(x64)?[0-9]+_MUI\.exe	finn	viewer	Adobe Acrobat Reader	Viewer	PDFs are opened by the built-in viewer; Acrobat Reader itself is not available for Linux.	https://community.chocolatey.org/packages/adobereader
+OfficeSetup\.exe	alternative	org.onlyoffice.desktopeditors	Microsoft 365	ONLYOFFICE Desktop Editors	ONLYOFFICE opens and edits Word, Excel and PowerPoint files on Linux.	https://flathub.org/apps/org.onlyoffice.desktopeditors
+FoxitPDFReader[0-9]+_L10N_Setup_Prom_(x64|x86)\.exe	alternative	org.kde.okular	Foxit PDF Reader	Okular	Okular opens PDFs, fills in forms and allows annotations.	https://www.foxit.com/pdf-reader/
+SumatraPDF-[0-9.]+(-(64|arm64))?-install\.exe	finn	viewer	SumatraPDF	Viewer	The built-in viewer opens PDFs without extra installation.	https://www.sumatrapdfreader.org/download-free-pdf-viewer
+WPSOffice_[0-9.]+\.exe	native	com.wps.Office	WPS Office	WPS Office	Official WPS build for Linux on Flathub (proprietary).	https://www.wps.com/download/
+Apache_OpenOffice_[0-9.]+_Win_x86_install_[A-Za-z-]+\.exe	alternative	org.libreoffice.LibreOffice	Apache OpenOffice	LibreOffice	OpenOffice is barely maintained anymore; LibreOffice is the active successor.	https://archive.apache.org/dist/openoffice/4.1.17/binaries/
+Notion Setup [0-9.]+\.exe	web	https://www.notion.com	Notion	Notion	Notion runs entirely in the browser; the desktop app is just a shell.	https://www.notion.com/desktop
+Obsidian-[0-9.]+\.exe	native	md.obsidian.Obsidian	Obsidian	Obsidian	Official Linux build on Flathub.	https://obsidian.md/download
+Evernote-latest\.exe	web	https://www.evernote.com	Evernote	Evernote	Evernote has no Linux client; the web app covers notes and search.	https://evernote.com/download
+Joplin-Setup-[0-9.]+\.exe	native	net.cozic.joplin_desktop	Joplin	Joplin	Official Linux build on Flathub; notes are stored locally or in Nextcloud/Dropbox.	https://joplinapp.org/download/
+pdf24-creator-[0-9.]+(-x(64|86))?\.(msi|exe)	alternative	com.github.jeromerobert.pdfarranger	PDF24 Creator	PDF Arranger	PDF Arranger merges, splits and sorts; conversion and OCR are missing.	https://community.chocolatey.org/packages/pdf24
+CuteWriter(32)?\.exe	skip		CutePDF Writer	Not needed	Virtual PDF printer: on Linux the print pipeline creates PDFs; FinnOS print management is still planned, until then use PDF export from LibreOffice.	https://www.cutepdf.com/products/cutepdf/writer.asp
+gs[0-9]+w(32|64)\.exe	skip		Ghostscript	Not needed	Pure command line: on Linux install as the ghostscript package (pacman), no desktop replacement needed.	https://github.com/ArtifexSoftware/ghostpdl-downloads/releases
+Trello-Setup-[0-9.]+\.exe	web	https://trello.com	Trello	Trello	The Windows app comes from the Microsoft Store; Trello runs in the browser without installation, also as a PWA.	https://trello.com/download
+AsanaSetup\.exe	web	https://app.asana.com	Asana	Asana	Asana runs in the browser; there is no Linux desktop app.	https://asana.com/download
+Todoist-win32-[0-9.]+(-x64|-arm64)?\.exe	native	com.todoist.Todoist	Todoist	Todoist	Official Flatpak from Doist.	https://todoist.com/downloads
+DesktopEditors_(x64|x86|arm64)(_xp)?\.exe	native	org.onlyoffice.desktopeditors	ONLYOFFICE Desktop Editors	ONLYOFFICE Desktop Editors	Official Linux build on Flathub; opens DOCX/XLSX/PPTX without conversion.	https://www.onlyoffice.com/download-desktop.aspx
+vlc-[0-9.]+-win(32|64)\.exe	native	org.videolan.VLC	VLC media player	VLC	Same app; plays all codecs, DVDs, audio CDs and network streams without extra packages.	https://www.videolan.org/vlc/download-windows.html
+MPC-HC\.[0-9.]+\.(x64|x86)\.exe	alternative	io.mpv.Mpv	MPC-HC	mpv	The actively maintained MPC-HC fork is Windows-only; mpv is the lean Linux player with hardware decoding and keyboard control.	https://github.com/clsid2/mpc-hc/releases
+SpotifySetup\.exe	native	com.spotify.Client	Spotify	Spotify	Official Linux client from Spotify; the Flatpak is the community packaging of the same client.	https://www.spotify.com/download/windows/
+iTunes(64)?Setup\.exe	web	https://music.apple.com	iTunes	Apple Music (Web)	iTunes for Windows is discontinued; Apple Music and the iTunes Store run in the browser, Strawberry handles local music.	https://www.apple.com/itunes/download/win64
+foobar2000(-x64)?_v[0-9.]+\.exe	alternative	org.strawberrymusicplayer.strawberry	foobar2000	Strawberry	Slim, highly configurable player with ReplayGain, tags, Last.fm and playlist management; comes closest to foobar2000.	https://www.foobar2000.org/download
+MusicBeeSetup_[0-9_]+\.exe	alternative	org.strawberrymusicplayer.strawberry	MusicBee	Strawberry	MusicBee is only available for Windows (lately also as MSIX in the Store); Strawberry covers collection, tags, podcasts and sync.	https://getmusicbee.com/downloads/
+HandBrake-[0-9.]+-(x86_64|arm64)-Win_GUI\.exe	native	fr.handbrake.ghb	HandBrake	HandBrake	Same app with identical presets and encoders (x264, x265, SVT-AV1).	https://handbrake.fr/downloads.php
+OBS-Studio-[0-9.]+-Windows-x64-Installer\.exe	native	com.obsproject.Studio	OBS Studio	OBS Studio	Same app including scenes, sources, scene switching and plugins.	https://obsproject.com/download
+kodi-[0-9.]+-[A-Za-z]+-x64\.exe	native	tv.kodi.Kodi	Kodi	Kodi	Same app; media center with add-ons, live TV and remote-control profiles.	https://kodi.tv/download/windows/
+Plex-[0-9.]+-[0-9a-f]+-(x86_64|x64)\.exe	native	tv.plex.PlexDesktop	Plex	Plex	Official Plex client for Linux; requires a Plex account and your own server.	https://www.plex.tv/media-server-downloads/
+JellyfinMediaPlayer-[0-9.]+-windows-x64\.exe	native	org.jellyfin.JellyfinDesktop	Jellyfin	Jellyfin Desktop	Official Jellyfin client (Qt/libmpv); connects to your own server without forced transcoding.	https://jellyfin.org/downloads/
+audacity-win-[0-9.]+-(x86_64|64bit)\.(msi|exe)	native	org.audacityteam.Audacity	Audacity	Audacity	Same app; recording, editing and all effects identical.	https://www.audacityteam.org/download/windows/
+aimp_[0-9.]+_w(32|64)\.exe	alternative	com.ylsoftware.qmmp.Qmmp	AIMP	Qmmp	AIMP is Windows-only; Qmmp is a slim, Winamp-like player with skin and equalizer support.	https://www.aimp.ru/?do=download&os=windows
+Winamp[0-9.]+_[0-9]+_final_full_en-us\.exe	alternative	org.atheme.audacious	Winamp	Audacious	Winamp is discontinued; Audacious takes over the operating concept, skins (Winamp Classic skin) and plugins.	https://www.winamp.com/download
+MediaMonkey-[0-9]+_Setup\.exe	alternative	org.strawberrymusicplayer.strawberry	MediaMonkey	Strawberry	MediaMonkey is Windows-only; Strawberry covers collection management, tags, device sync and podcasts.	https://www.mediamonkey.com/download
+shotcut-win64-[0-9.]+\.exe	native	org.shotcut.Shotcut	Shotcut	Shotcut	Same app; same interface, filters and MLT engine.	https://shotcut.org/download/
+kdenlive-[0-9.]+(_standalone)?\.exe	native	org.kde.kdenlive	Kdenlive	Kdenlive	Same app; MLT-based video editing with the same effects and project formats.	https://kdenlive.org/en/download/
+Streamlabs[ +]Desktop[ +]Setup[ +]?[0-9.]+\.exe	alternative	com.obsproject.Studio	Streamlabs Desktop	OBS Studio	Streamlabs is built on OBS; OBS Studio offers the same recording and streaming features without a subscription and cloud lock-in.	https://streamlabs.com/desktop
+reaper[0-9]+(_x64)?-install\.exe	native	fm.reaper.Reaper	Reaper	REAPER	Official Linux build; the license is cross-platform, projects and plugins keep working.	https://www.reaper.fm/download.php
+ableton_live_(trial|intro|standard|suite)_[0-9.]+_64\.zip	alternative	com.bitwig.BitwigStudio	Ableton Live	Bitwig Studio	No Linux build of Ableton; Bitwig is the closest relative (clip launcher, modulation, similar workflow).	https://www.ableton.com/en/live/
+flstudio_win64_[0-9.]+\.exe	alternative	io.lmms.LMMS	FL Studio	LMMS	No Linux build (only via Wine); LMMS is the free FL-style step sequencer with a comparable channel rack.	https://www.image-line.com/fl-studio/download/
+Cubase_[0-9.]+_Installer_win64\.zip	alternative	com.bitwig.BitwigStudio	Cubase	Bitwig Studio	No Linux build; Bitwig covers recording, editing, mixing and automation.	https://www.steinberg.net/cubase/
+Studio One [0-9]+ Installer\.exe	alternative	org.ardour.Ardour	Studio One	Ardour	No Linux build, download only with a MyPreSonus account; Ardour is the free DAW for recording and mixing.	https://www.presonus.com/pages/downloads
+PotPlayerSetup(64|ARM64)?\.exe	alternative	io.mpv.Mpv	PotPlayer	mpv	PotPlayer is Windows-only; mpv plays the same formats with hardware decoding and fine keyboard control.	https://potplayer.daum.net/
+(MusicBrainz-Picard|picard-setup)-[0-9.]+\.exe	native	org.musicbrainz.Picard	MusicBrainz Picard	MusicBrainz Picard	Same app; tagging via AcoustID fingerprints and MusicBrainz database.	https://picard.musicbrainz.org/downloads/
+gimp-[0-9.]+-setup(-[0-9]+)?\.exe	native	org.gimp.GIMP	GIMP	GIMP	Same app as a Flatpak; GIMP 3 with a redesigned interface and non-destructive filters.	https://www.gimp.org/downloads/
+Adobe[ _]Photoshop[ _](20[0-9]{2}[ _]v?)?[0-9.]+\.exe	alternative	org.gimp.GIMP	Adobe Photoshop	GIMP	Adobe is only available via Creative Cloud; GIMP covers layers, masks and retouching, Krita for painting.	https://www.adobe.com/products/photoshop.html
+paint\.net\.[0-9.]+(\.(install|portable|winmsi)\.(x64|arm64|anycpu))?\.(zip|exe)	alternative	com.github.PintaProject.Pinta	Paint.NET	Pinta	Pinta is the closest relative (layers, drawing tools); more features in GIMP or Krita.	https://www.getpaint.net/download.html
+krita-x64-[0-9.]+-setup\.exe	native	org.kde.krita	Krita	Krita	Same app as a Flatpak; painting, illustration and 2D animation.	https://krita.org/en/download/
+inkscape-[0-9.]+_[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9a-f]+-x64\.signed\.(exe|msi)	native	org.inkscape.Inkscape	Inkscape	Inkscape	Same app as a Flatpak; SVG editor for vector graphics.	https://inkscape.org/release/
+blender-[0-9.]+-windows-(x64|arm64)\.(msi|zip)	native	org.blender.Blender	Blender	Blender	Same app as a Flatpak; 3D, compositing and video editing.	https://download.blender.org/release/
+DaVinci_Resolve_[0-9.]+_Windows\.zip	web	https://www.blackmagicdesign.com/support/family/davinci-resolve-and-fusion	DaVinci Resolve	DaVinci Resolve (Linux download)	Blackmagic offers an official Linux build as a direct download; there is no Flathub package. This button opens the download page.	https://www.blackmagicdesign.com/support/family/davinci-resolve-and-fusion
+Adobe[ _]Premiere[ _]Pro[ _](20[0-9]{2}[ _]v?)?[0-9.]+\.exe	alternative	org.kde.kdenlive	Adobe Premiere Pro	Kdenlive	Adobe is only available via Creative Cloud; Kdenlive is the closest free NLE with multitrack and effects.	https://www.adobe.com/products/premiere.html
+(Affinity[ _]x64|affinity-photo-[0-9.]+)\.exe	alternative	org.gimp.GIMP	Affinity Photo	GIMP	Affinity 3 (Canva) combines Photo, Designer and Publisher; on Linux GIMP handles raster editing and Inkscape vectors.	https://affinity.serif.com/en-us/photo/
+Canva[ _]Setup[ _][0-9.]+\.exe	web	https://www.canva.com	Canva	Canva	Canva runs entirely in the browser; the desktop app is only available for Windows and macOS.	https://www.canva.com/download/windows/
+Adobe[ _]Lightroom[ _](Classic[ _])?(20[0-9]{2}[ _]v?)?[0-9.]+\.exe	alternative	org.darktable.Darktable	Adobe Lightroom	darktable	darktable offers RAW development and catalog; Adobe is only available via Creative Cloud.	https://www.adobe.com/products/photoshop-lightroom.html
+Adobe[ _]Illustrator[ _](20[0-9]{2}[ _]v?)?[0-9.]+\.exe	alternative	org.inkscape.Inkscape	Adobe Illustrator	Inkscape	Inkscape covers vector drawing and SVG; Adobe is only available via Creative Cloud.	https://www.adobe.com/products/illustrator.html
+Adobe[ _]After[ _]Effects[ _](20[0-9]{2}[ _]v?)?[0-9.]+\.exe	alternative	fr.natron.Natron	Adobe After Effects	Natron	Natron is a node compositor with keying and tracking; for motion graphics additionally Blender.	https://www.adobe.com/products/aftereffects.html
+Adobe[ _]InDesign[ _](20[0-9]{2}[ _]v?)?[0-9.]+\.exe	alternative	net.scribus.Scribus	Adobe InDesign	Scribus	Scribus is the free DTP program for typesetting and PDF/X output.	https://www.adobe.com/products/indesign.html
+iview[0-9]+(_x64)?_setup\.exe	finn	viewer	IrfanView	Viewer	The FinnOS Viewer opens images, PDF and SVG; for batch conversion use XnView MP.	https://www.irfanview.com/64bit.htm
+XnView-win-(full|minimal|standard)\.exe	alternative	com.xnview.XnViewMP	XnView	XnView MP	XnView MP is the successor from the same vendor (browser, batch conversion, metadata).	https://www.xnview.com/en/xnview/
+XnView[ _]?MP(-[0-9.]+)?-win-x64\.exe	native	com.xnview.XnViewMP	XnView MP	XnView MP	XnView MP itself is available as a Flatpak; also covers batch conversion and metadata.	https://www.xnview.com/en/xnviewmp/
+FSViewerSetup[0-9]+\.exe	finn	viewer	FastStone Image Viewer	Viewer	Image viewing is handled by the FinnOS Viewer; XnView MP offers batch renaming and conversion.	https://www.faststone.org/FSViewerDetail.htm
+Greenshot-INSTALLER-[0-9.]+-RELEASE(-[0-9a-f]+)?\.exe	finn	capture	Greenshot	Capture	FinnOS Capture takes screenshots with region selection; Flameshot additionally offers annotation.	https://getgreenshot.org/downloads/
+ShareX-[0-9.]+-setup(-x64)?\.exe	alternative	org.flameshot.Flameshot	ShareX	Flameshot	Flameshot covers screenshot, annotation and upload; ShareX's workflow automation is missing.	https://getsharex.com/downloads
+Bambu_Studio(_win)?[-_]v?[0-9.]+(-[0-9]+)?\.exe	native	com.bambulab.BambuStudio	Bambu Studio	Bambu Studio	Same app as a Flatpak; slicer for Bambu Lab printers.	https://wiki.bambulab.com/en/software/bambu-studio/
+UltiMaker-Cura-[0-9.]+-win64-X64\.exe	native	com.ultimaker.cura	UltiMaker Cura	UltiMaker Cura	Same app as a Flatpak; slicer with a large printer profile library.	https://ultimaker.com/software/ultimaker-cura/
+PrusaSlicer-[0-9.]+(-setup|-win64-[0-9]+)\.exe	native	com.prusa3d.PrusaSlicer	PrusaSlicer	PrusaSlicer	Same app as a Flatpak.	https://www.prusa3d.com/page/prusaslicer_424/
+ACD_[0-9]+_[a-z]+_[a-z]+_win_db_[0-9]+_[0-9]+\.7z	alternative	org.freecad.FreeCAD	AutoCAD	FreeCAD	FreeCAD for 3D and parametric drafting; LibreCAD (org.librecad.librecad) for pure 2D drawings. AutoCAD itself is Windows/macOS only.	https://www.autodesk.com/products/autocad/
+Fusion[ _]Client[ _]Downloader\.exe	alternative	org.freecad.FreeCAD	Fusion 360	FreeCAD	FreeCAD covers parametric modeling, drawings and CAM.	https://www.autodesk.com/products/fusion-360/
+SketchUp(Pro)?-[0-9]+(-[0-9]+){3}\.exe	alternative	org.freecad.FreeCAD	SketchUp	FreeCAD	FreeCAD for 3D modeling; for interior planning Sweet Home 3D (com.sweethome3d.Sweethome3d).	https://www.sketchup.com/en/download/all
+Figma(-[0-9.]+|Setup)\.exe	web	https://www.figma.com	Figma	Figma	Figma runs in the browser; the desktop app is only available for Windows and macOS.	https://www.figma.com/downloads/
+Miro(-setup)?\.exe	web	https://miro.com	Miro	Miro	Miro is a web app; the desktop client is only available for Windows and macOS.	https://miro.com/
+camtasia(studio)?(-[0-9.]+)?\.(exe|msi)	alternative	org.kde.kdenlive	Camtasia	Kdenlive	Record with OBS Studio, edit with Kdenlive; Camtasia itself has no Linux build.	https://www.techsmith.com/download/camtasia/
+snagit(-[0-9.]+)?\.(exe|msi)	alternative	org.flameshot.Flameshot	Snagit	Flameshot	Flameshot handles screenshot and annotation; FinnOS Capture is already built in.	https://www.techsmith.com/download/snagit/
+OrcaSlicer_Windows_Installer_V[0-9.]+_(x64|arm64)\.exe	native	com.orcaslicer.OrcaSlicer	OrcaSlicer	OrcaSlicer	Same app as a Flatpak; fork of Bambu Studio and PrusaSlicer.	https://github.com/OrcaSlicer/OrcaSlicer/releases
+ScreenToGif\.[0-9.]+(\.Package\.(x64|x86|arm64))?\.(msix|msi|exe)	alternative	com.uploadedlobster.peek	ScreenToGif	Peek	Peek records short screen videos as GIF or MP4.	https://www.screentogif.com/
+ImageGlass_[0-9.]+(-beta)?_win-x64\.(msix|exe)	alternative	org.gnome.Loupe	ImageGlass	Loupe	Loupe is the slim GNOME image viewer; the FinnOS Viewer also opens images.	https://imageglass.org/
+Autodesk_Maya_[0-9_A-Za-z]*Windows_64bit_dlm(_[0-9]+_[0-9]+)?\.sfx\.exe	alternative	org.blender.Blender	Autodesk Maya	Blender	Blender covers modeling, rigging and animation.	https://www.autodesk.com/products/maya/
+Autodesk_3ds_Max_[0-9]+_[A-Z]+_Win_64bit_db_[0-9]+_[0-9]+\.7z	alternative	org.blender.Blender	Autodesk 3ds Max	Blender	Blender as a free 3D suite.	https://www.autodesk.com/products/3ds-max/
+Inventor(_Professional)?_[0-9]+_[A-Za-z]+_Win_64bit_db_[0-9]+_[0-9]+\.7z	alternative	org.freecad.FreeCAD	Autodesk Inventor	FreeCAD	FreeCAD for parametric parts and assemblies.	https://www.autodesk.com/products/inventor/
+CapCut_[0-9_]+_capcutpc[^.]*\.exe	alternative	org.kde.kdenlive	CapCut	Kdenlive	Kdenlive or Shotcut as free editing programs.	https://www.capcut.com/
+lightworks_[0-9.]+_r[0-9]+_64bit_setup\.exe	alternative	org.kde.kdenlive	Lightworks	Kdenlive	Kdenlive as a free NLE with a comparable feature set.	https://lwks.com/
+XnConvert-[0-9.]+-win-x64\.exe	alternative	com.xnview.XnViewMP	XnConvert	XnView MP	XnView MP includes batch conversion and renaming.	https://www.xnview.com/en/xnconvert/
+CDGS[0-9]+\.exe	alternative	org.inkscape.Inkscape	CorelDRAW	Inkscape	Inkscape covers vector drawing and SVG; for print prepress additionally Scribus.	https://www.coreldraw.com/en/product/coreldraw/
+PSP[0-9]+Installer\.exe	alternative	org.gimp.GIMP	PaintShop Pro	GIMP	GIMP for raster editing, Krita for painting.	https://www.paintshoppro.com/en/products/paintshop-pro/
+acdsee-photo-studio-[a-z]+-[0-9]+(-[0-9]+)*-win-en\.exe	alternative	org.kde.digikam	ACDSee Photo Studio	digiKam	digiKam manages photo archives with tags, ratings and RAW development.	https://www.acdsee.com/en/products/photo-studio-home/
+SteamSetup\.exe	native	com.valvesoftware.Steam	Steam	Steam	Steam for Linux; Steam Play/Proton launches Windows games directly.	https://store.steampowered.com/about/
+Epic(Installer|GamesLauncherInstaller)-[0-9.]+(-[0-9]+)?\.msi	alternative	com.heroicgameslauncher.hgl	Epic Games Launcher	Heroic Games Launcher	Heroic installs and launches Epic games (Legendary); the Epic client itself has no Linux build.	https://store.epicgames.com/en-US/download
+(setup_galaxy_|GOGGalaxyInstaller_)[0-9.]+\.exe	alternative	com.heroicgameslauncher.hgl	GOG Galaxy	Heroic Games Launcher	Heroic supports GOG (gogdl) including installation; Galaxy does not run natively, older offline installers are named GOGGalaxyInstaller_<version>.exe.	https://www.gog.com/galaxy
+EAappInstaller(-[0-9.-]+)?\.exe	alternative	net.lutris.Lutris	EA app	Lutris	Lutris installs the EA app in Wine; games run via Proton/Wine.	https://www.ea.com/ea-app
+UbisoftConnectInstaller\.exe	alternative	net.lutris.Lutris	Ubisoft Connect	Lutris	Lutris script installs Ubisoft Connect in Wine; Ubisoft games run via Proton/Wine.	https://www.ubisoft.com/ubisoft-connect
+Battle\.net-Setup\.exe	alternative	net.lutris.Lutris	Battle.net	Lutris	Lutris installs Battle.net in Wine; Overwatch, Diablo and WoW run via Proton/Wine.	https://www.blizzard.com/download
+MinecraftInstaller\.msi	native	com.mojang.Minecraft	Minecraft Launcher	Minecraft Launcher	Official launcher as a Flatpak; Prism Launcher (org.prismlauncher.PrismLauncher) is an alternative for modpacks.	https://www.minecraft.net/download
+RobloxPlayerInstaller\.exe	alternative	org.vinegarhq.Sober	Roblox	Sober	Sober runs the Android Roblox client on Linux; Roblox has no native Linux client.	https://www.roblox.com/download
+RobloxStudioInstaller\.exe	alternative	org.vinegarhq.Vinegar	Roblox Studio	Vinegar	Vinegar is a Wine-based bootstrapper for running Roblox Studio on Linux.	https://create.roblox.com/
+parsec-windows\.exe	native	com.parsecgaming.parsec	Parsec	Parsec	Official Linux client from Parsec (Flathub, proprietary); for game streaming to Windows hosts.	https://parsec.app/downloads
+(VSCodeUserSetup|VSCodeSetup)-(x64|arm64)-[0-9.]+\.exe	native	com.visualstudio.code	Visual Studio Code	Visual Studio Code	Official Microsoft build; VSCodium is the telemetry-free variant.	https://github.com/microsoft/winget-pkgs/tree/master/manifests/m/Microsoft/VisualStudioCode
+vs_(Community|Professional|Enterprise)\.exe	alternative	com.visualstudio.code	Microsoft Visual Studio	Visual Studio Code	The full Visual Studio IDE is only available for Windows; for C#/.NET use VS Code with C# Dev Kit or JetBrains Rider.	https://github.com/microsoft/winget-pkgs/tree/master/manifests/m/Microsoft/VisualStudio/2022/Community
+Git-[0-9.]+-(64-bit|arm64)\.exe	skip		Git	Not needed	git is included in the FinnOS base system, the Windows installer is not needed. GUI if needed: Gittyup or GitKraken.	https://github.com/microsoft/winget-pkgs/tree/master/manifests/g/Git/Git
+npp\.[0-9.]+\.Installer(\.x64|\.arm64)?\.exe	alternative	com.github.dail8859.NotepadNext	Notepad++	Notepad Next	Notepad Next is an open-source Notepad++ clone with the same handling; alternatives: Kate, GNOME Text Editor.	https://github.com/microsoft/winget-pkgs/tree/master/manifests/n/Notepad++/Notepad++
+putty-(64bit-)?[0-9.]+-installer\.msi	native	uk.org.greenend.chiark.sgtatham.putty	PuTTY	PuTTY	PuTTY itself is available on Flathub (build by Simon Tatham).	https://github.com/microsoft/winget-pkgs/tree/master/manifests/p/PuTTY/PuTTY
+WinSCP-[0-9.]+-Setup\.exe	alternative	org.filezillaproject.Filezilla	WinSCP	FileZilla	FileZilla covers SFTP/FTP incl. directory synchronization; WinSCP is only available for Windows.	https://github.com/microsoft/winget-pkgs/tree/master/manifests/w/WinSCP/WinSCP
+Docker Desktop Installer\.exe	alternative	io.podman_desktop.PodmanDesktop	Docker Desktop	Podman Desktop	Docker Desktop is commercial and not on Flathub; Podman Desktop offers the same container GUI, the Docker CLI runs in the terminal.	https://github.com/microsoft/winget-pkgs/tree/master/manifests/d/Docker/DockerDesktop
+Postman[- ]?(\(x64\)|win64-Setup(-x64)?)\.exe	native	com.getpostman.Postman	Postman	Postman	Official Postman build on Flathub.	https://www.postman.com/downloads/
+ideaIC-[0-9.]+\.exe	native	com.jetbrains.IntelliJ-IDEA-Community	IntelliJ IDEA	IntelliJ IDEA Community	JetBrains ships Linux builds. This pattern covers the Community installer; Ultimate is available as com.jetbrains.IntelliJ-IDEA-Ultimate.	https://www.jetbrains.com/idea/download/
+pycharm(-community|-professional)?-[0-9.]+\.exe	native	com.jetbrains.PyCharm-Community	PyCharm	PyCharm Community	PyCharm Community is on Flathub; Professional as com.jetbrains.PyCharm-Professional.	https://www.jetbrains.com/pycharm/download/
+android-studio-[A-Za-z0-9.]+-windows\.exe	native	com.google.AndroidStudio	Android Studio	Android Studio	Google provides Android Studio officially for Linux, available on Flathub.	https://github.com/microsoft/winget-pkgs/tree/master/manifests/g/Google/AndroidStudio
+node-v[0-9.]+-(x64|arm64)\.msi	skip		Node.js	Not needed	Runtime, not a desktop program: install via nvm/fnm or the nodejs package; the Windows MSI is not needed.	https://github.com/microsoft/winget-pkgs/tree/master/manifests/o/OpenJS/NodeJS
+python-[0-9.]+-(amd64|arm64)\.exe	skip		Python	Not needed	Python 3 is part of FinnOS; additional versions via pyenv/uv instead of the Windows installer.	https://www.python.org/downloads/windows/
+R-[0-9.]+-win\.exe	skip		R	Not needed	R comes from the package manager (R-core); the Windows installer is not needed.	https://github.com/microsoft/winget-pkgs/tree/master/manifests/r/RProject/R
+GitHubDesktopSetup(-x64|-arm64)?\.(exe|msi)	alternative	io.github.shiftey.Desktop	GitHub Desktop	GitHub Desktop (Linux-Port)	Unofficial but maintained Linux port on Flathub; officially GitHub only supports Windows and macOS.	https://github.com/microsoft/winget-pkgs/tree/master/manifests/g/GitHub/GitHubDesktop
+SourceTreeSetup-[0-9.]+\.exe	alternative	com.axosoft.GitKraken	Sourcetree	GitKraken	Atlassian discontinued Sourcetree for Linux; GitKraken is the closest full-featured Git GUI client (freemium).	https://github.com/microsoft/winget-pkgs/tree/master/manifests/a/Atlassian/Sourcetree
+GitKrakenSetup\.exe	native	com.axosoft.GitKraken	GitKraken	GitKraken	GitKraken provides an official Linux build, available on Flathub.	https://github.com/microsoft/winget-pkgs/tree/master/manifests/a/Axosoft/GitKraken
+BCompare-[0-9.]+\.exe	alternative	com.syntevo.SmartSynchronize	Beyond Compare	SmartSynchronize	Same vendor (syntevo), similar file and directory comparison; Beyond Compare itself is not available as a Flatpak.	https://github.com/microsoft/winget-pkgs/tree/master/manifests/s/ScooterSoftware/BeyondCompare
+sublime_text_build_[0-9]+_x64_setup\.exe	native	com.sublimehq.SublimeText	Sublime Text	Sublime Text	Official Linux build from Sublime HQ on Flathub.	https://github.com/microsoft/winget-pkgs/tree/master/manifests/s/SublimeHQ/SublimeText
+Cursor(User)?Setup-(x64|arm64)-[0-9.]+\.exe	alternative	com.vscodium.codium	Cursor	VSCodium	Cursor has an official Linux build (AppImage/deb) but no Flatpak; VSCodium is the telemetry-free VS Code fork, AI extensions can be added.	https://github.com/microsoft/winget-pkgs/tree/master/manifests/a/Anysphere/Cursor
+eclipse-inst(-jre)?-win64\.exe	native	org.eclipse.Java	Eclipse	Eclipse IDE for Java Developers	Eclipse is itself Java-based and runs natively; Flathub package for Java development.	https://www.eclipse.org/downloads/packages/
+WinMerge-[0-9.]+(-x64)?(-PerUser)?-Setup\.exe	alternative	org.gnome.meld	WinMerge	Meld	Meld compares files and directories including three-way; the default choice under GNOME.	https://github.com/microsoft/winget-pkgs/tree/master/manifests/w/WinMerge/WinMerge
+MobaXterm_Installer_v[0-9.]+\.zip	alternative	io.github.mfat.sshpilot	MobaXterm	SSH Pilot	SSH management with tabs and SFTP; an X11 server is not included (XWayland is usually enough).	https://github.com/microsoft/winget-pkgs/tree/master/manifests/m/Mobatek/MobaXterm
+RoyalTSInstaller_[0-9.]+\.msi	alternative	org.remmina.Remmina	Royal TS	Remmina	Remmina bundles RDP, VNC and SSH in one connection manager.	https://github.com/microsoft/winget-pkgs/tree/master/manifests/r/RoyalApps/RoyalTS
+mRemoteNG-Installer-[0-9.]+\.msi	alternative	io.github.totoshko88.RustConn	mRemoteNG	RustConn	RustConn manages RDP/VNC/SSH connections in folders and tabs and is a functional mRemoteNG replacement.	https://github.com/microsoft/winget-pkgs/tree/master/manifests/m/mRemoteNG/mRemoteNG
+dbeaver-ce-(latest|[0-9.]+)-(windows-)?x86_64(-setup)?\.exe	native	io.dbeaver.DBeaverCommunity	DBeaver	DBeaver Community	DBeaver is Java-based and runs unchanged on Linux.	https://dbeaver.io/download/
+mysql-workbench-[0-9.]+-winx64\.msi	alternative	io.dbeaver.DBeaverCommunity	MySQL Workbench	DBeaver Community	Workbench has Linux builds only as a package without Flatpak; DBeaver fully supports MySQL and MariaDB (administration, ER diagrams).	https://github.com/microsoft/winget-pkgs/tree/master/manifests/o/Oracle/MySQLWorkbench
+pgadmin4-[0-9.]+-x64\.exe	native	org.pgadmin.pgadmin4	pgAdmin	pgAdmin 4	Official pgAdmin 4 build on Flathub.	https://github.com/microsoft/winget-pkgs/tree/master/manifests/p/PostgreSQL/pgAdmin
+mongodb-compass-[0-9.]+-win32-x64\.msi	native	com.mongodb.Compass	MongoDB Compass	MongoDB Compass	Official Compass build (Electron) on Flathub.	https://github.com/microsoft/winget-pkgs/tree/master/manifests/m/MongoDB/Compass
+Anaconda3-[0-9.-]+-Windows-x86_64\.exe	skip		Anaconda	Not needed	Anaconda Navigator is not available for Linux; use conda/Miniforge in the terminal or Python directly.	https://github.com/microsoft/winget-pkgs/tree/master/manifests/a/Anaconda/Anaconda3
+7z[0-9]+(-x64|-arm64|-arm)?\.exe	alternative	io.github.peazip.PeaZip	7-Zip	PeaZip	PeaZip covers 7z, RAR and ZIP; the FinnOS archive tool only handles ZIP/TAR.	https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/7/7zip/7zip/26.06/7zip.7zip.installer.yaml
+winrar-x64-[0-9]+\.exe	alternative	io.github.peazip.PeaZip	WinRAR	PeaZip	PeaZip extracts RAR; creating RAR archives remains reserved for the paid rar.	https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/r/RARLab/WinRAR/7.23.0/RARLab.WinRAR.installer.yaml
+winzip[0-9]+-64\.msi	alternative	io.github.peazip.PeaZip	WinZip	PeaZip	PeaZip replaces WinZip for ZIP and AES archives.	https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/c/Corel/WinZip/29.0.16416/Corel.WinZip.installer.yaml
+qbittorrent_[0-9.]+_x64_setup\.exe	native	org.qbittorrent.qBittorrent	qBittorrent	qBittorrent	Official Linux build with the same interface.	https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/q/qBittorrent/qBittorrent/5.3.1/qBittorrent.qBittorrent.installer.yaml
+utorrent_installer\.exe	alternative	de.haeckerfelix.Fragments	uTorrent	Fragments	Fragments is a slim, ad-free BitTorrent client (GTK).	https://www.utorrent.com/downloads/win
+transmission-[0-9.]+-x64\.msi	native	com.transmissionbt.Transmission	Transmission	Transmission	Official Linux build.	https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/t/Transmission/Transmission/4.1.4/Transmission.Transmission.installer.yaml
+FileZilla_[0-9.]+_win64-setup\.exe	native	org.filezillaproject.Filezilla	FileZilla	FileZilla	Official Linux build (Flatpak).	https://download.filezilla-project.org/client/FileZilla_3.71.0_win64-setup.exe
+TeamViewer_Setup_[0-9.]+\.exe	alternative	com.rustdesk.RustDesk	TeamViewer	RustDesk	RustDesk is an open remote desktop with an optional self-hosted relay.	https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/t/TeamViewer/TeamViewer/15.84.7/TeamViewer.TeamViewer.installer.yaml
+AnyDesk\.exe	native	com.anydesk.Anydesk	AnyDesk	AnyDesk	Official AnyDesk Flatpak; the vendor installer is always named AnyDesk.exe.	https://anydesk.com/en/downloads/windows
+Dropbox [0-9.]+ Offline Installer\.x64\.exe	native	com.dropbox.Client	Dropbox	Dropbox	Official Dropbox client; needs file-manager integration and a system service.	https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/d/Dropbox/Dropbox/281.4.5455/Dropbox.Dropbox.installer.yaml
+OneDriveSetup\.exe	web	https://onedrive.live.com	Microsoft OneDrive	OneDrive (Web)	No official Linux client; use the web app in a browser.	https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/m/Microsoft/OneDrive/26.213.1101.0009/Microsoft.OneDrive.installer.yaml
+GoogleDriveSetup\.exe	web	https://drive.google.com	Google Drive	Google Drive (Web)	No official Linux client; web app in the browser.	https://www.google.com/drive/download/
+rclone-v[0-9.]+-windows-amd64\.zip	alternative	com.rcloneui.RcloneUI	rclone	RcloneUI	RcloneUI is a GUI for rclone; the rclone CLI is part of the base system.	https://github.com/rclone/rclone/releases/tag/v1.76.1
+VNC-Viewer-[0-9.]+-Windows-msi\.zip	alternative	org.remmina.Remmina	VNC Viewer	Remmina	Remmina speaks VNC, RDP and SSH in one client.	https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/r/RealVNC/VNCViewer/7.15.1.18/RealVNC.VNCViewer.installer.yaml
+Splashtop_Business_Win_INSTALLER_v[0-9.]+\.exe	alternative	com.rustdesk.RustDesk	Splashtop	RustDesk	RustDesk as a remote support alternative (business client).	https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/s/Splashtop/SplashtopBusiness/3.8.601.0/Splashtop.SplashtopBusiness.installer.yaml
+tightvnc-[0-9.]+-gpl-setup-64bit\.msi	alternative	org.tigervnc.vncviewer	TightVNC	TigerVNC Viewer	TigerVNC is RFB-compatible with TightVNC.	https://www.tightvnc.com/download.php
+UltraVNC_[0-9]+_x64_Setup\.exe	alternative	net.christianbeier.MultiVNC	UltraVNC	MultiVNC	MultiVNC as VNC client; the server side is covered by gnome-remote-desktop/TigerVNC.	https://community.chocolatey.org/packages/ultravnc
+rustdesk-[0-9.]+-x86_64\.exe	native	com.rustdesk.RustDesk	RustDesk	RustDesk	Official Linux build.	https://github.com/rustdesk/rustdesk/releases/tag/1.5.5
+tailscale-setup-[0-9.]+-amd64\.msi	alternative	dev.deedles.Trayscale	Tailscale	Trayscale	Trayscale is an unofficial GUI; tailscaled comes from the Tailscale repo.	https://pkgs.tailscale.com/stable/
+wireguard-installer\.exe	skip		WireGuard	Not needed	WireGuard is in the Linux kernel and configured via NetworkManager; no separate program needed.	https://www.wireguard.com/install/
+ZeroTier One\.msi	skip		ZeroTier One	Not needed	The official Linux client is a daemon plus CLI from the ZeroTier repo; no desktop app needed.	https://www.zerotier.com/download/
+peazip-[0-9.]+\.WIN64\.exe	native	io.github.peazip.PeaZip	PeaZip	PeaZip	Official Linux build.	https://github.com/peazip/PeaZip/releases/tag/11.5.0
+WinDirStat-x64\.msi	alternative	org.gnome.baobab	WinDirStat	Baobab	Baobab shows sizes as a treemap and rings.	https://windirstat.net/download.html
+wiztree_[0-9_]+_setup\.exe	alternative	org.gnome.baobab	WizTree	Baobab	Baobab for disk usage analysis; WizTree's MFT speed is not reached.	https://diskanalyzer.com/download
+Advanced_IP_Scanner_[0-9.]+\.exe	alternative	org.angryip.ipscan	Advanced IP Scanner	Angry IP Scanner	Angry IP Scanner finds hosts and open ports on the LAN.	https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/f/Famatech/AdvancedIPScanner/2.5.4594.1/Famatech.AdvancedIPScanner.installer.yaml
+teracopy\.exe	skip		TeraCopy	Not needed	The FinnOS file manager copies with progress and checksum; no separate copy tool needed.	https://www.codesector.com/teracopy
+revosetup\.exe	skip		Revo Uninstaller	Not needed	The package manager and Flatpak handle uninstallation including leftover config; no leftover search is needed.	https://github.com/microsoft/winget-pkgs/tree/master/manifests/r/RevoUninstaller/RevoUninstaller
+gusetup\.exe	alternative	org.bleachbit.BleachBit	Glary Utilities	BleachBit	BleachBit cleans caches and temporary files; registry optimisation is not needed.	https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/g/Glarysoft/GlaryUtilities/6.50.0.54/Glarysoft.GlaryUtilities.installer.yaml
+Norton(Setup|360|Security)[A-Za-z0-9_.-]*\.exe	skip		Norton 360	Not needed	Norton 360 bundles antivirus, VPN and backup; not installable on Linux and not needed because signed packages, firewall and disk encryption are part of the system.	https://us.norton.com/downloads
+McAfee(Setup|Installer|TotalProtection)[A-Za-z0-9_.-]*\.exe	skip		McAfee	Not needed	The driver-based Windows suite has no Linux build and nothing to attach to.	https://www.mcafee.com/consumer/en-us/mcafee-total-protection.html
+avast_(free_)?antivirus_setup(_online)?\.exe	skip		Avast Free Antivirus	Not needed	A background guard is not needed on Linux: packages are signed, apps run in sandboxes. ClamAV scans files for Windows machines.	https://community.chocolatey.org/packages/avastfreeantivirus
+(Antivirus_Free_x(86|64)_[0-9]+|avg_antivirus_free_setup(_online)?)\.exe	skip		AVG AntiVirus	Not needed	AVG drivers cannot be loaded on Linux; the package manager and signature verification ensure integrity.	https://community.chocolatey.org/packages/avgantivirusfree
+avira_(free_)?antivirus(_setup)?\.exe	skip		Avira Antivirus	Not needed	Antivirus is not needed on Linux; updates and sandboxing come from the distribution, ClamAV scans Windows files on demand.	https://community.chocolatey.org/packages/avirafreeantivirus
+mb[0-9]+-setup-consumer-[0-9.-]+\.exe	skip		Malwarebytes	Not needed	Windows malware does not run here, package signatures cover the system. ClamAV scans files that move to Windows.	https://github.com/microsoft/winget-pkgs/tree/master/manifests/m/Malwarebytes/Malwarebytes
+eset_(internet_security|home_security|smart_security)(_live)?_installer\.exe	skip		ESET Home Security	Not needed	ESET's Windows security stack does not run on Linux and is not needed; kernel, signed packages and firewall cover integrity.	https://github.com/microsoft/winget-pkgs/tree/master/manifests/e/ESET/Security
+kaspersky[a-z0-9_.-]*\.exe	skip		Kaspersky Standard	Not needed	Kaspersky Standard is only available for Windows; signed packages and the distribution's update channel ensure integrity.	https://www.kaspersky.com/downloads/standard
+spybotsd[0-9]*(-install)?(-[0-9.]+)?\.exe	skip		Spybot Search & Destroy	Not needed	Spybot cleans up the Windows registry and browser helper objects – neither exists on Linux.	https://community.chocolatey.org/packages/spybot
+superantispyware(_[A-Za-z0-9.]+)?\.exe	skip		SUPERAntiSpyware	Not needed	Looks for Windows adware and registry traces; neither exists on Linux.	https://github.com/microsoft/winget-pkgs/tree/master/manifests/s/SUPERAntiSpyware/SUPERAntiSpyware
+ccsetup[0-9]+\.exe	alternative	org.bleachbit.BleachBit	CCleaner	BleachBit	BleachBit clears caches, logs and temporary files. Registry cleaning has no counterpart because Linux has no registry.	https://github.com/microsoft/winget-pkgs/tree/master/manifests/p/Piriform/CCleaner
+advanced-systemcare-setup\.exe	skip		Advanced SystemCare	Not needed	Registry cleaning and one-click tuning do nothing on Linux; the package manager keeps the system consistent.	https://github.com/microsoft/winget-pkgs/tree/master/manifests/i/IObit/AdvancedSystemCare
+driver_booster_setup\.exe	skip		Driver Booster	Not needed	Drivers are in the kernel and come with the system; a third-party updater is unnecessary and can damage the machine.	https://github.com/microsoft/winget-pkgs/tree/master/manifests/i/IObit/DriverBooster
+PCMgrInstaller\.exe	skip		Microsoft PC Manager	Not needed	Windows dashboard for Defender, Edge and storage; on Linux there is neither Defender nor Edge, updates come from the distribution.	https://pcmanager.microsoft.com/
+winaerotweaker(_setup)?\.(exe|zip)	skip		Winaero Tweaker	Not needed	Edits the Windows registry and shell settings; on Linux desktop settings live in dconf and config files, FinnOS shows them in Settings.	https://github.com/microsoft/winget-pkgs/tree/master/manifests/w/winaero/tweaker
+bitdefender_online\.exe	skip		Bitdefender Antivirus	Not needed	Antivirus is not needed on Linux; the Bitdefender agent is Windows-only, ClamAV scans files for Windows.	https://github.com/microsoft/winget-pkgs/tree/master/manifests/b/Bitdefender/Bitdefender
+adwcleaner(_[0-9.]+)?\.exe	skip		AdwCleaner	Not needed	Removes Windows adware and browser hijackers that cannot install here; browsers run as sandboxed Flatpaks.	https://community.chocolatey.org/packages/adwcleaner
+iobituninstaller\.exe	skip		IObit Uninstaller	Not needed	The package manager and Flatpak handle uninstallation including leftover config; a dedicated tool is unnecessary.	https://github.com/microsoft/winget-pkgs/tree/master/manifests/i/IObit/Uninstaller
+WiseCare365_[0-9.]+\.exe	skip		Wise Care 365	Not needed	Windows suite of registry, startup and junk cleaners; not needed on Linux, use the package manager and BleachBit instead.	https://github.com/microsoft/winget-pkgs/tree/master/manifests/w/WiseCleaner/WiseCare365
+auslogics-disk-defrag-setup\.exe	skip		Auslogics Disk Defrag	Not needed	ext4 and btrfs need no defragmentation, SSDs must not be defragmented at all.	https://github.com/microsoft/winget-pkgs/tree/master/manifests/a/Auslogics/DiskDefrag
+DriverEasy_Setup\.exe	skip		Driver Easy	Not needed	Driver and firmware updates come with the distribution's kernel and firmware packages; a proprietary downloader is unnecessary and risky.	https://github.com/microsoft/winget-pkgs/tree/master/manifests/e/Easeware/DriverEasy
+NVIDIA_app_v[0-9.]+_(x64|arm64)\.exe	alternative	io.github.ilya_zlobintsev.LACT	NVIDIA App	LACT	NVIDIA App is Windows-only; LACT handles fan curves, power limits and monitoring for NVIDIA GPUs too, the rest runs via nvidia-settings shipped with the driver.	https://www.nvidia.com/en-us/software/nvidia-app/
+(whql-)?amd-software-adrenalin-edition-[0-9.]+.*\.exe	alternative	io.github.ilya_zlobintsev.LACT	AMD Adrenalin	LACT	LACT replaces overclocking, power limit, fan curves and monitoring for AMD GPUs; the Adrenalin installer itself is Windows-only.	https://www.amd.com/en/support/download/drivers.html
+lghub_installer\.exe	alternative	org.freedesktop.Piper	Logitech G HUB	Piper	Piper (libratbag) configures Logitech gaming mice incl. DPI, buttons and RGB; G HUB is only available for Windows and macOS.	https://www.logitechg.com/software/ghub
+LGS_[0-9.]+_(x64|x86)_Logitech\.exe	alternative	org.freedesktop.Piper	Logitech Gaming Software	Piper	Predecessor of G HUB; Piper handles mouse configuration (DPI, buttons, lighting) on Linux.	https://www.logitechg.com/software/ghub
+logioptionsplus_installer\.exe	alternative	io.github.pwr_solaar.solaar	Logitech Options+	Solaar	Solaar manages Logitech devices on Unifying/Bolt receivers (buttons, DPI, battery level, firmware info); Options+ is Windows/macOS-only.	https://www.logitech.com/software/logi-options-plus.html
+unifying[0-9]+\.exe	alternative	io.github.pwr_solaar.solaar	Logitech Unifying Software	Solaar	Solaar pairs and manages Unifying and Bolt devices on Linux incl. pairing and battery display.	https://support.logi.com/
+RazerSynapseInstaller_V[0-9.]+\.exe	alternative	org.openrgb.OpenRGB	Razer Synapse	OpenRGB	OpenRGB controls Razer RGB (keyboard, mouse, mousepad) without an account and cloud; it does not cover macros and key mapping.	https://www.razer.com/synapse-3
+iCUESetup_[0-9.]+_release\.msi	alternative	org.openrgb.OpenRGB	Corsair iCUE	OpenRGB	OpenRGB handles RGB lighting for Corsair devices; sensor panels, macros and cooling profiles are missing.	https://www.corsair.com/us/en/s/downloads
+SteelSeriesGG[0-9.]+(Setup|Installer)\.exe	alternative	org.openrgb.OpenRGB	SteelSeries GG	OpenRGB	OpenRGB covers RGB lighting for supported SteelSeries devices; Sonar and Engine audio features have no counterpart on Linux.	https://steelseries.com/gg
+0009-64bit_Win.*_R[0-9]+\.exe	skip		Realtek Audio Console	Not needed	The Windows driver package incl. Audio Console UWP is Windows-only; on Linux ALSA/PipeWire and pavucontrol handle audio management, nothing needs to be installed.	https://www.realtek.com/Download/List?cate_id=593
+OpenRGB_[0-9.]+_Windows_(32|64)_[0-9a-f]+\.zip	native	org.openrgb.OpenRGB	OpenRGB (Windows-Release)	OpenRGB	OpenRGB runs identically on Linux from Flathub; the Flatpak version includes the necessary udev rules for device access.	https://openrgb.org/
+Wireshark-[0-9.]+-x64\.exe	native	org.wireshark.Wireshark	Wireshark	Wireshark	Available for Linux	https://www.wireshark.org/download.html
+PowerToysUserSetup-[0-9.]+-x64\.exe	skip		PowerToys	Not needed	Windows-specific shell utilities. FinnOS already provides tiling, window management and file tools.	https://github.com/microsoft/PowerToys/releases
+Everything-[0-9.]+.*Setup\.exe	alternative	io.github.cboxdoerfer.FSearch	Everything	FSearch	Alternative to Everything — fast file search	https://flathub.org/apps/io.github.cboxdoerfer.FSearch
+GoogleEarthProWin-[0-9.]+\.exe	native	com.google.EarthPro	Google Earth Pro	Google Earth Pro	Available for Linux	https://www.google.com/earth/versions/
+VirtualBox-[0-9.]+-[0-9]+-Win\.exe	alternative	org.gnome.Boxes	Oracle VirtualBox	GNOME Boxes	Alternative to VirtualBox — simple virtual machines	https://flathub.org/apps/org.gnome.Boxes
+Bitwarden-Installer-[0-9.]+\.exe	native	com.bitwarden.desktop	Bitwarden	Bitwarden	Available for Linux	https://bitwarden.com/download/
+CitrixWorkspaceApp[0-9.]+\.exe	alternative	org.remmina.Remmina	Citrix Workspace	Remmina	Alternative to Citrix Workspace — RDP, VNC and SSH remote desktops	https://flathub.org/apps/org.remmina.Remmina
+VeeamAgentWindows_[0-9._]+_wg\.exe	skip		Veeam Agent for Windows	Not needed	Windows backup agent. Linux hosts use the native Veeam Agent for Linux.	https://www.veeam.com/windows-endpoint-server-backup-free.html
+PBIDesktopSetup[-0-9_a-zA-Z]*\.exe	web	https://app.powerbi.com	Power BI Desktop	Power BI	Use the official Power BI web service	https://app.powerbi.com
+SSMS-Setup-ENU\.exe	alternative	io.dbeaver.DBeaverCommunity	SQL Server Management Studio	DBeaver Community	Alternative to SSMS — SQL client for many databases	https://flathub.org/apps/io.dbeaver.DBeaverCommunity
+KeePass-[0-9.]+-Setup\.exe	alternative	org.keepassxc.KeePassXC	KeePass	KeePassXC	Alternative to KeePass — compatible local password database	https://flathub.org/apps/org.keepassxc.KeePassXC
+KeePassXC-[0-9.]+-x64\.msi	native	org.keepassxc.KeePassXC	KeePassXC	KeePassXC	Available for Linux	https://keepassxc.org/download/
+1PasswordSetup-[0-9.]+\.msi	native	com.onepassword.OnePassword	1Password	1Password	Available for Linux	https://1password.com/downloads/linux
+GrammarlySetup\.exe	web	https://app.grammarly.com	Grammarly	Grammarly	Use the official Grammarly web editor	https://app.grammarly.com
+ChatGPT-Installer\.exe	web	https://chatgpt.com	ChatGPT	ChatGPT	Use the official ChatGPT web app	https://chatgpt.com
+Claude-Setup-[0-9.]+\.exe	web	https://claude.ai	Claude	Claude	Use the official Claude web app	https://claude.ai
+CopilotSetup\.exe	web	https://copilot.microsoft.com	Microsoft Copilot	Microsoft Copilot	Use the official Copilot web app	https://copilot.microsoft.com
+cpuz[0-9_]*[-_]x(32|64)\.exe	skip		CPU-Z	Not needed	Hardware information is available through lscpu, lspci and the system settings.	https://www.cpuid.com/softwares/cpu-z.html
+balenaEtcher-Setup-[0-9.]+\.exe	alternative	org.fedoraproject.MediaWriter	balenaEtcher	Fedora Media Writer	Alternative to balenaEtcher — write ISO images to USB drives	https://flathub.org/apps/org.fedoraproject.MediaWriter
+googlechromestandaloneenterprise(_arm64|64)?\.msi	native	com.google.Chrome	Google Chrome	Google Chrome	Official Chrome build for Linux	https://www.google.com/chrome/
+Firefox Setup [0-9.]+(esr)?\.msi	native	org.mozilla.firefox	Mozilla Firefox	Firefox	Available for Linux	https://www.mozilla.org/firefox/all/
+tsetup\.[0-9.]+\.exe	native	org.telegram.desktop	Telegram	Telegram Desktop	Official Linux client	https://desktop.telegram.org/
+G2MSetup[0-9.]+_IT\.msi	web	https://app.goto.com	GoTo	GoTo Web	No Linux client; official web app	https://www.goto.com/download
+RingCentral(-x64)?\.(exe|msi)	web	https://app.ringcentral.com	RingCentral	RingCentral Web	No Linux client; official web app	https://www.ringcentral.com/apps/rc-apps-download.html
+anki-[0-9.]+-win-(x64|arm64)\.msi	native	net.ankiweb.Anki	Anki	Anki	Official Linux build with the same interface.	https://apps.ankiweb.net/
+GeoGebra-Windows-Installer-[0-9]+(-[0-9]+)+\.exe	native	org.geogebra.GeoGebra	GeoGebra	GeoGebra	Official Linux build with the same Java interface.	https://www.geogebra.org/download
+LibreOffice_[0-9.]+_Win_(x86-64|x86|aarch64)\.msi	native	org.libreoffice.LibreOffice	LibreOffice	LibreOffice	Official Linux build with the same interface.	https://www.libreoffice.org/download/
+MuseScore-Studio-[0-9.]+-x86_64\.msi	native	org.musescore.MuseScore	MuseScore	MuseScore Studio	Official Linux build with the same interface.	https://musescore.org/
+Zotero-[0-9.]+_(x64|win32|arm64)_setup\.exe	native	org.zotero.Zotero	Zotero	Zotero	Official Linux build with the same interface.	https://www.zotero.org/
+basic-miktex-[0-9.]+-(x64|x86)\.exe	skip		MiKTeX	Not needed	MiKTeX offers Linux packages but is not in the FinnOS repositories; TeX Live from the FinnOS repositories covers the same use case.	https://miktex.org/download
+matlab_R[0-9]{4}[ab]_win64\.exe	alternative	org.octave.Octave	MATLAB	GNU Octave	MATLAB is paid and not on Flathub; Octave is largely syntax-compatible.	https://www.mathworks.com/products/matlab.html
+JupyterLab-Setup-Windows-(x64|arm64)\.exe	native	org.jupyter.JupyterLab	Jupyter Notebook	JupyterLab Desktop	Official Linux build of JupyterLab Desktop, the same app as the Windows installer.	https://flathub.org/apps/org.jupyter.JupyterLab
+arduino-ide_[0-9.]+_Windows_(64bit|arm64)\.exe	native	cc.arduino.IDE2	Arduino IDE	Arduino IDE	Official Linux build with the same interface.	https://www.arduino.cc/en/software
+FreeCAD[_-][0-9.]+-Windows-x86_64-installer\.exe	native	org.freecad.FreeCAD	FreeCAD	FreeCAD	Official Linux build with the same interface.	https://www.freecad.org/
+mypaint-w64-[0-9.]+-installer\.exe	native	org.mypaint.MyPaint	MyPaint	MyPaint	Available for Linux	https://mypaint.app/
+RawTherapee_[0-9.]+_win64_x86_64_release\.exe	native	com.rawtherapee.RawTherapee	RawTherapee	RawTherapee	Available for Linux	https://www.rawtherapee.com/
+FontForge-[0-9-]+-Windows-x64\.exe	native	org.fontforge.FontForge	FontForge	FontForge	Available for Linux	https://fontforge.org/
+kdiff3-[0-9.]+-windows-cl\.exe	native	org.kde.kdiff3	KDiff3	KDiff3	Available for Linux	https://kdiff3.sourceforge.net/
+nvim-win64\.msi	native	io.neovim.nvim	Neovim	Neovim	Available for Linux	https://neovim.io/
+Brackets\.Release\.[0-9.]+\.msi	alternative	com.vscodium.codium	Brackets	VSCodium	Alternative to Brackets	https://brackets.io/
+Notepad3_[0-9.]+_x64_Setup\.exe	alternative	com.github.dail8859.NotepadNext	Notepad3	Notepad Next	Alternative to Notepad3	https://rizonesoft.com/downloads/notepad3/
+HeidiSQL_[0-9.]+_Setup\.exe	alternative	io.dbeaver.DBeaverCommunity	HeidiSQL	DBeaver Community	Alternative to HeidiSQL	https://www.heidisql.com/
+kitty(_portable|_nocompress)?\.exe	alternative	uk.org.greenend.chiark.sgtatham.putty	KiTTY	PuTTY	Alternative to KiTTY	https://www.9bis.net/kitty/
+Install Termius( Beta)?\.exe	alternative	io.github.mfat.sshpilot	Termius	SSH Pilot	Alternative to Termius	https://termius.com/
+mumble_client-[0-9.]+\.x64\.exe	native	info.mumble.Mumble	Mumble	Mumble	Available for Linux	https://www.mumble.info/
+VeraCrypt\.Setup\.[0-9.]+\.exe	alternative	io.github.mpobaschnig.Vaults	VeraCrypt	Vaults	Alternative to VeraCrypt	https://www.veracrypt.fr/
+VeraCrypt_Setup_(x64|x86)_[0-9.]+\.msi	alternative	io.github.mpobaschnig.Vaults	VeraCrypt	Vaults	Alternative to VeraCrypt	https://www.veracrypt.fr/
+Cryptomator-[0-9.]+-x64\.exe	native	org.cryptomator.Cryptomator	Cryptomator	Cryptomator	Available for Linux	https://cryptomator.org/
+rufus-[0-9.]+(p|_x86|_arm64)?\.exe	alternative	org.fedoraproject.MediaWriter	Rufus	Fedora Media Writer	Alternative to Rufus	https://rufus.ie/
+DB\.Browser\.for\.SQLite-v[0-9.]+-(win32|win64|arm64)\.msi	native	org.sqlitebrowser.sqlitebrowser	DB Browser for SQLite	DB Browser for SQLite	Available for Linux	https://sqlitebrowser.org/
+Insomnia\.Core-[0-9.]+\.exe	native	rest.insomnia.Insomnia	Insomnia	Insomnia	Available for Linux	https://insomnia.rest/
+LibreCAD-v[0-9.]+(-win64)?\.exe	native	org.librecad.librecad	LibreCAD	LibreCAD	Available for Linux	https://librecad.org/
+OneNoteSetup\.exe	web	https://www.onenote.com	Microsoft OneNote	OneNote	OneNote is in the same Office bootstrapper as Microsoft 365; the notebooks run in the browser.	https://www.onenote.com/
+FoxitPDFReader[0-9.]+\.exe	alternative	org.kde.okular	Foxit PDF Reader	Okular	Okular opens PDFs, fills in forms and allows annotations.	https://www.foxit.com/pdf-reader/
+SumatraPDF-[0-9.]+-install\.exe	finn	viewer	SumatraPDF	Viewer	The built-in viewer opens PDFs without extra installation.	https://www.sumatrapdfreader.org/download-free-pdf-viewer
+wps_office_[0-9.]+\.exe	native	com.wps.Office	WPS Office	WPS Office	Official WPS build for Linux on Flathub (proprietary).	https://www.wps.com/download/
+Apache_OpenOffice_[0-9.]+_Win_x86_install[-_A-Za-z0-9]+\.exe	alternative	org.libreoffice.LibreOffice	Apache OpenOffice	LibreOffice	OpenOffice is barely maintained anymore; LibreOffice is the active successor.	https://archive.apache.org/dist/openoffice/4.1.17/binaries/
+Notion[ -]Setup[ -][0-9.]+\.exe	web	https://www.notion.com	Notion	Notion	Notion runs entirely in the browser; the desktop app is just a shell.	https://www.notion.com/desktop
+Evernote-[0-9.]+\.exe	web	https://www.evernote.com	Evernote	Evernote	Evernote has no Linux client; the web app covers notes and search.	https://evernote.com/download
+pdf24-creator-[0-9.]+\.exe	alternative	com.github.jeromerobert.pdfarranger	PDF24 Creator	PDF Arranger	PDF Arranger merges, splits and sorts; conversion and OCR are missing.	https://community.chocolatey.org/packages/pdf24
+CutePDFWriterSetup\.exe	skip		CutePDF Writer	Not needed	Virtual PDF printer: on Linux the print pipeline creates PDFs; FinnOS print management is still planned, until then use PDF export from LibreOffice.	https://www.cutepdf.com/products/cutepdf/writer.asp
+TodoistSetup\.exe	native	com.todoist.Todoist	Todoist	Todoist	Official Flatpak from Doist.	https://todoist.com/downloads
+OBS-Studio-[0-9.]+-Windows-(x64|x86|arm64)-Installer\.exe	native	com.obsproject.Studio	OBS Studio	OBS Studio	Same app including scenes, sources, scene switching and plugins.	https://obsproject.com/download
+shotcut-win(64|_ARM)-[0-9.]+\.exe	native	org.shotcut.Shotcut	Shotcut	Shotcut	Same app; same interface, filters and MLT engine.	https://shotcut.org/download/
+kdenlive-[0-9.]+\.exe	native	org.kde.kdenlive	Kdenlive	Kdenlive	Same app; MLT-based video editing with the same effects and project formats.	https://kdenlive.org/en/download/
+Streamlabs[ +]Desktop[ +]Setup[ +][0-9.]+\.exe	alternative	com.obsproject.Studio	Streamlabs Desktop	OBS Studio	Streamlabs is built on OBS; OBS Studio offers the same recording and streaming features without a subscription and cloud lock-in.	https://streamlabs.com/desktop
+Install iCUE\.exe	alternative	org.openrgb.OpenRGB	Corsair iCUE	OpenRGB	OpenRGB handles RGB lighting for Corsair devices; sensor panels, macros and cooling profiles are missing.	https://www.corsair.com/us/en/s/downloads
+ChatGPT-Setup\.exe	web	https://chatgpt.com	ChatGPT	ChatGPT	Use the official ChatGPT web app	https://chatgpt.com

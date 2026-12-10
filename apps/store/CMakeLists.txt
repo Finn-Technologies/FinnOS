@@ -28,6 +28,7 @@ qt_add_executable(finn-store
     providers/install_telemetry.hpp
     ../../src/session/app_registry.cpp
     ../../src/session/client.cpp
+    ../../src/compat/app_suggest.cpp
     ../../src/compat/appimage_runner.cpp
     ../../src/compat/desktop_entry.cpp
     ../../src/compat/finnapp_installer.cpp
@@ -45,18 +46,26 @@ qt_add_executable(finn-store
 )
 
 set_source_files_properties(ui/StoreApp.qml PROPERTIES QT_RESOURCE_ALIAS StoreApp.qml)
+set_source_files_properties(ui/WindowsInstaller.qml PROPERTIES QT_RESOURCE_ALIAS WindowsInstaller.qml)
 qt_add_qml_module(finn-store
     URI FinnStore
     VERSION 1.0
     RESOURCE_PREFIX /qt/qml
     QML_FILES
         ui/StoreApp.qml
+        ui/WindowsInstaller.qml
 )
 
 target_include_directories(finn-store PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/../../src
 )
+
+# GCC 16's std::regex emits a false-positive maybe-uninitialized warning that
+# -Werror turns fatal. The pattern is constructed and matched correctly.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(finn-store PRIVATE -Wno-maybe-uninitialized)
+endif()
 
 target_link_libraries(finn-store PRIVATE
     FinnSDK::FinnUIQml

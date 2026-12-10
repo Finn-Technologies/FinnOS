@@ -5,6 +5,7 @@
 
 #include "common/paths.hpp"
 #include "compat/android_runner.hpp"
+#include "compat/app_suggest.hpp"
 #include "compat/appimage_runner.hpp"
 #include "compat/desktop_entry.hpp"
 #include "compat/finnapp_installer.hpp"
@@ -1361,6 +1362,18 @@ bool open_path_or_url(const finn::AppRegistry& reg, std::string_view target,
         }
         return spawn_argv(plan.argv, plan.env, error);
     }
+    // Some Windows packages ship as .msix/.appx or as a .zip/.7z archive.
+    // A known installer opens the standalone suggestion dialog too; an
+    // unknown archive keeps its normal archive handling below.
+    if (ends_with_ci(t, ".msix") || ends_with_ci(t, ".appx") ||
+        ends_with_ci(t, ".zip") || ends_with_ci(t, ".7z")) {
+        const auto suggestion = finn::compat::suggest_for_path(t);
+        if (suggestion.matched()) {
+            if (const finn::App* store = reg.find("store")) {
+                return spawn_argv({store->command, "--install", t}, {}, error);
+            }
+        }
+    }
     if (ends_with_ci(t, ".dmg") || ends_with_ci(t, ".pkg") || ends_with_ci(t, ".mpkg") ||
         ends_with_ci(t, ".msix") || ends_with_ci(t, ".apk") || ends_with_ci(t, ".xapk") ||
         ends_with_ci(t, ".apkm") || ends_with_ci(t, ".apks") ||
@@ -1378,9 +1391,15 @@ bool open_path_or_url(const finn::AppRegistry& reg, std::string_view target,
         }
     }
     if (ends_with_ci(t, ".exe") || ends_with_ci(t, ".msi")) {
-        // Windows installers open directly in finn-win / Wine (interactive,
-        // no silent switches). They never route through Store: Finn Store is
-        // a catalogue, not the handler for a local .exe/.msi file.
+        // A known Windows installer opens a standalone suggestion dialog so the
+        // user can choose the native Linux replacement. Unknown installers
+        // keep the old behaviour and run directly in finn-win / Wine.
+        const auto suggestion = finn::compat::suggest_for_path(t);
+        if (suggestion.matched()) {
+            if (const finn::App* store = reg.find("store")) {
+                return spawn_argv({store->command, "--install", t}, {}, error);
+            }
+        }
         const auto plan =
             finn::compat::build_wine_launch(t, {}, {}, read_xdisplay());
         if (!plan.ok) {

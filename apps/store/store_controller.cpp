@@ -4,6 +4,7 @@
 
 #include "common/paths.hpp"
 #include "compat/android_runner.hpp"
+#include "compat/app_suggest.hpp"
 #include "compat/appimage_runner.hpp"
 #include "compat/desktop_entry.hpp"
 #include "compat/finnapp_installer.hpp"
@@ -25,6 +26,7 @@
 #include <QCryptographicHash>
 #include <QDate>
 #include <QDateTime>
+#include <QDesktopServices>
 #include <QNetworkDiskCache>
 #include <QDir>
 #include <QElapsedTimer>
@@ -2590,6 +2592,177 @@ void StoreController::inspectLocalPackage(const QString& path) {
 void StoreController::closeLocalPackage() {
     local_package_open_ = false;
     emit localPackageChanged();
+}
+
+int StoreController::showWindowsInstaller(const QString& path) {
+    const QFileInfo fi(path);
+    windows_installer_path_ = fi.absoluteFilePath();
+    windows_suggestion_ = finn::compat::suggest_for_path(windows_installer_path_.toStdString());
+
+    // Unknown installers keep the pre-existing behaviour: run them directly.
+    // 1 = suggestion shown, 0 = unknown installer handed to Wine, -1 = failed.
+    if (!windows_suggestion_.matched()) {
+        return runWindowsInstaller() ? 0 : -1;
+    }
+
+    const QString cls = qstr(finn::compat::app_suggestion_class_name(windows_suggestion_.cls));
+    const QString replacement = qstr(windows_suggestion_.replacement_name);
+    QString banner_title;
+    QString banner_text = qstr(windows_suggestion_.note);
+    QString action_label;
+    QString action_kind = QStringLiteral("none");
+    bool finn_installed = false;
+
+    switch (windows_suggestion_.cls) {
+    case finn::compat::AppSuggestionClass::Native:
+        banner_title = QCoreApplication::translate("FinnOS", "Available for Linux");
+        if (banner_text.isEmpty()) banner_text = QCoreApplication::translate("FinnOS", "The original app runs natively on your system.");
+        action_label = QCoreApplication::translate("FinnOS", "Install %1").arg(replacement);
+        action_kind = QStringLiteral("install");
+        break;
+    case finn::compat::AppSuggestionClass::Alternative:
+        banner_title = QCoreApplication::translate("FinnOS", "Alternative to %1")
+                           .arg(qstr(windows_suggestion_.windows_name));
+        if (banner_text.isEmpty()) banner_text = QCoreApplication::translate("FinnOS", "A Linux app with the same purpose is available.");
+        action_label = QCoreApplication::translate("FinnOS", "Install %1").arg(replacement);
+        action_kind = QStringLiteral("install");
+        break;
+    case finn::compat::AppSuggestionClass::Finn: {
+        banner_title = QCoreApplication::translate("FinnOS", "Built into FinnOS");
+        if (banner_text.isEmpty()) banner_text = QCoreApplication::translate("FinnOS", "FinnOS already includes an app for this.");
+        if (!windows_suggestion_.target.empty()) {
+            const auto reg = finn::AppRegistry::load_all(finn::kCataloguePath, finn::kInstalledPath);
+            if (const finn::App* app = reg.find(windows_suggestion_.target)) finn_installed = app->installed;
+        }
+        if (finn_installed) {
+            action_label = replacement.isEmpty()
+                               ? QCoreApplication::translate("FinnOS", "Open")
+                               : QCoreApplication::translate("FinnOS", "Open %1").arg(replacement);
+        } else {
+            action_label = QCoreApplication::translate("FinnOS", "Install");
+        }
+        action_kind = QStringLiteral("open");
+        break;
+    }
+    case finn::compat::AppSuggestionClass::Web:
+        banner_title = QCoreApplication::translate("FinnOS", "Web version available");
+        if (banner_text.isEmpty()) banner_text = QCoreApplication::translate("FinnOS", "The official web version runs in your browser.");
+        action_label = QCoreApplication::translate("FinnOS", "Open website");
+        action_kind = QStringLiteral("website");
+        break;
+    case finn::compat::AppSuggestionClass::Skip:
+        banner_title = QCoreApplication::translate("FinnOS", "Not needed on Linux");
+        if (banner_text.isEmpty()) banner_text = QCoreApplication::translate("FinnOS", "This Windows-only utility has no equivalent on Linux.");
+        break;
+    case finn::compat::AppSuggestionClass::None:
+        break;
+    }
+
+    QVariantMap m;
+    m.insert(QStringLiteral("open"), true);
+    m.insert(QStringLiteral("path"), windows_installer_path_);
+    m.insert(QStringLiteral("filename"), fi.fileName());
+    m.insert(QStringLiteral("class"), cls);
+    m.insert(QStringLiteral("target"), qstr(windows_suggestion_.target));
+    m.insert(QStringLiteral("windowsName"), qstr(windows_suggestion_.windows_name));
+    m.insert(QStringLiteral("replacementName"), replacement);
+    m.insert(QStringLiteral("note"), banner_text);
+    m.insert(QStringLiteral("source"), qstr(windows_suggestion_.source));
+    m.insert(QStringLiteral("bannerTitle"), banner_title);
+    m.insert(QStringLiteral("bannerText"), banner_text);
+    m.insert(QStringLiteral("actionLabel"), action_label);
+    m.insert(QStringLiteral("actionKind"), action_kind);
+    m.insert(QStringLiteral("finnInstalled"), finn_installed);
+    m.insert(QStringLiteral("canRunWindows"), true);
+    windows_installer_ = std::move(m);
+    windows_installer_open_ = true;
+    emit windowsInstallerChanged();
+    return 1;
+}
+
+void StoreController::closeWindowsInstaller() {
+    windows_installer_open_ = false;
+    windows_installer_ = {};
+    emit windowsInstallerChanged();
+}
+
+void StoreController::installWindowsSuggestion() {
+    if (!windows_suggestion_.matched()) return;
+    if (windows_suggestion_.cls == finn::compat::AppSuggestionClass::Finn) {
+        openWindowsSuggestion();
+        return;
+    }
+    if (windows_suggestion_.cls != finn::compat::AppSuggestionClass::Native &&
+        windows_suggestion_.cls != finn::compat::AppSuggestionClass::Alternative) {
+        return;
+    }
+    if (!finn::compat::executable_exists("flatpak")) {
+        emit toastRequested(QCoreApplication::translate("FinnOS", "Flatpak is not installed on this system"),
+                            QStringLiteral("error"));
+        return;
+    }
+    const QString target = qstr(windows_suggestion_.target);
+    const QString success = QCoreApplication::translate("FinnOS", "Installed %1")
+                                .arg(qstr(windows_suggestion_.replacement_name));
+    runProcessInstall(QStringLiteral("__windows_installer__"), QStringLiteral("flatpak"),
+                      {QStringLiteral("install"), QStringLiteral("-y"), QStringLiteral("--user"),
+                       QStringLiteral("--no-related"), QStringLiteral("flathub"), target},
+                      success, [this]() { closeWindowsInstaller(); },
+                      QCoreApplication::translate("FinnOS", "Installing"));
+}
+
+void StoreController::openWindowsSuggestion() {
+    if (!windows_suggestion_.matched()) return;
+    if (windows_suggestion_.cls == finn::compat::AppSuggestionClass::Web) {
+        QDesktopServices::openUrl(QUrl(qstr(windows_suggestion_.target)));
+        closeWindowsInstaller();
+        return;
+    }
+    if (windows_suggestion_.cls != finn::compat::AppSuggestionClass::Finn) return;
+
+    const QString target = qstr(windows_suggestion_.target);
+    finn::SessionClient client;
+    std::string err;
+    if (client.connect(&err) && client.launch(target.toStdString(), &err)) {
+        closeWindowsInstaller();
+        return;
+    }
+    // A core app that is not shipped in this image still has a Store page.
+    openAppDetail(target);
+    if (selected_app_id_.isEmpty()) setActiveTab(QStringLiteral("native"));
+    closeWindowsInstaller();
+}
+
+bool StoreController::runWindowsInstaller() {
+    const QString path = windows_installer_path_;
+    if (path.isEmpty()) return false;
+
+    finn::SessionClient client;
+    std::string err;
+    if (client.connect(&err) && client.run_windows(path.toStdString(), {}, &err)) {
+        closeWindowsInstaller();
+        return true;
+    }
+
+    QString win_bin = QStandardPaths::findExecutable(QStringLiteral("finn-win"));
+    if (win_bin.isEmpty()) win_bin = QStringLiteral("/usr/local/bin/finn-win");
+    if (QProcess::startDetached(win_bin, {path})) {
+        closeWindowsInstaller();
+        return true;
+    }
+    const QString wine_bin = QStandardPaths::findExecutable(QStringLiteral("wine"));
+    if (!wine_bin.isEmpty()) {
+        const QStringList args = path.endsWith(QStringLiteral(".msi"), Qt::CaseInsensitive)
+                                     ? QStringList{QStringLiteral("msiexec"), QStringLiteral("/i"), path}
+                                     : QStringList{path};
+        if (QProcess::startDetached(wine_bin, args)) {
+            closeWindowsInstaller();
+            return true;
+        }
+    }
+    emit toastRequested(QCoreApplication::translate("FinnOS", "Windows runtime (finn-win / Wine) is not available"),
+                        QStringLiteral("error"));
+    return false;
 }
 
 void StoreController::confirmInstallLocalPackage() {

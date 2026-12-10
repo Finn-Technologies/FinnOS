@@ -6,10 +6,11 @@ window is an ordinary Xwayland `xdg_toplevel` like any other app. This page
 records what the launcher code actually inspects and plans, and what it does
 not do. The implementation lives in `src/compat/wine_runner.*`,
 `src/compat/wine_prefix.*`, `src/compat/msi_installer.*`,
-`src/compat/windows_registry.*` and `src/compat/desktop_entry.*`, and is shared
-by `finn-session` and Finn Files. A local `.exe`/`.msi` file opens directly in
-`finn-win` / Wine (double-click in Files, `finn-open`, or the `finn-win.desktop`
-MIME handler); it is never routed through Finn Store.
+`src/compat/windows_registry.*`, `src/compat/desktop_entry.*` and
+`src/compat/app_suggest.*`, and is shared by `finn-session` and Finn Files. A
+local `.exe`/`.msi` file first checks `app-alternatives.tsv`: a known installer
+opens a standalone suggestion dialog, while an unknown one opens directly in
+`finn-win` / Wine. Files inside the Wine prefix never match the list.
 
 Everything in these modules is pure C++20 and headless. A "plan" is data — an
 `argv` vector plus environment pairs for `posix_spawn`. Building a plan never
@@ -81,13 +82,18 @@ Per-app prefixes live separately under
    resolved inside `drive_*` and checked against the filesystem before a
    launcher is marked installed.
 3. A `.exe`/`.msi` file opened from Finn Files (or via `finn-open` /
-   `APP.OPEN`) runs directly and interactively under `finn-win` / Wine —
+   `APP.OPEN`) is matched against `app-alternatives.tsv`. A known installer
+   opens a standalone suggestion dialog, which offers the native app, a Linux
+   alternative, a FinnOS app, the official website, or an honest "not needed
+   on Linux" note, always with **Run Windows version anyway**. An unknown
+   installer runs directly and interactively under `finn-win` / Wine —
    `msiexec /i …` for an MSI, the executable itself otherwise, with no silent
-   switches and no Store step in between. The silent `/qn /norestart` plans
-   (`build_install_plan`, `finn-win install`) remain for explicit CLI/tooling
-   installs; uninstall by product code or original MSIX/MSI path gets
-   `msiexec /x …`. The caller (session/Files) performs the actual process
-   launch; these modules only produce data.
+   switches. Files inside `~/.local/share/finn/wine` never match, so a
+   double-click in a prefix keeps its old behaviour. The silent
+   `/qn /norestart` plans (`build_install_plan`, `finn-win install`) remain
+   for explicit CLI/tooling installs; uninstall by product code or original
+   MSIX/MSI path gets `msiexec /x …`. The caller (session/Files) performs the
+   actual process launch; these modules only produce data.
 
 ## Not implemented — reported, never faked
 

@@ -61,7 +61,7 @@ ANDROID_SRCS  = ../../src/android/zip_reader.cpp ../../src/android/android_forma
 BINS          = test_app_registry test_animation test_spring test_compositor \
                 test_display_modes test_session_client test_search test_compat test_windows_modules \
                 test_darwin test_ohos test_android test_sys_files test_oobe \
-                test_recovery test_bootloader test_store test_shell_dock test_catalog_watch test_macos_menu_bar
+                test_recovery test_bootloader test_store test_app_suggest test_shell_dock test_catalog_watch test_macos_menu_bar
 
 # The host-only suite also runs on machines without Qt. Native build jobs
 # provide Qt and exercise the same PDF and gallery controller used by Viewer.
@@ -213,6 +213,10 @@ STORE_SRCS = ../../apps/store/providers/protobuf_wire.cpp \
 test_store: test_store.cpp $(STORE_SRCS)
 	$(CXX) $(CXXFLAGS) $(SAN) -Wno-maybe-uninitialized -I../../apps/store -I../../src -o $@ test_store.cpp $(STORE_SRCS)
 
+test_app_suggest: test_app_suggest.cpp ../../src/compat/app_suggest.cpp \
+		../../src/compat/app_suggest.hpp ../../src/common/paths.hpp
+	$(CXX) $(CXXFLAGS) $(SAN) -Wno-maybe-uninitialized -I../../src -o $@ test_app_suggest.cpp ../../src/compat/app_suggest.cpp
+
 run: $(BINS)
 ifneq ($(filter test_viewer_controller,$(BINS)),)
 	./test_viewer_controller
@@ -234,6 +238,7 @@ endif
 	./test_recovery
 	./test_bootloader
 	./test_store
+	./test_app_suggest
 	./test_shell_dock
 	./test_catalog_watch
 	python3 test_tokens.py

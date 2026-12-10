@@ -1,0 +1,201 @@
+rang	name	hersteller	quellen	stand
+1	Adobe Acrobat Reader	Adobe	https://community.chocolatey.org/packages?q=Adobe+Acrobat+Reader ; https://winget.run/search?query=Adobe+Acrobat+Reader	2026-12-10
+2	Google Chrome	Google	https://community.chocolatey.org/packages?q=Google+Chrome ; https://winget.run/search?query=Google+Chrome	2026-12-10
+3	Mozilla Firefox	Mozilla	https://community.chocolatey.org/packages?q=Mozilla+Firefox ; https://winget.run/search?query=Mozilla+Firefox	2026-12-10
+4	Microsoft Edge	Microsoft	https://community.chocolatey.org/packages?q=Microsoft+Edge ; https://winget.run/search?query=Microsoft+Edge	2026-12-10
+5	Zoom Workplace	Zoom	https://community.chocolatey.org/packages?q=Zoom+Workplace ; https://winget.run/search?query=Zoom+Workplace	2026-12-10
+6	Microsoft Teams	Microsoft	https://community.chocolatey.org/packages?q=Microsoft+Teams ; https://winget.run/search?query=Microsoft+Teams	2026-12-10
+7	TeamViewer	TeamViewer	https://community.chocolatey.org/packages?q=TeamViewer ; https://winget.run/search?query=TeamViewer	2026-12-10
+8	Notepad++	Don Ho	https://community.chocolatey.org/packages?q=Notepad%2B%2B ; https://winget.run/search?query=Notepad%2B%2B	2026-12-10
+9	Microsoft 365	Microsoft	https://community.chocolatey.org/packages?q=Microsoft+365 ; https://winget.run/search?query=Microsoft+365	2026-12-10
+10	7-Zip	Igor Pavlov	https://community.chocolatey.org/packages?q=7-Zip ; https://winget.run/search?query=7-Zip	2026-12-10
+11	Google Drive	Google	https://community.chocolatey.org/packages?q=Google+Drive ; https://winget.run/search?query=Google+Drive	2026-12-10
+12	Git	Git Project	https://community.chocolatey.org/packages?q=Git ; https://winget.run/search?query=Git	2026-12-10
+13	VLC media player	VideoLAN	https://community.chocolatey.org/packages?q=VLC+media+player ; https://winget.run/search?query=VLC+media+player	2026-12-10
+14	Foxit PDF Reader	Foxit	https://community.chocolatey.org/packages?q=Foxit+PDF+Reader ; https://winget.run/search?query=Foxit+PDF+Reader	2026-12-10
+15	Paint.NET	dotPDN	https://community.chocolatey.org/packages?q=Paint.NET ; https://winget.run/search?query=Paint.NET	2026-12-10
+16	WinRAR	RARLAB	https://community.chocolatey.org/packages?q=WinRAR ; https://winget.run/search?query=WinRAR	2026-12-10
+17	Malwarebytes	Malwarebytes	https://community.chocolatey.org/packages?q=Malwarebytes ; https://winget.run/search?query=Malwarebytes	2026-12-10
+18	Visual Studio Code	Microsoft	https://community.chocolatey.org/packages?q=Visual+Studio+Code ; https://winget.run/search?query=Visual+Studio+Code	2026-12-10
+19	Slack	Salesforce	https://community.chocolatey.org/packages?q=Slack ; https://winget.run/search?query=Slack	2026-12-10
+20	Dropbox	Dropbox	https://community.chocolatey.org/packages?q=Dropbox ; https://winget.run/search?query=Dropbox	2026-12-10
+21	CCleaner	Piriform	https://community.chocolatey.org/packages?q=CCleaner ; https://winget.run/search?query=CCleaner	2026-12-10
+22	LibreOffice	The Document Foundation	https://community.chocolatey.org/packages?q=LibreOffice ; https://winget.run/search?query=LibreOffice	2026-12-10
+23	PuTTY	Simon Tatham	https://community.chocolatey.org/packages?q=PuTTY ; https://winget.run/search?query=PuTTY	2026-12-10
+24	Wireshark	Wireshark Foundation	https://community.chocolatey.org/packages?q=Wireshark ; https://winget.run/search?query=Wireshark	2026-12-10
+25	Microsoft OneDrive	Microsoft	https://community.chocolatey.org/packages?q=Microsoft+OneDrive ; https://winget.run/search?query=Microsoft+OneDrive	2026-12-10
+26	FileZilla	FileZilla Project	https://community.chocolatey.org/packages?q=FileZilla ; https://winget.run/search?query=FileZilla	2026-12-10
+27	WinSCP	Martin Prikryl	https://community.chocolatey.org/packages?q=WinSCP ; https://winget.run/search?query=WinSCP	2026-12-10
+28	Spotify	Spotify	https://community.chocolatey.org/packages?q=Spotify ; https://winget.run/search?query=Spotify	2026-12-10
+29	GIMP	GIMP Team	https://community.chocolatey.org/packages?q=GIMP ; https://winget.run/search?query=GIMP	2026-12-10
+30	Thunderbird	Mozilla	https://community.chocolatey.org/packages?q=Thunderbird ; https://winget.run/search?query=Thunderbird	2026-12-10
+31	Brave	Brave Software	https://community.chocolatey.org/packages?q=Brave ; https://winget.run/search?query=Brave	2026-12-10
+32	PowerToys	Microsoft	https://community.chocolatey.org/packages?q=PowerToys ; https://winget.run/search?query=PowerToys	2026-12-10
+33	Everything	voidtools	https://community.chocolatey.org/packages?q=Everything ; https://winget.run/search?query=Everything	2026-12-10
+34	Signal	Signal Foundation	https://community.chocolatey.org/packages?q=Signal ; https://winget.run/search?query=Signal	2026-12-10
+35	SumatraPDF	Krzysztof Kowalczyk	https://community.chocolatey.org/packages?q=SumatraPDF ; https://winget.run/search?query=SumatraPDF	2026-12-10
+36	Google Earth Pro	Google	https://community.chocolatey.org/packages?q=Google+Earth+Pro ; https://winget.run/search?query=Google+Earth+Pro	2026-12-10
+37	iTunes	Apple	https://community.chocolatey.org/packages?q=iTunes ; https://winget.run/search?query=iTunes	2026-12-10
+38	WPS Office	Kingsoft	https://community.chocolatey.org/packages?q=WPS+Office ; https://winget.run/search?query=WPS+Office	2026-12-10
+39	Inkscape	Inkscape Project	https://community.chocolatey.org/packages?q=Inkscape ; https://winget.run/search?query=Inkscape	2026-12-10
+40	Audacity	Muse Group	https://community.chocolatey.org/packages?q=Audacity ; https://winget.run/search?query=Audacity	2026-12-10
+41	Postman	Postman	https://community.chocolatey.org/packages?q=Postman ; https://winget.run/search?query=Postman	2026-12-10
+42	Oracle VirtualBox	Oracle	https://community.chocolatey.org/packages?q=Oracle+VirtualBox ; https://winget.run/search?query=Oracle+VirtualBox	2026-12-10
+43	Bitwarden	Bitwarden	https://community.chocolatey.org/packages?q=Bitwarden ; https://winget.run/search?query=Bitwarden	2026-12-10
+44	Docker Desktop	Docker	https://community.chocolatey.org/packages?q=Docker+Desktop ; https://winget.run/search?query=Docker+Desktop	2026-12-10
+45	Microsoft OneNote	Microsoft	https://community.chocolatey.org/packages?q=Microsoft+OneNote ; https://winget.run/search?query=Microsoft+OneNote	2026-12-10
+46	Discord	Discord	https://community.chocolatey.org/packages?q=Discord ; https://winget.run/search?query=Discord	2026-12-10
+47	Opera	Opera	https://community.chocolatey.org/packages?q=Opera ; https://winget.run/search?query=Opera	2026-12-10
+48	Vivaldi	Vivaldi	https://community.chocolatey.org/packages?q=Vivaldi ; https://winget.run/search?query=Vivaldi	2026-12-10
+49	WhatsApp	Meta	https://community.chocolatey.org/packages?q=WhatsApp ; https://winget.run/search?query=WhatsApp	2026-12-10
+50	Telegram	Telegram	https://community.chocolatey.org/packages?q=Telegram ; https://winget.run/search?query=Telegram	2026-12-10
+51	Skype	Microsoft	https://community.chocolatey.org/packages?q=Skype ; https://winget.run/search?query=Skype	2026-12-10
+52	Cisco Webex	Cisco	https://community.chocolatey.org/packages?q=Cisco+Webex ; https://winget.run/search?query=Cisco+Webex	2026-12-10
+53	Citrix Workspace	Citrix	https://community.chocolatey.org/packages?q=Citrix+Workspace ; https://winget.run/search?query=Citrix+Workspace	2026-12-10
+54	Veeam Agent for Windows	Veeam	https://community.chocolatey.org/packages?q=Veeam+Agent+for+Windows ; https://winget.run/search?query=Veeam+Agent+for+Windows	2026-12-10
+55	Power BI Desktop	Microsoft	https://community.chocolatey.org/packages?q=Power+BI+Desktop ; https://winget.run/search?query=Power+BI+Desktop	2026-12-10
+56	SQL Server Management Studio	Microsoft	https://community.chocolatey.org/packages?q=SQL+Server+Management+Studio ; https://winget.run/search?query=SQL+Server+Management+Studio	2026-12-10
+57	Microsoft Visual Studio	Microsoft	https://community.chocolatey.org/packages?q=Microsoft+Visual+Studio ; https://winget.run/search?query=Microsoft+Visual+Studio	2026-12-10
+58	Android Studio	Google	https://community.chocolatey.org/packages?q=Android+Studio ; https://winget.run/search?query=Android+Studio	2026-12-10
+59	IntelliJ IDEA	JetBrains	https://community.chocolatey.org/packages?q=IntelliJ+IDEA ; https://winget.run/search?query=IntelliJ+IDEA	2026-12-10
+60	PyCharm	JetBrains	https://community.chocolatey.org/packages?q=PyCharm ; https://winget.run/search?query=PyCharm	2026-12-10
+61	Obsidian	Obsidian	https://community.chocolatey.org/packages?q=Obsidian ; https://winget.run/search?query=Obsidian	2026-12-10
+62	Notion	Notion Labs	https://community.chocolatey.org/packages?q=Notion ; https://winget.run/search?query=Notion	2026-12-10
+63	Calibre	Kovid Goyal	https://community.chocolatey.org/packages?q=Calibre ; https://winget.run/search?query=Calibre	2026-12-10
+64	Amazon Kindle	Amazon	https://community.chocolatey.org/packages?q=Amazon+Kindle ; https://winget.run/search?query=Amazon+Kindle	2026-12-10
+65	Kodi	Kodi Foundation	https://community.chocolatey.org/packages?q=Kodi ; https://winget.run/search?query=Kodi	2026-12-10
+66	Plex	Plex	https://community.chocolatey.org/packages?q=Plex ; https://winget.run/search?query=Plex	2026-12-10
+67	Jellyfin	Jellyfin Project	https://community.chocolatey.org/packages?q=Jellyfin ; https://winget.run/search?query=Jellyfin	2026-12-10
+68	DaVinci Resolve	Blackmagic Design	https://community.chocolatey.org/packages?q=DaVinci+Resolve ; https://winget.run/search?query=DaVinci+Resolve	2026-12-10
+69	Affinity Photo	Serif	https://community.chocolatey.org/packages?q=Affinity+Photo ; https://winget.run/search?query=Affinity+Photo	2026-12-10
+70	Canva	Canva	https://community.chocolatey.org/packages?q=Canva ; https://winget.run/search?query=Canva	2026-12-10
+71	GOG Galaxy	GOG	https://community.chocolatey.org/packages?q=GOG+Galaxy ; https://winget.run/search?query=GOG+Galaxy	2026-12-10
+72	EA app	Electronic Arts	https://community.chocolatey.org/packages?q=EA+app ; https://winget.run/search?query=EA+app	2026-12-10
+73	Ubisoft Connect	Ubisoft	https://community.chocolatey.org/packages?q=Ubisoft+Connect ; https://winget.run/search?query=Ubisoft+Connect	2026-12-10
+74	Battle.net	Blizzard	https://community.chocolatey.org/packages?q=Battle.net ; https://winget.run/search?query=Battle.net	2026-12-10
+75	Minecraft Launcher	Mojang	https://community.chocolatey.org/packages?q=Minecraft+Launcher ; https://winget.run/search?query=Minecraft+Launcher	2026-12-10
+76	Roblox	Roblox	https://community.chocolatey.org/packages?q=Roblox ; https://winget.run/search?query=Roblox	2026-12-10
+77	Steam	Valve	https://community.chocolatey.org/packages?q=Steam ; https://winget.run/search?query=Steam	2026-12-10
+78	Epic Games Launcher	Epic Games	https://community.chocolatey.org/packages?q=Epic+Games+Launcher ; https://winget.run/search?query=Epic+Games+Launcher	2026-12-10
+79	KeePass	Dominik Reichl	https://community.chocolatey.org/packages?q=KeePass ; https://winget.run/search?query=KeePass	2026-12-10
+80	KeePassXC	KeePassXC Team	https://community.chocolatey.org/packages?q=KeePassXC ; https://winget.run/search?query=KeePassXC	2026-12-10
+81	1Password	AgileBits	https://community.chocolatey.org/packages?q=1Password ; https://winget.run/search?query=1Password	2026-12-10
+82	Grammarly	Grammarly	https://community.chocolatey.org/packages?q=Grammarly ; https://winget.run/search?query=Grammarly	2026-12-10
+83	ChatGPT	OpenAI	https://community.chocolatey.org/packages?q=ChatGPT ; https://winget.run/search?query=ChatGPT	2026-12-10
+84	Claude	Anthropic	https://community.chocolatey.org/packages?q=Claude ; https://winget.run/search?query=Claude	2026-12-10
+85	Microsoft Copilot	Microsoft	https://community.chocolatey.org/packages?q=Microsoft+Copilot ; https://winget.run/search?query=Microsoft+Copilot	2026-12-10
+86	Trello	Atlassian	https://community.chocolatey.org/packages?q=Trello ; https://winget.run/search?query=Trello	2026-12-10
+87	Asana	Asana	https://community.chocolatey.org/packages?q=Asana ; https://winget.run/search?query=Asana	2026-12-10
+88	Todoist	Doist	https://community.chocolatey.org/packages?q=Todoist ; https://winget.run/search?query=Todoist	2026-12-10
+89	Miro	Miro	https://community.chocolatey.org/packages?q=Miro ; https://winget.run/search?query=Miro	2026-12-10
+90	Figma	Figma	https://community.chocolatey.org/packages?q=Figma ; https://winget.run/search?query=Figma	2026-12-10
+91	Adobe Photoshop	Adobe	https://community.chocolatey.org/packages?q=Adobe+Photoshop ; https://winget.run/search?query=Adobe+Photoshop	2026-12-10
+92	Adobe Illustrator	Adobe	https://community.chocolatey.org/packages?q=Adobe+Illustrator ; https://winget.run/search?query=Adobe+Illustrator	2026-12-10
+93	Adobe Premiere Pro	Adobe	https://community.chocolatey.org/packages?q=Adobe+Premiere+Pro ; https://winget.run/search?query=Adobe+Premiere+Pro	2026-12-10
+94	Adobe After Effects	Adobe	https://community.chocolatey.org/packages?q=Adobe+After+Effects ; https://winget.run/search?query=Adobe+After+Effects	2026-12-10
+95	Adobe Lightroom	Adobe	https://community.chocolatey.org/packages?q=Adobe+Lightroom ; https://winget.run/search?query=Adobe+Lightroom	2026-12-10
+96	Adobe InDesign	Adobe	https://community.chocolatey.org/packages?q=Adobe+InDesign ; https://winget.run/search?query=Adobe+InDesign	2026-12-10
+97	AutoCAD	Autodesk	https://community.chocolatey.org/packages?q=AutoCAD ; https://winget.run/search?query=AutoCAD	2026-12-10
+98	Fusion 360	Autodesk	https://community.chocolatey.org/packages?q=Fusion+360 ; https://winget.run/search?query=Fusion+360	2026-12-10
+99	SketchUp	Trimble	https://community.chocolatey.org/packages?q=SketchUp ; https://winget.run/search?query=SketchUp	2026-12-10
+100	MATLAB	MathWorks	https://community.chocolatey.org/packages?q=MATLAB ; https://winget.run/search?query=MATLAB	2026-12-10
+101	RStudio	Posit	https://community.chocolatey.org/packages?q=RStudio ; https://winget.run/search?query=RStudio	2026-12-10
+102	Anaconda	Anaconda	https://community.chocolatey.org/packages?q=Anaconda ; https://winget.run/search?query=Anaconda	2026-12-10
+103	Jupyter Notebook	Project Jupyter	https://community.chocolatey.org/packages?q=Jupyter+Notebook ; https://winget.run/search?query=Jupyter+Notebook	2026-12-10
+104	DBeaver	DBeaver	https://community.chocolatey.org/packages?q=DBeaver ; https://winget.run/search?query=DBeaver	2026-12-10
+105	MySQL Workbench	Oracle	https://community.chocolatey.org/packages?q=MySQL+Workbench ; https://winget.run/search?query=MySQL+Workbench	2026-12-10
+106	pgAdmin	pgAdmin Development Team	https://community.chocolatey.org/packages?q=pgAdmin ; https://winget.run/search?query=pgAdmin	2026-12-10
+107	MongoDB Compass	MongoDB	https://community.chocolatey.org/packages?q=MongoDB+Compass ; https://winget.run/search?query=MongoDB+Compass	2026-12-10
+108	GitHub Desktop	GitHub	https://community.chocolatey.org/packages?q=GitHub+Desktop ; https://winget.run/search?query=GitHub+Desktop	2026-12-10
+109	Sourcetree	Atlassian	https://community.chocolatey.org/packages?q=Sourcetree ; https://winget.run/search?query=Sourcetree	2026-12-10
+110	GitKraken	Axosoft	https://community.chocolatey.org/packages?q=GitKraken ; https://winget.run/search?query=GitKraken	2026-12-10
+111	Beyond Compare	Scooter Software	https://community.chocolatey.org/packages?q=Beyond+Compare ; https://winget.run/search?query=Beyond+Compare	2026-12-10
+112	Sublime Text	Sublime HQ	https://community.chocolatey.org/packages?q=Sublime+Text ; https://winget.run/search?query=Sublime+Text	2026-12-10
+113	Cursor	Anysphere	https://community.chocolatey.org/packages?q=Cursor ; https://winget.run/search?query=Cursor	2026-12-10
+114	Eclipse	Eclipse Foundation	https://community.chocolatey.org/packages?q=Eclipse ; https://winget.run/search?query=Eclipse	2026-12-10
+115	Arduino IDE	Arduino	https://community.chocolatey.org/packages?q=Arduino+IDE ; https://winget.run/search?query=Arduino+IDE	2026-12-10
+116	Node.js	OpenJS Foundation	https://community.chocolatey.org/packages?q=Node.js ; https://winget.run/search?query=Node.js	2026-12-10
+117	Python	Python Software Foundation	https://community.chocolatey.org/packages?q=Python ; https://winget.run/search?query=Python	2026-12-10
+118	R	R Foundation	https://community.chocolatey.org/packages?q=R ; https://winget.run/search?query=R	2026-12-10
+119	WinMerge	WinMerge Project	https://community.chocolatey.org/packages?q=WinMerge ; https://winget.run/search?query=WinMerge	2026-12-10
+120	MobaXterm	Mobatek	https://community.chocolatey.org/packages?q=MobaXterm ; https://winget.run/search?query=MobaXterm	2026-12-10
+121	Royal TS	Royal Apps	https://community.chocolatey.org/packages?q=Royal+TS ; https://winget.run/search?query=Royal+TS	2026-12-10
+122	mRemoteNG	mRemoteNG Project	https://community.chocolatey.org/packages?q=mRemoteNG ; https://winget.run/search?query=mRemoteNG	2026-12-10
+123	VNC Viewer	RealVNC	https://community.chocolatey.org/packages?q=VNC+Viewer ; https://winget.run/search?query=VNC+Viewer	2026-12-10
+124	Splashtop	Splashtop	https://community.chocolatey.org/packages?q=Splashtop ; https://winget.run/search?query=Splashtop	2026-12-10
+125	GoTo	GoTo	https://community.chocolatey.org/packages?q=GoTo ; https://winget.run/search?query=GoTo	2026-12-10
+126	RingCentral	RingCentral	https://community.chocolatey.org/packages?q=RingCentral ; https://winget.run/search?query=RingCentral	2026-12-10
+127	Camtasia	TechSmith	https://community.chocolatey.org/packages?q=Camtasia ; https://winget.run/search?query=Camtasia	2026-12-10
+128	Snagit	TechSmith	https://community.chocolatey.org/packages?q=Snagit ; https://winget.run/search?query=Snagit	2026-12-10
+129	OBS Studio	OBS Project	https://community.chocolatey.org/packages?q=OBS+Studio ; https://winget.run/search?query=OBS+Studio	2026-12-10
+130	Streamlabs Desktop	Streamlabs	https://community.chocolatey.org/packages?q=Streamlabs+Desktop ; https://winget.run/search?query=Streamlabs+Desktop	2026-12-10
+131	HandBrake	HandBrake Team	https://community.chocolatey.org/packages?q=HandBrake ; https://winget.run/search?query=HandBrake	2026-12-10
+132	Shotcut	Meltytech	https://community.chocolatey.org/packages?q=Shotcut ; https://winget.run/search?query=Shotcut	2026-12-10
+133	Kdenlive	KDE	https://community.chocolatey.org/packages?q=Kdenlive ; https://winget.run/search?query=Kdenlive	2026-12-10
+134	Blender	Blender Foundation	https://community.chocolatey.org/packages?q=Blender ; https://winget.run/search?query=Blender	2026-12-10
+135	Krita	KDE	https://community.chocolatey.org/packages?q=Krita ; https://winget.run/search?query=Krita	2026-12-10
+136	IrfanView	Irfan Skiljan	https://community.chocolatey.org/packages?q=IrfanView ; https://winget.run/search?query=IrfanView	2026-12-10
+137	XnView	Pierre Gougelet	https://community.chocolatey.org/packages?q=XnView ; https://winget.run/search?query=XnView	2026-12-10
+138	FastStone Image Viewer	FastStone	https://community.chocolatey.org/packages?q=FastStone+Image+Viewer ; https://winget.run/search?query=FastStone+Image+Viewer	2026-12-10
+139	Greenshot	Greenshot Project	https://community.chocolatey.org/packages?q=Greenshot ; https://winget.run/search?query=Greenshot	2026-12-10
+140	ShareX	ShareX Team	https://community.chocolatey.org/packages?q=ShareX ; https://winget.run/search?query=ShareX	2026-12-10
+141	Bambu Studio	Bambu Lab	https://community.chocolatey.org/packages?q=Bambu+Studio ; https://winget.run/search?query=Bambu+Studio	2026-12-10
+142	UltiMaker Cura	UltiMaker	https://community.chocolatey.org/packages?q=UltiMaker+Cura ; https://winget.run/search?query=UltiMaker+Cura	2026-12-10
+143	FreeCAD	FreeCAD Project	https://community.chocolatey.org/packages?q=FreeCAD ; https://winget.run/search?query=FreeCAD	2026-12-10
+144	PrusaSlicer	Prusa Research	https://community.chocolatey.org/packages?q=PrusaSlicer ; https://winget.run/search?query=PrusaSlicer	2026-12-10
+145	PDF24 Creator	Geek Software	https://community.chocolatey.org/packages?q=PDF24+Creator ; https://winget.run/search?query=PDF24+Creator	2026-12-10
+146	CutePDF Writer	Acro Software	https://community.chocolatey.org/packages?q=CutePDF+Writer ; https://winget.run/search?query=CutePDF+Writer	2026-12-10
+147	Ghostscript	Artifex	https://community.chocolatey.org/packages?q=Ghostscript ; https://winget.run/search?query=Ghostscript	2026-12-10
+148	Apache OpenOffice	Apache	https://community.chocolatey.org/packages?q=Apache+OpenOffice ; https://winget.run/search?query=Apache+OpenOffice	2026-12-10
+149	draw.io	draw.io	https://community.chocolatey.org/packages?q=draw.io ; https://winget.run/search?query=draw.io	2026-12-10
+150	MiKTeX	MiKTeX Project	https://community.chocolatey.org/packages?q=MiKTeX ; https://winget.run/search?query=MiKTeX	2026-12-10
+151	Zotero	Corporation for Digital Scholarship	https://community.chocolatey.org/packages?q=Zotero ; https://winget.run/search?query=Zotero	2026-12-10
+152	Mendeley	Elsevier	https://community.chocolatey.org/packages?q=Mendeley ; https://winget.run/search?query=Mendeley	2026-12-10
+153	JabRef	JabRef Team	https://community.chocolatey.org/packages?q=JabRef ; https://winget.run/search?query=JabRef	2026-12-10
+154	TeXstudio	TeXstudio Project	https://community.chocolatey.org/packages?q=TeXstudio ; https://winget.run/search?query=TeXstudio	2026-12-10
+155	Anki	Ankitects	https://community.chocolatey.org/packages?q=Anki ; https://winget.run/search?query=Anki	2026-12-10
+156	GeoGebra	GeoGebra	https://community.chocolatey.org/packages?q=GeoGebra ; https://winget.run/search?query=GeoGebra	2026-12-10
+157	MuseScore	MuseScore	https://community.chocolatey.org/packages?q=MuseScore ; https://winget.run/search?query=MuseScore	2026-12-10
+158	Reaper	Cockos	https://community.chocolatey.org/packages?q=Reaper ; https://winget.run/search?query=Reaper	2026-12-10
+159	Ableton Live	Ableton	https://community.chocolatey.org/packages?q=Ableton+Live ; https://winget.run/search?query=Ableton+Live	2026-12-10
+160	FL Studio	Image-Line	https://community.chocolatey.org/packages?q=FL+Studio ; https://winget.run/search?query=FL+Studio	2026-12-10
+161	Cubase	Steinberg	https://community.chocolatey.org/packages?q=Cubase ; https://winget.run/search?query=Cubase	2026-12-10
+162	Studio One	PreSonus	https://community.chocolatey.org/packages?q=Studio+One ; https://winget.run/search?query=Studio+One	2026-12-10
+163	qBittorrent	qBittorrent Project	https://community.chocolatey.org/packages?q=qBittorrent ; https://winget.run/search?query=qBittorrent	2026-12-10
+164	uTorrent	Rainberry	https://community.chocolatey.org/packages?q=uTorrent ; https://winget.run/search?query=uTorrent	2026-12-10
+165	Transmission	Transmission Project	https://community.chocolatey.org/packages?q=Transmission ; https://winget.run/search?query=Transmission	2026-12-10
+166	Evernote	Evernote	https://community.chocolatey.org/packages?q=Evernote ; https://winget.run/search?query=Evernote	2026-12-10
+167	Joplin	Joplin	https://community.chocolatey.org/packages?q=Joplin ; https://winget.run/search?query=Joplin	2026-12-10
+168	Avast Free Antivirus	Gen Digital	https://community.chocolatey.org/packages?q=Avast+Free+Antivirus ; https://winget.run/search?query=Avast+Free+Antivirus	2026-12-10
+169	AVG AntiVirus	Gen Digital	https://community.chocolatey.org/packages?q=AVG+AntiVirus ; https://winget.run/search?query=AVG+AntiVirus	2026-12-10
+170	Avira Antivirus	Gen Digital	https://community.chocolatey.org/packages?q=Avira+Antivirus ; https://winget.run/search?query=Avira+Antivirus	2026-12-10
+171	Spybot Search & Destroy	Safer-Networking	https://community.chocolatey.org/packages?q=Spybot+Search+%26+Destroy ; https://winget.run/search?query=Spybot+Search+%26+Destroy	2026-12-10
+172	SUPERAntiSpyware	SUPERAntiSpyware	https://community.chocolatey.org/packages?q=SUPERAntiSpyware ; https://winget.run/search?query=SUPERAntiSpyware	2026-12-10
+173	Norton 360	Gen Digital	https://community.chocolatey.org/packages?q=Norton+360 ; https://winget.run/search?query=Norton+360	2026-12-10
+174	McAfee	McAfee	https://community.chocolatey.org/packages?q=McAfee ; https://winget.run/search?query=McAfee	2026-12-10
+175	ESET Home Security	ESET	https://community.chocolatey.org/packages?q=ESET+Home+Security ; https://winget.run/search?query=ESET+Home+Security	2026-12-10
+176	Kaspersky Standard	Kaspersky	https://community.chocolatey.org/packages?q=Kaspersky+Standard ; https://winget.run/search?query=Kaspersky+Standard	2026-12-10
+177	Advanced SystemCare	IObit	https://community.chocolatey.org/packages?q=Advanced+SystemCare ; https://winget.run/search?query=Advanced+SystemCare	2026-12-10
+178	Driver Booster	IObit	https://community.chocolatey.org/packages?q=Driver+Booster ; https://winget.run/search?query=Driver+Booster	2026-12-10
+179	Glary Utilities	Glarysoft	https://community.chocolatey.org/packages?q=Glary+Utilities ; https://winget.run/search?query=Glary+Utilities	2026-12-10
+180	Revo Uninstaller	Revo	https://community.chocolatey.org/packages?q=Revo+Uninstaller ; https://winget.run/search?query=Revo+Uninstaller	2026-12-10
+181	TeraCopy	Code Sector	https://community.chocolatey.org/packages?q=TeraCopy ; https://winget.run/search?query=TeraCopy	2026-12-10
+182	PeaZip	Giorgio Tani	https://community.chocolatey.org/packages?q=PeaZip ; https://winget.run/search?query=PeaZip	2026-12-10
+183	WinDirStat	WinDirStat Team	https://community.chocolatey.org/packages?q=WinDirStat ; https://winget.run/search?query=WinDirStat	2026-12-10
+184	WizTree	Antibody Software	https://community.chocolatey.org/packages?q=WizTree ; https://winget.run/search?query=WizTree	2026-12-10
+185	Advanced IP Scanner	Famatech	https://community.chocolatey.org/packages?q=Advanced+IP+Scanner ; https://winget.run/search?query=Advanced+IP+Scanner	2026-12-10
+186	TightVNC	TightVNC Team	https://community.chocolatey.org/packages?q=TightVNC ; https://winget.run/search?query=TightVNC	2026-12-10
+187	UltraVNC	UltraVNC Team	https://community.chocolatey.org/packages?q=UltraVNC ; https://winget.run/search?query=UltraVNC	2026-12-10
+188	RustDesk	RustDesk	https://community.chocolatey.org/packages?q=RustDesk ; https://winget.run/search?query=RustDesk	2026-12-10
+189	Tailscale	Tailscale	https://community.chocolatey.org/packages?q=Tailscale ; https://winget.run/search?query=Tailscale	2026-12-10
+190	WireGuard	WireGuard Project	https://community.chocolatey.org/packages?q=WireGuard ; https://winget.run/search?query=WireGuard	2026-12-10
+191	ZeroTier One	ZeroTier	https://community.chocolatey.org/packages?q=ZeroTier+One ; https://winget.run/search?query=ZeroTier+One	2026-12-10
+192	NVIDIA App	NVIDIA	https://community.chocolatey.org/packages?q=NVIDIA+App ; https://winget.run/search?query=NVIDIA+App	2026-12-10
+193	AMD Adrenalin	AMD	https://community.chocolatey.org/packages?q=AMD+Adrenalin ; https://winget.run/search?query=AMD+Adrenalin	2026-12-10
+194	Logitech G HUB	Logitech	https://community.chocolatey.org/packages?q=Logitech+G+HUB ; https://winget.run/search?query=Logitech+G+HUB	2026-12-10
+195	Razer Synapse	Razer	https://community.chocolatey.org/packages?q=Razer+Synapse ; https://winget.run/search?query=Razer+Synapse	2026-12-10
+196	Corsair iCUE	Corsair	https://community.chocolatey.org/packages?q=Corsair+iCUE ; https://winget.run/search?query=Corsair+iCUE	2026-12-10
+197	SteelSeries GG	SteelSeries	https://community.chocolatey.org/packages?q=SteelSeries+GG ; https://winget.run/search?query=SteelSeries+GG	2026-12-10
+198	CPU-Z	CPUID	https://community.chocolatey.org/packages?q=CPU-Z ; https://winget.run/search?query=CPU-Z	2026-12-10
+199	Parsec	Parsec	https://community.chocolatey.org/packages?q=Parsec ; https://winget.run/search?query=Parsec	2026-12-10
+200	balenaEtcher	balena	https://community.chocolatey.org/packages?q=balenaEtcher ; https://winget.run/search?query=balenaEtcher	2026-12-10

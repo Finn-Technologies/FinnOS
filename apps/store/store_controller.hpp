@@ -7,6 +7,7 @@
 #ifndef FINN_APPS_STORE_CONTROLLER_HPP
 #define FINN_APPS_STORE_CONTROLLER_HPP
 
+#include "compat/app_suggest.hpp"
 #include "providers/aurora_play_provider.hpp"
 #include "providers/store_types.hpp"
 
@@ -45,6 +46,8 @@ class StoreController : public QAbstractListModel {
     Q_PROPERTY(bool detailOpen READ detailOpen NOTIFY selectedAppChanged)
     Q_PROPERTY(QVariantMap localPackage READ localPackage NOTIFY localPackageChanged)
     Q_PROPERTY(bool localPackageOpen READ localPackageOpen NOTIFY localPackageChanged)
+    Q_PROPERTY(QVariantMap windowsInstaller READ windowsInstaller NOTIFY windowsInstallerChanged)
+    Q_PROPERTY(bool windowsInstallerOpen READ windowsInstallerOpen NOTIFY windowsInstallerChanged)
     Q_PROPERTY(QString flathubCollection READ flathubCollection WRITE setFlathubCollection NOTIFY flathubBrowseChanged)
     Q_PROPERTY(bool flathubHasMore READ flathubHasMore NOTIFY flathubBrowseChanged)
     Q_PROPERTY(int flathubTotalHits READ flathubTotalHits NOTIFY flathubBrowseChanged)
@@ -110,6 +113,8 @@ public:
     bool detailOpen() const { return !selected_app_id_.isEmpty(); }
     QVariantMap localPackage() const { return local_package_; }
     bool localPackageOpen() const { return local_package_open_; }
+    QVariantMap windowsInstaller() const { return windows_installer_; }
+    bool windowsInstallerOpen() const { return windows_installer_open_; }
     QString flathubCollection() const { return flathub_collection_; }
     void setFlathubCollection(const QString& col);
     bool flathubHasMore() const { return flathub_page_ < flathub_total_pages_; }
@@ -140,6 +145,11 @@ public:
     Q_INVOKABLE void checkForUpdates();
     Q_INVOKABLE void updateAll();
     Q_INVOKABLE void browseLocalPackage();
+    Q_INVOKABLE int showWindowsInstaller(const QString& path);
+    Q_INVOKABLE void closeWindowsInstaller();
+    Q_INVOKABLE void installWindowsSuggestion();
+    Q_INVOKABLE void openWindowsSuggestion();
+    Q_INVOKABLE bool runWindowsInstaller();
     Q_INVOKABLE void inspectLocalPackage(const QString& path);
     Q_INVOKABLE void closeLocalPackage();
     Q_INVOKABLE void confirmInstallLocalPackage();
@@ -157,6 +167,7 @@ signals:
     void runtimeChanged();
     void selectedAppChanged();
     void localPackageChanged();
+    void windowsInstallerChanged();
     void flathubBrowseChanged();
     void categoriesChanged();
     void toastRequested(const QString& message, const QString& severity);
@@ -249,6 +260,11 @@ private:
     finn::store::LocalPackagePreview local_preview_;
     QVariantMap local_package_;
     bool local_package_open_ = false;
+
+    finn::compat::AppSuggestion windows_suggestion_;
+    QString windows_installer_path_;
+    QVariantMap windows_installer_;
+    bool windows_installer_open_ = false;
 
     QString flathub_collection_ = QStringLiteral("popular");
     int flathub_page_ = 0;

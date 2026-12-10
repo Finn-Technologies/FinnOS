@@ -158,6 +158,27 @@ std::vector<StoreAppItem> build_curated_catalog() {
         a.install_ref = "calculator";
         out.push_back(std::move(a));
     }
+    {
+        StoreAppItem a;
+        a.id = "capture";
+        a.session_app_id = "capture";
+        a.name = "Capture";
+        a.subtitle = "Instant screenshots, region grabs & screen recording";
+        a.description = "Capture the whole screen, a window, or a region, annotate it, and save or copy the result without leaving the desktop.";
+        a.developer = "FinnOS";
+        a.version = "1.0.0";
+        a.category = "Utilities";
+        a.ecosystem = StoreEcosystem::Native;
+        a.icon = "capture";
+        a.size_label = "2.4 MB";
+        a.verified = true;
+        a.verified_source = "FinnOS";
+        a.curated = true;
+        a.accent_hex = "#8b5cf6";
+        a.permissions = {"Wayland", "Screen Capture"};
+        a.install_ref = "capture";
+        out.push_back(std::move(a));
+    }
 
     // ── Linux (Flatpak / Flathub) ────────────────────────────────────────────
     auto add_fp = [&](const char* fpid, const char* name, const char* sub, const char* dev,

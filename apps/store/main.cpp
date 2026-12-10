@@ -1,17 +1,14 @@
 // finn-store: macOS App Store-inspired Native Qt 6 / FinnUI Software Center.
 // Supports --install <path> for seamless cross-OS package sideloading,
 // --tab <discover|native|flatpak|android|windows|updates>, and --screenshot <png>.
-// Local Windows installers (.exe/.msi) are the one exception: they open
-// directly in finn-win / Wine and never load the Store UI (see below).
+// A local Windows installer (.exe/.msi) opens a standalone suggestion dialog:
+// native/alternative/finn/web/skip, plus "Run Windows version anyway".
 
 #include "store_controller.hpp"
 #include "ui/qml/finn_qml_app.hpp"
 
-#include <QFileInfo>
 #include <QImage>
-#include <QProcess>
 #include <QQuickWindow>
-#include <QStandardPaths>
 #include <QTimer>
 #include <QUrl>
 
@@ -37,34 +34,6 @@ int main(int argc, char** argv) {
         }
     }
 
-    // A local .exe/.msi passed to --install opens directly in its own
-    // Windows installer (finn-win / Wine, interactive) and this process
-    // exits without ever loading the Store UI. Legacy callers that still
-    // hand Windows files to finn-store therefore behave exactly like
-    // double-clicking the file in Files.
-    if (!install_path.isEmpty()) {
-        const QString lower = install_path.toLower();
-        const bool is_msi = lower.endsWith(QStringLiteral(".msi"));
-        if (is_msi || lower.endsWith(QStringLiteral(".exe"))) {
-            const QString abs = QFileInfo(install_path).absoluteFilePath();
-            QString win_bin = QStandardPaths::findExecutable(QStringLiteral("finn-win"));
-            if (win_bin.isEmpty()) win_bin = QStringLiteral("/usr/local/bin/finn-win");
-            if (QProcess::startDetached(win_bin, {abs})) return 0;
-            const QString wine_bin = QStandardPaths::findExecutable(QStringLiteral("wine"));
-            if (!wine_bin.isEmpty()) {
-                const QStringList args = is_msi
-                    ? QStringList{QStringLiteral("msiexec"), QStringLiteral("/i"), abs}
-                    : QStringList{abs};
-                if (QProcess::startDetached(wine_bin, args)) return 0;
-            }
-            std::fprintf(stderr,
-                         "finn-store: Windows installer runtime (finn-win / Wine) "
-                         "not available for %s\n",
-                         qPrintable(abs));
-            return 1;
-        }
-    }
-
     finn::ui::qml::FinnQmlApp app(argc, argv,
                                   QStringLiteral("finn-store"),
                                   QStringLiteral("Store"),
@@ -73,13 +42,33 @@ int main(int argc, char** argv) {
     auto* ctrl = new finn::apps::StoreController(&app.engine());
     if (!initial_tab.isEmpty()) ctrl->setActiveTab(initial_tab);
     if (!initial_search.isEmpty()) ctrl->setSearchQuery(initial_search);
-    if (!install_path.isEmpty()) ctrl->inspectLocalPackage(install_path);
+
+    QString qml_path = QStringLiteral("qrc:/qt/qml/FinnStore/StoreApp.qml");
+    if (!install_path.isEmpty()) {
+        const QString lower = install_path.toLower();
+        if (lower.endsWith(QStringLiteral(".exe")) || lower.endsWith(QStringLiteral(".msi"))) {
+            // A known installer gets a standalone centred dialog. An unknown
+            // one was already handed to finn-win/Wine, so nothing is shown.
+            const int suggestion = ctrl->showWindowsInstaller(install_path);
+            if (suggestion < 0) {
+                std::fprintf(stderr,
+                             "finn-store: no Windows runtime (finn-win / Wine) for %s\n",
+                             qPrintable(install_path));
+                return 1;
+            }
+            if (suggestion == 0) return 0;
+            qml_path = QStringLiteral("qrc:/qt/qml/FinnStore/WindowsInstaller.qml");
+        } else {
+            ctrl->inspectLocalPackage(install_path);
+        }
+    }
+
     QObject::connect(&app.engine(), &QQmlEngine::uiLanguageChanged,
                      ctrl, &finn::apps::StoreController::refreshLanguage);
     app.setContextProperty(QStringLiteral("StoreCtrl"), ctrl);
 
-    if (!app.load(QUrl(QStringLiteral("qrc:/qt/qml/FinnStore/StoreApp.qml")))) {
-        std::fprintf(stderr, "finn-store: failed to load StoreApp.qml\n");
+    if (!app.load(QUrl(qml_path))) {
+        std::fprintf(stderr, "finn-store: failed to load %s\n", qPrintable(qml_path));
         return 1;
     }
 

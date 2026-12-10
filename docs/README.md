@@ -33,6 +33,7 @@
 |---|---|
 | [linux-app-coverage.md](linux-app-coverage.md) | Native Linux `.desktop`, Flatpak, AppImage, ELF probe, and launch environment |
 | [windows-app-coverage.md](windows-app-coverage.md) | Windows PE/ICO/MSI/registry/shortcut support via `finn-win` / Wine / Proton / Hangover |
+| [app-alternatives.md](app-alternatives.md) | Installer-filename list, five suggestion classes, targets, evidence and validation |
 | [darwin-framework-coverage.md](darwin-framework-coverage.md) | Clean-room macOS (`finn-darwin`) Mach-O, ObjC, Foundation, AppKit-on-Qt6, and SwiftUI coverage |
 | [ohos-kit-coverage.md](ohos-kit-coverage.md) | Clean-room OpenHarmony 6.1 LTS (`finn-ohos`) `.hap`, Panda VM, ArkUI-on-Qt6, and NAPI coverage |
 | [android-coverage.md](android-coverage.md) | Clean-room Android 17 (`finn-android`) APK/AXML/DEX inspection, layout previewer, and limits |
