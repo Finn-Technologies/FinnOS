@@ -5,6 +5,7 @@
 #include "compat/desktop_entry.hpp"
 #include "session/client.hpp"
 #include "shell/catalog_watch.hpp"
+#include "shell/core/unlock_command.hpp"
 #include "shell/oobe_capability_probe.hpp"
 #include "ui/finn/theme.hpp"
 
@@ -2357,6 +2358,9 @@ void ShellCorona::attemptUnlock(const QString& password) {
     unlock_error_.clear();
     emit lockStateChanged();
 
+    const finn::shell::UnlockCommand command = finn::shell::unlock_command(
+        session_user.toStdString(), password.toStdString(), chkpwd_bin.toStdString());
+
     auto* p = new QProcess(this);
     auth_proc_ = p;
     connect(p, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
@@ -2369,10 +2373,20 @@ void ShellCorona::attemptUnlock(const QString& password) {
                     finishUnlockFailure(QCoreApplication::translate("FinnOS", "Incorrect password"));
                 }
             });
-    p->start(chkpwd_bin, {session_user, QStringLiteral("nullok")});
-    QByteArray payload = password.toUtf8();
-    payload.append('\0');
-    p->write(payload);
+    // A missing or unexecutable helper never reaches finished, so it would
+    // otherwise leave verifying_unlock_ set and swallow every later attempt.
+    connect(p, &QProcess::errorOccurred, this,
+            [this, p](QProcess::ProcessError error) {
+                if (error != QProcess::FailedToStart) return;
+                p->deleteLater();
+                if (auth_proc_ == p) auth_proc_ = nullptr;
+                finishUnlockFailure(
+                    QCoreApplication::translate("FinnOS", "Authentication service unavailable"));
+            });
+    p->start(QString::fromStdString(command.argv[0]),
+             {QString::fromStdString(command.argv[1]),
+              QString::fromStdString(command.argv[2])});
+    p->write(QByteArray::fromStdString(command.payload));
     p->closeWriteChannel();
 }
 

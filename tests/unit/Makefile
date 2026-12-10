@@ -62,7 +62,7 @@ BINS          = test_app_registry test_animation test_spring test_compositor \
                 test_display_modes test_session_client test_search test_compat test_windows_modules \
                 test_darwin test_ohos test_android test_sys_files test_oobe \
                 test_recovery test_bootloader test_store test_shell_dock test_catalog_watch test_macos_menu_bar \
-                test_accounts
+                test_accounts test_unlock_command
 
 # The host-only suite also runs on machines without Qt. Native build jobs
 # provide Qt and exercise the same PDF and gallery controller used by Viewer.
@@ -123,6 +123,9 @@ test_accounts: test_accounts.cpp ../../src/system/accounts.cpp \
 		../../src/system/accounts.hpp
 	$(CXX) $(CXXFLAGS) $(SAN) -I../../src -o $@ test_accounts.cpp \
 		../../src/system/accounts.cpp
+
+test_unlock_command: test_unlock_command.cpp ../../src/shell/core/unlock_command.hpp
+	$(CXX) $(CXXFLAGS) $(SAN) -I../../src -o $@ test_unlock_command.cpp
 
 test_session_client: test_session_client.cpp ../../src/session/client.cpp \
 		../../src/session/client.hpp ../../src/common/paths.hpp
@@ -229,6 +232,7 @@ endif
 	./test_compositor
 	./test_display_modes
 	./test_accounts
+	./test_unlock_command
 	./test_session_client
 	./test_search
 	./test_compat
