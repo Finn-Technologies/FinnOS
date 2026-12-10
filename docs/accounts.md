@@ -19,9 +19,10 @@ The page and the helper apply the same filter (`list_accounts`):
 - the login shell is `/bin/bash`, `/bin/zsh` or `/bin/sh`;
 - the home directory is set and is not `/`;
 - the name is not `root` or `nobody`;
-- the bootstrap `finn` account is hidden once another account owns
-  `/var/lib/finn/primary_user`, because `finn` is then a machine identity, not
-  a person.
+- the bootstrap `finn` account is shown only while it is the current session
+  user or `/var/lib/finn/primary_user` names it; otherwise it is a machine
+  identity, not a person. An empty `primary_user` hides it from every other
+  login.
 
 Every UID in `/etc/passwd` is reserved before this filter runs, so a service
 account that is not shown can never have its UID handed to a new person.
@@ -102,8 +103,9 @@ administrator password to unlock it; it does not guess.
 
 - **Single** — full name, username, an optional password, **Administrator**, and
   an avatar colour. An empty password field generates one.
-- **Many** — one account per line as `Full Name, username, admin|standard`.
-  Commas or tabs separate the fields; blank lines are ignored. The page previews
+- **Many** — one account per line as `Full Name, username[, admin|standard]`.
+  The role defaults to **standard** when the third field is omitted; commas or
+  tabs separate the fields, and blank lines are ignored. The page previews
   every row and names the ones with an error before anything is created. An
   empty password for a row generates one.
 
@@ -156,12 +158,13 @@ mutating verb needs root and an enabled administrator as the sudo caller.
 `--dry-run` on `create` and `import` prints the command it would run and changes
 nothing, including sudoers.
 
-Output is TSV with a header line. `list` emits `username`, `displayName`, `uid`,
-`homeDir`, `isCurrent`, `isPrimary`, `isAdmin`, `customSudo`, `enabled`,
-`enabledKnown`, `activeSession` and `isManaged`. `create` and `import` emit
-`username`, `password`, `ok` and `error` rows. Exit codes are `0` success, `1`
-validation or runtime failure, `2` usage error, `77` permission denied and `78`
-unsafe state (for example an unreadable group file).
+The verbs that print TSV use a header line. `list` emits `username`,
+`displayName`, `uid`, `homeDir`, `isCurrent`, `isPrimary`, `isAdmin`,
+`customSudo`, `enabled`, `enabledKnown`, `activeSession` and `isManaged`;
+`create` and `import` emit `username`, `password`, `ok` and `error` rows. The
+other verbs print no TSV on success and explain a failure on stderr. Exit codes
+are `0` success, `1` validation or runtime failure, `2` usage error, `77`
+permission denied and `78` unsafe state (for example an unreadable group file).
 
 Every command is an argv vector handed to `execvp`; there is no shell, so `;`,
 `$(...)` or a newline in a full name or username is an argument, never syntax.
@@ -173,8 +176,9 @@ keeps:
   its path in `--password-file`;
 - the helper reads the first line, unlinks the file immediately, and pipes the
   password to `chpasswd` on stdin;
-- an empty password file means "generate one", which is how the page asks for a
-  generated password;
+- for `create` and `import`, an empty password file means "generate one", which
+  is how the page asks for a generated password; `passwd` does not generate one
+  and refuses an empty password;
 - a password containing control characters is refused, because `chpasswd`
   reads lines.
 
@@ -197,6 +201,11 @@ These are real gaps, not missing documentation:
   passwords and generates a strong default when asked. There is no minimum
   length, complexity rule, rotation, or expiry UI; **Require change at next
   login** is the only expiry control.
+- **No self-service password change from Settings.** Every mutating verb,
+  including `passwd`, needs an enabled administrator as the sudo caller, so a
+  standard account cannot change its own password from this page; only `list`
+  and the read-only `--dry-run` shapes run unprivileged. Self-service belongs to
+  the Stage 2 login work.
 - **No groups or classes UI.** Roles map to `wheel` and the standard desktop
   groups. There is no per-group policy, class, or shared-folder management.
 - **No audit log, home encryption, or quota.** Account changes are neither
@@ -209,12 +218,14 @@ later still; [roadmap.md](roadmap.md) tracks them.
 
 ## Translation
 
-Every string this page adds goes through `qsTranslate("FinnOS", ...)` and has an
-entry in `src/ui/i18n/tr.json`. Turkish is the only catalogue shipped in the
-tree. Every other locale falls back to the English source string, so the page
-is fully translated in Turkish and only partly translated elsewhere; this stage
+Every string the Users page adds uses `qsTranslate("FinnOS", ...)`, and every
+account-flow toast or error in `apps/settings/settings_controller.cpp` uses
+`QCoreApplication::translate("FinnOS", ...)`; all of those keys have an entry in
+`src/ui/i18n/tr.json`. Turkish is the only catalogue shipped in the tree. Every
+other locale falls back to the English source string, so the account flow is
+fully translated in Turkish and only partly translated elsewhere; this stage
 does not add other language catalogues. Row content (names, usernames, paths)
-and helper error text are not translated.
+and helper error text passed through from `finn-accounts` are not translated.
 
 ## Where the facts live
 
