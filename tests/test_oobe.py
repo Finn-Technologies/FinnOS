@@ -153,26 +153,33 @@ class OobeApplyHelperTest(unittest.TestCase):
         self.assertIn("loadUsers();", corona_text)
         self.assertNotIn("kPrimaryUserPath", corona_text)
 
-    def test_single_sudoers_policy_and_admin_password_requirement(self):
+    def test_single_sudoers_policy(self):
         # Every installer and user-provisioning path agrees on /etc/sudoers.d/10-wheel.
         for rel in (
             "base/setup.sh",
             "vm/finn-chroot.sh",
             "vm/deploy.sh",
             "tools/finn-oobe-apply",
-            "apps/settings/settings_controller.cpp",
         ):
             with open(os.path.join(ROOT, rel), encoding="utf-8") as f:
                 text = f.read()
             self.assertIn("/etc/sudoers.d/10-wheel", text, rel)
             self.assertIn("%wheel ALL=(ALL:ALL) ALL", text, rel)
 
-        # Admin accounts require a password so sudo authentication is possible.
-        with open(os.path.join(ROOT, "apps", "settings", "settings_controller.cpp"), encoding="utf-8") as f:
-            ctrl = f.read()
-        self.assertIn("if (isAdmin && password.isEmpty())", ctrl)
-        self.assertIn("Administrator accounts require a password", ctrl)
+        # Settings writes no sudoers rule itself: finn-accounts applies the
+        # canonical rule, whose one definition lives in the shared module.
+        with open(os.path.join(ROOT, "tools", "finn-accounts.cpp"), encoding="utf-8") as f:
+            helper = f.read()
+        self.assertIn("ensure_wheel_sudoers", helper)
+        self.assertIn("10-wheel", helper)
+        self.assertIn("canonical_wheel_sudoers", helper)
+        with open(os.path.join(ROOT, "src", "system", "accounts.cpp"), encoding="utf-8") as f:
+            accounts = f.read()
+        self.assertIn("%wheel ALL=(ALL:ALL) ALL", accounts)
+        self.assertIn("canonical_wheel_sudoers", accounts)
 
+        # OOBE still refuses to create an administrator without a password; the
+        # Settings path lets the helper generate one instead.
         with open(os.path.join(ROOT, "apps", "oobe", "main.cpp"), encoding="utf-8") as f:
             oobe_src = f.read()
         self.assertIn("if (pw1.isEmpty())", oobe_src)

@@ -2192,6 +2192,20 @@ void SettingsController::runHelper(const QString& verb, const QStringList& args,
 
 void SettingsController::handleHelperFinished(const QString& verb, bool ok,
                                               const QByteArray& out, const QByteArray& err) {
+    // create and import report their rows on stdout whether the batch succeeds
+    // or fails; those rows are the account table the page shows, so a failed
+    // batch keeps its per-account reasons instead of only stderr's last line.
+    HelperResults results;
+    const bool result_verb =
+        verb == QLatin1String("create") || verb == QLatin1String("import");
+    if (result_verb) {
+        results = parseHelperResults(out);
+        if (!results.rows.isEmpty()) {
+            import_results_ = results.rows;
+            import_results_csv_ = results.csv;
+        }
+    }
+
     if (ok) {
         sudo_password_required_ = false;
         if (verb == QLatin1String("list")) {
@@ -2236,13 +2250,27 @@ void SettingsController::handleHelperFinished(const QString& verb, bool ok,
                 status_known_ = true;
                 probeAccounts();
             }
-        } else if (verb == QLatin1String("create") || verb == QLatin1String("import")) {
-            const HelperResults results = parseHelperResults(out);
-            if (!results.rows.isEmpty()) {
-                import_results_ = results.rows;
-                import_results_csv_ = results.csv;
+        }
+        emit usersChanged();
+        return;
+    }
+
+    if (!results.rows.isEmpty()) {
+        // Rows on stdout mean the helper ran as root, so the credentials were
+        // accepted even though the batch failed.
+        sudo_password_required_ = false;
+        QString first_error;
+        for (const QVariant& value : results.rows) {
+            const QString error = value.toMap().value(QStringLiteral("error")).toString();
+            if (!error.isEmpty()) {
+                first_error = error;
+                break;
             }
         }
+        emit toastRequested(first_error.isEmpty()
+                                ? QCoreApplication::translate("FinnOS", "Account operation failed")
+                                : first_error,
+                            QStringLiteral("error"));
         emit usersChanged();
         return;
     }
