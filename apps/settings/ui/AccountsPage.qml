@@ -30,6 +30,9 @@ Column {
     // publish; the results table is the only completion signal QML gets.
     property string pendingCreate: ""
     property bool resultsHidden: false
+    // Contents of the last batch that finished, so a refresh or a role change
+    // re-publishing the same rows is not mistaken for a new batch.
+    property string resultSignature: ""
 
     property var previewRows: []
 
@@ -128,6 +131,18 @@ Column {
         pendingAdminPw.text = ""
     }
 
+    // username + password + outcome names a batch; the same rows republished
+    // by a refresh must not count as a new one.
+    function accountResultsSignature() {
+        var rows = SettingsCtrl.importResults
+        var signature = ""
+        for (var i = 0; rows && i < rows.length; ++i) {
+            signature += rows[i].username + "\t" + rows[i].password + "\t"
+                       + rows[i].status + "\t" + (rows[i].ok ? "1" : "0") + "\n"
+        }
+        return signature
+    }
+
     function avatarColorFor(username) {
         var list = SettingsCtrl.systemUsers
         if (list) {
@@ -194,7 +209,16 @@ Column {
         }
 
         function onImportResultsChanged() {
+            // importResults notifies through usersChanged, and the controller
+            // emits that before the helper starts, so a notification while it
+            // is busy is the pre-flight, not a result. A completed batch is a
+            // different signature after the run has finished.
+            if (SettingsCtrl.userActionBusy) return
+            var signature = accountsPage.accountResultsSignature()
+            if (signature.length === 0 || signature === accountsPage.resultSignature) return
+            accountsPage.resultSignature = signature
             accountsPage.resultsHidden = false
+
             if (accountsPage.pendingCreate.length === 0) return
             var rows = SettingsCtrl.importResults
             var allCreated = rows && rows.length > 0
@@ -204,7 +228,8 @@ Column {
                     break
                 }
             }
-            // A failed batch keeps its rows in the table and its form open.
+            // A failed batch keeps its rows in the table, its form open and
+            // its pasted text, so a wrong administrator password costs nothing.
             if (allCreated) {
                 if (accountsPage.pendingCreate === "single") {
                     addFullName.text = ""
@@ -220,6 +245,16 @@ Column {
                 }
             }
             accountsPage.pendingCreate = ""
+        }
+
+        // Only the helper's exit 0 for this exact account closes the form; a
+        // refused password keeps it open for another try.
+        function onPasswordChanged(username) {
+            if (username !== accountsPage.passwdTarget) return
+            accountsPage.passwdTarget = ""
+            pwNewInput.text = ""
+            pwAdminInput.text = ""
+            pwMustChange.checked = false
         }
     }
 

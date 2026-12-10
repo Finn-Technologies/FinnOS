@@ -2192,6 +2192,12 @@ void SettingsController::runHelper(const QString& verb, const QStringList& args,
 
 void SettingsController::handleHelperFinished(const QString& verb, bool ok,
                                               const QByteArray& out, const QByteArray& err) {
+    if (verb == QLatin1String("passwd")) {
+        const QString target = password_target_;
+        password_target_.clear();
+        if (ok) emit passwordChanged(target);
+    }
+
     // create and import report their rows on stdout whether the batch succeeds
     // or fails; those rows are the account table the page shows, so a failed
     // batch keeps its per-account reasons instead of only stderr's last line.
@@ -2373,6 +2379,9 @@ void SettingsController::changeAccountPassword(const QString& username,
     QStringList args{QStringLiteral("--username"), username};
     if (mustChange) args << QStringLiteral("--must-change");
     args << QStringLiteral("--password-file");
+    // Named here rather than deduced later: the success signal must name the
+    // account whose password was actually set, never a previous target.
+    password_target_ = username;
     runHelper(QStringLiteral("passwd"), args, newPassword.toUtf8(), adminPassword, false);
 }
 

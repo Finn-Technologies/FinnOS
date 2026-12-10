@@ -348,6 +348,9 @@ signals:
     void wallpapersChanged();
     void updateChanged();
     void usersChanged();
+    // The account whose password the helper actually changed, so the page can
+    // close its form only on success.
+    void passwordChanged(const QString& username);
     void toastRequested(const QString& message, const QString& severity);
 
 private:
@@ -417,6 +420,7 @@ private:
     bool sudo_password_required_ = true;
     bool status_known_ = false;
     QHash<QString, QVariantMap> status_map_;
+    QString password_target_;
     QVariantList import_results_;
     QString import_results_csv_;
     QString update_status_;
