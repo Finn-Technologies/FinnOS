@@ -1,0 +1,17 @@
+# Pointer devices are claimed by finn-comp through a libinput path context
+# (see startLibinputGestures in src/comp/server.cpp), not through the seat.
+# Touchpads are registered by Qt as touch devices rather than pointer
+# devices, and mice are claimed by Qt's evdev handler before FinnOS can
+# apply the user's pointer and scroll settings. Retag both onto an unused
+# seat so seat-bound libinput contexts (Qt's and seatd clients') skip them.
+#
+# Clearing ID_SEAT alone is not enough (libinput assigns untagged devices to
+# seat0), and LIBINPUT_IGNORE_DEVICE cannot be used here: path contexts honour
+# it too and reject the device. finn-comp opens the device directly by path
+# instead, which neither seat assignment nor the ignore property on the seat
+# side affects once the seat tag points elsewhere.
+#
+# Touchscreens and tablets are absolute devices and stay with Qt on seat0.
+SUBSYSTEM=="input", ENV{ID_INPUT_TOUCHPAD}=="1", ENV{ID_SEAT}="seat99"
+SUBSYSTEM=="input", ENV{ID_INPUT_MOUSE}=="1", ENV{ID_INPUT_TOUCHSCREEN}!="1", ENV{ID_INPUT_TABLET}!="1", ENV{ID_SEAT}="seat99"
+SUBSYSTEM=="input", ENV{ID_INPUT_POINTINGSTICK}=="1", ENV{ID_SEAT}="seat99"

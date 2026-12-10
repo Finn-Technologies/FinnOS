@@ -51,6 +51,9 @@ public:
     bool startupSound() const { return settings_.startup_sound; }
     bool uiSounds() const { return settings_.ui_sounds; }
     bool volumeFeedback() const { return settings_.volume_feedback; }
+    double pointerSpeed() const { return settings_.pointer_speed; }
+    double scrollSpeed() const { return settings_.scroll_speed; }
+    bool naturalScroll() const { return settings_.natural_scroll; }
     static const QVector<AvatarPreset>& avatarPresets();
     QStringList dockPins() const;
 
@@ -88,6 +91,9 @@ public:
     bool setStartupSound(bool enabled);
     bool setUiSounds(bool enabled);
     bool setVolumeFeedback(bool enabled);
+    bool setPointerSpeed(double speed);
+    bool setScrollSpeed(double speed);
+    bool setNaturalScroll(bool enabled);
     bool setDockPins(const QStringList& pins);
     bool setScale(double scale);
     void reload();

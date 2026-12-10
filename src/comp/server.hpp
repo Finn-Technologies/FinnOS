@@ -367,6 +367,9 @@ private:
     QVariantAnimation wallpaper_dimming_;
     bool session_locked_ = false;
     int auto_lock_minutes_ = 5;
+    double pointer_speed_ = 1.0;
+    double scroll_speed_ = 1.0;
+    bool natural_scroll_ = false;
     std::string kb_layout_ = "us";
     std::string kb_variant_;
     std::uint64_t last_activity_msec_ = 0;
@@ -447,7 +450,7 @@ private:
     QSocketNotifier* libinput_path_notifier_ = nullptr;
     void* udev_monitor_ = nullptr;
     QSocketNotifier* udev_monitor_notifier_ = nullptr;
-    void scanTouchpadDevices();
+    void scanPointerDevices();
 
     // Compositor-managed Figma morphing pointer state
     PointerMorphController pointer_morph_;

@@ -98,6 +98,11 @@ class SettingsController : public QObject {
     Q_PROPERTY(bool uiSounds READ uiSounds WRITE setUiSounds NOTIFY soundChanged)
     Q_PROPERTY(bool volumeFeedback READ volumeFeedback WRITE setVolumeFeedback NOTIFY soundChanged)
 
+    // Pointer & Scrolling
+    Q_PROPERTY(double pointerSpeed READ pointerSpeed WRITE setPointerSpeed NOTIFY pointerSettingsChanged)
+    Q_PROPERTY(double scrollSpeed READ scrollSpeed WRITE setScrollSpeed NOTIFY pointerSettingsChanged)
+    Q_PROPERTY(bool naturalScroll READ naturalScroll WRITE setNaturalScroll NOTIFY pointerSettingsChanged)
+
     // Security & Lock
     Q_PROPERTY(int autoLockMinutes READ autoLockMinutes WRITE setAutoLockMinutes NOTIFY securityChanged)
 
@@ -232,6 +237,13 @@ public:
     bool volumeFeedback() const { return volume_feedback_; }
     void setVolumeFeedback(bool on);
 
+    double pointerSpeed() const { return pointer_speed_; }
+    void setPointerSpeed(double v);
+    double scrollSpeed() const { return scroll_speed_; }
+    void setScrollSpeed(double v);
+    bool naturalScroll() const { return natural_scroll_; }
+    void setNaturalScroll(bool on);
+
     int autoLockMinutes() const { return auto_lock_minutes_; }
     void setAutoLockMinutes(int minutes);
 
@@ -327,6 +339,7 @@ signals:
     void hardwareChanged();
     void displayChanged();
     void soundChanged();
+    void pointerSettingsChanged();
     void securityChanged();
     void languageChanged();
     void keyboardChanged();
@@ -389,6 +402,9 @@ private:
     bool startup_sound_ = true;
     bool ui_sounds_ = true;
     bool volume_feedback_ = true;
+    double pointer_speed_ = 1.0;
+    double scroll_speed_ = 1.0;
+    bool natural_scroll_ = false;
     int auto_lock_minutes_ = 5;
     QString system_locale_ = QStringLiteral("en_US.UTF-8");
     QString kb_layout_ = QStringLiteral("us");

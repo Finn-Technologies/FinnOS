@@ -4,6 +4,7 @@
 
 #include <FinnSDK/FinnSDK.hpp>
 #include "common/paths.hpp"
+#include "common/pointer_tuning.hpp"
 #include "compat/android_runner.hpp"
 #include "compat/wine_runner.hpp"
 #include "system/display_modes.hpp"
@@ -169,6 +170,7 @@ SettingsController::SettingsController(QObject* parent)
                 emit soundChanged();
                 emit keyboardChanged();
                 emit displayChanged();
+                emit pointerSettingsChanged();
             });
 
     services_.refreshAll();
@@ -487,6 +489,9 @@ void SettingsController::loadPersistedSettings() {
     volume_feedback_ = tm.volumeFeedback();
 
     const auto merged = finn::sys::load_merged_settings();
+    pointer_speed_ = finn::input::clamp_pointer_speed(merged.pointer_speed);
+    scroll_speed_ = finn::input::clamp_scroll_speed(merged.scroll_speed);
+    natural_scroll_ = merged.natural_scroll;
     auto_lock_minutes_ = merged.auto_lock_minutes;
     kb_layout_ = merged.kb_layout.empty()
                      ? QStringLiteral("us")
@@ -943,6 +948,29 @@ void SettingsController::setVolumeFeedback(bool on) {
     volume_feedback_ = on;
     finn::ui::FinnThemeManager::instance().setVolumeFeedback(on);
     emit soundChanged();
+}
+
+void SettingsController::setPointerSpeed(double v) {
+    const double clamped = finn::input::clamp_pointer_speed(v);
+    if (std::abs(clamped - pointer_speed_) < 0.005) return;
+    pointer_speed_ = clamped;
+    finn::ui::FinnThemeManager::instance().setPointerSpeed(clamped);
+    emit pointerSettingsChanged();
+}
+
+void SettingsController::setScrollSpeed(double v) {
+    const double clamped = finn::input::clamp_scroll_speed(v);
+    if (std::abs(clamped - scroll_speed_) < 0.005) return;
+    scroll_speed_ = clamped;
+    finn::ui::FinnThemeManager::instance().setScrollSpeed(clamped);
+    emit pointerSettingsChanged();
+}
+
+void SettingsController::setNaturalScroll(bool on) {
+    if (on == natural_scroll_) return;
+    natural_scroll_ = on;
+    finn::ui::FinnThemeManager::instance().setNaturalScroll(on);
+    emit pointerSettingsChanged();
 }
 
 void SettingsController::setAutoLockMinutes(int minutes) {

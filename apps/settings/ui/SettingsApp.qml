@@ -51,6 +51,7 @@ FinnApplicationWindow {
         })
         items.push({ id: "general", label: qsTranslate("FinnOS", "General"), icon: "cog", badgeColor: "#AEAEAE", section: "system" })
         items.push({ id: "language", label: qsTranslate("FinnOS", "Language & Keyboard"), icon: "language-skill", badgeColor: "#5856D6", section: "system" })
+        items.push({ id: "mouse", label: qsTranslate("FinnOS", "Mouse & Touchpad"), icon: "mouse", badgeColor: "#8E8E93", section: "system" })
         items.push({ id: "users", label: qsTranslate("FinnOS", "Users"), icon: "user", useAvatar: true, section: "system" })
         items.push({ id: "appearance", label: qsTranslate("FinnOS", "Appearance"), icon: "swatch-book", badgeColor: "#000000", section: "system" })
         items.push({ id: "displays", label: qsTranslate("FinnOS", "Display"), icon: "sun-dim", badgeColor: "#007BFF", section: "system" })
@@ -104,6 +105,7 @@ FinnApplicationWindow {
             implicitHeight: {
                 if (win.activeNavId === "about") return aboutPane.implicitHeight
                 if (win.activeNavId === "sound") return soundCol.implicitHeight
+                if (win.activeNavId === "mouse") return mouseCol.implicitHeight
                 if (win.activeNavId === "power") return powerCol.implicitHeight
                 if (win.activeNavId === "appearance") return appearanceCol.implicitHeight
                 if (win.activeNavId === "displays") return displaysCol.implicitHeight
@@ -646,7 +648,191 @@ FinnApplicationWindow {
             }
 
             // ================================================================
-            // 2b. BATTERY / POWER PAGE
+            // 2b. MOUSE & TOUCHPAD PAGE
+            // ================================================================
+            Column {
+                id: mouseCol
+                visible: win.activeNavId === "mouse"
+                width: parent.width
+                spacing: 10
+
+                // Logarithmic scale keeps the 1.0x default at the middle of
+                // the slider instead of near its left end.
+                function speedToSlider(speed) {
+                    if (speed <= 1.0)
+                        return 0.5 * Math.log(speed / 0.25) / Math.log(4.0)
+                    return 0.5 + 0.5 * Math.log(speed) / Math.log(3.0)
+                }
+                function sliderToSpeed(value) {
+                    if (value <= 0.5)
+                        return 0.25 * Math.pow(4.0, value / 0.5)
+                    return Math.pow(3.0, (value - 0.5) / 0.5)
+                }
+
+                FinnSquircle {
+                    width: parent.width
+                    height: pointerSpeedCol.implicitHeight
+                    radius: 6
+                    color: win.groupBg
+                    borderColor: win.groupBorder
+                    borderWidth: 0.5
+                    specularRim: false
+
+                    Column {
+                        id: pointerSpeedCol
+                        width: parent.width
+                        spacing: 0
+
+                        Item {
+                            width: parent.width
+                            height: 36
+
+                            Text {
+                                x: 10
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: qsTranslate("FinnOS", "Pointer speed")
+                                color: FinnTheme.ink
+                                font.family: FinnTheme.fontFamily
+                                font.pixelSize: 12
+                                font.weight: Font.Normal
+                            }
+
+                            Row {
+                                anchors.right: parent.right
+                                anchors.rightMargin: 7
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 10
+
+                                FinnSlider {
+                                    width: 150
+                                    height: 18
+                                    mode: "compact"
+                                    value: mouseCol.speedToSlider(SettingsCtrl.pointerSpeed)
+                                    onMoved: (v) => SettingsCtrl.pointerSpeed = mouseCol.sliderToSpeed(v)
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    Accessible.role: Accessible.Slider
+                                    Accessible.name: qsTranslate("FinnOS", "Pointer speed")
+                                }
+
+                                Text {
+                                    width: 38
+                                    horizontalAlignment: Text.AlignRight
+                                    text: Math.round(SettingsCtrl.pointerSpeed * 100) + "%"
+                                    color: FinnTheme.dim
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: 11
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                            }
+                        }
+                    }
+                }
+
+                FinnSquircle {
+                    width: parent.width
+                    height: scrollSpeedCol.implicitHeight
+                    radius: 6
+                    color: win.groupBg
+                    borderColor: win.groupBorder
+                    borderWidth: 0.5
+                    specularRim: false
+
+                    Column {
+                        id: scrollSpeedCol
+                        width: parent.width
+                        spacing: 0
+
+                        Item {
+                            width: parent.width
+                            height: 36
+
+                            Text {
+                                x: 10
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: qsTranslate("FinnOS", "Scroll speed")
+                                color: FinnTheme.ink
+                                font.family: FinnTheme.fontFamily
+                                font.pixelSize: 12
+                                font.weight: Font.Normal
+                            }
+
+                            Row {
+                                anchors.right: parent.right
+                                anchors.rightMargin: 7
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 10
+
+                                FinnSlider {
+                                    width: 150
+                                    height: 18
+                                    mode: "compact"
+                                    value: mouseCol.speedToSlider(SettingsCtrl.scrollSpeed)
+                                    onMoved: (v) => SettingsCtrl.scrollSpeed = mouseCol.sliderToSpeed(v)
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    Accessible.role: Accessible.Slider
+                                    Accessible.name: qsTranslate("FinnOS", "Scroll speed")
+                                }
+
+                                Text {
+                                    width: 38
+                                    horizontalAlignment: Text.AlignRight
+                                    text: Math.round(SettingsCtrl.scrollSpeed * 100) + "%"
+                                    color: FinnTheme.dim
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: 11
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                            }
+
+                            FinnDivider { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right }
+                        }
+
+                        Item {
+                            width: parent.width
+                            height: 44
+
+                            Column {
+                                x: 10
+                                width: parent.width - 54
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 2
+
+                                Text {
+                                    text: qsTranslate("FinnOS", "Natural scrolling")
+                                    color: FinnTheme.ink
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: 12
+                                    font.weight: Font.Normal
+                                }
+
+                                Text {
+                                    width: parent.width
+                                    text: qsTranslate("FinnOS", "Content moves in the same direction as your fingers.")
+                                    color: FinnTheme.mute
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: 11
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            FinnToggle {
+                                anchors.right: parent.right
+                                anchors.rightMargin: 7
+                                anchors.verticalCenter: parent.verticalCenter
+                                checked: SettingsCtrl.naturalScroll
+                                onToggled: (v) => SettingsCtrl.naturalScroll = v
+                                Accessible.role: Accessible.CheckBox
+                                Accessible.name: qsTranslate("FinnOS", "Natural scrolling")
+                                Accessible.description: qsTranslate("FinnOS", "Content moves in the same direction as your fingers.")
+                                Accessible.checked: SettingsCtrl.naturalScroll
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ================================================================
+            // 2c. BATTERY / POWER PAGE
             // ================================================================
             Column {
                 id: powerCol

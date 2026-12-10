@@ -1,6 +1,7 @@
 #include "system/sys_files.hpp"
 
 #include "common/paths.hpp"
+#include "common/pointer_tuning.hpp"
 
 #include <pwd.h>
 #include <unistd.h>
@@ -253,6 +254,20 @@ SettingsData parse_settings(std::string_view text) {
         } else if (key == "text_scale" && !val.empty()) {
             const double ts = std::strtod(val.c_str(), nullptr);
             if (ts >= 0.75 && ts <= 2.5) d.text_scale = ts;
+        } else if (key == "pointer_speed" && !val.empty()) {
+            const double ps = std::strtod(val.c_str(), nullptr);
+            if (ps >= finn::input::kPointerSpeedMin &&
+                ps <= finn::input::kPointerSpeedMax) {
+                d.pointer_speed = ps;
+            }
+        } else if (key == "scroll_speed" && !val.empty()) {
+            const double ss = std::strtod(val.c_str(), nullptr);
+            if (ss >= finn::input::kScrollSpeedMin &&
+                ss <= finn::input::kScrollSpeedMax) {
+                d.scroll_speed = ss;
+            }
+        } else if (key == "natural_scroll") {
+            d.natural_scroll = parse_bool(val);
         } else if (key == "auto_lock_minutes") {
             int alm = 5;
             if (parse_int(val, &alm) && alm >= 0 && alm <= 120) d.auto_lock_minutes = alm;
@@ -314,6 +329,9 @@ std::string serialize_settings(const SettingsData& data) {
     out << "filter_keys=" << (data.filter_keys ? "1" : "0") << '\n';
     out << "cursor_size=" << data.cursor_size << '\n';
     out << "text_scale=" << data.text_scale << '\n';
+    out << "pointer_speed=" << data.pointer_speed << '\n';
+    out << "scroll_speed=" << data.scroll_speed << '\n';
+    out << "natural_scroll=" << (data.natural_scroll ? "1" : "0") << '\n';
     out << "auto_lock_minutes=" << data.auto_lock_minutes << '\n';
     out << "lock_on_sleep=" << (data.lock_on_sleep ? "1" : "0") << '\n';
     out << "accent=" << (data.accent.empty() ? "#007BFF" : data.accent) << '\n';

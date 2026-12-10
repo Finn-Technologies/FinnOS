@@ -22,6 +22,9 @@ struct SettingsData {
     bool filter_keys = false;
     int cursor_size = 28;                // 28, 36, 48, 64
     double text_scale = 1.0;             // 0.85 .. 1.75
+    double pointer_speed = 1.0;          // 0.25 .. 3.0 relative pointer speed
+    double scroll_speed = 1.0;           // 0.25 .. 3.0 scroll amount multiplier
+    bool natural_scroll = false;         // true = content follows the fingers
     int auto_lock_minutes = 5;           // 0 = never
     bool lock_on_sleep = true;
     std::string accent = "#007BFF";

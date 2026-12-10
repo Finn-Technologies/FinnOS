@@ -2,6 +2,7 @@
 
 #include "ui/finn/theme.hpp"
 #include "ui/finn/animation.hpp"
+#include "common/pointer_tuning.hpp"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -211,6 +212,9 @@ void FinnThemeManager::reload() {
         next_settings.filter_keys == settings_.filter_keys &&
         next_settings.cursor_size == settings_.cursor_size &&
         std::abs(next_settings.text_scale - settings_.text_scale) < 1e-3 &&
+        std::abs(next_settings.pointer_speed - settings_.pointer_speed) < 1e-3 &&
+        std::abs(next_settings.scroll_speed - settings_.scroll_speed) < 1e-3 &&
+        next_settings.natural_scroll == settings_.natural_scroll &&
         next_settings.auto_lock_minutes == settings_.auto_lock_minutes &&
         next_settings.lock_on_sleep == settings_.lock_on_sleep &&
         next_settings.accent == settings_.accent &&
@@ -323,6 +327,24 @@ bool FinnThemeManager::setCursorSize(int size_px) {
 bool FinnThemeManager::setTextScale(double text_scale) {
     auto next = settings_;
     next.text_scale = std::clamp(text_scale, 0.75, 2.5);
+    return saveUpdated(next);
+}
+
+bool FinnThemeManager::setPointerSpeed(double speed) {
+    auto next = settings_;
+    next.pointer_speed = finn::input::clamp_pointer_speed(speed);
+    return saveUpdated(next);
+}
+
+bool FinnThemeManager::setScrollSpeed(double speed) {
+    auto next = settings_;
+    next.scroll_speed = finn::input::clamp_scroll_speed(speed);
+    return saveUpdated(next);
+}
+
+bool FinnThemeManager::setNaturalScroll(bool enabled) {
+    auto next = settings_;
+    next.natural_scroll = enabled;
     return saveUpdated(next);
 }
 
