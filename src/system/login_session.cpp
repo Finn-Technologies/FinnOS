@@ -1,6 +1,8 @@
 #include "system/login_session.hpp"
 
+#include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <charconv>
 #include <cstdint>
 #include <limits>
@@ -11,14 +13,11 @@
 #include <utility>
 #include <vector>
 
+#include <unistd.h>
+
 namespace finn::sys {
 namespace {
 
-// The wire limits are part of the protocol, not a tuning knob: a header over
-// 1024 bytes and a payload over 512 bytes are errors, so a client cannot make
-// the service allocate without bound.
-constexpr std::size_t kMaxHeaderBytes = 1024;
-constexpr std::size_t kMaxPasswordBytes = 512;
 constexpr std::size_t kMaxLengthDigits = 3;
 constexpr std::size_t kMaxUsernameBytes = 255;
 
@@ -310,6 +309,43 @@ bool parse_request_header(std::string_view line, RequestHeader* header, std::str
     }
     *header = std::move(parsed);
     return true;
+}
+
+ReadResult read_header_line(int fd, std::string* out) {
+    out->clear();
+    char byte = 0;
+    while (out->size() < kMaxHeaderBytes) {
+        const ssize_t n = ::read(fd, &byte, 1);
+        if (n == 1) {
+            out->push_back(byte);
+            if (byte == '\n') return ReadResult::Ok;
+            continue;
+        }
+        if (n == 0) return ReadResult::Closed;
+        if (errno == EINTR) continue;
+        if (errno == EAGAIN || errno == EWOULDBLOCK) return ReadResult::TimedOut;
+        return ReadResult::Closed;
+    }
+    return ReadResult::TooLong;
+}
+
+ReadResult read_exactly(int fd, std::size_t bytes, std::string* out) {
+    out->clear();
+    out->reserve(bytes);
+    char buffer[512];
+    while (out->size() < bytes) {
+        const std::size_t want = std::min(sizeof buffer, bytes - out->size());
+        const ssize_t n = ::read(fd, buffer, want);
+        if (n > 0) {
+            out->append(buffer, static_cast<std::size_t>(n));
+            continue;
+        }
+        if (n == 0) return ReadResult::Closed;
+        if (errno == EINTR) continue;
+        if (errno == EAGAIN || errno == EWOULDBLOCK) return ReadResult::TimedOut;
+        return ReadResult::Closed;
+    }
+    return ReadResult::Ok;
 }
 
 std::string reply_line(Reply reply, int seconds) {

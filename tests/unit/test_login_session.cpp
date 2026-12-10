@@ -1,8 +1,14 @@
 #include "system/login_session.hpp"
 
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
+
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -243,6 +249,136 @@ bool test_framing_round_trips() {
     return true;
 }
 
+// A pair of connected stream sockets: the readers take an fd, so the tests
+// need a real transport rather than a buffer, and closing the writer end is
+// how a client disappearing is simulated.
+class SocketPair {
+public:
+    SocketPair() {
+        if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fds_) != 0) {
+            fds_[0] = -1;
+            fds_[1] = -1;
+        }
+    }
+    ~SocketPair() {
+        for (const int fd : fds_) {
+            if (fd >= 0) ::close(fd);
+        }
+    }
+    SocketPair(const SocketPair&) = delete;
+    SocketPair& operator=(const SocketPair&) = delete;
+
+    int writer() const { return fds_[0]; }
+    int reader() const { return fds_[1]; }
+    bool valid() const { return fds_[0] >= 0 && fds_[1] >= 0; }
+    void close_writer() {
+        if (fds_[0] >= 0) ::close(fds_[0]);
+        fds_[0] = -1;
+    }
+
+private:
+    int fds_[2] = {-1, -1};
+};
+
+bool write_all(int fd, std::string_view text) {
+    std::size_t sent = 0;
+    while (sent < text.size()) {
+        const ssize_t n = ::write(fd, text.data() + sent, text.size() - sent);
+        if (n > 0) {
+            sent += static_cast<std::size_t>(n);
+            continue;
+        }
+        if (n < 0 && errno == EINTR) continue;
+        return false;
+    }
+    return true;
+}
+
+bool test_header_reader_caps_a_line_without_a_newline() {
+    SocketPair pair;
+    CHECK(pair.valid());
+    const std::string flood(2048, 'x');  // no newline anywhere
+    CHECK(write_all(pair.writer(), flood));
+    std::string line;
+    CHECK(finn::sys::read_header_line(pair.reader(), &line) ==
+          finn::sys::ReadResult::TooLong);
+    // The reader stops buffering at the wire limit instead of taking the flood.
+    CHECK(line.size() == finn::sys::kMaxHeaderBytes);
+    // Everything past the cap is still in the socket.
+    std::string rest;
+    CHECK(finn::sys::read_exactly(pair.reader(),
+                                  flood.size() - finn::sys::kMaxHeaderBytes, &rest) ==
+          finn::sys::ReadResult::Ok);
+    CHECK(rest == flood.substr(finn::sys::kMaxHeaderBytes));
+    return true;
+}
+
+bool test_exactly_reader_stops_at_the_declared_length() {
+    SocketPair pair;
+    CHECK(pair.valid());
+    CHECK(write_all(pair.writer(), "AUTH anna 6\nsecretEXTRA"));
+    std::string header;
+    CHECK(finn::sys::read_header_line(pair.reader(), &header) ==
+          finn::sys::ReadResult::Ok);
+    CHECK(header == "AUTH anna 6\n");
+    std::string payload;
+    CHECK(finn::sys::read_exactly(pair.reader(), 6, &payload) ==
+          finn::sys::ReadResult::Ok);
+    CHECK(payload == "secret");
+    // A declared length shorter than the bytes sent must leave the remainder in
+    // the socket for the next frame, not consume it.
+    std::string rest;
+    CHECK(finn::sys::read_exactly(pair.reader(), 5, &rest) ==
+          finn::sys::ReadResult::Ok);
+    CHECK(rest == "EXTRA");
+    return true;
+}
+
+bool test_exactly_reader_keeps_a_newline_in_the_payload() {
+    SocketPair pair;
+    CHECK(pair.valid());
+    CHECK(write_all(pair.writer(), "pa\nssword"));
+    std::string payload;
+    CHECK(finn::sys::read_exactly(pair.reader(), 9, &payload) ==
+          finn::sys::ReadResult::Ok);
+    // The newline is payload; only the header's count delimits a password.
+    CHECK(payload == "pa\nssword");
+    return true;
+}
+
+bool test_readers_report_a_closed_peer() {
+    SocketPair pair;
+    CHECK(pair.valid());
+    pair.close_writer();
+    std::string line;
+    CHECK(finn::sys::read_header_line(pair.reader(), &line) ==
+          finn::sys::ReadResult::Closed);
+    CHECK(line.empty());
+    std::string payload;
+    CHECK(finn::sys::read_exactly(pair.reader(), 4, &payload) ==
+          finn::sys::ReadResult::Closed);
+    CHECK(payload.empty());
+    return true;
+}
+
+bool test_readers_report_an_expired_read() {
+    SocketPair pair;
+    CHECK(pair.valid());
+    // The service bounds every client with SO_RCVTIMEO; a read past it must be
+    // TimedOut, not Closed, so the handler answers a protocol error.
+    timeval timeout{};
+    timeout.tv_usec = 200 * 1000;
+    CHECK(::setsockopt(pair.reader(), SOL_SOCKET, SO_RCVTIMEO, &timeout,
+                       sizeof timeout) == 0);
+    std::string line;
+    CHECK(finn::sys::read_header_line(pair.reader(), &line) ==
+          finn::sys::ReadResult::TimedOut);
+    std::string payload;
+    CHECK(finn::sys::read_exactly(pair.reader(), 4, &payload) ==
+          finn::sys::ReadResult::TimedOut);
+    return true;
+}
+
 bool test_account_rows() {
     finn::sys::AccountLine row{"anna", "Anna Root", "blue", 1001};
     finn::sys::Account account;
@@ -315,6 +451,11 @@ int main() {
     if (!test_failure_limiter_forgets_only_stale_entries()) return 1;
     if (!test_logout_request_is_owner_checked()) return 1;
     if (!test_framing_round_trips()) return 1;
+    if (!test_header_reader_caps_a_line_without_a_newline()) return 1;
+    if (!test_exactly_reader_stops_at_the_declared_length()) return 1;
+    if (!test_exactly_reader_keeps_a_newline_in_the_payload()) return 1;
+    if (!test_readers_report_a_closed_peer()) return 1;
+    if (!test_readers_report_an_expired_read()) return 1;
     if (!test_account_rows()) return 1;
     if (!test_replies_round_trip()) return 1;
     if (!test_power_argv_is_argv_only()) return 1;

@@ -66,6 +66,7 @@ using finn::sys::LoginPaths;
 using finn::sys::LoginUser;
 using finn::sys::MarkerAction;
 using finn::sys::PromptPhase;
+using finn::sys::ReadResult;
 using finn::sys::Reply;
 using finn::sys::RequestHeader;
 using finn::sys::SessionFacts;
@@ -77,7 +78,6 @@ constexpr int kFailure = 1;
 constexpr int kUsage = 2;
 constexpr int kPermission = 77;
 
-constexpr std::size_t kMaxHeaderBytes = 1024;
 constexpr std::size_t kMaxMarkerBytes = 64;
 constexpr std::size_t kMaxSettingsBytes = 64 * 1024;
 constexpr std::size_t kMaxLogoutRequestBytes = 256;
@@ -516,18 +516,23 @@ bool run_start_plan(const LoginUser& user) {
 
 // Stop the session named by the marker, drop the login files, reload systemd
 // and show the greeter again. Every stop failure is logged and the recovery
-// still happens: a black screen with a console is worse than a greeter.
-void logout_session(const LoginPaths& paths, const LoginUser& active) {
+// still happens: a black screen with a console is worse than a greeter. It
+// reports whether every step that can fail did, so the caller logs a logout
+// only once it actually happened.
+bool logout_session(const LoginPaths& paths, const LoginUser& active) {
+    bool complete = true;
     for (const std::vector<std::string>& argv :
          finn::sys::session_stop_plan(active.username, active.uid)) {
         const ProcessResult result = run_process(argv);
         if (!result.ok()) {
             log_note("logout step '" + join_command(argv) + "' " + result.describe());
+            complete = false;
         }
     }
     remove_login_files(paths);
-    daemon_reload();
+    if (!daemon_reload()) complete = false;
     start_greeter();
+    return complete;
 }
 
 // --------------------------------------------------------------- accounts ---
@@ -599,6 +604,9 @@ struct SecretBuffer {
 
 struct CredentialPair {
     CredentialPair() {
+        // The reserved buffer must hold the largest payload the framing admits,
+        // or assign() would reallocate a buffer that already held a secret.
+        static_assert(finn::sys::kMaxPasswordBytes <= 512);
         value.old_password.reserve(512);
         value.new_password.reserve(512);
     }
@@ -774,51 +782,6 @@ void send_reply(int fd, Reply reply, int seconds = 0) {
     send_all(fd, finn::sys::reply_line(reply, seconds));
 }
 
-enum class ReadResult { Ok, Closed, TimedOut, TooLong };
-
-// Read the request line one byte at a time so the payload that follows it
-// stays in the socket for the exact-length read. The 1024-byte limit is
-// enforced here, while buffering: parse_request_header's own cap only helps a
-// caller that already holds an unbounded line.
-ReadResult read_header_line(int fd, std::string* out) {
-    out->clear();
-    char byte = 0;
-    while (out->size() < kMaxHeaderBytes) {
-        const ssize_t n = ::read(fd, &byte, 1);
-        if (n == 1) {
-            out->push_back(byte);
-            if (byte == '\n') return ReadResult::Ok;
-            continue;
-        }
-        if (n == 0) return ReadResult::Closed;
-        if (errno == EINTR) continue;
-        if (errno == EAGAIN || errno == EWOULDBLOCK) return ReadResult::TimedOut;
-        return ReadResult::Closed;
-    }
-    return ReadResult::TooLong;
-}
-
-// Payload bytes come from the declared length, never from a newline: a
-// password may contain one, and only the header's count can delimit it.
-ReadResult read_exactly(int fd, std::size_t bytes, std::string* out) {
-    out->clear();
-    out->reserve(bytes);
-    char buffer[512];
-    while (out->size() < bytes) {
-        const std::size_t want = std::min(sizeof buffer, bytes - out->size());
-        const ssize_t n = ::read(fd, buffer, want);
-        if (n > 0) {
-            out->append(buffer, static_cast<std::size_t>(n));
-            continue;
-        }
-        if (n == 0) return ReadResult::Closed;
-        if (errno == EINTR) continue;
-        if (errno == EAGAIN || errno == EWOULDBLOCK) return ReadResult::TimedOut;
-        return ReadResult::Closed;
-    }
-    return ReadResult::Ok;
-}
-
 // ----------------------------------------------------------------- server ---
 
 volatile sig_atomic_t g_stop = 0;
@@ -897,9 +860,12 @@ public:
             return kFailure;
         }
         log_note("listening on " + paths_.socket);
-        serve();
+        const bool served = serve();
         cleanup();
-        return kOk;
+        // A dead poll must not look like a clean exit: Restart=on-failure is
+        // what brings the login socket back, and a 0 would leave the machine
+        // with no service at all.
+        return served ? kOk : kFailure;
     }
 
 private:
@@ -1000,7 +966,7 @@ private:
         return true;
     }
 
-    void serve() {
+    bool serve() {
         const std::string logout_name = base_name(paths_.logout_request);
         while (g_stop == 0) {
             pollfd fds[2];
@@ -1010,7 +976,7 @@ private:
             if (ready < 0) {
                 if (errno == EINTR) continue;
                 log_note("poll failed: " + std::string(std::strerror(errno)));
-                break;
+                return false;
             }
             if (ready == 0) {
                 tick();
@@ -1019,6 +985,7 @@ private:
             if (fds[1].revents & POLLIN) drain_watch(logout_name);
             if (fds[0].revents & POLLIN) accept_one();
         }
+        return true;
     }
 
     void tick() {
@@ -1059,7 +1026,13 @@ private:
             for (ssize_t offset = 0; offset < bytes;) {
                 const auto* event =
                     reinterpret_cast<const inotify_event*>(buffer + offset);
-                if (event->len > 0 && logout_name == event->name) {
+                // The kernel dropped events, so a queued logout would otherwise
+                // be lost. The request file is still there to be consumed, and
+                // handle_logout_request is a no-op when it is not: one call per
+                // overflow event keeps the drain bounded.
+                if ((event->mask & IN_Q_OVERFLOW) != 0) {
+                    handle_logout_request();
+                } else if (event->len > 0 && logout_name == event->name) {
                     handle_logout_request();
                 }
                 offset += static_cast<ssize_t>(sizeof(inotify_event) + event->len);
@@ -1104,8 +1077,11 @@ private:
             log_line(active->username, "LOGOUT", "mismatch");
             return;
         }
+        if (!logout_session(paths_, *active)) {
+            log_line(active->username, "LOGOUT", "failed");
+            return;
+        }
         log_line(active->username, "LOGOUT", "logged-out");
-        logout_session(paths_, *active);
     }
 
     void handle_connection(int fd, const struct ucred& peer) {
@@ -1124,7 +1100,7 @@ private:
         ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout);
 
         std::string line;
-        switch (read_header_line(fd, &line)) {
+        switch (finn::sys::read_header_line(fd, &line)) {
             case ReadResult::Ok:
                 break;
             case ReadResult::Closed:
@@ -1147,9 +1123,13 @@ private:
         SecretBuffer first;
         SecretBuffer second;
         if (header.verb == Verb::Auth || header.verb == Verb::Chpass) {
-            if (read_exactly(fd, header.first_bytes, &first.value) != ReadResult::Ok) return;
+            if (finn::sys::read_exactly(fd, header.first_bytes, &first.value) !=
+                ReadResult::Ok) {
+                return;
+            }
             if (header.verb == Verb::Chpass &&
-                read_exactly(fd, header.second_bytes, &second.value) != ReadResult::Ok) {
+                finn::sys::read_exactly(fd, header.second_bytes, &second.value) !=
+                    ReadResult::Ok) {
                 return;
             }
         }
@@ -1601,8 +1581,11 @@ int cmd_logout(const LoginPaths& paths) {
         std::fprintf(stderr, "finn-login-auth: no login marker; nothing to log out\n");
         return kFailure;
     }
+    if (!logout_session(paths, *active)) {
+        log_line(active->username, "LOGOUT", "failed");
+        return kOk;
+    }
     log_line(active->username, "LOGOUT", "logged-out");
-    logout_session(paths, *active);
     return kOk;
 }
 

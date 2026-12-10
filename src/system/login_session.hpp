@@ -77,6 +77,24 @@ struct RequestHeader {
 std::string format_request(const RequestHeader&, std::string_view first, std::string_view second);
 bool parse_request_header(std::string_view line, RequestHeader*, std::string* error);
 
+// The wire limits are part of the protocol, not a tuning knob: a header over
+// 1024 bytes and a payload over 512 bytes are errors, so a client cannot make
+// the service allocate without bound.
+inline constexpr std::size_t kMaxHeaderBytes = 1024;
+inline constexpr std::size_t kMaxPasswordBytes = 512;
+
+enum class ReadResult { Ok, Closed, TimedOut, TooLong };
+
+// Read the request line one byte at a time so the payload that follows it
+// stays in the socket for the exact-length read. The header limit is enforced
+// here, while buffering; parse_request_header's own cap only helps a caller
+// that already holds an unbounded line.
+ReadResult read_header_line(int fd, std::string* out);
+
+// Payload bytes come from the declared length, never from a newline: a
+// password may contain one, and only the header's count can delimit it.
+ReadResult read_exactly(int fd, std::size_t bytes, std::string* out);
+
 enum class Reply {
     Ok,
     LoggedIn,
