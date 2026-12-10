@@ -1998,6 +1998,10 @@ void SettingsController::probeAccounts() {
         bool enabled = account.enabled;
         bool enabled_known = account.enabled_known;
         bool active_session = account.active_session;
+        bool is_admin = account.is_admin;
+        // The unprivileged passwd/group read cannot see /etc/sudoers, so a
+        // direct rule is only known once the root-only status list is merged.
+        bool custom_sudo = false;
         if (status_known_) {
             const auto status = status_map_.constFind(username);
             if (status != status_map_.constEnd()) {
@@ -2006,6 +2010,9 @@ void SettingsController::probeAccounts() {
                     status->value(QStringLiteral("enabledKnown"), enabled_known).toBool();
                 active_session =
                     status->value(QStringLiteral("activeSession"), active_session).toBool();
+                is_admin = status->value(QStringLiteral("isAdmin"), is_admin).toBool();
+                custom_sudo =
+                    status->value(QStringLiteral("customSudo"), custom_sudo).toBool();
             }
         }
         QVariantMap entry;
@@ -2015,8 +2022,8 @@ void SettingsController::probeAccounts() {
         entry.insert(QStringLiteral("homeDir"), home_dir);
         entry.insert(QStringLiteral("isCurrent"), account.is_current);
         entry.insert(QStringLiteral("isPrimary"), account.is_primary);
-        entry.insert(QStringLiteral("isAdmin"), account.is_admin);
-        entry.insert(QStringLiteral("customSudo"), account.custom_sudo);
+        entry.insert(QStringLiteral("isAdmin"), is_admin);
+        entry.insert(QStringLiteral("customSudo"), custom_sudo);
         entry.insert(QStringLiteral("enabled"), enabled);
         entry.insert(QStringLiteral("enabledKnown"), enabled_known);
         entry.insert(QStringLiteral("activeSession"), active_session);
@@ -2224,6 +2231,8 @@ void SettingsController::handleHelperFinished(const QString& verb, bool ok,
             int enabled_col = -1;
             int known_col = -1;
             int active_col = -1;
+            int admin_col = -1;
+            int custom_col = -1;
             for (const QString& raw : QString::fromUtf8(out).split(QLatin1Char('\n'))) {
                 if (raw.isEmpty()) continue;
                 const QStringList fields = raw.split(QLatin1Char('\t'));
@@ -2232,11 +2241,16 @@ void SettingsController::handleHelperFinished(const QString& verb, bool ok,
                     const int enabled = fields.indexOf(QStringLiteral("enabled"));
                     const int known = fields.indexOf(QStringLiteral("enabledKnown"));
                     const int active = fields.indexOf(QStringLiteral("activeSession"));
-                    if (username >= 0 && enabled >= 0 && known >= 0 && active >= 0) {
+                    const int admin = fields.indexOf(QStringLiteral("isAdmin"));
+                    const int custom = fields.indexOf(QStringLiteral("customSudo"));
+                    if (username >= 0 && enabled >= 0 && known >= 0 && active >= 0 &&
+                        admin >= 0 && custom >= 0) {
                         username_col = username;
                         enabled_col = enabled;
                         known_col = known;
                         active_col = active;
+                        admin_col = admin;
+                        custom_col = custom;
                         header_found = true;
                     }
                     continue;
@@ -2249,6 +2263,10 @@ void SettingsController::handleHelperFinished(const QString& verb, bool ok,
                               fields.value(known_col) == QLatin1String("true"));
                 status.insert(QStringLiteral("activeSession"),
                               fields.value(active_col) == QLatin1String("true"));
+                status.insert(QStringLiteral("isAdmin"),
+                              fields.value(admin_col) == QLatin1String("true"));
+                status.insert(QStringLiteral("customSudo"),
+                              fields.value(custom_col) == QLatin1String("true"));
                 statuses.insert(fields.value(username_col), status);
             }
             if (header_found) {

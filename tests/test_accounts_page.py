@@ -395,6 +395,11 @@ class AccountsPageTest(unittest.TestCase):
         QMetaObject.invokeMethod(candidates[0], "clicked")
         self.app.processEvents()
 
+    def texts(self, label):
+        return [item for item in self.visuals()
+                if item.metaObject().className().startswith("QQuickText")
+                and item.property("text") == label and self.shown(item)]
+
     def textedit(self):
         for item in self.visuals():
             if item.metaObject().className().startswith("QQuickTextEdit"):
@@ -542,6 +547,25 @@ class AccountsPageTest(unittest.TestCase):
         self.assertFalse(self.buttons("Make admin"))
         self.assertFalse(self.buttons("Remove"))
         self.assertEqual(self.prop("currentAccount")["username"], "admin")
+
+    def test_custom_sudo_badge_disables_role_and_delete(self):
+        self.ctrl.systemUsers = [
+            account("admin", current=True, primary=True, admin=True),
+            account("legacy", custom=True),
+        ]
+        self.app.processEvents()
+
+        self.assertTrue(self.texts("Admin (custom rule)"),
+                        "the direct-sudo account has no badge")
+        self.assertIs(self.guard("canChangeAccount", self.ctrl.systemUsers[1]), False)
+
+        role_buttons = self.buttons("Make admin")
+        self.assertTrue(role_buttons, "the role control is missing")
+        self.assertIs(role_buttons[0].property("enabled"), False)
+
+        remove_buttons = self.buttons("Remove")
+        self.assertTrue(remove_buttons, "the remove control is missing")
+        self.assertIs(remove_buttons[0].property("enabled"), False)
 
 
 if __name__ == "__main__":
