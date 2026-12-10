@@ -20,6 +20,11 @@ Column {
     width: parent ? parent.width : implicitWidth
     spacing: 12
 
+    // The page sits in SettingsApp's Flickable. Opening a row's detail panel
+    // makes the page taller than the window, so ask the host to reveal it
+    // instead of leaving its actions below the fold.
+    signal revealDetail()
+
     // The page fills a full-width Flickable, so it owns its horizontal inset.
     readonly property int inset: 16
     readonly property int contentWidth: Math.max(0, width - 2 * inset)
@@ -321,6 +326,7 @@ Column {
         accountsPage.selectedUsername = username
         // A form opened for the previous row must not act on the new one.
         accountsPage.closeManagePanel()
+        accountsPage.revealDetail()
     }
 
     function clearSelection() {
@@ -2362,17 +2368,6 @@ Column {
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 8
 
-                    Text {
-                        visible: accountsPage.detailNote().length > 0
-                        width: parent.width
-                        text: accountsPage.detailNote()
-                        color: FinnTheme.mute
-                        font.family: FinnTheme.fontFamily
-                        font.pixelSize: 11
-                        font.weight: Font.Normal
-                        wrapMode: Text.WordWrap
-                    }
-
                     Flow {
                         width: parent.width
                         spacing: 8
@@ -2425,6 +2420,17 @@ Column {
                             onClicked: accountsPage.openDeletePanel(
                                            accountsPage.selectedAccount)
                         }
+                    }
+
+                    Text {
+                        visible: accountsPage.detailNote().length > 0
+                        width: parent.width
+                        text: accountsPage.detailNote()
+                        color: FinnTheme.mute
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 11
+                        font.weight: Font.Normal
+                        wrapMode: Text.WordWrap
                     }
                 }
             }

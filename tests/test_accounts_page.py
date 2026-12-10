@@ -771,6 +771,17 @@ class AccountsPageTest(unittest.TestCase):
         self.assertIn('pageTitle: activeNavId === "users" ? ""', source,
                       "the window chrome repeats the Users page header")
 
+    def test_opening_a_detail_panel_asks_the_page_to_reveal_it(self):
+        page = (ROOT / "apps/settings/ui/AccountsPage.qml").read_text()
+        self.assertIn("signal revealDetail()", page)
+        self.assertIn("accountsPage.revealDetail()", page,
+                      "selecting a row never asks the page to scroll to its detail")
+        host = (ROOT / "apps/settings/ui/SettingsApp.qml").read_text()
+        self.assertIn("onRevealDetail:", host,
+                      "SettingsApp does not listen for the detail reveal")
+        self.assertIn("mainFlick.contentY", host,
+                      "the detail reveal does not move the page")
+
     # -- selection and the detail panel ----------------------------------
 
     def test_a_row_selects_the_detail_panel(self):

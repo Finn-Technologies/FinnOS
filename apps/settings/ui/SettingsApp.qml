@@ -2717,6 +2717,9 @@ FinnApplicationWindow {
             AccountsPage {
                 id: accountsPage
                 visible: win.activeNavId === "users"
+                onRevealDetail: Qt.callLater(function() {
+                    mainFlick.contentY = Math.max(0, mainFlick.contentHeight - mainFlick.height)
+                })
             }
 
             // ================================================================
