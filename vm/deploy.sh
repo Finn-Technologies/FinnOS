@@ -203,6 +203,12 @@ rsh "$HOST" "cd $REMOTE && \
              $SUDO systemctl set-default graphical.target"
 
 if [ "$RESTART" = "1" ]; then
+    # Three states, three restarts. A live login restarts the broker and the
+    # shell; a completed OOBE with nobody logged in restarts the compositor and
+    # the greeter; before OOBE the provisioning session is what draws, and the
+    # greeter correctly skips itself. In the live-login branch the session units
+    # restart FIRST: a login service starting while the broker is down reads the
+    # marker as a crash and would log the user out.
     echo "==> restarting the session"
     rsh "$HOST" "PRIMARY_USER=\$(cat /var/lib/finn/primary_user 2>/dev/null | tr -d '[:space:]'); \
                  [ -n \"\$PRIMARY_USER\" ] && id -u \"\$PRIMARY_USER\" >/dev/null 2>&1 || PRIMARY_USER=finn; \
@@ -219,16 +225,25 @@ if [ "$RESTART" = "1" ]; then
                  $SUDO -u \"\$PRIMARY_USER\" XDG_RUNTIME_DIR=\"/run/user/\${PRIMARY_UID}\" DBUS_SESSION_BUS_ADDRESS=\"unix:path=/run/user/\${PRIMARY_UID}/bus\" systemctl --user restart pipewire.socket pipewire-pulse.socket pipewire.service pipewire-pulse.service wireplumber.service 2>/dev/null || true && \
                  $SUDO systemctl stop getty@tty1.service finn-failure.service 2>/dev/null || true && \
                  if [ -e /run/finn/login-user ]; then \
-                     $SUDO systemctl reset-failed finn-comp finn-session finn-shell finn-wallpaper 2>/dev/null || true; \
+                     $SUDO systemctl reset-failed finn-comp finn-session finn-shell finn-wallpaper finn-login-auth 2>/dev/null || true; \
                      $SUDO systemctl restart finn-session finn-shell finn-wallpaper && \
-                     systemctl is-active finn-session finn-shell finn-wallpaper; \
-                 else \
-                     $SUDO systemctl reset-failed finn-comp finn-session finn-shell finn-wallpaper 2>/dev/null || true; \
+                     $SUDO systemctl restart finn-login-auth && \
+                     systemctl is-active finn-session finn-shell finn-wallpaper finn-login-auth; \
+                 elif [ -e /var/lib/finn/oobe_complete ]; then \
+                     $SUDO systemctl reset-failed finn-comp finn-greeter finn-login-auth 2>/dev/null || true; \
+                     $SUDO systemctl restart finn-login-auth && \
                      $SUDO systemctl restart finn-comp && sleep 2 && \
                      $SUDO systemctl restart finn-greeter && sleep 1 && \
-                     systemctl is-active finn-comp finn-greeter; \
-                 fi; \
-                 $SUDO journalctl -u finn-comp -n 8 --no-pager -o cat"
+                     systemctl is-active finn-comp finn-greeter finn-login-auth; \
+                 else \
+                     $SUDO systemctl reset-failed finn-comp finn-session finn-shell finn-wallpaper finn-login-auth 2>/dev/null || true; \
+                     $SUDO systemctl restart finn-login-auth && \
+                     $SUDO systemctl restart finn-comp && sleep 2 && \
+                     $SUDO systemctl restart finn-session finn-shell finn-wallpaper && sleep 1 && \
+                     systemctl is-active finn-comp finn-session finn-shell finn-wallpaper; \
+                 fi; st=\$?; \
+                 $SUDO journalctl -u finn-comp -n 8 --no-pager -o cat; \
+                 exit \$st"
 fi
 
 echo "==> done"

@@ -25,3 +25,6 @@ ProtectControlGroups=yes
 RestrictAddressFamilies=AF_UNIX AF_NETLINK
 RestrictRealtime=yes
 LockPersonality=yes
+
+[Install]
+WantedBy=graphical.target

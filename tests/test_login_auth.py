@@ -6,6 +6,10 @@ PAM stack with no way in that skips the password. Nothing here needs a display,
 PAM, or a root session.
 """
 
+import os
+import shutil
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -87,7 +91,11 @@ class LoginUnitTest(unittest.TestCase):
         setup = (ROOT / "base/setup.sh").read_text()
         gate = setup[setup.index('missing=""'):setup.index("if [ -z \"$missing\" ]")]
         self.assertIn("finn-comp", gate)
-        self.assertNotIn("finn-login-auth", gate)
+        # The session units' ExecCondition is this binary: without it they are
+        # enabled and silently skipped, so it belongs in the gate. The greeter
+        # does not — it draws nothing until OOBE has run, and its own enable is
+        # gated on its own binary below.
+        self.assertIn("finn-login-auth", gate)
         self.assertNotIn("finn-greeter", gate)
         # The two new enables are gated on their own binaries.
         self.assertIn("-x /usr/local/libexec/finn-login-auth", setup)
@@ -112,6 +120,33 @@ class LoginUnitTest(unittest.TestCase):
         for name in ("packages.x86_64", "packages.aarch64", "packages.x86", "packages.arm"):
             text = (ROOT / "base" / name).read_text()
             self.assertIn("pam", text.splitlines(), name)
+
+
+class LoginUnitEnableTest(unittest.TestCase):
+    """The installers all run `systemctl enable` on these two units, and a unit
+    with no [Install] section exits 0 while creating nothing — the offline
+    install then aborts on the missing graphical.target.wants link. Enabling
+    into a throwaway root is what proves the units can actually be enabled."""
+
+    @unittest.skipUnless(shutil.which("systemctl"), "systemctl is not installed here")
+    def test_both_units_enable_for_graphical_target(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            units = root / "etc/systemd/system"
+            units.mkdir(parents=True)
+            for name in ("finn-login-auth.service", "finn-greeter.service"):
+                shutil.copy2(ROOT / "base" / name, units / name)
+            result = subprocess.run(
+                ["systemctl", f"--root={root}", "enable",
+                 "finn-login-auth.service", "finn-greeter.service"],
+                capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            for name in ("finn-login-auth", "finn-greeter"):
+                link = units / "graphical.target.wants" / f"{name}.service"
+                # lexists, not exists: the symlink's target is /etc/... in the
+                # throwaway root and does not resolve on this host.
+                self.assertTrue(os.path.lexists(link),
+                                f"{name} was not enabled for graphical.target")
 
 
 if __name__ == "__main__":

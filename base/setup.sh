@@ -149,15 +149,6 @@ if [ ! -f /var/lib/finn/oobe_complete ]; then
     chmod 0440 /etc/sudoers.d/finn-oobe
 fi
 
-# 4c. the greeter account. It is not a person: it has no home to keep, no shell
-#     to log in with, and one supplementary group (finn) so it can reach the
-#     compositor's wayland-0 in /run/finn. finn-login-auth creates it on the
-#     live medium through sysusers.d; a machine installed from that medium gets
-#     it here, from the same two commands vm/deploy.sh and vm/finn-chroot.sh run.
-getent group greeter >/dev/null 2>&1 || groupadd -r greeter
-id greeter >/dev/null 2>&1 ||
-    useradd -r -g greeter -G finn -d /var/lib/finn-greeter -s /usr/sbin/nologin greeter
-
 # 4b. Preinstalled Homebrew at /home/linuxbrew/.linuxbrew owned by finn (handed
 #     off to the primary account during OOBE) plus shell profile wiring.
 if [ -f "$HERE/airootfs/etc/profile.d/homebrew.sh" ]; then
@@ -167,6 +158,15 @@ if [ "${FINN_SKIP_HOMEBREW:-0}" != "1" ] && [ -x "$ROOT/scripts/install-homebrew
     "$ROOT/scripts/install-homebrew.sh" --owner finn:finn --arch "$ARCH" ||
         echo "WARN: Homebrew preinstall skipped (offline or unavailable)"
 fi
+
+# 4c. the greeter account. It is not a person: it has no home to keep, no shell
+#     to log in with, and one supplementary group (finn) so it can reach the
+#     compositor's wayland-0 in /run/finn. finn-login-auth creates it on the
+#     live medium through sysusers.d; a machine installed from that medium gets
+#     it here, from the same two commands vm/deploy.sh and vm/finn-chroot.sh run.
+getent group greeter >/dev/null 2>&1 || groupadd -r greeter
+id greeter >/dev/null 2>&1 ||
+    useradd -r -g greeter -G finn -d /var/lib/finn-greeter -s /usr/sbin/nologin greeter
 
 # 5. the services the base needs before anything is drawn. sshd is installed
 #    (the package list carries it so a machine can be reached without a
@@ -247,6 +247,10 @@ missing=""
 [ -x /usr/local/bin/finn-comp ]    || missing="$missing finn-comp"
 [ -x /usr/local/bin/finn-session ] || missing="$missing finn-session"
 [ -x /usr/local/bin/finn-shell ]   || missing="$missing finn-shell"
+# Every session unit's ExecCondition is this binary; without it the units are
+# enabled and silently skipped, which is a machine with no session and no
+# message. It belongs in the gate for that reason, not because it draws.
+[ -x /usr/local/libexec/finn-login-auth ] || missing="$missing finn-login-auth"
 if [ -z "$missing" ]; then
     # The session runs as finn and needs /run/user/1000 to exist before the
     # units start; linger is what tells logind to create it without a login.
@@ -263,8 +267,9 @@ if [ -z "$missing" ]; then
     systemctl enable finn-comp finn-session finn-shell
     # The login service and the greeter are enabled only once their binaries
     # exist: a unit whose ExecStart is missing fails at every boot. They are
-    # deliberately outside the gate above, so re-running setup on a machine
-    # that has a working desktop and no login service leaves that desktop on.
+    # outside the missing set, inside the session gate — a machine with the
+    # session but no login service keeps the provisioning session, and running
+    # setup again before they are built must not turn a working desktop off.
     #
     # finn-login-auth is a socket owner, not a graphical unit, so it has no
     # ordering on the session; the warning says what the machine will do

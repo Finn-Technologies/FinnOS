@@ -378,8 +378,31 @@ if [ "$REPAIR_ONLY" != 1 ]; then
     if [ "$SHELL_STATE" = installed ]; then
         mkdir -p /var/lib/systemd/linger
         touch /var/lib/systemd/linger/finn
-        systemctl enable finn-comp finn-session finn-shell finn-wallpaper \
-            finn-login-auth finn-greeter
+        systemctl enable finn-comp finn-session finn-shell finn-wallpaper
+        # The two login units are enabled only when their own binary exists: a
+        # unit whose ExecStart is missing fails at every boot, so an unscoped
+        # enable would turn a working desktop into a failure screen. Until
+        # finn-greeter is built, this machine boots the provisioning session,
+        # which the session units' own ExecCondition still allows before OOBE.
+        login_units=""
+        if [ -x /usr/local/libexec/finn-login-auth ]; then
+            if systemctl enable finn-login-auth; then
+                login_units="finn-login-auth"
+            else
+                echo "WARN: could not enable finn-login-auth" >&2
+            fi
+        else
+            echo "WARN: finn-login-auth not enabled: /usr/local/libexec/finn-login-auth is missing" >&2
+        fi
+        if [ -x /usr/local/bin/finn-greeter ]; then
+            if systemctl enable finn-greeter; then
+                login_units="${login_units:+$login_units }finn-greeter"
+            else
+                echo "WARN: could not enable finn-greeter" >&2
+            fi
+        else
+            echo "WARN: finn-greeter not enabled: /usr/local/bin/finn-greeter is missing" >&2
+        fi
         if [ -x /usr/local/bin/recovery-mode ]; then
             systemctl enable finn-recovery.service 2>/dev/null || true
         fi
@@ -389,7 +412,7 @@ if [ "$REPAIR_ONLY" != 1 ]; then
         fi
         systemctl set-default graphical.target
         for unit in finn-comp finn-session finn-shell finn-wallpaper \
-                    finn-login-auth finn-greeter; do
+                    $login_units; do
             [ -e "/etc/systemd/system/graphical.target.wants/$unit.service" ] ||
                 { echo "error: $unit was not enabled for graphical.target" >&2; exit 1; }
         done
