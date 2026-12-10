@@ -5,6 +5,7 @@ and the changes to it are worth reading.
 
 ## Unreleased
 
+- Settings pages share one calm layout: a page header, a section label, 8 px cards with 1 px hairlines and 14/20 row text, reflowing to one column in narrow windows. The Users page keeps its existing layout.
 - Settings has a Mouse & Touchpad page for pointer speed, scroll speed and natural scrolling. `finn-comp` applies the saved values live to mice, pointing sticks and touchpads through its libinput path context; touchscreens and tablets stay on Qt's seat. The udev rule now claims every relative pointer device instead of only touchpads.
 - ARM64 optical media load GRUB from a 16 MiB EFI image. The installer kernel and initramfs are read from the main disc volume.
 - Settings, first-time setup and recovery show the result of each Wi-Fi connection. Recovery scans and connects asynchronously with the shared NetworkManager timeouts.
