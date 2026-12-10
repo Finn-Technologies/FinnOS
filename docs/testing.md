@@ -13,7 +13,7 @@ Runs `python3 -m unittest discover` in `tests/` (needs no display):
 - `test_icons.py`, `test_chroot_password.py`, `test_wine_prefix_path.py`, `test_downloadable_apps.py`, `test_release.py`, `test_x86_boot.py`.
 - `test_accounts.py` — `finn-accounts --dry-run` and fixture-based account policy (filter, UID allocation, guards, argv shape).
 - `test_accounts_page.py` — the Users QML page's batch/preview/result state machine with Qt's QML engine (skips when PyQt6 is unavailable).
-- `test_lock_screen.py` — the lock screen authenticates only the current session user and refuses an empty or cross-account password.
+- `test_lock_screen.py` — a source-level regression check that the lock screen names only the current session user, has no user switcher, and has no cross-user authentication path. It does not execute a password check; `test_unlock_command` covers the argv/payload shape and the real PAM check is a VM/manual check.
 
 ## C++20 ASan/UBSan unit tests (`make test-unit`)
 
@@ -22,7 +22,8 @@ Built and executed under `-fsanitize=address,undefined` in `tests/unit/`:
 - `test_recovery` — `recovery_engine` (`lsblk`/parted parsing, SHA-512 verification, GPT/MBR & dual-boot planning)
 - `test_bootloader` — `bls_parser` & `boot_ui` (BLS Type #1/#2, boot-counting, UKI extraction)
 - `test_oobe` — 10-step `FullOobeFlow` state machine & capability gating
-- `test_accounts` — account filter/UID policy, last-enabled-admin/primary/current guards, username and full-name validation, password generation, and argv builders for `useradd`/`usermod`/`chage`/`userdel`
+- `test_accounts` — account filter/UID policy, last-enabled-admin/primary/current guards, username and full-name validation, password generation, and argv builders for `useradd`/`usermod`/`chage`/`userdel`, including the rollback delete decision
+- `test_unlock_command` — the lock-screen argv and NUL-terminated password payload (no display, no PAM helper)
 - `test_store` — curated catalog, Flathub/winget/Aurora provider parsing, store controller logic
 - `test_app_registry` & `test_session_client` — 7-source app discovery & socket protocol
 - `test_compat` & `test_windows_modules` — `.desktop`, Flatpak, AppImage, ELF probe, Wine prefix/MSI/PE/ICO/registry
@@ -65,3 +66,4 @@ On a running Linux VM (`vm/deploy.sh`):
 - **Real-disk A/B power-cycle rollback**: Verified on Linux loopback images (`ota/verify-ab-linux.sh`) and host tests, not yet across physical power-loss cycles on bare metal.
 - **Third-party toolkit & guest coverage**: GTK3/GTK4/Electron/Steam/complex macOS/OpenHarmony/Android apps are only partially exercised; see the individual `docs/*-coverage.md` pages.
 - **Last-enabled-admin UI branch**: On the test VM the only enabled administrator is also the primary account, so the page refuses that row through the current/primary guard and the last-enabled-admin branch cannot be reached there. `tests/unit/test_accounts.cpp` covers the branch directly; a VM with a second non-primary admin would exercise it end to end.
+- **Mutating `finn-accounts` verbs**: `create`, `import`, `set-role`, `set-enabled`, `passwd`, `delete`, and rollback are covered by VM manual checks only, not by the automated suite. The host tests cover the pure policy, argv builders, and the QML state machine around them.

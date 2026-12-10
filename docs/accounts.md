@@ -16,7 +16,8 @@ The page and the helper apply the same filter (`list_accounts`):
 
 - the UID is inside `/etc/login.defs` `UID_MIN`–`UID_MAX`, clamped to
   `1000`–`2999`; a host file can narrow the range but never widen it;
-- the login shell is `/bin/bash`, `/bin/zsh` or `/bin/sh`;
+- the login shell's executable name is `bash`, `zsh` or `sh`, so
+  `/usr/bin/zsh` counts as well as `/bin/zsh`;
 - the home directory is set and is not `/`;
 - the name is not `root` or `nobody`;
 - the bootstrap `finn` account is shown only while it is the current session
