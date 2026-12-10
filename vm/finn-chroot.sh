@@ -279,7 +279,7 @@ if [ "$REPAIR_ONLY" != 1 ]; then
     mkdir -p /etc/udev/rules.d
     get /etc/udev/rules.d/60-finn-io.rules base/airootfs/etc/udev/rules.d/60-finn-io.rules
     get /etc/udev/rules.d/90-finn-backlight.rules base/airootfs/etc/udev/rules.d/90-finn-backlight.rules
-    get /etc/udev/rules.d/99-finn-touchpad.rules base/airootfs/etc/udev/rules.d/99-finn-touchpad.rules
+    get /etc/udev/rules.d/99-finn-pointer.rules base/airootfs/etc/udev/rules.d/99-finn-pointer.rules
 
     step "the system units"
     get /etc/systemd/system/finn-comp.service base/finn-comp.service

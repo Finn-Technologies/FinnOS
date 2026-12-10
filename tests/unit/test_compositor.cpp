@@ -3,6 +3,7 @@
 // desktops, snapping, Overview, spring physics), and InputRouter (shortcuts,
 // edge gestures, auto-lock, and session-lock security gating).
 
+#include "common/pointer_tuning.hpp"
 #include "comp/core/finger_scroll.hpp"
 #include "comp/core/backdrop_analysis.hpp"
 #include "comp/core/backdrop_crop.hpp"
@@ -682,9 +683,43 @@ bool test_finger_scroll_angle() {
     return separate.take(1.0) == 0 && separate.take(0.0) == 0 && separate.take(0.5) == 0;
 }
 
+bool test_pointer_tuning() {
+    using namespace finn::input;
+    if (clamp_pointer_speed(0.1) != 0.25) return false;
+    if (clamp_pointer_speed(4.0) != 3.0) return false;
+    if (clamp_scroll_speed(0.1) != 0.25) return false;
+    if (clamp_scroll_speed(9.0) != 3.0) return false;
+    if (std::abs(apply_pointer_speed(10.0, 0.5) - 5.0) > 1e-9) return false;
+    if (apply_scroll_angle(0, 2.0, true) != 0) return false;
+    if (apply_scroll_angle(120, 1.0, false) != 120) return false;
+    if (apply_scroll_angle(120, 1.0, true) != -120) return false;
+    if (apply_scroll_angle(120, 0.5, false) != 60) return false;
+
+    // Speed is applied before the wheel-detent quantization, so a half-speed
+    // gesture still accumulates whole 12-unit steps instead of being lost.
+    finn::comp::FingerScroll half;
+    int total = 0;
+    for (int i = 0; i < 30; ++i) {
+        const int angle = half.take(1.0, 0.5);
+        if (angle % 12 != 0) return false;
+        total += angle;
+    }
+    if (total != -120) return false;
+
+    finn::comp::FingerScroll natural;
+    total = 0;
+    for (int i = 0; i < 30; ++i) {
+        const int angle = natural.take(1.0, 0.5, true);
+        if (angle % 12 != 0) return false;
+        total += angle;
+    }
+    return total == 120;
+}
+
 int main() {
     bool ok = true;
     ok &= test_finger_scroll_angle();
+    ok &= test_pointer_tuning();
     ok &= test_screen_zoom_geometry();
     ok &= test_scene_stack_order_and_lock();
     ok &= test_workspace_desktop_and_virtual_desktops();

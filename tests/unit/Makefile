@@ -97,7 +97,7 @@ test_macos_menu_bar: test_macos_menu_bar.cpp ../../src/common/macos_menu_bar.hpp
 		../../src/common/paths.hpp
 	$(CXX) $(CXXFLAGS) $(SAN) -I../../src -o $@ test_macos_menu_bar.cpp
 
-test_compositor: test_compositor.cpp ../../src/comp/core/backdrop_crop.hpp ../../src/comp/core/finger_scroll.hpp \
+test_compositor: test_compositor.cpp ../../src/common/pointer_tuning.hpp ../../src/comp/core/backdrop_crop.hpp ../../src/comp/core/finger_scroll.hpp \
 		../../src/comp/core/snap_layout.hpp \
 		../../src/comp/core/workspace_model.cpp \
 		../../src/comp/core/workspace_model.hpp \

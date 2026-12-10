@@ -4,6 +4,8 @@
 #ifndef FINN_COMP_CORE_FINGER_SCROLL_HPP
 #define FINN_COMP_CORE_FINGER_SCROLL_HPP
 
+#include "common/pointer_tuning.hpp"
+
 namespace finn::comp {
 
 // libinput reports finger and continuous scroll in pointer-motion units; about
@@ -17,12 +19,16 @@ struct FingerScroll {
     double carried = 0.0;
 
     // Positive libinput values scroll down; Qt's angle is negative for down.
-    int take(double value) {
+    // Speed and direction are applied before the step carry so slow scrolling
+    // still accumulates instead of rounding to zero.
+    int take(double value, double speed = 1.0, bool natural = false) {
         if (value == 0.0) {
             carried = 0.0;
             return 0;
         }
-        carried -= value * kAnglePerScrollUnit;
+        const double direction = natural ? -1.0 : 1.0;
+        carried -= value * direction * finn::input::clamp_scroll_speed(speed) *
+                   kAnglePerScrollUnit;
         const int angle = static_cast<int>(carried / kAngleStep) * kAngleStep;
         carried -= angle;
         return angle;

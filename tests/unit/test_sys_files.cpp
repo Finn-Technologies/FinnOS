@@ -64,6 +64,9 @@ bool test_settings_roundtrip() {
         "startup_sound=0\n"
         "ui_sounds=1\n"
         "volume_feedback=0\n"
+        "pointer_speed=1.6\n"
+        "scroll_speed=0.75\n"
+        "natural_scroll=1\n"
         "dock_pins=settings,files,terminal\n"
         "reduced_motion=1\n"
         "scale=1.25\n"
@@ -81,6 +84,9 @@ bool test_settings_roundtrip() {
     CHECK(!s.startup_sound);
     CHECK(s.ui_sounds);
     CHECK(!s.volume_feedback);
+    CHECK(s.pointer_speed == 1.6);
+    CHECK(s.scroll_speed == 0.75);
+    CHECK(s.natural_scroll);
     CHECK(s.reduced_motion);
     CHECK(s.scale == 1.25);
     CHECK(s.resolution == "1920x1080");
@@ -94,10 +100,21 @@ bool test_settings_roundtrip() {
     CHECK(s2.alert_sound == "Chime");
     CHECK(s2.alert_volume == 60);
     CHECK(!s2.startup_sound);
+    CHECK(s2.pointer_speed == 1.6);
+    CHECK(s2.scroll_speed == 0.75);
+    CHECK(s2.natural_scroll);
     CHECK(s2.reduced_motion);
     CHECK(s2.scale == 1.25);
     CHECK(s2.resolution == "1920x1080");
     CHECK(s2.refresh_rate_hz == 60);
+    // Out-of-range pointer settings keep the defaults rather than escaping
+    // the range the compositor and sliders expect.
+    const auto clamped =
+        finn::sys::parse_settings("pointer_speed=9\nscroll_speed=0.1\nnatural_scroll=1\n");
+    CHECK(clamped.pointer_speed == 1.0);
+    CHECK(clamped.scroll_speed == 1.0);
+    CHECK(clamped.natural_scroll);
+    CHECK(finn::sys::parse_settings("dark=1\n").pointer_speed == 1.0);
     return true;
 }
 

@@ -35,7 +35,7 @@ Terminal on that boot.
 | `systemctl is-active finn-comp finn-session finn-shell` | All three active |
 | `systemctl --failed` | Zero failed units |
 | `ip -br -4 addr` | `enp2s0` up with a NAT IPv4 address |
-| `ls -l /etc/udev/rules.d/99-finn-touchpad.rules` | File present, 926 bytes |
+| `ls -l /etc/udev/rules.d/99-finn-pointer.rules` | File present |
 
 ### Reproduce the 0.0.2 boot helper
 
