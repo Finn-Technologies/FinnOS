@@ -2617,14 +2617,14 @@ int StoreController::showWindowsInstaller(const QString& path) {
     case finn::compat::AppSuggestionClass::Native:
         banner_title = QCoreApplication::translate("FinnOS", "Available for Linux");
         if (banner_text.isEmpty()) banner_text = QCoreApplication::translate("FinnOS", "The original app runs natively on your system.");
-        action_label = QCoreApplication::translate("FinnOS", "Install %1").arg(replacement);
+        action_label = QCoreApplication::translate("FinnOS", "Install");
         action_kind = QStringLiteral("install");
         break;
     case finn::compat::AppSuggestionClass::Alternative:
         banner_title = QCoreApplication::translate("FinnOS", "Alternative to %1")
                            .arg(qstr(windows_suggestion_.windows_name));
         if (banner_text.isEmpty()) banner_text = QCoreApplication::translate("FinnOS", "A Linux app with the same purpose is available.");
-        action_label = QCoreApplication::translate("FinnOS", "Install %1").arg(replacement);
+        action_label = QCoreApplication::translate("FinnOS", "Install");
         action_kind = QStringLiteral("install");
         break;
     case finn::compat::AppSuggestionClass::Finn: {

@@ -9,8 +9,8 @@ import FinnUI 1.0
 
 Window {
     id: win
-    width: 600
-    height: Math.min(cardContent.implicitHeight + 56,
+    width: 520
+    height: Math.min(cardContent.implicitHeight + 48,
                      (screen ? screen.height : 800) - 80)
     visible: false
     color: "transparent"
@@ -102,7 +102,7 @@ Window {
             anchors.right: parent.right
             anchors.top: parent.top
             anchors.margins: 20
-            spacing: 12
+            spacing: 10
 
             Text {
                 text: qsTranslate("FinnOS", "Windows installer")
