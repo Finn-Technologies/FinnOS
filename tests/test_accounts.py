@@ -25,6 +25,12 @@ class AccountsWiringTest(unittest.TestCase):
         self.assertIn("finn-accounts", cmake)
         self.assertIn("CMAKE_INSTALL_LIBEXECDIR", cmake)
 
+    def test_settings_page_is_extracted(self):
+        self.assertTrue((ROOT / "apps/settings/ui/AccountsPage.qml").exists())
+        page = (ROOT / "apps/settings/ui/SettingsApp.qml").read_text()
+        self.assertIn("AccountsPage {", page)
+        self.assertNotIn("usersCol", page)
+
     @unittest.skipUnless(HELPER.exists(), "build tools/finn-accounts first")
     def test_import_dry_run_is_all_or_nothing(self):
         with tempfile.TemporaryDirectory() as td:
