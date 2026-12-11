@@ -450,30 +450,6 @@ ObjcId workspace_urlForApplicationToOpenURL(ObjcId, ObjcSel, ObjcId url) {
     return nullptr;
 }
 
-// NSUserDefaults +registerDefaults: is missing from Foundation. Defaults are
-// only installed for keys the user has not already set; this is real state,
-// not a fabricated preference value.
-void userdefaults_registerDefaults(ObjcId self, ObjcSel, ObjcId defaults) {
-    if (!self || !defaults) return;
-    ObjcId keys = objc_send_name<ObjcId>(defaults, "allKeys");
-    if (!keys) return;
-    const std::size_t count = objc_send_name<std::size_t>(keys, "count");
-    for (std::size_t i = 0; i < count; ++i) {
-        ObjcId key = objc_send_name<ObjcId>(keys, "objectAtIndex:", i);
-        if (!key) continue;
-        if (objc_send_name<ObjcId>(self, "objectForKey:", key)) continue;
-        ObjcId value = objc_send_name<ObjcId>(defaults, "objectForKey:", key);
-        if (value) objc_send_name<void>(self, "setObject:forKey:", value, key);
-    }
-}
-
-void register_userdefaults_shim() {
-    ObjcClass* cls = finn_objc_getClass("NSUserDefaults");
-    if (!cls) return;
-    finn_class_addMethod(cls, finn_sel_registerName("registerDefaults:"),
-                         to_imp(&userdefaults_registerDefaults));
-}
-
 void register_workspace_class() {
     ObjcClass* ws = finn_objc_getClass("NSWorkspace");
     if (!ws) {
@@ -530,7 +506,6 @@ void register_workspace_shims(std::unordered_map<std::string, void*>* symbols) {
     register_block_classes();
     register_status_item_classes();
     register_workspace_class();
-    register_userdefaults_shim();
     // Do not override NSDateFormatter's existing stringFromDate: here: the
     // stock implementation is UTC and is used by Foundation callers. The
     // menu-bar strip below paints real local time directly via the Qt clock.

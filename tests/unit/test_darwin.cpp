@@ -1425,11 +1425,28 @@ bool test_objc_foundation_cg_swift_and_appkit() {
     // NSUserDefaults disk persistence + removeObjectForKey
     ObjcClass* ud_cls = finn_objc_getClass("NSUserDefaults");
     ObjcId ud = objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(ud_cls), "standardUserDefaults");
+    const auto initial = nsstring_from_utf8("initial");
+    const auto startup = nsstring_from_utf8("startup");
+    const auto fallback = objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(finn_objc_getClass("NSDictionary")),
+        "dictionaryWithObject:forKey:", initial, startup);
+    CHECK(fallback);
+    objc_send_name<void>(ud, "registerDefaults:", fallback);
+    CHECK(objc_send_name<ObjcId>(ud, "objectForKey:", startup) == initial);
+    objc_send_name<void>(ud, "setObject:forKey:", nsstring_from_utf8("manual"), startup);
+    objc_send_name<void>(ud, "registerDefaults:", fallback);
+    CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(ud, "objectForKey:", startup)) == "manual");
+    objc_send_name<void>(ud, "removeObjectForKey:", startup);
+    CHECK(objc_send_name<ObjcId>(ud, "objectForKey:", startup) == initial);
     objc_send_name<void>(ud, "setObject:forKey:", nsstring_from_utf8("dark"), nsstring_from_utf8("theme"));
     objc_send_name<void>(ud, "setInteger:forKey:", std::intptr_t{42}, nsstring_from_utf8("count"));
     objc_send_name<void>(ud, "setBool:forKey:", static_cast<signed char>(1), nsstring_from_utf8("enabled"));
     CHECK(objc_send_name<signed char>(ud, "synchronize") == 1);
     CHECK(fs::is_regular_file(user_defaults_file_path()));
+    {
+        std::ifstream prefs(user_defaults_file_path());
+        const std::string raw{std::istreambuf_iterator<char>(prefs), std::istreambuf_iterator<char>()};
+        CHECK(raw.find("startup") == std::string::npos);
+    }
     reload_user_defaults();
     CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(ud, "stringForKey:", nsstring_from_utf8("theme"))) == "dark");
     CHECK(objc_send_name<std::intptr_t>(ud, "integerForKey:", nsstring_from_utf8("count")) == 42);
@@ -3687,7 +3704,23 @@ bool test_kvc_bindings_and_kvo() {
         finn_sel_registerName("observeValueForKeyPath:ofObject:change:context:"),
         test_to_imp(&test_kvc_observe)));
     finn_objc_registerClassPair(holder);
+    static std::intptr_t bound_count = -1;
+    static double bound_weight = -1;
+    static signed char bound_flag = -1;
+    CHECK(finn_class_addMethod(holder, finn_sel_registerName("setCopies:"), test_to_imp(
+        +[](ObjcId, ObjcSel, std::intptr_t n) { bound_count = n; }), "v24@0:8q16"));
+    CHECK(finn_class_addMethod(holder, finn_sel_registerName("setWeight:"), test_to_imp(
+        +[](ObjcId, ObjcSel, double n) { bound_weight = n; }), "v24@0:8d16"));
+    CHECK(finn_class_addMethod(holder, finn_sel_registerName("setFlag:"), test_to_imp(
+        +[](ObjcId, ObjcSel, signed char b) { bound_flag = b; }), "v@:B"));
     ObjcId src = finn_objc_alloc_object(holder);
+    auto numbers = reinterpret_cast<ObjcId>(finn_objc_getClass("NSNumber"));
+    auto number = objc_send_name<ObjcId>(numbers, "numberWithInt:", 27);
+    auto decimal = objc_send_name<ObjcId>(numbers, "numberWithDouble:", 1.25);
+    objc_send_name<void>(src, "setValue:forKey:", number, nsstring_from_utf8("copies"));
+    objc_send_name<void>(src, "setValue:forKey:", decimal, nsstring_from_utf8("weight"));
+    objc_send_name<void>(src, "setValue:forKey:", number, nsstring_from_utf8("flag"));
+    CHECK(bound_count == 27 && bound_weight == 1.25 && bound_flag == 1);
     ObjcId dst = finn_objc_alloc_object(holder);
     ObjcId obs = finn_objc_alloc_object(holder);
 

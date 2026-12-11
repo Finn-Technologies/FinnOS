@@ -287,6 +287,10 @@ std::uintptr_t g_cf_dict_val_callbacks[6] = {};
 
 std::map<std::string, ObjcId> g_defaults_store;
 std::string g_loaded_defaults_path;
+// Registration supplies a fallback for this process. Only the user's
+// persistent domain is serialized by synchronize.
+std::map<std::string, ObjcId> g_registered_defaults;
+std::string g_registration_path;
 std::vector<NotificationObserver> g_observers;
 
 // Placeholder global for Mach-O __DATA,__cfstring constant strings
@@ -697,11 +701,26 @@ bool kvc_set_value_for_key(ObjcId obj, const std::string& key, ObjcId value) {
         const std::string setter = "set" + kvc_capitalized(key) + ":";
         const ObjcSel sel = finn_sel_registerName(setter.c_str());
         if (finn_objc_respondsToSelector(obj, sel)) {
-            objc_send_name<void>(obj, sel, value);
+            auto integer = [&] { return objc_send_name<std::intptr_t>(value, "integerValue"); };
+            auto real = [&] { return objc_send_name<double>(value, "doubleValue"); };
+            switch (finn_objc_setter_type(obj, sel)) {
+            case 'B': case 'c': objc_send<void>(obj, sel, objc_send_name<signed char>(value, "boolValue")); break;
+            case 'C': objc_send<void>(obj, sel, static_cast<unsigned char>(integer())); break;
+            case 's': objc_send<void>(obj, sel, static_cast<short>(integer())); break;
+            case 'S': objc_send<void>(obj, sel, static_cast<unsigned short>(integer())); break;
+            case 'i': case 'l': objc_send<void>(obj, sel, int(integer())); break;
+            case 'I': case 'L': objc_send<void>(obj, sel, unsigned(integer())); break;
+            case 'q': objc_send<void>(obj, sel, integer()); break;
+            case 'Q': objc_send<void>(obj, sel, std::uintptr_t(integer())); break;
+            case 'f': objc_send<void>(obj, sel, float(real())); break;
+            case 'd': objc_send<void>(obj, sel, real()); break;
+            case '@': case '#': case 0: objc_send<void>(obj, sel, value); break;
+            default: return false;
+            }
             done = true;
         }
     }
-    if (done) kvo_notify(obj, key, value);
+    if (done && obj != g_user_defaults_obj) kvo_notify(obj, key, value);
     return done;
 }
 
@@ -1642,6 +1661,11 @@ std::size_t nsdict_count(ObjcId self, ObjcSel) {
     }
     const auto* d = reinterpret_cast<const NSDictObj*>(self);
     return d->map ? d->map->size() : 0;
+}
+
+ObjcId nsdict_withObjectForKey(ObjcId self, ObjcSel, ObjcId value, ObjcId key) {
+    if (!value || !key) return nullptr;
+    return finn_objc_autorelease(nsdict_withObjectsForKeysCount(self, nullptr, &value, &key, 1));
 }
 
 ObjcId nsdict_objectForKey(ObjcId self, ObjcSel, ObjcId key) {
@@ -4455,6 +4479,11 @@ void ensure_defaults_loaded() {
     const std::string path = user_defaults_file_path();
     if (path == g_loaded_defaults_path) return;
     g_loaded_defaults_path = path;
+    if (g_registration_path != path) {
+        for (const auto& [_, value] : g_registered_defaults) finn_objc_release(value);
+        g_registered_defaults.clear();
+        g_registration_path = path;
+    }
     clear_defaults_store();
 
     std::ifstream in(path, std::ios::binary);
@@ -4504,8 +4533,26 @@ ObjcId nsuserdefaults_standard(ObjcId, ObjcSel) {
 
 ObjcId nsuserdefaults_objectForKey(ObjcId, ObjcSel, ObjcId key) {
     ensure_defaults_loaded();
-    auto it = g_defaults_store.find(nsstring_to_utf8(key));
-    return (it == g_defaults_store.end()) ? nullptr : it->second;
+    const auto k = nsstring_to_utf8(key);
+    if (auto it = g_defaults_store.find(k); it != g_defaults_store.end()) return it->second;
+    if (auto it = g_registered_defaults.find(k); it != g_registered_defaults.end()) return it->second;
+    return nullptr;
+}
+
+void nsuserdefaults_register(ObjcId, ObjcSel, ObjcId defaults) {
+    if (!is_nsdict_obj(defaults)) return;
+    ensure_defaults_loaded();
+    auto keys = nsdict_allKeys(defaults, nullptr);
+    for (std::size_t i = 0, n = nsarray_count(keys, nullptr); i < n; ++i) {
+        auto key = nsarray_objectAtIndex(keys, nullptr, i);
+        auto value = nsdict_objectForKey(defaults, nullptr, key);
+        if (!value || !is_nsstring_obj(key)) continue;
+        auto& stored = g_registered_defaults[nsstring_to_utf8(key)];
+        finn_objc_retain(value);
+        finn_objc_release(stored);
+        stored = value;
+    }
+    finn_objc_release(keys);
 }
 
 ObjcId nsuserdefaults_dataForKey(ObjcId, ObjcSel, ObjcId key) {
@@ -4554,14 +4601,23 @@ ObjcId nsuserdefaults_dictionaryForKey(ObjcId, ObjcSel, ObjcId key) {
     return (val && is_nsdict_obj(val)) ? val : nullptr;
 }
 
-void nsuserdefaults_setObjectForKey(ObjcId, ObjcSel, ObjcId val, ObjcId key) {
+void nsuserdefaults_setObjectForKey(ObjcId self, ObjcSel, ObjcId val, ObjcId key) {
     ensure_defaults_loaded();
     const std::string k = nsstring_to_utf8(key);
-    if (auto it = g_defaults_store.find(k); it != g_defaults_store.end()) {
-        finn_objc_release(it->second);
-        g_defaults_store.erase(it);
-    }
+    if (k.empty()) return;
+    const auto it = g_defaults_store.find(k);
+    auto previous = it == g_defaults_store.end() ? nullptr : it->second;
+    if (previous == val || (previous && val && objc_send_name<signed char>(previous, "isEqual:", val))) return;
     if (val) g_defaults_store[k] = finn_objc_retain(val);
+    else g_defaults_store.erase(it);
+    finn_objc_release(previous);
+    const auto current = finn_objc_retain(nsuserdefaults_objectForKey(self, nullptr, key));
+    kvo_notify(self, k, current);
+    if (auto* cls = finn_objc_getClass("NSUserDefaultsController")) {
+        auto controller = objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(cls), "sharedUserDefaultsController");
+        if (controller) kvo_notify(controller, "values." + k, current);
+    }
+    finn_objc_release(current);
 }
 
 void nsuserdefaults_setIntegerForKey(ObjcId self, ObjcSel, std::intptr_t v, ObjcId key) {
@@ -4582,13 +4638,8 @@ void nsuserdefaults_setDoubleForKey(ObjcId self, ObjcSel, double v, ObjcId key) 
     finn_objc_release(num);
 }
 
-void nsuserdefaults_removeObjectForKey(ObjcId, ObjcSel, ObjcId key) {
-    ensure_defaults_loaded();
-    const std::string k = nsstring_to_utf8(key);
-    if (auto it = g_defaults_store.find(k); it != g_defaults_store.end()) {
-        finn_objc_release(it->second);
-        g_defaults_store.erase(it);
-    }
+void nsuserdefaults_removeObjectForKey(ObjcId self, ObjcSel, ObjcId key) {
+    nsuserdefaults_setObjectForKey(self, nullptr, nullptr, key);
 }
 
 signed char nsuserdefaults_synchronize(ObjcId, ObjcSel) {
@@ -5332,6 +5383,7 @@ void init_foundation(const std::string& bundle_path) {
     g_cls_nsdict = finn_objc_allocateClassPair(g_cls_nsobject, "NSDictionary", sizeof(void*));
     g_cls_nsdict->cpp_destructor = &nsdict_dtor;
     finn_class_addClassMethod(g_cls_nsdict, finn_sel_registerName("dictionary"), to_imp(&nsdict_dictionary));
+    finn_class_addClassMethod(g_cls_nsdict, finn_sel_registerName("dictionaryWithObject:forKey:"), to_imp(&nsdict_withObjectForKey));
     finn_class_addClassMethod(g_cls_nsdict, finn_sel_registerName("dictionaryWithObjects:forKeys:count:"), to_imp(&nsdict_withObjectsForKeysCount));
     finn_class_addMethod(g_cls_nsdict, finn_sel_registerName("init"), to_imp(&nsdict_init));
     finn_class_addMethod(g_cls_nsdict, finn_sel_registerName("count"), to_imp(&nsdict_count));
@@ -5838,6 +5890,7 @@ void init_foundation(const std::string& bundle_path) {
     // NSUserDefaults
     g_cls_nsuserdefaults = finn_objc_allocateClassPair(g_cls_nsobject, "NSUserDefaults");
     finn_class_addClassMethod(g_cls_nsuserdefaults, finn_sel_registerName("standardUserDefaults"), to_imp(&nsuserdefaults_standard));
+    finn_class_addMethod(g_cls_nsuserdefaults, finn_sel_registerName("registerDefaults:"), to_imp(&nsuserdefaults_register));
     finn_class_addMethod(g_cls_nsuserdefaults, finn_sel_registerName("objectForKey:"), to_imp(&nsuserdefaults_objectForKey));
     finn_class_addMethod(g_cls_nsuserdefaults, finn_sel_registerName("stringForKey:"), to_imp(&nsuserdefaults_stringForKey));
     finn_class_addMethod(g_cls_nsuserdefaults, finn_sel_registerName("integerForKey:"), to_imp(&nsuserdefaults_integerForKey));

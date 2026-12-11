@@ -200,8 +200,10 @@ void import_mach_method_list(ObjcClass* target_cls, std::uintptr_t list_addr) {
             const std::uintptr_t imp_target =
                 static_cast<std::uintptr_t>(static_cast<std::intptr_t>(imp_field_addr) + rm->imp_offset);
             if (sel_str && imp_target) {
+                const auto types = reinterpret_cast<std::uintptr_t>(&rm->types_offset) + rm->types_offset;
                 finn_class_addMethod(target_cls, finn_sel_registerName(sel_str),
-                                     reinterpret_cast<ObjcImp>(imp_target));
+                                     reinterpret_cast<ObjcImp>(imp_target),
+                                     rm->types_offset ? reinterpret_cast<const char*>(types) : nullptr);
             }
         } else {
             const auto* m = reinterpret_cast<const MachObjcMethod64*>(elem);
@@ -1224,11 +1226,43 @@ std::string finn_class_framework_path(ObjcClass* cls) {
     return cls->framework_path;
 }
 
-bool finn_class_addMethod(ObjcClass* cls, ObjcSel sel, ObjcImp imp, const char*) {
+// Cocoa bindings pass boxed values. For a single-argument setter, keep
+// the type after the implicit receiver and selector (e.g. v24@0:8q16).
+static char setter_arg_type(const char* types) {
+    if (!types) return 0;
+    const auto addr = reinterpret_cast<std::uintptr_t>(types);
+    if (!guest_pointer_is_mapped(addr) || !guest_pointer_is_mapped(addr + 31)) return 0;
+    std::string_view encoded(types, strnlen(types, 32));
+    for (const char part : {'v', '@', ':'}) {
+        if (encoded.empty() || encoded.front() != part) return 0;
+        encoded.remove_prefix(1);
+        while (!encoded.empty() && encoded.front() >= '0' && encoded.front() <= '9')
+            encoded.remove_prefix(1);
+    }
+    return encoded.empty() ? 0 : encoded.front();
+}
+
+char finn_objc_setter_type(ObjcId obj, ObjcSel sel) {
+    if (!obj || !sel) return 0;
+    std::lock_guard<std::mutex> lock(rt().methods_mu);
+    for (auto* c = obj->isa; c; c = c->superclass) {
+        auto it = c->setter_types.find(sel);
+        if (it != c->setter_types.end()) return it->second;
+        if (c->methods.contains(sel)) break;
+    }
+    return 0;
+}
+
+bool finn_class_addMethod(ObjcClass* cls, ObjcSel sel, ObjcImp imp, const char* types) {
     if (!cls || !sel || !imp) return false;
     ObjcSel interned = finn_sel_registerName(sel);
     std::lock_guard<std::mutex> lock(rt().methods_mu);
     cls->methods[interned] = imp;
+    const std::string_view name(interned);
+    if (name.starts_with("set") && name.find(':') == name.size() - 1) {
+        if (auto type = setter_arg_type(types)) cls->setter_types[interned] = type;
+        else cls->setter_types.erase(interned);
+    }
     return true;
 }
 

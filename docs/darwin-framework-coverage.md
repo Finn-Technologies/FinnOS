@@ -102,7 +102,11 @@ these framework surfaces are real:
   UTF-16 unit. `NSUserDefaults` reads existing dictionary files and can
   now persist top-level `NSData` preferences. Files containing data use a
   tagged array with separate dictionaries for ordinary values and Base64
-  data. Nested binary values remain unsupported.
+  data. Nested binary values remain unsupported. Registered defaults
+  stay in memory, supply missing keys and reappear when a saved override
+  is removed. `NSUserDefaultsController.values` exposes the same store.
+  Changes notify observers and bound properties. Guest setter encodings
+  determine when to unbox a Boolean, integer or floating-point value.
 - **Framework metadata** comes from the framework containing the requested
   Mach-O class, including the framework's own Info.plist, bundle identifier
   and strings directory. `NSProcessInfo`, the Swift standard library

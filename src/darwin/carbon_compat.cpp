@@ -396,6 +396,11 @@ ObjcId user_defaults_controller_shared(ObjcId, ObjcSel) {
     return controller;
 }
 
+ObjcId user_defaults_controller_values(ObjcId, ObjcSel) {
+    return objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(finn_objc_getClass("NSUserDefaults")),
+                                  "standardUserDefaults");
+}
+
 void button_cell_set_title(ObjcId, ObjcSel, ObjcId) {}
 
 std::uint64_t event_key_code(ObjcId, ObjcSel) { return 0; }
@@ -531,6 +536,7 @@ void register_carbon_classes() {
     ObjcClass* udc = finn_objc_allocateClassPair(nsobj, "NSUserDefaultsController", 0);
     finn_class_addClassMethod(udc, finn_sel_registerName("sharedUserDefaultsController"),
                               to_imp(&user_defaults_controller_shared));
+    finn_class_addMethod(udc, finn_sel_registerName("values"), to_imp(&user_defaults_controller_values));
     finn_objc_registerClassPair(udc);
 }
 

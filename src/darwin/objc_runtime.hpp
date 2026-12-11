@@ -59,6 +59,7 @@ struct ObjcClass {
     std::size_t instance_size = sizeof(ObjcObject);
     bool is_meta = false;
     std::unordered_map<const char*, ObjcImp> methods;
+    std::unordered_map<const char*, char> setter_types;
     void (*cpp_destructor)(ObjcId) = nullptr;
     void* mach_class_ptr = nullptr;    // Original Mach-O class_t pointer when realized from image
     std::unordered_map<std::string, std::size_t> object_ivars;
@@ -98,6 +99,7 @@ bool finn_class_addClassMethod(ObjcClass* cls, ObjcSel sel, ObjcImp imp, const c
 ObjcClass* finn_object_getClass(ObjcId obj);
 bool finn_objc_isKindOfClass(ObjcId obj, ObjcClass* cls);
 bool finn_objc_respondsToSelector(ObjcId obj, ObjcSel sel);
+char finn_objc_setter_type(ObjcId obj, ObjcSel sel);
 // True when instances of `cls` respond to `sel` (walks the class chain
 // itself rather than a metaclass chain, for +instancesRespondToSelector:).
 bool finn_class_instances_respond_to_selector(ObjcClass* cls, ObjcSel sel);
