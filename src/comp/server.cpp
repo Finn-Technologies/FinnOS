@@ -1291,6 +1291,11 @@ void CompositorServer::pollSessionLockFiles() {
         QFile::remove(unlock_path);
         if (session_locked_) {
             session_locked_ = false;
+            // Unlocking is activity. Without the reset, an unlock that
+            // arrives by file (the login path's clear-lock-state) leaves the
+            // idle clock where the greeter left it, and the next idle poll
+            // locks the brand-new session again.
+            noteUserActivity();
             emit stateChanged();
             syncKeyboardFocus();
         }
@@ -1408,6 +1413,11 @@ void CompositorServer::pollWindowCommands() {
 
 void CompositorServer::pollSettingsAndIdle() {
     finn::ui::FinnThemeManager::instance().reload();
+    // Idle auto-lock protects a signed-in session only. With nobody signed
+    // in the greeter owns the display, and a lock request written now would
+    // be consumed by the shell that starts at login — the password would be
+    // asked twice, once at the greeter and again on the lock screen.
+    if (!QFileInfo::exists(QString::fromLatin1(finn::kLoginMarkerPath))) return;
     if (InputRouter::should_auto_lock(monotonic_now_ms(), last_activity_msec_,
                                       auto_lock_minutes_, session_locked_)) {
         request_lock();

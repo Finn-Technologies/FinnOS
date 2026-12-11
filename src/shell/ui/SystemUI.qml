@@ -41,7 +41,10 @@ Window {
         anchors.fill: parent
         z: 10
         opacity: (ShellCorona.locked || ShellCorona.oobeActive) ? 0.0 : 1.0
-        visible: opacity > 0.01
+        // Hiding waits for nothing: while locked the desktop (dock and all)
+        // must be gone at once, not fading out under the lock overlay where
+        // it ghosts through the crossfade. Unlock keeps its fade-in.
+        visible: !ShellCorona.locked && !ShellCorona.oobeActive
 
         Behavior on opacity {
             enabled: !FinnTheme.reducedMotion

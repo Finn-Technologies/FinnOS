@@ -42,6 +42,34 @@ class LockScreenTest(unittest.TestCase):
         self.assertNotIn("getpwnam", body)
         self.assertIn("geteuid", body)
 
+    def test_fresh_shell_discards_a_stale_lock_request(self):
+        source = (ROOT / "src/shell/core/shell_corona.cpp").read_text()
+        start = source.index("void ShellCorona::startSystemIntegration")
+        end = source.index("\nvoid ShellCorona::", start + 1)
+        body = source[start:end]
+        self.assertIn("kLockRequestPath", body)
+        self.assertLess(body.index("kLockRequestPath"),
+                        body.index("setupLockWatchers()"))
+
+    def test_desktop_hides_at_once_when_locked(self):
+        qml = (ROOT / "src/shell/ui/SystemUI.qml").read_text()
+        self.assertIn("visible: !ShellCorona.locked && !ShellCorona.oobeActive", qml)
+        self.assertNotIn("visible: opacity > 0.01", qml)
+
+    def test_comp_does_not_idle_lock_without_a_session(self):
+        source = (ROOT / "src/comp/server.cpp").read_text()
+        start = source.index("void CompositorServer::pollSettingsAndIdle")
+        end = source.index("\nvoid CompositorServer::", start + 1)
+        body = source[start:end]
+        self.assertIn("kLoginMarkerPath", body)
+
+    def test_unlock_by_file_resets_the_idle_clock(self):
+        source = (ROOT / "src/comp/server.cpp").read_text()
+        start = source.index("void CompositorServer::pollSessionLockFiles")
+        end = source.index("\nvoid CompositorServer::", start + 1)
+        body = source[start:end]
+        self.assertIn("noteUserActivity()", body)
+
 
 if __name__ == "__main__":
     unittest.main()

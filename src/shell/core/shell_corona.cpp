@@ -865,9 +865,15 @@ ShellCorona::~ShellCorona() {
 void ShellCorona::startSystemIntegration() {
     // A fresh shell starts unlocked; clear any stale compositor lock state
     // left by a previous shell instance (e.g. after a crash while locked).
+    // The stale lock request goes too, and it goes first: one written before
+    // this shell existed — the compositor's idle auto-lock while the greeter
+    // was showing, or a request a dead shell never consumed — must not lock
+    // a session that has just been signed in. The greeter already took the
+    // password; asking again here is the double prompt users saw.
     if (!locked_) {
         const QString state_dir = QString::fromLatin1(finn::kCompositorStateDir);
         QDir().mkpath(state_dir);
+        QFile::remove(QString::fromLatin1(finn::kLockRequestPath));
         QFile notify(QString::fromLatin1(finn::kUnlockRequestPath));
         if (notify.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
             notify.write("unlock\n");
