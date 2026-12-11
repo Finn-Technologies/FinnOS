@@ -176,14 +176,19 @@ class GreeterScreenTest(unittest.TestCase):
         self.assertLess(accounts.index("text: root.displayNameFor(GreeterCtrl.selectedUser)"),
                         accounts.index("id: passField"))
 
-    def test_many_accounts_get_a_compact_row_above_the_selected_account(self):
-        # A single account has nothing to choose, so the row is absent and no
-        # tile label repeats the name; more than one shows 48 px faces with
-        # first names and the selected one in the centre.
+    def test_many_accounts_get_a_compact_row_instead_of_a_second_face(self):
+        # A single account has nothing to choose, so the row is absent and the
+        # large face with the full name is the identity. More than one shows
+        # 48 px faces with first names, and the chosen account is not drawn a
+        # second time underneath: the ring on its tile says who is selected.
         self.assertIn("readonly property bool multiAccount: GreeterCtrl.accounts.length > 1",
                       self.qml)
         accounts = enclosing(self.qml, "id: accountsBlock")
         self.assertIn("visible: root.multiAccount && GreeterCtrl.accounts.length > 0", accounts)
+        self.assertEqual(
+            accounts.count(
+                "visible: GreeterCtrl.accounts.length > 0 && !root.multiAccount"),
+            2)
         tile = enclosing(self.qml, "delegate: Item {")
         self.assertIn("width: 48", tile)
         self.assertIn("height: 48", tile)
