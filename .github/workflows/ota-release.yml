@@ -30,9 +30,9 @@ on:
         default: "100"
         type: string
       min_version:
-        description: "Minimum supported current version"
+        description: "Minimum supported current version (must be <= the oldest version still in the field, e.g. 0.0.2 for a 0.0.3 release)"
         required: true
-        default: "0.1.0"
+        default: "0.0.2"
         type: string
       image_url:
         description: "URL or path to root slot image (.img or .img.zst). Leave empty when iso_artifact_run is set."
@@ -92,6 +92,37 @@ jobs:
 
       - name: Run OTA unit tests before publishing
         run: python3 -m unittest -v tests/test_ota.py
+
+      - name: The version input must match the tree
+        env:
+          OTA_VERSION: ${{ inputs.version }}
+        run: |
+          tree_version="$(cat VERSION)"
+          [ "v$tree_version" = "v$OTA_VERSION" ] || {
+            echo "error: ota-release version input '$OTA_VERSION' does not match VERSION '$tree_version'" >&2
+            echo "A manifest signed for one version against an ISO built from another tree rolls back on health check." >&2
+            exit 1
+          }
+          echo "version $OTA_VERSION matches VERSION"
+
+      - name: The signing key must match the shipped public key
+        env:
+          FINN_OTA_SIGNING_KEY: ${{ secrets.FINN_OTA_SIGNING_KEY }}
+        run: |
+          [ -n "$FINN_OTA_SIGNING_KEY" ] || { echo "error: secret FINN_OTA_SIGNING_KEY is not configured" >&2; exit 1; }
+          KEY_PATH="$(mktemp /tmp/finn-ota-key.XXXXXX.pem)"
+          trap 'rm -f "$KEY_PATH"' EXIT
+          chmod 600 "$KEY_PATH"
+          printf '%s\n' "$FINN_OTA_SIGNING_KEY" > "$KEY_PATH"
+          derived="$(openssl pkey -in "$KEY_PATH" -pubout -outform PEM 2>/dev/null)" || {
+            echo "error: FINN_OTA_SIGNING_KEY does not parse as a private key" >&2; exit 1; }
+          shipped="$(cat ota/finnos-ota-pubkey.pem)"
+          [ "$derived" = "$shipped" ] || {
+            echo "error: FINN_OTA_SIGNING_KEY does not match ota/finnos-ota-pubkey.pem" >&2
+            echo "Installed clients pin the shipped key and would reject every manifest this run signs." >&2
+            exit 1
+          }
+          echo "signing key matches the shipped public key"
 
       - name: Fetch root slot image(s)
         env:

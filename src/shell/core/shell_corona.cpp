@@ -515,10 +515,12 @@ bool ShellCorona::waylandSession() const {
 void ShellCorona::attachWindow(QQuickWindow* window) {
     shell_window_ = window;
     if (!shell_window_) return;
+    // outputScaleRatio NOTIFY is windowsChanged; a bare resize changed
+    // only dockDockedChanged, leaving the ratio stale until the next poll.
     connect(shell_window_, &QWindow::widthChanged, this,
-            [this](int) { emit dockDockedChanged(); updateInputRegion(); });
+            [this](int) { emit dockDockedChanged(); emit windowsChanged(); updateInputRegion(); });
     connect(shell_window_, &QWindow::heightChanged, this,
-            [this](int) { emit dockDockedChanged(); updateInputRegion(); });
+            [this](int) { emit dockDockedChanged(); emit windowsChanged(); updateInputRegion(); });
     updateInputRegion();
 }
 
@@ -1017,9 +1019,13 @@ void ShellCorona::maybeLaunchFirstBootOobe() {
     oobe_active_ = true;
     emit oobeActiveChanged();
 
-    oobe_proc_ = new QProcess(this);
-    connect(oobe_proc_, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
-            [this](int, QProcess::ExitStatus) {
+    if (oobe_proc_) return;  // already running; a second finish must not clear the flag early
+    auto* oobe_proc = new QProcess(this);
+    oobe_proc_ = oobe_proc;
+    connect(oobe_proc, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
+            [this, oobe_proc](int, QProcess::ExitStatus) {
+                oobe_proc->deleteLater();
+                if (oobe_proc_ == oobe_proc) oobe_proc_ = nullptr;
                 oobe_active_ = false;
                 emit oobeActiveChanged();
                 loadUsers();
@@ -2279,6 +2285,9 @@ void ShellCorona::setVolume(double level01) {
     const double clamped = std::clamp(level01, 0.0, 1.0);
     volume_level_ = clamped;
     services_.setVolumePercent(static_cast<int>(std::lround(clamped * 100.0)));
+    // Notify now: the services sync that echoes the applied level back
+    // arrives asynchronously, and QML-bound volume went stale until then.
+    emit statusChanged();
 }
 
 void ShellCorona::toggleMute() {
@@ -2291,6 +2300,7 @@ void ShellCorona::setBrightness(double level01) {
     const double clamped = std::clamp(level01, 0.01, 1.0);
     brightness_level_ = clamped;
     services_.setBrightnessPercent(static_cast<int>(std::lround(clamped * 100.0)));
+    emit statusChanged();
 }
 
 void ShellCorona::mediaPrev() {
@@ -2365,6 +2375,7 @@ void ShellCorona::attemptUnlock(const QString& password) {
     auth_proc_ = p;
     connect(p, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
             [this, p](int code, QProcess::ExitStatus st) {
+                unlock_watchdog_.stop();
                 p->deleteLater();
                 if (auth_proc_ == p) auth_proc_ = nullptr;
                 if (st == QProcess::NormalExit && code == 0) {
@@ -2378,14 +2389,28 @@ void ShellCorona::attemptUnlock(const QString& password) {
     connect(p, &QProcess::errorOccurred, this,
             [this, p](QProcess::ProcessError error) {
                 if (error != QProcess::FailedToStart) return;
+                unlock_watchdog_.stop();
                 p->deleteLater();
                 if (auth_proc_ == p) auth_proc_ = nullptr;
                 finishUnlockFailure(
                     QCoreApplication::translate("FinnOS", "Authentication service unavailable"));
             });
+    // A stalled PAM stack (unreachable NIS/LDAP is the classic case) never
+    // finishes either; without a watchdog the lock screen stays in its
+    // verifying state forever and only a shell restart frees the session.
+    unlock_watchdog_.setSingleShot(true);
+    unlock_watchdog_.setInterval(15000);
+    connect(&unlock_watchdog_, &QTimer::timeout, this, [this, p]() {
+        if (auth_proc_ != p) return;
+        p->kill();
+        auth_proc_ = nullptr;
+        finishUnlockFailure(
+            QCoreApplication::translate("FinnOS", "Authentication service unavailable"));
+    });
     p->start(QString::fromStdString(command.argv[0]),
              {QString::fromStdString(command.argv[1]),
               QString::fromStdString(command.argv[2])});
+    unlock_watchdog_.start();
     p->write(QByteArray::fromStdString(command.payload));
     p->closeWriteChannel();
 }
@@ -2443,6 +2468,11 @@ void ShellCorona::reboot() {
     std::string err;
     if (!client.power_action("reboot", &err)) {
         qWarning("finn-shell: reboot failed: %s", err.c_str());
+        // Surface the refusal on the lock screen instead of leaving the
+        // button looking dead (the greeter already does this).
+        unlock_error_ = QCoreApplication::translate(
+            "FinnOS", "Power action unavailable");
+        emit lockStateChanged();
     }
 }
 
@@ -2452,6 +2482,9 @@ void ShellCorona::powerOff() {
     std::string err;
     if (!client.power_action("poweroff", &err)) {
         qWarning("finn-shell: powerOff failed: %s", err.c_str());
+        unlock_error_ = QCoreApplication::translate(
+            "FinnOS", "Power action unavailable");
+        emit lockStateChanged();
     }
 }
 

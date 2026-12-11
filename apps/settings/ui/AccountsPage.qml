@@ -102,22 +102,19 @@ Column {
         return count
     }
 
+    // No synthetic fallback: when the account list could not be read, this
+    // is null and the page says so instead of presenting a fabricated
+    // "Signed in as" card (see SettingsCtrl.accountListError).
+    readonly property bool accountListKnown: !SettingsCtrl.accountListError
+                                               && (SettingsCtrl.systemUsers ? SettingsCtrl.systemUsers.length : 0) > 0
+
     readonly property var currentAccount: {
+        if (!accountListKnown) return null
         var list = SettingsCtrl.systemUsers
-        if (list && list.length > 0) {
-            for (var i = 0; i < list.length; ++i) {
-                if (list[i].isCurrent) return list[i]
-            }
-            return list[0]
+        for (var i = 0; i < list.length; ++i) {
+            if (list[i].isCurrent) return list[i]
         }
-        return {
-            username: SettingsCtrl.currentUser,
-            displayName: SettingsCtrl.currentUser,
-            homeDir: "",
-            isCurrent: true,
-            isAdmin: false,
-            avatarColor: FinnTheme.avatarColor
-        }
+        return list[0]
     }
 
     // A search field is only worth its row once the page is long enough to
@@ -275,8 +272,9 @@ Column {
 
     function manageTitle() {
         if (manageAction === "logout") {
+            var me = accountsPage.currentAccount
             return qsTranslate("FinnOS", "Log out of %1?")
-                    .arg(accountsPage.currentAccount.displayName)
+                    .arg(me ? me.displayName : SettingsCtrl.currentUser)
         }
         if (manageAction === "password") {
             return qsTranslate("FinnOS", "Change password for %1").arg(displayNameFor(passwdTarget))
@@ -1785,7 +1783,27 @@ Column {
             width: parent.width
             spacing: 0
 
+            // An unreadable account list is shown as such; no identity is
+            // invented to fill the card.
+            Text {
+                visible: !accountsPage.accountListKnown
+                width: parent.width
+                leftPadding: 14
+                rightPadding: 14
+                topPadding: 14
+                bottomPadding: 14
+                text: SettingsCtrl.accountListError
+                      ? qsTranslate("FinnOS", "Could not read the account list")
+                      : qsTranslate("FinnOS", "No accounts found on this machine")
+                color: FinnTheme.dim
+                font.family: FinnTheme.fontFamily
+                font.pixelSize: 12
+                font.weight: Font.Normal
+                wrapMode: Text.WordWrap
+            }
+
             Item {
+                visible: accountsPage.accountListKnown
                 width: parent.width
                 height: 72
 

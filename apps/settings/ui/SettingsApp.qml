@@ -425,11 +425,15 @@ FinnApplicationWindow {
                     }
                 }
 
+                // System sounds do not exist yet: no sound files ship and
+                // nothing plays them, so the alert and interface-sound
+                // preferences are drawn disabled with the reason named
+                // instead of looking live. The saved values are kept.
                 SettingsSection {
                     title: qsTranslate("FinnOS", "Alerts")
 
                     SettingsRow {
-                        title: qsTranslate("FinnOS", "Alert sound")
+                        title: SettingsCtrl.systemSoundsAvailable ? qsTranslate("FinnOS", "Alert sound") : qsTranslate("FinnOS", "Alert sounds are not available on this system")
 
                         Item {
                             width: 74
@@ -442,7 +446,7 @@ FinnApplicationWindow {
                                 spacing: 6
                                 Text {
                                     text: SettingsCtrl.alertSound
-                                    color: FinnTheme.ink
+                                    color: SettingsCtrl.systemSoundsAvailable ? FinnTheme.ink : FinnTheme.mute
                                     font.family: FinnTheme.fontFamily
                                     font.pixelSize: 12
                                     anchors.verticalCenter: parent.verticalCenter
@@ -451,13 +455,14 @@ FinnApplicationWindow {
                                     name: "chevrons-up-down"
                                     size: 14
                                     tint: FinnTheme.ink
-                                    opacity: 0.75
+                                    opacity: SettingsCtrl.systemSoundsAvailable ? 0.75 : 0.35
                                     anchors.verticalCenter: parent.verticalCenter
                                 }
                             }
 
                             MouseArea {
                                 anchors.fill: parent
+                                enabled: SettingsCtrl.systemSoundsAvailable
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
                                     var choices = SettingsCtrl.alertSoundChoices
@@ -472,6 +477,7 @@ FinnApplicationWindow {
                             buttonSize: 20
                             iconSize: 13
                             radius: FinnTheme.radiusSm
+                            enabled: SettingsCtrl.systemSoundsAvailable
                             iconColor: FinnTheme.withAlpha(FinnTheme.ink, 0.55)
                             anchors.verticalCenter: parent.verticalCenter
                             Accessible.name: qsTranslate("FinnOS", "Play alert sound")
@@ -488,7 +494,7 @@ FinnApplicationWindow {
                             anchors.leftMargin: 14
                             anchors.verticalCenter: parent.verticalCenter
                             text: qsTranslate("FinnOS", "Alert volume")
-                            color: FinnTheme.ink
+                            color: SettingsCtrl.systemSoundsAvailable ? FinnTheme.ink : FinnTheme.mute
                             font.family: FinnTheme.fontFamily
                             font.pixelSize: 14
                             width: Math.max(80, parent.width - alertVolumeRow.width - 42)
@@ -512,6 +518,7 @@ FinnApplicationWindow {
                                 width: 150
                                 height: 18
                                 mode: "compact"
+                                enabled: SettingsCtrl.systemSoundsAvailable
                                 value: SettingsCtrl.alertVolume
                                 onMoved: (v) => SettingsCtrl.alertVolume = v
                                 anchors.verticalCenter: parent.verticalCenter
@@ -531,8 +538,9 @@ FinnApplicationWindow {
                     title: qsTranslate("FinnOS", "Interface sounds")
 
                     SettingsRow {
-                        title: qsTranslate("FinnOS", "Play sound on startup")
+                        title: SettingsCtrl.systemSoundsAvailable ? qsTranslate("FinnOS", "Play sound on startup") : qsTranslate("FinnOS", "Interface sounds are not available on this system")
                         FinnToggle {
+                            enabled: SettingsCtrl.systemSoundsAvailable
                             checked: SettingsCtrl.startupSound
                             onToggled: (v) => SettingsCtrl.startupSound = v
                             anchors.verticalCenter: parent.verticalCenter
@@ -545,6 +553,7 @@ FinnApplicationWindow {
                     SettingsRow {
                         title: qsTranslate("FinnOS", "Play UI sound effects")
                         FinnToggle {
+                            enabled: SettingsCtrl.systemSoundsAvailable
                             checked: SettingsCtrl.uiSounds
                             onToggled: (v) => SettingsCtrl.uiSounds = v
                             anchors.verticalCenter: parent.verticalCenter
@@ -558,6 +567,7 @@ FinnApplicationWindow {
                         title: qsTranslate("FinnOS", "Play feedback when volume is changed")
                         showDivider: false
                         FinnToggle {
+                            enabled: SettingsCtrl.systemSoundsAvailable
                             checked: SettingsCtrl.volumeFeedback
                             onToggled: (v) => SettingsCtrl.volumeFeedback = v
                             anchors.verticalCenter: parent.verticalCenter
@@ -592,6 +602,17 @@ FinnApplicationWindow {
                 SettingsPageHeader {
                     title: qsTranslate("FinnOS", "Mouse & Touchpad")
                     description: qsTranslate("FinnOS", "Pointer speed, scrolling, and natural direction.")
+                }
+
+                // The values are saved and applied to devices the compositor
+                // claims (mice, point sticks, touchpads). Touchscreens and
+                // tablets stay on Qt's seat, where these speeds do not
+                // apply, and the page cannot detect device presence, so it
+                // says what it controls instead of implying it controls all.
+                SettingsRow {
+                    title: qsTranslate("FinnOS", "Applies to mice and touchpads. Tap to click is always on.")
+                    showDivider: false
+                    visible: true
                 }
 
                 SettingsSection {
@@ -2241,7 +2262,7 @@ FinnApplicationWindow {
 
                 SettingsPageHeader {
                     title: qsTranslate("FinnOS", "Bluetooth")
-                    description: qsTranslate("FinnOS", "Paired and nearby devices.")
+                    description: qsTranslate("FinnOS", "Paired devices.")
                 }
 
                 SettingsSection {

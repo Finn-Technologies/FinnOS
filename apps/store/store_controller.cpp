@@ -1170,7 +1170,9 @@ void StoreController::downloadFileFast(const QString& appId, const QString& url,
             eta = qstr(finn::store::format_eta_seconds(
                 static_cast<int>(std::llround(secs_left))));
         }
-        double p = progressStart + progressSpan * 0.3;
+        // Without a Content-Length there is no measured fraction: stay
+        // indeterminate (-1) like the flatpak path instead of inventing 30%.
+        double p = -1.0;
         if (stream->total > 0) {
             p = progressStart + progressSpan *
                 (static_cast<double>(received) / static_cast<double>(stream->total));
@@ -2673,7 +2675,15 @@ int StoreController::showWindowsInstaller(const QString& path) {
     m.insert(QStringLiteral("actionLabel"), action_label);
     m.insert(QStringLiteral("actionKind"), action_kind);
     m.insert(QStringLiteral("finnInstalled"), finn_installed);
-    m.insert(QStringLiteral("canRunWindows"), true);
+    // The "Run Windows version anyway" button is only live when a Windows
+    // runtime actually exists to run it; otherwise the dialog says so.
+    const bool can_run_windows = finn::compat::executable_exists("finn-win") ||
+                                 finn::compat::executable_exists("wine");
+    m.insert(QStringLiteral("canRunWindows"), can_run_windows);
+    m.insert(QStringLiteral("runWindowsNote"),
+             can_run_windows ? QString()
+                             : QCoreApplication::translate(
+                                   "FinnOS", "Windows runtime not installed"));
     windows_installer_ = std::move(m);
     windows_installer_open_ = true;
     emit windowsInstallerChanged();

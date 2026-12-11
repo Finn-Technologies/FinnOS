@@ -70,7 +70,10 @@ QVariant FilesController::data(const QModelIndex& index, int role) const {
 QHash<int, QByteArray> FilesController::roleNames() const {
     return {
         {NameRole, "name"},
-        {PathRole, "filePath"},
+        // "path", not "filePath": FilesApp.qml delegates bind the model
+        // roles as bare `path`/`isDir`/`name`. Under the old name every
+        // delegate binding threw ReferenceError and rows rendered blank.
+        {PathRole, "path"},
         {IsDirRole, "isDir"},
         {SizeTextRole, "sizeText"},
         {ModifiedTextRole, "modifiedText"},

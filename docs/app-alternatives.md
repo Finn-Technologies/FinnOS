@@ -24,7 +24,7 @@ matching row wins.
 
 - **native** — the same app ships for Linux. The sheet says *Available for Linux* and offers **Install** (Flatpak).
 - **alternative** — a different Linux app with the same purpose. The sheet says *Alternative to …* and offers **Install**.
-- **finn** — FinnOS already ships a direct equivalent (`viewer`, `capture`). The sheet offers **Open** when the app is installed; otherwise **Install** opens its Store page.
+- **finn** — FinnOS already ships a direct equivalent (`viewer`, `capture`). The sheet offers **Open** when the app is installed; otherwise **Install** switches to the native tab (the equivalent may not be in the catalogue on this image).
 - **web** — the official web version. The sheet offers **Open website**.
 - **skip** — the Windows tool is not needed on Linux (antivirus, PC cleaners, vendor driver utilities). The sheet explains why and offers no install button.
 

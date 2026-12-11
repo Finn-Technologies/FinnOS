@@ -191,6 +191,17 @@ Window {
 
             Text {
                 Layout.fillWidth: true
+                visible: !StoreCtrl.windowsInstaller.canRunWindows
+                         && (StoreCtrl.windowsInstaller.runWindowsNote || "").length > 0
+                text: StoreCtrl.windowsInstaller.runWindowsNote || ""
+                color: FinnTheme.warning
+                font.family: FinnTheme.fontFamily
+                font.pixelSize: 11
+                wrapMode: Text.WordWrap
+            }
+
+            Text {
+                Layout.fillWidth: true
                 visible: win.installing
                 text: win.installTask.state || qsTranslate("FinnOS", "Installing…")
                 color: FinnTheme.accent
@@ -227,7 +238,7 @@ Window {
                 FinnButton {
                     text: qsTranslate("FinnOS", "Run Windows version anyway")
                     variant: "secondary"
-                    enabled: !win.installing
+                    enabled: !win.installing && !!StoreCtrl.windowsInstaller.canRunWindows
                     onClicked: StoreCtrl.runWindowsInstaller()
                 }
 

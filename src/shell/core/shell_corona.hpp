@@ -15,6 +15,7 @@
 
 #include <QAbstractListModel>
 #include <QFileSystemWatcher>
+#include <QPointer>
 #include <QObject>
 #include <QProcess>
 #include <QRectF>
@@ -194,7 +195,6 @@ class ShellCorona final : public QObject {
     Q_PROPERTY(QString mediaTitle READ mediaTitle NOTIFY statusChanged)
     Q_PROPERTY(QString mediaArtist READ mediaArtist NOTIFY statusChanged)
     Q_PROPERTY(double mediaProgress READ mediaProgress NOTIFY statusChanged)
-    Q_PROPERTY(QString mediaTimeText READ mediaTimeText NOTIFY statusChanged)
 
     // Open windows (foreign-toplevel) & live Dock taskbar items (pinned + unpinned open apps)
     Q_PROPERTY(QVariantList openWindows READ openWindows NOTIFY windowsChanged)
@@ -281,7 +281,6 @@ public:
     QString mediaTitle() const { return media_title_; }
     QString mediaArtist() const { return media_artist_; }
     double mediaProgress() const { return media_progress_; }
-    QString mediaTimeText() const { return media_time_text_; }
 
     QVariantList openWindows() const;
     QVariantList dockItems() const;
@@ -419,7 +418,6 @@ private:
     QString media_title_ = QStringLiteral("No media playing");
     QString media_artist_;
     double media_progress_ = 0.0;
-    QString media_time_text_;
 
     std::vector<TrackedWindowItem> open_windows_;
     QVariantList macos_menu_items_;
@@ -452,15 +450,16 @@ private:
     QFileSystemWatcher lock_watcher_;
     QFileSystemWatcher catalog_watcher_;
     QStringList catalog_watch_targets_;
-    QProcess* auth_proc_ = nullptr;
-    QProcess* oobe_proc_ = nullptr;
+    QPointer<QProcess> auth_proc_;
+    QPointer<QProcess> oobe_proc_;
+    QTimer unlock_watchdog_;
     bool oobe_active_ = false;
     QRectF hover_blur_rect_;
     double hover_blur_radius_ = 0.0;
     double dock_progress_ = 0.0;
     QByteArray dock_targets_raw_;
     QByteArray blur_rects_raw_;
-    QQuickWindow* shell_window_ = nullptr;
+    QPointer<QQuickWindow> shell_window_;
 };
 
 }  // namespace finn::shell

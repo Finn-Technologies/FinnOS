@@ -6,6 +6,8 @@
 
 #include <QObject>
 #include <QString>
+#include <algorithm>
+#include <cmath>
 #include <QStringList>
 #include <QVector>
 #include <functional>
@@ -76,6 +78,53 @@ struct MediaState {
     QString artist;
     double progress = 0.0;
 };
+
+// Change detection for the 3 s poll: stateUpdated is emitted only when
+// one of these actually moved, so Settings/shell bindings stop
+// re-evaluating twenty times a minute over identical values.
+inline bool operator==(const AudioState& a, const AudioState& b) {
+    return a.backend == b.backend && a.available == b.available && a.muted == b.muted &&
+           a.volume_percent == b.volume_percent && a.default_sink_id == b.default_sink_id &&
+           a.sink_name == b.sink_name && a.sinks.size() == b.sinks.size() &&
+           std::equal(a.sinks.begin(), a.sinks.end(), b.sinks.begin(),
+                      [](const AudioSink& x, const AudioSink& y) {
+                          return x.id == y.id && x.name == y.name && x.is_default == y.is_default;
+                      });
+}
+inline bool operator==(const WifiNetwork& a, const WifiNetwork& b) {
+    return a.ssid == b.ssid && a.signal == b.signal && a.active == b.active && a.secured == b.secured;
+}
+inline bool operator==(const NetworkState& a, const NetworkState& b) {
+    return a.nm_running == b.nm_running && a.wifi_hardware == b.wifi_hardware &&
+           a.wifi_enabled == b.wifi_enabled && a.wired_connected == b.wired_connected &&
+           a.wired_label == b.wired_label && a.active_wifi_ssid == b.active_wifi_ssid &&
+           a.ipv4_summary == b.ipv4_summary && a.networks.size() == b.networks.size() &&
+           std::equal(a.networks.begin(), a.networks.end(), b.networks.begin());
+}
+inline bool operator==(const BluetoothDevice& a, const BluetoothDevice& b) {
+    return a.address == b.address && a.name == b.name && a.connected == b.connected && a.paired == b.paired;
+}
+inline bool operator==(const BluetoothState& a, const BluetoothState& b) {
+    return a.available == b.available && a.powered == b.powered &&
+           a.controller_name == b.controller_name && a.devices.size() == b.devices.size() &&
+           std::equal(a.devices.begin(), a.devices.end(), b.devices.begin());
+}
+inline bool operator==(const MediaState& a, const MediaState& b) {
+    return a.active == b.active && a.playing == b.playing && a.service_name == b.service_name &&
+           a.player_identity == b.player_identity && a.title == b.title && a.artist == b.artist &&
+           std::abs(a.progress - b.progress) < 1e-9;
+}
+inline bool operator==(const BacklightInfo& a, const BacklightInfo& b) {
+    return a.available == b.available && a.device == b.device &&
+           a.brightness == b.brightness && a.max_brightness == b.max_brightness &&
+           a.percent == b.percent;
+}
+inline bool operator==(const BatteryInfo& a, const BatteryInfo& b) {
+    return a.available == b.available && a.name == b.name &&
+           a.capacity_percent == b.capacity_percent && a.charging == b.charging &&
+           a.discharging == b.discharging && a.ac_online == b.ac_online &&
+           a.state == b.state && a.status_text == b.status_text;
+}
 
 class FinnDesktopServices final : public QObject {
     Q_OBJECT

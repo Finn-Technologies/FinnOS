@@ -5,6 +5,17 @@ and the changes to it are worth reading.
 
 ## Unreleased
 
+## 0.0.3 (2026-12-11)
+
+- Settings' Sound page no longer offers controls that can never act. There is no system-sound player and no sound files in the image, so the alert-sound picker, alert volume, and the three interface-sound toggles are drawn disabled with the reason named, and the preview button no longer claims to play a sound. The saved preferences are kept for when sounds land.
+- Store no longer invents facts: the detail page's Version tile shows "Not reported" instead of "Latest" when a provider reports no version; downloads without a Content-Length stay indeterminate instead of showing a fabricated 30%; Aurora and winget items no longer carry "Verified Publisher" badges that nothing verified; curated catalogue sizes are gone rather than shown as measured; and the Windows-installer dialog's **Run Windows version anyway** button is disabled with a reason when no `finn-win`/Wine runtime exists.
+- The lock screen surfaces a failed power action ("Power action unavailable") instead of leaving the button looking dead, matching the greeter.
+- Settings → About reports missing hardware as missing: no invented device name, CPU model, GPU vendor, 60 Hz refresh rate, or unconditional "Unified Memory".
+- Settings → Users shows "Could not read the account list" instead of a fabricated signed-in identity card when the account list is unreadable.
+- The Mouse & Touchpad page says what it controls (mice and touchpads through `finn-comp`; touchscreens/tablets stay on Qt's seat) and that tap-to-click is always on. The Bluetooth page says "Paired devices" — no discovery scan is started.
+- Release pipeline hardening: the OTA `min_version` floor defaults to the tree's `VERSION` (the old `0.1.0` default blocked every 0.0.x machine), refuses a floor newer than the release, and the OTA workflow now refuses a version input that disagrees with `VERSION` and a signing key whose public half does not match the shipped `ota/finnos-ota-pubkey.pem`. The ISO workflow gained the tag↔`VERSION` agreement check the runtime workflow already had. The one-shot 0.0.1B scheduled-release cron and its time gate were retired; dispatching it now publishes the tag it is given and re-points the channel, verifying the live manifests against the shipped key.
+- Fixed the red CI on `main`: `tests/test_settings_pages.py` still expected the Users page inline in `SettingsApp.qml` after it was extracted to `AccountsPage.qml`; the checks now pin the extracted component, its controller verbs, and its Turkish catalog coverage.
+
 - Settings pages share one calm layout: a page header, a section label, 8 px cards with 1 px hairlines and 14/20 row text, reflowing to one column in narrow windows. The Users page keeps its existing layout.
 - Opening a known Windows installer now shows the a standalone suggestion dialog instead of running it immediately. The sheet names the native Linux app, a Linux alternative, a built-in FinnOS app, the official web version, or explains why the app is not needed on Linux; **Run Windows version anyway** still starts `finn-win`. Unknown installers and files inside the Wine prefix keep the direct path.
 - Settings has a Mouse & Touchpad page for pointer speed, scroll speed and natural scrolling. `finn-comp` applies the saved values live to mice, pointing sticks and touchpads through its libinput path context; touchscreens and tablets stay on Qt's seat. The udev rule now claims every relative pointer device instead of only touchpads.

@@ -24,6 +24,12 @@ from finn_ota.rollout import validate_channel  # noqa: E402
 from finn_ota.version import SemVer  # noqa: E402
 
 
+def _tree_version() -> str:
+    """The OS version this tree ships, from the VERSION file."""
+    with open(os.path.join(_ROOT, "VERSION"), encoding="utf-8") as f:
+        return f.read().strip()
+
+
 def _zstd_bin() -> str:
     z = shutil.which("zstd")
     if not z:
@@ -51,7 +57,7 @@ def publish_release(
     private_key_path: str,
     base_url: str,
     out_dir: str,
-    min_version: str = "0.1.0",
+    min_version: str | None = None,
     rollout: int = 100,
     release_notes: str = "",
     prev_image_path: str | None = None,
@@ -60,7 +66,15 @@ def publish_release(
     release_tag: str | None = None,
 ) -> dict:
     SemVer.parse(version)
+    # The default floor is the version this tree ships: every machine on
+    # the previous release can update, and no floor above the field is
+    # ever signed by accident (the old "0.1.0" default blocked all 0.0.x).
+    if min_version is None:
+        min_version = _tree_version()
     SemVer.parse(min_version)
+    if SemVer.parse(min_version) > SemVer.parse(version):
+        raise ValueError(
+            f"min_version {min_version} is newer than version {version}")
     validate_channel(channel)
     if arch not in ("x86_64", "aarch64"):
         raise ValueError(f"unsupported arch: {arch!r}")
@@ -300,7 +314,8 @@ def main() -> int:
         help="upload signed assets and channel manifest to GitHub Releases via gh CLI",
     )
     p.add_argument("--out-dir", required=True, help="output repository root directory")
-    p.add_argument("--min-version", default="0.1.0")
+    p.add_argument("--min-version", default=None,
+                   help="lowest current version that may update (default: the VERSION in this tree)")
     p.add_argument("--rollout", type=int, default=100)
     p.add_argument("--notes", default="")
     p.add_argument("--notes-file", default=None)

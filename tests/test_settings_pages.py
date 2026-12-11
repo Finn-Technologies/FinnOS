@@ -1,9 +1,10 @@
 """The general Settings surfaces, checked at the source level.
 
 This pass unifies the non-users Settings pages on one vocabulary:
-SettingsPageHeader, SettingsSection and SettingsRow. The Users page and every
-user-management feature stay exactly as they are on main, so these checks also
-protect that split.
+SettingsPageHeader, SettingsSection and SettingsRow. The Users page lives in
+its own AccountsPage.qml with its own layout, so these checks also protect
+that split: the general vocabulary must not leak into the users page, and
+the users page must not reach back into the general pages.
 """
 
 import json
@@ -13,6 +14,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 APP = ROOT / "apps/settings/ui/SettingsApp.qml"
+ACCOUNTS = ROOT / "apps/settings/ui/AccountsPage.qml"
 HEADER = ROOT / "apps/settings/ui/SettingsPageHeader.qml"
 SECTION = ROOT / "apps/settings/ui/SettingsSection.qml"
 ROW = ROOT / "apps/settings/ui/SettingsRow.qml"
@@ -20,7 +22,8 @@ CMAKE = ROOT / "apps/settings/CMakeLists.txt"
 TRANSLATIONS = ROOT / "src/ui/i18n/tr.json"
 
 # Page ids in the order they appear in SettingsApp.qml. About is an Item with
-# a nested Column, so it is split on its own id and the next page.
+# a nested Column, so it is split on its own id and the next page. The Users
+# page is not inline here any more: it is the AccountsPage component.
 PAGE_IDS = [
     "aboutCol",
     "soundCol",
@@ -31,14 +34,12 @@ PAGE_IDS = [
     "wifiCol",
     "networkCol",
     "btCol",
-    "usersCol",
     "generalCol",
     "languageCol",
     "compatCol",
 ]
 
-# The Users page is deliberately not part of this pass.
-GENERAL_PAGES = [page for page in PAGE_IDS if page != "usersCol"]
+GENERAL_PAGES = PAGE_IDS
 
 
 def read(path):
@@ -152,8 +153,10 @@ class PagesTest(unittest.TestCase):
                           "the %s page has no settings row" % page_id)
 
     def test_old_dense_row_vocabulary_is_gone_from_general_pages(self):
-        source = read(APP)
-        general = source.replace(page_text(source, "usersCol"), "")
+        # The general pages are whatever remains inline in SettingsApp.qml;
+        # the Users page left for AccountsPage.qml, so it no longer needs
+        # stripping out before the old dense vocabulary is checked.
+        general = read(APP)
         self.assertNotIn("borderWidth: 0.5", general)
         self.assertNotIn("radius: 6", general)
         self.assertNotIn("font.pixelSize: 13", general)
@@ -181,27 +184,38 @@ class PagesTest(unittest.TestCase):
 
 
 class UsersSplitTest(unittest.TestCase):
-    def test_users_page_stays_inline_and_unmanaged_by_this_pass(self):
+    def test_users_page_is_extracted_as_its_own_component(self):
+        # The Users page was pulled out of SettingsApp.qml into AccountsPage;
+        # SettingsApp hosts it and gates it on the users nav id.
         source = read(APP)
-        users = page_text(source, "usersCol")
-        self.assertIn('id: usersCol', users)
-        self.assertIn("SettingsCtrl.createUser", users)
-        self.assertIn("SettingsCtrl.changeUserPassword", users)
-        self.assertIn("SettingsCtrl.deleteUser", users)
-        self.assertNotIn("AccountsPage {", source)
-        self.assertFalse((ROOT / "apps/settings/ui/AccountsPage.qml").exists())
+        self.assertIn("AccountsPage {", source)
+        self.assertIn('id: accountsPage', source)
+        self.assertIn('win.activeNavId === "users"', source)
+        self.assertNotIn("id: usersCol", source)
+        users = read(ACCOUNTS)
+        self.assertIn("id: accountsPage", users)
+        # Every mutation goes through the controller's account verbs, which
+        # in turn call the shared policy and the finn-accounts helper.
+        self.assertIn("SettingsCtrl.createAccount(", users)
+        self.assertIn("SettingsCtrl.changeAccountPassword(", users)
+        self.assertIn("SettingsCtrl.deleteAccount(", users)
+        # The split page keeps its own layout: it does not adopt the general
+        # pages' shared header/section/row vocabulary.
+        for shared in ("SettingsPageHeader {", "SettingsSection {",
+                       "SettingsRow {"):
+            self.assertNotIn(shared, users)
 
-    def test_user_management_sources_are_not_in_the_settings_target(self):
+    def test_user_management_sources_ship_in_the_settings_target(self):
         cmake = read(CMAKE)
-        self.assertNotIn("AccountsPage.qml", cmake)
-        self.assertNotIn("system/accounts.cpp", cmake)
+        self.assertIn("ui/AccountsPage.qml", cmake)
+        self.assertIn("system/accounts.cpp", cmake)
 
 
 class TranslationTest(unittest.TestCase):
     def test_every_settings_string_has_a_catalog_entry(self):
         catalog = json.loads(read(TRANSLATIONS))
         pattern = re.compile(r'qsTranslate\("FinnOS",\s*"((?:[^"\\]|\\.)*)"')
-        for path in (APP, ROOT / "apps/settings/ui/UpdatePage.qml",
+        for path in (APP, ACCOUNTS, ROOT / "apps/settings/ui/UpdatePage.qml",
                      HEADER, SECTION, ROW):
             for key in pattern.findall(read(path)):
                 self.assertIn(key, catalog, "%s: %r has no Turkish entry" % (path.name, key))
