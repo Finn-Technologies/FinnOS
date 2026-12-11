@@ -63,6 +63,7 @@ struct ObjcClass {
     void* mach_class_ptr = nullptr;    // Original Mach-O class_t pointer when realized from image
     std::unordered_map<std::string, std::size_t> object_ivars;
     std::uint32_t mach_instance_size = 0;  // Guest ro.instance_size (0 for bridge classes)
+    std::string framework_path;
 };
 
 // Assembly trampolines in objc_msgsend.S
@@ -90,6 +91,7 @@ ObjcClass* finn_objc_allocateClassPair(ObjcClass* super_cls, const char* name,
                                        std::size_t extra_bytes = 0);
 void finn_objc_registerClassPair(ObjcClass* cls);
 ObjcClass* finn_objc_getClass(const char* name);
+std::string finn_class_framework_path(ObjcClass* cls);
 ObjcClass* finn_objc_getMetaClass(const char* name);
 bool finn_class_addMethod(ObjcClass* cls, ObjcSel sel, ObjcImp imp, const char* types = "");
 bool finn_class_addClassMethod(ObjcClass* cls, ObjcSel sel, ObjcImp imp, const char* types = "");
@@ -152,6 +154,7 @@ struct ObjcImageSections {
     ObjcSectionSpan catlist;
     ObjcSectionSpan cfstring;
     std::uintptr_t image_slide = 0;
+    std::string framework_path;
 };
 
 void realize_objc_sections(const ObjcImageSections& sections,

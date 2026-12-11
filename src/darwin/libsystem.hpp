@@ -11,6 +11,17 @@
 
 namespace finn::darwin {
 
+// Compatibility version exposed to guest programs by libSystem,
+// Foundation and Swift. The host kernel version is unrelated.
+struct DarwinOSVersion {
+    std::int64_t major, minor, patch;
+    std::string short_name() const {
+        return std::to_string(major) + "." + std::to_string(minor) +
+               (patch ? "." + std::to_string(patch) : "");
+    }
+};
+inline constexpr DarwinOSVersion kDarwinOSVersion{14, 0, 0};
+
 // Darwin 64-bit struct stat64 (144 bytes, used by _stat$INODE64 / arm64 _stat).
 struct DarwinStat64 {
     std::int32_t st_dev;

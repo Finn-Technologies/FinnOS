@@ -1364,6 +1364,16 @@ bool MachoLoader::load_image(const std::string& path, bool is_main,
     // Collect ObjC sections and C++/__mod_init_func initializers
     ObjcImageSections objc_secs{};
     objc_secs.image_slide = static_cast<std::uintptr_t>(img->slide);
+    // A framework's own classes need its metadata even when the application
+    // embeds it through a Versions/Current symlink.
+    for (auto dir = fs::path(path).lexically_normal().parent_path();
+         !dir.empty() && dir != dir.root_path(); dir = dir.parent_path()) {
+        if (dir.extension() == ".app") break;
+        if (dir.extension() == ".framework") {
+            objc_secs.framework_path = dir.string();
+            break;
+        }
+    }
     for (const auto& sec : parsed.sections) {
         const std::string sname = fixed_cstr(sec.sectname, 16);
         if (sec.addr < min_vm || sec.size == 0) continue;

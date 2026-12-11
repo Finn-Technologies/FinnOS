@@ -1,6 +1,7 @@
 #include "swift_runtime_ext.hpp"
 #include "abi_metadata.hpp"
 #include "darwin/objc_runtime.hpp"
+#include "darwin/libsystem.hpp"
 
 #include <cstdint>
 #include <cstdio>
@@ -245,17 +246,8 @@ bool shim_is_os_version_at_least(unsigned major, unsigned minor, unsigned patch)
     return patch <= kPatch;
 }
 
-// `__swift_stdlib_operatingSystemVersion`: returned by value (major,
-// minor, patch).  Matches the NSProcessInfo operatingSystemVersionString
-// declaration (Version 14.0) reported by the Foundation bridge.
-struct SwiftOSVersion {
-    std::int64_t major;
-    std::int64_t minor;
-    std::int64_t patch;
-};
-
-SwiftOSVersion shim_stdlib_operating_system_version() {
-    return SwiftOSVersion{14, 0, 0};
+DarwinOSVersion shim_stdlib_operating_system_version() {
+    return kDarwinOSVersion;
 }
 
 // ---------------------------------------------------------------------------

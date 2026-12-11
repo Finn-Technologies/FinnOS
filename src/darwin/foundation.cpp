@@ -1,6 +1,7 @@
 #include "darwin/foundation.hpp"
 
 #include "darwin/appkit_bridge.hpp"
+#include "darwin/libsystem.hpp"
 #include "darwin/plist.hpp"
 
 #include <unistd.h>
@@ -157,6 +158,7 @@ struct NSBundleObj {
     ObjcObject base;
     std::string* path;
     ObjcId info_dict;
+    std::string* resource_path;
 };
 
 struct NSNotificationObj {
@@ -912,6 +914,25 @@ signed char nsstring_writeToFile(ObjcId self, ObjcSel, ObjcId path_obj, signed c
         return 0;
     }
     return 1;
+}
+
+#if defined(__linux__) && defined(__aarch64__)
+ObjcId nsstring_initWithFormatArguments(ObjcId self, ObjcSel, ObjcId format, void* stack) {
+    // Darwin passes this va_list as a pointer to the stack. Zero offsets
+    // tell the host AAPCS64 reader that no register arguments remain.
+    va_list ap{};
+    std::memcpy(&ap, &stack, sizeof(stack));
+#else
+ObjcId nsstring_initWithFormatArguments(ObjcId self, ObjcSel, ObjcId format, va_list arguments) {
+    va_list ap;
+    va_copy(ap, arguments);
+#endif
+    const auto text = format_nsstring_va(nsstring_to_utf8(format), ap);
+    va_end(ap);
+    auto* s = reinterpret_cast<NSStringObj*>(self);
+    delete s->value;
+    s->value = new std::string(text);
+    return self;
 }
 
 #if defined(__linux__) && defined(__aarch64__)
@@ -2870,7 +2891,16 @@ static ObjcId nslocale_current(ObjcId, ObjcSel) {
         auto* obj = reinterpret_cast<NSLocaleObj*>(
             finn_objc_alloc_object(g_cls_nslocale, sizeof(NSLocaleObj)));
         if (obj) {
-            obj->identifier = new std::string("en_US");
+            std::string locale;
+            for (auto key : {"LC_ALL", "LC_MESSAGES", "LANG"}) {
+                if (auto value = std::getenv(key); value && *value) {
+                    locale = value;
+                    break;
+                }
+            }
+            locale = locale.substr(0, locale.find_first_of(".@"));
+            if (locale == "C" || locale == "POSIX" || locale.empty()) locale = "en_US_POSIX";
+            obj->identifier = new std::string(locale);
             current = reinterpret_cast<ObjcId>(obj);
         }
     }
@@ -2889,6 +2919,30 @@ static ObjcId nslocale_init_with_identifier(ObjcId self, ObjcSel, ObjcId ident) 
 static ObjcId nslocale_identifier(ObjcId self, ObjcSel) {
     const auto* obj = reinterpret_cast<const NSLocaleObj*>(self);
     return make_nsstring(obj->identifier ? *obj->identifier : std::string{"en_US"});
+}
+
+static ObjcId nslocale_country_code(ObjcId self, ObjcSel) {
+    auto* identifier = reinterpret_cast<NSLocaleObj*>(self)->identifier;
+    if (!identifier) return nullptr;
+    std::string_view rest(*identifier);
+    rest = rest.substr(0, rest.find_first_of(".@"));
+    auto split = rest.find_first_of("_-");
+    if (split == rest.npos) return nullptr;
+    rest.remove_prefix(split + 1);
+    auto field = rest.substr(0, rest.find_first_of("_-"));
+    if (field.size() == 4 && rest.size() > 4) {
+        rest.remove_prefix(5);
+        field = rest.substr(0, rest.find_first_of("_-"));
+    }
+    if (field.size() == 3 && field.find_first_not_of("0123456789") == field.npos)
+        return make_nsstring(field);
+    if (field.size() != 2) return nullptr;
+    std::string code(field);
+    for (char& c : code) {
+        if (!std::isalpha(static_cast<unsigned char>(c))) return nullptr;
+        c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    }
+    return make_nsstring(code);
 }
 
 static std::vector<std::pair<std::uint64_t, std::uint64_t>>& indexset_ranges(NSMutableIndexSetObj* obj) {
@@ -2985,6 +3039,15 @@ static signed char nsindexset_contains(ObjcId self, ObjcSel, std::uint64_t index
             if (index >= lo && index < hi) return 1;
         }
     }
+    return 0;
+}
+
+static signed char nsindexset_contains_range(ObjcId self, ObjcSel, DarwinRange range) {
+    if (!range.length) return 0;
+    if (const auto* ranges = indexset_ranges_of(self))
+        for (const auto& [lo, hi] : *ranges)
+            if (range.location >= lo && range.location < hi && range.length <= hi - range.location)
+                return 1;
     return 0;
 }
 
@@ -3995,23 +4058,45 @@ ObjcId keyed_unarchive(ObjcId decoder_class, ObjcSel, ObjcClass* allowed, ObjcId
     return finn_objc_autorelease(result);
 }
 
-ObjcId nsbundle_mainBundle(ObjcId, ObjcSel) {
-    if (!g_main_bundle_obj) {
-        auto* b = reinterpret_cast<NSBundleObj*>(
-            finn_objc_alloc_object(g_cls_nsbundle, sizeof(NSBundleObj)));
-        b->path = new std::string(g_main_bundle_path);
-        b->info_dict = make_nsdict(false);
-        if (!g_main_bundle_path.empty()) {
-            const fs::path plist_path = fs::path(g_main_bundle_path) / "Contents" / "Info.plist";
-            if (auto p = parse_plist_file(plist_path.string())) {
-                finn_objc_release(b->info_dict);
-                b->info_dict = plist_to_objc(*p);
-                g_main_bundle_id = p->get_string("CFBundleIdentifier");
-            }
+void nsbundle_dtor(ObjcId obj) {
+    auto* b = reinterpret_cast<NSBundleObj*>(obj);
+    delete b->path;
+    delete b->resource_path;
+    finn_objc_release(b->info_dict);
+}
+
+ObjcId load_bundle(const std::string& path, bool framework) {
+    auto* b = reinterpret_cast<NSBundleObj*>(finn_objc_alloc_object(g_cls_nsbundle));
+    b->path = new std::string(path);
+    const auto contents = framework ? fs::path(path) : fs::path(path) / "Contents";
+    const auto resources = contents / "Resources";
+    b->resource_path = new std::string(resources.string());
+    if (!path.empty()) {
+        const auto plist = (framework ? resources : contents) / "Info.plist";
+        if (auto info = parse_plist_file(plist.string())) {
+            b->info_dict = plist_to_objc(*info);
+            if (!framework) g_main_bundle_id = info->get_string("CFBundleIdentifier");
         }
-        g_main_bundle_obj = reinterpret_cast<ObjcId>(b);
     }
+    if (!b->info_dict) b->info_dict = make_nsdict(false);
+    return reinterpret_cast<ObjcId>(b);
+}
+
+ObjcId nsbundle_mainBundle(ObjcId, ObjcSel) {
+    if (!g_main_bundle_obj) g_main_bundle_obj = load_bundle(g_main_bundle_path, false);
     return g_main_bundle_obj;
+}
+
+ObjcId nsbundle_for_class(ObjcId, ObjcSel, ObjcClass* cls) {
+    if (!cls) return nullptr;
+    const auto path = finn_class_framework_path(cls);
+    if (path.empty()) return nsbundle_mainBundle(nullptr, nullptr);
+    static std::map<std::string, ObjcId> frameworks;
+    static std::mutex mutex;
+    std::lock_guard lock(mutex);
+    auto& entry = frameworks[path];
+    if (!entry) entry = load_bundle(path, true);
+    return entry;
 }
 
 ObjcId nsbundle_bundlePath(ObjcId self, ObjcSel) {
@@ -4061,7 +4146,7 @@ ObjcId nsbundle_localizedStringForKey(ObjcId self, ObjcSel, ObjcId key,
     const std::string fallback = value ? nsstring_to_utf8(value) : std::string();
     const std::string table_name = table ? nsstring_to_utf8(table) : std::string();
     const auto* b = reinterpret_cast<const NSBundleObj*>(self);
-    if (b && b->path && !k.empty()) {
+    if (b && b->resource_path && !k.empty()) {
         const std::string base = table_name.empty() ? "Localizable" : table_name;
         // Try each preferred language from Info.plist, then the base table.
         std::vector<std::string> languages{"Base"};
@@ -4077,7 +4162,7 @@ ObjcId nsbundle_localizedStringForKey(ObjcId self, ObjcSel, ObjcId key,
             }
         }
         for (const auto& lang : languages) {
-            const std::string path = *b->path + "/Contents/Resources/" + lang +
+            const std::string path = *b->resource_path + "/" + lang +
                                      ".lproj/" + base + ".strings";
             std::ifstream in(path);
             if (!in) continue;
@@ -4111,8 +4196,9 @@ ObjcId nsprocessinfo_processInfo(ObjcId, ObjcSel) {
 }
 
 ObjcId nsprocessinfo_osVersionString(ObjcId, ObjcSel) {
-    return make_nsstring("Version 14.0 (FinnOS Darwin Compatibility)");
+    return make_nsstring("Version " + kDarwinOSVersion.short_name() + " (FinnOS Darwin Compatibility)");
 }
+DarwinOSVersion nsprocessinfo_osVersion(ObjcId, ObjcSel) { return kDarwinOSVersion; }
 
 std::size_t nsprocessinfo_processorCount(ObjcId, ObjcSel) {
     return std::max<std::size_t>(1, std::thread::hardware_concurrency());
@@ -4170,6 +4256,12 @@ ObjcId nsfilemanager_defaultManager(ObjcId, ObjcSel) {
     return g_file_manager_obj;
 }
 
+ObjcId nsfilemanager_display_name(ObjcId, ObjcSel, ObjcId path) {
+    auto p = fs::path(nsstring_to_utf8(path));
+    if (p.empty()) return nullptr;
+    while (p.filename().empty() && p.has_relative_path()) p = p.parent_path();
+    return make_nsstring((p.has_relative_path() ? p.filename() : p).string());
+}
 signed char nsfilemanager_fileExists(ObjcId, ObjcSel, ObjcId path) {
     std::error_code ec;
     return fs::exists(nsstring_to_utf8(path), ec) ? 1 : 0;
@@ -4337,6 +4429,8 @@ void clear_defaults_store() {
     g_defaults_store.clear();
 }
 
+constexpr std::string_view defaults_data_format = "finn-defaults-data-1";
+
 void ensure_defaults_loaded() {
     const std::string path = user_defaults_file_path();
     if (path == g_loaded_defaults_path) return;
@@ -4352,11 +4446,28 @@ void ensure_defaults_loaded() {
 
     std::string err;
     ObjcId parsed = json_parse_bytes(content, false, &err);
-    if (parsed && is_nsdict_obj(parsed)) {
-        const auto* d = reinterpret_cast<const NSDictObj*>(parsed);
+    ObjcId values = parsed;
+    ObjcId binary = nullptr;
+    if (is_nsarray_obj(parsed) && nsarray_count(parsed, nullptr) == 3) {
+        auto version = nsarray_objectAtIndex(parsed, nullptr, 0);
+        if (is_nsstring_obj(version) && nsstring_to_utf8(version) == defaults_data_format) {
+            values = nsarray_objectAtIndex(parsed, nullptr, 1);
+            binary = nsarray_objectAtIndex(parsed, nullptr, 2);
+        }
+    }
+    if (is_nsdict_obj(values) && (!binary || is_nsdict_obj(binary))) {
+        const auto* d = reinterpret_cast<const NSDictObj*>(values);
         if (d->map) {
             for (const auto& [k, v] : *d->map) {
                 g_defaults_store[k] = finn_objc_retain(v);
+            }
+        }
+        auto* data = reinterpret_cast<const NSDictObj*>(binary);
+        if (data && data->map) {
+            for (const auto& [k, v] : *data->map) {
+                if (!is_nsstring_obj(v) || g_defaults_store.contains(k)) continue;
+                if (auto decoded = nsdata_initBase64(finn_objc_alloc_object(g_cls_nsdata), nullptr, v, 0))
+                    g_defaults_store[k] = decoded;
             }
         }
     }
@@ -4377,6 +4488,10 @@ ObjcId nsuserdefaults_objectForKey(ObjcId, ObjcSel, ObjcId key) {
     return (it == g_defaults_store.end()) ? nullptr : it->second;
 }
 
+ObjcId nsuserdefaults_dataForKey(ObjcId, ObjcSel, ObjcId key) {
+    ObjcId value = nsuserdefaults_objectForKey(nullptr, nullptr, key);
+    return is_nsdata_obj(value) ? value : nullptr;
+}
 ObjcId nsuserdefaults_stringForKey(ObjcId, ObjcSel, ObjcId key) {
     ObjcId val = nsuserdefaults_objectForKey(nullptr, nullptr, key);
     if (!val) return nullptr;
@@ -4460,9 +4575,21 @@ signed char nsuserdefaults_synchronize(ObjcId, ObjcSel) {
     ensure_defaults_loaded();
     ObjcId dict = make_nsdict(false);
     auto* d = reinterpret_cast<NSDictObj*>(dict);
+    ObjcId binary = make_nsdict(false);
+    auto* data = reinterpret_cast<NSDictObj*>(binary);
     for (const auto& [k, v] : g_defaults_store) {
-        (*d->map)[k] = finn_objc_retain(v);
+        if (is_nsdata_obj(v)) (*data->map)[k] = make_nsstring(base64_text(v, 0));
+        else (*d->map)[k] = finn_objc_retain(v);
     }
+    // Old files contain a dictionary with unrestricted user keys. A
+    // separate root shape keeps binary values distinct from user strings.
+    if (!data->map->empty()) {
+        ObjcId values[] = {make_nsstring(defaults_data_format), dict, binary};
+        dict = nsarray_arrayWithObjectsCount(nullptr, nullptr, values, 3);
+        finn_objc_release(values[0]);
+        finn_objc_release(values[1]);
+    }
+    finn_objc_release(binary);
     std::string json;
     std::string err;
     const bool serialized = json_serialize_object(dict, true, 0, &json, &err);
@@ -5035,9 +5162,6 @@ void init_foundation(const std::string& bundle_path) {
         g_main_bundle_path = bundle_path;
         g_main_bundle_id.clear();
         if (g_main_bundle_obj) {
-            auto* b = reinterpret_cast<NSBundleObj*>(g_main_bundle_obj);
-            delete b->path;
-            finn_objc_release(b->info_dict);
             finn_objc_release(g_main_bundle_obj);
             g_main_bundle_obj = nullptr;
         }
@@ -5093,6 +5217,8 @@ void init_foundation(const std::string& bundle_path) {
     finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("init"), to_imp(&nsstring_init));
     finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("initWithUTF8String:"), to_imp(&nsstring_initWithUTF8));
     finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("initWithString:"), to_imp(&nsstring_initWithString));
+    finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("initWithFormat:arguments:"),
+                         to_imp(&nsstring_initWithFormatArguments));
     finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("initWithData:encoding:"), to_imp(&nsstring_initWithDataEncoding));
     finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("initWithContentsOfFile:encoding:error:"), to_imp(&nsstring_initWithContentsOfFile));
     finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("writeToFile:atomically:encoding:error:"), to_imp(&nsstring_writeToFile));
@@ -5511,6 +5637,7 @@ void init_foundation(const std::string& bundle_path) {
                          to_imp(&nslocale_init_with_identifier));
     finn_class_addMethod(g_cls_nslocale, finn_sel_registerName("localeIdentifier"),
                          to_imp(&nslocale_identifier));
+    finn_class_addMethod(g_cls_nslocale, finn_sel_registerName("countryCode"), to_imp(&nslocale_country_code));
     finn_objc_registerClassPair(g_cls_nslocale);
 
     // NSIndexSet / NSMutableIndexSet (merged-range storage, see above)
@@ -5527,6 +5654,8 @@ void init_foundation(const std::string& bundle_path) {
             finn_class_addMethod(cls, finn_sel_registerName("count"), to_imp(&nsindexset_count));
             finn_class_addMethod(cls, finn_sel_registerName("containsIndex:"),
                                  to_imp(&nsindexset_contains));
+            finn_class_addMethod(cls, finn_sel_registerName("containsIndexesInRange:"),
+                                 to_imp(&nsindexset_contains_range));
             finn_class_addMethod(cls, finn_sel_registerName("firstIndex"),
                                  to_imp(&nsindexset_first_index));
             finn_class_addMethod(cls, finn_sel_registerName("lastIndex"),
@@ -5641,6 +5770,8 @@ void init_foundation(const std::string& bundle_path) {
 
     // NSBundle
     g_cls_nsbundle = finn_objc_allocateClassPair(g_cls_nsobject, "NSBundle", sizeof(NSBundleObj));
+    g_cls_nsbundle->cpp_destructor = &nsbundle_dtor;
+    finn_class_addClassMethod(g_cls_nsbundle, finn_sel_registerName("bundleForClass:"), to_imp(&nsbundle_for_class));
     finn_class_addClassMethod(g_cls_nsbundle, finn_sel_registerName("mainBundle"), to_imp(&nsbundle_mainBundle));
     finn_class_addMethod(g_cls_nsbundle, finn_sel_registerName("bundlePath"), to_imp(&nsbundle_bundlePath));
     finn_class_addMethod(g_cls_nsbundle, finn_sel_registerName("bundleIdentifier"), to_imp(&nsbundle_bundleIdentifier));
@@ -5653,6 +5784,7 @@ void init_foundation(const std::string& bundle_path) {
     g_cls_nsprocessinfo = finn_objc_allocateClassPair(g_cls_nsobject, "NSProcessInfo");
     finn_class_addClassMethod(g_cls_nsprocessinfo, finn_sel_registerName("processInfo"), to_imp(&nsprocessinfo_processInfo));
     finn_class_addMethod(g_cls_nsprocessinfo, finn_sel_registerName("operatingSystemVersionString"), to_imp(&nsprocessinfo_osVersionString));
+    finn_class_addMethod(g_cls_nsprocessinfo, finn_sel_registerName("operatingSystemVersion"), to_imp(&nsprocessinfo_osVersion));
     finn_class_addMethod(g_cls_nsprocessinfo, finn_sel_registerName("processorCount"), to_imp(&nsprocessinfo_processorCount));
     finn_class_addMethod(g_cls_nsprocessinfo, finn_sel_registerName("activeProcessorCount"), to_imp(&nsprocessinfo_processorCount));
     finn_class_addMethod(g_cls_nsprocessinfo, finn_sel_registerName("processName"), to_imp(&nsprocessinfo_processName));
@@ -5666,6 +5798,7 @@ void init_foundation(const std::string& bundle_path) {
     g_cls_nsfilemanager = finn_objc_allocateClassPair(g_cls_nsobject, "NSFileManager");
     finn_class_addClassMethod(g_cls_nsfilemanager, finn_sel_registerName("defaultManager"), to_imp(&nsfilemanager_defaultManager));
     finn_class_addMethod(g_cls_nsfilemanager, finn_sel_registerName("fileExistsAtPath:"), to_imp(&nsfilemanager_fileExists));
+    finn_class_addMethod(g_cls_nsfilemanager, finn_sel_registerName("displayNameAtPath:"), to_imp(&nsfilemanager_display_name));
     finn_class_addMethod(g_cls_nsfilemanager, finn_sel_registerName("fileExistsAtPath:isDirectory:"), to_imp(&nsfilemanager_fileExistsIsDir));
     finn_class_addMethod(g_cls_nsfilemanager, finn_sel_registerName("currentDirectoryPath"), to_imp(&nsfilemanager_currentDir));
     finn_class_addMethod(g_cls_nsfilemanager, finn_sel_registerName("changeCurrentDirectoryPath:"), to_imp(&nsfilemanager_changeCurrentDir));
@@ -5690,6 +5823,7 @@ void init_foundation(const std::string& bundle_path) {
     finn_class_addMethod(g_cls_nsuserdefaults, finn_sel_registerName("doubleForKey:"), to_imp(&nsuserdefaults_doubleForKey));
     finn_class_addMethod(g_cls_nsuserdefaults, finn_sel_registerName("arrayForKey:"), to_imp(&nsuserdefaults_arrayForKey));
     finn_class_addMethod(g_cls_nsuserdefaults, finn_sel_registerName("dictionaryForKey:"), to_imp(&nsuserdefaults_dictionaryForKey));
+    finn_class_addMethod(g_cls_nsuserdefaults, finn_sel_registerName("dataForKey:"), to_imp(&nsuserdefaults_dataForKey));
     finn_class_addMethod(g_cls_nsuserdefaults, finn_sel_registerName("setObject:forKey:"), to_imp(&nsuserdefaults_setObjectForKey));
     finn_class_addMethod(g_cls_nsuserdefaults, finn_sel_registerName("setInteger:forKey:"), to_imp(&nsuserdefaults_setIntegerForKey));
     finn_class_addMethod(g_cls_nsuserdefaults, finn_sel_registerName("setBool:forKey:"), to_imp(&nsuserdefaults_setBoolForKey));

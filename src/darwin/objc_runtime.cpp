@@ -1215,6 +1215,15 @@ ObjcClass* finn_objc_getMetaClass(const char* name) {
     return cls ? cls->isa : nullptr;
 }
 
+std::string finn_class_framework_path(ObjcClass* cls) {
+    auto& state = rt();
+    std::lock_guard<std::mutex> lock(state.mu);
+    cls = resolve_class_ptr(cls);
+    if (std::find(state.owned_classes.begin(), state.owned_classes.end(), cls) ==
+        state.owned_classes.end()) return {};
+    return cls->framework_path;
+}
+
 bool finn_class_addMethod(ObjcClass* cls, ObjcSel sel, ObjcImp imp, const char*) {
     if (!cls || !sel || !imp) return false;
     ObjcSel interned = finn_sel_registerName(sel);
@@ -1516,7 +1525,9 @@ void realize_objc_sections(const ObjcImageSections& sections,
         const std::size_t count = sections.classlist.size / sizeof(void*);
         auto* slots = reinterpret_cast<std::uintptr_t*>(sections.classlist.addr);
         for (std::size_t i = 0; i < count; ++i) {
-            if (slots[i]) (void)lookup_with_rebase(slots[i]);
+            if (!slots[i]) continue;
+            if (auto* cls = lookup_with_rebase(slots[i]))
+                cls->framework_path = sections.framework_path;
         }
     }
 

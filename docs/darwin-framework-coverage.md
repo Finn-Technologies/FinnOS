@@ -99,7 +99,16 @@ these framework surfaces are real:
   custom objects, invalid references and mismatched classes with an error.
   The binary plist reader limits the expanded graph to one million values
   and 64 MiB of data and string storage charged at up to three bytes per
-  UTF-16 unit.
+  UTF-16 unit. `NSUserDefaults` reads existing dictionary files and can
+  now persist top-level `NSData` preferences. Files containing data use a
+  tagged array with separate dictionaries for ordinary values and Base64
+  data. Nested binary values remain unsupported.
+- **Framework metadata** comes from the framework containing the requested
+  Mach-O class, including the framework's own Info.plist, bundle identifier
+  and strings directory. `NSProcessInfo`, the Swift standard library
+  and the libSystem product-version query share one compatibility version.
+  Locale country codes accept language, script and region tags. File
+  display names use the last path component, without Finder localization.
 - **Core Swift ABI**: `HeapObject` allocation, ARC retain/release (including
   `_n`, unknown-object and bridged forms), exclusivity markers, `swift_once`,
   slow allocation and ObjC class interop. The Foundation bridge reads

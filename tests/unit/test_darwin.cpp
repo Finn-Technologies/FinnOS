@@ -44,6 +44,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cstdarg>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -1280,6 +1281,18 @@ bool test_libsystem_expanded_symbols() {
     return true;
 }
 
+#if !defined(__linux__) || !defined(__aarch64__)
+ObjcId format_using_list(ObjcId format, ...) {
+    using namespace finn::darwin;
+    va_list args;
+    va_start(args, format);
+    auto result = objc_send_name<ObjcId>(finn_objc_alloc_object(finn_objc_getClass("NSString")),
+                                        "initWithFormat:arguments:", format, args);
+    va_end(args);
+    return result;
+}
+#endif
+
 bool test_objc_foundation_cg_swift_and_appkit() {
     using namespace finn::darwin;
     const TempDir tmp;
@@ -1303,6 +1316,17 @@ bool test_objc_foundation_cg_swift_and_appkit() {
     CHECK(objc_send_name<std::intptr_t>(nullptr, "length") == 0);
     ObjcId city = nsstring_from_utf8("İstanbul");
     CHECK(objc_send_name<std::size_t>(city, "length") == 8);
+    auto format = nsstring_from_utf8("%@ %ld %.2f");
+#if defined(__linux__) && defined(__aarch64__)
+    struct { ObjcId city; long number; double fraction; } stack{city, 42, 0.25};
+    auto formatted = objc_send_name<ObjcId>(finn_objc_alloc_object(finn_objc_getClass("NSString")),
+                                            "initWithFormat:arguments:", format, static_cast<void*>(&stack));
+#else
+    auto formatted = format_using_list(format, city, 42L, 0.25);
+#endif
+    CHECK(nsstring_to_utf8(formatted) == "İstanbul 42 0.25");
+    finn_objc_release(formatted);
+    finn_objc_release(format);
     ObjcId mixed = nsstring_from_utf8("İ🐈ş");
     CHECK(objc_send_name<std::size_t>(mixed, "length") == 4);
     const auto match = objc_send_name<DarwinRange>(mixed, "rangeOfString:", nsstring_from_utf8("🐈"));
@@ -1378,6 +1402,22 @@ bool test_objc_foundation_cg_swift_and_appkit() {
     CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(ud, "stringForKey:", nsstring_from_utf8("theme"))) == "dark");
     CHECK(objc_send_name<std::intptr_t>(ud, "integerForKey:", nsstring_from_utf8("count")) == 42);
     CHECK(objc_send_name<signed char>(ud, "boolForKey:", nsstring_from_utf8("enabled")) == 1);
+    auto blob_key = nsstring_from_utf8("payload");
+    CHECK(!objc_send_name<ObjcId>(ud, "dataForKey:", nsstring_from_utf8("theme")));
+    auto blob = nsdata_from_bytes("x\0y\xff", 4);
+    objc_send_name<void>(ud, "setObject:forKey:", blob, blob_key);
+    finn_objc_release(blob);
+    CHECK(objc_send_name<signed char>(ud, "synchronize"));
+    reload_user_defaults();
+    auto stored_blob = objc_send_name<ObjcId>(ud, "dataForKey:", blob_key);
+    CHECK(stored_blob && objc_send_name<std::size_t>(stored_blob, "length") == 4);
+    CHECK(!std::memcmp(objc_send_name<const void*>(stored_blob, "bytes"), "x\0y\xff", 4));
+    CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(ud, "stringForKey:", nsstring_from_utf8("theme"))) == "dark");
+    objc_send_name<void>(ud, "removeObjectForKey:", blob_key);
+    CHECK(objc_send_name<signed char>(ud, "synchronize"));
+    reload_user_defaults();
+    CHECK(!objc_send_name<ObjcId>(ud, "dataForKey:", blob_key));
+    finn_objc_release(blob_key);
     objc_send_name<void>(ud, "removeObjectForKey:", nsstring_from_utf8("theme"));
     CHECK(objc_send_name<ObjcId>(ud, "stringForKey:", nsstring_from_utf8("theme")) == nullptr);
 
@@ -1470,6 +1510,40 @@ bool test_objc_foundation_cg_swift_and_appkit() {
     // NSProcessInfo
     ObjcClass* pi_cls = finn_objc_getClass("NSProcessInfo");
     ObjcId pi = objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(pi_cls), "processInfo");
+    auto version = objc_send_name<DarwinOSVersion>(pi, "operatingSystemVersion");
+    CHECK(version.major == 14 && version.minor == 0 && version.patch == 0);
+    CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(pi, "operatingSystemVersionString"))
+              .find(version.short_name()) != std::string::npos);
+    for (const auto& [identifier, country] : std::vector<std::pair<std::string, std::string>>{
+             {"tr_TR", "TR"}, {"zh-Hant-TW", "TW"}, {"es-419", "419"}, {"en", ""}}) {
+        auto locale = objc_send_name<ObjcId>(finn_objc_alloc_object(finn_objc_getClass("NSLocale")),
+                                              "initWithLocaleIdentifier:", nsstring_from_utf8(identifier));
+        CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(locale, "countryCode")) == country);
+        finn_objc_release(locale);
+    }
+    auto indexes = objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(finn_objc_getClass("NSIndexSet")),
+                                          "indexSetWithIndexesInRange:", DarwinRange{3, 3});
+    CHECK(objc_send_name<signed char>(indexes, "containsIndexesInRange:", DarwinRange{4, 2}));
+    CHECK(!objc_send_name<signed char>(indexes, "containsIndexesInRange:", DarwinRange{5, 2}));
+    CHECK(!objc_send_name<signed char>(indexes, "containsIndexesInRange:", DarwinRange{3, 0}));
+    CHECK(!objc_send_name<signed char>(indexes, "containsIndexesInRange:", DarwinRange{3, SIZE_MAX}));
+    finn_objc_release(indexes);
+    auto bundles = reinterpret_cast<ObjcId>(finn_objc_getClass("NSBundle"));
+    CHECK(objc_send_name<ObjcId>(bundles, "bundleForClass:", pi_cls) ==
+          objc_send_name<ObjcId>(bundles, "mainBundle"));
+    const auto framework = tmp.root() / "Test.framework";
+    fs::create_directories(framework / "Resources");
+    std::ofstream(framework / "Resources" / "Info.plist")
+        << "<plist><dict><key>CFBundleIdentifier</key><string>test.bundle</string></dict></plist>";
+    auto* embedded = finn_objc_allocateClassPair(finn_objc_getClass("NSObject"), "EmbeddedTest");
+    embedded->framework_path = framework.string();
+    finn_objc_registerClassPair(embedded);
+    auto bundle = objc_send_name<ObjcId>(bundles, "bundleForClass:", embedded);
+    CHECK(bundle && bundle == objc_send_name<ObjcId>(bundles, "bundleForClass:", embedded));
+    CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(bundle, "bundleIdentifier")) == "test.bundle");
+    auto fmgr = objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(finn_objc_getClass("NSFileManager")), "defaultManager");
+    CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(fmgr, "displayNameAtPath:",
+          objc_send_name<ObjcId>(bundle, "bundlePath"))) == "Test.framework");
     CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(pi, "processName")) == "test_darwin");
     ObjcId pargs = objc_send_name<ObjcId>(pi, "arguments");
     CHECK(objc_send_name<std::size_t>(pargs, "count") == 2);

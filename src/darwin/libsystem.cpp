@@ -1677,7 +1677,8 @@ int shim_sysctlbyname(const char* name, void* oldp, std::size_t* oldlenp, void*,
         *oldlenp = sizeof(v);
         return 0;
     };
-    if (std::strcmp(name, "kern.osproductversion") == 0) return write_str("14.0");
+    if (std::strcmp(name, "kern.osproductversion") == 0)
+        return write_str(kDarwinOSVersion.short_name().c_str());
     if (std::strcmp(name, "kern.ostype") == 0) return write_str("Darwin");
     if (std::strcmp(name, "hw.ncpu") == 0 || std::strcmp(name, "hw.logicalcpu") == 0 ||
         std::strcmp(name, "hw.physicalcpu") == 0) {

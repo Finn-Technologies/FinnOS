@@ -51,6 +51,8 @@ and the changes to it are worth reading.
   `NSData`.
 - Older macOS apps can read simple keyed preferences, look up common
   filename extensions and exchange Objective-C method implementations.
+- Apps can read an embedded framework's own metadata and save top-level
+  binary preferences across launches.
 - The macOS runtime can load an initial storyboard window and connect its
   controllers, tabs, resizable split panes and plain text editors. Edited
   text reaches the guest app's delegate.
