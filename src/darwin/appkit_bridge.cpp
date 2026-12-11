@@ -1,5 +1,6 @@
 #include "darwin/appkit_bridge.hpp"
 #include "darwin/appkit_layout.hpp"
+#include "darwin/asset_catalog.hpp"
 
 #include "common/macos_menu_bar.hpp"
 #include "common/paths.hpp"
@@ -57,6 +58,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPainter>
 #include <QPixmap>
 #include <QPlainTextEdit>
 #include <QProgressBar>
@@ -115,6 +117,7 @@ struct NSViewObj {
     std::intptr_t button_state;
     std::uintptr_t button_type;
     std::uintptr_t bezel_style;
+    bool borderless;
     bool editable;
     bool hidden;
     bool enabled;
@@ -314,6 +317,7 @@ struct NSImageObj {
     bool valid;
     std::string* name;
     bool is_template;
+    CatalogImage* bitmap;
 };
 
 struct NSBezierPathObj {
@@ -1251,6 +1255,8 @@ void nsimage_dtor(ObjcId obj) {
     auto* img = reinterpret_cast<NSImageObj*>(obj);
     delete img->path;
     img->path = nullptr;
+    delete img->bitmap;
+    img->bitmap = nullptr;
     delete img->name;
     img->name = nullptr;
 }
@@ -3574,6 +3580,61 @@ static void nsview_set_owned_id(ObjcId* slot, ObjcId value) {
     *slot = value;
 }
 
+void update_button_image(NSViewObj* v) {
+#ifdef FINN_DARWIN_QT6
+    auto* button = qobject_cast<QPushButton*>(v->widget);
+    if (!button) return;
+    QIcon icon;
+    for (auto state : {QIcon::Off, QIcon::On}) {
+        auto obj = state == QIcon::Off ? v->image : v->alternate_image;
+        if (!finn_objc_isKindOfClass(obj, g_cls_nsimage)) continue;
+        const auto* image = reinterpret_cast<NSImageObj*>(obj);
+        if (image->path && !image->path->empty())
+            icon.addFile(QString::fromStdString(*image->path), {}, QIcon::Normal, state);
+        if (!image->bitmap) continue;
+        const auto& bitmap = *image->bitmap;
+        QImage pixels(bitmap.rgba.data(), int(bitmap.width), int(bitmap.height),
+                      int(bitmap.width * 4), QImage::Format_RGBA8888);
+        pixels = pixels.copy();
+        if (image->is_template) {
+            QColor tint = button->palette().buttonText().color();
+            if (finn_objc_isKindOfClass(v->content_tint_color, g_cls_nscolor)) {
+                auto* c = reinterpret_cast<NSColorObj*>(v->content_tint_color);
+                tint = QColor::fromRgbF(c->r, c->g, c->b, c->a);
+            }
+            QPainter paint(&pixels);
+            paint.setCompositionMode(QPainter::CompositionMode_SourceIn);
+            paint.fillRect(pixels.rect(), tint);
+        }
+        pixels.setDevicePixelRatio(bitmap.scale);
+        icon.addPixmap(QPixmap::fromImage(pixels), QIcon::Normal, state);
+        if (state == QIcon::Off)
+            button->setIconSize(QSize(int(std::lround(image->size.width)),
+                                      int(std::lround(image->size.height))));
+    }
+    button->setIcon(icon);
+#else
+    (void)v;
+#endif
+}
+
+void nsbutton_setBordered(ObjcId self, ObjcSel, signed char bordered) {
+    auto* v = reinterpret_cast<NSViewObj*>(self);
+    v->borderless = !bordered;
+#ifdef FINN_DARWIN_QT6
+    if (auto* button = qobject_cast<QPushButton*>(v->widget)) {
+        button->setFlat(!bordered);
+        button->setStyleSheet(bordered ? QString() : QStringLiteral(
+            "QPushButton { border: 0; padding: 0; background: transparent; }"
+            "QPushButton:hover, QPushButton:checked { background: palette(midlight); }"
+            "QPushButton:pressed { background: palette(mid); }"));
+    }
+#endif
+}
+signed char nsbutton_isBordered(ObjcId self, ObjcSel) {
+    return !reinterpret_cast<NSViewObj*>(self)->borderless;
+}
+
 void nsbutton_setImage(ObjcId self, ObjcSel, ObjcId image) {
     auto* v = reinterpret_cast<NSViewObj*>(self);
     if (std::getenv("FINN_DARWIN_STATUS_DEBUG")) {
@@ -3581,22 +3642,15 @@ void nsbutton_setImage(ObjcId self, ObjcSel, ObjcId image) {
                      (void*)image);
     }
     nsview_set_owned_id(&v->image, image);
-#ifdef FINN_DARWIN_QT6
-    if (v->widget && image) {
-        if (auto* btn = qobject_cast<QPushButton*>(v->widget)) {
-            auto* img = reinterpret_cast<NSImageObj*>(image);
-            if (img && img->path && !img->path->empty()) {
-                btn->setIcon(QIcon(QString::fromStdString(*img->path)));
-            }
-        }
-    }
-#endif
+    update_button_image(v);
 }
 ObjcId nsbutton_image(ObjcId self, ObjcSel) {
     return reinterpret_cast<NSViewObj*>(self)->image;
 }
 void nsbutton_setAlternateImage(ObjcId self, ObjcSel, ObjcId image) {
-    nsview_set_owned_id(&reinterpret_cast<NSViewObj*>(self)->alternate_image, image);
+    auto* v = reinterpret_cast<NSViewObj*>(self);
+    nsview_set_owned_id(&v->alternate_image, image);
+    update_button_image(v);
 }
 ObjcId nsbutton_alternateImage(ObjcId self, ObjcSel) {
     return reinterpret_cast<NSViewObj*>(self)->alternate_image;
@@ -3614,7 +3668,9 @@ std::uint64_t nsbutton_keyEquivalentModifierMask(ObjcId self, ObjcSel) {
     return reinterpret_cast<NSViewObj*>(self)->key_equivalent_modifier_mask;
 }
 void nsbutton_setContentTintColor(ObjcId self, ObjcSel, ObjcId color) {
-    nsview_set_owned_id(&reinterpret_cast<NSViewObj*>(self)->content_tint_color, color);
+    auto* v = reinterpret_cast<NSViewObj*>(self);
+    nsview_set_owned_id(&v->content_tint_color, color);
+    update_button_image(v);
 }
 ObjcId nsbutton_contentTintColor(ObjcId self, ObjcSel) {
     return reinterpret_cast<NSViewObj*>(self)->content_tint_color;
@@ -4657,10 +4713,9 @@ ObjcId nsimage_initWithSize(ObjcId self, ObjcSel, DarwinSize sz) {
 ObjcId nsimage_imageNamed(ObjcId, ObjcSel, ObjcId name_obj) {
     const std::string name = nsstring_to_utf8(name_obj);
     if (name.empty()) return nullptr;
-    ObjcClass* bcls = finn_objc_getClass("NSBundle");
-    ObjcId bundle = bcls ? objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(bcls), "mainBundle") : nullptr;
-    ObjcId bpath = bundle ? objc_send_name<ObjcId>(bundle, "bundlePath") : nullptr;
-    const std::string root = nsstring_to_utf8(bpath);
+    // An installed guest sees a virtual /Applications path. Resource IO
+    // needs the bundle's actual directory on the host.
+    const std::string root = main_bundle_path();
     std::error_code ec;
     if (!root.empty()) {
         const fs::path res = fs::path(root) / "Contents" / "Resources";
@@ -4675,11 +4730,31 @@ ObjcId nsimage_imageNamed(ObjcId, ObjcSel, ObjcId name_obj) {
                 return nsimage_initWithContentsOfFile(img, nullptr, nsstring_from_utf8(c.string()));
             }
         }
+        const auto catalog = res / "Assets.car";
+        const auto length = fs::file_size(catalog, ec);
+        if (!ec && length && length <= 64 * 1024 * 1024 && fs::is_regular_file(catalog, ec)) {
+            std::ifstream input(catalog, std::ios::binary);
+            std::string bytes(length, '\0');
+            if (input.read(bytes.data(), static_cast<std::streamsize>(length))) {
+                if (auto decoded = catalog_image(bytes, name)) {
+                    ObjcId obj = finn_objc_alloc_object(g_cls_nsimage, sizeof(NSImageObj));
+                    if (!obj) return nullptr;
+                    auto* img = reinterpret_cast<NSImageObj*>(obj);
+                    img->size = {decoded->width / decoded->scale, decoded->height / decoded->scale};
+                    img->valid = true;
+                    img->name = new std::string(name);
+                    img->is_template = decoded->is_template;
+                    img->bitmap = new CatalogImage(std::move(*decoded));
+                    return finn_objc_autorelease(obj);
+                }
+            }
+        }
     }
     if (fs::is_regular_file(name, ec)) {
         ObjcId img = finn_objc_alloc_object(g_cls_nsimage, sizeof(NSImageObj));
         return nsimage_initWithContentsOfFile(img, nullptr, name_obj);
     }
+    std::fprintf(stderr, "finn-darwin: named image unavailable: %s\n", name.c_str());
     return nullptr;
 }
 
@@ -5197,6 +5272,8 @@ void init_appkit(int argc, char** argv) {
     finn_class_addMethod(g_cls_nsbutton, finn_sel_registerName("initWithFrame:"), to_imp(&nsbutton_initWithFrame));
     finn_class_addMethod(g_cls_nsbutton, finn_sel_registerName("setTitle:"), to_imp(&nsbutton_setTitle));
     finn_class_addMethod(g_cls_nsbutton, finn_sel_registerName("title"), to_imp(&nsbutton_title));
+    finn_class_addMethod(g_cls_nsbutton, finn_sel_registerName("setBordered:"), to_imp(&nsbutton_setBordered));
+    finn_class_addMethod(g_cls_nsbutton, finn_sel_registerName("isBordered"), to_imp(&nsbutton_isBordered));
     finn_class_addMethod(g_cls_nsbutton, finn_sel_registerName("setImage:"), to_imp(&nsbutton_setImage));
     finn_class_addMethod(g_cls_nsbutton, finn_sel_registerName("image"), to_imp(&nsbutton_image));
     finn_class_addMethod(g_cls_nsbutton, finn_sel_registerName("setAlternateImage:"),

@@ -18,6 +18,8 @@ add_executable(finn-darwin
     swift_runtime.cpp
     compat_symbols.cpp
     main_nib.cpp
+    asset_catalog.cpp
+    lzfse.cpp
     appkit_layout.cpp
     appkit_bridge.cpp
     macho_loader.cpp

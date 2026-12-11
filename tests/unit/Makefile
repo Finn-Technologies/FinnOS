@@ -28,6 +28,8 @@ DARWIN_SRCS   = ../../src/darwin/plist.cpp \
                 ../../src/darwin/swift_runtime.cpp \
                 ../../src/darwin/compat_symbols.cpp \
                 ../../src/darwin/main_nib.cpp \
+                ../../src/darwin/asset_catalog.cpp \
+                ../../src/darwin/lzfse.cpp \
                 ../../src/darwin/appkit_layout.cpp \
                 ../../src/darwin/appkit_bridge.cpp \
                 ../../src/darwin/carbon_compat.cpp \
@@ -184,7 +186,8 @@ test_windows_modules: test_windows_modules.cpp $(WINDOWS_SRCS) \
 test_darwin_msgsend.o: ../../src/darwin/objc_msgsend.S
 	$(CC) -c -o $@ $<
 
-test_darwin: test_darwin.cpp ../../src/darwin/appkit_layout.hpp $(DARWIN_SRCS) test_darwin_msgsend.o
+test_darwin: test_darwin.cpp ../../src/darwin/asset_catalog.hpp ../../src/darwin/lzfse.hpp \
+             ../../src/darwin/appkit_layout.hpp $(DARWIN_SRCS) test_darwin_msgsend.o
 	$(CXX) $(CXXFLAGS) $(SAN) -I../../src -o $@ test_darwin.cpp \
 		$(DARWIN_SRCS) test_darwin_msgsend.o -lz -lpthread -ldl
 

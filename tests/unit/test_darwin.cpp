@@ -1,5 +1,7 @@
 #include "darwin/appkit_bridge.hpp"
 #include "darwin/appkit_layout.hpp"
+#include "darwin/asset_catalog.hpp"
+#include "darwin/lzfse.hpp"
 #include "common/macos_menu_bar.hpp"
 #include "common/paths.hpp"
 #include "darwin/compat_symbols.hpp"
@@ -488,6 +490,119 @@ bool test_storyboard() {
     broken.replace(broken.find("editor"), 6, "absent");
     std::ofstream(board / "EditorView.nib", std::ios::binary) << broken;
     CHECK(!load() && nib.nodes.empty() && error.find("external") != std::string::npos);
+    return true;
+}
+
+bool test_catalog_image() {
+    using finn::darwin::catalog_image;
+    using finn::darwin::decode_lzfse;
+    // Byte i of this 5000-byte test pattern is i % 17. The independent
+    // reference stream comes from compression_encode_buffer(COMPRESSION_LZFSE).
+    const std::vector<std::uint8_t> encoded{
+        0x62, 0x76, 0x78, 0x32, 0x88, 0x13, 0x00, 0x00, 0x14, 0x00, 0xb0, 0x00, 0x00, 0x04, 0x00, 0x10,
+        0x42, 0xdc, 0x62, 0x4f, 0x4b, 0x0f, 0x00, 0x30, 0x9e, 0x00, 0x00, 0x00, 0x32, 0xd0, 0x80, 0x0c,
+        0x8f, 0x00, 0x1c, 0x02, 0x00, 0x00, 0x1c, 0x02, 0x87, 0x00, 0x00, 0x00, 0x00, 0x1c, 0x3e, 0x02,
+        0x8f, 0xc6, 0xa3, 0x00, 0x00, 0x3c, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0xf0, 0x52, 0xbc, 0x13, 0xbf, 0xc1, 0x6f, 0xf0, 0x1b, 0xfc, 0x06, 0xbf,
+        0xc1, 0x6f, 0xf0, 0x1b, 0xfc, 0x06, 0xbf, 0xc1, 0x6f, 0xf0, 0x1b, 0xfc, 0x06, 0xbf, 0xc1, 0x6f,
+        0xf0, 0x4e, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40,
+        0x46, 0x29, 0x17, 0x0b, 0x8f, 0xa7, 0x15, 0x9c, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x67, 0xf8, 0x3f, 0xf1, 0x7f, 0x01, 0x62, 0x76, 0x78, 0x24,
+    };
+    auto plain = decode_lzfse(encoded, 5000);
+    CHECK(plain.size() == 5000);
+    for (std::size_t i = 0; i < plain.size(); ++i) CHECK(plain[i] == i % 17);
+    CHECK(decode_lzfse(encoded, 4999).empty());
+    CHECK(decode_lzfse(encoded, 5001).empty());
+    for (std::size_t n = 0; n < encoded.size(); ++n)
+        CHECK(decode_lzfse({encoded.data(), n}, 5000).empty());
+
+    // An in-memory BOM containing a 2 x 2 atlas, a single facet, and
+    // a link to the bottom right pixel. Its logical name differs from
+    // the source filename and its key fields have a different order.
+    using Block = std::vector<std::uint8_t>;
+    std::vector<Block> blocks(12);
+    auto tag = [](Block& b, std::string_view s) { b.insert(b.end(), s.begin(), s.end()); };
+    tag(blocks[1], "tmfk");
+    for (unsigned n : {0, 2, 17, 1}) append_le32(blocks[1], n);
+    for (unsigned tree : {2, 4}) {
+        tag(blocks[tree], "tree");
+        append_be32(blocks[tree], 1);
+        append_be32(blocks[tree], tree + 1);
+        append_be16(blocks[tree + 1], 1);
+        append_be16(blocks[tree + 1], tree == 2 ? 1 : 2);
+        blocks[tree + 1].resize(12);
+    }
+    for (unsigned n : {7, 6}) append_be32(blocks[3], n);
+    for (unsigned n : {9, 8, 11, 10}) append_be32(blocks[5], n);
+    tag(blocks[6], "Arrow");
+    for (unsigned n : {0, 0, 2, 1, 85, 17, 42}) append_le16(blocks[7], n);
+    for (unsigned n : {42, 85}) append_le16(blocks[8], n);
+    for (unsigned n : {0, 9}) append_le16(blocks[10], n);
+    auto header = [&](Block& b, unsigned edge, unsigned type, unsigned meta, unsigned payload) {
+        tag(b, "ISTC");
+        for (unsigned n : {1u, 8u, edge, edge, 100u}) append_le32(b, n);
+        tag(b, " 8AG");
+        b.resize(36);
+        append_le32(b, type);
+        b.resize(168);
+        for (unsigned n : {meta, 1u, 0u, payload}) append_le32(b, n);
+    };
+    auto& item = blocks[9];
+    header(item, 1, 1003, 46, 0);
+    append_le32(item, 1010);
+    append_le32(item, 38);
+    tag(item, "KLNI");
+    for (unsigned n : {0, 1, 0, 1, 1}) append_le32(item, n);
+    for (unsigned n : {12, 8, 0, 1, 9, 0, 0}) append_le16(item, n);
+    auto& atlas = blocks[11];
+    header(atlas, 2, 1004, 0, 68);
+    tag(atlas, "MLEC");
+    for (unsigned n : {0, 11, 52, 1, 2, 36, 0}) append_le32(atlas, n);
+    tag(atlas, "dmp2");
+    for (unsigned n : {0x103, 0x20a, 2, 2}) append_le16(atlas, n);
+    append_le32(atlas, 20);
+    tag(atlas, "bvx-");
+    append_le32(atlas, 8);
+    for (unsigned n : {1, 2, 3, 4, 5, 6, 37, 140}) atlas.push_back(n);
+    tag(atlas, "bvx$");
+    Block names;
+    append_be32(names, 3);
+    auto variable = [&](int n, std::string_view key) {
+        append_be32(names, n); names.push_back(key.size()); tag(names, key);
+    };
+    variable(1, "KEYFORMAT");
+    variable(2, "FACETKEYS");
+    variable(4, "RENDITIONS");
+    auto archive = [&]() {
+        Block bytes;
+        tag(bytes, "BOMStore");
+        for (auto n : {1u, 11u, 32u, 100u, 132u, unsigned(names.size())}) append_be32(bytes, n);
+        append_be32(bytes, blocks.size());
+        unsigned pos = 132 + names.size();
+        for (const auto& b : blocks) {
+            append_be32(bytes, pos);
+            append_be32(bytes, b.size());
+            pos += b.size();
+        }
+        bytes.insert(bytes.end(), names.begin(), names.end());
+        for (const auto& b : blocks) bytes.insert(bytes.end(), b.begin(), b.end());
+        return std::string(bytes.begin(), bytes.end());
+    };
+    auto data = archive();
+    auto image = catalog_image(data, "Arrow");
+    CHECK(image && image->is_template && image->width == 1 && image->height == 1);
+    CHECK(image->rgba == Block({37, 37, 37, 140}));
+    CHECK(!catalog_image(data, "Absent"));
+    CHECK(!catalog_image(std::string_view(data).substr(0, data.size() - 1), "Arrow"));
+    item[200] = 2;
+    CHECK(!catalog_image(archive(), "Arrow"));
+    item[200] = 1;
+    blocks[5][7] = 5;
+    CHECK(!catalog_image(archive(), "Arrow"));
     return true;
 }
 
@@ -2965,6 +3080,7 @@ bool test_swift_runtime_batch() {
 
 int main() {
     bool ok = true;
+    ok &= test_catalog_image();
     ok &= test_appkit_layout();
     ok &= test_main_nib();
     ok &= test_storyboard();
