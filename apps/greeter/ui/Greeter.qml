@@ -17,6 +17,10 @@ import FinnUI 1.0
 //   Locked      too many attempts; the countdown is the service's own number
 //   Starting    the session is starting and this process is about to be stopped
 //
+// The composition is one wallpaper and white type over a solid scrim: brand
+// top-left, clock top-centre, one account in the middle, power at the bottom.
+// There is no card and no glass panel — everything stands on the wallpaper.
+//
 // Rows in GreeterCtrl.accounts are { username, displayName, avatar }, where
 // avatar is a FinnTheme avatar preset id.
 Window {
@@ -36,12 +40,29 @@ Window {
         anchors.fill: parent
         focus: true
 
-        readonly property real cardWidth: Math.min(420, width - 48)
-        // 72 px avatars with a 12 px gutter. Six per row is the ceiling; a
-        // narrower display drops to fewer columns instead of clipping, and a
-        // seventh account wraps to a second row.
-        readonly property int avatarColumns: Math.max(1, Math.min(6,
-            Math.floor((cardWidth - 48 + 12) / (72 + 12))))
+        // The centre column is narrower than the window and never wider than
+        // the field it holds. The field itself stays between 280 and 312 px so
+        // it reads as a login field, not a dialog.
+        readonly property int contentWidth: Math.min(360, width - 64)
+        readonly property int fieldWidth: Math.min(312, Math.max(280, Math.round(width * 0.24)))
+
+        // The clock scales with the display but never leaves the two sizes the
+        // brief names, so it stays the anchor without swallowing the screen.
+        readonly property int clockSize: Math.round(Math.max(56, Math.min(80, height * 0.085)))
+
+        readonly property bool multiAccount: GreeterCtrl.accounts.length > 1
+        property date now: new Date()
+        readonly property string clockTime: Qt.formatTime(root.now, "HH:mm")
+        readonly property string clockDate: {
+            const stamp = root.now
+            if (!stamp || isNaN(stamp.getTime())) return ""
+            // The locale's own words, never a table of English month or
+            // weekday names compiled into the login screen. Qt on this tree
+            // can answer an empty short pattern for some locales, so the
+            // numeric date is the fallback rather than a blank line.
+            const text = Qt.locale().toString(stamp, "ddd d MMM")
+            return text.length > 0 ? text : Qt.formatDate(stamp, "dd.MM.yyyy")
+        }
 
         // Order matters: a missing service is never drawn as an empty account
         // list, because "nobody may sign in" and "nobody answered" are
@@ -117,6 +138,20 @@ Window {
             const name = row && row.displayName ? row.displayName : ""
             return name.length > 0 ? name : username
         }
+        // A 48 px tile cannot hold a full display name. The first token is the
+        // tile label; the full name stays under the chosen avatar and in the
+        // screen reader's name for the tile.
+        function shortNameFor(username) {
+            const full = displayNameFor(username)
+            const parts = full.split(" ")
+            for (let i = 0; i < parts.length; ++i) {
+                if (parts[i].length > 0) return parts[i]
+            }
+            return username
+        }
+        function handleFor(username) {
+            return username.length > 0 ? "@" + username : ""
+        }
         function avatarFor(username) {
             const row = accountRow(username)
             return row && row.avatar ? row.avatar : "blue"
@@ -185,144 +220,232 @@ Window {
         Component.onCompleted: GreeterCtrl.connectService()
         Keys.onEscapePressed: root.clearCredential()
 
-        Column {
-            id: holder
-            anchors.centerIn: parent
-            width: root.cardWidth
-            spacing: 24
+        // ---- One wallpaper, one scrim ----------------------------------
+        // The canvas stands behind the image for the moment before it loads or
+        // when the theme has no wallpaper at all. The solid black wash is the
+        // only thing between the photograph and the type; there is no gradient
+        // and no glass.
+        Rectangle {
+            id: wallpaperSurface
+            anchors.fill: parent
+            color: FinnTheme.surfaceCanvas
+        }
+
+        Image {
+            id: wallpaperImage
+            anchors.fill: parent
+            source: FinnTheme.wallpaperUrl
+            fillMode: Image.PreserveAspectCrop
+            asynchronous: false
+            cache: true
+        }
+
+        Rectangle {
+            id: scrim
+            anchors.fill: parent
+            color: Qt.rgba(0, 0, 0, 0.32)
+        }
+
+        // ---- Brand, top-left -------------------------------------------
+        Row {
+            id: brandRow
+            anchors.left: parent.left
+            anchors.top: parent.top
+            anchors.leftMargin: 32
+            anchors.topMargin: 32
+            spacing: 10
 
             FinnBootMark {
-                width: 44
-                height: 44
-                color: FinnTheme.ink
-                anchors.horizontalCenter: parent.horizontalCenter
+                width: 28
+                height: 28
+                color: "#FFFFFF"
+                anchors.verticalCenter: parent.verticalCenter
             }
 
-            Item {
-                id: card
-                width: parent.width
-                height: cardBody.implicitHeight + 48
+            Text {
+                text: "FinnOS"
+                color: "#FFFFFF"
+                font.family: FinnTheme.fontFamily
+                font.pixelSize: 16
+                font.weight: Font.DemiBold
+                anchors.verticalCenter: parent.verticalCenter
+            }
+        }
 
-                FinnSquircle {
-                    anchors.fill: parent
-                    radius: FinnTheme.radiusLg
-                    color: FinnTheme.tile
-                    borderColor: FinnTheme.hairSoft
-                    borderWidth: 0.5
-                    specularRim: false
+        // ---- Clock, top-centre -----------------------------------------
+        Column {
+            id: clockBlock
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.top: parent.top
+            anchors.topMargin: 48
+            spacing: 2
+
+            Text {
+                id: clockTime
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: root.clockTime
+                color: "#FFFFFF"
+                font.family: FinnTheme.fontFamily
+                font.pixelSize: root.clockSize
+                font.weight: Font.Light
+            }
+
+            Text {
+                id: clockDate
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: root.clockDate
+                visible: text.length > 0
+                color: Qt.rgba(1, 1, 1, 0.9)
+                font.family: FinnTheme.fontFamily
+                font.pixelSize: 18
+                font.weight: Font.Normal
+            }
+        }
+
+        Timer {
+            interval: 30000
+            running: true
+            repeat: true
+            triggeredOnStart: true
+            onTriggered: root.now = new Date()
+        }
+
+        // ---- The login task, centred -----------------------------------
+        Column {
+            id: centerColumn
+            anchors.centerIn: parent
+            anchors.verticalCenterOffset: 24
+            width: root.contentWidth
+
+            // ---- Connecting: no usable answer from the service yet ----
+            Column {
+                id: connectingBlock
+                visible: root.stage === "connecting"
+                width: parent.width
+                spacing: 16
+
+                Text {
+                    width: parent.width
+                    text: qsTranslate("FinnOS", "Preparing sign-in…")
+                    color: Qt.rgba(1, 1, 1, 0.92)
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 16
+                    font.weight: Font.Normal
+                    wrapMode: Text.WordWrap
+                    horizontalAlignment: Text.AlignHCenter
                 }
 
-                Column {
-                    id: cardBody
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.margins: 24
-                    spacing: 16
+                Text {
+                    visible: root.errorLine.length > 0
+                    width: parent.width
+                    text: root.errorLine
+                    color: "#FFB4B4"
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 13
+                    font.weight: Font.Medium
+                    wrapMode: Text.WordWrap
+                    horizontalAlignment: Text.AlignHCenter
+                }
 
-                    // ---- Connecting: no usable answer from the service yet ----
-                    Column {
-                        visible: root.stage === "connecting"
-                        width: parent.width
-                        spacing: 16
+                Item {
+                    id: retryButton
+                    width: 96
+                    height: 34
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    activeFocusOnTab: true
+                    enabled: !GreeterCtrl.busy
+                    opacity: enabled ? 1.0 : 0.45
+                    Accessible.role: Accessible.Button
+                    Accessible.name: qsTranslate("FinnOS", "Retry")
 
-                        Text {
-                            width: parent.width
-                            text: qsTranslate("FinnOS", "Preparing sign-in…")
-                            color: FinnTheme.ink
-                            font.family: FinnTheme.fontFamily
-                            font.pixelSize: 16
-                            font.weight: Font.Normal
-                            wrapMode: Text.WordWrap
-                            horizontalAlignment: Text.AlignHCenter
-                        }
-
-                        Text {
-                            visible: GreeterCtrl.error.length > 0
-                            width: parent.width
-                            text: GreeterCtrl.error
-                            color: FinnTheme.danger
-                            font.family: FinnTheme.fontFamily
-                            font.pixelSize: 12
-                            font.weight: Font.Normal
-                            wrapMode: Text.WordWrap
-                            horizontalAlignment: Text.AlignHCenter
-                        }
-
-                        FinnButton {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: qsTranslate("FinnOS", "Retry")
-                            variant: "secondary"
-                            enabled: !GreeterCtrl.busy
-                            Accessible.name: text
-                            onClicked: GreeterCtrl.connectService()
-                        }
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: 8
+                        color: retryMouse.containsMouse || retryButton.activeFocus
+                            ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.06)
+                        border.color: Qt.rgba(1, 1, 1, 0.35)
+                        border.width: 1
                     }
 
-                    // ---- Accounts / Locked: who may sign in ----
                     Text {
-                        visible: root.showingAccounts && GreeterCtrl.accounts.length === 0
-                        width: parent.width
-                        text: qsTranslate("FinnOS", "No accounts can sign in on this machine.")
-                        color: FinnTheme.ink
+                        anchors.centerIn: parent
+                        text: qsTranslate("FinnOS", "Retry")
+                        color: "#FFFFFF"
                         font.family: FinnTheme.fontFamily
-                        font.pixelSize: 14
-                        font.weight: Font.Normal
-                        wrapMode: Text.WordWrap
-                        horizontalAlignment: Text.AlignHCenter
+                        font.pixelSize: 13
+                        font.weight: Font.Medium
                     }
 
-                    Grid {
-                        visible: root.showingAccounts && GreeterCtrl.accounts.length > 0
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        columns: root.avatarColumns
-                        columnSpacing: 12
-                        rowSpacing: 12
+                    MouseArea {
+                        id: retryMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: GreeterCtrl.connectService()
+                    }
+
+                    Keys.onReturnPressed: if (retryButton.enabled) GreeterCtrl.connectService()
+                    Keys.onSpacePressed: if (retryButton.enabled) GreeterCtrl.connectService()
+                }
+            }
+
+            // ---- Accounts / Locked: who may sign in ----
+            Column {
+                id: accountsBlock
+                visible: root.showingAccounts
+                width: parent.width
+                spacing: 14
+
+                // More than one account: a compact row of faces above the
+                // chosen one. A single account has nothing to choose, so it
+                // shows no row and no repeated label.
+                Item {
+                    visible: root.multiAccount && GreeterCtrl.accounts.length > 0
+                    width: parent.width
+                    height: 68
+
+                    Row {
+                        anchors.centerIn: parent
+                        spacing: 12
 
                         Repeater {
                             model: GreeterCtrl.accounts
 
                             delegate: Item {
                                 id: tile
-                                width: 72
-                                height: 96
-
+                                width: 64
+                                height: 68
+                                activeFocusOnTab: true
+                                Accessible.role: Accessible.RadioButton
+                                Accessible.name: root.displayNameFor(modelData.username)
                                 readonly property bool current: GreeterCtrl.selectedUser === modelData.username
                                 readonly property string colour: modelData.avatar && modelData.avatar.length > 0
                                     ? modelData.avatar : "blue"
 
-                                activeFocusOnTab: true
-
                                 FinnAvatar {
                                     id: face
-                                    width: 72
-                                    height: 72
+                                    width: 48
+                                    height: 48
                                     anchors.horizontalCenter: parent.horizontalCenter
                                     colorId: tile.colour
-                                    opacity: tile.current || tileMouse.containsMouse ? 1.0 : 0.82
+                                    opacity: tile.current || tileMouse.containsMouse ? 1.0 : 0.8
                                 }
 
-                                FinnSquircle {
+                                Rectangle {
                                     anchors.fill: face
                                     radius: width / 2
                                     color: "transparent"
-                                    borderColor: FinnTheme.accent
-                                    borderWidth: tile.current ? 2 : 1.5
-                                    specularRim: false
-                                    shadow: false
+                                    border.color: "#FFFFFF"
+                                    border.width: 2
                                     visible: tile.current || tile.activeFocus
                                 }
 
                                 Text {
                                     anchors.top: face.bottom
-                                    anchors.topMargin: 8
+                                    anchors.topMargin: 6
                                     width: parent.width
-                                    // With one account the full name already sits
-                                    // under the card; the small tile label would
-                                    // only repeat it and elide.
-                                    visible: GreeterCtrl.accounts.length > 1
-                                    text: root.displayNameFor(modelData.username)
-                                    color: tile.current ? FinnTheme.ink : FinnTheme.dim
+                                    text: root.shortNameFor(modelData.username)
+                                    color: tile.current ? "#FFFFFF" : Qt.rgba(1, 1, 1, 0.8)
                                     font.family: FinnTheme.fontFamily
                                     font.pixelSize: 10
                                     font.weight: Font.Normal
@@ -335,7 +458,6 @@ Window {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    Accessible.name: root.displayNameFor(modelData.username)
                                     onClicked: root.selectAccount(modelData.username)
                                 }
 
@@ -344,324 +466,493 @@ Window {
                             }
                         }
                     }
+                }
+
+                Text {
+                    visible: GreeterCtrl.accounts.length === 0
+                    width: parent.width
+                    text: qsTranslate("FinnOS", "No accounts can sign in on this machine.")
+                    color: "#FFFFFF"
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 15
+                    font.weight: Font.Normal
+                    wrapMode: Text.WordWrap
+                    horizontalAlignment: Text.AlignHCenter
+                }
+
+                Item {
+                    visible: GreeterCtrl.accounts.length > 0
+                    width: parent.width
+                    height: 96
+
+                    FinnAvatar {
+                        width: 96
+                        height: 96
+                        anchors.centerIn: parent
+                        colorId: root.avatarFor(GreeterCtrl.selectedUser)
+                    }
+                }
+
+                Column {
+                    visible: GreeterCtrl.accounts.length > 0
+                    width: parent.width
+                    spacing: 2
 
                     Text {
-                        visible: root.showingAccounts && GreeterCtrl.accounts.length > 0
                         width: parent.width
                         text: root.displayNameFor(GreeterCtrl.selectedUser)
-                        color: FinnTheme.ink
+                        color: "#FFFFFF"
                         font.family: FinnTheme.fontFamily
-                        font.pixelSize: 18
+                        font.pixelSize: 24
                         font.weight: Font.Medium
                         horizontalAlignment: Text.AlignHCenter
                         elide: Text.ElideRight
                     }
 
-                    Item {
-                        visible: root.showingAccounts && GreeterCtrl.accounts.length > 0
+                    Text {
                         width: parent.width
-                        height: 38
+                        text: root.handleFor(GreeterCtrl.selectedUser)
+                        color: Qt.rgba(1, 1, 1, 0.75)
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 14
+                        font.weight: Font.Normal
+                        horizontalAlignment: Text.AlignHCenter
+                        elide: Text.ElideRight
+                    }
+                }
 
-                        FinnSquircle {
-                            anchors.fill: parent
-                            radius: FinnTheme.radiusSm
-                            color: FinnTheme.surfaceInput
-                            borderColor: passInput.activeFocus ? FinnTheme.accent : FinnTheme.hairSoft
-                            borderWidth: passInput.activeFocus ? 1.5 : 0.5
-                            specularRim: false
-                        }
+                Item {
+                    id: passField
+                    visible: GreeterCtrl.accounts.length > 0
+                    width: root.fieldWidth
+                    height: 44
+                    anchors.horizontalCenter: parent.horizontalCenter
 
-                        MouseArea {
-                            anchors.fill: parent
-                            onClicked: passInput.forceActiveFocus()
-                        }
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: 8
+                        color: Qt.rgba(0, 0, 0, 0.35)
+                        border.color: passInput.activeFocus
+                            ? FinnTheme.accent : Qt.rgba(1, 1, 1, 0.35)
+                        border.width: passInput.activeFocus ? 2 : 1
+                    }
 
-                        TextInput {
-                            id: passInput
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.verticalCenter: parent.verticalCenter
-                            anchors.leftMargin: 12
-                            anchors.rightMargin: 12
-                            echoMode: TextInput.Password
-                            // A disabled field loses focus, and the caret never
-                            // comes back after the answer; read-only keeps the
-                            // keyboard here and the guards refuse the request.
-                            enabled: GreeterCtrl.selectedUser.length > 0
-                            readOnly: GreeterCtrl.busy
-                            color: FinnTheme.ink
-                            font.family: FinnTheme.fontFamily
-                            font.pixelSize: 14
-                            font.weight: Font.Normal
-                            selectByMouse: true
-                            clip: true
-                            Accessible.name: qsTranslate("FinnOS", "Password")
-                            onAccepted: root.submitPassword()
-                            Keys.onEscapePressed: root.clearCredential()
-
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: qsTranslate("FinnOS", "Password")
-                                color: FinnTheme.mute
-                                font: parent.font
-                                visible: parent.text.length === 0
-                            }
-                        }
+                    TextInput {
+                        id: passInput
+                        anchors.left: parent.left
+                        anchors.right: submitSlot.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: 16
+                        anchors.rightMargin: 4
+                        echoMode: TextInput.Password
+                        // A disabled field loses focus, and the caret never
+                        // comes back after the answer; read-only keeps the
+                        // keyboard here and the guards refuse the request.
+                        enabled: GreeterCtrl.selectedUser.length > 0 && root.stage !== "locked"
+                        readOnly: GreeterCtrl.busy
+                        color: "#FFFFFF"
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 15
+                        font.weight: Font.Normal
+                        selectByMouse: true
+                        clip: true
+                        Accessible.name: qsTranslate("FinnOS", "Password")
+                        onAccepted: root.submitPassword()
+                        Keys.onEscapePressed: root.clearCredential()
                     }
 
                     Text {
-                        visible: root.showingAccounts && root.errorLine.length > 0
-                        width: parent.width
-                        text: root.errorLine
-                        color: FinnTheme.danger
-                        font.family: FinnTheme.fontFamily
-                        font.pixelSize: 12
-                        font.weight: Font.Medium
-                        wrapMode: Text.WordWrap
-                        horizontalAlignment: Text.AlignHCenter
+                        anchors.left: parent.left
+                        anchors.right: submitSlot.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: 16
+                        anchors.rightMargin: 4
+                        text: qsTranslate("FinnOS", "Password")
+                        color: Qt.rgba(1, 1, 1, 0.75)
+                        font: passInput.font
+                        visible: passInput.text.length === 0
+                        elide: Text.ElideRight
                     }
 
-                    FinnButton {
-                        visible: root.showingAccounts && GreeterCtrl.accounts.length > 0
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        text: qsTranslate("FinnOS", "Sign in")
-                        variant: "primary"
-                        implicitHeight: 32
+                    Item {
+                        id: submitSlot
+                        width: 40
+                        height: 40
+                        anchors.right: parent.right
+                        anchors.rightMargin: 2
+                        anchors.verticalCenter: parent.verticalCenter
+                        activeFocusOnTab: true
                         enabled: !GreeterCtrl.busy && root.stage === "accounts"
                             && GreeterCtrl.selectedUser.length > 0
                             && passInput.text.length > 0
-                        Accessible.name: text
-                        onClicked: root.submitPassword()
-                    }
+                        opacity: enabled ? 1.0 : 0.45
+                        Accessible.role: Accessible.Button
+                        Accessible.name: qsTranslate("FinnOS", "Sign in")
 
-                    // ---- Changing: the service demands a new password ----
-                    Column {
-                        visible: root.stage === "changing"
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 6
+                            color: submitMouse.containsMouse || submitSlot.activeFocus
+                                ? Qt.rgba(1, 1, 1, 0.16) : "transparent"
+                        }
+
+                        FinnIcon {
+                            anchors.centerIn: parent
+                            name: "arrow-right"
+                            size: 18
+                            tint: "#FFFFFF"
+                        }
+
+                        MouseArea {
+                            id: submitMouse
+                            anchors.fill: parent
+                            enabled: submitSlot.enabled
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.submitPassword()
+                        }
+
+                        Keys.onReturnPressed: if (submitSlot.enabled) root.submitPassword()
+                        Keys.onSpacePressed: if (submitSlot.enabled) root.submitPassword()
+                    }
+                }
+
+                Text {
+                    visible: root.errorLine.length > 0
+                    width: parent.width
+                    text: root.errorLine
+                    color: "#FFB4B4"
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 13
+                    font.weight: Font.Medium
+                    wrapMode: Text.WordWrap
+                    horizontalAlignment: Text.AlignHCenter
+                }
+            }
+
+            // ---- Changing: the service demands a new password ----
+            Column {
+                id: changingBlock
+                visible: root.stage === "changing"
+                width: parent.width
+                spacing: 14
+
+                Item {
+                    width: parent.width
+                    height: 96
+
+                    FinnAvatar {
+                        width: 96
+                        height: 96
+                        anchors.centerIn: parent
+                        colorId: root.avatarFor(GreeterCtrl.selectedUser)
+                    }
+                }
+
+                Column {
+                    width: parent.width
+                    spacing: 2
+
+                    Text {
                         width: parent.width
-                        spacing: 12
-
-                        // The change belongs to one account, and the screen says
-                        // which: the same name line the sign-in card shows.
-                        Text {
-                            width: parent.width
-                            text: root.displayNameFor(GreeterCtrl.selectedUser)
-                            color: FinnTheme.ink
-                            font.family: FinnTheme.fontFamily
-                            font.pixelSize: 18
-                            font.weight: Font.Medium
-                            horizontalAlignment: Text.AlignHCenter
-                            elide: Text.ElideRight
-                        }
-
-                        Text {
-                            width: parent.width
-                            text: qsTranslate("FinnOS", "Your password has expired. Choose a new password.")
-                            color: FinnTheme.ink
-                            font.family: FinnTheme.fontFamily
-                            font.pixelSize: 16
-                            font.weight: Font.Normal
-                            wrapMode: Text.WordWrap
-                            horizontalAlignment: Text.AlignHCenter
-                        }
-
-                        Item {
-                            width: parent.width
-                            height: 38
-
-                            FinnSquircle {
-                                anchors.fill: parent
-                                radius: FinnTheme.radiusSm
-                                color: FinnTheme.surfaceInput
-                                borderColor: newInput.activeFocus ? FinnTheme.accent : FinnTheme.hairSoft
-                                borderWidth: newInput.activeFocus ? 1.5 : 0.5
-                                specularRim: false
-                            }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                onClicked: newInput.forceActiveFocus()
-                            }
-
-                            TextInput {
-                                id: newInput
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.verticalCenter: parent.verticalCenter
-                                anchors.leftMargin: 12
-                                anchors.rightMargin: 12
-                                echoMode: TextInput.Password
-                                enabled: GreeterCtrl.selectedUser.length > 0
-                                readOnly: GreeterCtrl.busy
-                                color: FinnTheme.ink
-                                font.family: FinnTheme.fontFamily
-                                font.pixelSize: 14
-                                font.weight: Font.Normal
-                                selectByMouse: true
-                                clip: true
-                                Accessible.name: qsTranslate("FinnOS", "New password")
-                                onAccepted: confirmInput.forceActiveFocus()
-                                onTextChanged: {
-                                    if (root.passwordsDiffer
-                                            && newInput.text === confirmInput.text)
-                                        root.passwordsDiffer = false
-                                }
-                                Keys.onEscapePressed: root.clearCredential()
-
-                                Text {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: qsTranslate("FinnOS", "New password")
-                                    color: FinnTheme.mute
-                                    font: parent.font
-                                    visible: parent.text.length === 0
-                                }
-                            }
-                        }
-
-                        Item {
-                            width: parent.width
-                            height: 38
-
-                            FinnSquircle {
-                                anchors.fill: parent
-                                radius: FinnTheme.radiusSm
-                                color: FinnTheme.surfaceInput
-                                borderColor: confirmInput.activeFocus ? FinnTheme.accent : FinnTheme.hairSoft
-                                borderWidth: confirmInput.activeFocus ? 1.5 : 0.5
-                                specularRim: false
-                            }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                onClicked: confirmInput.forceActiveFocus()
-                            }
-
-                            TextInput {
-                                id: confirmInput
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.verticalCenter: parent.verticalCenter
-                                anchors.leftMargin: 12
-                                anchors.rightMargin: 12
-                                echoMode: TextInput.Password
-                                enabled: GreeterCtrl.selectedUser.length > 0
-                                readOnly: GreeterCtrl.busy
-                                color: FinnTheme.ink
-                                font.family: FinnTheme.fontFamily
-                                font.pixelSize: 14
-                                font.weight: Font.Normal
-                                selectByMouse: true
-                                clip: true
-                                Accessible.name: qsTranslate("FinnOS", "Confirm new password")
-                                onAccepted: root.submitNewPassword()
-                                onTextChanged: {
-                                    if (root.passwordsDiffer
-                                            && newInput.text === confirmInput.text)
-                                        root.passwordsDiffer = false
-                                }
-                                Keys.onEscapePressed: root.clearCredential()
-
-                                Text {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: qsTranslate("FinnOS", "Confirm new password")
-                                    color: FinnTheme.mute
-                                    font: parent.font
-                                    visible: parent.text.length === 0
-                                }
-                            }
-                        }
-
-                        // The change can be refused with a lockout: show the
-                        // service's countdown here, not only on the sign-in card.
-                        Text {
-                            visible: GreeterCtrl.lockoutSeconds > 0
-                            width: parent.width
-                            text: qsTranslate("FinnOS", "Too many attempts. Try again in %1 s")
-                                .arg(GreeterCtrl.lockoutSeconds)
-                            color: FinnTheme.danger
-                            font.family: FinnTheme.fontFamily
-                            font.pixelSize: 12
-                            font.weight: Font.Medium
-                            wrapMode: Text.WordWrap
-                            horizontalAlignment: Text.AlignHCenter
-                        }
-
-                        Text {
-                            visible: root.passwordsDiffer || GreeterCtrl.error.length > 0
-                            width: parent.width
-                            text: root.passwordsDiffer
-                                ? qsTranslate("FinnOS", "Passwords do not match")
-                                : GreeterCtrl.error
-                            color: FinnTheme.danger
-                            font.family: FinnTheme.fontFamily
-                            font.pixelSize: 12
-                            font.weight: Font.Medium
-                            wrapMode: Text.WordWrap
-                            horizontalAlignment: Text.AlignHCenter
-                        }
-
-                        Row {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            spacing: 8
-
-                            FinnButton {
-                                text: qsTranslate("FinnOS", "Cancel")
-                                variant: "ghost"
-                                implicitHeight: 32
-                                enabled: !GreeterCtrl.busy
-                                Accessible.name: text
-                                onClicked: root.cancelPasswordChange()
-                            }
-
-                            FinnButton {
-                                text: qsTranslate("FinnOS", "Change password and sign in")
-                                variant: "primary"
-                                implicitHeight: 32
-                                enabled: !GreeterCtrl.busy
-                                    && GreeterCtrl.lockoutSeconds === 0
-                                    && GreeterCtrl.selectedUser.length > 0
-                                    && newInput.text.length > 0 && confirmInput.text.length > 0
-                                Accessible.name: text
-                                onClicked: root.submitNewPassword()
-                            }
-                        }
+                        text: root.displayNameFor(GreeterCtrl.selectedUser)
+                        color: "#FFFFFF"
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 24
+                        font.weight: Font.Medium
+                        horizontalAlignment: Text.AlignHCenter
+                        elide: Text.ElideRight
                     }
 
-                    // ---- Starting: the session is being started for this account ----
-                    Column {
-                        visible: root.stage === "starting"
+                    Text {
                         width: parent.width
-                        spacing: 12
-
-                        FinnAvatar {
-                            width: 72
-                            height: 72
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            colorId: root.avatarFor(GreeterCtrl.selectedUser)
-                        }
-
-                        Text {
-                            width: parent.width
-                            text: qsTranslate("FinnOS", "Starting your session…")
-                            color: FinnTheme.ink
-                            font.family: FinnTheme.fontFamily
-                            font.pixelSize: 16
-                            font.weight: Font.Normal
-                            wrapMode: Text.WordWrap
-                            horizontalAlignment: Text.AlignHCenter
-                        }
-
-                        Text {
-                            width: parent.width
-                            text: qsTranslate("FinnOS", "Signing in as %1")
-                                .arg(root.displayNameFor(GreeterCtrl.selectedUser))
-                            color: FinnTheme.mute
-                            font.family: FinnTheme.fontFamily
-                            font.pixelSize: 12
-                            font.weight: Font.Normal
-                            horizontalAlignment: Text.AlignHCenter
-                            elide: Text.ElideRight
-                        }
+                        text: root.handleFor(GreeterCtrl.selectedUser)
+                        color: Qt.rgba(1, 1, 1, 0.75)
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 14
+                        font.weight: Font.Normal
+                        horizontalAlignment: Text.AlignHCenter
+                        elide: Text.ElideRight
                     }
+                }
+
+                Text {
+                    width: parent.width
+                    text: qsTranslate("FinnOS", "Your password has expired. Choose a new password.")
+                    color: Qt.rgba(1, 1, 1, 0.88)
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 14
+                    font.weight: Font.Normal
+                    wrapMode: Text.WordWrap
+                    horizontalAlignment: Text.AlignHCenter
+                }
+
+                Item {
+                    id: newField
+                    width: root.fieldWidth
+                    height: 44
+                    anchors.horizontalCenter: parent.horizontalCenter
+
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: 8
+                        color: Qt.rgba(0, 0, 0, 0.35)
+                        border.color: newInput.activeFocus
+                            ? FinnTheme.accent : Qt.rgba(1, 1, 1, 0.35)
+                        border.width: newInput.activeFocus ? 2 : 1
+                    }
+
+                    TextInput {
+                        id: newInput
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: 16
+                        anchors.rightMargin: 16
+                        echoMode: TextInput.Password
+                        enabled: GreeterCtrl.selectedUser.length > 0 && root.stage !== "locked"
+                        readOnly: GreeterCtrl.busy
+                        color: "#FFFFFF"
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 15
+                        font.weight: Font.Normal
+                        selectByMouse: true
+                        clip: true
+                        Accessible.name: qsTranslate("FinnOS", "New password")
+                        onAccepted: confirmInput.forceActiveFocus()
+                        onTextChanged: {
+                            if (root.passwordsDiffer
+                                    && newInput.text === confirmInput.text)
+                                root.passwordsDiffer = false
+                        }
+                        Keys.onEscapePressed: root.clearCredential()
+                    }
+
+                    Text {
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: 16
+                        anchors.rightMargin: 16
+                        text: qsTranslate("FinnOS", "New password")
+                        color: Qt.rgba(1, 1, 1, 0.75)
+                        font: newInput.font
+                        visible: newInput.text.length === 0
+                        elide: Text.ElideRight
+                    }
+                }
+
+                Item {
+                    id: confirmField
+                    width: root.fieldWidth
+                    height: 44
+                    anchors.horizontalCenter: parent.horizontalCenter
+
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: 8
+                        color: Qt.rgba(0, 0, 0, 0.35)
+                        border.color: confirmInput.activeFocus
+                            ? FinnTheme.accent : Qt.rgba(1, 1, 1, 0.35)
+                        border.width: confirmInput.activeFocus ? 2 : 1
+                    }
+
+                    TextInput {
+                        id: confirmInput
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: 16
+                        anchors.rightMargin: 16
+                        echoMode: TextInput.Password
+                        enabled: GreeterCtrl.selectedUser.length > 0 && root.stage !== "locked"
+                        readOnly: GreeterCtrl.busy
+                        color: "#FFFFFF"
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 15
+                        font.weight: Font.Normal
+                        selectByMouse: true
+                        clip: true
+                        Accessible.name: qsTranslate("FinnOS", "Confirm new password")
+                        onAccepted: root.submitNewPassword()
+                        onTextChanged: {
+                            if (root.passwordsDiffer
+                                    && newInput.text === confirmInput.text)
+                                root.passwordsDiffer = false
+                        }
+                        Keys.onEscapePressed: root.clearCredential()
+                    }
+
+                    Text {
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: 16
+                        anchors.rightMargin: 16
+                        text: qsTranslate("FinnOS", "Confirm new password")
+                        color: Qt.rgba(1, 1, 1, 0.75)
+                        font: confirmInput.font
+                        visible: confirmInput.text.length === 0
+                        elide: Text.ElideRight
+                    }
+                }
+
+                // The change can be refused with a lockout: show the service's
+                // countdown here, not only on the sign-in form.
+                Text {
+                    visible: GreeterCtrl.lockoutSeconds > 0
+                    width: parent.width
+                    text: qsTranslate("FinnOS", "Too many attempts. Try again in %1 s")
+                        .arg(GreeterCtrl.lockoutSeconds)
+                    color: "#FFB4B4"
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 13
+                    font.weight: Font.Medium
+                    wrapMode: Text.WordWrap
+                    horizontalAlignment: Text.AlignHCenter
+                }
+
+                Text {
+                    visible: root.passwordsDiffer || GreeterCtrl.error.length > 0
+                    width: parent.width
+                    text: root.passwordsDiffer
+                        ? qsTranslate("FinnOS", "Passwords do not match")
+                        : GreeterCtrl.error
+                    color: "#FFB4B4"
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 13
+                    font.weight: Font.Medium
+                    wrapMode: Text.WordWrap
+                    horizontalAlignment: Text.AlignHCenter
+                }
+
+                Row {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    spacing: 10
+
+                    Item {
+                        id: cancelButton
+                        width: 88
+                        height: 34
+                        activeFocusOnTab: true
+                        enabled: !GreeterCtrl.busy
+                        opacity: enabled ? 1.0 : 0.45
+                        Accessible.role: Accessible.Button
+                        Accessible.name: qsTranslate("FinnOS", "Cancel")
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 8
+                            color: cancelMouse.containsMouse || cancelButton.activeFocus
+                                ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.06)
+                            border.color: Qt.rgba(1, 1, 1, 0.28)
+                            border.width: 1
+                        }
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: qsTranslate("FinnOS", "Cancel")
+                            color: "#FFFFFF"
+                            font.family: FinnTheme.fontFamily
+                            font.pixelSize: 13
+                            font.weight: Font.Medium
+                        }
+
+                        MouseArea {
+                            id: cancelMouse
+                            anchors.fill: parent
+                            enabled: cancelButton.enabled
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.cancelPasswordChange()
+                        }
+
+                        Keys.onReturnPressed: if (cancelButton.enabled) root.cancelPasswordChange()
+                        Keys.onSpacePressed: if (cancelButton.enabled) root.cancelPasswordChange()
+                    }
+
+                    Item {
+                        id: saveButton
+                        width: 88
+                        height: 34
+                        activeFocusOnTab: true
+                        enabled: !GreeterCtrl.busy
+                            && GreeterCtrl.lockoutSeconds === 0
+                            && GreeterCtrl.selectedUser.length > 0
+                            && newInput.text.length > 0 && confirmInput.text.length > 0
+                        opacity: enabled ? 1.0 : 0.45
+                        Accessible.role: Accessible.Button
+                        Accessible.name: qsTranslate("FinnOS", "Save")
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 8
+                            color: saveButton.enabled ? Qt.rgba(1, 1, 1, 0.92) : Qt.rgba(1, 1, 1, 0.2)
+                        }
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: qsTranslate("FinnOS", "Save")
+                            color: saveButton.enabled ? "#14161A" : "#FFFFFF"
+                            font.family: FinnTheme.fontFamily
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                        }
+
+                        MouseArea {
+                            id: saveMouse
+                            anchors.fill: parent
+                            enabled: saveButton.enabled
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.submitNewPassword()
+                        }
+
+                        Keys.onReturnPressed: if (saveButton.enabled) root.submitNewPassword()
+                        Keys.onSpacePressed: if (saveButton.enabled) root.submitNewPassword()
+                    }
+                }
+            }
+
+            // ---- Starting: the session is being started for this account ----
+            Column {
+                id: startingBlock
+                visible: root.stage === "starting"
+                width: parent.width
+                spacing: 16
+
+                Item {
+                    width: parent.width
+                    height: 96
+
+                    FinnAvatar {
+                        width: 96
+                        height: 96
+                        anchors.centerIn: parent
+                        colorId: root.avatarFor(GreeterCtrl.selectedUser)
+                    }
+                }
+
+                Text {
+                    width: parent.width
+                    text: qsTranslate("FinnOS", "Starting…")
+                    color: "#FFFFFF"
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 16
+                    font.weight: Font.Normal
+                    wrapMode: Text.WordWrap
+                    horizontalAlignment: Text.AlignHCenter
+                }
+
+                Text {
+                    width: parent.width
+                    text: root.displayNameFor(GreeterCtrl.selectedUser)
+                    color: Qt.rgba(1, 1, 1, 0.75)
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 14
+                    font.weight: Font.Normal
+                    horizontalAlignment: Text.AlignHCenter
+                    elide: Text.ElideRight
                 }
             }
         }
@@ -671,37 +962,163 @@ Window {
         // reachable in the middle of a request or a session start — a power
         // action there would race the request the service is answering.
         Row {
-            anchors.right: parent.right
+            id: powerRow
+            anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
-            anchors.margins: 24
-            spacing: 4
+            anchors.bottomMargin: 28
+            spacing: 20
 
-            FinnIconButton {
-                iconName: "restart"
-                buttonSize: 40
-                iconSize: 18
+            Item {
+                id: powerOffAction
+                width: 78
+                height: 58
+                activeFocusOnTab: true
                 enabled: root.powerEnabled
+                opacity: enabled ? 1.0 : 0.4
+                Accessible.role: Accessible.Button
+                Accessible.name: qsTranslate("FinnOS", "Power off")
+
+                Rectangle {
+                    id: powerOffBg
+                    width: 40
+                    height: 40
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    radius: 8
+                    color: powerOffMouse.containsMouse || powerOffAction.activeFocus
+                        ? Qt.rgba(1, 1, 1, 0.14) : "transparent"
+                }
+
+                FinnIcon {
+                    anchors.centerIn: powerOffBg
+                    name: "power"
+                    size: 18
+                    tint: "#FFFFFF"
+                }
+
+                Text {
+                    anchors.top: powerOffBg.bottom
+                    anchors.topMargin: 2
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: qsTranslate("FinnOS", "Power off")
+                    color: Qt.rgba(1, 1, 1, 0.88)
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 12
+                    font.weight: Font.Normal
+                }
+
+                MouseArea {
+                    id: powerOffMouse
+                    anchors.fill: parent
+                    enabled: powerOffAction.enabled
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: GreeterCtrl.power("poweroff")
+                }
+
+                Keys.onReturnPressed: if (powerOffAction.enabled) GreeterCtrl.power("poweroff")
+                Keys.onSpacePressed: if (powerOffAction.enabled) GreeterCtrl.power("poweroff")
+            }
+
+            Item {
+                id: restartAction
+                width: 78
+                height: 58
+                activeFocusOnTab: true
+                enabled: root.powerEnabled
+                opacity: enabled ? 1.0 : 0.4
+                Accessible.role: Accessible.Button
                 Accessible.name: qsTranslate("FinnOS", "Restart")
-                onClicked: GreeterCtrl.power("reboot")
+
+                Rectangle {
+                    id: restartBg
+                    width: 40
+                    height: 40
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    radius: 8
+                    color: restartMouse.containsMouse || restartAction.activeFocus
+                        ? Qt.rgba(1, 1, 1, 0.14) : "transparent"
+                }
+
+                FinnIcon {
+                    anchors.centerIn: restartBg
+                    name: "restart"
+                    size: 18
+                    tint: "#FFFFFF"
+                }
+
+                Text {
+                    anchors.top: restartBg.bottom
+                    anchors.topMargin: 2
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: qsTranslate("FinnOS", "Restart")
+                    color: Qt.rgba(1, 1, 1, 0.88)
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 12
+                    font.weight: Font.Normal
+                }
+
+                MouseArea {
+                    id: restartMouse
+                    anchors.fill: parent
+                    enabled: restartAction.enabled
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: GreeterCtrl.power("reboot")
+                }
+
+                Keys.onReturnPressed: if (restartAction.enabled) GreeterCtrl.power("reboot")
+                Keys.onSpacePressed: if (restartAction.enabled) GreeterCtrl.power("reboot")
             }
 
-            FinnIconButton {
-                iconName: "moon"
-                buttonSize: 40
-                iconSize: 18
+            Item {
+                id: suspendAction
+                width: 78
+                height: 58
+                activeFocusOnTab: true
                 enabled: root.powerEnabled
+                opacity: enabled ? 1.0 : 0.4
+                Accessible.role: Accessible.Button
                 Accessible.name: qsTranslate("FinnOS", "Suspend")
-                onClicked: GreeterCtrl.power("suspend")
-            }
 
-            FinnIconButton {
-                iconName: "power"
-                buttonSize: 40
-                iconSize: 18
-                dangerHover: true
-                enabled: root.powerEnabled
-                Accessible.name: qsTranslate("FinnOS", "Shut Down")
-                onClicked: GreeterCtrl.power("poweroff")
+                Rectangle {
+                    id: suspendBg
+                    width: 40
+                    height: 40
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    radius: 8
+                    color: suspendMouse.containsMouse || suspendAction.activeFocus
+                        ? Qt.rgba(1, 1, 1, 0.14) : "transparent"
+                }
+
+                FinnIcon {
+                    anchors.centerIn: suspendBg
+                    name: "moon"
+                    size: 18
+                    tint: "#FFFFFF"
+                }
+
+                Text {
+                    anchors.top: suspendBg.bottom
+                    anchors.topMargin: 2
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: qsTranslate("FinnOS", "Suspend")
+                    color: Qt.rgba(1, 1, 1, 0.88)
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 12
+                    font.weight: Font.Normal
+                }
+
+                MouseArea {
+                    id: suspendMouse
+                    anchors.fill: parent
+                    enabled: suspendAction.enabled
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: GreeterCtrl.power("suspend")
+                }
+
+                Keys.onReturnPressed: if (suspendAction.enabled) GreeterCtrl.power("suspend")
+                Keys.onSpacePressed: if (suspendAction.enabled) GreeterCtrl.power("suspend")
             }
         }
     }
