@@ -379,52 +379,6 @@ std::string local_time_string(const char* fmt) {
     return n ? std::string(buf, n) : std::string{};
 }
 
-// The stock NSDateFormatter formats in UTC. A menu-bar clock must show the
-// user's local time, so translate the documented Foundation token subset and
-// render with localtime_r. Unknown tokens are left literal rather than faked.
-std::string date_format_to_strftime(std::string_view fmt) {
-    struct Token { const char* from; const char* to; };
-    static const Token kTokens[] = {
-        {"yyyy", "%Y"}, {"yy", "%y"}, {"MMMM", "%B"}, {"MMM", "%b"},
-        {"MM", "%m"}, {"dd", "%d"}, {"HH", "%H"}, {"hh", "%I"},
-        {"mm", "%M"}, {"ss", "%S"}, {"EEEE", "%A"}, {"EEE", "%a"},
-        {"a", "%p"}, {"M", "%m"}, {"d", "%d"}, {"H", "%H"},
-        {"h", "%I"}, {"m", "%M"}, {"s", "%S"},
-    };
-    std::string out;
-    for (std::size_t i = 0; i < fmt.size();) {
-        bool matched = false;
-        for (const Token& t : kTokens) {
-            const std::size_t n = std::strlen(t.from);
-            if (fmt.compare(i, n, t.from) == 0) {
-                out += t.to;
-                i += n;
-                matched = true;
-                break;
-            }
-        }
-        if (!matched) {
-            if (fmt[i] == '%') out += '%';  // strftime escape
-            out += fmt[i++];
-        }
-    }
-    return out;
-}
-
-ObjcId dateformatter_stringFromDate(ObjcId self, ObjcSel, ObjcId date) {
-    ObjcId fmt_obj = objc_send_name<ObjcId>(self, "dateFormat");
-    const std::string pattern = date_format_to_strftime(nsstring_to_utf8(fmt_obj));
-    double seconds = std::time(nullptr);
-    if (date) seconds = objc_send_name<double>(date, "timeIntervalSince1970");
-    std::time_t ticks = static_cast<std::time_t>(seconds);
-    struct tm local{};
-    if (!::localtime_r(&ticks, &local)) return nullptr;
-    char buf[256] = {};
-    const std::size_t n = std::strftime(buf, sizeof(buf), pattern.c_str(), &local);
-    return nsstring_from_utf8(std::string(buf, n));
-}
-
-
 // --- NSWorkspace -----------------------------------------------------------
 
 ObjcId workspace_shared(ObjcId, ObjcSel) {
@@ -506,10 +460,6 @@ void register_workspace_shims(std::unordered_map<std::string, void*>* symbols) {
     register_block_classes();
     register_status_item_classes();
     register_workspace_class();
-    // Do not override NSDateFormatter's existing stringFromDate: here: the
-    // stock implementation is UTC and is used by Foundation callers. The
-    // menu-bar strip below paints real local time directly via the Qt clock.
-
     if (!symbols) return;
 
     // The three block class symbols must be real classes. This is the fix for
@@ -573,7 +523,7 @@ bool workspace_shims_self_test() {
         ObjcClass* date_cls = finn_objc_getClass("NSDate");
         ObjcId date = date_cls ? objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(date_cls), "date")
                                : nullptr;
-        ObjcId text = dateformatter_stringFromDate(formatter, nullptr, date);
+        ObjcId text = objc_send_name<ObjcId>(formatter, "stringFromDate:", date);
         const std::string rendered = nsstring_to_utf8(text);
         ok = ok && rendered.size() == 10 && rendered[4] == '-' && rendered[7] == '-';
         finn_objc_release(formatter);

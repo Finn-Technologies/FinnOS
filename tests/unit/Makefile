@@ -17,6 +17,7 @@ REGISTRY_SRCS = ../../src/session/app_registry.cpp \
                 ../../src/compat/msi_installer.cpp \
                 ../../src/compat/windows_registry.cpp \
                 ../../src/system/sys_files.cpp
+include $(dir $(lastword $(MAKEFILE_LIST)))../../src/darwin/icu.mk
 DARWIN_SRCS   = ../../src/darwin/plist.cpp \
                 ../../src/darwin/framework_coverage.cpp \
                 ../../src/darwin/icns.cpp \
@@ -188,11 +189,11 @@ test_darwin_msgsend.o: ../../src/darwin/objc_msgsend.S
 	$(CC) -c -o $@ $<
 
 test_darwin: test_darwin.cpp ../../src/darwin/asset_catalog.hpp ../../src/darwin/lzfse.hpp \
-             ../../src/darwin/appkit_layout.hpp ../../src/darwin/appkit_path.hpp \
+             ../../src/darwin/appkit_layout.hpp ../../src/darwin/appkit_path.hpp ../../src/darwin/appkit_toolbar.hpp \
              ../../src/darwin/appkit_bridge.hpp ../../src/darwin/carbon_compat.hpp \
              $(DARWIN_SRCS) test_darwin_msgsend.o
-	$(CXX) $(CXXFLAGS) $(SAN) -I../../src -o $@ test_darwin.cpp \
-		$(DARWIN_SRCS) test_darwin_msgsend.o -lz -lpthread -ldl
+	$(CXX) $(CXXFLAGS) $(SAN) -I../../src $(DARWIN_ICU_FLAGS) -o $@ test_darwin.cpp \
+		$(DARWIN_SRCS) test_darwin_msgsend.o -lz -lpthread -ldl $(DARWIN_ICU_LIBS)
 
 test_ohos: test_ohos.cpp $(OHOS_SRCS)
 	$(MAKE) -C ../../src/ohos

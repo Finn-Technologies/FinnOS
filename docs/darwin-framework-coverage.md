@@ -48,13 +48,15 @@ these framework surfaces are real:
     `appendAttributedString:`. Attribute dictionaries are stored per UTF-16
     code unit. String lengths, search results, substrings and attributed
     edits use those same offsets. Effective ranges follow adjacent runs.
-  - `NSDateFormatter`: `dateFormat` / `setDateFormat:`, `stringFromDate:` and
-    `dateFromString:` using a documented `strftime`/`strptime` token subset
-    (`yyyy`, `yy`, `MMMM`, `MMM`, `MM`, `dd`, `HH`, `hh`, `mm`, `ss`, `EEEE`,
-    `EEE`, `a`, plus non-padded single-letter forms). Formatting and parsing
-    use the desktop's local time zone. Month and weekday symbol arrays use the process locale's
-    full and abbreviated forms. Very short symbols use the first character
-    of the abbreviated form.
+  - `NSDateFormatter` uses the system ICU library when available. Its
+    explicit patterns, parsing, month names, weekday names and
+    `dateFormatFromTemplate:options:locale:` (options zero) follow the
+    selected locale. `NSLocale` accepts a locale identifier and exposes
+    the language and country codes. The runtime uses the desktop time
+    zone. Builds without ICU keep the local `strftime` and `strptime`
+    subset for explicit dates (`yyyy`, `yy`, `MMMM`, `MMM`, `MM`, `dd`,
+    `HH`, `hh`, `mm`, `ss`, `EEEE`, `EEE`, `a` and single-letter forms)
+    and use the process locale for symbol arrays.
   - `NSCalendar` / `NSDateComponents`: `currentCalendar`,
     `calendarWithIdentifier:` (Gregorian only), `calendarIdentifier`,
     `component:fromDate:`, `components:fromDate:`, `dateFromComponents:`,
@@ -452,8 +454,8 @@ Other deliberate limits of the implemented subset:
   surrogate pair uses U+FFFD for the isolated half. A whole pair stays
   intact and counts as two units in `NSString.length` and `CFStringGetLength`.
 - Date formatting supports the system time zone and the Gregorian calendar.
-  Per-formatter time zones, locale overrides and custom calendars remain
-  unsupported. Unsupported tokens pass through literally.
+  Per-formatter time zones and custom calendar objects remain unsupported.
+  Without ICU, date templates and locale overrides are unavailable.
 - Block-based notification observers (`addObserverForName:object:queue:usingBlock:`)
   are not implemented. Use the target/selector API.
 - `NSDateFormatter` does not implement style-based presets (`dateStyle`,

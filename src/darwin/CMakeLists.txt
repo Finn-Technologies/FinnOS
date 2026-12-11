@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.22)
 
 enable_language(ASM)
 find_package(ZLIB REQUIRED)
+find_package(ICU COMPONENTS i18n uc QUIET)
 find_package(Qt6 COMPONENTS Widgets QUIET)
 
 add_executable(finn-darwin
@@ -46,6 +47,13 @@ target_link_libraries(finn-darwin PRIVATE
     ZLIB::ZLIB
     ${CMAKE_DL_LIBS}
 )
+
+if(ICU_FOUND)
+    set_property(SOURCE foundation.cpp APPEND PROPERTY COMPILE_DEFINITIONS FINN_DARWIN_ICU=1)
+    target_link_libraries(finn-darwin PRIVATE ICU::i18n ICU::uc)
+else()
+    message(STATUS "finn-darwin: ICU unavailable, date templates disabled")
+endif()
 
 if(Qt6Widgets_FOUND)
     target_compile_definitions(finn-darwin PRIVATE FINN_DARWIN_QT6)

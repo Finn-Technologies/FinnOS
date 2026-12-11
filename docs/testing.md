@@ -133,7 +133,9 @@ Login and logout need the VM and a real PAM stack:
   Check the selected toolbar item, the window size and the visible panel.
 - In Appearance, select each menu icon and compare it with the menu
   bar. The grid and face should disable the month and weekday options.
-  Restore the filled date icon after testing.
+  Select the filled date and enable month and weekday. Verify the date
+  order and day name against the local calendar, then relaunch and check
+  that the same settings persist. Restore the day-only icon after testing.
 - In Settings, change the hourly checkbox and window position in the
   isolated home. Quit and relaunch, verify both values, then restore
   them. Confirm that the automatic update checkbox stays disabled when

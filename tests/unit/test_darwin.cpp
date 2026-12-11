@@ -2188,6 +2188,17 @@ bool test_ns_date_formatter_and_calendar() {
     ObjcId fmt = objc_send_name<ObjcId>(objc_send_name<ObjcId>(
         reinterpret_cast<ObjcId>(finn_objc_getClass("NSDateFormatter")), "alloc"), "init");
     CHECK(fmt != nullptr);
+    auto locale = [](const char* name) {
+        return objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(finn_objc_getClass("NSLocale")),
+            "localeWithLocaleIdentifier:", nsstring_from_utf8(name));
+    };
+    auto us = locale("en_US@calendar=gregorian");
+    CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(us, "languageCode")) == "en");
+    CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(us, "countryCode")) == "US");
+#ifdef FINN_DARWIN_ICU
+    objc_send_name<void>(fmt, "setLocale:", us);
+    CHECK(objc_send_name<ObjcId>(fmt, "locale") == us);
+#endif
     auto months = objc_send_name<ObjcId>(fmt, "shortMonthSymbols");
     auto weekdays = objc_send_name<ObjcId>(fmt, "veryShortWeekdaySymbols");
     CHECK(objc_send_name<std::size_t>(months, "count") == 12);
@@ -2206,6 +2217,25 @@ bool test_ns_date_formatter_and_calendar() {
           "2024-03-05 07:08:09");
     CHECK(objc_send_name<ObjcId>(fmt, "dateFromString:", nsstring_from_utf8("garbage")) == nullptr);
     CHECK(objc_send_name<ObjcId>(fmt, "stringFromDate:", nullptr) == nullptr);
+#ifdef FINN_DARWIN_ICU
+    auto pattern = [&](const char* skeleton, ObjcId language) {
+        return objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(finn_objc_getClass("NSDateFormatter")),
+            "dateFormatFromTemplate:options:locale:", nsstring_from_utf8(skeleton), std::uintptr_t{0}, language);
+    };
+    auto test_template = [&](ObjcId loc) {
+        objc_send_name<void>(fmt, "setLocale:", loc);
+        objc_send_name<void>(fmt, "setDateFormat:", pattern("dMMMEEE", loc));
+        return nsstring_to_utf8(objc_send_name<ObjcId>(fmt, "stringFromDate:", date));
+    };
+    CHECK(test_template(us) == "Tue, Mar 5");
+    CHECK(test_template(locale("tr_TR")) == "5 Mar Sal");
+    CHECK(test_template(locale("ja_JP")) == "3月5日(火)");
+    CHECK(nsstring_to_utf8(pattern("j", locale("de_DE"))).find("HH") != std::string::npos);
+    CHECK(!pattern("", us));
+    objc_send_name<void>(fmt, "setLocale:", us);
+    objc_send_name<void>(fmt, "setDateFormat:", nsstring_from_utf8("yyyy-MM-dd HH:mm:ss"));
+    CHECK(!objc_send_name<ObjcId>(fmt, "dateFromString:", nsstring_from_utf8("2023-02-29 12:34:56")));
+#endif
 
     ObjcId cal = objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(finn_objc_getClass("NSCalendar")),
                                         "currentCalendar");

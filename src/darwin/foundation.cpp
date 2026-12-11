@@ -20,10 +20,18 @@
 #include <fstream>
 #include <limits>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <sstream>
 #include <thread>
 #include <vector>
+
+#ifdef FINN_DARWIN_ICU
+#include <unicode/dtfmtsym.h>
+#include <unicode/dtptngen.h>
+#include <unicode/smpdtfmt.h>
+#include <unicode/timezone.h>
+#endif
 
 extern "C" char** environ;
 
@@ -107,6 +115,7 @@ struct NSDateFormatterObj {
     ObjcObject base;
     std::string* format;
     ObjcId calendar;
+    ObjcId locale;
     std::int64_t formatting_context;
 };
 
@@ -229,6 +238,7 @@ ObjcClass* g_cls_nsdate = nullptr;
 ObjcClass* g_cls_nsattributedstring = nullptr;
 ObjcClass* g_cls_nsmutableattributedstring = nullptr;
 ObjcClass* g_cls_nsdateformatter = nullptr;
+ObjcClass* g_cls_nslocale = nullptr;
 ObjcClass* g_cls_nscalendar = nullptr;
 ObjcClass* g_cls_nsdatecomponents = nullptr;
 ObjcClass* g_cls_nserror = nullptr;
@@ -2632,9 +2642,65 @@ static void attributed_append(ObjcId self, ObjcSel, ObjcId other) {
 }
 
 // --- NSDateFormatter / NSCalendar / NSDateComponents ---
-// The formatter supports the common strftime-compatible date-format tokens
-// below and uses the local time zone. Unsupported tokens pass through literally;
-// named time zones and locale-sensitive ordering are not implemented.
+#ifdef FINN_DARWIN_ICU
+static ObjcId nslocale_current(ObjcId, ObjcSel);
+
+static ObjcId dateformatter_locale(ObjcId self, ObjcSel) {
+    const auto locale = reinterpret_cast<NSDateFormatterObj*>(self)->locale;
+    return locale ? locale : nslocale_current(nullptr, nullptr);
+}
+
+static void dateformatter_set_locale(ObjcId self, ObjcSel, ObjcId locale) {
+    if (locale && !finn_objc_isKindOfClass(locale, g_cls_nslocale)) return;
+    auto* f = reinterpret_cast<NSDateFormatterObj*>(self);
+    auto old = f->locale;
+    f->locale = finn_objc_retain(locale);
+    finn_objc_release(old);
+}
+
+static icu::Locale formatter_locale(ObjcId locale) {
+    if (!locale) locale = nslocale_current(nullptr, nullptr);
+    const auto* obj = reinterpret_cast<const NSLocaleObj*>(locale);
+    if (!obj || !obj->identifier || obj->identifier->empty()) return icu::Locale::getDefault();
+    return icu::Locale::createCanonical(obj->identifier->c_str());
+}
+
+static ObjcId formatted_string(const icu::UnicodeString& value) {
+    std::string text;
+    value.toUTF8String(text);
+    return make_nsstring(text);
+}
+
+static ObjcId dateformatter_pattern(ObjcId, ObjcSel, ObjcId source, std::uintptr_t options, ObjcId locale) {
+    auto spec = nsstring_to_utf8(source);
+    if (spec.empty() || spec.size() > 1024 || options ||
+        (locale && !finn_objc_isKindOfClass(locale, g_cls_nslocale))) return nullptr;
+    UErrorCode status = U_ZERO_ERROR;
+    std::unique_ptr<icu::DateTimePatternGenerator> generator(
+        icu::DateTimePatternGenerator::createInstance(formatter_locale(locale), status));
+    if (U_FAILURE(status) || !generator) return nullptr;
+    auto pattern = generator->getBestPattern(icu::UnicodeString::fromUTF8(spec), status);
+    return U_SUCCESS(status) && !pattern.isEmpty() ? formatted_string(pattern) : nullptr;
+}
+
+static std::unique_ptr<icu::SimpleDateFormat> local_formatter(ObjcId self) {
+    auto* f = reinterpret_cast<NSDateFormatterObj*>(self);
+    if (!f->format || f->format->empty() || f->format->size() > 4096) return {};
+    UErrorCode status = U_ZERO_ERROR;
+    auto formatter = std::make_unique<icu::SimpleDateFormat>(
+        icu::UnicodeString::fromUTF8(*f->format), formatter_locale(f->locale), status);
+    if (U_FAILURE(status)) return {};
+    // ICU caches the default timezone. A process can change TZ after startup.
+    if (const char* zone = std::getenv("TZ"); zone && *zone) {
+        auto* tz = icu::TimeZone::createTimeZone(icu::UnicodeString::fromUTF8(zone));
+        if (tz && *tz != icu::TimeZone::getUnknown()) formatter->adoptTimeZone(tz);
+        else delete tz;
+    }
+    formatter->setLenient(false);
+    return formatter;
+}
+#else
+// A headless build without ICU keeps the original explicit local-time subset.
 static std::string date_format_to_strftime(std::string_view fmt) {
     static const struct {
         const char* token;
@@ -2661,6 +2727,8 @@ static std::string date_format_to_strftime(std::string_view fmt) {
     }
     return out;
 }
+
+#endif
 
 static ObjcId dateformatter_init(ObjcId self, ObjcSel) {
     auto* f = reinterpret_cast<NSDateFormatterObj*>(self);
@@ -2704,9 +2772,30 @@ static std::int64_t dateformatter_formatting_context(ObjcId self, ObjcSel) {
     return reinterpret_cast<NSDateFormatterObj*>(self)->formatting_context;
 }
 
-static ObjcId dateformatter_symbols(ObjcId, ObjcSel sel) {
+static ObjcId dateformatter_symbols(ObjcId self, ObjcSel sel) {
     const std::string_view name = finn_sel_getName(sel);
     const bool months = name.find("Month") != std::string_view::npos || name == "monthSymbols";
+#ifdef FINN_DARWIN_ICU
+    using Symbols = icu::DateFormatSymbols;
+    UErrorCode status = U_ZERO_ERROR;
+    Symbols data(formatter_locale(dateformatter_locale(self, nullptr)), status);
+    if (U_FAILURE(status)) return nullptr;
+    const auto width = name.starts_with("veryShort") ? Symbols::NARROW :
+                       name.starts_with("short") ? Symbols::ABBREVIATED : Symbols::WIDE;
+    const auto context = name.starts_with("standalone") ? Symbols::STANDALONE : Symbols::FORMAT;
+    int32_t count = 0;
+    auto entries = months ? data.getMonths(count, context, width) : data.getWeekdays(count, context, width);
+    // ICU weekdays start with an unused slot, followed by Sunday.
+    if (!entries || count < (months ? 12 : 8)) return nullptr;
+    auto array = make_nsarray(false);
+    for (int i = months ? 0 : 1; i < (months ? 12 : 8); ++i) {
+        auto text = formatted_string(entries[i]);
+        nsarray_addObject(array, nullptr, text);
+        finn_objc_release(text);
+    }
+    return finn_objc_autorelease(array);
+#else
+    (void)self;
     const bool abbreviated = name.starts_with("short") || name.starts_with("veryShort");
     const char* spec = months ? (abbreviated ? "%b" : "%B") : (abbreviated ? "%a" : "%A");
     ObjcId symbols = make_nsarray(false);
@@ -2724,10 +2813,19 @@ static ObjcId dateformatter_symbols(ObjcId, ObjcSel sel) {
         finn_objc_release(symbol);
     }
     return finn_objc_autorelease(symbols);
+#endif
 }
 
 static ObjcId dateformatter_string_from_date(ObjcId self, ObjcSel, ObjcId date) {
     if (!date || date->isa != g_cls_nsdate) return nullptr;
+#ifdef FINN_DARWIN_ICU
+    auto formatter = local_formatter(self);
+    const double millis = reinterpret_cast<NSDateObj*>(date)->since_1970 * 1000.;
+    if (!formatter || !std::isfinite(millis)) return nullptr;
+    icu::UnicodeString text;
+    formatter->format(millis, text);
+    return formatted_string(text);
+#else
     const auto* f = reinterpret_cast<const NSDateFormatterObj*>(self);
     const auto t = static_cast<std::time_t>(
         reinterpret_cast<const NSDateObj*>(date)->since_1970);
@@ -2737,10 +2835,20 @@ static ObjcId dateformatter_string_from_date(ObjcId self, ObjcSel, ObjcId date) 
     char buf[512] = {};
     const std::size_t written = ::strftime(buf, sizeof(buf), spec.c_str(), &local);
     return written ? make_nsstring(buf) : nullptr;
+#endif
 }
 
 static ObjcId dateformatter_date_from_string(ObjcId self, ObjcSel, ObjcId str) {
     if (!str || !is_nsstring_obj(str)) return nullptr;
+#ifdef FINN_DARWIN_ICU
+    auto formatter = local_formatter(self);
+    if (!formatter) return nullptr;
+    auto text = icu::UnicodeString::fromUTF8(nsstring_to_utf8(str));
+    icu::ParsePosition position(0);
+    const double millis = formatter->parse(text, position);
+    if (!position.getIndex() || position.getIndex() != text.length()) return nullptr;
+    const double seconds = millis / 1000.;
+#else
     const auto* f = reinterpret_cast<const NSDateFormatterObj*>(self);
     const std::string spec = date_format_to_strftime(f->format ? *f->format : std::string{});
     struct tm tm_val{};
@@ -2749,10 +2857,11 @@ static ObjcId dateformatter_date_from_string(ObjcId self, ObjcSel, ObjcId str) {
     const std::string input = nsstring_to_utf8(str);
     if (!::strptime(input.c_str(), spec.c_str(), &tm_val)) return nullptr;
     tm_val.tm_isdst = -1;
-    const std::time_t t = std::mktime(&tm_val);
+    const double seconds = static_cast<double>(std::mktime(&tm_val));
+#endif
     auto* d = reinterpret_cast<NSDateObj*>(
         finn_objc_alloc_object(g_cls_nsdate, sizeof(NSDateObj)));
-    d->since_1970 = static_cast<double>(t);
+    d->since_1970 = seconds;
     return reinterpret_cast<ObjcId>(d);
 }
 
@@ -3016,7 +3125,6 @@ static ObjcId calendar_next_date_after(ObjcId self, ObjcSel, ObjcId date, ObjcId
 }
 
 // --- NSLocale / NSMutableIndexSet (bounded real subsets) ---
-ObjcClass* g_cls_nslocale = nullptr;
 ObjcClass* g_cls_nsmutableindexset = nullptr;
 
 static ObjcId nslocale_current(ObjcId, ObjcSel) {
@@ -3053,6 +3161,23 @@ static ObjcId nslocale_init_with_identifier(ObjcId self, ObjcSel, ObjcId ident) 
 static ObjcId nslocale_identifier(ObjcId self, ObjcSel) {
     const auto* obj = reinterpret_cast<const NSLocaleObj*>(self);
     return make_nsstring(obj->identifier ? *obj->identifier : std::string{"en_US"});
+}
+
+static ObjcId nslocale_with_identifier(ObjcId, ObjcSel, ObjcId ident) {
+    if (!is_nsstring_obj(ident)) return nullptr;
+    return nslocale_init_with_identifier(finn_objc_alloc_object(g_cls_nslocale), nullptr, ident);
+}
+
+static ObjcId nslocale_language_code(ObjcId self, ObjcSel) {
+    const auto* id = reinterpret_cast<NSLocaleObj*>(self)->identifier;
+    if (!id) return nullptr;
+    auto language = id->substr(0, id->find_first_of("_-.@"));
+    if (language.size() < 2 || language.size() > 8) return nullptr;
+    for (char& c : language) {
+        if (!std::isalpha(static_cast<unsigned char>(c))) return nullptr;
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return make_nsstring(language);
 }
 
 static ObjcId nslocale_country_code(ObjcId self, ObjcSel) {
@@ -5743,11 +5868,18 @@ void init_foundation(const std::string& bundle_path) {
     g_cls_nsdateformatter->cpp_destructor = [](ObjcId obj) {
         auto* f = reinterpret_cast<NSDateFormatterObj*>(obj);
         delete f->format;
+        finn_objc_release(f->locale);
         finn_objc_release(f->calendar);
         f->calendar = nullptr;
     };
     finn_class_addMethod(g_cls_nsdateformatter, finn_sel_registerName("init"),
                          to_imp(&dateformatter_init));
+#ifdef FINN_DARWIN_ICU
+    finn_class_addMethod(g_cls_nsdateformatter, finn_sel_registerName("locale"), to_imp(&dateformatter_locale));
+    finn_class_addMethod(g_cls_nsdateformatter, finn_sel_registerName("setLocale:"), to_imp(&dateformatter_set_locale));
+    finn_class_addClassMethod(g_cls_nsdateformatter, finn_sel_registerName("dateFormatFromTemplate:options:locale:"),
+                              to_imp(&dateformatter_pattern));
+#endif
     finn_class_addMethod(g_cls_nsdateformatter, finn_sel_registerName("setDateFormat:"),
                          to_imp(&dateformatter_set_format));
     finn_class_addMethod(g_cls_nsdateformatter, finn_sel_registerName("setCalendar:"),
@@ -5864,6 +5996,9 @@ void init_foundation(const std::string& bundle_path) {
                          to_imp(&nslocale_init_with_identifier));
     finn_class_addMethod(g_cls_nslocale, finn_sel_registerName("localeIdentifier"),
                          to_imp(&nslocale_identifier));
+    finn_class_addClassMethod(g_cls_nslocale, finn_sel_registerName("localeWithLocaleIdentifier:"),
+                              to_imp(&nslocale_with_identifier));
+    finn_class_addMethod(g_cls_nslocale, finn_sel_registerName("languageCode"), to_imp(&nslocale_language_code));
     finn_class_addMethod(g_cls_nslocale, finn_sel_registerName("countryCode"), to_imp(&nslocale_country_code));
     finn_objc_registerClassPair(g_cls_nslocale);
 

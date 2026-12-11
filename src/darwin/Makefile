@@ -1,8 +1,9 @@
 CXX      ?= c++
 CC       ?= cc
 CXXFLAGS ?= -O2 -g -Wall -Wextra -Wpedantic -Werror -std=c++20
-CXXFLAGS += -I..
-LDLIBS   += -lz -lpthread -ldl
+include icu.mk
+CXXFLAGS += -I.. $(DARWIN_ICU_FLAGS)
+LDLIBS   += -lz -lpthread -ldl $(DARWIN_ICU_LIBS)
 
 CXX_SRCS = main.cpp plist.cpp framework_coverage.cpp icns.cpp installer.cpp \
            objc_runtime.cpp libsystem.cpp foundation.cpp \
@@ -19,7 +20,7 @@ ASM_SRCS = objc_msgsend.S
 HDRS     = macho_format.hpp plist.hpp framework_coverage.hpp icns.hpp installer.hpp \
            objc_runtime.hpp libsystem.hpp foundation.hpp \
            coregraphics.hpp swift_runtime.hpp compat_symbols.hpp \
-           main_nib.hpp asset_catalog.hpp lzfse.hpp appkit_layout.hpp appkit_path.hpp \
+           main_nib.hpp asset_catalog.hpp lzfse.hpp appkit_layout.hpp appkit_path.hpp appkit_toolbar.hpp \
            appkit_bridge.hpp carbon_compat.hpp macho_loader.hpp
 BIN      = finn-darwin
 
