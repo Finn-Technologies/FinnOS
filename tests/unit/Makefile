@@ -187,7 +187,9 @@ test_darwin_msgsend.o: ../../src/darwin/objc_msgsend.S
 	$(CC) -c -o $@ $<
 
 test_darwin: test_darwin.cpp ../../src/darwin/asset_catalog.hpp ../../src/darwin/lzfse.hpp \
-             ../../src/darwin/appkit_layout.hpp $(DARWIN_SRCS) test_darwin_msgsend.o
+             ../../src/darwin/appkit_layout.hpp ../../src/darwin/appkit_path.hpp \
+             ../../src/darwin/appkit_bridge.hpp ../../src/darwin/carbon_compat.hpp \
+             $(DARWIN_SRCS) test_darwin_msgsend.o
 	$(CXX) $(CXXFLAGS) $(SAN) -I../../src -o $@ test_darwin.cpp \
 		$(DARWIN_SRCS) test_darwin_msgsend.o -lz -lpthread -ldl
 

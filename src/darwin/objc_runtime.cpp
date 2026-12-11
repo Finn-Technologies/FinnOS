@@ -1282,8 +1282,12 @@ void finn_objc_release(ObjcId obj) {
     if (hdr->refcount.fetch_sub(1, std::memory_order_acq_rel) == 1) {
         // A weak reference must read as nil after the last strong release.
         compat_weak_zero(obj);
-        if (obj->isa && obj->isa->cpp_destructor) {
-            obj->isa->cpp_destructor(obj);
+        // A guest subclass inherits its bridge superclass's storage. Each
+        // bridge destructor owns the complete layout, so call only the nearest.
+        for (auto* cls = obj->isa; cls; cls = cls->superclass) {
+            if (!cls->cpp_destructor) continue;
+            cls->cpp_destructor(obj);
+            break;
         }
         hdr->magic = 0;
         {

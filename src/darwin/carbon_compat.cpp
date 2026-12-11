@@ -1,5 +1,6 @@
 #include "carbon_compat.hpp"
 
+#include "appkit_bridge.hpp"
 #include "foundation.hpp"
 #include "objc_runtime.hpp"
 
@@ -397,7 +398,25 @@ ObjcId user_defaults_controller_shared(ObjcId, ObjcSel) {
 void button_cell_set_title(ObjcId, ObjcSel, ObjcId) {}
 
 std::uint64_t event_key_code(ObjcId, ObjcSel) { return 0; }
-std::uint64_t event_modifier_flags(ObjcId, ObjcSel) { return 0; }
+struct MouseEvent {
+    ObjcObject base;
+    CGFloatPoint position;
+    std::int64_t clicks;
+    std::uint64_t type;
+    std::uint64_t modifiers;
+};
+std::uint64_t event_modifier_flags(ObjcId self, ObjcSel) {
+    return reinterpret_cast<MouseEvent*>(self)->modifiers;
+}
+CGFloatPoint event_location(ObjcId self, ObjcSel) {
+    return reinterpret_cast<MouseEvent*>(self)->position;
+}
+std::int64_t event_clicks(ObjcId self, ObjcSel) {
+    return reinterpret_cast<MouseEvent*>(self)->clicks;
+}
+std::uint64_t event_type(ObjcId self, ObjcSel) {
+    return reinterpret_cast<MouseEvent*>(self)->type;
+}
 
 // Local event monitors are recorded (the handler token is returned for
 // later removal) but no event tap exists in this runtime to fire them.
@@ -439,6 +458,18 @@ ObjcId tracking_area_init(ObjcId self, ObjcSel, TrackingRect rect,
 
 }  // namespace
 
+ObjcObject* make_mouse_event(double x, double y, int clicks, int type, unsigned modifiers) {
+    auto* cls = finn_objc_getClass("NSEvent");
+    if (!cls) return nullptr;
+    auto* ev = reinterpret_cast<MouseEvent*>(finn_objc_alloc_object(cls, sizeof(MouseEvent)));
+    if (!ev) return nullptr;
+    ev->position = {x, y};
+    ev->clicks = clicks;
+    ev->type = type;
+    ev->modifiers = modifiers;
+    return reinterpret_cast<ObjcId>(ev);
+}
+
 void register_carbon_classes() {
     ObjcClass* nsobj = finn_objc_getClass("NSObject");
     if (!nsobj) return;
@@ -471,7 +502,10 @@ void register_carbon_classes() {
                          to_imp(&button_cell_set_title));
     finn_objc_registerClassPair(button_cell);
 
-    ObjcClass* event = finn_objc_allocateClassPair(nsobj, "NSEvent", 0);
+    ObjcClass* event = finn_objc_allocateClassPair(nsobj, "NSEvent", sizeof(MouseEvent));
+    finn_class_addMethod(event, finn_sel_registerName("locationInWindow"), to_imp(&event_location));
+    finn_class_addMethod(event, finn_sel_registerName("clickCount"), to_imp(&event_clicks));
+    finn_class_addMethod(event, finn_sel_registerName("type"), to_imp(&event_type));
     finn_class_addMethod(event, finn_sel_registerName("keyCode"), to_imp(&event_key_code));
     finn_class_addMethod(event, finn_sel_registerName("modifierFlags"),
                          to_imp(&event_modifier_flags));
@@ -902,10 +936,10 @@ void shim_dispatch_after(void*, void*, void* block) {
     ::pthread_detach(tid);
 }
 
-// AppKit drawing helpers have no renderer behind this bridge; they accept the
-// geometry and do not fabricate drawn output.
-void shim_NSRectFill(CGFloatRect) {}
-void shim_NSRectFillUsingOperation(CGFloatRect, unsigned) {}
+void shim_NSRectFillUsingOperation(CGFloatRect r, unsigned operation) {
+    darwin_fill_rect(r.origin.x, r.origin.y, r.size.width, r.size.height, operation);
+}
+void shim_NSRectFill(CGFloatRect r) { shim_NSRectFillUsingOperation(r, 1); }
 void shim_CGContextSetShouldSmoothFonts(void*, signed char) {}
 
 // CoreAudio and LaunchServices services are not bridged; report unavailable.

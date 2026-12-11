@@ -19,7 +19,8 @@ ASM_SRCS = objc_msgsend.S
 HDRS     = macho_format.hpp plist.hpp framework_coverage.hpp icns.hpp installer.hpp \
            objc_runtime.hpp libsystem.hpp foundation.hpp \
            coregraphics.hpp swift_runtime.hpp compat_symbols.hpp \
-           main_nib.hpp asset_catalog.hpp lzfse.hpp appkit_layout.hpp appkit_bridge.hpp macho_loader.hpp
+           main_nib.hpp asset_catalog.hpp lzfse.hpp appkit_layout.hpp appkit_path.hpp \
+           appkit_bridge.hpp carbon_compat.hpp macho_loader.hpp
 BIN      = finn-darwin
 
 PREFIX ?= /usr/local

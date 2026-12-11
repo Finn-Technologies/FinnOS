@@ -15,6 +15,7 @@ namespace finn::darwin {
 
 // Returns true when this binary was built with the live Qt6/Wayland AppKit backend.
 bool appkit_qt_backend_available();
+void darwin_fill_rect(double x, double y, double width, double height, unsigned operation);
 
 // Registers AppKit & CoreGraphics Objective-C classes and C entrypoints.
 void init_appkit(int argc, char** argv);

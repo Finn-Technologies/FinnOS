@@ -13,6 +13,9 @@
 
 namespace finn::darwin {
 
+struct ObjcObject;
+ObjcObject* make_mouse_event(double x, double y, int clicks, int type, unsigned modifiers);
+
 void register_carbon_classes();
 void register_carbon_symbols(std::unordered_map<std::string, void*>* table);
 

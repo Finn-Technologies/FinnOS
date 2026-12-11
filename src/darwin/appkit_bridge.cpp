@@ -1,6 +1,8 @@
 #include "darwin/appkit_bridge.hpp"
 #include "darwin/appkit_layout.hpp"
+#include "darwin/appkit_path.hpp"
 #include "darwin/asset_catalog.hpp"
+#include "darwin/carbon_compat.hpp"
 
 #include "common/macos_menu_bar.hpp"
 #include "common/paths.hpp"
@@ -59,6 +61,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPixmap>
 #include <QPlainTextEdit>
 #include <QProgressBar>
@@ -95,9 +98,9 @@ void* to_ptr(Fn fn) {
     return out;
 }
 
-struct DarwinPoint { double x; double y; };
-struct DarwinSize { double width; double height; };
-struct DarwinRect { DarwinPoint origin; DarwinSize size; };
+using DarwinPoint = drawing::Point;
+using DarwinSize = drawing::Size;
+using DarwinRect = drawing::Rect;
 
 struct NSViewObj {
     ObjcObject base;
@@ -322,11 +325,8 @@ struct NSImageObj {
 
 struct NSBezierPathObj {
     ObjcObject base;
-    DarwinRect rounded_rect;
-    double x_radius;
-    double y_radius;
-    bool is_rounded_rect;
-    bool has_bounds;
+    drawing::Path* geometry;
+    double line_width;
 };
 
 struct NSTimerObj {
@@ -445,6 +445,35 @@ bool invoke_nsmenu_item(ObjcId item_id) {
     return true;
 }
 
+bool view_flipped(ObjcId view) {
+    return view && finn_objc_respondsToSelector(view, finn_sel_registerName("isFlipped")) &&
+           objc_send_name<signed char>(view, "isFlipped");
+}
+
+struct ViewTransform {
+    double x = 0, y = 0, direction = 1;
+};
+
+ViewTransform transform_to_window(ObjcId view) {
+    ViewTransform result;
+    for (auto current = view; current;) {
+        const auto* v = reinterpret_cast<const NSViewObj*>(current);
+        if (view_flipped(current) != view_flipped(v->superview)) {
+            result.y = v->frame.size.height - result.y;
+            result.direction = -result.direction;
+        }
+        result.x += v->frame.origin.x;
+        result.y += v->frame.origin.y;
+        current = v->superview;
+    }
+    return result;
+}
+
+DarwinPoint convert_point(DarwinPoint point, ObjcId source, ObjcId target) {
+    const auto from = transform_to_window(source), to = transform_to_window(target);
+    return {point.x + from.x - to.x, (from.y + point.y * from.direction - to.y) * to.direction};
+}
+
 int g_qt_argc = 0;
 char** g_qt_argv = nullptr;
 
@@ -463,6 +492,72 @@ QApplication* ensure_qapp() {
     return qobject_cast<QApplication*>(QApplication::instance());
 }
 
+// A guest can request nested drawing. Keep the painter scoped to the
+// current callback so a later color change cannot affect another view.
+thread_local QPainter* current_painter = nullptr;
+
+class GuestView final : public QWidget {
+public:
+    explicit GuestView(ObjcId owner) { compat_weak_store(&owner_, owner); }
+    ~GuestView() override { compat_weak_store(&owner_, nullptr); }
+
+protected:
+    void paintEvent(QPaintEvent* event) override {
+        QWidget::paintEvent(event);
+        if (!owner_ || !finn_objc_respondsToSelector(owner_, finn_sel_registerName("drawRect:"))) return;
+        auto* pool = finn_objc_autoreleasePoolPush();
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(palette().windowText().color());
+        painter.setBrush(palette().windowText());
+        if (!view_flipped(owner_)) {
+            painter.translate(0, height());
+            painter.scale(1, -1);
+        }
+        auto* prior = current_painter;
+        current_painter = &painter;
+        const DarwinRect bounds{{0, 0}, {double(width()), double(height())}};
+        objc_send_name<void>(owner_, "drawRect:", bounds);
+        current_painter = prior;
+        finn_objc_autoreleasePoolPop(pool);
+    }
+
+    void mousePressEvent(QMouseEvent* e) override {
+        clicks_ = 1;
+        if (!send_mouse(e, "mouseDown:", 1)) QWidget::mousePressEvent(e);
+    }
+    void mouseDoubleClickEvent(QMouseEvent* e) override {
+        clicks_ = 2;
+        if (!send_mouse(e, "mouseDown:", 1)) e->ignore();
+    }
+    void mouseReleaseEvent(QMouseEvent* e) override {
+        if (!send_mouse(e, "mouseUp:", 2)) QWidget::mouseReleaseEvent(e);
+    }
+
+private:
+    bool send_mouse(QMouseEvent* e, const char* selector, int type) {
+        if (e->button() != Qt::LeftButton || !owner_ ||
+            !finn_objc_respondsToSelector(owner_, finn_sel_registerName(selector))) return false;
+        const auto pos = e->position();
+        const auto point = convert_point({pos.x(), view_flipped(owner_) ? pos.y() : height() - pos.y()},
+                                         owner_, nullptr);
+        unsigned flags = 0;
+        if (e->modifiers() & Qt::ShiftModifier) flags |= 1u << 17;
+        if (e->modifiers() & Qt::ControlModifier) flags |= 1u << 18;
+        if (e->modifiers() & Qt::AltModifier) flags |= 1u << 19;
+        if (e->modifiers() & Qt::MetaModifier) flags |= 1u << 20;
+        auto event = make_mouse_event(point.x, point.y, clicks_, type, flags);
+        if (!event) return false;
+        e->accept();
+        objc_send_name<void>(owner_, selector, event);
+        finn_objc_release(event);
+        return true;
+    }
+
+    ObjcId owner_ = nullptr;
+    int clicks_ = 1;
+};
+
 // Converts macOS bottom-left coordinates into Qt top-left widget geometry.
 void sync_qt_geometry(NSViewObj* view, int parent_height) {
     if (!view || !view->widget) return;
@@ -470,9 +565,7 @@ void sync_qt_geometry(NSViewObj* view, int parent_height) {
     const int w = std::max(1, static_cast<int>(std::lround(view->frame.size.width)));
     const int h = std::max(1, static_cast<int>(std::lround(view->frame.size.height)));
     const int origin = static_cast<int>(std::lround(view->frame.origin.y));
-    const bool flipped = view->superview && finn_objc_respondsToSelector(
-        view->superview, finn_sel_registerName("isFlipped")) &&
-        objc_send_name<signed char>(view->superview, "isFlipped");
+    const bool flipped = view_flipped(view->superview);
     const int y = flipped ? origin : std::max(0, parent_height - origin - h);
     view->widget->setGeometry(x, y, w, h);
 }
@@ -1431,7 +1524,7 @@ ObjcId nsview_initWithFrame(ObjcId self, ObjcSel, DarwinRect frame) {
 #ifdef FINN_DARWIN_QT6
     if (!v->widget) {
         (void)ensure_qapp();
-        v->widget = new QWidget();
+        v->widget = new GuestView(self);
         v->widget->resize(std::max(1, static_cast<int>(frame.size.width)),
                           std::max(1, static_cast<int>(frame.size.height)));
     }
@@ -1783,6 +1876,11 @@ void nstextfield_setTextColor(ObjcId self, ObjcSel, ObjcId value) {
         p.setColor(role, QColor::fromRgbF(color->r, color->g, color->b, color->a));
     else p.setColor(role, QApplication::palette().color(role));
     v->widget->setPalette(p);
+    // A parent style sheet overrides the palette on a QLabel.
+    if (auto* label = qobject_cast<QLabel*>(v->widget)) {
+        label->setStyleSheet(value ? QStringLiteral("color: %1;").arg(p.color(role).name(QColor::HexArgb))
+                                   : QString());
+    }
 #endif
 }
 ObjcId nstextfield_textColor(ObjcId self, ObjcSel) {
@@ -2258,40 +2356,53 @@ ObjcId nsmenu_delegate(ObjcId self, ObjcSel) {
     return reinterpret_cast<NSMenuObj*>(self)->delegate;
 }
 
-// --- NSBezierPath (rounded-rectangle storage; no path renderer) ---
+// --- NSBezierPath ---
 ObjcClass* g_cls_nsbezierpath = nullptr;
-ObjcId nsbezierpath_roundedRect(ObjcId, ObjcSel, DarwinRect rect, double x_radius,
-                                double y_radius) {
-    if (!g_cls_nsbezierpath) return nullptr;
-    ObjcId obj = finn_objc_alloc_object(g_cls_nsbezierpath, sizeof(NSBezierPathObj));
-    if (!obj) return nullptr;
-    auto* path = reinterpret_cast<NSBezierPathObj*>(obj);
-    path->rounded_rect = rect;
-    path->x_radius = x_radius;
-    path->y_radius = y_radius;
-    path->is_rounded_rect = true;
-    path->has_bounds = true;
+void nsbezierpath_dtor(ObjcId self) {
+    delete reinterpret_cast<NSBezierPathObj*>(self)->geometry;
+}
+ObjcId nsbezierpath_init(ObjcId self, ObjcSel) {
+    if (!self) return nullptr;
+    auto* path = reinterpret_cast<NSBezierPathObj*>(self);
+    if (!path->geometry) path->geometry = new drawing::Path();
+    path->line_width = 1;
+    return self;
+}
+drawing::Path& geometry(ObjcId self) {
+    auto* path = reinterpret_cast<NSBezierPathObj*>(self);
+    if (!path->geometry) nsbezierpath_init(self, nullptr);
+    return *path->geometry;
+}
+ObjcId nsbezierpath_empty(ObjcId, ObjcSel) {
+    auto obj = finn_objc_alloc_object(g_cls_nsbezierpath, sizeof(NSBezierPathObj));
+    return finn_objc_autorelease(nsbezierpath_init(obj, nullptr));
+}
+void nsbezierpath_appendRoundedRect(ObjcId self, ObjcSel, DarwinRect rect, double x, double y) {
+    geometry(self).shape(drawing::Path::Rounded, rect, x, y);
+}
+ObjcId nsbezierpath_roundedRect(ObjcId cls, ObjcSel sel, DarwinRect rect, double x, double y) {
+    auto obj = nsbezierpath_empty(cls, sel);
+    if (obj) nsbezierpath_appendRoundedRect(obj, sel, rect, x, y);
     return obj;
 }
-DarwinRect nsbezierpath_bounds(ObjcId self, ObjcSel) {
-    const auto* path = reinterpret_cast<const NSBezierPathObj*>(self);
-    return path->has_bounds ? path->rounded_rect : DarwinRect{{0, 0}, {0, 0}};
-}
-
-static ObjcId nsbezierpath_with_rect(ObjcId, ObjcSel, DarwinRect rect) {
-    if (!g_cls_nsbezierpath) return nullptr;
-    ObjcId obj = finn_objc_alloc_object(g_cls_nsbezierpath, sizeof(NSBezierPathObj));
-    if (!obj) return nullptr;
-    auto* path = reinterpret_cast<NSBezierPathObj*>(obj);
-    path->rounded_rect = rect;
-    path->has_bounds = true;
+ObjcId nsbezierpath_with_rect(ObjcId cls, ObjcSel sel, DarwinRect rect) {
+    auto obj = nsbezierpath_empty(cls, sel);
+    if (obj) geometry(obj).shape(drawing::Path::Rectangle, rect);
     return obj;
 }
-
-static ObjcId nsbezierpath_empty(ObjcId, ObjcSel) {
-    return nsbezierpath_with_rect(nullptr, nullptr, DarwinRect{{0, 0}, {0, 0}});
+ObjcId nsbezierpath_oval(ObjcId cls, ObjcSel sel, DarwinRect rect) {
+    auto obj = nsbezierpath_empty(cls, sel);
+    if (obj) geometry(obj).shape(drawing::Path::Oval, rect);
+    return obj;
 }
-
+DarwinRect nsbezierpath_bounds(ObjcId self, ObjcSel) { return geometry(self).bounds(); }
+DarwinPoint nsbezierpath_current(ObjcId self, ObjcSel) { return geometry(self).current(); }
+void nsbezierpath_move(ObjcId self, ObjcSel, DarwinPoint p) { geometry(self).move(p); }
+void nsbezierpath_line(ObjcId self, ObjcSel, DarwinPoint p) { geometry(self).line(p); }
+void nsbezierpath_arc(ObjcId self, ObjcSel, DarwinPoint a, DarwinPoint b, double r) {
+    geometry(self).corner(a, b, r);
+}
+void nsbezierpath_close(ObjcId self, ObjcSel) { geometry(self).close(); }
 void* nsbezierpath_cgpath(ObjcId self, ObjcSel) {
     const DarwinRect r = nsbezierpath_bounds(self, nullptr);
     return finn_cgpath_create_with_rect(r.origin.x, r.origin.y, r.size.width,
@@ -2324,10 +2435,50 @@ double catransaction_animation_duration(ObjcId, ObjcSel) {
     return g_catransaction_duration;
 }
 
-// No rasterizer:path fill/stroke draw nothing in this runtime (recorded
-// paths are used for bounds/hit-testing only).
-void nsbezierpath_fill(ObjcId, ObjcSel) {}
-void nsbezierpath_stroke(ObjcId, ObjcSel) {}
+void nsbezierpath_setLineWidth(ObjcId self, ObjcSel, double value) {
+    if (std::isfinite(value) && value >= 0)
+        reinterpret_cast<NSBezierPathObj*>(self)->line_width = value;
+}
+double nsbezierpath_lineWidth(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSBezierPathObj*>(self)->line_width;
+}
+
+void draw_bezier(ObjcId self, bool stroke) {
+#ifdef FINN_DARWIN_QT6
+    if (!current_painter) return;
+    using Path = drawing::Path;
+    QPainterPath curve;
+    curve.setFillRule(Qt::WindingFill);
+    for (const auto& part : geometry(self).elements()) {
+        const auto& [origin, size] = part.box;
+        const QRectF r(origin.x, origin.y, size.width, size.height);
+        switch (part.kind) {
+        case Path::Move: curve.moveTo(r.topLeft()); break;
+        case Path::Line: curve.lineTo(r.topLeft()); break;
+        case Path::Close: curve.closeSubpath(); break;
+        case Path::Rectangle: curve.addRect(r); break;
+        case Path::Oval: curve.addEllipse(r); break;
+        case Path::Rounded: curve.addRoundedRect(r, part.a, part.b, Qt::AbsoluteSize); break;
+        case Path::Arc: {
+            // Qt uses positive angles toward negative Y in logical coordinates.
+            constexpr double degrees = -180 / std::numbers::pi;
+            curve.arcTo(r, part.a * degrees, part.b * degrees);
+            break;
+        }
+        }
+    }
+    auto& p = *current_painter;
+    if (stroke) {
+        QPen pen = p.pen();
+        pen.setWidthF(nsbezierpath_lineWidth(self, nullptr));
+        p.strokePath(curve, pen);
+    } else p.fillPath(curve, p.brush());
+#else
+    (void)self; (void)stroke;
+#endif
+}
+void nsbezierpath_fill(ObjcId self, ObjcSel) { draw_bezier(self, false); }
+void nsbezierpath_stroke(ObjcId self, ObjcSel) { draw_bezier(self, true); }
 
 // --- NSScreen (geometry from the host display; zero frame headless) ---
 struct NSScreenObj {
@@ -2484,9 +2635,26 @@ ObjcId nscolor_controlAccentColor(ObjcId self, ObjcSel sel) {
     return nscolor_rgba(self, sel, 0.0, 102.0 / 255.0, 219.0 / 255.0, 1.0);
 #endif
 }
-void nscolor_set(ObjcId, ObjcSel) {
-    // Drawing-state color is not modelled (explicit CGContext color calls
-    // are); accepting the message keeps guest drawing code flowing.
+void nscolor_set(ObjcId self, ObjcSel sel) {
+#ifdef FINN_DARWIN_QT6
+    if (!current_painter) return;
+    auto* c = reinterpret_cast<NSColorObj*>(self);
+    auto color = QColor::fromRgbF(c->r, c->g, c->b, c->a);
+    const std::string_view method(finn_sel_getName(sel));
+    if (method != "setStroke") current_painter->setBrush(color);
+    if (method != "setFill") current_painter->setPen(color);
+#else
+    (void)self; (void)sel;
+#endif
+}
+ObjcId nscolor_windowBackground(ObjcId self, ObjcSel sel) {
+#ifdef FINN_DARWIN_QT6
+    const QColor color = finn::ui::FinnThemeManager::instance().tokens().bone;
+    return nscolor_rgba(self, sel, color.redF(), color.greenF(), color.blueF(), color.alphaF());
+#else
+    (void)self; (void)sel;
+    return nullptr;
+#endif
 }
 ObjcId nsgraphicscontext_currentContext(ObjcId, ObjcSel) {
     // No CGContext is attached to guest views in this runtime (drawing
@@ -3541,8 +3709,7 @@ DarwinRect nslayoutguide_layoutFrame(ObjcId self, ObjcSel) {
     if (g->owner) {
         auto* v = reinterpret_cast<NSViewObj*>(g->owner);
         const auto& s = v->safe_insets;
-        const bool flipped = finn_objc_respondsToSelector(g->owner, finn_sel_registerName("isFlipped")) &&
-                             objc_send_name<signed char>(g->owner, "isFlipped");
+        const bool flipped = view_flipped(g->owner);
         return {{s.left, flipped ? s.top : s.bottom},
                 {std::max(0.0, v->frame.size.width - s.left - s.right),
                  std::max(0.0, v->frame.size.height - s.top - s.bottom)}};
@@ -3978,7 +4145,12 @@ DarwinSize nsview_intrinsicContentSize(ObjcId self, ObjcSel) {
     if (qobject_cast<QLabel*>(widget) || qobject_cast<QPushButton*>(widget) ||
         qobject_cast<QLineEdit*>(widget)) {
         const auto hint = widget->sizeHint();
-        return {double(hint.width()), double(hint.height())};
+        double height = hint.height();
+        if (qobject_cast<QLabel*>(widget) && widget->font().pixelSize() > 0) {
+            // Cocoa labels include leading even for fonts with a tight Qt line box.
+            height = std::max(height, std::ceil(widget->font().pixelSize() * 1.2));
+        }
+        return {double(hint.width()), height};
     }
 #else
     (void)self;
@@ -4031,8 +4203,7 @@ bool solve_view_tree(ObjcId root, DarwinSize available) {
         auto* v = reinterpret_cast<NSViewObj*>(objects[i]);
         auto& node = views[i];
         node.frame = {v->frame.origin.x, v->frame.origin.y, v->frame.size.width, v->frame.size.height};
-        node.flipped = finn_objc_respondsToSelector(objects[i], finn_sel_registerName("isFlipped")) &&
-                       objc_send_name<signed char>(objects[i], "isFlipped");
+        node.flipped = view_flipped(objects[i]);
         node.use_frame = v->translates_autoresizing;
         node.hugging = {v->hugging[0], v->hugging[1]};
         node.resistance = {v->resistance[0], v->resistance[1]};
@@ -4078,6 +4249,14 @@ void nswindow_layoutIfNeeded(ObjcId self, ObjcSel) {
 #ifdef FINN_DARWIN_QT6
     if (w->window) {
         const auto& size = w->frame.size;
+        // A compact content view may be narrower than the title and window
+        // controls. Center the solved grid without stretching its outer margin.
+        auto* root = reinterpret_cast<NSViewObj*>(w->content_view)->widget;
+        auto* stack = w->window->findChild<QVBoxLayout*>(QStringLiteral("finn_guest_stack"));
+        if (root && stack) {
+            root->setFixedSize(int(std::ceil(size.width)), int(std::ceil(size.height)));
+            stack->setAlignment(root, Qt::AlignCenter);
+        }
         w->window->resize(int(std::ceil(size.width)), int(std::ceil(size.height)) + 40);
     }
 #endif
@@ -4362,32 +4541,34 @@ void nsview_setTranslatesAutoresizingMaskIntoConstraints(ObjcId self, ObjcSel, s
 signed char nsview_translatesAutoresizingMaskIntoConstraints(ObjcId self, ObjcSel) {
     return reinterpret_cast<NSViewObj*>(self)->translates_autoresizing ? 1 : 0;
 }
-void nsview_setNeedsDisplay(ObjcId self, ObjcSel) { (void)self; }
-void nsview_setNeedsDisplayInRect(ObjcId self, ObjcSel, DarwinRect) { (void)self; }
-
-DarwinPoint nsview_origin_in_window(ObjcId view) {
-    double x = 0, y = 0;
-    for (ObjcId v = view; v;) {
-        auto* vo = reinterpret_cast<NSViewObj*>(v);
-        x += vo->frame.origin.x;
-        y += vo->frame.origin.y;
-        v = vo->superview;
-    }
-    return {x, y};
+void nsview_setNeedsDisplay(ObjcId self, ObjcSel, signed char dirty) {
+#ifdef FINN_DARWIN_QT6
+    if (auto* widget = reinterpret_cast<NSViewObj*>(self)->widget; widget && dirty)
+        widget->update();
+#else
+    (void)self; (void)dirty;
+#endif
 }
+void nsview_setNeedsDisplayInRect(ObjcId self, ObjcSel, DarwinRect) {
+    nsview_setNeedsDisplay(self, nullptr, 1);
+}
+
 DarwinPoint nsview_convertPointFromView(ObjcId self, ObjcSel, DarwinPoint point, ObjcId other) {
-    const DarwinPoint other_origin = other ? nsview_origin_in_window(other)
-                                           : DarwinPoint{0, 0};
-    const DarwinPoint self_origin = nsview_origin_in_window(self);
-    return {point.x + other_origin.x - self_origin.x,
-            point.y + other_origin.y - self_origin.y};
+    return convert_point(point, other, self);
 }
 DarwinPoint nsview_convertPointToView(ObjcId self, ObjcSel, DarwinPoint point, ObjcId other) {
-    const DarwinPoint other_origin = other ? nsview_origin_in_window(other)
-                                           : DarwinPoint{0, 0};
-    const DarwinPoint self_origin = nsview_origin_in_window(self);
-    return {point.x + self_origin.x - other_origin.x,
-            point.y + self_origin.y - other_origin.y};
+    return convert_point(point, self, other);
+}
+DarwinRect convert_rect(DarwinRect r, ObjcId source, ObjcId target) {
+    const auto p = convert_point(r.origin, source, target);
+    const auto q = convert_point({r.origin.x, r.origin.y + r.size.height}, source, target);
+    return {{p.x, std::min(p.y, q.y)}, r.size};
+}
+DarwinRect nsview_convertRectFromView(ObjcId self, ObjcSel, DarwinRect rect, ObjcId other) {
+    return convert_rect(rect, other, self);
+}
+DarwinRect nsview_convertRectToView(ObjcId self, ObjcSel, DarwinRect rect, ObjcId other) {
+    return convert_rect(rect, self, other);
 }
 
 // --- EKEventStore (honestly empty: there is no calendar store here) -------
@@ -5077,6 +5258,25 @@ ObjcId nsimage_imageWithSize_flipped_drawingHandler(ObjcId, ObjcSel, DarwinSize 
 
 }  // namespace
 
+void darwin_fill_rect(double x, double y, double width, double height, unsigned operation) {
+#ifdef FINN_DARWIN_QT6
+    if (!current_painter) return;
+    auto& p = *current_painter;
+    p.save();
+    switch (operation) {
+    case 0: p.setCompositionMode(QPainter::CompositionMode_Clear); break;
+    case 1: p.setCompositionMode(QPainter::CompositionMode_Source); break;
+    case 2: p.setCompositionMode(QPainter::CompositionMode_SourceOver); break;
+    case 5: p.setCompositionMode(QPainter::CompositionMode_SourceAtop); break;
+    default: p.restore(); return;
+    }
+    p.fillRect(QRectF(x, y, width, height), p.brush());
+    p.restore();
+#else
+    (void)x; (void)y; (void)width; (void)height; (void)operation;
+#endif
+}
+
 void darwin_timer_schedule(void* timer) {
     nstimer_schedule(reinterpret_cast<ObjcId>(timer));
 }
@@ -5166,6 +5366,10 @@ void init_appkit(int argc, char** argv) {
                          to_imp(&nsview_setTranslatesAutoresizingMaskIntoConstraints));
     finn_class_addMethod(g_cls_nsview, finn_sel_registerName("translatesAutoresizingMaskIntoConstraints"),
                          to_imp(&nsview_translatesAutoresizingMaskIntoConstraints));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("convertRect:fromView:"),
+                         to_imp(&nsview_convertRectFromView));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("convertRect:toView:"),
+                         to_imp(&nsview_convertRectToView));
     finn_class_addMethod(g_cls_nsview, finn_sel_registerName("setNeedsDisplay:"),
                          to_imp(&nsview_setNeedsDisplay));
     finn_class_addMethod(g_cls_nsview, finn_sel_registerName("setNeedsDisplayInRect:"),
@@ -5710,6 +5914,16 @@ void init_appkit(int argc, char** argv) {
         }
         g_cls_nsbezierpath = bezier;
         if (bezier) {
+            bezier->cpp_destructor = &nsbezierpath_dtor;
+            finn_class_addMethod(bezier, finn_sel_registerName("init"), to_imp(&nsbezierpath_init));
+            finn_class_addMethod(bezier, finn_sel_registerName("currentPoint"), to_imp(&nsbezierpath_current));
+            finn_class_addMethod(bezier, finn_sel_registerName("moveToPoint:"), to_imp(&nsbezierpath_move));
+            finn_class_addMethod(bezier, finn_sel_registerName("lineToPoint:"), to_imp(&nsbezierpath_line));
+            finn_class_addMethod(bezier, finn_sel_registerName("closePath"), to_imp(&nsbezierpath_close));
+            finn_class_addMethod(bezier, finn_sel_registerName("appendBezierPathWithArcFromPoint:toPoint:radius:"),
+                                 to_imp(&nsbezierpath_arc));
+            finn_class_addMethod(bezier, finn_sel_registerName("appendBezierPathWithRoundedRect:xRadius:yRadius:"),
+                                 to_imp(&nsbezierpath_appendRoundedRect));
             finn_class_addClassMethod(
                 bezier, finn_sel_registerName("bezierPathWithRoundedRect:xRadius:yRadius:"),
                 to_imp(&nsbezierpath_roundedRect));
@@ -5718,7 +5932,9 @@ void init_appkit(int argc, char** argv) {
             finn_class_addClassMethod(bezier, finn_sel_registerName("bezierPathWithRect:"),
                                       to_imp(&nsbezierpath_with_rect));
             finn_class_addClassMethod(bezier, finn_sel_registerName("bezierPathWithOvalInRect:"),
-                                      to_imp(&nsbezierpath_with_rect));
+                                      to_imp(&nsbezierpath_oval));
+            finn_class_addMethod(bezier, finn_sel_registerName("lineWidth"), to_imp(&nsbezierpath_lineWidth));
+            finn_class_addMethod(bezier, finn_sel_registerName("setLineWidth:"), to_imp(&nsbezierpath_setLineWidth));
             finn_class_addMethod(bezier, finn_sel_registerName("bounds"),
                                  to_imp(&nsbezierpath_bounds));
             finn_class_addMethod(bezier, finn_sel_registerName("fill"),
@@ -6033,6 +6249,12 @@ void init_appkit(int argc, char** argv) {
     finn_class_addClassMethod(g_cls_nscolor, finn_sel_registerName("colorWithRed:green:blue:alpha:"), to_imp(&nscolor_rgba));
     finn_class_addClassMethod(g_cls_nscolor, finn_sel_registerName("controlAccentColor"),
                               to_imp(&nscolor_controlAccentColor));
+    finn_class_addClassMethod(g_cls_nscolor, finn_sel_registerName("systemBlueColor"),
+                              to_imp(&nscolor_controlAccentColor));
+    finn_class_addClassMethod(g_cls_nscolor, finn_sel_registerName("windowBackgroundColor"),
+                              to_imp(&nscolor_windowBackground));
+    finn_class_addMethod(g_cls_nscolor, finn_sel_registerName("setStroke"), to_imp(&nscolor_set));
+    finn_class_addMethod(g_cls_nscolor, finn_sel_registerName("setFill"), to_imp(&nscolor_set));
     finn_class_addMethod(g_cls_nscolor, finn_sel_registerName("set"), to_imp(&nscolor_set));
     finn_class_addClassMethod(g_cls_nscolor, finn_sel_registerName("colorWithWhite:alpha:"),
                               to_imp(&nscolor_white_alpha));

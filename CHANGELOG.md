@@ -63,6 +63,8 @@ and the changes to it are worth reading.
   `Assets.car`, including the month controls in Itsycal.
 - Cocoa date formatters and calendars use the desktop time zone.
   Calendar days follow local changes in the UTC offset.
+- Custom Cocoa views draw lines, tangent arcs and filled or outlined
+  shapes. Itsycal shows the current day and responds to date selection.
 
 ## 0.0.3 (2026-12-11)
 

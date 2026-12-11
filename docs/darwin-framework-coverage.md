@@ -178,6 +178,20 @@ Cross-axis constraints, baselines, right-to-left mirroring and automatic
 layout on every interaction remain unsupported. Conflicting required
 constraints leave the original frames intact and produce a diagnostic.
 
+### Custom views
+
+The Qt bridge calls a programmatic view's `drawRect:` with a painter scoped
+to that view. `NSColor` sets the stroke or fill for rectangles, ellipses,
+rounded rectangles and paths built from lines and tangent arcs.
+`NSBezierPath` records the current point, bounds and stroke width.
+`CGPath` exposes bounds only. There is no general Quartz drawing context
+for the view.
+
+Left mouse presses and releases deliver `NSEvent` objects with the window
+location, modifier flags and single or double click count. Point and
+rectangle conversion handles nested views with opposite Y directions.
+Tracking areas, drag selection and event monitors remain incomplete.
+
 ### Named images
 
 `NSImage imageNamed:` searches the installed bundle's actual resources
@@ -199,7 +213,7 @@ app directly. No guest binaries are in the tree.
 
 | App | Observed result | Known limit |
 | --- | --- | --- |
-| [Itsycal 0.29.0](https://itsycal.s3.amazonaws.com/Itsycal-0.29.0.zip) | Installed the original ZIP and clicked its status item. The guest drew the month, seven weekday headings and six rows of dates. Its own navigation buttons advanced from December 2026 to January 2027, reached February 29 in 2028 and returned to December with Today. | The shell uses a generic status glyph. EventKit accounts and events remain unavailable. |
+| [Itsycal 0.29.0](https://itsycal.s3.amazonaws.com/Itsycal-0.29.0.zip) | Installed the original ZIP and clicked its status item. The guest drew six rows, dimmed adjacent months and outlined the month, today and a clicked date. Advanced from December 2026 to January 2027, selected February 29 in 2028 and returned to December with Today. | The shell uses a generic status glyph. EventKit accounts and events remain unavailable. |
 | [Rechner](https://github.com/Clashsoft/Rechner-macOS/tree/24db11ec7ebfebf9fd5378bef23c8ab9bcf5f889) | The installed Xcode Release app calculated 7 × 6 = 42, 1 ÷ 4 = 0.25 and the sum of 2 through 4 = 9. Two presses of C reset both operands. The console also accepted a typed calculation. | The guest's console log uses the previously selected operator for typed commands. |
 | [Base64 1.1](https://github.com/jaseemtan/base64/tree/a9cd2e69ed40fef58afcbe68643a3f22a99f3a48) | Installed the Xcode Release bundle, typed `Hello FinnOS`, copied `SGVsbG8gRmlubk9T` from the output, switched tabs and pasted it. Decode returned the original text. About opened twice and showed the bundle version and website. | The requested Monaco font was absent on the test VM. The editor used its default font. |
 | [Count Characters](https://github.com/jpavley/Count-Characters/tree/00f3fcaa0a99e301dcc3207ec6108a6d704791fc) | Installed the bundle, launched the installed copy, counted `FinnOS` as 6 and `İstanbul` as 8, and handled empty input. Quit worked from the menu and Ctrl+Q. | The XIB contains an unused `countButton` outlet absent from the delegate. The button's `countIt:` action is connected. |

@@ -106,8 +106,11 @@ Login and logout need the VM and a real PAM stack:
 - Install Itsycal 0.29.0 from the published ZIP in an isolated home. Click
   its status item. Compare the month, weekday headings and 42 day labels
   against the calendar, including the adjacent months. Check that the
-  navigation images are present. Use Next and Previous across a year
-  boundary, check February of a leap year and return with Today.
+  navigation images are present. Click another date in the current month.
+  Today's accent outline should remain, with a separate outline on the
+  clicked date. Use Next and Previous across a year boundary. Select
+  February 29 in a leap year, check the outline ends there and return
+  with Today.
 - At 150% scale on a 1440 × 900 desktop, open a large Cocoa window with
   a global menu. Check `#TOP` in `dock-targets.tsv` and the frame in
   `windows.tsv`. With a 45-pixel menu and a 78-pixel dock the maximized

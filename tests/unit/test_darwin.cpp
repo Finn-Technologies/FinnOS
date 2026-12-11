@@ -1564,6 +1564,72 @@ ObjcImp test_to_imp(Fn fn) {
     return out;
 }
 
+bool test_custom_view_geometry() {
+    using namespace finn::darwin;
+    struct Point { double x, y; };
+    struct Rect { double x, y, w, h; };
+    auto* pool = finn_objc_autoreleasePoolPush();
+    auto* view = finn_objc_getClass("NSView");
+    auto* flipped = finn_objc_allocateClassPair(view, "TestFlippedView");
+    CHECK(finn_class_addMethod(flipped, finn_sel_registerName("isFlipped"),
+                               test_to_imp(+[](ObjcId, ObjcSel) -> signed char { return 1; })));
+    finn_objc_registerClassPair(flipped);
+    auto make_view = [](ObjcClass* cls, Rect r) {
+        return objc_send_name<ObjcId>(finn_objc_alloc_object(cls), "initWithFrame:", r);
+    };
+    auto parent = make_view(view, {10, 20, 100, 80});
+    auto child = make_view(flipped, {5, 7, 50, 40});
+    objc_send_name<void>(parent, "addSubview:", child);
+    const Point point{4, 7};
+    const auto window = objc_send_name<Point>(child, "convertPoint:toView:", point, ObjcId{});
+    CHECK(window.x == 19 && window.y == 60);
+    const auto local = objc_send_name<Point>(child, "convertPoint:fromView:", window, ObjcId{});
+    CHECK(local.x == point.x && local.y == point.y);
+    const auto area = objc_send_name<Rect>(parent, "convertRect:fromView:", Rect{4, 7, 10, 8}, child);
+    CHECK(area.x == 9 && area.y == 32 && area.w == 10 && area.h == 8);
+    const auto inverse = objc_send_name<Rect>(parent, "convertRect:toView:", area, child);
+    CHECK(inverse.x == 4 && inverse.y == 7 && inverse.w == 10 && inverse.h == 8);
+    finn_objc_release(child);
+    finn_objc_release(parent);
+
+    if (!finn_objc_getClass("NSEvent")) register_carbon_classes();
+    auto event = make_mouse_event(window.x, window.y, 2, 1, 1u << 17);
+    CHECK(event);
+    const auto position = objc_send_name<Point>(event, "locationInWindow");
+    CHECK(position.x == window.x && position.y == window.y);
+    CHECK(objc_send_name<std::int64_t>(event, "clickCount") == 2);
+    CHECK(objc_send_name<std::uint64_t>(event, "modifierFlags") == (1u << 17));
+    CHECK(objc_send_name<std::uint64_t>(event, "type") == 1);
+    finn_objc_release(event);
+
+    auto cls = reinterpret_cast<ObjcId>(finn_objc_getClass("NSBezierPath"));
+    auto path = objc_send_name<ObjcId>(cls, "bezierPath");
+    CHECK(path && objc_send_name<double>(path, "lineWidth") == 1);
+    objc_send_name<void>(path, "setLineWidth:", 1.5);
+    objc_send_name<void>(path, "setLineWidth:", -1.);
+    CHECK(objc_send_name<double>(path, "lineWidth") == 1.5);
+    objc_send_name<void>(path, "moveToPoint:", Point{0, 5});
+    objc_send_name<void>(path, "appendBezierPathWithArcFromPoint:toPoint:radius:",
+                         Point{0, 0}, Point{30, 0}, 3.);
+    const auto tangent = objc_send_name<Point>(path, "currentPoint");
+    CHECK(std::abs(tangent.x - 3) < 1e-9 && std::abs(tangent.y) < 1e-9);
+    objc_send_name<void>(path, "lineToPoint:", Point{10, 0});
+    objc_send_name<void>(path, "appendBezierPathWithArcFromPoint:toPoint:radius:",
+                         Point{12, 0}, Point{12, -3}, 2.);
+    objc_send_name<void>(path, "closePath");
+    const auto start = objc_send_name<Point>(path, "currentPoint");
+    CHECK(start.x == 0 && start.y == 5);
+    const auto bounds = objc_send_name<Rect>(path, "bounds");
+    CHECK(bounds.x == 0 && std::abs(bounds.y + 2) < 1e-9);
+    CHECK(bounds.w == 12 && std::abs(bounds.h - 7) < 1e-9);
+    objc_send_name<void>(path, "appendBezierPathWithRoundedRect:xRadius:yRadius:",
+                         Rect{-2, -5, 12, 18}, 3., 3.);
+    const auto expanded = objc_send_name<Rect>(path, "bounds");
+    CHECK(expanded.x == -2 && expanded.y == -5 && expanded.w == 14 && expanded.h == 18);
+    finn_objc_autoreleasePoolPop(pool);
+    return true;
+}
+
 int g_notification_count = 0;
 ObjcId g_last_notification = nullptr;
 void test_notification_observer(ObjcId, ObjcSel, ObjcId notification) {
@@ -3140,6 +3206,7 @@ int main() {
     ok &= test_live_http_download_install_and_exec();
     ok &= test_libsystem_expanded_symbols();
     ok &= test_objc_foundation_cg_swift_and_appkit();
+    ok &= test_custom_view_geometry();
     ok &= test_ns_attributed_string();
     ok &= test_ns_date_formatter_and_calendar();
     ok &= test_ns_search_paths_and_notifications();
