@@ -110,7 +110,7 @@ class WineWindowSettingsTest(unittest.TestCase):
             for attempt in (1, 2):
                 self.assertEqual(self.runner.init_prefix(self.rt), 1)
                 self.assertEqual(run.call_count, attempt)
-                self.assertEqual(run.call_args.args[0][-2:], ["wineboot", "-u"])
+                self.assertEqual(run.call_args.args[0][-2:], ["wineboot", "-i"])
                 self.assertTrue(run.call_args.kwargs["check"])
                 self.assertFalse(ready.exists())
                 self.assertFalse(self.stamp.exists())
@@ -121,6 +121,9 @@ class WineWindowSettingsTest(unittest.TestCase):
             self.assertEqual(len(self.imports), 1)
             self.assertTrue(ready.exists())
             self.assertTrue(self.stamp.exists())
+            run.reset_mock()
+            self.assertEqual(self.runner.init_prefix(self.rt, force=True), 0)
+            self.assertEqual(run.call_args_list[0].args[0][-2:], ["wineboot", "-u"])
 
     def test_upgrade_preserves_prefix_and_resyncs_on_theme_change(self):
         self.stamp.write_text("dpi=96;light=1;decorated=0\n")

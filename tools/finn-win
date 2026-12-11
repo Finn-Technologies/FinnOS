@@ -573,7 +573,9 @@ def init_prefix(rt: Dict[str, object], force: bool = False) -> int:
     prev_ovr = init_env.get("WINEDLLOVERRIDES", "")
     init_env["WINEDLLOVERRIDES"] = f"{prev_ovr};mscoree,mshtml=" if prev_ovr else "mscoree,mshtml="
     try:
-        subprocess.run(_wrap_cmd(rt, [wine_bin, "wineboot", "-u"]), env=init_env,
+        # Wine already performs an initial setup when its first process
+        # starts. Only an explicit update should force it to repeat the work.
+        subprocess.run(_wrap_cmd(rt, [wine_bin, "wineboot", "-u" if force else "-i"]), env=init_env,
                        check=True, timeout=180)
     except (OSError, subprocess.SubprocessError) as exc:
         print(f"finn-win: could not initialize Wine prefix {prefix}: {exc}", file=sys.stderr)
