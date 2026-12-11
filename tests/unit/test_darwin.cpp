@@ -2050,7 +2050,12 @@ bool test_live_swift_honest_diagnosis() {
         std::ofstream out(src);
         out << "print(\"hello from Swift\")\n";
     }
-    const std::string cmd = "xcrun swiftc -O \"" + src.string() + "\" -o \"" +
+    // The test executable can run translated on a host with a different CPU.
+    std::string swiftc = "xcrun swiftc -O ";
+#if defined(__APPLE__) && defined(__x86_64__)
+    swiftc += "-target x86_64-apple-macosx$(sw_vers -productVersion) ";
+#endif
+    const std::string cmd = swiftc + "\"" + src.string() + "\" -o \"" +
                             bin.string() + "\" 2>/dev/null";
     if (std::system(cmd.c_str()) != 0) return true;  // Skip when swiftc/SDK is unavailable.
 
@@ -2080,7 +2085,7 @@ bool test_live_swift_honest_diagnosis() {
         out << "import Foundation\n"
                "print(\"a\", 1, \"b\", separator: \"-\", terminator: \"!\")\n"
                "print()\n"
-               "print(3.5, true)\n"
+               "print(3.5, true, Float(1.25), false)\n"
                "print(Date(timeIntervalSince1970: 1234.5).timeIntervalSince1970)\n"
                "print(UUID().uuidString)\n"
                "let center = NotificationCenter.default\n"
@@ -2111,7 +2116,7 @@ bool test_live_swift_honest_diagnosis() {
                "print(ourl.deletingLastPathComponent().absoluteString)\n"
                "print(ourl == ourl.appendingPathComponent(\"c\"))\n";
     }
-    const std::string cmd2 = "xcrun swiftc -O \"" + src2.string() + "\" -o \"" +
+    const std::string cmd2 = swiftc + "\"" + src2.string() + "\" -o \"" +
                              bin2.string() + "\" 2>/dev/null";
     if (std::system(cmd2.c_str()) == 0) {
         MachoLoader diag2;
@@ -2121,7 +2126,34 @@ bool test_live_swift_honest_diagnosis() {
         char* argv2[] = {arg20, nullptr};
         MachoLoader runner2;
         std::string err2;
-        CHECK(runner2.load_and_run(bin2.string(), 1, argv2, &err2) == 0);
+        // A successful return alone missed empty notification names and
+        // stale output buffers after a Foundation getter.
+        const auto output = tmp.path("swift.out");
+        std::fflush(stdout);
+        const int saved = ::dup(STDOUT_FILENO);
+        const int fd = ::open(output.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        CHECK(saved >= 0 && fd >= 0);
+        CHECK(::dup2(fd, STDOUT_FILENO) >= 0);
+        ::close(fd);
+        const int rc2 = runner2.load_and_run(bin2.string(), 1, argv2, &err2);
+        std::fflush(stdout);
+        CHECK(::dup2(saved, STDOUT_FILENO) >= 0);
+        ::close(saved);
+        CHECK(rc2 == 0);
+        std::ifstream read(output);
+        std::vector<std::string> lines;
+        for (std::string line; std::getline(read, line);) lines.push_back(line);
+        CHECK(lines.size() == 22);
+        CHECK(lines[0] == "a-1-b!" && lines[1] == "3.5 true 1.25 false");
+        CHECK(lines[2] == "1234.5" && lines[3].size() == 36 && lines[3][14] == '4');
+        CHECK(lines[4] == "T.N" && lines[5] == "false");
+        CHECK(lines[6] == "2" && lines[7] == "1" && lines[8] == "4");
+        CHECK(lines[11] == "true" && lines[12] == "false" && lines[13] == "42");
+        CHECK(lines[14] == "true" && lines[15] == "false");
+        CHECK(lines[16] == "https://example.com/a/b.txt?q=1" && lines[17] == "/a/b.txt");
+        CHECK(lines[18] == "https://example.com/a/b.txt/c?q=1");
+        CHECK(lines[19] == "https://example.com/a/b.txt/d/?q=1");
+        CHECK(lines[20] == "https://example.com/a/?q=1" && lines[21] == "false");
     }
     return true;
 }

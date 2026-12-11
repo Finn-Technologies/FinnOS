@@ -84,7 +84,10 @@ these framework surfaces are real:
   hidden windows.
 - **Core Swift ABI**: `HeapObject` allocation, ARC retain/release (including
   `_n`, unknown-object and bridged forms), exclusivity markers, `swift_once`,
-  slow allocation and ObjC class interop.
+  slow allocation and ObjC class interop. The Foundation bridge reads
+  indirect results and projected receivers from the guest registers
+  (`rax` and `r13` on x86-64, `x8` and `x20` on ARM64). A notification's
+  optional object occupies 32 bytes including its metadata.
 - **Carbon/HIToolbox and late AppKit slice** (`src/darwin/carbon_compat.cpp`):
   real global-hotkey registration and dispatch, `UCKeyTranslate` with a US
   QWERTY keycode table, `TIS` layout queries, `CGRectDivide`, a real SHA-1
@@ -612,10 +615,13 @@ Maccy diagnose: 1,653 → 1,328; Rectangle: 541 → 484.
 
 ## Verification
 
-On the host (Apple Silicon with Xcode) the unit suite includes a live test that
-compiles Swift binaries with `xcrun swiftc`, diagnoses them (hello-world is
-now runnable with 0 missing symbols), runs them and checks their exit
-status. It skips itself when `swiftc` is not available.
+On macOS with Xcode the unit suite compiles Swift binaries for the CPU
+of the test process. It runs a hello-world guest, then checks the output
+of a Foundation probe that prints dates, a UUID, a notification name,
+Boolean and floating-point values, encoding flags and URL components.
+This test skips when the host cannot compile the probes. The Foundation
+probe also ran as a Mach-O executable under the Linux Qt builds for
+ARM64 and x86-64.
 
 ```sh
 make -C tests/unit test_darwin && ./tests/unit/test_darwin

@@ -38,6 +38,13 @@ Built and executed under `-fsanitize=address,undefined` in `tests/unit/`:
 - `test_accounts` — human-account filter and UID policy, shadow status (including passwordless), roles, guards, and argv builders
 - `test_login_session` — login marker/drop-ins, predicates, framing, the socket readers, the offer policy for LIST, and the limiter
 
+With Xcode installed, `test_darwin` compiles guest executables for the
+test process architecture. It checks fallback through missing weak
+imports and the values printed by a Swift Foundation guest. To check a
+Linux build, copy the compiled probe to a VM with the same CPU type and
+run it with `finn-darwin run`. Compare the output with the assertions in
+`test_live_swift_honest_diagnosis`.
+
 ## Lint & ISO checks
 
 ```sh

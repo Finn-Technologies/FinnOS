@@ -72,6 +72,9 @@ and the changes to it are worth reading.
   and their superclass implementations.
 - Mac apps can detect a missing optional function and use their built-in
   fallback.
+- Swift guests can read Foundation values on Intel and receive notification
+  names and optional objects on both architectures. Swift printing handles
+  single-precision numbers and Boolean values in reused buffers.
 
 ## 0.0.3 (2026-12-11)
 

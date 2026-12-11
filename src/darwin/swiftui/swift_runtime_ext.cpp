@@ -380,7 +380,9 @@ void shim_swift_print(const void* storage, SwiftString separator, SwiftString te
             text = std::to_string(word_at(elem, 0));
         } else if (metadata_is(meta, {bool_meta, bool_nominal,
                                       find_metadata_by_mangled("_$sSbN")})) {
-            text = word_at(elem, 0) ? "true" : "false";
+            // Swift writes a single byte for Bool. The remaining bytes
+            // can still hold an earlier value in a reused print buffer.
+            text = elem[0] ? "true" : "false";
         } else if (metadata_is(meta, {double_meta, double_nominal, cgfloat_meta, cgfloat_nominal,
                                       find_metadata_by_mangled("_$sSdN")})) {
             const double d = [&] {
@@ -394,7 +396,8 @@ void shim_swift_print(const void* storage, SwiftString separator, SwiftString te
             text = buf;
         } else if (metadata_is(meta, {float_meta, float_nominal,
                                       find_metadata_by_mangled("_$sSfN")})) {
-            const float f = static_cast<float>(static_cast<std::uint32_t>(word_at(elem, 0)));
+            float f;
+            std::memcpy(&f, elem, sizeof(f));
             char buf[64];
             std::snprintf(buf, sizeof(buf), "%g", static_cast<double>(f));
             text = buf;
