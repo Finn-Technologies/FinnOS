@@ -15,6 +15,13 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
 class LockScreenTest(unittest.TestCase):
+    def test_lock_focus_is_bound_to_the_shell_process(self):
+        source = (ROOT / "src/comp/server.cpp").read_text()
+        focus = source.split("void CompositorServer::syncKeyboardFocus()", 1)[1].split("if (fid == 0)", 1)[0]
+        self.assertIn("surface->client()->processId() == lock_owner_pid_", focus)
+        self.assertIn("if (session_locked_ && !seat->keyboardFocus()) return true;", source)
+        self.assertIn("session_locked_ || !seat->keyboardFocus()", source)
+
     def test_no_cross_user_authentication(self):
         source = (ROOT / "src/shell/core/shell_corona.cpp").read_text()
         self.assertNotIn("startSuAuth", source)

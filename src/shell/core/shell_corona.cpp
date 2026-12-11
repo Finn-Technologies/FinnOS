@@ -14,6 +14,7 @@
 #include <QLocale>
 #include <QDir>
 #include <QFile>
+#include <QSaveFile>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QJsonDocument>
@@ -2328,10 +2329,10 @@ void ShellCorona::lockNow() {
     // keyboard focus to this overlay instead of the app behind it.
     const QString state_dir = QString::fromLatin1(finn::kCompositorStateDir);
     QDir().mkpath(state_dir);
-    QFile notify(QString::fromLatin1(finn::kSessionLockPath));
-    if (notify.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        notify.write("lock\n");
-        notify.close();
+    QSaveFile notify(QString::fromLatin1(finn::kSessionLockPath));
+    const auto owner = QByteArray::number(QCoreApplication::applicationPid()) + '\n';
+    if (!notify.open(QIODevice::WriteOnly) || notify.write(owner) != owner.size() || !notify.commit()) {
+        qWarning("Could not publish lock state: %s", qPrintable(notify.errorString()));
     }
 }
 

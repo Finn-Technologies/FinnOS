@@ -74,12 +74,14 @@
 #ifdef FINN_HAVE_QT_WAYLAND_COMPOSITOR
 #include <QtWaylandCompositor/QWaylandBufferRef>
 #include <QtWaylandCompositor/QWaylandKeymap>
+#include <QtWaylandCompositor/QWaylandClient>
 #include <QtWaylandCompositor/QWaylandSeat>
 #include <QtWaylandCompositor/QWaylandView>
 #endif
 
 #ifdef FINN_HAVE_SYSTEMD
 #include <systemd/sd-daemon.h>
+#include <systemd/sd-bus.h>
 #endif
 
 // Standard XKB keysym alias kept explicit for keyboard shortcut routing.
@@ -89,6 +91,30 @@
 
 namespace finn::comp {
 namespace {
+
+// Setup and wallpaper can both be fullscreen. Only the service's main
+// process owns the password field, even when setup shares its cgroup.
+qint64 lockOwnerPid(const QString& marker) {
+#ifdef FINN_HAVE_SYSTEMD
+    if (sd_booted() > 0) {
+        sd_bus* bus = nullptr;
+        std::uint32_t pid = 0;
+        if (sd_bus_open_system(&bus) >= 0) {
+            sd_bus_set_method_call_timeout(bus, 250000);
+            const int rc = sd_bus_get_property_trivial(bus, "org.freedesktop.systemd1",
+                "/org/freedesktop/systemd1/unit/finn_2dshell_2eservice",
+                "org.freedesktop.systemd1.Service", "MainPID", nullptr, 'u', &pid);
+            sd_bus_unref(bus);
+            if (rc >= 0 && pid > 0) return pid;
+        }
+        qWarning("Cannot identify the lock surface owner");
+        return 0;
+    }
+#endif
+    // Standalone development sessions have no service manager.
+    QFile file(marker);
+    return file.open(QIODevice::ReadOnly) ? file.read(32).trimmed().toLongLong() : 0;
+}
 
 std::uint64_t monotonic_now_ms() {
     return static_cast<std::uint64_t>(QDateTime::currentMSecsSinceEpoch());
@@ -1343,6 +1369,8 @@ void CompositorServer::pollSessionLockFiles() {
     if (QFileInfo::exists(unlock_path)) {
         QFile::remove(unlock_path);
         if (session_locked_) {
+            lock_owner_pid_ = 0;
+            lock_owner_retry_.invalidate();
             session_locked_ = false;
             emit stateChanged();
             syncKeyboardFocus();
@@ -1351,12 +1379,21 @@ void CompositorServer::pollSessionLockFiles() {
     }
     const QString lock_path = QString::fromLatin1(finn::kSessionLockPath);
     if (QFileInfo::exists(lock_path)) {
-        QFile::remove(lock_path);
+        // Keep the acknowledgement for retry if the service manager is busy.
+        if (lock_owner_retry_.isValid() && lock_owner_retry_.elapsed() < 1000) return;
+        lock_owner_pid_ = lockOwnerPid(lock_path);
+        if (lock_owner_pid_ > 0) {
+            lock_owner_retry_.invalidate();
+            QFile::remove(lock_path);
+        } else {
+            lock_owner_retry_.start();
+        }
         if (!session_locked_) {
             session_locked_ = true;
             emit stateChanged();
-            syncKeyboardFocus();
         }
+        // An idle lock already set the flag before the overlay was ready.
+        syncKeyboardFocus();
     }
 }
 
@@ -1658,19 +1695,15 @@ void CompositorServer::syncKeyboardFocus() {
     auto* seat = wayland_compositor_->defaultSeat();
     if (!seat) return;
     if (session_locked_) {
-        // While locked, keys belong to the fullscreen overlay surface that
-        // renders the lock screen, never to the app behind it: typing a
-        // password must not land in a background app's text field. The
-        // overlay is identified generically as the mapped fullscreen
-        // window, so the compositor still knows no app ids.
         QWaylandSurface* target = nullptr;
         for (const auto& w : workspace_.windows()) {
-            if (!w.mapped || !w.fullscreen) continue;
-            if (auto* top = toplevel_map_.value(w.id, nullptr)) {
-                if (auto* xdg = top->xdgSurface()) {
-                    target = xdg->surface();
-                    break;
-                }
+            if (!w.mapped || !w.fullscreen || lock_owner_pid_ <= 0) continue;
+            auto* top = toplevel_map_.value(w.id, nullptr);
+            auto* xdg = top ? top->xdgSurface() : nullptr;
+            auto* surface = xdg ? xdg->surface() : nullptr;
+            if (surface && surface->client() && surface->client()->processId() == lock_owner_pid_) {
+                target = surface;
+                break;
             }
         }
         if (seat->keyboardFocus() != target) {
@@ -2393,9 +2426,10 @@ bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
             noteUserActivity();
             if (wayland_compositor_) {
                 if (auto* seat = wayland_compositor_->defaultSeat()) {
-                    if (!seat->keyboardFocus()) {
+                    if (session_locked_ || !seat->keyboardFocus()) {
                         syncKeyboardFocus();
                     }
+                    if (session_locked_ && !seat->keyboardFocus()) return true;
                     if (seat->keyboardFocus()) {
                         auto* ke = static_cast<QKeyEvent*>(event);
                         seat->sendFullKeyEvent(ke);

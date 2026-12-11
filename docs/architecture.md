@@ -59,6 +59,8 @@ Setup uses the chosen language and region to suggest a layout, scrolls it into v
 
 ## The lock screen
 
+When the overlay opens, the shell atomically publishes its PID in the session-lock marker. On systemd boots the compositor gets the shell service’s main PID directly from the service manager. Standalone sessions without systemd use the marker PID. The compositor matches the Wayland peer of a mapped fullscreen surface before delivering keys. A pending lock with no matching surface consumes keyboard events. Setup and wallpaper can both be fullscreen at the same time.
+
 `LockScreenOverlay.qml` in `finn-shell` paints an opaque, cover-fitted lock wallpaper (falling back to the desktop wallpaper, then `/usr/share/finn/wallpaper/default.webp`), shows the account that owns the running session (resolved with `getpwuid(geteuid())`), and verifies that account's password with PAM's setuid `unix_chkpwd`; an empty field is refused before any check runs. No other account is listed or authenticated: the lock screen unlocks the current session only, and logging out through Settings → Users returns to the greeter. Reboot/poweroff go through `finn-session`.
 
 Triggers:

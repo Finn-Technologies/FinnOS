@@ -366,6 +366,8 @@ private:
     int wallpaper_dim_target_ = -1;
     QVariantAnimation wallpaper_dimming_;
     bool session_locked_ = false;
+    qint64 lock_owner_pid_ = 0;
+    QElapsedTimer lock_owner_retry_;
     int auto_lock_minutes_ = 5;
     double pointer_speed_ = 1.0;
     double scroll_speed_ = 1.0;
