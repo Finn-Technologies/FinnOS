@@ -58,6 +58,8 @@ and the changes to it are worth reading.
   and actions and outlets attached to button and text cells.
 - Cocoa apps can change menu actions at launch and use a window
   controller to open a second interface file on demand.
+- macOS apps can attach a content view controller in code. If an
+  independent helper declines initialization, other windows still open.
 - Programmatic Cocoa views now initialize their children, including on
   ARM64 apps that bind several named views at once. Text fields support
   integer values and formatting. Unhiding an app keeps helper windows hidden.

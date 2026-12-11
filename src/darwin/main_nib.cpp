@@ -630,6 +630,14 @@ void storyboard(const fs::path& dir, MainNib& plan) {
 
 }  // namespace
 
+bool MainNib::independent_controller(const Node& node) const {
+    return node.kind == Kind::Controller && node.id && !node.parent &&
+           std::none_of(nodes.begin(), nodes.end(),
+               [&](const auto& child) { return child.parent == node.id; }) &&
+           std::none_of(connections.begin(), connections.end(),
+               [&](const auto& c) { return c.source == node.id || c.destination == node.id; });
+}
+
 bool decode_main_nib(Text bytes, MainNib& result, std::string& error) {
     result = {};
     error.clear();

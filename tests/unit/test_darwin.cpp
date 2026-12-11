@@ -668,6 +668,20 @@ bool test_appkit_layout() {
 bool test_main_nib() {
     using namespace finn::darwin;
     MainNib nib;
+    MainNib::Node controller;
+    controller.kind = MainNib::Kind::Controller;
+    controller.id = 14;
+    CHECK(nib.independent_controller(controller));
+    nib.connections.push_back({10, 14, "run:", false});
+    CHECK(!nib.independent_controller(controller));
+    nib.connections[0] = {14, 10, "target", true};
+    CHECK(!nib.independent_controller(controller));
+    nib.connections.clear();
+    nib.nodes.emplace_back().parent = 14;
+    CHECK(!nib.independent_controller(controller));
+    nib.nodes.clear();
+    controller.kind = MainNib::Kind::WindowController;
+    CHECK(!nib.independent_controller(controller));
     std::string error;
     const auto bytes = window_archive();
     CHECK(decode_main_nib(bytes, nib, error));
@@ -3264,6 +3278,22 @@ bool test_macos_status_menu_bar() {
     CHECK(darwin_dispatch_macos_popup_menu_action("0"));
     CHECK(g_menu_action_count == 3 && darwin_serialize_popup_menu().empty());
     CHECK(!fs::exists(popup_path));
+    auto wc = objc_send_name<ObjcId>(finn_objc_alloc_object(finn_objc_getClass("NSWindowController")),
+                                     "initWithWindow:", window);
+    auto vc = objc_send_name<ObjcId>(finn_objc_alloc_object(finn_objc_getClass("NSViewController")), "init");
+    CHECK(objc_send_name<ObjcId>(window, "windowController") == wc);
+    objc_send_name<void>(wc, "setContentViewController:", vc);
+    finn_objc_release(vc);
+    CHECK(objc_send_name<ObjcId>(wc, "contentViewController") == vc);
+    CHECK(objc_send_name<ObjcId>(window, "contentViewController") == vc);
+    auto root_view = objc_send_name<ObjcId>(vc, "view");
+    CHECK(root_view && objc_send_name<ObjcId>(window, "contentView") == root_view);
+    CHECK(objc_send_name<ObjcId>(root_view, "window") == window);
+    objc_send_name<void>(wc, "setContentViewController:", nullptr);
+    CHECK(!objc_send_name<ObjcId>(window, "contentView"));
+    objc_send_name<void>(wc, "setWindow:", nullptr);
+    CHECK(!objc_send_name<ObjcId>(window, "windowController"));
+    finn_objc_release(wc);
     finn_objc_release(window);
 
     darwin_unpublish_macos_status_menus();

@@ -186,8 +186,12 @@ Interface Builder's NIBArchive v1 format with a 16 MiB total interface budget.
 - Archived frames, flexible dimensions and simple parent-edge constraints
   supply the initial layout and resizing. The bridge lacks NSKeyedArchiver nib
   directories and arbitrary custom views.
-  Missing controller classes fail at
-  launch. Unmatched outlets are reported on stderr. A successful preflight
+  Missing controller classes fail at launch. An independent top-level object
+  can decline initialization. The loader reports the missing object and
+  continues only when it has no children, outlets or actions. Programmatic
+  window controllers load their content view controller on assignment
+  and send the view through the window's own setter. Unmatched outlets
+  are reported on stderr. A successful preflight
   cannot guarantee that a guest implements the expected selectors.
 
 ### Programmatic layout

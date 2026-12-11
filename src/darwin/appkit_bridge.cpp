@@ -2874,7 +2874,7 @@ void nswindow_setContentView(ObjcId self, ObjcSel, ObjcId view) {
     }
 #ifdef FINN_DARWIN_QT6
     auto* v = reinterpret_cast<NSViewObj*>(view);
-    if (w->window && v && v->widget) {
+    if (w->window) {
         if (auto* stack = w->window->findChild<QVBoxLayout*>(
                 QStringLiteral("finn_guest_stack"))) {
             while (stack->count() > 1) {
@@ -2882,12 +2882,23 @@ void nswindow_setContentView(ObjcId self, ObjcSel, ObjcId view) {
                 if (old->widget()) old->widget()->setParent(nullptr);
                 delete old;
             }
-            stack->addWidget(v->widget, 1);
-        } else {
+            if (v && v->widget) stack->addWidget(v->widget, 1);
+        } else if (v && v->widget) {
             w->window->setCentralWidget(v->widget);
         }
     }
 #endif
+}
+void nswindow_setContentViewController(ObjcId self, ObjcSel, ObjcId controller) {
+    auto* w = reinterpret_cast<NSWindowObj*>(self);
+    if (controller == w->content_controller) return;
+    auto* previous = w->content_controller;
+    w->content_controller = finn_objc_retain(controller);
+    // Guest windows can wrap the controller's view in their own frame.
+    auto* view = controller ? objc_send_name<ObjcId>(controller, "view") : nullptr;
+    if (w->content_controller == controller)
+        objc_send_name<void>(self, "setContentView:", view);
+    finn_objc_release(previous);
 }
 void nswindow_setMinSize(ObjcId self, ObjcSel, DarwinSize sz) {
     auto* w = reinterpret_cast<NSWindowObj*>(self);
@@ -3109,12 +3120,18 @@ bool instantiate_nib(ObjcId app, const MainNib& nib, ObjcId owner = nullptr) {
                 while (ancestor && ancestor != expected) ancestor = ancestor->superclass;
                 if (cls && (expected ? ancestor == expected : cls->mach_class_ptr != nullptr))
                     obj = objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(cls), "new");
+                // A loaded guest initializer may decline an independent
+                // top-level object. No outlet, action or view can depend on it.
+                if (!obj && cls && cls->mach_class_ptr && nib.independent_controller(n)) {
+                    std::fprintf(stderr, "finn-darwin: unconnected nib object %s returned nil\n",
+                                 n.text.c_str());
+                    continue;
+                }
                 if (!obj || (expected && !finn_objc_isKindOfClass(obj, expected))) {
                     std::fprintf(stderr, "finn-darwin: cannot instantiate nib class %s\n", n.text.c_str());
                     return false;
                 }
                 if (n.kind == Kind::WindowController) {
-                    compat_weak_store(&reinterpret_cast<NSWindowObj*>(parent)->window_controller, obj);
                     objc_send_name<void>(obj, "setWindow:", parent);
                 } else if (n.kind == Kind::ViewController) {
                     reinterpret_cast<NSWindowObj*>(parent)->content_controller = finn_objc_retain(obj);
@@ -3127,7 +3144,6 @@ bool instantiate_nib(ObjcId app, const MainNib& nib, ObjcId owner = nullptr) {
                                     nullptr, frame, 0, 0, 0);
                 nswindow_setTitle(obj, nullptr, string(n.text));
                 if (owner) {
-                    compat_weak_store(&reinterpret_cast<NSWindowObj*>(obj)->window_controller, owner);
                     objc_send_name<void>(owner, "setWindow:", obj);
                 }
                 if (n.visible && !shortcut_host)
@@ -3377,9 +3393,11 @@ signed char nswindowcontroller_isWindowLoaded(ObjcId self, ObjcSel) {
 ObjcId nswindowcontroller_initWithWindow(ObjcId self, ObjcSel, ObjcId window) {
     auto* c = reinterpret_cast<NSWindowControllerObj*>(self);
     if (c->window != window) {
-        finn_objc_retain(window);
-        finn_objc_release(c->window);
-        c->window = window;
+        auto* old = reinterpret_cast<NSWindowObj*>(c->window);
+        if (old && old->window_controller == self) compat_weak_store(&old->window_controller, nullptr);
+        c->window = finn_objc_retain(window);
+        if (window) compat_weak_store(&reinterpret_cast<NSWindowObj*>(window)->window_controller, self);
+        finn_objc_release(reinterpret_cast<ObjcId>(old));
     }
     return self;
 }
@@ -3414,6 +3432,14 @@ void nswindowcontroller_showWindow(ObjcId self, ObjcSel, ObjcId sender) {
 void nswindowcontroller_setWindow(ObjcId self, ObjcSel, ObjcId window) {
     nswindowcontroller_initWithWindow(self, nullptr, window);
 }
+ObjcId nswindowcontroller_contentViewController(ObjcId self, ObjcSel) {
+    auto* window = objc_send_name<ObjcId>(self, "window");
+    return window ? objc_send_name<ObjcId>(window, "contentViewController") : nullptr;
+}
+void nswindowcontroller_setContentViewController(ObjcId self, ObjcSel, ObjcId controller) {
+    if (auto* window = objc_send_name<ObjcId>(self, "window"))
+        objc_send_name<void>(window, "setContentViewController:", controller);
+}
 
 // --- NSViewController (lazy view loading, as AppKit) ---
 void nsviewcontroller_dtor(ObjcId obj) {
@@ -3433,7 +3459,7 @@ void nsviewcontroller_loadView(ObjcId self, ObjcSel) {
     ObjcId view = objc_send_name<ObjcId>(
         reinterpret_cast<ObjcId>(view_cls), "alloc");
     view = objc_send_name<ObjcId>(view, "initWithFrame:", DarwinRect{{0, 0}, {0, 0}});
-    c->view = finn_objc_retain(view);
+    c->view = view;
 }
 ObjcId nsviewcontroller_view(ObjcId self, ObjcSel) {
     auto* c = reinterpret_cast<NSViewControllerObj*>(self);
@@ -5646,6 +5672,7 @@ void init_appkit(int argc, char** argv) {
     finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("setDelegate:"), to_imp(&nswindow_setDelegate));
     finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("delegate"), to_imp(&nswindow_delegate));
     finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("contentViewController"), to_imp(&nswindow_contentViewController));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("setContentViewController:"), to_imp(&nswindow_setContentViewController));
     finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("windowController"), to_imp(&nswindow_windowController));
     finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("makeKeyAndOrderFront:"), to_imp(&nswindow_makeKeyAndOrderFront));
     finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("orderFront:"), to_imp(&nswindow_makeKeyAndOrderFront));
@@ -5734,6 +5761,10 @@ void init_appkit(int argc, char** argv) {
                              to_imp(&nswindowcontroller_window));
         finn_class_addMethod(g_cls_nswindowcontroller, finn_sel_registerName("setWindow:"),
                              to_imp(&nswindowcontroller_setWindow));
+        finn_class_addMethod(g_cls_nswindowcontroller, finn_sel_registerName("contentViewController"),
+                             to_imp(&nswindowcontroller_contentViewController));
+        finn_class_addMethod(g_cls_nswindowcontroller, finn_sel_registerName("setContentViewController:"),
+                             to_imp(&nswindowcontroller_setContentViewController));
         finn_objc_registerClassPair(g_cls_nswindowcontroller);
     } else {
         g_cls_nswindowcontroller = finn_objc_getClass("NSWindowController");

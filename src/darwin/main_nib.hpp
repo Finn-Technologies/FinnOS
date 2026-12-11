@@ -43,6 +43,7 @@ struct MainNib {
     };
     std::vector<Node> nodes;
     std::vector<Connection> connections;
+    bool independent_controller(const Node& node) const;
 };
 
 bool decode_main_nib(std::string_view bytes, MainNib& result, std::string& error);
