@@ -801,7 +801,9 @@ ObjcId shim_objc_opt_self(ObjcId obj) {
 }
 
 ObjcClass* shim_objc_opt_class(ObjcId obj) {
-    return finn_object_getClass(obj);
+    // Optimized +class returns the class itself. object_getClass would
+    // return its metaclass and break predicates involving guest classes.
+    return resolve_class_ptr(objc_send_name<ObjcId>(obj, "class"));
 }
 
 int shim_objc_opt_isKindOfClass(ObjcId obj, ObjcClass* cls) {

@@ -157,6 +157,7 @@ these framework surfaces are real:
   `NSStringFromRange`) and the `NSZeroPoint` / `NSZeroSize` / `NSZeroRect`
   constants; Foundation reflection (`NSStringFromClass`,
   `NSStringFromSelector`, `NSClassFromString`, `NSSelectorFromString`);
+  optimized class queries that preserve the identity of a class receiver,
   exported `NSString` constants (appearance names, attribute keys,
   notification names, binding options, locale/file/URL keys, bundle keys);
   libobjc associated objects, selector-backed property accessors, weak

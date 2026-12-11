@@ -1912,6 +1912,11 @@ bool test_runtime_class_and_archive_support() {
     CHECK(first && second && first == get_method(base, a) && !get_method(base, b));
     CHECK(objc_send_name<ObjcClass*>(reinterpret_cast<ObjcId>(child), "class") == child);
     ObjcId receiver = finn_objc_alloc_object(child);
+    auto query = from_void_ptr<ObjcClass* (*)(ObjcId)>(syms.at("_objc_opt_class"));
+    CHECK(query(receiver) == child && !query(nullptr));
+    CHECK(query(reinterpret_cast<ObjcId>(child)) == child);
+    CHECK(finn_object_getClass(reinterpret_cast<ObjcId>(child)) == child->isa);
+    CHECK(finn_objc_isKindOfClass(receiver, query(reinterpret_cast<ObjcId>(base))));
     exchange(first, second);
     CHECK(objc_send<int>(receiver, a) == 22 && objc_send<int>(receiver, b) == 11);
     exchange(second, nullptr);

@@ -24,8 +24,8 @@ and the changes to it are worth reading.
 
 - Wayland drop-downs and submenus follow their window's scale and
   open beside their controls at fractional display settings.
-- macOS toolbar buttons can switch settings tabs, including the
-  General and About panels in Itsycal.
+- macOS toolbar buttons can switch settings tabs. Itsycal opens the
+  About panel from both its toolbar and its gear menu.
 - Supported macOS settings panels save checkbox, text and menu edits
   and reflect changes made by the app.
 - Resetting an app preference restores its registered default. Bound
