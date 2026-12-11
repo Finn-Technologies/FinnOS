@@ -415,15 +415,21 @@ struct Archive {
         plan.connections.push_back({resolved(src), resolved(dst), std::move(label), outlet});
     }
 
-    void decode(bool storyboard_menu = false) {
+    void decode(bool storyboard_menu = false, Text controller = {}) {
         const auto root = object_data(), owner = objects[root].ref("NSRoot");
-        require(string(owner, "NSClassName") == (storyboard_menu ? "NSObject" : "NSApplication"),
-                "unsupported NIB owner");
+        const auto cls = string(owner, "NSClassName");
+        if (controller.empty()) {
+            require(cls == (storyboard_menu ? "NSObject" : "NSApplication"), "unsupported NIB owner");
+        } else {
+            require(cls == controller || cls == "NSWindowController", "wrong NIB window controller");
+            add(owner, Kind::Owner);
+        }
+        Id owned_window = 0;
         auto visible = members(root, "NSVisibleWindows");
         std::unordered_set<Id> shown(visible.begin(), visible.end());
         for (Id i = 1; i < objects.size(); ++i) {
             const auto& obj = objects[i];
-            if (storyboard_menu && i == owner) continue;
+            if (i == owner && (storyboard_menu || !controller.empty())) continue;
             if (obj.type == "NSCustomObject" ||
                 (obj.type == "NSClassSwapper" && string(i, "NSOriginalClassName") == "NSObject")) {
                 auto name = string(i, "NSClassName");
@@ -432,13 +438,27 @@ struct Archive {
                 add(i, name == "NSApplication" ? Kind::Application : Kind::Controller).text = name;
             } else if (obj.type == "NSWindowTemplate") {
                 require(!storyboard_menu, "unexpected window in storyboard menu");
-                window(i, shown.contains(i));
+                if (!controller.empty()) {
+                    require(!owned_window, "multiple windows in controller nib");
+                    owned_window = i;
+                }
+                window(i, controller.empty() && shown.contains(i));
                 view(obj.ref("NSWindowView"), i, 0);
             } else if (obj.type == "NSMenu" && string(i, "NSName") == "_NSMainMenu") {
+                require(controller.empty(), "unexpected main menu in controller nib");
                 menu(i);
             }
         }
-        for (auto id : members(root, "NSConnections")) connection(id);
+        require(controller.empty() || owned_window, "missing window in controller nib");
+        for (auto id : members(root, "NSConnections")) {
+            const auto& obj = objects[id];
+            if (owned_window && obj.type == "NSNibOutletConnector" && obj.ref("NSSource") == owner &&
+                string(id, "NSLabel") == "window") {
+                require(obj.ref("NSDestination") == owned_window, "invalid controller window outlet");
+                continue;
+            }
+            connection(id);
+        }
     }
 
     Id outlet(Id source, Text label) {
@@ -624,17 +644,25 @@ bool decode_main_nib(Text bytes, MainNib& result, std::string& error) {
     }
 }
 
-bool read_main_nib(const std::string& bundle, MainNib& result, std::string& error) {
+static bool read_interface(const std::string& bundle, std::string name, Text controller,
+                           MainNib& result, std::string& error) {
     result = {};
     error.clear();
-    if (bundle.empty()) return true;
+    if (bundle.empty() && controller.empty()) return true;
+    if (bundle.empty()) {
+        error = "missing window nib bundle";
+        return false;
+    }
     const auto contents = fs::path(bundle) / "Contents";
     const auto info = parse_plist_file((contents / "Info.plist").string(), &error);
     if (!info) return false;
-    auto name = info->get_string("NSMainStoryboardFile");
-    const bool board = !name.empty();
-    if (!board) name = info->get_string("NSMainNibFile");
-    if (name.empty()) return true;
+    bool board = false;
+    if (controller.empty()) {
+        name = info->get_string("NSMainStoryboardFile");
+        board = !name.empty();
+        if (!board) name = info->get_string("NSMainNibFile");
+        if (name.empty()) return true;
+    }
     try {
         valid_name(name);
         const auto suffix = board ? ".storyboardc" : ".nib";
@@ -654,13 +682,31 @@ bool read_main_nib(const std::string& bundle, MainNib& result, std::string& erro
             }
             if (!fs::is_regular_file(path, ec)) continue;
             std::size_t budget = max_bytes;
-            return decode_main_nib(resource(path, budget), result, error);
+            MainNib plan;
+            Archive(resource(path, budget), plan).decode(false, controller);
+            result = std::move(plan);
+            return true;
         }
-        error = (board ? "missing or unsupported main storyboard " : "missing or unsupported main nib ") + name;
+        error = (board ? "missing or unsupported main storyboard " :
+                 controller.empty() ? "missing or unsupported main nib " : "missing window nib ") + name;
     } catch (const std::runtime_error& e) {
         error = e.what();
     }
     return false;
+}
+
+bool read_main_nib(const std::string& bundle, MainNib& result, std::string& error) {
+    return read_interface(bundle, {}, {}, result, error);
+}
+
+bool read_window_nib(const std::string& bundle, std::string name, Text controller,
+                     MainNib& result, std::string& error) {
+    if (controller.empty()) {
+        result = {};
+        error = "missing window controller class";
+        return false;
+    }
+    return read_interface(bundle, std::move(name), controller, result, error);
 }
 
 }  // namespace finn::darwin

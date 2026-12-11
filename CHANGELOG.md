@@ -48,6 +48,8 @@ and the changes to it are worth reading.
   text reaches the guest app's delegate.
 - Compiled Cocoa windows now support titled groups, multiline text fields
   and actions and outlets attached to button and text cells.
+- Cocoa apps can change menu actions at launch and use a window
+  controller to open a second interface file on demand.
 
 ## 0.0.3 (2026-12-11)
 

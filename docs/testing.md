@@ -112,7 +112,9 @@ Login and logout need the VM and a real PAM stack:
   with the deployment target set to macOS 12 and code signing off. Install
   the bundle, run the installed copy, encode `Hello FinnOS` and paste its
   result into Decode. Verify the original text, read-only output, draggable
-  split, complete labels and Ctrl+Q. Remove the view nib from a disposable
+  split, complete labels and Ctrl+Q. Open About from the global menu, check
+  the version and website, close it, type into the main window and reopen
+  About. The text should remain in place. Remove the view nib from a disposable
   copy and check that diagnosis identifies the missing file and exits 2.
 - Build and install Rechner with the same settings. Click 7, *, 6 and =.
   Clear twice, then divide 1 by 4. Clear twice and press 2, ∑, 4 and =.

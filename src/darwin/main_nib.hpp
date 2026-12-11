@@ -12,7 +12,7 @@ namespace finn::darwin {
 struct MainNib {
     using Id = std::uint32_t;
     struct Frame { double x{}, y{}, width{}, height{}; };
-    enum class Kind { Application, Controller, WindowController, ViewController,
+    enum class Kind { Application, Owner, Controller, WindowController, ViewController,
                       Window, Content, View, Box, Button, Field, Label, Tabs, Page, Split, Scroll, TextView,
                       Menu, Item, Separator };
     struct Node {
@@ -47,5 +47,7 @@ struct MainNib {
 
 bool decode_main_nib(std::string_view bytes, MainNib& result, std::string& error);
 bool read_main_nib(const std::string& bundle, MainNib& result, std::string& error);
+bool read_window_nib(const std::string& bundle, std::string name, std::string_view controller,
+                     MainNib& result, std::string& error);
 
 }  // namespace finn::darwin

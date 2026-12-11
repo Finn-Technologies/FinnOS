@@ -181,6 +181,8 @@ struct NSWindowObj {
 struct NSWindowControllerObj {
     ObjcObject base;
     ObjcId window;
+    ObjcId nib_name;
+    bool loading;
 };
 
 struct NSViewControllerObj {
@@ -267,6 +269,7 @@ struct NSMenuItemObj {
     ObjcId submenu;
     bool enabled;
     bool is_separator;
+    bool validate_action;
 #ifdef FINN_DARWIN_QT6
     QAction* qaction;
 #else
@@ -406,6 +409,30 @@ bool macos_menu_dispatch_status_button(int status_index);
 bool macos_menu_publish_popup(ObjcId menu, int x, int y);
 bool macos_menu_unpublish_popup();
 bool macos_menu_dispatch_popup(const std::string& path);
+
+// A nil target uses the responder chain at invocation time. A guest
+// may replace an archived selector after its launch delegate runs.
+ObjcId menu_target(const NSMenuItemObj& item) {
+    if (!item.action) return nullptr;
+    if (item.target) return finn_objc_respondsToSelector(item.target, item.action) ? item.target : nullptr;
+    if (!g_shared_app) return nullptr;
+    auto* app = reinterpret_cast<NSAppObj*>(g_shared_app);
+    if (app->delegate && finn_objc_respondsToSelector(app->delegate, item.action)) return app->delegate;
+    return finn_objc_respondsToSelector(g_shared_app, item.action) ? g_shared_app : nullptr;
+}
+
+bool menu_enabled(const NSMenuItemObj& item) {
+    return item.enabled && (!item.validate_action || item.submenu || menu_target(item));
+}
+
+bool invoke_nsmenu_item(ObjcId item_id) {
+    auto* item = reinterpret_cast<NSMenuItemObj*>(item_id);
+    if (!item || item->is_separator || item->submenu || !item->enabled) return false;
+    ObjcId target = menu_target(*item);
+    if (!target) return false;
+    objc_send<void>(target, item->action, item_id);
+    return true;
+}
 
 int g_qt_argc = 0;
 char** g_qt_argv = nullptr;
@@ -559,26 +586,6 @@ protected:
     }
 };
 
-// One dispatch path for every menu surface (window QMenuBar fallback,
-// context QMenus, and the shell's global menu bar action file): explicit
-// target first, then the app delegate, then the app itself.
-bool invoke_nsmenu_item(ObjcId item_id) {
-    auto* mi = reinterpret_cast<NSMenuItemObj*>(item_id);
-    if (!mi || !mi->action) return false;
-    ObjcId tgt = mi->target;
-    if (!tgt && g_shared_app) {
-        auto* app = reinterpret_cast<NSAppObj*>(g_shared_app);
-        if (app->delegate && finn_objc_respondsToSelector(app->delegate, mi->action)) {
-            tgt = app->delegate;
-        } else if (finn_objc_respondsToSelector(g_shared_app, mi->action)) {
-            tgt = g_shared_app;
-        }
-    }
-    if (!tgt) return false;
-    objc_send<void>(tgt, mi->action, item_id);
-    return true;
-}
-
 // Appends one item (recursing into submenus). nsmenu_addItem uses this
 // incrementally; rebuilding the whole QMenu per added item was O(n^2)
 // QAction churn and dropped live QAction state on every add.
@@ -605,7 +612,7 @@ void append_qt_menu_item(QMenu* qmenu, ObjcId item_id) {
     }
     const std::string label = item->title ? *item->title : "";
     QAction* act = qmenu->addAction(QString::fromStdString(label));
-    act->setEnabled(item->enabled);
+    act->setEnabled(menu_enabled(*item));
     if (item->key_equiv && !item->key_equiv->empty()) {
         act->setShortcut(QKeySequence(QString::fromStdString("Ctrl+" + *item->key_equiv)));
     }
@@ -649,7 +656,7 @@ void attach_main_menu_to_window(QMainWindow* qwin) {
             populate_qt_menu(qm, sub);
         } else if (item->title && !item->title->empty()) {
             QAction* act = bar->addAction(QString::fromStdString(*item->title));
-            act->setEnabled(item->enabled);
+            act->setEnabled(menu_enabled(*item));
             item->qaction = act;
             QObject::connect(act, &QAction::triggered, [item_id]() {
                 invoke_nsmenu_item(item_id);
@@ -726,7 +733,7 @@ macos_menu::Item macos_menu_build_item(ObjcId item_id, int depth,
     }
     out.title = item->title ? *item->title : "";
     out.key_equivalent = item->key_equiv ? *item->key_equiv : "";
-    out.enabled = item->enabled;
+    out.enabled = menu_enabled(*item);
     if (item->submenu && depth < macos_menu::kMaxDepth &&
         visiting.insert(item_id).second) {
         auto* sub = reinterpret_cast<NSMenuObj*>(item->submenu);
@@ -838,29 +845,6 @@ std::string macos_menu_serialize_main() {
     return macos_menu::serialize(bar);
 }
 
-bool macos_menu_invoke_leaf(ObjcId current) {
-    auto* leaf = reinterpret_cast<NSMenuItemObj*>(current);
-    if (!leaf || leaf->is_separator || leaf->submenu || !leaf->enabled) return false;
-#ifdef FINN_DARWIN_QT6
-    return invoke_nsmenu_item(current);
-#else
-    if (!leaf->action) return false;
-    ObjcId tgt = leaf->target;
-    if (!tgt && g_shared_app) {
-        auto* app_obj = reinterpret_cast<NSAppObj*>(g_shared_app);
-        if (app_obj->delegate &&
-            finn_objc_respondsToSelector(app_obj->delegate, leaf->action)) {
-            tgt = app_obj->delegate;
-        } else if (finn_objc_respondsToSelector(g_shared_app, leaf->action)) {
-            tgt = g_shared_app;
-        }
-    }
-    if (!tgt) return false;
-    objc_send<void>(tgt, leaf->action, current);
-    return true;
-#endif
-}
-
 // Walks dotted indexes through a menu tree. With filter_top the first
 // level is the same filtered top-level list the main-menu serializer used;
 // otherwise levels are the raw item arrays (status menus).
@@ -888,7 +872,7 @@ bool macos_menu_dispatch_in(ObjcId menu_id, const std::vector<int>& indexes,
             level = reinterpret_cast<NSMenuObj*>(item->submenu)->items;
         }
     }
-    return macos_menu_invoke_leaf(current);
+    return invoke_nsmenu_item(current);
 }
 
 bool macos_menu_dispatch(const std::string& path) {
@@ -2112,14 +2096,24 @@ ObjcId nsmenuitem_title(ObjcId self, ObjcSel) {
     auto* mi = reinterpret_cast<const NSMenuItemObj*>(self);
     return nsstring_from_utf8(mi->title ? *mi->title : "");
 }
+void menu_item_changed([[maybe_unused]] NSMenuItemObj* item) {
+#ifdef FINN_DARWIN_QT6
+    if (item->qaction) item->qaction->setEnabled(menu_enabled(*item));
+#endif
+    macos_menu_publish();
+}
 void nsmenuitem_setTarget(ObjcId self, ObjcSel, ObjcId target) {
-    reinterpret_cast<NSMenuItemObj*>(self)->target = target;
+    auto* item = reinterpret_cast<NSMenuItemObj*>(self);
+    item->target = target;
+    if (item->validate_action) menu_item_changed(item);
 }
 ObjcId nsmenuitem_target(ObjcId self, ObjcSel) {
     return reinterpret_cast<const NSMenuItemObj*>(self)->target;
 }
 void nsmenuitem_setAction(ObjcId self, ObjcSel, ObjcSel action) {
-    reinterpret_cast<NSMenuItemObj*>(self)->action = action;
+    auto* item = reinterpret_cast<NSMenuItemObj*>(self);
+    item->action = action;
+    if (item->validate_action) menu_item_changed(item);
 }
 ObjcSel nsmenuitem_action(ObjcId self, ObjcSel) {
     return reinterpret_cast<const NSMenuItemObj*>(self)->action;
@@ -2142,13 +2136,10 @@ ObjcId nsmenuitem_keyEquivalent(ObjcId self, ObjcSel) {
 void nsmenuitem_setEnabled(ObjcId self, ObjcSel, signed char en) {
     auto* mi = reinterpret_cast<NSMenuItemObj*>(self);
     mi->enabled = (en != 0);
-#ifdef FINN_DARWIN_QT6
-    if (mi->qaction) mi->qaction->setEnabled(mi->enabled);
-#endif
-    macos_menu_publish();
+    menu_item_changed(mi);
 }
 signed char nsmenuitem_isEnabled(ObjcId self, ObjcSel) {
-    return reinterpret_cast<const NSMenuItemObj*>(self)->enabled ? 1 : 0;
+    return menu_enabled(*reinterpret_cast<const NSMenuItemObj*>(self));
 }
 
 ObjcId nsmenu_initWithTitle(ObjcId self, ObjcSel, ObjcId title) {
@@ -2792,7 +2783,7 @@ private:
     int left_, top_, right_, bottom_, width_, height_;
 };
 
-bool instantiate_main_nib(ObjcId app, const MainNib& nib) {
+bool instantiate_nib(ObjcId app, const MainNib& nib, ObjcId owner = nullptr) {
     using Kind = MainNib::Kind;
     using Id = MainNib::Id;
     std::map<Id, ObjcId> objects;
@@ -2813,6 +2804,10 @@ bool instantiate_main_nib(ObjcId app, const MainNib& nib) {
         DarwinRect frame{{n.frame.x, n.frame.y}, {n.frame.width, n.frame.height}};
         switch (n.kind) {
             case Kind::Application: objects[n.id] = app; continue;
+            case Kind::Owner:
+                if (!owner) return false;
+                objects[n.id] = owner;
+                continue;
             case Kind::WindowController:
             case Kind::ViewController:
             case Kind::Controller: {
@@ -2840,6 +2835,10 @@ bool instantiate_main_nib(ObjcId app, const MainNib& nib) {
                 obj = nswindow_init(finn_objc_alloc_object(g_cls_nswindow, sizeof(NSWindowObj)),
                                     nullptr, frame, 0, 0, 0);
                 nswindow_setTitle(obj, nullptr, string(n.text));
+                if (owner) {
+                    reinterpret_cast<NSWindowObj*>(obj)->window_controller = owner;
+                    objc_send_name<void>(owner, "setWindow:", obj);
+                }
                 if (n.visible && !shortcut_host)
                     shortcut_host = reinterpret_cast<NSWindowObj*>(obj)->window;
                 break;
@@ -2997,23 +2996,27 @@ bool instantiate_main_nib(ObjcId app, const MainNib& nib) {
         if (auto* action = actions[n.id]) {
             sel = finn_sel_registerName(action->label.c_str());
             target = objects[action->destination];
-            if (!action->destination) {
-                target = nsapp_delegate(app, nullptr);
-                if (!target || !finn_objc_respondsToSelector(target, sel)) target = app;
+            if (action->destination && !target) sel = nullptr;
+            if (n.kind != Kind::Item) {
+                if (!action->destination) {
+                    target = nsapp_delegate(app, nullptr);
+                    if (!target || !finn_objc_respondsToSelector(target, sel)) target = app;
+                }
+                if (!target || !finn_objc_respondsToSelector(target, sel)) sel = nullptr;
             }
-            if (!target || !finn_objc_respondsToSelector(target, sel)) sel = nullptr;
         }
         if (n.kind == Kind::Item) {
             nsmenuitem_setTarget(obj, nullptr, target);
             nsmenuitem_setAction(obj, nullptr, sel);
             ObjcId submenu = nsmenuitem_submenu(obj, nullptr);
-            const bool available = submenu ? nsmenu_numberOfItems(submenu, nullptr) > 0 : sel != nullptr;
-            nsmenuitem_setEnabled(obj, nullptr, n.enabled && available);
-            if (shortcut_host && macos_menu_global_mode() && sel && !submenu && n.key.size() == 1) {
+            auto* item = reinterpret_cast<NSMenuItemObj*>(obj);
+            item->validate_action = true;
+            nsmenuitem_setEnabled(obj, nullptr, n.enabled && (!submenu || nsmenu_numberOfItems(submenu, nullptr) > 0));
+            if (shortcut_host && macos_menu_global_mode() && menu_target(*item) && !submenu && n.key.size() == 1) {
                 const auto key = QString::fromStdString(macos_menu::format_shortcut(n.key));
                 auto* shortcut = new QShortcut(QKeySequence(key), shortcut_host);
                 shortcut->setContext(Qt::ApplicationShortcut);
-                QObject::connect(shortcut, &QShortcut::activated, [obj] { macos_menu_invoke_leaf(obj); });
+                QObject::connect(shortcut, &QShortcut::activated, [obj] { invoke_nsmenu_item(obj); });
             }
         } else {
             nscontrol_setTarget(obj, nullptr, target);
@@ -3024,7 +3027,7 @@ bool instantiate_main_nib(ObjcId app, const MainNib& nib) {
     if (main_menu) nsapp_setMainMenu(app, nullptr, main_menu);
     auto awake = finn_sel_registerName("awakeFromNib");
     for (const auto& n : nib.nodes) {
-        if ((n.kind == Kind::Controller || n.kind == Kind::ViewController ||
+        if ((n.kind == Kind::Owner || n.kind == Kind::Controller || n.kind == Kind::ViewController ||
              n.kind == Kind::WindowController) && finn_objc_respondsToSelector(objects[n.id], awake))
             objc_send<void>(objects[n.id], awake);
     }
@@ -3059,7 +3062,7 @@ int shim_NSApplicationMain(int, const char**) {
     ObjcId app = nsapp_shared(nullptr, nullptr);
     if (!nib.nodes.empty()) {
 #ifdef FINN_DARWIN_QT6
-        if (!instantiate_main_nib(app, nib)) return 1;
+        if (!instantiate_nib(app, nib)) return 1;
 #else
         std::fprintf(stderr, "finn-darwin: main nib requires the Qt6 display backend\n");
         return 1;
@@ -3072,10 +3075,22 @@ int shim_NSApplicationMain(int, const char**) {
 // --- NSWindowController (window-owning controller; holds a real NSWindow) ---
 void nswindowcontroller_dtor(ObjcId obj) {
     auto* c = reinterpret_cast<NSWindowControllerObj*>(obj);
+    finn_objc_release(c->nib_name);
     finn_objc_release(c->window);
     c->window = nullptr;
 }
 ObjcId nswindowcontroller_init(ObjcId self, ObjcSel) { return self; }
+ObjcId nswindowcontroller_initWithWindowNibName(ObjcId self, ObjcSel, ObjcId name) {
+    auto* c = reinterpret_cast<NSWindowControllerObj*>(self);
+    c->nib_name = finn_objc_retain(name);
+    return self;
+}
+ObjcId nswindowcontroller_windowNibName(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSWindowControllerObj*>(self)->nib_name;
+}
+signed char nswindowcontroller_isWindowLoaded(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSWindowControllerObj*>(self)->window != nullptr;
+}
 ObjcId nswindowcontroller_initWithWindow(ObjcId self, ObjcSel, ObjcId window) {
     auto* c = reinterpret_cast<NSWindowControllerObj*>(self);
     if (c->window != window) {
@@ -3086,7 +3101,32 @@ ObjcId nswindowcontroller_initWithWindow(ObjcId self, ObjcSel, ObjcId window) {
     return self;
 }
 ObjcId nswindowcontroller_window(ObjcId self, ObjcSel) {
-    return reinterpret_cast<NSWindowControllerObj*>(self)->window;
+    auto* c = reinterpret_cast<NSWindowControllerObj*>(self);
+    if (c->window || c->loading) return c->window;
+    c->loading = true;
+    if (auto name = objc_send_name<ObjcId>(self, "windowNibName")) {
+#ifdef FINN_DARWIN_QT6
+        MainNib nib;
+        std::string error;
+        if (!read_window_nib(main_bundle_path(), nsstring_to_utf8(name), self->isa->name, nib, error)) {
+            std::fprintf(stderr, "finn-darwin: cannot load window interface: %s\n", error.c_str());
+        } else if (instantiate_nib(nsapp_shared(nullptr, nullptr), nib, self) && c->window) {
+            objc_send_name<void>(self, "windowDidLoad");
+        } else {
+            nswindowcontroller_initWithWindow(self, nullptr, nullptr);
+        }
+#else
+        (void)name;
+        std::fprintf(stderr, "finn-darwin: window nib requires the Qt6 display backend\n");
+#endif
+    }
+    c->loading = false;
+    return c->window;
+}
+void nswindowcontroller_windowDidLoad(ObjcId, ObjcSel) {}
+void nswindowcontroller_showWindow(ObjcId self, ObjcSel, ObjcId sender) {
+    if (auto window = objc_send_name<ObjcId>(self, "window"))
+        objc_send_name<void>(window, "makeKeyAndOrderFront:", sender);
 }
 void nswindowcontroller_setWindow(ObjcId self, ObjcSel, ObjcId window) {
     nswindowcontroller_initWithWindow(self, nullptr, window);
@@ -5056,6 +5096,16 @@ void init_appkit(int argc, char** argv) {
                              to_imp(&nswindowcontroller_init));
         finn_class_addMethod(g_cls_nswindowcontroller, finn_sel_registerName("initWithWindow:"),
                              to_imp(&nswindowcontroller_initWithWindow));
+        finn_class_addMethod(g_cls_nswindowcontroller, finn_sel_registerName("initWithWindowNibName:"),
+                             to_imp(&nswindowcontroller_initWithWindowNibName));
+        finn_class_addMethod(g_cls_nswindowcontroller, finn_sel_registerName("windowNibName"),
+                             to_imp(&nswindowcontroller_windowNibName));
+        finn_class_addMethod(g_cls_nswindowcontroller, finn_sel_registerName("isWindowLoaded"),
+                             to_imp(&nswindowcontroller_isWindowLoaded));
+        finn_class_addMethod(g_cls_nswindowcontroller, finn_sel_registerName("windowDidLoad"),
+                             to_imp(&nswindowcontroller_windowDidLoad));
+        finn_class_addMethod(g_cls_nswindowcontroller, finn_sel_registerName("showWindow:"),
+                             to_imp(&nswindowcontroller_showWindow));
         finn_class_addMethod(g_cls_nswindowcontroller, finn_sel_registerName("window"),
                              to_imp(&nswindowcontroller_window));
         finn_class_addMethod(g_cls_nswindowcontroller, finn_sel_registerName("setWindow:"),

@@ -373,12 +373,13 @@ std::string make_archive(Build build) {
     return header + body;
 }
 
-std::string window_archive(unsigned child = 10, std::string_view control = "NSButton") {
+std::string window_archive(unsigned child = 10, std::string_view control = "NSButton",
+                           std::string_view owner = "NSApplication") {
     return make_archive([&](auto object, auto ref, auto text, auto) {
         object("NSObject", 1); ref("IB.objectdata", 1);
         object("NSIBObjectData", 3); ref("NSRoot", 2); ref("NSVisibleWindows", 4); ref("NSConnections", 12);
         object("NSCustomObject", 1); ref("NSClassName", 3);
-        text("NSApplication");
+        text(owner);
         object("NSMutableSet", 1); ref("UINibEncoderEmptyKey", 5);
         object("NSWindowTemplate", 3); ref("NSWindowClass", 6); ref("NSWindowRect", 7); ref("NSWindowView", 8);
         text("NSWindow");
@@ -574,6 +575,17 @@ bool test_main_nib() {
     CHECK(!read_main_nib(app.root().string(), nib, error));
     std::ofstream(app.path("Contents/Resources/Base.lproj/MainMenu.nib"), std::ios::binary) << bytes;
     CHECK(read_main_nib(app.root().string(), nib, error) && nib.nodes.size() == 4);
+    std::ofstream(app.path("Contents/Resources/Info.nib"), std::ios::binary)
+        << window_archive(10, "NSButton", "InfoController");
+    CHECK(read_window_nib(app.root().string(), "Info", "InfoController", nib, error));
+    CHECK(nib.nodes.size() == 4 && nib.nodes[0].kind == MainNib::Kind::Owner);
+    CHECK(nib.nodes[1].kind == MainNib::Kind::Window && !nib.nodes[1].visible);
+    CHECK(nib.connections[0].destination == nib.nodes[0].id);
+    CHECK(!read_window_nib(app.root().string(), "Info.nib", "OtherController", nib, error));
+    CHECK(!read_window_nib(app.root().string(), "Info", "", nib, error));
+    CHECK(!read_window_nib(app.root().string(), "../Info", "InfoController", nib, error));
+    CHECK(!read_window_nib(app.root().string(), "Missing", "InfoController", nib, error));
+    CHECK(nib.nodes.empty() && error.find("Missing.nib") != std::string::npos);
     info("NSMainNibFile", "../MainMenu");
     CHECK(!read_main_nib(app.root().string(), nib, error));
     info("NSMainStoryboardFile", "Main");
@@ -2538,6 +2550,13 @@ bool test_macos_global_menu_bar() {
     CHECK(!darwin_dispatch_macos_menu_action("9.9"));   // out of range
     CHECK(!darwin_dispatch_macos_menu_action("bogus"));
     CHECK(g_menu_action_count == 2);
+    objc_send_name<void>(new_item, "setAction:", finn_sel_registerName("unknownCommand:"));
+    CHECK(!darwin_dispatch_macos_menu_action("1.0"));
+    objc_send_name<void>(new_item, "setTarget:", nullptr);
+    objc_send_name<void>(app, "setDelegate:", counter);
+    objc_send_name<void>(new_item, "setAction:", sel);
+    CHECK(darwin_dispatch_macos_menu_action("1.0") && g_menu_action_count == 3);
+    objc_send_name<void>(app, "setDelegate:", nullptr);
 
     // Unpublish removes the state file so the shell bar hides.
     darwin_unpublish_macos_menu_bar();

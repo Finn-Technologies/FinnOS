@@ -128,6 +128,11 @@ Interface Builder's NIBArchive v1 format with a 16 MiB total interface budget.
   The menu, window and view each have a separate object table. The guest's
   controllers receive their outlets before `viewDidLoad` and `windowDidLoad`.
   Segues between scenes and arbitrary storyboard graphs remain unsupported.
+- A guest `NSWindowController` can open a separate compiled nib by name.
+  The runtime checks its File's Owner class and single window, connects
+  the existing controller and calls `windowDidLoad` before `showWindow:`.
+  These resources are checked on demand. A main interface check cannot
+  predict which windows the guest will request later.
 - The bridge creates NSWindow templates, plain NSViews, titled NSBox groups,
   push buttons, editable and read-only text fields, labels, menus and guest
   Objective-C controllers. Tall fields can display several lines. Actions
@@ -136,6 +141,8 @@ Interface Builder's NIBArchive v1 format with a 16 MiB total interface budget.
   Outlets can use a setter or an object instance variable. Connections
   precede `awakeFromNib`, the initial windows and the launch notification.
   Buttons and menu commands with no recognized action stay disabled.
+  Menu commands with a nil target follow edits to the action selector
+  and look up the current application delegate and application.
 - Tabs include inactive pages. Split views use Qt splitters, and scroll views
   can display plain text editors. User edits deliver `textDidChange:` with
   the source view and its identifier. Programmatic replacements do not send
@@ -157,7 +164,7 @@ The tests used pointer and keyboard input. No guest binaries are in the tree.
 | App | Observed result | Known limit |
 | --- | --- | --- |
 | [Rechner](https://github.com/Clashsoft/Rechner-macOS/tree/24db11ec7ebfebf9fd5378bef23c8ab9bcf5f889) | The installed Xcode Release app calculated 7 × 6 = 42, 1 ÷ 4 = 0.25 and the sum of 2 through 4 = 9. Two presses of C reset both operands. The console also accepted a typed calculation. | The guest's console log uses the previously selected operator for typed commands. |
-| [Base64 1.1](https://github.com/jaseemtan/base64/tree/a9cd2e69ed40fef58afcbe68643a3f22a99f3a48) | Installed the Xcode Release bundle, typed `Hello FinnOS`, copied `SGVsbG8gRmlubk9T` from the output, switched tabs and pasted it. Decode returned the original text. | The requested Monaco font was absent on the test VM. The editor used its default font. |
+| [Base64 1.1](https://github.com/jaseemtan/base64/tree/a9cd2e69ed40fef58afcbe68643a3f22a99f3a48) | Installed the Xcode Release bundle, typed `Hello FinnOS`, copied `SGVsbG8gRmlubk9T` from the output, switched tabs and pasted it. Decode returned the original text. About opened twice and showed the bundle version and website. | The requested Monaco font was absent on the test VM. The editor used its default font. |
 | [Count Characters](https://github.com/jpavley/Count-Characters/tree/00f3fcaa0a99e301dcc3207ec6108a6d704791fc) | Installed the bundle, launched the installed copy, counted `FinnOS` as 6 and `İstanbul` as 8, and handled empty input. Quit worked from the menu and Ctrl+Q. | The XIB contains an unused `countButton` outlet absent from the delegate. The button's `countIt:` action is connected. |
 | [LetterCountChallenge](https://github.com/preble/Cocoa4eSolutions/tree/676242ad283d6466b5bbfac2c24578625d9e704a) | `awakeFromNib` cleared the output. Entering `Hello FinnOS` and clicking the button gave 12. | The unused `textField` outlet is absent. The input and output properties are connected. |
 | [Random](https://github.com/preble/Cocoa4eSolutions/tree/676242ad283d6466b5bbfac2c24578625d9e704a) | The controller's direct outlet displayed a date, then `Generator seeded`, then an integer matching the guest's log. | The date uses UTC. |
