@@ -101,10 +101,13 @@ std::vector<StoreAppItem> parse_winget_search_json(std::string_view json) {
                 item.ecosystem = StoreEcosystem::Windows;
                 const std::string tag0 = json_str(obj, "Tags");
                 item.category = tag0.empty() ? "Apps" : tag0;
-                item.verified = true;
-                item.verified_source = "winget-pkgs (SHA-256)";
+                // The winget manifest hash is parsed at install time, but
+                // nothing here has downloaded or hashed the installer, so
+                // no Verified Publisher claim is made for these items.
+                item.verified = false;
+                item.verified_source = "";
                 item.accent_hex = "#6366f1";
-                item.permissions = {"Windows Prefix (finn-win)", "SHA-256 Verified Installer"};
+                item.permissions = {"Windows Prefix (finn-win)"};
                 out.push_back(std::move(item));
                 if (out.size() >= 48) break;
             }

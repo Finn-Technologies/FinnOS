@@ -275,10 +275,16 @@ void CompositorWindowListModel::syncAll() {
 void CompositorWindowListModel::syncWindowRoles() {
     const int n = rowCount();
     if (n <= 0) return;
+    // SurfaceObjectRole belongs here: a delegate created for a row whose
+    // surface binds a moment later (toplevelCreated inserts the window,
+    // then binds the xdg surface) must be told, or its WaylandQuickItem
+    // keeps a null surface forever and the window renders as an empty
+    // frame. Omitting it left every first window blank on a fresh boot.
     emit dataChanged(index(0), index(n - 1),
                      {TitleRole, XRole, YRole, WidthRole, HeightRole, OpacityRole, ScaleRole,
                       FocusedRole, MaximizedRole, FullscreenRole, MinimizedRole,
                       ServerDecoratedRole, CsdNegotiatedRole, ZIndexRole, DesktopIndexRole,
+                      SurfaceObjectRole,
                       WantsBackdropBlurRole, BackdropInsetLeftRole, BackdropInsetRightRole,
                       BackdropInsetTopRole, BackdropInsetBottomRole, BackdropRadiusRole});
 }
@@ -573,6 +579,9 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
 
                     ensureFrameTimerRunning();
                     syncKeyboardFocus();
+                    // add_window clears overview_active_; without this
+                    // notify, QML keeps showing overview over the new window.
+                    emit stateChanged();
 
                     connect(toplevel, &QWaylandXdgToplevel::decorationModeChanged, this,
                             [this, wid, toplevel, should_use_ssd, is_win32_client]() {
@@ -1220,21 +1229,65 @@ void CompositorServer::pollCaptureRequests() {
     if (!QFileInfo::exists(req_path)) return;
     QFile req(req_path);
     if (!req.open(QIODevice::ReadOnly | QIODevice::Text)) return;
-    const QString target_png = QString::fromUtf8(req.readLine()).trimmed();
+    const QString target_png = QString::fromUtf8(req.readLine().left(1024)).trimmed();
     req.close();
     QFile::remove(req_path);
     if (target_png.isEmpty()) return;
 
-    const QImage frame = output_window_->grabWindow();
-    if (!frame.isNull() && frame.save(target_png, "PNG")) {
-        ::chmod(target_png.toUtf8().constData(), 0644);
+    // This compositor runs as root, so the capture target is confined to
+    // where clients legitimately put screenshots: the state directory and
+    // the signed-in user's Pictures folder. Anything else is refused
+    // rather than letting a session app overwrite an arbitrary file.
+    const QString home = QDir::homePath();
+    const QStringList allowed_roots = {
+        QString::fromLatin1(finn::kCompositorStateDir),
+        home.isEmpty() ? QString() : QDir(home).filePath(QStringLiteral("Pictures")),
+        QStringLiteral("/tmp"),
+    };
+    if (!QFileInfo(target_png).isAbsolute()) return;
+    const QString target_abs = QDir::cleanPath(target_png);
+    bool allowed = false;
+    for (const QString& root : allowed_roots) {
+        if (root.isEmpty()) continue;
+        const QString prefix = QDir::cleanPath(root) + QLatin1Char('/');
+        if (target_abs.startsWith(prefix)) {
+            allowed = true;
+            break;
+        }
     }
-    QFile done(target_png + QStringLiteral(".done"));
-    if (done.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        done.write("ok\n");
-        done.close();
-        ::chmod((target_png + QStringLiteral(".done")).toUtf8().constData(), 0644);
+    if (!allowed) {
+        qWarning("finn-comp: refusing capture outside allowed directories: %s",
+                 qPrintable(target_abs));
+        return;
     }
+
+    // grabWindow() only sees what the scene graph has rendered. On the
+    // software backends (linuxfb/software) the render loop is threaded
+    // and idle between frames, so a direct grab can return the stale
+    // clear colour from the last present. Force one synchronous frame
+    // through the basic render loop first. The threaded loop's
+    // setRenderLoop takes effect on the next expose; grabWindow then
+    // renders synchronously into the grabbed image. The request file
+    // is already consumed and callers poll for the .done marker, so
+    // completing after a short deferral is fine.
+    auto do_grab = [this, target_abs]() {
+        const QImage frame = output_window_ ? output_window_->grabWindow() : QImage();
+        if (!frame.isNull() && frame.save(target_abs, "PNG")) {
+            ::chmod(target_abs.toUtf8().constData(), 0644);
+        }
+        QFile done(target_abs + QStringLiteral(".done"));
+        if (done.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            done.write("ok\n");
+            done.close();
+            ::chmod((target_abs + QStringLiteral(".done")).toUtf8().constData(), 0644);
+        }
+    };
+    if (output_window_->rendererInterface() &&
+        output_window_->rendererInterface()->graphicsApi() == QSGRendererInterface::Software) {
+        QTimer::singleShot(120, this, do_grab);
+        return;
+    }
+    do_grab();
 }
 
 void CompositorServer::writeWindowStateFile() {
@@ -3602,8 +3655,12 @@ void CompositorServer::pollDockTargets() {
         bool ok_id = false;
         const std::uint64_t wid = p[0].toULongLong(&ok_id);
         if (!ok_id || wid == 0) continue;
-        const int cx = static_cast<int>(std::lround(p[1].toDouble()));
-        const int cy = static_cast<int>(std::lround(p[2].toDouble()));
+        bool ok_x = false, ok_y = false;
+        const double dx = p[1].toDouble(&ok_x);
+        const double dy = p[2].toDouble(&ok_y);
+        if (!ok_x || !ok_y || !std::isfinite(dx) || !std::isfinite(dy)) continue;
+        const int cx = static_cast<int>(std::lround(std::clamp(dx, -100000.0, 100000.0)));
+        const int cy = static_cast<int>(std::lround(std::clamp(dy, -100000.0, 100000.0)));
         workspace_.set_minimize_target(wid, cx, cy);
     }
 }
@@ -3624,12 +3681,20 @@ void CompositorServer::pollOverlayBlurRects() {
         if (line.isEmpty() || line.startsWith(QLatin1Char('#'))) continue;
         const QStringList p = line.split(QLatin1Char('\t'));
         if (p.size() < 5) continue;
+        bool ok_all = true;
+        double vals[5] = {0, 0, 0, 0, 0};
+        for (int i = 0; i < 5; ++i) {
+            bool ok = false;
+            vals[i] = p[i].toDouble(&ok);
+            if (!ok || !std::isfinite(vals[i])) ok_all = false;
+        }
+        if (!ok_all) continue;
         QVariantMap m;
-        m.insert(QStringLiteral("x"), p[0].toDouble());
-        m.insert(QStringLiteral("y"), p[1].toDouble());
-        m.insert(QStringLiteral("w"), p[2].toDouble());
-        m.insert(QStringLiteral("h"), p[3].toDouble());
-        m.insert(QStringLiteral("r"), p[4].toDouble());
+        m.insert(QStringLiteral("x"), vals[0]);
+        m.insert(QStringLiteral("y"), vals[1]);
+        m.insert(QStringLiteral("w"), std::clamp(vals[2], 0.0, 100000.0));
+        m.insert(QStringLiteral("h"), std::clamp(vals[3], 0.0, 100000.0));
+        m.insert(QStringLiteral("r"), std::clamp(vals[4], 0.0, 1000.0));
         next.append(m);
     }
     overlay_blur_rects_ = std::move(next);

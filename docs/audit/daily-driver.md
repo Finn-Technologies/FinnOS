@@ -2,6 +2,14 @@
 
 *Audited on branch `audit-and-ota` via static code & packaging verification.*
 
+> **Superseded in part:** this is a point-in-time audit. Since it was
+> written, the Settings pages were unified on FinnUI controls that carry
+> `Accessible.role`/`Accessible.name` throughout, the greeter and lock
+> screen landed, and several `B`/`M` items below were fixed. Rows that
+> name `apps/settings/main.cpp` or claim "0 labels" describe that older
+> tree, not the current one; `docs/architecture.md` and
+> `docs/roadmap.md` describe what exists today.
+
 ## Readiness Matrix (All 16 Domains)
 
 | # | Area | Status | Evidence (`file:line`) | What Blocks Daily Use |

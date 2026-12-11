@@ -7,6 +7,8 @@
 
 #include <QFileSystemWatcher>
 #include <QHash>
+#include <QPointer>
+#include <QTimer>
 #include <QObject>
 #include <QProcess>
 #include <QString>
@@ -91,13 +93,17 @@ class SettingsController : public QObject {
     Q_PROPERTY(QString batteryIcon READ batteryIcon NOTIFY hardwareChanged)
     Q_PROPERTY(QString networkIcon READ networkIcon NOTIFY hardwareChanged)
 
-    // Sound (Figma 71:54)
+    // Sound. There is no system-sound player and no sound files in the
+    // image, so these settings are retained for compatibility but reported
+    // unavailable: the Sound page draws them disabled rather than letting a
+    // slider that can never play anything look live.
     Q_PROPERTY(QString alertSound READ alertSound WRITE setAlertSound NOTIFY soundChanged)
     Q_PROPERTY(QStringList alertSoundChoices READ alertSoundChoices CONSTANT)
     Q_PROPERTY(double alertVolume READ alertVolume WRITE setAlertVolume NOTIFY soundChanged)
     Q_PROPERTY(bool startupSound READ startupSound WRITE setStartupSound NOTIFY soundChanged)
     Q_PROPERTY(bool uiSounds READ uiSounds WRITE setUiSounds NOTIFY soundChanged)
     Q_PROPERTY(bool volumeFeedback READ volumeFeedback WRITE setVolumeFeedback NOTIFY soundChanged)
+    Q_PROPERTY(bool systemSoundsAvailable READ systemSoundsAvailable CONSTANT)
 
     // Pointer & Scrolling
     Q_PROPERTY(double pointerSpeed READ pointerSpeed WRITE setPointerSpeed NOTIFY pointerSettingsChanged)
@@ -119,6 +125,7 @@ class SettingsController : public QObject {
 
     // Users & Accounts
     Q_PROPERTY(QVariantList systemUsers READ systemUsers NOTIFY usersChanged)
+    Q_PROPERTY(bool accountListError READ accountListError NOTIFY usersChanged)
     Q_PROPERTY(bool userActionBusy READ userActionBusy NOTIFY usersChanged)
     Q_PROPERTY(bool sudoPasswordRequired READ sudoPasswordRequired NOTIFY usersChanged)
     Q_PROPERTY(bool accountStatusKnown READ accountStatusKnown NOTIFY usersChanged)
@@ -242,6 +249,9 @@ public:
     bool volumeFeedback() const { return volume_feedback_; }
     void setVolumeFeedback(bool on);
 
+    // Always false today: no sound files ship and nothing plays them.
+    bool systemSoundsAvailable() const { return false; }
+
     double pointerSpeed() const { return pointer_speed_; }
     void setPointerSpeed(double v);
     double scrollSpeed() const { return scroll_speed_; }
@@ -318,6 +328,7 @@ public:
     Q_INVOKABLE void checkForUpdates();
     Q_INVOKABLE void applyUpdate(const QString& adminPassword = QString());
     QVariantList systemUsers() const { return system_users_; }
+    bool accountListError() const { return account_list_error_; }
     bool userActionBusy() const { return user_action_busy_; }
     bool sudoPasswordRequired() const { return sudo_password_required_; }
     bool accountStatusKnown() const { return status_known_; }
@@ -426,6 +437,14 @@ private:
     double pointer_speed_ = 1.0;
     double scroll_speed_ = 1.0;
     bool natural_scroll_ = false;
+    // Trailing-edge debounce for slider drags: the setters update the
+    // in-memory values (and the UI) on every move, but the settings file
+    // writes land once the drag settles instead of on every pointer-move.
+    QTimer pointer_persist_timer_;
+    bool pointer_persist_connected_ = false;
+    void schedulePointerPersist();
+    QPointer<QProcess> sudo_probe_;
+    QPointer<QProcess> update_probe_;
     int auto_lock_minutes_ = 5;
     QString system_locale_ = QStringLiteral("en_US.UTF-8");
     QString kb_layout_ = QStringLiteral("us");
@@ -436,6 +455,7 @@ private:
     finn::sys::AccountPaths account_paths_;
     finn::sys::AccountPolicy account_policy_;
     QVariantList system_users_;
+    bool account_list_error_ = false;
     bool user_action_busy_ = false;
     bool sudo_password_required_ = true;
     bool status_known_ = false;

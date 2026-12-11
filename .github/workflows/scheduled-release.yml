@@ -1,26 +1,22 @@
-name: Scheduled Public Release (0.0.1B)
+name: Scheduled Public Release
 
-# Publishes the pre-verified draft GitHub Release for FinnOS 0.0.1B and
-# activates the ota-stable channel pointer on 2026-12-04 at 10:45 CET
-# (09:45 UTC, Italy local time).
+# Publishes a pre-verified draft GitHub Release and activates the ota
+# channel pointer for it.
 #
-# All assets (ISO, checksums, runtime package, OTA ext4 slot image, and
-# Ed25519-signed manifest) are built, tested in CI, and staged in the draft
-# release ahead of time so the scheduled publication is fast, atomic, and
-# immune to upstream mirror flakes.
+# History: this workflow shipped 0.0.1B on 2026-12-04 at 10:45 CET
+# (09:45 UTC) from a staged draft. The cron schedule was one-shot for that
+# date and has been removed; dispatching manually with a release_tag
+# publishes that tag's draft and re-points the channel at its manifests.
+# A normal tag release does not need this workflow: iso.yml and
+# runtime.yml attach their assets to the tag release, ota-release.yml
+# signs and activates the channel, and the "Verify public endpoints"
+# step below checks the live result against the shipped public key.
 on:
-  schedule:
-    # 09:40 UTC (10:40 CET): wakes 5 minutes early and waits until 09:45:00Z
-    # to absorb GitHub Actions cron jitter.
-    - cron: '40 9 4 12 *'
-    # 10:00 UTC (11:00 CET): idempotent safety net if the first trigger is delayed.
-    - cron: '0 10 4 12 *'
   workflow_dispatch:
     inputs:
       release_tag:
         description: "Draft release tag to publish"
         required: true
-        default: "v0.0.1B"
         type: string
       channel:
         description: "OTA channel tag to activate (ota-<channel>)"
@@ -40,68 +36,23 @@ on:
           - both
           - x86_64
           - aarch64
-      ignore_time_gate:
-        description: "Publish immediately without waiting for 2026-12-04T09:45:00Z (10:45 CET)"
-        required: false
-        default: false
-        type: boolean
 
 permissions:
   contents: write
 
 jobs:
   publish-scheduled-release:
-    name: publish FinnOS 0.0.1B and activate OTA
+    name: publish draft release and activate OTA
     runs-on: ubuntu-latest
     steps:
       - name: Checkout FinnOS
         uses: actions/checkout@v4
 
-      - name: Wait for release window (2026-12-04 10:45 CET / 09:45 UTC)
-        id: gate
-        env:
-          TARGET_UTC: "2026-12-04T09:45:00Z"
-          IGNORE_GATE: ${{ inputs.ignore_time_gate || false }}
-        run: |
-          python3 - <<'PY'
-          import datetime
-          import os
-          import sys
-          import time
-
-          gh_out = os.environ["GITHUB_OUTPUT"]
-          if os.environ.get("IGNORE_GATE", "").lower() == "true":
-              print("Time gate bypassed by manual workflow_dispatch.")
-              with open(gh_out, "a", encoding="utf-8") as f:
-                  f.write("proceed=true\n")
-              sys.exit(0)
-
-          target = datetime.datetime.fromisoformat(
-              os.environ["TARGET_UTC"].replace("Z", "+00:00")
-          )
-          now = datetime.datetime.now(datetime.timezone.utc)
-          delta = (target - now).total_seconds()
-          print(f"Current UTC: {now.isoformat()}, Target UTC: {target.isoformat()}, Delta: {delta:.1f}s")
-
-          if delta > 900:
-              print("More than 15 minutes before scheduled release window; exiting without publishing.")
-              with open(gh_out, "a", encoding="utf-8") as f:
-                  f.write("proceed=false\n")
-              sys.exit(0)
-          if delta > 0:
-              print(f"Sleeping {delta:.1f}s until exact release time (10:45:00 CET)...")
-              time.sleep(delta)
-          print("Release window open.")
-          with open(gh_out, "a", encoding="utf-8") as f:
-              f.write("proceed=true\n")
-          PY
-
       - name: Publish draft release and activate ota-stable pointer
-        if: steps.gate.outputs.proceed == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ inputs.release_tag || 'v0.0.1B' }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
           OTA_CHANNEL: ${{ inputs.channel || 'stable' }}
           OTA_ARCH_INPUT: ${{ inputs.arch || 'both' }}
         run: |
@@ -208,10 +159,9 @@ jobs:
           echo "Activated ${CHAN_TAG} for: ${ARCHES[*]}."
 
       - name: Verify public ISO and OTA endpoints
-        if: steps.gate.outputs.proceed == 'true'
         env:
           REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ inputs.release_tag || 'v0.0.1B' }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
           OTA_CHANNEL: ${{ inputs.channel || 'stable' }}
           OTA_ARCH_INPUT: ${{ inputs.arch || 'both' }}
         run: |

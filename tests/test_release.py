@@ -320,9 +320,11 @@ class FinnRepoToolingTest(unittest.TestCase):
         iso_yml = self.read(".github", "workflows", "iso.yml")
         self.assertIn("test -x /tmp/live/usr/local/bin/recovery-mode", iso_yml)
 
-    def test_001b_release_iso_ota_and_scheduled_publish_wiring(self):
+    def test_release_iso_ota_and_scheduled_publish_wiring(self):
+        # The current release always matches the tree's VERSION; the tag,
+        # the ISO names, and the OTA manifest version all derive from it.
         version = self.read("VERSION").strip()
-        self.assertEqual(version, "0.0.2")
+        self.assertRegex(version, r"^\d+\.\d+\.\d+[A-Z]?$")
 
         iso_yml = self.read(".github", "workflows", "iso.yml")
         # 0.0.1B is the first public ISO release; only 0.0.1A stays excluded.
@@ -343,8 +345,10 @@ class FinnRepoToolingTest(unittest.TestCase):
         self.assertIn('"--extra-asset"', publish_py)
 
         sched_yml = self.read(".github", "workflows", "scheduled-release.yml")
-        self.assertIn("2026-12-04T09:45:00Z", sched_yml)
-        self.assertIn("40 9 4 12 *", sched_yml)
+        # The 0.0.1B one-shot schedule is gone; publishing is manual-only
+        # and defaults to no tag rather than silently re-publishing 0.0.1B.
+        self.assertNotIn("cron:", sched_yml)
+        self.assertNotIn("'v0.0.1B'", sched_yml)
         self.assertIn("verify_manifest", sched_yml)
         self.assertIn("ota/finnos-ota-pubkey.pem", sched_yml)
         self.assertIn("draft=false", sched_yml)

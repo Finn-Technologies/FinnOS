@@ -5,12 +5,22 @@
 # QEMU, not Apple's Virtualization.framework: the only published Arch Linux
 # ARM cloud image (2022) stops within a second of starting under vz, with or
 # without a display. Under QEMU it boots, and HVF still runs it natively.
+#
+# Lima's default guest provisioning runs `pacman -Syu --ignore linux`
+# against the 2022 image on first boot, which pulls a 2026 userland onto
+# the 2022 kernel's initramfs. That userland's systemd cannot switch root
+# into the old root ("Switch root target contains no usable init") and
+# the VM wedges before SSH. `packages: []` plus `mountType: "none"` below
+# opt out of that provisioning entirely; vm/lima-setup.sh performs the
+# upgrade itself, kernel included, in one deliberate transaction.
 minimumLimaVersion: 2.0.0
 vmType: qemu
 arch: aarch64
 cpus: 4
 memory: 6GiB
 disk: 30GiB
+mountType: "none"
+packages: []
 images:
 - location: https://github.com/mcginty/arch-boxes-arm/releases/download/v20220323/Arch-Linux-aarch64-cloudimg-20220323.0.qcow2
   arch: aarch64

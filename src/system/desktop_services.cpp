@@ -128,12 +128,26 @@ void FinnDesktopServices::runProbe(
 }
 
 void FinnDesktopServices::refreshAll() {
+    const AudioState prev_audio = audio_;
+    const BacklightInfo prev_backlight = backlight_;
+    const BatteryInfo prev_battery = battery_;
+    const NetworkState prev_network = network_;
+    const BluetoothState prev_bluetooth = bluetooth_;
+    const MediaState prev_media = media_;
     backlight_ = read_backlight();
     battery_ = read_battery();
     refreshAudio();
     refreshNetwork();
     refreshBluetooth();
     refreshMedia();
+    // The 3 s poll used to emit unconditionally, forcing every bound
+    // Settings/shell property to re-evaluate over identical values.
+    // Signal only real changes; explicit actions emit directly.
+    if (audio_ == prev_audio && backlight_ == prev_backlight &&
+        battery_ == prev_battery && network_ == prev_network &&
+        bluetooth_ == prev_bluetooth && media_ == prev_media) {
+        return;
+    }
     emit stateUpdated();
 }
 

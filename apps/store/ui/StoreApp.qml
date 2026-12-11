@@ -5,9 +5,9 @@
 // Apps is a virtualised grid with collection + category chips,
 // relevance-ranked search (local instantly, online behind it) and
 // infinite scrolling over both. Every app shows its real provider
-// rating when one is reported (Flathub reports none — never faked),
-// and the detail page carries a Ratings & Reviews section showing
-// provider-reported reviews only (honestly empty when none exist).
+// rating when one is reported (Flathub reports none — never faked);
+// there is no Ratings & Reviews section and no star widget anywhere,
+// because no provider reports reviews.
 // Downloads run through a parallel/resumable engine: active tasks
 // collect in the Downloads panel with speed, ETA and Cancel.
 
@@ -1515,7 +1515,7 @@ FinnApplicationWindow {
                             { label: qsTranslate("FinnOS", "Size"),
                               val: detailView.app.sizeLabel && detailView.app.sizeLabel.length > 0 ? detailView.app.sizeLabel : "—" },
                             { label: qsTranslate("FinnOS", "Version"),
-                              val: detailView.app.version && detailView.app.version.length > 0 ? detailView.app.version : qsTranslate("FinnOS", "Latest") },
+                              val: detailView.app.version && detailView.app.version.length > 0 ? detailView.app.version : qsTranslate("FinnOS", "Not reported") },
                             { label: qsTranslate("FinnOS", "Status"),
                               val: detailView.app.taskState || (detailView.app.taskError ? qsTranslate("FinnOS", "Operation failed")
                                   : (detailView.app.installed ? qsTranslate("FinnOS", "Installed") : qsTranslate("FinnOS", "Available"))) }
@@ -2451,6 +2451,17 @@ FinnApplicationWindow {
                         wrapMode: Text.WordWrap
                     }
 
+                    Text {
+                        Layout.fillWidth: true
+                        visible: !StoreCtrl.windowsInstaller.canRunWindows
+                                 && (StoreCtrl.windowsInstaller.runWindowsNote || "").length > 0
+                        text: StoreCtrl.windowsInstaller.runWindowsNote || ""
+                        color: FinnTheme.warning
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 11
+                        wrapMode: Text.WordWrap
+                    }
+
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 10
@@ -2466,6 +2477,7 @@ FinnApplicationWindow {
                         FinnButton {
                             text: qsTranslate("FinnOS", "Run Windows version anyway")
                             variant: "secondary"
+                            enabled: !!StoreCtrl.windowsInstaller.canRunWindows
                             onClicked: StoreCtrl.runWindowsInstaller()
                         }
 

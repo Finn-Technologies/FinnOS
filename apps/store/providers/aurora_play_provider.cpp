@@ -65,8 +65,10 @@ bool decode_play_doc_v2(std::string_view raw, StoreAppItem* out) {
     item.subtitle = item.developer.empty() ? "Android App" : item.developer;
     item.ecosystem = StoreEcosystem::Android;
     item.category = "Android";
-    item.verified = true;
-    item.verified_source = "Google Play (Aurora)";
+    // Aurora serves the listing but nothing here verifies the publisher,
+    // so the item is listed without a Verified Publisher claim.
+    item.verified = false;
+    item.verified_source = "";
     item.accent_hex = "#10b981";
 
     // Images (field 10): imageType 4 = app icon, imageType 1 = screenshot

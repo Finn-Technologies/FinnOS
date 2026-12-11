@@ -193,14 +193,17 @@ void SettingsController::probeHardwareStatic() {
     os_name_ = QStringLiteral("FinnOS");
     QString ver = read_first_line(QStringLiteral("/usr/share/finn/version"));
     if (ver.isEmpty()) ver = read_first_line(QStringLiteral("VERSION"));
-    os_version_ = ver.isEmpty() ? QStringLiteral("1.0.0") : ver;
+    os_version_ = ver.isEmpty() ? QCoreApplication::translate("FinnOS", "Unavailable") : ver;
     kernel_version_ = QSysInfo::kernelType() + QLatin1Char(' ') + QSysInfo::kernelVersion();
     arch_ = QSysInfo::currentCpuArchitecture();
 
-    // Device name
+    // Device name. A missing or generic DMI product is reported as missing,
+    // never replaced with an invented model name.
     QString product = read_first_line(QStringLiteral("/sys/class/dmi/id/product_name"));
-    if (product.isEmpty() || product.contains(QStringLiteral("Standard PC"), Qt::CaseInsensitive)) {
-        product = QStringLiteral("FinnOS Workstation");
+    if (product.isEmpty() || product.contains(QStringLiteral("Standard PC"), Qt::CaseInsensitive) ||
+        product.contains(QStringLiteral("To be filled"), Qt::CaseInsensitive) ||
+        product.contains(QStringLiteral("Unknown"), Qt::CaseInsensitive)) {
+        product = QCoreApplication::translate("FinnOS", "Unavailable");
     }
     device_name_ = product;
 
@@ -228,21 +231,27 @@ void SettingsController::probeHardwareStatic() {
     if (cpu_raw.contains(QStringLiteral(" @ "))) {
         cpu_primary_ = cpu_raw.section(QStringLiteral(" @ "), 0, 0).trimmed();
         cpu_suffix_ = cpu_raw.section(QStringLiteral(" @ "), 1).trimmed();
+    } else if (cpu_raw.isEmpty()) {
+        // Unreadable /proc/cpuinfo: the architecture is a fact, the CPU
+        // model is not. idealThreadCount is the host's own view of its
+        // threads, not the CPU's core count, so no suffix is invented.
+        cpu_primary_ = arch_;
+        cpu_suffix_ = QCoreApplication::translate("FinnOS", "Model unavailable");
     } else {
-        cpu_primary_ = cpu_raw.isEmpty() ? arch_ : cpu_raw;
-        const int cores = qMax(1, QThread::idealThreadCount());
-        cpu_suffix_ = QCoreApplication::translate("FinnOS", "%1 cores").arg(cores);
+        cpu_primary_ = cpu_raw;
+        cpu_suffix_.clear();
     }
 
-    // Graphics probe
+    // Graphics probe. The DRM vendor id names the GPU vendor; anything
+    // else is reported unavailable instead of a stack name dressed as one.
 #ifdef __APPLE__
     gpu_primary_ = cpu_primary_.contains(QStringLiteral("Apple"), Qt::CaseInsensitive)
                        ? QCoreApplication::translate("FinnOS", "Apple Integrated GPU")
-                       : QCoreApplication::translate("FinnOS", "Metal Graphics");
+                       : QCoreApplication::translate("FinnOS", "Unavailable");
     gpu_suffix_ = QStringLiteral("Qt 6 RHI");
 #else
-    gpu_primary_ = QStringLiteral("Wayland DRM / KMS");
-    gpu_suffix_ = QCoreApplication::translate("FinnOS", "Qt 6 Scene Graph");
+    gpu_primary_ = QCoreApplication::translate("FinnOS", "Unavailable");
+    gpu_suffix_.clear();
     QDir drm_dir(QStringLiteral("/sys/class/drm"));
     for (const QString& entry : drm_dir.entryList(QStringList{QStringLiteral("card*")}, QDir::Dirs)) {
         if (entry.contains(QLatin1Char('-'))) continue;
@@ -274,8 +283,13 @@ void SettingsController::probeHardwareStatic() {
         }
     }
 #endif
-    mem_primary_ = format_bytes_gb(mem_bytes);
+    mem_primary_ = mem_bytes > 0 ? format_bytes_gb(mem_bytes)
+                                 : QCoreApplication::translate("FinnOS", "Unavailable");
+#ifdef __APPLE__
     mem_suffix_ = QCoreApplication::translate("FinnOS", "Unified Memory");
+#else
+    mem_suffix_.clear();
+#endif
 
     // Storage probe (combine / and separate /data volume on A/B installs so
     // total usable system storage is reported accurately).
@@ -296,14 +310,19 @@ void SettingsController::probeHardwareStatic() {
         disk_suffix_ = QCoreApplication::translate("FinnOS", "No root volume");
     }
 
-    // Display probe
+    // Display probe. An unreported refresh rate stays unreported: 60 Hz
+    // would be a guess presented as the panel's timing.
     if (QScreen* s = QGuiApplication::primaryScreen()) {
         const QSize sz = s->size();
         const int hz = qRound(s->refreshRate());
-        display_summary_ = QStringLiteral("%1 x %2 @ %3 Hz")
-                               .arg(sz.width())
-                               .arg(sz.height())
-                               .arg(hz > 0 ? hz : 60);
+        display_summary_ = hz > 0
+                               ? QStringLiteral("%1 x %2 @ %3 Hz")
+                                     .arg(sz.width())
+                                     .arg(sz.height())
+                                     .arg(hz)
+                               : QStringLiteral("%1 x %2")
+                                     .arg(sz.width())
+                                     .arg(sz.height());
     } else {
         display_summary_ = QCoreApplication::translate("FinnOS", "Headless display");
     }
@@ -952,7 +971,7 @@ void SettingsController::setPointerSpeed(double v) {
     const double clamped = finn::input::clamp_pointer_speed(v);
     if (std::abs(clamped - pointer_speed_) < 0.005) return;
     pointer_speed_ = clamped;
-    finn::ui::FinnThemeManager::instance().setPointerSpeed(clamped);
+    schedulePointerPersist();
     emit pointerSettingsChanged();
 }
 
@@ -960,8 +979,24 @@ void SettingsController::setScrollSpeed(double v) {
     const double clamped = finn::input::clamp_scroll_speed(v);
     if (std::abs(clamped - scroll_speed_) < 0.005) return;
     scroll_speed_ = clamped;
-    finn::ui::FinnThemeManager::instance().setScrollSpeed(clamped);
+    schedulePointerPersist();
     emit pointerSettingsChanged();
+}
+
+void SettingsController::schedulePointerPersist() {
+    // Persist on the trailing edge: a drag fires one setter call per
+    // pointer-move, and each save rewrites the settings file twice with
+    // watcher notifications in every process.
+    if (!pointer_persist_connected_) {
+        pointer_persist_connected_ = true;
+        connect(&pointer_persist_timer_, &QTimer::timeout, this, [this]() {
+            finn::ui::FinnThemeManager::instance().setPointerSpeed(pointer_speed_);
+            finn::ui::FinnThemeManager::instance().setScrollSpeed(scroll_speed_);
+        });
+    }
+    pointer_persist_timer_.setSingleShot(true);
+    pointer_persist_timer_.setInterval(120);
+    pointer_persist_timer_.start();
 }
 
 void SettingsController::setNaturalScroll(bool on) {
@@ -1268,15 +1303,12 @@ void SettingsController::applyDisplayMode(const QString& resolution, int refresh
 }
 
 void SettingsController::previewAlertSound() {
-    if (!services_.audio().available) {
-        emit toastRequested(
-            QStringLiteral("Audio output unavailable — cannot preview \"%1\"").arg(alert_sound_),
-            QStringLiteral("warning"));
-        return;
-    }
+    // No system-sound player or sound files exist, so there is nothing to
+    // preview on any machine. Say so instead of claiming a preview ran.
     emit toastRequested(
-        QStringLiteral("Previewing alert sound: %1").arg(alert_sound_),
-        QStringLiteral("info"));
+        QCoreApplication::translate("FinnOS",
+                                    "System sounds are not available on this system."),
+        QStringLiteral("warning"));
 }
 
 void SettingsController::applyWallpaper(const QString& path) {
@@ -1629,10 +1661,13 @@ void SettingsController::probeUpdateStatus() {
         return;
     }
 
+    if (update_probe_) return;
     auto* proc = new QProcess(this);
+    update_probe_ = proc;
     connect(proc, &QProcess::finished, this, [this, proc](int code, QProcess::ExitStatus) {
         const QByteArray raw = proc->readAllStandardOutput().trimmed();
         proc->deleteLater();
+        if (update_probe_ == proc) update_probe_ = nullptr;
         const QJsonDocument doc = QJsonDocument::fromJson(raw);
         if (code == 0 && doc.isObject()) {
             const QJsonObject obj = doc.object();
@@ -2014,12 +2049,15 @@ void SettingsController::probeAccounts() {
         account_paths_, account_policy_, cur_name.toStdString());
     if (!list.error.empty()) {
         // An unreadable passwd leaves the page empty; inventing rows would
-        // make a missing subsystem look like a working one.
+        // make a missing subsystem look like a working one. The flag lets
+        // the page say so instead of fabricating a signed-in card.
+        account_list_error_ = true;
         emit toastRequested(QCoreApplication::translate("FinnOS", "Could not read the account list"),
                             QStringLiteral("warning"));
         emit usersChanged();
         return;
     }
+    account_list_error_ = false;
 
     for (const finn::sys::Account& account : list.accounts) {
         const QString username = QString::fromStdString(account.username);
@@ -2075,16 +2113,36 @@ bool SettingsController::currentUserIsAdmin() const {
 }
 
 void SettingsController::refreshUsers() {
+    probeAccounts();
+    // The sudo probe runs off the UI thread: a stalled PAM stack must not
+    // freeze Settings at launch. The flag starts conservative (a password
+    // is required) and the probe updates it without blocking.
     if (::geteuid() == 0) {
         sudo_password_required_ = false;
-    } else {
-        const QString sudo_bin = QStandardPaths::findExecutable(QStringLiteral("sudo"));
-        if (!sudo_bin.isEmpty()) {
-            sudo_password_required_ =
-                QProcess::execute(sudo_bin, {QStringLiteral("-n"), QStringLiteral("true")}) != 0;
-        }
+        emit usersChanged();
+        return;
     }
-    probeAccounts();
+    const QString sudo_bin = QStandardPaths::findExecutable(QStringLiteral("sudo"));
+    if (sudo_bin.isEmpty() || sudo_probe_) return;
+    auto* probe = new QProcess(this);
+    sudo_probe_ = probe;
+    connect(probe, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
+            [this, probe](int code, QProcess::ExitStatus status) {
+                probe->deleteLater();
+                if (sudo_probe_ == probe) sudo_probe_ = nullptr;
+                const bool passwordless = status == QProcess::NormalExit && code == 0;
+                if (passwordless == !sudo_password_required_) {
+                    sudo_password_required_ = !passwordless;
+                    emit usersChanged();
+                }
+            });
+    connect(probe, &QProcess::errorOccurred, this,
+            [this, probe](QProcess::ProcessError error) {
+                if (error != QProcess::FailedToStart) return;
+                probe->deleteLater();
+                if (sudo_probe_ == probe) sudo_probe_ = nullptr;
+            });
+    probe->start(sudo_bin, {QStringLiteral("-n"), QStringLiteral("true")});
 }
 
 void SettingsController::logOut() {
@@ -2120,7 +2178,12 @@ QVariantList SettingsController::parseAccountRows(const QString& text) {
 void SettingsController::runHelper(const QString& verb, const QStringList& args,
                                    const QByteArray& secret, const QString& adminPassword,
                                    bool quiet) {
-    if (user_action_busy_) return;
+    if (user_action_busy_) {
+        emit toastRequested(
+            QCoreApplication::translate("FinnOS", "Another account action is in progress"),
+            QStringLiteral("warning"));
+        return;
+    }
 
     QString helper = qEnvironmentVariable("FINN_ACCOUNTS_HELPER");
     if (helper.isEmpty()) helper = QStringLiteral("/usr/local/libexec/finn-accounts");
@@ -2439,8 +2502,14 @@ void SettingsController::changeAccountPassword(const QString& username,
     QStringList args{QStringLiteral("--username"), username};
     if (mustChange) args << QStringLiteral("--must-change");
     args << QStringLiteral("--password-file");
-    // Named here rather than deduced later: the success signal must name the
-    // account whose password was actually set, never a previous target.
+    // runHelper owns the busy gate; only a job that actually starts may
+    // claim the password target, or a refused call would be reported as
+    // the previous job's success. runHelper sets it via this lambda-free
+    // path: set it only when no action is in flight.
+    if (user_action_busy_) {
+        runHelper(QStringLiteral("passwd"), args, newPassword.toUtf8(), adminPassword, false);
+        return;
+    }
     password_target_ = username;
     runHelper(QStringLiteral("passwd"), args, newPassword.toUtf8(), adminPassword, false);
 }

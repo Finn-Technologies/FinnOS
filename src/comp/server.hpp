@@ -354,7 +354,7 @@ private:
     WorkspaceModel workspace_;
     InputRouter input_router_;
     CompositorWindowListModel* window_model_ = nullptr;
-    QQuickWindow* output_window_ = nullptr;
+    QPointer<QQuickWindow> output_window_;
 
     bool screen_zoom_enabled_ = false;
     int screen_zoom_level_ = 0;
