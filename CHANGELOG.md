@@ -24,6 +24,8 @@ and the changes to it are worth reading.
 
 - Wayland drop-downs and submenus follow their window's scale and
   open beside their controls at fractional display settings.
+- macOS apps can measure and draw labels into icons with their chosen
+  font and set accessibility text on independent copies.
 - macOS toolbar buttons can switch settings tabs. Itsycal opens the
   About panel from both its toolbar and its gear menu.
 - Supported macOS settings panels save checkbox, text and menu edits

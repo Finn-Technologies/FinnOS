@@ -266,6 +266,11 @@ location, modifier flags and single or double click count. Point and
 rectangle conversion handles nested views with opposite Y directions.
 Tracking areas, drag selection and event monitors remain incomplete.
 
+Strings can measure a single line and draw it at a point using the current
+Qt painter. System fonts expose point size, cap height and descent.
+An image copy keeps its own template flag and accessibility description
+without acquiring the original's registered name.
+
 ### Named images
 
 `NSImage imageNamed:` searches the installed bundle's actual resources

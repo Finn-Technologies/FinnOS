@@ -53,6 +53,8 @@ struct DarwinRange {
     std::size_t length;
 };
 
+struct AttrPoint { double x, y; };
+struct AttrSize { double width, height; };
 struct DrawRect {
     double x;
     double y;
@@ -1190,6 +1192,19 @@ void nsstring_draw_in_rect(ObjcId self, ObjcSel, DrawRect rect, ObjcId attrs) {
     auto get = [attrs](ObjcId key) { return attrs ? nsdict_objectForKey(attrs, nullptr, key) : nullptr; };
     darwin_draw_text(nsstring_to_utf8(self), rect.x, rect.y, rect.width, rect.height,
                      get(g_const_nsfont_attribute), get(g_const_nsforeground_attribute), get(paragraph_key));
+}
+
+AttrSize nsstring_size_with_attributes(ObjcId self, ObjcSel, ObjcId attrs) {
+    if (attrs && !is_nsdict_obj(attrs)) return {};
+    auto font = attrs ? nsdict_objectForKey(attrs, nullptr, g_const_nsfont_attribute) : nullptr;
+    AttrSize size{};
+    darwin_measure_text(nsstring_to_utf8(self), font, size.width, size.height);
+    return size;
+}
+
+void nsstring_draw_at_point(ObjcId self, ObjcSel, AttrPoint origin, ObjcId attrs) {
+    auto size = nsstring_size_with_attributes(self, nullptr, attrs);
+    nsstring_draw_in_rect(self, nullptr, {origin.x, origin.y, size.width, size.height}, attrs);
 }
 
 ObjcId nsstring_byAppendingString(ObjcId self, ObjcSel, ObjcId other) {
@@ -2414,11 +2429,8 @@ static ObjcId attributed_string(ObjcId self, ObjcSel) {
     return make_nsstring(a->text ? *a->text : std::string{});
 }
 
-// No text layout engine exists here; report a deterministic estimate
-// (7pt per UTF-16 unit at the default system font) clamped to the
-// proposed size. Callers use this for sizing only.
-struct AttrPoint { double x, y; };
-struct AttrSize { double width, height; };
+// Use the first run's font for single-line text. Headless callers keep
+// the existing estimate when no font engine is available.
 struct AttrRect { AttrPoint origin; AttrSize size; };
 static AttrRect attributed_bounding_rect_with_size(ObjcId self, ObjcSel, AttrSize proposed,
                                                    std::int64_t, ObjcId) {
@@ -5439,6 +5451,10 @@ void init_foundation(const std::string& bundle_path) {
     finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("hasSuffix:"), to_imp(&nsstring_hasSuffix));
     finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("containsString:"), to_imp(&nsstring_containsString));
     finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("rangeOfString:"), to_imp(&nsstring_rangeOfString));
+    finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("sizeWithAttributes:"),
+                         to_imp(&nsstring_size_with_attributes));
+    finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("drawAtPoint:withAttributes:"),
+                         to_imp(&nsstring_draw_at_point));
     finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("drawInRect:withAttributes:"),
                          to_imp(&nsstring_draw_in_rect));
     finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("stringByAppendingString:"), to_imp(&nsstring_byAppendingString));
@@ -5749,7 +5765,8 @@ void init_foundation(const std::string& bundle_path) {
     finn_class_addMethod(g_cls_nsdateformatter, finn_sel_registerName("dateFromString:"),
                          to_imp(&dateformatter_date_from_string));
     for (const auto* name : {"shortMonthSymbols", "veryShortMonthSymbols", "monthSymbols",
-                             "shortWeekdaySymbols", "veryShortWeekdaySymbols", "weekdaySymbols"})
+                             "shortWeekdaySymbols", "veryShortWeekdaySymbols", "weekdaySymbols",
+                             "standaloneWeekdaySymbols"})
         finn_class_addMethod(g_cls_nsdateformatter, finn_sel_registerName(name), to_imp(&dateformatter_symbols));
     finn_objc_registerClassPair(g_cls_nsdateformatter);
 

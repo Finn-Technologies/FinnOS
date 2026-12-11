@@ -349,6 +349,7 @@ struct NSImageObj {
     bool is_template;
     CatalogImage* bitmap;
     std::string* status_source;
+    ObjcId description;
 };
 
 struct NSBezierPathObj {
@@ -1446,6 +1447,7 @@ void nsimage_dtor(ObjcId obj) {
     auto* img = reinterpret_cast<NSImageObj*>(obj);
     delete img->path;
     img->path = nullptr;
+    finn_objc_release(img->description);
     delete img->status_source;
     delete img->bitmap;
     img->bitmap = nullptr;
@@ -5854,6 +5856,21 @@ ObjcId nsimage_initWithContentsOfFile(ObjcId self, ObjcSel, ObjcId path_obj) {
     return self;
 }
 
+ObjcId nsimage_copy(ObjcId self, ObjcSel) {
+    // A copy can change template and accessibility attributes without
+    // replacing the image registered under the original name.
+    auto* src = reinterpret_cast<NSImageObj*>(self);
+    auto obj = finn_objc_alloc_object(g_cls_nsimage);
+    auto* dst = reinterpret_cast<NSImageObj*>(obj);
+    dst->size = src->size;
+    dst->valid = src->valid;
+    dst->is_template = src->is_template;
+    dst->path = src->path ? new std::string(*src->path) : nullptr;
+    dst->bitmap = src->bitmap ? new CatalogImage(*src->bitmap) : nullptr;
+    dst->description = finn_objc_retain(src->description);
+    return obj;
+}
+
 ObjcId nsimage_initWithSize(ObjcId self, ObjcSel, DarwinSize sz) {
     auto* img = reinterpret_cast<NSImageObj*>(self);
     if (!img->path) img->path = new std::string();
@@ -7609,12 +7626,32 @@ void init_appkit(int argc, char** argv) {
     finn_class_addClassMethod(g_cls_nsfont, finn_sel_registerName("fontWithName:size:"), to_imp(&nsfont_named));
     finn_class_addClassMethod(g_cls_nsfont, finn_sel_registerName("systemFontOfSize:weight:"),
                               to_imp(&nsfont_system_weight));
-    finn_class_addClassMethod(g_cls_nsfont, finn_sel_registerName("boldSystemFontOfSize:"), to_imp(&nsfont_system));
+    finn_class_addClassMethod(g_cls_nsfont, finn_sel_registerName("boldSystemFontOfSize:"),
+        to_imp(+[](ObjcId s, ObjcSel cmd, double size) { return nsfont_system_weight(s, cmd, size, 0.4); }));
+    finn_class_addMethod(g_cls_nsfont, finn_sel_registerName("pointSize"),
+        to_imp(+[](ObjcId s, ObjcSel) { return reinterpret_cast<NSFontObj*>(s)->size; }), "d@:");
+#ifdef FINN_DARWIN_QT6
+    finn_class_addMethod(g_cls_nsfont, finn_sel_registerName("capHeight"), to_imp(+[](ObjcId s, ObjcSel) {
+        return QFontMetricsF(drawing_font(s)).capHeight();
+    }), "d@:");
+    finn_class_addMethod(g_cls_nsfont, finn_sel_registerName("descender"), to_imp(+[](ObjcId s, ObjcSel) {
+        return -QFontMetricsF(drawing_font(s)).descent();
+    }), "d@:");
+#endif
     finn_objc_registerClassPair(g_cls_nsfont);
 
     // NSImage
     g_cls_nsimage = finn_objc_allocateClassPair(nsobj, "NSImage", sizeof(NSImageObj));
     g_cls_nsimage->cpp_destructor = &nsimage_dtor;
+    finn_class_addMethod(g_cls_nsimage, finn_sel_registerName("copy"), to_imp(&nsimage_copy));
+    finn_class_addMethod(g_cls_nsimage, finn_sel_registerName("copyWithZone:"),
+        to_imp(+[](ObjcId s, ObjcSel cmd, void*) { return nsimage_copy(s, cmd); }));
+    finn_class_addMethod(g_cls_nsimage, finn_sel_registerName("accessibilityDescription"),
+        to_imp(+[](ObjcId s, ObjcSel) { return reinterpret_cast<NSImageObj*>(s)->description; }));
+    finn_class_addMethod(g_cls_nsimage, finn_sel_registerName("setAccessibilityDescription:"),
+        to_imp(+[](ObjcId s, ObjcSel, ObjcId text) {
+            nsview_set_owned_id(&reinterpret_cast<NSImageObj*>(s)->description, text);
+        }));
     finn_class_addClassMethod(g_cls_nsimage, finn_sel_registerName("imageNamed:"), to_imp(&nsimage_imageNamed));
     finn_class_addMethod(g_cls_nsimage, finn_sel_registerName("setName:"), to_imp(&nsimage_setName));
     finn_class_addMethod(g_cls_nsimage, finn_sel_registerName("name"), to_imp(&nsimage_name));
