@@ -159,6 +159,10 @@ selected app in that prefix.
   a PDF and changed pages. Its custom maximize, restore and close buttons
   worked with the per-app setting above. On Xvfb with Openbox, Notepad
   showed a single caption and handled maximize, restore and close at 150%.
+  A second Xvfb and Openbox check on x86-64 Linux used Wine 11.23 and a
+  fresh prefix. Notepad accepted text and maximized from 855 × 641 to
+  1440 × 900. Restore returned it to 855 × 641 and minimize returned
+  focus to the previous app.
   Other Wine builds, XWayland and physical displays still need separate checks.
 - **Windows sandbox, signed-installer verification and an enforced per-app
   permission model** remain unimplemented in v1.

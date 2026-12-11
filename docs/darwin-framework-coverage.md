@@ -271,6 +271,32 @@ app directly. No guest binaries are in the tree.
 | [LetterCountChallenge](https://github.com/preble/Cocoa4eSolutions/tree/676242ad283d6466b5bbfac2c24578625d9e704a) | `awakeFromNib` cleared the output. Entering `Hello FinnOS` and clicking the button gave 12. | The unused `textField` outlet is absent. The input and output properties are connected. |
 | [Random](https://github.com/preble/Cocoa4eSolutions/tree/676242ad283d6466b5bbfac2c24578625d9e704a) | The controller's direct outlet displayed a date, then `Generator seeded`, then an integer matching the guest's log. | The date uses UTC. |
 
+### Intel Linux and universal bundles
+
+The x86-64 check used an emulated Linux machine with Qt 6, Xvfb and
+Openbox. A test client sent the same status and popup action records as
+the FinnOS shell. Pointer and keyboard events went to the Qt windows.
+
+- The original [Itsycal 0.15.15 ZIP](https://d1w6hgnrqxn8i.cloudfront.net/Itsycal-0.15.15.zip)
+  contains Intel and ARM64 slices. The installed Intel copy resolved 449
+  imports, opened its calendar, crossed the December–January boundary,
+  selected December 28 and jumped to February 29, 2028 through Go to Date.
+  The ARM64 copy also opened, advanced the month and changed themes
+  in place. The independent updater declined initialization. Calendar
+  accounts, event sync and app updates remain unavailable.
+- Intel Release builds of the linked Rechner and Base64 sources returned
+  42 for 7 × 6 and round-tripped `Hello FinnOS` through `SGVsbG8gRmlubk9T`.
+- A compiled Swift probe exercised strings, numbers, dates, UUIDs,
+  notifications, arrays and URLs on both Linux machines. The two runs
+  matched the native results apart from the generated UUIDs.
+
+The tested 0.29.0 executable is ARM64 only. `finn-darwin` runs a matching
+CPU slice. The archive SHA-256 values used for these checks are
+`35116fb8a6afe79ca6177554774be9a4c961f1bf47371c7a8f0f39a8b0c7d331`
+for 0.15.15 and
+`612f2300340a48b6ea959982a754b5596aa78138485717b1a94bec6df7b9d8b0`
+for 0.29.0.
+
 ## Global menu bar (screen-top)
 
 As on macOS, a guest app's **main menu is not in its window**: `finn-darwin`

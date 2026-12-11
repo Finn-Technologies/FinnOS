@@ -121,6 +121,12 @@ Login and logout need the VM and a real PAM stack:
   again. Drag the window and verify that the popup follows it. Choose
   Quit Itsycal. Check that the status and popup files disappear and
   the compositor process stays up.
+- Choose Go to Date, change the year to 2028, enter February 29 and
+  press Return. Verify the selected date and reopen the field. Try Escape
+  and a click outside, then confirm a change with the arrow button.
+  Repeat on Intel with the universal build linked in
+  [the compatibility table](darwin-framework-coverage.md#intel-linux-and-universal-bundles).
+  Verify the day numbers fit and remain centered in both appearances.
 - At 150% scale on a 1440 × 900 desktop, open a large Cocoa window with
   a global menu. Check `#TOP` in `dock-targets.tsv` and the frame in
   `windows.tsv`. With a 45-pixel menu and a 78-pixel dock the maximized
