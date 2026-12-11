@@ -5,6 +5,10 @@ and the changes to it are worth reading.
 
 ## Unreleased
 
+- Settings gives longer labels more room. App sidebars bring the selected row into view and highlight it in heavier type.
+- Buttons ease into hover states and pages fade in briefly on navigation. Reduced Motion skips both effects.
+- The desktop lock screen has a wider password field and a larger submit button.
+
 ## 0.0.3 (2026-12-11)
 
 - Settings' Sound page no longer offers controls that can never act. There is no system-sound player and no sound files in the image, so the alert-sound picker, alert volume, and the three interface-sound toggles are drawn disabled with the reason named, and the preview button no longer claims to play a sound. The saved preferences are kept for when sounds land.

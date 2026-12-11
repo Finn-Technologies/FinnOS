@@ -35,6 +35,10 @@ Item {
         anchors.fill: parent
         radius: root.radius
         borderWidth: 0
+        Behavior on color {
+            enabled: root.enabled && !FinnTheme.reducedMotion && !ma.containsPress
+            ColorAnimation { duration: FinnTheme.motionHoverIn; easing.type: Easing.OutCubic }
+        }
         color: {
             if (!root.enabled) return "transparent"
             if (root.dangerHover && (ma.containsMouse || ma.containsPress)) {

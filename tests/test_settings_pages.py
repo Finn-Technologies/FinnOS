@@ -171,14 +171,18 @@ class PagesTest(unittest.TestCase):
             self.assertTrue(set(imports) <= {"QtQuick", "FinnUI"}, path.name)
 
     def test_pages_do_not_overflow_the_content_column(self):
-        # An 800 px window gets the 204 px sidebar, 12 px chrome margins and
-        # the page's own 16 px insets.
-        content_width = 800 - 204 - 2 * 12 - 2 * 16
-        self.assertEqual(content_width, 540)
         source = read(APP)
+        self.assertIn("sidebarWidthOverride: Math.min(250, Math.max(204, logicalWidth - 540))", source)
+        for width in (700, 744, 780, 790, 800, 820):
+            sidebar = min(250, max(204, width - 540))
+            content = width - sidebar - 2 * 12 - 2 * 16
+            if width >= 744:
+                self.assertGreaterEqual(content, 480)
+            else:
+                self.assertLess(content, 480)
         # The two-column bento pages switch to one column under 480 px.
         self.assertIn("pageStack.width < 480", source)
-        # Fixed-width trailing controls stay inside the 518 px row.
+        # Fixed-width trailing controls stay inside the narrower rows.
         for match in re.finditer(r"implicitWidth:\s*(\d+)", source):
             self.assertLessEqual(int(match.group(1)), 148)
 

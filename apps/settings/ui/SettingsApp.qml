@@ -38,6 +38,7 @@ FinnApplicationWindow {
     readonly property color groupBorder: FinnTheme.hair
 
     showSidebarSectionDividers: true
+    sidebarWidthOverride: Math.min(250, Math.max(204, logicalWidth - 540))
 
     navItems: {
         var items = []

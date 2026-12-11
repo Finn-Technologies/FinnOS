@@ -97,7 +97,7 @@ Item {
             color: FinnTheme.ink
             font.family: FinnTheme.fontFamily
             font.pixelSize: root.tvMode ? 20 : 14
-            font.weight: Font.Normal
+            font.weight: root.selected ? Font.DemiBold : Font.Normal
             elide: Text.ElideRight
             anchors.verticalCenter: parent.verticalCenter
             width: Math.max(20, parent.width - (root.tvMode ? 46 : 38))

@@ -57,6 +57,10 @@ Item {
     FinnSquircle {
         anchors.fill: parent
         color: root.bgColor
+        Behavior on color {
+            enabled: root.enabled && !FinnTheme.reducedMotion && !ma.containsPress
+            ColorAnimation { duration: FinnTheme.motionHoverIn; easing.type: Easing.OutCubic }
+        }
         borderColor: root.checked ? FinnTheme.accent : (root.variant === "ghost" ? "transparent" : FinnTheme.hairSoft)
         borderWidth: root.variant === "primary" || root.variant === "danger" ? 0 : 0.5
         specularRim: false

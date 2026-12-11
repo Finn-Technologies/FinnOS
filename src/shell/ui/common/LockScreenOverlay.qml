@@ -148,8 +148,8 @@ Item {
 
         // Exact Figma Frosted Capsule Password Pill (84:593: 174x30, true semicircle r=height/2, #FFFFFFA6)
         Item {
-            width: root.isTv ? 300 : (root.isMobile ? 240 : 174)
-            height: root.isTv ? 46 : (root.isMobile ? 42 : 30)
+            width: root.isTv ? 300 : 240
+            height: root.isTv ? 46 : (root.isMobile ? 42 : 38)
             anchors.horizontalCenter: parent.horizontalCenter
             transform: Translate { x: shakeSpring.value }
 

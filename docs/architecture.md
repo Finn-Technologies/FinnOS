@@ -117,6 +117,8 @@ Both `FinnSDK` apps and unpatched third-party Qt 6 apps run with:
 - `src/ui/finn/spring.hpp`: analytic damped-harmonic-oscillator spring solver (`SpringAnimator`, `kSnappy`/`kSmooth`/`kBouncy`/`kGentle`/`kOverscroll`, rubber-band overscroll) exposed to both C++ widgets and QML (`FinnSpringValue`), with live reduced-motion fallbacks.
 - `src/compat/finn_qt_theme.hpp`: applies the live FinnOS palette, typography, and `finn` widget style to `finn-darwin` and `finn-ohos` windows.
 
+FinnUI sidebars reveal the selected row after layout. Settings expands the sidebar from 204 to 250 logical pixels as the window grows from 744 to 790 pixels. Button hover and page transitions use the hover timing token and respect Reduced Motion. The desktop lock screen uses a 240 × 38 logical pixel password field.
+
 ## Desktop language
 
 FinnOS uses the user’s language preference, the system locale, and `LANG` in that order. The shell and built-in apps using FinnUI watch the preference and refresh their translated text in place. The Turkish catalog includes app names and Spotlight results, shell dates, Settings status text, and built-in app controls. Spotlight accepts both the translated and original app names. Untranslated text uses English. The session broker passes the selected locale to newly launched third-party apps, which provide their own translations.

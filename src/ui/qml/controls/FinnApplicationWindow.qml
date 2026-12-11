@@ -80,6 +80,8 @@ Window {
     }
 
     function selectNav(id) {
+        if (activeNavId !== id && !FinnTheme.reducedMotion)
+            pageEntrance.restart()
         activeNavId = id
         if (isMobile) mobileDetailOpen = true
         navSelected(id)
@@ -199,16 +201,36 @@ Window {
                 Flickable {
                     width: parent.width
                     height: Math.max(40, parent.height - y)
+                    id: navScroll
+                    // Section headers settle after the repeater creates its rows.
+                    function revealSelection() {
+                        if (moving || !visible || height <= 0) return
+                        for (let i = 0; i < navRows.count; ++i) {
+                            const row = navRows.itemAt(i)
+                            if (!row || !row.visible || row.itemData.id !== root.activeNavId) continue
+                            const bottom = row.y + row.height
+                            if (row.y < contentY) contentY = row.y
+                            else if (bottom > contentY + height) contentY = bottom - height
+                            return
+                        }
+                    }
+                    onHeightChanged: Qt.callLater(revealSelection)
+                    Connections {
+                        target: root
+                        function onActiveNavIdChanged() { Qt.callLater(navScroll.revealSelection) }
+                    }
                     contentHeight: navCol.implicitHeight
                     clip: true
                     boundsBehavior: Flickable.DragOverBounds
 
                     Column {
                         id: navCol
+                        onPositioningComplete: Qt.callLater(navScroll.revealSelection)
                         width: parent.width
-                        spacing: root.isTv ? 6 : 5
+                        spacing: root.isTv ? 6 : (root.showSidebarSectionDividers && navScroll.height < 450 ? 2 : 5)
 
                         Repeater {
+                            id: navRows
                             model: root.navItems
                             delegate: Column {
                                 width: navCol.width
@@ -370,6 +392,20 @@ Window {
             // Application Page Body (Figma 71:88 / 20:102: x=12, y=64, w=526)
             Item {
                 id: contentArea
+                NumberAnimation on opacity {
+                    id: pageEntrance
+                    running: false
+                    from: 0.72
+                    to: 1
+                    duration: FinnTheme.motionHoverIn
+                    easing.type: Easing.OutCubic
+                }
+                Connections {
+                    target: FinnTheme
+                    function onChanged() {
+                        if (FinnTheme.reducedMotion) pageEntrance.complete()
+                    }
+                }
                 anchors.top: root.fullBleedContent ? parent.top : headerRow.bottom
                 anchors.topMargin: root.fullBleedContent ? 0 : (root.isTv ? 18 : 10)
                 anchors.left: parent.left
