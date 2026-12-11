@@ -158,8 +158,9 @@ event loop (one stat per 100 ms tick), dispatches the item through the
 same target/delegate/action path as a `QMenuBar` action, and removes the
 file. Publishing is coalesced (an unchanged tree is never rewritten) and
 triggered from `setMainMenu:`, `addItem:`, and the menu/item title,
-enabled and submenu setters; the file is removed on window deactivation
-and exit so a stale app's menus never linger. `FINN_DARWIN_WINDOW_MENU=1`
+enabled and submenu setters. The guest removes the file on window deactivation
+and exit. The shell ignores main menus, popups and status items from exited
+processes, including files left behind by an abrupt exit. `FINN_DARWIN_WINDOW_MENU=1`
 restores the legacy per-window `QMenuBar` in the guest chrome;
 `FINN_MACOS_MENU_BAR=0` disables publishing. `NSMenu` population is
 incremental now (`addItem:` appends one `QAction` instead of rebuilding

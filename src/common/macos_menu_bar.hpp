@@ -48,6 +48,8 @@
 #ifndef FINN_COMMON_MACOS_MENU_BAR_HPP
 #define FINN_COMMON_MACOS_MENU_BAR_HPP
 
+#include <cerrno>
+#include <csignal>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -55,6 +57,13 @@
 #include <vector>
 
 namespace finn::macos_menu {
+
+// An abrupt exit can leave the last atomic publication behind. Signal
+// zero checks the process without delivering a signal or removing a file
+// that a new publisher could already have replaced.
+inline bool publisher_alive(int pid) {
+    return pid > 0 && (::kill(pid, 0) == 0 || errno == EPERM);
+}
 
 inline constexpr std::string_view kMenuMagic = "finn-macos-menu";
 inline constexpr std::string_view kStatusMagic = "finn-macos-status";

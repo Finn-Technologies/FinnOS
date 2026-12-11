@@ -1730,7 +1730,7 @@ void ShellCorona::pollMacosMenu() {
         const QByteArray bytes = f.readAll();
         auto candidate = finn::macos_menu::parse(
             std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())));
-        if (candidate) {
+        if (candidate && finn::macos_menu::publisher_alive(candidate->pid)) {
             parsed = std::move(*candidate);
             raw = bytes;
             break;
@@ -1775,7 +1775,7 @@ void ShellCorona::pollMacosStatus() {
         const QByteArray bytes = f.readAll();
         auto candidate = finn::macos_menu::parse_status(
             std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())));
-        if (candidate) {
+        if (candidate && finn::macos_menu::publisher_alive(candidate->pid)) {
             parsed = std::move(*candidate);
             raw = bytes;
             break;
@@ -1831,7 +1831,7 @@ void ShellCorona::pollMacosPopup() {
         const QByteArray bytes = f.readAll();
         auto candidate = finn::macos_menu::parse_popup(
             std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())));
-        if (candidate) {
+        if (candidate && finn::macos_menu::publisher_alive(candidate->pid)) {
             parsed = std::move(*candidate);
             raw = bytes;
             break;
@@ -1906,7 +1906,7 @@ void ShellCorona::triggerMacosMenuItem(const QString& path) {
     } else if (path.startsWith(QLatin1String("m:"))) {
         sub_path = path.mid(2);
     }
-    if (pid <= 0 || sub_path.isEmpty()) return;
+    if (sub_path.isEmpty() || !finn::macos_menu::publisher_alive(pid)) return;
     const QString action_path =
         QString::fromStdString(finn::macos_menu_action_path(pid));
     QDir().mkpath(QFileInfo(action_path).absolutePath());

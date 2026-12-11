@@ -3,6 +3,8 @@
 
 #include <cstdio>
 #include <string>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #define CHECK(cond)                                                            \
     do {                                                                       \
@@ -32,6 +34,13 @@ static MenuBar sample_bar() {
 }
 
 int main() {
+    CHECK(!publisher_alive(0) && !publisher_alive(-1));
+    CHECK(publisher_alive(::getpid()));
+    const auto pid = ::fork();
+    CHECK(pid >= 0);
+    if (pid == 0) ::_exit(0);
+    CHECK(::waitpid(pid, nullptr, 0) == pid);
+    CHECK(!publisher_alive(pid));
     // Round-trip: structure, flags, shortcuts and ordering survive.
     const MenuBar bar = sample_bar();
     const std::string text = serialize(bar);
