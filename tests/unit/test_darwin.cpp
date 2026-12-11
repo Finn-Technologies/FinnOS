@@ -1097,24 +1097,61 @@ bool test_libsystem_expanded_symbols() {
         f << "ok";
     }
     auto shim_opendir = from_void_ptr<void*(*)(const char*)>(syms["_opendir"]);
-    struct DarwinDirent {
-        std::uint64_t d_ino;
-        std::uint64_t d_seekoff;
-        std::uint16_t d_reclen;
-        std::uint16_t d_namlen;
-        std::uint8_t d_type;
-        char d_name[1024];
-    };
-    auto shim_readdir = from_void_ptr<DarwinDirent*(*)(void*)>(syms["_readdir"]);
+    auto shim_readdir = from_void_ptr<DarwinDirent64*(*)(void*)>(syms["_readdir"]);
     auto shim_closedir = from_void_ptr<int(*)(void*)>(syms["_closedir"]);
     void* dh = shim_opendir(tmp.root().c_str());
     CHECK(dh != nullptr);
     bool saw_probe = false;
-    while (DarwinDirent* ent = shim_readdir(dh)) {
+    while (DarwinDirent64* ent = shim_readdir(dh)) {
         if (std::strcmp(ent->d_name, "probe.txt") == 0) saw_probe = true;
     }
     CHECK(shim_closedir(dh) == 0);
     CHECK(saw_probe);
+
+    for (const char* name : {"_fts_open", "_fts_read", "_fts_close", "_statfs"}) {
+        CHECK(syms.at(name) == syms.at(std::string(name) + "$INODE64"));
+    }
+    auto statfs_guest = from_void_ptr<int(*)(const char*, DarwinStatfs*)>(syms["_statfs$INODE64"]);
+    DarwinStatfs stats{};
+    CHECK(statfs_guest(tmp.root().c_str(), &stats) == 0);
+    CHECK(stats.block_size > 0 && stats.blocks > 0 && stats.free_blocks <= stats.blocks);
+    CHECK(statfs_guest(tmp.path("absent").c_str(), &stats) == -1);
+    CHECK(statfs_guest(tmp.root().c_str(), nullptr) == -1);
+
+    auto open_tree = from_void_ptr<void*(*)(char* const*, int, void*)>(syms["_fts_open$INODE64"]);
+    auto read_tree = from_void_ptr<DarwinFtsEntry*(*)(void*)>(syms["_fts_read$INODE64"]);
+    auto close_tree = from_void_ptr<int(*)(void*)>(syms["_fts_close$INODE64"]);
+    fs::create_directory(tmp.path("nested"));
+    std::ofstream(tmp.path("nested/child")) << "123";
+    fs::create_symlink("../probe.txt", tmp.path("nested/link"));
+    const auto original_dir = fs::current_path();
+    std::string root = tmp.root().string();
+    char* roots[]{root.data(), nullptr};
+    CHECK(!open_tree(nullptr, 0x10, nullptr));
+    CHECK(!open_tree(roots, 0x10, &stats));
+    void* tree = open_tree(roots, 0x10, nullptr);  // FTS_PHYSICAL
+    CHECK(tree);
+    bool child = false, link = false, post = false;
+    while (auto* entry = read_tree(tree)) {
+        CHECK(entry->path_length == std::strlen(entry->path));
+        CHECK(entry->name_length == std::strlen(entry->name));
+        CHECK(fs::current_path() == original_dir);
+        if (entry->level == 1 && entry->info == 1) entry->number = 42;
+        if (entry->level == 2) {
+            CHECK(entry->parent->number == 42);
+            CHECK(std::string(entry->parent->name) == "nested");
+            if (entry->info == 8) {
+                CHECK(entry->status && entry->status->st_size == 3);
+                CHECK(std::string(entry->access_path) == tmp.path("nested/child"));
+                child = true;
+            }
+            if (entry->info == 12) link = true;
+        }
+        if (entry->level == 1 && entry->info == 6) post = entry->number == 42;
+    }
+    CHECK(child && link && post);
+    CHECK(close_tree(tree) == 0);
+    CHECK(!read_tree(nullptr) && close_tree(nullptr) == -1);
 
     int pipe_fds[2] = {-1, -1};
     CHECK(::pipe(pipe_fds) == 0);

@@ -75,6 +75,8 @@ and the changes to it are worth reading.
 - Swift guests can read Foundation values on Intel and receive notification
   names and optional objects on both architectures. Swift printing handles
   single-precision numbers and Boolean values in reused buffers.
+- Mac apps using the legacy file tree API can walk directories and read
+  disk space and file counts on both architectures.
 
 ## 0.0.3 (2026-12-11)
 

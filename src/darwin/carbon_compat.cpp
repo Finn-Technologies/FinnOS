@@ -901,10 +901,6 @@ void shim_warn(const char* fmt, ...) {
     std::fputc('\n', stderr);
     va_end(args);
 }
-void* shim_fts_open() { return nullptr; }
-void* shim_fts_read() { return nullptr; }
-int shim_fts_close() { return 0; }
-int shim_statfs() { return -1; }
 
 // dispatch_after: a real delayed invocation.  A dispatch block's invoke
 // function lives at offset 16 of the block object; we wait for the requested
@@ -968,10 +964,6 @@ void register_carbon_symbols(std::unordered_map<std::string, void*>* table) {
     (*table)["_CFBooleanGetValue"] = to_ptr(&shim_cf_boolean_get_value);
     (*table)["_warn"] = to_ptr(&shim_warn);
     (*table)["_warnx"] = to_ptr(&shim_warn);
-    (*table)["_fts_open"] = to_ptr(&shim_fts_open);
-    (*table)["_fts_read"] = to_ptr(&shim_fts_read);
-    (*table)["_fts_close"] = to_ptr(&shim_fts_close);
-    (*table)["_statfs"] = to_ptr(&shim_statfs);
     (*table)["_dispatch_after"] = to_ptr(&shim_dispatch_after);
     (*table)["_NSRectFill"] = to_ptr(&shim_NSRectFill);
     (*table)["_NSRectFillUsingOperation"] = to_ptr(&shim_NSRectFillUsingOperation);

@@ -18,6 +18,13 @@ classic bind records. A guest can check them and use its own fallback.
 Missing required imports still fail diagnosis and normal launch.
 On x86-64 the Objective-C dispatcher handles the extra return buffer
 for large structures such as view frames, including calls to a superclass.
+The legacy 64-bit `fts_open`, `fts_read` and `fts_close` entries support
+unsorted file tree walks, including the Intel `$INODE64` imports. Visitors
+receive full access paths without changing the process working directory.
+Custom sort callbacks and platform-specific options return an error.
+`statfs` translates capacity, inode counts and common mount flags. Linux
+leaves Darwin mount names and filesystem type numbers unset.
+
 On top of `libSystem`, `libobjc` and the Objective-C message-send assembly,
 these framework surfaces are real:
 
