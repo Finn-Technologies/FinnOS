@@ -688,6 +688,17 @@ build_native_aarch64() {
 ExecStart=
 ExecStart=-/sbin/agetty -o '-p -f -- \\u' --noclear --autologin root %I $TERM
 EOF
+  # The serial console (console=ttyAMA0 on aarch64, ttyS0 on x86_64) gets
+  # the same autologin as tty1: root's shadow entry is locked (no live
+  # password is ever set), so a serial getty without --autologin can only
+  # ever answer "Login incorrect" — verified by booting the 0.0.3 ISO
+  # headless under QEMU, where the serial prompt was a dead end.
+  mkdir -p "$live/etc/systemd/system/serial-getty@ttyAMA0.service.d"
+  cat > "$live/etc/systemd/system/serial-getty@ttyAMA0.service.d/autologin.conf" <<'EOF'
+[Service]
+ExecStart=
+ExecStart=-/sbin/agetty -o '-p -f -- \u' --noclear --autologin root 115200 $TERM
+EOF
 
   stage_sources "$live/opt/finnos"
   stage_ota_trust_key "$live"
