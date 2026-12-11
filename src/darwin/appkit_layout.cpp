@@ -57,10 +57,10 @@ struct Row {
         rhs -= (start - (start + end) * fraction) * factor;
     }
 
-    bool violated(const std::vector<double>& x) const {
+    double violation(const std::vector<double>& x) const {
         double error = -rhs;
         for (const auto& [col, value] : terms) error += value * x[col];
-        return relation < 0 ? error > epsilon : error < -epsilon;
+        return relation < 0 ? error : -error;
     }
 };
 
@@ -159,23 +159,33 @@ bool solve_axis(std::vector<View>& views, const std::vector<Constraint>& rules, 
     });
     std::vector<double> x(2 * n);
     std::vector<bool> active(rows.size());
-    // Most bounds (compression resistance, a flexible gap) already hold.
-    // Pin only violated edges and bound work for conflicting guest input.
-    for (int pass = 0; pass < 12; ++pass) {
+    // Making every violated margin an equality in the first pass
+    // forces unrelated labels to the same width. Start with the largest
+    // shortfall at the highest priority and re-evaluate the others. Cap
+    // independent pivots for large guest layouts, then settle in batches.
+    for (int pass = 0; pass < 32; ++pass) {
         if (!eliminate(rows, active, x)) return false;
-        bool changed = false;
+        double worst = epsilon;
+        std::size_t candidate = rows.size();
+        const bool batch = pass >= 20;
         for (std::size_t i = 0; i < rows.size(); ++i) {
-            if (rows[i].relation && !active[i] && rows[i].violated(x)) {
-                active[i] = true;
-                changed = true;
+            if (!rows[i].relation || active[i]) continue;
+            if (!batch && candidate < rows.size() && rows[i].priority < rows[candidate].priority) break;
+            const double gap = rows[i].violation(x);
+            if (gap <= epsilon) continue;
+            if (batch) active[i] = true;
+            if (gap > worst) {
+                candidate = i;
+                worst = gap;
             }
         }
-        if (!changed) break;
+        if (candidate == rows.size()) break;
+        active[candidate] = true;
     }
     for (const auto& row : rows) {
         if (row.priority < 1000) break;
         if (row.relation) {
-            if (row.violated(x)) return false;
+            if (row.violation(x) > epsilon) return false;
         } else {
             double residual = -row.rhs;
             for (const auto& [col, coeff] : row.terms) residual += coeff * x[col];

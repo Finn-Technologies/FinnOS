@@ -684,6 +684,27 @@ bool test_appkit_layout() {
                           {{1, l::lastBaseline, {}, 5}, {2, l::lastBaseline, {}, 3}}}));
     CHECK(line[1].frame.y == 10 && line[2].frame.y == 9);
 
+    // Independent trailing margins are lower bounds. The longest row
+    // decides the fitting width even when the shortest was inserted first.
+    for (bool reverse : {false, true}) {
+        std::vector<l::View> panel(4);
+        for (int i = 1; i <= 3; ++i) {
+            panel[i].parent = 0;
+            panel[i].use_frame = false;
+        }
+        panel[1].intrinsic = {110, 20};
+        panel[2].intrinsic = {314, 20};
+        std::vector<l::Constraint> edges{
+            {{1, l::left}, {0, l::left}, 20}, {{0, l::right}, {1, l::right}, 20, 1, 1},
+            {{2, l::left}, {0, l::left}, 20}, {{0, l::right}, {2, l::right}, 20, 1, 1},
+            {{3, l::left}, {0, l::left}, 20}, {{0, l::right}, {3, l::right}, 20},
+            {{3, l::width}, {}, 220, 1, 1}
+        };
+        if (reverse) std::reverse(edges.begin(), edges.end());
+        CHECK(l::solve(panel, edges));
+        CHECK(panel[0].frame.width == 354 && panel[3].frame.width == 314);
+        CHECK(panel[1].frame.width == 110 && panel[2].frame.width == 314);
+    }
     // An unsized window fits the view hierarchy, including safe insets.
     // A row with a flexible label keeps its button at the trailing edge.
     std::vector<l::View> v(6);

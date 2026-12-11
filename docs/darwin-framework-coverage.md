@@ -212,7 +212,9 @@ vertical constraints when a window opens or the guest requests layout.
 It handles edges, dimensions, centers, safe area insets, intrinsic sizes,
 manual frames and flipped coordinates. Visual Format strings support
 superview edges, adjacent views, numeric and named gaps, size predicates
-and alignment. The solver uses priorities and a bounded pass for inequalities.
+and alignment. When multiple rows specify minimum margins, the solver
+first fits the largest shortfall at the highest priority. Shorter rows
+can keep their natural widths. Work on conflicting inputs is bounded.
 Single-line baseline alignment uses each widget's font metrics.
 Cross-axis constraints, multiline baselines, right-to-left mirroring and automatic
 layout on every interaction remain unsupported. Conflicting required
