@@ -66,8 +66,22 @@ first use, on an older theme stamp, and after a scale or theme change. A
 successful import updates `.finn-dpi-theme`. If the matching `wineserver` is
 available, the runner waits briefly for cached settings to clear. Existing
 applications keep running and may need to exit before Wine picks up a change.
-Wine still draws its own button glyphs. The registry cannot restyle an
-application's custom controls.
+
+For standard captions, `python-fonttools` builds a private
+`drive_c/windows/Fonts/FinnWindowSymbols.ttf` from Wine's installed Marlett.
+Only minimize, maximize, restore and close change. The other symbols,
+attribution and license stay in the copy. The runner leaves the engine font
+and existing prefix fonts alone. A missing dependency or an unrecognized
+source font leaves Wine's symbols in place and prints a diagnostic.
+
+An app with its own title bar controls its own buttons. For example,
+SumatraPDF 3.6.1 can hand off those buttons to Windows' desktop compositor
+and leave the space empty under Wine. In `finn-win winecfg`, open
+**Applications**, add the viewer executable and select **Windows 8** for
+that entry. Close the viewer before relaunching it. To undo the change,
+select the same entry and restore its previous version. Leave **Default
+Settings** unchanged. This affects the Windows version reported to the
+selected app in that prefix.
 
 ## Runtime requirements
 
@@ -132,9 +146,13 @@ application's custom controls.
 - **Windows GUI coverage.** The ARM64 dev VM check used Hangover Wine
   11.16 and native Wayland. Notepad showed one full caption and a usable
   menu at 100% and 150% scale. This included the Open dialog at 100%,
-  a fresh light prefix and an upgraded dark prefix. Minimize, maximize, restore and close were exercised with pointer
-  input. Other Wine builds, X11, custom frames and physical displays still
-  need separate checks.
+  a fresh light prefix and an upgraded dark prefix. Minimize, maximize,
+  restore and close were exercised with pointer input. 7-Zip 26.06 x64
+  tested an archive and displayed the result. SumatraPDF 3.6.1 x64 opened
+  a PDF and changed pages. Its custom maximize, restore and close buttons
+  worked with the per-app setting above. On Xvfb with Openbox, Notepad
+  showed a single caption and handled maximize, restore and close at 150%.
+  Other Wine builds, XWayland and physical displays still need separate checks.
 - **Windows sandbox, signed-installer verification and an enforced per-app
   permission model** remain unimplemented in v1.
 

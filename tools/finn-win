@@ -13,6 +13,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -268,20 +269,100 @@ def _read_finn_display_settings() -> tuple[float, bool]:
     return scale, dark
 
 
+def _draw_window_symbols(font) -> None:
+    from fontTools.pens.transformPen import TransformPen
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+    from fontTools.svgLib.path import parse_path
+
+    # Wine asks for these four Marlett symbols in a square em. Draw in a
+    # 64-unit grid and preserve the menu, radio and scroll symbols verbatim.
+    symbols = font["cmap"].getcmap(3, 0)
+    if (font["OS/2"].achVendID != "Wine" or font["name"].getDebugName(1) != "Marlett"
+            or not symbols or font["head"].unitsPerEm != 2048):
+        raise ValueError("unrecognized Wine symbol font")
+
+    def draw(key, path, paired=False):
+        name = symbols.cmap[0xF000 + ord(key)]
+        pen = TTGlyphPen(None)
+        parse_path(path, TransformPen(pen, (32, 0, 0, 32, 0, 0)))
+        if paired:
+            parse_path(path, TransformPen(pen, (-32, 0, 0, -32, 2048, 2048)))
+        glyph = pen.glyph()
+        glyph.recalcBounds(font["glyf"])
+        font["glyf"][name] = glyph
+        font["hmtx"][name] = (2048, glyph.xMin)
+
+    draw("0", "M17 34 H47 Q49 34 49 32 T47 30 H17 Q15 30 15 32 T17 34 Z")
+    draw("1", "M32 49 H41 Q49 49 49 41 V32 Q49 30 47 30 T45 32 V41 "
+              "Q45 45 41 45 H32 Q30 45 30 47 T32 49 Z", paired=True)
+    draw("2", "M33 48 V40 Q33 33 40 33 H48 Q50 33 50 35 T48 37 H40 "
+              "Q37 37 37 40 V48 Q37 50 35 50 T33 48 Z", paired=True)
+    draw("r", "M32 35 L44 47 Q45.5 48.5 47 47 T47 44 L35 32 L47 20 "
+              "Q48.5 18.5 47 17 T44 17 L32 29 L20 17 Q18.5 15.5 17 17 "
+              "T17 20 L29 32 L17 44 Q15.5 45.5 17 47 T20 47 Z")
+
+    # GDI picks the newer face in the requested family. Keep Wine's
+    # attribution and license records in the private prefix copy.
+    font["head"].fontRevision = 1.0
+    names = {3: "FinnOS Window Symbols 1", 4: "FinnOS Window Symbols",
+             5: "Version 1.0", 6: "FinnOSWindowSymbols"}
+    for record in font["name"].names:
+        if record.nameID in names:
+            record.string = names[record.nameID].encode(record.getEncoding())
+
+
+def _write_window_symbols(source: Path, stream) -> None:
+    from fontTools.ttLib import TTFont
+
+    with TTFont(source, recalcTimestamp=False) as font:
+        _draw_window_symbols(font)
+        font.save(stream)
+
+
+def _install_window_symbols(rt: Dict[str, object]) -> None:
+    directory = Path(str(rt["prefix"])) / "drive_c/windows/Fonts"
+    target = directory / "FinnWindowSymbols.ttf"
+    try:
+        if not directory.is_dir() or target.exists():
+            return
+        # A user-supplied face in this prefix takes precedence over our theme.
+        if any(p.name.casefold() in ("marlett.ttf", target.name.casefold()) for p in directory.iterdir()):
+            return
+        root = Path(str(rt["selected_bin"])).resolve().parent.parent
+        candidates = [root / "share/wine/fonts", Path("/usr/share/wine/fonts"),
+                      Path("/usr/share/fonts/wine"), Path("/opt/hangover/usr/share/wine/fonts")]
+        source = next((p / "marlett.ttf" for p in candidates if (p / "marlett.ttf").is_file()), None)
+        if source is None:
+            raise FileNotFoundError("Wine's marlett.ttf is missing")
+        # A concurrent first launch must see either a complete font or
+        # Wine's default face. Never open a pre-existing target for write.
+        with tempfile.NamedTemporaryFile(dir=directory) as stream:
+            _write_window_symbols(source, stream)
+            stream.flush()
+            os.link(stream.name, target)
+    except FileExistsError:
+        pass
+    except Exception as exc:
+        # Fonts are optional. A failure in the external font reader must
+        # leave the prefix usable and allow a retry on the next launch.
+        print(f"finn-win: using default Wine window symbols: {exc}", file=sys.stderr)
+
+
 def _window_font(height: int, weight: int) -> str:
     # Wine reads a binary LOGFONTW in 96-DPI units and scales it once.
     face = "Fixel Display".encode("utf-16le")
-    font = struct.pack("<5i8B64s", -height, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, face)
+    font = struct.pack("<5i8B64s", -height, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 4, 0, face)
     return "hex:" + font.hex(",")
 
 
 def _sync_wine_dpi_and_theme(rt: Dict[str, object], env: Dict[str, str], *, initial: bool = False) -> None:
     """Keep Wine DPI (LogPixels) and light/dark theme aligned with FinnOS."""
     prefix = str(rt["prefix"])
+    _install_window_symbols(rt)
     scale, dark = _read_finn_display_settings()
     dpi = max(72, min(384, int(round(96.0 * scale))))
     light_flag = 0 if dark else 1
-    stamp_val = f"dpi={dpi};light={light_flag};frame=client-v1\n"
+    stamp_val = f"dpi={dpi};light={light_flag};frame=client-v2\n"
     stamp_path = os.path.join(prefix, ".finn-dpi-theme")
     try:
         if not initial and Path(stamp_path).read_text(encoding="utf-8") == stamp_val:
@@ -304,6 +385,10 @@ def _sync_wine_dpi_and_theme(rt: Dict[str, object], env: Dict[str, str], *, init
         accent_c = "0 123 255"
         dim_fg = "134 142 155"
 
+    # One soft outline around flat controls keeps the classic beveled
+    # edges from overpowering the caption at high DPI.
+    rim_c = " ".join(str((int(a) + int(b)) // 2) for a, b in zip(btn_bg.split(), border_c.split()))
+
     # During wineboot the registry may still be in memory. Apply the same
     # settings to a fresh prefix and a migrated prefix on their first launch.
     header = WIN11_REG if initial else "Windows Registry Editor Version 5.00"
@@ -315,8 +400,8 @@ def _sync_wine_dpi_and_theme(rt: Dict[str, object], env: Dict[str, str], *, init
 [HKEY_CURRENT_USER\\Control Panel\\Desktop\\WindowMetrics]
 "BorderWidth"="-15"
 "PaddedBorderWidth"="0"
-"CaptionHeight"="-345"
-"CaptionWidth"="-465"
+"CaptionHeight"="-390"
+"CaptionWidth"="-450"
 "SmCaptionHeight"="-300"
 "SmCaptionWidth"="-330"
 "MenuHeight"="-330"
@@ -358,10 +443,10 @@ def _sync_wine_dpi_and_theme(rt: Dict[str, object], env: Dict[str, str], *, init
 "AppWorkSpace"="{btn_bg}"
 "Background"="{btn_bg}"
 "ButtonFace"="{btn_bg}"
-"ButtonHilight"="{border_c}"
-"ButtonLight"="{border_c}"
-"ButtonDkShadow"="{border_c}"
-"ButtonShadow"="{border_c}"
+"ButtonHilight"="{rim_c}"
+"ButtonLight"="{btn_bg}"
+"ButtonDkShadow"="{rim_c}"
+"ButtonShadow"="{btn_bg}"
 "ButtonText"="{win_fg}"
 "GrayText"="{dim_fg}"
 "Hilight"="{accent_c}"

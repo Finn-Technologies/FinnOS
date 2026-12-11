@@ -83,7 +83,9 @@ Login and logout need the VM and a real PAM stack:
 
 - With an isolated `FINN_WIN_PREFIX`, launch `finn-win notepad.exe`. Check
   the caption, File menu and Open dialog at 100% and 150%, then change the
-  theme and relaunch. Check minimize, maximize, restore and close. See
+  theme and relaunch. Check minimize, maximize, restore and close. Verify
+  that the prefix has a private symbol font and Wine's original is unchanged.
+  Repeat with a user-supplied Marlett and verify that the runner skips it. See
   [Windows coverage](windows-app-coverage.md#window-decorations).
 - Open a two-file ZIP in 7-Zip File Manager and click Test. Check the size of
   the result dialog and click OK. With Wayland tracing, compare the visible
@@ -91,6 +93,9 @@ Login and logout need the VM and a real PAM stack:
   ARM64 VM at 150%, a Notepad surface used an 896 × 768 buffer for an
   855 × 641 viewport and a 570 × 427 destination. The window measured
   855 × 641. The 7-Zip result dialog measured 222 × 196.
+- Open a multi-page PDF in SumatraPDF 3.6.1 x64, page forward, maximize,
+  restore and close the viewer. Check its [per-app Wine setting](windows-app-coverage.md#window-decorations)
+  if the control area is blank. Verify that other programs keep the default.
 - For [the example Cocoa apps](darwin-framework-coverage.md#applications-exercised-on-arm64),
   run `finn-darwin diagnose App.app`, then `finn-darwin run App.app` on a
   matching CPU. Exercise the controls and check the result. Open and dismiss

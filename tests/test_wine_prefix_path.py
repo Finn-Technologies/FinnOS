@@ -114,6 +114,55 @@ class WineWindowSettingsTest(unittest.TestCase):
             self.assertNotEqual(colors["TitleText"], colors["ActiveTitle"])
         self.assertNotEqual(light, dark)
 
+    def symbol_paths(self):
+        fonts = self.prefix / "drive_c/windows/Fonts"
+        fonts.mkdir(parents=True)
+        self.rt["selected_bin"] = str(self.prefix / "runtime/bin/wine")
+        source = self.prefix / "runtime/share/wine/fonts/marlett.ttf"
+        source.parent.mkdir(parents=True)
+        source.write_bytes(b"engine-owned")
+        return source, fonts / "FinnWindowSymbols.ttf"
+
+    def test_symbol_copy_install_is_independent_of_the_registry_stamp(self):
+        source, target = self.symbol_paths()
+        def generate(path, stream):
+            self.assertEqual(path, source.resolve())
+            self.assertFalse(target.exists())
+            stream.write(b"complete")
+
+        self.stamp.write_text("dpi=96;light=1;frame=client-v2\n")
+        with mock.patch.object(self.runner, "_write_window_symbols", side_effect=generate) as write, \
+             mock.patch.object(subprocess, "run") as run:
+            self.sync(1, False)
+            self.sync(1, False)
+            write.assert_called_once()
+            run.assert_not_called()
+        self.assertEqual(target.read_bytes(), b"complete")
+        self.assertEqual(source.read_bytes(), b"engine-owned")
+
+    def test_preserve_user_supplied_symbol_face(self):
+        _, target = self.symbol_paths()
+        custom = target.with_name("MarLETT.TTF")
+        custom.write_bytes(b"custom")
+        with mock.patch.object(self.runner, "_write_window_symbols") as write:
+            self.runner._install_window_symbols(self.rt)
+            write.assert_not_called()
+        self.assertEqual(custom.read_bytes(), b"custom")
+        self.assertFalse(target.exists())
+
+    def test_symbol_failure_preserves_wine_launch_and_leaves_no_partial_font(self):
+        _, target = self.symbol_paths()
+        with mock.patch.object(self.runner, "_write_window_symbols", side_effect=ImportError("fontTools")), \
+             mock.patch.object(subprocess, "run", side_effect=self.registry), mock.patch("sys.stderr") as err:
+            self.sync(1, False)
+        self.assertIn("fontTools", str(err.write.call_args_list))
+        self.assertEqual(len(self.imports), 1)
+        self.assertEqual(list(target.parent.iterdir()), [])
+
+    def test_symbol_generation_is_in_both_images(self):
+        for arch in ("x86_64", "aarch64"):
+            self.assertIn("python-fonttools", (ROOT / "base" / ("packages." + arch)).read_text().splitlines())
+
     def test_failed_registry_import_retries_next_launch(self):
         failure = subprocess.CalledProcessError(1, "regedit")
         with mock.patch.object(subprocess, "run", side_effect=failure), mock.patch("sys.stderr"):
