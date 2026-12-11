@@ -480,8 +480,13 @@ Window {
                     horizontalAlignment: Text.AlignHCenter
                 }
 
+                // The chosen account's face. With several accounts the row
+                // above already shows every face, so drawing the chosen one
+                // again would be the same account twice; the ring on its tile
+                // says who is selected. A single account has no row, so it
+                // gets the large face and the full name here.
                 Item {
-                    visible: GreeterCtrl.accounts.length > 0
+                    visible: GreeterCtrl.accounts.length > 0 && !root.multiAccount
                     width: parent.width
                     height: 96
 
@@ -494,7 +499,7 @@ Window {
                 }
 
                 Column {
-                    visible: GreeterCtrl.accounts.length > 0
+                    visible: GreeterCtrl.accounts.length > 0 && !root.multiAccount
                     width: parent.width
                     spacing: 2
 

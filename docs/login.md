@@ -56,7 +56,7 @@ Its screen has five states, each driven by a fact from the controller:
 | State | What it means |
 |---|---|
 | **Connecting** | the service has not answered, or the account list it sent cannot be used; the screen offers **Retry** and power, not a password field |
-| **Accounts** | the service returned an account list; one account is selected and one password field is shown |
+| **Accounts** | the service returned an account list; one account is selected and one password field is shown. A single account has a large portrait. With multiple accounts the ring marks the selected tile |
 | **Changing** | the password was right and PAM demands a new one before the session may start |
 | **Locked** | too many attempts; the screen shows the service's own countdown |
 | **Starting** | the session-start plan is running; the form is not re-enabled because this process is about to be stopped |
