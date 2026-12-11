@@ -472,6 +472,8 @@ std::string format_nsstring_va(std::string_view fmt, va_list ap) {
         } else if (conv == 'd' || conv == 'i') {
             if (spec.find("ll") != std::string::npos) {
                 std::snprintf(tmp, sizeof(tmp), spec.c_str(), va_arg(ap, long long));
+            } else if (spec.find('z') != std::string::npos) {
+                std::snprintf(tmp, sizeof(tmp), spec.c_str(), va_arg(ap, ssize_t));
             } else if (spec.find('l') != std::string::npos) {
                 std::snprintf(tmp, sizeof(tmp), spec.c_str(), va_arg(ap, long));
             } else {
@@ -481,6 +483,8 @@ std::string format_nsstring_va(std::string_view fmt, va_list ap) {
         } else if (conv == 'u' || conv == 'x' || conv == 'X' || conv == 'o') {
             if (spec.find("ll") != std::string::npos) {
                 std::snprintf(tmp, sizeof(tmp), spec.c_str(), va_arg(ap, unsigned long long));
+            } else if (spec.find('z') != std::string::npos) {
+                std::snprintf(tmp, sizeof(tmp), spec.c_str(), va_arg(ap, std::size_t));
             } else if (spec.find('l') != std::string::npos) {
                 std::snprintf(tmp, sizeof(tmp), spec.c_str(), va_arg(ap, unsigned long));
             } else {
@@ -2542,6 +2546,28 @@ static ObjcId dateformatter_set_formatting_context(ObjcId self, ObjcSel,
 
 static std::int64_t dateformatter_formatting_context(ObjcId self, ObjcSel) {
     return reinterpret_cast<NSDateFormatterObj*>(self)->formatting_context;
+}
+
+static ObjcId dateformatter_symbols(ObjcId, ObjcSel sel) {
+    const std::string_view name = finn_sel_getName(sel);
+    const bool months = name.find("Month") != std::string_view::npos || name == "monthSymbols";
+    const bool abbreviated = name.starts_with("short") || name.starts_with("veryShort");
+    const char* spec = months ? (abbreviated ? "%b" : "%B") : (abbreviated ? "%a" : "%A");
+    ObjcId symbols = make_nsarray(false);
+    for (int i = 0; i < (months ? 12 : 7); ++i) {
+        std::tm value{};
+        if (months) value.tm_mon = i;
+        else value.tm_wday = i;
+        char buffer[128]{};
+        if (!std::strftime(buffer, sizeof(buffer), spec, &value)) {
+            finn_objc_release(symbols);
+            return nullptr;
+        }
+        auto symbol = make_nsstring(name.starts_with("veryShort") ? utf16_slice(buffer, {0, 1}) : buffer);
+        nsarray_addObject(symbols, nullptr, symbol);
+        finn_objc_release(symbol);
+    }
+    return finn_objc_autorelease(symbols);
 }
 
 static ObjcId dateformatter_string_from_date(ObjcId self, ObjcSel, ObjcId date) {
@@ -5274,6 +5300,9 @@ void init_foundation(const std::string& bundle_path) {
                          to_imp(&dateformatter_string_from_date));
     finn_class_addMethod(g_cls_nsdateformatter, finn_sel_registerName("dateFromString:"),
                          to_imp(&dateformatter_date_from_string));
+    for (const auto* name : {"shortMonthSymbols", "veryShortMonthSymbols", "monthSymbols",
+                             "shortWeekdaySymbols", "veryShortWeekdaySymbols", "weekdaySymbols"})
+        finn_class_addMethod(g_cls_nsdateformatter, finn_sel_registerName(name), to_imp(&dateformatter_symbols));
     finn_objc_registerClassPair(g_cls_nsdateformatter);
 
     // NSCalendar / NSDateComponents (Gregorian, UTC only)

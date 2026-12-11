@@ -40,7 +40,9 @@ these framework surfaces are real:
     `dateFromString:` using a documented `strftime`/`strptime` token subset
     (`yyyy`, `yy`, `MMMM`, `MMM`, `MM`, `dd`, `HH`, `hh`, `mm`, `ss`, `EEEE`,
     `EEE`, `a`, plus non-padded single-letter forms). Formatting and parsing
-    are in UTC.
+    are in UTC. Month and weekday symbol arrays use the process locale's
+    full and abbreviated forms. Very short symbols use the first character
+    of the abbreviated form.
   - `NSCalendar` / `NSDateComponents`: `currentCalendar`,
     `calendarWithIdentifier:` (Gregorian only), `calendarIdentifier`,
     `component:fromDate:`, `components:fromDate:`, `dateFromComponents:`,
@@ -65,6 +67,12 @@ these framework surfaces are real:
   `CGRect` geometry and `CALayer`.
 - **AppKit-on-Qt6**: windows, menus, buttons, text fields/views, scroll views,
   sliders, progress indicators, panels, timers, pasteboard and workspace.
+  Programmatic views created with `new` run the subclass's `initWithFrame:`
+  with a zero frame. Subviews honor a flipped parent. Text fields support
+  integer values, text color, alignment and fonts. AppKit's variable binding
+  dictionary receives the first named object and trailing variadic objects
+  using the guest calling convention. Unhiding the app preserves individually
+  hidden windows.
 - **Core Swift ABI**: `HeapObject` allocation, ARC retain/release (including
   `_n`, unknown-object and bridged forms), exclusivity markers, `swift_once`,
   slow allocation and ObjC class interop.

@@ -1291,6 +1291,19 @@ bool test_objc_foundation_cg_swift_and_appkit() {
                                          "labelWithString:", nsstring_from_utf8("Initial"));
     objc_send_name<void>(label, "setIntValue:", -37);
     CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(label, "stringValue")) == "-37");
+    objc_send_name<void>(label, "setIntegerValue:", std::intptr_t{4294967297});
+    CHECK(objc_send_name<std::intptr_t>(label, "integerValue") == 4294967297);
+    objc_send_name<void>(label, "setAlignment:", std::int64_t{1});
+    CHECK(objc_send_name<std::int64_t>(label, "alignment") == 1);
+    ObjcId shade = objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(finn_objc_getClass("NSColor")),
+                                         "secondaryLabelColor");
+    objc_send_name<void>(label, "setTextColor:", shade);
+    CHECK(shade && objc_send_name<ObjcId>(label, "textColor") == shade);
+    auto* control = reinterpret_cast<ObjcId>(finn_objc_getClass("NSButton"));
+    ObjcId fresh = objc_send_name<ObjcId>(control, "new");
+    CHECK(objc_send_name<signed char>(fresh, "isEnabled"));
+    CHECK(objc_send_name<signed char>(fresh, "translatesAutoresizingMaskIntoConstraints"));
+    finn_objc_release(fresh);
     objc_send_name<void>(label, "setObjectValue:", nsstring_from_utf8("Ready"));
     CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(label, "stringValue")) == "Ready");
     finn_objc_release(label);
@@ -1457,6 +1470,12 @@ bool test_ns_date_formatter_and_calendar() {
     ObjcId fmt = objc_send_name<ObjcId>(objc_send_name<ObjcId>(
         reinterpret_cast<ObjcId>(finn_objc_getClass("NSDateFormatter")), "alloc"), "init");
     CHECK(fmt != nullptr);
+    auto months = objc_send_name<ObjcId>(fmt, "shortMonthSymbols");
+    auto weekdays = objc_send_name<ObjcId>(fmt, "veryShortWeekdaySymbols");
+    CHECK(objc_send_name<std::size_t>(months, "count") == 12);
+    CHECK(objc_send_name<std::size_t>(weekdays, "count") == 7);
+    CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(months, "objectAtIndex:", std::size_t{11})) == "Dec");
+    CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(weekdays, "objectAtIndex:", std::size_t{1})) == "M");
     objc_send_name<void>(fmt, "setDateFormat:", nsstring_from_utf8("yyyy-MM-dd HH:mm:ss"));
     CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(fmt, "dateFormat")) == "yyyy-MM-dd HH:mm:ss");
 
@@ -2072,6 +2091,20 @@ static bool test_compat_symbols() {
     CHECK(!compat_has_symbol("_MTLCreateSystemDefaultDevice"));
     CHECK(syms.count("_NSIntersectionRange") == 1);
     CHECK(syms.count("_NSViewNoIntrinsicMetric") == 1);
+    auto keys = nsstring_from_utf8("first, second, third");
+    auto one = nsstring_from_utf8("one"), two = nsstring_from_utf8("two"), three = nsstring_from_utf8("three");
+    void* binding_symbol = syms["__NSDictionaryOfVariableBindings"];
+#if defined(__linux__) && defined(__aarch64__)
+    auto bindings = from_void_ptr<ObjcId(*)(ObjcId, ObjcId, std::uintptr_t, std::uintptr_t,
+        std::uintptr_t, std::uintptr_t, std::uintptr_t, std::uintptr_t, ...)>(binding_symbol);
+    auto named = bindings(keys, one, 0, 0, 0, 0, 0, 0, two, three, nullptr);
+#else
+    auto bindings = from_void_ptr<ObjcId(*)(ObjcId, ObjcId, ...)>(binding_symbol);
+    auto named = bindings(keys, one, two, three, nullptr);
+#endif
+    CHECK(objc_send_name<ObjcId>(named, "objectForKey:", nsstring_from_utf8("first")) == one);
+    CHECK(objc_send_name<ObjcId>(named, "objectForKey:", nsstring_from_utf8("second")) == two);
+    CHECK(objc_send_name<ObjcId>(named, "objectForKey:", nsstring_from_utf8("third")) == three);
 
     // Foundation geometry is computed with real NS behaviour.
     struct Point { double x, y; };
@@ -2110,7 +2143,7 @@ static bool test_compat_symbols() {
     ObjcId* notif = reinterpret_cast<ObjcId*>(syms["_NSWindowDidResizeNotification"]);
     CHECK(notif && *notif && nsstring_to_utf8(*notif) == "NSWindowDidResizeNotification");
     double* weight = reinterpret_cast<double*>(syms["_NSFontWeightBold"]);
-    CHECK(weight && *weight < 0);
+    CHECK(weight && std::fabs(*weight - 0.4) < 1e-6);
     double* no_metric = reinterpret_cast<double*>(syms["_NSViewNoIntrinsicMetric"]);
     CHECK(no_metric && *no_metric == -1.0);
     Rect* zero = reinterpret_cast<Rect*>(syms["_NSZeroRect"]);

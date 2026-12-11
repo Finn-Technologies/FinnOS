@@ -127,6 +127,9 @@ struct NSViewObj {
     ObjcId image;
     ObjcId alternate_image;
     ObjcId content_tint_color;
+    ObjcId text_color;
+    ObjcId font;
+    std::int64_t alignment;
     ObjcId menu;
     bool translates_autoresizing;
     std::uint64_t autoresizing_mask;
@@ -296,8 +299,7 @@ struct NSFontObj {
     ObjcObject base;
     std::string* family;
     double size;
-    bool bold;
-    std::int64_t weight;
+    double weight;
 };
 
 struct NSImageObj {
@@ -458,7 +460,11 @@ void sync_qt_geometry(NSViewObj* view, int parent_height) {
     const int x = static_cast<int>(std::lround(view->frame.origin.x));
     const int w = std::max(1, static_cast<int>(std::lround(view->frame.size.width)));
     const int h = std::max(1, static_cast<int>(std::lround(view->frame.size.height)));
-    const int y = std::max(0, parent_height - static_cast<int>(std::lround(view->frame.origin.y)) - h);
+    const int origin = static_cast<int>(std::lround(view->frame.origin.y));
+    const bool flipped = view->superview && finn_objc_respondsToSelector(
+        view->superview, finn_sel_registerName("isFlipped")) &&
+        objc_send_name<signed char>(view->superview, "isFlipped");
+    const int y = flipped ? origin : std::max(0, parent_height - origin - h);
     view->widget->setGeometry(x, y, w, h);
 }
 
@@ -1164,6 +1170,8 @@ void nsview_dtor(ObjcId obj) {
     finn_objc_release(v->image);
     finn_objc_release(v->alternate_image);
     finn_objc_release(v->content_tint_color);
+    finn_objc_release(v->text_color);
+    finn_objc_release(v->font);
     finn_objc_release(v->menu);
     finn_objc_release(v->cell);
     v->image = v->alternate_image = v->content_tint_color = v->menu = v->cell = nullptr;
@@ -1303,7 +1311,9 @@ void nsapp_unhide_without_activation(ObjcId self, ObjcSel) {
     if (!app || !app->windows) return;
     for (ObjcId win_id : *app->windows) {
         auto* w = reinterpret_cast<NSWindowObj*>(win_id);
-        w->visible = true;
+        // Windows ordered out individually (including hidden helpers)
+        // must stay hidden when the application becomes visible.
+        if (!w->visible) continue;
 #ifdef FINN_DARWIN_QT6
         if (w->window) w->window->show();
 #endif
@@ -1395,6 +1405,12 @@ void init_view_defaults(NSViewObj* v, DarwinRect frame) {
     v->translates_autoresizing = true;  // AppKit default
 }
 
+ObjcId nsview_init(ObjcId self, ObjcSel) {
+    // Subclasses build their view hierarchy in the designated initializer
+    // even when their caller uses +new or -init.
+    return objc_send_name<ObjcId>(self, "initWithFrame:", DarwinRect{});
+}
+
 ObjcId nsview_initWithFrame(ObjcId self, ObjcSel, DarwinRect frame) {
     auto* v = reinterpret_cast<NSViewObj*>(self);
     init_view_defaults(v, frame);
@@ -1455,7 +1471,9 @@ void nsview_setHidden(ObjcId self, ObjcSel, signed char hidden) {
     auto* v = reinterpret_cast<NSViewObj*>(self);
     v->hidden = (hidden != 0);
 #ifdef FINN_DARWIN_QT6
-    if (v->widget) v->widget->setVisible(!v->hidden);
+    // Unparented views have no window yet. Showing one would give it
+    // an independent top-level Wayland surface.
+    if (v->widget && (v->hidden || v->widget->parentWidget())) v->widget->setVisible(!v->hidden);
 #endif
 }
 
@@ -1703,10 +1721,51 @@ void nstextfield_setObjectValue(ObjcId self, ObjcSel, ObjcId obj) {
     nstextfield_setStringValue(self, nullptr, text);
 }
 
-void nstextfield_setIntValue(ObjcId self, ObjcSel, int value) {
+void nstextfield_setIntegerValue(ObjcId self, ObjcSel, std::intptr_t value) {
     auto text = nsstring_from_utf8(std::to_string(value));
     nstextfield_setStringValue(self, nullptr, text);
     finn_objc_release(text);
+}
+
+void nstextfield_setIntValue(ObjcId self, ObjcSel sel, int value) {
+    nstextfield_setIntegerValue(self, sel, value);
+}
+
+void nstextfield_setAlignment(ObjcId self, ObjcSel, std::int64_t value) {
+    auto* v = reinterpret_cast<NSViewObj*>(self);
+    v->alignment = value;
+#ifdef FINN_DARWIN_QT6
+    const auto align = value == 1 ? Qt::AlignHCenter : value == 2 ? Qt::AlignRight : Qt::AlignLeft;
+    if (auto* label = qobject_cast<QLabel*>(v->widget)) label->setAlignment(align | Qt::AlignVCenter);
+    if (auto* edit = qobject_cast<QLineEdit*>(v->widget)) edit->setAlignment(align | Qt::AlignVCenter);
+    if (auto* edit = qobject_cast<QPlainTextEdit*>(v->widget)) {
+        auto option = edit->document()->defaultTextOption();
+        option.setAlignment(align);
+        edit->document()->setDefaultTextOption(option);
+    }
+#endif
+}
+std::int64_t nstextfield_alignment(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSViewObj*>(self)->alignment;
+}
+void nstextfield_setTextColor(ObjcId self, ObjcSel, ObjcId value) {
+    if (value && !finn_objc_isKindOfClass(value, g_cls_nscolor)) return;
+    auto* v = reinterpret_cast<NSViewObj*>(self);
+    finn_objc_retain(value);
+    finn_objc_release(v->text_color);
+    v->text_color = value;
+#ifdef FINN_DARWIN_QT6
+    if (!v->widget) return;
+    QPalette p = v->widget->palette();
+    const auto role = v->widget->foregroundRole();
+    if (auto* color = reinterpret_cast<NSColorObj*>(value))
+        p.setColor(role, QColor::fromRgbF(color->r, color->g, color->b, color->a));
+    else p.setColor(role, QApplication::palette().color(role));
+    v->widget->setPalette(p);
+#endif
+}
+ObjcId nstextfield_textColor(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSViewObj*>(self)->text_color;
 }
 
 ObjcId nstextfield_stringValue(ObjcId self, ObjcSel) {
@@ -1723,6 +1782,13 @@ ObjcId nstextfield_stringValue(ObjcId self, ObjcSel) {
     }
 #endif
     return nsstring_from_utf8(v->title ? *v->title : "");
+}
+
+std::intptr_t nstextfield_integerValue(ObjcId self, ObjcSel) {
+    auto value = nstextfield_stringValue(self, nullptr);
+    auto number = objc_send_name<std::intptr_t>(value, "integerValue");
+    finn_objc_release(value);
+    return number;
 }
 
 void nstextfield_setEditable(ObjcId self, ObjcSel, signed char editable) {
@@ -1750,18 +1816,25 @@ ObjcId nstextview_delegate(ObjcId self, ObjcSel) {
 }
 
 void nstextview_setFont(ObjcId self, ObjcSel, ObjcId font) {
-#ifdef FINN_DARWIN_QT6
+    if (!finn_objc_isKindOfClass(font, g_cls_nsfont)) return;
     auto* v = reinterpret_cast<NSViewObj*>(self);
-    if (!v->widget || !finn_objc_isKindOfClass(font, g_cls_nsfont)) return;
+    finn_objc_retain(font);
+    finn_objc_release(v->font);
+    v->font = font;
+#ifdef FINN_DARWIN_QT6
+    if (!v->widget) return;
     auto* f = reinterpret_cast<NSFontObj*>(font);
     if (!f->family) return;
     QFont qfont(QString::fromStdString(*f->family));
-    if (f->size > 0) qfont.setPointSizeF(f->size);
-    qfont.setBold(f->bold);
+    // One Cocoa point maps to a logical pixel before Wayland output scaling.
+    if (f->size > 0 && f->size <= 4096) qfont.setPixelSize(std::max(1, qRound(f->size)));
+    qfont.setWeight(f->weight >= 0.4 ? QFont::Bold : f->weight >= 0.3 ? QFont::DemiBold :
+                    f->weight >= 0.23 ? QFont::Medium : QFont::Normal);
     v->widget->setFont(qfont);
-#else
-    (void)self; (void)font;
 #endif
+}
+ObjcId nstextview_font(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSViewObj*>(self)->font;
 }
 
 ObjcId nstextview_initWithFrame(ObjcId self, ObjcSel, DarwinRect frame) {
@@ -2930,14 +3003,12 @@ bool instantiate_nib(ObjcId app, const MainNib& nib, ObjcId owner = nullptr) {
         objects[n.id] = finn_objc_autorelease(obj);
         if (n.kind == Kind::Field || n.kind == Kind::Label) {
             auto* widget = reinterpret_cast<NSViewObj*>(obj)->widget;
-            const auto align = n.alignment == 1 ? Qt::AlignHCenter :
-                               n.alignment == 2 ? Qt::AlignRight : Qt::AlignLeft;
+            nstextfield_setAlignment(obj, nullptr, n.alignment);
             if (auto* label = qobject_cast<QLabel*>(widget)) {
                 label->setTextFormat(Qt::PlainText);
-                label->setAlignment(align | Qt::AlignVCenter);
                 // System fonts can have wider glyphs than the archived
                 // label. Keep single-line captions readable after substitution.
-                if (align == Qt::AlignLeft && n.text.find('\n') == std::string::npos) {
+                if (n.alignment != 1 && n.alignment != 2 && n.text.find('\n') == std::string::npos) {
                     const auto available = nodes.at(n.parent)->frame.width - n.frame.x;
                     const auto width = std::min<double>(available, label->sizeHint().width() + 2);
                     if (width > n.frame.width) label->setMinimumWidth(qRound(width));
@@ -2945,12 +3016,6 @@ bool instantiate_nib(ObjcId app, const MainNib& nib, ObjcId owner = nullptr) {
             }
             if (auto* edit = qobject_cast<QLineEdit*>(widget)) {
                 edit->setStyleSheet(QStringLiteral("QLineEdit { padding: 0 5px; }"));
-                edit->setAlignment(align | Qt::AlignVCenter);
-            }
-            if (auto* edit = qobject_cast<QPlainTextEdit*>(widget)) {
-                auto option = edit->document()->defaultTextOption();
-                option.setAlignment(align);
-                edit->document()->setDefaultTextOption(option);
             }
             nscontrol_setEnabled(obj, nullptr, n.enabled);
         }
@@ -4644,7 +4709,6 @@ ObjcId nsfont_system(ObjcId, ObjcSel, double size) {
         finn_objc_alloc_object(g_cls_nsfont, sizeof(NSFontObj)));
     f->family = new std::string("Fixel Display");
     f->size = size;
-    f->bold = false;
     f->weight = 0;
     return reinterpret_cast<ObjcId>(f);
 }
@@ -4665,12 +4729,11 @@ ObjcId nsfont_named(ObjcId, ObjcSel, ObjcId name, double size) {
     return nullptr;
 }
 
-ObjcId nsfont_system_weight(ObjcId, ObjcSel, double size, std::int64_t weight) {
+ObjcId nsfont_system_weight(ObjcId, ObjcSel, double size, double weight) {
     ObjcId font = nsfont_system(nullptr, nullptr, size);
     if (font) {
         auto* f = reinterpret_cast<NSFontObj*>(font);
         f->weight = weight;
-        f->bold = weight >= 6;  // NSFontWeightSemibold and heavier
     }
     return font;
 }
@@ -4685,7 +4748,9 @@ ObjcId nscolor_labelColor(ObjcId self, ObjcSel sel) {
     dark = finn::ui::FinnThemeManager::instance().isDark();
 #endif
     const double v = dark ? 1.0 : 0.0;
-    return nscolor_rgba(self, sel, v, v, v, 1.0);
+    const std::string_view name = sel ? finn_sel_getName(sel) : "";
+    const double alpha = name == "secondaryLabelColor" ? 0.68 : name == "tertiaryLabelColor" ? 0.42 : 1.0;
+    return nscolor_rgba(self, sel, v, v, v, alpha);
 }
 
 ObjcId nscolor_colorWithName_dynamicProvider(ObjcId self, ObjcSel sel, ObjcId,
@@ -4795,6 +4860,7 @@ void init_appkit(int argc, char** argv) {
     // NSView
     g_cls_nsview = finn_objc_allocateClassPair(nsobj, "NSView", sizeof(NSViewObj));
     g_cls_nsview->cpp_destructor = &nsview_dtor;
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("init"), to_imp(&nsview_init));
     finn_class_addMethod(g_cls_nsview, finn_sel_registerName("initWithFrame:"), to_imp(&nsview_initWithFrame));
     finn_class_addMethod(g_cls_nsview, finn_sel_registerName("addSubview:"), to_imp(&nsview_addSubview));
     finn_class_addMethod(g_cls_nsview, finn_sel_registerName("addTrackingArea:"),
@@ -4943,6 +5009,14 @@ void init_appkit(int argc, char** argv) {
     finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("setStringValue:"), to_imp(&nstextfield_setStringValue));
     finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("setObjectValue:"), to_imp(&nstextfield_setObjectValue));
     finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("setIntValue:"), to_imp(&nstextfield_setIntValue));
+    finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("integerValue"), to_imp(&nstextfield_integerValue));
+    finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("setIntegerValue:"), to_imp(&nstextfield_setIntegerValue));
+    finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("setAlignment:"), to_imp(&nstextfield_setAlignment));
+    finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("alignment"), to_imp(&nstextfield_alignment));
+    finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("setFont:"), to_imp(&nstextview_setFont));
+    finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("font"), to_imp(&nstextview_font));
+    finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("setTextColor:"), to_imp(&nstextfield_setTextColor));
+    finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("textColor"), to_imp(&nstextfield_textColor));
     finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("stringValue"), to_imp(&nstextfield_stringValue));
     finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("setEditable:"), to_imp(&nstextfield_setEditable));
     finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("isEditable"), to_imp(&nstextfield_isEditable));
@@ -5633,6 +5707,8 @@ void init_appkit(int argc, char** argv) {
                               to_imp(&nscolor_white_alpha));
     finn_class_addClassMethod(g_cls_nscolor, finn_sel_registerName("labelColor"),
                               to_imp(&nscolor_labelColor));
+    for (const auto* name : {"secondaryLabelColor", "tertiaryLabelColor"})
+        finn_class_addClassMethod(g_cls_nscolor, finn_sel_registerName(name), to_imp(&nscolor_labelColor));
     finn_class_addClassMethod(g_cls_nscolor, finn_sel_registerName("colorWithName:dynamicProvider:"),
                               to_imp(&nscolor_colorWithName_dynamicProvider));
     finn_class_addClassMethod(g_cls_nscolor, finn_sel_registerName("whiteColor"), to_imp(&nscolor_white));

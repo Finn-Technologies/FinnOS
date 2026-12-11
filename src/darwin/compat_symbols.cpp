@@ -201,7 +201,15 @@ ObjcId string_from_range(NSUIntegerRange r) {
     return nsstring_from_utf8("{" + std::to_string(r.location) + ", " +
                               std::to_string(r.length) + "}");
 }
-ObjcId dictionary_of_variable_bindings(ObjcId keys_string, ...) {
+#if defined(__linux__) && defined(__aarch64__)
+// Darwin passes the first two named arguments in x0/x1 and every
+// variadic object on the stack. Drain the remaining Linux GPR slots.
+ObjcId dictionary_of_variable_bindings(ObjcId keys_string, ObjcId first_value,
+                                        std::uintptr_t, std::uintptr_t, std::uintptr_t,
+                                        std::uintptr_t, std::uintptr_t, std::uintptr_t last, ...) {
+#else
+ObjcId dictionary_of_variable_bindings(ObjcId keys_string, ObjcId first_value, ...) {
+#endif
     // _NSDictionaryOfVariableBindings(NSString *commaSeparatedKeys,
     // id firstValue, ...) — the macro passes the stringified argument
     // list ("v1, v2") followed by the objects and a nil terminator.
@@ -223,14 +231,19 @@ ObjcId dictionary_of_variable_bindings(ObjcId keys_string, ...) {
     std::vector<ObjcId> keys;
     std::vector<ObjcId> values;
     va_list args;
-    va_start(args, keys_string);
+#if defined(__linux__) && defined(__aarch64__)
+    va_start(args, last);
+#else
+    va_start(args, first_value);
+#endif
     for (const std::string& name : names) {
-        ObjcId value = va_arg(args, ObjcId);
-        keys.push_back(nsstring_from_utf8(name));
+        ObjcId value = keys.empty() ? first_value : va_arg(args, ObjcId);
+        if (!value) break;
+        keys.push_back(finn_objc_autorelease(nsstring_from_utf8(name)));
         values.push_back(value);
     }
     va_end(args);
-    if (keys.empty() || keys.size() != values.size()) return nullptr;
+    if (keys.empty() || keys.size() != names.size()) return nullptr;
     ObjcId dict_cls = reinterpret_cast<ObjcId>(finn_objc_getClass("NSDictionary"));
     if (!dict_cls) return nullptr;
     return objc_send_name<ObjcId>(dict_cls, "dictionaryWithObjects:forKeys:count:",
@@ -330,10 +343,10 @@ const NamedConstant kStringConstants[] = {
 };
 
 ObjcId g_string_constants[std::size(kStringConstants)]{};
-double g_font_weight_bold = -0.8;
-double g_font_weight_medium = 0.0;
+double g_font_weight_bold = 0.4;
+double g_font_weight_medium = 0.23;
 double g_font_weight_regular = 0.0;
-double g_font_weight_semibold = 0.4;
+double g_font_weight_semibold = 0.3;
 double g_view_no_intrinsic_metric = -1.0;
 std::int64_t g_url_session_transfer_size_unknown = -1;
 
