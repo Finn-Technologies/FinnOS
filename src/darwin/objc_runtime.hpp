@@ -60,6 +60,7 @@ struct ObjcClass {
     std::unordered_map<const char*, ObjcImp> methods;
     void (*cpp_destructor)(ObjcId) = nullptr;
     void* mach_class_ptr = nullptr;    // Original Mach-O class_t pointer when realized from image
+    std::unordered_map<std::string, std::size_t> object_ivars;
     std::uint32_t mach_instance_size = 0;  // Guest ro.instance_size (0 for bridge classes)
 };
 

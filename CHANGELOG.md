@@ -25,6 +25,10 @@ and the changes to it are worth reading.
 - Windows apps keep a single Wine or app-drawn title bar. FinnOS no longer
   crops captions by executable name. `finn-win` updates standard Wine
   caption colors, typography and metrics on new and existing prefixes.
+- `finn-darwin` loads simple compiled Interface Builder windows, controls and
+  menus for same-CPU Objective-C apps. Diagnosis reports missing or
+  unsupported main interfaces. The shell keeps a guest's menu open during
+  the focus change and returns focus on dismissal.
 
 ## 0.0.3 (2026-12-11)
 

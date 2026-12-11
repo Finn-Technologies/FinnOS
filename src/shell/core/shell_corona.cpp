@@ -1685,13 +1685,28 @@ void ShellCorona::pollMacosMenu() {
     // (common/macos_menu_bar.hpp). The newest valid file wins; the bar is
     // only visible while a finn-darwin window is the activated window, so
     // another app's menus never linger over a native FinnOS app.
+    // The windows file can report focus moving to the shell before the
+    // Wayland press reaches QML. Allow one polling interval for that press,
+    // then hold the tree only for an open menu on the original window.
+    if (macos_menu_visible_ && !locked_ &&
+        std::any_of(open_windows_.begin(), open_windows_.end(), [this](const auto& w) {
+            return w.id == macos_menu_window_id_ && !w.minimized;
+        }) && std::none_of(open_windows_.begin(), open_windows_.end(),
+                          [](const auto& w) { return w.activated; })) {
+        if (!macos_menu_focus_loss_.isValid()) macos_menu_focus_loss_.start();
+        if (macos_menu_dropdown_open_ || macos_menu_focus_loss_.elapsed() < windows_timer_.interval())
+            return;
+    }
+    macos_menu_focus_loss_.invalidate();
     bool mac_focused = false;
+    macos_menu_window_id_.clear();
     for (const auto& w : open_windows_) {
         if (w.activated && !w.minimized &&
             (w.app_id == QLatin1String("finn-darwin") ||
              w.app_id.startsWith(QLatin1String("macos:")) ||
              w.app_id.contains(QLatin1String("finn-darwin")))) {
             mac_focused = true;
+            macos_menu_window_id_ = w.id;
             break;
         }
     }
@@ -1909,6 +1924,12 @@ void ShellCorona::triggerMacosMenuItem(const QString& path) {
 void ShellCorona::setMacosMenuOpen(bool open) {
     if (macos_menu_dropdown_open_ == open) return;
     macos_menu_dropdown_open_ = open;
+    if (!open && !locked_ && macos_menu_visible_ && !macos_menu_window_id_.isEmpty() &&
+        std::none_of(open_windows_.begin(), open_windows_.end(), [this](const auto& w) {
+            return w.activated && w.id != macos_menu_window_id_;
+        })) {
+        sendWindowCommand(QStringLiteral("focus"), macos_menu_window_id_);
+    }
     updateInputRegion();
 }
 

@@ -17,6 +17,7 @@ add_executable(finn-darwin
     coregraphics.cpp
     swift_runtime.cpp
     compat_symbols.cpp
+    main_nib.cpp
     appkit_bridge.cpp
     macho_loader.cpp
     carbon_compat.cpp

@@ -105,6 +105,41 @@ these framework surfaces are real:
   trap.
 - **Installer**: HTTP(S), `.app`, `.pkg`, `.zip` and `.dmg`.
 
+## Compiled main nibs
+
+`NSApplicationMain` reads `NSMainNibFile` from the main bundle. It looks in
+`Contents/Resources`, Base, the development region and English localizations.
+A programmatic app can omit this key. The Qt build supports a subset of
+Interface Builder's NIBArchive v1 format up to 16 MiB.
+
+- The decoder validates the tables, references, frame sizes and tree depth.
+  `diagnose` uses the same decoder without creating windows or calling the
+  guest. A missing main nib, unsupported view class or main storyboard
+  produces a diagnostic even when all imports resolve.
+- The bridge creates NSWindow templates, plain NSViews, push buttons,
+  editable text fields, labels, menus and guest Objective-C controllers.
+  Outlets can use a setter or an object instance variable. Connections
+  precede `awakeFromNib`, the initial windows and the launch notification.
+  Buttons and menu commands with no recognized action stay disabled.
+- The bridge uses the archived frames. It does not solve Auto Layout
+  constraints, load storyboards, decode NSKeyedArchiver nib directories
+  or instantiate arbitrary custom views. Missing controller classes fail at
+  launch. Unmatched outlets are reported on stderr. A successful preflight
+  cannot guarantee that a guest implements the expected selectors.
+
+### Applications exercised on ARM64
+
+These tests used arm64 Mach-O bundles compiled on macOS from the linked
+Objective-C sources and XIBs with Clang and `ibtool`. The resulting bundles
+ran with `finn-darwin` on the ARM64 Linux dev VM with Qt 6 and Wayland.
+The tests used pointer and keyboard input. No guest binaries are in the tree.
+
+| App | Observed result | Known limit |
+| --- | --- | --- |
+| [Count Characters](https://github.com/jpavley/Count-Characters/tree/00f3fcaa0a99e301dcc3207ec6108a6d704791fc) | Installed the bundle, launched the installed copy, counted `FinnOS` as 6 and handled empty input. Quit worked from the menu and Ctrl+Q. | The XIB contains an unused `countButton` outlet absent from the delegate. The button's `countIt:` action is connected. |
+| [LetterCountChallenge](https://github.com/preble/Cocoa4eSolutions/tree/676242ad283d6466b5bbfac2c24578625d9e704a) | `awakeFromNib` cleared the output. Entering `Hello FinnOS` and clicking the button gave 12. | The unused `textField` outlet is absent. The input and output properties are connected. |
+| [Random](https://github.com/preble/Cocoa4eSolutions/tree/676242ad283d6466b5bbfac2c24578625d9e704a) | The controller's direct outlet displayed a date, then `Generator seeded`, then an integer matching the guest's log. | The date uses UTC. |
+
 ## Global menu bar (screen-top)
 
 As on macOS, a guest app's **main menu is not in its window**: `finn-darwin`
@@ -125,9 +160,13 @@ restores the legacy per-window `QMenuBar` in the guest chrome;
 incremental now (`addItem:` appends one `QAction` instead of rebuilding
 the whole menu, which was O(n²) at startup).
 
-Limits, honestly: the shell shows the main bar only while a `finn-darwin`
-window is the activated window. `NSStatusItem` popup menus **are**
-bridged: `finn-darwin` registers status items as apps create them
+When a press transfers focus to the shell, the shell keeps the original
+window's menu through the press and while its dropdown is open. Dismissing
+the menu returns focus to that window if it is still available and no other
+app has taken focus. The nib bridge maps supported single-key Command
+shortcuts to Control.
+
+For `NSStatusItem` popup menus, `finn-darwin` registers status items as apps create them
 (`workspace_shims`), publishes their menus to
 `macos-status-<pid>.tsv` (button title included, via `-title` or
 `-attributedTitle`), and `finn-shell` renders them at the right of the
@@ -174,11 +213,10 @@ commands:
   symbol and explaining the ones we know. `--allow-missing` is the explicit
   opt-in that binds those imports to a trap; it is never the default.
 
-A real `swiftc`-compiled "hello world" Mach-O, for example, imports
-`_swift_getTypeByMangledNameInContext2` and Swift stdlib metadata such as
-`_$ss5print_9separator10terminatoryypd_S2StF`. `diagnose` names both and
-explains that Swift type-metadata materialization and the full standard library
-are not implemented; `run` refuses to execute it.
+A Swift hello-world binary is covered by the host test below. Larger
+binaries can still require unsupported runtime and standard library symbols.
+For apps importing `NSApplicationMain`, the [main nib check](#compiled-main-nibs)
+runs after the strong imports resolve.
 
 ## What is genuinely not implemented
 

@@ -6,11 +6,13 @@
 #include "darwin/coregraphics.hpp"
 #include "darwin/foundation.hpp"
 #include "darwin/objc_runtime.hpp"
+#include "darwin/main_nib.hpp"
 
 #include <unistd.h>
 
 #include <algorithm>
 #include <chrono>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -56,6 +58,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QShortcut>
 #include <QSlider>
 #include <QString>
 #include <QTimer>
@@ -1333,7 +1336,13 @@ void nsapp_run(ObjcId self, ObjcSel) {
     if (app->delegate &&
         finn_objc_respondsToSelector(app->delegate,
                                      finn_sel_registerName("applicationDidFinishLaunching:"))) {
-        objc_send_name<void>(app->delegate, "applicationDidFinishLaunching:", nullptr);
+        ObjcId name = nsstring_from_utf8("NSApplicationDidFinishLaunchingNotification");
+        ObjcId note = objc_send_name<ObjcId>(
+            reinterpret_cast<ObjcId>(finn_objc_getClass("NSNotification")),
+            "notificationWithName:object:userInfo:", name, self, nullptr);
+        objc_send_name<void>(app->delegate, "applicationDidFinishLaunching:", note);
+        finn_objc_release(note);
+        finn_objc_release(name);
     }
 #ifdef FINN_DARWIN_QT6
     if (QApplication* qa = ensure_qapp()) {
@@ -1368,12 +1377,6 @@ void nsapp_terminate(ObjcId, ObjcSel, ObjcId) {
 #ifdef FINN_DARWIN_QT6
     if (auto* qa = QApplication::instance()) qa->quit();
 #endif
-}
-
-int shim_NSApplicationMain(int, const char**) {
-    ObjcId app = nsapp_shared(nullptr, nullptr);
-    nsapp_run(app, nullptr);
-    return 0;
 }
 
 // --- NSView ---
@@ -1640,7 +1643,13 @@ ObjcId nstextfield_initWithFrame(ObjcId self, ObjcSel, DarwinRect frame) {
     init_view_defaults(v, frame);
 #ifdef FINN_DARWIN_QT6
     (void)ensure_qapp();
-    v->widget = new QLineEdit();
+    auto* edit = new QLineEdit();
+    v->widget = edit;
+    QObject::connect(edit, &QLineEdit::returnPressed, [self]() {
+        auto* field = reinterpret_cast<NSViewObj*>(self);
+        if (field->enabled && field->target && field->action)
+            objc_send<void>(field->target, field->action, self);
+    });
 #endif
     return self;
 }
@@ -1670,6 +1679,17 @@ void nstextfield_setStringValue(ObjcId self, ObjcSel, ObjcId text) {
         lbl->setText(QString::fromStdString(s));
     }
 #endif
+}
+
+void nstextfield_setObjectValue(ObjcId self, ObjcSel, ObjcId obj) {
+    ObjcId text = obj ? objc_send_name<ObjcId>(obj, "description") : nullptr;
+    nstextfield_setStringValue(self, nullptr, text);
+}
+
+void nstextfield_setIntValue(ObjcId self, ObjcSel, int value) {
+    auto text = nsstring_from_utf8(std::to_string(value));
+    nstextfield_setStringValue(self, nullptr, text);
+    finn_objc_release(text);
 }
 
 ObjcId nstextfield_stringValue(ObjcId self, ObjcSel) {
@@ -2619,6 +2639,207 @@ void nswindow_close(ObjcId self, ObjcSel) {
             objc_send_name<void>(w->delegate, "windowWillClose:", nullptr);
         }
     }
+}
+
+#ifdef FINN_DARWIN_QT6
+bool connect_outlet(ObjcId owner, const std::string& name, ObjcId value) {
+    if (!owner || !value || name.empty() || name.find(':') != std::string::npos) return false;
+    auto* owner_class = finn_object_getClass(owner);
+    if (!owner_class || (!owner_class->mach_class_ptr && name != "delegate")) return false;
+    std::string setter = "set" + name + ":";
+    setter[3] = static_cast<char>(std::toupper(static_cast<unsigned char>(setter[3])));
+    ObjcSel sel = finn_sel_registerName(setter.c_str());
+    if (finn_objc_respondsToSelector(owner, sel)) {
+        objc_send<void>(owner, sel, value);
+        return true;
+    }
+    for (auto* cls = owner_class; cls && cls->mach_class_ptr; cls = cls->superclass) {
+        auto it = cls->object_ivars.find(name);
+        if (it == cls->object_ivars.end()) it = cls->object_ivars.find("_" + name);
+        if (it == cls->object_ivars.end()) continue;
+        // The window owns its views for the duration of the main event loop.
+        auto* slot = reinterpret_cast<ObjcId*>(reinterpret_cast<char*>(owner) + it->second);
+        if (*slot) return false;
+        *slot = value;
+        return true;
+    }
+    return false;
+}
+
+bool instantiate_main_nib(ObjcId app, const MainNib& nib) {
+    using Kind = MainNib::Kind;
+    using Id = MainNib::Id;
+    std::map<Id, ObjcId> objects;
+    std::map<Id, const MainNib::Connection*> actions;
+    auto string = [](const std::string& text) {
+        return finn_objc_autorelease(nsstring_from_utf8(text));
+    };
+    ObjcId main_menu = nullptr;
+    QMainWindow* shortcut_host = nullptr;
+    // Containers precede their children, but an outlet may reference any
+    // other object. Finish constructing the graph before running guest code
+    // through the setters, awakeFromNib and the launch delegate.
+    for (const auto& n : nib.nodes) {
+        ObjcId obj = nullptr;
+        ObjcId parent = n.parent ? objects.at(n.parent) : nullptr;
+        DarwinRect frame{{n.frame.x, n.frame.y}, {n.frame.width, n.frame.height}};
+        switch (n.kind) {
+            case Kind::Application: objects[n.id] = app; continue;
+            case Kind::Controller: {
+                auto* cls = finn_objc_getClass(n.text.c_str());
+                if (cls && cls->mach_class_ptr)
+                    obj = objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(cls), "new");
+                if (!obj) {
+                    std::fprintf(stderr, "finn-darwin: cannot instantiate nib class %s\n", n.text.c_str());
+                    return false;
+                }
+                break;
+            }
+            case Kind::Window:
+                obj = nswindow_init(finn_objc_alloc_object(g_cls_nswindow, sizeof(NSWindowObj)),
+                                    nullptr, frame, 0, 0, 0);
+                nswindow_setTitle(obj, nullptr, string(n.text));
+                if (n.visible && !shortcut_host)
+                    shortcut_host = reinterpret_cast<NSWindowObj*>(obj)->window;
+                break;
+            case Kind::Content:
+                objects[n.id] = nswindow_contentView(parent, nullptr);
+                continue;
+            case Kind::View:
+                obj = nsview_initWithFrame(finn_objc_alloc_object(g_cls_nsview, sizeof(NSViewObj)),
+                                           nullptr, frame);
+                break;
+            case Kind::Button:
+                // AppKit's push-button frame includes space for its outer bezel.
+                if (frame.size.height >= 28) {
+                    frame.origin.y += 2;
+                    frame.size.height -= 4;
+                }
+                obj = nsbutton_initWithFrame(finn_objc_alloc_object(g_cls_nsbutton, sizeof(NSViewObj)),
+                                             nullptr, frame);
+                nsbutton_setTitle(obj, nullptr, string(n.text));
+                // A nib has already allocated the margins in each fixed frame.
+                reinterpret_cast<NSViewObj*>(obj)->widget->setStyleSheet(QStringLiteral(
+                    "QPushButton { padding: 0 4px; outline: none; }"
+                    "QPushButton:focus { border: 2px solid palette(highlight); "
+                    "background: palette(button); color: palette(button-text); }"
+                    "QPushButton:pressed { color: palette(highlighted-text); background: palette(highlight); }"));
+                break;
+            case Kind::Field:
+                obj = nstextfield_initWithFrame(finn_objc_alloc_object(g_cls_nstextfield, sizeof(NSViewObj)),
+                                                nullptr, frame);
+                nstextfield_setStringValue(obj, nullptr, string(n.text));
+                break;
+            case Kind::Label:
+                obj = nstextfield_labelWithString(nullptr, nullptr, string(n.text));
+                nsview_setFrame(obj, nullptr, frame);
+                break;
+            case Kind::Menu:
+                obj = nsmenu_initWithTitle(finn_objc_alloc_object(g_cls_nsmenu, sizeof(NSMenuObj)),
+                                           nullptr, string(n.text));
+                if (parent) nsmenuitem_setSubmenu(parent, nullptr, obj);
+                else main_menu = obj;
+                break;
+            case Kind::Item:
+                obj = nsmenuitem_initWithTitle(finn_objc_alloc_object(g_cls_nsmenuitem, sizeof(NSMenuItemObj)),
+                                               nullptr, string(n.text), nullptr, string(n.key));
+                nsmenu_addItem(parent, nullptr, obj);
+                break;
+            case Kind::Separator:
+                obj = nsmenuitem_separatorItem(nullptr, nullptr);
+                nsmenu_addItem(parent, nullptr, obj);
+                break;
+        }
+        objects[n.id] = finn_objc_autorelease(obj);
+        if (n.kind == Kind::Field || n.kind == Kind::Label) {
+            auto* widget = reinterpret_cast<NSViewObj*>(obj)->widget;
+            const auto align = n.alignment == 1 ? Qt::AlignHCenter :
+                               n.alignment == 2 ? Qt::AlignRight : Qt::AlignLeft;
+            if (auto* label = qobject_cast<QLabel*>(widget)) {
+                label->setTextFormat(Qt::PlainText);
+                label->setAlignment(align | Qt::AlignVCenter);
+            }
+            if (auto* edit = qobject_cast<QLineEdit*>(widget)) {
+                edit->setStyleSheet(QStringLiteral("QLineEdit { padding: 0 5px; }"));
+                edit->setAlignment(align | Qt::AlignVCenter);
+            }
+            nscontrol_setEnabled(obj, nullptr, n.enabled);
+        }
+        if (n.kind == Kind::Field || n.kind == Kind::Label || n.kind == Kind::Button ||
+            n.kind == Kind::View) {
+            if (!n.visible) nsview_setHidden(obj, nullptr, 1);
+            nsview_addSubview(parent, nullptr, obj);
+        }
+    }
+    for (const auto& c : nib.connections) {
+        if (!c.outlet) actions[c.source] = &c;
+        else if (!connect_outlet(objects[c.source], c.label, objects[c.destination]))
+            std::fprintf(stderr, "finn-darwin: unconnected nib outlet %s\n", c.label.c_str());
+    }
+    for (const auto& n : nib.nodes) {
+        if (n.kind != Kind::Item && n.kind != Kind::Button && n.kind != Kind::Field) continue;
+        auto obj = objects.at(n.id);
+        ObjcId target = nullptr;
+        ObjcSel sel = nullptr;
+        if (auto* action = actions[n.id]) {
+            sel = finn_sel_registerName(action->label.c_str());
+            target = objects[action->destination];
+            if (!action->destination) {
+                target = nsapp_delegate(app, nullptr);
+                if (!target || !finn_objc_respondsToSelector(target, sel)) target = app;
+            }
+            if (!target || !finn_objc_respondsToSelector(target, sel)) sel = nullptr;
+        }
+        if (n.kind == Kind::Item) {
+            nsmenuitem_setTarget(obj, nullptr, target);
+            nsmenuitem_setAction(obj, nullptr, sel);
+            ObjcId submenu = nsmenuitem_submenu(obj, nullptr);
+            const bool available = submenu ? nsmenu_numberOfItems(submenu, nullptr) > 0 : sel != nullptr;
+            nsmenuitem_setEnabled(obj, nullptr, n.enabled && available);
+            if (shortcut_host && macos_menu_global_mode() && sel && !submenu && n.key.size() == 1) {
+                const auto key = QString::fromStdString(macos_menu::format_shortcut(n.key));
+                auto* shortcut = new QShortcut(QKeySequence(key), shortcut_host);
+                shortcut->setContext(Qt::ApplicationShortcut);
+                QObject::connect(shortcut, &QShortcut::activated, [obj] { macos_menu_invoke_leaf(obj); });
+            }
+        } else {
+            nscontrol_setTarget(obj, nullptr, target);
+            nscontrol_setAction(obj, nullptr, sel);
+            if (n.kind == Kind::Button) nscontrol_setEnabled(obj, nullptr, n.enabled && sel);
+        }
+    }
+    if (main_menu) nsapp_setMainMenu(app, nullptr, main_menu);
+    auto awake = finn_sel_registerName("awakeFromNib");
+    for (const auto& n : nib.nodes) {
+        if (n.kind == Kind::Controller && finn_objc_respondsToSelector(objects[n.id], awake))
+            objc_send<void>(objects[n.id], awake);
+    }
+    for (const auto& n : nib.nodes) {
+        if (n.kind == Kind::Window && n.visible)
+            nswindow_makeKeyAndOrderFront(objects[n.id], nullptr, nullptr);
+    }
+    return true;
+}
+#endif
+
+int shim_NSApplicationMain(int, const char**) {
+    MainNib nib;
+    std::string error;
+    if (!read_main_nib(main_bundle_path(), nib, error)) {
+        std::fprintf(stderr, "finn-darwin: cannot load main interface: %s\n", error.c_str());
+        return 1;
+    }
+    ObjcId app = nsapp_shared(nullptr, nullptr);
+    if (!nib.nodes.empty()) {
+#ifdef FINN_DARWIN_QT6
+        if (!instantiate_main_nib(app, nib)) return 1;
+#else
+        std::fprintf(stderr, "finn-darwin: main nib requires the Qt6 display backend\n");
+        return 1;
+#endif
+    }
+    nsapp_run(app, nullptr);
+    return 0;
 }
 
 // --- NSWindowController (window-owning controller; holds a real NSWindow) ---
@@ -4435,6 +4656,8 @@ void init_appkit(int argc, char** argv) {
     finn_class_addClassMethod(g_cls_nstextfield, finn_sel_registerName("textFieldWithString:"), to_imp(&nstextfield_labelWithString));
     finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("initWithFrame:"), to_imp(&nstextfield_initWithFrame));
     finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("setStringValue:"), to_imp(&nstextfield_setStringValue));
+    finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("setObjectValue:"), to_imp(&nstextfield_setObjectValue));
+    finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("setIntValue:"), to_imp(&nstextfield_setIntValue));
     finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("stringValue"), to_imp(&nstextfield_stringValue));
     finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("setEditable:"), to_imp(&nstextfield_setEditable));
     finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("isEditable"), to_imp(&nstextfield_isEditable));

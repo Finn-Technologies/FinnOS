@@ -11,6 +11,7 @@
 #include "darwin/foundation.hpp"
 #include "darwin/libsystem.hpp"
 #include "darwin/macho_format.hpp"
+#include "darwin/main_nib.hpp"
 #include "darwin/objc_runtime.hpp"
 #include "darwin/plist.hpp"
 #include "darwin/swift_runtime.hpp"
@@ -884,6 +885,13 @@ MachoDiagnosis MachoLoader::diagnose(const std::string& binary_or_app_path) {
         diag.summary = "Architecture mismatch: binary is " + diag.selected_arch +
                        ", host is " + diag.host_arch + ".";
     } else if (diag.missing_symbols.empty()) {
+        MainNib nib;
+        std::string reason;
+        if (seen.count("_NSApplicationMain") && !read_main_nib(bundle_root, nib, reason)) {
+            diag.runnable = false;
+            diag.summary = "Cannot load main interface: " + reason + ".";
+            return diag;
+        }
         diag.summary = "Ready to execute natively on " + diag.host_arch + " (" +
                        std::to_string(diag.imported_symbols.size()) +
                        " imported symbols resolved by finn-darwin).";

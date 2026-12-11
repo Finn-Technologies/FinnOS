@@ -597,7 +597,7 @@ ObjcClass* lookup_or_realize_mach_class(std::uintptr_t raw_ptr) {
                                 : static_cast<std::size_t>(ro->instance_size),
                       delta == 0 ? static_cast<std::size_t>(ro->instance_size)
                                  : std::size_t{0}});
-        if (delta != 0 && ro->ivars != 0 &&
+        if (ro->ivars != 0 &&
             state.patched_ivar_lists.insert(ro->ivars).second &&
             guest_pointer_is_mapped(ro->ivars) && guest_pointer_is_mapped(ro->ivars + 7)) {
             const auto* list = reinterpret_cast<const MachObjcIvarList*>(ro->ivars);
@@ -615,8 +615,24 @@ ObjcClass* lookup_or_realize_mach_class(std::uintptr_t raw_ptr) {
                         continue;
                     }
                     const std::int64_t patched = static_cast<std::int64_t>(*slot) + delta;
-                    if (patched >= 0 && patched < (1 << 20)) {
-                        *slot = static_cast<std::int32_t>(patched);
+                    if (patched < 0 || patched >= (1 << 20)) continue;
+                    if (delta != 0) *slot = static_cast<std::int32_t>(patched);
+                    // Older Interface Builder outlets can be direct object ivars.
+                    // Never expose scalar slots or the bridge superclass storage.
+                    const auto offset = static_cast<std::size_t>(patched);
+                    const auto name = reinterpret_cast<std::uintptr_t>(ivar->name);
+                    if (ivar->size == sizeof(ObjcId) && offset % alignof(ObjcId) == 0 &&
+                        offset >= (super_cls ? super_cls->instance_size : sizeof(ObjcObject)) &&
+                        offset + sizeof(ObjcId) <= cls->instance_size &&
+                        guest_pointer_is_mapped(reinterpret_cast<std::uintptr_t>(ivar->type)) &&
+                        *ivar->type == '@' && guest_pointer_is_mapped(name)) {
+                        // Probe the next page only when the name straddles it.
+                        constexpr std::size_t limit = 256;
+                        const auto bound = guest_pointer_is_mapped(name + limit - 1)
+                                               ? limit : 4096 - (name % 4096);
+                        const auto len = ::strnlen(ivar->name, bound);
+                        if (len && len < bound)
+                            cls->object_ivars.emplace(std::string(ivar->name, len), offset);
                     }
                 }
             }

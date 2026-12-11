@@ -31,7 +31,7 @@ Built and executed under `-fsanitize=address,undefined` in `tests/unit/`:
 - `test_store` — curated catalog, Flathub/winget/Aurora provider parsing, store controller logic
 - `test_app_registry` & `test_session_client` — 7-source app discovery & socket protocol
 - `test_compat` & `test_windows_modules` — `.desktop`, Flatpak, AppImage, ELF probe, Wine prefix/MSI/PE/ICO/registry
-- `test_darwin` — Mach-O loader, ObjC runtime, plist, Foundation/AppKit/Swift shims
+- `test_darwin` — Mach-O loader, ObjC runtime, plist, compiled main nib decoding and rejection, Foundation/AppKit/Swift shims
 - `test_ohos` — `.hap` ZIP reader, `module.json`, Panda `.abc` VM, ArkUI/NAPI
 - `test_android` — APK/AXML/`resources.arsc` parser, DEX verifier/disassembler, installer
 - `test_spring`, `test_animation`, `test_search`, `test_sys_files`, `test_shell_dock` (the pure taskbar docking rule), plus `test_tokens.py`
@@ -78,6 +78,19 @@ Login and logout need the VM and a real PAM stack:
 - A stale `/run/finn/login-user` with no session behind it is reconciled on service restart, not answered `ERR session-active` forever.
 - A machine without `/var/lib/finn/oobe_complete` runs OOBE instead of the greeter; after OOBE the next boot shows the greeter.
 - Suspend wakes back to the greeter; restart reboots.
+
+### Compatibility windows
+
+- With an isolated `FINN_WIN_PREFIX`, launch `finn-win notepad.exe`. Check
+  the caption, File menu and Open dialog at 100% and 150%, then change the
+  theme and relaunch. Check minimize, maximize, restore and close. See
+  [Windows coverage](windows-app-coverage.md#window-decorations).
+- For [the example Cocoa apps](darwin-framework-coverage.md#applications-exercised-on-arm64),
+  run `finn-darwin diagnose App.app`, then `finn-darwin run App.app` on a
+  matching CPU. Exercise the controls and check the result. Open and dismiss
+  the app menu, check that the guest regains keyboard focus and use Quit.
+  Remove the declared main nib from a disposable copy. Diagnosis must exit 2
+  with the missing file name and launch must exit without a hidden event loop.
 
 ## Honest testing gaps
 

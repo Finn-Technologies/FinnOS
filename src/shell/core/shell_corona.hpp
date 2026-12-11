@@ -14,6 +14,7 @@
 #include "ui/finn/form_factor.hpp"
 
 #include <QAbstractListModel>
+#include <QElapsedTimer>
 #include <QFileSystemWatcher>
 #include <QPointer>
 #include <QObject>
@@ -423,6 +424,8 @@ private:
     QVariantList macos_menu_items_;
     QString macos_menu_app_name_;
     int macos_menu_pid_ = 0;
+    QString macos_menu_window_id_;
+    QElapsedTimer macos_menu_focus_loss_;
     bool macos_menu_visible_ = false;
     bool macos_menu_dropdown_open_ = false;
     QByteArray macos_menu_raw_;

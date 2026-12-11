@@ -27,6 +27,7 @@ DARWIN_SRCS   = ../../src/darwin/plist.cpp \
                 ../../src/darwin/coregraphics.cpp \
                 ../../src/darwin/swift_runtime.cpp \
                 ../../src/darwin/compat_symbols.cpp \
+                ../../src/darwin/main_nib.cpp \
                 ../../src/darwin/appkit_bridge.cpp \
                 ../../src/darwin/carbon_compat.cpp \
                 ../../src/darwin/macho_loader.cpp \
@@ -258,6 +259,7 @@ endif
 	./test_app_suggest
 	./test_shell_dock
 	./test_catalog_watch
+	./test_macos_menu_bar
 	python3 test_tokens.py
 
 clean:

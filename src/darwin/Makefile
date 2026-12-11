@@ -7,7 +7,7 @@ LDLIBS   += -lz -lpthread -ldl
 CXX_SRCS = main.cpp plist.cpp framework_coverage.cpp icns.cpp installer.cpp \
            objc_runtime.cpp libsystem.cpp foundation.cpp \
            coregraphics.cpp swift_runtime.cpp compat_symbols.cpp \
-           appkit_bridge.cpp macho_loader.cpp carbon_compat.cpp \
+           main_nib.cpp appkit_bridge.cpp macho_loader.cpp carbon_compat.cpp \
            swiftui/abi_metadata.cpp swiftui/swift_runtime_ext.cpp \
            swiftui/views_and_scene.cpp swiftui/state_and_combine.cpp \
            swiftui/registry.cpp \

@@ -1811,6 +1811,8 @@ void register_libsystem_symbols(std::unordered_map<std::string, void*>* table) {
     add_fn("_inet_pton", &shim_inet_pton);
 
     // CSPRNG & CommonCrypto SHA-256
+    add_fn("_random", &::random);
+    add_fn("_srandom", &::srandom);
     add_fn("_arc4random", &shim_arc4random);
     add_fn("_arc4random_buf", &shim_arc4random_buf);
     add_fn("_arc4random_uniform", &shim_arc4random_uniform);
