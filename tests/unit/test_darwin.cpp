@@ -1567,8 +1567,16 @@ bool test_objc_foundation_cg_swift_and_appkit() {
     CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(label, "stringValue")) == "-37");
     objc_send_name<void>(label, "setIntegerValue:", std::intptr_t{4294967297});
     CHECK(objc_send_name<std::intptr_t>(label, "integerValue") == 4294967297);
-    objc_send_name<void>(label, "setAlignment:", std::int64_t{1});
-    CHECK(objc_send_name<std::int64_t>(label, "alignment") == 1);
+#if defined(__x86_64__)
+    CHECK(layout::nib_alignment(1) == 2 && layout::nib_alignment(2) == 1);
+#else
+    CHECK(layout::nib_alignment(1) == 1 && layout::nib_alignment(2) == 2);
+#endif
+    for (std::int64_t n : {0, 1, 2, 3, 4}) {
+        const auto alignment = layout::nib_alignment(n);
+        objc_send_name<void>(label, "setAlignment:", alignment);
+        CHECK(objc_send_name<std::int64_t>(label, "alignment") == alignment);
+    }
     ObjcId shade = objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(finn_objc_getClass("NSColor")),
                                          "secondaryLabelColor");
     objc_send_name<void>(label, "setTextColor:", shade);

@@ -10,6 +10,25 @@
 
 namespace finn::darwin::layout {
 
+// macOS uses the iOS NSTextAlignment values on Apple Silicon and
+// the older AppKit values on Intel.
+enum class TextAlignment : std::int64_t {
+    left = 0,
+#if defined(__x86_64__)
+    right = 1, center = 2,
+#else
+    center = 1, right = 2,
+#endif
+    justified = 3, natural = 4
+};
+
+// Compiled interfaces use the same wire values for both slices.
+constexpr std::int64_t nib_alignment(std::int64_t value) {
+    if (value == 1) return static_cast<std::int64_t>(TextAlignment::center);
+    if (value == 2) return static_cast<std::int64_t>(TextAlignment::right);
+    return value;
+}
+
 // AppKit's public NSLayoutAttribute values are part of the guest ABI.
 enum Attribute : std::int64_t {
     none, left, right, top, bottom, leading, trailing, width, height, centerX, centerY

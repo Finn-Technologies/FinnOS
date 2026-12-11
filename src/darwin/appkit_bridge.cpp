@@ -1881,7 +1881,11 @@ void nstextfield_setAlignment(ObjcId self, ObjcSel, std::int64_t value) {
     auto* v = reinterpret_cast<NSViewObj*>(self);
     v->alignment = value;
 #ifdef FINN_DARWIN_QT6
-    const auto align = value == 1 ? Qt::AlignHCenter : value == 2 ? Qt::AlignRight : Qt::AlignLeft;
+    using Alignment = layout::TextAlignment;
+    const auto kind = static_cast<Alignment>(value);
+    const auto align = kind == Alignment::center ? Qt::AlignHCenter :
+                       kind == Alignment::right ? Qt::AlignRight :
+                       kind == Alignment::justified ? Qt::AlignJustify : Qt::AlignLeft;
     if (auto* label = qobject_cast<QLabel*>(v->widget)) label->setAlignment(align | Qt::AlignVCenter);
     if (auto* edit = qobject_cast<QLineEdit*>(v->widget)) edit->setAlignment(align | Qt::AlignVCenter);
     if (auto* edit = qobject_cast<QPlainTextEdit*>(v->widget)) {
@@ -3262,7 +3266,7 @@ bool instantiate_nib(ObjcId app, const MainNib& nib, ObjcId owner = nullptr) {
         objects[n.id] = finn_objc_autorelease(obj);
         if (n.kind == Kind::Field || n.kind == Kind::Label) {
             auto* widget = reinterpret_cast<NSViewObj*>(obj)->widget;
-            nstextfield_setAlignment(obj, nullptr, n.alignment);
+            nstextfield_setAlignment(obj, nullptr, layout::nib_alignment(n.alignment));
             if (auto* label = qobject_cast<QLabel*>(widget)) {
                 label->setTextFormat(Qt::PlainText);
                 // System fonts can have wider glyphs than the archived
