@@ -22,8 +22,9 @@ src/common/      paths.hpp (shared paths & kBootMarkSizePx) & liquid_glass.hpp (
 apps/<id>/       11 registry apps (settings, files, terminal, notes, store, viewer, monitor,
                  calculator, archive, capture, flourish) + wallpaper, oobe, recovery-mode
 ui/_tokens.fui   single source of truth for palette, spacing, radii, motion, breakpoints
-tools/           tokens.py, finn-sdk, finn-win, finn-display, finn-guest-tools, finn-emulator,
-                 finn-oobe-apply, finn-open, finn-cursors, coff2efi.py, check-branding.sh
+tools/           tokens.py, finn-sdk, finn-win, finn-display, finn-guest-tools,
+                 finn-apple-wifi, finn-emulator, finn-oobe-apply, finn-open, finn-cursors,
+                 coff2efi.py, check-branding.sh
 sdk/             finn-app.schema.json, sdk/template/, sdk/tests/
 repo/            [finnos] pacman repository signing & publishing scripts
 ota/             OTA keygen, publish, grub-ab.cfg, verify-ab-linux.sh

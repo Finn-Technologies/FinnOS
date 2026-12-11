@@ -18,6 +18,8 @@ ACCOUNTS = ROOT / "apps/settings/ui/AccountsPage.qml"
 HEADER = ROOT / "apps/settings/ui/SettingsPageHeader.qml"
 SECTION = ROOT / "apps/settings/ui/SettingsSection.qml"
 ROW = ROOT / "apps/settings/ui/SettingsRow.qml"
+NETWORK_DETAILS = ROOT / "apps/settings/ui/NetworkDetailsPage.qml"
+FIELD = ROOT / "apps/settings/ui/SettingsTextField.qml"
 CMAKE = ROOT / "apps/settings/CMakeLists.txt"
 TRANSLATIONS = ROOT / "src/ui/i18n/tr.json"
 
@@ -165,7 +167,8 @@ class PagesTest(unittest.TestCase):
         self.assertNotIn("radius: 10", general)
 
     def test_shared_components_use_only_qtquick_and_finnui(self):
-        for path in (HEADER, SECTION, ROW, APP):
+        for path in (HEADER, SECTION, ROW, APP, APP.parent / "AppleWifiPage.qml",
+                     NETWORK_DETAILS, FIELD):
             imports = re.findall(r"^import\s+([\w.]+)", read(path), re.MULTILINE)
             self.assertNotIn("QtQuick.Controls", imports, path.name)
             self.assertTrue(set(imports) <= {"QtQuick", "FinnUI"}, path.name)
@@ -215,8 +218,9 @@ class TranslationTest(unittest.TestCase):
     def test_every_settings_string_has_a_catalog_entry(self):
         catalog = json.loads(read(TRANSLATIONS))
         pattern = re.compile(r'qsTranslate\("FinnOS",\s*"((?:[^"\\]|\\.)*)"')
-        for path in (APP, ACCOUNTS, ROOT / "apps/settings/ui/UpdatePage.qml",
-                     HEADER, SECTION, ROW):
+        for path in (APP, ACCOUNTS, ROOT / "apps/settings/ui/AppleWifiPage.qml",
+                     ROOT / "apps/settings/ui/UpdatePage.qml",
+                     NETWORK_DETAILS, FIELD, HEADER, SECTION, ROW):
             for key in pattern.findall(read(path)):
                 self.assertIn(key, catalog, "%s: %r has no Turkish entry" % (path.name, key))
 

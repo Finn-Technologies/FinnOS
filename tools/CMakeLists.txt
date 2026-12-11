@@ -57,5 +57,5 @@ endif()
 
 install(TARGETS finn-open finn-cursors finn-display RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 install(TARGETS finn-accounts RUNTIME DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
-install(PROGRAMS finn-guest-tools finn-sdk DESTINATION "${CMAKE_INSTALL_BINDIR}")
+install(PROGRAMS finn-guest-tools finn-sdk finn-apple-wifi DESTINATION "${CMAKE_INSTALL_BINDIR}")
 install(PROGRAMS finn-oobe-apply DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")

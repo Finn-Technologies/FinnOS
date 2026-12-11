@@ -52,6 +52,7 @@
 | `finn-sdk` | Developer CLI: scaffolding, manifest validation, signed `.finnapp` packaging, simulator, build, run, register, check |
 | `finn-update` | OTA A/B update CLI (`status`, `check`, `download`, `apply`, `commit`, `rollback`, `health-check`, `config`, `simulate-boot`) |
 | `finn-guest-tools` | Virtualization guest integration CLI (`status`, `install`, `enable`, `mount-shared`, `uninstall`) for VMware Tools, VirtualBox Guest Additions, and QEMU Guest Agent |
+| `finn-apple-wifi` | Old iMac Broadcom Wi-Fi: opt-in b43 firmware installer used by Settings → Network |
 | `finn-emulator` | Host emulator/simulator probe and launcher (Lima, QEMU, headless compositor, Qt offscreen) |
 | `finn-oobe-apply` | Audited one-shot root provisioning helper invoked by `finn-oobe` |
 | `libfinnui` / `libfinnui_qml` | The Qt 6 C++20 widget and QML `FinnUI 1.0` app runtime shared libraries |

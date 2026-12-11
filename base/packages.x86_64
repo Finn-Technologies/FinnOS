@@ -41,6 +41,12 @@ plymouth
 # Wi-Fi and no Bluetooth, which is the failure this list exists to avoid.
 linux
 linux-firmware
+# Old iMacs (2006-2011) carry Broadcom BCM43xx Wi-Fi. The redistributable
+# brcmsmac blob travels with linux-firmware-broadcom; b43-fwcutter extracts
+# the proprietary b43 blob that Settings offers as a separate opt-in
+# download. The kernel drivers (b43, brcmsmac) are in `linux`.
+linux-firmware-broadcom
+b43-fwcutter
 intel-ucode
 amd-ucode
 libdrm

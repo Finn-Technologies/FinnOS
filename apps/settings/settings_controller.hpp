@@ -7,6 +7,7 @@
 
 #include <QFileSystemWatcher>
 #include <QHash>
+#include <QList>
 #include <QPointer>
 #include <QTimer>
 #include <QObject>
@@ -55,7 +56,6 @@ class SettingsController : public QObject {
     Q_PROPERTY(bool wiredConnected READ wiredConnected NOTIFY hardwareChanged)
     Q_PROPERTY(QString wiredLabel READ wiredLabel NOTIFY hardwareChanged)
     Q_PROPERTY(QString ipv4Summary READ ipv4Summary NOTIFY hardwareChanged)
-    Q_PROPERTY(QString dnsSummary READ dnsSummary NOTIFY hardwareChanged)
     Q_PROPERTY(QVariantList networkInterfaces READ networkInterfaces NOTIFY hardwareChanged)
 
     Q_PROPERTY(bool wifiAvailable READ wifiAvailable NOTIFY hardwareChanged)
@@ -65,6 +65,19 @@ class SettingsController : public QObject {
     Q_PROPERTY(bool wifiConnected READ wifiConnected NOTIFY hardwareChanged)
     Q_PROPERTY(QString wifiSsid READ wifiSsid NOTIFY hardwareChanged)
     Q_PROPERTY(QVariantList wifiNetworks READ wifiNetworks NOTIFY hardwareChanged)
+
+    // Apple iMac Broadcom Wi-Fi (b43 / brcmsmac), a Network subpage.
+    Q_PROPERTY(bool appleWifiPresent READ appleWifiPresent NOTIFY hardwareChanged)
+    Q_PROPERTY(QString appleWifiChip READ appleWifiChip NOTIFY hardwareChanged)
+    Q_PROPERTY(QString appleWifiDriver READ appleWifiDriver NOTIFY hardwareChanged)
+    Q_PROPERTY(bool appleWifiCanInstall READ appleWifiCanInstall NOTIFY hardwareChanged)
+    Q_PROPERTY(bool appleWifiCanInstallWl READ appleWifiCanInstallWl NOTIFY hardwareChanged)
+    Q_PROPERTY(bool appleWifiNeedsWl READ appleWifiNeedsWl NOTIFY hardwareChanged)
+    Q_PROPERTY(bool appleWifiInstalling READ appleWifiInstalling NOTIFY hardwareChanged)
+    Q_PROPERTY(QString appleWifiSummary READ appleWifiSummary NOTIFY hardwareChanged)
+    Q_PROPERTY(QString appleWifiStatus READ appleWifiStatus NOTIFY hardwareChanged)
+    Q_PROPERTY(QString appleWifiInstallMessage READ appleWifiInstallMessage NOTIFY hardwareChanged)
+    Q_PROPERTY(bool appleWifiNeedsSetup READ appleWifiNeedsSetup NOTIFY hardwareChanged)
 
     Q_PROPERTY(bool bluetoothAvailable READ bluetoothAvailable NOTIFY hardwareChanged)
     Q_PROPERTY(bool bluetoothEnabled READ bluetoothEnabled NOTIFY hardwareChanged)
@@ -92,6 +105,30 @@ class SettingsController : public QObject {
     Q_PROPERTY(QString batteryText READ batteryText NOTIFY hardwareChanged)
     Q_PROPERTY(QString batteryIcon READ batteryIcon NOTIFY hardwareChanged)
     Q_PROPERTY(QString networkIcon READ networkIcon NOTIFY hardwareChanged)
+
+    // Network details: IPv4, DNS, and hardware for the active connection.
+    Q_PROPERTY(bool networkDetailsAvailable READ networkDetailsAvailable NOTIFY networkDetailsChanged)
+    Q_PROPERTY(QString networkDetailsName READ networkDetailsName NOTIFY networkDetailsChanged)
+    Q_PROPERTY(QString networkDetailsDevice READ networkDetailsDevice NOTIFY networkDetailsChanged)
+    Q_PROPERTY(QString networkDetailsType READ networkDetailsType NOTIFY networkDetailsChanged)
+    Q_PROPERTY(QString networkDetailsIpv4Method READ networkDetailsIpv4Method NOTIFY networkDetailsChanged)
+    Q_PROPERTY(QString networkDetailsAddress READ networkDetailsAddress NOTIFY networkDetailsChanged)
+    Q_PROPERTY(QString networkDetailsNetmask READ networkDetailsNetmask NOTIFY networkDetailsChanged)
+    Q_PROPERTY(QString networkDetailsGateway READ networkDetailsGateway NOTIFY networkDetailsChanged)
+    Q_PROPERTY(QString networkDetailsDnsMode READ networkDetailsDnsMode NOTIFY networkDetailsChanged)
+    Q_PROPERTY(QString networkDetailsDnsServers READ networkDetailsDnsServers NOTIFY networkDetailsChanged)
+    Q_PROPERTY(QString networkDetailsDnsCurrent READ networkDetailsDnsCurrent NOTIFY networkDetailsChanged)
+    Q_PROPERTY(QString networkDetailsSearchDomains READ networkDetailsSearchDomains NOTIFY networkDetailsChanged)
+    Q_PROPERTY(QString networkDetailsMac READ networkDetailsMac NOTIFY networkDetailsChanged)
+    Q_PROPERTY(QString networkDetailsDriver READ networkDetailsDriver NOTIFY networkDetailsChanged)
+    Q_PROPERTY(QString networkDetailsSpeed READ networkDetailsSpeed NOTIFY networkDetailsChanged)
+    Q_PROPERTY(QString networkDetailsIpv6Global READ networkDetailsIpv6Global NOTIFY networkDetailsChanged)
+    Q_PROPERTY(QString networkDetailsIpv6LinkLocal READ networkDetailsIpv6LinkLocal NOTIFY networkDetailsChanged)
+    Q_PROPERTY(QString networkDetailsIpv6Gateway READ networkDetailsIpv6Gateway NOTIFY networkDetailsChanged)
+    Q_PROPERTY(bool networkDetailsAutoconnect READ networkDetailsAutoconnect NOTIFY networkDetailsChanged)
+    Q_PROPERTY(int networkDetailsMtu READ networkDetailsMtu NOTIFY networkDetailsChanged)
+    Q_PROPERTY(QString networkDetailsMessage READ networkDetailsMessage NOTIFY networkDetailsChanged)
+    Q_PROPERTY(bool networkDetailsBusy READ networkDetailsBusy NOTIFY networkDetailsChanged)
 
     // Sound. There is no system-sound player and no sound files in the
     // image, so these settings are retained for compatibility but reported
@@ -193,7 +230,6 @@ public:
     bool wiredConnected() const { return services_.network().wired_connected; }
     QString wiredLabel() const { return services_.network().wired_label; }
     QString ipv4Summary() const { return services_.network().ipv4_summary; }
-    QString dnsSummary() const;
     QVariantList networkInterfaces() const;
 
     bool networkManagerRunning() const { return services_.network().nm_running; }
@@ -203,6 +239,18 @@ public:
     bool wifiConnected() const { return wifiEnabled() && !services_.network().active_wifi_ssid.isEmpty(); }
     QString wifiSsid() const;
     QVariantList wifiNetworks() const;
+
+    bool appleWifiPresent() const { return apple_wifi_present_; }
+    QString appleWifiChip() const { return apple_wifi_chip_; }
+    QString appleWifiDriver() const { return apple_wifi_driver_; }
+    bool appleWifiCanInstall() const { return apple_wifi_can_install_; }
+    bool appleWifiCanInstallWl() const { return apple_wifi_can_install_wl_; }
+    bool appleWifiNeedsWl() const { return apple_wifi_needs_wl_; }
+    bool appleWifiInstalling() const { return apple_wifi_installing_; }
+    QString appleWifiSummary() const { return apple_wifi_summary_; }
+    QString appleWifiStatus() const { return apple_wifi_status_; }
+    QString appleWifiInstallMessage() const { return apple_wifi_install_message_; }
+    bool appleWifiNeedsSetup() const { return apple_wifi_needs_setup_; }
 
     bool bluetoothAvailable() const { return services_.bluetooth().available; }
     bool bluetoothEnabled() const { return services_.bluetooth().powered; }
@@ -232,6 +280,29 @@ public:
     QString batteryText() const;
     QString batteryIcon() const;
     QString networkIcon() const;
+
+    bool networkDetailsAvailable() const { return network_details_available_; }
+    QString networkDetailsName() const { return network_details_name_; }
+    QString networkDetailsDevice() const { return network_details_device_; }
+    QString networkDetailsType() const { return network_details_type_; }
+    QString networkDetailsIpv4Method() const { return network_details_ipv4_method_; }
+    QString networkDetailsAddress() const { return network_details_address_; }
+    QString networkDetailsNetmask() const { return network_details_netmask_; }
+    QString networkDetailsGateway() const { return network_details_gateway_; }
+    QString networkDetailsDnsMode() const { return network_details_dns_mode_; }
+    QString networkDetailsDnsServers() const { return network_details_dns_servers_; }
+    QString networkDetailsDnsCurrent() const { return network_details_dns_current_; }
+    QString networkDetailsSearchDomains() const { return network_details_search_domains_; }
+    QString networkDetailsMac() const { return network_details_mac_; }
+    QString networkDetailsDriver() const { return network_details_driver_; }
+    QString networkDetailsSpeed() const { return network_details_speed_; }
+    QString networkDetailsIpv6Global() const { return network_details_ipv6_global_; }
+    QString networkDetailsIpv6LinkLocal() const { return network_details_ipv6_link_local_; }
+    QString networkDetailsIpv6Gateway() const { return network_details_ipv6_gateway_; }
+    bool networkDetailsAutoconnect() const { return network_details_autoconnect_; }
+    int networkDetailsMtu() const { return network_details_mtu_; }
+    QString networkDetailsMessage() const { return network_details_message_; }
+    bool networkDetailsBusy() const { return network_details_busy_; }
 
     QString alertSound() const { return alert_sound_; }
     void setAlertSound(const QString& sound);
@@ -301,6 +372,19 @@ public:
     Q_INVOKABLE void toggleWifi();
     Q_INVOKABLE void scanWifi();
     Q_INVOKABLE void connectWifi(const QString& ssid, const QString& password = QString());
+    Q_INVOKABLE void installAppleWifiFirmware(const QString& adminPassword = QString());
+    Q_INVOKABLE void installAppleWifiWl(const QString& adminPassword = QString());
+    Q_INVOKABLE void refreshNetworkDetails();
+    Q_INVOKABLE void clearNetworkDetailsMessage();
+    Q_INVOKABLE void applyNetworkDns(const QString& mode, const QString& servers,
+                                     const QString& searchDomains,
+                                     const QString& adminPassword = QString());
+    Q_INVOKABLE void applyNetworkIpv4(const QString& mode, const QString& address,
+                                      const QString& netmask, const QString& gateway,
+                                      const QString& adminPassword = QString());
+    Q_INVOKABLE void setNetworkAutoconnect(bool enabled,
+                                           const QString& adminPassword = QString());
+    Q_INVOKABLE void applyNetworkMtu(int mtu, const QString& adminPassword = QString());
     Q_INVOKABLE void toggleBluetooth();
     Q_INVOKABLE void toggleBluetoothDevice(const QString& address, bool connect);
     Q_INVOKABLE void setOutputVolume(double v);
@@ -366,6 +450,9 @@ public:
 signals:
     void localeDetailsChanged();
     void hardwareChanged();
+    void appleWifiInstallFinished(bool ok, const QString& message);
+    void networkDetailsProbed();
+    void networkDetailsChanged();
     void displayChanged();
     void soundChanged();
     void pointerSettingsChanged();
@@ -383,6 +470,15 @@ signals:
 
 private:
     void probeHardwareStatic();
+    void probeAppleWifi();
+    void startAppleWifiInstall(const QString& subcommand, bool wl, const QString& unavailable,
+                               const QString& starting, const QString& start_error,
+                               const QString& adminPassword);
+    void probeNetworkDetails();
+    void runNetworkDetailsCommand(const QList<QStringList>& commands,
+                                  const QString& adminPassword);
+    void startNetworkDetailsCommand();
+    void handleNetworkDetailsFinished(bool ok, const QString& out, const QString& err);
     void probeDisplayModes();
     void probeWallpapers();
     void probeCompatRuntimes();
@@ -400,9 +496,24 @@ private:
 
     finn::sys::FinnDesktopServices services_;
     QProcess display_process_;
+    QProcess apple_wifi_process_;
+    QProcess network_details_process_;
     QFileSystemWatcher wallpaper_watcher_;
 
     QString wifi_message_;
+    bool apple_wifi_present_ = false;
+    QString apple_wifi_chip_;
+    QString apple_wifi_driver_;
+    bool apple_wifi_firmware_present_ = false;
+    bool apple_wifi_can_install_ = false;
+    bool apple_wifi_can_install_wl_ = false;
+    bool apple_wifi_needs_wl_ = false;
+    bool apple_wifi_installing_ = false;
+    bool apple_wifi_install_wl_ = false;
+    QString apple_wifi_summary_;
+    QString apple_wifi_status_;
+    QString apple_wifi_install_message_;
+    bool apple_wifi_needs_setup_ = false;
     QString device_name_;
     QString os_name_;
     QString os_version_;
@@ -428,6 +539,34 @@ private:
     int pending_refresh_hz_ = 0;
     QString current_user_;
     QString hostname_;
+
+    bool network_details_busy_ = false;
+    bool network_details_available_ = false;
+    bool network_details_wireless_ = false;
+    QString network_details_name_;
+    QString network_details_device_;
+    QString network_details_type_;
+    QString network_details_ipv4_method_;
+    QString network_details_address_;
+    QString network_details_netmask_;
+    QString network_details_gateway_;
+    QString network_details_dns_mode_;
+    QString network_details_dns_servers_;
+    QString network_details_dns_current_;
+    QString network_details_search_domains_;
+    QString network_details_mac_;
+    QString network_details_driver_;
+    QString network_details_speed_;
+    QString network_details_ipv6_global_;
+    QString network_details_ipv6_link_local_;
+    QString network_details_ipv6_gateway_;
+    bool network_details_autoconnect_ = false;
+    int network_details_mtu_ = 0;
+    QString network_details_message_;
+    QString network_details_nmcli_;
+    QList<QStringList> network_details_commands_;
+    int network_details_command_index_ = 0;
+    QString network_details_password_;
 
     QString alert_sound_;
     double alert_volume_ = 0.72;

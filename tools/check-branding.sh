@@ -54,10 +54,12 @@ ui_hits="$(grep -rnI -E '"[^"]*\bArch\b[^"]*"' \
 report_fail "apps/src UI strings" "$ui_hits"
 
 # 3. Top-level READMEs and docs (excluding NOTICE, CREDITS, rebrand-checklist.md,
-# and the intentional engineering-base disclosure in docs/design/contract.md:8).
+# the intentional engineering-base disclosure in docs/design/contract.md:8, and
+# the broadcom-wl guide, whose AUR clone URL has to name the AUR host).
 doc_hits="$(grep -rnI -i -E 'arch[ _-]?linux|archwiki|wiki\.archlinux|github\.com/finnos/finnos' \
     README.md CONTRIBUTING.md base/README.md docs \
     --exclude='rebrand-checklist.md' \
+    --exclude='apple-wifi-broadcom-wl.md' \
     --exclude-dir=audit \
     2>/dev/null \
     | grep -v '^docs/design/contract\.md:8:Arch Linux: the kernel, firmware, systemd, pacman' \

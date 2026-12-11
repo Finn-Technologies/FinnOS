@@ -6,6 +6,9 @@ import FinnUI 1.0
 Item {
     id: root
     property bool checked: false
+    // Controlled switches leave `checked` to the owner and only report the
+    // requested value, so a failed command can keep the old state.
+    property bool controlled: false
     property int trackWidth: 30
     property int trackHeight: 18
 
@@ -71,11 +74,21 @@ Item {
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
         onClicked: {
-            root.checked = !root.checked
-            root.toggled(root.checked)
+            if (root.controlled) {
+                root.toggled(!root.checked)
+            } else {
+                root.checked = !root.checked
+                root.toggled(root.checked)
+            }
         }
     }
 
-    Keys.onReturnPressed: if (enabled) { checked = !checked; toggled(checked) }
-    Keys.onSpacePressed: if (enabled) { checked = !checked; toggled(checked) }
+    Keys.onReturnPressed: if (enabled) {
+        if (controlled) toggled(!checked)
+        else { checked = !checked; toggled(checked) }
+    }
+    Keys.onSpacePressed: if (enabled) {
+        if (controlled) toggled(!checked)
+        else { checked = !checked; toggled(checked) }
+    }
 }

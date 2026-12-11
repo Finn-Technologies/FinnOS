@@ -1407,8 +1407,8 @@ else
         if [ "$ARCH_NOW" = 'x86_64' ]; then
             PKGS="$PKGS vulkan-intel lib32-mesa lib32-vulkan-icd-loader
                   lib32-vulkan-intel wine winetricks wine-mono wine-gecko
-                  intel-ucode amd-ucode open-vm-tools virtualbox-guest-utils-nox
-                  qemu-guest-agent"
+                  intel-ucode amd-ucode linux-firmware-broadcom b43-fwcutter
+                  open-vm-tools virtualbox-guest-utils-nox qemu-guest-agent"
         fi
     fi
     case " $PKGS " in
@@ -1508,10 +1508,10 @@ if [ "${FINN_SKIP_PKG_VERIFY:-0}" != 1 ]; then
     done
     if [ "$ARCH_NOW" = 'x86_64' ]; then
         installed_pkg linux || die "the linux kernel is not installed on $DISK"
-        for pkg in intel-ucode amd-ucode vulkan-intel lib32-mesa \
-                   lib32-vulkan-icd-loader lib32-vulkan-intel wine winetricks \
-                   wine-mono wine-gecko open-vm-tools virtualbox-guest-utils-nox \
-                   qemu-guest-agent; do
+        for pkg in intel-ucode amd-ucode linux-firmware-broadcom b43-fwcutter \
+                   vulkan-intel lib32-mesa lib32-vulkan-icd-loader lib32-vulkan-intel \
+                   wine winetricks wine-mono wine-gecko open-vm-tools \
+                   virtualbox-guest-utils-nox qemu-guest-agent; do
             installed_pkg "$pkg" || die "$pkg is not installed on $DISK"
         done
         HARDWARE="x86_64: firmware, microcode, mesa, vulkan, wine, audio, bluetooth"

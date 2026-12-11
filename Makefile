@@ -124,6 +124,7 @@ install: all install-udev-rules
 	install -d $(DESTDIR)$(PREFIX)/bin
 	install -m755 $(BUILD_DIR)/tools/finn-display $(DESTDIR)$(PREFIX)/bin/finn-display
 	install -m755 tools/finn-guest-tools $(DESTDIR)$(PREFIX)/bin/finn-guest-tools
+	install -m755 tools/finn-apple-wifi $(DESTDIR)$(PREFIX)/bin/finn-apple-wifi
 	install -m755 tools/finn-sdk $(DESTDIR)$(PREFIX)/bin/finn-sdk
 	install -m755 tools/finn-win $(DESTDIR)$(PREFIX)/bin/finn-win
 	install -m755 tools/finn-emulator $(DESTDIR)$(PREFIX)/bin/finn-emulator

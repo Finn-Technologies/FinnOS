@@ -220,9 +220,10 @@ display-manager login.
 - **The limiter forgets.** Restarting `finn-login-auth` clears every lock and
   failure count.
 - **No aarch64 build or run.** The login path was verified on x86_64 only; nothing was built or run on aarch64 for this stage.
-- **Turkish is the only shipped catalogue.** Every greeter and logout string is
-  in `src/ui/i18n/tr.json`; other locales fall back to English, so the login
-  flow is not fully translated into any other language.
+- **Turkish is the only full catalogue.** Every greeter and logout string is in
+  `src/ui/i18n/tr.json`; German ships a partial Settings catalogue (Apple Wi-Fi
+  and the navigation labels), and other untranslated text falls back to English.
+  The login flow is not fully translated into any other language.
 
 ## Troubleshooting
 

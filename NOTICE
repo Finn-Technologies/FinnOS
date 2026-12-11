@@ -191,9 +191,20 @@ FinnOS install media and target root filesystems are constructed from Arch Linux
 | **Syslinux** (ISO BIOS boot, `base/boot/syslinux/`) | BIOS ISO bootloader via `mkarchiso` | `GPL-2.0-or-later` |
 | **pacman**, **archiso**, **mkinitcpio-archiso**, **arch-install-scripts** | Package manager, live ISO builder, chroot/pacstrap tooling | `GPL-2.0-or-later` |
 | `linux-firmware` | GPU, Wi-Fi, and Bluetooth device firmware | Redistributable vendor firmware licenses (`UNVERIFIED` per-blob sub-licenses until inspected in `/usr/share/licenses/linux-firmware/`) |
+| `linux-firmware-broadcom` (`linux-firmware`) | Broadcom Wi-Fi firmware, including `brcm/bcm43xx-0.fw` for `brcmsmac` | Broadcom redistributable (`LICENCE.broadcom_bcm43xx`); not MIT |
+| `b43-fwcutter` | Extracts the b43 firmware from a Broadcom driver file; used only by the opt-in installer | `GPL-2.0-only` |
 | `intel-ucode` | Intel CPU microcode updates (`x86_64`) | Intel Proprietary Redistributable (`UNVERIFIED` exact text until inspected in `/usr/share/licenses/intel-ucode/`) |
 | `amd-ucode` | AMD CPU microcode updates (`x86_64`) | AMD Redistributable (`UNVERIFIED` exact text until inspected in `/usr/share/licenses/amd-ucode/`) |
 | `base`, `sudo`, `util-linux`, `kbd` | Core Linux base, privilege escalation, console utilities | Mixed (`GPL-2.0-or-later`, `ISC`, etc. — `UNVERIFIED` per-member from host) |
+
+`tools/finn-apple-wifi` (MIT) offers the optional b43 firmware install in
+Settings → Network. It downloads Broadcom's proprietary firmware only at the
+user's request; FinnOS does not redistribute it. The archive is checked against
+a pinned SHA-256 before `b43-fwcutter` extracts it.
+
+The same helper can build Broadcom's proprietary `broadcom-wl` driver from the
+AUR (`install-wl --accept-license`) for the BCM4360 in late-2013 to mid-2015
+iMacs. FinnOS does not ship or redistribute that driver.
 
 ### Graphics, Input, Seat, Audio, and Desktop Plumbing
 | Package / Component | Role in FinnOS | License |
