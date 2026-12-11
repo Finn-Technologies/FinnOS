@@ -1517,16 +1517,33 @@ ObjcId nsarray_lastObject(ObjcId self, ObjcSel) {
     return cnt > 0 ? nsarray_objectAtIndex(self, nullptr, cnt - 1) : nullptr;
 }
 
-signed char nsarray_containsObject(ObjcId self, ObjcSel, ObjcId target) {
-    if (!self || !target) return 0;
-    const std::size_t cnt = nsarray_count(self, nullptr);
-    for (std::size_t i = 0; i < cnt; ++i) {
+constexpr std::size_t kArrayNotFound = static_cast<std::size_t>(INTPTR_MAX);
+
+std::size_t nsarray_indexOfObject(ObjcId self, ObjcSel, ObjcId target) {
+    if (!self || !target) return kArrayNotFound;
+    const std::size_t count = nsarray_count(self, nullptr);
+    for (std::size_t i = 0; i < count; ++i) {
         ObjcId item = nsarray_objectAtIndex(self, nullptr, i);
-        if (item == target || objc_send_name<signed char>(item, "isEqual:", target) != 0) {
-            return 1;
-        }
+        if (item == target || objc_send_name<signed char>(item, "isEqual:", target)) return i;
     }
-    return 0;
+    return kArrayNotFound;
+}
+
+std::size_t nsarray_indexPassingTest(ObjcId self, ObjcSel, ObjcId block) {
+    auto* predicate = reinterpret_cast<DarwinBlockLayout*>(block);
+    if (!predicate || !predicate->invoke) return kArrayNotFound;
+    using Test = signed char (*)(void*, ObjcId, std::size_t, signed char*);
+    Test invoke;
+    std::memcpy(&invoke, &predicate->invoke, sizeof(invoke));
+    signed char stop = 0;
+    const auto count = nsarray_count(self, nullptr);
+    for (std::size_t i = 0; i < count && !stop; ++i)
+        if (invoke(predicate, nsarray_objectAtIndex(self, nullptr, i), i, &stop)) return i;
+    return kArrayNotFound;
+}
+
+signed char nsarray_containsObject(ObjcId self, ObjcSel, ObjcId target) {
+    return nsarray_indexOfObject(self, nullptr, target) != kArrayNotFound;
 }
 
 void nsarray_addObject(ObjcId self, ObjcSel, ObjcId item) {
@@ -5289,6 +5306,8 @@ void init_foundation(const std::string& bundle_path) {
     finn_class_addMethod(g_cls_nsarray, finn_sel_registerName("objectAtIndexedSubscript:"), to_imp(&nsarray_objectAtIndex));
     finn_class_addMethod(g_cls_nsarray, finn_sel_registerName("firstObject"), to_imp(&nsarray_firstObject));
     finn_class_addMethod(g_cls_nsarray, finn_sel_registerName("lastObject"), to_imp(&nsarray_lastObject));
+    finn_class_addMethod(g_cls_nsarray, finn_sel_registerName("indexOfObject:"), to_imp(&nsarray_indexOfObject));
+    finn_class_addMethod(g_cls_nsarray, finn_sel_registerName("indexOfObjectPassingTest:"), to_imp(&nsarray_indexPassingTest));
     finn_class_addMethod(g_cls_nsarray, finn_sel_registerName("containsObject:"), to_imp(&nsarray_containsObject));
     finn_class_addMethod(g_cls_nsarray, finn_sel_registerName("componentsJoinedByString:"), to_imp(&nsarray_componentsJoinedByString));
     finn_class_addMethod(g_cls_nsarray, finn_sel_registerName("mutableCopy"), to_imp(&nsarray_mutableCopy));

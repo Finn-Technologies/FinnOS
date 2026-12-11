@@ -508,9 +508,11 @@ reported success for past-EOF file pages). Itsycal now sets its
 status-item button image and **publishes a status file**
 with its [button image](#status-images). A button click
 dispatches the guest's `statusItemClicked:` action, opening its
-popover window path (remaining sends there: none beyond a bogus
-`setDuration:` from a corrupted guest block capture, which degrades
-to a safe no-op). Its clock/menu are driven by manual
+popover window. `NSAnimationContext` passes the group context to
+the changes block and restores the previous context before completion.
+An animator applies the requested final value synchronously. There is
+no interpolation. `NSArray` supports finding an index by value or by a
+predicate with early termination. The clock and menu use manual
 `popUpMenuPositioningItem:` popups and a calendar update path whose
 EventKit predicate/fetch surface is implemented against the
 honestly-empty store (access is denied by default;
@@ -562,14 +564,13 @@ enumeration, `-[NSMutableArray sortUsingComparator:]`,
 `NSScreen` geometry from the host display (zero frame headless),
 paragraph-style storage, `NSView` layout marks and containing-window
 `close`, scroll-view `drawsBackground`, `NSBezierPath` fill/stroke entry
-points (recorded paths only — there is no rasterizer), and status-item
+points (recorded paths at that stage, now painted by Qt), and status-item
 `setAutosaveName:`. Guest superclass resolution also now follows
 two-hop superref→classref slot chains to the real superclass. Verified
 on the host and in an isolated VM copy: clean builds, `test_darwin`
 (including new live index-set/set/dictionary/sort/timer/dispatch
-checks), Itsycal alive through repeated 12–20 s runs with only a
-bogus `setDuration:` send left (a corrupted guest block capture,
-degrading to a safe no-op), MenuTest popup + status-Quit end to end, both Swift probes
+checks), Itsycal alive through repeated 12–20 s runs, MenuTest popup +
+status-Quit end to end, both Swift probes
 printing correctly, and `diagnose` at 1,309 (Maccy) / 467 (Rectangle)
 missing symbols in ~15 ms each.
 
@@ -583,8 +584,8 @@ class's ivar offset slots are shifted by
 `realized superclass size − ro.instanceStart` (once per ivar list),
 and allocations are sized for bridge superclass + own ivar span.
 With that, Itsycal's constraint setup, `EventCenter` fetches, and
-popover window path run clean (one bogus `setDuration:` send from a
-corrupted guest block capture remains, degrading to a safe no-op).
+popover window path ran through. The remaining `setDuration:` warning
+was later traced to a missing context argument in the bridge's block call.
 The intermittent startup SIGBUS is fixed too: the mapped-pointer
 probe now uses a kernel-mediated one-byte read (`vm_read_overwrite` /
 `process_vm_readv`) instead of `msync`, which reported success for

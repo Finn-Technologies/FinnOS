@@ -5001,30 +5001,37 @@ void nsanimationcontext_runAnimationGroup(ObjcId, ObjcSel, ObjcId animations,
         std::string(skip) == "1") {
         return;
     }
-    auto run_block = [](ObjcId block) {
-        if (!block) return;
-        auto* layout = reinterpret_cast<DarwinBlockLayout*>(block);
-        if (std::getenv("FINN_DARWIN_ANIM_DEBUG")) {
-            std::fprintf(stderr,
-                         "finn-darwin[anim-debug]: block=%p isa=%p flags=%x invoke=%p desc=%p\n",
-                         (void*)block, layout->isa, layout->flags, (void*)layout->invoke,
-                         layout->descriptor);
-        }
-        if (layout && layout->invoke) {
-            reinterpret_cast<void (*)(void*)>(layout->invoke)(block);
-        }
-    };
-    // Inside the group block, +currentContext must return this group.
-    ObjcId previous = g_current_animation_context;
-    g_current_animation_context =
-        g_cls_nsanimationcontext
-            ? finn_objc_alloc_object(g_cls_nsanimationcontext,
-                                     sizeof(NSAnimationContextObj))
-            : nullptr;
-    run_block(animations);
-    run_block(completion);
+    // The changes block receives the group's context. Completion has no
+    // parameters and sees the enclosing context again, including when nested.
+    auto* previous = g_current_animation_context;
+    auto* context = finn_objc_alloc_object(g_cls_nsanimationcontext, sizeof(NSAnimationContextObj));
+    if (!context) return;
+    g_current_animation_context = context;
+    if (auto* group = reinterpret_cast<DarwinBlockLayout*>(animations); group && group->invoke) {
+        using Changes = void (*)(void*, ObjcId);
+        Changes invoke;
+        std::memcpy(&invoke, &group->invoke, sizeof(invoke));
+        invoke(group, context);
+    }
     g_current_animation_context = previous;
+    finn_objc_release(context);
+    if (auto* done = reinterpret_cast<DarwinBlockLayout*>(completion); done && done->invoke) {
+        using Completion = void (*)(void*);
+        Completion invoke;
+        std::memcpy(&invoke, &done->invoke, sizeof(invoke));
+        invoke(done);
+    }
 }
+
+void nsanimationcontext_group(ObjcId self, ObjcSel sel, ObjcId changes) {
+    nsanimationcontext_runAnimationGroup(self, sel, changes, nullptr);
+}
+
+void nsanimationcontext_dtor(ObjcId obj) {
+    finn_objc_release(reinterpret_cast<NSAnimationContextObj*>(obj)->timing_function);
+}
+
+ObjcId immediate_animator(ObjcId self, ObjcSel) { return self; }
 
 // --- NSView anchors / autoresizing / display / geometry conversions --------
 ObjcClass* g_cls_nslayoutanchor = nullptr;
@@ -6895,6 +6902,12 @@ void init_appkit(int argc, char** argv) {
         }
         g_cls_nsanimationcontext = anim_ctx;
         if (anim_ctx) {
+            anim_ctx->instance_size = std::max(anim_ctx->instance_size, sizeof(NSAnimationContextObj));
+            anim_ctx->cpp_destructor = &nsanimationcontext_dtor;
+            for (auto* cls : {g_cls_nsview, g_cls_nswindow, g_cls_nslayoutconstraint})
+                finn_class_addMethod(cls, finn_sel_registerName("animator"), to_imp(&immediate_animator));
+            finn_class_addClassMethod(anim_ctx, finn_sel_registerName("runAnimationGroup:"),
+                                      to_imp(&nsanimationcontext_group));
             finn_class_addClassMethod(anim_ctx,
                                       finn_sel_registerName("runAnimationGroup:completionHandler:"),
                                       to_imp(&nsanimationcontext_runAnimationGroup));

@@ -2990,6 +2990,61 @@ static bool test_compat_symbols() {
     return true;
 }
 
+bool test_cocoa_blocks() {
+    using namespace finn::darwin;
+    init_foundation();
+    auto* pool = finn_objc_autoreleasePoolPush();
+    auto klass = reinterpret_cast<ObjcId>(finn_objc_getClass("NSAnimationContext"));
+    CHECK(klass);
+    auto context = objc_send_name<ObjcId>(klass, "currentContext");
+    CHECK(context);
+    struct Callback {
+        DarwinBlockLayout block{};
+        ObjcId klass;
+        ObjcId outer;
+        int stage;
+    };
+    Callback changes{{}, klass, context, 0}, done{{}, klass, context, 0};
+    auto update = +[](void* raw, ObjcId current) {
+        auto& info = *static_cast<Callback*>(raw);
+        if (!current || current == info.outer ||
+            objc_send_name<ObjcId>(info.klass, "currentContext") != current) return;
+        objc_send_name<void>(current, "setDuration:", 0.5);
+        if (objc_send_name<double>(current, "duration") == 0.5) ++info.stage;
+    };
+    auto completion = +[](void* raw) {
+        auto& info = *static_cast<Callback*>(raw);
+        if (objc_send_name<ObjcId>(info.klass, "currentContext") == info.outer) ++info.stage;
+    };
+    std::memcpy(&changes.block.invoke, &update, sizeof(update));
+    std::memcpy(&done.block.invoke, &completion, sizeof(completion));
+    objc_send_name<void>(klass, "runAnimationGroup:completionHandler:", &changes, &done);
+    CHECK(changes.stage == 1 && done.stage == 1);
+    objc_send_name<void>(klass, "runAnimationGroup:", &changes);
+    CHECK(changes.stage == 2 && done.stage == 1);
+    CHECK(objc_send_name<ObjcId>(klass, "currentContext") == context);
+    auto* array = reinterpret_cast<ObjcId>(finn_objc_getClass("NSArray"));
+    ObjcId names[] = {nsstring_from_utf8("first"), nsstring_from_utf8("other")};
+    auto list = objc_send_name<ObjcId>(array, "arrayWithObjects:count:", names, std::size_t{2});
+    CHECK(objc_send_name<std::size_t>(list, "indexOfObject:", nsstring_from_utf8("other")) == 1);
+    CHECK(objc_send_name<std::size_t>(list, "indexOfObject:", nsstring_from_utf8("third")) == INTPTR_MAX);
+    auto match = +[](void* raw, ObjcId obj, std::size_t i, signed char* stop) -> signed char {
+        auto& info = *static_cast<Callback*>(raw);
+        ++info.stage;
+        if (!info.outer) *stop = 1;
+        return obj == info.outer && i == 1;
+    };
+    Callback search{{}, nullptr, names[1], 0};
+    std::memcpy(&search.block.invoke, &match, sizeof(match));
+    CHECK(objc_send_name<std::size_t>(list, "indexOfObjectPassingTest:", &search) == 1);
+    CHECK(search.stage == 2);
+    search.outer = nullptr;
+    CHECK(objc_send_name<std::size_t>(list, "indexOfObjectPassingTest:", &search) == INTPTR_MAX);
+    CHECK(search.stage == 3);
+    finn_objc_autoreleasePoolPop(pool);
+    return true;
+}
+
 bool test_nsarray_fast_enumeration() {
     using namespace finn::darwin;
     init_foundation();
@@ -3703,6 +3758,7 @@ int main() {
     ok &= test_ns_search_paths_and_notifications();
     ok &= test_installer_symlink_and_apple_toc_regressions();
     ok &= test_framework_coverage_honesty();
+    ok &= test_cocoa_blocks();
     ok &= test_nsarray_fast_enumeration();
     ok &= test_carbon_compat();
     ok &= test_swiftui_symbols();
