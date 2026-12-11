@@ -1555,7 +1555,9 @@ int cmd_login_user(const LoginPaths& paths, const std::string& username, bool li
         log_note("cannot create " + runtime_dir + ": " + std::strerror(errno));
     }
     ::chmod(runtime_dir.c_str(), 0700);
-    ::chown(runtime_dir.c_str(), user.uid, user.gid);
+    if (::chown(runtime_dir.c_str(), user.uid, user.gid) != 0) {
+        log_note("cannot chown " + runtime_dir + ": " + std::strerror(errno));
+    }
 
     std::string error;
     if (!write_login_files(paths, user, &error)) {
