@@ -780,79 +780,61 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                     scheduleBackdropRefresh(wid);
                 });
 
+        connect(window_model_, &QAbstractItemModel::dataChanged, this, [this] {
+            if (!popup_entries_.isEmpty()) rebuildActivePopups();
+        });
         connect(xdg_shell_, &QWaylandXdgShell::popupCreated, this,
                 [this](QWaylandXdgPopup* popup, QWaylandXdgSurface* xdg_surface) {
                     if (!popup || !xdg_surface) return;
-                    const auto out_rect = workspace_.outputs().empty()
-                                              ? RectI{0, 0, 1280, 832}
-                                              : workspace_.outputs().front().geometry;
-
-                    // Resolve parent screen origin (toplevel or nested popup).
-                    int parent_x = 0;
-                    int parent_y = 0;
-                    QWaylandXdgSurface* parent_xdg = popup->parentXdgSurface();
-                    bool found_parent = false;
+                    PopupEntry entry;
+                    entry.popup = popup;
+                    entry.xdg_surface = xdg_surface;
+                    entry.surface = xdg_surface->surface();
+                    auto* parent = popup->parentXdgSurface();
                     for (const auto& pe : popup_entries_) {
-                        if (pe.xdg_surface == parent_xdg) {
-                            parent_x = pe.screen_x;
-                            parent_y = pe.screen_y;
-                            found_parent = true;
+                        if (parent && pe.xdg_surface == parent) {
+                            entry.root = pe.root;
+                            entry.root_id = pe.root_id;
+                            entry.relative = pe.relative;
                             break;
                         }
                     }
-                    if (!found_parent && parent_xdg) {
-                        for (auto it = toplevel_map_.constBegin(); it != toplevel_map_.constEnd(); ++it) {
-                            if (it.value() && it.value()->xdgSurface() == parent_xdg) {
-                                if (const auto* w = workspace_.find_window(it.key())) {
-                                    parent_x = w->fullscreen ? 0 : w->target_geometry.x;
-                                    parent_y = w->fullscreen ? 0
-                                                             : (w->target_geometry.y +
-                                                                w->content_inset(ui_scale_));
-                                    found_parent = true;
-                                }
+                    if (!entry.root && parent) {
+                        for (auto it = toplevel_map_.cbegin(); it != toplevel_map_.cend(); ++it) {
+                            if (it.value() && it.value()->xdgSurface() == parent) {
+                                entry.root_id = it.key();
+                                entry.root = parent;
                                 break;
                             }
                         }
                     }
-
+                    const QSize size = popup->positionerSize();
+                    const auto transform = popupTransform(entry);
+                    if (!entry.surface || size.isEmpty() || transform.scale_x <= 0 || transform.scale_y <= 0) {
+                        popup->sendPopupDone();
+                        return;
+                    }
+                    const auto out = workspace_.primary_output().geometry;
+                    const QPoint desired = popup->unconstrainedPosition();
                     const QRect anchor = popup->anchorRect();
-                    QSize psz = popup->positionerSize();
-                    if (!psz.isValid() || psz.width() <= 0 || psz.height() <= 0) {
-                        psz = QSize(220, 180);
-                    }
-                    int rel_x = anchor.x();
-                    int rel_y = anchor.y() + anchor.height();
-                    int sx = parent_x + rel_x;
-                    int sy = parent_y + rel_y;
-                    if (sx + psz.width() > out_rect.width) {
-                        sx = std::max(0, out_rect.width - psz.width());
-                    }
-                    if (sy + psz.height() > out_rect.height) {
-                        const int above = parent_y + anchor.y() - psz.height();
-                        sy = (above >= 0) ? above : std::max(0, out_rect.height - psz.height());
-                    }
-                    sx = std::max(0, sx);
-                    sy = std::max(0, sy);
-
-                    const QRect configured_rel(sx - parent_x, sy - parent_y, psz.width(), psz.height());
-                    popup->sendConfigure(configured_rel);
-
-                    PopupEntry entry;
-                    entry.popup = popup;
-                    entry.xdg_surface = xdg_surface;
-                    entry.screen_x = sx;
-                    entry.screen_y = sy;
-                    entry.width = psz.width();
-                    entry.height = psz.height();
+                    auto place = [&](Qt::Orientation axis, double start, double scale, int base, int len,
+                                     int pos, int extent, int edge, int distance) {
+                        return place_popup_axis(start, scale, base, len, pos, extent, edge, distance,
+                            popup->flipConstraints().testFlag(axis), popup->slideConstraints().testFlag(axis),
+                            popup->resizeConstraints().testFlag(axis));
+                    };
+                    const auto x = place(Qt::Horizontal, transform.x, transform.scale_x, out.x, out.width,
+                                         desired.x(), size.width(), anchor.x(), anchor.width());
+                    const auto y = place(Qt::Vertical, transform.y, transform.scale_y, out.y, out.height,
+                                         desired.y(), size.height(), anchor.y(), anchor.height());
+                    popup->sendConfigure(QRect(x.position, y.position, x.size, y.size));
+                    entry.relative += QPointF(x.position, y.position);
                     popup_entries_.append(entry);
                     rebuildActivePopups();
-
+                    connect(xdg_surface, &QWaylandXdgSurface::windowGeometryChanged, this,
+                            &CompositorServer::rebuildActivePopups);
                     connect(popup, &QObject::destroyed, this, [this, popup]() {
-                        for (int i = popup_entries_.size() - 1; i >= 0; --i) {
-                            if (popup_entries_[i].popup == popup) {
-                                popup_entries_.removeAt(i);
-                            }
-                        }
+                        popup_entries_.removeIf([popup](const PopupEntry& pe) { return pe.popup == popup; });
                         rebuildActivePopups();
                     });
                 });
@@ -1736,19 +1718,40 @@ std::uint64_t CompositorServer::hitTestWindowAt(int x, int y) const {
 }
 
 #ifdef FINN_HAVE_QT_WAYLAND_COMPOSITOR
+// Match the parent WaylandQuickItem's transform, which can differ by
+// axis after rounding. A nested popup carries its cumulative local offset.
+CompositorServer::PopupTransform CompositorServer::popupTransform(const PopupEntry& pe) const {
+    const auto* w = workspace_.find_window(pe.root_id);
+    if (!w || !w->mapped || w->minimized || !pe.root || !pe.root->surface()) return {};
+    if (w->desktop_index >= 0 && w->desktop_index != workspace_.current_desktop()) return {};
+    const auto g = w->fullscreen ? workspace_.primary_output().geometry : w->target_geometry;
+    const int inset = w->content_inset(ui_scale_);
+    auto local = pe.root->windowGeometry().size();
+    if (local.width() <= 16 || local.height() <= 16) local = pe.root->surface()->destinationSize();
+    const double sx = local.width() > 16 ? double(g.width) / local.width() : 1.;
+    const double sy = local.height() > 16 ? double(g.height - inset) / local.height() : 1.;
+    return {g.x + pe.relative.x() * sx, g.y + inset + pe.relative.y() * sy, sx, sy};
+}
+
 void CompositorServer::rebuildActivePopups() {
     QVariantList list;
     list.reserve(popup_entries_.size());
     for (const auto& pe : popup_entries_) {
-        if (!pe.xdg_surface || !pe.xdg_surface->surface()) continue;
+        if (!pe.surface || !pe.xdg_surface) continue;
+        const auto t = popupTransform(pe);
+        if (t.scale_x <= 0 || t.scale_y <= 0) continue;
+        const QPoint offset = pe.xdg_surface->windowGeometry().topLeft();
         QVariantMap m;
-        m.insert(QStringLiteral("surface"), QVariant::fromValue(pe.xdg_surface->surface()));
-        m.insert(QStringLiteral("x"), pe.screen_x);
-        m.insert(QStringLiteral("y"), pe.screen_y);
-        m.insert(QStringLiteral("width"), pe.width);
-        m.insert(QStringLiteral("height"), pe.height);
+        m.insert(QStringLiteral("surface"), QVariant::fromValue(pe.surface.data()));
+        m.insert(QStringLiteral("x"), t.x - offset.x() * t.scale_x);
+        m.insert(QStringLiteral("y"), t.y - offset.y() * t.scale_y);
+        m.insert(QStringLiteral("scaleX"), t.scale_x);
+        m.insert(QStringLiteral("scaleY"), t.scale_y);
+        m.insert(QStringLiteral("z"), layer_z_base(SceneLayer::LayerOverlay) +
+                                      std::min<int>(list.size(), 999));
         list.append(m);
     }
+    if (list == active_popups_) return;
     active_popups_ = list;
     emit popupsChanged();
 }

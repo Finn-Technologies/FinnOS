@@ -387,7 +387,13 @@ Window {
         delegate: WaylandQuickItem {
             x: modelData.x
             y: modelData.y
-            z: 6000 + index
+            z: modelData.z
+            transform: Scale {
+                origin.x: 0
+                origin.y: 0
+                xScale: modelData.scaleX
+                yScale: modelData.scaleY
+            }
             surface: modelData.surface
             inputEventsEnabled: true
             touchEventsEnabled: true

@@ -42,4 +42,36 @@ inline double surface_coordinate(double pixel, int extent, int origin, int size)
     return extent > 0 && size > 0 ? origin + pixel * size / extent : pixel;
 }
 
+// XDG configures the popup in its parent's local coordinates. Restrict the
+// position against the output in those units before transforming the scene.
+struct PopupPlacement {
+    int position;
+    int size;
+};
+
+inline PopupPlacement place_popup_axis(double origin, double scale, int output, int span,
+                                        int desired, int length, int anchor, int anchor_size,
+                                        bool flip, bool slide, bool resize) {
+    if (!(scale > 0) || !std::isfinite(scale) || !std::isfinite(origin) || span <= 0 || length <= 0)
+        return {desired, length};
+    const double low = std::ceil((output - origin) / scale);
+    const double high = std::floor((double(output) + span - origin) / scale);
+    double at = desired;
+    double size = length;
+    auto fits = [&](double x) { return x >= low && x + size <= high; };
+    if (!fits(at) && flip) {
+        const double other = 2.0 * anchor + anchor_size - at - size;
+        if (fits(other)) at = other;
+    }
+    if (!fits(at) && slide) at = std::clamp(at, low, std::max(low, high - size));
+    if (!fits(at) && resize && high > low) {
+        const double end = std::min(at + size, high);
+        at = std::clamp(at, low, high - 1);
+        size = std::max(1., end - at);
+    }
+    return {static_cast<int>(std::clamp(at, double(std::numeric_limits<int>::min()),
+                                       double(std::numeric_limits<int>::max()))),
+            static_cast<int>(size)};
+}
+
 }  // namespace finn::comp

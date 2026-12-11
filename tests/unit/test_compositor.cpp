@@ -50,6 +50,20 @@ bool test_viewport_geometry() {
     CHECK(surface_coordinate(825, 855, 0, 570) == 550);
     CHECK(surface_coordinate(120, 240, 8, 160) == 88);
     CHECK(surface_coordinate(12, 0, 8, 0) == 12);
+    // Positioners use logical coordinates relative to the parent's
+    // visible geometry. Only the renderer applies the parent's scale.
+    using finn::comp::place_popup_axis;
+    auto list = place_popup_axis(469, 1.5, 0, 1440, 146, 181, 146, 10, true, true, true);
+    CHECK(list.position == 146 && list.size == 181);
+    CHECK(469 + list.position * 1.5 == 688);
+    auto flipped = place_popup_axis(1000, 1.5, 0, 1440, 200, 200, 200, 10, true, true, false);
+    CHECK(flipped.position == 10 && flipped.size == 200);
+    auto slid = place_popup_axis(1000, 1.5, 0, 1440, 200, 200, 200, 10, false, true, false);
+    CHECK(slid.position == 93 && slid.size == 200);
+    auto wide = place_popup_axis(1200, 2, 1080, 800, -90, 900, 0, 1, false, true, true);
+    CHECK(wide.position == -60 && wide.size == 400);
+    auto free = place_popup_axis(10, 1, 0, 600, -20, 12, 0, 1, false, false, false);
+    CHECK(free.position == -20 && free.size == 12);
     finn::comp::WorkspaceModel ws;
     const auto id = ws.add_window("Dialog", 800, 500);
     CHECK(ws.commit_surface_size(id, 214, 176));

@@ -110,6 +110,11 @@ Login and logout need the VM and a real PAM stack:
   the app menu, check that the guest regains keyboard focus and use Quit.
   Remove the declared main nib from a disposable copy. Diagnosis must exit 2
   with the missing file name and launch must exit without a hidden event loop.
+- At 150% scale, open a Wayland combo box and a nested menu. Compare
+  the list width and left edge with the field. Move the window close
+  to the bottom right and pick an entry above the field and in the
+  left-opening submenu. Check the text the app receives. Stop the test
+  client with both menus open and check the compositor process and focus.
 - Install Itsycal 0.29.0 from the published ZIP in an isolated home. Click
   the day number in the menu bar. Compare it with the local date and
   switch between light and dark while the app is open. Check the number

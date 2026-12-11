@@ -501,12 +501,19 @@ private:
     int cursor_surface_hot_y_ = 0;
     struct PopupEntry {
         QWaylandXdgPopup* popup = nullptr;
-        QWaylandXdgSurface* xdg_surface = nullptr;
-        int screen_x = 0;
-        int screen_y = 0;
-        int width = 0;
-        int height = 0;
+        QPointer<QWaylandXdgSurface> xdg_surface;
+        QPointer<QWaylandSurface> surface;
+        QPointer<QWaylandXdgSurface> root;
+        std::uint64_t root_id = 0;
+        QPointF relative;
     };
+    struct PopupTransform {
+        double x = 0;
+        double y = 0;
+        double scale_x = 0;
+        double scale_y = 0;
+    };
+    PopupTransform popupTransform(const PopupEntry& entry) const;
     QList<PopupEntry> popup_entries_;
     void rebuildActivePopups();
 #endif
