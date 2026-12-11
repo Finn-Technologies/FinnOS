@@ -672,6 +672,17 @@ bool test_appkit_layout() {
     CHECK(rules[5].first == "|" && rules[5].constant == -2);
     CHECK(l::parse_visual_format("V:|[title]-", 0).empty());
     CHECK(l::parse_visual_format("V:|[title]-pad-[detail", 0).empty());
+    auto aligned = l::parse_visual_format("H:[field]-[button]", 1u << l::lastBaseline);
+    CHECK(aligned.size() == 2 && aligned[0].first_attribute == l::lastBaseline);
+    std::vector<l::View> line(3);
+    line[0].flipped = true;
+    line[0].frame = {0, 0, 142, 48};
+    line[1].parent = line[2].parent = 0;
+    line[1].intrinsic = {90, 20};
+    line[2].intrinsic = {26, 26};
+    CHECK(l::solve(line, {{{1, l::top}, {0, l::top}, 10},
+                          {{1, l::lastBaseline, {}, 5}, {2, l::lastBaseline, {}, 3}}}));
+    CHECK(line[1].frame.y == 10 && line[2].frame.y == 9);
 
     // An unsized window fits the view hierarchy, including safe insets.
     // A row with a flexible label keeps its button at the trailing edge.
@@ -1665,6 +1676,44 @@ bool test_objc_foundation_cg_swift_and_appkit() {
                                                "initWithFrame:", Rect{0, 0, 130, 80});
     ObjcId child = objc_send_name<ObjcId>(viewClass, "new");
     objc_send_name<void>(container, "addSubview:", child);
+    auto datefield = objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(finn_objc_getClass("NSDatePicker")), "new");
+    auto date_cls_id = reinterpret_cast<ObjcId>(finn_objc_getClass("NSDate"));
+    auto day = objc_send_name<ObjcId>(date_cls_id, "dateWithTimeIntervalSince1970:", 1835443200.25);
+    objc_send_name<void>(datefield, "setDateValue:", day);
+    objc_send_name<void>(datefield, "setDatePickerStyle:", std::uintptr_t{2});
+    objc_send_name<void>(datefield, "setDatePickerElements:", std::uintptr_t{0xe0});
+    finn_objc_release(day);
+    CHECK(objc_send_name<std::uintptr_t>(datefield, "datePickerStyle") == 2);
+    CHECK(objc_send_name<std::uintptr_t>(datefield, "datePickerElements") == 0xe0);
+    CHECK(objc_send_name<double>(objc_send_name<ObjcId>(datefield, "dateValue"),
+                                  "timeIntervalSince1970") == 1835443200.25);
+    auto panel = objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(finn_objc_getClass("NSPopover")), "new");
+    auto panel_controller = objc_send_name<ObjcId>(
+        reinterpret_cast<ObjcId>(finn_objc_getClass("NSViewController")), "new");
+    objc_send_name<void>(panel, "setContentViewController:", panel_controller);
+    finn_objc_release(panel_controller);
+    objc_send_name<void>(panel, "setBehavior:", std::intptr_t{1});
+    CHECK(objc_send_name<std::intptr_t>(panel, "behavior") == 1);
+    CHECK(!objc_send_name<signed char>(panel, "isShown"));
+    CHECK(objc_send_name<ObjcId>(panel, "contentViewController") == panel_controller);
+    auto panel_root = objc_send_name<ObjcId>(panel_controller, "view");
+    auto background = objc_send_name<ObjcId>(viewClass, "new");
+    objc_send_name<void>(panel_root, "addSubview:", datefield);
+    auto place = [&](std::intptr_t order, ObjcId relative) {
+        objc_send_name<void>(panel_root, "addSubview:positioned:relativeTo:", background, order, relative);
+        return objc_send_name<ObjcId>(panel_root, "subviews");
+    };
+    auto children = place(-1, nullptr);
+    CHECK(objc_send_name<ObjcId>(children, "firstObject") == background);
+    finn_objc_release(children);
+    children = place(1, datefield);
+    CHECK(objc_send_name<std::size_t>(children, "count") == 2);
+    CHECK(objc_send_name<ObjcId>(children, "lastObject") == background);
+    finn_objc_release(children);
+    finn_objc_release(datefield);
+    finn_objc_release(background);
+    objc_send_name<void>(panel, "close");
+    finn_objc_release(panel);
     objc_send_name<void>(child, "setTranslatesAutoresizingMaskIntoConstraints:", static_cast<signed char>(0));
     objc_send_name<void>(container, "setAdditionalSafeAreaInsets:", Rect{8, 6, 2, 5});
     ObjcId guide = objc_send_name<ObjcId>(container, "safeAreaLayoutGuide");

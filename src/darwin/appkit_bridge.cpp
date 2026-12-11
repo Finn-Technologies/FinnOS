@@ -39,7 +39,12 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QColor>
+#include <QDateEdit>
 #include <QEvent>
+#include <QFrame>
+#include <QKeyEvent>
+#include <QLocale>
+#include <QPointer>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
@@ -1587,6 +1592,34 @@ void nsview_addSubview(ObjcId self, ObjcSel, ObjcId sub) {
 #endif
 }
 
+void nsview_positioned(ObjcId self, ObjcSel sel, ObjcId sub, std::intptr_t order, ObjcId relative) {
+    if (!self || !sub || sub == relative) return;
+    auto* parent = reinterpret_cast<NSViewObj*>(self);
+    auto* child = reinterpret_cast<NSViewObj*>(sub);
+    if (relative && reinterpret_cast<NSViewObj*>(relative)->superview != self) return;
+    nsview_addSubview(self, sel, sub);
+    if (child->superview != self || !parent->subviews) return;
+    auto& siblings = *parent->subviews;
+    std::erase(siblings, sub);
+    auto at = relative ? std::find(siblings.begin(), siblings.end(), relative) :
+                         (order < 0 ? siblings.begin() : siblings.end());
+    if (relative && at != siblings.end() && order >= 0) ++at;
+#ifdef FINN_DARWIN_QT6
+    if (child->widget) {
+        if (at == siblings.end()) child->widget->raise();
+        else if (auto* other = reinterpret_cast<NSViewObj*>(*at)->widget) child->widget->stackUnder(other);
+    }
+#endif
+    siblings.insert(at, sub);
+}
+
+ObjcId nsview_subviews(ObjcId self, ObjcSel) {
+    const auto* children = reinterpret_cast<NSViewObj*>(self)->subviews;
+    return objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(finn_objc_getClass("NSArray")),
+        "arrayWithObjects:count:", children ? children->data() : nullptr,
+        children ? children->size() : std::size_t{0});
+}
+
 void nsview_setIdentifier(ObjcId self, ObjcSel, ObjcId identifier) {
     auto* v = reinterpret_cast<NSViewObj*>(self);
     finn_objc_retain(identifier);
@@ -1708,6 +1741,11 @@ ObjcId nsbutton_buttonWithTitleTargetAction(ObjcId, ObjcSel, ObjcId title,
     objc_send_name<void>(btn, "setTitle:", title);
     nscontrol_setTarget(btn, nullptr, target);
     nscontrol_setAction(btn, nullptr, action);
+#ifdef FINN_DARWIN_QT6
+    if (auto* button = qobject_cast<QPushButton*>(reinterpret_cast<NSViewObj*>(btn)->widget);
+        button && button->text().size() == 1)
+        button->setStyleSheet(QStringLiteral("QPushButton { padding: 3px 6px; }"));
+#endif
     return btn;
 }
 
@@ -3905,6 +3943,10 @@ ObjcId nsbutton_alternateImage(ObjcId self, ObjcSel) {
 }
 void nsbutton_setKeyEquivalent(ObjcId self, ObjcSel, ObjcId key) {
     nsview_set_owned_string(&reinterpret_cast<NSViewObj*>(self)->key_equivalent, key);
+#ifdef FINN_DARWIN_QT6
+    if (auto* button = qobject_cast<QPushButton*>(reinterpret_cast<NSViewObj*>(self)->widget))
+        button->setDefault(nsstring_to_utf8(key) == "\r");
+#endif
 }
 ObjcId nsbutton_keyEquivalent(ObjcId self, ObjcSel) {
     return nsview_string_field(self, &NSViewObj::key_equivalent);
@@ -4224,8 +4266,15 @@ DarwinSize nsview_intrinsicContentSize(ObjcId self, ObjcSel) {
 #ifdef FINN_DARWIN_QT6
     auto* widget = reinterpret_cast<NSViewObj*>(self)->widget;
     if (qobject_cast<QLabel*>(widget) || qobject_cast<QPushButton*>(widget) ||
-        qobject_cast<QLineEdit*>(widget)) {
+        qobject_cast<QLineEdit*>(widget) || qobject_cast<QDateEdit*>(widget)) {
         const auto hint = widget->sizeHint();
+        if (auto* button = qobject_cast<QPushButton*>(widget);
+            button && button->text().size() == 1 && button->icon().isNull()) {
+            // The host desktop reserves a full word's width for dialog
+            // buttons. A one-glyph action should fit beside its editor.
+            return {double(std::max(26, button->fontMetrics().horizontalAdvance(button->text()) + 14)),
+                    double(std::max(23, hint.height()))};
+        }
         double height = hint.height();
         if (qobject_cast<QLabel*>(widget) && widget->font().pixelSize() > 0) {
             // Cocoa labels include leading even for fonts with a tight Qt line box.
@@ -4277,7 +4326,16 @@ bool solve_view_tree(ObjcId root, DarwinSize available) {
         auto it = indices.find(owner);
         if (it == indices.end()) return {};
         const auto insets = owner != obj ? nsview_safeAreaInsets(owner, nullptr) : layout::Insets{};
-        return {it->second, attribute, insets};
+        layout::Item item{it->second, attribute, insets};
+#ifdef FINN_DARWIN_QT6
+        if (attribute == layout::firstBaseline || attribute == layout::lastBaseline) {
+            if (const auto* widget = reinterpret_cast<NSViewObj*>(owner)->widget) {
+                const auto metrics = widget->fontMetrics();
+                item.baseline_from_center = 0.5 * (metrics.ascent() - metrics.descent());
+            }
+        }
+#endif
+        return item;
     };
     std::vector<layout::Constraint> constraints;
     for (std::size_t i = 0; i < objects.size(); ++i) {
@@ -4388,6 +4446,350 @@ void nsview_close(ObjcId self, ObjcSel) {
         objc_send_name<void>(window, "close");
     }
 }
+
+// Cocoa date fields hold an NSDate (an instant). Edit the local calendar
+// components and preserve the time of day supplied by the guest.
+struct DateField {
+    NSViewObj view;
+    ObjcId value;
+    ObjcId locale;
+    std::uintptr_t style;
+    std::uintptr_t elements;
+    bool bezeled;
+    bool bordered;
+};
+
+void datefield_dtor(ObjcId self) {
+    auto* field = reinterpret_cast<DateField*>(self);
+    finn_objc_release(field->value);
+    finn_objc_release(field->locale);
+    nsview_dtor(self);
+}
+
+void datefield_set_value(ObjcId self, ObjcSel, ObjcId value) {
+    if (!finn_objc_isKindOfClass(value, finn_objc_getClass("NSDate"))) return;
+    auto* field = reinterpret_cast<DateField*>(self);
+#ifdef FINN_DARWIN_QT6
+    if (auto* edit = qobject_cast<QDateEdit*>(field->view.widget)) {
+        const double seconds = objc_send_name<double>(value, "timeIntervalSince1970");
+        if (!std::isfinite(seconds) || seconds < -62135596800.0 || seconds >= 253402300800.0) return;
+        const auto date = QDateTime::fromMSecsSinceEpoch(qRound64(seconds * 1000)).date();
+        if (date < edit->minimumDate() || date > edit->maximumDate()) return;
+        QSignalBlocker block(edit);
+        edit->setDate(date);
+    }
+#endif
+    nsview_set_owned_id(&field->value, value);
+}
+
+ObjcId datefield_value(ObjcId self, ObjcSel) {
+    auto* field = reinterpret_cast<DateField*>(self);
+#ifdef FINN_DARWIN_QT6
+    if (auto* edit = qobject_cast<QDateEdit*>(field->view.widget)) {
+        edit->interpretText();
+        const double epoch = objc_send_name<double>(field->value, "timeIntervalSince1970");
+        auto local = QDateTime::fromMSecsSinceEpoch(qRound64(epoch * 1000));
+        if (local.date() != edit->date()) {
+            local.setDate(edit->date());
+            if (!local.isValid()) return nullptr;
+            auto* date = reinterpret_cast<ObjcId>(finn_objc_getClass("NSDate"));
+            auto updated = objc_send_name<ObjcId>(date, "dateWithTimeIntervalSince1970:",
+                                                  local.toMSecsSinceEpoch() / 1000.);
+            finn_objc_release(field->value);
+            field->value = updated;
+        }
+    }
+#endif
+    return field->value;
+}
+
+void datefield_set_locale(ObjcId self, ObjcSel, ObjcId value) {
+    if (value && !finn_objc_isKindOfClass(value, finn_objc_getClass("NSLocale"))) return;
+    auto* field = reinterpret_cast<DateField*>(self);
+    nsview_set_owned_id(&field->locale, value);
+#ifdef FINN_DARWIN_QT6
+    if (auto* edit = qobject_cast<QDateEdit*>(field->view.widget)) {
+        QLocale locale;
+        if (value) locale = QLocale(QString::fromStdString(nsstring_to_utf8(
+            objc_send_name<ObjcId>(value, "localeIdentifier"))));
+        auto format = locale.dateFormat(QLocale::ShortFormat);
+        if (!format.contains("yyyy")) format.replace("yy", "yyyy");
+        edit->setLocale(locale);
+        edit->setDisplayFormat(format);
+    }
+#endif
+}
+
+ObjcId datefield_init(ObjcId self, ObjcSel, DarwinRect frame) {
+    auto* field = reinterpret_cast<DateField*>(self);
+    init_view_defaults(&field->view, frame);
+    field->elements = 0xe0;
+    field->bezeled = true;
+#ifdef FINN_DARWIN_QT6
+    (void)ensure_qapp();
+    auto* edit = new QDateEdit();
+    field->view.widget = edit;
+    edit->setDateRange(QDate(1, 1, 1), QDate(9999, 12, 31));
+    edit->setKeyboardTracking(false);
+    edit->setStyleSheet(QStringLiteral(
+        "QDateEdit { border: 1px solid palette(mid); border-radius: 5px; padding: 3px; }"
+        "QDateEdit:focus { border-color: palette(highlight); }"));
+#endif
+    auto* date = reinterpret_cast<ObjcId>(finn_objc_getClass("NSDate"));
+    field->value = objc_send_name<ObjcId>(date, "date");
+    datefield_set_value(self, nullptr, field->value);
+    datefield_set_locale(self, nullptr, objc_send_name<ObjcId>(
+        reinterpret_cast<ObjcId>(finn_objc_getClass("NSLocale")), "currentLocale"));
+    return self;
+}
+
+void datefield_set_style(ObjcId self, ObjcSel, std::uintptr_t style) {
+    auto* field = reinterpret_cast<DateField*>(self);
+    if (style != 0 && style != 2) {
+        std::fprintf(stderr, "finn-darwin: unsupported date picker style %zu\n", std::size_t(style));
+        return;
+    }
+    field->style = style;
+#ifdef FINN_DARWIN_QT6
+    if (auto* edit = qobject_cast<QDateEdit*>(field->view.widget))
+        edit->setButtonSymbols(style == 2 ? QAbstractSpinBox::NoButtons : QAbstractSpinBox::UpDownArrows);
+#endif
+}
+
+void datefield_set_elements(ObjcId self, ObjcSel, std::uintptr_t elements) {
+    auto* field = reinterpret_cast<DateField*>(self);
+    if (elements != 0xe0) {
+        std::fprintf(stderr, "finn-darwin: unsupported date picker elements %zu\n", std::size_t(elements));
+        nscontrol_setEnabled(self, nullptr, 0);
+        return;
+    }
+    field->elements = elements;
+}
+
+void datefield_set_frame(ObjcId self, ObjcSel sel, signed char value) {
+    auto* field = reinterpret_cast<DateField*>(self);
+    if (std::string_view(sel) == "setBezeled:") field->bezeled = value;
+    else field->bordered = value;
+#ifdef FINN_DARWIN_QT6
+    if (auto* edit = qobject_cast<QDateEdit*>(field->view.widget))
+        edit->setFrame(field->bezeled || field->bordered);
+#endif
+}
+
+struct Popover {
+    ObjcObject base;
+    ObjcId controller;
+    ObjcId appearance;
+    std::intptr_t behavior;
+    bool full_size;
+    bool animates;
+#ifdef FINN_DARWIN_QT6
+    class PopoverPanel* panel;
+#endif
+};
+
+#ifdef FINN_DARWIN_QT6
+// An anchored panel stays inside its guest window. It shares the Wayland
+// focus and input serial of the window, even when the shell sent the action.
+class PopoverPanel final : public QFrame {
+public:
+    PopoverPanel(Popover* owner, QWidget* host, QWidget* content)
+        : QFrame(host), owner_(owner), content_(content), prior_(QApplication::focusWidget()) {
+        finn_objc_retain(reinterpret_cast<ObjcId>(owner_));
+        setObjectName(QStringLiteral("finn_guest_popover"));
+        setStyleSheet(QStringLiteral("QFrame#finn_guest_popover { background: palette(window); "
+                                     "border: 1px solid palette(mid); border-radius: 7px; }"));
+        content->setParent(this);
+        content->move(3, 3);
+        resize(content->size() + QSize(6, 6));
+        content->show();
+        qApp->installEventFilter(this);
+    }
+    ~PopoverPanel() override {
+        if (owner_->panel == this) owner_->panel = nullptr;
+        finn_objc_release(reinterpret_cast<ObjcId>(owner_));
+    }
+    void present(const QPoint& origin) {
+        move(origin);
+        show();
+        raise();
+        for (auto* child : findChildren<QWidget*>()) {
+            if (!child->isVisible() || !child->isEnabled() || !(child->focusPolicy() & Qt::TabFocus)) continue;
+            child->setFocus(Qt::PopupFocusReason);
+            if (auto* date = qobject_cast<QDateEdit*>(child))
+                date->setSelectedSection(date->currentSection());
+            break;
+        }
+    }
+    void dismiss() {
+        if (owner_->panel != this) return;
+        owner_->panel = nullptr;
+        qApp->removeEventFilter(this);
+        hide();
+        if (content_) {
+            content_->hide();
+            content_->setParent(parentWidget());
+        }
+        if (prior_ && prior_->isVisible() && prior_->window() == window())
+            prior_->setFocus(Qt::PopupFocusReason);
+        // Closing from a guest button action must keep its controller
+        // alive through the rest of the current dispatch.
+        deleteLater();
+    }
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (owner_->panel != this) return false;
+        const auto type = event->type();
+        if ((type == QEvent::Hide && watched == parentWidget()) ||
+            (type == QEvent::WindowDeactivate && watched == window() && owner_->behavior == 1)) {
+            dismiss();
+            return false;
+        }
+        if (type != QEvent::KeyPress && type != QEvent::MouseButtonPress) return false;
+        auto* widget = qobject_cast<QWidget*>(watched);
+        if (!widget) return false;
+        const bool inside = widget == this || isAncestorOf(widget);
+        if (type == QEvent::MouseButtonPress) {
+            if (!inside && owner_->behavior != 0) {
+                dismiss();
+                return true;
+            }
+            return false;
+        }
+        if (widget->window() != window()) return false;
+        auto* key = static_cast<QKeyEvent*>(event);
+        if (key->key() == Qt::Key_Escape) {
+            dismiss();
+            return true;
+        }
+        if (inside && (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter)) {
+            for (auto* button : findChildren<QPushButton*>()) {
+                if (!button->isDefault() || !button->isEnabled() || !button->isVisible()) continue;
+                button->click();
+                return true;
+            }
+        }
+        return false;
+    }
+private:
+    Popover* owner_;
+    QPointer<QWidget> content_, prior_;
+};
+#endif
+
+void popover_dtor(ObjcId self) {
+    auto* pop = reinterpret_cast<Popover*>(self);
+    finn_objc_release(pop->controller);
+    finn_objc_release(pop->appearance);
+}
+void popover_close(ObjcId self, ObjcSel) {
+#ifdef FINN_DARWIN_QT6
+    if (auto* panel = reinterpret_cast<Popover*>(self)->panel) panel->dismiss();
+#else
+    (void)self;
+#endif
+}
+signed char popover_shown(ObjcId self, ObjcSel) {
+#ifdef FINN_DARWIN_QT6
+    return reinterpret_cast<Popover*>(self)->panel != nullptr;
+#else
+    (void)self;
+    return 0;
+#endif
+}
+void popover_set_controller(ObjcId self, ObjcSel, ObjcId value) {
+    if (value && !finn_objc_isKindOfClass(value, g_cls_nsviewcontroller)) return;
+    auto* pop = reinterpret_cast<Popover*>(self);
+    if (value != pop->controller) popover_close(self, nullptr);
+    nsview_set_owned_id(&pop->controller, value);
+}
+void popover_show(ObjcId self, ObjcSel, DarwinRect rect, ObjcId relative, std::uintptr_t edge) {
+#ifdef FINN_DARWIN_QT6
+    auto* pop = reinterpret_cast<Popover*>(self);
+    if (!pop->controller || !finn_objc_isKindOfClass(relative, g_cls_nsview)) return;
+    auto* anchor = reinterpret_cast<NSViewObj*>(relative)->widget;
+    auto* window = qobject_cast<QMainWindow*>(anchor ? anchor->window() : nullptr);
+    if (!window || !window->centralWidget()) return;
+    auto* host = window->centralWidget();
+    auto view = objc_send_name<ObjcId>(pop->controller, "view");
+    if (!finn_objc_isKindOfClass(view, g_cls_nsview)) return;
+    auto* root = reinterpret_cast<NSViewObj*>(view);
+    if (!root->widget || root->widget == anchor || root->widget->isAncestorOf(anchor)) return;
+    popover_close(self, nullptr);
+    solve_view_tree(view, {});
+    auto* content = root->widget;
+    if (content->width() < 1 || content->height() < 1 ||
+        content->width() + 6 > host->width() || content->height() + 6 > host->height()) {
+        std::fprintf(stderr, "finn-darwin: popover content (%d x %d) does not fit the guest window\n",
+                     content->width(), content->height());
+        return;
+    }
+    auto* panel = new PopoverPanel(pop, host, content);
+    pop->panel = panel;
+    const auto pos = anchor->mapTo(host, QPoint(0, 0));
+    const bool flipped = view_flipped(relative);
+    const int left = pos.x() + qRound(rect.origin.x);
+    const int top = pos.y() + (flipped ? qRound(rect.origin.y) :
+        anchor->height() - qRound(rect.origin.y + rect.size.height));
+    const int right = left + qRound(rect.size.width);
+    const int bottom = top + qRound(rect.size.height);
+    int x = (left + right - panel->width()) / 2;
+    int y = (top + bottom - panel->height()) / 2;
+    if (edge == 0 || edge == 2) x = edge == 0 ? left - panel->width() : right;
+    else y = (edge == 1) != flipped ? bottom : top - panel->height();
+    const int min_y = std::min(host->height() - panel->height(),
+                               40);
+    panel->present({std::clamp(x, 0, host->width() - panel->width()),
+                    std::clamp(y, min_y, host->height() - panel->height())});
+#else
+    (void)self; (void)rect; (void)relative; (void)edge;
+    std::fprintf(stderr, "finn-darwin: popover requires a Qt display\n");
+#endif
+}
+
+void register_input_panels(ObjcClass* nsobj) {
+    auto* picker = finn_objc_allocateClassPair(g_cls_nscontrol, "NSDatePicker", sizeof(DateField));
+    picker->cpp_destructor = &datefield_dtor;
+    auto bind = [](ObjcClass* cls, const char* selector, auto method) {
+        finn_class_addMethod(cls, finn_sel_registerName(selector), to_imp(method));
+    };
+    bind(picker, "initWithFrame:", &datefield_init);
+    bind(picker, "dateValue", &datefield_value);
+    bind(picker, "setDateValue:", &datefield_set_value);
+    bind(picker, "setLocale:", &datefield_set_locale);
+    bind(picker, "setDatePickerStyle:", &datefield_set_style);
+    bind(picker, "setDatePickerElements:", &datefield_set_elements);
+    bind(picker, "setBezeled:", &datefield_set_frame);
+    bind(picker, "setBordered:", &datefield_set_frame);
+    bind(picker, "setDrawsBackground:", &nsview_setDrawsBackground);
+    bind(picker, "drawsBackground", &nsview_drawsBackground);
+    bind(picker, "datePickerStyle", +[](ObjcId s, ObjcSel) { return reinterpret_cast<DateField*>(s)->style; });
+    bind(picker, "datePickerElements", +[](ObjcId s, ObjcSel) { return reinterpret_cast<DateField*>(s)->elements; });
+    bind(picker, "locale", +[](ObjcId s, ObjcSel) { return reinterpret_cast<DateField*>(s)->locale; });
+    finn_objc_registerClassPair(picker);
+
+    auto* popover = finn_objc_allocateClassPair(nsobj, "NSPopover", sizeof(Popover));
+    popover->cpp_destructor = &popover_dtor;
+    bind(popover, "showRelativeToRect:ofView:preferredEdge:", &popover_show);
+    bind(popover, "close", &popover_close);
+    bind(popover, "performClose:", +[](ObjcId s, ObjcSel sel, ObjcId) { popover_close(s, sel); });
+    bind(popover, "isShown", &popover_shown);
+    bind(popover, "setContentViewController:", &popover_set_controller);
+    bind(popover, "contentViewController", +[](ObjcId s, ObjcSel) { return reinterpret_cast<Popover*>(s)->controller; });
+    bind(popover, "setBehavior:", +[](ObjcId s, ObjcSel, std::intptr_t v) { reinterpret_cast<Popover*>(s)->behavior = v; });
+    bind(popover, "behavior", +[](ObjcId s, ObjcSel) { return reinterpret_cast<Popover*>(s)->behavior; });
+    bind(popover, "setAppearance:", +[](ObjcId s, ObjcSel, ObjcId v) {
+        nsview_set_owned_id(&reinterpret_cast<Popover*>(s)->appearance, v);
+    });
+    bind(popover, "appearance", +[](ObjcId s, ObjcSel) { return reinterpret_cast<Popover*>(s)->appearance; });
+    bind(popover, "setHasFullSizeContent:", +[](ObjcId s, ObjcSel, signed char v) { reinterpret_cast<Popover*>(s)->full_size = v; });
+    bind(popover, "hasFullSizeContent", +[](ObjcId s, ObjcSel) -> signed char { return reinterpret_cast<Popover*>(s)->full_size; });
+    bind(popover, "setAnimates:", +[](ObjcId s, ObjcSel, signed char v) { reinterpret_cast<Popover*>(s)->animates = v; });
+    bind(popover, "animates", +[](ObjcId s, ObjcSel) -> signed char { return reinterpret_cast<Popover*>(s)->animates; });
+    finn_objc_registerClassPair(popover);
+}
+
 void nsview_setAutoresizingMask(ObjcId self, ObjcSel, std::uint64_t mask) {
     reinterpret_cast<NSViewObj*>(self)->autoresizing_mask = mask;
 }
@@ -5307,11 +5709,12 @@ ObjcId nscolor_white(ObjcId s, ObjcSel sel) { return nscolor_rgba(s, sel, 1, 1, 
 ObjcId nscolor_black(ObjcId s, ObjcSel sel) { return nscolor_rgba(s, sel, 0, 0, 0, 1); }
 ObjcId nscolor_clear(ObjcId s, ObjcSel sel) { return nscolor_rgba(s, sel, 0, 0, 0, 0); }
 
+double nsfont_system_size(ObjcId, ObjcSel) { return 13.; }
 ObjcId nsfont_system(ObjcId, ObjcSel, double size) {
     auto* f = reinterpret_cast<NSFontObj*>(
         finn_objc_alloc_object(g_cls_nsfont, sizeof(NSFontObj)));
     f->family = new std::string("Fixel Display");
-    f->size = size;
+    f->size = size == 0 ? nsfont_system_size(nullptr, nullptr) : size;
     f->weight = 0;
     return reinterpret_cast<ObjcId>(f);
 }
@@ -5485,6 +5888,8 @@ void init_appkit(int argc, char** argv) {
     finn_class_addMethod(g_cls_nsview, finn_sel_registerName("init"), to_imp(&nsview_init));
     finn_class_addMethod(g_cls_nsview, finn_sel_registerName("initWithFrame:"), to_imp(&nsview_initWithFrame));
     finn_class_addMethod(g_cls_nsview, finn_sel_registerName("addSubview:"), to_imp(&nsview_addSubview));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("addSubview:positioned:relativeTo:"), to_imp(&nsview_positioned));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("subviews"), to_imp(&nsview_subviews));
     finn_class_addMethod(g_cls_nsview, finn_sel_registerName("addTrackingArea:"),
                          to_imp(&nsview_addTrackingArea));
     finn_class_addMethod(g_cls_nsview, finn_sel_registerName("topAnchor"), to_imp(&nsview_topAnchor));
@@ -6340,6 +6745,8 @@ void init_appkit(int argc, char** argv) {
     finn_class_addMethod(g_cls_nsmenuitem, finn_sel_registerName("isEnabled"), to_imp(&nsmenuitem_isEnabled));
     finn_objc_registerClassPair(g_cls_nsmenuitem);
 
+    register_input_panels(nsobj);
+
     // NSAlert
     g_cls_nsalert = finn_objc_allocateClassPair(nsobj, "NSAlert", sizeof(NSAlertObj));
     g_cls_nsalert->cpp_destructor = &nsalert_dtor;
@@ -6420,6 +6827,7 @@ void init_appkit(int argc, char** argv) {
     g_cls_nsfont = finn_objc_allocateClassPair(nsobj, "NSFont", sizeof(NSFontObj));
     g_cls_nsfont->cpp_destructor = &nsfont_dtor;
     finn_class_addClassMethod(g_cls_nsfont, finn_sel_registerName("systemFontOfSize:"), to_imp(&nsfont_system));
+    finn_class_addClassMethod(g_cls_nsfont, finn_sel_registerName("systemFontSize"), to_imp(&nsfont_system_size));
     finn_class_addClassMethod(g_cls_nsfont, finn_sel_registerName("fontWithName:size:"), to_imp(&nsfont_named));
     finn_class_addClassMethod(g_cls_nsfont, finn_sel_registerName("systemFontOfSize:weight:"),
                               to_imp(&nsfont_system_weight));

@@ -554,7 +554,7 @@ void register_late_classes() {
         "NSDateComponentsFormatter", "NSDateIntervalFormatter", "NSIndexSet",
         "NSMutableIndexSet", "NSNumberFormatter", "NSRegularExpression",
         "NSURLComponents", "NSAnimationContext", "NSAppearance", "NSBezierPath",
-        "NSCursor", "NSDatePicker", "NSGradient", "NSGraphicsContext", "NSGridView",
+        "NSCursor", "NSGradient", "NSGraphicsContext", "NSGridView",
         "NSImageSymbolConfiguration", "NSImageView", "NSMutableParagraphStyle",
         "NSPanel", "NSPasteboardItem", "NSPopUpButton", "NSScreen", "NSScroller",
         "NSSegmentedControl", "NSSound", "NSStackView", "NSStatusBar",
@@ -562,7 +562,7 @@ void register_late_classes() {
         "NSToolbarItem", "NSMutableOrderedSet", "NSMutableSet", "NSTimeZone",
         "EKAlarm", "EKEvent", "EKEventStore", "EKRecurrenceEnd", "EKRecurrenceRule",
         "EKReminder", "CAShapeLayer", "CATransaction", "SBApplication", "UTType",
-        "NSPopover", "NSTextFieldCell", "NSTableRowView",
+        "NSTextFieldCell", "NSTableRowView",
     };
     for (const char* name : kNames) {
         // True AppKit superclasses where the bridge has the superclass:
@@ -575,7 +575,6 @@ void register_late_classes() {
             {"NSTableView", "NSControl"},
             {"NSScroller", "NSControl"},
             {"NSSegmentedControl", "NSControl"},
-            {"NSDatePicker", "NSControl"},
             {"NSImageView", "NSControl"},
             {"NSBox", "NSView"},
             {"NSGridView", "NSView"},

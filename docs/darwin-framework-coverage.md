@@ -213,9 +213,17 @@ It handles edges, dimensions, centers, safe area insets, intrinsic sizes,
 manual frames and flipped coordinates. Visual Format strings support
 superview edges, adjacent views, numeric and named gaps, size predicates
 and alignment. The solver uses priorities and a bounded pass for inequalities.
-Cross-axis constraints, baselines, right-to-left mirroring and automatic
+Single-line baseline alignment uses each widget's font metrics.
+Cross-axis constraints, multiline baselines, right-to-left mirroring and automatic
 layout on every interaction remain unsupported. Conflicting required
 constraints leave the original frames intact and produce a diagnostic.
+
+`NSPopover` supports a content view controller and a panel anchored inside
+the host window. The date field accepts local year, month and day edits,
+uses the selected locale and preserves the time of day. Return invokes
+the default button. Escape and clicking outside dismiss a transient panel.
+Panels larger than the host, detached popovers, animation, clock controls
+and date ranges remain unsupported. A panel that cannot fit is reported.
 
 ### Custom views
 
@@ -256,7 +264,7 @@ app directly. No guest binaries are in the tree.
 
 | App | Observed result | Known limit |
 | --- | --- | --- |
-| [Itsycal 0.29.0](https://itsycal.s3.amazonaws.com/Itsycal-0.29.0.zip) | Installed the original ZIP and clicked its status item. The guest drew six rows, dimmed adjacent months and outlined the month, today and a clicked date. Advanced from December 2026 to January 2027, selected February 29 in 2028 and returned to December with Today. | The shell uses a generic status glyph. EventKit accounts and events remain unavailable. |
+| [Itsycal 0.29.0](https://itsycal.s3.amazonaws.com/Itsycal-0.29.0.zip) | Installed the original ZIP and clicked its status item. Advanced from December 2026 to January 2027, selected February 29 in 2028 and returned with Today. Go to Date accepted February 29, 2028 with Return and March 29 with the arrow button. Escape and an outside click left the date unchanged. | The shell uses a generic status glyph. EventKit accounts and events remain unavailable. |
 | [Rechner](https://github.com/Clashsoft/Rechner-macOS/tree/24db11ec7ebfebf9fd5378bef23c8ab9bcf5f889) | The installed Xcode Release app calculated 7 × 6 = 42, 1 ÷ 4 = 0.25 and the sum of 2 through 4 = 9. Two presses of C reset both operands. The console also accepted a typed calculation. | The guest's console log uses the previously selected operator for typed commands. |
 | [Base64 1.1](https://github.com/jaseemtan/base64/tree/a9cd2e69ed40fef58afcbe68643a3f22a99f3a48) | Installed the Xcode Release bundle, typed `Hello FinnOS`, copied `SGVsbG8gRmlubk9T` from the output, switched tabs and pasted it. Decode returned the original text. About opened twice and showed the bundle version and website. | The requested Monaco font was absent on the test VM. The editor used its default font. |
 | [Count Characters](https://github.com/jpavley/Count-Characters/tree/00f3fcaa0a99e301dcc3207ec6108a6d704791fc) | Installed the bundle, launched the installed copy, counted `FinnOS` as 6 and `İstanbul` as 8, and handled empty input. Quit worked from the menu and Ctrl+Q. | The XIB contains an unused `countButton` outlet absent from the delegate. The button's `countIt:` action is connected. |

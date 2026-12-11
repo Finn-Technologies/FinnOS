@@ -70,6 +70,8 @@ and the changes to it are worth reading.
 - Cocoa windows now apply a subset of programmatic Auto Layout, including
   safe area anchors, Visual Format spacing and intrinsic view sizes.
   The published Itsycal 0.29.0 app draws its month grid.
+- Cocoa apps can show a transient date picker in their window. Itsycal's
+  Go to Date menu accepts a date by keyboard or pointer.
 - Installed macOS apps can use linked grayscale button images from
   `Assets.car`, including the month controls in Itsycal.
 - The macOS runtime reads named sRGB colors from compiled catalogs and

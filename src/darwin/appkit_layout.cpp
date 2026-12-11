@@ -18,7 +18,7 @@ constexpr std::size_t max_rules = 8192;
 int axis(std::int64_t a) {
     switch (a) {
     case left: case right: case leading: case trailing: case width: case centerX: return 0;
-    case top: case bottom: case height: case centerY: return 1;
+    case top: case bottom: case height: case centerY: case firstBaseline: case lastBaseline: return 1;
     default: return -1;
     }
 }
@@ -48,8 +48,10 @@ struct Row {
             rhs += (start + end) * factor;
             return;
         }
+        const bool baseline = a == firstBaseline || a == lastBaseline;
         const double fraction = (a == right || a == trailing || a == bottom) ? 1 :
-                                (a == centerX || a == centerY) ? 0.5 : 0;
+                                (a == centerX || a == centerY || baseline) ? 0.5 : 0;
+        if (baseline) rhs -= item.baseline_from_center * factor;
         add(pos, factor);
         add(pos + 1, fraction * factor);
         rhs -= (start - (start + end) * fraction) * factor;
@@ -213,6 +215,8 @@ bool solve(std::vector<View>& views, const std::vector<Constraint>& constraints)
         if (c.first.view < 0 || c.first.view >= n || axis(c.first.attribute) < 0 ||
             c.second.view < -1 || c.second.view >= n ||
             (c.second.view >= 0 && axis(c.first.attribute) != axis(c.second.attribute)) ||
+            !std::isfinite(c.first.baseline_from_center) ||
+            !std::isfinite(c.second.baseline_from_center) ||
             !std::isfinite(c.priority) || !std::isfinite(c.constant) ||
             !std::isfinite(c.multiplier)) return false;
     }
@@ -313,7 +317,8 @@ std::vector<VisualRule> parse_visual_format(std::string text, std::uint64_t opti
             if (first.empty()) {
                 first = current;
             } else {
-                for (auto a : {left, right, top, bottom, leading, trailing, centerX, centerY}) {
+                for (auto a : {left, right, top, bottom, leading, trailing, centerX, centerY,
+                               firstBaseline, lastBaseline}) {
                     if (options & (1u << a)) rules.push_back({current, first, a, a});
                 }
             }

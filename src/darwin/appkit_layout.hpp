@@ -31,7 +31,8 @@ constexpr std::int64_t nib_alignment(std::int64_t value) {
 
 // AppKit's public NSLayoutAttribute values are part of the guest ABI.
 enum Attribute : std::int64_t {
-    none, left, right, top, bottom, leading, trailing, width, height, centerX, centerY
+    none, left, right, top, bottom, leading, trailing, width, height, centerX, centerY,
+    lastBaseline, firstBaseline
 };
 
 struct Insets {
@@ -56,6 +57,7 @@ struct Item {
     int view = -1;
     std::int64_t attribute = none;
     Insets insets{};
+    double baseline_from_center = 0;
 };
 
 struct Constraint {
