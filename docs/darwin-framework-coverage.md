@@ -13,7 +13,10 @@ it worked.
 ## What runs today
 
 The loader executes unmodified 64-bit Mach-O (thin or Universal) on a matching
-CPU. On x86-64 the Objective-C dispatcher handles the extra return buffer
+CPU. Missing optional imports remain null for both chained fixups and
+classic bind records. A guest can check them and use its own fallback.
+Missing required imports still fail diagnosis and normal launch.
+On x86-64 the Objective-C dispatcher handles the extra return buffer
 for large structures such as view frames, including calls to a superclass.
 On top of `libSystem`, `libobjc` and the Objective-C message-send assembly,
 these framework surfaces are real:

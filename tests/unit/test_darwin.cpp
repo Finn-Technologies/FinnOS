@@ -2009,6 +2009,38 @@ bool test_framework_coverage_honesty() {
     return true;
 }
 
+#if defined(__APPLE__)
+bool test_live_optional_import() {
+    using namespace finn::darwin;
+    const TempDir tmp;
+    const auto source = tmp.path("weak.c");
+    std::ofstream(source) << "extern int optional_feature(void) __attribute__((weak_import));\n"
+                            "int main(void) { return optional_feature ? 21 : 0; }\n";
+#if defined(__x86_64__)
+    const std::string arch = "x86_64";
+#else
+    const std::string arch = "arm64";
+#endif
+    for (const auto* flag : {"fixup_chains", "no_fixup_chains"}) {
+        const auto bin = tmp.path(flag);
+        std::string command = "xcrun clang -arch " + arch + " -Wl,-" + flag +
+                              " -Wl,-U,_optional_feature \"" + source.string() + "\" -o \"" +
+                              bin.string() + "\"";
+        CHECK(std::system(command.c_str()) == 0);
+        MachoLoader loader;
+        const auto diag = loader.diagnose(bin.string());
+        CHECK(diag.runnable);
+        CHECK(std::find(diag.imported_symbols.begin(), diag.imported_symbols.end(),
+                        "_optional_feature") != diag.imported_symbols.end());
+        char arg0[] = "optional";
+        char* argv[] = {arg0, nullptr};
+        std::string error;
+        CHECK(loader.load_and_run(bin.string(), 1, argv, &error) == 0);
+    }
+    return true;
+}
+#endif
+
 bool test_live_swift_honest_diagnosis() {
     using namespace finn::darwin;
     const TempDir tmp;
@@ -3234,6 +3266,9 @@ int main() {
     ok &= test_macos_status_menu_bar();
     ok &= test_kvc_bindings_and_kvo();
     ok &= test_swift_runtime_batch();
+#if defined(__APPLE__)
+    ok &= test_live_optional_import();
+#endif
     ok &= test_live_swift_honest_diagnosis();
 #if defined(__APPLE__) && defined(__aarch64__)
     ok &= test_live_macho_comprehensive();

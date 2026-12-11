@@ -69,6 +69,8 @@ and the changes to it are worth reading.
   shapes. Itsycal shows the current day and responds to date selection.
 - Intel Cocoa apps can read rectangles returned by Objective-C methods
   and their superclass implementations.
+- Mac apps can detect a missing optional function and use their built-in
+  fallback.
 
 ## 0.0.3 (2026-12-11)
 
