@@ -193,10 +193,13 @@ Item {
                     required property int index
                     readonly property bool hasTitle: (modelData.label || "").length > 0
                     readonly property bool hasImage: modelData.hasImage === true
-                    readonly property string imagePath: modelData.imagePath || ""
+                    readonly property string imageSource: (isOpen && modelData.selectedSource)
+                                                         || modelData.imageSource || ""
                     readonly property bool hasMenu: (modelData.children || []).length > 0
                     readonly property bool isOpen: root.statusOpenIndex === index
-                    readonly property real iconSlot: Math.round(16 * root.scaleFactor)
+                    readonly property real iconHeight: Math.round(16 * root.scaleFactor)
+                    readonly property real iconSlot: Math.round(iconHeight * Math.min(3,
+                        Math.max(1, statusPathImage.implicitWidth / Math.max(1, statusPathImage.implicitHeight))))
                     width: hasTitle
                            ? statusLabel.implicitWidth + Math.round(16 * root.scaleFactor)
                                + (hasImage ? iconSlot + Math.round(6 * root.scaleFactor) : 0)
@@ -215,17 +218,14 @@ Item {
                                   : "transparent")
                     }
 
-                    // Button image: the guest's own file when it has one;
-                    // custom-drawn images have no raster here, so a generic
-                    // glyph marks the item's presence instead of faking it.
                     Image {
                         id: statusPathImage
                         anchors.verticalCenter: parent.verticalCenter
                         x: Math.round((parent.width - (statusBtn.hasTitle ? statusLabel.implicitWidth + statusBtn.iconSlot + Math.round(6 * root.scaleFactor) : statusBtn.iconSlot)) / 2)
                         width: statusBtn.iconSlot
-                        height: statusBtn.iconSlot
-                        visible: statusBtn.hasImage && statusBtn.imagePath.length > 0
-                        source: visible ? "file://" + statusBtn.imagePath : ""
+                        height: statusBtn.iconHeight
+                        visible: statusBtn.hasImage && status === Image.Ready
+                        source: statusBtn.hasImage ? statusBtn.imageSource : ""
                         fillMode: Image.PreserveAspectFit
                         smooth: true
                     }
@@ -234,8 +234,8 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         x: statusPathImage.x
                         width: statusBtn.iconSlot
-                        height: statusBtn.iconSlot
-                        visible: statusBtn.hasImage && statusBtn.imagePath.length === 0
+                        height: statusBtn.iconHeight
+                        visible: statusBtn.hasImage && statusPathImage.status !== Image.Ready
                         name: "grid"
                         size: Math.round(16 * root.scaleFactor)
                         tint: statusBtn.isOpen ? FinnTheme.on : FinnTheme.ink
@@ -243,7 +243,9 @@ Item {
 
                     Text {
                         id: statusLabel
-                        anchors.centerIn: parent
+                        anchors.verticalCenter: parent.verticalCenter
+                        x: Math.round(8 * root.scaleFactor) +
+                           (statusBtn.hasImage ? statusBtn.iconSlot + Math.round(6 * root.scaleFactor) : 0)
                         text: statusBtn.modelData.label || ""
                         color: statusBtn.isOpen ? FinnTheme.on : FinnTheme.ink
                         font.family: FinnTheme.fontFamily

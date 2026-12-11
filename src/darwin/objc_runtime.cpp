@@ -1317,6 +1317,17 @@ ObjcId finn_objc_retain(ObjcId obj) {
     return obj;
 }
 
+ObjcId finn_objc_try_retain(ObjcId obj) {
+    auto* hdr = heap_header_of(obj);
+    if (!hdr) return nullptr;
+    auto count = hdr->refcount.load(std::memory_order_relaxed);
+    while (count > 0 && count < INT64_MAX) {
+        if (hdr->refcount.compare_exchange_weak(count, count + 1, std::memory_order_relaxed))
+            return obj;
+    }
+    return nullptr;
+}
+
 void finn_objc_make_immortal(ObjcId obj) {
     if (auto* hdr = heap_header_of(obj)) {
         hdr->refcount.store(INT64_MAX / 2, std::memory_order_relaxed);

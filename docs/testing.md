@@ -111,7 +111,9 @@ Login and logout need the VM and a real PAM stack:
   Remove the declared main nib from a disposable copy. Diagnosis must exit 2
   with the missing file name and launch must exit without a hidden event loop.
 - Install Itsycal 0.29.0 from the published ZIP in an isolated home. Click
-  its status item. Compare the month, weekday headings and 42 day labels
+  the day number in the menu bar. Compare it with the local date and
+  switch between light and dark while the app is open. Check the number
+  remains legible with a different theme in the app. Compare the month, weekday headings and 42 day labels
   against the calendar, including the adjacent months. Check that the
   navigation images are present. Click another date in the current month.
   Today's accent outline should remain, with a separate outline on the

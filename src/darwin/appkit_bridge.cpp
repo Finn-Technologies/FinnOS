@@ -25,6 +25,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -328,6 +329,7 @@ struct NSImageObj {
     std::string* name;
     bool is_template;
     CatalogImage* bitmap;
+    std::string* status_source;
 };
 
 struct NSBezierPathObj {
@@ -513,6 +515,23 @@ QApplication* ensure_qapp() {
 // A guest can request nested drawing. Keep the painter scoped to the
 // current callback so a later color change cannot affect another view.
 thread_local QPainter* current_painter = nullptr;
+thread_local unsigned graphics_depth = 0;
+struct DrawingScope {
+    QPainter* previous = current_painter;
+    unsigned prior_depth = graphics_depth;
+    explicit DrawingScope(QPainter& painter) {
+        current_painter = &painter;
+        graphics_depth = 0;
+    }
+    ~DrawingScope() {
+        while (graphics_depth) {
+            current_painter->restore();
+            --graphics_depth;
+        }
+        current_painter = previous;
+        graphics_depth = prior_depth;
+    }
+};
 
 class GuestView final : public QWidget {
 public:
@@ -532,11 +551,9 @@ protected:
             painter.translate(0, height());
             painter.scale(1, -1);
         }
-        auto* prior = current_painter;
-        current_painter = &painter;
+        DrawingScope drawing(painter);
         const DarwinRect bounds{{0, 0}, {double(width()), double(height())}};
         objc_send_name<void>(owner_, "drawRect:", bounds);
-        current_painter = prior;
         finn_objc_autoreleasePoolPop(pool);
     }
 
@@ -1374,12 +1391,27 @@ void nsfont_dtor(ObjcId obj) {
     f->family = nullptr;
 }
 
+// NSImage names identify live images. Removing the name must not release
+// an image still owned by a control, or keep an old status image alive.
+std::mutex named_image_lock;
+std::map<std::string, ObjcId> named_images;
+
+void forget_image_name(ObjcId obj) {
+    auto* image = reinterpret_cast<NSImageObj*>(obj);
+    if (!image->name) return;
+    auto it = named_images.find(*image->name);
+    if (it != named_images.end() && it->second == obj) named_images.erase(it);
+}
+
 void nsimage_dtor(ObjcId obj) {
     auto* img = reinterpret_cast<NSImageObj*>(obj);
     delete img->path;
     img->path = nullptr;
+    delete img->status_source;
     delete img->bitmap;
     img->bitmap = nullptr;
+    std::lock_guard lock(named_image_lock);
+    forget_image_name(obj);
     delete img->name;
     img->name = nullptr;
 }
@@ -2686,17 +2718,28 @@ static void nsparastyle_setMaximumLineHeight(ObjcId self, ObjcSel, double v) {
 static double nsparastyle_maximumLineHeight(ObjcId self, ObjcSel) {
     return self ? reinterpret_cast<const NSParagraphStyleObj*>(self)->maximum_line_height : 0.0;
 }
-void nsimage_setName(ObjcId self, ObjcSel, ObjcId name) {
+signed char nsimage_setName(ObjcId self, ObjcSel, ObjcId name) {
     auto* img = reinterpret_cast<NSImageObj*>(self);
-    if (!img->name) img->name = new std::string();
-    *img->name = nsstring_to_utf8(name);
+    const auto key = nsstring_to_utf8(name);
+    std::lock_guard lock(named_image_lock);
+    auto other = named_images.find(key);
+    if (other != named_images.end() && other->second != self) return 0;
+    forget_image_name(self);
+    delete img->name;
+    img->name = key.empty() ? nullptr : new std::string(key);
+    if (img->name) named_images[key] = self;
+    return 1;
 }
 ObjcId nsimage_name(ObjcId self, ObjcSel) {
     auto* img = reinterpret_cast<NSImageObj*>(self);
-    return nsstring_from_utf8(img->name ? *img->name : "");
+    std::lock_guard lock(named_image_lock);
+    return img->name ? nsstring_from_utf8(*img->name) : nullptr;
 }
 void nsimage_setTemplate(ObjcId self, ObjcSel, signed char is_template) {
-    reinterpret_cast<NSImageObj*>(self)->is_template = is_template != 0;
+    auto* img = reinterpret_cast<NSImageObj*>(self);
+    img->is_template = is_template != 0;
+    delete img->status_source;
+    img->status_source = nullptr;
 }
 signed char nsimage_isTemplate(ObjcId self, ObjcSel) {
     return reinterpret_cast<NSImageObj*>(self)->is_template ? 1 : 0;
@@ -2739,14 +2782,44 @@ ObjcId nscolor_windowBackground(ObjcId self, ObjcSel sel) {
 #endif
 }
 ObjcId nsgraphicscontext_currentContext(ObjcId, ObjcSel) {
-    // No CGContext is attached to guest views in this runtime (drawing
-    // goes through the bridge's own Qt painting), so there is no current
-    // context to hand out; callers check for nil.
+#ifdef FINN_DARWIN_QT6
+    if (current_painter) {
+        static thread_local ObjcId context = finn_objc_alloc_object(finn_objc_getClass("NSGraphicsContext"));
+        return context;
+    }
+#endif
     return nullptr;
 }
-void nsgraphicscontext_saveRestoreNoop(ObjcId, ObjcSel) {
-    // save/restoreGraphicsState pair with the nil context above: no
-    // graphics-state stack exists to push or pop.
+void nsgraphicscontext_state(ObjcId, ObjcSel sel) {
+#ifdef FINN_DARWIN_QT6
+    if (!current_painter) return;
+    if (std::string_view(sel) == "saveGraphicsState") {
+        current_painter->save();
+        ++graphics_depth;
+    } else if (graphics_depth) {
+        current_painter->restore();
+        --graphics_depth;
+    }
+#else
+    (void)sel;
+#endif
+}
+void nsgraphicscontext_composite(ObjcId, ObjcSel, std::uintptr_t op) {
+#ifdef FINN_DARWIN_QT6
+    if (!current_painter) return;
+    static constexpr QPainter::CompositionMode modes[] = {
+        QPainter::CompositionMode_Clear, QPainter::CompositionMode_Source,
+        QPainter::CompositionMode_SourceOver, QPainter::CompositionMode_SourceIn,
+        QPainter::CompositionMode_SourceOut, QPainter::CompositionMode_SourceAtop,
+        QPainter::CompositionMode_DestinationOver, QPainter::CompositionMode_DestinationIn,
+        QPainter::CompositionMode_DestinationOut, QPainter::CompositionMode_DestinationAtop,
+        QPainter::CompositionMode_Xor
+    };
+    if (op < std::size(modes)) current_painter->setCompositionMode(modes[op]);
+    else std::fprintf(stderr, "finn-darwin: unsupported compositing operation %zu\n", std::size_t(op));
+#else
+    (void)op;
+#endif
 }
 
 void nsmenu_setTitle(ObjcId self, ObjcSel, ObjcId title) {
@@ -3866,6 +3939,21 @@ static void nsview_set_owned_id(ObjcId* slot, ObjcId value) {
     *slot = value;
 }
 
+#ifdef FINN_DARWIN_QT6
+QImage image_pixels(const NSImageObj& image, const QColor& tint) {
+    const auto& bitmap = *image.bitmap;
+    QImage pixels(bitmap.rgba.data(), int(bitmap.width), int(bitmap.height),
+                  int(bitmap.width * 4), QImage::Format_RGBA8888);
+    pixels = pixels.copy();
+    if (image.is_template) {
+        QPainter paint(&pixels);
+        paint.setCompositionMode(QPainter::CompositionMode_SourceIn);
+        paint.fillRect(pixels.rect(), tint);
+    }
+    return pixels;
+}
+#endif
+
 void update_button_image(NSViewObj* v) {
 #ifdef FINN_DARWIN_QT6
     auto* button = qobject_cast<QPushButton*>(v->widget);
@@ -3878,21 +3966,11 @@ void update_button_image(NSViewObj* v) {
         if (image->path && !image->path->empty())
             icon.addFile(QString::fromStdString(*image->path), {}, QIcon::Normal, state);
         if (!image->bitmap) continue;
-        const auto& bitmap = *image->bitmap;
-        QImage pixels(bitmap.rgba.data(), int(bitmap.width), int(bitmap.height),
-                      int(bitmap.width * 4), QImage::Format_RGBA8888);
-        pixels = pixels.copy();
-        if (image->is_template) {
-            QColor tint = button->palette().buttonText().color();
-            if (finn_objc_isKindOfClass(v->content_tint_color, g_cls_nscolor)) {
-                auto* c = reinterpret_cast<NSColorObj*>(v->content_tint_color);
-                tint = resolved_color(*c);
-            }
-            QPainter paint(&pixels);
-            paint.setCompositionMode(QPainter::CompositionMode_SourceIn);
-            paint.fillRect(pixels.rect(), tint);
-        }
-        pixels.setDevicePixelRatio(bitmap.scale);
+        QColor tint = button->palette().buttonText().color();
+        if (finn_objc_isKindOfClass(v->content_tint_color, g_cls_nscolor))
+            tint = resolved_color(*reinterpret_cast<NSColorObj*>(v->content_tint_color));
+        QImage pixels = image_pixels(*image, tint);
+        pixels.setDevicePixelRatio(image->bitmap->scale);
         icon.addPixmap(QPixmap::fromImage(pixels), QIcon::Normal, state);
         if (state == QIcon::Off)
             button->setIconSize(QSize(int(std::lround(image->size.width)),
@@ -5439,6 +5517,11 @@ ObjcId nscolor_named(ObjcId self, ObjcSel sel, ObjcId key) {
 ObjcId nsimage_imageNamed(ObjcId, ObjcSel, ObjcId name_obj) {
     const std::string name = nsstring_to_utf8(name_obj);
     if (name.empty()) return nullptr;
+    {
+        std::lock_guard lock(named_image_lock);
+        const auto it = named_images.find(name);
+        if (it != named_images.end()) return finn_objc_autorelease(finn_objc_try_retain(it->second));
+    }
     // An installed guest sees a virtual /Applications path. Resource IO
     // needs the bundle's actual directory on the host.
     const std::string root = main_bundle_path();
@@ -5478,6 +5561,31 @@ ObjcId nsimage_imageNamed(ObjcId, ObjcSel, ObjcId name_obj) {
 
 DarwinSize nsimage_size(ObjcId self, ObjcSel) {
     return reinterpret_cast<const NSImageObj*>(self)->size;
+}
+
+void nsimage_drawInRect(ObjcId self, ObjcSel, DarwinRect dest) {
+#ifdef FINN_DARWIN_QT6
+    const auto [x, y] = dest.origin;
+    const auto [w, h] = dest.size;
+    if (!current_painter || !std::isfinite(x) || !std::isfinite(y) ||
+        !(w > 0 && h > 0 && w <= 1e6 && h <= 1e6)) return;
+    const auto* img = reinterpret_cast<NSImageObj*>(self);
+    QImage pixels;
+    if (img->bitmap) pixels = image_pixels(*img, Qt::black);
+    else if (img->path && !img->path->empty()) pixels.load(QString::fromStdString(*img->path));
+    if (pixels.isNull()) return;
+    auto& p = *current_painter;
+    p.save();
+    if (p.worldTransform().m22() < 0) {
+        p.translate(0, y + y + h);
+        p.scale(1, -1);
+    }
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    p.drawImage(QRectF(x, y, w, h), pixels);
+    p.restore();
+#else
+    (void)self; (void)dest;
+#endif
 }
 
 void nsimage_setSize(ObjcId self, ObjcSel, DarwinSize sz) {
@@ -5776,25 +5884,106 @@ ObjcId nscolor_colorWithName_dynamicProvider(ObjcId self, ObjcSel sel, ObjcId,
 
 ObjcId nsimage_imageWithSize_flipped_drawingHandler(ObjcId, ObjcSel, DarwinSize size,
                                                     signed char flipped, ObjcId handler) {
+#ifdef FINN_DARWIN_QT6
+    if (!handler || !(size.width > 0 && size.width <= 1024 &&
+                      size.height > 0 && size.height <= 1024)) return nullptr;
+    auto* block = reinterpret_cast<DarwinBlockLayout*>(handler);
+    if (!block->invoke || !ensure_qapp()) return nullptr;
+    // Rasterise once while the block and its captures are still live. Keep
+    // the backing scale independent of the screen hosting the status item.
+    constexpr int scale = 2;
+    QImage pixels(int(std::ceil(size.width * scale)), int(std::ceil(size.height * scale)),
+                  QImage::Format_RGBA8888);
+    if (pixels.isNull()) return nullptr;
+    pixels.fill(Qt::transparent);
+    {
+        QPainter paint(&pixels);
+        paint.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
+        paint.setBrush(Qt::black);
+        paint.scale(scale, scale);
+        if (!flipped) {
+            paint.translate(0, size.height);
+            paint.scale(1, -1);
+        }
+        DrawingScope drawing(paint);
+        using HandlerFn = signed char (*)(void*, DarwinRect);
+        HandlerFn invoke = nullptr;
+        std::memcpy(&invoke, &block->invoke, sizeof(invoke));
+        if (!invoke(handler, DarwinRect{{0, 0}, size})) return nullptr;
+    }
     ObjcId img = finn_objc_alloc_object(g_cls_nsimage, sizeof(NSImageObj));
     if (!img) return nullptr;
     auto* obj = reinterpret_cast<NSImageObj*>(img);
     obj->size = size;
     obj->valid = true;
-    if (handler) {
-        auto* layout = reinterpret_cast<DarwinBlockLayout*>(handler);
-        if (layout && layout->invoke) {
-            using HandlerFn = void (*)(void*, DarwinRect, bool);
-            HandlerFn handler_fn = nullptr;
-            std::memcpy(&handler_fn, &layout->invoke, sizeof(handler_fn));
-            const DarwinRect rect{{0, 0}, size};
-            handler_fn(handler, rect, flipped != 0);
-        }
-    }
-    return img;
+    obj->bitmap = new CatalogImage{unsigned(pixels.width()), unsigned(pixels.height()), scale,
+                                   false, {}};
+    obj->bitmap->rgba.assign(pixels.constBits(), pixels.constBits() + pixels.sizeInBytes());
+    return finn_objc_autorelease(img);
+#else
+    (void)size; (void)flipped; (void)handler;
+    return nullptr;
+#endif
 }
 
 }  // namespace
+
+#ifdef FINN_DARWIN_QT6
+static QFont drawing_font(ObjcId font) {
+    QFont result = QApplication::font();
+    if (finn_objc_isKindOfClass(font, g_cls_nsfont)) {
+        const auto* f = reinterpret_cast<NSFontObj*>(font);
+        if (f->family) result.setFamily(QString::fromStdString(*f->family));
+        if (f->size > 0 && f->size <= 4096) result.setPixelSize(std::max(1, qRound(f->size)));
+        result.setWeight(f->weight >= 0.4 ? QFont::Bold : f->weight >= 0.3 ? QFont::DemiBold :
+                         f->weight >= 0.23 ? QFont::Medium : f->weight <= -0.4 ? QFont::Light : QFont::Normal);
+    }
+    return result;
+}
+#endif
+
+bool darwin_measure_text(const std::string& text, ObjcId font, double& width, double& height) {
+#ifdef FINN_DARWIN_QT6
+    (void)ensure_qapp();
+    const QFontMetricsF metrics(drawing_font(font));
+    width = metrics.horizontalAdvance(QString::fromStdString(text));
+    height = metrics.height();
+    return true;
+#else
+    (void)text; (void)font; (void)width; (void)height;
+    return false;
+#endif
+}
+
+void darwin_draw_text(const std::string& text, double x, double y, double width, double height,
+                      ObjcId font, ObjcId color, ObjcId paragraph) {
+#ifdef FINN_DARWIN_QT6
+    if (!current_painter || !std::isfinite(x) || !std::isfinite(y) ||
+        !(width > 0 && width <= 1e6 && height > 0 && height <= 1e6)) return;
+    auto& p = *current_painter;
+    p.save();
+    // QPainter also flips glyphs when the guest origin is at the bottom.
+    // Cancel that reflection within the destination rectangle only.
+    if (p.worldTransform().m22() < 0) {
+        p.translate(0, y + y + height);
+        p.scale(1, -1);
+    }
+    p.setFont(drawing_font(font));
+    if (finn_objc_isKindOfClass(color, g_cls_nscolor))
+        p.setPen(resolved_color(*reinterpret_cast<NSColorObj*>(color)));
+    auto alignment = layout::TextAlignment::left;
+    if (paragraph && finn_objc_respondsToSelector(paragraph, finn_sel_registerName("alignment")))
+        alignment = static_cast<layout::TextAlignment>(objc_send_name<std::int64_t>(paragraph, "alignment"));
+    const auto align = alignment == layout::TextAlignment::center ? Qt::AlignHCenter :
+                       alignment == layout::TextAlignment::right ? Qt::AlignRight : Qt::AlignLeft;
+    p.drawText(QRectF(x, y, width, height), align | Qt::AlignVCenter, QString::fromStdString(text));
+    p.restore();
+#else
+    (void)text; (void)x; (void)y; (void)width; (void)height;
+    (void)font; (void)color; (void)paragraph;
+#endif
+}
+
 
 void darwin_fill_rect(double x, double y, double width, double height, unsigned operation) {
 #ifdef FINN_DARWIN_QT6
@@ -5819,11 +6008,40 @@ void darwin_timer_schedule(void* timer) {
     nstimer_schedule(reinterpret_cast<ObjcId>(timer));
 }
 
-// File path backing an NSImage, if any (custom-drawn images have none).
-bool darwin_image_file_path(void* image, std::string* out_path) {
-    if (!image) return false;
-    const auto* img = reinterpret_cast<const NSImageObj*>(image);
-    if (out_path && img->path && !img->path->empty()) *out_path = *img->path;
+bool darwin_status_image_source(void* image, std::string* source) {
+    if (source) source->clear();
+    if (!finn_objc_isKindOfClass(static_cast<ObjcId>(image), g_cls_nsimage)) return false;
+    auto* img = reinterpret_cast<NSImageObj*>(image);
+    if (!source) return true;
+    if (img->path && !img->path->empty()) {
+        *source = *img->path;
+        return true;
+    }
+#ifdef FINN_DARWIN_QT6
+    if (img->status_source) {
+        *source = *img->status_source;
+    } else if (img->bitmap) {
+        QImage pixels = image_pixels(*img, Qt::black);
+        if (pixels.width() > macos_menu::kStatusMaxWidth || pixels.height() > macos_menu::kStatusMaxHeight)
+            pixels = pixels.scaled(macos_menu::kStatusMaxWidth, macos_menu::kStatusMaxHeight,
+                                   Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        if (pixels.isNull()) return true;
+        pixels = pixels.convertToFormat(QImage::Format_RGBA8888);
+        QByteArray raw;
+        raw.append(char(pixels.width()));
+        raw.append(char(pixels.height()));
+        if (img->is_template) {
+            for (qsizetype i = 3; i < pixels.sizeInBytes(); i += 4)
+                raw.append(char(pixels.constBits()[i]));
+        } else {
+            raw.append(reinterpret_cast<const char*>(pixels.constBits()), pixels.sizeInBytes());
+        }
+        *source = std::string(img->is_template ? macos_menu::kStatusMask : macos_menu::kStatusBitmap) +
+                  raw.toBase64().toStdString();
+        // The status poller runs even when the image has not changed.
+        img->status_source = new std::string(*source);
+    }
+#endif
     return true;
 }
 
@@ -6592,9 +6810,11 @@ void init_appkit(int argc, char** argv) {
             finn_class_addClassMethod(graphics_ctx, finn_sel_registerName("currentContext"),
                                       to_imp(&nsgraphicscontext_currentContext));
             finn_class_addClassMethod(graphics_ctx, finn_sel_registerName("saveGraphicsState"),
-                                      to_imp(&nsgraphicscontext_saveRestoreNoop));
+                                      to_imp(&nsgraphicscontext_state));
             finn_class_addClassMethod(graphics_ctx, finn_sel_registerName("restoreGraphicsState"),
-                                      to_imp(&nsgraphicscontext_saveRestoreNoop));
+                                      to_imp(&nsgraphicscontext_state));
+            finn_class_addMethod(graphics_ctx, finn_sel_registerName("setCompositingOperation:"),
+                                 to_imp(&nsgraphicscontext_composite));
         }
     }
 
@@ -6850,6 +7070,7 @@ void init_appkit(int argc, char** argv) {
     finn_class_addMethod(g_cls_nsimage, finn_sel_registerName("initWithContentsOfFile:"), to_imp(&nsimage_initWithContentsOfFile));
     finn_class_addMethod(g_cls_nsimage, finn_sel_registerName("initWithSize:"), to_imp(&nsimage_initWithSize));
     finn_class_addMethod(g_cls_nsimage, finn_sel_registerName("size"), to_imp(&nsimage_size));
+    finn_class_addMethod(g_cls_nsimage, finn_sel_registerName("drawInRect:"), to_imp(&nsimage_drawInRect));
     finn_class_addMethod(g_cls_nsimage, finn_sel_registerName("setSize:"), to_imp(&nsimage_setSize));
     finn_class_addMethod(g_cls_nsimage, finn_sel_registerName("isValid"), to_imp(&nsimage_isValid));
     finn_objc_registerClassPair(g_cls_nsimage);

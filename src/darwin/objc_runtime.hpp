@@ -105,6 +105,8 @@ bool finn_class_instances_respond_to_selector(ObjcClass* cls, ObjcSel sel);
 // Object allocation and ARC memory management
 ObjcId finn_objc_alloc_object(ObjcClass* cls, std::size_t total_size = 0);
 ObjcId finn_objc_retain(ObjcId obj);
+// Caller holds a lock the destructor must acquire before freeing the object.
+ObjcId finn_objc_try_retain(ObjcId obj);
 void finn_objc_release(ObjcId obj);
 // Marks a heap object immortal (refcount pinned so release never reaches
 // zero), for process-lifetime singletons guests may release repeatedly

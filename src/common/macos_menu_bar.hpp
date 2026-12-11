@@ -25,7 +25,7 @@
 //
 // Status file (per finn-darwin pid, same lifecycle as the main file):
 //   finn-macos-status\t1\t<pid>\t<sequence>\n
-//   status\t<index>\t<escaped button title>\t<has-image 0/1>\t<image path, escaped>
+//   status\t<index>\t<escaped button title>\t<has-image 0/1>\t<image source, escaped>
 //     (the last two fields are omitted by older publishers)
 //   item\t<path>\t<depth>\t<flags>\t<key equivalent, escaped>\t<title, escaped>
 //     ... item lines restart paths per status item (raw menu order,
@@ -77,6 +77,25 @@ inline constexpr int kMenuFormatVersion = 1;
 inline constexpr int kMaxDepth = 8;
 inline constexpr std::size_t kMaxItems = 4096;
 
+// Small guest-drawn icons travel in the same atomic publication as the
+// title. The base64 payload contains two unsigned bytes (width, height)
+// followed by RGBA pixels or a template mask tinted by the shell. An
+// application can have a different appearance from the menu bar.
+inline constexpr std::string_view kStatusBitmap = "rgba8:";
+inline constexpr std::string_view kStatusMask = "alpha8:";
+inline constexpr int kStatusMaxWidth = 96;
+inline constexpr int kStatusMaxHeight = 48;
+inline constexpr std::size_t kStatusEncodedLimit =
+    ((2 + 4 * kStatusMaxWidth * kStatusMaxHeight + 2) / 3) * 4;
+
+inline bool valid_status_pixels(std::string_view raw, bool mask) {
+    if (raw.size() < 2) return false;
+    const auto w = static_cast<unsigned char>(raw[0]);
+    const auto h = static_cast<unsigned char>(raw[1]);
+    return w && h && w <= kStatusMaxWidth && h <= kStatusMaxHeight &&
+           raw.size() == 2u + (mask ? 1u : 4u) * w * h;
+}
+
 struct Item {
     std::string title;
     std::string key_equivalent;
@@ -97,8 +116,7 @@ struct StatusMenu {
     std::string title;
     std::vector<Item> items;
     // Button image (icon-only status items): has_image marks presence;
-    // image_path is set only for file-backed images (custom-drawn images
-    // have no raster here and publish an empty path).
+    // image_path holds a local path or a kStatusBitmap or kStatusMask payload.
     bool has_image = false;
     std::string image_path;
 };

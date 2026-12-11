@@ -523,9 +523,7 @@ bool darwin_status_item_button_image(void* item, std::string* path_out) {
     auto* ivar = reinterpret_cast<StatusItemIvar*>(item);
     if (!ivar->button) return false;
     ObjcId image = objc_send_name<ObjcId>(ivar->button, "image");
-    if (!image) return false;
-    if (path_out) darwin_image_file_path(image, path_out);
-    return true;
+    return darwin_status_image_source(image, path_out);
 }
 
 void register_workspace_shims(std::unordered_map<std::string, void*>* symbols) {

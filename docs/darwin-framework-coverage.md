@@ -254,6 +254,22 @@ refresh on a FinnOS theme change. Color image atlases, vector assets
 and other compression methods remain outside this reader. Failed image
 lookups return nil and log the image name.
 
+### Status images
+
+The Qt backend runs an `NSImage` drawing handler immediately, once, on
+a transparent bitmap at 2×. Both orientations, nested image draws,
+attributed text with one font, path fills, graphics-state save/restore
+and the Porter–Duff operations through XOR are supported. The maximum
+drawing size is 1024 × 1024 points. A missing handler, failed drawing
+or headless backend returns nil. A name registered with `setName:`
+finds the image while the app still owns it.
+
+An image-only status item remains clickable. The existing path field
+accepts a file path or an inline bitmap up to 96 × 48 pixels. The shell
+checks the decoded dimensions and exact pixel count before display.
+Template masks take the shell's current text color, including when an app
+uses another appearance. An unreadable image falls back to the grid icon.
+
 ### Applications exercised on ARM64
 
 These tests used arm64 Mach-O bundles compiled on macOS from the linked
@@ -264,7 +280,7 @@ app directly. No guest binaries are in the tree.
 
 | App | Observed result | Known limit |
 | --- | --- | --- |
-| [Itsycal 0.29.0](https://itsycal.s3.amazonaws.com/Itsycal-0.29.0.zip) | Installed the original ZIP and clicked its status item. Advanced from December 2026 to January 2027, selected February 29 in 2028 and returned with Today. Go to Date accepted February 29, 2028 with Return and March 29 with the arrow button. Escape and an outside click left the date unchanged. | The shell uses a generic status glyph. EventKit accounts and events remain unavailable. |
+| [Itsycal 0.29.0](https://itsycal.s3.amazonaws.com/Itsycal-0.29.0.zip) | Installed the original ZIP and opened the calendar from its own day-number icon. Advanced from December 2026 to January 2027, selected February 29 in 2028 and returned with Today. Go to Date accepted February 29, 2028 with Return and March 29 with the arrow button. Escape and an outside click left the date unchanged. | EventKit accounts and events remain unavailable. |
 | [Rechner](https://github.com/Clashsoft/Rechner-macOS/tree/24db11ec7ebfebf9fd5378bef23c8ab9bcf5f889) | The installed Xcode Release app calculated 7 × 6 = 42, 1 ÷ 4 = 0.25 and the sum of 2 through 4 = 9. Two presses of C reset both operands. The console also accepted a typed calculation. | The guest's console log uses the previously selected operator for typed commands. |
 | [Base64 1.1](https://github.com/jaseemtan/base64/tree/a9cd2e69ed40fef58afcbe68643a3f22a99f3a48) | Installed the Xcode Release bundle, typed `Hello FinnOS`, copied `SGVsbG8gRmlubk9T` from the output, switched tabs and pasted it. Decode returned the original text. About opened twice and showed the bundle version and website. | The requested Monaco font was absent on the test VM. The editor used its default font. |
 | [Count Characters](https://github.com/jpavley/Count-Characters/tree/00f3fcaa0a99e301dcc3207ec6108a6d704791fc) | Installed the bundle, launched the installed copy, counted `FinnOS` as 6 and `İstanbul` as 8, and handled empty input. Quit worked from the menu and Ctrl+Q. | The XIB contains an unused `countButton` outlet absent from the delegate. The button's `countIt:` action is connected. |
@@ -490,9 +506,7 @@ intermittent startup SIGBUS is also fixed (the mapped-pointer probe
 now uses a kernel-mediated one-byte read instead of `msync`, which
 reported success for past-EOF file pages). Itsycal now sets its
 status-item button image and **publishes a status file**
-(image-only items are first-class in the wire format: the status line
-carries a has-image flag and file path, and the shell renders a glyph
-for custom-drawn images it cannot rasterize), and a button click
+with its [button image](#status-images). A button click
 dispatches the guest's `statusItemClicked:` action, opening its
 popover window path (remaining sends there: none beyond a bogus
 `setDuration:` from a corrupted guest block capture, which degrades
@@ -576,9 +590,8 @@ probe now uses a kernel-mediated one-byte read (`vm_read_overwrite` /
 `process_vm_readv`) instead of `msync`, which reported success for
 past-EOF file pages whose reads fault. Status items are now
 first-class for icon-only apps: the status wire line carries a
-has-image flag and image path (custom-drawn images publish presence
-only — there is no rasterizer — and the shell renders a generic
-glyph), button clicks dispatch a new `b` action kind that fires the
+has-image flag and a path or [inline bitmap](#status-images).
+Button clicks dispatch a `b` action that fires the
 guest button's target/action, and the action poller now consumes
 actions before publishing (publishing an empty main menu previously
 deleted pending actions for menu-bar-only apps). Foundation gained

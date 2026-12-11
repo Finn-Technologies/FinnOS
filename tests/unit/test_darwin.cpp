@@ -3361,6 +3361,33 @@ bool test_macos_status_menu_bar() {
         objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(finn_objc_getClass("NSMenuItem")),
                                "separatorItem"));
 
+    auto graphics = reinterpret_cast<ObjcId>(finn_objc_getClass("NSGraphicsContext"));
+    CHECK(graphics && !objc_send_name<ObjcId>(graphics, "currentContext"));
+    auto images = reinterpret_cast<ObjcId>(finn_objc_getClass("NSImage"));
+    CHECK(images && !objc_send_name<ObjcId>(images, "imageWithSize:flipped:drawingHandler:",
+                                           drawing::Size{16, 16}, static_cast<signed char>(0), ObjcId{}));
+    auto make_image = [&] {
+        return objc_send_name<ObjcId>(objc_send_name<ObjcId>(images, "alloc"),
+                                      "initWithSize:", drawing::Size{16, 16});
+    };
+    auto img = make_image(), second = make_image();
+    CHECK(img && second && !objc_send_name<ObjcId>(img, "name"));
+    auto icon_name = nsstring_from_utf8("Day 12");
+    CHECK(objc_send_name<signed char>(img, "setName:", icon_name));
+    CHECK(!objc_send_name<signed char>(second, "setName:", icon_name));
+    CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(img, "name")) == "Day 12");
+    auto* pool = finn_objc_autoreleasePoolPush();
+    CHECK(objc_send_name<ObjcId>(images, "imageNamed:", icon_name) == img);
+    finn_objc_autoreleasePoolPop(pool);
+    std::string source = "stale.png";
+    CHECK(!darwin_status_image_source(menu, &source) && source.empty());
+    CHECK(darwin_status_image_source(img, &source) && source.empty());
+    finn_objc_release(img);
+    CHECK(objc_send_name<signed char>(second, "setName:", icon_name));
+    CHECK(objc_send_name<signed char>(second, "setName:", ObjcId{}));
+    CHECK(!objc_send_name<ObjcId>(second, "name"));
+    finn_objc_release(second);
+
     ObjcId bar = objc_send_name<ObjcId>(
         reinterpret_cast<ObjcId>(finn_objc_getClass("NSStatusBar")), "systemStatusBar");
     CHECK(bar != nullptr);

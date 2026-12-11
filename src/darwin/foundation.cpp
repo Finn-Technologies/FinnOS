@@ -1087,14 +1087,12 @@ DarwinRange nsstring_rangeOfString(ObjcId self, ObjcSel, ObjcId sub) {
     return {utf16_length(std::string_view(a).substr(0, pos)), utf16_length(b)};
 }
 
-// Text rasterization has no backend in this runtime (drawing goes through
-// Qt widgets); drawing into a rect is therefore a recorded no-op, exactly
-// like the NSBezierPath fill/stroke entries.  The method exists so guests
-// that draw status-item titles do not stall on an unimplemented selector.
 void nsstring_draw_in_rect(ObjcId self, ObjcSel, DrawRect rect, ObjcId attrs) {
-    (void)self;
-    (void)rect;
-    (void)attrs;
+    if (attrs && !is_nsdict_obj(attrs)) return;
+    static ObjcId paragraph_key = make_nsstring("NSParagraphStyle");
+    auto get = [attrs](ObjcId key) { return attrs ? nsdict_objectForKey(attrs, nullptr, key) : nullptr; };
+    darwin_draw_text(nsstring_to_utf8(self), rect.x, rect.y, rect.width, rect.height,
+                     get(g_const_nsfont_attribute), get(g_const_nsforeground_attribute), get(paragraph_key));
 }
 
 ObjcId nsstring_byAppendingString(ObjcId self, ObjcSel, ObjcId other) {
@@ -2308,8 +2306,13 @@ static AttrRect attributed_bounding_rect_with_size(ObjcId self, ObjcSel, AttrSiz
     const auto* a = reinterpret_cast<const NSAttributedStringObj*>(self);
     const double len = static_cast<double>(a->attributes ? a->attributes->size() : 0);
     double width = len * 7.0;
-    if (proposed.width > 0) width = std::min(width, proposed.width);
     double height = 16.0;
+    if (a->text && a->attributes && !a->attributes->empty()) {
+        auto attrs = a->attributes->front();
+        auto font = is_nsdict_obj(attrs) ? nsdict_objectForKey(attrs, nullptr, g_const_nsfont_attribute) : nullptr;
+        darwin_measure_text(*a->text, font, width, height);
+    }
+    if (proposed.width > 0) width = std::min(width, proposed.width);
     if (proposed.height > 0) height = std::min(height, proposed.height);
     return AttrRect{{0, 0}, {width, height}};
 }

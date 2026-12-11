@@ -9,6 +9,7 @@
 #include "shell/oobe_capability_probe.hpp"
 #include "ui/finn/theme.hpp"
 
+#include <QBuffer>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QLocale>
@@ -17,14 +18,17 @@
 #include <QSaveFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QImage>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QQuickWindow>
 #include <QRegion>
 #include <QStandardPaths>
+#include <QUrl>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include <pwd.h>
 #include <sys/stat.h>
@@ -38,6 +42,32 @@
 
 namespace finn::shell {
 namespace {
+
+QString status_image_source(std::string_view value, const QColor& tint) {
+    if (value.empty()) return {};
+    const bool mask = value.starts_with(macos_menu::kStatusMask);
+    if (!mask && !value.starts_with(macos_menu::kStatusBitmap))
+        return QUrl::fromLocalFile(QString::fromUtf8(value.data(), value.size())).toString();
+    value.remove_prefix(mask ? macos_menu::kStatusMask.size() : macos_menu::kStatusBitmap.size());
+    if (value.size() > macos_menu::kStatusEncodedLimit) return {};
+    const auto bytes = QByteArray::fromBase64(QByteArray::fromRawData(value.data(), value.size()),
+                                               QByteArray::AbortOnBase64DecodingErrors);
+    if (!macos_menu::valid_status_pixels({bytes.constData(), std::size_t(bytes.size())}, mask)) return {};
+    const auto* pixels = reinterpret_cast<const uchar*>(bytes.constData());
+    QImage bitmap(pixels[0], pixels[1], QImage::Format_RGBA8888);
+    if (bitmap.isNull()) return {};
+    if (mask) {
+        const auto rgb = tint.rgb() & 0x00ffffff;
+        for (int y = 0; y < bitmap.height(); ++y)
+            for (int x = 0; x < bitmap.width(); ++x)
+                bitmap.setPixel(x, y, rgb | (unsigned(pixels[2 + y * bitmap.width() + x]) << 24));
+    } else {
+        std::memcpy(bitmap.bits(), pixels + 2, std::size_t(bytes.size() - 2));
+    }
+    QBuffer output;
+    if (!output.open(QIODevice::WriteOnly) || !bitmap.save(&output, "PNG")) return {};
+    return QStringLiteral("data:image/png;base64,") + QString::fromLatin1(output.data().toBase64());
+}
 
 QString resolve_catalogue_path() {
     if (QFileInfo::exists(QString::fromLatin1(finn::kCataloguePath))) {
@@ -503,7 +533,13 @@ ShellCorona::ShellCorona(QObject* parent)
     connect(this, &ShellCorona::dockDockedChanged, this, &ShellCorona::updateInputRegion);
     connect(&finn::ui::FinnThemeManager::instance(),
             &finn::ui::FinnThemeManager::themeChanged, this,
-            [this]() { updateInputRegion(); });
+            [this]() {
+                if (macos_status_visible_) {
+                    macos_status_raw_.clear();
+                    pollMacosStatus();
+                }
+                updateInputRegion();
+            });
     connect(notif_model_, &NotificationListModel::countChanged, this,
             &ShellCorona::updateInputRegion);
 }
@@ -1800,8 +1836,10 @@ void ShellCorona::pollMacosStatus() {
                      QStringLiteral("s:%1").arg(static_cast<int>(i)));
             m.insert(QStringLiteral("label"), QString::fromStdString(menu.title));
             m.insert(QStringLiteral("hasImage"), menu.has_image);
-            m.insert(QStringLiteral("imagePath"),
-                     QString::fromStdString(menu.image_path));
+            const auto& tokens = finn::ui::FinnThemeManager::instance().tokens();
+            m.insert(QStringLiteral("imageSource"), status_image_source(menu.image_path, tokens.ink));
+            if (menu.image_path.starts_with(macos_menu::kStatusMask))
+                m.insert(QStringLiteral("selectedSource"), status_image_source(menu.image_path, tokens.on));
             m.insert(QStringLiteral("enabled"), true);
             m.insert(QStringLiteral("separator"), false);
             m.insert(QStringLiteral("shortcut"), QString{});

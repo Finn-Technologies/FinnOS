@@ -16,6 +16,10 @@ namespace finn::darwin {
 // Returns true when this binary was built with the live Qt6/Wayland AppKit backend.
 bool appkit_qt_backend_available();
 void darwin_fill_rect(double x, double y, double width, double height, unsigned operation);
+struct ObjcObject;
+void darwin_draw_text(const std::string& text, double x, double y, double width, double height,
+                      ObjcObject* font, ObjcObject* color, ObjcObject* paragraph);
+bool darwin_measure_text(const std::string& text, ObjcObject* font, double& width, double& height);
 
 // Registers AppKit & CoreGraphics Objective-C classes and C entrypoints.
 void init_appkit(int argc, char** argv);
@@ -52,12 +56,9 @@ std::string darwin_serialize_popup_menu();
 // the button's current title (apps often set it on the button directly).
 std::string darwin_status_item_button_title(void* item);
 
-// True when the item's button carries an image; on return *path_out holds
-// the image's file path when it is file-backed (empty for drawn images).
-bool darwin_status_item_button_image(void* item, std::string* path_out);
-
-// File path backing an NSImage (appkit_bridge.cpp), empty when drawn.
-bool darwin_image_file_path(void* image, std::string* path_out);
+// Status images can supply a local path or a small in-memory bitmap.
+bool darwin_status_item_button_image(void* item, std::string* source);
+bool darwin_status_image_source(void* image, std::string* source);
 
 }  // namespace finn::darwin
 
