@@ -131,6 +131,7 @@ struct NSViewObj {
     double cur_val;
     std::intptr_t button_state;
     std::intptr_t selected_index;
+    unsigned disabled_by_binding;
     std::uintptr_t button_type;
     std::uintptr_t bezel_style;
     bool borderless;
@@ -1820,11 +1821,21 @@ void nscontrol_setEnabled(ObjcId self, ObjcSel, signed char enabled) {
     auto* v = reinterpret_cast<NSViewObj*>(self);
     v->enabled = (enabled != 0);
 #ifdef FINN_DARWIN_QT6
-    if (v->widget) v->widget->setEnabled(v->enabled);
+    if (v->widget) v->widget->setEnabled(v->enabled && !v->disabled_by_binding);
 #endif
 }
 signed char nscontrol_isEnabled(ObjcId self, ObjcSel) {
-    return reinterpret_cast<const NSViewObj*>(self)->enabled ? 1 : 0;
+    const auto* v = reinterpret_cast<const NSViewObj*>(self);
+    return v->enabled && !v->disabled_by_binding;
+}
+
+void commit_control_number(ObjcId obj, std::string_view binding, std::intptr_t number) {
+    auto numbers = reinterpret_cast<ObjcId>(finn_objc_getClass("NSNumber"));
+    auto value = binding == "value"
+        ? objc_send_name<ObjcId>(numbers, "numberWithBool:", static_cast<signed char>(number != 0))
+        : objc_send_name<ObjcId>(numbers, "numberWithInteger:", number);
+    commit_control_binding(obj, binding, value);
+    finn_objc_release(value);
 }
 
 // --- NSButton ---
@@ -1841,7 +1852,10 @@ ObjcId nsbutton_initWithFrame(ObjcId self, ObjcSel, DarwinRect frame) {
     QObject::connect(btn, &QPushButton::clicked, [self](bool checked) {
         auto* bv = reinterpret_cast<NSViewObj*>(self);
         if (auto* pb = qobject_cast<QPushButton*>(bv->widget)) {
-            if (pb->isCheckable()) bv->button_state = checked ? 1 : 0;
+            if (pb->isCheckable()) {
+                bv->button_state = checked ? 1 : 0;
+                commit_control_number(self, "value", bv->button_state);
+            }
         }
         if (bv->target && bv->action) {
             objc_send<void>(bv->target, bv->action, self);
@@ -1866,6 +1880,7 @@ ObjcId nsbutton_checkbox(ObjcId cls, ObjcSel, ObjcId title, ObjcId target, ObjcS
     v->widget = checkbox;
     QObject::connect(checkbox, &QCheckBox::clicked, [obj, v](bool checked) {
         v->button_state = checked;
+        commit_control_number(obj, "value", v->button_state);
         if (v->target && v->action) objc_send<void>(v->target, v->action, obj);
     });
 #endif
@@ -1970,9 +1985,10 @@ std::uintptr_t nsbutton_bezelStyle(ObjcId self, ObjcSel) {
 
 void nsbutton_performClick(ObjcId self, ObjcSel, ObjcId) {
     auto* v = reinterpret_cast<NSViewObj*>(self);
-    if (!v->enabled) return;
+    if (!nscontrol_isEnabled(self, nullptr)) return;
     if (v->button_type >= 1 && v->button_type <= 4) {
         v->button_state = (v->button_state == 0) ? 1 : 0;
+        commit_control_number(self, "value", v->button_state);
 #ifdef FINN_DARWIN_QT6
         if (auto* btn = qobject_cast<QAbstractButton*>(v->widget)) {
             btn->setChecked(v->button_state != 0);
@@ -1996,6 +2012,11 @@ ObjcId init_text_field(ObjcId self, DarwinRect frame, [[maybe_unused]] bool mult
     }
     auto* edit = new QLineEdit();
     v->widget = edit;
+    QObject::connect(edit, &QLineEdit::textEdited, [self](const QString& text) {
+        auto value = nsstring_from_utf8(text.toStdString());
+        commit_control_binding(self, "value", value);
+        finn_objc_release(value);
+    });
     QObject::connect(edit, &QLineEdit::returnPressed, [self]() {
         auto* field = reinterpret_cast<NSViewObj*>(self);
         if (field->enabled && field->target && field->action)
@@ -4302,6 +4323,8 @@ ObjcId popup_init(ObjcId self, ObjcSel, DarwinRect frame) {
     combo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     QObject::connect(combo, &QComboBox::activated, [v, self](int index) {
         v->selected_index = index;
+        commit_control_number(self, "selectedIndex", index);
+        commit_control_number(self, "selectedTag", popup_selected_tag(self, nullptr));
         if (v->target && v->action) objc_send<void>(v->target, v->action, self);
     });
 #endif
@@ -6359,6 +6382,35 @@ void darwin_fill_rect(double x, double y, double width, double height, unsigned 
 
 void darwin_timer_schedule(void* timer) {
     nstimer_schedule(reinterpret_cast<ObjcId>(timer));
+}
+
+bool darwin_apply_control_binding(ObjcId obj, std::string_view name, ObjcId value, BindingState state) {
+    const unsigned flag = name == "enabled" ? 1 : name == "enabled2" ? 2 : name == "value" ? 4 :
+                          name == "selectedIndex" ? 8 : name == "selectedTag" ? 16 : 0;
+    if (!flag || !finn_objc_isKindOfClass(obj, g_cls_nscontrol)) return false;
+    auto* v = reinterpret_cast<NSViewObj*>(obj);
+    const bool gate = name == "enabled" || name == "enabled2";
+    const bool disabled = state == BindingState::Unavailable ||
+        (state == BindingState::Active && gate && !objc_send_name<signed char>(value, "boolValue"));
+    if (disabled) v->disabled_by_binding |= flag;
+    else v->disabled_by_binding &= ~flag;
+    nscontrol_setEnabled(obj, nullptr, v->enabled);
+    if (gate || state != BindingState::Active) return true;
+    if (name == "value") {
+        if (finn_objc_isKindOfClass(obj, g_cls_nsbutton))
+            nsbutton_setState(obj, nullptr, objc_send_name<signed char>(value, "boolValue"));
+        else if (finn_objc_isKindOfClass(obj, g_cls_nstextfield))
+            nstextfield_setStringValue(obj, nullptr, value);
+        else return false;
+        return true;
+    }
+    if (finn_objc_isKindOfClass(obj, finn_objc_getClass("NSPopUpButton"))) {
+        const auto n = objc_send_name<std::intptr_t>(value, "integerValue");
+        if (name == "selectedTag") popup_select_tag(obj, nullptr, n);
+        else popup_select_index(obj, nullptr, n);
+        return true;
+    }
+    return false;
 }
 
 bool darwin_status_image_source(void* image, std::string* source) {

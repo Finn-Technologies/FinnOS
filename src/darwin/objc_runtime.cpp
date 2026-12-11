@@ -7,6 +7,7 @@
 #include "darwin/objc_runtime.hpp"
 
 #include "darwin/compat_symbols.hpp"
+#include "darwin/foundation.hpp"
 
 #include <cerrno>
 #include <sys/mman.h>
@@ -1374,6 +1375,7 @@ void finn_objc_release(ObjcId obj) {
     if (hdr->refcount.fetch_sub(1, std::memory_order_acq_rel) == 1) {
         // A weak reference must read as nil after the last strong release.
         compat_weak_zero(obj);
+        forget_bindings(obj);
         // A guest subclass inherits its bridge superclass's storage. Each
         // bridge destructor owns the complete layout, so call only the nearest.
         for (auto* cls = obj->isa; cls; cls = cls->superclass) {

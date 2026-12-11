@@ -575,6 +575,20 @@ struct KvoBinding {
     std::string name;
     ObjcId source = nullptr;
     std::string key_path;
+    bool negate = false;
+    ObjcId transformer = nullptr;
+    ObjcId placeholder = nullptr;
+
+    void retain() const {
+        finn_objc_retain(source);
+        finn_objc_retain(transformer);
+        finn_objc_retain(placeholder);
+    }
+    void release() const {
+        finn_objc_release(source);
+        finn_objc_release(transformer);
+        finn_objc_release(placeholder);
+    }
 };
 struct KvoObserver {
     ObjcId observer = nullptr;
@@ -598,6 +612,8 @@ ObjcId kvc_value_for_key_path(ObjcId obj, const std::string& path);
 bool kvc_set_value_for_key(ObjcId obj, const std::string& key, ObjcId value);
 bool kvc_set_value_for_key_path(ObjcId obj, const std::string& path, ObjcId value);
 
+void apply_binding(ObjcId destination, const KvoBinding& binding);
+
 void kvo_notify(ObjcId obj, const std::string& key, ObjcId value) {
     // Live binding propagation: destinations bound to this keyPath receive
     // the new value (the synchronous half of CocoaBindings; the KVO
@@ -613,15 +629,18 @@ void kvo_notify(ObjcId obj, const std::string& key, ObjcId value) {
                          (b.key_path.size() > key.size() &&
                           b.key_path.compare(0, key.size(), key) == 0 &&
                           b.key_path[key.size()] == '.'))) {
+                        // A guest setter can remove a sibling or rebind it during delivery.
+                        if (!finn_objc_try_retain(dest)) continue;
+                        b.retain();
                         to_update.emplace_back(dest, b);
                     }
                 }
             }
         }
         for (const auto& [dest, binding] : to_update) {
-            ObjcId fresh = kvc_value_for_key_path(obj, binding.key_path);
-            (void)value;
-            kvc_set_value_for_key_path(dest, binding.name, fresh);
+            apply_binding(dest, binding);
+            binding.release();
+            finn_objc_release(dest);
         }
     }
     std::vector<KvoObserver> entries;
@@ -745,35 +764,79 @@ void nsobject_setValueForKeyPath(ObjcId self, ObjcSel, ObjcId value, ObjcId path
     kvc_set_value_for_key_path(self, nsstring_to_utf8(path), value);
 }
 
-ObjcId nsobject_bindToObject(ObjcId self, ObjcSel, ObjcId binding, ObjcId source,
-                             ObjcId key_path, ObjcId) {
-    const std::string name = nsstring_to_utf8(binding);
-    const std::string path = nsstring_to_utf8(key_path);
-    {
-        std::lock_guard<std::mutex> lk(g_kvo_mutex);
-        auto& vec = g_kvo_bindings[self];
-        if (vec.empty()) finn_objc_retain(self);  // keep the registry key stable
-        vec.erase(std::remove_if(vec.begin(), vec.end(),
-                                 [&](const KvoBinding& b) { return b.name == name; }),
-                  vec.end());
-        if (source) finn_objc_retain(source);
-        vec.push_back(KvoBinding{name, source, path});
-    }
-    if (source && !name.empty()) {
-        ObjcId value = kvc_value_for_key_path(source, path);
-        kvc_set_value_for_key_path(self, name, value);
-    }
-    return self;
+void apply_binding(ObjcId destination, const KvoBinding& binding) {
+    // A two-way model can notify the originating property synchronously.
+    using Key = std::pair<ObjcId, std::string>;
+    static thread_local std::vector<Key> active;
+    Key key{destination, binding.name};
+    if (std::find(active.begin(), active.end(), key) != active.end()) return;
+    active.push_back(std::move(key));
+    auto value = kvc_value_for_key_path(binding.source, binding.key_path);
+    if (!value) value = binding.placeholder;
+    if (binding.transformer)
+        value = objc_send_name<ObjcId>(binding.transformer, "transformedValue:", value);
+    if (binding.negate)
+        value = finn_objc_autorelease(make_nsnumber_bool(!objc_send_name<signed char>(value, "boolValue")));
+    const auto state = binding.source ? BindingState::Active : BindingState::Unavailable;
+    if (!darwin_apply_control_binding(destination, binding.name, value, state) && binding.source)
+        kvc_set_value_for_key_path(destination, binding.name, value);
+    active.pop_back();
 }
 
 void nsobject_unregisterBinding(ObjcId self, ObjcSel, ObjcId binding) {
     const std::string name = nsstring_to_utf8(binding);
-    std::lock_guard<std::mutex> lk(g_kvo_mutex);
-    auto it = g_kvo_bindings.find(self);
-    if (it == g_kvo_bindings.end()) return;
-    it->second.erase(std::remove_if(it->second.begin(), it->second.end(),
-                                    [&](const KvoBinding& b) { return b.name == name; }),
-                     it->second.end());
+    KvoBinding removed;
+    {
+        std::lock_guard<std::mutex> lk(g_kvo_mutex);
+        auto it = g_kvo_bindings.find(self);
+        if (it == g_kvo_bindings.end()) return;
+        auto& items = it->second;
+        auto old = std::find_if(items.begin(), items.end(), [&](const auto& b) { return b.name == name; });
+        if (old == items.end()) return;
+        removed = *old;
+        items.erase(old);
+        if (items.empty()) g_kvo_bindings.erase(it);
+    }
+    darwin_apply_control_binding(self, name, nullptr, BindingState::Removed);
+    removed.release();
+}
+
+ObjcId nsobject_bindToObject(ObjcId self, ObjcSel, ObjcId binding, ObjcId source,
+                             ObjcId key_path, ObjcId options) {
+    const auto name = nsstring_to_utf8(binding);
+    if (name.empty()) return self;
+    auto option = [options](const char* key) -> ObjcId {
+        if (!is_nsdict_obj(options)) return nullptr;
+        auto key_obj = make_nsstring(key);
+        auto value = nsdict_objectForKey(options, nullptr, key_obj);
+        finn_objc_release(key_obj);
+        return value;
+    };
+    const auto transform_name = nsstring_to_utf8(option("NSValueTransformerName"));
+    const bool negate = transform_name == "NSNegateBoolean";
+    auto transformer = option("NSValueTransformer");
+    if (!transform_name.empty() && !negate) {
+        std::fprintf(stderr, "finn-darwin: unavailable value transformer %s\n", transform_name.c_str());
+        source = nullptr;
+    }
+    if (transformer && !finn_objc_respondsToSelector(transformer, finn_sel_registerName("transformedValue:"))) {
+        transformer = nullptr;
+        source = nullptr;
+    }
+    KvoBinding item{name, source, nsstring_to_utf8(key_path), negate,
+                    transformer, option("NSNoSelectionPlaceholder")};
+    item.retain();
+    finn_objc_retain(self);
+    nsobject_unregisterBinding(self, nullptr, binding);
+    {
+        std::lock_guard<std::mutex> lk(g_kvo_mutex);
+        item.retain();
+        g_kvo_bindings[self].push_back(item);
+    }
+    apply_binding(self, item);
+    item.release();
+    finn_objc_release(self);
+    return self;
 }
 
 void nsobject_addObserver(ObjcId self, ObjcSel, ObjcId observer, ObjcId key_path,
@@ -5172,6 +5235,63 @@ std::string user_defaults_file_path() {
     return home + "/.local/share/finn/macos/defaults/" + sanitize_bundle_slug(bundle) + ".conf";
 }
 
+void forget_bindings(ObjcId obj) {
+    std::vector<KvoBinding> removed;
+    {
+        std::lock_guard<std::mutex> lk(g_kvo_mutex);
+        const auto it = g_kvo_bindings.find(obj);
+        if (it == g_kvo_bindings.end()) return;
+        removed = std::move(it->second);
+        g_kvo_bindings.erase(it);
+    }
+    for (const auto& item : removed) item.release();
+}
+
+// Only a user edit writes back. Programmatic changes made while applying a
+// binding must not recursively turn into new edits.
+bool commit_control_binding(ObjcId obj, std::string_view name, ObjcId value) {
+    KvoBinding binding;
+    {
+        std::lock_guard<std::mutex> lock(g_kvo_mutex);
+        auto it = g_kvo_bindings.find(obj);
+        if (it == g_kvo_bindings.end()) return false;
+        for (const auto& item : it->second) {
+            if (item.name != name) continue;
+            binding = item;
+            binding.retain();
+            break;
+        }
+    }
+    struct Release {
+        const KvoBinding& item;
+        ~Release() { item.release(); }
+    } release{binding};
+    if (!binding.source || binding.key_path.empty()) return false;
+    auto key = binding.key_path;
+    auto source = binding.source;
+    if (key.starts_with("values.") &&
+        finn_objc_isKindOfClass(source, finn_objc_getClass("NSUserDefaultsController"))) {
+        source = nsuserdefaults_standard(nullptr, nullptr);
+        key.erase(0, 7);
+    }
+    if (binding.negate)
+        value = finn_objc_autorelease(make_nsnumber_bool(!objc_send_name<signed char>(value, "boolValue")));
+    if (binding.transformer) {
+        if (!finn_objc_respondsToSelector(binding.transformer, finn_sel_registerName("reverseTransformedValue:")))
+            return false;
+        value = objc_send_name<ObjcId>(binding.transformer, "reverseTransformedValue:", value);
+    }
+    if (source != g_user_defaults_obj) return kvc_set_value_for_key_path(source, key, value);
+    auto key_obj = make_nsstring(key);
+    nsuserdefaults_setObjectForKey(source, nullptr, value, key_obj);
+    finn_objc_release(key_obj);
+    if (!nsuserdefaults_synchronize(source, nullptr)) {
+        std::fprintf(stderr, "finn-darwin: could not save user preferences\n");
+        return false;
+    }
+    return true;
+}
+
 void reload_user_defaults() {
     g_loaded_defaults_path.clear();
     ensure_defaults_loaded();
@@ -5270,6 +5390,7 @@ void init_foundation(const std::string& bundle_path) {
     finn_class_addMethod(g_cls_nsobject, finn_sel_registerName("setValue:forKeyPath:"), to_imp(&nsobject_setValueForKeyPath));
     finn_class_addMethod(g_cls_nsobject, finn_sel_registerName("bind:toObject:withKeyPath:options:"),
                          to_imp(&nsobject_bindToObject));
+    finn_class_addMethod(g_cls_nsobject, finn_sel_registerName("unbind:"), to_imp(&nsobject_unregisterBinding));
     finn_class_addMethod(g_cls_nsobject, finn_sel_registerName("unregisterBinding:"),
                          to_imp(&nsobject_unregisterBinding));
     finn_class_addMethod(g_cls_nsobject, finn_sel_registerName("addObserver:forKeyPath:options:context:"),

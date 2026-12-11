@@ -128,6 +128,10 @@ Login and logout need the VM and a real PAM stack:
   again. Drag the window and verify that the popup follows it. Choose
   Quit Itsycal. Check that the status and popup files disappear and
   the compositor process stays up.
+- In Settings, change the hourly checkbox and window position in the
+  isolated home. Quit and relaunch, verify both values, then restore
+  them. Confirm that the automatic update checkbox stays disabled when
+  its updater is missing. This checks preference storage only.
 - Choose Go to Date, change the year to 2028, enter February 29 and
   press Return. Verify the selected date and reopen the field. Try Escape
   and a click outside, then confirm a change with the arrow button.

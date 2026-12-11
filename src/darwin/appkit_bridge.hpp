@@ -8,6 +8,7 @@
 #define FINN_DARWIN_APPKIT_BRIDGE_HPP
 
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -17,6 +18,8 @@ namespace finn::darwin {
 bool appkit_qt_backend_available();
 void darwin_fill_rect(double x, double y, double width, double height, unsigned operation);
 struct ObjcObject;
+enum class BindingState { Active, Unavailable, Removed };
+bool darwin_apply_control_binding(ObjcObject* obj, std::string_view name, ObjcObject* value, BindingState state);
 void darwin_draw_text(const std::string& text, double x, double y, double width, double height,
                       ObjcObject* font, ObjcObject* color, ObjcObject* paragraph);
 bool darwin_measure_text(const std::string& text, ObjcObject* font, double& width, double& height);

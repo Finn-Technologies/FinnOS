@@ -1470,6 +1470,64 @@ bool test_objc_foundation_cg_swift_and_appkit() {
     objc_send_name<void>(ud, "removeObjectForKey:", nsstring_from_utf8("theme"));
     CHECK(objc_send_name<ObjcId>(ud, "stringForKey:", nsstring_from_utf8("theme")) == nullptr);
 
+    {
+        if (!finn_objc_getClass("NSUserDefaultsController")) register_carbon_classes();
+        auto cls = [](const char* name) { return reinterpret_cast<ObjcId>(finn_objc_getClass(name)); };
+        auto controller = objc_send_name<ObjcId>(cls("NSUserDefaultsController"), "sharedUserDefaultsController");
+        CHECK(controller && objc_send_name<ObjcId>(controller, "values") == ud);
+        auto box = objc_send_name<ObjcId>(cls("NSButton"), "checkboxWithTitle:target:action:",
+                                          nsstring_from_utf8("Hide"), ObjcId{}, ObjcSel{});
+        auto flag = nsstring_from_utf8("enabled");
+        auto property = nsstring_from_utf8("value");
+        auto path = nsstring_from_utf8("values.enabled");
+        auto inverse = objc_send_name<ObjcId>(cls("NSDictionary"), "dictionaryWithObject:forKey:",
+            nsstring_from_utf8("NSNegateBoolean"), nsstring_from_utf8("NSValueTransformerName"));
+        auto bind = [&](ObjcId key, ObjcId model, ObjcId options = nullptr) {
+            objc_send_name<void>(box, "bind:toObject:withKeyPath:options:", key, model, path, options);
+        };
+        auto enabled = [&] { return objc_send_name<signed char>(box, "isEnabled"); };
+        auto checked = [&] { return objc_send_name<std::intptr_t>(box, "state"); };
+        bind(property, controller);
+        CHECK(checked() == 1);
+        bind(property, controller, inverse);
+        CHECK(checked() == 0);
+        objc_send_name<void>(box, "performClick:", ObjcId{});
+        CHECK(checked() == 1);
+        reload_user_defaults();
+        CHECK(!objc_send_name<signed char>(ud, "boolForKey:", flag));
+        objc_send_name<void>(ud, "setBool:forKey:", static_cast<signed char>(1), flag);
+        CHECK(checked() == 0);
+        auto second = nsstring_from_utf8("enabled2");
+        bind(flag, controller);
+        bind(second, controller, inverse);
+        CHECK(!enabled());
+        objc_send_name<void>(box, "performClick:", ObjcId{});
+        CHECK(checked() == 0 && objc_send_name<signed char>(ud, "boolForKey:", flag));
+        objc_send_name<void>(box, "unbind:", second);
+        CHECK(enabled());
+        bind(property, nullptr);
+        CHECK(!enabled());
+        objc_send_name<void>(box, "unbind:", property);
+        CHECK(enabled());
+        objc_send_name<void>(ud, "setBool:forKey:", static_cast<signed char>(0), flag);
+        CHECK(!enabled() && checked() == 0);
+        objc_send_name<void>(box, "unbind:", flag);
+        CHECK(enabled());
+
+        auto menu = objc_send_name<ObjcId>(cls("NSPopUpButton"), "new");
+        objc_send_name<void>(menu, "addItemWithTitle:", nsstring_from_utf8("First"));
+        objc_send_name<void>(menu, "addItemWithTitle:", nsstring_from_utf8("Other"));
+        auto other = objc_send_name<ObjcId>(menu, "itemAtIndex:", std::intptr_t{1});
+        CHECK(other);
+        objc_send_name<void>(other, "setTag:", std::intptr_t{42});
+        objc_send_name<void>(menu, "bind:toObject:withKeyPath:options:", nsstring_from_utf8("selectedTag"),
+                             controller, nsstring_from_utf8("values.count"), ObjcId{});
+        CHECK(objc_send_name<ObjcId>(menu, "selectedItem") == other);
+        // A panel can release its controls without individually unbinding them.
+        finn_objc_release(menu);
+        objc_send_name<void>(ud, "setInteger:forKey:", std::intptr_t{0}, nsstring_from_utf8("count"));
+    }
+
     // NSMutableData + writeToFile / dataWithContentsOfFile
     ObjcClass* mdata_cls = finn_objc_getClass("NSMutableData");
     ObjcId md = objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(mdata_cls), "dataWithCapacity:", std::size_t{16});

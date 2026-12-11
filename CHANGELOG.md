@@ -24,6 +24,8 @@ and the changes to it are worth reading.
 
 - Wayland drop-downs and submenus follow their window's scale and
   open beside their controls at fractional display settings.
+- Supported macOS settings panels save checkbox, text and menu edits
+  and reflect changes made by the app.
 - Resetting an app preference restores its registered default. Bound
   macOS properties receive numeric changes with the expected type.
 - macOS panels can measure their contents, display checkboxes and

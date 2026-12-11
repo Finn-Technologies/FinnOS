@@ -107,6 +107,12 @@ these framework surfaces are real:
   is removed. `NSUserDefaultsController.values` exposes the same store.
   Changes notify observers and bound properties. Guest setter encodings
   determine when to unbox a Boolean, integer or floating-point value.
+  Checkboxes, text fields and popup buttons can read bound values and
+  write user edits back to preferences. The bridge understands negative
+  Boolean bindings, explicit transformers, a no-selection placeholder
+  and two independent enable conditions. A missing binding source
+  disables the control. Preference storage alone does not supply the
+  guest's login items, update service, audio or window positioning.
 - **Framework metadata** comes from the framework containing the requested
   Mach-O class, including the framework's own Info.plist, bundle identifier
   and strings directory. `NSProcessInfo`, the Swift standard library
