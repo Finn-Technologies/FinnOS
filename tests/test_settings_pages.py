@@ -1,9 +1,8 @@
 """The general Settings surfaces, checked at the source level.
 
 This pass unifies the non-users Settings pages on one vocabulary:
-SettingsPageHeader, SettingsSection and SettingsRow. The Users page and every
-user-management feature stay exactly as they are on main, so these checks also
-protect that split.
+SettingsPageHeader, SettingsSection and SettingsRow. The Users page lives in
+AccountsPage.qml and is checked by tests/test_accounts_page.py.
 """
 
 import json
@@ -31,14 +30,10 @@ PAGE_IDS = [
     "wifiCol",
     "networkCol",
     "btCol",
-    "usersCol",
     "generalCol",
     "languageCol",
     "compatCol",
 ]
-
-# The Users page is deliberately not part of this pass.
-GENERAL_PAGES = [page for page in PAGE_IDS if page != "usersCol"]
 
 
 def read(path):
@@ -114,9 +109,9 @@ class PagesTest(unittest.TestCase):
     def test_every_general_page_has_a_settings_page_header(self):
         source = read(APP)
         headers = component_blocks(source, "SettingsPageHeader")
-        self.assertEqual(len(headers), len(GENERAL_PAGES),
+        self.assertEqual(len(headers), len(PAGE_IDS),
                          "SettingsApp draws %d page headers" % len(headers))
-        for page_id in GENERAL_PAGES:
+        for page_id in PAGE_IDS:
             self.assertIn("SettingsPageHeader {", page_text(source, page_id),
                           "the %s page has no page header" % page_id)
 
@@ -137,7 +132,7 @@ class PagesTest(unittest.TestCase):
         source = read(APP)
         self.assertGreaterEqual(source.count("SettingsSection {"), 20)
         self.assertGreaterEqual(source.count("SettingsRow {"), 30)
-        for page_id in GENERAL_PAGES:
+        for page_id in PAGE_IDS:
             if page_id == "aboutCol":
                 # About is the bento overview; its cards are the section.
                 continue
@@ -152,8 +147,7 @@ class PagesTest(unittest.TestCase):
                           "the %s page has no settings row" % page_id)
 
     def test_old_dense_row_vocabulary_is_gone_from_general_pages(self):
-        source = read(APP)
-        general = source.replace(page_text(source, "usersCol"), "")
+        general = read(APP)
         self.assertNotIn("borderWidth: 0.5", general)
         self.assertNotIn("radius: 6", general)
         self.assertNotIn("font.pixelSize: 13", general)
@@ -178,23 +172,6 @@ class PagesTest(unittest.TestCase):
         # Fixed-width trailing controls stay inside the 518 px row.
         for match in re.finditer(r"implicitWidth:\s*(\d+)", source):
             self.assertLessEqual(int(match.group(1)), 148)
-
-
-class UsersSplitTest(unittest.TestCase):
-    def test_users_page_stays_inline_and_unmanaged_by_this_pass(self):
-        source = read(APP)
-        users = page_text(source, "usersCol")
-        self.assertIn('id: usersCol', users)
-        self.assertIn("SettingsCtrl.createUser", users)
-        self.assertIn("SettingsCtrl.changeUserPassword", users)
-        self.assertIn("SettingsCtrl.deleteUser", users)
-        self.assertNotIn("AccountsPage {", source)
-        self.assertFalse((ROOT / "apps/settings/ui/AccountsPage.qml").exists())
-
-    def test_user_management_sources_are_not_in_the_settings_target(self):
-        cmake = read(CMAKE)
-        self.assertNotIn("AccountsPage.qml", cmake)
-        self.assertNotIn("system/accounts.cpp", cmake)
 
 
 class TranslationTest(unittest.TestCase):

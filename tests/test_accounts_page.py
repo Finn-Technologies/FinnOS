@@ -768,8 +768,8 @@ class AccountsPageTest(unittest.TestCase):
 
     def test_window_chrome_does_not_repeat_the_users_title(self):
         source = (ROOT / "apps/settings/ui/SettingsApp.qml").read_text()
-        self.assertIn('pageTitle: activeNavId === "users" ? ""', source,
-                      "the window chrome repeats the Users page header")
+        self.assertIn('pageTitle: ""', source,
+                      "the window chrome repeats the page header")
 
     def test_opening_a_detail_panel_asks_the_page_to_reveal_it(self):
         page = (ROOT / "apps/settings/ui/AccountsPage.qml").read_text()
