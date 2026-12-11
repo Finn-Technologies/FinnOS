@@ -27,8 +27,9 @@ these framework surfaces are real:
     `isEqualToAttributedString:`, `addAttribute:value:range:`,
     `addAttributes:range:`, `setAttributes:range:`, `removeAttribute:range:`,
     `replaceCharactersInRange:withString:`, `deleteCharactersInRange:` and
-    `appendAttributedString:`. Attribute dictionaries are stored per UTF-8 byte
-    and effective ranges are computed by comparing adjacent runs.
+    `appendAttributedString:`. Attribute dictionaries are stored per UTF-16
+    code unit. String lengths, search results, substrings and attributed
+    edits use those same offsets. Effective ranges follow adjacent runs.
   - `NSDateFormatter`: `dateFormat` / `setDateFormat:`, `stringFromDate:` and
     `dateFromString:` using a documented `strftime`/`strptime` token subset
     (`yyyy`, `yy`, `MMMM`, `MMM`, `MM`, `dd`, `HH`, `hh`, `mm`, `ss`, `EEEE`,
@@ -136,7 +137,7 @@ The tests used pointer and keyboard input. No guest binaries are in the tree.
 
 | App | Observed result | Known limit |
 | --- | --- | --- |
-| [Count Characters](https://github.com/jpavley/Count-Characters/tree/00f3fcaa0a99e301dcc3207ec6108a6d704791fc) | Installed the bundle, launched the installed copy, counted `FinnOS` as 6 and handled empty input. Quit worked from the menu and Ctrl+Q. | The XIB contains an unused `countButton` outlet absent from the delegate. The button's `countIt:` action is connected. |
+| [Count Characters](https://github.com/jpavley/Count-Characters/tree/00f3fcaa0a99e301dcc3207ec6108a6d704791fc) | Installed the bundle, launched the installed copy, counted `FinnOS` as 6 and `İstanbul` as 8, and handled empty input. Quit worked from the menu and Ctrl+Q. | The XIB contains an unused `countButton` outlet absent from the delegate. The button's `countIt:` action is connected. |
 | [LetterCountChallenge](https://github.com/preble/Cocoa4eSolutions/tree/676242ad283d6466b5bbfac2c24578625d9e704a) | `awakeFromNib` cleared the output. Entering `Hello FinnOS` and clicking the button gave 12. | The unused `textField` outlet is absent. The input and output properties are connected. |
 | [Random](https://github.com/preble/Cocoa4eSolutions/tree/676242ad283d6466b5bbfac2c24578625d9e704a) | The controller's direct outlet displayed a date, then `Generator seeded`, then an integer matching the guest's log. | The date uses UTC. |
 
@@ -231,9 +232,9 @@ runs after the strong imports resolve.
 
 Other deliberate limits of the implemented subset:
 
-- Attributed-string ranges are UTF-8 byte offsets (matching this runtime's
-  `NSString.length`), not UTF-16 indices. Non-ASCII text therefore reports
-  different offsets from real Foundation.
+- The bridge stores text as UTF-8. A substring that splits a UTF-16
+  surrogate pair uses U+FFFD for the isolated half. A whole pair stays
+  intact and counts as two units in `NSString.length` and `CFStringGetLength`.
 - Date formatting is UTC/Gregorian only. Named time zones, locales and
   user-defined calendar identifiers are not applied; unsupported tokens pass
   through literally.

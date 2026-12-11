@@ -863,6 +863,16 @@ bool test_objc_foundation_cg_swift_and_appkit() {
 
     // nil receiver must safely return 0 through objc_msgsend.S
     CHECK(objc_send_name<std::intptr_t>(nullptr, "length") == 0);
+    ObjcId city = nsstring_from_utf8("İstanbul");
+    CHECK(objc_send_name<std::size_t>(city, "length") == 8);
+    ObjcId mixed = nsstring_from_utf8("İ🐈ş");
+    CHECK(objc_send_name<std::size_t>(mixed, "length") == 4);
+    const auto match = objc_send_name<DarwinRange>(mixed, "rangeOfString:", nsstring_from_utf8("🐈"));
+    CHECK(match.location == 1 && match.length == 2);
+    CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(mixed, "substringWithRange:", match)) == "🐈");
+    CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(mixed, "substringToIndex:", std::size_t{1})) == "İ");
+    CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(mixed, "substringFromIndex:", std::size_t{3})) == "ş");
+    CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(mixed, "substringWithRange:", DarwinRange{2, 1})) == "�");
 
     // Expanded NSString
     ObjcId s = nsstring_from_utf8("/Users/finn/docs/notes.txt");
@@ -1211,6 +1221,19 @@ bool test_ns_attributed_string() {
 
     objc_send_name<void>(m, "appendAttributedString:", a);
     CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(m, "string")) == "ZZbcdefHello");
+
+    ObjcId unicode = objc_send_name<ObjcId>(
+        objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(mcls), "alloc"),
+        "initWithString:", nsstring_from_utf8("İ🐈ş"));
+    CHECK(objc_send_name<std::size_t>(unicode, "length") == 4);
+    objc_send_name<void>(unicode, "setAttributes:range:", attrs, DarwinRange{1, 2});
+    objc_send_name<ObjcId>(unicode, "attributesAtIndex:effectiveRange:", std::size_t{2}, &effective);
+    CHECK(effective.location == 1 && effective.length == 2);
+    ObjcId cat = objc_send_name<ObjcId>(unicode, "attributedSubstringFromRange:", effective);
+    CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(cat, "string")) == "🐈");
+    objc_send_name<void>(unicode, "replaceCharactersInRange:withString:", effective, nsstring_from_utf8("ü"));
+    CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(unicode, "string")) == "İüş");
+    CHECK(objc_send_name<std::size_t>(unicode, "length") == 3);
 
     finn_objc_autoreleasePoolPop(pool);
     return true;

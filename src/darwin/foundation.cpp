@@ -93,9 +93,7 @@ struct NSDateObj {
     double since_1970;
 };
 
-// Each byte of the backing UTF-8 string carries its own (retained) attributes
-// dictionary. This makes range edits and effective ranges straightforward and
-// correct; the trade-off is O(length) attribute slots, which is fine for text.
+// Cocoa indexes attributes in UTF-16 units, even though text is stored as UTF-8.
 struct NSAttributedStringObj {
     ObjcObject base;
     std::string* text;
@@ -945,8 +943,39 @@ const char* nsstring_utf8String(ObjcId self, ObjcSel) {
     return s->value ? s->value->c_str() : "";
 }
 
+// Cocoa ranges count UTF-16 units. Each UTF-8 scalar contributes one
+// unit, or two for a supplementary character such as an emoji.
+static std::size_t utf16_length(std::string_view text) {
+    std::size_t length = 0;
+    for (unsigned char c : text) {
+        if ((c & 0xc0) != 0x80) length += c >= 0xf0 ? 2 : 1;
+    }
+    return length;
+}
+
+static std::string utf16_slice(std::string_view text, DarwinRange range) {
+    std::string result;
+    for (std::size_t pos = 0; pos < text.size() && range.length;) {
+        const auto start = pos++;
+        const unsigned char lead = text[start];
+        while (pos < text.size() && (text[pos] & 0xc0) == 0x80) ++pos;
+        const std::size_t units = lead >= 0xf0 ? 2 : 1;
+        if (range.location >= units) {
+            range.location -= units;
+            continue;
+        }
+        const auto take = std::min(range.length, units - range.location);
+        // UTF-8 cannot represent a lone half of a surrogate pair.
+        if (take != units) result += "\xef\xbf\xbd";
+        else result.append(text.substr(start, pos - start));
+        range.location = 0;
+        range.length -= take;
+    }
+    return result;
+}
+
 std::size_t nsstring_length(ObjcId self, ObjcSel) {
-    return nsstring_to_utf8(self).size();
+    return utf16_length(nsstring_to_utf8(self));
 }
 
 signed char nsstring_isEqualToString(ObjcId self, ObjcSel, ObjcId other) {
@@ -979,7 +1008,7 @@ DarwinRange nsstring_rangeOfString(ObjcId self, ObjcSel, ObjcId sub) {
     if (b.empty()) return {static_cast<std::size_t>(-1), 0};
     const std::size_t pos = a.find(b);
     if (pos == std::string::npos) return {static_cast<std::size_t>(-1), 0};
-    return {pos, b.size()};
+    return {utf16_length(std::string_view(a).substr(0, pos)), utf16_length(b)};
 }
 
 // Text rasterization has no backend in this runtime (drawing goes through
@@ -1205,20 +1234,15 @@ ObjcId nsstring_replacingOccurrences(ObjcId self, ObjcSel, ObjcId target_obj, Ob
 }
 
 ObjcId nsstring_substringFromIndex(ObjcId self, ObjcSel, std::size_t idx) {
-    const std::string s = nsstring_to_utf8(self);
-    if (idx >= s.size()) return make_nsstring("");
-    return make_nsstring(s.substr(idx));
+    return make_nsstring(utf16_slice(nsstring_to_utf8(self), {idx, std::string::npos}));
 }
 
 ObjcId nsstring_substringToIndex(ObjcId self, ObjcSel, std::size_t idx) {
-    const std::string s = nsstring_to_utf8(self);
-    return make_nsstring(s.substr(0, std::min(idx, s.size())));
+    return make_nsstring(utf16_slice(nsstring_to_utf8(self), {0, idx}));
 }
 
 ObjcId nsstring_substringWithRange(ObjcId self, ObjcSel, DarwinRange range) {
-    const std::string s = nsstring_to_utf8(self);
-    if (range.location >= s.size()) return make_nsstring("");
-    return make_nsstring(s.substr(range.location, range.length));
+    return make_nsstring(utf16_slice(nsstring_to_utf8(self), range));
 }
 
 ObjcId nsstring_lowercase(ObjcId self, ObjcSel) {
@@ -2072,8 +2096,6 @@ ObjcId nsdate_description(ObjcId self, ObjcSel) {
 }
 
 // --- NSAttributedString / NSMutableAttributedString ---
-// Ranges are UTF-8 byte offsets, matching NSString.length in this runtime.
-// The string is the source of truth; attribute slots follow its size exactly.
 static void attributed_dtor(ObjcId obj) {
     auto* a = reinterpret_cast<NSAttributedStringObj*>(obj);
     if (a->attributes) {
@@ -2094,11 +2116,11 @@ static ObjcId attributed_alloc(bool mut) {
     return reinterpret_cast<ObjcId>(a);
 }
 
-static DarwinRange attributed_clamp(const std::string& text, DarwinRange r) {
-    DarwinRange out{};
-    out.location = std::min(r.location, text.size());
-    out.length = std::min(r.length, text.size() - out.location);
-    return out;
+static DarwinRange attributed_clamp(const NSAttributedStringObj* a, DarwinRange r) {
+    const auto units = a->attributes->size();
+    r.location = std::min(r.location, units);
+    r.length = std::min(r.length, units - r.location);
+    return r;
 }
 
 static ObjcId attributed_init_with(ObjcId self, ObjcSel, ObjcId str, ObjcId attrs) {
@@ -2107,7 +2129,7 @@ static ObjcId attributed_init_with(ObjcId self, ObjcSel, ObjcId str, ObjcId attr
     if (!a->attributes) a->attributes = new std::vector<ObjcId>();
     *a->text = nsstring_to_utf8(str);
     for (ObjcId d : *a->attributes) finn_objc_release(d);
-    a->attributes->assign(a->text->size(), nullptr);
+    a->attributes->assign(utf16_length(*a->text), nullptr);
     if (attrs && is_nsdict_obj(attrs) && nsdict_count(attrs, nullptr) > 0) {
         for (ObjcId& slot : *a->attributes) slot = finn_objc_retain(attrs);
     }
@@ -2124,7 +2146,7 @@ static ObjcId attributed_string(ObjcId self, ObjcSel) {
 }
 
 // No text layout engine exists here; report a deterministic estimate
-// (7pt per UTF-8 byte at the default system font) clamped to the
+// (7pt per UTF-16 unit at the default system font) clamped to the
 // proposed size. Callers use this for sizing only.
 struct AttrPoint { double x, y; };
 struct AttrSize { double width, height; };
@@ -2132,7 +2154,7 @@ struct AttrRect { AttrPoint origin; AttrSize size; };
 static AttrRect attributed_bounding_rect_with_size(ObjcId self, ObjcSel, AttrSize proposed,
                                                    std::int64_t, ObjcId) {
     const auto* a = reinterpret_cast<const NSAttributedStringObj*>(self);
-    const double len = static_cast<double>(a->text ? a->text->size() : 0);
+    const double len = static_cast<double>(a->attributes ? a->attributes->size() : 0);
     double width = len * 7.0;
     if (proposed.width > 0) width = std::min(width, proposed.width);
     double height = 16.0;
@@ -2142,7 +2164,7 @@ static AttrRect attributed_bounding_rect_with_size(ObjcId self, ObjcSel, AttrSiz
 
 static std::size_t attributed_length(ObjcId self, ObjcSel) {
     const auto* a = reinterpret_cast<const NSAttributedStringObj*>(self);
-    return a->text ? a->text->size() : 0;
+    return a->attributes ? a->attributes->size() : 0;
 }
 
 static bool attr_value_equal(ObjcId a, ObjcId b) {
@@ -2177,7 +2199,7 @@ static bool attr_dict_equal(ObjcId a, ObjcId b) {
 static ObjcId attributed_attributes_at(ObjcId self, ObjcSel, std::size_t index,
                                         DarwinRange* effective) {
     auto* a = reinterpret_cast<NSAttributedStringObj*>(self);
-    const std::size_t n = a->text->size();
+    const std::size_t n = a->attributes->size();
     if (index >= n) {
         if (effective) *effective = {n, 0};
         return make_nsdict(false);
@@ -2193,10 +2215,10 @@ static ObjcId attributed_attributes_at(ObjcId self, ObjcSel, std::size_t index,
 
 static ObjcId attributed_substring(ObjcId self, ObjcSel, DarwinRange range) {
     auto* a = reinterpret_cast<NSAttributedStringObj*>(self);
-    const DarwinRange r = attributed_clamp(*a->text, range);
+    const DarwinRange r = attributed_clamp(a, range);
     ObjcId sub = attributed_alloc(self->isa == g_cls_nsmutableattributedstring);
     auto* s = reinterpret_cast<NSAttributedStringObj*>(sub);
-    *s->text = a->text->substr(r.location, r.length);
+    *s->text = utf16_slice(*a->text, r);
     s->attributes->assign(r.length, nullptr);
     for (std::size_t i = 0; i < r.length; ++i) {
         (*s->attributes)[i] = finn_objc_retain((*a->attributes)[r.location + i]);
@@ -2236,7 +2258,7 @@ static ObjcId attr_mutable_copy(ObjcId src) {
 }
 
 static void attributed_replace_slots(NSAttributedStringObj* a, DarwinRange r, ObjcId attrs) {
-    r = attributed_clamp(*a->text, r);
+    r = attributed_clamp(a, r);
     for (std::size_t i = r.location; i < r.location + r.length; ++i) {
         finn_objc_release((*a->attributes)[i]);
         (*a->attributes)[i] = attrs ? finn_objc_retain(attrs) : nullptr;
@@ -2255,7 +2277,7 @@ static void attributed_add_attribute(ObjcId self, ObjcSel, ObjcId key, ObjcId va
     auto* a = reinterpret_cast<NSAttributedStringObj*>(self);
     const std::string k = nsstring_to_utf8(key);
     if (k.empty()) return;
-    const DarwinRange r = attributed_clamp(*a->text, range);
+    const DarwinRange r = attributed_clamp(a, range);
     for (std::size_t i = r.location; i < r.location + r.length; ++i) {
         ObjcId cur = (*a->attributes)[i];
         ObjcId dict = attr_mutable_copy(cur);
@@ -2272,7 +2294,7 @@ static void attributed_add_attribute(ObjcId self, ObjcSel, ObjcId key, ObjcId va
 static void attributed_add_attributes(ObjcId self, ObjcSel, ObjcId attrs, DarwinRange range) {
     if (!attrs || !is_nsdict_obj(attrs)) return;
     auto* a = reinterpret_cast<NSAttributedStringObj*>(self);
-    const DarwinRange r = attributed_clamp(*a->text, range);
+    const DarwinRange r = attributed_clamp(a, range);
     ObjcId keys = nsdict_allKeys(attrs, nullptr);
     const std::size_t count = nsarray_count(keys, nullptr);
     for (std::size_t i = r.location; i < r.location + r.length; ++i) {
@@ -2295,13 +2317,17 @@ static void attributed_remove_attribute(ObjcId self, ObjcSel, ObjcId key, Darwin
 
 static void attributed_replace_characters(ObjcId self, ObjcSel, DarwinRange range, ObjcId str) {
     auto* a = reinterpret_cast<NSAttributedStringObj*>(self);
-    const DarwinRange r = attributed_clamp(*a->text, range);
+    const DarwinRange r = attributed_clamp(a, range);
     const std::string replacement = nsstring_to_utf8(str);
-    a->text->replace(r.location, r.length, replacement);
+    if (!r.length && replacement.empty()) return;
+    *a->text = utf16_slice(*a->text, {0, r.location}) + replacement +
+               utf16_slice(*a->text, {r.location + r.length, std::string::npos});
+    for (std::size_t i = r.location; i < r.location + r.length; ++i)
+        finn_objc_release((*a->attributes)[i]);
     a->attributes->erase(a->attributes->begin() + static_cast<std::ptrdiff_t>(r.location),
                          a->attributes->begin() + static_cast<std::ptrdiff_t>(r.location + r.length));
     a->attributes->insert(a->attributes->begin() + static_cast<std::ptrdiff_t>(r.location),
-                          replacement.size(), nullptr);
+                          utf16_length(replacement), nullptr);
 }
 
 static void attributed_delete_characters(ObjcId self, ObjcSel, DarwinRange range) {

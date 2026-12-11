@@ -29,6 +29,8 @@ and the changes to it are worth reading.
   menus for same-CPU Objective-C apps. Diagnosis reports missing or
   unsupported main interfaces. The shell keeps a guest's menu open during
   the focus change and returns focus on dismissal.
+- Cocoa apps now count and index text using UTF-16 units. For example,
+  `NSString.length` returns 8 for `İstanbul`.
 
 ## 0.0.3 (2026-12-11)
 
