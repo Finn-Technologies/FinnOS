@@ -10,6 +10,8 @@ and the changes to it are worth reading.
 - Settings, first-time setup and recovery show the result of each Wi-Fi connection. Recovery scans and connects asynchronously with the shared NetworkManager timeouts.
 - Files opens PDFs in Viewer with continuous scrolling, thumbnails, search and text copying.
   A registered browser still opens PDFs on systems where Viewer has been removed.
+- Settings → Users now hides system accounts, supports administrator/standard roles, disabling, bulk creation with generated passwords, and keeps home directories unless explicitly deleted.
+- Added the `finn-accounts` helper and shared account policy. Settings makes every account change through it, as root, with passwords on a pipe rather than an argument; see `docs/accounts.md`.
 - Runtime package updates, VM deployments and offline installations now install the touchpad, backlight and storage udev rules together.
 - Dock app icons keep the same `6 px` to the pill edge on all four sides. They sat `4 px` from the top and `8 px` from the bottom.
 - Rows in the Store's downloads panel stay in place while a download runs. The panel rebuilt every row on each progress update, which made the progress bar jump and the Cancel button flicker.
@@ -17,6 +19,8 @@ and the changes to it are worth reading.
 - **Install File** in Store, and the file pickers in Flourish, open a dialog. The app aborted instead, because its QML harness could not create widgets.
 - Touchpads added after startup can move the pointer, click and scroll. Tap and physical clicks send one button press each, and two-finger scrolling uses the distance reported for that gesture.
 - An app that crashes or is killed no longer takes the desktop down with it. `finn-comp` read the closed app's surface while moving keyboard focus and crashed, closing every other app.
+- Multiple local accounts can sign in and out on one machine through a native greeter and `finn-login-auth`; an expired password is changed before the session starts, and disabled or passwordless accounts cannot sign in. Only one account is signed in at a time, and Settings → Users now has **Log out**.
+- The lock screen shows and unlocks only the account that owns the running session. It listed every interactive account, offered `su` for the others, and let an empty password through the passwordless check; it still has no switch-user control — signing out from Settings returns to the greeter.
 
 ## 0.0.2 (2026-12-07)
 

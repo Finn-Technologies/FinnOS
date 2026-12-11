@@ -358,6 +358,8 @@ EOF
               "finn-update-check.timer:etc/systemd/system/finn-update-check.timer" \
               "finn-boot-health.service:etc/systemd/system/finn-boot-health.service" \
               "finn-growfs.service:etc/systemd/system/finn-growfs.service" \
+              "finn-login-auth.service:etc/systemd/system/finn-login-auth.service" \
+              "finn-greeter.service:etc/systemd/system/finn-greeter.service" \
               "finn-tmpfiles.conf:usr/lib/tmpfiles.d/finn.conf"; do
     local src="$HERE/${pair%%:*}" dst="$HERE/airootfs/${pair##*:}"
     [ -f "$src" ] || { problem "missing $src"; continue; }
@@ -372,6 +374,10 @@ EOF
   [ -f "$sysusers" ] || problem "missing live sysusers rule for group finn"
   grep -qE '^g[[:space:]]+finn([[:space:]]|$)' "$sysusers" 2>/dev/null ||
     problem "the live sysusers rule does not create group finn"
+  # The greeter unit runs as this account; without the rule it does not exist
+  # on the live medium and the unit fails at the first start.
+  grep -qE '^g[[:space:]]+greeter([[:space:]]|$)' "$sysusers" 2>/dev/null ||
+    problem "the live sysusers rule does not create group greeter"
 
   say "checking that the staged profile is one mkarchiso accepts"
   # mkarchiso reads syslinux/ and efiboot/ from the profile directory, not

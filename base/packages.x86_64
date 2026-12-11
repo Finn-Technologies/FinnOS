@@ -14,10 +14,14 @@
 # no X server, no Wayland compositor, no GTK, no Qt, no desktop environment.
 # base/pacman.conf refuses them by name.
 
-# The init system and the shell the disc boots into.
+# The init system, and the shell the disc boots into.
+# pam is named rather than left transitive: finn-login-auth builds against its
+# headers and installs its stack in /etc/pam.d, so a missing pam is a broken
+# login screen, not a smaller image.
 base
 systemd
 systemd-sysvcompat
+pam
 sudo
 util-linux
 kbd

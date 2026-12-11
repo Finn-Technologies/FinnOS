@@ -16,6 +16,7 @@ qt_add_executable(finn-settings
     settings_controller.cpp
     ../../src/system/desktop_services.cpp
     ../../src/system/desktop_services.hpp
+    ../../src/system/accounts.cpp
     ../../src/system/display_modes.cpp
     ../../src/system/display_modes.hpp
     ../../src/system/guest_tools.cpp
@@ -28,6 +29,7 @@ qt_add_executable(finn-settings
 
 set_source_files_properties(ui/SettingsApp.qml PROPERTIES QT_RESOURCE_ALIAS SettingsApp.qml)
 set_source_files_properties(ui/UpdatePage.qml PROPERTIES QT_RESOURCE_ALIAS UpdatePage.qml)
+set_source_files_properties(ui/AccountsPage.qml PROPERTIES QT_RESOURCE_ALIAS AccountsPage.qml)
 qt_add_qml_module(finn-settings
     URI FinnSettings
     VERSION 1.0
@@ -35,6 +37,7 @@ qt_add_qml_module(finn-settings
     QML_FILES
         ui/SettingsApp.qml
         ui/UpdatePage.qml
+        ui/AccountsPage.qml
 )
 
 target_include_directories(finn-settings PRIVATE

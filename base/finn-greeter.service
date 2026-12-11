@@ -1,0 +1,38 @@
+[Unit]
+Description=FinnOS login greeter (finn-greeter)
+Documentation=man:finn-greeter(1)
+After=finn-comp.service finn-login-auth.service
+Wants=finn-comp.service finn-login-auth.service
+OnFailure=finn-failure.service
+
+[Service]
+Type=simple
+User=greeter
+Group=greeter
+SupplementaryGroups=finn
+# The greeter keeps no state: anything it caches lives here and dies with it.
+RuntimeDirectory=finn-greeter
+RuntimeDirectoryMode=0700
+Environment=HOME=/run/finn-greeter
+Environment=XDG_RUNTIME_DIR=/run/finn-greeter
+Environment=XDG_CACHE_HOME=/run/finn-greeter/cache
+Environment=XDG_CONFIG_HOME=/run/finn-greeter/config
+Environment=WAYLAND_DISPLAY=/run/finn/wayland-0
+Environment=QT_QPA_PLATFORM=wayland
+Environment=QT_QPA_PLATFORMTHEME=finn
+Environment=QT_STYLE_OVERRIDE=finn
+Environment=FINN_ICON_DIR=/usr/share/finn/icons
+# OOBE has not run, a live medium is booting, or someone is logged in: in all
+# three cases this unit must not paint over what is there.
+ExecCondition=/usr/local/libexec/finn-login-auth --may-start-greeter
+ExecStart=/usr/local/bin/finn-greeter
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=graphical.target
+Alias=display-manager.service

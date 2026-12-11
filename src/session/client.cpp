@@ -289,4 +289,8 @@ bool SessionClient::power_action(std::string_view action, std::string* error) {
     return request_line("POWER.ACTION " + std::string(action), nullptr, error);
 }
 
+bool SessionClient::logout(std::string* error) {
+    return request_line("LOGOUT", nullptr, error);
+}
+
 }  // namespace finn

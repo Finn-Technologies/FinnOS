@@ -46,7 +46,7 @@ tests/           host Python suite (tests/test_*.py) and C++20 ASan/UBSan unit t
 - **Window focus/minimize/close**: `finn-shell` writes a line to `/run/finn/state/window-cmd`; `finn-comp` reads and executes it on `WorkspaceModel`.
 - **Frosted glass & click-through**: `finn-shell` publishes active dock/popover rects to `/run/finn/state/blur-rects.tsv` and sets `QWindow::setMask()` so clicks outside UI pills pass through to apps; `CompositorBackdropItem` (`src/comp/backdrop_item.cpp`) blurs the lower scene and applies `finn::glass::render_liquid_glass()`.
 - **Screenshots**: `finn-capture` writes `/run/finn/state/capture-request`; `finn-comp` captures `output_window_->grabWindow()` to PNG and writes `<png>.done`.
-- **Session lock**: `finn-comp` (on idle) or `finn-shell` (Home Menu / `logind` `PrepareForSuspend`) triggers `LockScreenOverlay.qml`, which authenticates via `unix_chkpwd` / `passwd -S` / `su`.
+- **Session lock**: `finn-comp` (on idle) or `finn-shell` (Home Menu / `logind` `PrepareForSuspend`) triggers `LockScreenOverlay.qml`, which shows the account that owns the running session and verifies that account's password with `unix_chkpwd` over stdin. No other account is listed or authenticated and `su` is not used.
 
 ### 3. Live theme & token propagation
 1. Edit `ui/_tokens.fui` → run `python3 tools/tokens.py ui/_tokens.fui src/ui/generated_tokens.hpp` → verify with `make lint`.

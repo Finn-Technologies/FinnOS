@@ -1,0 +1,30 @@
+[Unit]
+Description=FinnOS login authentication and session switch (finn-login-auth)
+Documentation=man:finn-login-auth(1)
+After=finn-comp.service
+Wants=finn-comp.service
+OnFailure=finn-failure.service
+# The greeter is the only socket client; it must find the service already up.
+Before=finn-greeter.service
+
+[Service]
+Type=simple
+User=root
+ExecStart=/usr/local/libexec/finn-login-auth
+Restart=on-failure
+RestartSec=2
+# It writes the session drop-ins, so ProtectSystem= is not usable here.
+# ProtectHome is read-only: the account list carries an avatar colour read from
+# each home, and this service never writes one.
+ProtectHome=read-only
+PrivateTmp=yes
+ProtectClock=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictRealtime=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=graphical.target

@@ -1,6 +1,6 @@
 # Session protocol
 
-`finn-session` (`src/session/main.cpp`) is an unprivileged user daemon running as `finn`. It serves a line-oriented Unix domain socket (`AF_UNIX`, `SOCK_STREAM`, mode `0600`) with 2-second read/write timeouts (`SO_RCVTIMEO` / `SO_SNDTIMEO`).
+`finn-session` (`src/session/main.cpp`) is the per-login app broker. It runs as the signed-in account (the bootstrap `finn` before first-time setup), while the root `finn-login-auth` service owns the login socket and the session handoff. The broker serves a line-oriented Unix domain socket (`AF_UNIX`, `SOCK_STREAM`, mode `0600`) with 2-second read/write timeouts (`SO_RCVTIMEO` / `SO_SNDTIMEO`).
 
 ## Socket path resolution (`src/session/client.cpp`)
 
@@ -26,6 +26,7 @@ Each request is a single UTF-8 line terminated by `\n`. Reporting verbs never mu
 | `COMPAT.STATUS` | `OK arch=...\|wayland=...\|display=...\|xwayland=...\|wine=...\|flatpak=...\|finn_win=...\|prefix_ready=...\|prefix=...\|appimage=1\|appimage_fuse=...\|linux_sandbox=env-only\|linux_theme=finn\|android=...\|android_api=...\|launch_env=...\|wine_summary=...\|android_summary=...` | Single-line read-only compatibility probe |
 | `COMPAT.PROBE <path>` | `OK ...` or `ERR <reason>` | Read-only ELF architecture, interpreter (`PT_INTERP`), and missing shared library (`DT_NEEDED`) diagnostic |
 | `POWER.ACTION <reboot\|poweroff\|suspend>` | `OK ...` or `ERR <reason>` | Spawns `systemctl <action>` |
+| `LOGOUT` | `OK logging out` or `ERR <reason>` | Writes `/run/finn/state/logout-request` for `finn-login-auth`, then stops the broker; the login service ends the session and returns to the greeter |
 
 ## CLI modes
 

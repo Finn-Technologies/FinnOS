@@ -8,14 +8,14 @@ The processes, shared libraries, boot chain, compatibility layers, and honest cu
 | `finn-comp` (`src/comp/`) | Qt 6 `QWaylandQuickCompositor`: `xdg-shell`, `xdg-decoration`, `text-input-v3`, `wp_viewporter`, 8-layer `SceneLayer` stack, 4 virtual desktops (`WorkspaceModel`), `InputRouter`, CPU backdrop blur + Liquid Glass SDF (`CompositorBackdropItem`), `/run/finn/state/` IPC, systemd watchdog, zero app IDs | root |
 | `libfinnui` & `libfinnui_qml` (`FinnSDK`) | Qt 6 C++20 + QML UI framework (`SOVERSION 1`): generated tokens from `ui/_tokens.fui`, `FinnThemeBridge`, 120 Hz analytic spring physics (`spring.hpp`), `AdaptiveFormFactor` (`Desktop`/`Tablet`/`Mobile`/`TV`), `FinnSquircle`, HugeIcons `image://finn-icon/`, 29 C++ widgets, 19 AOT-compiled `FinnUI 1.0` QML controls | shared libraries |
 | `libfinnplatformtheme` & `libfinnstyle` | Custom Qt 6 `QPlatformTheme` and `QProxyStyle` injected via `QT_QPA_PLATFORMTHEME=finn` & `QT_STYLE_OVERRIDE=finn` | Qt 6 plugins |
-| `finn-session` (`src/session/`) | Unified `AppRegistry` across 7 sources, `SO_PEERCRED` line-oriented launch/uninstall/compat broker (`posix_spawnp`) | `finn` |
-| `finn-shell` (`src/shell/`) | Qt Quick System UI (`ShellCorona` + `DesktopShell.qml`): 4-pill dock, Home Menu, Spotlight search + inline math, Control Center, receding 3-card Notification stack, workspace Overview, multi-user Lock Screen, first-boot OOBE launch | `finn` |
-| `finn-wallpaper` (`apps/wallpaper/`) | Standalone WebP wallpaper surface (`background` layer; on Wayland under `finn-comp`, the compositor renders the wallpaper directly unless `FINN_WALLPAPER_STANDALONE=1`) | `finn` |
+| `finn-session` (`src/session/`) | Unified `AppRegistry` across 7 sources, `SO_PEERCRED` line-oriented launch/uninstall/compat broker (`posix_spawnp`) | signed-in account |
+| `finn-shell` (`src/shell/`) | Qt Quick System UI (`ShellCorona` + `DesktopShell.qml`): 4-pill dock, Home Menu, Spotlight search + inline math, Control Center, receding 3-card Notification stack, workspace Overview, current-user Lock Screen, first-boot OOBE launch | signed-in account (bootstrap `finn` before OOBE) |
+| `finn-wallpaper` (`apps/wallpaper/`) | Standalone WebP wallpaper surface (`background` layer; on Wayland under `finn-comp`, the compositor renders the wallpaper directly unless `FINN_WALLPAPER_STANDALONE=1`) | signed-in account (bootstrap `finn` before OOBE) |
 | `finn-update` (`src/ota/`) | A/B OTA client (`finn_ota`): pure-Python RFC 8032 Ed25519 manifest verification, resumable HTTP Range downloads, `zstd --patch-from` deltas, `systemd-boot` & `GRUB` slot switching, `finn-boot-health.service` | root (units) / `finn` (read-only status) |
-| `finn-darwin` (`src/darwin/`) | Clean-room 64-bit Mach-O/Universal loader, `objc_msgSend` asm, subset `libSystem`/Foundation/CoreGraphics/Swift/SwiftUI, `AppKit-on-Qt6` bridge, `.app`/`.pkg`/`.zip`/`.dmg` installer | `finn` |
-| `finn-ohos` (`src/ohos/`) | Clean-room OpenHarmony 6.1 LTS (API 23) `.hap`/`.hsp`/`.app` installer, host-ABI NAPI `.so` loader, subset Panda `modules.abc` VM, `ArkUI-on-Qt6` + static bytecode UI reconstruction | `finn` |
-| `finn-android` (`src/android/`) | Clean-room Android 17 (API 37) compatibility layer (no container/VM image): APK/split-APK installer with v1+v2 signature verification, binary AXML & `resources.arsc` parser, full Dalvik bytecode VM, native `java.*`/`android.*` framework layer, JNI bridge for host-ABI native libraries, pre-installed in-process microG provider, 14-widget Qt 6 AXML bridge | `finn` |
-| First-party apps (`apps/`) | 11 registry apps (`finn-settings`, `finn-files`, `finn-terminal`, `finn-notes`, `finn-store`, `finn-viewer`, `finn-monitor`, `finn-calculator`, `finn-archive`, `finn-capture`, optional `finn-flourish`) plus `finn-oobe` and `recovery-mode` | `finn` (or root for `recovery-mode` on live/recovery boot) |
+| `finn-darwin` (`src/darwin/`) | Clean-room 64-bit Mach-O/Universal loader, `objc_msgSend` asm, subset `libSystem`/Foundation/CoreGraphics/Swift/SwiftUI, `AppKit-on-Qt6` bridge, `.app`/`.pkg`/`.zip`/`.dmg` installer | signed-in account |
+| `finn-ohos` (`src/ohos/`) | Clean-room OpenHarmony 6.1 LTS (API 23) `.hap`/`.hsp`/`.app` installer, host-ABI NAPI `.so` loader, subset Panda `modules.abc` VM, `ArkUI-on-Qt6` + static bytecode UI reconstruction | signed-in account |
+| `finn-android` (`src/android/`) | Clean-room Android 17 (API 37) compatibility layer (no container/VM image): APK/split-APK installer with v1+v2 signature verification, binary AXML & `resources.arsc` parser, full Dalvik bytecode VM, native `java.*`/`android.*` framework layer, JNI bridge for host-ABI native libraries, pre-installed in-process microG provider, 14-widget Qt 6 AXML bridge | signed-in account |
+| First-party apps (`apps/`) | 11 registry apps (`finn-settings`, `finn-files`, `finn-terminal`, `finn-notes`, `finn-store`, `finn-viewer`, `finn-monitor`, `finn-calculator`, `finn-archive`, `finn-capture`, optional `finn-flourish`) plus `finn-oobe` and `recovery-mode` | signed-in account (or root for `recovery-mode` on live/recovery boot) |
 
 `finnd` — a bespoke privileged system daemon — is not written. FinnOS integrates directly with standard upstream Linux mechanisms (systemd `logind`, `NetworkManager`, `BlueZ`, `PipeWire`/`wpctl`, `UPower`, sysfs, and audited one-shot helpers like `finn-oobe-apply`) when present, and marks missing hardware or services honestly disabled when absent.
 
@@ -59,21 +59,34 @@ Setup uses the chosen language and region to suggest a layout, scrolls it into v
 
 ## The lock screen
 
-`LockScreenOverlay.qml` in `finn-shell` paints an opaque, cover-fitted lock wallpaper (falling back to the desktop wallpaper, then `/usr/share/finn/wallpaper/default.webp`), a real user list (`/var/lib/finn/primary_user` + `getpwent` UID 500..65533), and real authentication via `unix_chkpwd` (current user), `passwd -S` (`NP` passwordless check), or `su` over a POSIX PTY (other users), plus reboot/poweroff via `finn-session`.
+`LockScreenOverlay.qml` in `finn-shell` paints an opaque, cover-fitted lock wallpaper (falling back to the desktop wallpaper, then `/usr/share/finn/wallpaper/default.webp`), shows the account that owns the running session (resolved with `getpwuid(geteuid())`), and verifies that account's password with PAM's setuid `unix_chkpwd`; an empty field is refused before any check runs. No other account is listed or authenticated: the lock screen unlocks the current session only, and logging out through Settings → Users returns to the greeter. Reboot/poweroff go through `finn-session`.
 
 Triggers:
 - **Manual**: Home Menu / Lock action.
 - **Idle / Compositor request**: `finn-comp` writes `/run/finn/state/lock-request`; `finn-shell` watches `/run/finn/state/`, opens the overlay, and consumes the file.
 - **Suspend**: `finn-shell` listens for systemd-logind's `PrepareForSuspend` D-Bus signal and locks before sleep when `lock_on_sleep` is enabled.
 - **Unlock**: after a successful password check `finn-shell` writes `/run/finn/state/unlock`; `finn-comp` consumes it, clears its session-locked state, and restores keyboard focus to the previously focused app. Locks initiated from the shell UI (`/run/finn/state/session-lock`) are signalled back the same way. While locked, the compositor routes keyboard focus to the fullscreen lock overlay surface (identified generically as the mapped fullscreen window), never to apps behind the lock screen.
+- **Login and logout**: the session start plan begins with `finn-login-auth --clear-lock-state` and the session stop plan ends with it; either call removes `lock-request` and `session-lock` and writes `unlock` until `finn-comp` consumes it. The lock screen itself never switches users; logging out through Settings returns to the greeter.
+
+## Local accounts
+
+Settings → Users manages local Linux accounts through `/usr/local/libexec/finn-accounts`, never by editing `/etc/passwd` itself. `src/system/accounts.{hpp,cpp}` holds the single copy of the policy: the UID range (`1000`–`1999` for new local accounts, `2000`–`2999` reserved), the shell allowlist, the service-account filter, `/var/lib/finn/primary_user`, `wheel` as the admin group, password generation, and the argv builders for `useradd`, `usermod`, `chage` and `userdel`.
+
+The helper is the only path Settings uses to change an account. It needs root; when it runs through `sudo`, the invoking `SUDO_USER` must be an enabled administrator in the same account list, and an unreadable group file makes it refuse rather than guess. It refuses the current account, the primary account and the last enabled administrator for demote, disable and delete, and it refuses a delete while `/run/user/<uid>` exists unless `--force` is passed. Passwords are staged in a `0600` runtime file with a random name, unlinked as the helper reads it, and piped to `chpasswd`; they are never an argument or an environment variable. See [accounts.md](accounts.md).
+
+Accounts are administrable and switchable one at a time. `finn-login-auth` signs an account in, writes the marker and the `10-login-user.conf` drop-in, and restarts `finn-session`, `finn-shell` and `finn-wallpaper` as that account; Settings → Users → Log out ends it and starts the greeter again. A second account cannot be signed in while one is active — there is no fast switching and no concurrent session — and both login and logout clear the compositor's lock state through `--clear-lock-state`.
 
 ## Authority
 
-- **Display socket**: `/run/finn/wayland-0` (`0660 root:finn`). `finn-comp` runs as root so it can access DRM/KMS and input devices; user apps run as `finn` and connect using an absolute `WAYLAND_DISPLAY=/run/finn/wayland-0`.
+- **Display socket**: `/run/finn/wayland-0` (`0660 root:finn`). `finn-comp` runs as root so it can access DRM/KMS and input devices; apps run as the signed-in account and connect using an absolute `WAYLAND_DISPLAY=/run/finn/wayland-0`.
 - **State directory**: `/run/finn/state` (`0775 root:finn`) for lock, capture, window-control, and blur-rect IPC.
-- **Session socket**: `$XDG_RUNTIME_DIR/finn/session.sock` (`0600`, user `finn`), enforced via `SO_PEERCRED` (`uid == getuid() || uid == 0`), spawning apps with `posix_spawnp`.
+- **Session socket**: `$XDG_RUNTIME_DIR/finn/session.sock` (`0600`, inside the logged-in account's runtime directory), enforced via `SO_PEERCRED` (`uid == getuid() || uid == 0`), spawning apps with `posix_spawnp`.
+- **Login socket**: `/run/finn/login.sock` (`0660 root:greeter`), bound in-process by `finn-login-auth`; `SO_PEERCRED` allows root or the `greeter` primary/supplementary group (root is the console/VM client), and it carries `LIST`/`AUTH`/`CHPASS`/`POWER` only.
+- **Login marker**: `/run/finn/login-user` (two lines, `username` and `uid`, written only by `finn-login-auth`) and the `10-login-user.conf` drop-in it writes into `finn-session.service.d`; both are removed on logout, and the marker lives on tmpfs so a reboot returns to the greeter.
+- **Greeter account**: `greeter` (`-r`, group `greeter`, supplementary `finn`, home `/var/lib/finn-greeter`, `/usr/sbin/nologin`). It exists only to draw the login surface and reach the compositor socket.
 - **One-shot OOBE helper**: `tools/finn-oobe-apply` is invoked once by `finn-oobe` via a scoped `/etc/sudoers.d/finn-oobe` rule that retires itself upon writing `/var/lib/finn/oobe_complete`.
-- There is no TCP listener and no hidden second door.
+- **Account helper**: `/usr/local/libexec/finn-accounts` is the only account-mutating path (`root`, reached through the canonical `%wheel` sudo rule). It uses argv exec with no shell, checks `SUDO_USER` against the enabled admin list, and has no network listener.
+- There is no TCP listener. The Unix doors are the display socket (`/run/finn/wayland-0`), the per-user session socket, and the root-owned login socket; there is no hidden second door.
 
 ## Screen Zoom
 
@@ -110,6 +123,7 @@ FinnOS uses the user’s language preference, the system locale, and `LANG` in t
 
 ## What is not here yet
 
+- **Login boundaries (`finn-login-auth`, `finn-greeter`)**: one account signs in at a time. Fast user switching, a concurrent second session, a switch-user menu and a per-user compositor are not implemented; the lock screen unlocks the current session only, and logout returns to the greeter. Login and logout clear the compositor's lock state (`--clear-lock-state` on both plans), so neither boundary leaves a desktop that swallows clicks.
 - **Compositor gaps (`finn-comp`)**:
   - `startXwaylandIfEnabled()` creates a `QProcess` for `Xwayland -rootless -noreset` but does not yet call `start()` or write `/run/finn/xdisplay`.
   - `dual_kawase_blur.frag` is compiled when `Qt6ShaderTools` is present, but is not yet wired to a QML `ShaderEffect` — backdrop blur and Liquid Glass run on CPU.

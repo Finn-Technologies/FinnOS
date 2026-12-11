@@ -36,9 +36,11 @@ the live and installed initramfs carry the same theme assets.
 | `finn-comp` | Qt 6 `QWaylandQuickCompositor`: outputs, workspaces, 8-layer scene stack, CPU backdrop blur & Liquid Glass | root (`LIBSEAT_BACKEND=seatd`) |
 | `libfinnui` & `libfinnui_qml` (`FinnSDK`) | Qt 6 C++20 widget & `FinnUI 1.0` QML libraries, CSD windows, springs, tokens | shared libraries |
 | Qt 6 Finn plugins | `libfinnplatformtheme.so` + `libfinnstyle.so` for all Qt 6 apps | Qt 6 plugins |
-| `finn-shell` | Qt Quick System UI: dock, Home Menu, Spotlight, Control Center, notifications, Overview, Lock Screen | `finn` |
-| `finn-wallpaper` | standalone background wallpaper surface (when `FINN_WALLPAPER_STANDALONE=1`) | `finn` |
-| `finn-session` | unified 7-source `AppRegistry`, `SO_PEERCRED` launch/uninstall/compat broker | `finn` |
+| `finn-shell` | Qt Quick System UI: dock, Home Menu, Spotlight, Control Center, notifications, Overview, Lock Screen | logged-in account |
+| `finn-wallpaper` | standalone background wallpaper surface (when `FINN_WALLPAPER_STANDALONE=1`) | logged-in account |
+| `finn-session` | unified 7-source `AppRegistry`, `SO_PEERCRED` launch/uninstall/compat broker | logged-in account |
+| `finn-login-auth` | PAM, the login socket, the login marker and session drop-in, power verbs | `root` |
+| `finn-greeter` | the login and password-change screens | `greeter` |
 | `finn-update` | OTA A/B slot status, Ed25519 manifest check/download/apply, boot health commit | `root` (units) / `finn` (read-only status) |
 | `finnd` | audited root machine authority | root — not written yet |
 
@@ -49,18 +51,24 @@ If a module needs to know what an app is called, it is in the wrong process.
 
 | Socket | Owner | Mode | Serves |
 |---|---|---|---|
-| `$XDG_RUNTIME_DIR/finn/session.sock` | `finn-session` | `0600 finn` | app launch, uninstall, compat probe |
+| `$XDG_RUNTIME_DIR/finn/session.sock` | `finn-session` (logged-in account) | `0600`, inside that account's runtime dir | app launch, uninstall, compat probe |
+| `/run/finn/login.sock` | `finn-login-auth` | `0660 root:greeter` | login, forced password change, power verbs |
 | `/run/finn/control.sock` | `finnd` (reserved) | `0660 root:finn-authority` | machine authority, not written yet |
 
 The display socket is `/run/finn/wayland-0`, `0660 root:finn`, and compositor
 state IPC lives in `/run/finn/state` (`0775 root:finn`). Clients connect using
-the absolute `WAYLAND_DISPLAY=/run/finn/wayland-0`. There is no TCP listener and
-no hidden control daemon.
+the absolute `WAYLAND_DISPLAY=/run/finn/wayland-0`. The session socket is
+`0600` inside the logged-in account's own `$XDG_RUNTIME_DIR`; the login socket
+is `0660 root:greeter`. There is no TCP listener and no hidden control daemon.
 
 ## The app contract
 
 An app is a program whose window appears as an `xdg_toplevel`. The compositor
-treats all toplevels uniformly.
+treats all toplevels uniformly. An app runs as the account that signed in, not
+as a fixed `finn` identity: the session units and the broker take their user from
+the login marker, the broker's socket lives in that account's runtime directory,
+and the display socket stays `root:finn 0660` because the compositor keeps the
+seat.
 
 Catalogue metadata lives in `assets/apps.registry` (`/usr/share/finn/apps.registry`):
 
@@ -108,9 +116,9 @@ background -> background layer -> bottom layer -> app toplevels -> top layer -> 
 
 ## Sandbox
 
-Apps currently run as `finn` with the user's authority (`linux_sandbox=env-only`).
-Per-app transient systemd units or enforced namespace/seccomp sandboxing and
-privilege-separated `finnd` remain planned.
+Apps currently run as the signed-in account with that user's authority
+(`linux_sandbox=env-only`). Per-app transient systemd units or enforced
+namespace/seccomp sandboxing and privilege-separated `finnd` remain planned.
 
 ## Honesty
 

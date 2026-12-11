@@ -1,5 +1,14 @@
 # FinnOS OTA handoff — make updates actually install
 
+> **Historical document.** Written 2026-11-30 against HEAD `22b952b`, before the
+> Stage 1 account work. It records an OTA investigation and is not current
+> product documentation. In particular, Settings account edits now go through
+> `/usr/local/libexec/finn-accounts`, which writes the canonical
+> `/etc/sudoers.d/10-wheel` rule (`%wheel ALL=(ALL:ALL) ALL`) when an
+> administrator is created; the `createUser` / `changeUserPassword` /
+> `deleteUser` names below no longer exist. See `docs/accounts.md` and
+> `docs/security.md` for current behaviour.
+
 Written for another agent. Read this whole file before touching code.
 
 Goal: **a Dell OptiPlex installed with FinnOS must be able to update to a new
@@ -63,6 +72,10 @@ This silently breaks THREE things:
    would fail the same way even with a correct password.
 3. `apps/settings` user management (`createUser`, `changeUserPassword`,
    `deleteUser`) — all route through `sudo -n` / `sudo -S`.
+
+*(Historical: these now run through `/usr/local/libexec/finn-accounts` via
+`sudo`; creating an administrator writes the canonical `10-wheel` rule. See
+`docs/accounts.md`.)*
 
 ### The fix to make
 
@@ -271,6 +284,11 @@ Problems to fix:
    `createUser` puts them in `wheel` only. If `10-wheel` does not exist (it is
    only written by the OOBE helper when the *username is not* `finn`), that
    user cannot escalate. Verify and fix.
+
+   *(Historical: `finn-accounts` now writes `/etc/sudoers.d/10-wheel`
+   (`%wheel ALL=(ALL:ALL) ALL`, `0440`) when it creates or promotes an
+   administrator, and warns instead of rewriting a differing file. See
+   `docs/accounts.md`.)*
 3. **Empty passwords.** `passwd -d` is used in several paths (`finn-oobe-apply`,
    `Settings createUser`). A passwordless account cannot authenticate for
    `sudo` with a password, and `NOPASSWD` is not written for it. Decide what a

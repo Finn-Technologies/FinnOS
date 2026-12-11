@@ -11,10 +11,14 @@
 # the Arch Linux ARM repositories; the 32-bit GL/Vulkan stack does not, and
 # neither does Wine, so neither is named.
 
-# The init system and the shell the disc boots into.
+# The init system, and the shell the disc boots into.
+# pam is named rather than left transitive: finn-login-auth builds against its
+# headers and installs its stack in /etc/pam.d, so a missing pam is a broken
+# login screen, not a smaller image.
 base
 systemd
 systemd-sysvcompat
+pam
 sudo
 util-linux
 kbd

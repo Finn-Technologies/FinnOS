@@ -41,6 +41,8 @@
 | Page | Answers |
 |---|---|
 | [install.md](install.md) | Live ISO, offline Recovery Mode installer, `base/setup.sh`, packages, and systemd units |
+| [accounts.md](accounts.md) | Local accounts, roles, bulk creation, the `finn-accounts` helper, and current limits |
+| [login.md](login.md) | The greeter, `finn-login-auth`, session switching, logout, and what is not implemented |
 | [ota.md](ota.md) | A/B OTA architecture, Ed25519 signing, zstd deltas, boot backends, and `finn-update` CLI |
 | [ota-publishing.md](ota-publishing.md) | OTA key custody, `ota/publish`, GitHub Releases layout, and staged rollouts |
 | [repo.md](repo.md) | First-party `[finnos]` pacman repository signing, publishing, and upstream closure |

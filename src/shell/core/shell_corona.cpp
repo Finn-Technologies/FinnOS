@@ -5,6 +5,7 @@
 #include "compat/desktop_entry.hpp"
 #include "session/client.hpp"
 #include "shell/catalog_watch.hpp"
+#include "shell/core/unlock_command.hpp"
 #include "shell/oobe_capability_probe.hpp"
 #include "ui/finn/theme.hpp"
 
@@ -17,25 +18,15 @@
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QMetaObject>
-#include <QPointer>
 #include <QQuickWindow>
 #include <QRegion>
 #include <QStandardPaths>
 #include <algorithm>
 #include <cmath>
-#include <csignal>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
-#include <fcntl.h>
-#include <poll.h>
 #include <pwd.h>
-#include <sys/ioctl.h>
 #include <sys/stat.h>
-#include <sys/wait.h>
-#include <termios.h>
-#include <thread>
 #include <unistd.h>
 
 #ifdef FINN_HAVE_QT_DBUS
@@ -1271,73 +1262,35 @@ void ShellCorona::syncFromDesktopServices() {
 
 void ShellCorona::loadUsers() {
     user_accounts_.clear();
-    const struct passwd* cur = ::getpwuid(::getuid());
-    QString current_name = (cur && cur->pw_name)
-        ? QString::fromLocal8Bit(cur->pw_name)
-        : QStringLiteral("finn");
 
-    // If OOBE provisioned a primary user (and we are still running inside the
-    // bootstrap `finn` session before handoff), prefer the provisioned account
-    // so the Lock Screen authenticates against the real user and password.
-    QString preferred_user = current_name;
-    if (current_name == QLatin1String("finn")) {
-        QFile pf(QString::fromLatin1(finn::kPrimaryUserPath));
-        if (pf.open(QIODevice::ReadOnly)) {
-            const QString provisioned = QString::fromUtf8(pf.readAll()).trimmed();
-            if (!provisioned.isEmpty() && ::getpwnam(provisioned.toLocal8Bit().constData()) != nullptr) {
-                preferred_user = provisioned;
-            }
-        }
+    // The lock screen unlocks the account that owns the running session and
+    // no other. A list of every account would offer a switch the session
+    // cannot perform without a password for that account.
+    const struct passwd* self = ::getpwuid(::geteuid());
+    if (!self || !self->pw_name) {
+        selected_user_.clear();
+        selected_display_name_.clear();
+        emit userChanged();
+        return;
     }
 
-    auto append_user = [this](const struct passwd* pw) -> QVariantMap {
-        QString uname = QString::fromLocal8Bit(pw->pw_name);
-        QString gecos = pw->pw_gecos
-            ? QString::fromLocal8Bit(pw->pw_gecos).section(QLatin1Char(','), 0, 0).trimmed()
-            : QString();
-        if (gecos.isEmpty()) {
-            gecos = uname;
-            if (!gecos.isEmpty()) gecos[0] = gecos[0].toUpper();
-        }
-        QVariantMap u;
-        u.insert(QStringLiteral("username"), uname);
-        u.insert(QStringLiteral("displayName"), gecos);
-        u.insert(QStringLiteral("uid"), static_cast<int>(pw->pw_uid));
-        user_accounts_.append(u);
-        return u;
-    };
-
-    const struct passwd* chosen = ::getpwnam(preferred_user.toLocal8Bit().constData());
-    if (!chosen) chosen = cur;
-    QStringList seen_users;
-    if (chosen && chosen->pw_name) {
-        const QVariantMap m = append_user(chosen);
-        selected_user_ = m.value(QStringLiteral("username")).toString();
-        selected_display_name_ = m.value(QStringLiteral("displayName")).toString();
-        seen_users.append(selected_user_);
-    } else {
-        selected_user_ = QStringLiteral("finn");
-        selected_display_name_ = QStringLiteral("Finn");
+    const QString uname = QString::fromLocal8Bit(self->pw_name);
+    QString display_name = self->pw_gecos
+        ? QString::fromLocal8Bit(self->pw_gecos).section(QLatin1Char(','), 0, 0).trimmed()
+        : QString();
+    if (display_name.isEmpty()) {
+        display_name = uname;
+        if (!display_name.isEmpty()) display_name[0] = display_name[0].toUpper();
     }
 
-    // Also include all other interactive human accounts on the system so users
-    // created in Settings appear on the Lock Screen immediately.
-    ::setpwent();
-    while (const struct passwd* pw = ::getpwent()) {
-        if (!pw->pw_name || !pw->pw_shell) continue;
-        if (pw->pw_uid < 500 || pw->pw_uid >= 65534) continue;
-        const QString uname = QString::fromLocal8Bit(pw->pw_name);
-        if (seen_users.contains(uname)) continue;
-        if (uname == QLatin1String("finn") && selected_user_ != QLatin1String("finn")) continue;
-        const QString sh = QString::fromLocal8Bit(pw->pw_shell);
-        if (sh.isEmpty() || sh.endsWith(QLatin1String("/nologin")) ||
-            sh.endsWith(QLatin1String("/false")) || sh.endsWith(QLatin1String("/sync"))) {
-            continue;
-        }
-        append_user(pw);
-        seen_users.append(uname);
-    }
-    ::endpwent();
+    QVariantMap u;
+    u.insert(QStringLiteral("username"), uname);
+    u.insert(QStringLiteral("displayName"), display_name);
+    u.insert(QStringLiteral("uid"), static_cast<int>(self->pw_uid));
+    user_accounts_.append(u);
+
+    selected_user_ = uname;
+    selected_display_name_ = display_name;
     emit userChanged();
 }
 
@@ -2372,186 +2325,69 @@ void ShellCorona::lockNow() {
     }
 }
 
-void ShellCorona::selectUser(const QString& username) {
-    for (const QVariant& v : user_accounts_) {
-        const auto m = v.toMap();
-        if (m.value(QStringLiteral("username")).toString() == username) {
-            selected_user_ = username;
-            selected_display_name_ = m.value(QStringLiteral("displayName")).toString();
-            emit userChanged();
-            return;
-        }
-    }
-}
-
 void ShellCorona::attemptUnlock(const QString& password) {
     if (verifying_unlock_) return;
+
+    // An empty field is not a credential. Nothing is verified here that could
+    // succeed for a passwordless account, so say what is missing and stop.
+    if (password.isEmpty()) {
+        finishUnlockFailure(QCoreApplication::translate("FinnOS", "Enter your password"));
+        return;
+    }
+
+    // The lock screen belongs to the account that owns the running session,
+    // and that is the only account this check may name.
+    const struct passwd* self = ::getpwuid(::geteuid());
+    const QString session_user = (self && self->pw_name)
+        ? QString::fromLocal8Bit(self->pw_name)
+        : selected_user_;
+
+    // PAM's own setuid helper reads the password for the invoking user from
+    // stdin, so the shell needs no root authority and no other user's name.
+    const QString chkpwd_bin = QFileInfo(QStringLiteral("/usr/bin/unix_chkpwd")).isExecutable()
+        ? QStringLiteral("/usr/bin/unix_chkpwd")
+        : (QFileInfo(QStringLiteral("/sbin/unix_chkpwd")).isExecutable()
+            ? QStringLiteral("/sbin/unix_chkpwd")
+            : QString());
+    if (session_user.isEmpty() || chkpwd_bin.isEmpty()) {
+        finishUnlockFailure(QCoreApplication::translate("FinnOS", "Authentication service unavailable"));
+        return;
+    }
+
     verifying_unlock_ = true;
     unlock_error_.clear();
     emit lockStateChanged();
 
-    const struct passwd* cur = ::getpwuid(::getuid());
-    const QString current_name = (cur && cur->pw_name)
-        ? QString::fromLocal8Bit(cur->pw_name)
-        : QString();
+    const finn::shell::UnlockCommand command = finn::shell::unlock_command(
+        session_user.toStdString(), password.toStdString(), chkpwd_bin.toStdString());
 
-    // Primary path for the current user: Linux-PAM's setuid unix_chkpwd verifies
-    // both real passwords and empty passwords (nullok) over stdin with zero TTY needed.
-    const QString chkpwd_bin = QFileInfo(QStringLiteral("/usr/bin/unix_chkpwd")).isExecutable()
-        ? QStringLiteral("/usr/bin/unix_chkpwd")
-        : QStandardPaths::findExecutable(QStringLiteral("unix_chkpwd"));
-    if (!chkpwd_bin.isEmpty() && selected_user_ == current_name) {
-        auto* p = new QProcess(this);
-        auth_proc_ = p;
-        const bool empty_pw = password.isEmpty();
-        connect(p, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
-                [this, p, empty_pw](int code, QProcess::ExitStatus st) {
-                    p->deleteLater();
-                    if (auth_proc_ == p) auth_proc_ = nullptr;
-                    if (st == QProcess::NormalExit && code == 0) {
-                        finishUnlockSuccess();
-                    } else {
-                        finishUnlockFailure(empty_pw
-                            ? QStringLiteral("Enter your password")
-                            : QStringLiteral("Incorrect password"));
-                    }
-                });
-        p->start(chkpwd_bin, {selected_user_, QStringLiteral("nullok")});
-        QByteArray payload = password.toUtf8();
-        payload.append('\0');
-        p->write(payload);
-        p->closeWriteChannel();
-        return;
-    }
-
-    if (password.isEmpty()) {
-        startPasswordlessCheck(selected_user_);
-    } else {
-        startSuAuth(selected_user_, password);
-    }
-}
-
-void ShellCorona::startPasswordlessCheck(const QString& user) {
-    const QString passwd_bin = QStandardPaths::findExecutable(QStringLiteral("passwd"));
-    if (passwd_bin.isEmpty()) {
-        finishUnlockFailure(QStringLiteral("Password required"));
-        return;
-    }
     auto* p = new QProcess(this);
     auth_proc_ = p;
     connect(p, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
             [this, p](int code, QProcess::ExitStatus st) {
-                const QString out = QString::fromUtf8(p->readAllStandardOutput()).trimmed();
                 p->deleteLater();
                 if (auth_proc_ == p) auth_proc_ = nullptr;
-                const QStringList parts = out.split(QLatin1Char(' '), Qt::SkipEmptyParts);
-                if (st == QProcess::NormalExit && code == 0 && parts.size() >= 2 &&
-                    parts[1] == QLatin1String("NP")) {
+                if (st == QProcess::NormalExit && code == 0) {
                     finishUnlockSuccess();
                 } else {
-                    finishUnlockFailure(QStringLiteral("Enter your password"));
+                    finishUnlockFailure(QCoreApplication::translate("FinnOS", "Incorrect password"));
                 }
             });
-    p->start(passwd_bin, {QStringLiteral("-S"), user});
-}
-
-void ShellCorona::startSuAuth(const QString& user, const QString& password) {
-    const QString su_bin = QStandardPaths::findExecutable(QStringLiteral("su"));
-    if (su_bin.isEmpty()) {
-        finishUnlockFailure(QStringLiteral("Authentication service unavailable"));
-        return;
-    }
-    // util-linux `su` reads passwords from /dev/tty via PAM, never from a plain stdin pipe.
-    // Allocate a real POSIX PTY so authentication works for any user on the system.
-    const std::string su_path = su_bin.toStdString();
-    const std::string uname = user.toStdString();
-    const std::string pw = password.toStdString();
-    QPointer<ShellCorona> self(this);
-    std::thread([self, su_path, uname, pw]() {
-        bool ok = false;
-        int master_fd = ::posix_openpt(O_RDWR | O_NOCTTY);
-        if (master_fd >= 0 && ::grantpt(master_fd) == 0 && ::unlockpt(master_fd) == 0) {
-            char slave_name[128] = {};
-#ifdef __linux__
-            const bool got_slave = (::ptsname_r(master_fd, slave_name, sizeof(slave_name)) == 0);
-#else
-            const char* sn = ::ptsname(master_fd);
-            const bool got_slave = (sn != nullptr);
-            if (got_slave) std::strncpy(slave_name, sn, sizeof(slave_name) - 1);
-#endif
-            if (got_slave) {
-                const pid_t pid = ::fork();
-                if (pid == 0) {
-                    ::close(master_fd);
-                    ::setsid();
-                    const int slave_fd = ::open(slave_name, O_RDWR);
-                    if (slave_fd >= 0) {
-                        ::ioctl(slave_fd, TIOCSCTTY, 0);
-                        struct termios tio{};
-                        if (::tcgetattr(slave_fd, &tio) == 0) {
-                            tio.c_lflag &= ~static_cast<tcflag_t>(ECHO);
-                            ::tcsetattr(slave_fd, TCSANOW, &tio);
-                        }
-                        ::dup2(slave_fd, STDIN_FILENO);
-                        ::dup2(slave_fd, STDOUT_FILENO);
-                        ::dup2(slave_fd, STDERR_FILENO);
-                        if (slave_fd > 2) ::close(slave_fd);
-                    }
-                    ::setenv("LC_ALL", "C", 1);
-                    ::execl(su_path.c_str(), "su", uname.c_str(), "-c", "true", nullptr);
-                    ::_exit(127);
-                } else if (pid > 0) {
-                    // Wait briefly for PAM's Password prompt on the PTY before writing.
-                    struct pollfd pfd{};
-                    pfd.fd = master_fd;
-                    pfd.events = POLLIN;
-                    char buf[256];
-                    if (::poll(&pfd, 1, 600) > 0 && (pfd.revents & POLLIN)) {
-                        // The prompt is drained for its side effect only.
-                        const ssize_t drained = ::read(master_fd, buf, sizeof(buf));
-                        (void)drained;
-                    }
-                    // A short PTY write would truncate the password and fail
-                    // an unlock that should have succeeded, so the whole line
-                    // goes out, retrying what the kernel did not take.
-                    const std::string line = pw + "\n";
-                    const char* data = line.data();
-                    std::size_t left = line.size();
-                    while (left > 0) {
-                        const ssize_t n = ::write(master_fd, data, left);
-                        if (n <= 0) break;
-                        data += n;
-                        left -= static_cast<std::size_t>(n);
-                    }
-                    // Drain PTY until child exits (bounded to 4 seconds).
-                    int status = 0;
-                    for (int i = 0; i < 40; ++i) {
-                        if (::poll(&pfd, 1, 100) > 0 && (pfd.revents & POLLIN)) {
-                            if (::read(master_fd, buf, sizeof(buf)) <= 0) break;
-                        }
-                        const pid_t r = ::waitpid(pid, &status, WNOHANG);
-                        if (r == pid) {
-                            ok = WIFEXITED(status) && WEXITSTATUS(status) == 0;
-                            break;
-                        }
-                        if (r < 0) break;
-                    }
-                    if (::waitpid(pid, &status, WNOHANG) == 0) {
-                        ::kill(pid, SIGKILL);
-                        ::waitpid(pid, &status, 0);
-                    } else if (!ok) {
-                        ok = WIFEXITED(status) && WEXITSTATUS(status) == 0;
-                    }
-                }
-            }
-        }
-        if (master_fd >= 0) ::close(master_fd);
-        QMetaObject::invokeMethod(self, [self, ok]() {
-            if (!self) return;
-            if (ok) self->finishUnlockSuccess();
-            else self->finishUnlockFailure(QStringLiteral("Incorrect password"));
-        }, Qt::QueuedConnection);
-    }).detach();
+    // A missing or unexecutable helper never reaches finished, so it would
+    // otherwise leave verifying_unlock_ set and swallow every later attempt.
+    connect(p, &QProcess::errorOccurred, this,
+            [this, p](QProcess::ProcessError error) {
+                if (error != QProcess::FailedToStart) return;
+                p->deleteLater();
+                if (auth_proc_ == p) auth_proc_ = nullptr;
+                finishUnlockFailure(
+                    QCoreApplication::translate("FinnOS", "Authentication service unavailable"));
+            });
+    p->start(QString::fromStdString(command.argv[0]),
+             {QString::fromStdString(command.argv[1]),
+              QString::fromStdString(command.argv[2])});
+    p->write(QByteArray::fromStdString(command.payload));
+    p->closeWriteChannel();
 }
 
 void ShellCorona::finishUnlockSuccess() {

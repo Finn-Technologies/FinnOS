@@ -6,7 +6,7 @@ VM        ?= finn@10.211.55.6
 CMAKE_FLAGS ?= -DCMAKE_BUILD_TYPE=Release -DQT_NO_PRIVATE_MODULE_WARNING=ON
 
 .PHONY: all configure ui qtplugin compositor session boot darwin ohos android shell apps tools \
-        test test-unit bench check lint install install-udev-rules clean deploy help
+        login-auth test test-unit bench check lint install install-udev-rules clean deploy help
 
 all: session configure
 	cmake --build $(BUILD_DIR)
@@ -50,10 +50,15 @@ apps: configure
 		finn-wallpaper finn-files finn-settings finn-terminal \
 		finn-notes finn-store finn-viewer finn-monitor \
 		finn-calculator finn-archive finn-capture \
-		recovery-mode finn-oobe
+		finn-greeter recovery-mode finn-oobe
 
 tools: configure
-	cmake --build $(BUILD_DIR) --target finn-open finn-cursors finn-display
+	cmake --build $(BUILD_DIR) --target finn-open finn-cursors finn-display finn-accounts
+
+# A separate target: a host without libpam configures with the target absent,
+# and `make tools` must still succeed there.
+login-auth: configure
+	cmake --build $(BUILD_DIR) --target finn-login-auth
 
 # The host suite: the registry, the tokens and the base image wiring. It needs
 # no display and no device.

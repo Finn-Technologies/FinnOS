@@ -292,6 +292,9 @@ if [ "$REPAIR_ONLY" != 1 ]; then
     get /etc/systemd/system/finn-update-check.timer base/finn-update-check.timer
     get /etc/systemd/system/finn-boot-health.service base/finn-boot-health.service
     get /etc/systemd/system/finn-growfs.service base/finn-growfs.service
+    get /etc/systemd/system/finn-login-auth.service base/finn-login-auth.service
+    get /etc/systemd/system/finn-greeter.service base/finn-greeter.service
+    get /etc/pam.d/finn-login-auth base/airootfs/etc/pam.d/finn-login-auth
     get /usr/share/finn/ota/grub-ab.cfg ota/grub-ab.cfg
     # The OTA trust anchor. finn-update-check.service is disabled by its own
     # ConditionPathExists=/etc/finn/ota/pubkey.pem, so without this file the
@@ -330,6 +333,13 @@ if [ "$REPAIR_ONLY" != 1 ]; then
     for binpath in /usr/local/bin/* /usr/local/libexec/*; do
         [ -f "$binpath" ] && [ ! -L "$binpath" ] && chmod 755 "$binpath" 2>/dev/null || true
     done
+    # The greeter account, before anything enables a unit that runs as it. The
+    # live medium gets it from sysusers.d; an installed machine has no
+    # systemd-sysusers run over that file, so it is created here.
+    getent group greeter >/dev/null 2>&1 || groupadd -r greeter
+    id greeter >/dev/null 2>&1 ||
+        useradd -r -g greeter -G finn -d /var/lib/finn-greeter -s /usr/sbin/nologin greeter
+
     SHELL_STATE=missing
     if [ -x /usr/local/bin/finn-comp ] && [ -x /usr/local/bin/finn-session ] &&
        [ -x /usr/local/bin/finn-shell ] && [ -x /usr/local/bin/finn-wallpaper ]; then
@@ -369,6 +379,30 @@ if [ "$REPAIR_ONLY" != 1 ]; then
         mkdir -p /var/lib/systemd/linger
         touch /var/lib/systemd/linger/finn
         systemctl enable finn-comp finn-session finn-shell finn-wallpaper
+        # The two login units are enabled only when their own binary exists: a
+        # unit whose ExecStart is missing fails at every boot, so an unscoped
+        # enable would turn a working desktop into a failure screen. Until
+        # finn-greeter is built, this machine boots the provisioning session,
+        # which the session units' own ExecCondition still allows before OOBE.
+        login_units=""
+        if [ -x /usr/local/libexec/finn-login-auth ]; then
+            if systemctl enable finn-login-auth; then
+                login_units="finn-login-auth"
+            else
+                echo "WARN: could not enable finn-login-auth" >&2
+            fi
+        else
+            echo "WARN: finn-login-auth not enabled: /usr/local/libexec/finn-login-auth is missing" >&2
+        fi
+        if [ -x /usr/local/bin/finn-greeter ]; then
+            if systemctl enable finn-greeter; then
+                login_units="${login_units:+$login_units }finn-greeter"
+            else
+                echo "WARN: could not enable finn-greeter" >&2
+            fi
+        else
+            echo "WARN: finn-greeter not enabled: /usr/local/bin/finn-greeter is missing" >&2
+        fi
         if [ -x /usr/local/bin/recovery-mode ]; then
             systemctl enable finn-recovery.service 2>/dev/null || true
         fi
@@ -377,7 +411,8 @@ if [ "$REPAIR_ONLY" != 1 ]; then
             [ -x /usr/local/libexec/finn-growfs ] && systemctl enable finn-growfs.service 2>/dev/null || true
         fi
         systemctl set-default graphical.target
-        for unit in finn-comp finn-session finn-shell finn-wallpaper; do
+        for unit in finn-comp finn-session finn-shell finn-wallpaper \
+                    $login_units; do
             [ -e "/etc/systemd/system/graphical.target.wants/$unit.service" ] ||
                 { echo "error: $unit was not enabled for graphical.target" >&2; exit 1; }
         done

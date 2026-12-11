@@ -10,7 +10,14 @@ Runs `python3 -m unittest discover` in `tests/` (needs no display):
 - `test_ota.py` — RFC 8032 Ed25519 sign/verify, HTTP Range resume, `zstd` delta patching + fallback, staged rollout bucketing, and `systemd-boot`/`GRUB` A/B rollback simulation.
 - `test_recovery_installer.py` — 15 end-to-end offline installer scenarios (`vm/finn-install.sh`, `vm/finn-chroot.sh`, GPT/MBR, UEFI/BIOS, dual-boot resize, A/B slots, reinstall, bootloader repair).
 - `test_uefi_boot_harness.py` — live QEMU + EDK2 OVMF verification of `finn-bootx64.efi` GOP boot picker and systemd BLI EFI variables (skips or requires `qemu-system-x86_64` + OVMF).
+- `test_login_auth.py` — login units, greeter account on every install path, the PAM stack, the `base/setup.sh` gate, the socket mode assertion, and the Settings logout wiring.
+- `test_greeter_strings.py` — every greeter sentence is a catalogue key with a Turkish value, and the source only says strings the list names.
+- `test_greeter_wiring.py` — the greeter is a client of the login service, not a second authority, and it is not an app.
+- `test_accounts_page.py` — the Users page state machine, panel exclusivity, and logout confirmation (skips without PyQt6).
 - `test_icons.py`, `test_chroot_password.py`, `test_wine_prefix_path.py`, `test_downloadable_apps.py`, `test_release.py`, `test_x86_boot.py`.
+- `test_accounts.py` — `finn-accounts --dry-run` and fixture-based account policy (filter, UID allocation, guards, argv shape).
+- `test_accounts_page.py` — the Users QML page's batch/preview/result state machine with Qt's QML engine (skips when PyQt6 is unavailable).
+- `test_lock_screen.py` — a source-level regression check that the lock screen names only the current session user, has no user switcher, and has no cross-user authentication path. It does not execute a password check; `test_unlock_command` covers the argv/payload shape and the real PAM check is a VM/manual check.
 
 ## C++20 ASan/UBSan unit tests (`make test-unit`)
 
@@ -19,6 +26,8 @@ Built and executed under `-fsanitize=address,undefined` in `tests/unit/`:
 - `test_recovery` — `recovery_engine` (`lsblk`/parted parsing, SHA-512 verification, GPT/MBR & dual-boot planning)
 - `test_bootloader` — `bls_parser` & `boot_ui` (BLS Type #1/#2, boot-counting, UKI extraction)
 - `test_oobe` — 10-step `FullOobeFlow` state machine & capability gating
+- `test_accounts` — account filter/UID policy, last-enabled-admin/primary/current guards, username and full-name validation, password generation, and argv builders for `useradd`/`usermod`/`chage`/`userdel`, including the rollback delete decision
+- `test_unlock_command` — the lock-screen argv and NUL-terminated password payload (no display, no PAM helper)
 - `test_store` — curated catalog, Flathub/winget/Aurora provider parsing, store controller logic
 - `test_app_registry` & `test_session_client` — 7-source app discovery & socket protocol
 - `test_compat` & `test_windows_modules` — `.desktop`, Flatpak, AppImage, ELF probe, Wine prefix/MSI/PE/ICO/registry
@@ -26,6 +35,8 @@ Built and executed under `-fsanitize=address,undefined` in `tests/unit/`:
 - `test_ohos` — `.hap` ZIP reader, `module.json`, Panda `.abc` VM, ArkUI/NAPI
 - `test_android` — APK/AXML/`resources.arsc` parser, DEX verifier/disassembler, installer
 - `test_spring`, `test_animation`, `test_search`, `test_sys_files`, `test_shell_dock` (the pure taskbar docking rule), plus `test_tokens.py`
+- `test_accounts` — human-account filter and UID policy, shadow status (including passwordless), roles, guards, and argv builders
+- `test_login_session` — login marker/drop-ins, predicates, framing, the socket readers, the offer policy for LIST, and the limiter
 
 ## Lint & ISO checks
 
@@ -55,9 +66,26 @@ On a running Linux VM (`vm/deploy.sh`):
 - Open Settings → Mouse & Touchpad and change pointer speed, scroll speed and natural scrolling while moving the pointer and scrolling. Each change should apply immediately to a mouse, a pointing stick and a touchpad without restarting the session; touchscreens and tablets should stay unaffected.
 - Open two apps with editable fields. Close the focused app, focus the surviving window and type into it. The compositor should stay active and deliver the keystrokes to that window.
 
+Login and logout need the VM and a real PAM stack:
+
+- Boot and land on `finn-greeter`, not the desktop: no dock, no shell. `systemctl status finn-session finn-shell finn-wallpaper` reports a failed condition until someone signs in.
+- Five wrong passwords show the service's countdown; wait it out and sign in with the right one. A disabled account and a wrong password must answer the same way at `AUTH`.
+- `chage -d 0 <user>` produces the change screen, and the new password starts the session. With `FINN_LOGIN_AUTH_DEBUG_PROMPTS=1` set on `finn-login-auth`, the journal shows the prompt texts and which answer (old/new) was used.
+- A standard account signs in with its own `id`, `$HOME` and `loginctl show-user <name> -p State` = `State=active`; `loginctl list-users` may also name the lingered bootstrap `finn`, which is the provisioning account, not a second session.
+- Settings → Users → Log out returns to the greeter. `pgrep -u <name>` is empty, `/run/user/<uid>` is gone (except the lingered `finn`), `/run/finn/login-user` is gone, and the logout request leaves no pending lock state.
+- Lock the screen, then log out from Settings while locked: the greeter and the next session must be unlocked.
+- `systemctl kill -s KILL finn-greeter` at the login screen brings it back; a reboot shows the greeter and the login drop-in has been removed.
+- A stale `/run/finn/login-user` with no session behind it is reconciled on service restart, not answered `ERR session-active` forever.
+- A machine without `/var/lib/finn/oobe_complete` runs OOBE instead of the greeter; after OOBE the next boot shows the greeter.
+- Suspend wakes back to the greeter; restart reboots.
+
 ## Honest testing gaps
 
 - **Physical bare-metal DRM/KMS & `Qt6WaylandCompositor` runtime**: The rewritten Qt 6 compositor and QML shell have been verified via ASan/UBSan unit tests and Qt 6 offscreen rendering, with Linux VM testing ongoing; broad bare-metal GPU (Intel, AMD, NVIDIA) and multi-monitor hotplug matrices are untested. `test_display_modes` covers synthetic sysfs/EDID parsing and mode validation, not an actual KMS modeset or Qt's config hot-reload.
 - **Input hardware**: Real multi-touch touchscreens, Wacom/stylus tablets, and hardware suspend/resume cycles on bare metal are untested.
 - **Real-disk A/B power-cycle rollback**: Verified on Linux loopback images (`ota/verify-ab-linux.sh`) and host tests, not yet across physical power-loss cycles on bare metal.
 - **Third-party toolkit & guest coverage**: GTK3/GTK4/Electron/Steam/complex macOS/OpenHarmony/Android apps are only partially exercised; see the individual `docs/*-coverage.md` pages.
+- **Last-enabled-admin UI branch**: On the test VM the only enabled administrator is also the primary account, so the page refuses that row through the current/primary guard and the last-enabled-admin branch cannot be reached there. `tests/unit/test_accounts.cpp` covers the branch directly; a VM with a second non-primary admin would exercise it end to end.
+- **Mutating `finn-accounts` verbs**: `create`, `import`, `set-role`, `set-enabled`, `passwd`, `delete`, and rollback are covered by VM manual checks only, not by the automated suite. The host tests cover the pure policy, argv builders, and the QML state machine around them.
+- **Fast user switching**: not implemented, so it is not tested. The login path is one account at a time; a concurrent desktop or switch-user menu has no coverage because it does not exist.
+- **aarch64 VM login**: no aarch64 build or run was performed; the PAM prompt sequence and seat handoff are verified on `x86_64` only.
