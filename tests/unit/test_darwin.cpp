@@ -3779,6 +3779,18 @@ bool test_kvc_bindings_and_kvo() {
     objc_send_name<void>(src, "setValue:forKey:", decimal, nsstring_from_utf8("weight"));
     objc_send_name<void>(src, "setValue:forKey:", number, nsstring_from_utf8("flag"));
     CHECK(bound_count == 27 && bound_weight == 1.25 && bound_flag == 1);
+    CHECK(finn_class_addMethod(holder, finn_sel_registerName("copies"), test_to_imp(
+        +[](ObjcId, ObjcSel) { return bound_count; }), "q16@0:8"));
+    CHECK(finn_class_addMethod(holder, finn_sel_registerName("weight"), test_to_imp(
+        +[](ObjcId, ObjcSel) { return bound_weight; }), "d@:"));
+    CHECK(finn_class_addMethod(holder, finn_sel_registerName("isFlag"), test_to_imp(
+        +[](ObjcId, ObjcSel) { return bound_flag; }), "B16@0:8"));
+    auto property = [src](const char* key) {
+        return objc_send_name<ObjcId>(src, "valueForKey:", nsstring_from_utf8(key));
+    };
+    CHECK(objc_send_name<std::intptr_t>(property("copies"), "integerValue") == 27);
+    CHECK(objc_send_name<double>(property("weight"), "doubleValue") == 1.25);
+    CHECK(objc_send_name<signed char>(property("flag"), "boolValue") == 1);
     ObjcId dst = finn_objc_alloc_object(holder);
     ObjcId obs = finn_objc_alloc_object(holder);
 

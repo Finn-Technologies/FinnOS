@@ -105,8 +105,8 @@ these framework surfaces are real:
   data. Nested binary values remain unsupported. Registered defaults
   stay in memory, supply missing keys and reappear when a saved override
   is removed. `NSUserDefaultsController.values` exposes the same store.
-  Changes notify observers and bound properties. Guest setter encodings
-  determine when to unbox a Boolean, integer or floating-point value.
+  Changes notify observers and bound properties. Guest method encodings
+  determine when to box or unbox Boolean, integer and floating-point values.
   Checkboxes, text fields and popup buttons can read bound values and
   write user edits back to preferences. The bridge understands negative
   Boolean bindings, explicit transformers, a no-selection placeholder

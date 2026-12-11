@@ -688,7 +688,22 @@ ObjcId kvc_value_for_key(ObjcId obj, const std::string& key) {
          {std::string("get") + cap, key, std::string("is") + cap}) {
         const ObjcSel sel = finn_sel_registerName(getter.c_str());
         if (finn_objc_respondsToSelector(obj, sel)) {
-            return objc_send_name<ObjcId>(obj, sel);
+            auto integer = [](auto n) { return finn_objc_autorelease(make_nsnumber_int(n)); };
+            switch (finn_objc_property_type(obj, sel)) {
+            case 'B': case 'c':
+                return finn_objc_autorelease(make_nsnumber_bool(objc_send<signed char>(obj, sel) != 0));
+            case 'C': return integer(objc_send<unsigned char>(obj, sel));
+            case 's': return integer(objc_send<short>(obj, sel));
+            case 'S': return integer(objc_send<unsigned short>(obj, sel));
+            case 'i': case 'l': return integer(objc_send<int>(obj, sel));
+            case 'I': case 'L': return integer(objc_send<unsigned>(obj, sel));
+            case 'q': return integer(objc_send<std::intptr_t>(obj, sel));
+            case 'Q': return integer(objc_send<std::uintptr_t>(obj, sel));
+            case 'f': return finn_objc_autorelease(make_nsnumber_double(objc_send<float>(obj, sel)));
+            case 'd': return finn_objc_autorelease(make_nsnumber_double(objc_send<double>(obj, sel)));
+            case '@': case '#': case 0: return objc_send_name<ObjcId>(obj, sel);
+            default: return nullptr;
+            }
         }
     }
     // Direct protocol: valueForKey: itself would recurse; the remaining
@@ -722,7 +737,7 @@ bool kvc_set_value_for_key(ObjcId obj, const std::string& key, ObjcId value) {
         if (finn_objc_respondsToSelector(obj, sel)) {
             auto integer = [&] { return objc_send_name<std::intptr_t>(value, "integerValue"); };
             auto real = [&] { return objc_send_name<double>(value, "doubleValue"); };
-            switch (finn_objc_setter_type(obj, sel)) {
+            switch (finn_objc_property_type(obj, sel)) {
             case 'B': case 'c': objc_send<void>(obj, sel, objc_send_name<signed char>(value, "boolValue")); break;
             case 'C': objc_send<void>(obj, sel, static_cast<unsigned char>(integer())); break;
             case 's': objc_send<void>(obj, sel, static_cast<short>(integer())); break;

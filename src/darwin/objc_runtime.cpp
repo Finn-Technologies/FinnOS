@@ -1227,12 +1227,13 @@ std::string finn_class_framework_path(ObjcClass* cls) {
     return cls->framework_path;
 }
 
-// Cocoa bindings pass boxed values. For a single-argument setter, keep
-// the type after the implicit receiver and selector (e.g. v24@0:8q16).
-static char setter_arg_type(const char* types) {
+// Bindings box getters and unbox single-argument setters. The value
+// type leads a getter signature and follows self and _cmd in a setter.
+static char property_type(const char* types, bool getter) {
     if (!types) return 0;
     const auto addr = reinterpret_cast<std::uintptr_t>(types);
     if (!guest_pointer_is_mapped(addr) || !guest_pointer_is_mapped(addr + 31)) return 0;
+    if (getter) return types[0];
     std::string_view encoded(types, strnlen(types, 32));
     for (const char part : {'v', '@', ':'}) {
         if (encoded.empty() || encoded.front() != part) return 0;
@@ -1243,12 +1244,12 @@ static char setter_arg_type(const char* types) {
     return encoded.empty() ? 0 : encoded.front();
 }
 
-char finn_objc_setter_type(ObjcId obj, ObjcSel sel) {
+char finn_objc_property_type(ObjcId obj, ObjcSel sel) {
     if (!obj || !sel) return 0;
     std::lock_guard<std::mutex> lock(rt().methods_mu);
     for (auto* c = obj->isa; c; c = c->superclass) {
-        auto it = c->setter_types.find(sel);
-        if (it != c->setter_types.end()) return it->second;
+        auto it = c->property_types.find(sel);
+        if (it != c->property_types.end()) return it->second;
         if (c->methods.contains(sel)) break;
     }
     return 0;
@@ -1260,9 +1261,11 @@ bool finn_class_addMethod(ObjcClass* cls, ObjcSel sel, ObjcImp imp, const char* 
     std::lock_guard<std::mutex> lock(rt().methods_mu);
     cls->methods[interned] = imp;
     const std::string_view name(interned);
-    if (name.starts_with("set") && name.find(':') == name.size() - 1) {
-        if (auto type = setter_arg_type(types)) cls->setter_types[interned] = type;
-        else cls->setter_types.erase(interned);
+    const auto colon = name.find(':');
+    const bool getter = colon == std::string_view::npos;
+    if (getter || (name.starts_with("set") && colon == name.size() - 1)) {
+        if (auto type = property_type(types, getter)) cls->property_types[interned] = type;
+        else cls->property_types.erase(interned);
     }
     return true;
 }
