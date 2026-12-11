@@ -581,9 +581,12 @@ bool test_catalog_image() {
     auto archive = [&]() {
         Block bytes;
         tag(bytes, "BOMStore");
-        for (auto n : {1u, 11u, 32u, 100u, 132u, unsigned(names.size())}) append_be32(bytes, n);
+        const unsigned count = blocks.size();
+        const unsigned index_size = 4 + 8 * count;
+        for (auto n : {1u, count - 1, 32u, index_size, 32u + index_size, unsigned(names.size())})
+            append_be32(bytes, n);
         append_be32(bytes, blocks.size());
-        unsigned pos = 132 + names.size();
+        unsigned pos = 32 + index_size + names.size();
         for (const auto& b : blocks) {
             append_be32(bytes, pos);
             append_be32(bytes, b.size());
@@ -604,6 +607,51 @@ bool test_catalog_image() {
     item[200] = 1;
     blocks[5][7] = 5;
     CHECK(!catalog_image(archive(), "Arrow"));
+
+    // Appearance IDs are assigned by the catalog, including for dark mode.
+    using finn::darwin::catalog_color;
+    blocks.resize(16);
+    blocks[5][7] = 0;
+    blocks[1][8] = 3;
+    append_le32(blocks[1], 7);
+    append_le16(blocks[8], 0);
+    blocks[10] = blocks[8];
+    blocks[10][4] = 23;
+    names[3] = 4;
+    variable(12, "APPEARANCEKEYS");
+    tag(blocks[12], "tree");
+    append_be32(blocks[12], 1);
+    append_be32(blocks[12], 13);
+    append_be16(blocks[13], 1);
+    append_be16(blocks[13], 1);
+    blocks[13].resize(12);
+    append_be32(blocks[13], 15);
+    append_be32(blocks[13], 14);
+    tag(blocks[14], "NSAppearanceNameDarkAqua");
+    append_le16(blocks[15], 23);
+    for (unsigned index : {9u, 11u}) {
+        auto& color = blocks[index];
+        color.clear();
+        header(color, 0, 1009, 0, 48);
+        tag(color, "RLOC");
+        for (unsigned n : {1, 1, 4}) append_le32(color, n);
+        for (unsigned component : {index == 9 ? 0x3ff00000u : 0u, 0u, 0x3fe00000u, 0x3ff00000u}) {
+            append_le32(color, 0);
+            append_le32(color, component);
+        }
+    }
+    auto day = catalog_color(archive(), "Arrow", false);
+    auto night = catalog_color(archive(), "Arrow", true);
+    CHECK(day && day->red == 1 && day->blue == 0.5 && day->alpha == 1);
+    CHECK(night && night->red == 0 && night->blue == 0.5 && night->alpha == 1);
+    CHECK(!catalog_color(archive(), "Missing", false));
+    blocks[11][192] = 3;
+    CHECK(!catalog_color(archive(), "Arrow", true));
+    blocks[10][4] = 15;
+    auto fallback = catalog_color(archive(), "Arrow", true);
+    CHECK(fallback && fallback->red == 1);
+    blocks[10][4] = 0;
+    CHECK(!catalog_color(archive(), "Arrow", true));
     return true;
 }
 

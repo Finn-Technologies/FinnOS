@@ -227,9 +227,13 @@ directory, even when the app sees a virtual path under `/Applications`.
 The asset catalog reader uses the BOM key tables to match a named facet
 to an atlas rectangle. It supports single-block grayscale and alpha
 Deepmap2 images compressed with raw or v2 LZFSE blocks. Buttons use
-the image's point size, template tint and alternate state. Color atlases,
-vector assets, other compression methods and appearance variants remain
-outside this reader. Failed lookups return nil and log the image name.
+the image's point size, template tint and alternate state. Named sRGB
+colors use four components and the catalog's own appearance IDs. Apps
+can request light and dark variants, falling back to the system color
+when a variant is absent. Window chrome, labels and template images
+refresh on a FinnOS theme change. Color image atlases, vector assets
+and other compression methods remain outside this reader. Failed image
+lookups return nil and log the image name.
 
 ### Applications exercised on ARM64
 

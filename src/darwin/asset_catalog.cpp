@@ -2,6 +2,8 @@
 #include "darwin/lzfse.hpp"
 
 #include <algorithm>
+#include <bit>
+#include <cmath>
 #include <map>
 #include <set>
 #include <string>
@@ -101,6 +103,11 @@ Fields fields(Bytes b) {
     }
     return result;
 }
+Fields facet_fields(const Store& store, Bytes name) {
+    for (const auto& [key, value] : store.entries("FACETKEYS"))
+        if (name == key) return fields(value);
+    return {};
+}
 bool matches(Bytes format, Bytes key, const Fields& wanted) {
     const auto n = u32(format, 8);
     if (wanted.empty() || n > 64 || key.size() < 2 * n || format.size() < 12 + 4 * n) return false;
@@ -159,18 +166,58 @@ std::optional<CatalogImage> read_atlas(Bytes atlas, Bytes crop, bool is_template
 
 }  // namespace
 
+std::optional<CatalogColor> catalog_color(Bytes bytes, Bytes name, bool dark) {
+    if (name.empty() || name.size() > 1024 || bytes.size() > 64 * 1024 * 1024) return {};
+    const Store store(bytes);
+    const auto format = store.named("KEYFORMAT");
+    const auto n = u32(format, 8);
+    if (!format.starts_with("tmfk") || n > 64 || format.size() < 12 + 4 * n) return {};
+    const auto facet = facet_fields(store, name);
+    if (facet.empty()) return {};
+    unsigned system = 0, preferred = 0;
+    for (const auto& [key, value] : store.entries("APPEARANCEKEYS")) {
+        if (value.size() != 2) continue;
+        if (key == "NSAppearanceNameSystem") system = u16(value, 0);
+        if (key == (dark ? "NSAppearanceNameDarkAqua" : "NSAppearanceNameAqua"))
+            preferred = u16(value, 0);
+    }
+    // Appearance identifiers are catalog-local. A missing dark variant
+    // falls back to the system rendition, never a different named theme.
+    Bytes candidate;
+    int rank = 0;
+    bool ambiguous = false;
+    for (const auto& [key, data] : store.entries("RENDITIONS")) {
+        if (!data.starts_with("ISTC") || u16(data, 36) != 1009 || !matches(format, key, facet))
+            continue;
+        unsigned appearance = system;
+        for (unsigned i = 0; i < n; ++i)
+            if (u32(format, 12 + i * 4) == 7) appearance = u16(key, 2 * i);
+        const int priority = preferred && appearance == preferred ? 2 : appearance == system ? 1 : 0;
+        if (!priority || priority < rank) continue;
+        ambiguous = priority == rank;
+        rank = priority;
+        candidate = data;
+    }
+    if (candidate.empty() || ambiguous) return {};
+    auto color = slice(candidate, 184ull + u32(candidate, 168), u32(candidate, 180));
+    if (color.size() != 48 || !color.starts_with("RLOC") || u32(color, 4) != 1 ||
+        u32(color, 8) != 1 || u32(color, 12) != 4) return {};
+    double rgba[4];
+    for (unsigned i = 0; i < 4; ++i) {
+        const auto bits = u32(color, 16 + 8 * i) |
+                          (std::uint64_t(u32(color, 20 + 8 * i)) << 32);
+        rgba[i] = std::bit_cast<double>(bits);
+        if (!std::isfinite(rgba[i]) || rgba[i] < 0 || rgba[i] > 1) return {};
+    }
+    return CatalogColor{rgba[0], rgba[1], rgba[2], rgba[3]};
+}
+
 std::optional<CatalogImage> catalog_image(std::string_view bytes, std::string_view name) {
     if (name.empty() || name.size() > 1024 || bytes.size() > 64 * 1024 * 1024) return {};
     const Store store(bytes);
     const auto format = store.named("KEYFORMAT");
     if (!format.starts_with("tmfk")) return {};
-    Fields facet;
-    for (const auto& [key, value] : store.entries("FACETKEYS")) {
-        if (name == key) {
-            facet = fields(value);
-            break;
-        }
-    }
+    const auto facet = facet_fields(store, name);
     if (facet.empty()) return {};
     const auto images = store.entries("RENDITIONS");
     std::vector<Bytes> candidates;

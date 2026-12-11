@@ -304,6 +304,8 @@ struct NSAlertObj {
 struct NSColorObj {
     ObjcObject base;
     double r, g, b, a;
+    enum class Source { Fixed, Label, Accent, Window, Asset } source;
+    std::string* name;
 };
 
 struct NSFontObj {
@@ -581,13 +583,25 @@ void sync_qt_geometry(NSViewObj* view, int parent_height) {
     view->widget->setGeometry(x, y, w, h);
 }
 
+void refresh_view_theme(ObjcId root);
+
 class WindowCloseFilter : public QObject {
 public:
-    explicit WindowCloseFilter(NSWindowObj* win, QObject* parent = nullptr)
-        : QObject(parent), win_(win) {}
+    explicit WindowCloseFilter(NSWindowObj* win, QMainWindow* parent) : QObject(parent) {
+        compat_weak_store(&owner_, reinterpret_cast<ObjcId>(win));
+        connect(&finn::ui::FinnThemeManager::instance(), &finn::ui::FinnThemeManager::themeChanged,
+                this, [this, parent] {
+            if (!owner_) return;
+            parent->setStyleSheet(finn::compat::finn_guest_window_qss() + QStringLiteral("\n") +
+                                   finn::compat::finn_guest_chrome_qss());
+            refresh_view_theme(reinterpret_cast<NSWindowObj*>(owner_)->content_view);
+        });
+    }
+    ~WindowCloseFilter() override { compat_weak_store(&owner_, nullptr); }
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override {
+        auto* win_ = reinterpret_cast<NSWindowObj*>(owner_);
         if (event->type() == QEvent::Close && win_ && !win_->close_notified) {
             win_->visible = false;
             win_->close_notified = true;
@@ -601,7 +615,7 @@ protected:
     }
 
 private:
-    NSWindowObj* win_;
+    ObjcId owner_ = nullptr;
 };
 
 // A QMainWindow is kept as the NSWindow host because the AppKit bridge owns a
@@ -1880,6 +1894,9 @@ void nstextfield_setAlignment(ObjcId self, ObjcSel, std::int64_t value) {
 std::int64_t nstextfield_alignment(ObjcId self, ObjcSel) {
     return reinterpret_cast<NSViewObj*>(self)->alignment;
 }
+#ifdef FINN_DARWIN_QT6
+QColor resolved_color(const NSColorObj& color);
+#endif
 void nstextfield_setTextColor(ObjcId self, ObjcSel, ObjcId value) {
     if (value && !finn_objc_isKindOfClass(value, g_cls_nscolor)) return;
     auto* v = reinterpret_cast<NSViewObj*>(self);
@@ -1891,7 +1908,7 @@ void nstextfield_setTextColor(ObjcId self, ObjcSel, ObjcId value) {
     QPalette p = v->widget->palette();
     const auto role = v->widget->foregroundRole();
     if (auto* color = reinterpret_cast<NSColorObj*>(value))
-        p.setColor(role, QColor::fromRgbF(color->r, color->g, color->b, color->a));
+        p.setColor(role, resolved_color(*color));
     else p.setColor(role, QApplication::palette().color(role));
     v->widget->setPalette(p);
     // A parent style sheet overrides the palette on a QLabel.
@@ -2644,11 +2661,15 @@ signed char nsimage_isTemplate(ObjcId self, ObjcSel) {
 }
 ObjcId nscolor_rgba(ObjcId, ObjcSel, double, double, double, double);
 
+ObjcId dynamic_color(ObjcId value, NSColorObj::Source source) {
+    reinterpret_cast<NSColorObj*>(value)->source = source;
+    return value;
+}
 ObjcId nscolor_controlAccentColor(ObjcId self, ObjcSel sel) {
 #ifdef FINN_DARWIN_QT6
     const QColor accent = finn::ui::FinnThemeManager::instance().tokens().accent;
-    return nscolor_rgba(self, sel, accent.redF(), accent.greenF(), accent.blueF(),
-                        accent.alphaF());
+    return dynamic_color(nscolor_rgba(self, sel, accent.redF(), accent.greenF(), accent.blueF(),
+                                     accent.alphaF()), NSColorObj::Source::Accent);
 #else
     return nscolor_rgba(self, sel, 0.0, 102.0 / 255.0, 219.0 / 255.0, 1.0);
 #endif
@@ -2657,7 +2678,7 @@ void nscolor_set(ObjcId self, ObjcSel sel) {
 #ifdef FINN_DARWIN_QT6
     if (!current_painter) return;
     auto* c = reinterpret_cast<NSColorObj*>(self);
-    auto color = QColor::fromRgbF(c->r, c->g, c->b, c->a);
+    auto color = resolved_color(*c);
     const std::string_view method(finn_sel_getName(sel));
     if (method != "setStroke") current_painter->setBrush(color);
     if (method != "setFill") current_painter->setPen(color);
@@ -2668,7 +2689,8 @@ void nscolor_set(ObjcId self, ObjcSel sel) {
 ObjcId nscolor_windowBackground(ObjcId self, ObjcSel sel) {
 #ifdef FINN_DARWIN_QT6
     const QColor color = finn::ui::FinnThemeManager::instance().tokens().bone;
-    return nscolor_rgba(self, sel, color.redF(), color.greenF(), color.blueF(), color.alphaF());
+    return dynamic_color(nscolor_rgba(self, sel, color.redF(), color.greenF(), color.blueF(),
+                                     color.alphaF()), NSColorObj::Source::Window);
 #else
     (void)self; (void)sel;
     return nullptr;
@@ -2803,7 +2825,10 @@ ObjcId nswindow_init(ObjcId self, ObjcSel, DarwinRect rect, std::uintptr_t,
     w->window->resize(std::max(120, static_cast<int>(rect.size.width)),
                       std::max(80, static_cast<int>(rect.size.height)) + 40);
     w->window->installEventFilter(new WindowCloseFilter(w, w->window));
-    w->window->installEventFilter(new RoundedGuestFilter(w->window));
+    // FinnOS clips the Wayland surface to its own corner radius. A
+    // different QWidget mask leaves stale pixels after a palette change.
+    if (!QApplication::platformName().startsWith(QStringLiteral("wayland")))
+        w->window->installEventFilter(new RoundedGuestFilter(w->window));
     auto* cv = reinterpret_cast<NSViewObj*>(content);
     auto* chrome = new FinnGuestChrome(w->window);
     if (QMenuBar* native = w->window->menuBar()) native->hide();
@@ -3547,8 +3572,7 @@ void nswindow_setBackgroundColor(ObjcId self, ObjcSel, ObjcId color) {
     if (w->window && color) {
         if (auto* nscolor = reinterpret_cast<NSColorObj*>(color)) {
             QPalette palette = w->window->palette();
-            palette.setColor(QPalette::Window,
-                             QColor::fromRgbF(nscolor->r, nscolor->g, nscolor->b, nscolor->a));
+            palette.setColor(QPalette::Window, resolved_color(*nscolor));
             w->window->setPalette(palette);
         }
     }
@@ -3820,7 +3844,7 @@ void update_button_image(NSViewObj* v) {
             QColor tint = button->palette().buttonText().color();
             if (finn_objc_isKindOfClass(v->content_tint_color, g_cls_nscolor)) {
                 auto* c = reinterpret_cast<NSColorObj*>(v->content_tint_color);
-                tint = QColor::fromRgbF(c->r, c->g, c->b, c->a);
+                tint = resolved_color(*c);
             }
             QPainter paint(&pixels);
             paint.setCompositionMode(QPainter::CompositionMode_SourceIn);
@@ -4944,6 +4968,68 @@ ObjcId nsimage_initWithSize(ObjcId self, ObjcSel, DarwinSize sz) {
     return self;
 }
 
+// A guest may request a named color from every cell's drawRect:. Keep
+// just the active bundle's immutable catalog on the calling thread.
+std::string_view main_asset_catalog() {
+    static thread_local std::string loaded_root, bytes;
+    const auto root = main_bundle_path();
+    if (root.empty()) return {};
+    if (root == loaded_root) return bytes;
+    std::error_code ec;
+    const auto path = fs::path(root) / "Contents" / "Resources" / "Assets.car";
+    const auto length = fs::file_size(path, ec);
+    if (ec || !length || length > 64 * 1024 * 1024 || !fs::is_regular_file(path, ec)) return {};
+    std::ifstream input(path, std::ios::binary);
+    std::string data(length, '\0');
+    if (!input.read(data.data(), static_cast<std::streamsize>(length))) return {};
+    loaded_root = root;
+    bytes = std::move(data);
+    return bytes;
+}
+
+#ifdef FINN_DARWIN_QT6
+QColor resolved_color(const NSColorObj& color) {
+    auto& theme = finn::ui::FinnThemeManager::instance();
+    using Source = NSColorObj::Source;
+    switch (color.source) {
+        case Source::Label: {
+            const double v = theme.isDark() ? 1.0 : 0.0;
+            return QColor::fromRgbF(v, v, v, color.a);
+        }
+        case Source::Accent: return theme.tokens().accent;
+        case Source::Window: return theme.tokens().bone;
+        case Source::Asset:
+            if (auto c = catalog_color(main_asset_catalog(), *color.name, theme.isDark()))
+                return QColor::fromRgbF(c->red, c->green, c->blue, c->alpha);
+            break;
+        case Source::Fixed: break;
+    }
+    return QColor::fromRgbF(color.r, color.g, color.b, color.a);
+}
+void refresh_view_theme(ObjcId root) {
+    if (!root) return;
+    auto* view = reinterpret_cast<NSViewObj*>(root);
+    if (view->text_color) nstextfield_setTextColor(root, nullptr, view->text_color);
+    if (view->image || view->alternate_image) update_button_image(view);
+    if (view->widget) view->widget->update();
+    if (view->subviews)
+        for (auto child : *view->subviews) refresh_view_theme(child);
+}
+#endif
+
+ObjcId nscolor_named(ObjcId self, ObjcSel sel, ObjcId key) {
+    bool dark = false;
+#ifdef FINN_DARWIN_QT6
+    dark = finn::ui::FinnThemeManager::instance().isDark();
+#endif
+    const auto name = nsstring_to_utf8(key);
+    auto color = catalog_color(main_asset_catalog(), name, dark);
+    if (!color) return nullptr;
+    auto result = nscolor_rgba(self, sel, color->red, color->green, color->blue, color->alpha);
+    reinterpret_cast<NSColorObj*>(result)->name = new std::string(name);
+    return finn_objc_autorelease(dynamic_color(result, NSColorObj::Source::Asset));
+}
+
 ObjcId nsimage_imageNamed(ObjcId, ObjcSel, ObjcId name_obj) {
     const std::string name = nsstring_to_utf8(name_obj);
     if (name.empty()) return nullptr;
@@ -4964,24 +5050,16 @@ ObjcId nsimage_imageNamed(ObjcId, ObjcSel, ObjcId name_obj) {
                 return nsimage_initWithContentsOfFile(img, nullptr, nsstring_from_utf8(c.string()));
             }
         }
-        const auto catalog = res / "Assets.car";
-        const auto length = fs::file_size(catalog, ec);
-        if (!ec && length && length <= 64 * 1024 * 1024 && fs::is_regular_file(catalog, ec)) {
-            std::ifstream input(catalog, std::ios::binary);
-            std::string bytes(length, '\0');
-            if (input.read(bytes.data(), static_cast<std::streamsize>(length))) {
-                if (auto decoded = catalog_image(bytes, name)) {
-                    ObjcId obj = finn_objc_alloc_object(g_cls_nsimage, sizeof(NSImageObj));
-                    if (!obj) return nullptr;
-                    auto* img = reinterpret_cast<NSImageObj*>(obj);
-                    img->size = {decoded->width / decoded->scale, decoded->height / decoded->scale};
-                    img->valid = true;
-                    img->name = new std::string(name);
-                    img->is_template = decoded->is_template;
-                    img->bitmap = new CatalogImage(std::move(*decoded));
-                    return finn_objc_autorelease(obj);
-                }
-            }
+        if (auto decoded = catalog_image(main_asset_catalog(), name)) {
+            ObjcId obj = finn_objc_alloc_object(g_cls_nsimage, sizeof(NSImageObj));
+            if (!obj) return nullptr;
+            auto* img = reinterpret_cast<NSImageObj*>(obj);
+            img->size = {decoded->width / decoded->scale, decoded->height / decoded->scale};
+            img->valid = true;
+            img->name = new std::string(name);
+            img->is_template = decoded->is_template;
+            img->bitmap = new CatalogImage(std::move(*decoded));
+            return finn_objc_autorelease(obj);
         }
     }
     if (fs::is_regular_file(name, ec)) {
@@ -5271,7 +5349,7 @@ ObjcId nscolor_labelColor(ObjcId self, ObjcSel sel) {
     const double v = dark ? 1.0 : 0.0;
     const std::string_view name = sel ? finn_sel_getName(sel) : "";
     const double alpha = name == "secondaryLabelColor" ? 0.68 : name == "tertiaryLabelColor" ? 0.42 : 1.0;
-    return nscolor_rgba(self, sel, v, v, v, alpha);
+    return dynamic_color(nscolor_rgba(self, sel, v, v, v, alpha), NSColorObj::Source::Label);
 }
 
 ObjcId nscolor_colorWithName_dynamicProvider(ObjcId self, ObjcSel sel, ObjcId,
@@ -6308,6 +6386,10 @@ void init_appkit(int argc, char** argv) {
 
     // NSColor & NSFont
     g_cls_nscolor = finn_objc_allocateClassPair(nsobj, "NSColor", sizeof(NSColorObj));
+    g_cls_nscolor->cpp_destructor = [](ObjcId value) {
+        delete reinterpret_cast<NSColorObj*>(value)->name;
+    };
+    finn_class_addClassMethod(g_cls_nscolor, finn_sel_registerName("colorNamed:"), to_imp(&nscolor_named));
     finn_class_addClassMethod(g_cls_nscolor, finn_sel_registerName("colorWithRed:green:blue:alpha:"), to_imp(&nscolor_rgba));
     finn_class_addClassMethod(g_cls_nscolor, finn_sel_registerName("controlAccentColor"),
                               to_imp(&nscolor_controlAccentColor));
