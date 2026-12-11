@@ -65,6 +65,8 @@ and the changes to it are worth reading.
   Calendar days follow local changes in the UTC offset.
 - Custom Cocoa views draw lines, tangent arcs and filled or outlined
   shapes. Itsycal shows the current day and responds to date selection.
+- Intel Cocoa apps can read rectangles returned by Objective-C methods
+  and their superclass implementations.
 
 ## 0.0.3 (2026-12-11)
 

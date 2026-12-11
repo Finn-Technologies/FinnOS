@@ -13,7 +13,9 @@ it worked.
 ## What runs today
 
 The loader executes unmodified 64-bit Mach-O (thin or Universal) on a matching
-CPU. On top of `libSystem`, `libobjc` and the Objective-C message-send assembly,
+CPU. On x86-64 the Objective-C dispatcher handles the extra return buffer
+for large structures such as view frames, including calls to a superclass.
+On top of `libSystem`, `libobjc` and the Objective-C message-send assembly,
 these framework surfaces are real:
 
 - **Foundation / CoreFoundation**: strings, arrays, dictionaries, numbers,

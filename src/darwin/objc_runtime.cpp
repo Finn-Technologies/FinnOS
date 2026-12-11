@@ -1098,6 +1098,20 @@ ObjcImp finn_objc_lookup_super_imp(ObjcSuper* super_info, ObjcSel sel) {
     return reinterpret_cast<ObjcImp>(&shim_unimplemented_sel);
 }
 
+#if defined(__x86_64__)
+ObjcImp finn_objc_lookup_stret_imp(void* receiver, ObjcSel sel, int super) {
+    const auto imp = super ? finn_objc_lookup_super_imp(static_cast<ObjcSuper*>(receiver), sel)
+                           : finn_objc_lookup_imp(static_cast<ObjcId>(receiver), sel);
+    // The usual missing-method handler expects self in rdi. Tail-calling
+    // it here would treat the result buffer as a receiver.
+    if (imp == reinterpret_cast<ObjcImp>(&shim_unimplemented_sel)) {
+        std::fputs("finn-darwin: unimplemented structure-returning selector\n", stderr);
+        return nullptr;
+    }
+    return imp;
+}
+#endif
+
 }  // extern "C"
 
 void init_objc_runtime() {
@@ -1555,7 +1569,8 @@ void register_objc_symbols(std::unordered_map<std::string, void*>* table) {
     add("_objc_msgSendSuper2", &finn_objc_msgSendSuper2);
 #if defined(__x86_64__)
     add("_objc_msgSend_fpret", &finn_objc_msgSend_fpret);
-    add("_objc_msgSend_stret", &finn_objc_msgSend);
+    add("_objc_msgSend_stret", &finn_objc_msgSend_stret);
+    add("_objc_msgSendSuper2_stret", &finn_objc_msgSendSuper2_stret);
 #endif
     add("_objc_alloc", &shim_objc_alloc);
     add("_objc_alloc_init", &shim_objc_alloc_init);

@@ -10,6 +10,7 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <unordered_map>
 
 namespace finn::darwin {
@@ -70,6 +71,9 @@ void finn_objc_msgSend();
 void finn_objc_msgSendSuper2();
 #if defined(__x86_64__)
 void finn_objc_msgSend_fpret();
+void finn_objc_msgSend_stret();
+void finn_objc_msgSendSuper2_stret();
+ObjcImp finn_objc_lookup_stret_imp(void* receiver, ObjcSel sel, int super);
 #endif
 ObjcImp finn_objc_lookup_imp(ObjcId self, ObjcSel sel);
 ObjcImp finn_objc_lookup_super_imp(ObjcSuper* super_info, ObjcSel sel);
@@ -113,6 +117,16 @@ template <typename Ret, typename... Args>
 Ret objc_send(ObjcId self, ObjcSel sel, Args... args) {
     using Fn = Ret (*)(ObjcId, ObjcSel, Args...);
     auto fn = reinterpret_cast<Fn>(&finn_objc_msgSend);
+#if defined(__x86_64__)
+    // The bridge uses plain aggregates for Cocoa rectangles and edge
+    // insets. Two eightbytes still fit in registers (points and sizes).
+    if constexpr (std::is_class_v<Ret> || std::is_union_v<Ret>) {
+        if constexpr (sizeof(Ret) > 16) {
+            if (!self) return Ret{};
+            fn = reinterpret_cast<Fn>(&finn_objc_msgSend_stret);
+        }
+    }
+#endif
     return fn(self, sel, args...);
 }
 

@@ -1579,6 +1579,20 @@ bool test_custom_view_geometry() {
     };
     auto parent = make_view(view, {10, 20, 100, 80});
     auto child = make_view(flipped, {5, 7, 50, 40});
+#if defined(__x86_64__)
+    // Check both exported entry points, including the hidden result pointer
+    // and a superclass receiver that must be unwrapped before invocation.
+    std::unordered_map<std::string, void*> symbols;
+    register_objc_symbols(&symbols);
+    auto send = from_void_ptr<Rect (*)(ObjcId, ObjcSel)>(symbols.at("_objc_msgSend_stret"));
+    auto send_super = from_void_ptr<Rect (*)(ObjcSuper*, ObjcSel)>(
+        symbols.at("_objc_msgSendSuper2_stret"));
+    ObjcSuper info{child, flipped};
+    const auto frame = finn_sel_registerName("frame");
+    const auto first = send(parent, frame), second = send_super(&info, frame);
+    CHECK(first.x == 10 && first.y == 20 && first.w == 100 && first.h == 80);
+    CHECK(second.x == 5 && second.y == 7 && second.w == 50 && second.h == 40);
+#endif
     objc_send_name<void>(parent, "addSubview:", child);
     const Point point{4, 7};
     const auto window = objc_send_name<Point>(child, "convertPoint:toView:", point, ObjcId{});
