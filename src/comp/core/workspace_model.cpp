@@ -421,15 +421,30 @@ void WorkspaceModel::move_window(std::uint64_t id, int x, int y, bool animate) {
     retarget_window_springs(*w, animate);
 }
 
-void WorkspaceModel::resize_window(std::uint64_t id, int width, int height, bool animate) {
+bool WorkspaceModel::commit_surface_size(std::uint64_t id, int width, int height) {
     auto* w = find_window(id);
-    if (!w) return;
-    w->maximized = false;
-    w->snap = SnapEdge::None;
-    w->target_geometry.width = std::max(w->min_width, width);
-    w->target_geometry.height = std::max(w->min_height, height);
-    w->saved_geometry = w->target_geometry;
-    retarget_window_springs(*w, animate);
+    if (!w || width <= 0 || height <= 0 || w->fullscreen) return false;
+    const bool first = !w->initial_size_committed;
+    w->initial_size_committed = true;
+    if (w->maximized || w->snap != SnapEdge::None) return false;
+
+    // A fixed-size dialog may be smaller than the interactive resize floor.
+    // A late scale change may also grow a window beyond the usable area.
+    const auto ua = primary_output().usable_area;
+    const int inset = w->content_inset(ui_scale_);
+    width = std::min(width, ua.width);
+    height = std::min(height, ua.height - inset) + inset;
+    auto& g = w->target_geometry;
+    if (!first && g.width == width && g.height == height) return false;
+    const bool centered = first || (g.x == ua.x + (ua.width - g.width) / 2 &&
+                                    g.y == ua.y + (ua.height - g.height) / 2);
+    g.width = width;
+    g.height = height;
+    g.x = centered ? ua.x + (ua.width - width) / 2 : std::clamp(g.x, ua.x, ua.x + ua.width - width);
+    g.y = centered ? ua.y + (ua.height - height) / 2 : std::clamp(g.y, ua.y, ua.y + ua.height - height);
+    w->saved_geometry = g;
+    retarget_window_springs(*w, false);
+    return true;
 }
 
 void WorkspaceModel::resize_window_rect(std::uint64_t id, int x, int y,
@@ -457,8 +472,8 @@ void WorkspaceModel::set_window_min_size(std::uint64_t id, int min_w, int min_h)
 void WorkspaceModel::restore_for_drag(std::uint64_t id, int x, int y) {
     auto* w = find_window(id);
     if (!w) return;
-    const int rw = std::max(280, w->saved_geometry.width > 0 ? w->saved_geometry.width : 800);
-    const int rh = std::max(200, w->saved_geometry.height > 0 ? w->saved_geometry.height : 500);
+    const int rw = w->saved_geometry.width > 0 ? w->saved_geometry.width : 800;
+    const int rh = w->saved_geometry.height > 0 ? w->saved_geometry.height : 500;
     w->maximized = false;
     w->fullscreen = false;
     w->snap = SnapEdge::None;

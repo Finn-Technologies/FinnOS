@@ -85,6 +85,12 @@ Login and logout need the VM and a real PAM stack:
   the caption, File menu and Open dialog at 100% and 150%, then change the
   theme and relaunch. Check minimize, maximize, restore and close. See
   [Windows coverage](windows-app-coverage.md#window-decorations).
+- Open a two-file ZIP in 7-Zip File Manager and click Test. Check the size of
+  the result dialog and click OK. With Wayland tracing, compare the visible
+  viewport to the frame recorded in `/run/finn/state/windows.tsv`. In the
+  ARM64 VM at 150%, a Notepad surface used an 896 × 768 buffer for an
+  855 × 641 viewport and a 570 × 427 destination. The window measured
+  855 × 641. The 7-Zip result dialog measured 222 × 196.
 - For [the example Cocoa apps](darwin-framework-coverage.md#applications-exercised-on-arm64),
   run `finn-darwin diagnose App.app`, then `finn-darwin run App.app` on a
   matching CPU. Exercise the controls and check the result. Open and dismiss

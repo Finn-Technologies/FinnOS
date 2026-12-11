@@ -11,6 +11,7 @@
 #include "comp/core/pointer_morph.hpp"
 #include "comp/core/scene_stack.hpp"
 #include "comp/core/screen_zoom.hpp"
+#include "comp/core/surface_geometry.hpp"
 #include "comp/core/workspace_model.hpp"
 
 #include <algorithm>
@@ -27,6 +28,52 @@ namespace {
             return false;                                                  \
         }                                                                  \
     } while (false)
+
+bool test_viewport_geometry() {
+    using finn::comp::SurfaceAxis;
+    using finn::comp::surface_coordinate;
+    // Padded SHM allocation with a fractional viewport, then the same
+    // allocation reused for a narrower window without a buffer resize.
+    SurfaceAxis width{896, 855, 570, 1};
+    const SurfaceAxis height{768, 641, 427, 1};
+    CHECK(width.extent() == 855 && height.extent() == 641);
+    CHECK(width.configure_scale(true) == 1.5);
+    CHECK(std::lround(height.extent() / height.configure_scale(true)) == 427);
+    width.source = 800;
+    width.destination = 400;
+    CHECK(width.extent() == 800 && width.configure_scale(true) == 2);
+    CHECK((SurfaceAxis{800, 800, 400, 1}.configure_scale(false) == 1));
+    CHECK((SurfaceAxis{800, 400, 400, 2}.extent() == 800));
+    CHECK((SurfaceAxis{800, 320.5, 300, 2}.extent() == 641));
+    CHECK((SurfaceAxis{800, 400, 500, 1}.extent() == 500));
+    CHECK((SurfaceAxis{800, 0, 0, 1}.configure_scale(false) == 1));
+    CHECK(surface_coordinate(825, 855, 0, 570) == 550);
+    CHECK(surface_coordinate(120, 240, 8, 160) == 88);
+    CHECK(surface_coordinate(12, 0, 8, 0) == 12);
+    finn::comp::WorkspaceModel ws;
+    const auto id = ws.add_window("Dialog", 800, 500);
+    CHECK(ws.commit_surface_size(id, 214, 176));
+    const auto* dialog = ws.find_window(id);
+    CHECK(dialog->target_geometry.width == 214 && dialog->target_geometry.height == 176);
+    ws.set_maximized(id, true);
+    ws.commit_surface_size(id, 600, 500);
+    ws.restore_for_drag(id, 30, 50);
+    CHECK(dialog->target_geometry.width == 214 && dialog->target_geometry.height == 176);
+    ws.resize_window_rect(id, 30, 50, 180, 120);
+    CHECK(dialog->target_geometry.width == dialog->min_width);
+    CHECK(ws.commit_surface_size(id, 1020, 810));
+    CHECK(dialog->target_geometry.y == 0 && dialog->target_geometry.height == 780);
+    CHECK(!ws.commit_surface_size(id, 1020, 810));
+    const auto second = ws.add_window("Scaled", 800, 500, true, false);
+    CHECK(ws.commit_surface_size(second, 680, 400));
+    CHECK(ws.commit_surface_size(second, 1020, 600));
+    const auto* scaled = ws.find_window(second);
+    CHECK(scaled->target_geometry.x == 130 && scaled->target_geometry.y == 72);
+    CHECK(scaled->target_geometry.height == 636);
+    ws.snap_window(second, finn::comp::SnapEdge::Left);
+    CHECK(!ws.commit_surface_size(second, 992, 744));
+    return true;
+}
 
 bool test_decoration_inset() {
     finn::comp::WindowNode window;
@@ -737,6 +784,7 @@ int main() {
     bool ok = true;
     ok &= test_finger_scroll_angle();
     ok &= test_pointer_tuning();
+    ok &= test_viewport_geometry();
     ok &= test_decoration_inset();
     ok &= test_screen_zoom_geometry();
     ok &= test_scene_stack_order_and_lock();

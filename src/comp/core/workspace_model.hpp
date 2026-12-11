@@ -159,7 +159,7 @@ public:
     bool raise_window_at(int x, int y);
 
     void move_window(std::uint64_t id, int x, int y, bool animate = false);
-    void resize_window(std::uint64_t id, int w, int h, bool animate = false);
+    bool commit_surface_size(std::uint64_t id, int width, int height);
     void resize_window_rect(std::uint64_t id, int x, int y, int w, int h,
                             bool animate = false);
     void set_window_min_size(std::uint64_t id, int min_w, int min_h);

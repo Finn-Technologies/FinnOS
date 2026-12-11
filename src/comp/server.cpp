@@ -22,6 +22,7 @@
 #endif
 #include "comp/core/backdrop_crop.hpp"
 #include "comp/core/screen_zoom.hpp"
+#include "comp/core/surface_geometry.hpp"
 #include "comp/cursor_item.hpp"
 #include "comp/rounded_clip_item.hpp"
 #include "system/sys_files.hpp"
@@ -119,6 +120,31 @@ qint64 lockOwnerPid(const QString& marker) {
 std::uint64_t monotonic_now_ms() {
     return static_cast<std::uint64_t>(QDateTime::currentMSecsSinceEpoch());
 }
+
+#ifdef FINN_HAVE_QT_WAYLAND_COMPOSITOR
+struct SurfaceViewport {
+    SurfaceAxis x, y;
+    explicit SurfaceViewport(const QWaylandSurface* surface)
+        : x{surface->bufferSize().width(), surface->sourceGeometry().width(),
+            surface->destinationSize().width(), std::max(1, surface->bufferScale())},
+          y{surface->bufferSize().height(), surface->sourceGeometry().height(),
+            surface->destinationSize().height(), std::max(1, surface->bufferScale())} {}
+
+    QSize size() const { return {x.extent(), y.extent()}; }
+    bool cropped() const {
+        return x.visible_pixels() < x.buffer || y.visible_pixels() < y.buffer;
+    }
+};
+
+QPointF surface_point(QWaylandXdgSurface* xdg, const RectI& g, int inset, const QPointF& point) {
+    QRect rect = xdg->windowGeometry();
+    if (rect.width() <= 16 || rect.height() <= 16)
+        rect = QRect(QPoint(), xdg->surface()->destinationSize());
+    return {surface_coordinate(point.x() - g.x, g.width, rect.x(), rect.width()),
+            surface_coordinate(std::max(0.0, point.y() - g.y - inset),
+                               g.height - inset, rect.y(), rect.height())};
+}
+#endif
 
 #ifdef FINN_HAVE_WAYLAND_SERVER
 // While libwayland destroys a client, its resource table still lists the
@@ -616,68 +642,31 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                         auto sync_surface_size = [this, wid,
                                                   topPtr = QPointer<QWaylandXdgToplevel>(toplevel),
                                                   surfPtr = QPointer<QWaylandSurface>(surf)]() {
-                                    QWaylandXdgToplevel* toplevel = topPtr.data();
-                                    QWaylandSurface* surf = surfPtr.data();
-                                    if (!toplevel || !surf) return;
-                                    const QSize logical_sz = surf->destinationSize();
-                                    const QSize buf_sz = surf->bufferSize();
-                                    if (logical_sz.width() <= 0 || logical_sz.height() <= 0) return;
-                                    // Clients committing HiDPI buffers (via wl_surface.set_buffer_scale
-                                    // or wp_viewporter destinationSize < bufferSize) against our scale=1
-                                    // output should occupy their full physical buffer dimensions.
-                                    const int bscale = std::max(1, surf->bufferScale());
-                                    const QSize sz(
-                                        std::max(logical_sz.width() * bscale, buf_sz.width()),
-                                        std::max(logical_sz.height() * bscale, buf_sz.height()));
-                                    if (toplevel->fullscreen()) {
-                                        if (const auto* w = workspace_.find_window(wid); !w || !w->fullscreen) {
-                                            workspace_.set_fullscreen(wid, true, false);
-                                            window_model_->syncWindowRoles();
-                                            scheduleBackdropRefresh(wid);
-                                        }
-                                        return;
-                                    }
-                                    if (auto* w = workspace_.find_window(wid)) {
-                                        if (w->fullscreen) {
-                                            // Keep fullscreen shell overlay fullscreen
-                                            return;
-                                        }
-                                        const int total_h = sz.height() + w->content_inset(ui_scale_);
-                                        if (!w->initial_size_committed) {
-                                            w->initial_size_committed = true;
-                                            if (!w->maximized &&
-                                                (w->target_geometry.width != sz.width() ||
-                                                 w->target_geometry.height != total_h)) {
-                                                const auto ua = workspace_.primary_output().usable_area;
-                                                const int fit_w = std::min(sz.width(), ua.width);
-                                                const int fit_h = std::min(total_h, ua.height);
-                                                const int cx = ua.x + std::max(0, (ua.width - fit_w) / 2);
-                                                const int cy = ua.y + std::max(0, (ua.height - fit_h) / 2);
-                                                workspace_.move_window(wid, cx, cy, false);
-                                                workspace_.resize_window(wid, fit_w, fit_h, false);
-                                                window_model_->syncWindowRoles();
-                                                writeWindowStateFile();
-                                                scheduleBackdropRefresh(wid);
-                                            }
-                                            return;
-                                        }
-                                        // After initial map, never re-center or clobber in-flight
-                                        // spring/interactive geometry transitions.
-                                        if (!w->maximized && grab_.window_id != wid &&
-                                            w->spring_w.settled() && w->spring_h.settled() &&
-                                            (w->target_geometry.width != sz.width() ||
-                                             w->target_geometry.height != total_h)) {
-                                            const auto ua = workspace_.primary_output().usable_area;
-                                            workspace_.resize_window(
-                                                wid, std::min(sz.width(), ua.width),
-                                                std::min(total_h, ua.height), false);
-                                            window_model_->syncWindowRoles();
-                                            writeWindowStateFile();
-                                            scheduleBackdropRefresh(wid);
-                                        }
-                                    }
-                                };
+                            QWaylandXdgToplevel* toplevel = topPtr.data();
+                            QWaylandSurface* surf = surfPtr.data();
+                            if (!toplevel || !surf) return;
+                            if (surf->destinationSize().isEmpty()) return;
+                            const QSize sz = SurfaceViewport(surf).size();
+                            if (toplevel->fullscreen()) {
+                                if (const auto* w = workspace_.find_window(wid); !w || !w->fullscreen) {
+                                    workspace_.set_fullscreen(wid, true, false);
+                                    window_model_->syncWindowRoles();
+                                    scheduleBackdropRefresh(wid);
+                                }
+                                return;
+                            }
+                            const auto* w = workspace_.find_window(wid);
+                            if (!w || grab_.window_id == wid) return;
+                            if (w->initial_size_committed &&
+                                (!w->spring_w.settled() || !w->spring_h.settled())) return;
+                            if (workspace_.commit_surface_size(wid, sz.width(), sz.height())) {
+                                window_model_->syncWindowRoles();
+                                writeWindowStateFile();
+                                scheduleBackdropRefresh(wid);
+                            }
+                        };
                         connect(surf, &QWaylandSurface::destinationSizeChanged, this, sync_surface_size);
+                        connect(surf, &QWaylandSurface::sourceGeometryChanged, this, sync_surface_size);
                         connect(surf, &QWaylandSurface::bufferSizeChanged, this, sync_surface_size);
                         connect(surf, &QWaylandSurface::bufferScaleChanged, this, sync_surface_size);
                     }
@@ -1688,35 +1677,9 @@ std::uint64_t CompositorServer::hitTestWindowAt(int x, int y) const {
             if (auto* xdg = top->xdgSurface()) {
                 if (auto* surf = xdg->surface()) {
                     const int top_bar = w.content_inset(ui_scale_);
-                    const double local_x = static_cast<double>(x - g.x);
-                    const double local_y = static_cast<double>(y - g.y - top_bar);
-                    if (local_y >= 0.0) {
-                        // inputRegionContains expects surface-local
-                        // (destination) coordinates; convert from output
-                        // pixels via the window geometry rect. Without
-                        // this, scaled clients (dest != output size) fail
-                        // the hit test over their right/bottom half.
-                        double dest_x = local_x;
-                        double dest_y = local_y;
-                        const QRect geo = xdg->windowGeometry();
-                        const QSize dest = surf->destinationSize();
-                        const QSize buf = surf->bufferSize();
-                        if (geo.width() > 0 && geo.height() > 0 && dest.width() > 0 &&
-                            dest.height() > 0 && buf.width() > 0 && buf.height() > 0) {
-                            const double gx = geo.x() * double(dest.width()) / buf.width();
-                            const double gy = geo.y() * double(dest.height()) / buf.height();
-                            const double gw = geo.width() * double(dest.width()) / buf.width();
-                            const double gh = geo.height() * double(dest.height()) / buf.height();
-                            const double cw = std::max(1, g.width);
-                            const double ch = std::max(1, g.height - top_bar);
-                            if (gw > 0.0 && gh > 0.0) {
-                                dest_x = gx + local_x * (gw / cw);
-                                dest_y = gy + local_y * (gh / ch);
-                            }
-                        }
-                        if (!surf->inputRegionContains(QPointF(dest_x, dest_y))) {
-                            continue;
-                        }
+                    if (y >= g.y + top_bar &&
+                        !surf->inputRegionContains(surface_point(xdg, g, top_bar, QPointF(x, y)))) {
+                        continue;
                     }
                 }
             }
@@ -1843,30 +1806,9 @@ void CompositorServer::sendToplevelConfigure(std::uint64_t wid, bool resizing) {
     double sy = 1.0;
     if (auto* xdg_surf = top->xdgSurface()) {
         if (auto* surf = xdg_surf->surface()) {
-            const QSize dest = surf->destinationSize();
-            const QSize buf = surf->bufferSize();
-            const double bs = static_cast<double>(std::max(1, surf->bufferScale()));
-            // Viewporter clients (fractional QT_SCALE_FACTOR, GTK4) expect
-            // configure sizes in destination coordinates, so divide the
-            // target by buf/dest. Force-scaled Chromium/Electron clients
-            // (integer buf/dest ratio with bufferScale==1) instead treat
-            // configure sizes as DIP and divide again themselves, so
-            // sending target/ratio shrinks their window on every
-            // configure; send the target unchanged for those.
-            const auto axis_scale = [bs](double ratio) -> double {
-                if (bs > 1.0) return bs;
-                const double rounded = std::lround(ratio);
-                if (rounded >= 1.0 && std::abs(ratio - rounded) < 0.01) return 1.0;
-                return ratio;
-            };
-            if (dest.width() > 0 && dest.height() > 0 &&
-                buf.width() > dest.width() && buf.height() > dest.height()) {
-                sx = axis_scale(static_cast<double>(buf.width()) / dest.width());
-                sy = axis_scale(static_cast<double>(buf.height()) / dest.height());
-            } else {
-                sx = bs;
-                sy = bs;
-            }
+            const SurfaceViewport viewport(surf);
+            sx = viewport.x.configure_scale(viewport.cropped());
+            sy = viewport.y.configure_scale(viewport.cropped());
         }
     }
     const QSize cfg_size = (!w->initial_size_committed && !w->maximized && !w->fullscreen)
@@ -2441,8 +2383,7 @@ bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
                                         const auto* w = workspace_.find_window(hit_wid);
                                         const int top_bar = w ? w->content_inset(ui_scale_) : 0;
                                         const QPointF local =
-                                            w ? QPointF(pos.x() - w->target_geometry.x,
-                                                        std::max(0.0, pos.y() - w->target_geometry.y - top_bar))
+                                            w ? surface_point(xdg, w->target_geometry, top_bar, pos)
                                               : QPointF(0, 0);
                                         seat->sendMouseMoveEvent(view, local, pos);
                                     }
@@ -2496,7 +2437,7 @@ bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
                         if (grab_.pending_unmaximize) {
                             if (std::hypot(dx, dy) >= 6.0) {
                                 if (const auto* w = workspace_.find_window(grab_.window_id)) {
-                                    const int rw = std::max(280, w->saved_geometry.width > 0 ? w->saved_geometry.width : 800);
+                                    const int rw = w->saved_geometry.width > 0 ? w->saved_geometry.width : 800;
                                     const int new_x = static_cast<int>(std::lround(pos.x() - rw * grab_.anchor_ratio_x));
                                     const int new_y = std::max(0, static_cast<int>(std::lround(pos.y() - grab_.anchor_offset_y)));
                                     workspace_.restore_for_drag(grab_.window_id, new_x, new_y);
@@ -3462,8 +3403,18 @@ void CompositorServer::flushBackdropRefresh() {
             if (auto* view = surf->primaryView()) {
                 QWaylandBufferRef buf = view->currentBuffer();
                 if (buf.hasContent()) {
-                    const QImage img = buf.image();
+                    QImage img = buf.image();
                     if (!img.isNull()) {
+                        const SurfaceViewport viewport(surf);
+                        if (viewport.cropped()) {
+                            const auto src = surf->sourceGeometry();
+                            const QRect visible(qRound(src.x() * viewport.x.scale),
+                                                qRound(src.y() * viewport.y.scale),
+                                                viewport.x.visible_pixels(), viewport.y.visible_pixels());
+                            const auto region = visible.intersected(img.rect());
+                            if (region.isEmpty()) continue;
+                            img = img.copy(region);
+                        }
                         if (auto* w = workspace_.find_window(wid); w && !w->fullscreen) {
                             SurfaceBackdropMetrics m;
                             if (!img.hasAlphaChannel()) {
@@ -3479,11 +3430,7 @@ void CompositorServer::flushBackdropRefresh() {
                                         const auto* row = reinterpret_cast<const QRgb*>(argb.constScanLine(y));
                                         return static_cast<std::uint8_t>(qAlpha(row[x]));
                                     });
-                                const int bscale = std::max(1, surf->bufferScale());
-                                const QSize buf = surf->bufferSize();
-                                const QSize dest(
-                                    std::max(surf->destinationSize().width() * bscale, buf.width()),
-                                    std::max(surf->destinationSize().height() * bscale, buf.height()));
+                                const QSize dest = viewport.size();
                                 if (dest.width() > 0 && dest.height() > 0 &&
                                     argb.width() > 0 && argb.height() > 0) {
                                     const double sx = static_cast<double>(dest.width()) / argb.width();
