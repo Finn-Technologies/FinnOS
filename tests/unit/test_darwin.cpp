@@ -948,6 +948,30 @@ bool test_objc_foundation_cg_swift_and_appkit() {
     CHECK(objc_send_name<std::size_t>(rd, "length") == 7);
     CHECK(std::memcmp(objc_send_name<const void*>(rd, "bytes"), "FinnOS!", 7) == 0);
 
+    auto decode64 = [&](ObjcId input, const char* selector, std::uintptr_t options) {
+        ObjcId data = objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(data_cls), "alloc");
+        return objc_send_name<ObjcId>(data, selector, input, options);
+    };
+    auto decode_text = [&](std::string_view text, std::uintptr_t options = 0) {
+        return decode64(nsstring_from_utf8(text), "initWithBase64EncodedString:options:", options);
+    };
+    auto encode_text = [](ObjcId data, std::uintptr_t options = 0) {
+        return nsstring_to_utf8(objc_send_name<ObjcId>(data, "base64EncodedStringWithOptions:", options));
+    };
+    CHECK(encode_text(md) == "Rmlubk9TIQ==");
+    CHECK(decode_text("") != nullptr);
+    CHECK(encode_text(decode_text("AAH+/w==")) == "AAH+/w==");
+    CHECK(encode_text(decode_text("Rmlu\r\nbk9T!IQ==", 1)) == "Rmlubk9TIQ==");
+    for (auto invalid : {"A", "AA", "Zg=", "A===", "====", "Zg==Zg==", "Zm9v\n", "Zg!="})
+        CHECK(!decode_text(invalid));
+    const std::string block(58, '\0');
+    auto zeroes = nsdata_from_bytes(block.data(), block.size(), false);
+    CHECK(encode_text(zeroes, 1) == std::string(64, 'A') + "\r\nAAAAAAAAAAAAAA==");
+    CHECK(encode_text(zeroes, 2 | 32) == std::string(76, 'A') + "\nAA==");
+    auto encoded = objc_send_name<ObjcId>(md, "base64EncodedDataWithOptions:", std::uintptr_t{0});
+    auto decoded = decode64(encoded, "initWithBase64EncodedData:options:", 0);
+    CHECK(objc_send_name<signed char>(decoded, "isEqualToData:", rd));
+
     // CoreFoundation CFArray, CFDictionary, CFData, CFNumber
     std::unordered_map<std::string, void*> cf_syms;
     register_foundation_symbols(&cf_syms);

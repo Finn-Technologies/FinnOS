@@ -321,6 +321,7 @@ const NamedConstant kStringConstants[] = {
     {"_NSMaxValueBinding", "NSMaxValue"},
     {"_NSTitleBinding", "NSTitle"},
     {"_NSValueBinding", "NSValue"},
+    {"_kCFBundleExecutableKey", "CFBundleExecutable"},
     {"_kCFBundleIdentifierKey", "CFBundleIdentifier"},
     {"_kCFBundleNameKey", "CFBundleName"},
     {"_kCFBundleVersionKey", "CFBundleVersion"},

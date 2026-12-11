@@ -1870,6 +1870,82 @@ ObjcId nsdata_initWithBytesLength(ObjcId self, ObjcSel, const void* ptr, std::si
     return self;
 }
 
+constexpr std::string_view base64_alphabet =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+std::string base64_text(ObjcId self, std::uintptr_t options) {
+    const auto* bytes = reinterpret_cast<const NSDataObj*>(self)->bytes;
+    if (!bytes || bytes->empty()) return {};
+    const unsigned width = (options & 1) ? 64 : (options & 2) ? 76 : 0;
+    const auto ending = options & 0x30;
+    const char* newline = ending == 0x10 ? "\r" : ending == 0x20 ? "\n" : "\r\n";
+    unsigned column = 0;
+    std::string out;
+    out.reserve(((bytes->size() + 2) / 3) * 4);
+    for (std::size_t i = 0; i < bytes->size(); i += 3) {
+        if (width && column == width) {
+            out += newline;
+            column = 0;
+        }
+        const auto count = bytes->size() - i;
+        const unsigned bits = ((*bytes)[i] << 16) |
+                              (count > 1 ? (*bytes)[i + 1] << 8 : 0) |
+                              (count > 2 ? (*bytes)[i + 2] : 0);
+        out += base64_alphabet[bits >> 18];
+        out += base64_alphabet[(bits >> 12) & 63];
+        out += count > 1 ? base64_alphabet[(bits >> 6) & 63] : '=';
+        out += count > 2 ? base64_alphabet[bits & 63] : '=';
+        column += 4;
+    }
+    return out;
+}
+
+ObjcId nsdata_base64String(ObjcId self, ObjcSel, std::uintptr_t options) {
+    return finn_objc_autorelease(nsstring_from_utf8(base64_text(self, options)));
+}
+
+ObjcId nsdata_base64Data(ObjcId self, ObjcSel, std::uintptr_t options) {
+    const auto text = base64_text(self, options);
+    return finn_objc_autorelease(nsdata_from_bytes(text.data(), text.size(), false));
+}
+
+ObjcId nsdata_initBase64(ObjcId self, ObjcSel, ObjcId input, std::uintptr_t options) {
+    auto invalid = [self]() -> ObjcId {
+        finn_objc_release(self);
+        return nullptr;
+    };
+    std::string storage;
+    std::string_view text;
+    if (is_nsstring_obj(input)) {
+        storage = nsstring_to_utf8(input);
+        text = storage;
+    } else if (is_nsdata_obj(input)) {
+        const auto* bytes = reinterpret_cast<const NSDataObj*>(input)->bytes;
+        if (bytes && !bytes->empty())
+            text = {reinterpret_cast<const char*>(bytes->data()), bytes->size()};
+    } else return invalid();
+
+    // The plist decoder tolerates arbitrary separators. NSData callers
+    // expect nil for malformed input and opt in to ignoring separators.
+    std::size_t count = 0;
+    unsigned padding = 0;
+    for (char ch : text) {
+        if (ch == '=') {
+            if (++padding > 2) return invalid();
+        } else if (base64_alphabet.find(ch) == std::string_view::npos) {
+            if (options & 1) continue;
+            return invalid();
+        } else if (padding) return invalid();
+        ++count;
+    }
+    if (count % 4 != 0) return invalid();
+    auto decoded = decode_base64(text);
+    auto* data = reinterpret_cast<NSDataObj*>(self);
+    delete data->bytes;
+    data->bytes = new std::vector<std::uint8_t>(std::move(decoded));
+    return self;
+}
+
 ObjcId nsdata_withCapacity(ObjcId, ObjcSel, std::size_t cap) {
     auto* d = reinterpret_cast<NSDataObj*>(
         finn_objc_alloc_object(g_cls_nsmutabledata, sizeof(NSDataObj)));
@@ -5037,6 +5113,10 @@ void init_foundation(const std::string& bundle_path) {
     finn_class_addClassMethod(g_cls_nsdata, finn_sel_registerName("dataWithContentsOfFile:options:error:"), to_imp(&nsdata_dataWithContentsOfFileOptsErr));
     finn_class_addMethod(g_cls_nsdata, finn_sel_registerName("init"), to_imp(&nsdata_init));
     finn_class_addMethod(g_cls_nsdata, finn_sel_registerName("initWithBytes:length:"), to_imp(&nsdata_initWithBytesLength));
+    finn_class_addMethod(g_cls_nsdata, finn_sel_registerName("initWithBase64EncodedString:options:"), to_imp(&nsdata_initBase64));
+    finn_class_addMethod(g_cls_nsdata, finn_sel_registerName("initWithBase64EncodedData:options:"), to_imp(&nsdata_initBase64));
+    finn_class_addMethod(g_cls_nsdata, finn_sel_registerName("base64EncodedStringWithOptions:"), to_imp(&nsdata_base64String));
+    finn_class_addMethod(g_cls_nsdata, finn_sel_registerName("base64EncodedDataWithOptions:"), to_imp(&nsdata_base64Data));
     finn_class_addMethod(g_cls_nsdata, finn_sel_registerName("bytes"), to_imp(&nsdata_bytes));
     finn_class_addMethod(g_cls_nsdata, finn_sel_registerName("length"), to_imp(&nsdata_length));
     finn_class_addMethod(g_cls_nsdata, finn_sel_registerName("writeToFile:atomically:"), to_imp(&nsdata_writeToFileAtomically));

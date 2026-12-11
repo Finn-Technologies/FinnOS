@@ -35,6 +35,8 @@ and the changes to it are worth reading.
   the focus change and returns focus on dismissal.
 - Cocoa apps now count and index text using UTF-16 units. For example,
   `NSString.length` returns 8 for `İstanbul`.
+- Cocoa apps can encode and decode Base64 strings and binary data with
+  `NSData`.
 
 ## 0.0.3 (2026-12-11)
 
