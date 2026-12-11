@@ -27,6 +27,8 @@ and the changes to it are worth reading.
 - The desktop reserves room for a visible global menu so it leaves window
   titles and controls accessible.
 - The shell releases the top bar when a macOS menu app stops unexpectedly.
+- The macOS installer reports launch check failures even when it copied
+  the application successfully.
 - Windows apps keep a single Wine or app-drawn title bar. FinnOS no longer
   crops captions by executable name. `finn-win` updates standard Wine
   caption colors, typography and metrics on new and existing prefixes.

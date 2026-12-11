@@ -223,6 +223,9 @@ A Swift hello-world binary is covered by the host test below. Larger
 binaries can still require unsupported runtime and standard library symbols.
 For apps importing `NSApplicationMain`, the [main nib check](#compiled-main-nibs)
 runs after the strong imports resolve.
+Installation reports the launch check separately for each copied bundle.
+A passed check covers the CPU slice, imports and supported main interface.
+Guest code may still need a missing selector or drawing operation at runtime.
 
 ## What is genuinely not implemented
 

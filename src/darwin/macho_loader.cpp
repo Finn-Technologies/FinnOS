@@ -892,7 +892,7 @@ MachoDiagnosis MachoLoader::diagnose(const std::string& binary_or_app_path) {
             diag.summary = "Cannot load main interface: " + reason + ".";
             return diag;
         }
-        diag.summary = "Ready to execute natively on " + diag.host_arch + " (" +
+        diag.summary = "Preflight passed on " + diag.host_arch + " (" +
                        std::to_string(diag.imported_symbols.size()) +
                        " imported symbols resolved by finn-darwin).";
     } else {

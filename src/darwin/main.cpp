@@ -125,7 +125,8 @@ int cmd_install(const std::string& target) {
         return 1;
     }
     for (const auto& app : res.installed_apps) {
-        std::cout << "Ready: " << app.name << " (" << app.id << ")\n";
+        std::cout << (app.runnable ? "Launch check passed: " : "Launch check failed: ")
+                  << app.name << " (" << app.id << ")\n";
     }
     return 0;
 }
