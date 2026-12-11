@@ -39,6 +39,8 @@ and the changes to it are worth reading.
   the focus change and returns focus on dismissal.
 - Cocoa apps now count and index text using UTF-16 units. For example,
   `NSString.length` returns 8 for `İstanbul`.
+- The Cocoa runtime reads Unicode literals in Mach-O executables, including
+  mathematical symbols and emoji.
 - Cocoa apps can encode and decode Base64 strings and binary data with
   `NSData`.
 - The macOS runtime can load an initial storyboard window and connect its

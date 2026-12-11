@@ -933,11 +933,61 @@ ObjcId nsstring_stringWithFormat(ObjcId, ObjcSel, ObjcId fmt_obj, ...) {
 }
 #endif
 
+static void append_utf8(std::string* out, std::uint32_t cp) {
+    if (cp <= 0x7fu) {
+        out->push_back(static_cast<char>(cp));
+    } else if (cp <= 0x7ffu) {
+        out->push_back(static_cast<char>(0xc0u | (cp >> 6)));
+        out->push_back(static_cast<char>(0x80u | (cp & 0x3fu)));
+    } else if (cp <= 0xffffu) {
+        out->push_back(static_cast<char>(0xe0u | (cp >> 12)));
+        out->push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3fu)));
+        out->push_back(static_cast<char>(0x80u | (cp & 0x3fu)));
+    } else {
+        out->push_back(static_cast<char>(0xf0u | (cp >> 18)));
+        out->push_back(static_cast<char>(0x80u | ((cp >> 12) & 0x3fu)));
+        out->push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3fu)));
+        out->push_back(static_cast<char>(0x80u | (cp & 0x3fu)));
+    }
+}
+
+// Clang emits eight-bit literals with flags 0x7c8 and UTF-16 literals
+// with flags 0x7d0. The length counts storage units in either representation.
+constexpr std::uintptr_t cfstring_unicode = 1u << 4;
+
+std::string literal_utf8(const DarwinCFStringLiteral& lit) {
+    if (!lit.data || lit.length <= 0) return {};
+    const auto size = static_cast<std::size_t>(lit.length);
+    if (!(lit.flags & cfstring_unicode)) return std::string(lit.data, size);
+    auto unit = [&](std::size_t i) {
+        std::uint16_t u;
+        std::memcpy(&u, lit.data + i * sizeof(u), sizeof(u));
+        return static_cast<std::uint32_t>(u);
+    };
+    std::string out;
+    for (std::size_t i = 0; i < size; ++i) {
+        auto cp = unit(i);
+        if (cp >= 0xd800 && cp <= 0xdfff) {
+            const auto next = i + 1 < size ? unit(i + 1) : 0;
+            if (cp <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
+                cp = 0x10000 + ((cp - 0xd800) << 10) + next - 0xdc00;
+                ++i;
+            } else {
+                cp = 0xfffd;
+            }
+        }
+        append_utf8(&out, cp);
+    }
+    return out;
+}
+
 const char* nsstring_utf8String(ObjcId self, ObjcSel) {
     if (!self) return "";
     if (self->isa == g_cls_nsconststring) {
         const auto* lit = reinterpret_cast<const DarwinCFStringLiteral*>(self);
-        return lit->data ? lit->data : "";
+        if (!(lit->flags & cfstring_unicode)) return lit->data ? lit->data : "";
+        // The converted buffer must survive the return to guest code.
+        self = finn_objc_autorelease(make_nsstring(literal_utf8(*lit)));
     }
     const auto* s = reinterpret_cast<const NSStringObj*>(self);
     return s->value ? s->value->c_str() : "";
@@ -3252,24 +3302,6 @@ private:
         }
     }
 
-    static void append_utf8(std::string* out, std::uint32_t cp) {
-        if (cp <= 0x7fu) {
-            out->push_back(static_cast<char>(cp));
-        } else if (cp <= 0x7ffu) {
-            out->push_back(static_cast<char>(0xc0u | (cp >> 6)));
-            out->push_back(static_cast<char>(0x80u | (cp & 0x3fu)));
-        } else if (cp <= 0xffffu) {
-            out->push_back(static_cast<char>(0xe0u | (cp >> 12)));
-            out->push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3fu)));
-            out->push_back(static_cast<char>(0x80u | (cp & 0x3fu)));
-        } else {
-            out->push_back(static_cast<char>(0xf0u | (cp >> 18)));
-            out->push_back(static_cast<char>(0x80u | ((cp >> 12) & 0x3fu)));
-            out->push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3fu)));
-            out->push_back(static_cast<char>(0x80u | (cp & 0x3fu)));
-        }
-    }
-
     bool parse_hex4(std::uint32_t* out) {
         if (pos_ + 4 > s_.size()) return false;
         std::uint32_t v = 0;
@@ -4828,10 +4860,7 @@ ObjcId nsstring_from_utf8(std::string_view text) {
 std::string nsstring_to_utf8(ObjcId str_obj) {
     if (!str_obj) return {};
     if (str_obj->isa == g_cls_nsconststring) {
-        const auto* lit = reinterpret_cast<const DarwinCFStringLiteral*>(str_obj);
-        if (!lit->data) return {};
-        return (lit->length > 0) ? std::string(lit->data, static_cast<std::size_t>(lit->length))
-                                 : std::string(lit->data);
+        return literal_utf8(*reinterpret_cast<const DarwinCFStringLiteral*>(str_obj));
     }
     if (str_obj->isa == g_cls_nsstring || str_obj->isa == g_cls_nsmutablestring) {
         const auto* s = reinterpret_cast<const NSStringObj*>(str_obj);

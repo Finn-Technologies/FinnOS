@@ -21,6 +21,8 @@ these framework surfaces are real:
   info, run loop, error objects, notification center and the common `CF*`
   C APIs.
 - **Foundation additions in this slice**:
+  - Constant strings embedded in Mach-O images support eight-bit and
+    UTF-16 storage, including surrogate pairs. Invalid pairs produce U+FFFD.
   - `NSData` supports Base64 string and data conversion, 64- and 76-column
     wrapping, and the option to ignore unknown characters. Incomplete
     groups and misplaced padding return nil. The CoreFoundation bundle keys

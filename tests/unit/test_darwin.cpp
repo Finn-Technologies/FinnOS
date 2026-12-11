@@ -975,6 +975,18 @@ bool test_objc_foundation_cg_swift_and_appkit() {
     CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(mixed, "substringFromIndex:", std::size_t{3})) == "ş");
     CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(mixed, "substringWithRange:", DarwinRange{2, 1})) == "�");
 
+    const char16_t wide_text[] = u"∑İ🐈";
+    DarwinCFStringLiteral wide{get_cfstring_constant_class(), 0x7d0,
+                               reinterpret_cast<const char*>(wide_text), 4};
+    const auto literal = reinterpret_cast<ObjcId>(&wide);
+    CHECK(nsstring_to_utf8(literal) == "∑İ🐈");
+    CHECK(objc_send_name<std::size_t>(literal, "length") == 4);
+    CHECK(std::string(objc_send_name<const char*>(literal, "UTF8String")) == "∑İ🐈");
+    wide.length = 3;
+    CHECK(nsstring_to_utf8(literal) == "∑İ�");
+    DarwinCFStringLiteral narrow{get_cfstring_constant_class(), 0x7c8, "7\0x", 3};
+    CHECK(nsstring_to_utf8(reinterpret_cast<ObjcId>(&narrow)) == std::string("7\0x", 3));
+
     // Expanded NSString
     ObjcId s = nsstring_from_utf8("/Users/finn/docs/notes.txt");
     CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(s, "stringByDeletingLastPathComponent")) ==
