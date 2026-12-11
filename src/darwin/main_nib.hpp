@@ -13,7 +13,7 @@ struct MainNib {
     using Id = std::uint32_t;
     struct Frame { double x{}, y{}, width{}, height{}; };
     enum class Kind { Application, Controller, WindowController, ViewController,
-                      Window, Content, View, Button, Field, Label, Tabs, Page, Split, Scroll, TextView,
+                      Window, Content, View, Box, Button, Field, Label, Tabs, Page, Split, Scroll, TextView,
                       Menu, Item, Separator };
     struct Node {
         Id id{};
@@ -30,6 +30,8 @@ struct MainNib {
         bool selected = false;
         bool vertical = false;
         bool editable = true;
+        bool multiline = false;
+        bool autoresizes_subviews = true;
         unsigned resize_mask = 0;
         int alignment = 0;
     };

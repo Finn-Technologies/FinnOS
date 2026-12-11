@@ -46,6 +46,8 @@ and the changes to it are worth reading.
 - The macOS runtime can load an initial storyboard window and connect its
   controllers, tabs, resizable split panes and plain text editors. Edited
   text reaches the guest app's delegate.
+- Compiled Cocoa windows now support titled groups, multiline text fields
+  and actions and outlets attached to button and text cells.
 
 ## 0.0.3 (2026-12-11)
 

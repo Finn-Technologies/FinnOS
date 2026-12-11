@@ -114,6 +114,10 @@ Login and logout need the VM and a real PAM stack:
   result into Decode. Verify the original text, read-only output, draggable
   split, complete labels and Ctrl+Q. Remove the view nib from a disposable
   copy and check that diagnosis identifies the missing file and exits 2.
+- Build and install Rechner with the same settings. Click 7, *, 6 and =.
+  Clear twice, then divide 1 by 4. Clear twice and press 2, ∑, 4 and =.
+  The history should contain 42, 0.25 and 9 with legible operators.
+  Check all four group titles and the input and output fields.
 
 ## Honest testing gaps
 

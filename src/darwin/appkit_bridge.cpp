@@ -48,6 +48,7 @@
 #include <QFileDialog>
 #include <QFont>
 #include <QFontDatabase>
+#include <QGroupBox>
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
@@ -1660,11 +1661,15 @@ void nsbutton_performClick(ObjcId self, ObjcSel, ObjcId) {
 }
 
 // --- NSTextField ---
-ObjcId nstextfield_initWithFrame(ObjcId self, ObjcSel, DarwinRect frame) {
+ObjcId init_text_field(ObjcId self, DarwinRect frame, [[maybe_unused]] bool multiline) {
     auto* v = reinterpret_cast<NSViewObj*>(self);
     init_view_defaults(v, frame);
 #ifdef FINN_DARWIN_QT6
     (void)ensure_qapp();
+    if (multiline) {
+        v->widget = new QPlainTextEdit;
+        return self;
+    }
     auto* edit = new QLineEdit();
     v->widget = edit;
     QObject::connect(edit, &QLineEdit::returnPressed, [self]() {
@@ -1674,6 +1679,10 @@ ObjcId nstextfield_initWithFrame(ObjcId self, ObjcSel, DarwinRect frame) {
     });
 #endif
     return self;
+}
+
+ObjcId nstextfield_initWithFrame(ObjcId self, ObjcSel, DarwinRect frame) {
+    return init_text_field(self, frame, false);
 }
 
 ObjcId nstextfield_labelWithString(ObjcId, ObjcSel, ObjcId text) {
@@ -1697,6 +1706,8 @@ void nstextfield_setStringValue(ObjcId self, ObjcSel, ObjcId text) {
 #ifdef FINN_DARWIN_QT6
     if (auto* le = qobject_cast<QLineEdit*>(v->widget)) {
         le->setText(QString::fromStdString(s));
+    } else if (auto* edit = qobject_cast<QPlainTextEdit*>(v->widget)) {
+        edit->setPlainText(QString::fromStdString(s));
     } else if (auto* lbl = qobject_cast<QLabel*>(v->widget)) {
         lbl->setText(QString::fromStdString(s));
     }
@@ -1720,6 +1731,9 @@ ObjcId nstextfield_stringValue(ObjcId self, ObjcSel) {
     if (auto* le = qobject_cast<QLineEdit*>(v->widget)) {
         return nsstring_from_utf8(le->text().toStdString());
     }
+    if (auto* edit = qobject_cast<QPlainTextEdit*>(v->widget)) {
+        return nsstring_from_utf8(edit->toPlainText().toStdString());
+    }
     if (auto* lbl = qobject_cast<QLabel*>(v->widget)) {
         return nsstring_from_utf8(lbl->text().toStdString());
     }
@@ -1733,6 +1747,8 @@ void nstextfield_setEditable(ObjcId self, ObjcSel, signed char editable) {
 #ifdef FINN_DARWIN_QT6
     if (auto* le = qobject_cast<QLineEdit*>(v->widget)) {
         le->setReadOnly(!v->editable);
+    } else if (auto* edit = qobject_cast<QPlainTextEdit*>(v->widget)) {
+        edit->setReadOnly(!v->editable);
     }
 #endif
 }
@@ -2830,12 +2846,23 @@ bool instantiate_main_nib(ObjcId app, const MainNib& nib) {
             case Kind::Content:
                 objects[n.id] = nswindow_contentView(parent, nullptr);
                 continue;
+            case Kind::Box:
             case Kind::Tabs:
             case Kind::Split: {
                 obj = finn_objc_alloc_object(g_cls_nsview, sizeof(NSViewObj));
                 auto* v = reinterpret_cast<NSViewObj*>(obj);
                 init_view_defaults(v, frame);
-                if (n.kind == Kind::Tabs) v->widget = new QTabWidget;
+                if (n.kind == Kind::Box) {
+                    auto* box = new QGroupBox(QString::fromStdString(n.text));
+                    // Keep a substituted title font within the archived
+                    // bounds without shrinking the group's controls.
+                    auto font = box->font();
+                    int size = QFontInfo(font).pixelSize();
+                    while (size > 10 && QFontMetrics(font).horizontalAdvance(box->title()) > n.frame.width - 2)
+                        font.setPixelSize(--size);
+                    box->setFont(font);
+                    v->widget = box;
+                } else if (n.kind == Kind::Tabs) v->widget = new QTabWidget;
                 else {
                     auto* split = new QSplitter(n.vertical ? Qt::Horizontal : Qt::Vertical);
                     split->setChildrenCollapsible(false);
@@ -2876,8 +2903,9 @@ bool instantiate_main_nib(ObjcId app, const MainNib& nib) {
                     "QPushButton:pressed { color: palette(highlighted-text); background: palette(highlight); }"));
                 break;
             case Kind::Field:
-                obj = nstextfield_initWithFrame(finn_objc_alloc_object(g_cls_nstextfield, sizeof(NSViewObj)),
-                                                nullptr, frame);
+                obj = init_text_field(finn_objc_alloc_object(g_cls_nstextfield, sizeof(NSViewObj)),
+                                      frame, n.multiline);
+                nstextfield_setEditable(obj, nullptr, n.editable);
                 nstextfield_setStringValue(obj, nullptr, string(n.text));
                 break;
             case Kind::Label:
@@ -2920,6 +2948,11 @@ bool instantiate_main_nib(ObjcId app, const MainNib& nib) {
                 edit->setStyleSheet(QStringLiteral("QLineEdit { padding: 0 5px; }"));
                 edit->setAlignment(align | Qt::AlignVCenter);
             }
+            if (auto* edit = qobject_cast<QPlainTextEdit*>(widget)) {
+                auto option = edit->document()->defaultTextOption();
+                option.setAlignment(align);
+                edit->document()->setDefaultTextOption(option);
+            }
             nscontrol_setEnabled(obj, nullptr, n.enabled);
         }
         if (finn_objc_isKindOfClass(obj, g_cls_nsview) && n.parent) {
@@ -2945,7 +2978,7 @@ bool instantiate_main_nib(ObjcId app, const MainNib& nib) {
                     auto* split = qobject_cast<QSplitter*>(container->widget);
                     split->addWidget(v->widget);
                     split->setStretchFactor(split->indexOf(v->widget), 1);
-                } else if (p.frame.width > 0 && n.resize_mask && n.kind != Kind::Button) {
+                } else if (p.autoresizes_subviews && p.frame.width > 0 && n.resize_mask && n.kind != Kind::Button) {
                     new NibResize(container->widget, v->widget, n, p.frame);
                 }
             }

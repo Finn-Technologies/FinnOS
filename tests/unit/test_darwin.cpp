@@ -353,7 +353,12 @@ std::string make_archive(Build build) {
         values += index(data.size());
         values += data;
     };
-    build(object, ref, text);
+    auto number = [&](std::string_view name, unsigned value) {
+        key(name);
+        values += char(2);
+        values += word(value);
+    };
+    build(object, ref, text, number);
 
     std::string header = "NIBArchive" + word(1) + word(10);
     std::string body;
@@ -369,7 +374,7 @@ std::string make_archive(Build build) {
 }
 
 std::string window_archive(unsigned child = 10, std::string_view control = "NSButton") {
-    return make_archive([&](auto object, auto ref, auto text) {
+    return make_archive([&](auto object, auto ref, auto text, auto) {
         object("NSObject", 1); ref("IB.objectdata", 1);
         object("NSIBObjectData", 3); ref("NSRoot", 2); ref("NSVisibleWindows", 4); ref("NSConnections", 12);
         object("NSCustomObject", 1); ref("NSClassName", 3);
@@ -407,7 +412,7 @@ bool test_storyboard() {
                "<key>Initial</key><string>" << name << "</string></dict></dict></plist>";
     };
     manifest("Window");
-    const auto menu = make_archive([](auto object, auto ref, auto text) {
+    const auto menu = make_archive([](auto object, auto ref, auto text, auto) {
         object("NSObject", 1); ref("IB.objectdata", 1);
         object("NSIBObjectData", 1); ref("NSRoot", 2);
         object("NSCustomObject", 1); ref("NSClassName", 3);
@@ -418,7 +423,7 @@ bool test_storyboard() {
         text("_NSMainMenu");
         text("App", true);
     });
-    const auto window = make_archive([](auto object, auto ref, auto text) {
+    const auto window = make_archive([](auto object, auto ref, auto text, auto) {
         object("NSObject", 1); ref("IB.objectdata", 1);
         object("NSIBObjectData", 2); ref("NSRoot", 2); ref("NSConnections", 3);
         object("NSCustomObject", 0);
@@ -437,7 +442,7 @@ bool test_storyboard() {
         object("NSDictionary", 2); ref("UINibEncoderEmptyKey", 15); ref("UINibEncoderEmptyKey", 10);
         text("editor");
     });
-    const auto view = make_archive([](auto object, auto ref, auto text) {
+    const auto view = make_archive([](auto object, auto ref, auto text, auto) {
         object("NSObject", 1); ref("IB.objectdata", 1);
         object("NSIBObjectData", 2); ref("NSRoot", 2); ref("NSConnections", 3);
         object("NSCustomObject", 0);
@@ -504,6 +509,52 @@ bool test_main_nib() {
     CHECK(!decode_main_nib(window_archive(9000), nib, error));
     CHECK(!decode_main_nib(window_archive(10, "NSTableView"), nib, error));
     CHECK(error.find("NSTableView") != std::string::npos);
+    auto group = [](std::string_view attribute, unsigned type = 0) {
+        return make_archive([&](auto object, auto ref, auto text, auto number) {
+            object("NSObject", 1); ref("IB.objectdata", 1);
+            object("NSIBObjectData", 2); ref("NSRoot", 2); ref("NSConnections", 18);
+            object("NSCustomObject", 1); ref("NSClassName", 3);
+            text("NSApplication");
+            object("NSWindowTemplate", 3); ref("NSWindowClass", 5); ref("NSWindowRect", 6); ref("NSWindowView", 7);
+            text("NSWindow");
+            text("{{1, 1}, {220, 260}}");
+            object("NSView", 1); ref("NSSubviews", 8);
+            object("NSArray", 1); ref("UINibEncoderEmptyKey", 9);
+            object("NSBox", 4); ref("NSFrameSize", 10); ref("NSTitleCell", 11);
+            ref("NSContentView", 13); number("NSBoxType", type);
+            text("{180, 220}");
+            object("NSTextFieldCell", 1); ref("NSContents", 12);
+            text("Operators");
+            object("NSView", 2); ref("NSSubviews", 14); ref("NSFrameSize", 10);
+            object("NSArray", 2); ref("UINibEncoderEmptyKey", 15); ref("UINibEncoderEmptyKey", 26);
+            object("NSButton", 2); ref("NSCell", 16); ref("NSFrameSize", 17);
+            object("NSButtonCell", 0);
+            text("{32, 28}");
+            object("NSArray", 3); ref("UINibEncoderEmptyKey", 19); ref("UINibEncoderEmptyKey", 21);
+            ref("UINibEncoderEmptyKey", 28);
+            object("NSNibControlConnector", 3); ref("NSSource", 16); ref("NSDestination", 2); ref("NSLabel", 20);
+            text("press:");
+            object("NSIBUserDefinedRuntimeAttributesConnector", 3); ref("NSObject", 9);
+            ref("NSKeyPaths", 22); ref("NSValues", 24);
+            object("NSArray", 1); ref("UINibEncoderEmptyKey", 23);
+            text(attribute);
+            object("NSArray", 1); ref("UINibEncoderEmptyKey", 25);
+            object("NSNumber", 1); number("NS.boolval", 0);
+            object("NSTextField", 2); ref("NSFrameSize", 10); ref("NSCell", 27);
+            object("NSTextFieldCell", 1); number("NSCellFlags", 1u << 28);
+            object("NSNibOutletConnector", 3); ref("NSSource", 2); ref("NSDestination", 27); ref("NSLabel", 29);
+            text("display");
+        });
+    };
+    CHECK(decode_main_nib(group("autoresizesSubviews"), nib, error));
+    CHECK(nib.nodes.size() == 7 && nib.nodes[3].kind == MainNib::Kind::Box);
+    CHECK(nib.nodes[3].text == "Operators" && !nib.nodes[3].autoresizes_subviews);
+    CHECK(nib.nodes[4].parent == 9 && nib.nodes[5].parent == 13);
+    CHECK(nib.nodes[6].multiline && nib.nodes[6].editable);
+    CHECK(nib.connections.size() == 2 && nib.connections[0].source == 15);
+    CHECK(nib.connections[1].outlet && nib.connections[1].destination == 26);
+    CHECK(!decode_main_nib(group("unknownKeyPath"), nib, error));
+    CHECK(!decode_main_nib(group("autoresizesSubviews", 4), nib, error));
     auto invalid = bytes;
     invalid.replace(22, 4, 4, char(0xff));
     CHECK(!decode_main_nib(invalid, nib, error));

@@ -234,6 +234,7 @@ struct Archive {
         if (obj.type == "NSView" || (obj.type == "NSClassSwapper" &&
             string(id, "NSOriginalClassName") == "NSView" && string(id, "NSClassName") == "NSView"))
             kind = page ? Kind::Page : depth ? Kind::View : Kind::Content;
+        else if (obj.type == "NSBox") kind = Kind::Box;
         else if (obj.type == "NSTabView") kind = Kind::Tabs;
         else if (obj.type == "NSSplitView") kind = Kind::Split;
         else if (obj.type == "NSScrollView") kind = Kind::Scroll;
@@ -244,21 +245,39 @@ struct Archive {
         } else if (obj.type == "NSTextField") {
             require(objects[cell].type == "NSTextFieldCell", "unsupported NIB text cell");
             constexpr unsigned editable = 1u << 28;
-            kind = objects[cell].number("NSCellFlags") & editable ? Kind::Field : Kind::Label;
+            kind = (objects[cell].number("NSCellFlags") & editable) || objects[cell].number("NSDrawsBackground")
+                   ? Kind::Field : Kind::Label;
         } else throw std::runtime_error("unsupported NIB view " + std::string(obj.type));
         require(depth || kind == Kind::Content, "unsupported NIB content view");
         require(!page || kind == Kind::Page, "unsupported NIB tab content");
         auto& n = add(id, kind, parent);
         if (depth) n.frame = frame(id, false);
-        if (cell) n.text = string(cell, "NSContents");
+        if (kind == Kind::Button || kind == Kind::Field || kind == Kind::Label) {
+            // Interface Builder can attach actions and value outlets to
+            // either the control or its cell. Both use the same Qt widget.
+            require(bindings.emplace(cell, resolved(id)).second, "shared NIB control cell");
+            n.text = string(cell, "NSContents");
+        }
         n.enabled = obj.number("NSEnabled", 1);
         n.alignment = obj.number("NSControlTextAlignment");
         n.visible = !(obj.number("NSvFlags") & 0x80000000);
         n.resize_mask = obj.number("NSvFlags") & 63;
         n.identifier = string(id, "NSReuseIdentifierKey");
+        if (kind == Kind::Field) {
+            n.editable = objects[cell].number("NSCellFlags") & (1u << 28);
+            n.multiline = !obj.number("NSControlUsesSingleLineMode") && n.frame.height >= 40;
+        }
         if (page) {
             n.text = string(page, "NSLabel");
             n.selected = objects[parent].ref("NSSelectedTabViewItem") == page;
+        }
+        if (kind == Kind::Box) {
+            const auto content = obj.ref("NSContentView");
+            require(!obj.number("NSBoxType") && content && objects[content].type == "NSView",
+                    "unsupported NIB box");
+            if (obj.number("NSTitlePosition", 2)) n.text = string(obj.ref("NSTitleCell"), "NSContents");
+            view(content, id, depth + 1);
+            return;
         }
         if (kind == Kind::Tabs) {
             const auto items = members(id, "NSTabViewItems");
@@ -295,6 +314,7 @@ struct Archive {
         // Paired parent-edge constraints have the same resize behavior as
         // flexible width or height. Keep the archived insets as the baseline.
         std::map<Id, unsigned> edges;
+        std::map<Id, Id> below;
         for (auto constraint : members(id, "NSViewConstraints")) {
             const auto& c = objects[constraint];
             const Id a = c.ref("NSFirstItem"), b = c.ref("NSSecondItem");
@@ -302,16 +322,31 @@ struct Archive {
             if ((a == id || b == id) && attr > 0 && attr <= 10 &&
                 attr == c.number("NSSecondAttribute") && c.number("NSRelation") == 0)
                 edges[a == id ? b : a] |= (1u << attr);
+            if (objects[a].type == "NSBox" && attr == 3 && c.number("NSSecondAttribute") == 4 &&
+                c.number("NSRelation") == 0 && string(constraint, "NSSymbolicConstant") == "NSSpace")
+                below[a] = b;
         }
+        std::map<Id, std::size_t> siblings;
         for (auto sub : members(id, "NSSubviews")) {
             const auto start = plan.nodes.size();
             view(sub, id, depth + 1);
+            siblings[sub] = start;
             auto& child = plan.nodes[start];
             const unsigned e = edges[sub];
             const bool left = e & ((1u << 1) | (1u << 5)), right = e & ((1u << 2) | (1u << 6));
             const bool top = e & (1u << 3), bottom = e & (1u << 4);
             if ((left && right) || ((left || right) && (e & (1u << 9)))) child.resize_mask |= 2;
             if ((top && bottom) || ((top || bottom) && (e & (1u << 10)))) child.resize_mask |= 16;
+        }
+        // A box can be archived at its design position even though its
+        // title should follow the preceding row with standard spacing.
+        for (auto [box, above] : below) {
+            if (!siblings.contains(box) || !siblings.contains(above)) continue;
+            auto& f = plan.nodes[siblings.at(box)].frame;
+            const auto top = plan.nodes[siblings.at(above)].frame.y - 8;
+            if (top <= f.y) continue;
+            if (edges[box] & (1u << 4)) f.height = top - f.y;
+            else f.y = top - f.height;
         }
     }
 
@@ -351,6 +386,20 @@ struct Archive {
     void connection(Id id) {
         const auto& obj = objects[id];
         const auto src = obj.ref("NSSource"), dst = obj.ref("NSDestination");
+        if (obj.type == "NSIBUserDefinedRuntimeAttributesConnector") {
+            const auto target = obj.ref("NSObject");
+            const auto keys = members(id, "NSKeyPaths"), values = members(id, "NSValues");
+            require(keys.size() == 1 && values.size() == 1 &&
+                    string_at(keys.front()) == "autoresizesSubviews" &&
+                    objects[values.front()].type == "NSNumber" &&
+                    objects[values.front()].field("NS.boolval"), "unsupported NIB runtime attribute");
+            for (auto& n : plan.nodes) {
+                if (n.id != resolved(target)) continue;
+                n.autoresizes_subviews = objects[values.front()].number("NS.boolval");
+                return;
+            }
+            throw std::runtime_error("unknown NIB runtime attribute target");
+        }
         if (obj.type == "NSIBHelpConnector" && string(id, "NSFile") == "NSToolTipHelpKey") {
             for (auto& n : plan.nodes)
                 if (n.id == resolved(dst)) n.tooltip = string(id, "NSMarker");
