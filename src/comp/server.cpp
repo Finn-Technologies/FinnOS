@@ -252,7 +252,8 @@ QVariant CompositorWindowListModel::data(const QModelIndex& index, int role) con
         case ServerDecoratedRole: return w.server_decorated;
         case ZIndexRole:          return w.z_index(index.row() + (w.focused ? 500 : 0));
         case DesktopIndexRole:    return w.desktop_index;
-        case SurfaceObjectRole:   return QVariant::fromValue(surface_objects_.value(w.id, nullptr));
+        case SurfaceObjectRole:   return QVariant::fromValue(surface_objects_.value(w.id).data());
+        case WindowGeometryRole:  return window_geometries_.value(w.id);
         case WantsBackdropBlurRole:   return w.backdrop.wants_blur;
         case BackdropInsetLeftRole:   return w.backdrop.inset_left;
         case BackdropInsetRightRole:  return w.backdrop.inset_right;
@@ -281,6 +282,7 @@ QHash<int, QByteArray> CompositorWindowListModel::roleNames() const {
         {ZIndexRole, "zIndex"},
         {DesktopIndexRole, "desktopIndex"},
         {SurfaceObjectRole, "surfaceObject"},
+        {WindowGeometryRole, "xdgWindowGeometry"},
         {WantsBackdropBlurRole, "wantsBackdropBlur"},
         {BackdropInsetLeftRole, "backdropInsetLeft"},
         {BackdropInsetRightRole, "backdropInsetRight"},
@@ -290,12 +292,25 @@ QHash<int, QByteArray> CompositorWindowListModel::roleNames() const {
     };
 }
 
-void CompositorWindowListModel::bindSurfaceObject(std::uint64_t id, QObject* surfaceObj) {
-    surface_objects_.insert(id, surfaceObj);
+void CompositorWindowListModel::bindSurfaceObject(std::uint64_t id, QObject* surface,
+                                                   const QRect& geometry) {
+    surface_objects_.insert(id, surface);
+    window_geometries_.insert(id, geometry);
+}
+
+void CompositorWindowListModel::setWindowGeometry(std::uint64_t id, const QRect& geometry) {
+    if (!surface_objects_.contains(id) || window_geometries_.value(id) == geometry) return;
+    window_geometries_[id] = geometry;
+    for (int row = 0; row < rowCount(); ++row) {
+        if (workspace_->windows()[static_cast<std::size_t>(row)].id != id) continue;
+        emit dataChanged(index(row), index(row), {WindowGeometryRole});
+        break;
+    }
 }
 
 void CompositorWindowListModel::unbindSurfaceObject(std::uint64_t id) {
     surface_objects_.remove(id);
+    window_geometries_.remove(id);
 }
 
 void CompositorWindowListModel::beginAddWindow() {
@@ -323,16 +338,12 @@ void CompositorWindowListModel::syncAll() {
 void CompositorWindowListModel::syncWindowRoles() {
     const int n = rowCount();
     if (n <= 0) return;
-    // SurfaceObjectRole belongs here: a delegate created for a row whose
-    // surface binds a moment later (toplevelCreated inserts the window,
-    // then binds the xdg surface) must be told, or its WaylandQuickItem
-    // keeps a null surface forever and the window renders as an empty
-    // frame. Omitting it left every first window blank on a fresh boot.
+    // The surface is bound before endInsertRows. Geometry changes have
+    // their own notification and never require a second shell object lookup.
     emit dataChanged(index(0), index(n - 1),
                      {TitleRole, XRole, YRole, WidthRole, HeightRole, OpacityRole, ScaleRole,
                       FocusedRole, MaximizedRole, FullscreenRole, MinimizedRole,
                       ServerDecoratedRole, ZIndexRole, DesktopIndexRole,
-                      SurfaceObjectRole,
                       WantsBackdropBlurRole, BackdropInsetLeftRole, BackdropInsetRightRole,
                       BackdropInsetTopRole, BackdropInsetBottomRole, BackdropRadiusRole});
 }
@@ -581,7 +592,11 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                         workspace_.set_fullscreen(wid, true, false);
                     }
                     toplevel_map_.insert(wid, toplevel);
-                    window_model_->bindSurfaceObject(wid, xdg_surface);
+                    window_model_->bindSurfaceObject(wid, xdg_surface->surface(), xdg_surface->windowGeometry());
+                    connect(xdg_surface, &QWaylandXdgSurface::windowGeometryChanged, this,
+                            [this, wid, xdg_surface]() {
+                                window_model_->setWindowGeometry(wid, xdg_surface->windowGeometry());
+                            });
                     window_model_->endAddWindow();
                     window_model_->syncWindowRoles();
 
@@ -755,40 +770,12 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                                 if (edges & Qt::BottomEdge) mask |= ResizeEdgeBottom;
                                 startWindowResize(wid, mask);
                             });
-                    connect(toplevel, &QObject::destroyed, this, [this, wid]() {
-                        if (grab_.window_id == wid) {
-                            grab_ = {};
-                            clearSnapPreview();
-                        }
-                        toplevel_map_.remove(wid);
-                        surface_thumbs_.remove(wid);
-                        preview_thumb_saved_ms_.remove(wid);
-                        dirty_thumbs_.remove(wid);
-                        QFile::remove(QString::fromLatin1(finn::kCompositorStateDir) +
-                                      QStringLiteral("/thumbs/%1.png").arg(wid));
-                        window_model_->unbindSurfaceObject(wid);
-                        int row = -1;
-                        const auto& wins = workspace_.windows();
-                        for (int i = 0; i < static_cast<int>(wins.size()); ++i) {
-                            if (wins[static_cast<std::size_t>(i)].id == wid) {
-                                row = i;
-                                break;
-                            }
-                        }
-                        if (row >= 0) {
-                            window_model_->beginRemoveWindow(row);
-                            workspace_.remove_window(wid);
-                            window_model_->endRemoveWindow();
-                            window_model_->syncWindowRoles();
-                        } else {
-                            workspace_.remove_window(wid);
-                            window_model_->syncAll();
-                        }
-                        syncKeyboardFocus();
-                        writeWindowStateFile();
-                        scheduleBackdropRefresh();
-                        publishSnapAssist();
-                    });
+                    // A disconnect can destroy these resources in any order.
+                    const auto detach = [this, wid]() { detachToplevel(wid); };
+                    connect(toplevel, &QObject::destroyed, this, detach);
+                    connect(xdg_surface, &QObject::destroyed, this, detach);
+                    if (auto* surf = xdg_surface->surface())
+                        connect(surf, &QWaylandSurface::surfaceDestroyed, this, detach);
                     writeWindowStateFile();
                     scheduleBackdropRefresh(wid);
                 });
@@ -1603,7 +1590,61 @@ void CompositorServer::focusWindow(quint64 id) {
     publishSnapAssist();
 }
 
+#ifdef FINN_HAVE_QT_WAYLAND_COMPOSITOR
+void CompositorServer::detachToplevel(std::uint64_t wid) {
+    if (!toplevel_map_.remove(wid)) return;
+    window_model_->unbindSurfaceObject(wid);
+    // wl_client_destroy tears down every resource synchronously. Moving
+    // focus inside a destructor can configure another dying toplevel.
+    // Refresh delegates and choose a new focus only after the batch.
+    if (detached_windows_.isEmpty())
+        QTimer::singleShot(0, this, &CompositorServer::removeDetachedWindows);
+    detached_windows_.insert(wid);
+}
+
+void CompositorServer::removeDetachedWindows() {
+    QSet<std::uint64_t> removed;
+    removed.swap(detached_windows_);
+    const bool lost_focus = removed.contains(workspace_.focused_window_id());
+    for (const auto wid : removed) {
+        if (grab_.window_id == wid) {
+            grab_ = {};
+            clearSnapPreview();
+        }
+        surface_thumbs_.remove(wid);
+        preview_thumb_saved_ms_.remove(wid);
+        dirty_thumbs_.remove(wid);
+        QFile::remove(QString::fromLatin1(finn::kCompositorStateDir) +
+                      QStringLiteral("/thumbs/%1.png").arg(wid));
+        const auto& wins = workspace_.windows();
+        const auto it = std::find_if(wins.begin(), wins.end(), [wid](const auto& w) { return w.id == wid; });
+        if (it == wins.end()) continue;
+        window_model_->beginRemoveWindow(static_cast<int>(it - wins.begin()));
+        workspace_.remove_window(wid);
+        window_model_->endRemoveWindow();
+    }
+    // A click on a status item can put a masked fullscreen overlay just
+    // behind the window it opened. Keep typing in the previous workspace
+    // window when the overlay passes the center of the desktop through.
+    const auto next = workspace_.focused_window_id();
+    const auto* w = workspace_.find_window(next);
+    if (lost_focus && !session_locked_ && w && w->fullscreen) {
+        const auto& out = workspace_.primary_output().geometry;
+        if (hitTestWindowAt(out.x + out.width / 2, out.y + out.height / 2) != next)
+            workspace_.restore_focus(next);
+    }
+    window_model_->syncWindowRoles();
+    syncKeyboardFocus();
+    writeWindowStateFile();
+    scheduleBackdropRefresh();
+    publishSnapAssist();
+}
+#endif
+
 void CompositorServer::syncKeyboardFocus() {
+#ifdef FINN_HAVE_QT_WAYLAND_COMPOSITOR
+    if (!detached_windows_.isEmpty()) return;
+#endif
     const std::uint64_t fid = workspace_.focused_window_id();
     if (last_keyboard_focus_wid_ != fid) {
         const std::uint64_t prev = last_keyboard_focus_wid_;
@@ -1794,6 +1835,12 @@ void CompositorServer::sendToplevelConfigure(std::uint64_t wid, bool resizing) {
     auto* top = toplevel_map_.value(wid, nullptr);
     const auto* w = workspace_.find_window(wid);
     if (!top || !w) return;
+    auto* xdg = top->xdgSurface();
+    auto* surface = xdg ? xdg->surface() : nullptr;
+    if (!surface) return;
+#ifdef FINN_HAVE_WAYLAND_SERVER
+    if (!live_resource(surface)) return;
+#endif
     QList<QWaylandXdgToplevel::State> st;
     if (w->focused) st.append(QWaylandXdgToplevel::ActivatedState);
     if (w->maximized) st.append(QWaylandXdgToplevel::MaximizedState);
@@ -1802,15 +1849,9 @@ void CompositorServer::sendToplevelConfigure(std::uint64_t wid, bool resizing) {
     const int inset = w->content_inset(ui_scale_);
     const int content_h = inset ? std::max(120, w->target_geometry.height - inset)
                                 : w->target_geometry.height;
-    double sx = 1.0;
-    double sy = 1.0;
-    if (auto* xdg_surf = top->xdgSurface()) {
-        if (auto* surf = xdg_surf->surface()) {
-            const SurfaceViewport viewport(surf);
-            sx = viewport.x.configure_scale(viewport.cropped());
-            sy = viewport.y.configure_scale(viewport.cropped());
-        }
-    }
+    const SurfaceViewport viewport(surface);
+    const auto sx = viewport.x.configure_scale(viewport.cropped());
+    const auto sy = viewport.y.configure_scale(viewport.cropped());
     const QSize cfg_size = (!w->initial_size_committed && !w->maximized && !w->fullscreen)
                                ? QSize(0, 0)
                                : QSize(std::max(1, static_cast<int>(std::lround(w->target_geometry.width / sx))),

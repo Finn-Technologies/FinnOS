@@ -209,6 +209,28 @@ bool test_workspace_desktop_and_virtual_desktops() {
     return true;
 }
 
+bool test_workspace_focus_after_disconnect() {
+    finn::comp::WorkspaceModel ws;
+    const auto document = ws.add_window("Document");
+    const auto hidden = ws.add_window("Hidden");
+    ws.set_minimized(hidden, true);
+    const auto overlay = ws.add_window("Overlay");
+    ws.set_fullscreen(overlay, true);
+    const auto dialog = ws.add_window("Dialog");
+    const auto helper = ws.add_window("Helper");
+    CHECK(ws.remove_window(helper));
+    CHECK(ws.remove_window(dialog));
+    CHECK(ws.focused_window_id() == overlay);
+    ws.restore_focus(overlay);
+    CHECK(ws.focused_window_id() == document);
+    CHECK(!ws.find_window(overlay)->focused);
+    CHECK(ws.find_window(hidden)->minimized);
+    ws.remove_window(document);
+    ws.restore_focus(overlay);
+    CHECK(ws.focused_window_id() == 0);
+    return true;
+}
+
 bool test_workspace_adaptive_form_factors() {
     finn::comp::WorkspaceModel ws;
 
@@ -830,6 +852,7 @@ int main() {
     ok &= test_screen_zoom_geometry();
     ok &= test_scene_stack_order_and_lock();
     ok &= test_workspace_desktop_and_virtual_desktops();
+    ok &= test_workspace_focus_after_disconnect();
     ok &= test_workspace_adaptive_form_factors();
     ok &= test_input_router_and_lock_security();
     ok &= test_pointer_morph_and_loading_animation();

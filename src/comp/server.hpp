@@ -78,6 +78,7 @@ public:
         ZIndexRole,
         DesktopIndexRole,
         SurfaceObjectRole,
+        WindowGeometryRole,
         WantsBackdropBlurRole,
         BackdropInsetLeftRole,
         BackdropInsetRightRole,
@@ -93,7 +94,8 @@ public:
     QVariant data(const QModelIndex& index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
-    void bindSurfaceObject(std::uint64_t id, QObject* surfaceObj);
+    void bindSurfaceObject(std::uint64_t id, QObject* surface, const QRect& geometry);
+    void setWindowGeometry(std::uint64_t id, const QRect& geometry);
     void unbindSurfaceObject(std::uint64_t id);
     void beginAddWindow();
     void endAddWindow();
@@ -105,7 +107,8 @@ public:
 
 private:
     WorkspaceModel* workspace_ = nullptr;
-    QHash<std::uint64_t, QObject*> surface_objects_;
+    QHash<std::uint64_t, QPointer<QObject>> surface_objects_;
+    QHash<std::uint64_t, QRect> window_geometries_;
 };
 
 class CompositorServer final : public QObject {
@@ -482,6 +485,9 @@ private:
     QWaylandTextInputManagerV3* text_input_ = nullptr;
     QWaylandViewporter* viewporter_ = nullptr;
     QHash<std::uint64_t, QWaylandXdgToplevel*> toplevel_map_;
+    QSet<std::uint64_t> detached_windows_;
+    void detachToplevel(std::uint64_t wid);
+    void removeDetachedWindows();
 #ifdef FINN_HAVE_FRACTIONAL_SCALE
     std::unique_ptr<FractionalScaleManager> fractional_scale_;
 #endif

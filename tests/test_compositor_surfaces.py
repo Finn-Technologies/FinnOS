@@ -20,6 +20,17 @@ class SurfaceResourceTest(unittest.TestCase):
         reads = re.findall(r"[\w()>.-]+->resource\(\)", source)
         self.assertEqual(reads, ["surface->resource()"])
 
+    def test_disconnect_defers_focus_until_after_the_client_is_gone(self):
+        source = SERVER.read_text()
+        detach = source.split("void CompositorServer::detachToplevel(", 1)[1].split("\n}", 1)[0]
+        self.assertIn("toplevel_map_.remove(wid)", detach)
+        self.assertIn("QTimer::singleShot(0, this, &CompositorServer::removeDetachedWindows)", detach)
+        self.assertNotIn("syncKeyboardFocus()", detach)
+        self.assertNotIn("sendToplevelConfigure(", detach)
+        scene = (SERVER.parent / "qml" / "WaylandCompositorScene.qml").read_text()
+        self.assertNotIn("surfaceObject.surface", scene)
+        self.assertNotIn("onSurfaceDestroyed: FinnComp.closeWindow", scene)
+
 
 if __name__ == "__main__":
     unittest.main()

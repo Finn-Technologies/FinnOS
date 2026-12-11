@@ -65,6 +65,7 @@ On a running Linux VM (`vm/deploy.sh`):
 - Test a touchpad present at compositor startup and one attached afterward. Move the pointer, tap once, physically click once and scroll vertically with two fingers. A Wayland input trace should contain one press and release for each click, with vertical scroll events and no horizontal motion during the vertical gesture.
 - Open Settings → Mouse & Touchpad and change pointer speed, scroll speed and natural scrolling while moving the pointer and scrolling. Each change should apply immediately to a mouse, a pointing stick and a touchpad without restarting the session; touchscreens and tablets should stay unaffected.
 - Open two apps with editable fields. Close the focused app, focus the surviving window and type into it. The compositor should stay active and deliver the keystrokes to that window.
+- Leave an editor focused and open a second client with several windows, including a dialog. Terminate that test client without closing the windows individually. Check that all its rows disappear from `windows.tsv`, `systemctl show -p MainPID -p NRestarts finn-comp` remains unchanged and the editor accepts typing again without a click. Repeat after launching the client from a status item.
 
 Login and logout need the VM and a real PAM stack:
 

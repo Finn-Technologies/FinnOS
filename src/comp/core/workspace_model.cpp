@@ -182,9 +182,13 @@ void WorkspaceModel::switch_desktop(int index) {
     // The picker only ever offers windows from the desktop the anchor was
     // snapped on; leaving it ends the assist.
     cancel_snap_assist();
-    // Focus top MRU window on the newly active desktop
+    restore_focus();
+}
+
+void WorkspaceModel::restore_focus(std::uint64_t skip) {
     std::uint64_t next_focus = 0;
     for (std::uint64_t wid : mru_order_) {
+        if (wid == skip) continue;
         const auto* w = find_window(wid);
         if (w && w->mapped && !w->minimized &&
             (w->desktop_index == current_desktop_ || w->desktop_index < 0)) {
@@ -358,17 +362,7 @@ bool WorkspaceModel::remove_window(std::uint64_t id) {
     windows_.erase(it);
     mru_order_.erase(std::remove(mru_order_.begin(), mru_order_.end(), id),
                      mru_order_.end());
-    if (focused_id_ == id) {
-        focused_id_ = 0;
-        for (std::uint64_t wid : mru_order_) {
-            if (auto* next = find_window(wid);
-                next && next->mapped && !next->minimized &&
-                (next->desktop_index == current_desktop_ || next->desktop_index < 0)) {
-                focus_window(wid);
-                break;
-            }
-        }
-    }
+    if (focused_id_ == id) restore_focus();
     if (overview_active_) compute_overview_layout();
     return true;
 }

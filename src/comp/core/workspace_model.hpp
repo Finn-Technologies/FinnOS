@@ -150,6 +150,7 @@ public:
 
     std::uint64_t focused_window_id() const { return focused_id_; }
     void focus_window(std::uint64_t id);
+    void restore_focus(std::uint64_t skip = 0);
     void cycle_focus(bool forward = true);
 
     // Raise-on-interaction: the id of the topmost visible window whose

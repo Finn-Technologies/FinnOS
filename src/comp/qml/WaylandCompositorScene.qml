@@ -94,21 +94,7 @@ Window {
             // Check only non-zero origin offsets (x/y > 0) so transient 1-frame
             // buffer-vs-geometry size deltas during interactive resize never hide
             // the live behind-window blur.
-            readonly property real surfHiDpiScaleX: (surfaceObject && surfaceObject.surface &&
-                surfaceObject.surface.destinationSize.width > 0 &&
-                surfaceObject.surface.bufferSize.width > surfaceObject.surface.destinationSize.width)
-                ? (surfaceObject.surface.bufferSize.width / surfaceObject.surface.destinationSize.width)
-                : ((surfaceObject && surfaceObject.surface && surfaceObject.surface.bufferScale > 1)
-                    ? surfaceObject.surface.bufferScale : 1.0)
-            readonly property real surfHiDpiScaleY: (surfaceObject && surfaceObject.surface &&
-                surfaceObject.surface.destinationSize.height > 0 &&
-                surfaceObject.surface.bufferSize.height > surfaceObject.surface.destinationSize.height)
-                ? (surfaceObject.surface.bufferSize.height / surfaceObject.surface.destinationSize.height)
-                : ((surfaceObject && surfaceObject.surface && surfaceObject.surface.bufferScale > 1)
-                    ? surfaceObject.surface.bufferScale : 1.0)
-            readonly property bool isHiDpiBuffered: surfHiDpiScaleX > 1.05 || surfHiDpiScaleY > 1.05
-            readonly property rect xdgGeomRaw: (surfaceObject && surfaceObject.windowGeometry !== undefined)
-                ? surfaceObject.windowGeometry : Qt.rect(0, 0, 0, 0)
+            readonly property rect xdgGeomRaw: xdgWindowGeometry
             // xdg_surface.set_window_geometry is in surface-local
             // (destination) coordinates per the xdg-shell spec, NOT buffer
             // coordinates. Dividing it by the buffer/destination ratio
@@ -305,20 +291,12 @@ Window {
                         ? availH / geoDestH : 1.0
                     x: hasGeom ? -winDelegate.xdgGeomRaw.x * geoScaleX : 0
                     y: topMargin - (hasGeom ? winDelegate.xdgGeomRaw.y * geoScaleY : 0)
-                    surface: surfaceObject ? surfaceObject.surface : null
+                    surface: surfaceObject
                     inputEventsEnabled: true
                     touchEventsEnabled: true
                     focusOnClick: true
                     focus: focused
-                    onSurfaceDestroyed: FinnComp.closeWindow(windowId)
-                    onSurfaceChanged: {
-                        if (focused && surface) {
-                            Qt.callLater(function() {
-                                surfaceItem.forceActiveFocus()
-                                surfaceItem.takeFocus()
-                            })
-                        }
-                    }
+                    onSurfaceChanged: if (focused && surface) Qt.callLater(winDelegate.takeFocusIfCurrent)
 
                     transform: Scale {
                         origin.x: 0
@@ -377,28 +355,14 @@ Window {
                 shadow: false
             }
 
-            property bool _wasFocused: false
+            function takeFocusIfCurrent() {
+                if (!surfaceItem || !surfaceItem.surface || !focused) return
+                surfaceItem.forceActiveFocus()
+                surfaceItem.takeFocus()
+            }
             readonly property bool _isFocused: focused
-            on_IsFocusedChanged: {
-                if (_isFocused && !_wasFocused) {
-                    Qt.callLater(function() {
-                        if (surfaceItem.surface) {
-                            surfaceItem.forceActiveFocus()
-                            surfaceItem.takeFocus()
-                        }
-                    })
-                }
-                _wasFocused = _isFocused
-            }
-            Component.onCompleted: {
-                _wasFocused = _isFocused
-                if (_isFocused && surfaceItem.surface) {
-                    Qt.callLater(function() {
-                        surfaceItem.forceActiveFocus()
-                        surfaceItem.takeFocus()
-                    })
-                }
-            }
+            on_IsFocusedChanged: if (_isFocused) Qt.callLater(takeFocusIfCurrent)
+            Component.onCompleted: if (_isFocused) Qt.callLater(takeFocusIfCurrent)
 
             MouseArea {
                 anchors.fill: parent
@@ -653,12 +617,12 @@ Window {
                                     height: Math.round(88 * outputWindow.uiScale)
                                     clip: true
 
-                                    readonly property real natW: (surfaceObject && surfaceObject.surface && surfaceObject.surface.destinationSize.width > 0)
-                                        ? surfaceObject.surface.destinationSize.width
-                                        : (surfaceObject && surfaceObject.surface ? surfaceObject.surface.bufferSize.width : 0)
-                                    readonly property real natH: (surfaceObject && surfaceObject.surface && surfaceObject.surface.destinationSize.height > 0)
-                                        ? surfaceObject.surface.destinationSize.height
-                                        : (surfaceObject && surfaceObject.surface ? surfaceObject.surface.bufferSize.height : 0)
+                                    readonly property real natW: (surfaceObject && surfaceObject.destinationSize.width > 0)
+                                        ? surfaceObject.destinationSize.width
+                                        : (surfaceObject ? surfaceObject.bufferSize.width : 0)
+                                    readonly property real natH: (surfaceObject && surfaceObject.destinationSize.height > 0)
+                                        ? surfaceObject.destinationSize.height
+                                        : (surfaceObject ? surfaceObject.bufferSize.height : 0)
                                     readonly property real coverScale: natW > 0 && natH > 0
                                         ? Math.max(width / natW, height / natH) : 1
 
@@ -682,7 +646,7 @@ Window {
                                         y: (thumbArea.height - thumbArea.natH * thumbArea.coverScale) / 2
                                         width: thumbArea.natW > 0 ? thumbArea.natW : thumbArea.width
                                         height: thumbArea.natH > 0 ? thumbArea.natH : thumbArea.height
-                                        surface: surfaceObject ? surfaceObject.surface : null
+                                        surface: surfaceObject
                                         inputEventsEnabled: false
                                         touchEventsEnabled: false
                                         transform: Scale {

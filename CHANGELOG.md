@@ -27,6 +27,9 @@ and the changes to it are worth reading.
 - The desktop reserves room for a visible global menu so it leaves window
   titles and controls accessible.
 - The shell releases the top bar when a macOS menu app stops unexpectedly.
+- The compositor waits for all windows of a disconnected client to close
+  before restoring keyboard focus. Closing a group of windows from a
+  status item returns typing to the previous desktop window.
 - The macOS installer reports launch check failures even when it copied
   the application successfully.
 - Windows apps keep a single Wine or app-drawn title bar. FinnOS no longer
