@@ -1969,6 +1969,19 @@ static bool test_compat_symbols() {
     CHECK(weak2 == short_lived);
     finn_objc_release(short_lived);
     CHECK(weak2 == nullptr);
+    auto store_weak = from_void_ptr<ObjcId(*)(ObjcId*, ObjcId)>(syms["_objc_storeWeak"]);
+    auto first = finn_objc_alloc_object(obj_cls);
+    auto second = finn_objc_alloc_object(obj_cls);
+    CHECK(store_weak(&weak2, first) == first);
+    CHECK(store_weak(&weak2, second) == second);
+    finn_objc_release(first);
+    CHECK(weak2 == second);
+    store_weak(&weak2, nullptr);
+    auto replacement = finn_objc_alloc_object(obj_cls);
+    weak2 = replacement;  // The old slot can be reused once it is unregistered.
+    finn_objc_release(second);
+    CHECK(weak2 == replacement);
+    finn_objc_release(replacement);
 
     // libdispatch semaphores really block and really wake.
     auto sem_create = from_void_ptr<void*(*)(long)>(syms["_dispatch_semaphore_create"]);

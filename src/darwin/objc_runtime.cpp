@@ -817,13 +817,8 @@ void shim_objc_storeStrong(ObjcId* location, ObjcId obj) {
 }
 
 ObjcId shim_objc_initWeak(ObjcId* location, ObjcId obj) {
-    if (location) *location = obj;
-    return obj;
-}
-
-ObjcId shim_objc_storeWeak(ObjcId* location, ObjcId obj) {
-    if (location) *location = obj;
-    return obj;
+    if (location) *location = nullptr;
+    return compat_weak_store(location, obj);
 }
 
 ObjcId shim_objc_loadWeakRetained(ObjcId* location) {
@@ -832,7 +827,7 @@ ObjcId shim_objc_loadWeakRetained(ObjcId* location) {
 }
 
 void shim_objc_destroyWeak(ObjcId* location) {
-    if (location) *location = nullptr;
+    compat_weak_store(location, nullptr);
 }
 
 ObjcId shim_objc_retainAutorelease(ObjcId obj) {
@@ -1577,7 +1572,7 @@ void register_objc_symbols(std::unordered_map<std::string, void*>* table) {
     add("_objc_unsafeClaimAutoreleasedReturnValue", &shim_objc_retainAutoreleasedReturnValue);
     add("_objc_storeStrong", &shim_objc_storeStrong);
     add("_objc_initWeak", &shim_objc_initWeak);
-    add("_objc_storeWeak", &shim_objc_storeWeak);
+    add("_objc_storeWeak", &compat_weak_store);
     add("_objc_loadWeakRetained", &shim_objc_loadWeakRetained);
     add("_objc_destroyWeak", &shim_objc_destroyWeak);
     add("_objc_autoreleasePoolPush", &finn_objc_autoreleasePoolPush);

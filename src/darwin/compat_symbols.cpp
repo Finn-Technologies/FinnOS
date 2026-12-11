@@ -358,7 +358,7 @@ struct AssociationValue {
 std::mutex g_assoc_mu;
 std::map<AssociationKey, AssociationValue> g_assoc;
 std::mutex g_weak_mu;
-std::map<void*, std::set<void**>> g_weak_slots;
+std::map<ObjcId, std::set<ObjcId*>> g_weak_slots;
 
 constexpr int kPolicyRetain = 0x01;
 constexpr int kPolicyCopy = 0x03;
@@ -392,25 +392,8 @@ ObjcId objc_getAssociatedObject(ObjcId object, const void* key) {
 
 void objc_copyWeak(ObjcId* dst, ObjcId* src) {
     if (!dst) return;
-    if (!src || !*src) {
-        *dst = nullptr;
-        return;
-    }
-    void* obj = *src;
-    {
-        std::lock_guard<std::mutex> lk(g_weak_mu);
-        g_weak_slots[obj].insert(reinterpret_cast<void**>(dst));
-    }
-    *dst = *src;
-}
-
-void objc_storeWeak(ObjcId* dst, ObjcId value) {
-    if (!dst) return;
-    if (value) {
-        std::lock_guard<std::mutex> lk(g_weak_mu);
-        g_weak_slots[value].insert(reinterpret_cast<void**>(dst));
-    }
-    *dst = value;
+    *dst = nullptr;
+    compat_weak_store(dst, src ? *src : nullptr);
 }
 
 void* objc_begin_catch(void* exception) {
@@ -616,7 +599,7 @@ void init_compat_symbols() {
     add_fn("_objc_setAssociatedObject", to_ptr(&objc_setAssociatedObject));
     add_fn("_objc_getAssociatedObject", to_ptr(&objc_getAssociatedObject));
     add_fn("_objc_copyWeak", to_ptr(&objc_copyWeak));
-    add_fn("_objc_storeWeak", to_ptr(&objc_storeWeak));
+    add_fn("_objc_storeWeak", to_ptr(&compat_weak_store));
     add_fn("_objc_begin_catch", to_ptr(&objc_begin_catch));
     add_fn("_objc_end_catch", to_ptr(&objc_end_catch));
     add_fn("_objc_getProperty", to_ptr(&objc_getProperty));
@@ -686,17 +669,23 @@ void dispatch_semaphore_release(void* semaphore) {
     delete static_cast<DispatchSemaphore*>(semaphore);
 }
 
-void compat_weak_zero(void* object) {
-    if (!object) return;
-    std::vector<void**> slots;
-    {
-        std::lock_guard<std::mutex> lk(g_weak_mu);
-        auto it = g_weak_slots.find(object);
-        if (it == g_weak_slots.end()) return;
-        slots.assign(it->second.begin(), it->second.end());
-        g_weak_slots.erase(it);
+ObjcId compat_weak_store(ObjcId* slot, ObjcId object) {
+    if (!slot) return nullptr;
+    std::lock_guard<std::mutex> lk(g_weak_mu);
+    if (auto old = g_weak_slots.find(*slot); old != g_weak_slots.end()) {
+        old->second.erase(slot);
+        if (old->second.empty()) g_weak_slots.erase(old);
     }
-    for (void** slot : slots) *slot = nullptr;
+    if (object) g_weak_slots[object].insert(slot);
+    return *slot = object;
+}
+
+void compat_weak_zero(ObjcId object) {
+    std::lock_guard<std::mutex> lk(g_weak_mu);
+    auto it = g_weak_slots.find(object);
+    if (it == g_weak_slots.end()) return;
+    for (auto slot : it->second) *slot = nullptr;
+    g_weak_slots.erase(it);
 }
 
 bool compat_has_symbol(const std::string& macho_symbol) {
