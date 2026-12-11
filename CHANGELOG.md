@@ -24,6 +24,8 @@ and the changes to it are worth reading.
 
 - Wayland drop-downs and submenus follow their window's scale and
   open beside their controls at fractional display settings.
+- macOS panels can measure their contents, display checkboxes and
+  drop-down menus, and switch between child views.
 - macOS dialogs with flexible margins give longer labels and lists
   room to show their full text.
 - The menu bar displays images drawn by macOS apps, including the current

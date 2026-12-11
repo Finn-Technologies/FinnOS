@@ -36,7 +36,10 @@
 #include "darwin/plist.hpp"
 #include "ui/finn/window.hpp"
 
+#include <QAbstractButton>
 #include <QAction>
+#include <QCheckBox>
+#include <QComboBox>
 #include <QApplication>
 #include <QClipboard>
 #include <QColor>
@@ -59,6 +62,7 @@
 #include <QFont>
 #include <QFontDatabase>
 #include <QGroupBox>
+#include <QGraphicsOpacityEffect>
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
@@ -112,6 +116,8 @@ struct NSViewObj {
     ObjcObject base;
     DarwinRect frame;
     ObjcId superview;
+    ObjcId controller;
+    double alpha;
     std::vector<ObjcId>* subviews;
     ObjcId target;
     ObjcSel action;
@@ -124,6 +130,7 @@ struct NSViewObj {
     double max_val;
     double cur_val;
     std::intptr_t button_state;
+    std::intptr_t selected_index;
     std::uintptr_t button_type;
     std::uintptr_t bezel_style;
     bool borderless;
@@ -209,6 +216,9 @@ struct NSViewControllerObj {
     ObjcId view;
     ObjcId represented_object;
     ObjcId identifier;
+    ObjcId children;
+    ObjcId parent;
+    ObjcId title;
     bool loaded;
 };
 
@@ -288,6 +298,9 @@ struct NSMenuItemObj {
     ObjcSel action;
     ObjcId submenu;
     bool enabled;
+    std::intptr_t tag;
+    ObjcId image;
+    std::intptr_t preferred_visibility;
     bool is_separator;
     bool validate_action;
 #ifdef FINN_DARWIN_QT6
@@ -741,6 +754,18 @@ protected:
     }
 };
 
+void update_menu_icon(NSMenuItemObj* item);
+
+void attach_menu_action(NSMenuItemObj* item, QAction* action) {
+    auto owner = finn_objc_retain(reinterpret_cast<ObjcId>(item));
+    item->qaction = action;
+    update_menu_icon(item);
+    QObject::connect(action, &QObject::destroyed, [owner, item, action] {
+        if (item->qaction == action) item->qaction = nullptr;
+        finn_objc_release(owner);
+    });
+}
+
 // A whole-menu rebuild would discard live QAction state on each insertion.
 void insert_qt_menu_item(QMenu* qmenu, ObjcId item_id, QAction* before = nullptr) {
     if (!qmenu || !item_id) return;
@@ -771,7 +796,7 @@ void insert_qt_menu_item(QMenu* qmenu, ObjcId item_id, QAction* before = nullptr
     if (item->key_equiv && !item->key_equiv->empty()) {
         act->setShortcut(QKeySequence(QString::fromStdString("Ctrl+" + *item->key_equiv)));
     }
-    item->qaction = act;
+    attach_menu_action(item, act);
     QObject::connect(act, &QAction::triggered, [item_id]() {
         invoke_nsmenu_item(item_id);
     });
@@ -812,7 +837,7 @@ void attach_main_menu_to_window(QMainWindow* qwin) {
         } else if (item->title && !item->title->empty()) {
             QAction* act = bar->addAction(QString::fromStdString(*item->title));
             act->setEnabled(menu_enabled(*item));
-            item->qaction = act;
+            attach_menu_action(item, act);
             QObject::connect(act, &QAction::triggered, [item_id]() {
                 invoke_nsmenu_item(item_id);
             });
@@ -1292,6 +1317,7 @@ void nsview_dtor(ObjcId obj) {
     auto* v = reinterpret_cast<NSViewObj*>(obj);
     finn_objc_release(v->identifier);
     compat_weak_store(&v->delegate, nullptr);
+    compat_weak_store(&v->controller, nullptr);
     compat_weak_store(&v->superview, nullptr);
     if (v->subviews) {
         for (ObjcId sub : *v->subviews) finn_objc_release(sub);
@@ -1367,6 +1393,7 @@ void nsmenuitem_dtor(ObjcId obj) {
     delete mi->key_equiv;
     mi->title = nullptr;
     mi->key_equiv = nullptr;
+    finn_objc_release(mi->image);
     finn_objc_release(mi->submenu);
     mi->submenu = nullptr;
 }
@@ -1568,6 +1595,7 @@ void init_view_defaults(NSViewObj* v, DarwinRect frame) {
     v->min_val = 0.0;
     v->max_val = 100.0;
     v->cur_val = 0.0;
+    v->alpha = 1;
     v->editable = true;
     v->hidden = false;
     v->enabled = true;
@@ -1601,6 +1629,37 @@ ObjcId nsview_initWithFrame(ObjcId self, ObjcSel, DarwinRect frame) {
     return self;
 }
 
+// Capture the active controllers before calling guest code. A lifecycle
+// callback may add or remove a view while the notification is in flight.
+void view_lifecycle(ObjcId root, const char* name) {
+    if (!root) return;
+    std::vector<ObjcId> pending{root}, controllers;
+    for (std::size_t i = 0; i < pending.size(); ++i) {
+        const auto* v = reinterpret_cast<NSViewObj*>(pending[i]);
+        if (v->controller) controllers.push_back(finn_objc_retain(v->controller));
+        if (v->subviews) pending.insert(pending.end(), v->subviews->begin(), v->subviews->end());
+    }
+    for (auto controller : controllers) {
+        objc_send_name<void>(controller, name);
+        finn_objc_release(controller);
+    }
+}
+
+void nsview_removeFromSuperview(ObjcId self, ObjcSel) {
+    auto* child = reinterpret_cast<NSViewObj*>(self);
+    auto* parent = reinterpret_cast<NSViewObj*>(child->superview);
+    if (!parent || !parent->subviews || !std::erase(*parent->subviews, self)) return;
+    compat_weak_store(&child->superview, nullptr);
+    parent->needs_layout = true;
+#ifdef FINN_DARWIN_QT6
+    if (child->widget) {
+        child->widget->hide();
+        child->widget->setParent(nullptr);
+    }
+#endif
+    finn_objc_release(self);
+}
+
 void nsview_addSubview(ObjcId self, ObjcSel, ObjcId sub) {
     if (!self || !sub) return;
     for (auto ancestor = self; ancestor; ancestor = reinterpret_cast<NSViewObj*>(ancestor)->superview) {
@@ -1615,6 +1674,9 @@ void nsview_addSubview(ObjcId self, ObjcSel, ObjcId sub) {
         if (prior->subviews && std::erase(*prior->subviews, sub)) finn_objc_release(sub);
     }
     compat_weak_store(&child->superview, self);
+    const auto* window = child->controller ? reinterpret_cast<NSWindowObj*>(nsview_window(self, nullptr)) : nullptr;
+    const bool appearing = window && window->visible;
+    if (appearing) view_lifecycle(sub, "viewWillAppear");
 #ifdef FINN_DARWIN_QT6
     if (parent->widget && child->widget) {
         child->widget->setParent(parent->widget);
@@ -1622,6 +1684,7 @@ void nsview_addSubview(ObjcId self, ObjcSel, ObjcId sub) {
         if (!child->hidden) child->widget->show();
     }
 #endif
+    if (appearing) view_lifecycle(sub, "viewDidAppear");
 }
 
 void nsview_positioned(ObjcId self, ObjcSel sel, ObjcId sub, std::intptr_t order, ObjcId relative) {
@@ -1676,6 +1739,28 @@ void nsview_setFrame(ObjcId self, ObjcSel, DarwinRect frame) {
 
 DarwinRect nsview_frame(ObjcId self, ObjcSel) {
     return reinterpret_cast<const NSViewObj*>(self)->frame;
+}
+
+void nsview_setAlphaValue(ObjcId self, ObjcSel, double alpha) {
+    if (!std::isfinite(alpha)) return;
+    auto* v = reinterpret_cast<NSViewObj*>(self);
+    v->alpha = std::clamp(alpha, 0., 1.);
+#ifdef FINN_DARWIN_QT6
+    if (!v->widget) return;
+    auto* opacity = qobject_cast<QGraphicsOpacityEffect*>(v->widget->graphicsEffect());
+    if (v->alpha >= 1) {
+        if (opacity) v->widget->setGraphicsEffect(nullptr);
+    } else {
+        if (!opacity) {
+            opacity = new QGraphicsOpacityEffect;
+            v->widget->setGraphicsEffect(opacity);
+        }
+        opacity->setOpacity(v->alpha);
+    }
+#endif
+}
+double nsview_alphaValue(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSViewObj*>(self)->alpha;
 }
 
 void nsview_setHidden(ObjcId self, ObjcSel, signed char hidden) {
@@ -1766,6 +1851,27 @@ ObjcId nsbutton_initWithFrame(ObjcId self, ObjcSel, DarwinRect frame) {
     return self;
 }
 
+ObjcId nsbutton_checkbox(ObjcId cls, ObjcSel, ObjcId title, ObjcId target, ObjcSel action) {
+    ObjcId obj = finn_objc_alloc_object(reinterpret_cast<ObjcClass*>(cls), sizeof(NSViewObj));
+    if (!obj) return nullptr;
+    auto* v = reinterpret_cast<NSViewObj*>(obj);
+    init_view_defaults(v, {});
+    v->button_type = 3;
+    *v->title = nsstring_to_utf8(title);
+    nscontrol_setTarget(obj, nullptr, target);
+    nscontrol_setAction(obj, nullptr, action);
+#ifdef FINN_DARWIN_QT6
+    (void)ensure_qapp();
+    auto* checkbox = new QCheckBox(QString::fromStdString(*v->title));
+    v->widget = checkbox;
+    QObject::connect(checkbox, &QCheckBox::clicked, [obj, v](bool checked) {
+        v->button_state = checked;
+        if (v->target && v->action) objc_send<void>(v->target, v->action, obj);
+    });
+#endif
+    return finn_objc_autorelease(obj);
+}
+
 ObjcId nsbutton_buttonWithTitleTargetAction(ObjcId, ObjcSel, ObjcId title,
                                             ObjcId target, ObjcSel action) {
     ObjcId btn = finn_objc_alloc_object(g_cls_nsbutton, sizeof(NSViewObj));
@@ -1791,7 +1897,7 @@ void nsbutton_setTitle(ObjcId self, ObjcSel, ObjcId title) {
     if (!v->title) v->title = new std::string();
     *v->title = text;
 #ifdef FINN_DARWIN_QT6
-    if (auto* btn = qobject_cast<QPushButton*>(v->widget)) {
+    if (auto* btn = qobject_cast<QAbstractButton*>(v->widget)) {
         btn->setText(QString::fromStdString(text));
     }
 #endif
@@ -1827,7 +1933,7 @@ void nsbutton_setButtonType(ObjcId self, ObjcSel, std::uintptr_t btype) {
     auto* v = reinterpret_cast<NSViewObj*>(self);
     v->button_type = btype;
 #ifdef FINN_DARWIN_QT6
-    if (auto* btn = qobject_cast<QPushButton*>(v->widget)) {
+    if (auto* btn = qobject_cast<QAbstractButton*>(v->widget)) {
         // PushOnPushOff=1, Toggle=2, Switch=3, Radio=4
         const bool checkable = (btype >= 1 && btype <= 4);
         btn->setCheckable(checkable);
@@ -1844,7 +1950,7 @@ void nsbutton_setState(ObjcId self, ObjcSel, std::intptr_t st) {
     auto* v = reinterpret_cast<NSViewObj*>(self);
     v->button_state = st;
 #ifdef FINN_DARWIN_QT6
-    if (auto* btn = qobject_cast<QPushButton*>(v->widget)) {
+    if (auto* btn = qobject_cast<QAbstractButton*>(v->widget)) {
         if (btn->isCheckable()) btn->setChecked(st != 0);
     }
 #endif
@@ -1868,7 +1974,7 @@ void nsbutton_performClick(ObjcId self, ObjcSel, ObjcId) {
     if (v->button_type >= 1 && v->button_type <= 4) {
         v->button_state = (v->button_state == 0) ? 1 : 0;
 #ifdef FINN_DARWIN_QT6
-        if (auto* btn = qobject_cast<QPushButton*>(v->widget)) {
+        if (auto* btn = qobject_cast<QAbstractButton*>(v->widget)) {
             btn->setChecked(v->button_state != 0);
         }
 #endif
@@ -3036,8 +3142,11 @@ void nswindow_setContentViewController(ObjcId self, ObjcSel, ObjcId controller) 
     w->content_controller = finn_objc_retain(controller);
     // Guest windows can wrap the controller's view in their own frame.
     auto* view = controller ? objc_send_name<ObjcId>(controller, "view") : nullptr;
-    if (w->content_controller == controller)
+    if (w->content_controller == controller) {
+        if (view && !w->frame.size.width && !w->frame.size.height)
+            w->frame.size = nsview_frame(view, nullptr).size;
         objc_send_name<void>(self, "setContentView:", view);
+    }
     finn_objc_release(previous);
 }
 void nswindow_setMinSize(ObjcId self, ObjcSel, DarwinSize sz) {
@@ -3062,9 +3171,11 @@ ObjcId nswindow_delegate(ObjcId self, ObjcSel) {
 void nswindow_layoutIfNeeded(ObjcId self, ObjcSel);
 void nswindow_makeKeyAndOrderFront(ObjcId self, ObjcSel, ObjcId) {
     auto* w = reinterpret_cast<NSWindowObj*>(self);
-    nswindow_layoutIfNeeded(self, nullptr);
+    const bool appearing = !w->visible;
     w->visible = true;
     w->close_notified = false;
+    if (appearing) view_lifecycle(w->content_view, "viewWillAppear");
+    nswindow_layoutIfNeeded(self, nullptr);
 #ifdef FINN_DARWIN_QT6
     if (w->window) {
         attach_main_menu_to_window(w->window);
@@ -3073,6 +3184,7 @@ void nswindow_makeKeyAndOrderFront(ObjcId self, ObjcSel, ObjcId) {
         w->window->activateWindow();
     }
 #endif
+    if (appearing) view_lifecycle(w->content_view, "viewDidAppear");
 }
 void nswindow_orderOut(ObjcId self, ObjcSel, ObjcId) {
     auto* w = reinterpret_cast<NSWindowObj*>(self);
@@ -3481,12 +3593,10 @@ bool instantiate_nib(ObjcId app, const MainNib& nib, ObjcId owner = nullptr) {
     };
     notify(Kind::ViewController, "viewDidLoad");
     notify(Kind::WindowController, "windowDidLoad");
-    notify(Kind::ViewController, "viewWillAppear");
     for (const auto& n : nib.nodes) {
         if (n.kind == Kind::Window && n.visible)
             nswindow_makeKeyAndOrderFront(objects[n.id], nullptr, nullptr);
     }
-    notify(Kind::ViewController, "viewDidAppear");
     return true;
 }
 #endif
@@ -3585,6 +3695,10 @@ void nswindowcontroller_setContentViewController(ObjcId self, ObjcSel, ObjcId co
 void nsviewcontroller_dtor(ObjcId obj) {
     auto* c = reinterpret_cast<NSViewControllerObj*>(obj);
     finn_objc_release(c->view);
+    compat_weak_store(&c->parent, nullptr);
+    finn_objc_release(c->title);
+    finn_objc_release(c->identifier);
+    finn_objc_release(c->children);
     finn_objc_release(c->represented_object);
     c->view = nullptr;
     c->represented_object = nullptr;
@@ -3600,6 +3714,7 @@ void nsviewcontroller_loadView(ObjcId self, ObjcSel) {
         reinterpret_cast<ObjcId>(view_cls), "alloc");
     view = objc_send_name<ObjcId>(view, "initWithFrame:", DarwinRect{{0, 0}, {0, 0}});
     c->view = view;
+    if (view) compat_weak_store(&reinterpret_cast<NSViewObj*>(view)->controller, self);
 }
 ObjcId nsviewcontroller_view(ObjcId self, ObjcSel) {
     auto* c = reinterpret_cast<NSViewControllerObj*>(self);
@@ -3628,7 +3743,10 @@ ObjcId nsviewcontroller_view(ObjcId self, ObjcSel) {
 }
 void nsviewcontroller_setView(ObjcId self, ObjcSel, ObjcId view) {
     auto* c = reinterpret_cast<NSViewControllerObj*>(self);
-    if (c->view == view) return;
+    if (c->view == view || (view && !finn_objc_isKindOfClass(view, g_cls_nsview))) return;
+    if (auto* old = reinterpret_cast<NSViewObj*>(c->view); old && old->controller == self)
+        compat_weak_store(&old->controller, nullptr);
+    if (view) compat_weak_store(&reinterpret_cast<NSViewObj*>(view)->controller, self);
     finn_objc_retain(view);
     finn_objc_release(c->view);
     c->view = view;
@@ -4091,6 +4209,179 @@ ObjcId nsview_constraints(ObjcId self, ObjcSel) {
 }
 
 // --- NSViewController identifier ---
+ObjcId controller_title(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSViewControllerObj*>(self)->title;
+}
+
+void controller_set_title(ObjcId self, ObjcSel, ObjcId title) {
+    nsview_set_owned_id(&reinterpret_cast<NSViewControllerObj*>(self)->title, title);
+}
+
+ObjcId controller_children(ObjcId self, ObjcSel) {
+    const auto* c = reinterpret_cast<NSViewControllerObj*>(self);
+    return c->children ? c->children :
+        objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(finn_objc_getClass("NSArray")), "array");
+}
+
+ObjcId controller_parent(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSViewControllerObj*>(self)->parent;
+}
+
+void controller_set_children(ObjcId self, ObjcSel, ObjcId children) {
+    auto* c = reinterpret_cast<NSViewControllerObj*>(self);
+    auto count = objc_send_name<std::size_t>(children, "count");
+    if (count > 1024) return;
+    std::vector<ObjcId> items;
+    std::unordered_set<ObjcId> seen;
+    for (auto p = self; p; p = controller_parent(p, nullptr)) seen.insert(p);
+    for (std::size_t i = 0; i < count; ++i) {
+        auto child = objc_send_name<ObjcId>(children, "objectAtIndex:", i);
+        if (!finn_objc_isKindOfClass(child, g_cls_nsviewcontroller) || !seen.insert(child).second) return;
+        auto parent = controller_parent(child, nullptr);
+        if (parent && parent != self) return;
+        items.push_back(child);
+    }
+    auto snapshot = objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(finn_objc_getClass("NSArray")),
+                                           "arrayWithObjects:count:", items.data(), items.size());
+    if (!snapshot) return;
+    for (std::size_t i = 0, n = objc_send_name<std::size_t>(c->children, "count"); i < n; ++i) {
+        auto previous = objc_send_name<ObjcId>(c->children, "objectAtIndex:", i);
+        if (previous) compat_weak_store(&reinterpret_cast<NSViewControllerObj*>(previous)->parent, nullptr);
+    }
+    finn_objc_release(c->children);
+    c->children = snapshot;
+    for (auto child : items) compat_weak_store(&reinterpret_cast<NSViewControllerObj*>(child)->parent, self);
+}
+
+void controller_default_lifecycle(ObjcId, ObjcSel) {}
+
+// A popup button owns its menu. Tags can be assigned after populating
+// the titles, so resolve the selected item at the point of use.
+ObjcId popup_item(ObjcId self, ObjcSel, std::intptr_t index) {
+    return nsmenu_itemAtIndex(reinterpret_cast<NSViewObj*>(self)->menu, nullptr, index);
+}
+std::intptr_t popup_count(ObjcId self, ObjcSel) {
+    return nsmenu_numberOfItems(reinterpret_cast<NSViewObj*>(self)->menu, nullptr);
+}
+std::intptr_t popup_selected_index(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSViewObj*>(self)->selected_index;
+}
+ObjcId popup_selected(ObjcId self, ObjcSel) {
+    return popup_item(self, nullptr, popup_selected_index(self, nullptr));
+}
+std::intptr_t popup_selected_tag(ObjcId self, ObjcSel) {
+    auto* item = reinterpret_cast<NSMenuItemObj*>(popup_selected(self, nullptr));
+    return item ? item->tag : 0;
+}
+void popup_select_index(ObjcId self, ObjcSel, std::intptr_t index) {
+    auto* v = reinterpret_cast<NSViewObj*>(self);
+    if (index < -1 || index >= popup_count(self, nullptr)) return;
+    v->selected_index = index;
+#ifdef FINN_DARWIN_QT6
+    if (auto* combo = qobject_cast<QComboBox*>(v->widget)) combo->setCurrentIndex(int(index));
+#endif
+}
+signed char popup_select_tag(ObjcId self, ObjcSel, std::intptr_t tag) {
+    for (std::intptr_t i = 0, count = popup_count(self, nullptr); i < count; ++i) {
+        if (reinterpret_cast<NSMenuItemObj*>(popup_item(self, nullptr, i))->tag == tag) {
+            popup_select_index(self, nullptr, i);
+            return 1;
+        }
+    }
+    return 0;
+}
+ObjcId popup_init(ObjcId self, ObjcSel, DarwinRect frame) {
+    auto* v = reinterpret_cast<NSViewObj*>(self);
+    init_view_defaults(v, frame);
+    v->selected_index = -1;
+    v->menu = nsmenu_init(finn_objc_alloc_object(g_cls_nsmenu), nullptr);
+#ifdef FINN_DARWIN_QT6
+    (void)ensure_qapp();
+    auto* combo = new QComboBox;
+    v->widget = combo;
+    combo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    QObject::connect(combo, &QComboBox::activated, [v, self](int index) {
+        v->selected_index = index;
+        if (v->target && v->action) objc_send<void>(v->target, v->action, self);
+    });
+#endif
+    return self;
+}
+void popup_add_title(ObjcId self, ObjcSel, ObjcId title) {
+    auto* v = reinterpret_cast<NSViewObj*>(self);
+    auto item = nsmenu_addItemWithTitleActionKey(v->menu, nullptr, title, nullptr, nullptr);
+    if (!item) return;
+    reinterpret_cast<NSMenuItemObj*>(item)->validate_action = false;
+#ifdef FINN_DARWIN_QT6
+    if (auto* combo = qobject_cast<QComboBox*>(v->widget))
+        combo->addItem(QString::fromStdString(nsstring_to_utf8(title)));
+#endif
+    if (popup_count(self, nullptr) == 1) popup_select_index(self, nullptr, 0);
+}
+void popup_add_titles(ObjcId self, ObjcSel, ObjcId titles) {
+    const std::size_t n = objc_send_name<std::size_t>(titles, "count");
+    for (std::size_t i = 0; i < n; ++i)
+        popup_add_title(self, nullptr, objc_send_name<ObjcId>(titles, "objectAtIndex:", i));
+}
+
+void update_menu_icon([[maybe_unused]] NSMenuItemObj* item) {
+#ifdef FINN_DARWIN_QT6
+    if (!item->qaction) return;
+    QIcon icon;
+    auto* image = reinterpret_cast<NSImageObj*>(item->image);
+    if (image && image->bitmap)
+        icon = QIcon(QPixmap::fromImage(image_pixels(*image, QApplication::palette().windowText().color())));
+    else if (image && image->path) icon = QIcon(QString::fromStdString(*image->path));
+    item->qaction->setIcon(icon);
+    item->qaction->setIconVisibleInMenu(item->preferred_visibility != 2);
+#endif
+}
+
+void register_menu_controls() {
+    auto* popup = finn_objc_allocateClassPair(g_cls_nsbutton, "NSPopUpButton");
+    auto method = [](ObjcClass* cls, const char* name, auto fn) {
+        finn_class_addMethod(cls, finn_sel_registerName(name), to_imp(fn));
+    };
+    method(popup, "initWithFrame:", &popup_init);
+    method(popup, "itemAtIndex:", &popup_item);
+    method(popup, "numberOfItems", &popup_count);
+    method(popup, "addItemWithTitle:", &popup_add_title);
+    method(popup, "addItemsWithTitles:", &popup_add_titles);
+    method(popup, "selectedItem", &popup_selected);
+    method(popup, "selectedTag", &popup_selected_tag);
+    method(popup, "indexOfSelectedItem", &popup_selected_index);
+    method(popup, "selectItemAtIndex:", &popup_select_index);
+    method(popup, "selectItemWithTag:", &popup_select_tag);
+    finn_objc_registerClassPair(popup);
+
+    method(g_cls_nsmenuitem, "tag", +[](ObjcId s, ObjcSel) {
+        return reinterpret_cast<NSMenuItemObj*>(s)->tag;
+    });
+    method(g_cls_nsmenuitem, "setTag:", +[](ObjcId s, ObjcSel, std::intptr_t tag) {
+        reinterpret_cast<NSMenuItemObj*>(s)->tag = tag;
+    });
+    method(g_cls_nsmenuitem, "isSeparatorItem", +[](ObjcId s, ObjcSel) -> signed char {
+        return reinterpret_cast<NSMenuItemObj*>(s)->is_separator;
+    });
+    method(g_cls_nsmenuitem, "image", +[](ObjcId s, ObjcSel) {
+        return reinterpret_cast<NSMenuItemObj*>(s)->image;
+    });
+    method(g_cls_nsmenuitem, "setImage:", +[](ObjcId s, ObjcSel, ObjcId image) {
+        if (image && !finn_objc_isKindOfClass(image, g_cls_nsimage)) return;
+        auto* item = reinterpret_cast<NSMenuItemObj*>(s);
+        nsview_set_owned_id(&item->image, image);
+        update_menu_icon(item);
+    });
+    method(g_cls_nsmenuitem, "preferredImageVisibility", +[](ObjcId s, ObjcSel) {
+        return reinterpret_cast<NSMenuItemObj*>(s)->preferred_visibility;
+    });
+    method(g_cls_nsmenuitem, "setPreferredImageVisibility:", +[](ObjcId s, ObjcSel, std::intptr_t value) {
+        auto* item = reinterpret_cast<NSMenuItemObj*>(s);
+        item->preferred_visibility = value;
+        update_menu_icon(item);
+    });
+}
+
 void nsviewcontroller_setIdentifier(ObjcId self, ObjcSel, ObjcId identifier) {
     auto* c = reinterpret_cast<NSViewControllerObj*>(self);
     if (c->identifier != identifier) {
@@ -4343,7 +4634,8 @@ float nsview_resistance(ObjcId self, ObjcSel, std::int64_t orientation) {
 DarwinSize nsview_intrinsicContentSize(ObjcId self, ObjcSel) {
 #ifdef FINN_DARWIN_QT6
     auto* widget = reinterpret_cast<NSViewObj*>(self)->widget;
-    if (qobject_cast<QLabel*>(widget) || qobject_cast<QPushButton*>(widget) ||
+    if (qobject_cast<QLabel*>(widget) || qobject_cast<QAbstractButton*>(widget) ||
+        qobject_cast<QComboBox*>(widget) ||
         qobject_cast<QLineEdit*>(widget) || qobject_cast<QDateEdit*>(widget)) {
         const auto hint = widget->sizeHint();
         if (auto* button = qobject_cast<QPushButton*>(widget);
@@ -4381,7 +4673,7 @@ void nsview_setFrameOrigin(ObjcId self, ObjcSel sel, DarwinPoint point) {
     nsview_setFrame(self, sel, {point, nsview_frame(self, nullptr).size});
 }
 
-bool solve_view_tree(ObjcId root, DarwinSize available) {
+bool solve_view_tree(ObjcId root, DarwinSize available, DarwinSize* fit = nullptr) {
     if (!root) return false;
     std::vector<ObjcId> objects{root};
     std::map<ObjcId, int> indices{{root, 0}};
@@ -4443,6 +4735,10 @@ bool solve_view_tree(ObjcId root, DarwinSize available) {
                      root->isa->name.c_str(), constraints.size());
         return false;
     }
+    if (fit) {
+        *fit = {std::ceil(views[0].frame.width), std::ceil(views[0].frame.height)};
+        return true;
+    }
     for (std::size_t i = 0; i < objects.size(); ++i) {
         auto* v = reinterpret_cast<NSViewObj*>(objects[i]);
         const auto& f = views[i].frame;
@@ -4477,6 +4773,56 @@ void nswindow_layoutIfNeeded(ObjcId self, ObjcSel) {
         w->window->resize(int(std::ceil(size.width)), int(std::ceil(size.height)) + 40);
     }
 #endif
+}
+
+DarwinSize nsview_fittingSize(ObjcId self, ObjcSel) {
+    DarwinSize fit{};
+    if (solve_view_tree(self, {}, &fit)) return fit;
+    const auto measured = objc_send_name<DarwinSize>(self, "intrinsicContentSize");
+    const auto frame = nsview_frame(self, nullptr);
+    return {measured.width >= 0 ? measured.width : frame.size.width,
+            measured.height >= 0 ? measured.height : frame.size.height};
+}
+
+// Window frames in the bridge are content coordinates. The FinnOS title
+// and toolbar live outside those coordinates in the surrounding Qt stack.
+DarwinRect nswindow_frame_conversion(ObjcId, ObjcSel, DarwinRect rect) { return rect; }
+
+void nswindow_setFrameOrigin(ObjcId self, ObjcSel, DarwinPoint origin) {
+    if (!std::isfinite(origin.x) || !std::isfinite(origin.y) ||
+        std::abs(origin.x) > 1e6 || std::abs(origin.y) > 1e6) return;
+    auto* window = reinterpret_cast<NSWindowObj*>(self);
+    window->frame.origin = origin;
+#ifdef FINN_DARWIN_QT6
+    // A Wayland toplevel's position belongs to the compositor.
+    if (window->window && !QApplication::platformName().startsWith(QStringLiteral("wayland"))) {
+        auto* screen = window->window->screen();
+        if (screen) window->window->move(qRound(origin.x),
+            screen->geometry().height() - qRound(origin.y) - window->window->height());
+    }
+#endif
+}
+
+void nswindow_setFrame(ObjcId self, ObjcSel, DarwinRect frame, signed char display) {
+    const auto size = frame.size;
+    if (!(size.width >= 0 && size.width <= 1e6 && size.height >= 0 && size.height <= 1e6)) return;
+    auto* w = reinterpret_cast<NSWindowObj*>(self);
+    w->frame.size = size;
+    if (w->content_view) {
+        nsview_setFrameSize(w->content_view, nullptr, size);
+        nswindow_layoutIfNeeded(self, nullptr);
+    }
+#ifdef FINN_DARWIN_QT6
+    if (w->window) {
+        auto* stack = w->window->findChild<QVBoxLayout*>(QStringLiteral("finn_guest_stack"));
+        const int toolbar = stack && stack->count() > 2 ? stack->itemAt(1)->sizeHint().height() : 0;
+        w->window->resize(qRound(size.width), qRound(size.height) + 40 + toolbar);
+        if (display) w->window->update();
+    }
+#else
+    (void)display;
+#endif
+    nswindow_setFrameOrigin(self, nullptr, frame.origin);
 }
 
 void nsview_setNeedsLayout(ObjcId self, ObjcSel, signed char flag) {
@@ -6114,6 +6460,10 @@ void init_appkit(int argc, char** argv) {
     finn_class_addMethod(g_cls_nsview, finn_sel_registerName("initWithFrame:"), to_imp(&nsview_initWithFrame));
     finn_class_addMethod(g_cls_nsview, finn_sel_registerName("addSubview:"), to_imp(&nsview_addSubview));
     finn_class_addMethod(g_cls_nsview, finn_sel_registerName("addSubview:positioned:relativeTo:"), to_imp(&nsview_positioned));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("removeFromSuperview"), to_imp(&nsview_removeFromSuperview));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("alphaValue"), to_imp(&nsview_alphaValue));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("setAlphaValue:"), to_imp(&nsview_setAlphaValue));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("fittingSize"), to_imp(&nsview_fittingSize));
     finn_class_addMethod(g_cls_nsview, finn_sel_registerName("subviews"), to_imp(&nsview_subviews));
     finn_class_addMethod(g_cls_nsview, finn_sel_registerName("addTrackingArea:"),
                          to_imp(&nsview_addTrackingArea));
@@ -6237,6 +6587,8 @@ void init_appkit(int argc, char** argv) {
     // NSButton
     g_cls_nsbutton = finn_objc_allocateClassPair(g_cls_nscontrol, "NSButton");
     g_cls_nsbutton->cpp_destructor = &nsview_dtor;
+    finn_class_addClassMethod(g_cls_nsbutton, finn_sel_registerName("checkboxWithTitle:target:action:"),
+                              to_imp(&nsbutton_checkbox));
     finn_class_addClassMethod(g_cls_nsbutton, finn_sel_registerName("buttonWithTitle:target:action:"), to_imp(&nsbutton_buttonWithTitleTargetAction));
     finn_class_addMethod(g_cls_nsbutton, finn_sel_registerName("initWithFrame:"), to_imp(&nsbutton_initWithFrame));
     finn_class_addMethod(g_cls_nsbutton, finn_sel_registerName("setTitle:"), to_imp(&nsbutton_setTitle));
@@ -6392,6 +6744,10 @@ void init_appkit(int argc, char** argv) {
     finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("isVisible"), to_imp(&nswindow_isVisible));
     finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("center"), to_imp(&nswindow_center));
     finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("close"), to_imp(&nswindow_close));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("setFrame:display:"), to_imp(&nswindow_setFrame));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("setFrameOrigin:"), to_imp(&nswindow_setFrameOrigin));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("frameRectForContentRect:"), to_imp(&nswindow_frame_conversion));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("contentRectForFrameRect:"), to_imp(&nswindow_frame_conversion));
     finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("frame"), to_imp(&nswindow_frame));
     finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("screen"), to_imp(&nswindow_screen));
     finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("occlusionState"),
@@ -6488,6 +6844,13 @@ void init_appkit(int argc, char** argv) {
         g_cls_nsviewcontroller = finn_objc_allocateClassPair(
             nsobj, "NSViewController", sizeof(NSViewControllerObj));
         g_cls_nsviewcontroller->cpp_destructor = &nsviewcontroller_dtor;
+        finn_class_addMethod(g_cls_nsviewcontroller, finn_sel_registerName("title"), to_imp(&controller_title));
+        finn_class_addMethod(g_cls_nsviewcontroller, finn_sel_registerName("setTitle:"), to_imp(&controller_set_title));
+        finn_class_addMethod(g_cls_nsviewcontroller, finn_sel_registerName("childViewControllers"), to_imp(&controller_children));
+        finn_class_addMethod(g_cls_nsviewcontroller, finn_sel_registerName("setChildViewControllers:"), to_imp(&controller_set_children));
+        finn_class_addMethod(g_cls_nsviewcontroller, finn_sel_registerName("parentViewController"), to_imp(&controller_parent));
+        finn_class_addMethod(g_cls_nsviewcontroller, finn_sel_registerName("viewWillAppear"), to_imp(&controller_default_lifecycle));
+        finn_class_addMethod(g_cls_nsviewcontroller, finn_sel_registerName("viewDidAppear"), to_imp(&controller_default_lifecycle));
         finn_class_addMethod(g_cls_nsviewcontroller, finn_sel_registerName("init"),
                              to_imp(&nsviewcontroller_init));
         finn_class_addMethod(g_cls_nsviewcontroller, finn_sel_registerName("loadView"),
@@ -6976,6 +7339,7 @@ void init_appkit(int argc, char** argv) {
     finn_class_addMethod(g_cls_nsmenuitem, finn_sel_registerName("keyEquivalent"), to_imp(&nsmenuitem_keyEquivalent));
     finn_class_addMethod(g_cls_nsmenuitem, finn_sel_registerName("setEnabled:"), to_imp(&nsmenuitem_setEnabled));
     finn_class_addMethod(g_cls_nsmenuitem, finn_sel_registerName("isEnabled"), to_imp(&nsmenuitem_isEnabled));
+    register_menu_controls();
     finn_objc_registerClassPair(g_cls_nsmenuitem);
 
     register_input_panels(nsobj);

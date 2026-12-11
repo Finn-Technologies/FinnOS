@@ -220,6 +220,14 @@ Cross-axis constraints, multiline baselines, right-to-left mirroring and automat
 layout on every interaction remain unsupported. Conflicting required
 constraints leave the original frames intact and produce a diagnostic.
 
+A programmatic view can query `fittingSize` without changing its frame.
+A window controller can attach a hierarchy of titled child controllers.
+Their views receive appearance callbacks on presentation. The Qt bridge
+supports checkboxes, popup buttons with tagged menu items, view opacity
+and removing and reattaching views. Window positioning remains a compositor
+decision on Wayland. Local Qt menus respect an item's image visibility.
+The global menu transports text and shortcuts for individual entries.
+
 `NSPopover` supports a content view controller and a panel anchored inside
 the host window. The date field accepts local year, month and day edits,
 uses the selected locale and preserves the time of day. Return invokes

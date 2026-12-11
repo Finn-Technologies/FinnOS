@@ -3011,6 +3011,73 @@ static bool test_compat_symbols() {
     return true;
 }
 
+bool test_controller_hierarchy() {
+    using namespace finn::darwin;
+    init_foundation();
+    auto* pool = finn_objc_autoreleasePoolPush();
+    auto cls = [](const char* name) { return reinterpret_cast<ObjcId>(finn_objc_getClass(name)); };
+    auto fresh = [&](const char* name) { return objc_send_name<ObjcId>(cls(name), "new"); };
+    auto parent = fresh("NSViewController"), first = fresh("NSViewController");
+    auto second = fresh("NSViewController");
+    auto source = fresh("NSMutableArray");
+    CHECK(parent && first && second && source);
+    objc_send_name<void>(first, "setTitle:", nsstring_from_utf8("Pages"));
+    CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(first, "title")) == "Pages");
+    for (auto child : {first, second}) objc_send_name<void>(source, "addObject:", child);
+    objc_send_name<void>(parent, "setChildViewControllers:", source);
+    objc_send_name<void>(source, "removeAllObjects");
+    auto children = objc_send_name<ObjcId>(parent, "childViewControllers");
+    CHECK(objc_send_name<std::size_t>(children, "count") == 2);
+    CHECK(objc_send_name<ObjcId>(first, "parentViewController") == parent);
+    objc_send_name<void>(source, "addObject:", parent);
+    objc_send_name<void>(first, "setChildViewControllers:", source);
+    CHECK(!objc_send_name<ObjcId>(parent, "parentViewController"));
+    auto view = objc_send_name<ObjcId>(first, "view");
+    auto root = objc_send_name<ObjcId>(parent, "view");
+    CHECK(view && root);
+    objc_send_name<void>(root, "addSubview:", view);
+    objc_send_name<void>(view, "setAlphaValue:", 0.5);
+    CHECK(objc_send_name<double>(view, "alphaValue") == 0.5);
+    CHECK(objc_send_name<ObjcId>(view, "superview") == root);
+    objc_send_name<void>(view, "removeFromSuperview");
+    CHECK(!objc_send_name<ObjcId>(view, "superview"));
+    auto checkbox = objc_send_name<ObjcId>(cls("NSButton"), "checkboxWithTitle:target:action:",
+                                           nsstring_from_utf8("Labels"), ObjcId{}, ObjcSel{});
+    CHECK(checkbox && objc_send_name<std::uintptr_t>(checkbox, "buttonType") == 3);
+    objc_send_name<void>(checkbox, "performClick:", ObjcId{});
+    CHECK(objc_send_name<std::intptr_t>(checkbox, "state") == 1);
+    objc_send_name<void>(checkbox, "setEnabled:", static_cast<signed char>(0));
+    objc_send_name<void>(checkbox, "performClick:", ObjcId{});
+    CHECK(objc_send_name<std::intptr_t>(checkbox, "state") == 1);
+    auto popup = fresh("NSPopUpButton");
+    auto names = fresh("NSMutableArray");
+    for (auto text : {"Left", "Right"}) objc_send_name<void>(names, "addObject:", nsstring_from_utf8(text));
+    objc_send_name<void>(popup, "addItemsWithTitles:", names);
+    CHECK(objc_send_name<std::intptr_t>(popup, "numberOfItems") == 2);
+    auto option = objc_send_name<ObjcId>(popup, "itemAtIndex:", std::intptr_t{1});
+    CHECK(option && !objc_send_name<signed char>(option, "isSeparatorItem"));
+    objc_send_name<void>(option, "setTag:", std::intptr_t{42});
+    CHECK(objc_send_name<signed char>(popup, "selectItemWithTag:", std::intptr_t{42}));
+    CHECK(objc_send_name<ObjcId>(popup, "selectedItem") == option);
+    CHECK(!objc_send_name<signed char>(popup, "selectItemWithTag:", std::intptr_t{77}));
+    CHECK(objc_send_name<std::intptr_t>(popup, "selectedTag") == 42);
+    CHECK(objc_send_name<std::intptr_t>(popup, "indexOfSelectedItem") == 1);
+    objc_send_name<void>(option, "setPreferredImageVisibility:", std::intptr_t{2});
+    CHECK(objc_send_name<std::intptr_t>(option, "preferredImageVisibility") == 2);
+    finn_objc_release(popup);
+    finn_objc_release(names);
+    auto width = objc_send_name<ObjcId>(objc_send_name<ObjcId>(view, "widthAnchor"),
+                                        "constraintEqualToConstant:", 170.);
+    objc_send_name<void>(width, "setActive:", static_cast<signed char>(1));
+    CHECK(objc_send_name<drawing::Size>(view, "fittingSize").width == 170);
+    CHECK(objc_send_name<drawing::Rect>(view, "frame").size.width == 0);
+    objc_send_name<void>(parent, "setChildViewControllers:", ObjcId{});
+    CHECK(!objc_send_name<ObjcId>(second, "parentViewController"));
+    for (auto obj : {parent, first, second, source}) finn_objc_release(obj);
+    finn_objc_autoreleasePoolPop(pool);
+    return true;
+}
+
 bool test_cocoa_blocks() {
     using namespace finn::darwin;
     init_foundation();
@@ -3779,6 +3846,7 @@ int main() {
     ok &= test_ns_search_paths_and_notifications();
     ok &= test_installer_symlink_and_apple_toc_regressions();
     ok &= test_framework_coverage_honesty();
+    ok &= test_controller_hierarchy();
     ok &= test_cocoa_blocks();
     ok &= test_nsarray_fast_enumeration();
     ok &= test_carbon_compat();
