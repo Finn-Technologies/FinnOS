@@ -3196,6 +3196,25 @@ bool test_controller_hierarchy() {
     auto popup = fresh("NSPopUpButton");
     auto names = fresh("NSMutableArray");
     for (auto text : {"Left", "Right"}) objc_send_name<void>(names, "addObject:", nsstring_from_utf8(text));
+    auto segments = objc_send_name<ObjcId>(cls("NSSegmentedControl"),
+        "segmentedControlWithLabels:trackingMode:target:action:", names, std::intptr_t{0}, ObjcId{}, ObjcSel{});
+    CHECK(segments && objc_send_name<std::intptr_t>(segments, "segmentCount") == 2);
+    CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(segments, "labelForSegment:", std::intptr_t{1})) == "Right");
+    objc_send_name<void>(segments, "setSelectedSegment:", std::intptr_t{1});
+    objc_send_name<void>(segments, "setSelectedSegment:", std::intptr_t{2});
+    CHECK(objc_send_name<std::intptr_t>(segments, "selectedSegment") == 1);
+    objc_send_name<void>(segments, "setWidth:forSegment:", 32., std::intptr_t{0});
+    CHECK(objc_send_name<double>(segments, "widthForSegment:", std::intptr_t{0}) == 32.);
+    objc_send_name<void>(segments, "setEnabled:forSegment:", static_cast<signed char>(0), std::intptr_t{1});
+    CHECK(!objc_send_name<signed char>(segments, "isEnabledForSegment:", std::intptr_t{1}));
+    auto model = fresh("NSMutableDictionary");
+    auto key = nsstring_from_utf8("index");
+    objc_send_name<void>(model, "setObject:forKey:",
+        objc_send_name<ObjcId>(cls("NSNumber"), "numberWithInt:", 0), key);
+    objc_send_name<void>(segments, "bind:toObject:withKeyPath:options:",
+                         nsstring_from_utf8("selectedIndex"), model, key, ObjcId{});
+    CHECK(objc_send_name<std::intptr_t>(segments, "selectedSegment") == 0);
+    finn_objc_release(model);
     objc_send_name<void>(popup, "addItemsWithTitles:", names);
     CHECK(objc_send_name<std::intptr_t>(popup, "numberOfItems") == 2);
     auto option = objc_send_name<ObjcId>(popup, "itemAtIndex:", std::intptr_t{1});

@@ -4373,6 +4373,207 @@ void update_menu_icon([[maybe_unused]] NSMenuItemObj* item) {
 #endif
 }
 
+struct Segment {
+    ObjcId label = nullptr;
+    ObjcId image = nullptr;
+    double width = 0;
+    bool enabled = true;
+#ifdef FINN_DARWIN_QT6
+    QPushButton* button = nullptr;
+#endif
+};
+
+struct SegmentedControl {
+    NSViewObj view;
+    std::vector<Segment>* entries;
+    bool momentary;
+};
+
+std::intptr_t segment_count(ObjcId self, ObjcSel) {
+    auto* v = reinterpret_cast<SegmentedControl*>(self);
+    return v->entries ? std::intptr_t(v->entries->size()) : 0;
+}
+
+Segment* segment_at(ObjcId self, std::intptr_t index) {
+    if (index < 0 || index >= segment_count(self, nullptr)) return nullptr;
+    return &(*reinterpret_cast<SegmentedControl*>(self)->entries)[std::size_t(index)];
+}
+
+void segment_select(ObjcId self, ObjcSel, std::intptr_t index) {
+    if (index < -1 || index >= segment_count(self, nullptr)) return;
+    auto* c = reinterpret_cast<SegmentedControl*>(self);
+    c->view.selected_index = index;
+#ifdef FINN_DARWIN_QT6
+    for (std::intptr_t i = 0; i < segment_count(self, nullptr); ++i) {
+        auto* part = segment_at(self, i);
+        if (part->button) part->button->setChecked(i == index && !c->momentary);
+    }
+#endif
+}
+
+void segment_set_width(ObjcId self, ObjcSel, double width, std::intptr_t index) {
+    auto* part = segment_at(self, index);
+    if (!part || !(width >= 0 && width <= 16384)) return;
+    part->width = width;
+#ifdef FINN_DARWIN_QT6
+    if (width > 0) part->button->setFixedWidth(qRound(width));
+    else {
+        part->button->setMinimumWidth(0);
+        part->button->setMaximumWidth(QWIDGETSIZE_MAX);
+    }
+#endif
+}
+
+#ifdef FINN_DARWIN_QT6
+void refresh_segments(ObjcId self) {
+    auto* c = reinterpret_cast<SegmentedControl*>(self);
+    if (!c->entries) return;
+    for (const auto& part : *c->entries) {
+        if (!part.image) continue;
+        const auto* image = reinterpret_cast<NSImageObj*>(part.image);
+        auto* button = part.button;
+        QIcon icon;
+        if (image->bitmap) {
+            auto tint = button->palette().buttonText().color();
+            icon = QIcon(QPixmap::fromImage(image_pixels(*image, tint)));
+        } else if (image->path) icon = QIcon(QString::fromStdString(*image->path));
+        auto text = QString::fromStdString(nsstring_to_utf8(image->description));
+        button->setAccessibleName(text);
+        button->setToolTip(text);
+        button->setText(icon.isNull() ? text : QString());
+        button->setIcon(icon);
+        const auto size = image->size;
+        if (size.width > 0 && size.height > 0 && size.width <= 4096 && size.height <= 4096)
+            button->setIconSize(QSize(qRound(size.width), qRound(size.height)));
+    }
+}
+#endif
+
+ObjcId segmented_control(ObjcId cls, ObjcSel cmd, ObjcId entries, std::intptr_t mode,
+                         ObjcId target, ObjcSel action) {
+    const auto n = objc_send_name<std::size_t>(entries, "count");
+    if (!n || n > 256 || (mode != 0 && mode != 2)) {
+        std::fprintf(stderr, "finn-darwin: unavailable segmented control (%zu entries, mode %ld)\n",
+                     n, static_cast<long>(mode));
+        return nullptr;
+    }
+    auto obj = finn_objc_alloc_object(reinterpret_cast<ObjcClass*>(cls));
+    auto* c = reinterpret_cast<SegmentedControl*>(obj);
+    init_view_defaults(&c->view, {});
+    c->entries = new std::vector<Segment>(n);
+    c->momentary = mode == 2;
+    c->view.selected_index = -1;
+    nscontrol_setTarget(obj, nullptr, target);
+    nscontrol_setAction(obj, nullptr, action);
+#ifdef FINN_DARWIN_QT6
+    (void)ensure_qapp();
+    c->view.widget = new QWidget;
+    c->view.widget->setObjectName(QStringLiteral("finn_guest_segments"));
+    auto* row = new QHBoxLayout(c->view.widget);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(1);
+#endif
+    const bool images = std::string_view(finn_sel_getName(cmd)).starts_with("segmentedControlWithImages:");
+    for (std::size_t i = 0; i < n; ++i) {
+        auto obj_at = objc_send_name<ObjcId>(entries, "objectAtIndex:", i);
+        auto& part = (*c->entries)[i];
+        if (images && finn_objc_isKindOfClass(obj_at, g_cls_nsimage)) part.image = finn_objc_retain(obj_at);
+        else if (!images) part.label = finn_objc_retain(obj_at);
+        else part.enabled = false;
+#ifdef FINN_DARWIN_QT6
+        auto* button = new QPushButton(QString::fromStdString(nsstring_to_utf8(part.label)).replace("&", "&&"));
+        part.button = button;
+        button->setCheckable(!c->momentary);
+        button->setEnabled(part.enabled);
+        button->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
+        row->addWidget(button, 1);
+        QObject::connect(button, &QPushButton::clicked, [obj, c, i] {
+            finn_objc_retain(obj);
+            segment_select(obj, nullptr, std::intptr_t(i));
+            if (!c->momentary) commit_control_number(obj, "selectedIndex", std::intptr_t(i));
+            if (c->view.target && c->view.action) objc_send<void>(c->view.target, c->view.action, obj);
+            if (c->momentary) segment_select(obj, nullptr, -1);
+            finn_objc_release(obj);
+        });
+#endif
+    }
+#ifdef FINN_DARWIN_QT6
+    refresh_segments(obj);
+#endif
+    return finn_objc_autorelease(obj);
+}
+
+DarwinSize segment_intrinsic_size(ObjcId self, ObjcSel) {
+    DarwinSize size{};
+    for (std::intptr_t i = 0; i < segment_count(self, nullptr); ++i) {
+        auto* part = segment_at(self, i);
+        size.width += i ? 1 : 0;
+#ifdef FINN_DARWIN_QT6
+        auto hint = part->button->sizeHint();
+        size.width += part->width > 0 ? part->width : hint.width();
+        size.height = std::max(size.height, double(hint.height()));
+#else
+        if (!part->width) return {-1, -1};
+        size.width += part->width;
+        size.height = -1;
+#endif
+    }
+    return size;
+}
+
+void register_segments() {
+    auto* cls = finn_objc_allocateClassPair(g_cls_nscontrol, "NSSegmentedControl", sizeof(SegmentedControl));
+    cls->cpp_destructor = [](ObjcId obj) {
+        auto* c = reinterpret_cast<SegmentedControl*>(obj);
+        if (c->entries) {
+            for (const auto& part : *c->entries) {
+                finn_objc_release(part.image);
+                finn_objc_release(part.label);
+            }
+            delete c->entries;
+        }
+        nsview_dtor(obj);
+    };
+    for (auto name : {"segmentedControlWithImages:trackingMode:target:action:",
+                      "segmentedControlWithLabels:trackingMode:target:action:"})
+        finn_class_addClassMethod(cls, finn_sel_registerName(name), to_imp(&segmented_control));
+    auto add = [cls](const char* name, auto fn) {
+        finn_class_addMethod(cls, finn_sel_registerName(name), to_imp(fn));
+    };
+    add("intrinsicContentSize", &segment_intrinsic_size);
+    add("segmentCount", &segment_count);
+    add("selectedSegment", +[](ObjcId s, ObjcSel) {
+        return reinterpret_cast<SegmentedControl*>(s)->view.selected_index;
+    });
+    add("setSelectedSegment:", &segment_select);
+    add("setWidth:forSegment:", &segment_set_width);
+    add("widthForSegment:", +[](ObjcId s, ObjcSel, std::intptr_t index) {
+        auto* part = segment_at(s, index);
+        return part ? part->width : 0.;
+    });
+    add("labelForSegment:", +[](ObjcId s, ObjcSel, std::intptr_t index) {
+        auto* part = segment_at(s, index);
+        return part ? part->label : nullptr;
+    });
+    add("imageForSegment:", +[](ObjcId s, ObjcSel, std::intptr_t index) {
+        auto* part = segment_at(s, index);
+        return part ? part->image : nullptr;
+    });
+    add("isEnabledForSegment:", +[](ObjcId s, ObjcSel, std::intptr_t index) -> signed char {
+        auto* part = segment_at(s, index);
+        return part && part->enabled;
+    });
+    add("setEnabled:forSegment:", +[](ObjcId s, ObjcSel, signed char value, std::intptr_t index) {
+        if (auto* part = segment_at(s, index)) {
+            part->enabled = value != 0;
+#ifdef FINN_DARWIN_QT6
+            part->button->setEnabled(part->enabled);
+#endif
+        }
+    });
+    finn_objc_registerClassPair(cls);
+}
+
 void register_menu_controls() {
     auto* popup = finn_objc_allocateClassPair(g_cls_nsbutton, "NSPopUpButton");
     auto method = [](ObjcClass* cls, const char* name, auto fn) {
@@ -5922,6 +6123,7 @@ void refresh_view_theme(ObjcId root) {
     auto* view = reinterpret_cast<NSViewObj*>(root);
     if (view->text_color) nstextfield_setTextColor(root, nullptr, view->text_color);
     if (view->image || view->alternate_image) update_button_image(view);
+    if (finn_objc_isKindOfClass(root, finn_objc_getClass("NSSegmentedControl"))) refresh_segments(root);
     if (view->widget) view->widget->update();
     if (view->subviews)
         for (auto child : *view->subviews) refresh_view_theme(child);
@@ -6535,6 +6737,10 @@ bool darwin_apply_control_binding(ObjcId obj, std::string_view name, ObjcId valu
         else if (finn_objc_isKindOfClass(obj, g_cls_nstextfield))
             nstextfield_setStringValue(obj, nullptr, value);
         else return false;
+        return true;
+    }
+    if (name == "selectedIndex" && finn_objc_isKindOfClass(obj, finn_objc_getClass("NSSegmentedControl"))) {
+        segment_select(obj, nullptr, objc_send_name<std::intptr_t>(value, "integerValue"));
         return true;
     }
     if (finn_objc_isKindOfClass(obj, finn_objc_getClass("NSPopUpButton"))) {
@@ -7538,6 +7744,7 @@ void init_appkit(int argc, char** argv) {
     finn_class_addMethod(g_cls_nsmenuitem, finn_sel_registerName("setEnabled:"), to_imp(&nsmenuitem_setEnabled));
     finn_class_addMethod(g_cls_nsmenuitem, finn_sel_registerName("isEnabled"), to_imp(&nsmenuitem_isEnabled));
     register_menu_controls();
+    register_segments();
     finn_objc_registerClassPair(g_cls_nsmenuitem);
 
     register_input_panels(nsobj);

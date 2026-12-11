@@ -234,7 +234,8 @@ constraints leave the original frames intact and produce a diagnostic.
 A programmatic view can query `fittingSize` without changing its frame.
 A window controller can attach a hierarchy of titled child controllers.
 Their views receive appearance callbacks on presentation. The Qt bridge
-supports checkboxes, popup buttons with tagged menu items, view opacity
+supports checkboxes, popup buttons with tagged menu items, single-choice
+and momentary segmented controls with images or text, view opacity
 and removing and reattaching views. Window positioning remains a compositor
 decision on Wayland. Local Qt menus respect an item's image visibility.
 The global menu transports text and shortcuts for individual entries.

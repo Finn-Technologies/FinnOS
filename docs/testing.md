@@ -131,6 +131,9 @@ Login and logout need the VM and a real PAM stack:
 - In Itsycal Settings, select About and compare the build number with
   Info.plist. Return to General, then choose About from the gear menu.
   Check the selected toolbar item, the window size and the visible panel.
+- In Appearance, select each menu icon and compare it with the menu
+  bar. The grid and face should disable the month and weekday options.
+  Restore the filled date icon after testing.
 - In Settings, change the hourly checkbox and window position in the
   isolated home. Quit and relaunch, verify both values, then restore
   them. Confirm that the automatic update checkbox stays disabled when
