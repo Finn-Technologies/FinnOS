@@ -198,7 +198,7 @@ Item {
                     readonly property bool hasMenu: (modelData.children || []).length > 0
                     readonly property bool isOpen: root.statusOpenIndex === index
                     readonly property real iconHeight: Math.round(16 * root.scaleFactor)
-                    readonly property real iconSlot: Math.round(iconHeight * Math.min(3,
+                    readonly property real iconSlot: Math.round(iconHeight * Math.min(6,
                         Math.max(1, statusPathImage.implicitWidth / Math.max(1, statusPathImage.implicitHeight))))
                     width: hasTitle
                            ? statusLabel.implicitWidth + Math.round(16 * root.scaleFactor)

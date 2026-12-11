@@ -172,10 +172,10 @@ int main() {
     CHECK(!valid_status_pixels("x", true));
     CHECK(!valid_status_pixels(std::string(2, '\0'), false));
     std::string alpha(2 + kStatusMaxWidth * kStatusMaxHeight, char(255));
-    alpha[0] = kStatusMaxWidth;
+    alpha[0] = static_cast<char>(kStatusMaxWidth);
     alpha[1] = kStatusMaxHeight;
     CHECK(valid_status_pixels(alpha, true));
-    alpha[0] = kStatusMaxWidth + 1;
+    alpha[0] = static_cast<char>(kStatusMaxWidth + 1);
     alpha.append(kStatusMaxHeight, char(255));
     CHECK(!valid_status_pixels(alpha, true));
     alpha[0] = 1;

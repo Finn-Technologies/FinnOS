@@ -300,7 +300,7 @@ or headless backend returns nil. A name registered with `setName:`
 finds the image while the app still owns it.
 
 An image-only status item remains clickable. The existing path field
-accepts a file path or an inline bitmap up to 96 × 48 pixels. The shell
+accepts a file path or an inline bitmap up to 192 × 48 pixels. The shell
 checks the decoded dimensions and exact pixel count before display.
 Template masks take the shell's current text color, including when an app
 uses another appearance. An unreadable image falls back to the grid icon.

@@ -83,7 +83,8 @@ inline constexpr std::size_t kMaxItems = 4096;
 // application can have a different appearance from the menu bar.
 inline constexpr std::string_view kStatusBitmap = "rgba8:";
 inline constexpr std::string_view kStatusMask = "alpha8:";
-inline constexpr int kStatusMaxWidth = 96;
+// A locale may spell out the weekday and month in the same 2x image.
+inline constexpr int kStatusMaxWidth = 192;
 inline constexpr int kStatusMaxHeight = 48;
 inline constexpr std::size_t kStatusEncodedLimit =
     ((2 + 4 * kStatusMaxWidth * kStatusMaxHeight + 2) / 3) * 4;

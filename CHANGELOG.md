@@ -24,6 +24,8 @@ and the changes to it are worth reading.
 
 - Wayland drop-downs and submenus follow their window's scale and
   open beside their controls at fractional display settings.
+- The menu bar gives wider date icons room for the month and weekday
+  while preserving the height of nearby icons.
 - With ICU installed, macOS apps can format dates and day names for a
   selected locale, including Itsycal's optional month and weekday.
 - macOS segmented controls show an app's text and images, update the
