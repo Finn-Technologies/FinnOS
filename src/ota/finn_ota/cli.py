@@ -271,6 +271,7 @@ def _check_manifest(
             "channel": ch,
             "eligible": eligible,
             "reason": deferral_reason,
+            "release_notes": manifest.get("release_notes"),
             "size": selected["size"],
             "kind": selected.get("kind") or ("delta" if selected.get("delta_from") else "full"),
         }

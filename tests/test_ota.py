@@ -326,6 +326,9 @@ class OtaEndToEndTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertTrue(chk["update_available"])
         self.assertTrue(chk["eligible"])
+        rc, status = self._run_cli("status")
+        self.assertEqual(rc, 0)
+        self.assertEqual(status["available_update"]["release_notes"], "FinnOS 0.3.0")
         self.assertEqual(chk["selected_artifact"]["delta_from"], "0.2.0")
 
         rc, app = self._run_cli("apply")
