@@ -7,7 +7,7 @@ LDLIBS   += -lz -lpthread -ldl
 CXX_SRCS = main.cpp plist.cpp framework_coverage.cpp icns.cpp installer.cpp \
            objc_runtime.cpp libsystem.cpp foundation.cpp \
            coregraphics.cpp swift_runtime.cpp compat_symbols.cpp \
-           main_nib.cpp appkit_bridge.cpp macho_loader.cpp carbon_compat.cpp \
+           main_nib.cpp appkit_layout.cpp appkit_bridge.cpp macho_loader.cpp carbon_compat.cpp \
            swiftui/abi_metadata.cpp swiftui/swift_runtime_ext.cpp \
            swiftui/views_and_scene.cpp swiftui/state_and_combine.cpp \
            swiftui/registry.cpp \
@@ -18,7 +18,7 @@ ASM_SRCS = objc_msgsend.S
 HDRS     = macho_format.hpp plist.hpp framework_coverage.hpp icns.hpp installer.hpp \
            objc_runtime.hpp libsystem.hpp foundation.hpp \
            coregraphics.hpp swift_runtime.hpp compat_symbols.hpp \
-           main_nib.hpp appkit_bridge.hpp macho_loader.hpp
+           main_nib.hpp appkit_layout.hpp appkit_bridge.hpp macho_loader.hpp
 BIN      = finn-darwin
 
 PREFIX ?= /usr/local

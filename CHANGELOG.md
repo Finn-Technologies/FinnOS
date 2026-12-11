@@ -56,6 +56,9 @@ and the changes to it are worth reading.
 - Programmatic Cocoa views now initialize their children, including on
   ARM64 apps that bind several named views at once. Text fields support
   integer values and formatting. Unhiding an app keeps helper windows hidden.
+- Cocoa windows now apply a subset of programmatic Auto Layout, including
+  safe area anchors, Visual Format spacing and intrinsic view sizes.
+  The published Itsycal 0.29.0 app draws its month grid.
 
 ## 0.0.3 (2026-12-11)
 

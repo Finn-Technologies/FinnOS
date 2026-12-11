@@ -103,6 +103,9 @@ Login and logout need the VM and a real PAM stack:
   the app menu, check that the guest regains keyboard focus and use Quit.
   Remove the declared main nib from a disposable copy. Diagnosis must exit 2
   with the missing file name and launch must exit without a hidden event loop.
+- Install Itsycal 0.29.0 from the published ZIP in an isolated home. Click
+  its status item. Compare the month, weekday headings and 42 day labels
+  against the calendar, including the adjacent months.
 - At 150% scale on a 1440 × 900 desktop, open a large Cocoa window with
   a global menu. Check `#TOP` in `dock-targets.tsv` and the frame in
   `windows.tsv`. With a 45-pixel menu and a 78-pixel dock the maximized

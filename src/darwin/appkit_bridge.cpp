@@ -1,4 +1,5 @@
 #include "darwin/appkit_bridge.hpp"
+#include "darwin/appkit_layout.hpp"
 
 #include "common/macos_menu_bar.hpp"
 #include "common/paths.hpp"
@@ -143,6 +144,9 @@ struct NSViewObj {
     std::string* accessibility_label;
     std::string* accessibility_help;
     std::vector<ObjcId>* constraints;
+    layout::Insets safe_insets;
+    float hugging[2];
+    float resistance[2];
     bool needs_layout;
     bool draws_background;
 #ifdef FINN_DARWIN_QT6
@@ -235,7 +239,8 @@ struct NSLayoutConstraintObj {
     std::int64_t second_attribute;
     double multiplier;
     double constant;
-    bool active;
+    float priority;
+    ObjcId owner;
 };
 
 struct NSLayoutGuideObj {
@@ -1149,6 +1154,7 @@ void nsview_dtor(ObjcId obj) {
     auto* v = reinterpret_cast<NSViewObj*>(obj);
     finn_objc_release(v->identifier);
     compat_weak_store(&v->delegate, nullptr);
+    compat_weak_store(&v->superview, nullptr);
     if (v->subviews) {
         for (ObjcId sub : *v->subviews) finn_objc_release(sub);
         delete v->subviews;
@@ -1402,6 +1408,8 @@ void init_view_defaults(NSViewObj* v, DarwinRect frame) {
     v->indeterminate = false;
     v->animating = false;
     v->wants_layer = false;
+    v->hugging[0] = v->hugging[1] = 250;
+    v->resistance[0] = v->resistance[1] = 750;
     v->translates_autoresizing = true;  // AppKit default
 }
 
@@ -1427,11 +1435,18 @@ ObjcId nsview_initWithFrame(ObjcId self, ObjcSel, DarwinRect frame) {
 
 void nsview_addSubview(ObjcId self, ObjcSel, ObjcId sub) {
     if (!self || !sub) return;
+    for (auto ancestor = self; ancestor; ancestor = reinterpret_cast<NSViewObj*>(ancestor)->superview) {
+        if (ancestor == sub) return;
+    }
     auto* parent = reinterpret_cast<NSViewObj*>(self);
     auto* child = reinterpret_cast<NSViewObj*>(sub);
+    if (child->superview == self) return;
     if (!parent->subviews) parent->subviews = new std::vector<ObjcId>();
     parent->subviews->push_back(finn_objc_retain(sub));
-    child->superview = self;
+    if (auto* prior = reinterpret_cast<NSViewObj*>(child->superview)) {
+        if (prior->subviews && std::erase(*prior->subviews, sub)) finn_objc_release(sub);
+    }
+    compat_weak_store(&child->superview, self);
 #ifdef FINN_DARWIN_QT6
     if (parent->widget && child->widget) {
         child->widget->setParent(parent->widget);
@@ -2692,8 +2707,10 @@ void nswindow_setDelegate(ObjcId self, ObjcSel, ObjcId del) {
 ObjcId nswindow_delegate(ObjcId self, ObjcSel) {
     return reinterpret_cast<const NSWindowObj*>(self)->delegate;
 }
+void nswindow_layoutIfNeeded(ObjcId self, ObjcSel);
 void nswindow_makeKeyAndOrderFront(ObjcId self, ObjcSel, ObjcId) {
     auto* w = reinterpret_cast<NSWindowObj*>(self);
+    nswindow_layoutIfNeeded(self, nullptr);
     w->visible = true;
     w->close_notified = false;
 #ifdef FINN_DARWIN_QT6
@@ -3030,7 +3047,7 @@ bool instantiate_nib(ObjcId app, const MainNib& nib, ObjcId owner = nullptr) {
             if (!n.visible) nsview_setHidden(obj, nullptr, 1);
             if (p.kind == Kind::Scroll) {
                 nsscrollview_setDocumentView(parent, nullptr, obj);
-                v->superview = parent;
+                compat_weak_store(&v->superview, parent);
                 v->widget->setAccessibleName(container->widget->accessibleName());
             } else {
                 nsview_addSubview(parent, nullptr, obj);
@@ -3334,20 +3351,15 @@ ObjcId nsview_trackingAreas(ObjcId self, ObjcSel) {
     return finn_objc_autorelease(arr);
 }
 
-// --- NSLayoutGuide / NSLayoutConstraint (recorded, not solved) -----------
-// The bridge lays views out by frame (guest setFrame: calls), so recorded
-// constraints are stored faithfully and activateConstraints: marks them
-// active, but no constraint solver runs. safeAreaLayoutGuide mirrors the
-// view frame when asked via its layoutFrame.
+// --- NSLayoutGuide / NSLayoutConstraint -----------------------------------
 ObjcClass* g_cls_nslayoutconstraint = nullptr;
 ObjcClass* g_cls_nslayoutguide = nullptr;
 
 void nslayoutconstraint_dtor(ObjcId obj) {
     auto* c = reinterpret_cast<NSLayoutConstraintObj*>(obj);
-    finn_objc_release(c->first_item);
-    finn_objc_release(c->second_item);
-    c->first_item = nullptr;
-    c->second_item = nullptr;
+    compat_weak_store(&c->first_item, nullptr);
+    compat_weak_store(&c->second_item, nullptr);
+    compat_weak_store(&c->owner, nullptr);
 }
 ObjcId nslayoutconstraint_constraintWithItem(ObjcId cls, ObjcSel, ObjcId first_item,
                                              std::int64_t first_attr, std::int64_t relation,
@@ -3358,14 +3370,15 @@ ObjcId nslayoutconstraint_constraintWithItem(ObjcId cls, ObjcSel, ObjcId first_i
                                         sizeof(NSLayoutConstraintObj));
     if (!obj) return nullptr;
     auto* c = reinterpret_cast<NSLayoutConstraintObj*>(obj);
-    c->first_item = finn_objc_retain(first_item);
+    compat_weak_store(&c->first_item, first_item);
     c->first_attribute = first_attr;
     c->relation = relation;
-    c->second_item = finn_objc_retain(second_item);
+    compat_weak_store(&c->second_item, second_item);
     c->second_attribute = second_attr;
     c->multiplier = multiplier;
     c->constant = constant;
-    return obj;
+    c->priority = 1000;
+    return finn_objc_autorelease(obj);
 }
 ObjcId nslayoutconstraint_firstItem(ObjcId self, ObjcSel) {
     return reinterpret_cast<NSLayoutConstraintObj*>(self)->first_item;
@@ -3389,10 +3402,68 @@ double nslayoutconstraint_constant(ObjcId self, ObjcSel) {
     return reinterpret_cast<NSLayoutConstraintObj*>(self)->constant;
 }
 signed char nslayoutconstraint_isActive(ObjcId self, ObjcSel) {
-    return reinterpret_cast<NSLayoutConstraintObj*>(self)->active ? 1 : 0;
+    return reinterpret_cast<NSLayoutConstraintObj*>(self)->owner ? 1 : 0;
 }
+ObjcId layout_view(ObjcId obj) {
+    if (finn_objc_isKindOfClass(obj, g_cls_nslayoutguide))
+        return reinterpret_cast<NSLayoutGuideObj*>(obj)->owner;
+    return finn_objc_isKindOfClass(obj, g_cls_nsview) ? obj : nullptr;
+}
+
+void nsview_addConstraint(ObjcId self, ObjcSel, ObjcId obj) {
+    if (!self || !finn_objc_isKindOfClass(obj, g_cls_nslayoutconstraint)) return;
+    auto* c = reinterpret_cast<NSLayoutConstraintObj*>(obj);
+    if (c->owner || !c->first_item) return;
+    auto* view = reinterpret_cast<NSViewObj*>(self);
+    if (!view->constraints) view->constraints = new std::vector<ObjcId>();
+    view->constraints->push_back(finn_objc_retain(obj));
+    compat_weak_store(&c->owner, self);
+    view->needs_layout = true;
+}
+
+void nsview_removeConstraint(ObjcId self, ObjcSel, ObjcId obj) {
+    if (!self || !finn_objc_isKindOfClass(obj, g_cls_nslayoutconstraint)) return;
+    auto* c = reinterpret_cast<NSLayoutConstraintObj*>(obj);
+    auto* v = reinterpret_cast<NSViewObj*>(self);
+    if (c->owner != self || !v->constraints) return;
+    if (!std::erase(*v->constraints, obj)) return;
+    compat_weak_store(&c->owner, nullptr);
+    v->needs_layout = true;
+    finn_objc_release(obj);
+}
+
 void nslayoutconstraint_setActive(ObjcId self, ObjcSel, signed char active) {
-    reinterpret_cast<NSLayoutConstraintObj*>(self)->active = active != 0;
+    auto* c = reinterpret_cast<NSLayoutConstraintObj*>(self);
+    if (!active) {
+        nsview_removeConstraint(c->owner, nullptr, self);
+        return;
+    }
+    if (c->owner) return;
+    ObjcId first = layout_view(c->first_item);
+    ObjcId second = layout_view(c->second_item);
+    if (!first || (c->second_attribute && !second)) return;
+    if (second) {
+        // A sibling constraint belongs to the nearest common ancestor.
+        std::unordered_set<ObjcId> ancestors;
+        while (second && ancestors.insert(second).second)
+            second = reinterpret_cast<NSViewObj*>(second)->superview;
+        while (first && !ancestors.contains(first))
+            first = reinterpret_cast<NSViewObj*>(first)->superview;
+    }
+    if (first) nsview_addConstraint(first, nullptr, self);
+}
+
+void nslayoutconstraint_setConstant(ObjcId self, ObjcSel, double constant) {
+    auto* c = reinterpret_cast<NSLayoutConstraintObj*>(self);
+    c->constant = constant;
+    if (c->owner) reinterpret_cast<NSViewObj*>(c->owner)->needs_layout = true;
+}
+float nslayoutconstraint_priority(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSLayoutConstraintObj*>(self)->priority;
+}
+void nslayoutconstraint_setPriority(ObjcId self, ObjcSel, float priority) {
+    auto* c = reinterpret_cast<NSLayoutConstraintObj*>(self);
+    if (priority > 0 && priority <= 1000) c->priority = priority;
 }
 void nslayoutconstraint_activateConstraints(ObjcId, ObjcSel, ObjcId constraints) {
     if (!constraints) return;
@@ -3421,60 +3492,54 @@ void nslayoutconstraint_deactivateConstraints(ObjcId, ObjcSel, ObjcId constraint
     }
 }
 
-// Basic visual-format parsing: orientation prefix (H:/V:), [view] terms
-// joined by '-' or direct adjacency, '|' superview edges ignored.
-// Spacing predicates and metrics values are not honoured — generated
-// constraints are equalities with 0 spacing between consecutive views.
 ObjcId nslayoutconstraint_constraintsWithVisualFormat(ObjcId, ObjcSel, ObjcId format,
-                                                      std::uint64_t, ObjcId, ObjcId views) {
+                                                      std::uint64_t options, ObjcId metrics, ObjcId views) {
     ObjcId result = objc_send_name<ObjcId>(
         reinterpret_cast<ObjcId>(finn_objc_getClass("NSMutableArray")), "array");
     if (!format || !views) return result;
-    std::string text = nsstring_to_utf8(format);
-    bool vertical = false;
-    if (text.rfind("V:", 0) == 0) {
-        vertical = true;
-        text = text.substr(2);
-    } else if (text.rfind("H:", 0) == 0) {
-        text = text.substr(2);
-    }
-    std::vector<ObjcId> ordered;
-    for (std::size_t i = 0; i < text.size();) {
-        if (text[i] == '[') {
-            const std::size_t close = text.find(']', i);
-            if (close == std::string::npos) break;
-            std::string name = text.substr(i + 1, close - i - 1);
-            const std::size_t paren = name.find('(');
-            if (paren != std::string::npos) name = name.substr(0, paren);
-            ObjcId view = objc_send_name<ObjcId>(views, "objectForKey:",
-                                                 nsstring_from_utf8(name));
-            if (view) ordered.push_back(view);
-            i = close + 1;
-        } else {
-            ++i;
+    const auto metric = [metrics](std::string_view key) -> std::optional<double> {
+        if (!metrics) return {};
+        ObjcId number = objc_send_name<ObjcId>(metrics, "objectForKey:", nsstring_from_utf8(std::string(key)));
+        if (!number) return {};
+        return objc_send_name<double>(number, "doubleValue");
+    };
+    auto rules = layout::parse_visual_format(nsstring_to_utf8(format), options, metric);
+    auto resolve = [views](const std::string& key) {
+        return layout_view(objc_send_name<ObjcId>(views, "objectForKey:", nsstring_from_utf8(key)));
+    };
+    for (const auto& rule : rules) {
+        ObjcId a = rule.first == "|" ? nullptr : resolve(rule.first);
+        ObjcId b = rule.second.empty() || rule.second == "|" ? nullptr : resolve(rule.second);
+        if (rule.first == "|" && b) a = reinterpret_cast<NSViewObj*>(b)->superview;
+        if (rule.second == "|" && a) b = reinterpret_cast<NSViewObj*>(a)->superview;
+        if (!a || (!rule.second.empty() && !b)) continue;
+        ObjcId c = nslayoutconstraint_constraintWithItem(
+            nullptr, nullptr, a, rule.first_attribute, rule.relation, b, rule.second_attribute,
+            1.0, rule.constant);
+        if (c) {
+            nslayoutconstraint_setPriority(c, nullptr, static_cast<float>(rule.priority));
+            objc_send_name<void>(result, "addObject:", c);
         }
-    }
-    const std::int64_t first_attr = vertical ? 3 : 4;   // Bottom / Right
-    const std::int64_t second_attr = vertical ? 1 : 2;  // Top / Left
-    for (std::size_t i = 1; i < ordered.size(); ++i) {
-        ObjcId constraint = nslayoutconstraint_constraintWithItem(
-            nullptr, nullptr, ordered[i - 1], first_attr, 0, ordered[i], second_attr, 1.0, 0.0);
-        if (constraint) objc_send_name<void>(result, "addObject:", constraint);
     }
     return result;
 }
 void nslayoutguide_dtor(ObjcId obj) {
     auto* g = reinterpret_cast<NSLayoutGuideObj*>(obj);
-    finn_objc_release(g->owner);
-    g->owner = nullptr;
+    compat_weak_store(&g->owner, nullptr);
 }
 ObjcId nslayoutguide_owningView(ObjcId self, ObjcSel) {
     return reinterpret_cast<NSLayoutGuideObj*>(self)->owner;
 }
 DarwinRect nslayoutguide_layoutFrame(ObjcId self, ObjcSel) {
     auto* g = reinterpret_cast<NSLayoutGuideObj*>(self);
-    if (g->owner && finn_objc_respondsToSelector(g->owner, finn_sel_registerName("frame"))) {
-        return objc_send_name<DarwinRect>(g->owner, "frame");
+    if (g->owner) {
+        auto* v = reinterpret_cast<NSViewObj*>(g->owner);
+        const auto& s = v->safe_insets;
+        const bool flipped = finn_objc_respondsToSelector(g->owner, finn_sel_registerName("isFlipped")) &&
+                             objc_send_name<signed char>(g->owner, "isFlipped");
+        return {{s.left, flipped ? s.top : s.bottom},
+                {std::max(0.0, v->frame.size.width - s.left - s.right),
+                 std::max(0.0, v->frame.size.height - s.top - s.bottom)}};
     }
     return DarwinRect{{0, 0}, {0, 0}};
 }
@@ -3484,7 +3549,7 @@ ObjcId nsview_safeAreaLayoutGuide(ObjcId self, ObjcSel) {
         ObjcId guide = finn_objc_alloc_object(g_cls_nslayoutguide,
                                               sizeof(NSLayoutGuideObj));
         if (guide) {
-            reinterpret_cast<NSLayoutGuideObj*>(guide)->owner = finn_objc_retain(self);
+            compat_weak_store(&reinterpret_cast<NSLayoutGuideObj*>(guide)->owner, self);
             v->safe_area_guide = guide;
         }
     }
@@ -3494,8 +3559,6 @@ ObjcId nsview_safeAreaLayoutGuide(ObjcId self, ObjcSel) {
 // --- NSView/NSButton appearance & accessibility storage --------------------
 // These setters store real values (read back by getters, as AppKit
 // guarantees); image/tint are applied to the Qt widget where it exists.
-// Tracking/constraint *behavior* beyond storage is documented at the
-// tracking-area and AutoLayout sites.
 static void nsview_set_owned_string(std::string** slot, ObjcId value) {
     if (!*slot) *slot = new std::string();
     **slot = nsstring_to_utf8(value);
@@ -3584,14 +3647,13 @@ ObjcId nsview_menu(ObjcId self, ObjcSel) {
 void nsview_addConstraints(ObjcId self, ObjcSel, ObjcId constraints) {
     auto* v = reinterpret_cast<NSViewObj*>(self);
     if (!v || !constraints) return;
-    if (!v->constraints) v->constraints = new std::vector<ObjcId>();
     std::int64_t count = 0;
     if (finn_objc_respondsToSelector(constraints, finn_sel_registerName("count"))) {
         count = objc_send_name<std::int64_t>(constraints, "count");
     }
     for (std::int64_t i = 0; i < count; ++i) {
         ObjcId c = objc_send_name<ObjcId>(constraints, "objectAtIndex:", i);
-        if (c) v->constraints->push_back(finn_objc_retain(c));
+        if (c) nsview_addConstraint(self, nullptr, c);
     }
 }
 ObjcId nsview_constraints(ObjcId self, ObjcSel) {
@@ -3829,8 +3891,142 @@ ObjcId nsview_window(ObjcId self, ObjcSel) {
     return nullptr;
 }
 
-// Layout is recorded (constraints) rather than solved, so requesting layout
-// only marks the view; layoutSubtreeIfNeeded clears the mark.
+layout::Insets nsview_safeAreaInsets(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSViewObj*>(self)->safe_insets;
+}
+
+void nsview_setAdditionalSafeAreaInsets(ObjcId self, ObjcSel, layout::Insets insets) {
+    auto* v = reinterpret_cast<NSViewObj*>(self);
+    v->safe_insets = insets;
+    v->needs_layout = true;
+}
+
+void nsview_setHugging(ObjcId self, ObjcSel, float priority, std::int64_t orientation) {
+    if (orientation >= 0 && orientation < 2 && priority > 0 && priority <= 1000)
+        reinterpret_cast<NSViewObj*>(self)->hugging[orientation] = priority;
+}
+float nsview_hugging(ObjcId self, ObjcSel, std::int64_t orientation) {
+    return reinterpret_cast<NSViewObj*>(self)->hugging[orientation == 1];
+}
+void nsview_setResistance(ObjcId self, ObjcSel, float priority, std::int64_t orientation) {
+    if (orientation >= 0 && orientation < 2 && priority > 0 && priority <= 1000)
+        reinterpret_cast<NSViewObj*>(self)->resistance[orientation] = priority;
+}
+float nsview_resistance(ObjcId self, ObjcSel, std::int64_t orientation) {
+    return reinterpret_cast<NSViewObj*>(self)->resistance[orientation == 1];
+}
+
+DarwinSize nsview_intrinsicContentSize(ObjcId self, ObjcSel) {
+#ifdef FINN_DARWIN_QT6
+    auto* widget = reinterpret_cast<NSViewObj*>(self)->widget;
+    if (qobject_cast<QLabel*>(widget) || qobject_cast<QPushButton*>(widget) ||
+        qobject_cast<QLineEdit*>(widget)) {
+        const auto hint = widget->sizeHint();
+        return {double(hint.width()), double(hint.height())};
+    }
+#else
+    (void)self;
+#endif
+    return {-1, -1};
+}
+
+void nsview_invalidateIntrinsicContentSize(ObjcId self, ObjcSel) {
+    reinterpret_cast<NSViewObj*>(self)->needs_layout = true;
+}
+
+ObjcId nsview_superview(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSViewObj*>(self)->superview;
+}
+
+void nsview_setFrameSize(ObjcId self, ObjcSel sel, DarwinSize size) {
+    nsview_setFrame(self, sel, {nsview_frame(self, nullptr).origin, size});
+}
+void nsview_setFrameOrigin(ObjcId self, ObjcSel sel, DarwinPoint point) {
+    nsview_setFrame(self, sel, {point, nsview_frame(self, nullptr).size});
+}
+
+bool solve_view_tree(ObjcId root, DarwinSize available) {
+    if (!root) return false;
+    std::vector<ObjcId> objects{root};
+    std::map<ObjcId, int> indices{{root, 0}};
+    std::vector<layout::View> views(1);
+    bool constrained = false;
+    for (std::size_t i = 0; i < objects.size(); ++i) {
+        auto* v = reinterpret_cast<NSViewObj*>(objects[i]);
+        constrained |= v->constraints && !v->constraints->empty();
+        if (!v->subviews) continue;
+        for (auto child : *v->subviews) {
+            if (objects.size() >= 1024) return false;
+            if (!indices.emplace(child, int(objects.size())).second) continue;
+            objects.push_back(child);
+            views.emplace_back().parent = static_cast<int>(i);
+        }
+    }
+    if (!constrained) return false;
+    auto resolve = [&indices](ObjcId obj, std::int64_t attribute) -> layout::Item {
+        ObjcId owner = layout_view(obj);
+        auto it = indices.find(owner);
+        if (it == indices.end()) return {};
+        const auto insets = owner != obj ? nsview_safeAreaInsets(owner, nullptr) : layout::Insets{};
+        return {it->second, attribute, insets};
+    };
+    std::vector<layout::Constraint> constraints;
+    for (std::size_t i = 0; i < objects.size(); ++i) {
+        auto* v = reinterpret_cast<NSViewObj*>(objects[i]);
+        auto& node = views[i];
+        node.frame = {v->frame.origin.x, v->frame.origin.y, v->frame.size.width, v->frame.size.height};
+        node.flipped = finn_objc_respondsToSelector(objects[i], finn_sel_registerName("isFlipped")) &&
+                       objc_send_name<signed char>(objects[i], "isFlipped");
+        node.use_frame = v->translates_autoresizing;
+        node.hugging = {v->hugging[0], v->hugging[1]};
+        node.resistance = {v->resistance[0], v->resistance[1]};
+        const auto size = objc_send_name<DarwinSize>(objects[i], "intrinsicContentSize");
+        node.intrinsic = {size.width, size.height};
+        if (!v->constraints) continue;
+        for (auto object : *v->constraints) {
+            const auto* c = reinterpret_cast<NSLayoutConstraintObj*>(object);
+            if (!c->owner) continue;
+            auto a = resolve(c->first_item, c->first_attribute);
+            auto b = resolve(c->second_item, c->second_attribute);
+            if (a.view < 0 || (c->second_attribute && b.view < 0)) continue;
+            constraints.push_back({a, b, c->constant, c->multiplier, int(c->relation), c->priority});
+        }
+    }
+    views[0].frame = {0, 0, available.width, available.height};
+    if (constraints.empty()) return false;
+    if (!layout::solve(views, constraints)) {
+        std::fprintf(stderr, "finn-darwin: unsupported or conflicting layout in %s (%zu constraints)\n",
+                     root->isa->name.c_str(), constraints.size());
+        return false;
+    }
+    for (std::size_t i = 0; i < objects.size(); ++i) {
+        auto* v = reinterpret_cast<NSViewObj*>(objects[i]);
+        const auto& f = views[i].frame;
+        v->frame = {{f.x, f.y}, {f.width, f.height}};
+        v->needs_layout = false;
+#ifdef FINN_DARWIN_QT6
+        if (i) {
+            sync_qt_geometry(v, int(std::lround(views[views[i].parent].frame.height)));
+        } else if (v->widget) {
+            v->widget->resize(int(std::lround(f.width)), int(std::lround(f.height)));
+        }
+#endif
+    }
+    return true;
+}
+
+void nswindow_layoutIfNeeded(ObjcId self, ObjcSel) {
+    auto* w = reinterpret_cast<NSWindowObj*>(self);
+    if (!w || !solve_view_tree(w->content_view, w->frame.size)) return;
+    w->frame.size = reinterpret_cast<NSViewObj*>(w->content_view)->frame.size;
+#ifdef FINN_DARWIN_QT6
+    if (w->window) {
+        const auto& size = w->frame.size;
+        w->window->resize(int(std::ceil(size.width)), int(std::ceil(size.height)) + 40);
+    }
+#endif
+}
+
 void nsview_setNeedsLayout(ObjcId self, ObjcSel, signed char flag) {
     if (self) reinterpret_cast<NSViewObj*>(self)->needs_layout = (flag != 0);
 }
@@ -3838,7 +4034,15 @@ signed char nsview_needsLayout(ObjcId self, ObjcSel) {
     return (self && reinterpret_cast<const NSViewObj*>(self)->needs_layout) ? 1 : 0;
 }
 void nsview_layoutSubtreeIfNeeded(ObjcId self, ObjcSel) {
-    if (self) reinterpret_cast<NSViewObj*>(self)->needs_layout = false;
+    if (!self) return;
+    if (auto window = nsview_window(self, nullptr)) {
+        nswindow_layoutIfNeeded(window, nullptr);
+    } else {
+        auto root = self;
+        while (auto parent = nsview_superview(root, nullptr)) root = parent;
+        solve_view_tree(root, nsview_frame(root, nullptr).size);
+    }
+    reinterpret_cast<NSViewObj*>(self)->needs_layout = false;
 }
 void nsview_setDrawsBackground(ObjcId self, ObjcSel, signed char flag) {
     if (self) reinterpret_cast<NSViewObj*>(self)->draws_background = (flag != 0);
@@ -4035,27 +4239,26 @@ ObjcId nslayoutanchor_for(ObjcId owner, std::int64_t attribute) {
                                            sizeof(NSLayoutAnchorObj));
     if (!anchor) return nullptr;
     auto* a = reinterpret_cast<NSLayoutAnchorObj*>(anchor);
-    a->owner = finn_objc_retain(owner);
+    compat_weak_store(&a->owner, owner);
     a->attribute = attribute;
-    return anchor;
+    return finn_objc_autorelease(anchor);
 }
 #define FINN_NS_ANCHOR_GETTER(fn_name, attr_value) \
     ObjcId fn_name(ObjcId self, ObjcSel) { return nslayoutanchor_for(self, attr_value); }
-FINN_NS_ANCHOR_GETTER(nsview_topAnchor, 1)
-FINN_NS_ANCHOR_GETTER(nsview_leftAnchor, 2)
-FINN_NS_ANCHOR_GETTER(nsview_bottomAnchor, 3)
-FINN_NS_ANCHOR_GETTER(nsview_rightAnchor, 4)
-FINN_NS_ANCHOR_GETTER(nsview_leadingAnchor, 5)
-FINN_NS_ANCHOR_GETTER(nsview_trailingAnchor, 6)
-FINN_NS_ANCHOR_GETTER(nsview_widthAnchor, 7)
-FINN_NS_ANCHOR_GETTER(nsview_heightAnchor, 8)
-FINN_NS_ANCHOR_GETTER(nsview_centerXAnchor, 9)
-FINN_NS_ANCHOR_GETTER(nsview_centerYAnchor, 10)
+FINN_NS_ANCHOR_GETTER(nsview_topAnchor, layout::top)
+FINN_NS_ANCHOR_GETTER(nsview_leftAnchor, layout::left)
+FINN_NS_ANCHOR_GETTER(nsview_bottomAnchor, layout::bottom)
+FINN_NS_ANCHOR_GETTER(nsview_rightAnchor, layout::right)
+FINN_NS_ANCHOR_GETTER(nsview_leadingAnchor, layout::leading)
+FINN_NS_ANCHOR_GETTER(nsview_trailingAnchor, layout::trailing)
+FINN_NS_ANCHOR_GETTER(nsview_widthAnchor, layout::width)
+FINN_NS_ANCHOR_GETTER(nsview_heightAnchor, layout::height)
+FINN_NS_ANCHOR_GETTER(nsview_centerXAnchor, layout::centerX)
+FINN_NS_ANCHOR_GETTER(nsview_centerYAnchor, layout::centerY)
 #undef FINN_NS_ANCHOR_GETTER
 void nslayoutanchor_dtor(ObjcId obj) {
     auto* a = reinterpret_cast<NSLayoutAnchorObj*>(obj);
-    finn_objc_release(a->owner);
-    a->owner = nullptr;
+    compat_weak_store(&a->owner, nullptr);
 }
 ObjcId nslayoutanchor_constraint_common(ObjcId self, ObjcSel, ObjcId other, double constant,
                                         std::int64_t relation) {
@@ -4070,6 +4273,15 @@ ObjcId nslayoutanchor_constraint_common(ObjcId self, ObjcSel, ObjcId other, doub
     return nslayoutconstraint_constraintWithItem(nullptr, nullptr, a->owner,
                                                  a->attribute, relation, other_item,
                                                  other_attr, 1.0, constant);
+}
+ObjcId nslayoutanchor_equalToConstant(ObjcId self, ObjcSel sel, double value) {
+    return nslayoutanchor_constraint_common(self, sel, nullptr, value, 0);
+}
+ObjcId nslayoutanchor_minimum(ObjcId self, ObjcSel sel, double value) {
+    return nslayoutanchor_constraint_common(self, sel, nullptr, value, 1);
+}
+ObjcId nslayoutanchor_maximum(ObjcId self, ObjcSel sel, double value) {
+    return nslayoutanchor_constraint_common(self, sel, nullptr, value, -1);
 }
 ObjcId nslayoutanchor_constraintEqual(ObjcId self, ObjcSel sel, ObjcId other) {
     return nslayoutanchor_constraint_common(self, sel, other, 0.0, 0);
@@ -4925,6 +5137,34 @@ void init_appkit(int argc, char** argv) {
                          to_imp(&nsview_setMenu));
     finn_class_addMethod(g_cls_nsview, finn_sel_registerName("menu"),
                          to_imp(&nsview_menu));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("addConstraint:"),
+                         to_imp(&nsview_addConstraint));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("removeConstraint:"),
+                         to_imp(&nsview_removeConstraint));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("safeAreaInsets"),
+                         to_imp(&nsview_safeAreaInsets));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("additionalSafeAreaInsets"),
+                         to_imp(&nsview_safeAreaInsets));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("setAdditionalSafeAreaInsets:"),
+                         to_imp(&nsview_setAdditionalSafeAreaInsets));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("setContentHuggingPriority:forOrientation:"),
+                         to_imp(&nsview_setHugging));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("contentHuggingPriorityForOrientation:"),
+                         to_imp(&nsview_hugging));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("setContentCompressionResistancePriority:forOrientation:"),
+                         to_imp(&nsview_setResistance));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("contentCompressionResistancePriorityForOrientation:"),
+                         to_imp(&nsview_resistance));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("intrinsicContentSize"),
+                         to_imp(&nsview_intrinsicContentSize));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("invalidateIntrinsicContentSize"),
+                         to_imp(&nsview_invalidateIntrinsicContentSize));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("superview"),
+                         to_imp(&nsview_superview));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("setFrameSize:"),
+                         to_imp(&nsview_setFrameSize));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("setFrameOrigin:"),
+                         to_imp(&nsview_setFrameOrigin));
     finn_class_addMethod(g_cls_nsview, finn_sel_registerName("addConstraints:"),
                          to_imp(&nsview_addConstraints));
     finn_class_addMethod(g_cls_nsview, finn_sel_registerName("constraints"),
@@ -5090,6 +5330,8 @@ void init_appkit(int argc, char** argv) {
     finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("setTitle:"), to_imp(&nswindow_setTitle));
     finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("title"), to_imp(&nswindow_title));
     finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("contentView"), to_imp(&nswindow_contentView));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("layoutIfNeeded"),
+                         to_imp(&nswindow_layoutIfNeeded));
     finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("setContentView:"), to_imp(&nswindow_setContentView));
     finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("setMinSize:"), to_imp(&nswindow_setMinSize));
     finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("minSize"), to_imp(&nswindow_minSize));
@@ -5255,6 +5497,12 @@ void init_appkit(int argc, char** argv) {
                              to_imp(&nslayoutconstraint_constant));
         finn_class_addMethod(g_cls_nslayoutconstraint, finn_sel_registerName("isActive"),
                              to_imp(&nslayoutconstraint_isActive));
+        finn_class_addMethod(g_cls_nslayoutconstraint, finn_sel_registerName("setConstant:"),
+                             to_imp(&nslayoutconstraint_setConstant));
+        finn_class_addMethod(g_cls_nslayoutconstraint, finn_sel_registerName("priority"),
+                             to_imp(&nslayoutconstraint_priority));
+        finn_class_addMethod(g_cls_nslayoutconstraint, finn_sel_registerName("setPriority:"),
+                             to_imp(&nslayoutconstraint_setPriority));
         finn_class_addMethod(g_cls_nslayoutconstraint, finn_sel_registerName("setActive:"),
                              to_imp(&nslayoutconstraint_setActive));
         finn_objc_registerClassPair(g_cls_nslayoutconstraint);
@@ -5517,6 +5765,12 @@ void init_appkit(int argc, char** argv) {
         g_cls_nslayoutanchor = finn_objc_allocateClassPair(
             nsobj, "NSLayoutAnchor", sizeof(NSLayoutAnchorObj));
         g_cls_nslayoutanchor->cpp_destructor = &nslayoutanchor_dtor;
+        finn_class_addMethod(g_cls_nslayoutanchor, finn_sel_registerName("constraintEqualToConstant:"),
+                             to_imp(&nslayoutanchor_equalToConstant));
+        finn_class_addMethod(g_cls_nslayoutanchor, finn_sel_registerName("constraintGreaterThanOrEqualToConstant:"),
+                             to_imp(&nslayoutanchor_minimum));
+        finn_class_addMethod(g_cls_nslayoutanchor, finn_sel_registerName("constraintLessThanOrEqualToConstant:"),
+                             to_imp(&nslayoutanchor_maximum));
         finn_class_addMethod(g_cls_nslayoutanchor,
                              finn_sel_registerName("constraintEqualToAnchor:"),
                              to_imp(&nslayoutanchor_constraintEqual));

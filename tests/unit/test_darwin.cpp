@@ -1,4 +1,5 @@
 #include "darwin/appkit_bridge.hpp"
+#include "darwin/appkit_layout.hpp"
 #include "common/macos_menu_bar.hpp"
 #include "common/paths.hpp"
 #include "darwin/compat_symbols.hpp"
@@ -487,6 +488,64 @@ bool test_storyboard() {
     broken.replace(broken.find("editor"), 6, "absent");
     std::ofstream(board / "EditorView.nib", std::ios::binary) << broken;
     CHECK(!load() && nib.nodes.empty() && error.find("external") != std::string::npos);
+    return true;
+}
+
+bool test_appkit_layout() {
+    namespace l = finn::darwin::layout;
+    auto rules = l::parse_visual_format("H:|-margin-[a(22)]-(>=0)-[b(==a@700)]-(-2)-|",
+                                        1u << l::centerY, [](auto key) -> std::optional<double> {
+        if (key == "margin") return 5;
+        return {};
+    });
+    CHECK(rules.size() == 6);
+    CHECK(rules[0].first_attribute == l::width && rules[0].constant == 22);
+    CHECK(rules[1].second == "|" && rules[1].constant == 5);
+    CHECK(rules[2].second == "a" && rules[2].priority == 700);
+    CHECK(rules[3].first_attribute == l::centerY);
+    CHECK(rules[4].relation == 1 && rules[4].constant == 0);
+    CHECK(rules[5].first == "|" && rules[5].constant == -2);
+    CHECK(l::parse_visual_format("V:|[title]-", 0).empty());
+    CHECK(l::parse_visual_format("V:|[title]-pad-[detail", 0).empty());
+
+    // An unsized window fits the view hierarchy, including safe insets.
+    // A row with a flexible label keeps its button at the trailing edge.
+    std::vector<l::View> v(6);
+    for (int i = 1; i < 6; ++i) {
+        v[i].parent = i == 1 ? 0 : i == 5 ? 4 : 1;
+        v[i].use_frame = false;
+    }
+    v[2].intrinsic = {30, 19};
+    v[2].hugging[0] = v[2].resistance[0] = 1;
+    v[3].intrinsic = {20, 20};
+    v[4].intrinsic = {150, 90};
+    v[4].flipped = true;
+    v[5].use_frame = true;
+    v[5].frame = {7, 12, 100, 10};
+    l::Insets safe{11, 2, 7, 2};
+    std::vector<l::Constraint> c{
+        {{1, l::top}, {0, l::top, safe}}, {{1, l::bottom}, {0, l::bottom, safe}},
+        {{1, l::leading}, {0, l::leading, safe}}, {{1, l::trailing}, {0, l::trailing, safe}},
+        {{2, l::leading}, {1, l::leading}, 8}, {{3, l::leading}, {2, l::trailing}, 4},
+        {{1, l::trailing}, {3, l::trailing}, 8}, {{2, l::centerY}, {3, l::centerY}},
+        {{3, l::top}, {1, l::top}, 1}, {{4, l::top}, {3, l::bottom}, 5},
+        {{1, l::bottom}, {4, l::bottom}}, {{4, l::left}, {1, l::left}},
+        {{1, l::right}, {4, l::right}}
+    };
+    CHECK(l::solve(v, c));
+    CHECK(v[0].frame.width == 154 && v[0].frame.height == 134);
+    CHECK(v[1].frame.y == 7 && v[1].frame.height == 116);
+    CHECK(v[2].frame.x == 8 && v[2].frame.width == 110);
+    CHECK(v[3].frame.x == 122 && v[3].frame.y == 95);
+    CHECK(v[5].frame.x == 7 && v[5].frame.y == 12);
+    c.push_back({{3, l::width}, {}, 35, 1, 1});
+    CHECK(l::solve(v, c));
+    CHECK(v[3].frame.width == 35 && v[2].frame.width == 95);
+    c.push_back({{3, l::width}, {}, 32});
+    CHECK(!l::solve(v, c));
+    CHECK(v[3].frame.width == 35);
+    c.back().first.view = 99;
+    CHECK(!l::solve(v, c));
     return true;
 }
 
@@ -1304,6 +1363,39 @@ bool test_objc_foundation_cg_swift_and_appkit() {
     CHECK(objc_send_name<signed char>(fresh, "isEnabled"));
     CHECK(objc_send_name<signed char>(fresh, "translatesAutoresizingMaskIntoConstraints"));
     finn_objc_release(fresh);
+    auto viewClass = reinterpret_cast<ObjcId>(finn_objc_getClass("NSView"));
+    ObjcId container = objc_send_name<ObjcId>(objc_send_name<ObjcId>(viewClass, "alloc"),
+                                               "initWithFrame:", Rect{0, 0, 130, 80});
+    ObjcId child = objc_send_name<ObjcId>(viewClass, "new");
+    objc_send_name<void>(container, "addSubview:", child);
+    objc_send_name<void>(child, "setTranslatesAutoresizingMaskIntoConstraints:", static_cast<signed char>(0));
+    objc_send_name<void>(container, "setAdditionalSafeAreaInsets:", Rect{8, 6, 2, 5});
+    ObjcId guide = objc_send_name<ObjcId>(container, "safeAreaLayoutGuide");
+    auto safeFrame = objc_send_name<Rect>(guide, "layoutFrame");
+    CHECK(safeFrame.x == 6 && safeFrame.y == 2 && safeFrame.w == 119 && safeFrame.h == 70);
+    ObjcId topEdge = objc_send_name<ObjcId>(objc_send_name<ObjcId>(child, "topAnchor"),
+        "constraintEqualToAnchor:constant:", objc_send_name<ObjcId>(guide, "topAnchor"), 2.0);
+    CHECK(objc_send_name<std::int64_t>(topEdge, "firstAttribute") == 3);
+    objc_send_name<void>(topEdge, "setActive:", static_cast<signed char>(1));
+    objc_send_name<void>(container, "addConstraint:", topEdge);
+    CHECK(objc_send_name<std::size_t>(objc_send_name<ObjcId>(container, "constraints"), "count") == 1);
+    ObjcId sizeRule = objc_send_name<ObjcId>(objc_send_name<ObjcId>(child, "heightAnchor"),
+                                            "constraintEqualToConstant:", 20.0);
+    objc_send_name<void>(sizeRule, "setActive:", static_cast<signed char>(1));
+    objc_send_name<void>(container, "layoutSubtreeIfNeeded");
+    auto placed = objc_send_name<Rect>(child, "frame");
+    CHECK(placed.y == 50 && placed.h == 20);
+    objc_send_name<void>(sizeRule, "setConstant:", 30.0);
+    objc_send_name<void>(child, "layoutSubtreeIfNeeded");
+    placed = objc_send_name<Rect>(child, "frame");
+    CHECK(placed.y == 40 && placed.h == 30);
+    objc_send_name<void>(topEdge, "setActive:", static_cast<signed char>(0));
+    CHECK(!objc_send_name<signed char>(topEdge, "isActive"));
+    CHECK(!objc_send_name<std::size_t>(objc_send_name<ObjcId>(container, "constraints"), "count"));
+    finn_objc_release(container);
+    CHECK(!objc_send_name<ObjcId>(child, "superview"));
+    finn_objc_release(child);
+
     objc_send_name<void>(label, "setObjectValue:", nsstring_from_utf8("Ready"));
     CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(label, "stringValue")) == "Ready");
     finn_objc_release(label);
@@ -2873,6 +2965,7 @@ bool test_swift_runtime_batch() {
 
 int main() {
     bool ok = true;
+    ok &= test_appkit_layout();
     ok &= test_main_nib();
     ok &= test_storyboard();
     ok &= test_plist_xml_and_binary();
