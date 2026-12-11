@@ -17,7 +17,11 @@ FinnApplicationWindow {
     pageTitle: {
         if (activeNavId === "about")
             return aboutUpdateOpen ? qsTranslate("FinnOS", "Software Update") : qsTranslate("FinnOS", "About this device")
-        if (activeNavId === "network") return qsTranslate("FinnOS", "Network")
+        if (activeNavId === "network") {
+            if (networkShowAdvanced) return qsTranslate("FinnOS", "Network Details")
+            if (networkShowAppleWifi) return qsTranslate("FinnOS", "Apple Wi-Fi")
+            return qsTranslate("FinnOS", "Network")
+        }
         if (activeNavId === "compat") return qsTranslate("FinnOS", "Compatibility")
         const key = activeNavId === "keyboard" ? "language" : activeNavId === "privacy" ? "general" : activeNavId
         for (const entry of navItems)
@@ -32,11 +36,23 @@ FinnApplicationWindow {
             onClicked: SettingsCtrl.scanWifi()
         },
         FinnButton {
-            visible: win.activeNavId === "network"
+            visible: win.activeNavId === "network" && (win.networkShowAppleWifi || win.networkShowAdvanced)
+            text: qsTranslate("FinnOS", "Back")
+            onClicked: {
+                win.networkShowAppleWifi = false
+                win.networkShowAdvanced = false
+                mainFlick.contentY = 0
+            }
+        },
+        FinnButton {
+            visible: win.activeNavId === "network" && !win.networkShowAppleWifi
+            enabled: !SettingsCtrl.networkDetailsBusy
             text: qsTranslate("FinnOS", "Refresh")
-            onClicked: SettingsCtrl.refreshHardware()
+            onClicked: win.networkShowAdvanced ? SettingsCtrl.refreshNetworkDetails() : SettingsCtrl.refreshHardware()
         }
     ]
+    property bool networkShowAppleWifi: false
+    property bool networkShowAdvanced: false
     activeNavId: (InitialPage && InitialPage.length > 0 && InitialPage !== "updates") ? InitialPage : "about"
     mobileDetailOpen: InitialPage && InitialPage.length > 0 && InitialPage !== "about"
 
@@ -52,6 +68,8 @@ FinnApplicationWindow {
 
     onNavSelected: (id) => {
         win.aboutUpdateOpen = false
+        win.networkShowAppleWifi = false
+        win.networkShowAdvanced = false
         mainFlick.contentY = 0
     }
 
@@ -71,8 +89,8 @@ FinnApplicationWindow {
         }
         items.push({
             id: "network",
-            label: (SettingsCtrl.wiredConnected && !SettingsCtrl.wifiAvailable) ? qsTranslate("FinnOS", "Ethernet") : qsTranslate("FinnOS", "Network"),
-            icon: (SettingsCtrl.wiredConnected && !SettingsCtrl.wifiAvailable) ? "ethernet" : "globe",
+            label: (SettingsCtrl.wiredConnected && !SettingsCtrl.wifiAvailable && !SettingsCtrl.appleWifiPresent) ? qsTranslate("FinnOS", "Ethernet") : qsTranslate("FinnOS", "Network"),
+            icon: (SettingsCtrl.wiredConnected && !SettingsCtrl.wifiAvailable && !SettingsCtrl.appleWifiPresent) ? "ethernet" : "globe",
             badgeColor: "#007BFF",
             section: "network"
         })
@@ -97,6 +115,12 @@ FinnApplicationWindow {
             } else if (win.activeNavId === "wifi" && !SettingsCtrl.wifiAvailable) {
                 win.activeNavId = "network"
             }
+            if (!SettingsCtrl.appleWifiPresent) {
+                win.networkShowAppleWifi = false
+            }
+            if (!SettingsCtrl.nmRunning) {
+                win.networkShowAdvanced = false
+            }
         }
     }
 
@@ -119,7 +143,11 @@ FinnApplicationWindow {
                 if (win.activeNavId === "appearance") return appearanceCol.implicitHeight
                 if (win.activeNavId === "displays") return displaysCol.implicitHeight
                 if (win.activeNavId === "wifi") return wifiCol.implicitHeight
-                if (win.activeNavId === "network") return networkCol.implicitHeight
+                if (win.activeNavId === "network") {
+                    if (win.networkShowAdvanced) return networkDetailsPage.implicitHeight
+                    if (win.networkShowAppleWifi) return appleWifiPage.implicitHeight
+                    return networkCol.implicitHeight
+                }
                 if (win.activeNavId === "bluetooth") return btCol.implicitHeight
                 if (win.activeNavId === "users") return accountsPage.implicitHeight
                 if (win.activeNavId === "language" || win.activeNavId === "keyboard") return languageCol.implicitHeight
@@ -2105,10 +2133,33 @@ FinnApplicationWindow {
             // ================================================================
             Column {
                 id: networkCol
-                visible: win.activeNavId === "network"
+                visible: win.activeNavId === "network" && !win.networkShowAppleWifi && !win.networkShowAdvanced
                 x: win.pageInset
                 width: parent.width - 2 * win.pageInset
                 spacing: 12
+
+                SettingsSection {
+                    visible: SettingsCtrl.appleWifiNeedsSetup
+
+                    SettingsRow {
+                        title: qsTranslate("FinnOS", "Apple Wi-Fi")
+                        subtitle: SettingsCtrl.appleWifiSummary
+                        showDivider: false
+
+                        FinnButton {
+                            text: SettingsCtrl.appleWifiCanInstall
+                                  || SettingsCtrl.appleWifiCanInstallWl
+                                  ? qsTranslate("FinnOS", "Set up")
+                                  : qsTranslate("FinnOS", "Details")
+                            implicitHeight: 26
+                            onClicked: {
+                                win.networkShowAdvanced = false
+                                win.networkShowAppleWifi = true
+                                mainFlick.contentY = 0
+                            }
+                        }
+                    }
+                }
 
                 SettingsSection {
                     title: qsTranslate("FinnOS", "Status")
@@ -2148,6 +2199,27 @@ FinnApplicationWindow {
                 }
 
                 SettingsSection {
+                    SettingsRow {
+                        title: qsTranslate("FinnOS", "Network Details")
+                        subtitle: SettingsCtrl.networkDetailsAvailable
+                                  ? qsTranslate("FinnOS", "IPv4, IPv6, DNS, and hardware.")
+                                  : SettingsCtrl.networkDetailsMessage
+                        showDivider: false
+
+                        FinnButton {
+                            text: qsTranslate("FinnOS", "Open")
+                            implicitHeight: 26
+                            enabled: SettingsCtrl.networkDetailsAvailable
+                            onClicked: {
+                                win.networkShowAppleWifi = false
+                                win.networkShowAdvanced = true
+                                mainFlick.contentY = 0
+                            }
+                        }
+                    }
+                }
+
+                SettingsSection {
                     title: qsTranslate("FinnOS", "Interfaces")
 
                     SettingsRow {
@@ -2161,13 +2233,19 @@ FinnApplicationWindow {
                         delegate: SettingsRow {
                             width: parent.width
                             iconName: modelData.type === "Ethernet" ? "ethernet" : (modelData.type === "Wi-Fi" ? "wifi" : "globe")
-                            title: modelData.type + " (" + modelData.name + ")"
+                            title: qsTranslate("FinnOS", modelData.type) + " (" + modelData.name + ")"
                             subtitle: (modelData.ipv4.length > 0 ? modelData.ipv4 : qsTranslate("FinnOS", "No IPv4"))
+                                      + (modelData.ipv6.length > 0 ? "  ·  " + modelData.ipv6 : "")
                                       + (modelData.mac.length > 0 ? "  ·  " + modelData.mac : "")
                             showDivider: index < SettingsCtrl.networkInterfaces.length - 1
 
                             FinnBadge {
-                                text: modelData.connected ? qsTranslate("FinnOS", "Connected") : (modelData.up ? qsTranslate("FinnOS", "Link up") : qsTranslate("FinnOS", "Disconnected"))
+                                text: modelData.connected
+                                      ? qsTranslate("FinnOS", "Connected")
+                                      : (modelData.state.length > 0
+                                         ? qsTranslate("FinnOS", modelData.state)
+                                         : (modelData.up ? qsTranslate("FinnOS", "Link up")
+                                                         : qsTranslate("FinnOS", "Disconnected")))
                                 tone: modelData.connected ? "success" : "neutral"
                                 anchors.verticalCenter: parent.verticalCenter
                             }
@@ -2175,46 +2253,23 @@ FinnApplicationWindow {
                     }
                 }
 
-                SettingsSection {
-                    title: qsTranslate("FinnOS", "Details")
+            }
 
-                    SettingsRow {
-                        title: qsTranslate("FinnOS", "DNS servers")
-                        Text {
-                            text: SettingsCtrl.dnsSummary
-                            color: FinnTheme.dim
-                            font.family: FinnTheme.fontFamily
-                            font.pixelSize: 12
-                            width: Math.min(260, networkCol.width * 0.55)
-                            horizontalAlignment: Text.AlignRight
-                            elide: Text.ElideRight
-                            anchors.verticalCenter: parent.verticalCenter
-                        }
-                    }
+            // ================================================================
+            // 7b. APPLE WI-FI (a Network subpage for old iMacs)
+            // ================================================================
+            AppleWifiPage {
+                id: appleWifiPage
+                visible: win.activeNavId === "network" && win.networkShowAppleWifi && !win.networkShowAdvanced
+                x: win.pageInset
+                width: parent.width - 2 * win.pageInset
+            }
 
-                    SettingsRow {
-                        title: "NetworkManager"
-                        Text {
-                            text: SettingsCtrl.nmRunning ? qsTranslate("FinnOS", "Running") : qsTranslate("FinnOS", "Not running")
-                            color: FinnTheme.dim
-                            font.family: FinnTheme.fontFamily
-                            font.pixelSize: 12
-                            anchors.verticalCenter: parent.verticalCenter
-                        }
-                    }
-
-                    SettingsRow {
-                        title: qsTranslate("FinnOS", "Wi-Fi adapter")
-                        showDivider: false
-                        Text {
-                            text: SettingsCtrl.wifiAvailable ? SettingsCtrl.wifiSsid : qsTranslate("FinnOS", "Not present")
-                            color: FinnTheme.dim
-                            font.family: FinnTheme.fontFamily
-                            font.pixelSize: 12
-                            anchors.verticalCenter: parent.verticalCenter
-                        }
-                    }
-                }
+            NetworkDetailsPage {
+                id: networkDetailsPage
+                visible: win.activeNavId === "network" && win.networkShowAdvanced
+                x: win.pageInset
+                width: parent.width - 2 * win.pageInset
             }
 
             // ================================================================

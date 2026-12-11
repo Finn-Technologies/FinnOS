@@ -28,6 +28,9 @@ qt_add_executable(finn-settings
 )
 
 set_source_files_properties(ui/SettingsApp.qml PROPERTIES QT_RESOURCE_ALIAS SettingsApp.qml)
+set_source_files_properties(ui/AppleWifiPage.qml PROPERTIES QT_RESOURCE_ALIAS AppleWifiPage.qml)
+set_source_files_properties(ui/NetworkDetailsPage.qml PROPERTIES QT_RESOURCE_ALIAS NetworkDetailsPage.qml)
+set_source_files_properties(ui/SettingsTextField.qml PROPERTIES QT_RESOURCE_ALIAS SettingsTextField.qml)
 set_source_files_properties(ui/UpdatePage.qml PROPERTIES QT_RESOURCE_ALIAS UpdatePage.qml)
 set_source_files_properties(ui/AccountsPage.qml PROPERTIES QT_RESOURCE_ALIAS AccountsPage.qml)
 set_source_files_properties(ui/SettingsSection.qml PROPERTIES QT_RESOURCE_ALIAS SettingsSection.qml)
@@ -38,6 +41,9 @@ qt_add_qml_module(finn-settings
     RESOURCE_PREFIX /qt/qml
     QML_FILES
         ui/SettingsApp.qml
+        ui/AppleWifiPage.qml
+        ui/NetworkDetailsPage.qml
+        ui/SettingsTextField.qml
         ui/UpdatePage.qml
         ui/AccountsPage.qml
         ui/SettingsSection.qml

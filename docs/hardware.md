@@ -20,6 +20,43 @@ Verified virtualized environments and honest bare-metal hardware limits.
 | **VirtualBox (`x86_64`)** | `vboxvideo` / VMSVGA | `virtualbox-guest-utils-nox` pre-installed in `packages.x86_64` |
 | **macOS Host (preview / offscreen)** | Qt 6 offscreen (`--preview`) | Runs host Python tests, C++20 ASan/UBSan unit tests, and QML visual verification |
 
+## Apple iMac Wi-Fi (2006–2015)
+
+iMacs use Broadcom Wi-Fi. The kernel drivers `b43` and `brcmsmac` cover the
+2006–2012 models and are part of Arch's `linux` package (`GPL-2.0`).
+`linux-firmware-broadcom` carries the redistributable `brcmsmac` firmware
+(`brcm/bcm43xx-0.fw`, Broadcom licence; not MIT). The `b43` firmware is
+proprietary and is **not** in the image: Settings → Network → **Apple Wi-Fi**
+downloads it only when the user asks and accepts that it is not MIT. The
+Settings page and the `finn-apple-wifi` helper are MIT, like the rest of
+FinnOS's own code.
+
+Some 2006–2012 iMacs use b43 cards, which need the proprietary firmware; the
+others use brcmsmac, whose firmware ships in `linux-firmware-broadcom`.
+
+The late-2013 to 2015 iMacs (iMac14,x and iMac15,1) are a special case: their
+BCM4360 (`14e4:43a0`) has no in-kernel driver. Only Broadcom's proprietary
+`broadcom-wl` makes it work, and FinnOS does not ship that. Settings detects
+the card, names the requirement, and offers an opt-in install that installs
+`broadcom-wl-dkms` through pacman after a licence step. Ethernet or a USB Wi-Fi
+adapter also work. The manual path for a user who accepts Broadcom's licence is
+in [apple-wifi-broadcom-wl.md](apple-wifi-broadcom-wl.md).
+
+Newer iMacs use other Broadcom parts (BCM43602, BCM4364); this page does not
+handle them.
+
+This path is not verified on a physical iMac here. Settings → Network shows the
+detected chip, the bound driver and the next step; the line at the bottom of
+the page states which part is MIT and which part is not. The page ships with a
+Turkish and a German catalogue (`src/ui/i18n/{tr,de}.json`); other locales fall
+back to English. The VM build and fake-hardware recipe are in
+[apple-wifi-vm-test.md](apple-wifi-vm-test.md); the screenshots are in
+[`docs/apple-wifi/`](apple-wifi/).
+
+Network settings and the driver/firmware policy are described in
+[network-settings.md](network-settings.md) and
+[network-drivers.md](network-drivers.md).
+
 ## Honest bare-metal & hardware limits
 
 **Not verified** is the state of every row below: these are untested claims, not
