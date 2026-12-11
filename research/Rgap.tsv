@@ -1,0 +1,37 @@
+pattern	class	target	windows_name	replacement_name	note	source	verifiziert	beleg
+Wireshark-[0-9.]+-x64\.exe	native	org.wireshark.Wireshark	Wireshark	Wireshark	Available for Linux	https://www.wireshark.org/download.html	ja	https://www.wireshark.org/download.html
+PowerToysUserSetup-[0-9.]+-x64\.exe	skip		PowerToys	Not needed	Windows-specific shell utilities. FinnOS already provides tiling, window management and file tools.	https://github.com/microsoft/PowerToys/releases	n/a	https://github.com/microsoft/PowerToys/releases
+Everything-[0-9.]+.*Setup\.exe	alternative	io.github.cboxdoerfer.FSearch	Everything	FSearch	Alternative to Everything — fast file search	https://flathub.org/apps/io.github.cboxdoerfer.FSearch	ja	https://www.voidtools.com/downloads/
+SumatraPDF-[0-9.]+-install\.exe	alternative	org.gnome.Evince	SumatraPDF	Document Viewer	Alternative to SumatraPDF — opens PDF and comic files	https://flathub.org/apps/org.gnome.Evince	ja	https://www.sumatrapdfreader.org/download-free-pdf-viewer
+GoogleEarthProWin-[0-9.]+\.exe	native	com.google.EarthPro	Google Earth Pro	Google Earth Pro	Available for Linux	https://www.google.com/earth/versions/	ja	https://www.google.com/earth/versions/
+VirtualBox-[0-9.]+-[0-9]+-Win\.exe	alternative	org.gnome.Boxes	Oracle VirtualBox	GNOME Boxes	Alternative to VirtualBox — simple virtual machines	https://flathub.org/apps/org.gnome.Boxes	ja	https://www.virtualbox.org/wiki/Downloads
+Bitwarden-Installer-[0-9.]+\.exe	native	com.bitwarden.desktop	Bitwarden	Bitwarden	Available for Linux	https://bitwarden.com/download/	ja	https://bitwarden.com/download/
+CitrixWorkspaceApp[0-9.]+\.exe	alternative	org.remmina.Remmina	Citrix Workspace	Remmina	Alternative to Citrix Workspace — RDP, VNC and SSH remote desktops	https://flathub.org/apps/org.remmina.Remmina	ja	https://www.citrix.com/downloads/workspace-app/
+VeeamAgentWindows_[0-9._]+_wg\.exe	skip		Veeam Agent for Windows	Not needed	Windows backup agent. Linux hosts use the native Veeam Agent for Linux.	https://www.veeam.com/windows-endpoint-server-backup-free.html	n/a	https://www.veeam.com/windows-endpoint-server-backup-free.html
+PBIDesktopSetup[-0-9_a-zA-Z]*\.exe	web	https://app.powerbi.com	Power BI Desktop	Power BI	Use the official Power BI web service	https://app.powerbi.com	ja	https://www.microsoft.com/download/details.aspx?id=58494
+SSMS-Setup-ENU\.exe	alternative	io.dbeaver.DBeaverCommunity	SQL Server Management Studio	DBeaver Community	Alternative to SSMS — SQL client for many databases	https://flathub.org/apps/io.dbeaver.DBeaverCommunity	ja	https://learn.microsoft.com/sql/ssms/download-sql-server-management-studio-ssms
+Obsidian-[0-9.]+\.exe	native	md.obsidian.Obsidian	Obsidian	Obsidian	Available for Linux	https://obsidian.md/download	ja	https://obsidian.md/download
+Notion[ -]Setup[ -][0-9.]+\.exe	web	https://www.notion.so	Notion	Notion	Use the official Notion web app	https://www.notion.so	ja	https://www.notion.com/desktop
+KeePass-[0-9.]+-Setup\.exe	alternative	org.keepassxc.KeePassXC	KeePass	KeePassXC	Alternative to KeePass — compatible local password database	https://flathub.org/apps/org.keepassxc.KeePassXC	ja	https://keepass.info/download.html
+KeePassXC-[0-9.]+-x64\.msi	native	org.keepassxc.KeePassXC	KeePassXC	KeePassXC	Available for Linux	https://keepassxc.org/download/	ja	https://keepassxc.org/download/
+1PasswordSetup-[0-9.]+\.msi	native	com.onepassword.OnePassword	1Password	1Password	Available for Linux	https://1password.com/downloads/linux	ja	https://1password.com/downloads/windows
+GrammarlySetup\.exe	web	https://app.grammarly.com	Grammarly	Grammarly	Use the official Grammarly web editor	https://app.grammarly.com	ja	https://www.grammarly.com/desktop
+ChatGPT-Installer\.exe	web	https://chatgpt.com	ChatGPT	ChatGPT	Use the official ChatGPT web app	https://chatgpt.com	ja	https://openai.com/chatgpt/download/
+ChatGPT-Setup\.exe	web	https://chatgpt.com	ChatGPT	ChatGPT	Use the official ChatGPT web app	https://chatgpt.com	ja	https://openai.com/chatgpt/download/
+Claude-Setup-[0-9.]+\.exe	web	https://claude.ai	Claude	Claude	Use the official Claude web app	https://claude.ai	ja	https://claude.ai/download
+CopilotSetup\.exe	web	https://copilot.microsoft.com	Microsoft Copilot	Microsoft Copilot	Use the official Copilot web app	https://copilot.microsoft.com	ja	https://copilot.microsoft.com
+Trello-Setup-[0-9.]+\.exe	web	https://trello.com	Trello	Trello	Use the official Trello web app	https://trello.com	ja	https://trello.com/platforms
+AsanaSetup\.exe	web	https://app.asana.com	Asana	Asana	Use the official Asana web app	https://app.asana.com	ja	https://asana.com/download
+TodoistSetup\.exe	web	https://todoist.com	Todoist	Todoist	Use the official Todoist web app	https://todoist.com	ja	https://todoist.com/downloads
+pdf24-creator-[0-9.]+\.exe	web	https://www.pdf24.org/en/tools/	PDF24 Creator	PDF24 Tools	Use the official PDF24 web tools	https://www.pdf24.org/en/tools/	ja	https://www.pdf24.org/en/downloads/
+CutePDFWriterSetup\.exe	skip		CutePDF Writer	Not needed	Linux can print any document to a PDF file through the standard print dialog.	https://www.cutepdf.com/products/cutepdf/writer.asp	n/a	https://www.cutepdf.com/products/cutepdf/writer.asp
+gs[0-9]+w(32|64)\.exe	skip		Ghostscript	Not needed	Ghostscript is already available from the FinnOS package repositories.	https://ghostscript.com/releases/gsdnld.html	n/a	https://ghostscript.com/releases/gsdnld.html
+Apache_OpenOffice_[0-9.]+_Win_x86_install[-_A-Za-z0-9]+\.exe	alternative	org.libreoffice.LibreOffice	Apache OpenOffice	LibreOffice	Alternative to OpenOffice — actively maintained office suite	https://flathub.org/apps/org.libreoffice.LibreOffice	ja	https://www.openoffice.org/download/
+Evernote-[0-9.]+\.exe	web	https://www.evernote.com	Evernote	Evernote	Use the official Evernote web app	https://www.evernote.com	ja	https://evernote.com/download
+Joplin-Setup-[0-9.]+\.exe	native	net.cozic.joplin_desktop	Joplin	Joplin	Available for Linux	https://joplinapp.org/download/	ja	https://joplinapp.org/download/
+cpuz[0-9_]*[-_]x(32|64)\.exe	skip		CPU-Z	Not needed	Hardware information is available through lscpu, lspci and the system settings.	https://www.cpuid.com/softwares/cpu-z.html	n/a	https://www.cpuid.com/softwares/cpu-z.html
+balenaEtcher-Setup-[0-9.]+\.exe	alternative	org.fedoraproject.MediaWriter	balenaEtcher	Fedora Media Writer	Alternative to balenaEtcher — write ISO images to USB drives	https://flathub.org/apps/org.fedoraproject.MediaWriter	ja	https://etcher.balena.io/
+OfficeSetup\.exe	alternative	org.onlyoffice.desktopeditors	Microsoft 365	ONLYOFFICE Desktop Editors	ONLYOFFICE opens and edits Word, Excel and PowerPoint files on Linux.	https://flathub.org/apps/org.onlyoffice.desktopeditors	ja	https://www.microsoft.com/microsoft-365/download-office
+FoxitPDFReader[0-9.]+\.exe	alternative	org.gnome.Evince	Foxit PDF Reader	Document Viewer	Alternative to Foxit Reader — opens PDF files	https://flathub.org/apps/org.gnome.Evince	ja	https://www.foxit.com/pdf-reader/
+wps_office_[0-9.]+\.exe	native	com.wps.Office	WPS Office	WPS Office	Available for Linux	https://www.wps.com/download/	ja	https://www.wps.com/download/
+OneNoteSetup\.exe	web	https://www.onenote.com	Microsoft OneNote	OneNote	Use the official OneNote web app	https://www.onenote.com	ja	https://www.onenote.com/download

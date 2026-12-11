@@ -80,6 +80,7 @@ check: test test-unit
 lint:
 	@scripts/lint.sh
 	@./tools/check-branding.sh
+	@./tools/check-app-alternatives.py
 
 install-udev-rules:
 	install -d -m755 "$(DESTDIR)/etc/udev/rules.d"
@@ -90,6 +91,7 @@ install: all install-udev-rules
 	DESTDIR=$(DESTDIR) cmake --install $(BUILD_DIR) --prefix $(PREFIX)
 	install -d $(DESTDIR)/usr/share/finn
 	install -m644 assets/apps.registry $(DESTDIR)/usr/share/finn/apps.registry
+	install -m644 assets/app-alternatives.tsv $(DESTDIR)/usr/share/finn/app-alternatives.tsv
 	install -m644 VERSION $(DESTDIR)/usr/share/finn/version
 	install -d $(DESTDIR)/usr/share/finn/sdk/template
 	cp -r sdk/template/. $(DESTDIR)/usr/share/finn/sdk/template/

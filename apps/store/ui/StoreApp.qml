@@ -2325,5 +2325,164 @@ FinnApplicationWindow {
                 }
             }
         }
+
+        // ══ WINDOWS INSTALLER SUGGESTION ══════════════════════════════════
+        Rectangle {
+            anchors.fill: parent
+            z: 210
+            color: FinnTheme.withAlpha("#000000", 0.38)
+            visible: opacity > 0.01
+            opacity: StoreCtrl.windowsInstallerOpen ? 1.0 : 0.0
+
+            Behavior on opacity {
+                enabled: !FinnTheme.reducedMotion
+                NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                onClicked: StoreCtrl.closeWindowsInstaller()
+            }
+
+            FinnSquircle {
+                anchors.centerIn: parent
+                width: Math.min(480, parent.width - 40)
+                implicitHeight: winCol.implicitHeight + 40
+                radius: FinnTheme.radiusLg + 4
+                color: FinnTheme.bone
+                borderColor: FinnTheme.hair
+                borderWidth: 1
+                specularRim: true
+                shadow: true
+                transformOrigin: Item.Center
+                scale: StoreCtrl.windowsInstallerOpen ? 1.0 : 0.96
+
+                Behavior on scale {
+                    enabled: !FinnTheme.reducedMotion
+                    NumberAnimation { duration: 220; easing.type: Easing.OutBack }
+                }
+
+                MouseArea { anchors.fill: parent }
+
+                ColumnLayout {
+                    id: winCol
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: 20
+                    spacing: 12
+
+                    Text {
+                        text: qsTranslate("FinnOS", "Windows installer")
+                        color: FinnTheme.ink
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 17
+                        font.weight: Font.DemiBold
+                    }
+
+                    FinnSquircle {
+                        Layout.fillWidth: true
+                        implicitHeight: winBannerCol.implicitHeight + 24
+                        radius: FinnTheme.radiusMd
+                        color: StoreCtrl.windowsInstaller["class"] === "skip"
+                                   ? FinnTheme.withAlpha(FinnTheme.warning, 0.14)
+                                   : FinnTheme.withAlpha(FinnTheme.accent, 0.12)
+                        borderColor: FinnTheme.hairSoft
+                        borderWidth: 0.75
+                        specularRim: false
+
+                        ColumnLayout {
+                            id: winBannerCol
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.margins: 12
+                            spacing: 4
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: StoreCtrl.windowsInstaller.bannerTitle || ""
+                                color: FinnTheme.ink
+                                font.family: FinnTheme.fontFamily
+                                font.pixelSize: 14
+                                font.weight: Font.DemiBold
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: StoreCtrl.windowsInstaller.bannerText || ""
+                                color: FinnTheme.dim
+                                font.family: FinnTheme.fontFamily
+                                font.pixelSize: 12
+                                wrapMode: Text.WordWrap
+                            }
+                        }
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: (StoreCtrl.windowsInstaller.windowsName || "") +
+                              (StoreCtrl.windowsInstaller.replacementName
+                                   ? "  →  " + StoreCtrl.windowsInstaller.replacementName : "")
+                        color: FinnTheme.ink
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 13
+                        font.weight: Font.Medium
+                        wrapMode: Text.WordWrap
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: StoreCtrl.windowsInstaller.filename || ""
+                        color: FinnTheme.dim
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 11
+                        elide: Text.ElideMiddle
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        visible: (StoreCtrl.windowsInstaller.note || "").length > 0
+                                 && StoreCtrl.windowsInstaller.note !== StoreCtrl.windowsInstaller.bannerText
+                        text: StoreCtrl.windowsInstaller.note || ""
+                        color: FinnTheme.dim
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 11
+                        wrapMode: Text.WordWrap
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+
+                        Item { Layout.fillWidth: true }
+
+                        FinnButton {
+                            text: qsTranslate("FinnOS", "Cancel")
+                            variant: "secondary"
+                            onClicked: StoreCtrl.closeWindowsInstaller()
+                        }
+
+                        FinnButton {
+                            text: qsTranslate("FinnOS", "Run Windows version anyway")
+                            variant: "secondary"
+                            onClicked: StoreCtrl.runWindowsInstaller()
+                        }
+
+                        FinnButton {
+                            text: StoreCtrl.windowsInstaller.actionLabel || ""
+                            variant: "primary"
+                            visible: (StoreCtrl.windowsInstaller.actionLabel || "").length > 0
+                            onClicked: {
+                                if (StoreCtrl.windowsInstaller.actionKind === "install")
+                                    StoreCtrl.installWindowsSuggestion()
+                                else
+                                    StoreCtrl.openWindowsSuggestion()
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

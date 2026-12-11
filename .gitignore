@@ -23,6 +23,7 @@
 /apps/flourish/finn-flourish
 /sdk/template/finn-counter
 /tests/unit/test_app_registry
+/tests/unit/test_app_suggest
 /tests/unit/test_animation
 /tests/unit/test_session_client
 /tests/unit/test_search

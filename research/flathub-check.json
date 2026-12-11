@@ -1,0 +1,2226 @@
+{
+  "api": "https://flathub.org/api/v2/appstream/",
+  "checked": 229,
+  "ok": 229,
+  "failed": 0,
+  "apps": [
+    {
+      "target": "app.zen_browser.zen",
+      "windows_names": [
+        "Zen Browser"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "cc.arduino.IDE2",
+      "windows_names": [
+        "Arduino IDE"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "chat.rocket.RocketChat",
+      "windows_names": [
+        "Rocket.Chat",
+        "Rocket.Chat (MSI)"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "chat.simplex.simplex",
+      "windows_names": [
+        "SimpleX Chat"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.anydesk.Anydesk",
+      "windows_names": [
+        "AnyDesk"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.axosoft.GitKraken",
+      "windows_names": [
+        "GitKraken",
+        "Sourcetree"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.bambulab.BambuStudio",
+      "windows_names": [
+        "Bambu Studio"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.bitwarden.desktop",
+      "windows_names": [
+        "Bitwarden"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.bitwig.BitwigStudio",
+      "windows_names": [
+        "Ableton Live",
+        "Cubase"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.brave.Browser",
+      "windows_names": [
+        "Brave"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.calibre_ebook.calibre",
+      "windows_names": [
+        "Calibre"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.discordapp.Discord",
+      "windows_names": [
+        "Discord"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.dropbox.Client",
+      "windows_names": [
+        "Dropbox"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.getmailspring.Mailspring",
+      "windows_names": [
+        "Mailspring"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.getpostman.Postman",
+      "windows_names": [
+        "Postman"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.github.IsmaelMartinez.teams_for_linux",
+      "windows_names": [
+        "Microsoft Teams",
+        "Microsoft Teams (klassisch)",
+        "Microsoft Teams (klassisch, MSI)",
+        "Skype"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.github.PintaProject.Pinta",
+      "windows_names": [
+        "Paint.NET"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.github.dail8859.NotepadNext",
+      "windows_names": [
+        "Notepad++",
+        "Notepad3"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.github.debauchee.barrier",
+      "windows_names": [
+        "Barrier"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.github.hluk.copyq",
+      "windows_names": [
+        "CopyQ"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.github.jeromerobert.pdfarranger",
+      "windows_names": [
+        "PDF Arranger",
+        "PDF24 Creator",
+        "PDFsam"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.github.marktext.marktext",
+      "windows_names": [
+        "MarkText"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.github.qarmin.czkawka",
+      "windows_names": [
+        "Czkawka"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.github.xournalpp.xournalpp",
+      "windows_names": [
+        "Xournal++"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.google.AndroidStudio",
+      "windows_names": [
+        "Android Studio"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.google.Chrome",
+      "windows_names": [
+        "Google Chrome"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.google.EarthPro",
+      "windows_names": [
+        "Google Earth Pro"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.heroicgameslauncher.hgl",
+      "windows_names": [
+        "Epic Games Launcher",
+        "GOG Galaxy"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.jetbrains.IntelliJ-IDEA-Community",
+      "windows_names": [
+        "IntelliJ IDEA"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.jetbrains.PyCharm-Community",
+      "windows_names": [
+        "PyCharm"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.jgraph.drawio.desktop",
+      "windows_names": [
+        "draw.io"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.logseq.Logseq",
+      "windows_names": [
+        "Logseq"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.mattermost.Desktop",
+      "windows_names": [
+        "Mattermost",
+        "Mattermost (ARM64)"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.microsoft.Edge",
+      "windows_names": [
+        "Microsoft Edge"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.mojang.Minecraft",
+      "windows_names": [
+        "Minecraft Launcher"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.mongodb.Compass",
+      "windows_names": [
+        "MongoDB Compass",
+        "Robo 3T"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.moonlight_stream.Moonlight",
+      "windows_names": [
+        "Moonlight"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.nextcloud.desktopclient.nextcloud",
+      "windows_names": [
+        "Nextcloud"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.notesnook.Notesnook",
+      "windows_names": [
+        "Notesnook"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.obsproject.Studio",
+      "windows_names": [
+        "Bandicam",
+        "OBS Studio",
+        "Streamlabs Desktop",
+        "XSplit Broadcaster"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.onepassword.OnePassword",
+      "windows_names": [
+        "1Password"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.opera.Opera",
+      "windows_names": [
+        "Opera"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.orcaslicer.OrcaSlicer",
+      "windows_names": [
+        "OrcaSlicer"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.parsecgaming.parsec",
+      "windows_names": [
+        "Parsec"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.prusa3d.PrusaSlicer",
+      "windows_names": [
+        "PrusaSlicer"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.rawtherapee.RawTherapee",
+      "windows_names": [
+        "RawTherapee",
+        "RawTherapee (ARM64)"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.rcloneui.RcloneUI",
+      "windows_names": [
+        "rclone"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.redis.RedisInsight",
+      "windows_names": [
+        "Another Redis Desktop Manager",
+        "RedisInsight"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.rustdesk.RustDesk",
+      "windows_names": [
+        "RustDesk",
+        "Splashtop",
+        "TeamViewer"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.slack.Slack",
+      "windows_names": [
+        "Slack"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.spotify.Client",
+      "windows_names": [
+        "Spotify"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.sublimehq.SublimeText",
+      "windows_names": [
+        "Sublime Text",
+        "UltraEdit"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.sweethome3d.Sweethome3d",
+      "windows_names": [
+        "Sweet Home 3D"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.synology.SynologyDrive",
+      "windows_names": [
+        "Synology Drive Client"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.syntevo.SmartSynchronize",
+      "windows_names": [
+        "Beyond Compare"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.teamspeak.TeamSpeak3",
+      "windows_names": [
+        "TeamSpeak 3"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.tencent.WeChat",
+      "windows_names": [
+        "WeChat"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.todoist.Todoist",
+      "windows_names": [
+        "Todoist"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.transmissionbt.Transmission",
+      "windows_names": [
+        "Transmission"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.tux4kids.tuxtype",
+      "windows_names": [
+        "Tux Typing"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.ultimaker.cura",
+      "windows_names": [
+        "Simplify3D",
+        "UltiMaker Cura"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.unity.UnityHub",
+      "windows_names": [
+        "Unity Hub"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.uploadedlobster.peek",
+      "windows_names": [
+        "ScreenToGif"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.usebruno.Bruno",
+      "windows_names": [
+        "Bruno",
+        "SoapUI"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.valvesoftware.Steam",
+      "windows_names": [
+        "Steam"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.viber.Viber",
+      "windows_names": [
+        "Viber"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.visualstudio.code",
+      "windows_names": [
+        "Microsoft Visual Studio",
+        "Visual Studio Code"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.vivaldi.Vivaldi",
+      "windows_names": [
+        "Vivaldi"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.vscodium.codium",
+      "windows_names": [
+        "Brackets",
+        "Cursor"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.wps.Office",
+      "windows_names": [
+        "WPS Office"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.xnview.XnViewMP",
+      "windows_names": [
+        "XnConvert",
+        "XnView",
+        "XnView MP"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "com.ylsoftware.qmmp.Qmmp",
+      "windows_names": [
+        "AIMP"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "de.haeckerfelix.Fragments",
+      "windows_names": [
+        "uTorrent"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "dev.deedles.Trayscale",
+      "windows_names": [
+        "LogMeIn Hamachi",
+        "Radmin VPN",
+        "Tailscale"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "dev.lizardbyte.app.Sunshine",
+      "windows_names": [
+        "Sunshine"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "dev.pulsar_edit.Pulsar",
+      "windows_names": [
+        "Pulsar"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "dev.zed.Zed",
+      "windows_names": [
+        "Lapce",
+        "Zed"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "edu.mit.Scratch",
+      "windows_names": [
+        "Kodu Game Lab",
+        "Scratch"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "fm.reaper.Reaper",
+      "windows_names": [
+        "Reaper"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "fr.handbrake.ghb",
+      "windows_names": [
+        "Any Video Converter",
+        "DVDFab",
+        "Freemake Video Converter",
+        "HandBrake",
+        "VidCoder"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "fr.natron.Natron",
+      "windows_names": [
+        "Adobe After Effects"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "im.pidgin.Pidgin",
+      "windows_names": [
+        "Pidgin",
+        "Trillian"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "im.riot.Riot",
+      "windows_names": [
+        "Element"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "info.mumble.Mumble",
+      "windows_names": [
+        "Mumble"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "io.dbeaver.DBeaverCommunity",
+      "windows_names": [
+        "DBeaver",
+        "HeidiSQL",
+        "MySQL Workbench",
+        "Navicat",
+        "Navicat Premium",
+        "Oracle SQL Developer",
+        "SQL Server Management Studio",
+        "TablePlus"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "io.github.cboxdoerfer.FSearch",
+      "windows_names": [
+        "Everything",
+        "UltraSearch"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "io.github.ilya_zlobintsev.LACT",
+      "windows_names": [
+        "AMD Adrenalin",
+        "NVIDIA App"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "io.github.jonmagon.kdiskmark",
+      "windows_names": [
+        "CrystalDiskMark"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "io.github.mfat.sshpilot",
+      "windows_names": [
+        "MobaXterm",
+        "SecureCRT",
+        "Termius"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "io.github.mpobaschnig.Vaults",
+      "windows_names": [
+        "VeraCrypt"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "io.github.peazip.PeaZip",
+      "windows_names": [
+        "7-Zip",
+        "Bandizip",
+        "PeaZip",
+        "WinRAR",
+        "WinZip"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "io.github.pwr_solaar.solaar",
+      "windows_names": [
+        "Logitech Options+",
+        "Logitech Unifying Software"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "io.github.shiftey.Desktop",
+      "windows_names": [
+        "GitHub Desktop"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "io.github.totoshko88.RustConn",
+      "windows_names": [
+        "mRemoteNG"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "io.github.ungoogled_software.ungoogled_chromium",
+      "windows_names": [
+        "Ungoogled Chromium",
+        "Ungoogled Chromium (ARM64)"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "io.gpt4all.gpt4all",
+      "windows_names": [
+        "Jan"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "io.lmms.LMMS",
+      "windows_names": [
+        "FL Studio",
+        "LMMS"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "io.missioncenter.MissionCenter",
+      "windows_names": [
+        "Process Explorer",
+        "Process Monitor"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "io.mpv.Mpv",
+      "windows_names": [
+        "5KPlayer",
+        "GOM Player",
+        "KMPlayer",
+        "MPC-HC",
+        "PotPlayer"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "io.neovim.nvim",
+      "windows_names": [
+        "Neovim"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "io.podman_desktop.PodmanDesktop",
+      "windows_names": [
+        "Docker Desktop"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "io.qt.QtCreator",
+      "windows_names": [
+        "Qt Creator"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "md.obsidian.Obsidian",
+      "windows_names": [
+        "Obsidian"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "me.kozec.syncthingtk",
+      "windows_names": [
+        "Syncthing"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "net.ankiweb.Anki",
+      "windows_names": [
+        "Anki"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "net.christianbeier.MultiVNC",
+      "windows_names": [
+        "UltraVNC"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "net.code_industry.MasterPDFEditor",
+      "windows_names": [
+        "Master PDF Editor"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "net.cozic.joplin_desktop",
+      "windows_names": [
+        "Joplin"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "net.lutris.Lutris",
+      "windows_names": [
+        "Battle.net",
+        "EA app",
+        "Ubisoft Connect"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "net.meshlab.MeshLab",
+      "windows_names": [
+        "MeshLab"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "net.nokyan.Resources",
+      "windows_names": [
+        "AIDA64",
+        "GPU-Z",
+        "HWMonitor",
+        "Speccy"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "net.scribus.Scribus",
+      "windows_names": [
+        "Adobe InDesign",
+        "Scribus"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "net.sourceforge.Klavaro",
+      "windows_names": [
+        "Klavaro"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "network.loki.Session",
+      "windows_names": [
+        "Session"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "no.mifi.losslesscut",
+      "windows_names": [
+        "LosslessCut"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "one.ablaze.floorp",
+      "windows_names": [
+        "Floorp"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.angryip.ipscan",
+      "windows_names": [
+        "Advanced IP Scanner",
+        "Fing",
+        "SoftPerfect Network Scanner"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.apache.netbeans",
+      "windows_names": [
+        "Apache NetBeans"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.ardour.Ardour",
+      "windows_names": [
+        "Cakewalk",
+        "Mixcraft",
+        "Studio One"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.atheme.audacious",
+      "windows_names": [
+        "Winamp"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.audacityteam.Audacity",
+      "windows_names": [
+        "Adobe Audition",
+        "Audacity"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.avidemux.Avidemux",
+      "windows_names": [
+        "Avidemux",
+        "VirtualDub"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.bleachbit.BleachBit",
+      "windows_names": [
+        "CCleaner",
+        "Glary Utilities"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.blender.Blender",
+      "windows_names": [
+        "Autodesk 3ds Max",
+        "Autodesk Maya",
+        "Blender",
+        "Houdini"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.bluej.BlueJ",
+      "windows_names": [
+        "BlueJ"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.codeblocks.codeblocks",
+      "windows_names": [
+        "Code::Blocks"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.cryptomator.Cryptomator",
+      "windows_names": [
+        "Cryptomator"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.darktable.Darktable",
+      "windows_names": [
+        "Adobe Lightroom",
+        "Capture One",
+        "DxO PhotoLab",
+        "darktable",
+        "darktable (ARM64)"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.deskflow.deskflow",
+      "windows_names": [
+        "Deskflow"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.eclipse.Java",
+      "windows_names": [
+        "Eclipse"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.fedoraproject.MediaWriter",
+      "windows_names": [
+        "Rufus",
+        "balenaEtcher"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.ferdium.Ferdium",
+      "windows_names": [
+        "Ferdium",
+        "Ferdium (ARM64)"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.filezillaproject.Filezilla",
+      "windows_names": [
+        "Cyberduck",
+        "FileZilla",
+        "WinSCP"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.flameshot.Flameshot",
+      "windows_names": [
+        "Flameshot",
+        "Flameshot (portable)",
+        "Lightshot",
+        "PicPick",
+        "ShareX",
+        "Snagit"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.fontforge.FontForge",
+      "windows_names": [
+        "FontForge"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.freecad.FreeCAD",
+      "windows_names": [
+        "AutoCAD",
+        "Autodesk Inventor",
+        "FreeCAD",
+        "Fusion 360",
+        "Rhinoceros",
+        "SketchUp"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.freedesktop.Piper",
+      "windows_names": [
+        "Logitech G HUB",
+        "Logitech Gaming Software"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.freefilesync.FreeFileSync",
+      "windows_names": [
+        "FreeFileSync"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.geany.Geany",
+      "windows_names": [
+        "Geany"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.geogebra.GeoGebra",
+      "windows_names": [
+        "GeoGebra"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.ghidra_sre.Ghidra",
+      "windows_names": [
+        "Binary Ninja",
+        "Ghidra"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.gimp.GIMP",
+      "windows_names": [
+        "Adobe Photoshop",
+        "Affinity Photo",
+        "GIMP",
+        "PaintShop Pro"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.gnome.Boxes",
+      "windows_names": [
+        "Oracle VirtualBox",
+        "VMware Workstation"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.gnome.Brasero",
+      "windows_names": [
+        "CDBurnerXP",
+        "ImgBurn",
+        "Nero Burning ROM"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.gnome.DejaDup",
+      "windows_names": [
+        "AOMEI Backupper",
+        "Duplicati",
+        "EaseUS Todo Backup",
+        "Macrium Reflect"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.gnome.GHex",
+      "windows_names": [
+        "010 Editor"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.gnome.Loupe",
+      "windows_names": [
+        "Honeyview",
+        "ImageGlass"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.gnome.SimpleScan",
+      "windows_names": [
+        "NAPS2"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.gnome.baobab",
+      "windows_names": [
+        "SpaceSniffer",
+        "TreeSize Free",
+        "WinDirStat",
+        "WizTree"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.gnome.meld",
+      "windows_names": [
+        "DiffMerge",
+        "Meld",
+        "WinMerge"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.gnu.emacs",
+      "windows_names": [
+        "GNU Emacs"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.gnucash.GnuCash",
+      "windows_names": [
+        "GnuCash"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.hydrogenmusic.Hydrogen",
+      "windows_names": [
+        "Hydrogen"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.inkscape.Inkscape",
+      "windows_names": [
+        "Adobe Illustrator",
+        "CorelDRAW",
+        "Inkscape"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.jabref.jabref",
+      "windows_names": [
+        "JabRef"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.jaspstats.JASP",
+      "windows_names": [
+        "JASP"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.jellyfin.JellyfinDesktop",
+      "windows_names": [
+        "Jellyfin"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.jitsi.jitsi-meet",
+      "windows_names": [
+        "Jitsi Meet"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.jupyter.JupyterLab",
+      "windows_names": [
+        "Jupyter Notebook"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.kde.digikam",
+      "windows_names": [
+        "ACDSee Photo Studio",
+        "Adobe Bridge",
+        "Zoner Photo Studio"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.kde.gcompris",
+      "windows_names": [
+        "GCompris"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.kde.isoimagewriter",
+      "windows_names": [
+        "Ventoy"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.kde.kalgebra",
+      "windows_names": [
+        "KAlgebra"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.kde.kate",
+      "windows_names": [
+        "Kate"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.kde.kdenlive",
+      "windows_names": [
+        "Adobe Premiere Pro",
+        "Camtasia",
+        "CapCut",
+        "Kdenlive",
+        "Lightworks",
+        "Movavi Video Editor",
+        "VEGAS Pro",
+        "Wondershare Filmora"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.kde.kdiff3",
+      "windows_names": [
+        "KDiff3"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.kde.kgeography",
+      "windows_names": [
+        "KGeography"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.kde.kile",
+      "windows_names": [
+        "Texmaker"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.kde.kleopatra",
+      "windows_names": [
+        "Gpg4win"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.kde.krita",
+      "windows_names": [
+        "Clip Studio Paint",
+        "Corel Painter",
+        "Krita"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.kde.kstars",
+      "windows_names": [
+        "KStars"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.kde.kturtle",
+      "windows_names": [
+        "KTurtle"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.kde.marble",
+      "windows_names": [
+        "Marble"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.kde.okular",
+      "windows_names": [
+        "Foxit PDF Reader",
+        "Okular",
+        "PDF-XChange Editor",
+        "PDFgear"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.keepassxc.KeePassXC",
+      "windows_names": [
+        "KeePass",
+        "KeePassXC"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.kicad.KiCad",
+      "windows_names": [
+        "Fritzing",
+        "KiCad"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.librecad.librecad",
+      "windows_names": [
+        "LibreCAD"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.libreoffice.LibreOffice",
+      "windows_names": [
+        "Apache OpenOffice",
+        "LibreOffice",
+        "SoftMaker FreeOffice"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.linux_hardware.hw-probe",
+      "windows_names": [
+        "CrystalDiskInfo"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.localsend.localsend_app",
+      "windows_names": [
+        "LocalSend",
+        "LocalSend (portable)"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.mitmproxy.mitmproxy",
+      "windows_names": [
+        "Charles Proxy",
+        "mitmproxy"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.mixxx.Mixxx",
+      "windows_names": [
+        "Mixxx",
+        "Serato DJ Pro",
+        "Traktor",
+        "VirtualDJ"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.mozilla.firefox",
+      "windows_names": [
+        "Mozilla Firefox"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.mozilla.thunderbird",
+      "windows_names": [
+        "Thunderbird"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.musescore.MuseScore",
+      "windows_names": [
+        "MuseScore"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.musicbrainz.Picard",
+      "windows_names": [
+        "Mp3tag",
+        "MusicBrainz Picard"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.mypaint.MyPaint",
+      "windows_names": [
+        "MyPaint",
+        "Sketchbook"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.nmap.Zenmap",
+      "windows_names": [
+        "Zenmap"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.nomacs.ImageLounge",
+      "windows_names": [
+        "nomacs"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.octave.Octave",
+      "windows_names": [
+        "GNU Octave",
+        "MATLAB"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.onionshare.OnionShare",
+      "windows_names": [
+        "OnionShare"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.onlyoffice.desktopeditors",
+      "windows_names": [
+        "Microsoft 365",
+        "ONLYOFFICE Desktop Editors"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.openchemistry.Avogadro2",
+      "windows_names": [
+        "Avogadro"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.openrgb.OpenRGB",
+      "windows_names": [
+        "Corsair iCUE",
+        "OpenRGB (Windows-Release)",
+        "Razer Synapse",
+        "SteelSeries GG"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.openscad.OpenSCAD",
+      "windows_names": [
+        "OpenSCAD",
+        "SolveSpace"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.openshot.OpenShot",
+      "windows_names": [
+        "OpenShot"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.pencil2d.Pencil2D",
+      "windows_names": [
+        "Pencil2D"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.pgadmin.pgadmin4",
+      "windows_names": [
+        "pgAdmin"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.processing.processingide",
+      "windows_names": [
+        "Processing"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.qbittorrent.qBittorrent",
+      "windows_names": [
+        "qBittorrent"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.qelectrotech.QElectroTech",
+      "windows_names": [
+        "QElectroTech"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.remmina.Remmina",
+      "windows_names": [
+        "Citrix Workspace",
+        "Royal TS",
+        "VNC Viewer"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.scilab.Scilab",
+      "windows_names": [
+        "Scilab"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.shotcut.Shotcut",
+      "windows_names": [
+        "Shotcut"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.signal.Signal",
+      "windows_names": [
+        "Signal"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.spyder_ide.spyder",
+      "windows_names": [
+        "Spyder"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.sqlitebrowser.sqlitebrowser",
+      "windows_names": [
+        "DB Browser for SQLite"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.standardnotes.standardnotes",
+      "windows_names": [
+        "Standard Notes"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.stellarium.Stellarium",
+      "windows_names": [
+        "Cartes du Ciel",
+        "Celestia",
+        "Stellarium"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.strawberrymusicplayer.strawberry",
+      "windows_names": [
+        "MediaMonkey",
+        "MusicBee",
+        "foobar2000"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.synfig.SynfigStudio",
+      "windows_names": [
+        "Synfig Studio",
+        "Synfig Studio (32-bit)"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.telegram.desktop",
+      "windows_names": [
+        "Telegram"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.texstudio.TeXstudio",
+      "windows_names": [
+        "TeXstudio"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.thonny.Thonny",
+      "windows_names": [
+        "Thonny"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.tigervnc.vncviewer",
+      "windows_names": [
+        "RealVNC Viewer",
+        "TightVNC"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.tuxpaint.Tuxpaint",
+      "windows_names": [
+        "Tux Paint"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.videolan.VLC",
+      "windows_names": [
+        "SMPlayer",
+        "VLC media player"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.vinegarhq.Sober",
+      "windows_names": [
+        "Roblox"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.vinegarhq.Vinegar",
+      "windows_names": [
+        "Roblox Studio"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.wireshark.Wireshark",
+      "windows_names": [
+        "Wireshark"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.zaproxy.ZAP",
+      "windows_names": [
+        "OWASP ZAP"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.zealdocs.Zeal",
+      "windows_names": [
+        "Zeal"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.zotero.Zotero",
+      "windows_names": [
+        "EndNote",
+        "Mendeley",
+        "Zotero"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "org.zulip.Zulip",
+      "windows_names": [
+        "Zulip",
+        "Zulip (NSIS installer)"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "rest.insomnia.Insomnia",
+      "windows_names": [
+        "Insomnia"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "tv.kodi.Kodi",
+      "windows_names": [
+        "Kodi"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "tv.plex.PlexDesktop",
+      "windows_names": [
+        "Plex"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "uk.org.greenend.chiark.sgtatham.putty",
+      "windows_names": [
+        "Bitvise SSH Client",
+        "KiTTY",
+        "PuTTY",
+        "Solar-PuTTY"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "target": "us.zoom.Zoom",
+      "windows_names": [
+        "Zoom Workplace"
+      ],
+      "status": 200,
+      "ok": true,
+      "error": ""
+    }
+  ]
+}

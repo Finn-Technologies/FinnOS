@@ -1,0 +1,195 @@
+de	en
+AIMP ist Windows-only; Qmmp ist ein schlanker, Winamp-ähnlicher Player mit Skin- und Equalizer-Unterstützung.	AIMP is Windows-only; Qmmp is a slim, Winamp-like player with skin and equalizer support.
+AVG-Treiber lassen sich unter Linux nicht laden; Integrität sichern Paketmanager und Signaturprüfung.	AVG drivers cannot be loaded on Linux; the package manager and signature verification ensure integrity.
+Adobe liefert nur ueber Creative Cloud; GIMP deckt Ebenen, Masken und Retusche ab, fuer Malerei Krita.	Adobe is only available via Creative Cloud; GIMP covers layers, masks and retouching, Krita for painting.
+Adobe liefert nur ueber Creative Cloud; Kdenlive ist der naechste freie NLE mit Multitrack und Effekten.	Adobe is only available via Creative Cloud; Kdenlive is the closest free NLE with multitrack and effects.
+Affinity 3 (Canva) vereint Photo, Designer und Publisher; unter Linux uebernimmt GIMP die Rasterbearbeitung, Inkscape die Vektoren.	Affinity 3 (Canva) combines Photo, Designer and Publisher; on Linux GIMP handles raster editing and Inkscape vectors.
+Anaconda Navigator gibt es nicht für Linux; conda/Miniforge im Terminal oder Python direkt nutzen.	Anaconda Navigator is not available for Linux; use conda/Miniforge in the terminal or Python directly.
+Angry IP Scanner findet Hosts und offene Ports im LAN. 	Angry IP Scanner finds hosts and open ports on the LAN.
+Asana läuft im Browser; eine Linux-Desktop-App gibt es nicht.	Asana runs in the browser; there is no Linux desktop app.
+Atlassian hat Sourcetree für Linux eingestellt; GitKraken ist der nächste vollwertige Git-GUI-Client (Freemium).	Atlassian discontinued Sourcetree for Linux; GitKraken is the closest full-featured Git GUI client (freemium).
+Aufnahme mit OBS Studio, Schnitt mit Kdenlive; Camtasia selbst hat keinen Linux-Build.	Record with OBS Studio, edit with Kdenlive; Camtasia itself has no Linux build.
+Baobab als Speicheranalyse; die MFT-Geschwindigkeit von WizTree wird nicht erreicht. 	Baobab for disk usage analysis; WizTree's MFT speed is not reached.
+Baobab zeigt Größen als Treemap/Ringe. 	Baobab shows sizes as a treemap/rings.
+Bearbeitet Windows-Registry und Shell-Einstellungen; unter Linux liegen Desktop-Einstellungen in dconf und Config-Dateien, FinnOS zeigt sie in den Einstellungen.	Edits the Windows registry and shell settings; on Linux desktop settings live in dconf and config files, FinnOS shows them in Settings.
+Beispiel: ACD_2027_english_us_win_db_002_002.7z (Autodesk-Download). FreeCAD fuer 3D und parametrisches Zeichnen, LibreCAD (org.librecad.librecad) fuer reine 2D-Zeichnungen.	Example: ACD_2027_english_us_win_db_002_002.7z (Autodesk download). FreeCAD for 3D and parametric drafting, LibreCAD (org.librecad.librecad) for pure 2D drawings.
+Bildbetrachtung uebernimmt der FinnOS Viewer; Stapelumbenennung und -konvertierung bietet XnView MP.	Image viewing is handled by the FinnOS Viewer; XnView MP offers batch renaming and conversion.
+BleachBit bereinigt Caches und temporäre Dateien; Registry-Optimierung entfällt. 	BleachBit cleans caches and temporary files; registry optimization does not apply.
+BleachBit leert Caches, Logs und temporäre Dateien. Die Registry-Reinigung hat kein Gegenstück, weil Linux keine Registry hat.	BleachBit clears caches, logs and temporary files. Registry cleaning has no counterpart because Linux has no registry.
+Blender als freie 3D-Suite.	Blender as a free 3D suite.
+Blender deckt Modellierung, Rigging und Animation ab.	Blender covers modeling, rigging and animation.
+Canva laeuft vollstaendig im Browser; die Desktop-App gibt es nur fuer Windows und macOS.	Canva runs entirely in the browser; the desktop app is only available for Windows and macOS.
+Celestia fehlt auf Flathub; Stellarium ist der naechste vollwertige Planetariums-Ersatz.	Celestia is missing from Flathub; Stellarium is the closest full-featured planetarium replacement.
+Cursor hat einen offiziellen Linux-Build (AppImage/deb), aber kein Flatpak; VSCodium ist der telemetriefreie VS-Code-Fork, KI-Extensions lassen sich nachrüsten.	Cursor has an official Linux build (AppImage/deb) but no Flatpak; VSCodium is the telemetry-free VS Code fork, AI extensions can be added.
+DBeaver ist Java-basiert und läuft unverändert auf Linux.	DBeaver is Java-based and runs unchanged on Linux.
+Das Windows-Treiberpaket inkl. Audio-Console-UWP ist Windows-only; unter Linux übernehmen ALSA/PipeWire und pavucontrol die Audioverwaltung, es muss nichts installiert werden.	The Windows driver package incl. Audio Console UWP is Windows-only; on Linux ALSA/PipeWire and pavucontrol handle audio management, nothing needs to be installed.
+Deinstallation erledigen Paketmanager und Flatpak samt Konfigurationsresten; eine Restsuche ist nicht nötig.	The package manager and Flatpak handle uninstallation including leftover config; no leftover search is needed.
+Deinstallation übernehmen Paketmanager und Flatpak inklusive Restkonfiguration; ein eigenes Tool ist überflüssig.	The package manager and Flatpak handle uninstallation including leftover config; a dedicated tool is unnecessary.
+Der FinnOS Viewer oeffnet Bilder, PDF und SVG; fuer Stapelkonvertierung XnView MP.	The FinnOS Viewer opens images, PDF and SVG; for batch conversion use XnView MP.
+Der eingebaute Viewer übernimmt das Öffnen von PDFs ohne Zusatzinstallation.	The built-in viewer opens PDFs without extra installation.
+Die Windows-App kommt aus dem Microsoft Store; im Browser läuft Trello ohne Installation, auch als PWA.	The Windows app comes from the Microsoft Store; Trello runs in the browser without installation, also as a PWA.
+Die treibergestützte Windows-Suite hat keinen Linux-Build und nichts, woran sie ansetzen könnte.	The driver-based Windows suite has no Linux build and nothing to attach to.
+Die vollständige Visual-Studio-IDE gibt es nur für Windows; für C#/.NET VS Code mit C# Dev Kit oder JetBrains Rider.	The full Visual Studio IDE is only available for Windows; for C#/.NET use VS Code with C# Dev Kit or JetBrains Rider.
+Dieselbe App inklusive Szenen, Quellen, Szenenwechsel und Plugins.	Same app including scenes, sources, scene switching and plugins.
+Dieselbe App mit identischen Presets und Encodern (x264, x265, SVT-AV1).	Same app with identical presets and encoders (x264, x265, SVT-AV1).
+Dieselbe App; Aufnahme, Schnitt und alle Effekte identisch.	Same app; recording, editing and all effects identical.
+Dieselbe App; MLT-basierter Videoschnitt mit denselben Effekten und Projektformaten.	Same app; MLT-based video editing with the same effects and project formats.
+Dieselbe App; Media-Center mit Add-ons, Live-TV und Fernbedienungsprofilen.	Same app; media center with add-ons, live TV and remote-control profiles.
+Dieselbe App; Tagging über AcoustID-Fingerprints und MusicBrainz-Datenbank.	Same app; tagging via AcoustID fingerprints and MusicBrainz database.
+Dieselbe App; gleiche Oberfläche, Filter und MLT-Engine.	Same app; same interface, filters and MLT engine.
+Dieselbe App; spielt alle Codecs, DVDs, Audio-CDs und Netzwerkstreams ohne Extra-Pakete.	Same app; plays all codecs, DVDs, audio CDs and network streams without extra packages.
+Docker Desktop ist kommerziell und nicht auf Flathub; Podman Desktop bietet dieselbe Container-GUI, die Docker-CLI läuft im Terminal.	Docker Desktop is commercial and not on Flathub; Podman Desktop offers the same container GUI, the Docker CLI runs in the terminal.
+ESETs Windows-Sicherheitsstack läuft unter Linux nicht und wird nicht gebraucht; Kernel, signierte Pakete und Firewall decken die Integrität.	ESET's Windows security stack does not run on Linux and is not needed; kernel, signed packages and firewall cover integrity.
+Eclipse ist selbst Java-basiert und läuft nativ; Flathub-Paket für die Java-Entwicklung.	Eclipse is itself Java-based and runs natively; Flathub package for Java development.
+Ein Wächter im Hintergrund ist unter Linux nicht nötig: Pakete sind signiert, Apps laufen in Sandboxes. ClamAV prüft Dateien für Windows-Rechner.	A background guard is not needed on Linux: packages are signed, apps run in sandboxes. ClamAV scans files for Windows machines.
+EndNote ist kostenpflichtig und Windows/macOS-only; Zotero ist der freie Ersatz.	EndNote is paid and Windows/macOS-only; Zotero is the free alternative.
+Entfernt Windows-Adware und Browser-Hijacker, die sich hier nicht installieren; Browser laufen als sandboxed Flatpaks.	Removes Windows adware and browser hijackers that cannot install here; browsers run as sandboxed Flatpaks.
+Evernote hat keinen Linux-Client; die Web-App deckt Notizen und Suche ab.	Evernote has no Linux client; the web app covers notes and search.
+Figma laeuft im Browser; die Desktop-App gibt es nur fuer Windows und macOS.	Figma runs in the browser; the desktop app is only available for Windows and macOS.
+FileZilla deckt SFTP/FTP inkl. Verzeichnis-Synchronisierung ab; WinSCP gibt es nur für Windows.	FileZilla covers SFTP/FTP incl. directory synchronization; WinSCP is only available for Windows.
+FinnOS Capture macht Screenshots mit Bereichsauswahl; Flameshot bietet zusaetzlich Annotation.	FinnOS Capture takes screenshots with region selection; Flameshot additionally offers annotation.
+FinnOS-Dateimanager kopiert mit Fortschritt und Prüfsumme; kein separates Kopierwerkzeug nötig.	The FinnOS file manager copies with progress and checksum; no separate copy tool needed.
+Flameshot deckt Screenshot, Annotation und Upload ab; ShareX' Workflow-Automation fehlt.	Flameshot covers screenshot, annotation and upload; ShareX's workflow automation is missing.
+Flameshot uebernimmt Screenshot und Annotation; FinnOS Capture ist bereits eingebaut.	Flameshot handles screenshot and annotation; FinnOS Capture is already built in.
+Fragments ist ein schlanker, werbefreier BitTorrent-Client (GTK). Vendor-Datei: utorrent_installer.exe.	Fragments is a slim, ad-free BitTorrent client (GTK). Vendor file: utorrent_installer.exe.
+FreeCAD deckt parametrisches Modellieren, Zeichnungen und CAM ab.	FreeCAD covers parametric modeling, drawings and CAM.
+FreeCAD fuer 3D-Modellierung; fuer Innenraumplanung Sweet Home 3D (com.sweethome3d.Sweethome3d).	FreeCAD for 3D modeling; for interior planning Sweet Home 3D (com.sweethome3d.Sweethome3d).
+FreeCAD fuer parametrische Bauteile und Baugruppen.	FreeCAD for parametric parts and assemblies.
+GIMP fuer Rasterbearbeitung, Krita fuer Malerei.	GIMP for raster editing, Krita for painting.
+GitKraken liefert einen offiziellen Linux-Build, auf Flathub verfügbar.	GitKraken provides an official Linux build, available on Flathub.
+Gleiche App als Flatpak.	Same app as a Flatpak.
+Gleiche App als Flatpak; 3D, Compositing und Videoschnitt.	Same app as a Flatpak; 3D, compositing and video editing.
+Gleiche App als Flatpak; Fork von Bambu Studio und PrusaSlicer.	Same app as a Flatpak; fork of Bambu Studio and PrusaSlicer.
+Gleiche App als Flatpak; GIMP 3 mit ueberarbeiteter Oberflaeche und non-destruktiven Filtern.	Same app as a Flatpak; GIMP 3 with a redesigned interface and non-destructive filters.
+Gleiche App als Flatpak; Malerei, Illustration und 2D-Animation.	Same app as a Flatpak; painting, illustration and 2D animation.
+Gleiche App als Flatpak; SVG-Editor fuer Vektorgrafik.	Same app as a Flatpak; SVG editor for vector graphics.
+Gleiche App als Flatpak; Slicer fuer Bambu-Lab-Drucker.	Same app as a Flatpak; slicer for Bambu Lab printers.
+Gleiche App als Flatpak; Slicer mit grosser Druckerprofil-Bibliothek.	Same app as a Flatpak; slicer with a large printer profile library.
+Gleicher Hersteller (syntevo), ähnlicher Datei- und Verzeichnisvergleich; Beyond Compare selbst ist nicht als Flatpak verfügbar.	Same vendor (syntevo), similar file and directory comparison; Beyond Compare itself is not available as a Flatpak.
+Google liefert Android Studio offiziell für Linux, auf Flathub verfügbar.	Google provides Android Studio officially for Linux, available on Flathub.
+Heroic installiert und startet Epic-Spiele (Legendary); der Epic-Client selbst hat keinen Linux-Build.	Heroic installs and launches Epic games (Legendary); the Epic client itself has no Linux build.
+Heroic unterstützt GOG (gogdl) inklusive Installation; Galaxy läuft nicht nativ, ältere Offline-Installer heissen GOGGalaxyInstaller_<version>.exe.	Heroic supports GOG (gogdl) including installation; Galaxy does not run natively, older offline installers are named GOGGalaxyInstaller_<version>.exe.
+Inkscape deckt Vektorzeichnung und SVG; Adobe liefert nur ueber Creative Cloud.	Inkscape covers vector drawing and SVG; Adobe is only available via Creative Cloud.
+Inkscape deckt Vektorzeichnung und SVG; fuer Druckvorstufe zusaetzlich Scribus.	Inkscape covers vector drawing and SVG; for print prepress additionally Scribus.
+Inoffizieller, aber gepflegter Linux-Port auf Flathub; offiziell unterstützt GitHub nur Windows und macOS.	Unofficial but maintained Linux port on Flathub; officially GitHub only supports Windows and macOS.
+Kaspersky Standard gibt es nur für Windows; Integrität liefern signierte Pakete und der Update-Kanal der Distribution.	Kaspersky Standard is only available for Windows; signed packages and the distribution's update channel ensure integrity.
+Kdenlive als freier NLE mit vergleichbarem Funktionsumfang.	Kdenlive as a free NLE with a comparable feature set.
+Kdenlive oder Shotcut als freie Schnittprogramme.	Kdenlive or Shotcut as free editing programs.
+Kein Linux-Build (nur über Wine); LMMS ist der freie Step-Sequencer im FL-Stil mit vergleichbarem Channel-Rack.	No Linux build (only via Wine); LMMS is the free FL-style step sequencer with a comparable channel rack.
+Kein Linux-Build von Ableton; Bitwig ist der nächste Verwandte (Clip-Launcher, Modulation, ähnlicher Workflow).	No Linux build of Ableton; Bitwig is the closest relative (clip launcher, modulation, similar workflow).
+Kein Linux-Build, Download nur mit MyPreSonus-Konto; Ardour ist die freie DAW für Recording und Mixing.	No Linux build, download only with a MyPreSonus account; Ardour is the free DAW for recording and mixing.
+Kein Linux-Build; Bitwig deckt Recording, Editing, Mixing und Automation ab.	No Linux build; Bitwig covers recording, editing, mixing and automation.
+Kein Linux-Client; der offizielle Kindle Cloud Reader laeuft im Browser.	No Linux client; the official Kindle Cloud Reader runs in the browser.
+Kein Linux-Client; offizielle Web-App im Browser	No Linux client; official web app in the browser
+Kein offizieller Linux-Client; Web-App im Browser. Vendor-Datei: GoogleDriveSetup.exe.	No official Linux client; web app in the browser. Vendor file: GoogleDriveSetup.exe.
+LACT ersetzt Overclocking, Power-Limit, Lüfterkurven und Monitoring für AMD-GPUs; der Adrenalin-Installer selbst ist Windows-only.	LACT replaces overclocking, power limit, fan curves and monitoring for AMD GPUs; the Adrenalin installer itself is Windows-only.
+Laufzeit, kein Desktop-Programm: über nvm/fnm oder das Paket nodejs installieren; der Windows-MSI entfällt.	Runtime, not a desktop program: install via nvm/fnm or the nodejs package; the Windows MSI is not needed.
+Loupe ist der schlanke GNOME-Bildbetrachter; der FinnOS Viewer oeffnet Bilder ebenfalls.	Loupe is the slim GNOME image viewer; the FinnOS Viewer also opens images.
+Lutris installiert Battle.net in Wine; Overwatch, Diablo und WoW laufen über Proton/Wine.	Lutris installs Battle.net in Wine; Overwatch, Diablo and WoW run via Proton/Wine.
+Lutris installiert die EA app in Wine; Spiele laufen über Proton/Wine.	Lutris installs the EA app in Wine; games run via Proton/Wine.
+Lutris-Skript installiert Ubisoft Connect in Wine; Ubisoft-Spiele laufen über Proton/Wine.	Lutris script installs Ubisoft Connect in Wine; Ubisoft games run via Proton/Wine.
+MATLAB ist kostenpflichtig und nicht auf Flathub; Octave ist weitgehend syntaxkompatibel.	MATLAB is paid and not on Flathub; Octave is largely syntax-compatible.
+MediaMonkey ist Windows-only; Strawberry deckt Sammlungsverwaltung, Tags, Sync auf Geräte und Podcasts ab.	MediaMonkey is Windows-only; Strawberry covers collection management, tags, device sync and podcasts.
+Meld vergleicht Dateien und Verzeichnisse auch dreiseitig; unter GNOME die Standardwahl.	Meld compares files and directories including three-way; the default choice under GNOME.
+Mendeley hat keinen Linux-Client; Zotero ersetzt Referenzverwaltung und PDF-Annotation.	Mendeley has no Linux client; Zotero replaces reference management and PDF annotation.
+Miro ist eine Web-App; den Desktop-Client gibt es nur fuer Windows und macOS.	Miro is a web app; the desktop client is only available for Windows and macOS.
+MultiVNC als VNC-Client; Serverseite übernimmt gnome-remote-desktop/TigerVNC. 	MultiVNC as a VNC client; the server side is handled by gnome-remote-desktop/TigerVNC.
+MusicBee gibt es nur für Windows (zuletzt auch als MSIX im Store); Strawberry deckt Sammlung, Tags, Podcasts und Sync ab.	MusicBee is only available for Windows (lately also as MSIX in the Store); Strawberry covers collection, tags, podcasts and sync.
+NVIDIA App ist Windows-only; LACT übernimmt Lüfterkurven, Power-Limits und Monitoring auch für NVIDIA-GPUs, der Rest läuft über das mit dem Treiber gelieferte nvidia-settings.	NVIDIA App is Windows-only; LACT handles fan curves, power limits and monitoring for NVIDIA GPUs too, the rest runs via nvidia-settings shipped with the driver.
+Natron ist ein Node-Compositor mit Keying und Tracking; fuer Motion Graphics zusaetzlich Blender.	Natron is a node compositor with keying and tracking; for motion graphics additionally Blender.
+Norton 360 bündelt Virenschutz, VPN und Backup; unter Linux nicht installierbar und nicht nötig, weil signierte Pakete, Firewall und Festplattenverschlüsselung zum System gehören.	Norton 360 bundles antivirus, VPN and backup; not installable on Linux and not needed because signed packages, firewall and disk encryption are part of the system.
+Notepad Next ist ein quelloffener Notepad++-Nachbau mit gleicher Bedienung; Alternativen: Kate, GNOME Text Editor.	Notepad Next is an open-source Notepad++ clone with the same handling; alternatives: Kate, GNOME Text Editor.
+Notion läuft vollständig im Browser; die Desktop-App ist nur eine Hülle.	Notion runs entirely in the browser; the desktop app is just a shell.
+Offizielle Web-Version; keine offizielle Linux-App	Official web version; no official Linux app
+Offizieller AnyDesk-Flatpak; Vendor-Installer heißt immer AnyDesk.exe.	Official AnyDesk Flatpak; the vendor installer is always named AnyDesk.exe.
+Offizieller Compass-Build (Electron) auf Flathub.	Official Compass build (Electron) on Flathub.
+Offizieller Dropbox-Client; benötigt Dateimanager-Integration und Systemdienst. 	Official Dropbox client; requires file manager integration and a system service.
+Offizieller Jellyfin-Client (Qt/libmpv); verbindet sich mit dem eigenen Server, ohne Transcoding-Zwang.	Official Jellyfin client (Qt/libmpv); connects to your own server without forced transcoding.
+Offizieller Launcher als Flatpak; Prism Launcher (org.prismlauncher.PrismLauncher) ist eine Alternative für Modpacks.	Official launcher as a Flatpak; Prism Launcher (org.prismlauncher.PrismLauncher) is an alternative for modpacks.
+Offizieller Linux-Build (Flatpak). 	Official Linux build (Flatpak).
+Offizieller Linux-Build auf Flathub.	Official Linux build on Flathub.
+Offizieller Linux-Build auf Flathub; Notizen liegen lokal oder in Nextcloud/Dropbox.	Official Linux build on Flathub; notes are stored locally or in Nextcloud/Dropbox.
+Offizieller Linux-Build auf Flathub; öffnet DOCX/XLSX/PPTX ohne Konvertierung.	Official Linux build on Flathub; opens DOCX/XLSX/PPTX without conversion.
+Offizieller Linux-Build mit identischer Oberfläche. 	Official Linux build with an identical interface.
+Offizieller Linux-Build von Sublime HQ auf Flathub.	Official Linux build from Sublime HQ on Flathub.
+Offizieller Linux-Build. 	Official Linux build.
+Offizieller Linux-Build; die Lizenz gilt plattformübergreifend, Projekte und Plugins laufen weiter.	Official Linux build; the license is cross-platform, projects and plugins keep working.
+Offizieller Linux-Client ist Daemon plus CLI aus dem ZeroTier-Repo; keine Desktop-App nötig.	The official Linux client is a daemon plus CLI from the ZeroTier repo; no desktop app needed.
+Offizieller Linux-Client von Parsec (Flathub, proprietär); für Spiel-Streaming zu Windows-Hosts.	Official Linux client from Parsec (Flathub, proprietary); for game streaming to Windows hosts.
+Offizieller Linux-Client von Spotify; das Flatpak ist die Community-Verpackung desselben Clients.	Official Linux client from Spotify; the Flatpak is the community packaging of the same client.
+Offizieller Microsoft-Build; VSCodium ist die telemetriefreie Variante.	Official Microsoft build; VSCodium is the telemetry-free variant.
+Offizieller Plex-Client für Linux; benötigt Plex-Konto und eigenen Server.	Official Plex client for Linux; requires a Plex account and your own server.
+Offizieller Postman-Build auf Flathub.	Official Postman build on Flathub.
+Offizieller WPS-Build für Linux auf Flathub (proprietär).	Official WPS build for Linux on Flathub (proprietary).
+Offizieller pgAdmin-4-Build auf Flathub.	Official pgAdmin 4 build on Flathub.
+Offizielles Flatpak von Doist.	Official Flatpak from Doist.
+Okular öffnet PDFs, füllt Formulare aus und erlaubt Anmerkungen.	Okular opens PDFs, fills in forms and allows annotations.
+OneNote steckt im selben Office-Bootstrapper wie Microsoft 365; die Notizbücher laufen im Browser.	OneNote is in the same Office bootstrapper as Microsoft 365; the notebooks run in the browser.
+OpenOffice wird kaum noch gepflegt; LibreOffice ist der aktive Nachfolger.	OpenOffice is barely maintained anymore; LibreOffice is the active successor.
+OpenRGB deckt die RGB-Beleuchtung unterstützter SteelSeries-Geräte ab; Sonar- und Engine-Audiofunktionen haben unter Linux kein Gegenstück.	OpenRGB covers RGB lighting for supported SteelSeries devices; Sonar and Engine audio features have no counterpart on Linux.
+OpenRGB läuft unter Linux identisch aus Flathub; die Flatpak-Version bringt die nötigen udev-Regeln für den Gerätezugriff mit.	OpenRGB runs identically on Linux from Flathub; the Flatpak version includes the necessary udev rules for device access.
+OpenRGB steuert Razer-RGB (Tastatur, Maus, Mauspad) ohne Konto und Cloud; Makros und Tastenbelegung deckt es nicht ab.	OpenRGB controls Razer RGB (keyboard, mouse, mousepad) without an account and cloud; it does not cover macros and key mapping.
+OpenRGB übernimmt die RGB-Beleuchtung von Corsair-Geräten; Sensor-Panels, Makros und Kühlungsprofile fehlen.	OpenRGB handles RGB lighting for Corsair devices; sensor panels, macros and cooling profiles are missing.
+PDF Arranger führt zusammen, teilt und sortiert; Konvertieren und OCR fehlen.	PDF Arranger merges, splits and sorts; conversion and OCR are missing.
+PDFs öffnet der eingebaute Viewer; Acrobat Reader selbst gibt es nicht für Linux.	PDFs are opened by the built-in viewer; Acrobat Reader itself is not available for Linux.
+PeaZip deckt 7z, RAR und ZIP ab; das FinnOS-Archiv kann nur ZIP/TAR. 	PeaZip covers 7z, RAR and ZIP; the FinnOS archive tool only handles ZIP/TAR.
+PeaZip entpackt RAR; RAR-Archive erstellen bleibt dem kostenpflichtigen rar vorbehalten. 	PeaZip extracts RAR; creating RAR archives remains reserved for the paid rar.
+PeaZip ersetzt WinZip für ZIP/AES; 	PeaZip replaces WinZip for ZIP and AES archives.
+Peek nimmt kurze Bildschirmvideos als GIF oder MP4 auf.	Peek records short screen videos as GIF or MP4.
+Pinta ist der naechste Verwandte (Ebenen, Zeichenwerkzeuge); mehr Funktionen in GIMP oder Krita.	Pinta is the closest relative (layers, drawing tools); more features in GIMP or Krita.
+Piper (libratbag) konfiguriert Logitech-Gaming-Mäuse inkl. DPI, Tasten und RGB; G HUB gibt es nur für Windows und macOS.	Piper (libratbag) configures Logitech gaming mice incl. DPI, buttons and RGB; G HUB is only available for Windows and macOS.
+PotPlayer ist Windows-only; mpv spielt dieselben Formate mit Hardware-Dekodierung und feiner Tastatursteuerung.	PotPlayer is Windows-only; mpv plays the same formats with hardware decoding and fine keyboard control.
+PuTTY selbst ist auf Flathub verfügbar (Build von Simon Tatham).	PuTTY itself is available on Flathub (build by Simon Tatham).
+PyCharm Community ist auf Flathub; Professional als com.jetbrains.PyCharm-Professional.	PyCharm Community is on Flathub; Professional as com.jetbrains.PyCharm-Professional.
+Python 3 ist Teil von FinnOS; weitere Versionen über pyenv/uv statt Windows-Installer.	Python 3 is part of FinnOS; additional versions via pyenv/uv instead of the Windows installer.
+R kommt aus dem Paketmanager (R-core); Windows-Installer entfällt.	R comes from the package manager (R-core); the Windows installer is not needed.
+RStudio Desktop ist nicht auf Flathub; Posit Cloud ist die offizielle Browser-Version.	RStudio Desktop is not on Flathub; Posit Cloud is the official browser version.
+RcloneUI ist eine GUI für rclone; das rclone-CLI liegt im Basissystem. 	RcloneUI is a GUI for rclone; the rclone CLI is in the base system.
+Registry-Reinigung und Ein-Klick-Tuning bringen unter Linux nichts; der Paketmanager hält das System konsistent.	Registry cleaning and one-click tuning do nothing on Linux; the package manager keeps the system consistent.
+Reine Kommandozeile: unter Linux als Paket ghostscript (pacman) installieren, ein Desktop-Ersatz ist nicht nötig.	Pure command line: on Linux install as the ghostscript package (pacman), no desktop replacement needed.
+Remmina bündelt RDP, VNC und SSH in einer Verbindungsverwaltung.	Remmina bundles RDP, VNC and SSH in one connection manager.
+Remmina spricht VNC, RDP und SSH in einem Client. 	Remmina speaks VNC, RDP and SSH in one client.
+RustConn verwaltet RDP/VNC/SSH-Verbindungen in Ordnern und Tabs und ist ein funktionaler mRemoteNG-Ersatz.	RustConn manages RDP/VNC/SSH connections in folders and tabs and is a functional mRemoteNG replacement.
+RustDesk als Remote-Support-Ersatz (Business-Client). 	RustDesk as a remote support alternative (business client).
+RustDesk ist ein offener Remote-Desktop mit optionalem eigenem Relay. 	RustDesk is an open remote desktop with an optional self-hosted relay.
+SSH-Verwaltung mit Tabs und SFTP; ein X11-Server ist nicht enthalten (XWayland genügt meist).	SSH management with tabs and SFTP; an X11 server is not included (XWayland is usually enough).
+Schlanker, stark konfigurierbarer Player mit ReplayGain, Tags, Last.fm und Playlist-Verwaltung; kommt foobar2000 am nächsten.	Slim, highly configurable player with ReplayGain, tags, Last.fm and playlist management; comes closest to foobar2000.
+Scribus ist das freie DTP-Programm fuer Satz und PDF/X-Ausgabe.	Scribus is the free DTP program for typesetting and PDF/X output.
+Skype wurde im Mai 2025 eingestellt; Teams ist der Nachfolger	Skype was discontinued in May 2025; Teams is the successor
+Sober fuehrt den Android-Roblox-Client unter Linux aus; Roblox hat keinen nativen Linux-Client.	Sober runs the Android Roblox client on Linux; Roblox has no native Linux client.
+Solaar paart und verwaltet Unifying- und Bolt-Geräte unter Linux inkl. Pairing und Batterieanzeige.	Solaar pairs and manages Unifying and Bolt devices on Linux incl. pairing and battery display.
+Solaar verwaltet Logitech-Geräte an Unifying-/Bolt-Empfängern (Tasten, DPI, Akkustand, Firmware-Infos); Options+ ist Windows/macOS-only.	Solaar manages Logitech devices on Unifying/Bolt receivers (buttons, DPI, battery level, firmware info); Options+ is Windows/macOS-only.
+Spybot räumt Windows-Registry und Browser-Helper-Objects auf – beides existiert unter Linux nicht.	Spybot cleans up the Windows registry and browser helper objects – neither exists on Linux.
+Steam für Linux; Steam Play/Proton startet Windows-Spiele direkt.	Steam for Linux; Steam Play/Proton launches Windows games directly.
+Streamlabs baut auf OBS auf; OBS Studio bietet dieselben Aufnahme- und Streaming-Funktionen ohne Abo und Cloud-Zwang.	Streamlabs is built on OBS; OBS Studio offers the same recording and streaming features without a subscription and cloud lock-in.
+Sucht Windows-Adware und Registry-Spuren; beides gibt es unter Linux nicht.	Looks for Windows adware and registry traces; neither exists on Linux.
+TigerVNC ist RFB-kompatibel zu TightVNC. 	TigerVNC is RFB-compatible with TightVNC.
+Trayscale ist eine inoffizielle GUI; tailscaled kommt aus dem Tailscale-Repo. 	Trayscale is an unofficial GUI; tailscaled comes from the Tailscale repo.
+Treiber stecken im Kernel und kommen mit dem System; ein Fremd-Updater ist unnötig und kann die Maschine beschädigen.	Drivers are in the kernel and come with the system; a third-party updater is unnecessary and can damage the machine.
+Treiber- und Firmware-Updates kommen mit Kernel und Firmware-Paketen der Distribution; ein proprietärer Downloader ist unnötig und riskant.	Driver and firmware updates come with the distribution's kernel and firmware packages; a proprietary downloader is unnecessary and risky.
+Trillian für Linux eingestellt; Pidgin als Multi-Protokoll-Client	Trillian discontinued for Linux; Pidgin as a multi-protocol client
+Virenschutz ist unter Linux nicht nötig; Updates und Sandboxing kommen von der Distribution, ClamAV scannt bei Bedarf Windows-Dateien.	Antivirus is not needed on Linux; updates and sandboxing come from the distribution, ClamAV scans Windows files on demand.
+Virenschutz ist unter Linux nicht nötig; der Bitdefender-Agent ist Windows-only, ClamAV scannt Dateien für Windows.	Antivirus is not needed on Linux; the Bitdefender agent is Windows-only, ClamAV scans files for Windows.
+Virtueller PDF-Drucker: unter Linux erzeugt die Druckpipeline PDFs; die FinnOS-Druckverwaltung ist noch geplant, bis dahin PDF-Export aus LibreOffice.	Virtual PDF printer: on Linux the print pipeline creates PDFs; FinnOS print management is still planned, until then use PDF export from LibreOffice.
+Vorgänger von G HUB; Piper übernimmt die Maus-Konfiguration (DPI, Tasten, Beleuchtung) unter Linux.	Predecessor of G HUB; Piper handles mouse configuration (DPI, buttons, lighting) on Linux.
+Winamp ist eingestellt; Audacious übernimmt Bedienkonzept, Skins (Winamp-Classic-Skin) und Plugins.	Winamp is discontinued; Audacious takes over the operating concept, skins (Winamp Classic skin) and plugins.
+Windows-Dashboard für Defender, Edge und Speicher; unter Linux gibt es weder Defender noch Edge, Updates kommen von der Distribution.	Windows dashboard for Defender, Edge and storage; on Linux there is neither Defender nor Edge, updates come from the distribution.
+Windows-Malware läuft hier nicht, Paketsignaturen decken das System. ClamAV prüft Dateien, die zu Windows wandern.	Windows malware does not run here, package signatures cover the system. ClamAV scans files that move to Windows.
+Windows-Suite aus Registry-, Autostart- und Junk-Reinigern; unter Linux nicht nötig, dafür Paketmanager und BleachBit.	Windows suite of registry, startup and junk cleaners; not needed on Linux, use the package manager and BleachBit instead.
+WireGuard steckt im Linux-Kernel und wird über NetworkManager konfiguriert; kein eigenes Programm nötig.	WireGuard is in the Linux kernel and configured via NetworkManager; no separate program needed.
+Word, Excel, PowerPoint und OneNote laufen als Web-Apps im Browser.	Word, Excel, PowerPoint and OneNote run as web apps in the browser.
+Workbench hat Linux-Builds nur als Paket ohne Flatpak; DBeaver kann MySQL und MariaDB vollständig (Administration, ER-Diagramme).	Workbench has Linux builds only as a package without Flatpak; DBeaver fully supports MySQL and MariaDB (administration, ER diagrams).
+XnView MP bringt Stapelkonvertierung und -umbenennung mit.	XnView MP includes batch conversion and renaming.
+XnView MP ist der Nachfolger desselben Herstellers (Browser, Stapelkonvertierung, Metadaten).	XnView MP is the successor from the same vendor (browser, batch conversion, metadata).
+XnView MP selbst gibt es als Flatpak; deckt auch Stapelkonvertierung und Metadaten ab.	XnView MP itself is available as a Flatpak; also covers batch conversion and metadata.
+darktable bietet RAW-Entwicklung und Katalog; Adobe liefert nur ueber Creative Cloud.	darktable offers RAW development and catalog; Adobe is only available via Creative Cloud.
+digiKam verwaltet Fotoarchive mit Tags, Bewertungen und RAW-Entwicklung.	digiKam manages photo archives with tags, ratings and RAW development.
+ext4 und btrfs brauchen keine Defragmentierung, SSDs dürfen gar nicht defragmentiert werden.	ext4 and btrfs need no defragmentation, SSDs must not be defragmented at all.
+git ist im FinnOS-Basissystem enthalten, der Windows-Installer entfällt. GUI bei Bedarf: Gittyup oder GitKraken.	git is included in the FinnOS base system, the Windows installer is not needed. GUI if needed: Gittyup or GitKraken.
+iTunes für Windows ist eingestellt; Apple Music und der iTunes Store laufen im Browser, lokale Musik übernimmt Strawberry.	iTunes for Windows is discontinued; Apple Music and the iTunes Store run in the browser, Strawberry handles local music.
+Offizieller Linux-Build mit identischer Oberfläche.	Official Linux build with the same interface.
+Offizieller Dropbox-Client; benötigt Dateimanager-Integration und Systemdienst.	Official Dropbox client; needs file-manager integration and a system service.
+RcloneUI ist eine GUI für rclone; das rclone-CLI liegt im Basissystem.	RcloneUI is a GUI for rclone; the rclone CLI is part of the base system.
+MultiVNC als VNC-Client; Serverseite übernimmt gnome-remote-desktop/TigerVNC.	MultiVNC as VNC client; the server side is covered by gnome-remote-desktop/TigerVNC.
+Baobab zeigt Größen als Treemap/Ringe.	Baobab shows sizes as a treemap and rings.
+BleachBit bereinigt Caches und temporäre Dateien; Registry-Optimierung entfällt.	BleachBit cleans caches and temporary files; registry optimisation is not needed.

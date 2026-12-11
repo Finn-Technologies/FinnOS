@@ -12,6 +12,7 @@
 namespace finn {
 
 inline constexpr const char* kCataloguePath = "/usr/share/finn/apps.registry";
+inline constexpr const char* kAppAlternativesPath = "/usr/share/finn/app-alternatives.tsv";
 inline constexpr const char* kInstalledPath = "/var/lib/finn/installed";
 inline constexpr const char* kSettingsPath = "/var/lib/finn/settings";
 inline constexpr const char* kSystemOobeCompletePath = "/var/lib/finn/oobe_complete";

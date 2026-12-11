@@ -1,13 +1,12 @@
-"""Local Windows installers open directly; Finn Store is not involved.
+"""Windows installers with a known alternative open a standalone dialog.
 
-Opening a .exe/.msi file (Files double-click via finn-session APP.OPEN,
-finn-open, or the finn-win.desktop MIME handler) must run the interactive
-finn-win / Wine installer immediately. It must never be diverted to
-`finn-store --install`, and Store's own local-package sheet must refuse
-Windows installers rather than installing them.
+Double-clicking a .exe/.msi (Files via finn-session APP.OPEN, finn-open, or the
+finn-win.desktop MIME handler) must ask the app-alternatives list first. A
+matched installer opens the centred WindowsInstaller dialog (never the Store
+page); an unknown installer still runs directly in finn-win / Wine. Store's
+own Install Package sheet keeps refusing Windows installers.
 """
 
-import re
 import unittest
 from pathlib import Path
 
@@ -25,25 +24,36 @@ def exe_msi_block(source: str) -> str:
     return source[start:nxt]
 
 
-class WindowsDirectOpenTest(unittest.TestCase):
-    def test_session_opens_exe_msi_directly_not_via_store(self):
+class WindowsInstallerRoutingTest(unittest.TestCase):
+    def test_session_asks_the_suggestion_list_then_opens_store(self):
         block = exe_msi_block(read("src/session/main.cpp"))
+        self.assertIn("suggest_for_path", block)
+        self.assertIn('reg.find("store")', block)
+        self.assertIn('"--install"', block)
+        # Unknown installers still fall back to the direct Wine path.
         self.assertIn("build_wine_launch", block)
-        self.assertNotIn('"--install"', block)
-        self.assertNotIn('reg.find("store")', block)
 
-    def test_store_install_flag_delegates_windows_files_without_ui(self):
+    def test_store_shows_suggestion_for_windows_files(self):
         main = read("apps/store/main.cpp")
-        # The delegation sits before the FinnQmlApp is created, so the Store
-        # UI is never loaded for a Windows installer.
-        self.assertLess(main.index('QStringLiteral("finn-win")'),
-                        main.index("FinnQmlApp app"))
+        self.assertIn("showWindowsInstaller", main)
         self.assertIn('QStringLiteral(".msi")', main)
         self.assertIn('QStringLiteral(".exe")', main)
-        self.assertIn("startDetached", main)
-        self.assertIn('QStringLiteral("msiexec")', main)
+        self.assertIn("WindowsInstaller.qml", main)
+        # The full Store page must not be loaded for a Windows installer.
+        self.assertIn("qml_path", main)
+        # The old direct finn-win delegation before the UI is gone.
+        self.assertNotIn('QStringLiteral("finn-win")', main)
+        self.assertNotIn('QStringLiteral("msiexec")', main)
 
-    def test_store_local_package_sheet_refuses_windows_installers(self):
+    def test_store_controller_has_the_suggestion_sheet_and_run_action(self):
+        ctrl = read("apps/store/store_controller.cpp")
+        for symbol in ("showWindowsInstaller", "installWindowsSuggestion",
+                       "openWindowsSuggestion", "runWindowsInstaller"):
+            self.assertIn(symbol, ctrl)
+        self.assertIn("run_windows", ctrl)
+        self.assertIn("windowsInstallerChanged", ctrl)
+
+    def test_store_local_package_sheet_still_refuses_windows_installers(self):
         ctrl = read("apps/store/store_controller.cpp")
         browse = ctrl[ctrl.index("browseLocalPackage()"):]
         browse = browse[:browse.index("inspectLocalPackage(path);")]
