@@ -16,6 +16,14 @@ int main(int argc, char** argv) {
             std::puts("finn-flourish 1.0.0");
             return 0;
         }
+        if (std::strcmp(argv[i], "--screenshot") == 0 ||
+            std::strcmp(argv[i], "--screenshot-delay") == 0 ||
+            std::strcmp(argv[i], "--width") == 0 || std::strcmp(argv[i], "--height") == 0 ||
+            std::strcmp(argv[i], "--form-factor") == 0 || std::strcmp(argv[i], "-f") == 0 ||
+            std::strcmp(argv[i], "--open") == 0) {
+            ++i;
+            continue;
+        }
         if (argv[i][0] != '-' && initial_url.isEmpty()) {
             initial_url = QString::fromLocal8Bit(argv[i]);
         }
@@ -26,7 +34,8 @@ int main(int argc, char** argv) {
         if (qEnvironmentVariable("QT_QUICK_BACKEND")
                 .compare(QStringLiteral("software"), Qt::CaseInsensitive) == 0) {
             qputenv("QTWEBENGINE_CHROMIUM_FLAGS",
-                    "--enable-smooth-scrolling --disable-gpu --disable-gpu-compositing --disable-dev-shm-usage");
+                    "--enable-smooth-scrolling --disable-gpu --disable-gpu-compositing --disable-dev-shm-usage "
+                    "--disable-accelerated-video-decode --disable-accelerated-video-encode");
         } else {
             qputenv("QTWEBENGINE_CHROMIUM_FLAGS",
                     "--enable-smooth-scrolling --enable-features=OverlayScrollbar");

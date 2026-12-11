@@ -1,24 +1,22 @@
 # Flourish
 
-**Flourish** is a Chromium-based web browser for FinnOS built with the official **FinnSDK** (`FinnSDK::FinnUI`, `<FinnSDK/FinnSDK.hpp>`) and `Qt6::WebEngineWidgets`, combining an Arc-inspired vertical workspace layout with FinnOS's FigmaSplit chrome and live token palette.
+Flourish uses Qt WebEngine Quick and FinnUI. The first tab opens the requested address directly. With no address it opens DuckDuckGo. A loading label appears early in navigation while the page has no title. A screenshot delay is a timer and does not guarantee that a network page has finished loading.
 
-## Features
+## Navigation
 
-- **FinnWindow (`ChromeMode::FigmaSplit`)**: Frameless Wayland CSD with rounded corners, hairline border, floating `FinnWindowControls`, and collapsible left sidebar (`Ctrl+S` / `Ctrl+B`).
-- **Arc-style Sidebar (`SidebarPanel`)**:
-  - Back, forward, reload/stop, and downloads drawer trigger at the top.
-  - Clickable URL pill (`Ctrl+L`) showing HTTPS security status (`shield`) and current host.
-  - **Favorites** 3-column quick-access tile grid.
-  - **Pinned** and **Today** tab sections with favicons, loading rings (`FinnProgressRing`), and right-click context actions (Pin, Favorite, Split View, Duplicate, Reload, Close).
-  - **Spaces** switcher at the bottom (Personal, Work, Dev, plus custom Spaces via `FinnDialog::prompt`), persisted to `~/.config/finn/flourish-session.json`.
-- **Command Bar (`Ctrl+T` / `Ctrl+L`)**: Centered `FinnGlassPanel` overlay with `FinnSearchField` for instant URL navigation, Google search, tab switching, Space switching, and browser actions.
-- **Split View (`Ctrl+Shift+D`)**: Side-by-side `QSplitter` view of two tabs.
-- **Find in Page (`Ctrl+F`)** & **Downloads**: Floating `FinnGlassPanel` overlays with real `QWebEnginePage::findText` match counts and `QWebEngineDownloadRequest` tracking to `~/Downloads` with `FinnToast` notifications.
-- **Live Theme Sync**: Follows `FinnThemeManager::instance().themeChanged` for bone/ink surfaces, `flourish://home` start page, and `QWebEngineSettings::ForceDarkMode`.
+- Ctrl+L focuses the address field. Enter a URL or a search query.
+- Ctrl+T opens the command bar. Ctrl+W closes the active tab.
+- Ctrl+S toggles the sidebar. Ctrl+F opens Find and Ctrl+J opens Downloads.
+
+## Software rendering
+
+With `QT_QUICK_BACKEND=software`, Flourish defaults to software compositing and video decoding. Explicit `QTWEBENGINE_CHROMIUM_FLAGS` override these defaults. A VM without video acceleration can still log a failed VA-API probe during startup. Check playback separately.
+
+Run `python3 -m unittest tests.test_flourish` from the repository root. The rendering test needs an installed browser and ffmpeg and runs as an ordinary user.
 
 ## Building with FinnSDK
 
-Flourish builds both standalone via `finn-sdk` and inside the FinnOS CMake tree when `qt6-webengine` (`Qt6::WebEngineWidgets`) is installed:
+Flourish builds both standalone via `finn-sdk` and inside the FinnOS CMake tree when `qt6-webengine` (`Qt6::WebEngineQuick`) is installed:
 
 ```sh
 finn-sdk build apps/flourish

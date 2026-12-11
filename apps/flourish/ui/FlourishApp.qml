@@ -52,15 +52,7 @@ FinnApplicationWindow {
         }
     }
 
-    ListModel {
-        id: tabsModel
-        ListElement {
-            tabId: 1
-            title: qsTranslate("FinnOS", "Start")
-            url: "https://duckduckgo.com"
-            iconUrl: ""
-        }
-    }
+    ListModel { id: tabsModel }
 
     function syncCurrentView() {
         currentView = (activeTabIdx >= 0 && activeTabIdx < webRepeater.count)
@@ -72,9 +64,12 @@ FinnApplicationWindow {
     }
 
     Component.onCompleted: {
-        if (FlourishInitialUrl && FlourishInitialUrl.length > 0) {
-            tabsModel.setProperty(0, "url", normalizeUrl(FlourishInitialUrl))
-        }
+        // The delegate starts loading at creation. Seed it with the requested
+        // destination so the default page never races a command-line URL.
+        tabsModel.append({
+            tabId: 1, title: qsTranslate("FinnOS", "Start"),
+            url: normalizeUrl(FlourishInitialUrl), iconUrl: ""
+        })
         Qt.callLater(syncCurrentView)
     }
 
@@ -656,6 +651,16 @@ FinnApplicationWindow {
                                     win.openTab(request.requestedUrl.toString(), "")
                                 }
                             }
+                        }
+
+                        Text {
+                            anchors.centerIn: parent
+                            visible: !!win.currentView && win.currentView.loading
+                                     && !win.currentView.title && win.currentView.loadProgress < 50
+                            text: qsTranslate("FinnOS", "Loading...")
+                            color: FinnTheme.dim
+                            font.family: FinnTheme.fontFamily
+                            font.pixelSize: 14
                         }
                     }
 

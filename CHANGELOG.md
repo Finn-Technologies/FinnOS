@@ -6,6 +6,7 @@ and the changes to it are worth reading.
 ## Unreleased
 
 - The lock screen accepts typing without a click when setup or wallpaper is also fullscreen.
+- Flourish opens the requested address on startup, shows loading feedback and uses software video decoding with the Qt Quick software backend by default.
 - Settings gives longer labels more room. App sidebars bring the selected row into view and highlight it in heavier type.
 - Buttons ease into hover states and pages fade in briefly on navigation. Reduced Motion skips both effects.
 - The desktop lock screen has a wider password field and a larger submit button.
