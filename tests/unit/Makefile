@@ -31,6 +31,7 @@ DARWIN_SRCS   = ../../src/darwin/plist.cpp \
                 ../../src/darwin/asset_catalog.cpp \
                 ../../src/darwin/lzfse.cpp \
                 ../../src/darwin/appkit_layout.cpp \
+                ../../src/darwin/appkit_toolbar.cpp \
                 ../../src/darwin/appkit_bridge.cpp \
                 ../../src/darwin/carbon_compat.cpp \
                 ../../src/darwin/macho_loader.cpp \

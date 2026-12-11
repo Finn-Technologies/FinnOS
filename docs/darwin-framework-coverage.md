@@ -238,6 +238,12 @@ and removing and reattaching views. Window positioning remains a compositor
 decision on Wayland. Local Qt menus respect an item's image visibility.
 The global menu transports text and shortcuts for individual entries.
 
+A delegate can supply an `NSToolbar` with selectable or momentary items,
+identifiers, tags, labels and images. The bridge forwards enabled actions
+to their targets and reports the items visible after layout. Programmatic
+selection updates the strip without firing an action. Qt uses one toolbar
+style. Customization, custom item views and autosaving are unavailable.
+
 `NSPopover` supports a content view controller and a panel anchored inside
 the host window. The date field accepts local year, month and day edits,
 uses the selected locale and preserves the time of day. Return invokes

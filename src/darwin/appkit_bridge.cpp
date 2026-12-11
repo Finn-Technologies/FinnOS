@@ -1,6 +1,7 @@
 #include "darwin/appkit_bridge.hpp"
 #include "darwin/appkit_layout.hpp"
 #include "darwin/appkit_path.hpp"
+#include "darwin/appkit_toolbar.hpp"
 #include "darwin/asset_catalog.hpp"
 #include "darwin/carbon_compat.hpp"
 
@@ -84,6 +85,7 @@
 #include <QString>
 #include <QTabWidget>
 #include <QTimer>
+#include <QToolBar>
 #include <QWidget>
 #endif
 
@@ -183,6 +185,8 @@ struct NSWindowObj {
     std::string* title;
     ObjcId content_view;
     ObjcId content_controller;
+    ObjcId toolbar;
+    std::intptr_t toolbar_style;
     ObjcId window_controller;
     ObjcId delegate;
     bool visible;
@@ -200,6 +204,7 @@ struct NSWindowObj {
     ObjcId first_responder;
 #ifdef FINN_DARWIN_QT6
     QMainWindow* window;
+    QToolBar* toolbar_widget;
 #else
     void* window;
 #endif
@@ -631,6 +636,7 @@ public:
             parent->setStyleSheet(finn::compat::finn_guest_window_qss() + QStringLiteral("\n") +
                                    finn::compat::finn_guest_chrome_qss());
             refresh_view_theme(reinterpret_cast<NSWindowObj*>(owner_)->content_view);
+            refresh_window_toolbar(owner_);
         });
     }
     ~WindowCloseFilter() override { compat_weak_store(&owner_, nullptr); }
@@ -1366,6 +1372,11 @@ void nswindow_dtor(ObjcId obj) {
         std::erase(*app->windows, obj);
     compat_weak_store(&w->delegate, nullptr);
     compat_weak_store(&w->window_controller, nullptr);
+    attach_toolbar(w->toolbar, nullptr);
+    finn_objc_release(w->toolbar);
+#ifdef FINN_DARWIN_QT6
+    delete w->toolbar_widget;
+#endif
     finn_objc_release(w->first_responder);
     delete w->title;
     w->title = nullptr;
@@ -3144,7 +3155,7 @@ void nswindow_setContentView(ObjcId self, ObjcSel, ObjcId view) {
     if (w->window) {
         if (auto* stack = w->window->findChild<QVBoxLayout*>(
                 QStringLiteral("finn_guest_stack"))) {
-            while (stack->count() > 1) {
+            while (stack->count() > (w->toolbar_widget ? 2 : 1)) {
                 QLayoutItem* old = stack->takeAt(stack->count() - 1);
                 if (old->widget()) old->widget()->setParent(nullptr);
                 delete old;
@@ -4778,6 +4789,31 @@ bool solve_view_tree(ObjcId root, DarwinSize available, DarwinSize* fit = nullpt
     return true;
 }
 
+#ifdef FINN_DARWIN_QT6
+void size_window_for_content(NSWindowObj* w, DarwinSize size) {
+    // The previous panel's minimum still constrains resize until both
+    // the inner stack and the main window have processed the new size.
+    if (auto* central = w->window->centralWidget(); central && central->layout())
+        central->layout()->activate();
+    w->window->layout()->activate();
+    const int toolbar = w->toolbar_widget ? w->toolbar_widget->sizeHint().height() : 0;
+    w->window->resize(int(std::ceil(size.width)), int(std::ceil(size.height)) + 40 + toolbar);
+}
+#endif
+
+void nswindow_set_toolbar(ObjcId self, ObjcSel, ObjcId toolbar) {
+    auto* w = reinterpret_cast<NSWindowObj*>(self);
+    if (toolbar == w->toolbar) return;
+    if (toolbar && !finn_objc_isKindOfClass(toolbar, finn_objc_getClass("NSToolbar"))) return;
+    attach_toolbar(w->toolbar, nullptr);
+    nsview_set_owned_id(&w->toolbar, toolbar);
+    attach_toolbar(toolbar, self);
+    refresh_window_toolbar(self);
+#ifdef FINN_DARWIN_QT6
+    if (w->window) size_window_for_content(w, w->frame.size);
+#endif
+}
+
 void nswindow_layoutIfNeeded(ObjcId self, ObjcSel) {
     auto* w = reinterpret_cast<NSWindowObj*>(self);
     if (!w || !solve_view_tree(w->content_view, w->frame.size)) return;
@@ -4793,7 +4829,7 @@ void nswindow_layoutIfNeeded(ObjcId self, ObjcSel) {
             root->setFixedSize(int(std::ceil(size.width)), int(std::ceil(size.height)));
             stack->setAlignment(root, Qt::AlignCenter);
         }
-        w->window->resize(int(std::ceil(size.width)), int(std::ceil(size.height)) + 40);
+        size_window_for_content(w, size);
     }
 #endif
 }
@@ -4837,9 +4873,7 @@ void nswindow_setFrame(ObjcId self, ObjcSel, DarwinRect frame, signed char displ
     }
 #ifdef FINN_DARWIN_QT6
     if (w->window) {
-        auto* stack = w->window->findChild<QVBoxLayout*>(QStringLiteral("finn_guest_stack"));
-        const int toolbar = stack && stack->count() > 2 ? stack->itemAt(1)->sizeHint().height() : 0;
-        w->window->resize(qRound(size.width), qRound(size.height) + 40 + toolbar);
+        size_window_for_content(w, w->frame.size);
         if (display) w->window->update();
     }
 #else
@@ -6380,6 +6414,88 @@ void darwin_fill_rect(double x, double y, double width, double height, unsigned 
 #endif
 }
 
+void refresh_window_toolbar(ObjcId window) {
+#ifdef FINN_DARWIN_QT6
+    auto* w = reinterpret_cast<NSWindowObj*>(window);
+    if (!w || !w->window) return;
+    auto* stack = w->window->findChild<QVBoxLayout*>(QStringLiteral("finn_guest_stack"));
+    if (!stack) return;
+    auto entries = toolbar_entries(w->toolbar);
+    auto*& strip = w->toolbar_widget;
+    if (entries.empty()) {
+        if (strip) {
+            strip->hide();
+            stack->removeWidget(strip);
+            strip->deleteLater();
+            strip = nullptr;
+        }
+        return;
+    }
+    if (!strip) {
+        strip = new QToolBar(w->window);
+        strip->setObjectName(QStringLiteral("finn_guest_toolbar"));
+        strip->setMovable(false);
+        strip->setFloatable(false);
+        strip->setIconSize(QSize(16, 16));
+        strip->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        stack->insertWidget(1, strip);
+        strip->show();
+    }
+    auto actions = strip->actions();
+    if (std::size_t(actions.size()) != entries.size()) {
+        for (auto* action : actions) {
+            strip->removeAction(action);
+            action->deleteLater();
+        }
+        actions.clear();
+        for (std::size_t i = 0; i < entries.size(); ++i) {
+            auto* action = strip->addAction(QString());
+            QObject::connect(action, &QAction::triggered, strip, [w, i] {
+                if (!activate_toolbar_item(w->toolbar, i))
+                    refresh_window_toolbar(reinterpret_cast<ObjcId>(w));
+            });
+            actions.push_back(action);
+        }
+    }
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        const auto& entry = entries[i];
+        auto* action = actions[qsizetype(i)];
+        action->setText(QString::fromStdString(entry.label).replace("&", "&&"));
+        action->setEnabled(entry.enabled);
+        action->setCheckable(entry.selectable);
+        action->setChecked(entry.selected);
+        QIcon icon;
+        if (finn_objc_isKindOfClass(entry.image, g_cls_nsimage)) {
+            auto* image = reinterpret_cast<NSImageObj*>(entry.image);
+            if (image->bitmap) {
+                auto tint = strip->palette().buttonText().color();
+                icon = QIcon(QPixmap::fromImage(image_pixels(*image, tint)));
+            } else if (image->path) icon = QIcon(QString::fromStdString(*image->path));
+        }
+        action->setIcon(icon);
+    }
+    stack->activate();
+#else
+    (void)window;
+#endif
+}
+
+bool window_toolbar_item_visible(ObjcId window, std::size_t index) {
+#ifdef FINN_DARWIN_QT6
+    auto* strip = reinterpret_cast<NSWindowObj*>(window)->toolbar_widget;
+    if (!strip || !strip->isVisible()) return false;
+    strip->layout()->activate();
+    const auto actions = strip->actions();
+    if (index >= std::size_t(actions.size())) return false;
+    auto* widget = strip->widgetForAction(actions[qsizetype(index)]);
+    return widget && widget->isVisibleTo(strip);
+#else
+    (void)window;
+    (void)index;
+    return false;
+#endif
+}
+
 void darwin_timer_schedule(void* timer) {
     nstimer_schedule(reinterpret_cast<ObjcId>(timer));
 }
@@ -6773,9 +6889,22 @@ void init_appkit(int argc, char** argv) {
     finn_class_addMethod(g_cls_nsprogress, finn_sel_registerName("stopAnimation:"), to_imp(&nsprogress_stopAnimation));
     finn_objc_registerClassPair(g_cls_nsprogress);
 
+    register_toolbar_classes(nsobj);
+
     // NSWindow
     g_cls_nswindow = finn_objc_allocateClassPair(nsobj, "NSWindow", sizeof(NSWindowObj));
     g_cls_nswindow->cpp_destructor = &nswindow_dtor;
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("setToolbar:"), to_imp(&nswindow_set_toolbar));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("toolbar"), to_imp(+[](ObjcId s, ObjcSel) {
+        return reinterpret_cast<NSWindowObj*>(s)->toolbar;
+    }));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("setToolbarStyle:"),
+        to_imp(+[](ObjcId s, ObjcSel, std::intptr_t value) {
+            reinterpret_cast<NSWindowObj*>(s)->toolbar_style = value;
+        }));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("toolbarStyle"), to_imp(+[](ObjcId s, ObjcSel) {
+        return reinterpret_cast<NSWindowObj*>(s)->toolbar_style;
+    }));
     finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("initWithContentRect:styleMask:backing:defer:"), to_imp(&nswindow_init));
     finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("setTitle:"), to_imp(&nswindow_setTitle));
     finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("title"), to_imp(&nswindow_title));

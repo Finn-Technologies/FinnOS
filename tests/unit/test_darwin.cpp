@@ -1,4 +1,5 @@
 #include "darwin/appkit_bridge.hpp"
+#include "darwin/appkit_toolbar.hpp"
 #include "darwin/appkit_layout.hpp"
 #include "darwin/appkit_path.hpp"
 #include "darwin/asset_catalog.hpp"
@@ -3086,6 +3087,69 @@ static bool test_compat_symbols() {
     return true;
 }
 
+bool test_window_toolbar() {
+    using namespace finn::darwin;
+    auto* pool = finn_objc_autoreleasePoolPush();
+    static ObjcId identifiers;
+    static std::intptr_t clicked;
+    auto cls = [](const char* name) { return reinterpret_cast<ObjcId>(finn_objc_getClass(name)); };
+    auto* delegate = finn_objc_allocateClassPair(finn_objc_getClass("NSObject"), "TestToolbarDelegate");
+    CHECK(delegate);
+    auto names = +[](ObjcId, ObjcSel, ObjcId) { return identifiers; };
+    for (auto name : {"toolbarDefaultItemIdentifiers:", "toolbarSelectableItemIdentifiers:"})
+        CHECK(finn_class_addMethod(delegate, finn_sel_registerName(name), test_to_imp(names)));
+    auto build = +[](ObjcId self, ObjcSel, ObjcId, ObjcId id, signed char insert) -> ObjcId {
+        if (!insert) return nullptr;
+        auto entry = finn_objc_alloc_object(finn_objc_getClass("NSToolbarItem"));
+        objc_send_name<ObjcId>(entry, "initWithItemIdentifier:", id);
+        objc_send_name<void>(entry, "setTarget:", self);
+        objc_send_name<void>(entry, "setAction:", finn_sel_registerName("pick:"));
+        objc_send_name<void>(entry, "setTag:", objc_send_name<std::intptr_t>(identifiers, "indexOfObject:", id));
+        return finn_objc_autorelease(entry);
+    };
+    CHECK(finn_class_addMethod(delegate,
+        finn_sel_registerName("toolbar:itemForItemIdentifier:willBeInsertedIntoToolbar:"), test_to_imp(build)));
+    CHECK(finn_class_addMethod(delegate, finn_sel_registerName("pick:"), test_to_imp(
+        +[](ObjcId, ObjcSel, ObjcId sender) { clicked = objc_send_name<std::intptr_t>(sender, "tag"); })));
+    finn_objc_registerClassPair(delegate);
+    auto target = finn_objc_alloc_object(delegate);
+    auto window = objc_send_name<ObjcId>(cls("NSWindow"), "new");
+    auto bar = objc_send_name<ObjcId>(objc_send_name<ObjcId>(cls("NSToolbar"), "alloc"),
+                                      "initWithIdentifier:", nsstring_from_utf8("preferences"));
+    CHECK(bar && window);
+    objc_send_name<void>(bar, "setDelegate:", target);
+    CHECK(!objc_send_name<ObjcId>(bar, "visibleItems"));
+    identifiers = objc_send_name<ObjcId>(cls("NSMutableArray"), "new");
+    for (const char* name : {"Files", "Layout"})
+        objc_send_name<void>(identifiers, "addObject:", nsstring_from_utf8(name));
+    objc_send_name<void>(bar, "setSelectedItemIdentifier:", nsstring_from_utf8("Files"));
+    objc_send_name<void>(window, "setToolbar:", bar);
+    CHECK(objc_send_name<ObjcId>(window, "toolbar") == bar);
+    auto entries = toolbar_entries(bar);
+    CHECK(entries.size() == 2 && entries[0].selected && !entries[1].selected);
+    CHECK(entries[1].label == "Layout" && entries[1].enabled);
+    auto items = objc_send_name<ObjcId>(bar, "items");
+    auto second = objc_send_name<ObjcId>(items, "objectAtIndex:", std::size_t{1});
+    CHECK(second && objc_send_name<ObjcId>(second, "toolbar") == bar);
+    clicked = -1;
+    objc_send_name<void>(second, "setEnabled:", static_cast<signed char>(0));
+    CHECK(!activate_toolbar_item(bar, 1) && clicked == -1);
+    CHECK(!activate_toolbar_item(bar, 2));
+    objc_send_name<void>(second, "setEnabled:", static_cast<signed char>(1));
+    CHECK(activate_toolbar_item(bar, 1) && clicked == 1);
+    CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(bar, "selectedItemIdentifier")) == "Layout");
+    objc_send_name<void>(bar, "setSelectedItemIdentifier:", nsstring_from_utf8("Files"));
+    CHECK(toolbar_entries(bar)[0].selected && clicked == 1);
+    finn_objc_release(target);
+    CHECK(!activate_toolbar_item(bar, 0));
+    objc_send_name<void>(window, "setToolbar:", ObjcId{});
+    CHECK(!objc_send_name<ObjcId>(window, "toolbar"));
+    for (auto obj : {bar, identifiers, window}) finn_objc_release(obj);
+    identifiers = nullptr;
+    finn_objc_autoreleasePoolPop(pool);
+    return true;
+}
+
 bool test_controller_hierarchy() {
     using namespace finn::darwin;
     init_foundation();
@@ -3950,6 +4014,7 @@ int main() {
     ok &= test_installer_symlink_and_apple_toc_regressions();
     ok &= test_framework_coverage_honesty();
     ok &= test_controller_hierarchy();
+    ok &= test_window_toolbar();
     ok &= test_cocoa_blocks();
     ok &= test_nsarray_fast_enumeration();
     ok &= test_carbon_compat();
