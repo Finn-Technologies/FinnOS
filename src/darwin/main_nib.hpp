@@ -12,7 +12,8 @@ namespace finn::darwin {
 struct MainNib {
     using Id = std::uint32_t;
     struct Frame { double x{}, y{}, width{}, height{}; };
-    enum class Kind { Application, Controller, Window, Content, View, Button, Field, Label,
+    enum class Kind { Application, Controller, WindowController, ViewController,
+                      Window, Content, View, Button, Field, Label, Tabs, Page, Split, Scroll, TextView,
                       Menu, Item, Separator };
     struct Node {
         Id id{};
@@ -21,8 +22,15 @@ struct MainNib {
         Frame frame{};
         std::string text;
         std::string key;
+        std::string identifier;
+        std::string tooltip;
+        std::string description;
         bool enabled = true;
         bool visible = true;
+        bool selected = false;
+        bool vertical = false;
+        bool editable = true;
+        unsigned resize_mask = 0;
         int alignment = 0;
     };
     struct Connection {

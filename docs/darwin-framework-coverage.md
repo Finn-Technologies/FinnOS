@@ -112,35 +112,46 @@ these framework surfaces are real:
 
 ## Compiled main nibs
 
-`NSApplicationMain` reads `NSMainNibFile` from the main bundle. It looks in
+`NSApplicationMain` reads `NSMainStoryboardFile` or `NSMainNibFile` from the main bundle. It looks in
 `Contents/Resources`, Base, the development region and English localizations.
-A programmatic app can omit this key. The Qt build supports a subset of
-Interface Builder's NIBArchive v1 format up to 16 MiB.
+A programmatic app can omit both keys. The Qt build supports a subset of
+Interface Builder's NIBArchive v1 format with a 16 MiB total interface budget.
 
 - The decoder validates the tables, references, frame sizes and tree depth.
   `diagnose` uses the same decoder without creating windows or calling the
-  guest. A missing main nib, unsupported view class or main storyboard
-  produces a diagnostic even when all imports resolve.
+  guest. Missing files, unsupported classes and unresolved storyboard
+  placeholders produce diagnostics even when all imports resolve.
+- For compiled version 1 storyboards, the loader follows the designated
+  window controller to a single content view controller and its view nib.
+  The menu, window and view each have a separate object table. The guest's
+  controllers receive their outlets before `viewDidLoad` and `windowDidLoad`.
+  Segues between scenes and arbitrary storyboard graphs remain unsupported.
 - The bridge creates NSWindow templates, plain NSViews, push buttons,
   editable text fields, labels, menus and guest Objective-C controllers.
   Outlets can use a setter or an object instance variable. Connections
   precede `awakeFromNib`, the initial windows and the launch notification.
   Buttons and menu commands with no recognized action stay disabled.
-- The bridge uses the archived frames. It does not solve Auto Layout
-  constraints, load storyboards, decode NSKeyedArchiver nib directories
-  or instantiate arbitrary custom views. Missing controller classes fail at
+- Tabs include inactive pages. Split views use Qt splitters, and scroll views
+  can display plain text editors. User edits deliver `textDidChange:` with
+  the source view and its identifier. Programmatic replacements do not send
+  a second edit. Missing guest fonts are reported on stderr.
+- Archived frames, flexible dimensions and simple parent-edge constraints
+  supply the initial layout and resizing. The bridge lacks a general Auto Layout
+  solver, NSKeyedArchiver nib directories and arbitrary custom views.
+  Missing controller classes fail at
   launch. Unmatched outlets are reported on stderr. A successful preflight
   cannot guarantee that a guest implements the expected selectors.
 
 ### Applications exercised on ARM64
 
 These tests used arm64 Mach-O bundles compiled on macOS from the linked
-Objective-C sources and XIBs with Clang and `ibtool`. The resulting bundles
+Objective-C sources and interfaces with Xcode or Clang and `ibtool`. The resulting bundles
 ran with `finn-darwin` on the ARM64 Linux dev VM with Qt 6 and Wayland.
 The tests used pointer and keyboard input. No guest binaries are in the tree.
 
 | App | Observed result | Known limit |
 | --- | --- | --- |
+| [Base64 1.1](https://github.com/jaseemtan/base64/tree/a9cd2e69ed40fef58afcbe68643a3f22a99f3a48) | Installed the Xcode Release bundle, typed `Hello FinnOS`, copied `SGVsbG8gRmlubk9T` from the output, switched tabs and pasted it. Decode returned the original text. | The requested Monaco font was absent on the test VM. The editor used its default font. |
 | [Count Characters](https://github.com/jpavley/Count-Characters/tree/00f3fcaa0a99e301dcc3207ec6108a6d704791fc) | Installed the bundle, launched the installed copy, counted `FinnOS` as 6 and `İstanbul` as 8, and handled empty input. Quit worked from the menu and Ctrl+Q. | The XIB contains an unused `countButton` outlet absent from the delegate. The button's `countIt:` action is connected. |
 | [LetterCountChallenge](https://github.com/preble/Cocoa4eSolutions/tree/676242ad283d6466b5bbfac2c24578625d9e704a) | `awakeFromNib` cleared the output. Entering `Hello FinnOS` and clicking the button gave 12. | The unused `textField` outlet is absent. The input and output properties are connected. |
 | [Random](https://github.com/preble/Cocoa4eSolutions/tree/676242ad283d6466b5bbfac2c24578625d9e704a) | The controller's direct outlet displayed a date, then `Generator seeded`, then an integer matching the guest's log. | The date uses UTC. |

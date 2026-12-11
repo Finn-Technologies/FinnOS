@@ -31,7 +31,7 @@ Built and executed under `-fsanitize=address,undefined` in `tests/unit/`:
 - `test_store` — curated catalog, Flathub/winget/Aurora provider parsing, store controller logic
 - `test_app_registry` & `test_session_client` — 7-source app discovery & socket protocol
 - `test_compat` & `test_windows_modules` — `.desktop`, Flatpak, AppImage, ELF probe, Wine prefix/MSI/PE/ICO/registry
-- `test_darwin` — Mach-O loader, ObjC runtime, plist, compiled main nib decoding and rejection, Foundation/AppKit/Swift shims
+- `test_darwin` — Mach-O loader, ObjC runtime, plist, compiled main nib and storyboard decoding and rejection, Foundation/AppKit/Swift shims
 - `test_ohos` — `.hap` ZIP reader, `module.json`, Panda `.abc` VM, ArkUI/NAPI
 - `test_android` — APK/AXML/`resources.arsc` parser, DEX verifier/disassembler, installer
 - `test_spring`, `test_animation`, `test_search`, `test_sys_files`, `test_shell_dock` (the pure taskbar docking rule), plus `test_tokens.py`
@@ -108,6 +108,12 @@ Login and logout need the VM and a real PAM stack:
   frame starts at y = 45 and is 777 pixels tall. Check the menu shortcuts,
   maximize, restore and minimize. The reservation should clear on minimize
   and return on activation from the dock.
+- Build the Base64 target linked in the Cocoa examples for arm64 in Release
+  with the deployment target set to macOS 12 and code signing off. Install
+  the bundle, run the installed copy, encode `Hello FinnOS` and paste its
+  result into Decode. Verify the original text, read-only output, draggable
+  split, complete labels and Ctrl+Q. Remove the view nib from a disposable
+  copy and check that diagnosis identifies the missing file and exits 2.
 
 ## Honest testing gaps
 

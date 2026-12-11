@@ -7,6 +7,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <span>
 #include <stdexcept>
 #include <unordered_set>
@@ -79,10 +80,19 @@ struct Archive {
     std::vector<Value> values;
     std::vector<Object> objects;
     std::unordered_set<Id> used;
-    MainNib plan;
+    MainNib& plan;
+    Id base;
+    std::map<Id, Id> bindings;
     std::size_t remaining = max_bytes;
 
-    explicit Archive(Text bytes) {
+    // Each file in a storyboard starts numbering at zero. Only declared
+    // external placeholders may refer to objects in another archive.
+    Id resolved(Id id) const {
+        if (auto it = bindings.find(id); it != bindings.end()) return it->second;
+        return id ? base + id : 0;
+    }
+
+    Archive(Text bytes, MainNib& out, Id offset = 0) : plan(out), base(offset) {
         Reader header{bytes};
         require(bytes.size() <= max_bytes && header.take(10) == "NIBArchive" &&
                 header.little(4) == 1, "expected a compiled NIBArchive v1");
@@ -147,16 +157,18 @@ struct Archive {
         }
     }
 
-    std::string string(Id index, Text key) {
-        const auto id = objects[index].ref(key);
+    std::string string_at(Id id) {
         if (!id) return {};
         const auto* data = objects[id].field("NS.bytes");
-        require((objects[id].type == "NSString" || objects[id].type == "NSMutableString") &&
+        require((objects[id].type == "NSString" || objects[id].type == "NSMutableString" ||
+                 objects[id].type == "NSLocalizableString") &&
                 data && data->data.size() <= 65536 && data->data.size() <= remaining &&
                 data->data.find('\0') == Text::npos, "unsupported NIB string");
         remaining -= data->data.size();
         return std::string(data->data);
     }
+
+    std::string string(Id index, Text key) { return string_at(objects[index].ref(key)); }
 
     std::vector<Id> members(Id index, Text key) const {
         std::vector<Id> ids;
@@ -175,12 +187,12 @@ struct Archive {
     }
 
     MainNib::Node& add(Id id, Kind kind, Id parent = 0) {
-        require(id && used.insert(id).second && used.size() <= 4096,
+        require(id && used.insert(id).second && plan.nodes.size() < 4096,
                 "duplicate or excessive NIB objects");
         auto& node = plan.nodes.emplace_back();
-        node.id = id;
+        node.id = resolved(id);
         node.kind = kind;
-        node.parent = parent;
+        node.parent = resolved(parent);
         return node;
     }
 
@@ -214,12 +226,18 @@ struct Archive {
         return f;
     }
 
-    void view(Id id, Id parent, unsigned depth) {
+    void view(Id id, Id parent, unsigned depth, Id page = 0) {
         require(depth <= 64, "NIB view tree too deep");
         const auto& obj = objects[id];
         const auto cell = obj.ref("NSCell");
         Kind kind;
-        if (obj.type == "NSView") kind = depth ? Kind::View : Kind::Content;
+        if (obj.type == "NSView" || (obj.type == "NSClassSwapper" &&
+            string(id, "NSOriginalClassName") == "NSView" && string(id, "NSClassName") == "NSView"))
+            kind = page ? Kind::Page : depth ? Kind::View : Kind::Content;
+        else if (obj.type == "NSTabView") kind = Kind::Tabs;
+        else if (obj.type == "NSSplitView") kind = Kind::Split;
+        else if (obj.type == "NSScrollView") kind = Kind::Scroll;
+        else if (obj.type == "NSTextView") kind = Kind::TextView;
         else if (obj.type == "NSButton") {
             require(objects[cell].type == "NSButtonCell", "unsupported NIB button cell");
             kind = Kind::Button;
@@ -229,13 +247,72 @@ struct Archive {
             kind = objects[cell].number("NSCellFlags") & editable ? Kind::Field : Kind::Label;
         } else throw std::runtime_error("unsupported NIB view " + std::string(obj.type));
         require(depth || kind == Kind::Content, "unsupported NIB content view");
+        require(!page || kind == Kind::Page, "unsupported NIB tab content");
         auto& n = add(id, kind, parent);
         if (depth) n.frame = frame(id, false);
         if (cell) n.text = string(cell, "NSContents");
         n.enabled = obj.number("NSEnabled", 1);
         n.alignment = obj.number("NSControlTextAlignment");
         n.visible = !(obj.number("NSvFlags") & 0x80000000);
-        for (auto sub : members(id, "NSSubviews")) view(sub, id, depth + 1);
+        n.resize_mask = obj.number("NSvFlags") & 63;
+        n.identifier = string(id, "NSReuseIdentifierKey");
+        if (page) {
+            n.text = string(page, "NSLabel");
+            n.selected = objects[parent].ref("NSSelectedTabViewItem") == page;
+        }
+        if (kind == Kind::Tabs) {
+            const auto items = members(id, "NSTabViewItems");
+            require(!items.empty(), "empty NIB tab view");
+            // NSSubviews contains only the selected page. Each item owns
+            // its page, including those that will become visible later.
+            for (auto item : items) {
+                require(objects[item].type == "NSTabViewItem", "invalid NIB tab item");
+                view(objects[item].ref("NSView"), id, depth + 1, item);
+            }
+            return;
+        }
+        if (kind == Kind::Split) {
+            n.vertical = obj.number("NSIsVertical");
+            const auto children = members(id, obj.ref("NSArrangedSubviews") ? "NSArrangedSubviews" : "NSSubviews");
+            for (auto child : children) view(child, id, depth + 1);
+            return;
+        }
+        if (kind == Kind::Scroll) {
+            const auto& clip = objects[obj.ref("NSContentView")];
+            const auto doc = clip.ref("NSDocView");
+            require(clip.type == "NSClipView" && objects[doc].type == "NSTextView",
+                    "unsupported NIB scroll document");
+            view(doc, id, depth + 1);
+            return;
+        }
+        if (kind == Kind::TextView) {
+            const auto& shared = objects[obj.ref("NSSharedData")];
+            n.editable = shared.number("NSFlags", 2) & 2;
+            const auto& container = objects[obj.ref("NSTextContainer")];
+            const auto& manager = objects[container.ref("NSLayoutManager")];
+            n.text = string(manager.ref("NSTextStorage"), "NSString");
+        }
+        // Paired parent-edge constraints have the same resize behavior as
+        // flexible width or height. Keep the archived insets as the baseline.
+        std::map<Id, unsigned> edges;
+        for (auto constraint : members(id, "NSViewConstraints")) {
+            const auto& c = objects[constraint];
+            const Id a = c.ref("NSFirstItem"), b = c.ref("NSSecondItem");
+            const auto attr = c.number("NSFirstAttribute");
+            if ((a == id || b == id) && attr > 0 && attr <= 10 &&
+                attr == c.number("NSSecondAttribute") && c.number("NSRelation") == 0)
+                edges[a == id ? b : a] |= (1u << attr);
+        }
+        for (auto sub : members(id, "NSSubviews")) {
+            const auto start = plan.nodes.size();
+            view(sub, id, depth + 1);
+            auto& child = plan.nodes[start];
+            const unsigned e = edges[sub];
+            const bool left = e & ((1u << 1) | (1u << 5)), right = e & ((1u << 2) | (1u << 6));
+            const bool top = e & (1u << 3), bottom = e & (1u << 4);
+            if ((left && right) || ((left || right) && (e & (1u << 9)))) child.resize_mask |= 2;
+            if ((top && bottom) || ((top || bottom) && (e & (1u << 10)))) child.resize_mask |= 16;
+        }
     }
 
     void menu(Id id, Id parent = 0, unsigned depth = 0) {
@@ -255,47 +332,232 @@ struct Archive {
         }
     }
 
-    MainNib decode() {
+    Id object_data() const {
         auto root = objects[0].ref("IB.objectdata");
         require(objects[root].type == "NSIBObjectData", "missing Interface Builder object data");
+        require(objects[objects[root].ref("NSRoot")].type == "NSCustomObject", "missing NIB owner");
+        return root;
+    }
+
+    void window(Id id, bool shown) {
+        require(objects[id].type == "NSWindowTemplate" && string(id, "NSWindowClass") == "NSWindow",
+                "unsupported NIB window class");
+        auto& n = add(id, Kind::Window);
+        n.frame = frame(id, true);
+        n.text = string(id, "NSWindowTitle");
+        n.visible = shown;
+    }
+
+    void connection(Id id) {
+        const auto& obj = objects[id];
+        const auto src = obj.ref("NSSource"), dst = obj.ref("NSDestination");
+        if (obj.type == "NSIBHelpConnector" && string(id, "NSFile") == "NSToolTipHelpKey") {
+            for (auto& n : plan.nodes)
+                if (n.id == resolved(dst)) n.tooltip = string(id, "NSMarker");
+            return;
+        }
+        const bool outlet = obj.type == "NSNibOutletConnector";
+        require(outlet || obj.type == "NSNibControlConnector", "unsupported NIB connector");
+        auto label = string(id, "NSLabel");
+        require(src && !label.empty() && label.size() <= 256 && plan.connections.size() < 8192);
+        const auto colon = label.find(':');
+        require(colon == std::string::npos || (!outlet && colon == label.size() - 1),
+                "unsupported NIB connector signature");
+        plan.connections.push_back({resolved(src), resolved(dst), std::move(label), outlet});
+    }
+
+    void decode(bool storyboard_menu = false) {
+        const auto root = object_data(), owner = objects[root].ref("NSRoot");
+        require(string(owner, "NSClassName") == (storyboard_menu ? "NSObject" : "NSApplication"),
+                "unsupported NIB owner");
         auto visible = members(root, "NSVisibleWindows");
         std::unordered_set<Id> shown(visible.begin(), visible.end());
         for (Id i = 1; i < objects.size(); ++i) {
             const auto& obj = objects[i];
-            if (obj.type == "NSCustomObject") {
+            if (storyboard_menu && i == owner) continue;
+            if (obj.type == "NSCustomObject" ||
+                (obj.type == "NSClassSwapper" && string(i, "NSOriginalClassName") == "NSObject")) {
                 auto name = string(i, "NSClassName");
                 if (name == "NSFontManager") continue;
                 require(!name.empty() && name.size() < 256);
                 add(i, name == "NSApplication" ? Kind::Application : Kind::Controller).text = name;
             } else if (obj.type == "NSWindowTemplate") {
-                require(string(i, "NSWindowClass") == "NSWindow", "unsupported NIB window class");
-                auto& n = add(i, Kind::Window);
-                n.frame = frame(i, true);
-                n.text = string(i, "NSWindowTitle");
-                n.visible = shown.contains(i);
+                require(!storyboard_menu, "unexpected window in storyboard menu");
+                window(i, shown.contains(i));
                 view(obj.ref("NSWindowView"), i, 0);
             } else if (obj.type == "NSMenu" && string(i, "NSName") == "_NSMainMenu") {
                 menu(i);
             }
         }
-        const auto owner = objects[root].ref("NSRoot");
-        require(used.contains(owner) && objects[owner].type == "NSCustomObject" &&
-                string(owner, "NSClassName") == "NSApplication", "unsupported NIB owner");
+        for (auto id : members(root, "NSConnections")) connection(id);
+    }
+
+    Id outlet(Id source, Text label) {
+        Id target = 0;
+        for (auto id : members(object_data(), "NSConnections")) {
+            const auto& obj = objects[id];
+            if (obj.type == "NSNibOutletConnector" && obj.ref("NSSource") == source &&
+                string(id, "NSLabel") == label) {
+                require(!target, "duplicate storyboard outlet");
+                target = obj.ref("NSDestination");
+            }
+        }
+        require(target, "missing storyboard outlet");
+        return target;
+    }
+
+    struct Scene {
+        Id window, controller;
+        std::string view_nib;
+        std::map<std::string, Id> external;
+    };
+
+    std::string controller_name(Id id, Text expected) {
+        if (objects[id].type == expected) return std::string(expected);
+        require(objects[id].type == "NSClassSwapper", "unsupported storyboard controller");
+        auto original = string(id, "NSOriginalClassName");
+        require(original == expected || (expected == "NSWindowController" && original == "IBNSWindowController"),
+                "unsupported storyboard controller class");
+        auto name = string(id, "NSClassName");
+        require(!name.empty() && name.size() < 256, "invalid storyboard controller class");
+        return name;
+    }
+
+    Scene window_scene() {
+        const auto root = object_data(), owner = objects[root].ref("NSRoot");
+        const Id wc = outlet(owner, "sceneController");
+        const Id win = objects[wc].ref("IBWindowTemplate");
+        const Id vc = objects[wc].ref("IBWindowTemplateContentViewController");
+        require(win && vc, "expected a storyboard window with a content view controller");
+        window(win, true);
+        add(wc, Kind::WindowController, win).text = controller_name(wc, "NSWindowController");
+        add(vc, Kind::ViewController, win).text = controller_name(vc, "NSViewController");
+        Scene scene{resolved(win), resolved(vc), string(vc, "NSNibName"), {}};
+        if (auto table = objects[vc].ref("NSExternalObjectsTableForViewLoading")) {
+            require(objects[table].type == "NSDictionary", "invalid storyboard object table");
+            Id key = 0;
+            for (const auto& f : objects[table].fields) {
+                if (f.key != "UINibEncoderEmptyKey") continue;
+                require(f.object, "missing storyboard external object");
+                if (!key) key = f.object;
+                else {
+                    require(f.object == vc || f.object == wc || f.object == win,
+                            "unsupported storyboard external object");
+                    require(scene.external.emplace(string_at(key), resolved(f.object)).second,
+                            "duplicate storyboard external object");
+                    key = 0;
+                }
+            }
+            require(!key, "incomplete storyboard object table");
+        }
         for (auto id : members(root, "NSConnections")) {
             const auto& obj = objects[id];
-            const auto src = obj.ref("NSSource"), dst = obj.ref("NSDestination");
-            const bool outlet = obj.type == "NSNibOutletConnector";
-            require(outlet || obj.type == "NSNibControlConnector", "unsupported NIB connector");
-            auto label = string(id, "NSLabel");
-            require(src && !label.empty() && label.size() <= 256 && plan.connections.size() < 8192);
-            const auto colon = label.find(':');
-            require(colon == std::string::npos || (!outlet && colon == label.size() - 1),
-                    "unsupported NIB connector signature");
-            plan.connections.push_back({src, dst, std::move(label), outlet});
+            if (obj.type == "NSIBUserDefinedRuntimeAttributesConnector" && obj.ref("NSObject") == win) {
+                auto keys = members(id, "NSKeyPaths"), targets = members(id, "NSValues");
+                require(keys.size() == 1 && string_at(keys.front()) == "contentViewController" &&
+                        targets.size() == 1 && targets.front() == vc,
+                        "unsupported storyboard window attributes");
+                continue;
+            }
+            require(obj.type == "NSNibOutletConnector", "unsupported storyboard window connector");
+            const Id src = obj.ref("NSSource"), dst = obj.ref("NSDestination");
+            const auto label = string(id, "NSLabel");
+            if ((src == owner && dst == wc && label == "sceneController") ||
+                (src == wc && dst == win && label == "window")) continue;
+            if ((src == wc || src == vc) && label == "storyboard" &&
+                string(dst, "NSExternalObjectPlaceholderIdentifier") == "NSStoryboardPlaceholder") continue;
+            require(src == win && label == "delegate" && (dst == wc || dst == vc),
+                    "unsupported storyboard window outlet");
+            connection(id);
         }
-        return std::move(plan);
+        return scene;
+    }
+
+    void content_scene(const Scene& scene) {
+        const auto root = object_data(), owner = objects[root].ref("NSRoot");
+        const auto content = outlet(owner, "view");
+        bindings[owner] = scene.controller;
+        for (Id i = 1; i < objects.size(); ++i) {
+            if (objects[i].type == "NSNibExternalObjectPlaceholder") {
+                auto ref = scene.external.find(string(i, "NSExternalObjectPlaceholderIdentifier"));
+                require(ref != scene.external.end(), "unresolved storyboard external object");
+                bindings[i] = ref->second;
+            } else if (objects[i].type == "NSCustomObject" && string(i, "NSClassName") == "NSApplication") {
+                add(i, Kind::Application);
+            }
+        }
+        const auto start = plan.nodes.size();
+        view(content, 0, 0);
+        plan.nodes[start].parent = scene.window;
+        plan.nodes[start].frame = frame(content, false);
+        for (auto id : members(root, "NSConnections")) {
+            if (objects[id].ref("NSSource") == owner && string(id, "NSLabel") == "view") continue;
+            connection(id);
+        }
+        for (auto id : members(root, "NSAccessibilityConnectors")) {
+            if (objects[id].type != "NSNibAXAttributeConnector" ||
+                string(id, "AXAttributeTypeArchiveKey") != "AXDescription") continue;
+            const Id destination = resolved(objects[id].ref("AXDestinationArchiveKey"));
+            for (auto& n : plan.nodes)
+                if (n.id == destination) n.description = string(id, "AXAttributeValueArchiveKey");
+        }
     }
 };
+
+namespace fs = std::filesystem;
+
+void valid_name(Text name) {
+    require(!name.empty() && name.size() <= 255 && name != "." && name != ".." &&
+            name.find_first_of("/\\") == Text::npos && name.find('\0') == Text::npos,
+            "invalid main interface path");
+}
+
+std::string resource(const fs::path& path, std::size_t& budget) {
+    std::error_code ec;
+    if (fs::is_regular_file(path, ec) && !fs::is_symlink(path, ec)) {
+        const auto size = fs::file_size(path, ec);
+        if (!ec && size <= budget) {
+            budget -= size;
+            std::string bytes(size, '\0');
+            std::ifstream file(path, std::ios::binary);
+            if (file.read(bytes.data(), bytes.size())) return bytes;
+        }
+    }
+    throw std::runtime_error("missing, unreadable or oversized interface resource " + path.filename().string());
+}
+
+void storyboard(const fs::path& dir, MainNib& plan) {
+    std::size_t budget = max_bytes;
+    const auto info = parse_plist_bytes(resource(dir / "Info.plist", budget));
+    require(info.has_value(), "invalid storyboard Info.plist");
+    const auto* version = info->get("NSStoryboardVersion");
+    require(version && version->kind == PlistValue::Kind::Int && version->int_val == 1,
+            "unsupported storyboard version");
+    const auto* names = info->get("NSViewControllerIdentifiersToNibNames");
+    const auto initial = info->get_string("NSStoryboardDesignatedEntryPointIdentifier");
+    require(names && !initial.empty(), "missing initial storyboard controller");
+    auto nib = [&](std::string name) {
+        valid_name(name);
+        if (!name.ends_with(".nib")) name += ".nib";
+        return resource(dir / name, budget);
+    };
+    Id offset = 0;
+    if (auto menu = info->get_string("NSStoryboardMainMenu"); !menu.empty()) {
+        const auto bytes = nib(names->get_string(menu, menu));
+        Archive archive(bytes, plan);
+        archive.decode(true);
+        offset = static_cast<Id>(archive.objects.size());
+    }
+    Archive::Scene scene;
+    {
+        const auto bytes = nib(names->get_string(initial));
+        Archive archive(bytes, plan, offset);
+        scene = archive.window_scene();
+        offset += static_cast<Id>(archive.objects.size());
+    }
+    const auto bytes = nib(scene.view_nib);
+    Archive(bytes, plan, offset).content_scene(scene);
+}
 
 }  // namespace
 
@@ -303,7 +565,9 @@ bool decode_main_nib(Text bytes, MainNib& result, std::string& error) {
     result = {};
     error.clear();
     try {
-        result = Archive(bytes).decode();
+        MainNib plan;
+        Archive(bytes, plan).decode();
+        result = std::move(plan);
         return true;
     } catch (const std::runtime_error& e) {
         error = e.what();
@@ -312,40 +576,41 @@ bool decode_main_nib(Text bytes, MainNib& result, std::string& error) {
 }
 
 bool read_main_nib(const std::string& bundle, MainNib& result, std::string& error) {
-    namespace fs = std::filesystem;
     result = {};
     error.clear();
     if (bundle.empty()) return true;
     const auto contents = fs::path(bundle) / "Contents";
     const auto info = parse_plist_file((contents / "Info.plist").string(), &error);
     if (!info) return false;
-    if (!info->get_string("NSMainStoryboardFile").empty()) {
-        error = "main storyboards are unsupported";
-        return false;
-    }
-    auto name = info->get_string("NSMainNibFile");
+    auto name = info->get_string("NSMainStoryboardFile");
+    const bool board = !name.empty();
+    if (!board) name = info->get_string("NSMainNibFile");
     if (name.empty()) return true;
-    if (!name.ends_with(".nib")) name += ".nib";
-    auto region = info->get_string("CFBundleDevelopmentRegion", "en") + ".lproj";
-    if (name.find_first_of("/\\") != std::string::npos || region.find_first_of("/\\") != std::string::npos ||
-        name.find('\0') != std::string::npos || region.find('\0') != std::string::npos) {
-        error = "invalid main nib path";
-        return false;
-    }
-    for (const auto& dir : std::array<std::string, 4>{"", "Base.lproj", region, "en.lproj"}) {
-        const auto path = contents / "Resources" / dir / name;
-        std::error_code ec;
-        if (!fs::is_regular_file(path, ec)) continue;
-        const auto size = fs::file_size(path, ec);
-        if (!ec && size <= max_bytes) {
-            std::string bytes(size, '\0');
-            std::ifstream stream(path, std::ios::binary);
-            if (stream.read(bytes.data(), bytes.size())) return decode_main_nib(bytes, result, error);
+    try {
+        valid_name(name);
+        const auto suffix = board ? ".storyboardc" : ".nib";
+        if (!name.ends_with(suffix)) name += suffix;
+        auto region = info->get_string("CFBundleDevelopmentRegion", "en") + ".lproj";
+        valid_name(region);
+        for (const auto& dir : std::array<std::string, 4>{"", "Base.lproj", region, "en.lproj"}) {
+            const auto path = contents / "Resources" / dir / name;
+            std::error_code ec;
+            if (fs::is_symlink(path, ec)) continue;
+            if (board) {
+                if (!fs::is_directory(path, ec)) continue;
+                MainNib plan;
+                storyboard(path, plan);
+                result = std::move(plan);
+                return true;
+            }
+            if (!fs::is_regular_file(path, ec)) continue;
+            std::size_t budget = max_bytes;
+            return decode_main_nib(resource(path, budget), result, error);
         }
-        error = "unreadable or oversized main nib " + name;
-        return false;
+        error = (board ? "missing or unsupported main storyboard " : "missing or unsupported main nib ") + name;
+    } catch (const std::runtime_error& e) {
+        error = e.what();
     }
-    error = "missing or unsupported main nib " + name;
     return false;
 }
 

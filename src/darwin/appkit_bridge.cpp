@@ -3,6 +3,7 @@
 #include "common/macos_menu_bar.hpp"
 #include "common/paths.hpp"
 #include "compat/desktop_entry.hpp"
+#include "darwin/compat_symbols.hpp"
 #include "darwin/coregraphics.hpp"
 #include "darwin/foundation.hpp"
 #include "darwin/objc_runtime.hpp"
@@ -46,6 +47,7 @@
 #include <QWindow>
 #include <QFileDialog>
 #include <QFont>
+#include <QFontDatabase>
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
@@ -59,8 +61,11 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QShortcut>
+#include <QSignalBlocker>
 #include <QSlider>
+#include <QSplitter>
 #include <QString>
+#include <QTabWidget>
 #include <QTimer>
 #include <QWidget>
 #endif
@@ -97,6 +102,8 @@ struct NSViewObj {
     std::vector<ObjcId>* subviews;
     ObjcId target;
     ObjcSel action;
+    ObjcId identifier;
+    ObjcId delegate;
     std::string* title;
     ObjcId document_view;
     ObjcId layer;
@@ -147,6 +154,8 @@ struct NSWindowObj {
     DarwinSize min_size;
     std::string* title;
     ObjcId content_view;
+    ObjcId content_controller;
+    ObjcId window_controller;
     ObjcId delegate;
     bool visible;
     bool close_notified;
@@ -1147,6 +1156,8 @@ DarwinPoint macos_menu_popup_origin(ObjcId view, DarwinPoint loc) {
 // --- Destructors ---
 void nsview_dtor(ObjcId obj) {
     auto* v = reinterpret_cast<NSViewObj*>(obj);
+    finn_objc_release(v->identifier);
+    compat_weak_store(&v->delegate, nullptr);
     if (v->subviews) {
         for (ObjcId sub : *v->subviews) finn_objc_release(sub);
         delete v->subviews;
@@ -1190,6 +1201,7 @@ void nswindow_dtor(ObjcId obj) {
     delete w->title;
     w->title = nullptr;
     finn_objc_release(w->content_view);
+    finn_objc_release(w->content_controller);
     w->content_view = nullptr;
 }
 
@@ -1426,6 +1438,16 @@ void nsview_addSubview(ObjcId self, ObjcSel, ObjcId sub) {
         if (!child->hidden) child->widget->show();
     }
 #endif
+}
+
+void nsview_setIdentifier(ObjcId self, ObjcSel, ObjcId identifier) {
+    auto* v = reinterpret_cast<NSViewObj*>(self);
+    finn_objc_retain(identifier);
+    finn_objc_release(v->identifier);
+    v->identifier = identifier;
+}
+ObjcId nsview_identifier(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSViewObj*>(self)->identifier;
 }
 
 void nsview_setFrame(ObjcId self, ObjcSel, DarwinRect frame) {
@@ -1720,6 +1742,28 @@ signed char nstextfield_isEditable(ObjcId self, ObjcSel) {
 }
 
 // --- NSTextView -> QPlainTextEdit ---
+void nstextview_setDelegate(ObjcId self, ObjcSel, ObjcId delegate) {
+    compat_weak_store(&reinterpret_cast<NSViewObj*>(self)->delegate, delegate);
+}
+ObjcId nstextview_delegate(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSViewObj*>(self)->delegate;
+}
+
+void nstextview_setFont(ObjcId self, ObjcSel, ObjcId font) {
+#ifdef FINN_DARWIN_QT6
+    auto* v = reinterpret_cast<NSViewObj*>(self);
+    if (!v->widget || !finn_objc_isKindOfClass(font, g_cls_nsfont)) return;
+    auto* f = reinterpret_cast<NSFontObj*>(font);
+    if (!f->family) return;
+    QFont qfont(QString::fromStdString(*f->family));
+    if (f->size > 0) qfont.setPointSizeF(f->size);
+    qfont.setBold(f->bold);
+    v->widget->setFont(qfont);
+#else
+    (void)self; (void)font;
+#endif
+}
+
 ObjcId nstextview_initWithFrame(ObjcId self, ObjcSel, DarwinRect frame) {
     auto* v = reinterpret_cast<NSViewObj*>(self);
     init_view_defaults(v, frame);
@@ -1729,6 +1773,19 @@ ObjcId nstextview_initWithFrame(ObjcId self, ObjcSel, DarwinRect frame) {
     edit->resize(std::max(1, static_cast<int>(frame.size.width)),
                  std::max(1, static_cast<int>(frame.size.height)));
     v->widget = edit;
+    QObject::connect(edit, &QPlainTextEdit::textChanged, edit, [v, self] {
+        auto selector = finn_sel_registerName("textDidChange:");
+        if (!v->delegate || !finn_objc_respondsToSelector(v->delegate, selector)) return;
+        auto pool = finn_objc_autoreleasePoolPush();
+        auto name = nsstring_from_utf8("NSTextDidChangeNotification");
+        auto note = objc_send_name<ObjcId>(
+            reinterpret_cast<ObjcId>(finn_objc_getClass("NSNotification")),
+            "notificationWithName:object:userInfo:", name, self, nullptr);
+        objc_send<void>(v->delegate, selector, note);
+        finn_objc_release(note);
+        finn_objc_release(name);
+        finn_objc_autoreleasePoolPop(pool);
+    });
 #endif
     return self;
 }
@@ -1740,6 +1797,9 @@ void nstextview_setString(ObjcId self, ObjcSel, ObjcId text) {
     *v->title = s;
 #ifdef FINN_DARWIN_QT6
     if (auto* edit = qobject_cast<QPlainTextEdit*>(v->widget)) {
+        // A delegate can update another text view during an edit. Programmatic
+        // replacement must not feed another user edit back into that delegate.
+        const QSignalBlocker block(edit);
         edit->setPlainText(QString::fromStdString(s));
     }
 #endif
@@ -2503,6 +2563,12 @@ ObjcId nswindow_title(ObjcId self, ObjcSel) {
 ObjcId nswindow_contentView(ObjcId self, ObjcSel) {
     return reinterpret_cast<NSWindowObj*>(self)->content_view;
 }
+ObjcId nswindow_contentViewController(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSWindowObj*>(self)->content_controller;
+}
+ObjcId nswindow_windowController(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSWindowObj*>(self)->window_controller;
+}
 void nswindow_setContentView(ObjcId self, ObjcSel, ObjcId view) {
     auto* w = reinterpret_cast<NSWindowObj*>(self);
     if (w->content_view != view) {
@@ -2666,11 +2732,56 @@ bool connect_outlet(ObjcId owner, const std::string& name, ObjcId value) {
     return false;
 }
 
+// IB stores the design size even when a storyboard instantiates the scene
+// into a much larger window. Derive every resize from that baseline to
+// avoid accumulating rounding error after a sequence of resizes.
+class NibResize final : public QObject {
+public:
+    NibResize(QWidget* parent, QWidget* child, const MainNib::Node& node, const MainNib::Frame& design)
+        : QObject(child), child_(child), mask_(node.resize_mask) {
+        const auto& f = node.frame;
+        left_ = qRound(f.x);
+        top_ = qRound(design.height - f.y - f.height);
+        right_ = qRound(design.width - f.x - f.width);
+        bottom_ = qRound(f.y);
+        width_ = qRound(f.width);
+        height_ = qRound(f.height);
+        if (node.kind == MainNib::Kind::Tabs) {
+            // Qt draws the tab strip inside its bounds. AppKit extends its
+            // bezel beyond the parent, sometimes by the entire strip height.
+            left_ = std::max(0, left_);
+            right_ = std::max(0, right_);
+            top_ = std::max(0, top_);
+            bottom_ = std::max(0, bottom_);
+        }
+        parent->installEventFilter(this);
+        place(parent);
+    }
+
+private:
+    void place(QWidget* parent) {
+        const int w = mask_ & 2 ? parent->width() - left_ - right_ : width_;
+        const int h = mask_ & 16 ? parent->height() - top_ - bottom_ : height_;
+        const int x = (mask_ & 1) && !(mask_ & 2) ? parent->width() - right_ - w : left_;
+        const int y = (mask_ & 32) && !(mask_ & 16) ? parent->height() - bottom_ - h : top_;
+        child_->setGeometry(x, y, std::max(1, w), std::max(1, h));
+    }
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (event->type() == QEvent::Resize && watched == child_->parentWidget())
+            place(static_cast<QWidget*>(watched));
+        return false;
+    }
+    QWidget* child_;
+    unsigned mask_;
+    int left_, top_, right_, bottom_, width_, height_;
+};
+
 bool instantiate_main_nib(ObjcId app, const MainNib& nib) {
     using Kind = MainNib::Kind;
     using Id = MainNib::Id;
     std::map<Id, ObjcId> objects;
     std::map<Id, const MainNib::Connection*> actions;
+    std::map<Id, const MainNib::Node*> nodes;
     auto string = [](const std::string& text) {
         return finn_objc_autorelease(nsstring_from_utf8(text));
     };
@@ -2680,18 +2791,32 @@ bool instantiate_main_nib(ObjcId app, const MainNib& nib) {
     // other object. Finish constructing the graph before running guest code
     // through the setters, awakeFromNib and the launch delegate.
     for (const auto& n : nib.nodes) {
+        nodes[n.id] = &n;
         ObjcId obj = nullptr;
         ObjcId parent = n.parent ? objects.at(n.parent) : nullptr;
         DarwinRect frame{{n.frame.x, n.frame.y}, {n.frame.width, n.frame.height}};
         switch (n.kind) {
             case Kind::Application: objects[n.id] = app; continue;
+            case Kind::WindowController:
+            case Kind::ViewController:
             case Kind::Controller: {
                 auto* cls = finn_objc_getClass(n.text.c_str());
-                if (cls && cls->mach_class_ptr)
+                auto* expected = n.kind == Kind::WindowController ? g_cls_nswindowcontroller :
+                                 n.kind == Kind::ViewController ? g_cls_nsviewcontroller : nullptr;
+                auto* ancestor = cls;
+                while (ancestor && ancestor != expected) ancestor = ancestor->superclass;
+                if (cls && (expected ? ancestor == expected : cls->mach_class_ptr != nullptr))
                     obj = objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(cls), "new");
-                if (!obj) {
+                if (!obj || (expected && !finn_objc_isKindOfClass(obj, expected))) {
                     std::fprintf(stderr, "finn-darwin: cannot instantiate nib class %s\n", n.text.c_str());
                     return false;
+                }
+                if (n.kind == Kind::WindowController) {
+                    reinterpret_cast<NSWindowObj*>(parent)->window_controller = obj;
+                    objc_send_name<void>(obj, "setWindow:", parent);
+                } else if (n.kind == Kind::ViewController) {
+                    reinterpret_cast<NSWindowObj*>(parent)->content_controller = finn_objc_retain(obj);
+                    objc_send_name<void>(obj, "setView:", nswindow_contentView(parent, nullptr));
                 }
                 break;
             }
@@ -2705,9 +2830,34 @@ bool instantiate_main_nib(ObjcId app, const MainNib& nib) {
             case Kind::Content:
                 objects[n.id] = nswindow_contentView(parent, nullptr);
                 continue;
+            case Kind::Tabs:
+            case Kind::Split: {
+                obj = finn_objc_alloc_object(g_cls_nsview, sizeof(NSViewObj));
+                auto* v = reinterpret_cast<NSViewObj*>(obj);
+                init_view_defaults(v, frame);
+                if (n.kind == Kind::Tabs) v->widget = new QTabWidget;
+                else {
+                    auto* split = new QSplitter(n.vertical ? Qt::Horizontal : Qt::Vertical);
+                    split->setChildrenCollapsible(false);
+                    v->widget = split;
+                }
+                break;
+            }
+            case Kind::Page:
             case Kind::View:
                 obj = nsview_initWithFrame(finn_objc_alloc_object(g_cls_nsview, sizeof(NSViewObj)),
                                            nullptr, frame);
+                break;
+            case Kind::Scroll:
+                obj = nsscrollview_initWithFrame(finn_objc_alloc_object(g_cls_nsscrollview, sizeof(NSViewObj)),
+                                                  nullptr, frame);
+                reinterpret_cast<NSViewObj*>(obj)->widget->setStyleSheet(QStringLiteral("QScrollArea { border: none; }"));
+                break;
+            case Kind::TextView:
+                obj = nstextview_initWithFrame(finn_objc_alloc_object(g_cls_nstextview, sizeof(NSViewObj)),
+                                               nullptr, frame);
+                nstextview_setString(obj, nullptr, string(n.text));
+                nstextview_setEditable(obj, nullptr, n.editable);
                 break;
             case Kind::Button:
                 // AppKit's push-button frame includes space for its outer bezel.
@@ -2758,6 +2908,13 @@ bool instantiate_main_nib(ObjcId app, const MainNib& nib) {
             if (auto* label = qobject_cast<QLabel*>(widget)) {
                 label->setTextFormat(Qt::PlainText);
                 label->setAlignment(align | Qt::AlignVCenter);
+                // System fonts can have wider glyphs than the archived
+                // label. Keep single-line captions readable after substitution.
+                if (align == Qt::AlignLeft && n.text.find('\n') == std::string::npos) {
+                    const auto available = nodes.at(n.parent)->frame.width - n.frame.x;
+                    const auto width = std::min<double>(available, label->sizeHint().width() + 2);
+                    if (width > n.frame.width) label->setMinimumWidth(qRound(width));
+                }
             }
             if (auto* edit = qobject_cast<QLineEdit*>(widget)) {
                 edit->setStyleSheet(QStringLiteral("QLineEdit { padding: 0 5px; }"));
@@ -2765,10 +2922,33 @@ bool instantiate_main_nib(ObjcId app, const MainNib& nib) {
             }
             nscontrol_setEnabled(obj, nullptr, n.enabled);
         }
-        if (n.kind == Kind::Field || n.kind == Kind::Label || n.kind == Kind::Button ||
-            n.kind == Kind::View) {
+        if (finn_objc_isKindOfClass(obj, g_cls_nsview) && n.parent) {
+            auto* v = reinterpret_cast<NSViewObj*>(obj);
+            auto* container = reinterpret_cast<NSViewObj*>(parent);
+            const auto& p = *nodes.at(n.parent);
+            if (!n.identifier.empty()) nsview_setIdentifier(obj, nullptr, string(n.identifier));
+            v->autoresizing_mask = n.resize_mask;
+            v->widget->setToolTip(QString::fromStdString(n.tooltip));
+            v->widget->setAccessibleName(QString::fromStdString(n.description));
             if (!n.visible) nsview_setHidden(obj, nullptr, 1);
-            nsview_addSubview(parent, nullptr, obj);
+            if (p.kind == Kind::Scroll) {
+                nsscrollview_setDocumentView(parent, nullptr, obj);
+                v->superview = parent;
+                v->widget->setAccessibleName(container->widget->accessibleName());
+            } else {
+                nsview_addSubview(parent, nullptr, obj);
+                if (n.kind == Kind::Page) {
+                    auto* tabs = qobject_cast<QTabWidget*>(container->widget);
+                    tabs->addTab(v->widget, QString::fromStdString(n.text));
+                    if (n.selected) tabs->setCurrentWidget(v->widget);
+                } else if (p.kind == Kind::Split) {
+                    auto* split = qobject_cast<QSplitter*>(container->widget);
+                    split->addWidget(v->widget);
+                    split->setStretchFactor(split->indexOf(v->widget), 1);
+                } else if (p.frame.width > 0 && n.resize_mask && n.kind != Kind::Button) {
+                    new NibResize(container->widget, v->widget, n, p.frame);
+                }
+            }
         }
     }
     for (const auto& c : nib.connections) {
@@ -2811,13 +2991,27 @@ bool instantiate_main_nib(ObjcId app, const MainNib& nib) {
     if (main_menu) nsapp_setMainMenu(app, nullptr, main_menu);
     auto awake = finn_sel_registerName("awakeFromNib");
     for (const auto& n : nib.nodes) {
-        if (n.kind == Kind::Controller && finn_objc_respondsToSelector(objects[n.id], awake))
+        if ((n.kind == Kind::Controller || n.kind == Kind::ViewController ||
+             n.kind == Kind::WindowController) && finn_objc_respondsToSelector(objects[n.id], awake))
             objc_send<void>(objects[n.id], awake);
     }
+    auto notify = [&](Kind kind, const char* name) {
+        auto sel = finn_sel_registerName(name);
+        for (const auto& n : nib.nodes) {
+            if (n.kind != kind || !finn_objc_respondsToSelector(objects[n.id], sel)) continue;
+            if (kind == Kind::ViewController && !std::strcmp(name, "viewDidLoad"))
+                reinterpret_cast<NSViewControllerObj*>(objects[n.id])->loaded = true;
+            objc_send<void>(objects[n.id], sel);
+        }
+    };
+    notify(Kind::ViewController, "viewDidLoad");
+    notify(Kind::WindowController, "windowDidLoad");
+    notify(Kind::ViewController, "viewWillAppear");
     for (const auto& n : nib.nodes) {
         if (n.kind == Kind::Window && n.visible)
             nswindow_makeKeyAndOrderFront(objects[n.id], nullptr, nullptr);
     }
+    notify(Kind::ViewController, "viewDidAppear");
     return true;
 }
 #endif
@@ -4382,6 +4576,22 @@ ObjcId nsfont_system(ObjcId, ObjcSel, double size) {
     return reinterpret_cast<ObjcId>(f);
 }
 
+ObjcId nsfont_named(ObjcId, ObjcSel, ObjcId name, double size) {
+#ifdef FINN_DARWIN_QT6
+    (void)ensure_qapp();
+    const auto family = nsstring_to_utf8(name);
+    if (!family.empty() && QFontDatabase::families().contains(QString::fromStdString(family), Qt::CaseInsensitive)) {
+        auto font = nsfont_system(nullptr, nullptr, size);
+        *reinterpret_cast<NSFontObj*>(font)->family = family;
+        return finn_objc_autorelease(font);
+    }
+    std::fprintf(stderr, "finn-darwin: font unavailable: %s\n", family.c_str());
+#else
+    (void)name; (void)size;
+#endif
+    return nullptr;
+}
+
 ObjcId nsfont_system_weight(ObjcId, ObjcSel, double size, std::int64_t weight) {
     ObjcId font = nsfont_system(nullptr, nullptr, size);
     if (font) {
@@ -4560,6 +4770,8 @@ void init_appkit(int argc, char** argv) {
                          to_imp(&nsview_safeAreaLayoutGuide));
     finn_class_addMethod(g_cls_nsview, finn_sel_registerName("setToolTip:"),
                          to_imp(&nsview_setToolTip));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("identifier"), to_imp(&nsview_identifier));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("setIdentifier:"), to_imp(&nsview_setIdentifier));
     finn_class_addMethod(g_cls_nsview, finn_sel_registerName("toolTip"),
                          to_imp(&nsview_toolTip));
     finn_class_addMethod(g_cls_nsview, finn_sel_registerName("setAccessibilityLabel:"),
@@ -4671,6 +4883,9 @@ void init_appkit(int argc, char** argv) {
     finn_class_addMethod(g_cls_nstextview, finn_sel_registerName("string"), to_imp(&nstextview_string));
     finn_class_addMethod(g_cls_nstextview, finn_sel_registerName("setEditable:"), to_imp(&nstextview_setEditable));
     finn_class_addMethod(g_cls_nstextview, finn_sel_registerName("isEditable"), to_imp(&nstextfield_isEditable));
+    finn_class_addMethod(g_cls_nstextview, finn_sel_registerName("delegate"), to_imp(&nstextview_delegate));
+    finn_class_addMethod(g_cls_nstextview, finn_sel_registerName("setDelegate:"), to_imp(&nstextview_setDelegate));
+    finn_class_addMethod(g_cls_nstextview, finn_sel_registerName("setFont:"), to_imp(&nstextview_setFont));
     finn_objc_registerClassPair(g_cls_nstextview);
 
     // NSScrollView
@@ -4733,6 +4948,8 @@ void init_appkit(int argc, char** argv) {
     finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("minSize"), to_imp(&nswindow_minSize));
     finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("setDelegate:"), to_imp(&nswindow_setDelegate));
     finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("delegate"), to_imp(&nswindow_delegate));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("contentViewController"), to_imp(&nswindow_contentViewController));
+    finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("windowController"), to_imp(&nswindow_windowController));
     finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("makeKeyAndOrderFront:"), to_imp(&nswindow_makeKeyAndOrderFront));
     finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("orderFront:"), to_imp(&nswindow_makeKeyAndOrderFront));
     finn_class_addMethod(g_cls_nswindow, finn_sel_registerName("orderOut:"), to_imp(&nswindow_orderOut));
@@ -5343,6 +5560,7 @@ void init_appkit(int argc, char** argv) {
     g_cls_nsfont = finn_objc_allocateClassPair(nsobj, "NSFont", sizeof(NSFontObj));
     g_cls_nsfont->cpp_destructor = &nsfont_dtor;
     finn_class_addClassMethod(g_cls_nsfont, finn_sel_registerName("systemFontOfSize:"), to_imp(&nsfont_system));
+    finn_class_addClassMethod(g_cls_nsfont, finn_sel_registerName("fontWithName:size:"), to_imp(&nsfont_named));
     finn_class_addClassMethod(g_cls_nsfont, finn_sel_registerName("systemFontOfSize:weight:"),
                               to_imp(&nsfont_system_weight));
     finn_class_addClassMethod(g_cls_nsfont, finn_sel_registerName("boldSystemFontOfSize:"), to_imp(&nsfont_system));

@@ -41,6 +41,9 @@ and the changes to it are worth reading.
   `NSString.length` returns 8 for `İstanbul`.
 - Cocoa apps can encode and decode Base64 strings and binary data with
   `NSData`.
+- The macOS runtime can load an initial storyboard window and connect its
+  controllers, tabs, resizable split panes and plain text editors. Edited
+  text reaches the guest app's delegate.
 
 ## 0.0.3 (2026-12-11)
 
