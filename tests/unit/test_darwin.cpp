@@ -1671,6 +1671,20 @@ bool test_ns_attributed_string() {
 
 bool test_ns_date_formatter_and_calendar() {
     using namespace finn::darwin;
+    struct TestZone {
+        const bool had_zone = std::getenv("TZ") != nullptr;
+        const std::string saved = had_zone ? std::getenv("TZ") : "";
+        void set(const char* name) {
+            ::setenv("TZ", name, 1);
+            ::tzset();
+        }
+        ~TestZone() {
+            if (had_zone) ::setenv("TZ", saved.c_str(), 1);
+            else ::unsetenv("TZ");
+            ::tzset();
+        }
+    } zone;
+    zone.set("UTC");
     init_foundation();
     void* pool = finn_objc_autoreleasePoolPush();
 
@@ -1729,6 +1743,42 @@ bool test_ns_date_formatter_and_calendar() {
     CHECK(objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(finn_objc_getClass("NSCalendar")),
                                  "calendarWithIdentifier:", nsstring_from_utf8("NoSuchCalendar")) ==
           nullptr);
+
+    auto parse = [fmt](const char* s) {
+        return objc_send_name<ObjcId>(fmt, "dateFromString:", nsstring_from_utf8(s));
+    };
+    auto format = [fmt](ObjcId when) {
+        return nsstring_to_utf8(objc_send_name<ObjcId>(fmt, "stringFromDate:", when));
+    };
+    auto add = [cal](ObjcId when, std::uintptr_t unit) {
+        return objc_send_name<ObjcId>(cal, "dateByAddingUnit:value:toDate:options:", unit,
+                                      std::int64_t{1}, when, std::uintptr_t{0});
+    };
+    auto midnight = [cal](ObjcId when) {
+        return objc_send_name<ObjcId>(cal, "startOfDayForDate:", when);
+    };
+    auto elapsed = [](ObjcId a, ObjcId b) {
+        return objc_send_name<double>(b, "timeIntervalSinceDate:", a);
+    };
+    CHECK(format(add(parse("2024-01-31 08:30:10"), month)) == "2024-02-29 08:30:10");
+    CHECK(format(add(parse("2024-02-29 08:30:10"), year)) == "2025-02-28 08:30:10");
+    ObjcId nearMidnight = parse("2026-12-11 21:15:00");
+    zone.set("Europe/Istanbul");
+    CHECK(format(nearMidnight) == "2026-12-12 00:15:00");
+    CHECK(objc_send_name<std::int64_t>(cal, "component:fromDate:", day, nearMidnight) == 12);
+    CHECK(objc_send_name<std::int64_t>(cal, "component:fromDate:", 2ul, nearMidnight) == 1);
+    CHECK(elapsed(midnight(nearMidnight), nearMidnight) == 900);
+    auto midnightFromEra = objc_send_name<ObjcId>(cal,
+        "dateWithEra:year:month:day:hour:minute:second:nanosecond:",
+        1ll, 2026ll, 12ll, 12ll, 0ll, 0ll, 0ll, 0ll);
+    CHECK(elapsed(midnightFromEra, nearMidnight) == 900);
+    zone.set("America/New_York");
+    auto spring = parse("2024-03-09 12:00:00");
+    auto fall = parse("2024-11-02 12:00:00");
+    CHECK(format(add(spring, day)) == "2024-03-10 12:00:00");
+    CHECK(elapsed(spring, add(spring, day)) == 23 * 3600);
+    CHECK(elapsed(fall, add(fall, day)) == 25 * 3600);
+    CHECK(format(add(parse("2024-03-10 01:45:00"), hour)) == "2024-03-10 03:45:00");
 
     finn_objc_autoreleasePoolPop(pool);
     return true;

@@ -2477,7 +2477,7 @@ static void attributed_append(ObjcId self, ObjcSel, ObjcId other) {
 
 // --- NSDateFormatter / NSCalendar / NSDateComponents ---
 // The formatter supports the common strftime-compatible date-format tokens
-// below and formats in UTC. Unsupported tokens are passed through literally;
+// below and uses the local time zone. Unsupported tokens pass through literally;
 // named time zones and locale-sensitive ordering are not implemented.
 static std::string date_format_to_strftime(std::string_view fmt) {
     static const struct {
@@ -2575,11 +2575,11 @@ static ObjcId dateformatter_string_from_date(ObjcId self, ObjcSel, ObjcId date) 
     const auto* f = reinterpret_cast<const NSDateFormatterObj*>(self);
     const auto t = static_cast<std::time_t>(
         reinterpret_cast<const NSDateObj*>(date)->since_1970);
-    struct tm tm_utc{};
-    if (!::gmtime_r(&t, &tm_utc)) return nullptr;
+    struct tm local{};
+    if (!::localtime_r(&t, &local)) return nullptr;
     const std::string spec = date_format_to_strftime(f->format ? *f->format : std::string{});
     char buf[512] = {};
-    const std::size_t written = ::strftime(buf, sizeof(buf), spec.c_str(), &tm_utc);
+    const std::size_t written = ::strftime(buf, sizeof(buf), spec.c_str(), &local);
     return written ? make_nsstring(buf) : nullptr;
 }
 
@@ -2592,7 +2592,8 @@ static ObjcId dateformatter_date_from_string(ObjcId self, ObjcSel, ObjcId str) {
     tm_val.tm_year = 70;
     const std::string input = nsstring_to_utf8(str);
     if (!::strptime(input.c_str(), spec.c_str(), &tm_val)) return nullptr;
-    const std::time_t t = ::timegm(&tm_val);
+    tm_val.tm_isdst = -1;
+    const std::time_t t = std::mktime(&tm_val);
     auto* d = reinterpret_cast<NSDateObj*>(
         finn_objc_alloc_object(g_cls_nsdate, sizeof(NSDateObj)));
     d->since_1970 = static_cast<double>(t);
@@ -2693,7 +2694,7 @@ static ObjcId calendar_identifier(ObjcId self, ObjcSel) {
 static void date_to_tm(ObjcId date, struct tm* out) {
     const auto t = static_cast<std::time_t>(
         reinterpret_cast<const NSDateObj*>(date)->since_1970);
-    if (!::gmtime_r(&t, out)) *out = {};
+    if (!::localtime_r(&t, out)) *out = {};
 }
 
 static std::int64_t calendar_component(ObjcId, ObjcSel, std::uintptr_t unit, ObjcId date) {
@@ -2701,7 +2702,7 @@ static std::int64_t calendar_component(ObjcId, ObjcSel, std::uintptr_t unit, Obj
     struct tm t{};
     date_to_tm(date, &t);
     switch (unit) {
-        case 1u << 1: return t.tm_year / 100 + 1;                 // era
+        case 1u << 1: return t.tm_year > -1900 ? 1 : 0;          // era
         case 1u << 2: return t.tm_year + 1900;                    // year
         case 1u << 3: return t.tm_mon + 1;                        // month
         case 1u << 4: return t.tm_mday;                           // day
@@ -2739,37 +2740,16 @@ static ObjcId calendar_date_from_components(ObjcId, ObjcSel, ObjcId comps) {
     t.tm_hour = static_cast<int>(c->hour);
     t.tm_min = static_cast<int>(c->minute);
     t.tm_sec = static_cast<int>(c->second);
-    const std::time_t epoch = ::timegm(&t);
+    t.tm_isdst = -1;
+    const std::time_t epoch = std::mktime(&t);
     auto* d = reinterpret_cast<NSDateObj*>(
         finn_objc_alloc_object(g_cls_nsdate, sizeof(NSDateObj)));
     d->since_1970 = static_cast<double>(epoch) + c->nanosecond / 1e9;
     return reinterpret_cast<ObjcId>(d);
 }
 
-static ObjcId calendar_add_unit(ObjcId self, ObjcSel, std::uintptr_t unit,
-                                std::int64_t value, ObjcId date, std::uintptr_t) {
-    (void)self;
-    if (!date || date->isa != g_cls_nsdate) return nullptr;
-    struct tm t{};
-    date_to_tm(date, &t);
-    switch (unit) {
-        case 1u << 2: t.tm_year += static_cast<int>(value); break;  // year
-        case 1u << 3: t.tm_mon += static_cast<int>(value); break;   // month
-        case 1u << 4: t.tm_mday += static_cast<int>(value); break;  // day
-        case 1u << 5: t.tm_hour += static_cast<int>(value); break;  // hour
-        case 1u << 6: t.tm_min += static_cast<int>(value); break;   // minute
-        case 1u << 7: t.tm_sec += static_cast<int>(value); break;   // second
-        default: return nullptr;  // unsupported unit: report, do not fake
-    }
-    const std::time_t epoch = ::timegm(&t);
-    auto* d = reinterpret_cast<NSDateObj*>(
-        finn_objc_alloc_object(g_cls_nsdate, sizeof(NSDateObj)));
-    d->since_1970 = static_cast<double>(epoch);
-    return reinterpret_cast<ObjcId>(d);
-}
-
-// --- NSCalendar era/date constructors (Gregorian, UTC) ---
-
+// Calendar days can span 23 or 25 hours. Build local clock fields first
+// and let the zone rules choose the offset on the resulting date.
 static ObjcId nsdate_from_epoch(double secs) {
     auto* d = reinterpret_cast<NSDateObj*>(
         finn_objc_alloc_object(g_cls_nsdate, sizeof(NSDateObj)));
@@ -2777,14 +2757,33 @@ static ObjcId nsdate_from_epoch(double secs) {
     return reinterpret_cast<ObjcId>(d);
 }
 
-// Howard Hinnant's days-from-civil (proleptic Gregorian).
-static std::int64_t days_from_civil(std::int64_t y, unsigned m, unsigned d) {
-    y -= m <= 2;
-    const std::int64_t era = (y >= 0 ? y : y - 399) / 400;
-    const unsigned yoe = static_cast<unsigned>(y - era * 400);
-    const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    return era * 146097 + static_cast<std::int64_t>(doe) - 719468;
+static ObjcId calendar_add_unit(ObjcId, ObjcSel, std::uintptr_t unit,
+                                std::int64_t value, ObjcId date, std::uintptr_t) {
+    if (!date || date->isa != g_cls_nsdate) return nullptr;
+    const double epoch = reinterpret_cast<const NSDateObj*>(date)->since_1970;
+    if (unit == 1u << 5) return nsdate_from_epoch(epoch + value * 3600.0);
+    if (unit == 1u << 6) return nsdate_from_epoch(epoch + value * 60.0);
+    if (unit == 1u << 7) return nsdate_from_epoch(epoch + static_cast<double>(value));
+    if (value < -1000000 || value > 1000000) return nullptr;
+    struct tm t{};
+    date_to_tm(date, &t);
+    if (unit == 1u << 4) {
+        t.tm_mday += static_cast<int>(value);
+    } else if (unit == 1u << 2 || unit == 1u << 3) {
+        const int day = t.tm_mday;
+        if (unit == 1u << 2) t.tm_year += static_cast<int>(value);
+        else t.tm_mon += static_cast<int>(value);
+        // Day zero of the following month is the last valid day.
+        ++t.tm_mon;
+        t.tm_mday = 0;
+        t.tm_isdst = -1;
+        std::mktime(&t);
+        t.tm_mday = std::min(t.tm_mday, day);
+    } else {
+        return nullptr;
+    }
+    t.tm_isdst = -1;
+    return nsdate_from_epoch(double(std::mktime(&t)) + (epoch - std::floor(epoch)));
 }
 
 static ObjcId calendar_date_with_era(ObjcId, ObjcSel, std::int64_t era, std::int64_t year,
@@ -2793,14 +2792,16 @@ static ObjcId calendar_date_with_era(ObjcId, ObjcSel, std::int64_t era, std::int
                                      std::int64_t nanosecond) {
     // Astronomical year numbering: era 1 = AD (year as given), era 0 = BC
     // (1 BC = year 0, 2 BC = year -1, ...).
-    const std::int64_t astro_year = (era >= 1) ? year : 1 - year;
-    const std::int64_t days =
-        days_from_civil(astro_year, static_cast<unsigned>(month),
-                        static_cast<unsigned>(day));
-    const double secs = static_cast<double>(days) * 86400.0 +
-                        static_cast<double>(hour * 3600 + minute * 60 + second) +
-                        static_cast<double>(nanosecond) / 1e9;
-    return nsdate_from_epoch(secs);
+    if (year < 1 || year > 1000000) return nullptr;
+    struct tm t{};
+    t.tm_year = static_cast<int>((era >= 1 ? year : 1 - year) - 1900);
+    t.tm_mon = static_cast<int>(month) - 1;
+    t.tm_mday = static_cast<int>(day);
+    t.tm_hour = static_cast<int>(hour);
+    t.tm_min = static_cast<int>(minute);
+    t.tm_sec = static_cast<int>(second);
+    t.tm_isdst = -1;
+    return nsdate_from_epoch(double(std::mktime(&t)) + nanosecond / 1e9);
 }
 
 static void calendar_get_era_year_month_day(ObjcId self, ObjcSel, std::int64_t* era,
@@ -2814,9 +2815,11 @@ static void calendar_get_era_year_month_day(ObjcId self, ObjcSel, std::int64_t* 
 
 static ObjcId calendar_start_of_day(ObjcId, ObjcSel, ObjcId date) {
     if (!date || date->isa != g_cls_nsdate) return nullptr;
-    const double t = reinterpret_cast<const NSDateObj*>(date)->since_1970;
-    const double midnight = std::floor(t / 86400.0) * 86400.0;
-    return nsdate_from_epoch(midnight);
+    struct tm local{};
+    date_to_tm(date, &local);
+    local.tm_hour = local.tm_min = local.tm_sec = 0;
+    local.tm_isdst = -1;
+    return nsdate_from_epoch(double(std::mktime(&local)));
 }
 
 static ObjcId calendar_next_date_after(ObjcId self, ObjcSel, ObjcId date, ObjcId matching,
@@ -2827,7 +2830,6 @@ static ObjcId calendar_next_date_after(ObjcId self, ObjcSel, ObjcId date, ObjcId
     }
     const auto* c = reinterpret_cast<const NSDateComponentsObj*>(matching);
     const double start = reinterpret_cast<const NSDateObj*>(date)->since_1970;
-    double day0 = std::floor(start / 86400.0) * 86400.0 + 86400.0;
     // Time-of-day for candidates: matching hour/min/sec when specified
     // (non-zero here — zero fields are indistinguishable from unspecified
     // in this runtime's components), else the after-date's time of day.
@@ -2837,8 +2839,13 @@ static ObjcId calendar_next_date_after(ObjcId self, ObjcSel, ObjcId date, ObjcId
     const std::int64_t minute = c->minute ? c->minute : tm_after.tm_min;
     const std::int64_t second = c->second ? c->second : tm_after.tm_sec;
     for (int delta = 0; delta < 366; ++delta) {
-        const double candidate =
-            day0 + delta * 86400.0 + hour * 3600.0 + minute * 60.0 + second;
+        auto later = tm_after;
+        later.tm_mday += delta + 1;
+        later.tm_hour = static_cast<int>(hour);
+        later.tm_min = static_cast<int>(minute);
+        later.tm_sec = static_cast<int>(second);
+        later.tm_isdst = -1;
+        const double candidate = static_cast<double>(std::mktime(&later));
         if (candidate <= start) continue;
         ObjcId candidate_date = nsdate_from_epoch(candidate);
         bool matches = true;

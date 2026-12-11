@@ -61,6 +61,8 @@ and the changes to it are worth reading.
   The published Itsycal 0.29.0 app draws its month grid.
 - Installed macOS apps can use linked grayscale button images from
   `Assets.car`, including the month controls in Itsycal.
+- Cocoa date formatters and calendars use the desktop time zone.
+  Calendar days follow local changes in the UTC offset.
 
 ## 0.0.3 (2026-12-11)
 

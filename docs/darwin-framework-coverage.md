@@ -40,13 +40,17 @@ these framework surfaces are real:
     `dateFromString:` using a documented `strftime`/`strptime` token subset
     (`yyyy`, `yy`, `MMMM`, `MMM`, `MM`, `dd`, `HH`, `hh`, `mm`, `ss`, `EEEE`,
     `EEE`, `a`, plus non-padded single-letter forms). Formatting and parsing
-    are in UTC. Month and weekday symbol arrays use the process locale's
+    use the desktop's local time zone. Month and weekday symbol arrays use the process locale's
     full and abbreviated forms. Very short symbols use the first character
     of the abbreviated form.
   - `NSCalendar` / `NSDateComponents`: `currentCalendar`,
     `calendarWithIdentifier:` (Gregorian only), `calendarIdentifier`,
     `component:fromDate:`, `components:fromDate:`, `dateFromComponents:`,
-    `dateByAddingUnit:value:toDate:options:` and component getters/setters.
+    `startOfDayForDate:`, `dateByAddingUnit:value:toDate:options:` and component
+    getters/setters. The calendar uses local civil time. Adding a day
+    preserves the wall-clock time across offset changes when that time
+    exists. Adding months or years clamps to the last day of the destination
+    month. The plain `NSDate` description still shows UTC.
     Unsupported calendar identifiers and units return `nil` rather than
     quietly behaving like a Gregorian calendar.
   - `NSNotificationCenter`: `defaultCenter`, `addObserver:selector:name:object:`,
@@ -300,9 +304,9 @@ Other deliberate limits of the implemented subset:
 - The bridge stores text as UTF-8. A substring that splits a UTF-16
   surrogate pair uses U+FFFD for the isolated half. A whole pair stays
   intact and counts as two units in `NSString.length` and `CFStringGetLength`.
-- Date formatting is UTC/Gregorian only. Named time zones, locales and
-  user-defined calendar identifiers are not applied; unsupported tokens pass
-  through literally.
+- Date formatting supports the system time zone and the Gregorian calendar.
+  Per-formatter time zones, locale overrides and custom calendars remain
+  unsupported. Unsupported tokens pass through literally.
 - Block-based notification observers (`addObserverForName:object:queue:usingBlock:`)
   are not implemented. Use the target/selector API.
 - `NSDateFormatter` does not implement style-based presets (`dateStyle`,
