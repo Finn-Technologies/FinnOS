@@ -30,7 +30,6 @@ qt_add_executable(finn-settings
 set_source_files_properties(ui/SettingsApp.qml PROPERTIES QT_RESOURCE_ALIAS SettingsApp.qml)
 set_source_files_properties(ui/UpdatePage.qml PROPERTIES QT_RESOURCE_ALIAS UpdatePage.qml)
 set_source_files_properties(ui/AccountsPage.qml PROPERTIES QT_RESOURCE_ALIAS AccountsPage.qml)
-set_source_files_properties(ui/SettingsPageHeader.qml PROPERTIES QT_RESOURCE_ALIAS SettingsPageHeader.qml)
 set_source_files_properties(ui/SettingsSection.qml PROPERTIES QT_RESOURCE_ALIAS SettingsSection.qml)
 set_source_files_properties(ui/SettingsRow.qml PROPERTIES QT_RESOURCE_ALIAS SettingsRow.qml)
 qt_add_qml_module(finn-settings
@@ -41,7 +40,6 @@ qt_add_qml_module(finn-settings
         ui/SettingsApp.qml
         ui/UpdatePage.qml
         ui/AccountsPage.qml
-        ui/SettingsPageHeader.qml
         ui/SettingsSection.qml
         ui/SettingsRow.qml
 )

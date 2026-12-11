@@ -25,6 +25,8 @@ Item {
     scale: pressSpring.value
 
     readonly property color bgColor: {
+        if (variant === "monochrome")
+            return FinnTheme.withAlpha(FinnTheme.dark ? "white" : "black", ma.containsPress ? 0.65 : ma.containsMouse ? 0.82 : 1)
         if (!enabled) return FinnTheme.surfaceCanvas
         if (variant === "primary") {
             if (ma.containsPress) return Qt.darker(FinnTheme.accent, 1.15)
@@ -48,6 +50,7 @@ Item {
     }
 
     readonly property color fgColor: {
+        if (variant === "monochrome") return FinnTheme.dark ? "black" : "white"
         if (!enabled) return FinnTheme.mute
         if (variant === "primary" || variant === "danger") return FinnTheme.fill
         if (checked) return FinnTheme.on
@@ -62,7 +65,7 @@ Item {
             ColorAnimation { duration: FinnTheme.motionHoverIn; easing.type: Easing.OutCubic }
         }
         borderColor: root.checked ? FinnTheme.accent : (root.variant === "ghost" ? "transparent" : FinnTheme.hairSoft)
-        borderWidth: root.variant === "primary" || root.variant === "danger" ? 0 : 0.5
+        borderWidth: root.variant === "monochrome" || root.variant === "primary" || root.variant === "danger" ? 0 : 0.5
         specularRim: false
         radius: root.radius
     }

@@ -5,6 +5,8 @@ and the changes to it are worth reading.
 
 ## Unreleased
 
+- Settings now shows each page title once in the window header. Software Update fills the pane with the same compact wordmark as About, one monochrome action and 32 px full-color app icons in release notes. The information button opens technical details.
+
 - The lock screen accepts typing without a click when setup or wallpaper is also fullscreen.
 - Flourish opens the requested address on startup, shows loading feedback and uses software video decoding with the Qt Quick software backend by default.
 - Settings gives longer labels more room. App sidebars bring the selected row into view and highlight it in heavier type.

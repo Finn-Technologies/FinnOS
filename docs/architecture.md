@@ -121,6 +121,8 @@ Both `FinnSDK` apps and unpatched third-party Qt 6 apps run with:
 
 FinnUI sidebars reveal the selected row after layout. Settings expands the sidebar from 204 to 250 logical pixels as the window grows from 744 to 790 pixels. Button hover and page transitions use the hover timing token and respect Reduced Motion. The desktop lock screen uses a 240 × 38 logical pixel password field.
 
+Settings uses the window header for the active page title. Software Update fills the detail pane. It uses the About card’s 24 px mark and 16 px product and version text in a single monochrome row. The wordmark pulses while checking, installing or offering an update unless Reduced Motion is enabled. The information button reveals installed version, channel, last check and system details. The OTA client caches release notes alongside eligible updates. Use Markdown headings such as `## Files` or prefixed bullets such as `- Notes: Improved search` to show 32 px full-color app icons. System and unmatched sections use the Settings icon.
+
 ## Desktop language
 
 FinnOS uses the user’s language preference, the system locale, and `LANG` in that order. The shell and built-in apps using FinnUI watch the preference and refresh their translated text in place. The Turkish catalog includes app names and Spotlight results, shell dates, Settings status text, and built-in app controls. Spotlight accepts both the translated and original app names. Untranslated text uses English. The session broker passes the selected locale to newly launched third-party apps, which provide their own translations.

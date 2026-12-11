@@ -11,6 +11,7 @@ Item {
     property string actionText: ""
     property string footerText: ""
     property bool footerAccent: false
+    property bool wordmarkOnly: false
     property bool clickable: false
     property bool tvMode: false
 
@@ -31,6 +32,7 @@ Item {
     scale: root.clickable ? pressSpring.value : 1.0
 
     FinnSquircle {
+        visible: !root.wordmarkOnly
         anchors.fill: parent
         radius: FinnTheme.radiusSm
         color: (root.clickable && cardMa.containsMouse)
@@ -60,7 +62,7 @@ Item {
         FinnBootMark {
             width: 24
             height: 24
-            color: FinnTheme.ink
+            color: root.wordmarkOnly ? (FinnTheme.dark ? "white" : "black") : FinnTheme.ink
             anchors.verticalCenter: parent.verticalCenter
         }
 
@@ -70,7 +72,7 @@ Item {
 
             Text {
                 text: root.productName
-                color: FinnTheme.ink
+                color: root.wordmarkOnly ? (FinnTheme.dark ? "white" : "black") : FinnTheme.ink
                 font.family: FinnTheme.fontFamily
                 font.pixelSize: 16
                 font.weight: Font.Normal
@@ -78,7 +80,7 @@ Item {
 
             Text {
                 text: root.editionName
-                color: FinnTheme.mute
+                color: root.wordmarkOnly ? FinnTheme.withAlpha(FinnTheme.dark ? "white" : "black", 0.6) : FinnTheme.mute
                 font.family: FinnTheme.fontFamily
                 font.pixelSize: 16
                 font.weight: Font.Normal

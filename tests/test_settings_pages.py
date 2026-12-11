@@ -1,7 +1,7 @@
 """The general Settings surfaces, checked at the source level.
 
 This pass unifies the non-users Settings pages on one vocabulary:
-SettingsPageHeader, SettingsSection and SettingsRow. The Users page lives in
+SettingsSection and SettingsRow. The Users page lives in
 its own AccountsPage.qml with its own layout, so these checks also protect
 that split: the general vocabulary must not leak into the users page, and
 the users page must not reach back into the general pages.
@@ -15,7 +15,6 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 APP = ROOT / "apps/settings/ui/SettingsApp.qml"
 ACCOUNTS = ROOT / "apps/settings/ui/AccountsPage.qml"
-HEADER = ROOT / "apps/settings/ui/SettingsPageHeader.qml"
 SECTION = ROOT / "apps/settings/ui/SettingsSection.qml"
 ROW = ROOT / "apps/settings/ui/SettingsRow.qml"
 CMAKE = ROOT / "apps/settings/CMakeLists.txt"
@@ -75,17 +74,9 @@ def page_text(source, page_id):
 class SharedComponentsTest(unittest.TestCase):
     def test_components_ship_in_the_settings_module(self):
         cmake = read(CMAKE)
-        for name in ("SettingsPageHeader", "SettingsSection", "SettingsRow"):
+        for name in ("SettingsSection", "SettingsRow"):
             self.assertIn("ui/%s.qml" % name, cmake)
             self.assertIn("QT_RESOURCE_ALIAS %s.qml" % name, cmake)
-
-    def test_header_is_one_line_of_title_and_description(self):
-        source = read(HEADER)
-        self.assertIn("implicitHeight: 48", source)
-        self.assertIn("height: implicitHeight", source)
-        self.assertIn("font.pixelSize: 16", source)
-        self.assertIn("font.pixelSize: 11", source)
-        self.assertIn('default property alias actions: actionRow.data', source)
 
     def test_section_is_one_card_of_eight_px_surfaces(self):
         source = read(SECTION)
@@ -112,27 +103,30 @@ class SharedComponentsTest(unittest.TestCase):
 
 
 class PagesTest(unittest.TestCase):
-    def test_every_general_page_has_a_settings_page_header(self):
+    def test_page_title_is_in_window_chrome_only(self):
         source = read(APP)
-        headers = component_blocks(source, "SettingsPageHeader")
-        self.assertEqual(len(headers), len(GENERAL_PAGES),
-                         "SettingsApp draws %d page headers" % len(headers))
-        for page_id in GENERAL_PAGES:
-            self.assertIn("SettingsPageHeader {", page_text(source, page_id),
-                          "the %s page has no page header" % page_id)
+        self.assertIn("pageTitle: {", source)
+        self.assertIn("return entry.label", source)
+        self.assertIn('aboutUpdateOpen ? qsTranslate("FinnOS", "Software Update")', source)
+        self.assertNotIn("SettingsPageHeader {", source)
+        self.assertNotIn("System information and software updates.", source)
+        self.assertNotIn("The people who can sign in to this device.", read(ACCOUNTS))
+        for action in ("scanWifi", "refreshHardware"):
+            self.assertIn(action, source.split("headerActions: [")[1].split("]")[0])
 
-    def test_window_chrome_does_not_repeat_the_page_header(self):
-        source = read(APP)
-        # The content header names the page; the chrome stays the app name.
-        self.assertIn('pageTitle: ""', source)
-        self.assertNotIn("function titleForPage", source)
-
-    def test_every_page_header_is_translated(self):
-        for block in component_blocks(read(APP), "SettingsPageHeader"):
-            self.assertIn('title: qsTranslate("FinnOS",', block,
-                          "SettingsApp has an untranslated page title")
-            self.assertIn('description: qsTranslate("FinnOS",', block,
-                          "SettingsApp has an untranslated page description")
+    def test_update_details_are_optional(self):
+        update = read(APP.parent / "UpdatePage.qml")
+        self.assertIn("property bool detailsOpen: false", update)
+        self.assertIn("SettingsCtrl.updateAvailable && !SettingsCtrl.updateStaged", update)
+        self.assertIn("if (!root.offer) SettingsCtrl.checkForUpdates()", update)
+        self.assertIn("wordmarkOnly: true", update)
+        self.assertNotIn("FinnTheme.accent", update)
+        self.assertIn('variant: "monochrome"', update)
+        self.assertIn('!FinnTheme.reducedMotion && (offer || busy)', update)
+        icon = update.split("id: sectionIcon", 1)[1].split("}", 1)[0]
+        self.assertIn('section.icon || "settings-app"', icon)
+        self.assertIn("monochrome: false", icon)
+        self.assertIn("size: 32", icon)
 
     def test_pages_use_the_shared_sections_and_rows(self):
         source = read(APP)
@@ -165,7 +159,7 @@ class PagesTest(unittest.TestCase):
         self.assertNotIn("radius: 10", general)
 
     def test_shared_components_use_only_qtquick_and_finnui(self):
-        for path in (HEADER, SECTION, ROW, APP):
+        for path in (SECTION, ROW, APP):
             imports = re.findall(r"^import\s+([\w.]+)", read(path), re.MULTILINE)
             self.assertNotIn("QtQuick.Controls", imports, path.name)
             self.assertTrue(set(imports) <= {"QtQuick", "FinnUI"}, path.name)
@@ -220,7 +214,7 @@ class TranslationTest(unittest.TestCase):
         catalog = json.loads(read(TRANSLATIONS))
         pattern = re.compile(r'qsTranslate\("FinnOS",\s*"((?:[^"\\]|\\.)*)"')
         for path in (APP, ACCOUNTS, ROOT / "apps/settings/ui/UpdatePage.qml",
-                     HEADER, SECTION, ROW):
+                     SECTION, ROW):
             for key in pattern.findall(read(path)):
                 self.assertIn(key, catalog, "%s: %r has no Turkish entry" % (path.name, key))
 

@@ -1556,41 +1556,13 @@ QString formatIsoTimestamp(const QString& iso) {
     return dt.toLocalTime().toString(QStringLiteral("MMM d, yyyy · HH:mm"));
 }
 
-QPair<QString, QString> iconAndTintForSection(const QString& title) {
-    const QString lower = title.toLower();
-    if (lower.contains(QLatin1String("secur")) || lower.contains(QLatin1String("privac")) ||
-        lower.contains(QLatin1String("crypto")) || lower.contains(QLatin1String("trust"))) {
-        return {QStringLiteral("shield"), QStringLiteral("#22C55E")};
-    }
-    if (lower.contains(QLatin1String("perform")) || lower.contains(QLatin1String("speed")) ||
-        lower.contains(QLatin1String("kernel")) || lower.contains(QLatin1String("core"))) {
-        return {QStringLiteral("cpu"), QStringLiteral("#007BFF")};
-    }
-    if (lower.contains(QLatin1String("ui")) || lower.contains(QLatin1String("design")) ||
-        lower.contains(QLatin1String("appear")) || lower.contains(QLatin1String("theme")) ||
-        lower.contains(QLatin1String("interface")) || lower.contains(QLatin1String("visual"))) {
-        return {QStringLiteral("swatch-book"), QStringLiteral("#8B5CF6")};
-    }
-    if (lower.contains(QLatin1String("display")) || lower.contains(QLatin1String("graphic")) ||
-        lower.contains(QLatin1String("compositor")) || lower.contains(QLatin1String("window"))) {
-        return {QStringLiteral("display"), QStringLiteral("#06B6D4")};
-    }
-    if (lower.contains(QLatin1String("network")) || lower.contains(QLatin1String("wi-fi")) ||
-        lower.contains(QLatin1String("wifi")) || lower.contains(QLatin1String("connect"))) {
-        return {QStringLiteral("wifi"), QStringLiteral("#007BFF")};
-    }
-    if (lower.contains(QLatin1String("app")) || lower.contains(QLatin1String("store")) ||
-        lower.contains(QLatin1String("compat")) || lower.contains(QLatin1String("package"))) {
-        return {QStringLiteral("package"), QStringLiteral("#6366F1")};
-    }
-    if (lower.contains(QLatin1String("fix")) || lower.contains(QLatin1String("stabil")) ||
-        lower.contains(QLatin1String("bug")) || lower.contains(QLatin1String("improv"))) {
-        return {QStringLiteral("sliders"), QStringLiteral("#F59E0B")};
-    }
-    if (lower.contains(QLatin1String("power")) || lower.contains(QLatin1String("battery"))) {
-        return {QStringLiteral("battery-charging"), QStringLiteral("#22C55E")};
-    }
-    return {QStringLiteral("update"), QStringLiteral("#007BFF")};
+QString releaseIcon(const QString& heading) {
+    // Match whole app names so "profiles" and "restore" stay system changes.
+    static const QRegularExpression app(
+        QStringLiteral(R"(\b(files|terminal|notes|store|viewer|monitor|calculator|archive|capture|flourish)\b)"),
+        QRegularExpression::CaseInsensitiveOption);
+    const auto match = app.match(heading);
+    return match.hasMatch() ? match.captured(1).toLower() : QStringLiteral("settings-app");
 }
 
 QVariantList parseReleaseNoteSections(const QString& notes) {
@@ -1604,11 +1576,9 @@ QVariantList parseReleaseNoteSections(const QString& notes) {
     auto flushSection = [&]() {
         if (currentItems.isEmpty()) return;
         const QString heading = currentTitle.isEmpty() ? QStringLiteral("What's new") : currentTitle;
-        const auto [icon, tint] = iconAndTintForSection(heading);
         QVariantMap sec;
         sec.insert(QStringLiteral("title"), heading);
-        sec.insert(QStringLiteral("icon"), icon);
-        sec.insert(QStringLiteral("tint"), tint);
+        sec.insert(QStringLiteral("icon"), releaseIcon(heading));
         sec.insert(QStringLiteral("items"), currentItems);
         sections.push_back(sec);
         currentItems.clear();
@@ -1640,6 +1610,23 @@ QVariantList parseReleaseNoteSections(const QString& notes) {
             item = item.mid(2).trimmed();
         }
         if (!item.isEmpty()) {
+            static const QRegularExpression prefix(
+                QStringLiteral(R"(^\*{0,2}(system|settings|files|terminal|notes|store|viewer|monitor|calculator|archive|capture|flourish)\*{0,2}\s*[:–—]\s*\*{0,2}\s*)"),
+                QRegularExpression::CaseInsensitiveOption);
+            const auto match = prefix.match(item);
+            if (match.hasMatch()) {
+                const QString title = match.captured(1);
+                const QString body = item.mid(match.capturedLength());
+                if (!body.isEmpty()) {
+                    flushSection();
+                    const QString previous = currentTitle;
+                    currentTitle = title;
+                    currentItems.push_back(body);
+                    flushSection();
+                    currentTitle = previous;
+                    continue;
+                }
+            }
             currentItems.push_back(item);
         }
     }
@@ -1713,6 +1700,8 @@ void SettingsController::probeUpdateStatus() {
                 if (!ver.isEmpty() && av.value(QStringLiteral("eligible")).toBool(true)) {
                     update_available_ = true;
                     available_version_ = ver;
+                    update_release_notes_ = av.value(QStringLiteral("release_notes")).toString();
+                    update_sections_ = parseReleaseNoteSections(update_release_notes_);
                     update_download_size_ = formatBytesHuman(av.value(QStringLiteral("size")).toInteger(0));
                     update_is_delta_ = (av.value(QStringLiteral("kind")).toString() == QLatin1String("delta"));
                 }
@@ -1784,7 +1773,7 @@ void SettingsController::checkForUpdates() {
                 update_last_check_ = QDateTime::currentDateTime().toString(QStringLiteral("MMM d, yyyy · HH:mm"));
 
                 const QJsonValue notesVal = obj.value(QStringLiteral("release_notes"));
-                if (notesVal.isString()) {
+                if (avail && notesVal.isString()) {
                     update_release_notes_ = notesVal.toString().trimmed();
                     update_sections_ = parseReleaseNoteSections(update_release_notes_);
                 }

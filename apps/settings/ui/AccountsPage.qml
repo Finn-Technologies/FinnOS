@@ -620,35 +620,7 @@ Column {
     Item {
         x: accountsPage.inset
         width: accountsPage.contentWidth
-        height: 52
-
-        Column {
-            anchors.left: parent.left
-            anchors.right: headerActions.left
-            anchors.rightMargin: 12
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 2
-
-            Text {
-                text: qsTranslate("FinnOS", "Users")
-                color: FinnTheme.ink
-                font.family: FinnTheme.fontFamily
-                font.pixelSize: 16
-                font.weight: Font.Normal
-                elide: Text.ElideRight
-                width: parent.width
-            }
-
-            Text {
-                text: qsTranslate("FinnOS", "The people who can sign in to this device.")
-                color: FinnTheme.dim
-                font.family: FinnTheme.fontFamily
-                font.pixelSize: 12
-                font.weight: Font.Normal
-                elide: Text.ElideRight
-                width: parent.width
-            }
-        }
+        height: 32
 
         Row {
             id: headerActions

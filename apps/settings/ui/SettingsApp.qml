@@ -13,9 +13,30 @@ FinnApplicationWindow {
     height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 540
     appTitle: qsTranslate("FinnOS", "Settings")
     property bool aboutUpdateOpen: InitialPage === "updates"
-    // The page names its own task in the content header. The window chrome
-    // stays "Settings" so the two lines never say the same thing twice.
-    pageTitle: ""
+    fullBleedContent: activeNavId === "about" && aboutUpdateOpen
+    pageTitle: {
+        if (activeNavId === "about")
+            return aboutUpdateOpen ? qsTranslate("FinnOS", "Software Update") : qsTranslate("FinnOS", "About this device")
+        if (activeNavId === "network") return qsTranslate("FinnOS", "Network")
+        if (activeNavId === "compat") return qsTranslate("FinnOS", "Compatibility")
+        const key = activeNavId === "keyboard" ? "language" : activeNavId === "privacy" ? "general" : activeNavId
+        for (const entry of navItems)
+            if (entry.id === key) return entry.label
+        return ""
+    }
+    headerActions: [
+        FinnButton {
+            visible: win.activeNavId === "wifi"
+            text: qsTranslate("FinnOS", "Scan")
+            enabled: SettingsCtrl.wifiAvailable && SettingsCtrl.wifiEnabled
+            onClicked: SettingsCtrl.scanWifi()
+        },
+        FinnButton {
+            visible: win.activeNavId === "network"
+            text: qsTranslate("FinnOS", "Refresh")
+            onClicked: SettingsCtrl.refreshHardware()
+        }
+    ]
     activeNavId: (InitialPage && InitialPage.length > 0 && InitialPage !== "updates") ? InitialPage : "about"
     mobileDetailOpen: InitialPage && InitialPage.length > 0 && InitialPage !== "about"
 
@@ -83,7 +104,7 @@ FinnApplicationWindow {
         id: mainFlick
         anchors.fill: parent
         contentWidth: width
-        contentHeight: pageStack.implicitHeight + 24
+        contentHeight: pageStack.implicitHeight + (win.fullBleedContent ? 0 : 24)
         clip: true
         boundsBehavior: Flickable.DragOverBounds
 
@@ -135,11 +156,6 @@ FinnApplicationWindow {
                             enabled: !FinnTheme.reducedMotion
                             NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
                         }
-                    }
-
-                    SettingsPageHeader {
-                        title: qsTranslate("FinnOS", "About this device")
-                        description: qsTranslate("FinnOS", "System information and software updates.")
                     }
 
                     Grid {
@@ -219,9 +235,9 @@ FinnApplicationWindow {
 
                 UpdatePage {
                     id: embeddedUpdatePage
+                    viewportHeight: mainFlick.height
                     width: parent.width
                     active: win.activeNavId === "about" && win.aboutUpdateOpen
-                    showBackBar: true
                     tvMode: win.isTv
                     groupBg: win.groupBg
                     groupBorder: win.groupBorder
@@ -258,11 +274,6 @@ FinnApplicationWindow {
                 x: win.pageInset
                 width: parent.width - 2 * win.pageInset
                 spacing: 12
-
-                SettingsPageHeader {
-                    title: qsTranslate("FinnOS", "Sound")
-                    description: qsTranslate("FinnOS", "Output, alerts, and interface sounds.")
-                }
 
                 SettingsSection {
                     title: qsTranslate("FinnOS", "Output")
@@ -600,11 +611,6 @@ FinnApplicationWindow {
                     return Math.pow(3.0, (value - 0.5) / 0.5)
                 }
 
-                SettingsPageHeader {
-                    title: qsTranslate("FinnOS", "Mouse & Touchpad")
-                    description: qsTranslate("FinnOS", "Pointer speed, scrolling, and natural direction.")
-                }
-
                 // The values are saved and applied to devices the compositor
                 // claims (mice, point sticks, touchpads). Touchscreens and
                 // tablets stay on Qt's seat, where these speeds do not
@@ -699,11 +705,6 @@ FinnApplicationWindow {
                 x: win.pageInset
                 width: parent.width - 2 * win.pageInset
                 spacing: 12
-
-                SettingsPageHeader {
-                    title: qsTranslate("FinnOS", "Power")
-                    description: qsTranslate("FinnOS", "Battery and power source.")
-                }
 
                 Grid {
                     width: parent.width
@@ -870,11 +871,6 @@ FinnApplicationWindow {
                         }
                     }
                     return ""
-                }
-
-                SettingsPageHeader {
-                    title: qsTranslate("FinnOS", "Appearance")
-                    description: qsTranslate("FinnOS", "Theme, accent colour, and wallpaper.")
                 }
 
                 SettingsSection {
@@ -1576,11 +1572,6 @@ FinnApplicationWindow {
                 readonly property bool isAtNative: SettingsCtrl.nativeResolution.length > 0 &&
                                                    SettingsCtrl.currentResolution === SettingsCtrl.nativeResolution
 
-                SettingsPageHeader {
-                    title: qsTranslate("FinnOS", "Display")
-                    description: qsTranslate("FinnOS", "Resolution, scaling, and arrangement.")
-                }
-
                 // A feature card: the live monitor preview earns the larger radius.
                 FinnSquircle {
                     width: parent.width
@@ -1948,19 +1939,6 @@ FinnApplicationWindow {
 
                 property string pendingSsid: ""
 
-                SettingsPageHeader {
-                    title: qsTranslate("FinnOS", "Wi-Fi")
-                    description: qsTranslate("FinnOS", "Networks and connection.")
-
-                    FinnButton {
-                        text: qsTranslate("FinnOS", "Scan")
-                        implicitHeight: 28
-                        enabled: SettingsCtrl.wifiAvailable && SettingsCtrl.wifiEnabled
-                        Accessible.name: qsTranslate("FinnOS", "Scan")
-                        onClicked: SettingsCtrl.scanWifi()
-                    }
-                }
-
                 SettingsSection {
                     SettingsRow {
                         title: qsTranslate("FinnOS", "Wi-Fi")
@@ -2132,18 +2110,6 @@ FinnApplicationWindow {
                 width: parent.width - 2 * win.pageInset
                 spacing: 12
 
-                SettingsPageHeader {
-                    title: qsTranslate("FinnOS", "Network")
-                    description: qsTranslate("FinnOS", "Interfaces, addresses, and DNS.")
-
-                    FinnButton {
-                        text: qsTranslate("FinnOS", "Refresh")
-                        implicitHeight: 28
-                        Accessible.name: qsTranslate("FinnOS", "Refresh")
-                        onClicked: SettingsCtrl.refreshHardware()
-                    }
-                }
-
                 SettingsSection {
                     title: qsTranslate("FinnOS", "Status")
 
@@ -2261,11 +2227,6 @@ FinnApplicationWindow {
                 width: parent.width - 2 * win.pageInset
                 spacing: 12
 
-                SettingsPageHeader {
-                    title: qsTranslate("FinnOS", "Bluetooth")
-                    description: qsTranslate("FinnOS", "Paired devices.")
-                }
-
                 SettingsSection {
                     title: qsTranslate("FinnOS", "Devices")
 
@@ -2331,11 +2292,6 @@ FinnApplicationWindow {
                 x: win.pageInset
                 width: parent.width - 2 * win.pageInset
                 spacing: 12
-
-                SettingsPageHeader {
-                    title: qsTranslate("FinnOS", "General")
-                    description: qsTranslate("FinnOS", "Device, updates, and security.")
-                }
 
                 SettingsSection {
                     title: qsTranslate("FinnOS", "Device")
@@ -2520,11 +2476,6 @@ FinnApplicationWindow {
                         }
                     }
                     return out
-                }
-
-                SettingsPageHeader {
-                    title: qsTranslate("FinnOS", "Language & Keyboard")
-                    description: qsTranslate("FinnOS", "System language and input.")
                 }
 
                 SettingsSection {
@@ -2972,11 +2923,6 @@ FinnApplicationWindow {
                 x: win.pageInset
                 width: parent.width - 2 * win.pageInset
                 spacing: 12
-
-                SettingsPageHeader {
-                    title: qsTranslate("FinnOS", "Compatibility")
-                    description: qsTranslate("FinnOS", "Runtimes for apps from other platforms.")
-                }
 
                 SettingsSection {
                     title: qsTranslate("FinnOS", "Runtimes")
