@@ -102,6 +102,12 @@ Login and logout need the VM and a real PAM stack:
   the app menu, check that the guest regains keyboard focus and use Quit.
   Remove the declared main nib from a disposable copy. Diagnosis must exit 2
   with the missing file name and launch must exit without a hidden event loop.
+- At 150% scale on a 1440 × 900 desktop, open a large Cocoa window with
+  a global menu. Check `#TOP` in `dock-targets.tsv` and the frame in
+  `windows.tsv`. With a 45-pixel menu and a 78-pixel dock the maximized
+  frame starts at y = 45 and is 777 pixels tall. Check the menu shortcuts,
+  maximize, restore and minimize. The reservation should clear on minimize
+  and return on activation from the dock.
 
 ## Honest testing gaps
 

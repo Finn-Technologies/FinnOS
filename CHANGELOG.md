@@ -24,7 +24,8 @@ and the changes to it are worth reading.
 
 - Windows with padded Wayland buffers and small fixed-size dialogs keep
   their proportions. A late scale change keeps the frame inside the usable desktop.
-
+- The desktop reserves room for a visible global menu so it leaves window
+  titles and controls accessible.
 - Windows apps keep a single Wine or app-drawn title bar. FinnOS no longer
   crops captions by executable name. `finn-win` updates standard Wine
   caption colors, typography and metrics on new and existing prefixes.

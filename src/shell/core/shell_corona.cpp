@@ -727,7 +727,11 @@ void ShellCorona::publishBlurRects() {
     double cur_x = static_cast<double>(dock_x) + std::max(0.0, (apps_pill_w - row_w) * 0.5);
     const double icon_cy = (static_cast<double>(dock_y) + 22.0) * sy;
 
-    QByteArray targets;
+    // Menu dropdowns float over windows. Only their persistent bar needs
+    // space in the desktop work area, in the same units as the dock targets.
+    const int top = (macos_menu_visible_ || macos_status_visible_) && !locked_
+        ? static_cast<int>(std::lround(std::max(22, scaled(30)) * sy)) : 0;
+    QByteArray targets = "#TOP\t" + QByteArray::number(top) + '\n';
     for (const QVariant& iv : items) {
         const QVariantMap im = iv.toMap();
         if (im.value(QStringLiteral("separatorBefore")).toBool()) {
@@ -746,15 +750,15 @@ void ShellCorona::publishBlurRects() {
         cur_x += static_cast<double>(kDockAppTileWidthPx + kDockAppTileSpacingPx);
     }
     if (targets != dock_targets_raw_) {
-        dock_targets_raw_ = targets;
-        const QString t_tmp = dir + QStringLiteral("/dock-targets.tsv.tmp");
-        const QString t_dst = dir + QStringLiteral("/dock-targets.tsv");
+        const QString t_dst = dir + QLatin1Char('/') + QString::fromLatin1(finn::kDockTargetsFile);
+        const QString t_tmp = t_dst + QStringLiteral(".tmp");
         QFile tf(t_tmp);
         if (tf.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
             tf.write(targets);
             tf.close();
             ::chmod(t_tmp.toUtf8().constData(), 0644);
-            ::rename(t_tmp.toUtf8().constData(), t_dst.toUtf8().constData());
+            if (::rename(t_tmp.toUtf8().constData(), t_dst.toUtf8().constData()) == 0)
+                dock_targets_raw_ = targets;
         }
     }
 }
@@ -849,7 +853,7 @@ void ShellCorona::updateInputRegion() {
     // macOS global menu bar strip (and its open dropdown band): without
     // these rects the mask would pass every top-bar click to the app.
     if (macos_menu_visible_ || macos_status_visible_) {
-        const int bar_h = scaled(30);
+        const int bar_h = std::max(22, scaled(30));
         reg |= QRect(0, 0, w, bar_h);
         if (macos_menu_dropdown_open_) {
             reg |= QRect(0, bar_h, w, scaled(340));

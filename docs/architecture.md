@@ -42,6 +42,7 @@ Setup uses the chosen language and region to suggest a layout, scrolls it into v
 - **Display backend**: Runs on Qt QPA (`QT_QPA_PLATFORM=eglfs` with `LIBSEAT_BACKEND=seatd` on DRM/KMS Linux hardware, or `linuxfb`/`offscreen`). On non-Linux hosts without `Qt6WaylandCompositor` (e.g. macOS), `finn-comp` builds into a `--preview` Qt Quick harness (`CompositorScene.qml`).
 - **Wayland protocols implemented**: `xdg-shell`, `xdg-decoration` (prefers client-side decoration; renders SSD chrome in QML when requested), `text-input-v3`, `wp_viewporter`, and `wp_fractional_scale_v1` (hand-served by finn-comp, see System scale below).
 - **Window geometry** — The compositor sizes a client from the visible viewport and the buffer scale. Padding in a reusable buffer stays outside the window and its thumbnail. Input regions use the same surface-local geometry as the scene. A fixed-size dialog can be smaller than the interactive resize minimum.
+- **Top bar** — The shell includes a `#TOP` row in `/run/finn/state/dock-targets.tsv`. Its second column gives the occupied height in output pixels, zero when hidden. The compositor keeps ordinary title bars reachable, recomputes maximized and snapped frames, and leaves fullscreen geometry alone. A menu dropdown never changes this height.
 - **8-layer scene stack (`src/comp/core/scene_stack.hpp`)**:
   ```
   background → background layer → bottom layer → app toplevels → top layer → fullscreen → overlay → lock

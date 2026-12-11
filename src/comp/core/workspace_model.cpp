@@ -85,11 +85,49 @@ void WorkspaceModel::set_exclusive_margins(int top, int bottom, int left, int ri
     excl_left_ = std::max(0, left);
     excl_right_ = std::max(0, right);
     for (auto& o : outputs_) {
+        const int top_px = std::max(excl_top_, std::min(shell_top_, o.geometry.height / 4));
         o.usable_area.x = o.geometry.x + excl_left_;
-        o.usable_area.y = o.geometry.y + excl_top_;
+        o.usable_area.y = o.geometry.y + top_px;
         o.usable_area.width = std::max(160, o.geometry.width - excl_left_ - excl_right_);
-        o.usable_area.height = std::max(160, o.geometry.height - excl_top_ - excl_bottom_);
+        o.usable_area.height = std::max(160, o.geometry.height - top_px - excl_bottom_);
     }
+}
+
+void WorkspaceModel::keep_title_visible(RectI& rect) const {
+    if (!shell_top_) return;
+    const auto area = primary_output().usable_area;
+    rect.y = std::max(area.y, rect.y);
+    rect.height = std::min(area.height, rect.height);
+}
+
+std::vector<std::uint64_t> WorkspaceModel::set_shell_top(int pixels) {
+    std::vector<std::uint64_t> changed;
+    pixels = std::clamp(pixels, 0, 256);
+    if (shell_top_ == pixels) return changed;
+    const auto previous = primary_output().usable_area;
+    shell_top_ = pixels;
+    set_exclusive_margins(excl_top_, excl_bottom_, excl_left_, excl_right_);
+    const auto area = primary_output().usable_area;
+    if (area == previous) return changed;
+    for (auto& w : windows_) {
+        if (w.fullscreen) continue;
+        auto& g = w.target_geometry;
+        const auto old = g;
+        if (w.maximized) g = area;
+        else if (w.snap != SnapEdge::None)
+            g = snap_rect_for(area, w.snap, w.min_width, w.min_height);
+        else {
+            // A temporary panel must leave the user's original position
+            // available when focus changes and the panel disappears.
+            if (old.y == previous.y && w.saved_geometry.y < previous.y)
+                g = w.saved_geometry;
+            keep_title_visible(g);
+        }
+        if (g == old) continue;
+        retarget_window_springs(w, false);
+        changed.push_back(w.id);
+    }
+    return changed;
 }
 
 void WorkspaceModel::set_ui_scale(double scale) {
@@ -417,6 +455,7 @@ void WorkspaceModel::move_window(std::uint64_t id, int x, int y, bool animate) {
     w->snap = SnapEdge::None;
     w->target_geometry.x = x;
     w->target_geometry.y = y;
+    keep_title_visible(w->target_geometry);
     w->saved_geometry = w->target_geometry;
     retarget_window_springs(*w, animate);
 }
@@ -458,6 +497,7 @@ void WorkspaceModel::resize_window_rect(std::uint64_t id, int x, int y,
     w->target_geometry.y = y;
     w->target_geometry.width = std::max(w->min_width, width);
     w->target_geometry.height = std::max(w->min_height, height);
+    keep_title_visible(w->target_geometry);
     w->saved_geometry = w->target_geometry;
     retarget_window_springs(*w, animate);
 }
@@ -478,6 +518,7 @@ void WorkspaceModel::restore_for_drag(std::uint64_t id, int x, int y) {
     w->fullscreen = false;
     w->snap = SnapEdge::None;
     w->target_geometry = {x, y, rw, rh};
+    keep_title_visible(w->target_geometry);
     w->saved_geometry = w->target_geometry;
     if (reduced_motion_) {
         retarget_window_springs(*w, false);
@@ -485,9 +526,9 @@ void WorkspaceModel::restore_for_drag(std::uint64_t id, int x, int y) {
         // Pin position to the pointer immediately while smoothly shrinking size
         // back to the restored windowed dimensions.
         w->spring_x.set(static_cast<double>(x), 0.0);
-        w->spring_y.set(static_cast<double>(y), 0.0);
+        w->spring_y.set(static_cast<double>(w->target_geometry.y), 0.0);
         w->spring_w.retarget(static_cast<double>(rw));
-        w->spring_h.retarget(static_cast<double>(rh));
+        w->spring_h.retarget(static_cast<double>(w->target_geometry.height));
     }
 }
 
@@ -505,6 +546,7 @@ void WorkspaceModel::set_maximized(std::uint64_t id, bool maximized) {
     } else {
         w->maximized = false;
         w->target_geometry = w->saved_geometry;
+        keep_title_visible(w->target_geometry);
     }
     retarget_window_springs(*w, true);
 }
@@ -529,6 +571,7 @@ void WorkspaceModel::set_fullscreen(std::uint64_t id, bool fullscreen, bool anim
     } else if (w->fullscreen) {
         w->fullscreen = false;
         w->target_geometry = w->maximized ? primary_output().usable_area : w->saved_geometry;
+        keep_title_visible(w->target_geometry);
         retarget_window_springs(*w, animate);
     }
 }
@@ -573,6 +616,7 @@ void WorkspaceModel::snap_window(std::uint64_t id, SnapEdge edge) {
     w->snap = edge;
     if (edge == SnapEdge::None) {
         w->target_geometry = w->saved_geometry;
+        keep_title_visible(w->target_geometry);
     } else {
         w->target_geometry = snap_rect_for(primary_output().usable_area, edge,
                                            w->min_width, w->min_height);

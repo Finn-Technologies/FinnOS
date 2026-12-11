@@ -1119,7 +1119,7 @@ void CompositorServer::setOutputSize(int width, int height) {
                 if (w->fullscreen) {
                     w->target_geometry = out.geometry;
                 } else if (w->maximized) {
-                    w->target_geometry = out.usable_area;
+                    w->target_geometry = ua;
                 } else {
                     // Normal windows keep their geometry across a mode
                     // switch unless it no longer fits: shrink and move
@@ -3537,15 +3537,21 @@ void CompositorServer::captureWindowPreviewNow(std::uint64_t wid) {
 
 void CompositorServer::pollDockTargets() {
     const QString path =
-        QString::fromLatin1(finn::kCompositorStateDir) + QStringLiteral("/dock-targets.tsv");
+        QString::fromLatin1(finn::kCompositorStateDir) + QLatin1Char('/') +
+        QString::fromLatin1(finn::kDockTargetsFile);
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) return;
     const QByteArray raw = f.readAll();
     if (raw == dock_targets_raw_) return;
     dock_targets_raw_ = raw;
 
+    int top = 0;
     const QList<QByteArray> lines = raw.split('\n');
     for (const QByteArray& raw_line : lines) {
+        if (raw_line.startsWith("#TOP\t")) {
+            top = raw_line.mid(5).toInt();
+            continue;
+        }
         const QString line = QString::fromUtf8(raw_line).trimmed();
         if (line.isEmpty() || line.startsWith(QLatin1Char('#'))) continue;
         const QStringList p = line.split(QLatin1Char('\t'));
@@ -3561,6 +3567,19 @@ void CompositorServer::pollDockTargets() {
         const int cy = static_cast<int>(std::lround(std::clamp(dy, -100000.0, 100000.0)));
         workspace_.set_minimize_target(wid, cx, cy);
     }
+    const auto previous = workspace_.primary_output().usable_area;
+    const auto changed = workspace_.set_shell_top(top);
+    const auto area = workspace_.primary_output().usable_area;
+    if (previous == area) return;
+#ifdef FINN_HAVE_QT_WAYLAND_COMPOSITOR
+    if (wayland_output_)
+        wayland_output_->setAvailableGeometry(QRect(area.x, area.y, area.width, area.height));
+#endif
+    for (const auto wid : changed) sendToplevelConfigure(wid);
+    window_model_->syncAll();
+    writeWindowStateFile();
+    ensureFrameTimerRunning();
+    emit stateChanged();
 }
 
 void CompositorServer::pollOverlayBlurRects() {

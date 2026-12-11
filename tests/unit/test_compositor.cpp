@@ -75,6 +75,46 @@ bool test_viewport_geometry() {
     return true;
 }
 
+bool test_shell_top_reservation() {
+    using namespace finn::comp;
+    WorkspaceModel ws;
+    const auto full = ws.primary_output().geometry;
+    const auto area = ws.primary_output().usable_area;
+    const auto large = ws.add_window("Large", 800, 500);
+    ws.commit_surface_size(large, area.width, area.height);
+    const auto normal = ws.add_window("Ordinary", 380, 300);
+    const auto original = ws.find_window(normal)->target_geometry;
+    const auto side = ws.add_window("Snapped", 600, 500);
+    ws.snap_window(side, SnapEdge::Left);
+    const auto zoom = ws.add_window("Maximized", 800, 500);
+    ws.set_maximized(zoom, true);
+    const auto presentation = ws.add_window("Fullscreen", 600, 500);
+    ws.set_fullscreen(presentation, true);
+    CHECK(ws.set_shell_top(45).size() == 3);
+    const RectI below{0, 45, area.width, area.height - 45};
+    CHECK(ws.primary_output().usable_area == below);
+    CHECK(ws.find_window(large)->target_geometry == below);
+    CHECK(ws.find_window(zoom)->target_geometry == below);
+    CHECK(ws.find_window(side)->target_geometry.y == below.y);
+    CHECK(ws.find_window(normal)->target_geometry == original);
+    CHECK(ws.find_window(presentation)->target_geometry == full);
+    CHECK(ws.set_shell_top(45).empty());
+    CHECK(ws.set_shell_top(0).size() == 3);
+    CHECK(ws.primary_output().usable_area == area);
+    CHECK(ws.find_window(large)->target_geometry == area);
+    ws.set_maximized(large, true);
+    ws.set_shell_top(30);
+    ws.set_maximized(large, false);
+    CHECK(ws.find_window(large)->target_geometry.y == 30);
+    ws.move_window(normal, 100, -5);
+    CHECK(ws.find_window(normal)->target_geometry.y == 30);
+    ws.set_shell_top(1000000);
+    CHECK(ws.primary_output().usable_area.height >= area.height - full.height / 4);
+    ws.set_shell_top(-1);
+    CHECK(ws.primary_output().usable_area == area);
+    return true;
+}
+
 bool test_decoration_inset() {
     finn::comp::WindowNode window;
     CHECK(window.content_inset(1.0) == 0);
@@ -785,6 +825,7 @@ int main() {
     ok &= test_finger_scroll_angle();
     ok &= test_pointer_tuning();
     ok &= test_viewport_geometry();
+    ok &= test_shell_top_reservation();
     ok &= test_decoration_inset();
     ok &= test_screen_zoom_geometry();
     ok &= test_scene_stack_order_and_lock();

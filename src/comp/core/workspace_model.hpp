@@ -131,6 +131,7 @@ public:
 
     // Layer exclusive zones update primary output usable work area
     void set_exclusive_margins(int top, int bottom, int left, int right);
+    std::vector<std::uint64_t> set_shell_top(int pixels);
 
     // Virtual desktops (KWin-style)
     int desktop_count() const { return desktop_count_; }
@@ -207,6 +208,7 @@ private:
     void recompute_form_factor();
     void apply_form_factor_policy_to_window(WindowNode& win, bool is_new);
     void retarget_window_springs(WindowNode& win, bool animate);
+    void keep_title_visible(RectI& rect) const;
     void compute_overview_layout();
     RectI cascade_geometry(int w, int h) const;
 
@@ -225,6 +227,7 @@ private:
     int cascade_step_ = 0;
     double ui_scale_ = 1.0;
     int excl_top_ = 0;
+    int shell_top_ = 0;
     int excl_bottom_ = 52;  // Desktop docked taskbar height (44px row + 2*4px inset)
     int excl_left_ = 0;
     int excl_right_ = 0;
