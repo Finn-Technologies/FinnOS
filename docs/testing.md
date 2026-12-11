@@ -117,7 +117,10 @@ Login and logout need the VM and a real PAM stack:
   Today's accent outline should remain, with a separate outline on the
   clicked date. Use Next and Previous across a year boundary. Select
   February 29 in a leap year, check the outline ends there and return
-  with Today.
+  with Today. Click the gear, click outside the popup, then open it
+  again. Drag the window and verify that the popup follows it. Choose
+  Quit Itsycal. Check that the status and popup files disappear and
+  the compositor process stays up.
 - At 150% scale on a 1440 × 900 desktop, open a large Cocoa window with
   a global menu. Check `#TOP` in `dock-targets.tsv` and the frame in
   `windows.tsv`. With a 45-pixel menu and a 78-pixel dock the maximized

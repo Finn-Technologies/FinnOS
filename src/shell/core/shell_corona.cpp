@@ -1848,6 +1848,24 @@ void ShellCorona::pollMacosPopup() {
         pid == macos_popup_pid_) {
         return;
     }
+    macos_popup_window_id_.clear();
+    if (visible && parsed->window_width > 0) {
+        // Wayland does not expose the global window origin to the guest.
+        // Translate once, before the shell grabs focus for the menu.
+        const auto source = std::find_if(open_windows_.begin(), open_windows_.end(),
+            [this](const auto& w) {
+                return w.activated && !w.minimized && w.id == macos_menu_window_id_;
+            });
+        if (source == open_windows_.end() || !shell_window_) return;
+        macos_popup_window_id_ = source->id;
+        using finn::macos_menu::popup_output_axis;
+        parsed->x = compositor_to_shell(
+            popup_output_axis(parsed->x, parsed->window_width, source->x, source->width,
+                              compositor_out_w_), compositor_out_w_, shell_window_->width());
+        parsed->y = compositor_to_shell(
+            popup_output_axis(parsed->y, parsed->window_height, source->y, source->height,
+                              compositor_out_h_), compositor_out_h_, shell_window_->height());
+    }
     macos_popup_raw_ = raw;
     macos_popup_visible_ = visible;
     macos_popup_pid_ = pid;
@@ -1870,6 +1888,12 @@ void ShellCorona::dismissMacosPopup() {
     if (!macos_popup_visible_) return;
     macos_popup_visible_ = false;
     emit macosPopupChanged();
+    if (!locked_ && !macos_popup_window_id_.isEmpty() &&
+        std::none_of(open_windows_.begin(), open_windows_.end(), [](const auto& w) {
+            return w.activated;
+        })) {
+        sendWindowCommand(QStringLiteral("focus"), macos_popup_window_id_);
+    }
 }
 
 void ShellCorona::triggerMacosMenuItem(const QString& path) {

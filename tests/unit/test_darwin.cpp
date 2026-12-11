@@ -1,5 +1,6 @@
 #include "darwin/appkit_bridge.hpp"
 #include "darwin/appkit_layout.hpp"
+#include "darwin/appkit_path.hpp"
 #include "darwin/asset_catalog.hpp"
 #include "darwin/lzfse.hpp"
 #include "common/macos_menu_bar.hpp"
@@ -3107,10 +3108,9 @@ bool test_macos_status_menu_bar() {
 
     // Manual popup: popUpMenuPositioningItem: publishes the same menu as a
     // transient popup; dispatching its item clears the popup file.
-    struct PopupPoint { double x, y; };
     const signed char popped = objc_send_name<signed char>(
         menu, "popUpMenuPositioningItem:atLocation:inView:", nullptr,
-        PopupPoint{10, 20}, nullptr);
+        drawing::Point{10, 20}, nullptr);
     CHECK(popped == 1);
     const std::string popup_path =
         finn::macos_popup_state_path(static_cast<int>(::getpid()));
@@ -3126,6 +3126,51 @@ bool test_macos_status_menu_bar() {
     CHECK(darwin_dispatch_macos_popup_menu_action("0"));
     CHECK(g_menu_action_count == 2);
     CHECK(!fs::exists(popup_path));
+
+    // An indexed popup may exist only for the duration of its caller.
+    // Its nil target resolves through the source window's delegate.
+    ObjcId popup = objc_send_name<ObjcId>(finn_objc_alloc_object(menu_cls), "init");
+    ObjcId window = objc_send_name<ObjcId>(
+        finn_objc_alloc_object(finn_objc_getClass("NSWindow")),
+        "initWithContentRect:styleMask:backing:defer:", drawing::Rect{{0, 0}, {150, 120}},
+        std::uintptr_t{0}, std::uintptr_t{2}, static_cast<signed char>(0));
+    objc_send_name<void>(window, "setDelegate:", counter);
+    ObjcId view = objc_send_name<ObjcId>(window, "contentView");
+    auto insert = [&](const char* title, const char* selector, std::intptr_t index) {
+        return objc_send_name<ObjcId>(popup, "insertItemWithTitle:action:keyEquivalent:atIndex:",
+            nsstring_from_utf8(title), finn_sel_registerName(selector), nullptr, index);
+    };
+    CHECK(!insert("Bad", "statusAction:", -1) && !insert("Bad", "statusAction:", 1));
+    CHECK(insert("Unavailable", "unhandledMenuAction:", 0));
+    ObjcId first = insert("Run", "statusAction:", 0);
+    CHECK(first && objc_send_name<ObjcId>(popup, "itemAtIndex:", std::intptr_t{0}) == first);
+    ObjcId separator = objc_send_name<ObjcId>(
+        reinterpret_cast<ObjcId>(finn_objc_getClass("NSMenuItem")), "separatorItem");
+    objc_send_name<void>(popup, "insertItem:atIndex:", separator, std::intptr_t{1});
+    objc_send_name<void>(popup, "insertItem:atIndex:", separator, std::intptr_t{9});
+    CHECK(objc_send_name<std::intptr_t>(popup, "numberOfItems") == 3);
+    const auto present = [&] {
+        return objc_send_name<signed char>(popup, "popUpMenuPositioningItem:atLocation:inView:",
+                                            nullptr, drawing::Point{32, 18}, view);
+    };
+    CHECK(present());
+    auto first_show = finn::macos_menu::parse_popup(darwin_serialize_popup_menu());
+    CHECK(first_show && first_show->items.size() == 3 && first_show->items[0].enabled);
+    CHECK(first_show->items[1].separator && !first_show->items[2].enabled);
+    CHECK(present());
+    auto second_show = finn::macos_menu::parse_popup(darwin_serialize_popup_menu());
+    CHECK(second_show && second_show->sequence > first_show->sequence);
+    const auto action_file = finn::macos_menu_action_path(static_cast<int>(::getpid()));
+    std::ofstream(action_file) << finn::macos_menu::serialize_popup_action(second_show->pid, "0");
+    darwin_unpublish_macos_menu_bar();
+    CHECK(fs::exists(action_file));
+    finn_objc_release(popup);
+    CHECK(!darwin_dispatch_macos_popup_menu_action("1"));
+    CHECK(!darwin_dispatch_macos_popup_menu_action("2"));
+    CHECK(darwin_dispatch_macos_popup_menu_action("0"));
+    CHECK(g_menu_action_count == 3 && darwin_serialize_popup_menu().empty());
+    CHECK(!fs::exists(popup_path));
+    finn_objc_release(window);
 
     darwin_unpublish_macos_status_menus();
     CHECK(!fs::exists(state_path));

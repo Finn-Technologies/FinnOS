@@ -417,31 +417,42 @@ bool macos_menu_dispatch_status(int status_index, const std::string& path);
 #ifdef FINN_DARWIN_QT6
 bool macos_menu_dispatch_status_button(int status_index);
 #endif
-bool macos_menu_publish_popup(ObjcId menu, int x, int y);
+ObjcId nsview_window(ObjcId self, ObjcSel);
 bool macos_menu_unpublish_popup();
 bool macos_menu_dispatch_popup(const std::string& path);
 
 // A nil target uses the responder chain at invocation time. A guest
 // may replace an archived selector after its launch delegate runs.
-ObjcId menu_target(const NSMenuItemObj& item) {
+ObjcId menu_target(const NSMenuItemObj& item, ObjcId window = nullptr) {
     if (!item.action) return nullptr;
     if (item.target) return finn_objc_respondsToSelector(item.target, item.action) ? item.target : nullptr;
+    if (window) {
+        auto* w = reinterpret_cast<NSWindowObj*>(window);
+        for (ObjcId candidate : {w->first_responder, w->content_controller, window,
+                                 w->window_controller, w->delegate}) {
+            if (candidate && finn_objc_respondsToSelector(candidate, item.action)) return candidate;
+        }
+    }
     if (!g_shared_app) return nullptr;
     auto* app = reinterpret_cast<NSAppObj*>(g_shared_app);
     if (app->delegate && finn_objc_respondsToSelector(app->delegate, item.action)) return app->delegate;
     return finn_objc_respondsToSelector(g_shared_app, item.action) ? g_shared_app : nullptr;
 }
 
-bool menu_enabled(const NSMenuItemObj& item) {
-    return item.enabled && (!item.validate_action || item.submenu || menu_target(item));
+bool menu_enabled(const NSMenuItemObj& item, ObjcId window = nullptr) {
+    return item.enabled && ((!item.validate_action && !window) || item.submenu ||
+                            menu_target(item, window));
 }
 
-bool invoke_nsmenu_item(ObjcId item_id) {
+bool invoke_nsmenu_item(ObjcId item_id, ObjcId window = nullptr) {
     auto* item = reinterpret_cast<NSMenuItemObj*>(item_id);
     if (!item || item->is_separator || item->submenu || !item->enabled) return false;
-    ObjcId target = menu_target(*item);
+    ObjcId target = menu_target(*item, window);
     if (!target) return false;
+    // A handler can present another menu and release the old one.
+    finn_objc_retain(item_id);
     objc_send<void>(target, item->action, item_id);
+    finn_objc_release(item_id);
     return true;
 }
 
@@ -694,15 +705,13 @@ protected:
     }
 };
 
-// Appends one item (recursing into submenus). nsmenu_addItem uses this
-// incrementally; rebuilding the whole QMenu per added item was O(n^2)
-// QAction churn and dropped live QAction state on every add.
-void append_qt_menu_item(QMenu* qmenu, ObjcId item_id) {
+// A whole-menu rebuild would discard live QAction state on each insertion.
+void insert_qt_menu_item(QMenu* qmenu, ObjcId item_id, QAction* before = nullptr) {
     if (!qmenu || !item_id) return;
     auto* item = reinterpret_cast<NSMenuItemObj*>(item_id);
     if (!item) return;
     if (item->is_separator) {
-        qmenu->addSeparator();
+        qmenu->insertSeparator(before);
         return;
     }
     if (item->submenu) {
@@ -711,15 +720,17 @@ void append_qt_menu_item(QMenu* qmenu, ObjcId item_id) {
             (sub->title && !sub->title->empty())
                 ? *sub->title
                 : (item->title ? *item->title : "");
-        QMenu* qsub = qmenu->addMenu(QString::fromStdString(sub_title));
+        auto* qsub = new QMenu(QString::fromStdString(sub_title), qmenu);
+        qmenu->insertMenu(before, qsub);
         sub->menu = qsub;
         if (sub->items) {
-            for (ObjcId child : *sub->items) append_qt_menu_item(qsub, child);
+            for (ObjcId child : *sub->items) insert_qt_menu_item(qsub, child);
         }
         return;
     }
     const std::string label = item->title ? *item->title : "";
-    QAction* act = qmenu->addAction(QString::fromStdString(label));
+    auto* act = new QAction(QString::fromStdString(label), qmenu);
+    qmenu->insertAction(before, act);
     act->setEnabled(menu_enabled(*item));
     if (item->key_equiv && !item->key_equiv->empty()) {
         act->setShortcut(QKeySequence(QString::fromStdString("Ctrl+" + *item->key_equiv)));
@@ -734,7 +745,7 @@ void populate_qt_menu(QMenu* qmenu, NSMenuObj* nsmenu) {
     if (!qmenu || !nsmenu || !nsmenu->items) return;
     qmenu->clear();
     for (ObjcId item_id : *nsmenu->items) {
-        append_qt_menu_item(qmenu, item_id);
+        insert_qt_menu_item(qmenu, item_id);
     }
 }
 
@@ -777,9 +788,8 @@ void attach_main_menu_to_window(QMainWindow* qwin) {
 // The same tick republishes both menu trees (coalesced inside), which also
 // picks up status-button title changes made directly on the button.
 void poll_macos_menu_action() {
-    // Consume any pending action BEFORE publishing: publishing unpublishes
-    // (and deletes the action file) when the app has no main menu, which
-    // would discard status-button/popup picks for menu-bar-only apps.
+    // A pick can arrive while the shell has focus and the main menu is
+    // hidden. Only this consumer and process teardown remove actions.
     const std::string path = finn::macos_menu_action_path(static_cast<int>(::getpid()));
     std::error_code ec;
     if (fs::exists(path, ec)) {
@@ -831,7 +841,8 @@ std::string g_menu_last_body;
 std::uint64_t g_menu_sequence = 0;
 
 macos_menu::Item macos_menu_build_item(ObjcId item_id, int depth,
-                                       std::unordered_set<ObjcId>& visiting) {
+                                       std::unordered_set<ObjcId>& visiting,
+                                       ObjcId window = nullptr) {
     macos_menu::Item out;
     auto* item = reinterpret_cast<NSMenuItemObj*>(item_id);
     if (!item) return out;
@@ -841,14 +852,14 @@ macos_menu::Item macos_menu_build_item(ObjcId item_id, int depth,
     }
     out.title = item->title ? *item->title : "";
     out.key_equivalent = item->key_equiv ? *item->key_equiv : "";
-    out.enabled = menu_enabled(*item);
+    out.enabled = menu_enabled(*item, window);
     if (item->submenu && depth < macos_menu::kMaxDepth &&
         visiting.insert(item_id).second) {
         auto* sub = reinterpret_cast<NSMenuObj*>(item->submenu);
         if (sub->title && !sub->title->empty()) out.title = *sub->title;
         if (sub->items) {
             for (ObjcId child : *sub->items) {
-                out.children.push_back(macos_menu_build_item(child, depth + 1, visiting));
+                out.children.push_back(macos_menu_build_item(child, depth + 1, visiting, window));
             }
         }
         visiting.erase(item_id);
@@ -908,9 +919,7 @@ bool macos_menu_unpublish() {
     std::error_code ec;
     const std::string path =
         finn::macos_menu_state_path(static_cast<int>(::getpid()));
-    const bool removed = fs::remove(path, ec);
-    fs::remove(finn::macos_menu_action_path(static_cast<int>(::getpid())), ec);
-    return removed;
+    return fs::remove(path, ec);
 }
 
 bool macos_menu_publish() {
@@ -957,7 +966,7 @@ std::string macos_menu_serialize_main() {
 // level is the same filtered top-level list the main-menu serializer used;
 // otherwise levels are the raw item arrays (status menus).
 bool macos_menu_dispatch_in(ObjcId menu_id, const std::vector<int>& indexes,
-                            bool filter_top) {
+                            bool filter_top, ObjcId window = nullptr) {
     if (!menu_id) return false;
     std::vector<ObjcId> top_ids;
     std::vector<ObjcId>* level = nullptr;
@@ -976,11 +985,11 @@ bool macos_menu_dispatch_in(ObjcId menu_id, const std::vector<int>& indexes,
         current = (*level)[static_cast<std::size_t>(idx)];
         if (i + 1 < indexes.size()) {
             auto* item = reinterpret_cast<NSMenuItemObj*>(current);
-            if (!item || !item->submenu) return false;
+            if (!item || !item->enabled || !item->submenu) return false;
             level = reinterpret_cast<NSMenuObj*>(item->submenu)->items;
         }
     }
-    return invoke_nsmenu_item(current);
+    return invoke_nsmenu_item(current, window);
 }
 
 bool macos_menu_dispatch(const std::string& path) {
@@ -1156,40 +1165,58 @@ void macos_menu_register_status(ObjcId item, ObjcId menu, const std::string& tit
 // file (kind 'p') and clears the popup.
 
 ObjcId g_popup_menu = nullptr;
-std::string g_popup_last_body;
+ObjcId g_popup_window = nullptr;
+std::string g_popup_text;
 std::uint64_t g_popup_sequence = 0;
 
 bool macos_menu_unpublish_popup() {
+    auto* menu = g_popup_menu;
     g_popup_menu = nullptr;
-    g_popup_last_body.clear();
+    compat_weak_store(&g_popup_window, nullptr);
+    g_popup_text.clear();
     std::error_code ec;
-    return fs::remove(finn::macos_popup_state_path(static_cast<int>(::getpid())), ec);
+    const bool removed = fs::remove(finn::macos_popup_state_path(static_cast<int>(::getpid())), ec);
+    finn_objc_release(menu);
+    return removed;
 }
 
-bool macos_menu_publish_popup(ObjcId menu, int x, int y) {
+bool macos_menu_publish_popup(ObjcId menu, ObjcId view, DarwinPoint loc) {
     if (!macos_menu_global_mode() || !menu) return false;
-    g_popup_menu = menu;
     macos_menu::PopupMenu popup;
     popup.pid = static_cast<int>(::getpid());
-    popup.x = x;
-    popup.y = y;
+    const ObjcId window = view ? nsview_window(view, nullptr) : nullptr;
+    auto origin = convert_point(loc, view, nullptr);
+#ifdef FINN_DARWIN_QT6
+    if (window) {
+        auto* widget = reinterpret_cast<NSViewObj*>(view)->widget;
+        auto* top = reinterpret_cast<NSWindowObj*>(window)->window;
+        if (widget && top && widget->window() == top) {
+            // The local Qt offset includes the FinnOS title bar and the
+            // guest's layout. Only the shell knows the Wayland frame.
+            const auto offset = widget->mapTo(top, QPoint(0, 0));
+            origin = {offset.x() + loc.x,
+                      offset.y() + (view_flipped(view) ? loc.y : widget->height() - loc.y)};
+            popup.window_width = top->width();
+            popup.window_height = top->height();
+        }
+    }
+#endif
+    if (!std::isfinite(origin.x) || !std::isfinite(origin.y) ||
+        std::abs(origin.x) > INT32_MAX || std::abs(origin.y) > INT32_MAX) return false;
+    popup.x = static_cast<int>(std::lround(origin.x));
+    popup.y = static_cast<int>(std::lround(origin.y));
     std::unordered_set<ObjcId> visiting;
     auto* m = reinterpret_cast<NSMenuObj*>(menu);
     if (m->items) {
-        for (ObjcId item_id : *m->items) {
-            popup.items.push_back(macos_menu_build_item(item_id, 0, visiting));
-        }
+        for (ObjcId item_id : *m->items)
+            popup.items.push_back(macos_menu_build_item(item_id, 0, visiting, window));
     }
-    if (popup.items.empty()) return macos_menu_unpublish_popup();
-    popup.sequence = 0;
-    const std::string body = macos_menu::serialize_popup(popup);
-    if (body == g_popup_last_body) return true;
-    g_popup_last_body = body;
-    popup.sequence = ++g_popup_sequence;
+    if (popup.items.empty()) return false;
+    // The shell remembers an outside dismissal by sequence. An explicit
+    // second presentation of identical items must reopen the popup.
+    popup.sequence = g_popup_sequence + 1;
     const std::string text = macos_menu::serialize_popup(popup);
-
-    const std::string path =
-        finn::macos_popup_state_path(static_cast<int>(::getpid()));
+    const auto path = finn::macos_popup_state_path(popup.pid);
     std::error_code ec;
     fs::create_directories(fs::path(path).parent_path(), ec);
     const std::string tmp = path + ".tmp";
@@ -1204,46 +1231,24 @@ bool macos_menu_publish_popup(ObjcId menu, int x, int y) {
                              fs::perms::group_read | fs::perms::others_read,
                     fs::perm_options::replace, ec);
     fs::rename(tmp, path, ec);
-    return !ec;
-}
-
-std::string macos_menu_serialize_popup() {
-    if (!g_popup_menu) return {};
-    macos_menu::PopupMenu popup;
-    popup.pid = static_cast<int>(::getpid());
-    std::unordered_set<ObjcId> visiting;
-    auto* m = reinterpret_cast<NSMenuObj*>(g_popup_menu);
-    if (m->items) {
-        for (ObjcId item_id : *m->items) {
-            popup.items.push_back(macos_menu_build_item(item_id, 0, visiting));
-        }
-    }
-    if (popup.items.empty()) return {};
-    popup.sequence = ++g_popup_sequence;
-    return macos_menu::serialize_popup(popup);
+    if (ec) return false;
+    // Guest ARC can release a temporary menu as soon as popUp* returns.
+    const auto previous = g_popup_menu;
+    g_popup_menu = finn_objc_retain(menu);
+    compat_weak_store(&g_popup_window, window);
+    g_popup_sequence = popup.sequence;
+    g_popup_text = text;
+    finn_objc_release(previous);
+    return true;
 }
 
 bool macos_menu_dispatch_popup(const std::string& path) {
     const auto indexes = macos_menu::parse_path(path);
     if (!indexes || !g_popup_menu) return false;
-    if (!macos_menu_dispatch_in(g_popup_menu, *indexes, false)) return false;
-    macos_menu_unpublish_popup();
+    const auto sequence = g_popup_sequence;
+    if (!macos_menu_dispatch_in(g_popup_menu, *indexes, false, g_popup_window)) return false;
+    if (sequence == g_popup_sequence) macos_menu_unpublish_popup();
     return true;
-}
-
-// View-frame walk for the popup origin. Coordinates are the bridge's own
-// (view origins accumulate to the window); this is an approximation of
-// AppKit's window-server conversion, clamped by the shell on screen.
-DarwinPoint macos_menu_popup_origin(ObjcId view, DarwinPoint loc) {
-    double x = loc.x;
-    double y = loc.y;
-    for (ObjcId v = view; v;) {
-        auto* vo = reinterpret_cast<NSViewObj*>(v);
-        x += vo->frame.origin.x;
-        y += vo->frame.origin.y;
-        v = vo->superview;
-    }
-    return {x, y};
 }
 
 // --- Destructors ---
@@ -1294,6 +1299,11 @@ void nsview_dtor(ObjcId obj) {
 
 void nswindow_dtor(ObjcId obj) {
     auto* w = reinterpret_cast<NSWindowObj*>(obj);
+    if (auto* app = reinterpret_cast<NSAppObj*>(g_shared_app); app && app->windows)
+        std::erase(*app->windows, obj);
+    compat_weak_store(&w->delegate, nullptr);
+    compat_weak_store(&w->window_controller, nullptr);
+    finn_objc_release(w->first_responder);
     delete w->title;
     w->title = nullptr;
     finn_objc_release(w->content_view);
@@ -1316,6 +1326,7 @@ void nsmenu_dtor(ObjcId obj) {
 
 void nsmenuitem_dtor(ObjcId obj) {
     auto* mi = reinterpret_cast<NSMenuItemObj*>(obj);
+    compat_weak_store(&mi->target, nullptr);
     delete mi->title;
     delete mi->key_equiv;
     mi->title = nullptr;
@@ -1393,6 +1404,11 @@ ObjcId nsapp_shared(ObjcId, ObjcSel) {
         a->windows = new std::vector<ObjcId>();
         g_shared_app = reinterpret_cast<ObjcId>(a);
 #ifdef FINN_DARWIN_QT6
+        // A crashed publisher may have used the same pid in an earlier session.
+        if (macos_menu_global_mode()) {
+            std::error_code ec;
+            fs::remove(finn::macos_menu_action_path(static_cast<int>(::getpid())), ec);
+        }
         (void)ensure_qapp();
 #endif
     }
@@ -1479,6 +1495,8 @@ void nsapp_run(ObjcId self, ObjcSel) {
         macos_menu_unpublish();
         macos_menu_unpublish_status();
         macos_menu_unpublish_popup();
+        std::error_code ec;
+        fs::remove(finn::macos_menu_action_path(static_cast<int>(::getpid())), ec);
         return;
     }
 #endif
@@ -2296,7 +2314,7 @@ void menu_item_changed([[maybe_unused]] NSMenuItemObj* item) {
 }
 void nsmenuitem_setTarget(ObjcId self, ObjcSel, ObjcId target) {
     auto* item = reinterpret_cast<NSMenuItemObj*>(self);
-    item->target = target;
+    compat_weak_store(&item->target, target);
     if (item->validate_action) menu_item_changed(item);
 }
 ObjcId nsmenuitem_target(ObjcId self, ObjcSel) {
@@ -2680,31 +2698,46 @@ ObjcId nsmenu_title(ObjcId self, ObjcSel) {
     auto* m = reinterpret_cast<const NSMenuObj*>(self);
     return nsstring_from_utf8(m->title ? *m->title : "");
 }
-void nsmenu_addItem(ObjcId self, ObjcSel, ObjcId item) {
-    if (!self || !item) return;
+std::intptr_t nsmenu_numberOfItems(ObjcId self, ObjcSel) {
+    auto* m = reinterpret_cast<const NSMenuObj*>(self);
+    return (m && m->items) ? static_cast<std::intptr_t>(m->items->size()) : 0;
+}
+
+void nsmenu_insertItem(ObjcId self, ObjcSel, ObjcId item, std::intptr_t index) {
+    if (!self || !item || index < 0 || index > nsmenu_numberOfItems(self, nullptr)) return;
     auto* m = reinterpret_cast<NSMenuObj*>(self);
     if (!m->items) m->items = new std::vector<ObjcId>();
-    m->items->push_back(finn_objc_retain(item));
+    m->items->insert(m->items->begin() + index, finn_objc_retain(item));
 #ifdef FINN_DARWIN_QT6
-    // Append only the new item to any live QMenu (context menus and the
-    // window-menu fallback). Global mode keeps m->menu null, so this is
-    // free there; the publish below coalesces unchanged trees.
-    if (m->menu) append_qt_menu_item(m->menu, item);
+    if (m->menu) {
+        auto* before = index + 1 < nsmenu_numberOfItems(self, nullptr)
+                           ? m->menu->actions().value(index) : nullptr;
+        insert_qt_menu_item(m->menu, item, before);
+    }
 #endif
     macos_menu_publish();
     macos_menu_publish_status();
 }
-ObjcId nsmenu_addItemWithTitleActionKey(ObjcId self, ObjcSel, ObjcId title, ObjcSel action,
-                                        ObjcId key_eq) {
+
+void nsmenu_addItem(ObjcId self, ObjcSel, ObjcId item) {
+    nsmenu_insertItem(self, nullptr, item, nsmenu_numberOfItems(self, nullptr));
+}
+
+ObjcId nsmenu_insertWithTitle(ObjcId self, ObjcSel, ObjcId title, ObjcSel action,
+                              ObjcId key_eq, std::intptr_t index) {
+    if (!self || index < 0 || index > nsmenu_numberOfItems(self, nullptr)) return nullptr;
     ObjcId item = finn_objc_alloc_object(g_cls_nsmenuitem, sizeof(NSMenuItemObj));
     nsmenuitem_initWithTitle(item, nullptr, title, action, key_eq);
-    nsmenu_addItem(self, nullptr, item);
+    reinterpret_cast<NSMenuItemObj*>(item)->validate_action = true;
+    nsmenu_insertItem(self, nullptr, item, index);
     finn_objc_release(item);
     return item;
 }
-std::intptr_t nsmenu_numberOfItems(ObjcId self, ObjcSel) {
-    auto* m = reinterpret_cast<const NSMenuObj*>(self);
-    return (m && m->items) ? static_cast<std::intptr_t>(m->items->size()) : 0;
+
+ObjcId nsmenu_addItemWithTitleActionKey(ObjcId self, ObjcSel, ObjcId title, ObjcSel action,
+                                       ObjcId key_eq) {
+    return nsmenu_insertWithTitle(self, nullptr, title, action, key_eq,
+                                  nsmenu_numberOfItems(self, nullptr));
 }
 ObjcId nsmenu_itemAtIndex(ObjcId self, ObjcSel, std::intptr_t idx) {
     auto* m = reinterpret_cast<const NSMenuObj*>(self);
@@ -2731,22 +2764,16 @@ ObjcId nsmenu_itemArray(ObjcId self, ObjcSel) {
 signed char nsmenu_popUpMenuPositioningItemAtLocationInView(ObjcId self, ObjcSel,
                                                             ObjcId, DarwinPoint loc,
                                                             ObjcId view) {
-    const DarwinPoint origin = macos_menu_popup_origin(view, loc);
-    return macos_menu_publish_popup(self, static_cast<int>(origin.x),
-                                    static_cast<int>(origin.y))
-               ? 1
-               : 0;
+    return macos_menu_publish_popup(self, view, loc);
 }
 
-void nsmenu_popUpContextMenuWithEventForView(ObjcId self, ObjcSel, ObjcId event,
-                                             ObjcId view) {
-    DarwinPoint loc{0, 0};
+void nsmenu_popUpContextMenuWithEventForView(ObjcId, ObjcSel, ObjcId menu,
+                                             ObjcId event, ObjcId view) {
+    DarwinPoint loc{};
     if (event && finn_objc_respondsToSelector(event, finn_sel_registerName("locationInWindow"))) {
-        loc = objc_send_name<DarwinPoint>(event, "locationInWindow");
+        loc = convert_point(objc_send_name<DarwinPoint>(event, "locationInWindow"), nullptr, view);
     }
-    const DarwinPoint origin = macos_menu_popup_origin(view, loc);
-    macos_menu_publish_popup(self, static_cast<int>(origin.x),
-                             static_cast<int>(origin.y));
+    macos_menu_publish_popup(menu, view, loc);
 }
 
 // --- NSWindow ---
@@ -2876,7 +2903,7 @@ DarwinSize nswindow_minSize(ObjcId self, ObjcSel) {
     return reinterpret_cast<const NSWindowObj*>(self)->min_size;
 }
 void nswindow_setDelegate(ObjcId self, ObjcSel, ObjcId del) {
-    reinterpret_cast<NSWindowObj*>(self)->delegate = del;
+    compat_weak_store(&reinterpret_cast<NSWindowObj*>(self)->delegate, del);
 }
 ObjcId nswindow_delegate(ObjcId self, ObjcSel) {
     return reinterpret_cast<const NSWindowObj*>(self)->delegate;
@@ -3087,7 +3114,7 @@ bool instantiate_nib(ObjcId app, const MainNib& nib, ObjcId owner = nullptr) {
                     return false;
                 }
                 if (n.kind == Kind::WindowController) {
-                    reinterpret_cast<NSWindowObj*>(parent)->window_controller = obj;
+                    compat_weak_store(&reinterpret_cast<NSWindowObj*>(parent)->window_controller, obj);
                     objc_send_name<void>(obj, "setWindow:", parent);
                 } else if (n.kind == Kind::ViewController) {
                     reinterpret_cast<NSWindowObj*>(parent)->content_controller = finn_objc_retain(obj);
@@ -3100,7 +3127,7 @@ bool instantiate_nib(ObjcId app, const MainNib& nib, ObjcId owner = nullptr) {
                                     nullptr, frame, 0, 0, 0);
                 nswindow_setTitle(obj, nullptr, string(n.text));
                 if (owner) {
-                    reinterpret_cast<NSWindowObj*>(obj)->window_controller = owner;
+                    compat_weak_store(&reinterpret_cast<NSWindowObj*>(obj)->window_controller, owner);
                     objc_send_name<void>(owner, "setWindow:", obj);
                 }
                 if (n.visible && !shortcut_host)
@@ -5314,7 +5341,7 @@ bool darwin_dispatch_macos_status_menu_action(int status_index, const std::strin
 bool darwin_dispatch_macos_popup_menu_action(const std::string& path) {
     return macos_menu_dispatch_popup(path);
 }
-std::string darwin_serialize_popup_menu() { return macos_menu_serialize_popup(); }
+std::string darwin_serialize_popup_menu() { return g_popup_text; }
 std::string darwin_serialize_status_menus() { return macos_menu_serialize_status(); }
 void darwin_register_status_item(void* item, void* menu, const std::string& title) {
     macos_menu_register_status(reinterpret_cast<ObjcId>(item),
@@ -6167,15 +6194,19 @@ void init_appkit(int argc, char** argv) {
                          to_imp(&nsmenu_delegate));
     finn_class_addMethod(g_cls_nsmenu, finn_sel_registerName("addItem:"), to_imp(&nsmenu_addItem));
     finn_class_addMethod(g_cls_nsmenu, finn_sel_registerName("addItemWithTitle:action:keyEquivalent:"), to_imp(&nsmenu_addItemWithTitleActionKey));
+    finn_class_addMethod(g_cls_nsmenu, finn_sel_registerName("insertItem:atIndex:"),
+                         to_imp(&nsmenu_insertItem));
+    finn_class_addMethod(g_cls_nsmenu, finn_sel_registerName("insertItemWithTitle:action:keyEquivalent:atIndex:"),
+                         to_imp(&nsmenu_insertWithTitle));
     finn_class_addMethod(g_cls_nsmenu, finn_sel_registerName("numberOfItems"), to_imp(&nsmenu_numberOfItems));
     finn_class_addMethod(g_cls_nsmenu, finn_sel_registerName("itemAtIndex:"), to_imp(&nsmenu_itemAtIndex));
     finn_class_addMethod(g_cls_nsmenu, finn_sel_registerName("itemArray"), to_imp(&nsmenu_itemArray));
     finn_class_addMethod(g_cls_nsmenu,
                          finn_sel_registerName("popUpMenuPositioningItem:atLocation:inView:"),
                          to_imp(&nsmenu_popUpMenuPositioningItemAtLocationInView));
-    finn_class_addMethod(g_cls_nsmenu,
-                         finn_sel_registerName("popUpContextMenu:withEvent:forView:"),
-                         to_imp(&nsmenu_popUpContextMenuWithEventForView));
+    finn_class_addClassMethod(g_cls_nsmenu,
+                              finn_sel_registerName("popUpContextMenu:withEvent:forView:"),
+                              to_imp(&nsmenu_popUpContextMenuWithEventForView));
     finn_objc_registerClassPair(g_cls_nsmenu);
 
     g_cls_nsmenuitem = finn_objc_allocateClassPair(nsobj, "NSMenuItem", sizeof(NSMenuItemObj));

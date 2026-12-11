@@ -270,11 +270,18 @@ top bar regardless of focus; picks dispatch by (status index, path).
 The legacy always-on-top status strip is suppressed in global mode.
 Manual `popUpMenuPositioningItem:atLocation:inView:` /
 `popUpContextMenu:withEvent:forView:` popups publish to
-`macos-popup-<pid>.tsv` and render as a transient modal popup at the
-guest-requested position (the call itself returns immediately instead
-of blocking like AppKit, and the origin is approximated from view
-frames). Hovering another title while a menu is open switches menus,
-as on macOS; submenus open on click, three levels deep.
+`macos-popup-<pid>.tsv`. The call returns immediately. The runtime keeps
+the menu alive until a pick, replacement or exit. Indexed insertions keep
+the order of commands and separators. When a command has no target,
+dispatch checks the source window's responders before the app delegate.
+An outside click dismisses the current presentation. Showing the same
+menu again starts a new sequence.
+
+For a view in a Qt window, the version 2 popup header carries the origin
+relative to the top left of that window and its logical dimensions.
+The shell maps that point through the active window frame, including
+fractional scale, and keeps the menu inside the screen. Version 1 screen
+positions remain readable. Submenus open on click up to three levels deep.
 
 Verified end-to-end with a compiled test app (app/File menus, separator,
 disabled item, nested Export submenu, status item with attributed

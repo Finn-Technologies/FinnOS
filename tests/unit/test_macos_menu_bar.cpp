@@ -180,6 +180,18 @@ int main() {
     CHECK(pop_parsed->items.size() == 1);
     CHECK(serialize_popup(*pop_parsed) == pop_text);
     CHECK(!parse_popup("finn-macos-popup\t1\t99\t5\tx\t28\n").has_value());
+    CHECK(!parse_popup("finn-macos-popup\t1\t99\t5\t2147483648\t28\n"));
+    CHECK(!parse_popup("finn-macos-popup\t2\t99\t5\t1\t28\t0\t8\n"));
+    CHECK(!parse_popup("finn-macos-popup\t2\t99\t5\t1\t28\n"));
+    pop.x = -7;
+    pop.window_width = 200;
+    pop.window_height = 300;
+    const auto local = parse_popup(serialize_popup(pop));
+    CHECK(local && local->x == -7 && local->window_width == 200 && local->window_height == 300);
+    CHECK(serialize_popup(*local) == serialize_popup(pop));
+    CHECK(popup_output_axis(160, 200, 550, 300, 1440) == 790);
+    CHECK(popup_output_axis(-100, 200, 20, 300, 1440) == 0);
+    CHECK(popup_output_axis(2147483647, 1, 200, 300, 1440) == 1440);
     const auto paction = parse_action(serialize_popup_action(99, "0"));
     CHECK(paction.has_value() && paction->popup && paction->pid == 99);
 

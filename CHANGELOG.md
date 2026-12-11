@@ -77,6 +77,9 @@ and the changes to it are worth reading.
   single-precision numbers and Boolean values in reused buffers.
 - Mac apps using the legacy file tree API can walk directories and read
   disk space and file counts on both architectures.
+- Cocoa apps can insert commands into popup menus. The Itsycal gear menu
+  follows the window and can be reopened after dismissal. Switching focus
+  to the shell preserves commands such as Quit.
 
 ## 0.0.3 (2026-12-11)
 
