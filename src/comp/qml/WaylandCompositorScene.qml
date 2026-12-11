@@ -17,7 +17,7 @@ Window {
     title: "FinnOS Compositor"
 
     readonly property real uiScale: FinnComp.uiScale
-    readonly property int ssdBarHeight: Math.round(36 * uiScale)
+    readonly property int ssdBarHeight: FinnComp.titlebarHeight
     // Single canonical window corner radius matching Start Menu & Taskbar pills (FinnTheme.radiusLg)
     readonly property int appWindowRadius: Math.round(FinnTheme.radiusLg * uiScale)
 
@@ -182,17 +182,13 @@ Window {
                 height: outputWindow.ssdBarHeight
                 z: 4
 
-                // Translucent frosted FinnOS headerbar fill (kept opaque when topCropPx > 0
-                // so cropped legacy Win32 captions never bleed through).
                 FinnSquircle {
                     anchors.fill: parent
                     topLeftRadius: maximized ? 0 : outputWindow.appWindowRadius
                     topRightRadius: maximized ? 0 : outputWindow.appWindowRadius
                     bottomLeftRadius: 0
                     bottomRightRadius: 0
-                    color: topCropPx > 0
-                        ? FinnTheme.bone
-                        : FinnTheme.withAlpha(FinnTheme.bone, focused ? (FinnTheme.dark ? 0.84 : 0.86) : (FinnTheme.dark ? 0.76 : 0.80))
+                    color: FinnTheme.withAlpha(FinnTheme.bone, focused ? (FinnTheme.dark ? 0.84 : 0.86) : (FinnTheme.dark ? 0.76 : 0.80))
                     borderWidth: 0
                     specularRim: false
                     shadow: false
@@ -289,10 +285,9 @@ Window {
                 // Live Wayland client surface buffer rendered directly via WaylandQuickItem
                 WaylandQuickItem {
                     id: surfaceItem
-                    readonly property real availH: winDelegate.height -
-                        ((serverDecorated && !fullscreen) ? (outputWindow.ssdBarHeight - topCropPx) : 0)
-                    readonly property real topMargin: (serverDecorated && !fullscreen)
-                        ? (outputWindow.ssdBarHeight - topCropPx) : 0
+                    readonly property real topMargin: serverDecorated && !fullscreen
+                        ? outputWindow.ssdBarHeight : 0
+                    readonly property real availH: winDelegate.height - topMargin
                     // Align the surface by its xdg window geometry (not the
                     // buffer corner) via item offset + Scale transform:
                     // clients with shadow-margin insets (Chromium/GDK)
@@ -381,11 +376,6 @@ Window {
                 specularRim: focused
                 shadow: false
             }
-
-            // No floating FinnOS pill over client-decorated windows: they
-            // keep their own native frames and window buttons. Compositor
-            // chrome (the SSD header above) only appears for windows that
-            // asked for server-side decoration or Win32 clients.
 
             property bool _wasFocused: false
             readonly property bool _isFocused: focused

@@ -28,6 +28,23 @@ namespace {
         }                                                                  \
     } while (false)
 
+bool test_decoration_inset() {
+    finn::comp::WindowNode window;
+    CHECK(window.content_inset(1.0) == 0);
+    CHECK(window.content_inset(1.5) == 0);
+    window.server_decorated = true;
+    CHECK(window.content_inset(1.0) == 36);
+    CHECK(window.content_inset(1.25) == 45);
+    CHECK(window.content_inset(1.5) == 54);
+    window.fullscreen = true;
+    CHECK(window.content_inset(1.5) == 0);
+    window.fullscreen = false;
+    CHECK(window.content_inset(2.0) == 72);
+    window.server_decorated = false;
+    CHECK(window.content_inset(2.0) == 0);
+    return true;
+}
+
 bool test_screen_zoom_geometry() {
     using finn::comp::screen_zoom_offset;
     using finn::comp::screen_zoom_scene_coordinate;
@@ -720,6 +737,7 @@ int main() {
     bool ok = true;
     ok &= test_finger_scroll_angle();
     ok &= test_pointer_tuning();
+    ok &= test_decoration_inset();
     ok &= test_screen_zoom_geometry();
     ok &= test_scene_stack_order_and_lock();
     ok &= test_workspace_desktop_and_virtual_desktops();

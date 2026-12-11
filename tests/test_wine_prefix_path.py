@@ -9,7 +9,11 @@ import importlib.machinery
 import importlib.util
 import os
 import re
+import struct
+import subprocess
+import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,6 +46,83 @@ class WinePrefixPathTest(unittest.TestCase):
         rel = canonical_prefix_rel()
         expected = os.path.join(os.path.expanduser("~"), *rel.split("/"))
         self.assertEqual(load_finn_win().DEFAULT_PREFIX, expected)
+
+
+class WineWindowSettingsTest(unittest.TestCase):
+    def setUp(self):
+        self.runner = load_finn_win()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.prefix = Path(directory.name)
+        self.stamp = self.prefix / ".finn-dpi-theme"
+        self.rt = dict(host_arch="x86_64", prefix=directory.name,
+                       selected_bin=str(self.prefix / "wine"))
+        self.imports = []
+
+    def registry(self, cmd, **kwargs):
+        self.assertTrue(kwargs["check"])
+        if "regedit" in cmd:
+            self.imports.append(Path(cmd[-1]).read_text())
+
+    def sync(self, scale, dark, initial=False):
+        with mock.patch.object(self.runner, "_read_finn_display_settings", return_value=(scale, dark)):
+            self.runner._sync_wine_dpi_and_theme(self.rt, {}, initial=initial)
+
+    def test_user_can_override_system_scale_with_one(self):
+        settings = (ROOT / "src/common/paths.hpp").read_text()
+        system_path = re.search(r'kSettingsPath\s*=\s*"([^"]+)"', settings).group(1)
+        user_path = os.path.expanduser("~/.config/finn/settings")
+        files = {system_path: "dark=1\nscale=1.5\n", user_path: "scale=1.0\n"}
+        with mock.patch.object(os.path, "isfile", side_effect=files.__contains__), \
+             mock.patch.object(Path, "read_text", autospec=True, side_effect=lambda path, **kw: files[str(path)]):
+            self.assertEqual(self.runner._read_finn_display_settings(), (1.0, True))
+
+    def test_first_launch_can_precede_registry_flush(self):
+        server = self.prefix / "wineserver"
+        server.touch(mode=0o700)
+        with mock.patch.object(subprocess, "run", side_effect=self.registry) as run:
+            self.sync(1.5, False, initial=True)
+            self.assertFalse((self.prefix / "system.reg").exists())
+            self.assertEqual(run.call_args.args[0], [str(server), "-w"])
+            self.sync(1.5, False)
+            self.assertEqual(run.call_count, 2)
+        reg, = self.imports
+        self.assertEqual(reg.count("Windows Registry Editor"), 1)
+        self.assertIn('"Version"="win11"', reg)
+        self.assertIn('"LogPixels"=dword:00000090', reg)
+        self.assertIn('"ThemeActive"="1"', reg)
+        self.assertEqual(reg.count('"Decorated"="N"'), 2)
+        font = bytes.fromhex(reg.split('"CaptionFont"=hex:')[1].splitlines()[0].replace(",", " "))
+        self.assertEqual(len(font), 92)
+        self.assertLess(struct.unpack_from("<i", font)[0], 0)
+        self.assertEqual(font[28:].decode("utf-16-le").rstrip("\0"), "Fixel Display")
+        self.assertTrue(self.stamp.is_file())
+        self.assertFalse((self.prefix / ".finn-dpi-theme.reg").exists())
+
+    def test_upgrade_preserves_prefix_and_resyncs_on_theme_change(self):
+        self.stamp.write_text("dpi=96;light=1;decorated=0\n")
+        with mock.patch.object(subprocess, "run", side_effect=self.registry):
+            self.sync(1, False)
+            self.sync(1, False)
+            self.sync(1, True)
+        light, dark = self.imports
+        self.assertNotIn('"Version"="win11"', light)
+        self.assertIn('"ThemeActive"="0"', dark)
+        for reg in (light, dark):
+            colors = dict(re.findall(r'^"([^"]+)"="([^"]+)"', reg, re.MULTILINE))
+            self.assertEqual(colors["ActiveTitle"], colors["GradientActiveTitle"])
+            self.assertNotEqual(colors["TitleText"], colors["ActiveTitle"])
+        self.assertNotEqual(light, dark)
+
+    def test_failed_registry_import_retries_next_launch(self):
+        failure = subprocess.CalledProcessError(1, "regedit")
+        with mock.patch.object(subprocess, "run", side_effect=failure), mock.patch("sys.stderr"):
+            self.sync(1, False)
+            self.assertFalse(self.stamp.exists())
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.sync(1, True, initial=True)
+        self.assertFalse(self.stamp.exists())
+        self.assertFalse((self.prefix / ".finn-dpi-theme.reg").exists())
 
 
 if __name__ == "__main__":

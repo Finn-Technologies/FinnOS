@@ -75,7 +75,6 @@ public:
         FullscreenRole,
         MinimizedRole,
         ServerDecoratedRole,
-        TopCropPxRole,
         ZIndexRole,
         DesktopIndexRole,
         SurfaceObjectRole,
@@ -85,7 +84,6 @@ public:
         BackdropInsetTopRole,
         BackdropInsetBottomRole,
         BackdropRadiusRole,
-        CsdNegotiatedRole,
     };
 
     explicit CompositorWindowListModel(WorkspaceModel* workspace,
@@ -137,6 +135,7 @@ class CompositorServer final : public QObject {
     Q_PROPERTY(bool cursorVisible READ cursorVisible NOTIFY cursorChanged)
     Q_PROPERTY(int cursorVersion READ cursorVersion NOTIFY cursorChanged)
     Q_PROPERTY(double uiScale READ uiScale NOTIFY uiScaleChanged)
+    Q_PROPERTY(int titlebarHeight READ titlebarHeight NOTIFY uiScaleChanged)
     Q_PROPERTY(QString cursorShapeName READ cursorShapeName NOTIFY cursorChanged)
     Q_PROPERTY(QVariantList activePopups READ activePopups NOTIFY popupsChanged)
     // Drag-to-edge snap preview ghost. Zone is a SnapZone value (0 none,
@@ -196,6 +195,7 @@ public:
     double cursorHotspotY() const;
     int cursorSize() const { return cursor_size_; }
     double uiScale() const { return ui_scale_; }
+    int titlebarHeight() const { return WindowNode::titlebar_height(ui_scale_); }
     bool cursorVisible() const { return cursor_visible_; }
     int cursorVersion() const { return cursor_version_; }
     QString cursorShapeName() const;

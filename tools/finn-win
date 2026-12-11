@@ -10,6 +10,7 @@ import json
 import os
 import platform
 import shutil
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -34,8 +35,6 @@ WIN11_REG = """Windows Registry Editor Version 5.00
 "CurrentMinorVersionNumber"=dword:00000000
 
 [HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize]
-"AppsUseLightTheme"=dword:00000001
-"SystemUsesLightTheme"=dword:00000001
 "EnableTransparency"=dword:00000001
 
 [HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\DWM]
@@ -45,7 +44,6 @@ WIN11_REG = """Windows Registry Editor Version 5.00
 "ColorizationColor"=dword:ffff7a00
 
 [HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\ThemeManager]
-"ThemeActive"="1"
 "DllName"="C:\\\\windows\\\\resources\\\\themes\\\\aero\\\\aero.msstyles"
 "ColorName"="Blue"
 "SizeName"="NormalSize"
@@ -57,50 +55,6 @@ WIN11_REG = """Windows Registry Editor Version 5.00
 "FontSmoothingGamma"=dword:00000578
 "UserPreferencesMask"=hex:9e,1e,07,80,12,00,00,00
 
-[HKEY_CURRENT_USER\\Control Panel\\Desktop\\WindowMetrics]
-"BorderWidth"="-15"
-"PaddedBorderWidth"="-15"
-"CaptionHeight"="-480"
-"CaptionWidth"="-510"
-"SmCaptionHeight"="-390"
-"SmCaptionWidth"="-390"
-"MenuHeight"="-330"
-"ScrollWidth"="-195"
-"ScrollHeight"="-195"
-
-[HKEY_CURRENT_USER\\Control Panel\\Colors]
-"ActiveBorder"="229 231 235"
-"ActiveTitle"="247 248 250"
-"AppWorkSpace"="247 248 250"
-"Background"="247 248 250"
-"ButtonAlternateFace"="247 248 250"
-"ButtonDkShadow"="229 231 235"
-"ButtonFace"="247 248 250"
-"ButtonHilight"="255 255 255"
-"ButtonLight"="247 248 250"
-"ButtonShadow"="229 231 235"
-"ButtonText"="15 23 42"
-"GradientActiveTitle"="247 248 250"
-"GradientInactiveTitle"="247 248 250"
-"GrayText"="148 163 184"
-"Hilight"="0 122 255"
-"HilightText"="255 255 255"
-"HotTrackingColor"="0 122 255"
-"InactiveBorder"="229 231 235"
-"InactiveTitle"="247 248 250"
-"InactiveTitleText"="100 116 139"
-"InfoText"="15 23 42"
-"InfoWindow"="255 255 255"
-"Menu"="255 255 255"
-"MenuBar"="247 248 250"
-"MenuHilight"="0 122 255"
-"MenuText"="15 23 42"
-"Scrollbar"="247 248 250"
-"TitleText"="15 23 42"
-"Window"="255 255 255"
-"WindowFrame"="229 231 235"
-"WindowText"="15 23 42"
-
 [HKEY_CURRENT_USER\\Software\\Wine\\Fonts\\Replacements]
 "Segoe UI"="Fixel Display"
 "MS Shell Dlg"="Fixel Display"
@@ -111,13 +65,6 @@ WIN11_REG = """Windows Registry Editor Version 5.00
 
 [HKEY_CURRENT_USER\\Software\\Wine\\Drivers]
 "Graphics"="wayland,x11"
-
-[HKEY_CURRENT_USER\\Software\\Wine\\X11 Driver]
-"Decorated"="N"
-"Managed"="Y"
-
-[HKEY_CURRENT_USER\\Software\\Wine\\Wayland Driver]
-"Decorated"="N"
 """
 
 
@@ -296,7 +243,7 @@ def _read_finn_display_settings() -> tuple[float, bool]:
                 scale = v
         except ValueError:
             pass
-    for path in ("/etc/finn/settings", os.path.expanduser("~/.config/finn/settings")):
+    for path in ("/var/lib/finn/settings", os.path.expanduser("~/.config/finn/settings")):
         if not os.path.isfile(path):
             continue
         try:
@@ -312,7 +259,7 @@ def _read_finn_display_settings() -> tuple[float, bool]:
                 elif k == "scale":
                     try:
                         sv = float(v)
-                        if 0.5 <= sv <= 4.0 and abs(sv - 1.0) > 0.01:
+                        if 0.5 <= sv <= 4.0:
                             scale = sv
                     except ValueError:
                         pass
@@ -321,20 +268,25 @@ def _read_finn_display_settings() -> tuple[float, bool]:
     return scale, dark
 
 
-def _sync_wine_dpi_and_theme(rt: Dict[str, object], env: Dict[str, str]) -> None:
+def _window_font(height: int, weight: int) -> str:
+    # Wine reads a binary LOGFONTW in 96-DPI units and scales it once.
+    face = "Fixel Display".encode("utf-16le")
+    font = struct.pack("<5i8B64s", -height, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, face)
+    return "hex:" + font.hex(",")
+
+
+def _sync_wine_dpi_and_theme(rt: Dict[str, object], env: Dict[str, str], *, initial: bool = False) -> None:
     """Keep Wine DPI (LogPixels) and light/dark theme aligned with FinnOS."""
     prefix = str(rt["prefix"])
-    if not os.path.isfile(os.path.join(prefix, "system.reg")):
-        return
     scale, dark = _read_finn_display_settings()
     dpi = max(72, min(384, int(round(96.0 * scale))))
     light_flag = 0 if dark else 1
-    stamp_val = f"dpi={dpi};light={light_flag};decorated=0\n"
+    stamp_val = f"dpi={dpi};light={light_flag};frame=client-v1\n"
     stamp_path = os.path.join(prefix, ".finn-dpi-theme")
     try:
-        if os.path.isfile(stamp_path) and Path(stamp_path).read_text(encoding="utf-8") == stamp_val:
+        if not initial and Path(stamp_path).read_text(encoding="utf-8") == stamp_val:
             return
-    except OSError:
+    except (OSError, UnicodeError):
         pass
 
     if dark:
@@ -352,7 +304,29 @@ def _sync_wine_dpi_and_theme(rt: Dict[str, object], env: Dict[str, str]) -> None
         accent_c = "0 123 255"
         dim_fg = "134 142 155"
 
-    reg_content = f"""Windows Registry Editor Version 5.00
+    # During wineboot the registry may still be in memory. Apply the same
+    # settings to a fresh prefix and a migrated prefix on their first launch.
+    header = WIN11_REG if initial else "Windows Registry Editor Version 5.00"
+    reg_content = f"""{header}
+
+[HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\ThemeManager]
+"ThemeActive"="{light_flag}"
+
+[HKEY_CURRENT_USER\\Control Panel\\Desktop\\WindowMetrics]
+"BorderWidth"="-15"
+"PaddedBorderWidth"="0"
+"CaptionHeight"="-345"
+"CaptionWidth"="-465"
+"SmCaptionHeight"="-300"
+"SmCaptionWidth"="-330"
+"MenuHeight"="-330"
+"ScrollWidth"="-195"
+"ScrollHeight"="-195"
+"CaptionFont"={_window_font(13, 500)}
+"SmCaptionFont"={_window_font(12, 500)}
+"MenuFont"={_window_font(12, 400)}
+"StatusFont"={_window_font(12, 400)}
+"MessageFont"={_window_font(12, 400)}
 
 [HKEY_CURRENT_USER\\Control Panel\\Desktop]
 "LogPixels"=dword:{dpi:08x}
@@ -377,15 +351,25 @@ def _sync_wine_dpi_and_theme(rt: Dict[str, object], env: Dict[str, str]) -> None
 [HKEY_CURRENT_USER\\Control Panel\\Colors]
 "ActiveBorder"="{border_c}"
 "ActiveTitle"="{btn_bg}"
+"GradientActiveTitle"="{btn_bg}"
+"InactiveTitle"="{btn_bg}"
+"GradientInactiveTitle"="{btn_bg}"
+"InactiveTitleText"="{dim_fg}"
 "AppWorkSpace"="{btn_bg}"
 "Background"="{btn_bg}"
 "ButtonFace"="{btn_bg}"
+"ButtonHilight"="{border_c}"
+"ButtonLight"="{border_c}"
+"ButtonDkShadow"="{border_c}"
+"ButtonShadow"="{border_c}"
 "ButtonText"="{win_fg}"
 "GrayText"="{dim_fg}"
 "Hilight"="{accent_c}"
 "HilightText"="255 255 255"
 "HotTrackingColor"="{accent_c}"
 "InactiveBorder"="{border_c}"
+"InfoText"="{win_fg}"
+"InfoWindow"="{win_bg}"
 "Menu"="{win_bg}"
 "MenuBar"="{btn_bg}"
 "MenuHilight"="{accent_c}"
@@ -403,10 +387,22 @@ def _sync_wine_dpi_and_theme(rt: Dict[str, object], env: Dict[str, str]) -> None
         prev_ovr = init_env.get("WINEDLLOVERRIDES", "")
         init_env["WINEDLLOVERRIDES"] = f"{prev_ovr};mscoree,mshtml=" if prev_ovr else "mscoree,mshtml="
         subprocess.run(_wrap_cmd(rt, [str(rt["selected_bin"]), "regedit", "/S", reg_path]),
-                       env=init_env, check=False, timeout=15)
+                       env=init_env, check=True, timeout=20)
+        # wineboot can leave old system parameters cached until wineserver
+        # exits. Only wait on this prefix after an import, never stop a
+        # running application to force a refresh.
+        server = Path(str(rt["selected_bin"])).with_name("wineserver")
+        if server.is_file() and os.access(server, os.X_OK):
+            try:
+                subprocess.run(_wrap_cmd(rt, [str(server), "-w"]), env=init_env,
+                               check=True, timeout=10)
+            except (OSError, subprocess.SubprocessError):
+                print("finn-win: the new window theme may apply after Wine exits", file=sys.stderr)
         Path(stamp_path).write_text(stamp_val, encoding="utf-8")
-    except (OSError, subprocess.TimeoutExpired):
-        pass
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"finn-win: could not sync Wine settings: {exc}", file=sys.stderr)
+        if initial:
+            raise
     finally:
         try:
             os.remove(reg_path)
@@ -510,18 +506,10 @@ def init_prefix(rt: Dict[str, object], force: bool = False) -> int:
                 shutil.copy2(cand, theme_dst)
                 break
 
-    # Apply Windows 11 Pro + Modern Fluent/Aero Theme + ClearType + Wayland driver registry keys
-    reg_path = os.path.join(prefix, ".finn-win11.reg")
-    Path(reg_path).write_text(WIN11_REG, encoding="utf-8")
     try:
-        subprocess.run(_wrap_cmd(rt, [wine_bin, "regedit", "/S", reg_path]), env=init_env, check=False, timeout=20)
-    except subprocess.TimeoutExpired:
-        pass
-    finally:
-        try:
-            os.remove(reg_path)
-        except OSError:
-            pass
+        _sync_wine_dpi_and_theme(rt, env, initial=True)
+    except (OSError, subprocess.SubprocessError):
+        return 1
 
     # Link DXVK / VKD3D-Proton DLLs into system32 when installed on the host
     sys32 = os.path.join(prefix, "drive_c", "windows", "system32")
@@ -532,7 +520,6 @@ def init_prefix(rt: Dict[str, object], force: bool = False) -> int:
 
     Path(stamp).write_text("win11\n", encoding="utf-8")
     _sync_wine_user_dirs(prefix)
-    _sync_wine_dpi_and_theme(rt, env)
     return 0
 
 

@@ -69,13 +69,6 @@ struct WindowNode {
     bool maximized = false;
     bool fullscreen = false;
     bool server_decorated = false;
-    // True once the client negotiated client-side decorations via
-    // xdg-decoration (decorationModeChanged to ClientSideDecoration).
-    // FinnUI apps never negotiate, so this distinguishes third-party CSD
-    // windows (whose frames often draw only a close button) for the
-    // floating controls pill in the scene.
-    bool csd_negotiated = false;
-    int top_crop_px = 0;
     bool focused = false;
     bool xwayland = false;
     bool initial_size_committed = false;
@@ -98,6 +91,14 @@ struct WindowNode {
     finn::ui::SpringAnimator spring_h{finn::ui::springs::kSmooth, 500.0};
     finn::ui::SpringAnimator spring_opacity{finn::ui::springs::kSnappy, 1.0};
     finn::ui::SpringAnimator spring_scale{finn::ui::springs::kSmooth, 1.0};
+
+    static int titlebar_height(double scale) noexcept {
+        return static_cast<int>(std::lround(36.0 * scale));
+    }
+
+    int content_inset(double scale) const noexcept {
+        return server_decorated && !fullscreen ? titlebar_height(scale) : 0;
+    }
 
     SceneLayer scene_layer() const noexcept {
         return fullscreen ? SceneLayer::Fullscreen : SceneLayer::Toplevels;

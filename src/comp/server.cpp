@@ -224,8 +224,6 @@ QVariant CompositorWindowListModel::data(const QModelIndex& index, int role) con
         case FullscreenRole:      return w.fullscreen;
         case MinimizedRole:       return w.minimized;
         case ServerDecoratedRole: return w.server_decorated;
-        case CsdNegotiatedRole:   return w.csd_negotiated;
-        case TopCropPxRole:       return w.top_crop_px;
         case ZIndexRole:          return w.z_index(index.row() + (w.focused ? 500 : 0));
         case DesktopIndexRole:    return w.desktop_index;
         case SurfaceObjectRole:   return QVariant::fromValue(surface_objects_.value(w.id, nullptr));
@@ -254,8 +252,6 @@ QHash<int, QByteArray> CompositorWindowListModel::roleNames() const {
         {FullscreenRole, "fullscreen"},
         {MinimizedRole, "minimized"},
         {ServerDecoratedRole, "serverDecorated"},
-        {CsdNegotiatedRole, "csdNegotiated"},
-        {TopCropPxRole, "topCropPx"},
         {ZIndexRole, "zIndex"},
         {DesktopIndexRole, "desktopIndex"},
         {SurfaceObjectRole, "surfaceObject"},
@@ -309,7 +305,7 @@ void CompositorWindowListModel::syncWindowRoles() {
     emit dataChanged(index(0), index(n - 1),
                      {TitleRole, XRole, YRole, WidthRole, HeightRole, OpacityRole, ScaleRole,
                       FocusedRole, MaximizedRole, FullscreenRole, MinimizedRole,
-                      ServerDecoratedRole, CsdNegotiatedRole, ZIndexRole, DesktopIndexRole,
+                      ServerDecoratedRole, ZIndexRole, DesktopIndexRole,
                       SurfaceObjectRole,
                       WantsBackdropBlurRole, BackdropInsetLeftRole, BackdropInsetRightRole,
                       BackdropInsetTopRole, BackdropInsetBottomRole, BackdropRadiusRole});
@@ -521,12 +517,8 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
         xdg_decoration_ = new QWaylandXdgDecorationManagerV1();
         xdg_decoration_->setExtensionContainer(wayland_compositor_);
         xdg_decoration_->setParent(wayland_compositor_);
-        // Prefer client-side decorations: third-party apps keep their own
-        // native frames (with their own [minimize][maximize][close] buttons).
-        // Clients that explicitly request server-side decoration still get
-        // the FinnOS titlebar via should_use_ssd() below, and Win32 clients
-        // still get the cropped SSD wrap. Frameless FinnSDK apps do not
-        // negotiate xdg_decoration at all.
+        // A client may paint a caption, custom controls or no frame at all.
+        // Only xdg-decoration can hand ownership to the compositor.
         xdg_decoration_->setPreferredMode(QWaylandXdgToplevel::ClientSideDecoration);
         // Deliberately do not advertise zwp_text_input_manager_v3: FinnOS
         // has no input-method server, and with the manager present Qt
@@ -543,28 +535,13 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
             viewporter_ = new QWaylandViewporter(wayland_compositor_);
         }
 
-        auto is_win32_client = [](const QWaylandXdgToplevel* top) -> bool {
-            return top && !top->fullscreen() &&
-                   top->appId().endsWith(QStringLiteral(".exe"), Qt::CaseInsensitive);
-        };
-        auto should_use_ssd = [is_win32_client](const QWaylandXdgToplevel* top) -> bool {
-            if (!top || top->fullscreen()) return false;
-            if (top->decorationMode() == QWaylandXdgToplevel::ServerSideDecoration) {
-                return true;
-            }
-            // Win32 clients running via Wine/Proton draw legacy Win32 captions
-            // inside their Wayland surface; wrap them in FinnOS's native SSD
-            // top bar and rounded frame and crop the legacy caption behind it.
-            return is_win32_client(top);
-        };
-
         connect(xdg_shell_, &QWaylandXdgShell::toplevelCreated, this,
-                [this, should_use_ssd, is_win32_client](QWaylandXdgToplevel* toplevel, QWaylandXdgSurface* xdg_surface) {
+                [this](QWaylandXdgToplevel* toplevel, QWaylandXdgSurface* xdg_surface) {
                     const QString title = toplevel->title().isEmpty()
                                               ? QStringLiteral("Application")
                                               : toplevel->title();
-                    const bool ssd = should_use_ssd(toplevel);
-                    const int top_crop = is_win32_client(toplevel) ? 36 : 0;
+                    const bool ssd = toplevel->decorationMode() ==
+                                     QWaylandXdgToplevel::ServerSideDecoration;
                     const auto out_rect = workspace_.outputs().empty()
                                               ? RectI{0, 0, 1280, 832}
                                               : workspace_.outputs().front().geometry;
@@ -574,14 +551,6 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                     window_model_->beginAddWindow();
                     const std::uint64_t wid =
                         workspace_.add_window(title.toStdString(), init_w, init_h, ssd, false);
-                    if (auto* w = workspace_.find_window(wid)) {
-                        w->top_crop_px = top_crop;
-                        // No forced FinnOS titlebar: clients that never
-                        // negotiate xdg-decoration (Firefox/GDK, FinnUI)
-                        // keep their own native frames and buttons. Only
-                        // explicit ServerSideDecoration requests and Win32
-                        // clients (should_use_ssd) get compositor chrome.
-                    }
                     if (start_fullscreen) {
                         workspace_.set_fullscreen(wid, true, false);
                     }
@@ -610,36 +579,16 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                     emit stateChanged();
 
                     connect(toplevel, &QWaylandXdgToplevel::decorationModeChanged, this,
-                            [this, wid, toplevel, should_use_ssd, is_win32_client]() {
-                                const bool ssd = should_use_ssd(toplevel);
-                                const int crop = is_win32_client(toplevel) ? 36 : 0;
-                                // A client that negotiates CSD via
-                                // xdg-decoration (Chromium/Electron/GTK4)
-                                // keeps its native frame and buttons; no
-                                // FinnOS chrome is floated over it.
-                                const bool csd =
-                                    toplevel->decorationMode() ==
-                                    QWaylandXdgToplevel::ClientSideDecoration;
-                                if (auto* w = workspace_.find_window(wid); w) {
-                                    bool changed = false;
-                                    if (w->server_decorated != ssd || w->top_crop_px != crop) {
-                                        w->server_decorated = ssd;
-                                        w->top_crop_px = crop;
-                                        changed = true;
-                                    }
-                                    // Recorded for window-state consumers;
-                                    // the scene no longer floats a FinnOS
-                                    // pill over CSD windows — native frames
-                                    // carry their own working buttons.
-                                    if (csd && !w->csd_negotiated) {
-                                        w->csd_negotiated = true;
-                                        changed = true;
-                                    }
-                                    if (changed) {
-                                        window_model_->syncWindowRoles();
-                                        scheduleBackdropRefresh(wid);
-                                    }
-                                }
+                            [this, wid, toplevel]() {
+                                auto* w = workspace_.find_window(wid);
+                                const bool server = toplevel->decorationMode() ==
+                                                    QWaylandXdgToplevel::ServerSideDecoration;
+                                if (!w || w->server_decorated == server) return;
+                                w->server_decorated = server;
+                                window_model_->syncWindowRoles();
+                                if (w->initial_size_committed && !w->fullscreen)
+                                    sendToplevelConfigure(wid);
+                                scheduleBackdropRefresh(wid);
                             });
 
                     if (auto* surf = xdg_surface->surface()) {
@@ -693,10 +642,7 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                                             // Keep fullscreen shell overlay fullscreen
                                             return;
                                         }
-                                        const int ssd_extra_h = (w->server_decorated && !w->fullscreen)
-                                            ? std::max(0, static_cast<int>(std::lround(36.0 * ui_scale_)) - w->top_crop_px)
-                                            : 0;
-                                        const int total_h = sz.height() + ssd_extra_h;
+                                        const int total_h = sz.height() + w->content_inset(ui_scale_);
                                         if (!w->initial_size_committed) {
                                             w->initial_size_committed = true;
                                             if (!w->maximized &&
@@ -744,23 +690,7 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                         }
                     });
                     connect(toplevel, &QWaylandXdgToplevel::appIdChanged, this,
-                            [this, wid, toplevel, should_use_ssd, is_win32_client]() {
-                                const bool ssd = should_use_ssd(toplevel);
-                                const int crop = is_win32_client(toplevel) ? 36 : 0;
-                                if (auto* w = workspace_.find_window(wid); w) {
-                                    bool changed = false;
-                                    if (w->server_decorated != ssd || w->top_crop_px != crop) {
-                                        w->server_decorated = ssd;
-                                        w->top_crop_px = crop;
-                                        changed = true;
-                                    }
-                                    if (changed) {
-                                        window_model_->syncWindowRoles();
-                                        scheduleBackdropRefresh(wid);
-                                    }
-                                }
-                                writeWindowStateFile();
-                            });
+                            &CompositorServer::writeWindowStateFile);
                     if (const QSize ms = toplevel->minSize(); ms.width() > 0 || ms.height() > 0) {
                         workspace_.set_window_min_size(wid, ms.width(), ms.height());
                     }
@@ -901,7 +831,7 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                                     parent_x = w->fullscreen ? 0 : w->target_geometry.x;
                                     parent_y = w->fullscreen ? 0
                                                              : (w->target_geometry.y +
-                                                                (w->server_decorated ? 36 : 0));
+                                                                w->content_inset(ui_scale_));
                                     found_parent = true;
                                 }
                                 break;
@@ -1757,11 +1687,7 @@ std::uint64_t CompositorServer::hitTestWindowAt(int x, int y) const {
         if (auto* top = toplevel_map_.value(w.id, nullptr)) {
             if (auto* xdg = top->xdgSurface()) {
                 if (auto* surf = xdg->surface()) {
-                    const int top_bar =
-                        (w.server_decorated && !w.fullscreen)
-                            ? std::max(0, static_cast<int>(std::lround(36.0 * ui_scale_)) -
-                                              w.top_crop_px)
-                            : 0;
+                    const int top_bar = w.content_inset(ui_scale_);
                     const double local_x = static_cast<double>(x - g.x);
                     const double local_y = static_cast<double>(y - g.y - top_bar);
                     if (local_y >= 0.0) {
@@ -1910,10 +1836,9 @@ void CompositorServer::sendToplevelConfigure(std::uint64_t wid, bool resizing) {
     if (w->maximized) st.append(QWaylandXdgToplevel::MaximizedState);
     if (w->fullscreen) st.append(QWaylandXdgToplevel::FullscreenState);
     if (resizing) st.append(QWaylandXdgToplevel::ResizingState);
-    const int ssd_h = std::max(0, static_cast<int>(std::lround(36.0 * ui_scale_)) - w->top_crop_px);
-    const int content_h = (w->server_decorated && !w->fullscreen)
-                              ? std::max(120, w->target_geometry.height - ssd_h)
-                              : w->target_geometry.height;
+    const int inset = w->content_inset(ui_scale_);
+    const int content_h = inset ? std::max(120, w->target_geometry.height - inset)
+                                : w->target_geometry.height;
     double sx = 1.0;
     double sy = 1.0;
     if (auto* xdg_surf = top->xdgSurface()) {
@@ -2514,11 +2439,7 @@ bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
                                     if (!seat->mouseFocus() || !seat->mouseFocus()->surface() ||
                                         seat->mouseFocus()->surface()->client() != surf->client()) {
                                         const auto* w = workspace_.find_window(hit_wid);
-                                        const int top_bar =
-                                            (w && w->server_decorated && !w->fullscreen)
-                                                ? std::max(0, static_cast<int>(std::lround(36.0 * ui_scale_)) -
-                                                                  w->top_crop_px)
-                                                : 0;
+                                        const int top_bar = w ? w->content_inset(ui_scale_) : 0;
                                         const QPointF local =
                                             w ? QPointF(pos.x() - w->target_geometry.x,
                                                         std::max(0.0, pos.y() - w->target_geometry.y - top_bar))
