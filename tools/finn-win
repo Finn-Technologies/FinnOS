@@ -472,7 +472,7 @@ def _sync_wine_dpi_and_theme(rt: Dict[str, object], env: Dict[str, str], *, init
         prev_ovr = init_env.get("WINEDLLOVERRIDES", "")
         init_env["WINEDLLOVERRIDES"] = f"{prev_ovr};mscoree,mshtml=" if prev_ovr else "mscoree,mshtml="
         subprocess.run(_wrap_cmd(rt, [str(rt["selected_bin"]), "regedit", "/S", reg_path]),
-                       env=init_env, check=True, timeout=20)
+                       env=init_env, check=True, timeout=90 if initial else 20)
         # wineboot can leave old system parameters cached until wineserver
         # exits. Only wait on this prefix after an import, never stop a
         # running application to force a refresh.
@@ -566,14 +566,18 @@ def init_prefix(rt: Dict[str, object], force: bool = False) -> int:
     env = _build_env(rt)
     wine_bin = str(rt["selected_bin"])
 
-    # Initialize or update prefix silently without blocking on Mono/Gecko prompts
+    # A cold prefix on an emulated CPU can take over a minute. Importing
+    # settings while wineboot is still creating the hives can lose the frame
+    # settings or leave a broken prefix marked ready.
     init_env = dict(env)
     prev_ovr = init_env.get("WINEDLLOVERRIDES", "")
     init_env["WINEDLLOVERRIDES"] = f"{prev_ovr};mscoree,mshtml=" if prev_ovr else "mscoree,mshtml="
     try:
-        subprocess.run(_wrap_cmd(rt, [wine_bin, "wineboot", "-u"]), env=init_env, check=False, timeout=45)
-    except subprocess.TimeoutExpired:
-        pass
+        subprocess.run(_wrap_cmd(rt, [wine_bin, "wineboot", "-u"]), env=init_env,
+                       check=True, timeout=180)
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"finn-win: could not initialize Wine prefix {prefix}: {exc}", file=sys.stderr)
+        return 1
 
     # Ensure modern visual style (aero.msstyles) is installed in the prefix
     theme_dst = os.path.join(prefix, "drive_c", "windows", "resources", "themes", "aero", "aero.msstyles")

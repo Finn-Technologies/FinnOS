@@ -99,6 +99,29 @@ class WineWindowSettingsTest(unittest.TestCase):
         self.assertTrue(self.stamp.is_file())
         self.assertFalse((self.prefix / ".finn-dpi-theme.reg").exists())
 
+    def test_failed_wineboot_stops_before_import_and_retries(self):
+        self.rt["ready"] = True
+        ready = self.prefix / ".finn-win11-ready"
+        failures = [subprocess.TimeoutExpired("wineboot", 180),
+                    subprocess.CalledProcessError(1, "wineboot")]
+        with mock.patch.object(self.runner, "_sync_wine_user_dirs"), \
+             mock.patch.object(subprocess, "run", side_effect=failures) as run, \
+             mock.patch("sys.stderr") as err:
+            for attempt in (1, 2):
+                self.assertEqual(self.runner.init_prefix(self.rt), 1)
+                self.assertEqual(run.call_count, attempt)
+                self.assertEqual(run.call_args.args[0][-2:], ["wineboot", "-u"])
+                self.assertTrue(run.call_args.kwargs["check"])
+                self.assertFalse(ready.exists())
+                self.assertFalse(self.stamp.exists())
+            self.assertIn(str(self.prefix), str(err.write.call_args_list))
+            run.side_effect = self.registry
+            with mock.patch.object(self.runner, "_read_finn_display_settings", return_value=(1, False)):
+                self.assertEqual(self.runner.init_prefix(self.rt), 0)
+            self.assertEqual(len(self.imports), 1)
+            self.assertTrue(ready.exists())
+            self.assertTrue(self.stamp.exists())
+
     def test_upgrade_preserves_prefix_and_resyncs_on_theme_change(self):
         self.stamp.write_text("dpi=96;light=1;decorated=0\n")
         with mock.patch.object(subprocess, "run", side_effect=self.registry):

@@ -67,6 +67,11 @@ successful import updates `.finn-dpi-theme`. If the matching `wineserver` is
 available, the runner waits briefly for cached settings to clear. Existing
 applications keep running and may need to exit before Wine picks up a change.
 
+On a cold start the runner allows three minutes for Wine to create the
+prefix and 90 seconds for the first registry import. If initialization
+fails it reports the error and leaves the new prefix unmarked so the
+next launch retries. Existing configured prefixes skip initialization.
+
 For standard captions, `python-fonttools` builds a private
 `drive_c/windows/Fonts/FinnWindowSymbols.ttf` from Wine's installed Marlett.
 Only minimize, maximize, restore and close change. The other symbols,
