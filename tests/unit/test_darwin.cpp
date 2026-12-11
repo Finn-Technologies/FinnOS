@@ -1602,6 +1602,90 @@ ObjcImp test_to_imp(Fn fn) {
     return out;
 }
 
+bool test_runtime_class_and_archive_support() {
+    using namespace finn::darwin;
+    init_foundation();
+    std::unordered_map<std::string, void*> syms;
+    register_objc_symbols(&syms);
+    auto get_method = from_void_ptr<ObjcImp* (*)(ObjcClass*, ObjcSel)>(syms.at("_class_getInstanceMethod"));
+    auto exchange = from_void_ptr<void (*)(ObjcImp*, ObjcImp*)>(syms.at("_method_exchangeImplementations"));
+    auto* base = finn_objc_allocateClassPair(finn_objc_getClass("NSObject"), "FinnMethods");
+    auto* child = finn_objc_allocateClassPair(base, "FinnMethodsChild");
+    finn_objc_registerClassPair(base);
+    finn_objc_registerClassPair(child);
+    auto a = finn_sel_registerName("first");
+    auto b = finn_sel_registerName("second");
+    CHECK(finn_class_addMethod(base, a, test_to_imp(+[](ObjcId, ObjcSel) { return 11; })));
+    CHECK(finn_class_addMethod(child, b, test_to_imp(+[](ObjcId, ObjcSel) { return 22; })));
+    auto* first = get_method(child, a);
+    auto* second = get_method(child, b);
+    CHECK(first && second && first == get_method(base, a) && !get_method(base, b));
+    CHECK(objc_send_name<ObjcClass*>(reinterpret_cast<ObjcId>(child), "class") == child);
+    ObjcId receiver = finn_objc_alloc_object(child);
+    exchange(first, second);
+    CHECK(objc_send<int>(receiver, a) == 22 && objc_send<int>(receiver, b) == 11);
+    exchange(second, nullptr);
+    exchange(first, second);
+    CHECK(objc_send<int>(receiver, a) == 11);
+    finn_objc_release(receiver);
+
+    // NSKeyedArchiver requiringSecureCoding archives of NSString, NSNumber
+    // and NSData. A scalar integer must never be treated as a UID.
+    auto* pool = finn_objc_autoreleasePoolPush();
+    ObjcId decoder = reinterpret_cast<ObjcId>(finn_objc_getClass("NSKeyedUnarchiver"));
+    CHECK(decoder);
+    ObjcId error = nullptr;
+    auto decode = [&](const char* name, const std::string& archive) {
+        auto bytes = decode_base64(archive);
+        auto data = nsdata_from_bytes(bytes.data(), bytes.size());
+        error = nullptr;
+        auto result = objc_send_name<ObjcId>(decoder, "unarchivedObjectOfClass:fromData:error:",
+                                             finn_objc_getClass(name), data, &error);
+        finn_objc_release(data);
+        return result;
+    };
+    const std::string text =
+        "YnBsaXN0MDDUAQIDBAUGBwpYJHZlcnNpb25ZJGFyY2hpdmVyVCR0b3BYJG9iamVjdHMSAAGGoF8QD05TS2V5"
+        "ZWRBcmNoaXZlctEICVRyb290gAGiCwxVJG51bGxvEBIARgBpAG4AbgBPAFMAIAEwAHMAdABhAG4AYgB1AGwA"
+        "INg93dMIERokKTI3SUxRU1ZcAAAAAAAAAQEAAAAAAAAADQAAAAAAAAAAAAAAAAAAAIM=";
+    const std::string number =
+        "YnBsaXN0MDDUAQIDBAUGBwpYJHZlcnNpb25ZJGFyY2hpdmVyVCR0b3BYJG9iamVjdHMSAAGGoF8QD05TS2V5"
+        "ZWRBcmNoaXZlctEICVRyb290gAGiCwxVJG51bGwQKggRGiQpMjdJTFFTVlwAAAAAAAABAQAAAAAAAAANAAAA"
+        "AAAAAAAAAAAAAAAAXg==";
+    const std::string blob =
+        "YnBsaXN0MDDUAQIDBAUGBwpYJHZlcnNpb25ZJGFyY2hpdmVyVCR0b3BYJG9iamVjdHMSAAGGoF8QD05TS2V5"
+        "ZWRBcmNoaXZlctEICVRyb290gAGiCwxVJG51bGxDAGH/CBEaJCkyN0lMUVNWXAAAAAAAAAEBAAAAAAAAAA0A"
+        "AAAAAAAAAAAAAAAAAABg";
+    CHECK(nsstring_to_utf8(decode("NSString", text)) == "FinnOS İstanbul 🗓" && !error);
+    CHECK(objc_send_name<int>(decode("NSNumber", number), "intValue") == 42 && !error);
+    auto data = decode("NSData", blob);
+    CHECK(data && !error && objc_send_name<std::size_t>(data, "length") == 3);
+    CHECK(std::memcmp(objc_send_name<const void*>(data, "bytes"), "\0a\xff", 3) == 0);
+    CHECK(!decode("NSNumber", text) && error);
+    CHECK(!decode("NSString", "YmFk") && error);
+    auto* secure = finn_objc_allocateClassPair(finn_objc_getClass("NSObject"), "FinnCoded");
+    finn_objc_registerClassPair(secure);
+    CHECK(finn_class_addClassMethod(secure, finn_sel_registerName("supportsSecureCoding"),
+                                    test_to_imp(+[](ObjcId, ObjcSel) -> signed char { return 1; })));
+    CHECK(finn_class_addMethod(secure, finn_sel_registerName("initWithCoder:"),
+        test_to_imp(+[](ObjcId self, ObjcSel, ObjcId coder) -> ObjcId {
+            auto key = finn_objc_autorelease(nsstring_from_utf8("value"));
+            return objc_send_name<std::intptr_t>(coder, "decodeIntegerForKey:", key) == 42 ? self : nullptr;
+        })));
+    CHECK(decode("FinnCoded",
+        "YnBsaXN0MDDUAQIDBAUGExZZJGFyY2hpdmVyWCRvYmplY3RzVCR0b3BYJHZlcnNpb25fEA9OU0tleWVkQXJj"
+        "aGl2ZXKjBwgNVSRudWxs0gkKCwxWJGNsYXNzVXZhbHVlgAIQKtIODxARWCRjbGFzc2VzWiRjbGFzc25hbWWi"
+        "ERJZRmlubkNvZGVkWE5TT2JqZWN00RQVVHJvb3SAARIAAYagCBEbJCkyREhOU1pgYmRpcn2AipOWm50AAAAA"
+        "AAABAQAAAAAAAAAXAAAAAAAAAAAAAAAAAAAAog==") && !error);
+    CHECK(!decode("FinnCoded",
+        "YnBsaXN0MDDUAQIDBAUGExZZJGFyY2hpdmVyWCRvYmplY3RzVCR0b3BYJHZlcnNpb25fEA9OU0tleWVkQXJj"
+        "aGl2ZXKjBwgNVSRudWxs0gkKCwxWJGNsYXNzVXZhbHVlgAIQKtIODxARWCRjbGFzc2VzWiRjbGFzc25hbWWi"
+        "ERJZRmlubkNvZGVkWE5TT2JqZWN00RQVVHJvb3QQARIAAYagCBEbJCkyREhOU1pgYmRpcn2AipOWm50AAAAA"
+        "AAABAQAAAAAAAAAXAAAAAAAAAAAAAAAAAAAAog==") && error);
+    finn_objc_autoreleasePoolPop(pool);
+    return true;
+}
+
 bool test_custom_view_geometry() {
     using namespace finn::darwin;
     struct Point { double x, y; };
@@ -2583,6 +2667,8 @@ static bool test_compat_symbols() {
     CHECK(notif && *notif && nsstring_to_utf8(*notif) == "NSWindowDidResizeNotification");
     double* weight = reinterpret_cast<double*>(syms["_NSFontWeightBold"]);
     CHECK(weight && std::fabs(*weight - 0.4) < 1e-6);
+    double* light = reinterpret_cast<double*>(syms["_NSFontWeightLight"]);
+    CHECK(light && std::fabs(*light + 0.4) < 1e-6);
     double* no_metric = reinterpret_cast<double*>(syms["_NSViewNoIntrinsicMetric"]);
     CHECK(no_metric && *no_metric == -1.0);
     Rect* zero = reinterpret_cast<Rect*>(syms["_NSZeroRect"]);
@@ -2748,6 +2834,14 @@ bool test_carbon_compat() {
     using namespace finn::darwin;
     std::unordered_map<std::string, void*> syms;
     register_carbon_symbols(&syms);
+    auto uti = from_void_ptr<ObjcId (*)(ObjcId, ObjcId, ObjcId)>(
+        syms.at("_UTTypeCreatePreferredIdentifierForTag"));
+    auto ext = *static_cast<ObjcId*>(syms.at("_kUTTagClassFilenameExtension"));
+    auto data_type = *static_cast<ObjcId*>(syms.at("_kUTTypeData"));
+    CHECK(nsstring_to_utf8(uti(ext, nsstring_from_utf8("ICS"), data_type)) == "com.apple.ical.ics");
+    CHECK(nsstring_to_utf8(uti(ext, nsstring_from_utf8("png"), nullptr)) == "public.png");
+    CHECK(!uti(ext, nsstring_from_utf8("unknown"), data_type));
+    CHECK(!uti(nullptr, nsstring_from_utf8("txt"), nullptr));
     static const char* kNames[] = {
         "_RegisterEventHotKey", "_UnregisterEventHotKey",
         "_GetEventDispatcherTarget", "_GetEventClass", "_GetEventParameter",
@@ -3366,6 +3460,7 @@ int main() {
     ok &= test_live_http_download_install_and_exec();
     ok &= test_libsystem_expanded_symbols();
     ok &= test_objc_foundation_cg_swift_and_appkit();
+    ok &= test_runtime_class_and_archive_support();
     ok &= test_custom_view_geometry();
     ok &= test_ns_attributed_string();
     ok &= test_ns_date_formatter_and_calendar();

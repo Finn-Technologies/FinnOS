@@ -49,6 +49,8 @@ and the changes to it are worth reading.
   mathematical symbols and emoji.
 - Cocoa apps can encode and decode Base64 strings and binary data with
   `NSData`.
+- Older macOS apps can read simple keyed preferences, look up common
+  filename extensions and exchange Objective-C method implementations.
 - The macOS runtime can load an initial storyboard window and connect its
   controllers, tabs, resizable split panes and plain text editors. Edited
   text reaches the guest app's delegate.

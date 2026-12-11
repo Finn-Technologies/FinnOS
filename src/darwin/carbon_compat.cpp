@@ -10,6 +10,7 @@
 #include <pthread.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
@@ -609,7 +610,32 @@ struct ConstantSpec {
     const char* value;
 };
 
+ObjcId preferred_type_for_tag(ObjcId tag_class, ObjcId tag, ObjcId parent) {
+    if (nsstring_to_utf8(tag_class) != "public.filename-extension") return nullptr;
+    auto ext = nsstring_to_utf8(tag);
+    std::transform(ext.begin(), ext.end(), ext.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    static const std::unordered_map<std::string, std::string> types{
+        {"ics", "com.apple.ical.ics"}, {"pdf", "com.adobe.pdf"}, {"txt", "public.plain-text"},
+        {"png", "public.png"}, {"jpg", "public.jpeg"}, {"jpeg", "public.jpeg"},
+        {"gif", "com.compuserve.gif"}, {"rtf", "public.rtf"}, {"html", "public.html"},
+        {"json", "public.json"}, {"zip", "public.zip-archive"}, {"heic", "public.heic"},
+        {"csv", "public.comma-separated-values-text"}, {"xml", "public.xml"}};
+    const auto found = types.find(ext);
+    if (found == types.end()) return nullptr;
+    if (parent) {
+        auto type = nsstring_to_utf8(parent);
+        if (type != "public.data" && type != "public.item" && type != found->second) return nullptr;
+    }
+    return nsstring_from_utf8(found->second);
+}
+
 void register_named_constants(std::unordered_map<std::string, void*>* table) {
+    static ObjcId filename_extension = nsstring_from_utf8("public.filename-extension");
+    static ObjcId data_type = nsstring_from_utf8("public.data");
+    (*table)["_kUTTagClassFilenameExtension"] = &filename_extension;
+    (*table)["_kUTTypeData"] = &data_type;
+    (*table)["_UTTypeCreatePreferredIdentifierForTag"] = to_ptr(&preferred_type_for_tag);
     static const ConstantSpec kConstants[] = {
         {"_NSApplicationWillTerminateNotification", "NSApplicationWillTerminateNotification"},
         {"_NSWorkspaceWillSleepNotification", "NSWorkspaceWillSleepNotification"},

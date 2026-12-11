@@ -89,6 +89,15 @@ these framework surfaces are real:
   dictionary receives the first named object and trailing variadic objects
   using the guest calling convention. Unhiding the app preserves individually
   hidden windows.
+- **Older Cocoa applications** can look up and exchange Objective-C method
+  implementations and use the light font weight. The filename extension
+  lookup covers 14 common extensions including calendar files. The keyed
+  unarchiver accepts Foundation strings, numbers and data plus an explicitly
+  requested secure class with integer or Boolean fields. It rejects nested
+  custom objects, invalid references and mismatched classes with an error.
+  The binary plist reader limits the expanded graph to one million values
+  and 64 MiB of data and string storage charged at up to three bytes per
+  UTF-16 unit.
 - **Core Swift ABI**: `HeapObject` allocation, ARC retain/release (including
   `_n`, unknown-object and bridged forms), exclusivity markers, `swift_once`,
   slow allocation and ObjC class interop. The Foundation bridge reads

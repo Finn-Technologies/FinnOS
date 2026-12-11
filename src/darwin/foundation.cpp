@@ -511,6 +511,7 @@ ObjcId nsobject_alloc(ObjcId self, ObjcSel) {
     return finn_objc_alloc_object(reinterpret_cast<ObjcClass*>(self));
 }
 ObjcId nsobject_init(ObjcId self, ObjcSel) { return self; }
+ObjcId nsobject_class_object(ObjcId self, ObjcSel) { return self; }
 ObjcId nsobject_new(ObjcId self, ObjcSel) {
     ObjcId obj = objc_send_name<ObjcId>(self, "alloc");
     return objc_send_name<ObjcId>(obj, "init");
@@ -3902,6 +3903,98 @@ ObjcId plist_to_objc(const PlistValue& v) {
     }
 }
 
+// NSKeyedUnarchiver exposes only the fields of the explicitly allowed root.
+// Nested classes in an archive never select an initializer.
+struct ScalarDecoder {
+    ObjcObject base;
+    const PlistValue* fields;
+    bool invalid;
+};
+
+const PlistValue* keyed_field(ObjcId self, ObjcId key) {
+    const auto* fields = reinterpret_cast<ScalarDecoder*>(self)->fields;
+    return fields && key ? fields->get(nsstring_to_utf8(key)) : nullptr;
+}
+signed char keyed_contains(ObjcId self, ObjcSel, ObjcId key) {
+    return keyed_field(self, key) != nullptr;
+}
+std::int64_t keyed_integer(ObjcId self, ObjcSel, ObjcId key) {
+    const auto* value = keyed_field(self, key);
+    if (!value) return 0;
+    if (value->kind == PlistValue::Kind::Int) return value->int_val;
+    if (value->kind == PlistValue::Kind::Bool) return value->bool_val;
+    reinterpret_cast<ScalarDecoder*>(self)->invalid = true;
+    return 0;
+}
+signed char keyed_bool(ObjcId self, ObjcSel sel, ObjcId key) {
+    return keyed_integer(self, sel, key) != 0;
+}
+signed char keyed_enabled(ObjcId, ObjcSel) { return 1; }
+
+ObjcId keyed_unarchive(ObjcId decoder_class, ObjcSel, ObjcClass* allowed, ObjcId data,
+                       ObjcId* error) {
+    using Kind = PlistValue::Kind;
+    auto fail = [&](std::string_view message) -> ObjcId {
+        if (error) *error = finn_objc_autorelease(nserror_create("NSCocoaErrorDomain", 4864, message));
+        return nullptr;
+    };
+    if (!allowed || !finn_objc_isKindOfClass(data, g_cls_nsdata))
+        return fail("A class and archive data are required.");
+    const auto length = nsdata_length(data, nullptr);
+    if (!length || length > 16 * 1024 * 1024) return fail("Invalid keyed archive size.");
+    auto archive = parse_plist_bytes({static_cast<const char*>(nsdata_bytes(data, nullptr)), length});
+    if (!archive || archive->get_string("$archiver") != "NSKeyedArchiver")
+        return fail("The data is not a supported keyed archive.");
+    auto* objects = archive->get("$objects");
+    auto* top = archive->get("$top");
+    auto resolve = [&](const PlistValue* ref) -> const PlistValue* {
+        if (!objects || objects->kind != Kind::Array || !ref) return nullptr;
+        if (ref->kind == Kind::Dict) {
+            ref = ref->get("CF$UID");
+            if (!ref || ref->kind != Kind::Int) return nullptr;
+        } else if (ref->kind != Kind::Uid) return nullptr;
+        if (ref->int_val <= 0 || static_cast<std::uint64_t>(ref->int_val) >= objects->array_val.size())
+            return nullptr;
+        return &objects->array_val[static_cast<std::size_t>(ref->int_val)];
+    };
+    auto* root = top ? resolve(top->get("root")) : nullptr;
+    if (!root) return fail("Invalid keyed archive root.");
+    ObjcId result = nullptr;
+    if (root->kind == Kind::String && allowed == g_cls_nsstring) {
+        result = make_nsstring(root->string_val);
+    } else if (root->kind == Kind::Data && allowed == g_cls_nsdata) {
+        result = nsdata_from_bytes(root->data_val.data(), root->data_val.size());
+    } else if (allowed == g_cls_nsnumber &&
+               (root->kind == Kind::Int || root->kind == Kind::Bool || root->kind == Kind::Real)) {
+        result = plist_to_objc(*root);
+    } else if (auto* record = resolve(root->get("$class"))) {
+        auto* cls = finn_objc_getClass(record->get_string("$classname").c_str());
+        if (!cls || (cls != allowed && cls->mach_class_ptr != allowed))
+            return fail("The archived class does not match the requested class.");
+        auto class_id = reinterpret_cast<ObjcId>(cls);
+        if (!finn_objc_respondsToSelector(class_id, finn_sel_registerName("supportsSecureCoding")) ||
+            !objc_send_name<signed char>(class_id, "supportsSecureCoding") ||
+            !finn_class_instances_respond_to_selector(cls, finn_sel_registerName("initWithCoder:")))
+            return fail("The requested class requires a secure initializer.");
+        for (const auto& [key, value] : root->dict_val) {
+            if (key != "$class" && value.kind != Kind::Int && value.kind != Kind::Bool)
+                return fail("Only integer and Boolean fields are supported for custom classes.");
+        }
+        ObjcId context = finn_objc_alloc_object(reinterpret_cast<ObjcClass*>(decoder_class));
+        auto* decoder = reinterpret_cast<ScalarDecoder*>(context);
+        decoder->fields = root;
+        result = objc_send_name<ObjcId>(finn_objc_alloc_object(cls), "initWithCoder:", context);
+        decoder->fields = nullptr;
+        if (decoder->invalid || !finn_objc_isKindOfClass(result, cls)) {
+            finn_objc_release(result);
+            result = nullptr;
+        }
+        finn_objc_release(context);
+    }
+    if (!result) return fail("Unsupported or mismatched keyed archive value.");
+    return finn_objc_autorelease(result);
+}
+
 ObjcId nsbundle_mainBundle(ObjcId, ObjcSel) {
     if (!g_main_bundle_obj) {
         auto* b = reinterpret_cast<NSBundleObj*>(
@@ -4958,7 +5051,7 @@ void init_foundation(const std::string& bundle_path) {
     g_cls_nsobject = finn_objc_allocateClassPair(nullptr, "NSObject");
     finn_class_addClassMethod(g_cls_nsobject, finn_sel_registerName("alloc"), to_imp(&nsobject_alloc));
     finn_class_addClassMethod(g_cls_nsobject, finn_sel_registerName("new"), to_imp(&nsobject_new));
-    finn_class_addClassMethod(g_cls_nsobject, finn_sel_registerName("class"), to_imp(&nsobject_class));
+    finn_class_addClassMethod(g_cls_nsobject, finn_sel_registerName("class"), to_imp(&nsobject_class_object));
     finn_class_addMethod(g_cls_nsobject, finn_sel_registerName("init"), to_imp(&nsobject_init));
     finn_class_addMethod(g_cls_nsobject, finn_sel_registerName("retain"), to_imp(&nsobject_retain));
     finn_class_addMethod(g_cls_nsobject, finn_sel_registerName("release"), to_imp(&nsobject_release));
@@ -5209,6 +5302,18 @@ void init_foundation(const std::string& bundle_path) {
     finn_class_addMethod(g_cls_nserror, finn_sel_registerName("localizedDescription"), to_imp(&nserror_localizedDescription));
     finn_class_addMethod(g_cls_nserror, finn_sel_registerName("description"), to_imp(&nserror_localizedDescription));
     finn_objc_registerClassPair(g_cls_nserror);
+
+    auto* decoder = finn_objc_allocateClassPair(g_cls_nsobject, "NSKeyedUnarchiver", sizeof(ScalarDecoder));
+    finn_class_addClassMethod(decoder, finn_sel_registerName("unarchivedObjectOfClass:fromData:error:"),
+                              to_imp(&keyed_unarchive));
+    finn_class_addMethod(decoder, finn_sel_registerName("allowsKeyedCoding"), to_imp(&keyed_enabled));
+    finn_class_addMethod(decoder, finn_sel_registerName("requiresSecureCoding"), to_imp(&keyed_enabled));
+    finn_class_addMethod(decoder, finn_sel_registerName("containsValueForKey:"), to_imp(&keyed_contains));
+    for (const char* name : {"decodeIntegerForKey:", "decodeIntForKey:", "decodeInt32ForKey:",
+                             "decodeInt64ForKey:"})
+        finn_class_addMethod(decoder, finn_sel_registerName(name), to_imp(&keyed_integer));
+    finn_class_addMethod(decoder, finn_sel_registerName("decodeBoolForKey:"), to_imp(&keyed_bool));
+    finn_objc_registerClassPair(decoder);
 
     // NSDate
     g_cls_nsdate = finn_objc_allocateClassPair(g_cls_nsobject, "NSDate", sizeof(NSDateObj));

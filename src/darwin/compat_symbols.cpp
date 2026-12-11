@@ -344,6 +344,7 @@ const NamedConstant kStringConstants[] = {
 
 ObjcId g_string_constants[std::size(kStringConstants)]{};
 double g_font_weight_bold = 0.4;
+double g_font_weight_light = -0.4f;
 double g_font_weight_medium = 0.23;
 double g_font_weight_regular = 0.0;
 double g_font_weight_semibold = 0.3;
@@ -603,6 +604,7 @@ void init_compat_symbols() {
         g_symbols[kStringConstants[i].symbol] = &g_string_constants[i];
     }
     g_symbols["_NSFontWeightBold"] = &g_font_weight_bold;
+    g_symbols["_NSFontWeightLight"] = &g_font_weight_light;
     g_symbols["_NSFontWeightMedium"] = &g_font_weight_medium;
     g_symbols["_NSFontWeightRegular"] = &g_font_weight_regular;
     g_symbols["_NSFontWeightSemibold"] = &g_font_weight_semibold;

@@ -22,6 +22,7 @@ struct PlistValue {
         Real,
         String,
         Data,
+        Uid,
         Array,
         Dict,
     };

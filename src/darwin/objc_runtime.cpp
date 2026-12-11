@@ -45,6 +45,8 @@ struct ObjcHeapHeader {
 
 struct RuntimeState {
     std::mutex mu;
+    std::mutex methods_mu;
+    std::unordered_set<ObjcImp*> method_handles;
     bool initialized = false;
     std::unordered_map<std::string, const char*> selectors;
     std::unordered_map<std::string, ObjcClass*> classes;
@@ -868,6 +870,30 @@ ObjcClass* shim_class_getSuperclass(ObjcClass* cls) {
     return cls ? cls->superclass : nullptr;
 }
 
+ObjcImp* shim_class_getInstanceMethod(ObjcClass* cls, ObjcSel selector) {
+    if (!cls || !selector) return nullptr;
+    auto& state = rt();
+    cls = resolve_class_ptr(cls);
+    auto sel = finn_sel_registerName(selector);
+    std::lock_guard<std::mutex> lock(state.methods_mu);
+    for (; cls; cls = cls->superclass) {
+        auto it = cls->methods.find(sel);
+        if (it == cls->methods.end()) continue;
+        // Class records live for the process. An unordered_map rehash
+        // preserves references to entries, including inherited methods.
+        auto* handle = &it->second;
+        state.method_handles.insert(handle);
+        return handle;
+    }
+    return nullptr;
+}
+
+void shim_method_exchangeImplementations(ObjcImp* a, ObjcImp* b) {
+    auto& state = rt();
+    std::lock_guard<std::mutex> lock(state.methods_mu);
+    if (state.method_handles.contains(a) && state.method_handles.contains(b)) std::swap(*a, *b);
+}
+
 ObjcId shim_unimplemented_sel(ObjcId self, ObjcSel sel) {
     // self may be a bogus pointer (corrupted guest capture): only read
     // isa when the allocation is provably ours (or a Mach-O class).
@@ -1057,6 +1083,7 @@ ObjcImp finn_objc_lookup_imp(ObjcId self, ObjcSel sel) {
     }
     if (!cls) return nullptr;
     // Fast pointer lookup first (selectors are interned), with strcmp fallback
+    std::lock_guard<std::mutex> lock(state.methods_mu);
     for (ObjcClass* cur = cls; cur != nullptr; cur = cur->superclass) {
         if (auto it = cur->methods.find(sel); it != cur->methods.end()) {
             if (std::getenv("FINN_DARWIN_VIEW_DEBUG") && sel &&
@@ -1086,6 +1113,7 @@ ObjcImp finn_objc_lookup_imp(ObjcId self, ObjcSel sel) {
 
 ObjcImp finn_objc_lookup_super_imp(ObjcSuper* super_info, ObjcSel sel) {
     if (!super_info || !super_info->receiver || !sel) return nullptr;
+    std::lock_guard<std::mutex> lock(rt().methods_mu);
     ObjcClass* cls = super_info->current_class ? super_info->current_class->superclass : nullptr;
     for (ObjcClass* cur = cls; cur != nullptr; cur = cur->superclass) {
         if (auto it = cur->methods.find(sel); it != cur->methods.end()) {
@@ -1190,6 +1218,7 @@ ObjcClass* finn_objc_getMetaClass(const char* name) {
 bool finn_class_addMethod(ObjcClass* cls, ObjcSel sel, ObjcImp imp, const char*) {
     if (!cls || !sel || !imp) return false;
     ObjcSel interned = finn_sel_registerName(sel);
+    std::lock_guard<std::mutex> lock(rt().methods_mu);
     cls->methods[interned] = imp;
     return true;
 }
@@ -1231,17 +1260,12 @@ bool finn_objc_respondsToSelector(ObjcId obj, ObjcSel sel) {
                       reinterpret_cast<ObjcClass*>(obj)) != state.owned_classes.end();
         if (!live && !mach_class && !owned_class) return false;
     }
-    for (ObjcClass* cur = obj->isa; cur != nullptr; cur = cur->superclass) {
-        if (cur->methods.find(sel) != cur->methods.end()) return true;
-        for (const auto& [k, imp] : cur->methods) {
-            if (std::strcmp(k, sel) == 0) return true;
-        }
-    }
-    return false;
+    return finn_class_instances_respond_to_selector(obj->isa, sel);
 }
 
 bool finn_class_instances_respond_to_selector(ObjcClass* cls, ObjcSel sel) {
     if (!cls || !sel) return false;
+    std::lock_guard<std::mutex> lock(rt().methods_mu);
     for (ObjcClass* cur = cls; cur != nullptr; cur = cur->superclass) {
         if (cur->methods.find(sel) != cur->methods.end()) return true;
         for (const auto& [k, imp] : cur->methods) {
@@ -1604,6 +1628,8 @@ void register_objc_symbols(std::unordered_map<std::string, void*>* table) {
     add("_objc_allocateClassPair", &finn_objc_allocateClassPair);
     add("_objc_registerClassPair", &finn_objc_registerClassPair);
     add("_class_addMethod", &finn_class_addMethod);
+    add("_class_getInstanceMethod", &shim_class_getInstanceMethod);
+    add("_method_exchangeImplementations", &shim_method_exchangeImplementations);
     add("_class_getName", &shim_class_getName);
     add("_class_getSuperclass", &shim_class_getSuperclass);
     add("_object_getClass", &finn_object_getClass);

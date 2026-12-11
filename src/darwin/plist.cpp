@@ -272,11 +272,12 @@ private:
     }
 
     std::optional<PlistValue> read_object(std::uint64_t obj_idx, int depth,
-                                          std::string* error) const {
-        if (depth > 64 || obj_idx >= num_objects_) {
+                                          std::string* error) {
+        if (depth > 64 || obj_idx >= num_objects_ || !remaining_nodes_) {
             if (error) *error = "bplist00 object index/depth invalid";
             return std::nullopt;
         }
+        --remaining_nodes_;
         const std::uint64_t obj_off =
             read_be_uint(data_, offset_table_off_ + obj_idx * offset_size_, offset_size_);
         if (obj_off >= offset_table_off_) {
@@ -290,6 +291,14 @@ private:
         const std::uint8_t lo = marker & 0x0fu;
 
         PlistValue val;
+        if (hi == 0x80u) {
+            // A keyed archive reference is distinct from a scalar value.
+            const auto bytes = static_cast<std::size_t>(lo) + 1;
+            if (bytes > 8 || bytes > offset_table_off_ - cursor) return std::nullopt;
+            val.kind = PlistValue::Kind::Uid;
+            val.int_val = static_cast<std::int64_t>(read_be_uint(data_, cursor, bytes));
+            return val;
+        }
         if (hi == 0x00u) {
             if (lo == 0x08u) {
                 val.kind = PlistValue::Kind::Bool;
@@ -344,6 +353,8 @@ private:
             if (!read_length(lo, &cursor, &len) || len > offset_table_off_ - cursor) {
                 return std::nullopt;
             }
+            if (len > remaining_bytes_) return std::nullopt;
+            remaining_bytes_ -= len;
             val.kind = PlistValue::Kind::Data;
             val.data_val.assign(
                 reinterpret_cast<const std::uint8_t*>(data_.data() + cursor),
@@ -356,6 +367,8 @@ private:
             if (!read_length(lo, &cursor, &len) || len > offset_table_off_ - cursor) {
                 return std::nullopt;
             }
+            if (len > remaining_bytes_) return std::nullopt;
+            remaining_bytes_ -= len;
             val.kind = PlistValue::Kind::String;
             val.string_val.assign(data_.data() + cursor, static_cast<std::size_t>(len));
             return val;
@@ -364,14 +377,24 @@ private:
             // UTF-16BE string -> UTF-8
             std::uint64_t chars = 0;
             if (!read_length(lo, &cursor, &chars) ||
-                chars * 2 > offset_table_off_ - cursor) {
+                chars > (offset_table_off_ - cursor) / 2 || chars > remaining_bytes_ / 3) {
                 return std::nullopt;
             }
+            remaining_bytes_ -= 3 * chars;
             val.kind = PlistValue::Kind::String;
             for (std::uint64_t i = 0; i < chars; ++i) {
                 const std::uint16_t u =
                     static_cast<std::uint16_t>(read_be_uint(data_, cursor + i * 2, 2));
-                if (u < 0x80u) {
+                if (u >= 0xd800u && u < 0xe000u) {
+                    if (u >= 0xdc00u || ++i >= chars) return std::nullopt;
+                    const auto low = read_be_uint(data_, cursor + i * 2, 2);
+                    if (low < 0xdc00u || low >= 0xe000u) return std::nullopt;
+                    const auto scalar = 0x10000u + ((u - 0xd800u) << 10) + low - 0xdc00u;
+                    val.string_val.push_back(static_cast<char>(0xf0u | (scalar >> 18)));
+                    val.string_val.push_back(static_cast<char>(0x80u | ((scalar >> 12) & 0x3fu)));
+                    val.string_val.push_back(static_cast<char>(0x80u | ((scalar >> 6) & 0x3fu)));
+                    val.string_val.push_back(static_cast<char>(0x80u | (scalar & 0x3fu)));
+                } else if (u < 0x80u) {
                     val.string_val.push_back(static_cast<char>(u));
                 } else if (u < 0x800u) {
                     val.string_val.push_back(static_cast<char>(0xc0u | (u >> 6)));
@@ -388,11 +411,11 @@ private:
             // Array or Set
             std::uint64_t count = 0;
             if (!read_length(lo, &cursor, &count) ||
-                count * ref_size_ > offset_table_off_ - cursor) {
+                count > remaining_nodes_ || count > (offset_table_off_ - cursor) / ref_size_) {
                 return std::nullopt;
             }
             val.kind = PlistValue::Kind::Array;
-            val.array_val.reserve(static_cast<std::size_t>(count));
+            val.array_val.reserve(static_cast<std::size_t>(count > 1024 ? 1024 : count));
             for (std::uint64_t i = 0; i < count; ++i) {
                 const std::uint64_t ref = read_be_uint(data_, cursor + i * ref_size_, ref_size_);
                 auto elem = read_object(ref, depth + 1, error);
@@ -405,7 +428,7 @@ private:
             // Dictionary
             std::uint64_t count = 0;
             if (!read_length(lo, &cursor, &count) ||
-                count * 2 * ref_size_ > offset_table_off_ - cursor) {
+                count > remaining_nodes_ / 2 || count > (offset_table_off_ - cursor) / (2 * ref_size_)) {
                 return std::nullopt;
             }
             val.kind = PlistValue::Kind::Dict;
@@ -433,6 +456,10 @@ private:
     std::uint64_t num_objects_ = 0;
     std::uint64_t top_object_ = 0;
     std::uint64_t offset_table_off_ = 0;
+    // Repeated object references expand into independent values here.
+    std::uint64_t remaining_nodes_ = 1'000'000;
+    // Multiple references can expand a small object table into a large tree.
+    std::uint64_t remaining_bytes_ = 64 * 1024 * 1024;
 };
 
 }  // namespace
