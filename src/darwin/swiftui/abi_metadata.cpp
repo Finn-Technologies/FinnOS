@@ -1,4 +1,5 @@
 #include "abi_metadata.hpp"
+#include "darwin/swift_values.hpp"
 
 #include <cstddef>
 #include <cstdio>
@@ -664,6 +665,12 @@ void register_abi_metadata(SymbolTable* table) {
         if (!spec.is_protocol) {
             SwiftMetadataBox* box = make_metadata(desc, spec.field0, spec.field1);
             if (box) {
+                // A type's N symbol is the metadata address point. The
+                // compiler reads its witnesses one word before that address.
+                if (const auto* witnesses = swift_builtin_witnesses(spec.symbol)) {
+                    box->vwt = witnesses;
+                    (*table)[spec.symbol] = &box->meta;
+                }
                 register_metadata(spec.mangled_name, spec.demangled, &box->meta);
                 register_metadata(spec.symbol, spec.demangled, &box->meta);
                 {

@@ -17,6 +17,7 @@ add_executable(finn-darwin
     foundation.cpp
     coregraphics.cpp
     swift_runtime.cpp
+    swift_values.cpp
     compat_symbols.cpp
     main_nib.cpp
     asset_catalog.cpp

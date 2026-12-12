@@ -18,6 +18,7 @@
 #include "darwin/objc_runtime.hpp"
 #include "darwin/plist.hpp"
 #include "darwin/swift_runtime.hpp"
+#include "darwin/swift_values.hpp"
 #include "darwin/carbon_compat.hpp"
 #include "darwin/swiftui/abi_metadata.hpp"
 #include "darwin/swiftui/state_and_combine.hpp"
@@ -1731,15 +1732,15 @@ bool test_objc_foundation_cg_swift_and_appkit() {
     // Swift runtime core ABI
     std::unordered_map<std::string, void*> sw_syms;
     register_swift_runtime_symbols(&sw_syms);
-    auto sw_alloc = from_void_ptr<void*(*)(void*, std::size_t, std::size_t)>(sw_syms["_swift_allocObject"]);
-    auto sw_retain = from_void_ptr<void*(*)(void*)>(sw_syms["_swift_retain"]);
-    auto sw_release = from_void_ptr<void(*)(void*)>(sw_syms["_swift_release"]);
-    auto sw_uniq = from_void_ptr<bool(*)(void*)>(sw_syms["_swift_isUniquelyReferenced_nonNull_native"]);
+    auto sw_alloc = from_void_ptr<SwiftHeapObject*(*)(void*, std::size_t, std::size_t)>(sw_syms["_swift_allocObject"]);
+    auto sw_retain = from_void_ptr<SwiftHeapObject*(*)(SwiftHeapObject*)>(sw_syms["_swift_retain"]);
+    auto sw_release = from_void_ptr<void(*)(SwiftHeapObject*)>(sw_syms["_swift_release"]);
+    auto sw_uniq = from_void_ptr<bool(*)(SwiftHeapObject*)>(sw_syms["_swift_isUniquelyReferenced_nonNull_native"]);
     auto sw_once = from_void_ptr<void(*)(std::intptr_t*, void(*)(void*), void*)>(sw_syms["_swift_once"]);
 
     const std::size_t base_live = swift_live_object_count();
     int dummy_meta = 0;
-    void* sobj = sw_alloc(&dummy_meta, 32, 7);
+    auto* sobj = sw_alloc(&dummy_meta, 32, 7);
     CHECK(sobj != nullptr);
     CHECK(swift_live_object_count() == base_live + 1);
     CHECK(sw_uniq(sobj));
@@ -2624,7 +2625,14 @@ bool test_live_swift_honest_diagnosis() {
                "print(ourl.appendingPathComponent(\"c\").absoluteString)\n"
                "print(ourl.appendingPathComponent(\"d\", isDirectory: true).absoluteString)\n"
                "print(ourl.deletingLastPathComponent().absoluteString)\n"
-               "print(ourl == ourl.appendingPathComponent(\"c\"))\n";
+               "print(ourl == ourl.appendingPathComponent(\"c\"))\n"
+               "@inline(never) func number(_ a: Any) -> Int { a as? Int ?? -1 }\n"
+               "@inline(never) func word(_ a: Any) -> String { a as? String ?? \"other\" }\n"
+               "@inline(never) func real(_ a: Any) -> Double { a as? Double ?? -1 }\n"
+               "print(number(42), number(true), number(\"12\"))\n"
+               "print(word(\"FinnOS, İstanbul • macOS\"), word(42))\n"
+               "print(real(1.2345678901234567), real(7), real(-0.0))\n"
+               "print(Float(1.23456789), 1e-05, 1e16)\n";
     }
     const std::string cmd2 = swiftc + "\"" + src2.string() + "\" -o \"" +
                              bin2.string() + "\" 2>/dev/null";
@@ -2653,17 +2661,22 @@ bool test_live_swift_honest_diagnosis() {
         std::ifstream read(output);
         std::vector<std::string> lines;
         for (std::string line; std::getline(read, line);) lines.push_back(line);
-        CHECK(lines.size() == 22);
+        CHECK(lines.size() == 26);
         CHECK(lines[0] == "a-1-b!" && lines[1] == "3.5 true 1.25 false");
         CHECK(lines[2] == "1234.5" && lines[3].size() == 36 && lines[3][14] == '4');
         CHECK(lines[4] == "T.N" && lines[5] == "false");
         CHECK(lines[6] == "2" && lines[7] == "1" && lines[8] == "4");
+        CHECK(lines[9] == "64092211200.0" && lines[10] == "-62135769600.0");
         CHECK(lines[11] == "true" && lines[12] == "false" && lines[13] == "42");
         CHECK(lines[14] == "true" && lines[15] == "false");
         CHECK(lines[16] == "https://example.com/a/b.txt?q=1" && lines[17] == "/a/b.txt");
         CHECK(lines[18] == "https://example.com/a/b.txt/c?q=1");
         CHECK(lines[19] == "https://example.com/a/b.txt/d/?q=1");
         CHECK(lines[20] == "https://example.com/a/?q=1" && lines[21] == "false");
+        CHECK(lines[22] == "42 -1 -1");
+        CHECK(lines[23] == "FinnOS, İstanbul • macOS other");
+        CHECK(lines[24] == "1.2345678901234567 -1.0 -0.0");
+        CHECK(lines[25] == "1.2345679 1e-05 1e+16");
     }
     return true;
 }
@@ -3635,6 +3648,7 @@ bool test_swiftui_symbols() {
     // The per-module self-tests exercise ASan-sensitive Swift block layouts
     // and are run in their standalone harnesses; here we verify integration.
     SymbolTable table;
+    finn::darwin::register_swift_runtime_symbols(&table);
     register_all_swiftui_symbols(&table);
 
     // Every symbol the SwiftHello Mach-O imports must now have a real binding.
@@ -3674,6 +3688,42 @@ bool test_swiftui_symbols() {
         CHECK(table[sym] != nullptr);
     }
     CHECK(swiftui_available());
+
+    // A failed conditional cast leaves a small destination untouched. A
+    // successful one writes the actual value size, even for a one-byte Bool.
+    using namespace finn::darwin;
+    const auto* any = static_cast<const std::uintptr_t*>(table.at("_$sypN")) + 1;
+    CHECK(any[0] == 0x303 && any[1] == 0x80000000);
+    auto cast = from_void_ptr<decltype(&swift_dynamic_cast)>(table.at("_swift_dynamicCast"));
+    SwiftAny storage{};
+    std::uint64_t number = 42;
+    CHECK(cast(&storage, &number, table.at("_$sSiN"), any, 0));
+    CHECK(storage.type == table.at("_$sSiN") && storage.buffer[0] == number);
+    std::uint64_t restored = 0;
+    CHECK(!cast(&restored, &storage, any, table.at("_$sSuN"), 0));
+    CHECK(restored == 0);
+    CHECK(cast(&restored, &storage, any, table.at("_$sSiN"), 6));
+    CHECK(restored == number);
+    unsigned char guard[] = {0xaa, 0, 0xbb};
+    storage = {{1, 0, 0}, table.at("_$sSbN")};
+    CHECK(!cast(guard + 1, &storage, any, table.at("_$sSiN"), 0));
+    CHECK(cast(guard + 1, &storage, any, table.at("_$sSbN"), 6));
+    CHECK(guard[0] == 0xaa && guard[1] == 1 && guard[2] == 0xbb);
+    const auto* boolean = swift_value_witnesses(storage.type);
+    CHECK(boolean && boolean->size == 1 && boolean->extra_inhabitants == 254);
+    boolean->store_tag(guard + 1, 1, 1, storage.type);
+    CHECK(guard[1] == 2 && boolean->get_tag(guard + 1, 1, storage.type) == 1);
+    CHECK(guard[2] == 0xbb);
+    CHECK(swift_decimal(1e6) == "1000000.0" && swift_decimal(-0.0) == "-0.0");
+    CHECK(swift_decimal(1.23456789f) == "1.2345679" && swift_decimal(1e-5) == "1e-05");
+    std::string text;
+    CHECK(swift_string_bytes(0xb0c4, 0xa200000000000000ull, &text) && text == "İ");
+    const std::string literal = "FinnOS, İstanbul • macOS";
+    const auto biased = reinterpret_cast<std::uintptr_t>(literal.data()) - 32;
+    CHECK(swift_string_bytes(0x1000000000000000ull | literal.size(),
+                             0x8000000000000000ull | biased, &text));
+    CHECK(text == literal);
+    CHECK(!swift_string_bytes(0x1000000000000010ull, 0, &text));
 
     // The demangler resolves real type names and rejects unknown grammar.
     CHECK(demangle_swift_type("$s7SwiftUI4TextV") == "SwiftUI.Text");
@@ -4170,14 +4220,14 @@ bool test_swift_runtime_batch() {
     auto sym = [&](const char* n) { return table.at(n); };
 
     // allocBox: one pointer payload at +16, released via swift_release.
-    using AllocBoxFn = void* (*)(void*);
-    using AllocObjFn = void* (*)(void*, std::size_t, std::size_t);
-    using ReleaseFn = void (*)(void*);
+    using AllocBoxFn = SwiftHeapObject* (*)(void*);
+    using AllocObjFn = SwiftHeapObject* (*)(void*, std::size_t, std::size_t);
+    using ReleaseFn = void (*)(SwiftHeapObject*);
     auto* alloc_box = from_void_ptr<AllocBoxFn>(sym("_swift_allocBox"));
     auto* alloc_obj = from_void_ptr<AllocObjFn>(sym("_swift_allocObject"));
     auto* release = from_void_ptr<ReleaseFn>(sym("_swift_release"));
     const std::size_t live0 = swift_live_object_count();
-    void* box = alloc_box(reinterpret_cast<void*>(std::uintptr_t{0x1234}));
+    auto* box = alloc_box(reinterpret_cast<void*>(std::uintptr_t{0x1234}));
     CHECK(box != nullptr);
     CHECK(reinterpret_cast<void**>(box)[2] ==
           reinterpret_cast<void*>(std::uintptr_t{0x1234}));
@@ -4204,10 +4254,10 @@ bool test_swift_runtime_batch() {
         reinterpret_cast<std::int8_t*>(&meta_b) -
         reinterpret_cast<std::int8_t*>(&desc_a.parent_rel));
     FakeMeta meta_other{};
-    void* obj = alloc_obj(&meta_a, 32, 7);
+    auto* obj = alloc_obj(&meta_a, 32, 7);
     CHECK(obj != nullptr);
     using DynCastFn = void* (*)(void*, void*);
-    auto* dyn_cast = from_void_ptr<DynCastFn>(sym("_swift_dynamicCast"));
+    auto* dyn_cast = from_void_ptr<DynCastFn>(sym("_swift_dynamicCastClass"));
     CHECK(dyn_cast(obj, &meta_a) == obj);
     CHECK(dyn_cast(obj, &meta_b) == obj);
     CHECK(dyn_cast(obj, &meta_other) == nullptr);
@@ -4226,8 +4276,8 @@ bool test_swift_runtime_batch() {
     ::free(generic);
 
     // setDeallocating makes the next release free regardless of count.
-    using SetDeallocFn = void (*)(void*);
-    void* obj2 = alloc_obj(&meta_a, 32, 7);
+    using SetDeallocFn = void (*)(SwiftHeapObject*);
+    auto* obj2 = alloc_obj(&meta_a, 32, 7);
     CHECK(obj2 != nullptr);
     const std::size_t live1 = swift_live_object_count();
     from_void_ptr<SetDeallocFn>(sym("_swift_setDeallocating"))(obj2);

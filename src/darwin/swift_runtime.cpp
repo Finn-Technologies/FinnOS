@@ -1,4 +1,5 @@
 #include "darwin/swift_runtime.hpp"
+#include "darwin/swift_values.hpp"
 
 #include "darwin/objc_runtime.hpp"
 
@@ -12,6 +13,14 @@
 #include <unordered_set>
 
 namespace finn::darwin {
+
+// Matches Swift 5.x 64-bit HeapObject header layout (16 bytes).
+struct SwiftHeapObject {
+    void* metadata;
+    std::atomic<std::uint64_t> ref_counts;
+};
+static_assert(sizeof(SwiftHeapObject) == 16);
+
 namespace {
 
 template <typename Fn>
@@ -21,13 +30,6 @@ void* to_ptr(Fn fn) {
     std::memcpy(&out, &fn, sizeof(out));
     return out;
 }
-
-// Matches Swift 5.x 64-bit HeapObject header layout (16 bytes).
-struct SwiftHeapObject {
-    void* metadata;
-    std::atomic<std::uint64_t> ref_counts;
-};
-static_assert(sizeof(SwiftHeapObject) == 16);
 
 struct SwiftAccessBuffer {
     void* pointer;
@@ -203,18 +205,10 @@ std::uintptr_t shim_swift_bridgeObjectRetain_n(std::uintptr_t bits, std::uint32_
     return bits;
 }
 
-std::uintptr_t shim_swift_bridgeObjectRetain(std::uintptr_t bits) {
-    return shim_swift_bridgeObjectRetain_n(bits, 1);
-}
-
 void shim_swift_bridgeObjectRelease_n(std::uintptr_t bits, std::uint32_t n) {
     if (bits == 0 || n == 0 || (bits & kSwiftBridgeImmortalBit) != 0) return;
     void* ptr = reinterpret_cast<void*>(bits & kSwiftBridgePtrMask);
     if (ptr) shim_swift_unknownObjectRelease_n(ptr, n);
-}
-
-void shim_swift_bridgeObjectRelease(std::uintptr_t bits) {
-    shim_swift_bridgeObjectRelease_n(bits, 1);
 }
 
 bool shim_swift_isUniquelyReferenced_nonNull_bridgeObject(std::uintptr_t bits) {
@@ -286,8 +280,9 @@ void* shim_swift_getInitializedObjCClass(void* c) {
 // parent as a relative pointer at descriptor+4.
 
 bool swift_meta_kind_valid(const void* meta) {
-    if (!meta) return false;
-    const std::uintptr_t kind = *reinterpret_cast<const std::uintptr_t*>(meta);
+    if (!finn_guest_range_is_mapped(meta, 2 * sizeof(void*))) return false;
+    std::uintptr_t kind;
+    std::memcpy(&kind, meta, sizeof(kind));
     return kind == 0x200 || kind == 0x201 || kind == 0x202 || kind == 0x203 ||
            kind == 0x204 || kind == 0x205;
 }
@@ -295,14 +290,16 @@ bool swift_meta_kind_valid(const void* meta) {
 const void* swift_meta_parent(const void* meta) {
     if (!swift_meta_kind_valid(meta)) return nullptr;
     const void* desc = reinterpret_cast<const void* const*>(meta)[1];
-    if (!desc) return nullptr;
-    const std::int32_t rel = reinterpret_cast<const std::int32_t*>(desc)[1];
+    if (!finn_guest_range_is_mapped(desc, 8)) return nullptr;
+    std::int32_t rel;
+    std::memcpy(&rel, static_cast<const char*>(desc) + 4, sizeof(rel));
     if (rel == 0) return nullptr;
-    return reinterpret_cast<const std::int8_t*>(desc) + 4 + rel;
+    return reinterpret_cast<const void*>(reinterpret_cast<std::uintptr_t>(desc) + 4 + rel);
 }
 
 bool swift_meta_is_a(const void* meta, const void* target) {
-    for (const void* cur = meta; cur;) {
+    const void* cur = meta;
+    for (unsigned depth = 0; cur && depth < 128; ++depth) {
         if (cur == target) return true;
         cur = swift_meta_parent(cur);
     }
@@ -343,52 +340,8 @@ void* shim_swift_getGenericMetadata(void* template_meta, ...) {
     return shim_swift_allocateGenericMetadata(template_meta);
 }
 
-void* shim_swift_dynamicCast(void* obj, void* target, const void* type = nullptr,
-                             std::int64_t /*flags*/ = 0) {
+void* shim_swift_dynamicCastClass(void* obj, void* target) {
     if (!obj || !target) return nullptr;
-    // Existential-container cast (modern 4-arg form): src is a container
-    // whose metadata word at +24 is a valid Swift metadata pointer, dst
-    // (the "target" register) is the result buffer, and the result is a
-    // bool in w0.  Detected by the metadata word so legacy 2-arg heap
-    //object casts (target in the same register) keep working.
-    if (finn_guest_range_is_mapped(obj, 40)) {
-        const void* container_meta = reinterpret_cast<const void* const*>(obj)[3];
-        if (container_meta && finn_guest_range_is_mapped(container_meta, 8) &&
-            swift_meta_kind_valid(container_meta)) {
-            auto* object = reinterpret_cast<ObjcId*>(obj)[0];
-            bool ok = false;
-            ObjcClass* want = nullptr;
-            if (type && finn_guest_range_is_mapped(type, 8)) {
-                want = const_cast<ObjcClass*>(reinterpret_cast<const ObjcClass*>(type));
-                // type may point 8 bytes into a metadata object; the
-                // ObjC-class check below validates via the owned/mach
-                // registries through isa-chain comparison only when the
-                // pointer is a known class (checked by pointer identity
-                // against the chain, which is safe for arbitrary bits).
-            }
-            if (!object) {
-                ok = false;
-            } else if (!want) {
-                ok = true;  // cast to Any (or unknown target form): object exists
-            } else {
-                for (ObjcClass* cur = reinterpret_cast<ObjcObject*>(object)->isa; cur;
-                     cur = cur->superclass) {
-                    if (cur == want) {
-                        ok = true;
-                        break;
-                    }
-                }
-            }
-            if (ok) {
-                if (target != obj) {
-                    std::memcpy(target, obj, 40);
-                    reinterpret_cast<ObjcId*>(target)[0] = object;
-                }
-                return reinterpret_cast<void*>(std::uintptr_t{1});
-            }
-            return nullptr;
-        }
-    }
     if (is_live_swift_object(obj)) {
         const void* meta = reinterpret_cast<SwiftHeapObject*>(obj)->metadata;
         return swift_meta_is_a(meta, target) ? obj : nullptr;
@@ -403,7 +356,7 @@ void* shim_swift_dynamicCast(void* obj, void* target, const void* type = nullptr
 }
 
 void* shim_swift_dynamicCastUnconditional(void* obj, void* target) {
-    void* result = shim_swift_dynamicCast(obj, target);
+    void* result = shim_swift_dynamicCastClass(obj, target);
     if (obj && !result) {
         std::fprintf(stderr, "finn-darwin: unconditional dynamic cast failed (trapping, as libswift does)\n");
         std::abort();
@@ -612,6 +565,14 @@ SwiftHeapObject* shim_swift_makeBoxUnique(SwiftHeapObject* box) {
 
 }  // namespace
 
+std::uintptr_t swift_bridge_retain(std::uintptr_t bits) {
+    return shim_swift_bridgeObjectRetain_n(bits, 1);
+}
+
+void swift_bridge_release(std::uintptr_t bits) {
+    shim_swift_bridgeObjectRelease_n(bits, 1);
+}
+
 std::size_t swift_live_object_count() {
     auto& st = swift_rt();
     std::lock_guard<std::mutex> lk(st.mu);
@@ -627,8 +588,8 @@ void register_swift_runtime_symbols(std::unordered_map<std::string, void*>* tabl
     (*table)["_swift_retain_n"] = to_ptr(&shim_swift_retain_n);
     (*table)["_swift_release_n"] = to_ptr(&shim_swift_release_n);
     (*table)["_swift_retainCount"] = to_ptr(&shim_swift_retainCount);
-    (*table)["_swift_bridgeObjectRetain"] = to_ptr(&shim_swift_bridgeObjectRetain);
-    (*table)["_swift_bridgeObjectRelease"] = to_ptr(&shim_swift_bridgeObjectRelease);
+    (*table)["_swift_bridgeObjectRetain"] = to_ptr(&swift_bridge_retain);
+    (*table)["_swift_bridgeObjectRelease"] = to_ptr(&swift_bridge_release);
     (*table)["_swift_bridgeObjectRetain_n"] = to_ptr(&shim_swift_bridgeObjectRetain_n);
     (*table)["_swift_bridgeObjectRelease_n"] = to_ptr(&shim_swift_bridgeObjectRelease_n);
     (*table)["_swift_unknownObjectRetain"] = to_ptr(&shim_swift_unknownObjectRetain);
@@ -654,14 +615,15 @@ void register_swift_runtime_symbols(std::unordered_map<std::string, void*>* tabl
     (*table)["_swift_allocateGenericValueMetadata"] =
         to_ptr(&shim_swift_allocateGenericMetadata);
     (*table)["_swift_getGenericMetadata"] = to_ptr(&shim_swift_getGenericMetadata);
-    (*table)["_swift_dynamicCast"] = to_ptr(&shim_swift_dynamicCast);
-    (*table)["_swift_dynamicCastClass"] = to_ptr(&shim_swift_dynamicCast);
+    (*table)["_swift_dynamicCast"] = to_ptr(&swift_dynamic_cast);
+    (*table)["_$sypN"] = swift_any_symbol();
+    (*table)["_swift_dynamicCastClass"] = to_ptr(&shim_swift_dynamicCastClass);
     (*table)["_swift_dynamicCastClassUnconditional"] =
         to_ptr(&shim_swift_dynamicCastUnconditional);
     (*table)["_swift_dynamicCastUnknownClassUnconditional"] =
         to_ptr(&shim_swift_dynamicCastUnconditional);
-    (*table)["_swift_dynamicCastUnknownClass"] = to_ptr(&shim_swift_dynamicCast);
-    (*table)["_swift_dynamicCastObjCClass"] = to_ptr(&shim_swift_dynamicCast);
+    (*table)["_swift_dynamicCastUnknownClass"] = to_ptr(&shim_swift_dynamicCastClass);
+    (*table)["_swift_dynamicCastObjCClass"] = to_ptr(&shim_swift_dynamicCastClass);
     (*table)["_swift_dynamicCastMetatype"] = to_ptr(&shim_swift_dynamicCastMetatype);
     (*table)["_swift_dynamicCastObjCProtocolConditional"] =
         to_ptr(&shim_swift_dynamicCastObjCProtocolConditional);

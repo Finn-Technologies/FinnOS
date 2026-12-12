@@ -11,6 +11,8 @@
 // layout, so this module defines and emits that layout itself.
 
 #include "stdlib_metadata.hpp"
+#include "darwin/swift_runtime.hpp"
+#include "darwin/swift_values.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -543,6 +545,8 @@ std::intptr_t test_hash_combine(void*, std::uintptr_t) {
 // Reference-count stubs used only by the self-test to exercise the VWT wiring.
 void* test_retain(void* p) { return p; }
 void test_release(void*) {}
+SwiftHeapObject* test_native_retain(SwiftHeapObject* p) { return p; }
+void test_native_release(SwiftHeapObject*) {}
 std::uintptr_t test_bridge_retain(std::uintptr_t bits) { return bits; }
 void test_bridge_release(std::uintptr_t) {}
 
@@ -721,16 +725,16 @@ using ReleaseFn = void (*)(void*);
 using BridgeRetainFn = std::uintptr_t (*)(std::uintptr_t);
 using BridgeReleaseFn = void (*)(std::uintptr_t);
 
-RetainFn g_retain = nullptr;
-ReleaseFn g_release = nullptr;
+SwiftHeapObject* (*g_retain)(SwiftHeapObject*) = nullptr;
+void (*g_release)(SwiftHeapObject*) = nullptr;
 RetainFn g_unknown_retain = nullptr;
 ReleaseFn g_unknown_release = nullptr;
 BridgeRetainFn g_bridge_retain = nullptr;
 BridgeReleaseFn g_bridge_release = nullptr;
 
 struct NativeRefPolicy {
-    static void* retain(void* p) { return g_retain != nullptr ? g_retain(p) : p; }
-    static void release(void* p) { if (g_release != nullptr) g_release(p); }
+    static void* retain(void* p) { return g_retain ? g_retain(static_cast<SwiftHeapObject*>(p)) : p; }
+    static void release(void* p) { if (g_release) g_release(static_cast<SwiftHeapObject*>(p)); }
 };
 
 struct UnknownRefPolicy {
@@ -832,23 +836,7 @@ bool read_swift_string(const void* self, std::string& out) {
     if (self == nullptr) return false;
     SwiftStringBits bits;
     std::memcpy(&bits, self, sizeof(bits));
-    const auto tag1 = static_cast<std::uint8_t>(bits.word1 >> 56);
-    if (((tag1 >> 4) == 0xEu || (tag1 >> 4) == 0xAu)) {  // small/inline form
-        const std::size_t n = tag1 & 0x1fu;
-        out.assign(n, '\0');
-        std::memcpy(&out[0], &bits.word0, std::min<std::size_t>(8, n));
-        if (n > 8) std::memcpy(&out[8], &bits.word1, n - 8);
-        return true;
-    }
-    const auto tag0 = static_cast<std::uint8_t>(bits.word0 >> 56);
-    if (tag0 == 0xd0u || tag0 == 0x90u) {  // native / ASCII heap form
-        const std::size_t n = static_cast<std::size_t>(bits.word0 & 0xffffffffu);
-        const char* ptr = reinterpret_cast<const char*>(bits.word1);
-        if (ptr == nullptr || n > (1u << 24)) return false;
-        out.assign(ptr, n);
-        return true;
-    }
-    return false;  // unknown representation: never invent content
+    return swift_string_bytes(bits.word0, bits.word1, &out);
 }
 
 constexpr std::uint64_t kSipC0 = 0x736f6d6570736575ull;
@@ -1262,8 +1250,8 @@ bool swift_stdlib_metadata_self_test() {
     // registration path still exercises the real foundation-overlay lookup.
     table["_$ss6HasherV5_hash4seed_S2i_s6UInt64VtFZ"] = fn_ptr(&test_hash_u64);
     table["_$ss6HasherV8_combineyySuF"] = fn_ptr(&test_hash_combine);
-    table["_swift_retain"] = fn_ptr(&test_retain);
-    table["_swift_release"] = fn_ptr(&test_release);
+    table["_swift_retain"] = fn_ptr(&test_native_retain);
+    table["_swift_release"] = fn_ptr(&test_native_release);
     table["_swift_unknownObjectRetain"] = fn_ptr(&test_retain);
     table["_swift_unknownObjectRelease"] = fn_ptr(&test_release);
     table["_swift_bridgeObjectRetain"] = fn_ptr(&test_bridge_retain);

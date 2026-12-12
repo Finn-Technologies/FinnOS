@@ -126,7 +126,7 @@ static_assert(offsetof(SwiftStructMetadata, fieldOffset0) == 0x2c);
 
 // The 8-byte VWT prefix lives immediately before the metadata pointer.
 struct SwiftMetadataBox {
-    const SwiftValueWitnessTable* vwt;  // metadata[-8]
+    const void* vwt;  // metadata[-8], either a built-in value or opaque view table
     SwiftStructMetadata meta;
 };
 

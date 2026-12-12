@@ -3,6 +3,7 @@
 #include "abi_metadata.hpp"
 #include "darwin/foundation.hpp"
 #include "darwin/objc_runtime.hpp"
+#include "darwin/swift_values.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -68,10 +69,8 @@ INTEL_SWIFT_ENTRY(self_pair, "movq (%%r13), %%rdi\n\tmovq 8(%%r13), %%rsi\n\t")
 // Xcode 16 `swiftc -O` using MemoryLayout<> and withUnsafeBytes(of:) dumps.
 // ---------------------------------------------------------------------------
 
-// String: 16 bytes.  Small strings (<= 15 UTF-8 bytes) store the bytes inline,
-// with (0xE0 | count) in the top byte of the second word.  Longer strings keep
-// the count in the low 32 bits of the first word and a heap pointer in the
-// second, with 0xD0 in the top byte of the first word.
+// Both words cross the guest register boundary. A tagged second word
+// must be decoded before treating it as a pointer.
 struct SwiftString {
     std::uint64_t word0 = 0;
     const char* ptr = nullptr;
@@ -81,39 +80,12 @@ struct SwiftString {
 };
 
 std::string from_swift_string(SwiftString s) {
-    const std::uint64_t w1 = s.word1();
-    const std::uint8_t tag1 = static_cast<std::uint8_t>(w1 >> 56);
-    if (((tag1 >> 4) == 0xE || (tag1 >> 4) == 0xA)) {  // small (inline) form: count tag in word1
-        const std::size_t n = tag1 & 0x1Fu;
-        std::string out(n, '\0');
-        const std::uint64_t w0 = s.word0;
-        std::memcpy(out.data(), &w0, std::min<std::size_t>(8, n));
-        if (n > 8) std::memcpy(out.data() + 8, &w1, n - 8);
-        return out;
-    }
-    const std::uint8_t tag0 = static_cast<std::uint8_t>(s.word0 >> 56);
-    if (tag0 == 0xD0 || tag0 == 0x90) {  // native / ASCII heap forms
-        const std::size_t n = static_cast<std::size_t>(s.word0 & 0xffffffffu);
-        if (!s.ptr || n > (1u << 24)) return {};
-        std::uintptr_t ptr = reinterpret_cast<std::uintptr_t>(s.ptr);
-        if ((ptr & (std::uintptr_t{1} << 63)) != 0) {
-            // Static literal encoding: bit63 tag, pointer biased by -0x20.
-            const std::uintptr_t cand = (ptr & ~(std::uintptr_t{1} << 63)) + 0x20u;
-            if (finn_guest_range_is_mapped(reinterpret_cast<const void*>(cand), n)) {
-                return std::string(reinterpret_cast<const char*>(cand), n);
-            }
-            ptr &= ~(std::uintptr_t{1} << 63);
-        }
-        if (!finn_guest_range_is_mapped(reinterpret_cast<const void*>(ptr), n)) return {};
-        return std::string(reinterpret_cast<const char*>(ptr), n);
-    }
-    // Unknown form: never invent content.  The caller sees an empty string.
-    return {};
+    std::string text;
+    swift_string_bytes(s.word0, s.word1(), &text);
+    return text;
 }
 
-// Heap-backed Swift strings need an owned buffer.  Our runtime's swift_release
-// treats these malloc'd buffers as non-Swift objects and leaves them alone, so
-// interning bounds the lifetime cost while keeping the bytes valid forever.
+// Process-lifetime interned UTF-8 can use Swift's immortal literal form.
 const char* intern_utf8(const std::string& s) {
     static std::mutex mu;
     static std::set<std::string> pool;
@@ -123,16 +95,18 @@ const char* intern_utf8(const std::string& s) {
 
 SwiftString make_swift_string(const std::string& s) {
     SwiftString out;
+    const bool ascii = std::all_of(s.begin(), s.end(), [](unsigned char c) { return c < 128; });
     if (s.size() <= 15) {
         std::uint64_t w0 = 0, w1 = 0;
         std::memcpy(&w0, s.data(), std::min<std::size_t>(8, s.size()));
         if (s.size() > 8) std::memcpy(&w1, s.data() + 8, s.size() - 8);
-        w1 |= static_cast<std::uint64_t>(0xE0 + s.size()) << 56;
+        w1 |= static_cast<std::uint64_t>((ascii ? 0xE0 : 0xA0) + s.size()) << 56;
         out.word0 = w0;
         out.set_word1(w1);
     } else {
-        out.word0 = (std::uint64_t{0xD0} << 56) | (s.size() & 0xffffffffu);
-        out.set_word1(reinterpret_cast<std::uintptr_t>(intern_utf8(s)));
+        out.word0 = (static_cast<std::uint64_t>(ascii ? 0xD0 : 0x10) << 56) | s.size();
+        const auto bytes = reinterpret_cast<std::uintptr_t>(intern_utf8(s));
+        out.set_word1((std::uint64_t{1} << 63) | (bytes - 32));
     }
     return out;
 }
@@ -554,24 +528,11 @@ double date_self_value(double direct) {
 double shim_date_time_interval_since_now(double d) {
     return shim_date_init_now() - date_self_value(d);
 }
-// Shortest round-trip decimal, Swift-style: integral values gain ".0".
-std::string format_swift_double(double d) {
-    if (std::isnan(d)) return "nan";
-    if (std::isinf(d)) return d > 0 ? "inf" : "-inf";
-    char buf[64];
-    for (int prec = 1; prec <= 17; ++prec) {
-        std::snprintf(buf, sizeof(buf), "%.*g", prec, d);
-        if (std::strtod(buf, nullptr) == d) break;
-    }
-    std::string out(buf);
-    if (out.find_first_of(".eEnN") == std::string::npos) out += ".0";
-    return out;
-}
 SwiftString shim_double_description(double d) {
-    return make_swift_string(format_swift_double(date_self_value(d)));
+    return make_swift_string(swift_decimal(date_self_value(d)));
 }
 SwiftString shim_float_description(float f) {
-    return make_swift_string(format_swift_double(static_cast<double>(f)));
+    return make_swift_string(swift_decimal(f));
 }
 // Same projected-buffer preference for single-word struct getters
 // (OutputFormatting.rawValue, String.Encoding.rawValue).
@@ -786,20 +747,7 @@ SwiftString resolve_string_self(SwiftString direct, std::uint64_t x20) {
         SwiftString candidate{};
         std::memcpy(static_cast<void*>(&candidate), reinterpret_cast<const void*>(x20), sizeof(candidate));
         auto plausible = [](const SwiftString& s) {
-            const std::uint64_t w1 = s.word1();
-            const std::uint8_t tag1 = static_cast<std::uint8_t>(w1 >> 56);
-            if (((tag1 >> 4) == 0xE || (tag1 >> 4) == 0xA) && (tag1 & 0x1F) <= 15) {
-                return true;
-            }
-            const std::uint8_t tag0 = static_cast<std::uint8_t>(s.word0 >> 56);
-            if (tag0 != 0xD0 && tag0 != 0x90) return false;
-            const std::size_t n = static_cast<std::size_t>(s.word0 & 0xffffffffu);
-            if (n > (1u << 24)) return false;
-            std::uintptr_t ptr = reinterpret_cast<std::uintptr_t>(s.ptr);
-            if ((ptr & (std::uintptr_t{1} << 63)) != 0) {
-                ptr = (ptr & ~(std::uintptr_t{1} << 63)) + 0x20u;
-            }
-            return ptr && finn_guest_range_is_mapped(reinterpret_cast<const void*>(ptr), n);
+            return swift_string_bytes(s.word0, s.word1(), nullptr);
         };
         // Prefer the buffer when direct self does not itself decode as a
         // plausible string (extension getters pass metadata/witness in

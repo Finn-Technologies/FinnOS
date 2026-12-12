@@ -134,6 +134,14 @@ these framework surfaces are real:
   indirect results and projected receivers from the guest registers
   (`rax` and `r13` on x86-64, `x8` and `x20` on ARM64). A notification's
   optional object occupies 32 bytes including its metadata.
+  The five-argument `swift_dynamicCast` supports exact casts between
+  `Any` and `Int`, `UInt`, `Bool`, `Float`, `Double` and `String`. Each
+  has copy, move and destruction witnesses. A failed conditional cast
+  leaves the destination untouched. Two-argument class checks use
+  separate entry points. General protocol casts, bridging between numeric
+  types and arbitrary user-defined payloads remain unsupported. Swift
+  printing, Foundation and string hashing share a decoder for short
+  inline text and long UTF-8 literals.
 - **Carbon/HIToolbox and late AppKit slice** (`src/darwin/carbon_compat.cpp`):
   real global-hotkey registration and dispatch, `UCKeyTranslate` with a US
   QWERTY keycode table, `TIS` layout queries, `CGRectDivide`, CommonCrypto
@@ -773,7 +781,8 @@ Maccy diagnose: 1,653 → 1,328; Rectangle: 541 → 484.
 On macOS with Xcode the unit suite compiles Swift binaries for the CPU
 of the test process. It runs a hello-world guest, then checks the output
 of a Foundation probe that prints dates, a UUID, a notification name,
-Boolean and floating-point values, encoding flags and URL components.
+Boolean and floating-point values, encoding flags, URL components and
+conditional casts including a long non-ASCII string.
 This test skips when the host cannot compile the probes. The Foundation
 probe also ran as a Mach-O executable under the Linux Qt builds for
 ARM64 and x86-64.
