@@ -1055,24 +1055,27 @@ InstallResult install_dmg_package(const std::string& dmg_path,
         result.log.push_back("  partition: " + p.name + " [" + p.compression + "]");
     }
 
-    const fs::path stage = make_unique_stage_dir("finn-dmg-stage");
-    std::error_code ec;
-    fs::remove_all(stage, ec);
-    fs::create_directories(stage, ec);
-
-    bool extracted = false;
-    if (finn::compat::executable_exists("7z") || finn::compat::executable_exists("7zz")) {
-        const std::string bin = finn::compat::executable_exists("7z") ? "7z" : "7zz";
-        result.log.push_back("Extracting .dmg filesystem via " + bin + "...");
-        if (run_tool({bin, "x", "-y", "-o" + stage.string(), dmg_path}) == 0) {
-            extracted = true;
-        }
+    std::string bin;
+    if (finn::compat::executable_exists("7z")) bin = "7z";
+    else if (finn::compat::executable_exists("7zz")) bin = "7zz";
+    else {
+        result.error = "Extracting the verified .dmg requires 7z or 7zz on PATH.";
+        return result;
     }
 
-    if (!extracted) {
+    const fs::path stage = make_unique_stage_dir("finn-dmg-stage");
+    std::error_code ec;
+    if (!fs::create_directory(stage, ec)) {
+        result.error = "Cannot create temporary .dmg directory " + stage.string();
+        if (ec) result.error += ": " + ec.message();
+        return result;
+    }
+    result.log.push_back("Extracting .dmg filesystem via " + bin + "...");
+    const int status = run_tool({bin, "x", "-y", "-o" + stage.string(), dmg_path});
+    if (status != 0) {
         fs::remove_all(stage, ec);
-        result.error =
-            "UDIF .dmg verified, but extracting HFS+/APFS contents requires 7z (p7zip/7zip) installed.";
+        result.error = bin + " could not extract " + dmg_path;
+        if (status > 0) result.error += " (exit " + std::to_string(status) + ")";
         return result;
     }
 

@@ -239,7 +239,10 @@ these framework surfaces are real:
   `pthread_*`, `__Unwind_Resume`, `__cxa_*`, `operator new/delete`). Every
   entry has a real implementation or binds to a real host function; none is a
   trap.
-- **Installer**: HTTP(S), `.app`, `.pkg`, `.zip` and `.dmg`.
+- **Installer** handles HTTP(S), .app, .pkg, .zip and .dmg. The runtime
+  verifies a UDIF disk image before calling 7z or 7zz to extract it.
+  The diagnostic distinguishes a missing tool from an extraction failure
+  and reports the extractor's exit code when available.
 
 ## Compiled main nibs
 

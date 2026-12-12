@@ -1119,6 +1119,23 @@ bool test_native_pkg_dmg_and_zip_installers() {
     CHECK(d_insp.partitions.size() == 1);
     CHECK(d_insp.partitions[0].name == "Apple_HFS");
     CHECK(d_insp.partitions[0].compression == "UDZO (zlib)");
+
+    // A codec failure requires a different remedy from a missing extractor.
+    const auto bin = tmp.path("extractors");
+    fs::create_directory(bin);
+    const char* path = std::getenv("PATH");
+    const std::string saved_path = path ? path : "";
+    const bool had_path = path != nullptr;
+    CHECK(::setenv("PATH", bin.c_str(), 1) == 0);
+    const auto missing = install_dmg_package(dmg_path.string(), apps_dir.string(), icons_dir.string());
+    std::ofstream(bin / "7zz") << "#!/bin/sh\nexit 2\n";
+    fs::permissions(bin / "7zz", fs::perms::owner_exec, fs::perm_options::add);
+    const auto broken = install_dmg_package(dmg_path.string(), apps_dir.string(), icons_dir.string());
+    if (had_path) ::setenv("PATH", saved_path.c_str(), 1);
+    else ::unsetenv("PATH");
+    CHECK(!missing.ok && missing.error.find("requires 7z or 7zz") != std::string::npos);
+    CHECK(!broken.ok && broken.error.find("7zz could not extract") != std::string::npos);
+    CHECK(broken.error.find("exit 2") != std::string::npos);
     return true;
 }
 

@@ -101,7 +101,8 @@ and the changes to it are worth reading.
   before restoring keyboard focus. Closing a group of windows from a
   status item returns typing to the previous desktop window.
 - The macOS installer reports launch check failures even when it copied
-  the application successfully.
+  the application successfully. Disk image errors identify a missing
+  extractor or show which tool failed and its exit code when available.
 - Windows apps keep a single Wine or app-drawn title bar. FinnOS no longer
   crops captions by executable name. `finn-win` updates standard Wine
   caption colors, typography and metrics on new and existing prefixes.
