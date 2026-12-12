@@ -90,6 +90,8 @@ and the changes to it are worth reading.
   their proportions. A late scale change keeps the frame inside the usable desktop.
 - At 200% and 300%, Wayland windows following the preferred scale keep
   their proportions when resized to fit the desktop.
+- Snapped windows resize to fit their pane. Dragging a client title bar
+  releases the mouse button when the window lands.
 - The split-screen picker excludes fullscreen and minimized windows,
   including the shell overlay.
 - The desktop reserves room for a visible global menu so it leaves window

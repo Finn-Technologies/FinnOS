@@ -100,6 +100,15 @@ Login and logout need the VM and a real PAM stack:
   Notepad window aside. Each window should have its own single caption.
   Close the first and type in the second. Repeat with light and dark
   themes, using a fresh empty directory each time.
+- Drag Notepad's title bar to the left edge. The split picker must
+  exclude the fullscreen shell. Dismiss it, launch Base64, drag it to the
+  right edge and choose Notepad for the other side. Switch between them. At 150% and
+  1440 × 900, expect 716 × 777 per pane with the menu bar and 716 × 822
+  without it. In a Wayland trace check the viewport source dimensions,
+  the resize acknowledgement and the final button release. Copy
+  `Hello FinnOS` from Notepad to Base64, then paste the encoded result
+  back into Notepad. Hold the button across the focus change and repeat.
+  Check the Edit menu and close both apps using their title bars.
 - Open a two-file ZIP in 7-Zip File Manager and click Test. Check the size of
   the result dialog and click OK. With Wayland tracing, compare the visible
   viewport to the frame recorded in `/run/finn/state/windows.tsv`. In the

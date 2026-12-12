@@ -166,7 +166,11 @@ selected app in that prefix.
   11.16 and native Wayland. Notepad showed one full caption and a usable
   menu at 100% and 150% scale. This included the Open dialog at 100%,
   a fresh light prefix and an upgraded dark prefix. Minimize, maximize,
-  restore and close were exercised with pointer input. 7-Zip 26.06 x64
+  restore and close were exercised with pointer input, including
+  maximize, restore and close at 200%. In a 150% split with the macOS
+  Base64 app, Notepad copied text to the encoder and received the result
+  back across 12 focus switches. Both panes resized with the top bar.
+  7-Zip 26.06 x64
   tested an archive and displayed the result. SumatraPDF 3.6.1 x64 opened
   a PDF and changed pages. Its custom maximize, restore and close buttons
   worked with the per-app setting above. On Xvfb with Openbox, Notepad

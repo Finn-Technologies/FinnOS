@@ -333,6 +333,7 @@ private:
         std::uint8_t resize_edges = ResizeEdgeNone;
         QPointF start_pointer;
         RectI start_geometry{};
+        bool client_requested = false;
         bool pending_unmaximize = false;
         double anchor_ratio_x = 0.5;
         double anchor_offset_y = 18.0;

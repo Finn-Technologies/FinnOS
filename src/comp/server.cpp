@@ -754,12 +754,20 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                         writeWindowStateFile();
                         scheduleBackdropRefresh(wid);
                     });
+                    connect(toplevel, &QWaylandXdgToplevel::resizingChanged, this, [this, wid, toplevel]() {
+                        const auto* w = workspace_.find_window(wid);
+                        // Finish the snap only after the client acknowledges
+                        // its resize. Sending both together lets it skip the size.
+                        if (w && w->snap != SnapEdge::None && toplevel->resizing())
+                            sendToplevelConfigure(wid);
+                    });
                     connect(toplevel, &QWaylandXdgToplevel::setMinimized, this, [this, wid]() {
                         minimizeWindow(wid);
                     });
                     connect(toplevel, &QWaylandXdgToplevel::startMove, this,
                             [this, wid](QWaylandSeat*) {
                                 startWindowMove(wid);
+                                if (grab_.window_id == wid) grab_.client_requested = true;
                             });
                     connect(toplevel, &QWaylandXdgToplevel::startResize, this,
                             [this, wid](QWaylandSeat*, Qt::Edges edges) {
@@ -769,6 +777,7 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                                 if (edges & Qt::TopEdge) mask |= ResizeEdgeTop;
                                 if (edges & Qt::BottomEdge) mask |= ResizeEdgeBottom;
                                 startWindowResize(wid, mask);
+                                if (grab_.window_id == wid) grab_.client_requested = true;
                             });
                     // A disconnect can destroy these resources in any order.
                     const auto detach = [this, wid]() { detachToplevel(wid); };
@@ -1126,7 +1135,7 @@ void CompositorServer::setOutputSize(int width, int height) {
                 sendToplevelConfigure(wid);
             }
             ensureFrameTimerRunning();
-            window_model_->syncAll();
+            window_model_->syncGeometryFrames();
             writeWindowStateFile();
         }
     }
@@ -1848,7 +1857,6 @@ void CompositorServer::sendToplevelConfigure(std::uint64_t wid, bool resizing) {
     if (w->focused) st.append(QWaylandXdgToplevel::ActivatedState);
     if (w->maximized) st.append(QWaylandXdgToplevel::MaximizedState);
     if (w->fullscreen) st.append(QWaylandXdgToplevel::FullscreenState);
-    if (resizing) st.append(QWaylandXdgToplevel::ResizingState);
     const int inset = w->content_inset(ui_scale_);
     const int content_h = inset ? std::max(120, w->target_geometry.height - inset)
                                 : w->target_geometry.height;
@@ -1863,6 +1871,11 @@ void CompositorServer::sendToplevelConfigure(std::uint64_t wid, bool resizing) {
                                ? QSize(0, 0)
                                : QSize(std::max(1, static_cast<int>(std::lround(w->target_geometry.width / sx))),
                                        std::max(1, static_cast<int>(std::lround(content_h / sy))));
+    // Qt advertises xdg-shell v1. With no tiled states, clients may
+    // ignore an ordinary size hint and keep drawing their old frame.
+    if (resizing || (w->snap != SnapEdge::None && !top->resizing() &&
+                     cfg_size != surface->destinationSize()))
+        st.append(QWaylandXdgToplevel::ResizingState);
     top->sendConfigure(cfg_size, st);
 #else
     Q_UNUSED(wid);
@@ -2602,6 +2615,10 @@ bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
                 } else if (event->type() == QEvent::MouseButtonRelease) {
                     const GrabMode finished_mode = grab_.mode;
                     const std::uint64_t finished_wid = grab_.window_id;
+                    // A client-initiated grab began with a press delivered
+                    // by QWaylandQuickItem. It needs the matching release,
+                    // even when the compositor consumed every motion.
+                    const bool consume_release = !grab_.client_requested;
                     const bool did_move = grab_.moved;
                     const SnapZone release_zone =
                         (finished_mode == GrabMode::Move && did_move) ? snap_preview_zone_
@@ -2621,7 +2638,7 @@ bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
                         std::hypot(release_dx, release_dy) >= 4.0) {
                         applySnapZone(finished_wid, release_zone);
                         updateResizeHoverCursor(pos.x(), pos.y());
-                        return true;
+                        return consume_release;
                     }
                     if (did_move) {
                         writeWindowStateFile();
@@ -2629,7 +2646,7 @@ bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
                     }
                     updateResizeHoverCursor(pos.x(), pos.y());
                     if (finished_mode == GrabMode::Resize || did_move) {
-                        return true;
+                        return consume_release;
                     }
                 }
             }
@@ -2644,7 +2661,7 @@ bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
             // output window, from the committed window geometry.
             if (event->type() == QEvent::MouseButtonPress &&
                 (me->button() == Qt::LeftButton || me->button() == Qt::RightButton) &&
-                !session_locked_ && !workspace_.overview_active()) {
+                !session_locked_ && !workspace_.overview_active() && !workspace_.snap_assist_active()) {
                 const int ix = static_cast<int>(std::lround(pos.x()));
                 const int iy = static_cast<int>(std::lround(pos.y()));
                 // Check edge/corner resize border first (including the 2px
@@ -3624,7 +3641,9 @@ void CompositorServer::pollDockTargets() {
         wayland_output_->setAvailableGeometry(QRect(area.x, area.y, area.width, area.height));
 #endif
     for (const auto wid : changed) sendToplevelConfigure(wid);
-    window_model_->syncAll();
+    // The top bar can appear or disappear between a press and its
+    // release. Resetting the model would destroy the surface's mouse grab.
+    window_model_->syncGeometryFrames();
     writeWindowStateFile();
     ensureFrameTimerRunning();
     emit stateChanged();
