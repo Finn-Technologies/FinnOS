@@ -583,7 +583,7 @@ private:
     void probeAppleWifiChecks();
     void probeWifiSaved();
     void runWifiSavedCommand(const QStringList& nmcli_args, const QString& adminPassword,
-                             const QString& progress);
+                             const QString& progress, bool reload_after = true);
     void probeVpn();
     void runVpnCommand(const QString& action, const QStringList& args, const QString& name,
                        const QString& adminPassword);
@@ -649,6 +649,9 @@ private:
     QTimer hostname_timer_;
     QProcess wifi_saved_process_;
     bool wifi_saved_busy_ = false;
+    // False for a delete: reloading the profile would report the profile
+    // that was just removed as missing.
+    bool wifi_saved_reload_after_ = true;
     QString wifi_saved_message_;
     QVariantList wifi_saved_networks_;
     // The saved-profile list is read in the background: a slow NetworkManager

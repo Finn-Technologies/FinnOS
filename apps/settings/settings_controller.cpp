@@ -387,9 +387,14 @@ SettingsController::SettingsController(QObject* parent)
                 if (ok) {
                     wifi_saved_message_.clear();
                     // The page may be open: show the value NetworkManager
-                    // now stored, not the one the button asked for.
-                    if (!wifi_saved_profile_name_.isEmpty())
-                        loadWifiSavedProfile(wifi_saved_profile_name_);
+                    // now stored, not the one the button asked for. A deleted
+                    // profile is gone, so it is not read again.
+                    if (wifi_saved_reload_after_) {
+                        if (!wifi_saved_profile_name_.isEmpty())
+                            loadWifiSavedProfile(wifi_saved_profile_name_);
+                    } else {
+                        wifi_saved_profile_name_.clear();
+                    }
                 } else {
                     QString reason = err.isEmpty() ? out : err;
                     if (reason.size() > 240) reason = reason.left(240) + QStringLiteral("…");
@@ -399,6 +404,7 @@ SettingsController::SettingsController(QObject* parent)
                         : QCoreApplication::translate(
                               "FinnOS", "Could not change the saved network: %1").arg(reason);
                 }
+                wifi_saved_reload_after_ = true;
                 probeWifiSaved();
                 services_.refreshNetwork();
                 emit hardwareChanged();
@@ -2028,7 +2034,7 @@ void SettingsController::probeWifiSaved() {
 
 void SettingsController::runWifiSavedCommand(const QStringList& nmcli_args,
                                              const QString& adminPassword,
-                                             const QString& progress) {
+                                             const QString& progress, bool reload_after) {
     if (wifi_saved_busy_) return;
     auto t = [](const char* text) {
         return QCoreApplication::translate("FinnOS", text);
@@ -2070,6 +2076,8 @@ void SettingsController::runWifiSavedCommand(const QStringList& nmcli_args,
         emit hardwareChanged();
         return;
     }
+    // Only a started command can reload its profile afterwards.
+    wifi_saved_reload_after_ = reload_after;
     if (sudo_password_required_) {
         wifi_saved_process_.write(adminPassword.toUtf8() + '\n');
         wifi_saved_process_.closeWriteChannel();
@@ -2080,7 +2088,7 @@ void SettingsController::forgetWifi(const QString& name, const QString& adminPas
     if (name.trimmed().isEmpty()) return;
     runWifiSavedCommand(
         {QStringLiteral("connection"), QStringLiteral("delete"), name}, adminPassword,
-        QCoreApplication::translate("FinnOS", "Forgetting %1…").arg(name));
+        QCoreApplication::translate("FinnOS", "Forgetting %1…").arg(name), false);
 }
 
 void SettingsController::setWifiAutoconnect(const QString& name, bool enabled,
@@ -2283,6 +2291,8 @@ void SettingsController::loadWifiSavedProfile(const QString& name) {
     wifi_saved_priority_ = 0;
     wifi_saved_metered_ = QStringLiteral("unknown");
     wifi_saved_mac_mode_ = QStringLiteral("preserve");
+    // A new profile starts without the previous profile's error.
+    wifi_saved_message_.clear();
     emit hardwareChanged();
     if (wifi_saved_profile_name_.isEmpty()) return;
     const QString nmcli = QStandardPaths::findExecutable(QStringLiteral("nmcli"));
