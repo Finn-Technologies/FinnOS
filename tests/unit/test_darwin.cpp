@@ -3563,17 +3563,30 @@ bool test_carbon_compat() {
     CHECK(unregister_hotkey(ref) == 0);
     CHECK(carbon_registered_hotkey_count() == before);
 
-    auto translate = from_void_ptr<std::uint32_t (*)(const void*, std::uint16_t, std::uint16_t,
+    auto translate = from_void_ptr<std::int32_t (*)(const void*, std::uint16_t, std::uint16_t,
                                                      std::uint32_t, std::uint32_t,
                                                      std::uint32_t, std::uint32_t*,
                                                      std::size_t, std::size_t*,
                                                      std::uint16_t*)>(syms["_UCKeyTranslate"]);
+    auto source = from_void_ptr<void* (*)()>(syms["_TISCopyCurrentKeyboardLayoutInputSource"]);
+    auto prop = from_void_ptr<void* (*)(void*, const void*)>(syms["_TISGetInputSourceProperty"]);
+    auto key = *static_cast<ObjcId*>(syms["_kTISPropertyUnicodeKeyLayoutData"]);
+    auto data = reinterpret_cast<ObjcId>(prop(source(), key));
+    CHECK(finn_objc_isKindOfClass(data, finn_objc_getClass("NSData")));
+    auto layout = objc_send_name<const void*>(data, "bytes");
     std::uint16_t out[4] = {};
     std::size_t len = 0;
-    CHECK(translate(nullptr, 0, 0, 0, 0, 0, nullptr, 4, &len, out) == 0);
+    std::uint32_t state = 0;
+    CHECK(translate(nullptr, 0, 0, 0, 0, 0, &state, 4, &len, out) == -50);
+    CHECK(translate(layout, 0, 0, 0, 0, 0, &state, 0, &len, out) == -25340 && !len);
+    CHECK(translate(layout, 0, 0, 0, 0, 0, &state, 4, &len, out) == 0);
     CHECK(len == 1 && out[0] == 'a');
-    CHECK(translate(nullptr, 0, 0, 1u << 9, 0, 0, nullptr, 4, &len, out) == 0);
+    CHECK(translate(layout, 0, 3, 2, 0, 0, &state, 4, &len, out) == 0);
     CHECK(len == 1 && out[0] == 'A');
+    CHECK(translate(layout, 18, 0, 2, 0, 0, &state, 4, &len, out) == 0 && out[0] == '!');
+    CHECK(translate(layout, 0, 0, 4, 0, 0, &state, 4, &len, out) == 0 && out[0] == 'A');
+    CHECK(translate(layout, 0, 0, 6, 0, 0, &state, 4, &len, out) == 0 && out[0] == 'a');
+    CHECK(translate(layout, 127, 0, 0, 0, 0, &state, 4, &len, out) == 0 && !len);
 
     auto keyboard_type = from_void_ptr<std::uint32_t (*)()>(syms["_LMGetKbdType"]);
     CHECK(keyboard_type() == 44);

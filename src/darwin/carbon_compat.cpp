@@ -17,6 +17,7 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -152,12 +153,59 @@ std::uint32_t shim_LMGetKbdType() { return 44; }  // ANSI US key layout
 // invented value.
 static const std::uint8_t kKeyLayoutToken = 0;
 
-struct UCKeyboardLayout {
-    std::uint16_t keyLayoutSize = 0;
-    std::uint16_t keyLayoutVersion = 0;
-    std::uint32_t keyLayoutType = 0;
+char keycode_to_ascii(std::uint16_t code) {
+    static constexpr char kMap[128] = {
+        'a', 's', 'd', 'f', 'h', 'g', 'z', 'x', 'c', 'v', 0, 'b',
+        'q', 'w', 'e', 'r', 'y', 't', '1', '2', '3', '4', '6', '5',
+        '=', '9', '7', '-', '8', '0', ']', 'o', 'u', '[', 'i', 'p',
+        '\r', 'l', 'j', '\'', 'k', ';', '\\', ',', '/', 'n', 'm', '.',
+        '\t', ' ', '`', '\x7f', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    };
+    if (code >= 128) return 0;
+    return kMap[code];
+}
+
+// A 'uchr' resource with a single ANSI keyboard and four direct tables.
+// Offsets are relative to the beginning of the CFData, including in a copy.
+struct USLayout {
+    std::uint16_t format = 0x1002, version = 0x100;
+    std::uint32_t features = 0, keyboards = 1;
+    std::uint32_t first = 0, last = UINT32_MAX;
+    std::uint32_t modifiers_offset = offsetof(USLayout, modifier_format);
+    std::uint32_t index_offset = offsetof(USLayout, index_format);
+    std::uint32_t states = 0, terminators = 0, sequences = 0;
+    std::uint16_t modifier_format = 0x3001, default_table = 0;
+    std::uint32_t modifier_count = 256;
+    std::uint8_t modifiers[256]{};
+    std::uint16_t index_format = 0x4001, keys = 128;
+    std::uint32_t table_count = 4, offsets[4]{};
+    std::uint16_t tables[4][128]{};
+
+    USLayout() {
+        for (unsigned i = 0; i < modifier_count; ++i) modifiers[i] = (i >> 1) & 3;
+        constexpr std::string_view plain = R"keys(1234567890-=[]\;',./`)keys";
+        constexpr std::string_view upper = R"keys(!@#$%^&*()_+{}|:"<>?~)keys";
+        static_assert(plain.size() == upper.size());
+        for (unsigned table = 0; table < table_count; ++table) {
+            offsets[table] = offsetof(USLayout, tables) + table * sizeof(tables[0]);
+            for (unsigned n = 0; n < keys; ++n) {
+                char key = keycode_to_ascii(n);
+                if (key >= 'a' && key <= 'z') {
+                    if (table == 1 || table == 2) key -= 'a' - 'A';
+                } else if (table & 1) {
+                    if (auto i = plain.find(key); i != plain.npos) key = upper[i];
+                }
+                tables[table][n] = key ? static_cast<unsigned char>(key) : 0xfffe;
+            }
+        }
+    }
 };
-static UCKeyboardLayout g_layout{};
+static_assert(offsetof(USLayout, modifier_format) == 40 && offsetof(USLayout, tables) == 328);
+const USLayout g_layout;
+ObjcId layout_data() {
+    static ObjcId data = nsdata_from_bytes(&g_layout, sizeof(g_layout));
+    return data;
+}
 
 void* shim_TISCopyCurrentASCIICapableKeyboardLayoutInputSource() {
     return const_cast<void*>(static_cast<const void*>(&kKeyLayoutToken));
@@ -181,7 +229,7 @@ void* shim_TISGetInputSourceProperty(void* source, const void* property) {
             "numberWithBool:", static_cast<signed char>(1));
     }
     if (key == "kTISPropertyUnicodeKeyLayoutData" || key == "UnicodeKeyLayoutData") {
-        return &g_layout;
+        return layout_data();
     }
     if (key == "LocalizedName" || key == "kTISPropertyLocalizedName") return s_us_name;
     if (key == "InputSourceID" || key == "kTISPropertyInputSourceID" ||
@@ -264,35 +312,21 @@ ObjcId g_tis_property_is_select_capable = nullptr;
 ObjcId g_tis_notify_enabled_changed = nullptr;
 ObjcId g_tis_notify_selected_changed = nullptr;
 
-char keycode_to_ascii(std::uint16_t code) {
-    static constexpr char kMap[128] = {
-        'a', 's', 'd', 'f', 'h', 'g', 'z', 'x', 'c', 'v', 0, 'b',
-        'q', 'w', 'e', 'r', 'y', 't', '1', '2', '3', '4', '6', '5',
-        '=', '9', '7', '-', '8', '0', ']', 'o', 'u', '[', 'i', 'p',
-        '\r', 'l', 'j', '\'', 'k', ';', '\\', ',', '/', 'n', 'm', '.',
-        '\t', ' ', '`', '\x7f', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    };
-    if (code >= 128) return 0;
-    return kMap[code];
-}
-
-std::uint32_t shim_UCKeyTranslate(const UCKeyboardLayout*, std::uint16_t code,
-                                  std::uint16_t, std::uint32_t modifiers,
-                                  std::uint32_t, std::uint32_t, std::uint32_t*,
-                                  std::size_t max_len, std::size_t* out_len,
-                                  std::uint16_t* out) {
-    if (!out || max_len == 0) return -1;
-    const char c = keycode_to_ascii(code);
-    if (!c) {
-        if (out_len) *out_len = 0;
-        return 0;
-    }
-    const bool shift = ((modifiers >> 9) & 1u) != 0;
-    const std::uint16_t unicode = (shift && c >= 'a' && c <= 'z')
-                                      ? static_cast<std::uint16_t>(c - 'a' + 'A')
-                                      : static_cast<std::uint16_t>(static_cast<unsigned char>(c));
-    out[0] = unicode;
-    if (out_len) *out_len = 1;
+std::int32_t shim_UCKeyTranslate(const void* layout, std::uint16_t code,
+                                 std::uint16_t action, std::uint32_t modifiers,
+                                 std::uint32_t, std::uint32_t, std::uint32_t* dead_state,
+                                 std::size_t max_len, std::size_t* out_len,
+                                 std::uint16_t* out) {
+    if (!layout || !out || !out_len || !dead_state || code >= g_layout.keys || action > 3) return -50;
+    // Only the input source published by this bridge is supported.
+    if (layout != objc_send_name<const void*>(layout_data(), "bytes")) return -50;
+    *out_len = 0;
+    *dead_state = 0;
+    const auto value = g_layout.tables[g_layout.modifiers[modifiers & 255]][code];
+    if (value == 0xfffe) return 0;
+    if (!max_len) return -25340;
+    out[0] = value;
+    *out_len = 1;
     return 0;
 }
 

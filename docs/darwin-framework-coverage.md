@@ -138,7 +138,10 @@ these framework surfaces are real:
   UUID creation, late AppKit/EventKit/WebKit class registration, named Cocoa
   constants, host libc bindings, and honest failure returns for the code-signing,
   LaunchServices, CoreAudio and XAR-update services that genuinely do not exist
-  on this platform. This slice closes the static-link gaps of real menu-bar apps
+  on this platform. The US input source supplies a keyboard resource as
+  `CFData`. The bridge translates its ASCII keys with Shift and Caps Lock,
+  including shifted punctuation. Custom layouts, dead keys and Option
+  combinations remain unsupported. This closes some static-link gaps of menu-bar apps
   such as Itsycal. `NSArray` now implements real `NSFastEnumeration`
   (`countByEnumeratingWithState:objects:count:`) with a unit test; its
   `NSBundle localizedStringForKey:value:table:` and several `NSAlert` setters
