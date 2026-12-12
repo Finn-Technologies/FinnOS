@@ -99,11 +99,16 @@ fi
 
 nmcli="${NMCLI:-nmcli}"
 if ! command -v "$nmcli" >/dev/null 2>&1; then
-    die "nmcli is not installed"
+    # The dry run only prints the calls; it must also work on a build host
+    # without NetworkManager or a Wi-Fi card.
+    [ "$dry" = 1 ] || die "nmcli is not installed"
 fi
 
-iface="$("$nmcli" -t -f DEVICE,TYPE device status 2>/dev/null \
-    | awk -F: '$2 == "wifi" { print $1; exit }')"
+iface=""
+if command -v "$nmcli" >/dev/null 2>&1; then
+    iface="$("$nmcli" -t -f DEVICE,TYPE device status 2>/dev/null \
+        | awk -F: '$2 == "wifi" { print $1; exit }')"
+fi
 if [ -z "$iface" ]; then
     # A dry run stays useful on a machine without a Wi-Fi card.
     [ "$dry" = 1 ] || die "no Wi-Fi device found"

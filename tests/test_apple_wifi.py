@@ -611,6 +611,15 @@ class WifiJoinTest(unittest.TestCase):
         self.assertIn("wifi-sec.key-mgmt wpa-eap", run.stdout)
         self.assertIn("802-11-wireless-security.pmf 3", run.stdout)
 
+    def test_dry_run_needs_no_networkmanager(self):
+        env = dict(os.environ)
+        env["NMCLI"] = "/nonexistent/nmcli"
+        run = subprocess.run(
+            [str(JOIN_HELPER), "--ssid", "Home", "--security", "wpa3", "--dry-run"],
+            text=True, capture_output=True, check=False, env=env)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("connection add", run.stdout)
+
     def test_legacy_security_name_still_joins(self):
         run = self.run_join("--ssid", "Old", "--security", "wpa", "--dry-run")
         self.assertEqual(run.returncode, 0, run.stderr)
