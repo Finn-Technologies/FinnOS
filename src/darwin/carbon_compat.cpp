@@ -560,7 +560,7 @@ void register_late_classes() {
     ObjcClass* nsobj = finn_objc_getClass("NSObject");
     if (!nsobj) return;
     static const char* kNames[] = {
-        "NSBox", "NSViewController", "NSWindowController", "NSAssertionHandler",
+        "NSViewController", "NSWindowController", "NSAssertionHandler",
         "NSByteCountFormatter", "NSFileHandle", "NSLayoutConstraint",
         "NSMutableURLRequest", "NSPipe", "NSTask", "NSThread", "NSURLSession",
         "NSURLSessionConfiguration", "NSValue", "NSXMLDocument", "NSXMLElement",
@@ -592,7 +592,6 @@ void register_late_classes() {
             {"NSTableView", "NSControl"},
             {"NSScroller", "NSControl"},
             {"NSImageView", "NSControl"},
-            {"NSBox", "NSView"},
             {"NSGridView", "NSView"},
             {"NSStackView", "NSView"},
             {"WKWebView", "NSView"},

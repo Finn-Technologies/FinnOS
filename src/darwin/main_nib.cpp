@@ -273,6 +273,12 @@ struct Archive {
         }
         if (kind == Kind::Box) {
             const auto content = obj.ref("NSContentView");
+            if (obj.number("NSBoxType") == 2) {
+                require(!content && members(id, "NSSubviews").empty(),
+                        "unsupported NIB separator content");
+                n.separator_box = true;
+                return;
+            }
             require(!obj.number("NSBoxType") && content && objects[content].type == "NSView",
                     "unsupported NIB box");
             if (obj.number("NSTitlePosition", 2)) n.text = string(obj.ref("NSTitleCell"), "NSContents");

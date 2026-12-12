@@ -26,6 +26,8 @@ and the changes to it are worth reading.
   open beside their controls at fractional display settings.
 - The menu bar gives wider date icons room for the month and weekday
   while preserving the height of nearby icons.
+- Cocoa apps can draw separators and rounded boxes with their own border
+  and fill colors. Itsycal now shows the handle under its calendar grid.
 - Swift apps can cast `Any` to the matching `Int`, `UInt`, `Bool`,
   `Float`, `Double` or `String`. Long UTF-8 literals keep their text,
   and printed numbers keep the precision needed to read them back.

@@ -378,7 +378,7 @@ std::string make_archive(Build build) {
 
 std::string window_archive(unsigned child = 10, std::string_view control = "NSButton",
                            std::string_view owner = "NSApplication") {
-    return make_archive([&](auto object, auto ref, auto text, auto) {
+    return make_archive([&](auto object, auto ref, auto text, auto number) {
         object("NSObject", 1); ref("IB.objectdata", 1);
         object("NSIBObjectData", 3); ref("NSRoot", 2); ref("NSVisibleWindows", 4); ref("NSConnections", 12);
         object("NSCustomObject", 1); ref("NSClassName", 3);
@@ -389,8 +389,14 @@ std::string window_archive(unsigned child = 10, std::string_view control = "NSBu
         text("{{45, 12}, {317.5, 110}}");
         object("NSView", 1); ref("NSSubviews", 9);
         object("NSArray", 1); ref("UINibEncoderEmptyKey", child);
-        object(control, 2); ref("NSFrameSize", 11); ref("NSCell", 15);
+        object(control, 2); ref("NSFrameSize", 11);
+        if (control == "NSBox") number("NSBoxType", 2);
+        else ref("NSCell", 15);
         text("{80, 30}");
+        if (control == "NSBox") {
+            object("NSArray", 0);
+            return;
+        }
         object("NSArray", 1); ref("UINibEncoderEmptyKey", 13);
         object("NSNibControlConnector", 3); ref("NSSource", 10); ref("NSDestination", 2); ref("NSLabel", 14);
         text("terminate:");
@@ -807,6 +813,8 @@ bool test_main_nib() {
     CHECK(!decode_main_nib(window_archive(9000), nib, error));
     CHECK(!decode_main_nib(window_archive(10, "NSTableView"), nib, error));
     CHECK(error.find("NSTableView") != std::string::npos);
+    CHECK(decode_main_nib(window_archive(10, "NSBox"), nib, error));
+    CHECK(nib.nodes.size() == 4 && nib.nodes.back().separator_box);
     auto group = [](std::string_view attribute, unsigned type = 0) {
         return make_archive([&](auto object, auto ref, auto text, auto number) {
             object("NSObject", 1); ref("IB.objectdata", 1);
@@ -853,6 +861,7 @@ bool test_main_nib() {
     CHECK(nib.connections[1].outlet && nib.connections[1].destination == 26);
     CHECK(!decode_main_nib(group("unknownKeyPath"), nib, error));
     CHECK(!decode_main_nib(group("autoresizesSubviews", 4), nib, error));
+    CHECK(!decode_main_nib(group("autoresizesSubviews", 2), nib, error));
     auto invalid = bytes;
     invalid.replace(22, 4, 4, char(0xff));
     CHECK(!decode_main_nib(invalid, nib, error));
@@ -3300,6 +3309,32 @@ bool test_window_toolbar() {
     return true;
 }
 
+bool test_appkit_boxes() {
+    using namespace finn::darwin;
+    auto* cls = finn_objc_getClass("NSBox");
+    CHECK(cls && cls->superclass == finn_objc_getClass("NSView"));
+    ObjcId box = objc_send_name<ObjcId>(finn_objc_alloc_object(cls), "initWithFrame:",
+                                        drawing::Rect{{0, 0}, {80, 5}});
+    CHECK(objc_send_name<double>(box, "borderWidth") == 1);
+    CHECK(objc_send_name<double>(box, "cornerRadius") == 0);
+    objc_send_name<void>(box, "setBoxType:", std::uintptr_t{2});
+    CHECK(objc_send_name<std::uintptr_t>(box, "boxType") == 2);
+    objc_send_name<void>(box, "setBoxType:", std::uintptr_t{4});
+    objc_send_name<void>(box, "setCornerRadius:", 2.5);
+    objc_send_name<void>(box, "setBorderWidth:", 0.5);
+    CHECK(objc_send_name<double>(box, "cornerRadius") == 2.5);
+    CHECK(objc_send_name<double>(box, "borderWidth") == 0.5);
+    const auto fill = objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(finn_objc_getClass("NSColor")),
+                                             "blackColor");
+    CHECK(fill);
+    objc_send_name<void>(box, "setFillColor:", fill);
+    CHECK(objc_send_name<ObjcId>(box, "fillColor") == fill);
+    CHECK(objc_send_name<ObjcId>(box, "borderColor") != fill);
+    finn_objc_release(fill);
+    finn_objc_release(box);
+    return true;
+}
+
 bool test_appkit_grid() {
     using namespace finn::darwin;
     using drawing::Rect;
@@ -4378,6 +4413,7 @@ int main() {
     ok &= test_installer_symlink_and_apple_toc_regressions();
     ok &= test_framework_coverage_honesty();
     ok &= test_controller_hierarchy();
+    ok &= test_appkit_boxes();
     ok &= test_appkit_grid();
     ok &= test_window_toolbar();
     ok &= test_cocoa_blocks();

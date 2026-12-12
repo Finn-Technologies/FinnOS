@@ -29,6 +29,7 @@ struct MainNib {
         bool visible = true;
         bool selected = false;
         bool vertical = false;
+        bool separator_box = false;
         bool editable = true;
         bool multiline = false;
         bool autoresizes_subviews = true;

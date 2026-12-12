@@ -185,6 +185,9 @@ struct NSViewObj {
 #endif
 };
 
+struct Box;
+void configure_box(Box* box);
+
 struct NSWindowObj {
     ObjcObject base;
     DarwinRect frame;
@@ -3574,10 +3577,17 @@ bool instantiate_nib(ObjcId app, const MainNib& nib, ObjcId owner = nullptr) {
             case Kind::Box:
             case Kind::Tabs:
             case Kind::Split: {
-                obj = finn_objc_alloc_object(g_cls_nsview, sizeof(NSViewObj));
+                auto* cls = n.kind == Kind::Box ? finn_objc_getClass("NSBox") : g_cls_nsview;
+                obj = finn_objc_alloc_object(cls);
+                if (n.separator_box) {
+                    objc_send_name<ObjcId>(obj, "initWithFrame:", frame);
+                    objc_send_name<void>(obj, "setBoxType:", std::uintptr_t{2});
+                    break;
+                }
                 auto* v = reinterpret_cast<NSViewObj*>(obj);
                 init_view_defaults(v, frame);
                 if (n.kind == Kind::Box) {
+                    configure_box(reinterpret_cast<Box*>(obj));
                     auto* box = new QGroupBox(QString::fromStdString(n.text));
                     // Keep a substituted title font within the archived
                     // bounds without shrinking the group's controls.
@@ -6666,6 +6676,102 @@ ObjcId nscolor_labelColor(ObjcId self, ObjcSel sel) {
     return dynamic_color(nscolor_rgba(self, sel, v, v, v, alpha), NSColorObj::Source::Label);
 }
 
+// Boxes created in guest code can switch between a separator and a
+// custom shape after init. Paint at the current bounds and theme on
+// every draw so a resize or appearance change keeps the same object.
+struct Box {
+    NSViewObj view;
+    std::uintptr_t type;
+    double width;
+    double radius;
+    ObjcId fill;
+    ObjcId border;
+};
+
+void configure_box(Box* box) {
+    box->width = 1;
+    box->fill = nscolor_clear(nullptr, nullptr);
+    box->border = nscolor_labelColor(nullptr, finn_sel_registerName("secondaryLabelColor"));
+}
+
+void draw_box(ObjcId self, ObjcSel, DarwinRect bounds) {
+#ifdef FINN_DARWIN_QT6
+    if (!current_painter) return;
+    const auto& box = *reinterpret_cast<const Box*>(self);
+    auto& painter = *current_painter;
+    const auto [w, h] = bounds.size;
+    if (w <= 0 || h <= 0) return;
+    if (box.type == 2) {
+        const auto color = finn::ui::FinnThemeManager::instance().tokens().hair;
+        const double pixel = 1.0 / painter.device()->devicePixelRatioF();
+        const auto center = [pixel](double length) {
+            return std::floor(length / (2 * pixel)) * pixel;
+        };
+        if (w >= h) painter.fillRect(QRectF(0, center(h), w, pixel), color);
+        else painter.fillRect(QRectF(center(w), 0, pixel, h), color);
+        return;
+    }
+    const double width = std::min({box.width, w, h});
+    if (width > 0 && box.border)
+        painter.setPen(QPen(resolved_color(*reinterpret_cast<NSColorObj*>(box.border)), width));
+    else painter.setPen(Qt::NoPen);
+    if (box.fill) painter.setBrush(resolved_color(*reinterpret_cast<NSColorObj*>(box.fill)));
+    else painter.setBrush(Qt::NoBrush);
+    const auto radius = std::min(box.radius, (std::min(w, h) - width) * 0.5);
+    painter.drawRoundedRect(QRectF(width * 0.5, width * 0.5, w - width, h - width), radius, radius);
+#else
+    (void)self; (void)bounds;
+#endif
+}
+
+void register_boxes() {
+    auto* cls = finn_objc_allocateClassPair(g_cls_nsview, "NSBox", sizeof(Box) - sizeof(NSViewObj));
+    cls->cpp_destructor = [](ObjcId obj) {
+        auto& box = *reinterpret_cast<Box*>(obj);
+        finn_objc_release(box.fill);
+        finn_objc_release(box.border);
+        nsview_dtor(obj);
+    };
+    auto add = [cls](const char* name, auto fn) {
+        finn_class_addMethod(cls, finn_sel_registerName(name), to_imp(fn));
+    };
+    add("initWithFrame:", +[](ObjcId s, ObjcSel, DarwinRect frame) {
+        configure_box(reinterpret_cast<Box*>(s));
+        return nsview_initWithFrame(s, nullptr, frame);
+    });
+    add("drawRect:", &draw_box);
+    add("boxType", +[](ObjcId s, ObjcSel) { return reinterpret_cast<Box*>(s)->type; });
+    add("setBoxType:", +[](ObjcId s, ObjcSel, std::uintptr_t type) {
+        reinterpret_cast<Box*>(s)->type = type;
+        nsview_setNeedsDisplay(s, nullptr, 1);
+    });
+    add("borderWidth", +[](ObjcId s, ObjcSel) { return reinterpret_cast<Box*>(s)->width; });
+    add("cornerRadius", +[](ObjcId s, ObjcSel) { return reinterpret_cast<Box*>(s)->radius; });
+    auto size = +[](ObjcId s, ObjcSel sel, double value) {
+        if (!std::isfinite(value)) return;
+        auto& box = *reinterpret_cast<Box*>(s);
+        auto& field = std::string_view(finn_sel_getName(sel)) == "setBorderWidth:" ? box.width : box.radius;
+        field = std::max(0.0, value);
+        nsview_setNeedsDisplay(s, nullptr, 1);
+    };
+    add("setBorderWidth:", size);
+    add("setCornerRadius:", size);
+    add("fillColor", +[](ObjcId s, ObjcSel) { return reinterpret_cast<Box*>(s)->fill; });
+    add("borderColor", +[](ObjcId s, ObjcSel) { return reinterpret_cast<Box*>(s)->border; });
+    auto color = +[](ObjcId s, ObjcSel sel, ObjcId value) {
+        if (value && !finn_objc_isKindOfClass(value, g_cls_nscolor)) return;
+        auto& box = *reinterpret_cast<Box*>(s);
+        auto& field = std::string_view(finn_sel_getName(sel)) == "setFillColor:" ? box.fill : box.border;
+        finn_objc_retain(value);
+        finn_objc_release(field);
+        field = value;
+        nsview_setNeedsDisplay(s, nullptr, 1);
+    };
+    add("setFillColor:", color);
+    add("setBorderColor:", color);
+    finn_objc_registerClassPair(cls);
+}
+
 ObjcId nscolor_colorWithName_dynamicProvider(ObjcId self, ObjcSel sel, ObjcId,
                                              ObjcId provider) {
     if (provider) {
@@ -7142,6 +7248,7 @@ void init_appkit(int argc, char** argv) {
     finn_class_addMethod(g_cls_nsview, finn_sel_registerName("setLayer:"), to_imp(&nsview_setLayer));
     finn_objc_registerClassPair(g_cls_nsview);
 
+    register_boxes();
     register_grid_classes(g_cls_nsview);
 
     // NSControl

@@ -216,7 +216,8 @@ Interface Builder's NIBArchive v1 format with a 16 MiB total interface budget.
   the existing controller and calls `windowDidLoad` before `showWindow:`.
   These resources are checked on demand. A main interface check cannot
   predict which windows the guest will request later.
-- The bridge creates NSWindow templates, plain NSViews, titled NSBox groups,
+- The bridge creates NSWindow templates, plain NSViews, titled NSBox groups
+  and horizontal or vertical separators,
   push buttons, editable and read-only text fields, labels, menus and guest
   Objective-C controllers. Tall fields can display several lines. Actions
   and string outlets wired to a cell use its control. Separate cell objects
@@ -226,6 +227,9 @@ Interface Builder's NIBArchive v1 format with a 16 MiB total interface budget.
   Buttons and menu commands with no recognized action stay disabled.
   Menu commands with a nil target follow edits to the action selector
   and look up the current application delegate and application.
+  A programmatic `NSBox` can paint a custom fill, border and rounded
+  corners and follows theme-dependent colors. Custom boxes in compiled
+  nibs and separators containing controls are rejected during diagnosis.
 - Tabs include inactive pages. Split views use Qt splitters, and scroll views
   can display plain text editors. User edits deliver `textDidChange:` with
   the source view and its identifier. Programmatic replacements do not send
