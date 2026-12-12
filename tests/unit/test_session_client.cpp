@@ -55,6 +55,10 @@ void serve_requests(const std::string& path, std::atomic<bool>* ready) {
         assert(::write(client, replies[i], len) == static_cast<ssize_t>(len));
         ::close(client);
     }
+    // Disconnect before the full request fits in the socket buffer.
+    const int interrupted = ::accept(fd, nullptr, nullptr);
+    assert(interrupted >= 0);
+    ::close(interrupted);
     ::close(fd);
     ::unlink(path.c_str());
 }
@@ -98,6 +102,7 @@ int main() {
     // A broker that cannot record the request must not report a logout.
     assert(!client.logout(&error));
     assert(error == "could not record the logout");
+    assert(!client.open_target(std::string(4096 * 1024, 'x'), &error));
     server.join();
     std::puts("test_session_client: ok");
     return 0;

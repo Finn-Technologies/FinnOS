@@ -5,6 +5,8 @@ and the changes to it are worth reading.
 
 ## Unreleased
 
+- A session broker disconnect during a request now returns a client error without terminating the caller.
+
 - The greeter shows each account once. Idle locking waits for sign-in, and the dock disappears immediately when the screen locks.
 
 - Settings now shows each page title once in the window header. Software Update fills the pane with the same compact wordmark as About, one monochrome action and 32 px full-color app icons in release notes. The information button opens technical details.

@@ -2,6 +2,12 @@
 
 Automated host suites, ASan/UBSan C++20 unit tests, VM verification, and honest gaps.
 
+## Desktop regression checks
+
+On Linux with Qt, `test_files_controller` exercises two controllers sharing the clipboard, asynchronous paste, cut, conflicts and recursive destinations. On a signed-in desktop, copy between separate Files processes and check the footer during a large transfer. Attach a removable drive, check that it mounts under the signed-in user and disappears from Files after unmount. Physical hotplug and DRM input still need hardware verification.
+
+Check Recovery with `--page complete`, Setup with `--step 2` and Terminal in both themes. Click each arrow and verify Tab focus remains visible. For intermittent desktop exits, collect the event time, `journalctl -b -u finn-shell -u finn-comp -u finn-session` and `coredumpctl list`. The client disconnect test covers a broken broker socket only.
+
 ## Host Python suite (`make test`)
 
 Runs `python3 -m unittest discover` in `tests/` (needs no display):

@@ -22,7 +22,8 @@ namespace {
 bool write_all(int fd, std::string_view text) {
     std::size_t done = 0;
     while (done < text.size()) {
-        const ssize_t count = write(fd, text.data() + done, text.size() - done);
+        // A broker restart must fail this request without terminating the shell.
+        const ssize_t count = send(fd, text.data() + done, text.size() - done, MSG_NOSIGNAL);
         if (count > 0) {
             done += static_cast<std::size_t>(count);
         } else if (count < 0 && errno == EINTR) {
