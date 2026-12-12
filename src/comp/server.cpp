@@ -1853,8 +1853,12 @@ void CompositorServer::sendToplevelConfigure(std::uint64_t wid, bool resizing) {
     const int content_h = inset ? std::max(120, w->target_geometry.height - inset)
                                 : w->target_geometry.height;
     const SurfaceViewport viewport(surface);
-    const auto sx = viewport.x.configure_scale(viewport.cropped());
-    const auto sy = viewport.y.configure_scale(viewport.cropped());
+    double preferred = 0;
+#ifdef FINN_HAVE_FRACTIONAL_SCALE
+    if (fractional_scale_) preferred = fractional_scale_->preferredScaleFor(surface->resource());
+#endif
+    const auto sx = viewport.x.configure_scale(viewport.cropped(), preferred);
+    const auto sy = viewport.y.configure_scale(viewport.cropped(), preferred);
     const QSize cfg_size = (!w->initial_size_committed && !w->maximized && !w->fullscreen)
                                ? QSize(0, 0)
                                : QSize(std::max(1, static_cast<int>(std::lround(w->target_geometry.width / sx))),

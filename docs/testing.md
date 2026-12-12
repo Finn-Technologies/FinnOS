@@ -119,6 +119,9 @@ Login and logout need the VM and a real PAM stack:
   125%, 150% and 175%. Compare its 480 × 400 point frame with the measured
   widths of 360, 480, 600, 720 and 840 pixels. At 150% start the timer
   and check that the alert accepts both pointer and keyboard input.
+  At 200% and 300%, check for widths of 960 and 1440 on a 1440 × 900
+  output. The desktop constrains the height. Maximize and restore at
+  200%, then repeat with Notepad and check for a single title bar.
 - At 150% scale, open a Wayland combo box and a nested menu. Compare
   the list width and left edge with the field. Move the window close
   to the bottom right and pick an entry above the field and in the

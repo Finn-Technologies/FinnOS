@@ -42,7 +42,11 @@ bool test_viewport_geometry() {
     width.source = 800;
     width.destination = 400;
     CHECK(width.extent() == 800 && width.configure_scale(true) == 2);
-    CHECK((SurfaceAxis{800, 800, 400, 1}.configure_scale(false) == 1));
+    const SurfaceAxis doubled{960, 960, 480, 1};
+    CHECK(doubled.configure_scale(false) == 1);
+    CHECK(doubled.configure_scale(false, 1.5) == 1);
+    CHECK(doubled.configure_scale(false, 2) == 2);
+    CHECK((SurfaceAxis{1440, 1440, 480, 1}.configure_scale(false, 3) == 3));
     CHECK((SurfaceAxis{800, 400, 400, 2}.extent() == 800));
     CHECK((SurfaceAxis{800, 320.5, 300, 2}.extent() == 641));
     CHECK((SurfaceAxis{800, 400, 500, 1}.extent() == 500));

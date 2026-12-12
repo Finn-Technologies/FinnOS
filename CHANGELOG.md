@@ -88,6 +88,8 @@ and the changes to it are worth reading.
   day on Itsycal's button. Template icons follow the desktop theme.
 - Windows with padded Wayland buffers and small fixed-size dialogs keep
   their proportions. A late scale change keeps the frame inside the usable desktop.
+- At 200% and 300%, Wayland windows following the preferred scale keep
+  their proportions when resized to fit the desktop.
 - The desktop reserves room for a visible global menu so it leaves window
   titles and controls accessible.
 - The shell releases the top bar when a macOS menu app stops unexpectedly.

@@ -26,12 +26,15 @@ struct SurfaceAxis {
         return std::max(destination > limit / scale ? limit : destination * scale, visible_pixels());
     }
 
-    double configure_scale(bool cropped) const {
+    double configure_scale(bool cropped, double preferred = 0) const {
         if (scale > 1 || destination <= 0) return scale;
         const double ratio = double(visible_pixels()) / destination;
-        // Clients forcing an integer scale on a full size, scale-1 buffer
-        // divide configure sizes themselves. Preserve that convention.
-        if (ratio <= 1 || (!cropped && std::abs(ratio - std::round(ratio)) < 0.01)) return 1;
+        if (ratio <= 1) return 1;
+        // A client following wp_fractional_scale still uses logical
+        // coordinates at 200% and 300%. Only preserve the workaround for
+        // clients forcing their own integer zoom on a full size buffer.
+        if (!cropped && std::abs(ratio - std::round(ratio)) < 0.01 &&
+            std::abs(ratio - preferred) >= 0.01) return 1;
         return ratio;
     }
 };
