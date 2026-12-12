@@ -42,7 +42,10 @@ the card, names the requirement, and offers an opt-in install that installs
 adapter also work. The manual path for a user who accepts Broadcom's licence is
 in [apple-wifi-broadcom-wl.md](apple-wifi-broadcom-wl.md).
 
-Newer iMacs use other Broadcom parts (BCM43602, BCM4364); this page does not
+Newer iMacs use other Broadcom parts: the BCM43602 (late 2015) runs on
+`brcmfmac` with `linux-firmware-broadcom`, and the BCM4364 (2019) is a
+`brcmfmac` part with Apple firmware from a newer `linux-firmware`; the page
+names both and offers no `wl` install for them. This page does not
 handle them.
 
 This path is not verified on a physical iMac here. Settings → Network shows the

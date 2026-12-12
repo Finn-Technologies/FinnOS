@@ -14,6 +14,7 @@
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -118,6 +119,15 @@ AppleWifiChipInfo apple_wifi_chip(const QString& id) {
     if (id == QLatin1String("43a0")) {
         return {QStringLiteral("BCM4360"), QStringLiteral("wl")};
     }
+    // Newer iMacs than the b43/brcmsmac years. They are listed so the page
+    // names the card and says that the in-kernel driver covers it, instead of
+    // calling the machine unsupported. No proprietary install is offered.
+    if (id == QLatin1String("43ba")) {
+        return {QStringLiteral("BCM43602"), QStringLiteral("brcmfmac")};
+    }
+    if (id == QLatin1String("4464")) {
+        return {QStringLiteral("BCM4364"), QStringLiteral("brcmfmac")};
+    }
     return {};
 }
 
@@ -132,6 +142,18 @@ bool apple_wifi_firmware(const QString& driver) {
         return !dir.entryList({QStringLiteral("ucode*.fw")}, QDir::Files).isEmpty();
     }
     return false;
+}
+
+// The last lines of a captured program, for a failure message. The reason a
+// build stopped is at the end of its output, not in the first 240 characters.
+QString last_output_lines(const QString& text, int count) {
+    QStringList lines;
+    for (const QString& line : text.split(QLatin1Char('\n'))) {
+        const QString trimmed = line.trimmed();
+        if (!trimmed.isEmpty()) lines << trimmed;
+    }
+    while (lines.size() > count) lines.removeFirst();
+    return lines.join(QLatin1Char('\n'));
 }
 
 QStringList split_nmcli_terse(const QString& line) {
@@ -231,13 +253,46 @@ SettingsController::SettingsController(QObject* parent)
     // the Users UI knows whether to prompt for an administrator password.
     refreshUsers();
 
-    connect(&services_, &finn::sys::FinnDesktopServices::stateUpdated,
-            this, &SettingsController::hardwareChanged);
+    connect(&services_, &finn::sys::FinnDesktopServices::stateUpdated, this, [this]() {
+        // The first NetworkManager probe finishes after the constructor, so
+        // the saved profiles are read here too, not only on Refresh.
+        probeWifiSaved();
+        probeVpn();
+        probeWifiDevices();
+        probeConnectivity();
+        emit hardwareChanged();
+    });
     connect(&services_, &finn::sys::FinnDesktopServices::wifiConnectFinished,
             this, [this](bool, const QString&, const QString& message) {
                 wifi_message_ = message;
+                probeWifiSaved();
                 emit hardwareChanged();
             });
+
+    // The build clock. A makepkg step can be quiet for a while; a number that
+    // moves proves the page is waiting on a running process, not frozen.
+    apple_wifi_timer_.setInterval(1000);
+    connect(&apple_wifi_timer_, &QTimer::timeout, this, [this]() {
+        if (!apple_wifi_installing_) {
+            apple_wifi_timer_.stop();
+            return;
+        }
+        ++apple_wifi_install_seconds_;
+        apple_wifi_install_elapsed_ =
+            QStringLiteral("%1:%2")
+                .arg(apple_wifi_install_seconds_ / 60)
+                .arg(apple_wifi_install_seconds_ % 60, 2, 10, QLatin1Char('0'));
+        emit appleWifiProgressChanged();
+    });
+
+    // Read the helper's output as it arrives. The page shows the tail, and the
+    // failure message uses the tail too: the failing step is the last one.
+    connect(&apple_wifi_process_, &QProcess::readyReadStandardOutput, this, [this]() {
+        appendAppleWifiOutput(apple_wifi_process_.readAllStandardOutput());
+    });
+    connect(&apple_wifi_process_, &QProcess::readyReadStandardError, this, [this]() {
+        appendAppleWifiOutput(apple_wifi_process_.readAllStandardError());
+    });
 
     connect(&apple_wifi_process_, &QProcess::errorOccurred, this,
             [this](QProcess::ProcessError error) {
@@ -245,7 +300,9 @@ SettingsController::SettingsController(QObject* parent)
                 // flag; the queued signal must not overwrite that message.
                 if (error != QProcess::FailedToStart || !apple_wifi_installing_) return;
                 const bool wl = apple_wifi_install_wl_;
+                apple_wifi_timer_.stop();
                 apple_wifi_installing_ = false;
+                apple_wifi_removing_ = false;
                 apple_wifi_install_wl_ = false;
                 apple_wifi_install_message_ = wl
                     ? QCoreApplication::translate("FinnOS", "Could not start the driver installer.")
@@ -257,32 +314,44 @@ SettingsController::SettingsController(QObject* parent)
 
     connect(&apple_wifi_process_, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
             [this](int exit_code, QProcess::ExitStatus exit_status) {
-                const QString out =
-                    QString::fromUtf8(apple_wifi_process_.readAllStandardOutput()).trimmed();
-                const QString err =
-                    QString::fromUtf8(apple_wifi_process_.readAllStandardError()).trimmed();
-                apple_wifi_installing_ = false;
+                const QString subcommand = apple_wifi_subcommand_;
+                const QString log = apple_wifi_output_;
                 const bool wl = apple_wifi_install_wl_;
+                apple_wifi_timer_.stop();
+                apple_wifi_installing_ = false;
+                apple_wifi_removing_ = false;
                 apple_wifi_install_wl_ = false;
                 const bool ok = exit_status == QProcess::ExitStatus::NormalExit && exit_code == 0;
                 if (ok) {
                     apple_wifi_can_install_ = false;
                     apple_wifi_can_install_wl_ = false;
-                    apple_wifi_install_message_ = wl
-                        ? QCoreApplication::translate(
-                              "FinnOS",
-                              "Driver installed. Reconnect to Wi-Fi; reboot if it does not appear.")
-                        : QCoreApplication::translate(
-                              "FinnOS",
-                              "Firmware installed. Reconnect to Wi-Fi; reboot if it does not appear.");
+                    if (subcommand == QLatin1String("remove-wl")) {
+                        apple_wifi_can_remove_ = false;
+                        apple_wifi_install_message_ = QCoreApplication::translate(
+                            "FinnOS",
+                            "Driver removed. Restart to return to the in-kernel driver.");
+                    } else if (subcommand == QLatin1String("install-wl")) {
+                        apple_wifi_install_message_ = QCoreApplication::translate(
+                            "FinnOS",
+                            "Driver installed. Reconnect to Wi-Fi; reboot if it does not appear.");
+                    } else {
+                        apple_wifi_install_message_ = QCoreApplication::translate(
+                            "FinnOS",
+                            "Firmware installed. Reconnect to Wi-Fi; reboot if it does not appear.");
+                    }
                     QTimer::singleShot(2000, this, [this]() {
                         probeAppleWifi();
                         emit hardwareChanged();
                     });
                 } else {
-                    QString reason = err.isEmpty() ? out : err;
-                    if (reason.size() > 240) reason = reason.left(240) + QStringLiteral("…");
-                    if (wl) {
+                    QString reason = last_output_lines(log, 4);
+                    if (reason.size() > 320) reason = reason.right(320);
+                    if (subcommand == QLatin1String("remove-wl")) {
+                        apple_wifi_install_message_ = reason.isEmpty()
+                            ? QCoreApplication::translate("FinnOS", "Could not remove the driver.")
+                            : QCoreApplication::translate("FinnOS", "Could not remove the driver: %1")
+                                  .arg(reason);
+                    } else if (wl) {
                         apple_wifi_install_message_ = reason.isEmpty()
                             ? QCoreApplication::translate("FinnOS", "Driver installation failed.")
                             : QCoreApplication::translate("FinnOS", "Driver installation failed: %1")
@@ -297,6 +366,265 @@ SettingsController::SettingsController(QObject* parent)
                 emit hardwareChanged();
                 emit appleWifiInstallFinished(ok, apple_wifi_install_message_);
             });
+
+    connect(&wifi_saved_process_, &QProcess::errorOccurred, this,
+            [this](QProcess::ProcessError error) {
+                if (error != QProcess::FailedToStart) return;
+                wifi_saved_busy_ = false;
+                wifi_saved_message_ = QCoreApplication::translate(
+                    "FinnOS", "Could not change the saved network.");
+                emit hardwareChanged();
+            });
+
+    connect(&wifi_saved_process_, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
+            [this](int code, QProcess::ExitStatus status) {
+                const QString err = QString::fromUtf8(
+                    wifi_saved_process_.readAllStandardError()).trimmed();
+                const QString out = QString::fromUtf8(
+                    wifi_saved_process_.readAllStandardOutput()).trimmed();
+                wifi_saved_busy_ = false;
+                const bool ok = status == QProcess::ExitStatus::NormalExit && code == 0;
+                if (ok) {
+                    wifi_saved_message_.clear();
+                    // The page may be open: show the value NetworkManager
+                    // now stored, not the one the button asked for. A deleted
+                    // profile is gone, so it is not read again.
+                    if (wifi_saved_reload_after_) {
+                        if (!wifi_saved_profile_name_.isEmpty())
+                            loadWifiSavedProfile(wifi_saved_profile_name_);
+                    } else {
+                        wifi_saved_profile_name_.clear();
+                    }
+                } else {
+                    QString reason = err.isEmpty() ? out : err;
+                    if (reason.size() > 240) reason = reason.left(240) + QStringLiteral("…");
+                    wifi_saved_message_ = reason.isEmpty()
+                        ? QCoreApplication::translate("FinnOS",
+                                                      "Could not change the saved network.")
+                        : QCoreApplication::translate(
+                              "FinnOS", "Could not change the saved network: %1").arg(reason);
+                }
+                wifi_saved_reload_after_ = true;
+                probeWifiSaved();
+                services_.refreshNetwork();
+                emit hardwareChanged();
+            });
+
+    // A hung NetworkManager must not leave the page waiting forever: a probe
+    // that cannot answer in four seconds is killed and the next state change
+    // starts a new one.
+    wifi_saved_probe_timer_.setSingleShot(true);
+    wifi_saved_probe_timer_.setInterval(4000);
+    connect(&wifi_saved_probe_timer_, &QTimer::timeout, this, [this]() {
+        if (wifi_saved_probe_.state() != QProcess::NotRunning) wifi_saved_probe_.kill();
+    });
+
+    // The saved-profile probe runs in the background. One probe at a time;
+    // calls that arrive while it runs are folded into one follow-up run.
+    connect(&wifi_saved_probe_, &QProcess::errorOccurred, this,
+            [this](QProcess::ProcessError error) {
+                if (error != QProcess::FailedToStart) return;
+                wifi_saved_probe_timer_.stop();
+                wifi_saved_probe_running_ = false;
+                if (wifi_saved_probe_pending_) {
+                    wifi_saved_probe_pending_ = false;
+                    probeWifiSaved();
+                }
+            });
+    connect(&wifi_saved_probe_, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
+            [this](int code, QProcess::ExitStatus status) {
+                wifi_saved_probe_timer_.stop();
+                wifi_saved_probe_running_ = false;
+                if (status == QProcess::ExitStatus::NormalExit && code == 0) {
+                    wifi_saved_networks_.clear();
+                    for (const QString& line :
+                         QString::fromUtf8(wifi_saved_probe_.readAllStandardOutput())
+                             .split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+                        const QStringList fields = split_nmcli_terse(line);
+                        if (fields.size() < 4) continue;
+                        if (fields.at(1) != QLatin1String("802-11-wireless")) continue;
+                        QVariantMap map;
+                        map.insert(QStringLiteral("name"), fields.at(0));
+                        map.insert(QStringLiteral("autoconnect"),
+                                   fields.at(2) == QLatin1String("yes"));
+                        // The profile name can differ from the SSID; NM knows
+                        // which profile is active, the name does not.
+                        map.insert(QStringLiteral("active"),
+                                   fields.at(3) == QLatin1String("yes"));
+                        wifi_saved_networks_.append(map);
+                    }
+                    emit hardwareChanged();
+                }
+                if (wifi_saved_probe_pending_) {
+                    wifi_saved_probe_pending_ = false;
+                    probeWifiSaved();
+                }
+            });
+
+    // The association can take a while, but not forever. nmcli is killed after
+    // 30 s and the page says who did not answer.
+    wifi_join_timer_.setSingleShot(true);
+    wifi_join_timer_.setInterval(30000);
+    connect(&wifi_join_timer_, &QTimer::timeout, this, [this]() {
+        if (wifi_join_process_.state() == QProcess::NotRunning) return;
+        wifi_join_timed_out_ = true;
+        wifi_join_process_.kill();
+    });
+
+    connect(&wifi_join_process_, &QProcess::errorOccurred, this,
+            [this](QProcess::ProcessError error) {
+                if (error != QProcess::FailedToStart || !wifi_join_busy_) return;
+                wifi_join_timer_.stop();
+                wifi_join_busy_ = false;
+                wifi_join_message_ = QCoreApplication::translate(
+                    "FinnOS", "Could not start the Wi-Fi helper.");
+                emit hardwareChanged();
+            });
+
+    connect(&wifi_join_process_, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
+            [this](int code, QProcess::ExitStatus status) {
+                const QString out =
+                    QString::fromUtf8(wifi_join_process_.readAllStandardOutput()).trimmed();
+                const QString err =
+                    QString::fromUtf8(wifi_join_process_.readAllStandardError()).trimmed();
+                wifi_join_timer_.stop();
+                wifi_join_busy_ = false;
+                if (wifi_join_timed_out_) {
+                    wifi_join_timed_out_ = false;
+                    wifi_join_message_ = QCoreApplication::translate(
+                        "FinnOS", "NetworkManager did not answer.");
+                    emit hardwareChanged();
+                    return;
+                }
+                const bool ok = status == QProcess::ExitStatus::NormalExit && code == 0;
+                if (ok) {
+                    wifi_join_message_ = QCoreApplication::translate(
+                        "FinnOS", "Connected to %1.").arg(wifi_join_ssid_);
+                    probeWifiSaved();
+                    services_.refreshNetwork();
+                } else {
+                    QString reason = last_output_lines(err.isEmpty() ? out : err, 3);
+                    const QString prefix = QStringLiteral("finn-wifi-join: error: ");
+                    if (reason.startsWith(prefix)) reason.remove(0, prefix.size());
+                    if (reason.size() > 240) reason = reason.right(240);
+                    wifi_join_message_ = reason.isEmpty()
+                        ? QCoreApplication::translate("FinnOS", "Could not join the network.")
+                        : QCoreApplication::translate(
+                              "FinnOS", "Could not join the network: %1").arg(reason);
+                }
+                emit hardwareChanged();
+            });
+
+    // VPN profiles come from NetworkManager through the same helper the page
+    // uses, so list and actions cannot disagree.
+    connect(&vpn_process_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart || !vpn_busy_) return;
+        vpn_timer_.stop();
+        vpn_busy_ = false;
+        vpn_message_ = QCoreApplication::translate("FinnOS", "Could not start the VPN helper.");
+        emit hardwareChanged();
+    });
+    connect(&vpn_process_, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
+            [this](int code, QProcess::ExitStatus status) {
+                const QString out =
+                    QString::fromUtf8(vpn_process_.readAllStandardOutput()).trimmed();
+                const QString err =
+                    QString::fromUtf8(vpn_process_.readAllStandardError()).trimmed();
+                vpn_timer_.stop();
+                vpn_busy_ = false;
+                const bool ok = status == QProcess::ExitStatus::NormalExit && code == 0;
+                if (ok) {
+                    if (vpn_action_ == QLatin1String("up"))
+                        vpn_message_ = QCoreApplication::translate("FinnOS", "VPN connected.");
+                    else if (vpn_action_ == QLatin1String("down"))
+                        vpn_message_ = QCoreApplication::translate("FinnOS", "VPN disconnected.");
+                    else
+                        vpn_message_ = QCoreApplication::translate("FinnOS", "Profile imported.");
+                    probeVpn();
+                    services_.refreshNetwork();
+                } else {
+                    QString reason = last_output_lines(err.isEmpty() ? out : err, 3);
+                    const QString prefix = QStringLiteral("finn-vpn: error: ");
+                    if (reason.startsWith(prefix)) reason.remove(0, prefix.size());
+                    if (reason.size() > 200) reason = reason.right(200);
+                    vpn_message_ = reason.isEmpty()
+                        ? QCoreApplication::translate("FinnOS", "The VPN action failed.")
+                        : QCoreApplication::translate("FinnOS", "The VPN action failed: %1")
+                              .arg(reason);
+                }
+                emit hardwareChanged();
+            });
+
+    connect(&proxy_process_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart || !proxy_busy_) return;
+        proxy_busy_ = false;
+        proxy_message_ = QCoreApplication::translate("FinnOS", "Could not start the proxy helper.");
+        emit hardwareChanged();
+    });
+    connect(&proxy_process_, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
+            [this](int code, QProcess::ExitStatus status) {
+                const QString err =
+                    QString::fromUtf8(proxy_process_.readAllStandardError()).trimmed();
+                proxy_busy_ = false;
+                if (status == QProcess::ExitStatus::NormalExit && code == 0) {
+                    readProxyFile();
+                    proxy_message_.clear();
+                } else {
+                    const QString prefix = QStringLiteral("finn-proxy: error: ");
+                    QString reason = last_output_lines(err, 2);
+                    if (reason.startsWith(prefix)) reason.remove(0, prefix.size());
+                    proxy_message_ = reason.isEmpty()
+                        ? QCoreApplication::translate("FinnOS", "The proxy could not be saved.")
+                        : QCoreApplication::translate("FinnOS", "The proxy could not be saved: %1")
+                              .arg(reason);
+                }
+                emit hardwareChanged();
+            });
+
+    connect(&hostname_process_, &QProcess::errorOccurred, this,
+            [this](QProcess::ProcessError error) {
+                if (error != QProcess::FailedToStart || !hostname_busy_) return;
+                hostname_timer_.stop();
+                hostname_busy_ = false;
+                hostname_message_ = QCoreApplication::translate(
+                    "FinnOS", "Could not change the hostname.");
+                emit hardwareChanged();
+            });
+    connect(&hostname_process_, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
+            [this](int code, QProcess::ExitStatus status) {
+                const QString err =
+                    QString::fromUtf8(hostname_process_.readAllStandardError()).trimmed();
+                hostname_timer_.stop();
+                hostname_busy_ = false;
+                if (status == QProcess::ExitStatus::NormalExit && code == 0) {
+                    hostname_name_ = hostname_process_.property("finnHostname").toString();
+                    hostname_ = hostname_name_;
+                    hostname_message_ = QCoreApplication::translate(
+                        "FinnOS", "Hostname changed. Sign in again to see it everywhere.");
+                } else {
+                    const QString reason = last_output_lines(err, 2);
+                    hostname_message_ = reason.isEmpty()
+                        ? QCoreApplication::translate("FinnOS", "Could not change the hostname.")
+                        : QCoreApplication::translate("FinnOS",
+                                                      "Could not change the hostname: %1")
+                              .arg(reason);
+                }
+                emit hardwareChanged();
+            });
+
+    vpn_timer_.setSingleShot(true);
+    vpn_timer_.setInterval(40000);
+    connect(&vpn_timer_, &QTimer::timeout, this, [this]() {
+        if (vpn_process_.state() != QProcess::NotRunning) vpn_process_.kill();
+    });
+    hostname_timer_.setSingleShot(true);
+    hostname_timer_.setInterval(15000);
+    connect(&hostname_timer_, &QTimer::timeout, this, [this]() {
+        if (hostname_process_.state() != QProcess::NotRunning) hostname_process_.kill();
+    });
+
+    hostname_name_ = QSysInfo::machineHostName();
+    readProxyFile();
 
     connect(&network_details_process_, &QProcess::errorOccurred, this,
             [this](QProcess::ProcessError error) {
@@ -1014,6 +1342,16 @@ QVariantList SettingsController::networkInterfaces() const {
         m.insert(QStringLiteral("ipv6"), ipv6);
         m.insert(QStringLiteral("mac"), iface.hardwareAddress());
         m.insert(QStringLiteral("speed"), speed);
+        m.insert(QStringLiteral("wifi"), kind == QLatin1String("Wi-Fi"));
+        bool managed = true;
+        for (const QVariant& v : wifi_devices_) {
+            const QVariantMap w = v.toMap();
+            if (w.value(QStringLiteral("device")).toString() == name) {
+                managed = w.value(QStringLiteral("managed")).toBool();
+                break;
+            }
+        }
+        m.insert(QStringLiteral("managed"), managed);
         out.append(m);
     }
     return out;
@@ -1256,6 +1594,7 @@ void SettingsController::refreshHardware() {
     probeDisplayModes();
     probeAppleWifi();
     probeNetworkDetails();
+    probeWifiSaved();
     emit hardwareChanged();
 }
 
@@ -1268,6 +1607,9 @@ void SettingsController::probeAppleWifi() {
     apple_wifi_can_install_ = false;
     apple_wifi_can_install_wl_ = false;
     apple_wifi_needs_wl_ = false;
+    apple_wifi_can_remove_ = false;
+    apple_wifi_helper_missing_ = false;
+    apple_wifi_checks_.clear();
     apple_wifi_summary_.clear();
     apple_wifi_status_.clear();
 
@@ -1321,9 +1663,27 @@ void SettingsController::probeAppleWifi() {
         // The wl installation needs the root-owned helper; the page runs it through
         // sudo, so a user copy in the Homebrew prefix is not enough.
         const QFileInfo wl_tool(QStringLiteral("/usr/local/bin/finn-apple-wifi"));
+        const bool wl_tool_ok = wl_tool.isExecutable() && wl_tool.ownerId() == 0;
+        // The package stays installed after the first start, so a restart of
+        // Settings must not offer the install card again. The pacman local
+        // database lists the package before the module is bound.
+        const bool wl_installed =
+            !QDir(QStringLiteral("/var/lib/pacman/local"))
+                 .entryList({QStringLiteral("broadcom-wl-dkms-*")},
+                            QDir::Dirs | QDir::NoDotAndDotDot)
+                 .isEmpty();
         apple_wifi_can_install_wl_ =
             info.driver == QLatin1String("wl") && apple_wifi_driver_ != QLatin1String("wl") &&
-            wl_tool.isExecutable() && wl_tool.ownerId() == 0;
+            wl_tool_ok && !wl_installed;
+        apple_wifi_helper_missing_ =
+            info.driver == QLatin1String("wl") && apple_wifi_driver_ != QLatin1String("wl") &&
+            !wl_tool_ok;
+        // A remove card when the proprietary module is in use or installed but
+        // not loaded yet, so a user who restarts Settings before rebooting can
+        // still undo the install.
+        apple_wifi_can_remove_ =
+            apple_wifi_driver_ == QLatin1String("wl") ||
+            (info.driver == QLatin1String("wl") && wl_installed);
         apple_wifi_needs_setup_ =
             apple_wifi_can_install_ ||
             (!bound && info.driver != QLatin1String("wl")) ||
@@ -1333,9 +1693,15 @@ void SettingsController::probeAppleWifi() {
         if (apple_wifi_driver_ == QLatin1String("wl")) {
             apple_wifi_status_ = t("The proprietary broadcom-wl driver is in use.");
         } else if (info.driver == QLatin1String("wl")) {
-            apple_wifi_status_ = apple_wifi_can_install_wl_
-                ? t("This chip needs Broadcom's proprietary broadcom-wl driver, which FinnOS does not ship. Use Ethernet or a USB Wi-Fi adapter, or install it below.")
-                : t("This chip needs Broadcom's proprietary broadcom-wl driver, which FinnOS does not ship. Use Ethernet or a USB Wi-Fi adapter, or install broadcom-wl yourself.");
+            if (apple_wifi_can_install_wl_) {
+                apple_wifi_status_ = t("This chip needs Broadcom's proprietary broadcom-wl driver, which FinnOS does not ship. Use Ethernet or a USB Wi-Fi adapter, or install it below.");
+            } else if (wl_installed) {
+                apple_wifi_status_ = t("The broadcom-wl driver is installed. Restart to load it.");
+            } else {
+                apple_wifi_status_ = t("This chip needs Broadcom's proprietary broadcom-wl driver, which FinnOS does not ship. Use Ethernet or a USB Wi-Fi adapter, or install broadcom-wl yourself.");
+            }
+        } else if (info.driver == QLatin1String("brcmfmac")) {
+            apple_wifi_status_ = t("The in-kernel brcmfmac driver handles this card. It needs no proprietary driver.");
         } else if (!apple_wifi_firmware_present_ && effective == QLatin1String("b43")) {
             apple_wifi_status_ = t("The b43 firmware is missing. Install it to use Wi-Fi.");
         } else if (!bound) {
@@ -1349,7 +1715,8 @@ void SettingsController::probeAppleWifi() {
 
         QStringList parts;
         parts << apple_wifi_chip_ << (bound ? apple_wifi_driver_ : t("no driver"));
-        if (info.driver != QLatin1String("wl") && apple_wifi_driver_ != QLatin1String("wl")) {
+        if (info.driver != QLatin1String("wl") && apple_wifi_driver_ != QLatin1String("wl") &&
+            info.driver != QLatin1String("brcmfmac")) {
             parts << (apple_wifi_firmware_present_ ? t("firmware present") : t("firmware missing"));
         }
         apple_wifi_summary_ = parts.join(QStringLiteral(" · "));
@@ -1359,6 +1726,7 @@ void SettingsController::probeAppleWifi() {
     if (!apple_wifi_present_) {
         apple_wifi_status_ = t("No Apple Broadcom Wi-Fi card was found.");
     }
+    probeAppleWifiChecks();
 }
 
 void SettingsController::startAppleWifiInstall(const QString& subcommand, bool wl,
@@ -1367,17 +1735,31 @@ void SettingsController::startAppleWifiInstall(const QString& subcommand, bool w
                                                const QString& start_error,
                                                const QString& adminPassword) {
     if (apple_wifi_installing_) return;
-    auto t = [](const char* text) {
-        return QCoreApplication::translate("FinnOS", text);
-    };
     if (wl ? !apple_wifi_can_install_wl_ : !apple_wifi_can_install_) {
         apple_wifi_install_message_ = unavailable;
         emit hardwareChanged();
         return;
     }
-    if (sudo_password_required_ && adminPassword.isEmpty()) {
-        apple_wifi_install_message_ = t("Enter the administrator password.");
+    apple_wifi_install_wl_ = wl;
+    runAppleWifiHelper(subcommand, true, false, starting, start_error, adminPassword);
+}
+
+void SettingsController::runAppleWifiHelper(const QString& subcommand, bool with_license,
+                                            bool removing, const QString& starting,
+                                            const QString& start_error,
+                                            const QString& adminPassword) {
+    auto t = [](const char* text) {
+        return QCoreApplication::translate("FinnOS", text);
+    };
+    auto fail = [this, &t](const char* text) {
+        apple_wifi_installing_ = false;
+        apple_wifi_removing_ = false;
+        apple_wifi_install_wl_ = false;
+        apple_wifi_install_message_ = t(text);
         emit hardwareChanged();
+    };
+    if (sudo_password_required_ && adminPassword.isEmpty()) {
+        fail("Enter the administrator password.");
         return;
     }
     // Absolute, root-owned paths: the session PATH starts with the
@@ -1386,15 +1768,13 @@ void SettingsController::startAppleWifiInstall(const QString& subcommand, bool w
     const QString tool = QStringLiteral("/usr/local/bin/finn-apple-wifi");
     const QFileInfo tool_info(tool);
     if (!tool_info.isExecutable() || tool_info.ownerId() != 0) {
-        apple_wifi_install_message_ = t("finn-apple-wifi is not installed.");
-        emit hardwareChanged();
+        fail("finn-apple-wifi is not installed.");
         return;
     }
     const QString sudo = QStringLiteral("/usr/bin/sudo");
     const QFileInfo sudo_info(sudo);
     if (!sudo_info.isExecutable() || sudo_info.ownerId() != 0) {
-        apple_wifi_install_message_ = t("sudo is not available on this system.");
-        emit hardwareChanged();
+        fail("sudo is not available on this system.");
         return;
     }
 
@@ -1404,16 +1784,26 @@ void SettingsController::startAppleWifiInstall(const QString& subcommand, bool w
     } else {
         args << QStringLiteral("-n");
     }
-    args << tool << subcommand << QStringLiteral("--accept-license");
+    args << tool << subcommand;
+    if (with_license) args << QStringLiteral("--accept-license");
 
+    apple_wifi_subcommand_ = subcommand;
     apple_wifi_installing_ = true;
-    apple_wifi_install_wl_ = wl;
+    apple_wifi_removing_ = removing;
     apple_wifi_install_message_ = starting;
+    apple_wifi_install_progress_.clear();
+    apple_wifi_progress_lines_.clear();
+    apple_wifi_progress_buffer_.clear();
+    apple_wifi_output_.clear();
+    apple_wifi_install_seconds_ = 0;
+    apple_wifi_install_elapsed_ = QStringLiteral("0:00");
+    emit appleWifiProgressChanged();
     emit hardwareChanged();
     apple_wifi_process_.setProcessChannelMode(QProcess::SeparateChannels);
     apple_wifi_process_.start(sudo, args);
     if (!apple_wifi_process_.waitForStarted(5000)) {
         apple_wifi_installing_ = false;
+        apple_wifi_removing_ = false;
         apple_wifi_install_wl_ = false;
         apple_wifi_install_message_ = start_error;
         emit hardwareChanged();
@@ -1424,6 +1814,7 @@ void SettingsController::startAppleWifiInstall(const QString& subcommand, bool w
         apple_wifi_process_.write(adminPassword.toUtf8() + '\n');
         apple_wifi_process_.closeWriteChannel();
     }
+    apple_wifi_timer_.start();
 }
 
 void SettingsController::installAppleWifiFirmware(const QString& adminPassword) {
@@ -1442,6 +1833,425 @@ void SettingsController::installAppleWifiWl(const QString& adminPassword) {
         QCoreApplication::translate("FinnOS", "Installing broadcom-wl…"),
         QCoreApplication::translate("FinnOS", "Could not start the driver installer."),
         adminPassword);
+}
+
+void SettingsController::removeAppleWifiWl(const QString& adminPassword) {
+    if (apple_wifi_installing_ || apple_wifi_removing_) return;
+    if (!apple_wifi_can_remove_) {
+        apple_wifi_install_message_ = QCoreApplication::translate(
+            "FinnOS", "No broadcom-wl driver is in use.");
+        emit hardwareChanged();
+        return;
+    }
+    apple_wifi_install_wl_ = true;
+    runAppleWifiHelper(
+        QStringLiteral("remove-wl"), false, true,
+        QCoreApplication::translate("FinnOS", "Removing broadcom-wl…"),
+        QCoreApplication::translate("FinnOS", "Could not start the driver installer."),
+        adminPassword);
+}
+
+void SettingsController::refreshAppleWifi() {
+    // A fresh check starts clean: an old failure or success note must not sit
+    // next to a driver state that was read a second later.
+    apple_wifi_install_message_.clear();
+    probeAppleWifi();
+    emit hardwareChanged();
+}
+
+void SettingsController::rebootForAppleWifi() {
+    services_.triggerPowerAction(QStringLiteral("reboot"));
+}
+
+// A plain-text report for a bug report: hardware, state, what the checks found.
+// Nothing secret is in it; no passwords and no Wi-Fi keys.
+void SettingsController::copyAppleWifiReport() {
+    QStringList lines;
+    lines << QStringLiteral("FinnOS Apple Wi-Fi report");
+    lines << QStringLiteral("model: %1")
+                 .arg(read_first_line(QStringLiteral("/sys/class/dmi/id/product_name")));
+    lines << QStringLiteral("chip: %1").arg(apple_wifi_chip_);
+    lines << QStringLiteral("driver: %1").arg(apple_wifi_driver_);
+    lines << QStringLiteral("broadcom-wl needed: %1")
+                 .arg(apple_wifi_needs_wl_ ? QStringLiteral("yes") : QStringLiteral("no"));
+    const QFileInfo helper(QStringLiteral("/usr/local/bin/finn-apple-wifi"));
+    lines << QStringLiteral("helper: %1")
+                 .arg(helper.isExecutable() ? QStringLiteral("installed")
+                                            : QStringLiteral("missing"));
+    lines << QStringLiteral("kernel: %1").arg(QSysInfo::kernelVersion());
+    lines << QStringLiteral("status: %1").arg(apple_wifi_status_);
+    for (const QVariant& check : apple_wifi_checks_) {
+        const QVariantMap map = check.toMap();
+        lines << QStringLiteral("check %1: %2")
+                     .arg(map.value(QStringLiteral("label")).toString(),
+                          map.value(QStringLiteral("ok")).toBool()
+                              ? QStringLiteral("ok")
+                              : QStringLiteral("failed") +
+                                    QStringLiteral(" (%1)")
+                                        .arg(map.value(QStringLiteral("hint")).toString()));
+    }
+    if (QClipboard* clipboard = QGuiApplication::clipboard()) {
+        clipboard->setText(lines.join(QLatin1Char('\n')));
+    }
+    emit toastRequested(
+        QCoreApplication::translate("FinnOS", "Wi-Fi report copied to the clipboard"),
+        QStringLiteral("success"));
+}
+
+// The visible tail: the last finished lines plus the one being written now.
+void SettingsController::appendAppleWifiOutput(const QByteArray& chunk) {
+    if (chunk.isEmpty()) return;
+    apple_wifi_output_ += QString::fromUtf8(chunk);
+    if (apple_wifi_output_.size() > 20000) {
+        apple_wifi_output_ = apple_wifi_output_.right(20000);
+    }
+
+    QString text = apple_wifi_progress_buffer_ + QString::fromUtf8(chunk);
+    text.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+    const QStringList lines = text.split(QLatin1Char('\n'));
+    apple_wifi_progress_buffer_ = lines.last();
+    for (int i = 0; i + 1 < lines.size(); ++i) {
+        QString line = lines.at(i).trimmed();
+        if (line.isEmpty()) continue;
+        if (line.size() > 100) line = line.left(99) + QStringLiteral("…");
+        if (!apple_wifi_progress_lines_.isEmpty() &&
+            apple_wifi_progress_lines_.last() == line) {
+            continue;
+        }
+        apple_wifi_progress_lines_ << line;
+        while (apple_wifi_progress_lines_.size() > 3) apple_wifi_progress_lines_.removeFirst();
+    }
+
+    QStringList shown = apple_wifi_progress_lines_;
+    const QString partial = apple_wifi_progress_buffer_.trimmed();
+    if (!partial.isEmpty()) {
+        shown << (partial.size() > 100 ? QStringLiteral("…") + partial.right(99) : partial);
+    }
+    while (shown.size() > 4) shown.removeFirst();
+    const QString progress = shown.join(QLatin1Char('\n'));
+    if (progress != apple_wifi_install_progress_) {
+        apple_wifi_install_progress_ = progress;
+        emit appleWifiProgressChanged();
+    }
+}
+
+void SettingsController::probeAppleWifiChecks() {
+    apple_wifi_checks_.clear();
+    if (!apple_wifi_present_ || !apple_wifi_needs_wl_) return;
+    auto entry = [](const QString& label, bool ok, const QString& hint) {
+        QVariantMap map;
+        map.insert(QStringLiteral("label"), label);
+        map.insert(QStringLiteral("ok"), ok);
+        map.insert(QStringLiteral("hint"), hint);
+        return QVariant(map);
+    };
+
+    const QStorageInfo var(QStringLiteral("/var"));
+    const bool space_ok = !var.isValid() || var.bytesAvailable() >= 1024LL * 1024 * 1024;
+    apple_wifi_checks_ << entry(
+        QCoreApplication::translate("FinnOS", "Disk space"), space_ok,
+        space_ok ? QString()
+                 : QCoreApplication::translate("FinnOS", "Less than 1 GB free in /var."));
+
+    // A short reachability probe, off the UI thread. A missing connection
+    // should show before the password is entered, not as a pacman error later.
+    auto set_internet = [this](bool ok) {
+        const QString label = QCoreApplication::translate("FinnOS", "Internet");
+        for (int i = apple_wifi_checks_.size() - 1; i >= 0; --i) {
+            if (apple_wifi_checks_.at(i).toMap().value(QStringLiteral("label")).toString() ==
+                label) {
+                apple_wifi_checks_.removeAt(i);
+            }
+        }
+        QVariantMap map;
+        map.insert(QStringLiteral("label"), label);
+        map.insert(QStringLiteral("ok"), ok);
+        map.insert(QStringLiteral("hint"),
+                   ok ? QString()
+                      : QCoreApplication::translate("FinnOS", "No network connection."));
+        apple_wifi_checks_.prepend(QVariant(map));
+        emit hardwareChanged();
+    };
+    const QString nmcli = QStandardPaths::findExecutable(QStringLiteral("nmcli"));
+    if (nmcli.isEmpty()) {
+        set_internet(false);
+        return;
+    }
+    auto* probe = new QProcess(this);
+    probe->setProcessChannelMode(QProcess::SeparateChannels);
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("LC_ALL"), QStringLiteral("C"));
+    probe->setProcessEnvironment(env);
+    connect(probe, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
+            [probe, set_internet](int code, QProcess::ExitStatus status) {
+                const QString answer =
+                    QString::fromUtf8(probe->readAllStandardOutput()).trimmed();
+                probe->deleteLater();
+                // NetworkManager answers full, limited, portal or none.
+                set_internet(status == QProcess::ExitStatus::NormalExit && code == 0 &&
+                             answer == QLatin1String("full"));
+            });
+    connect(probe, &QProcess::errorOccurred, this,
+            [probe, set_internet](QProcess::ProcessError error) {
+                if (error != QProcess::FailedToStart) return;
+                probe->deleteLater();
+                set_internet(false);
+            });
+    probe->start(nmcli, {QStringLiteral("networking"), QStringLiteral("connectivity"),
+                         QStringLiteral("check")});
+}
+
+// Saved Wi-Fi connections come from NetworkManager, not from a FinnOS file:
+// `nmcli connection show` lists the profiles a user created, including the
+// ones made by another desktop session.
+void SettingsController::probeWifiSaved() {
+    if (!services_.network().nm_running) {
+        if (!wifi_saved_networks_.isEmpty()) {
+            wifi_saved_networks_.clear();
+            emit hardwareChanged();
+        }
+        return;
+    }
+    const QString nmcli = QStandardPaths::findExecutable(QStringLiteral("nmcli"));
+    if (nmcli.isEmpty()) return;
+    if (wifi_saved_probe_running_) {
+        wifi_saved_probe_pending_ = true;
+        return;
+    }
+
+    wifi_saved_probe_running_ = true;
+    wifi_saved_probe_timer_.start();
+    wifi_saved_probe_.setProcessChannelMode(QProcess::SeparateChannels);
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("LC_ALL"), QStringLiteral("C"));
+    wifi_saved_probe_.setProcessEnvironment(env);
+    // ACTIVE comes from NetworkManager, so a profile whose name differs from
+    // its SSID is still marked as connected.
+    wifi_saved_probe_.start(nmcli, {QStringLiteral("-t"), QStringLiteral("-f"),
+                                    QStringLiteral("NAME,TYPE,AUTOCONNECT,ACTIVE"),
+                                    QStringLiteral("connection"), QStringLiteral("show")});
+}
+
+void SettingsController::runWifiSavedCommand(const QStringList& nmcli_args,
+                                             const QString& adminPassword,
+                                             const QString& progress, bool reload_after) {
+    if (wifi_saved_busy_) return;
+    auto t = [](const char* text) {
+        return QCoreApplication::translate("FinnOS", text);
+    };
+    if (sudo_password_required_ && adminPassword.isEmpty()) {
+        wifi_saved_message_ = t("Enter the administrator password.");
+        emit hardwareChanged();
+        return;
+    }
+    const QString nmcli = QStandardPaths::findExecutable(QStringLiteral("nmcli"));
+    if (nmcli.isEmpty()) {
+        wifi_saved_message_ = t("NetworkManager is unavailable");
+        emit hardwareChanged();
+        return;
+    }
+    const QString sudo = QStringLiteral("/usr/bin/sudo");
+    if (!QFileInfo(sudo).isExecutable()) {
+        wifi_saved_message_ = t("sudo is not available on this system.");
+        emit hardwareChanged();
+        return;
+    }
+
+    QStringList args;
+    if (sudo_password_required_) {
+        args << QStringLiteral("-S") << QStringLiteral("-p") << QString();
+    } else {
+        args << QStringLiteral("-n");
+    }
+    args << nmcli << nmcli_args;
+
+    wifi_saved_busy_ = true;
+    wifi_saved_message_ = progress;
+    emit hardwareChanged();
+    wifi_saved_process_.setProcessChannelMode(QProcess::SeparateChannels);
+    wifi_saved_process_.start(sudo, args);
+    if (!wifi_saved_process_.waitForStarted(3000)) {
+        wifi_saved_busy_ = false;
+        wifi_saved_message_ = t("Could not change the saved network.");
+        emit hardwareChanged();
+        return;
+    }
+    // Only a started command can reload its profile afterwards.
+    wifi_saved_reload_after_ = reload_after;
+    if (sudo_password_required_) {
+        wifi_saved_process_.write(adminPassword.toUtf8() + '\n');
+        wifi_saved_process_.closeWriteChannel();
+    }
+}
+
+void SettingsController::forgetWifi(const QString& name, const QString& adminPassword) {
+    if (name.trimmed().isEmpty()) return;
+    runWifiSavedCommand(
+        {QStringLiteral("connection"), QStringLiteral("delete"), name}, adminPassword,
+        QCoreApplication::translate("FinnOS", "Forgetting %1…").arg(name), false);
+}
+
+void SettingsController::setWifiAutoconnect(const QString& name, bool enabled,
+                                            const QString& adminPassword) {
+    if (name.trimmed().isEmpty()) return;
+    runWifiSavedCommand(
+        {QStringLiteral("connection"), QStringLiteral("modify"), name,
+         QStringLiteral("connection.autoconnect"),
+         enabled ? QStringLiteral("yes") : QStringLiteral("no")},
+        adminPassword, QCoreApplication::translate("FinnOS", "Saving…"));
+}
+
+// Priority is a three-way choice on the page: low, normal or high. The
+// profile keeps a number, so a value set by another tool maps to the nearest
+// choice instead of being overwritten just by opening the page.
+void SettingsController::setWifiSavedPriority(const QString& name, int priority,
+                                              const QString& adminPassword) {
+    if (name.trimmed().isEmpty()) return;
+    const int value = priority > 0 ? 10 : (priority < 0 ? -10 : 0);
+    runWifiSavedCommand(
+        {QStringLiteral("connection"), QStringLiteral("modify"), name,
+         QStringLiteral("connection.autoconnect-priority"), QString::number(value)},
+        adminPassword, QCoreApplication::translate("FinnOS", "Saving…"));
+}
+
+void SettingsController::setWifiSavedMetered(const QString& name, const QString& metered,
+                                             const QString& adminPassword) {
+    if (name.trimmed().isEmpty()) return;
+    const QString value = (metered == QLatin1String("yes") || metered == QLatin1String("no"))
+        ? metered : QStringLiteral("unknown");
+    runWifiSavedCommand(
+        {QStringLiteral("connection"), QStringLiteral("modify"), name,
+         QStringLiteral("connection.metered"), value},
+        adminPassword, QCoreApplication::translate("FinnOS", "Saving…"));
+}
+
+void SettingsController::setWifiSavedMacMode(const QString& name, const QString& mode,
+                                             const QString& adminPassword) {
+    if (name.trimmed().isEmpty()) return;
+    QString value = mode;
+    if (value != QLatin1String("random") && value != QLatin1String("stable"))
+        value = QStringLiteral("preserve");
+    runWifiSavedCommand(
+        {QStringLiteral("connection"), QStringLiteral("modify"), name,
+         QStringLiteral("802-11-wireless.cloned-mac-address"), value},
+        adminPassword, QCoreApplication::translate("FinnOS", "Saving…"));
+}
+
+void SettingsController::clearWifiJoinMessage() {
+    if (wifi_join_message_.isEmpty()) return;
+    wifi_join_message_.clear();
+    emit hardwareChanged();
+}
+
+// Hidden SSIDs and the WPA security types are not offered by `device wifi
+// connect` alone, so a root-owned helper does the nmcli work. The password
+// goes to the helper through stdin, never through argv.
+void SettingsController::joinWifi(const QString& ssid, const QString& password,
+                                  const QString& security, const QString& username,
+                                  const QString& caCertPath, bool hidden,
+                                  const QString& adminPassword,
+                                  const QString& eapMethod,
+                                  const QString& clientCert, const QString& clientKey) {
+    if (wifi_join_busy_) return;
+    auto t = [](const char* text) {
+        return QCoreApplication::translate("FinnOS", text);
+    };
+    const QString name = ssid.trimmed();
+    const bool eap = security == QLatin1String("wpa-eap")
+                  || security == QLatin1String("wpa3-eap");
+    const bool open = security == QLatin1String("open");
+    const bool owe = security == QLatin1String("owe");
+    const bool noPassword = open || owe;
+    const bool tls = eap && eapMethod == QLatin1String("tls");
+    const QString ca = caCertPath.trimmed();
+    const QString cert = clientCert.trimmed();
+    const QString key = clientKey.trimmed();
+    if (name.isEmpty()) {
+        wifi_join_message_ = t("Enter the network name.");
+        emit hardwareChanged();
+        return;
+    }
+    if (eap && username.trimmed().isEmpty()) {
+        wifi_join_message_ = t("Enter the user name for this network.");
+        emit hardwareChanged();
+        return;
+    }
+    if (!noPassword && !tls && password.isEmpty()) {
+        wifi_join_message_ = t("Enter the Wi-Fi password.");
+        emit hardwareChanged();
+        return;
+    }
+    if (!ca.isEmpty() && !QFileInfo::exists(ca)) {
+        wifi_join_message_ = t("The certificate file does not exist.");
+        emit hardwareChanged();
+        return;
+    }
+    if (tls && (cert.isEmpty() || key.isEmpty())) {
+        wifi_join_message_ = t("Choose a client certificate and its private key.");
+        emit hardwareChanged();
+        return;
+    }
+    if (tls && (!QFileInfo::exists(cert) || !QFileInfo::exists(key))) {
+        wifi_join_message_ = t("The client certificate or key does not exist.");
+        emit hardwareChanged();
+        return;
+    }
+    if (sudo_password_required_ && adminPassword.isEmpty()) {
+        wifi_join_message_ = t("Enter the administrator password.");
+        emit hardwareChanged();
+        return;
+    }
+    const QString helper = QStandardPaths::findExecutable(QStringLiteral("finn-wifi-join"));
+    const QFileInfo helper_info(helper);
+    if (helper.isEmpty() || !helper_info.isExecutable() || helper_info.ownerId() != 0) {
+        wifi_join_message_ = t("The Wi-Fi helper is missing.");
+        emit hardwareChanged();
+        return;
+    }
+    const QString sudo = QStringLiteral("/usr/bin/sudo");
+    if (!QFileInfo(sudo).isExecutable()) {
+        wifi_join_message_ = t("sudo is not available on this system.");
+        emit hardwareChanged();
+        return;
+    }
+
+    QStringList args;
+    if (sudo_password_required_) {
+        args << QStringLiteral("-S") << QStringLiteral("-p") << QString();
+    } else {
+        args << QStringLiteral("-n");
+    }
+    args << helper << QStringLiteral("--ssid") << name
+         << QStringLiteral("--security") << security;
+    if (!username.trimmed().isEmpty()) {
+        args << QStringLiteral("--user") << username.trimmed();
+    }
+    if (!ca.isEmpty()) args << QStringLiteral("--ca") << ca;
+    if (eap) args << QStringLiteral("--eap") << (tls ? QStringLiteral("tls")
+                                                     : QStringLiteral("peap"));
+    if (tls) args << QStringLiteral("--client-cert") << cert
+                  << QStringLiteral("--client-key") << key;
+    if (hidden) args << QStringLiteral("--hidden");
+
+    wifi_join_ssid_ = name;
+    wifi_join_busy_ = true;
+    wifi_join_message_ = t("Joining %1…").arg(name);
+    emit hardwareChanged();
+    wifi_join_process_.setProcessChannelMode(QProcess::SeparateChannels);
+    wifi_join_timer_.start();
+    wifi_join_process_.start(sudo, args);
+    if (!wifi_join_process_.waitForStarted(3000)) {
+        wifi_join_busy_ = false;
+        wifi_join_message_ = t("Could not start the Wi-Fi helper.");
+        emit hardwareChanged();
+        return;
+    }
+    QByteArray stdin;
+    if (sudo_password_required_) stdin.append(adminPassword.toUtf8()).append('\n');
+    if (!noPassword && !tls) stdin.append(password.toUtf8()).append('\n');
+    wifi_join_process_.write(stdin);
+    stdin.fill('\0');
+    wifi_join_process_.closeWriteChannel();
 }
 
 namespace {
@@ -1471,6 +2281,437 @@ void SettingsController::networkProbeFailed(const char* message) {
     network_probe_running_ = false;
     network_details_message_ = QCoreApplication::translate("FinnOS", message);
     emit networkDetailsChanged();
+}
+
+// One multiline read gives the saved-profile page the three properties the
+// list does not carry. Runs in the background, like the list probe.
+void SettingsController::loadWifiSavedProfile(const QString& name) {
+    wifi_saved_profile_name_ = name.trimmed();
+    wifi_saved_profile_loaded_ = false;
+    wifi_saved_priority_ = 0;
+    wifi_saved_metered_ = QStringLiteral("unknown");
+    wifi_saved_mac_mode_ = QStringLiteral("preserve");
+    // A new profile starts without the previous profile's error.
+    wifi_saved_message_.clear();
+    emit hardwareChanged();
+    if (wifi_saved_profile_name_.isEmpty()) return;
+    const QString nmcli = QStandardPaths::findExecutable(QStringLiteral("nmcli"));
+    if (nmcli.isEmpty()) {
+        wifi_saved_message_ = QCoreApplication::translate("FinnOS", "NetworkManager is unavailable");
+        emit hardwareChanged();
+        return;
+    }
+    const QString wanted = wifi_saved_profile_name_;
+    queryNetwork(this, nmcli,
+                 {QStringLiteral("-t"), QStringLiteral("-e"), QStringLiteral("no"),
+                  QStringLiteral("-m"), QStringLiteral("multiline"),
+                  QStringLiteral("connection"), QStringLiteral("show"),
+                  QStringLiteral("id"), wanted},
+                 [this, wanted](bool ok, const QString& config) {
+        if (wifi_saved_profile_name_ != wanted) return;
+        if (!ok) {
+            // Keep the page readable: the options stay disabled, but the
+            // message says why instead of leaving a silent dead end.
+            wifi_saved_message_ =
+                QCoreApplication::translate("FinnOS", "Could not read the saved network.");
+            emit hardwareChanged();
+            return;
+        }
+        bool priority_ok = false;
+        const int priority = nmcli_field(
+            config, QStringLiteral("connection.autoconnect-priority")).toInt(&priority_ok);
+        wifi_saved_priority_ = !priority_ok ? 0
+            : (priority > 0 ? 1 : (priority < 0 ? -1 : 0));
+        const QString metered = nmcli_field(config, QStringLiteral("connection.metered"));
+        wifi_saved_metered_ =
+            (metered == QLatin1String("yes") || metered == QLatin1String("no"))
+                ? metered : QStringLiteral("unknown");
+        const QString mac = nmcli_field(
+            config, QStringLiteral("802-11-wireless.cloned-mac-address"));
+        wifi_saved_mac_mode_ =
+            (mac == QLatin1String("random") || mac == QLatin1String("stable"))
+                ? mac : QStringLiteral("preserve");
+        wifi_saved_profile_loaded_ = true;
+        emit hardwareChanged();
+    });
+}
+
+void SettingsController::refreshVpn() {
+    probeVpn();
+}
+
+// Same helper the page uses; list is a plain nmcli read, so it stays cheap.
+void SettingsController::probeVpn() {
+    if (vpn_probe_running_) return;
+    const QString helper = QStandardPaths::findExecutable(QStringLiteral("finn-vpn"));
+    if (helper.isEmpty()) return;
+    vpn_probe_running_ = true;
+    queryNetwork(this, helper, {QStringLiteral("list")}, [this](bool ok, const QString& out) {
+        vpn_probe_running_ = false;
+        if (!ok) return;
+        vpn_profiles_.clear();
+        QString active;
+        for (const QString& line : out.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+            const QStringList fields = line.split(QLatin1Char('\t'));
+            if (fields.size() < 3) continue;
+            QVariantMap map;
+            map.insert(QStringLiteral("name"), fields.at(0));
+            map.insert(QStringLiteral("type"), fields.at(1));
+            map.insert(QStringLiteral("active"), fields.at(2) == QLatin1String("yes"));
+            if (fields.at(2) == QLatin1String("yes")) active = fields.at(0);
+            vpn_profiles_.append(map);
+        }
+        if (!active.isEmpty()) {
+            vpn_summary_ = QCoreApplication::translate("FinnOS", "%1 connected").arg(active);
+        } else if (vpn_profiles_.isEmpty()) {
+            vpn_summary_ = QCoreApplication::translate("FinnOS", "No profiles");
+        } else {
+            vpn_summary_ = QCoreApplication::translate("FinnOS", "%1 profiles")
+                               .arg(vpn_profiles_.size());
+        }
+        emit hardwareChanged();
+    });
+}
+
+void SettingsController::runVpnCommand(const QString& action, const QStringList& args,
+                                       const QString& name, const QString& adminPassword) {
+    if (vpn_busy_) return;
+    auto t = [](const char* text) {
+        return QCoreApplication::translate("FinnOS", text);
+    };
+    if (name.trimmed().isEmpty()) return;
+    if (sudo_password_required_ && adminPassword.isEmpty()) {
+        vpn_message_ = t("Enter the administrator password.");
+        emit hardwareChanged();
+        return;
+    }
+    const QString helper = QStandardPaths::findExecutable(QStringLiteral("finn-vpn"));
+    const QFileInfo info(helper);
+    if (helper.isEmpty() || !info.isExecutable() || info.ownerId() != 0) {
+        vpn_message_ = t("The VPN helper is missing.");
+        emit hardwareChanged();
+        return;
+    }
+    const QString sudo = QStringLiteral("/usr/bin/sudo");
+    if (!QFileInfo(sudo).isExecutable()) {
+        vpn_message_ = t("sudo is not available on this system.");
+        emit hardwareChanged();
+        return;
+    }
+    QStringList full;
+    if (sudo_password_required_) {
+        full << QStringLiteral("-S") << QStringLiteral("-p") << QString();
+    } else {
+        full << QStringLiteral("-n");
+    }
+    full << helper << args;
+
+    vpn_action_ = action;
+    vpn_busy_ = true;
+    vpn_message_ = action == QLatin1String("up")
+        ? t("Connecting…")
+        : (action == QLatin1String("down") ? t("Disconnecting…") : t("Importing…"));
+    emit hardwareChanged();
+    vpn_process_.setProcessChannelMode(QProcess::SeparateChannels);
+    vpn_process_.start(sudo, full);
+    if (!vpn_process_.waitForStarted(3000)) {
+        vpn_busy_ = false;
+        vpn_message_ = t("Could not start the VPN helper.");
+        emit hardwareChanged();
+        return;
+    }
+    vpn_timer_.start();
+    if (sudo_password_required_) {
+        vpn_process_.write(adminPassword.toUtf8() + '\n');
+        vpn_process_.closeWriteChannel();
+    }
+}
+
+void SettingsController::vpnConnect(const QString& name, const QString& adminPassword) {
+    runVpnCommand(QStringLiteral("up"),
+                  {QStringLiteral("up"), name.trimmed()}, name, adminPassword);
+}
+
+void SettingsController::vpnDisconnect(const QString& name, const QString& adminPassword) {
+    runVpnCommand(QStringLiteral("down"),
+                  {QStringLiteral("down"), name.trimmed()}, name, adminPassword);
+}
+
+void SettingsController::vpnImport(const QString& path, const QString& adminPassword) {
+    const QString file = path.trimmed();
+    if (!QFileInfo::exists(file) || !file.endsWith(QLatin1String(".conf"))) {
+        vpn_message_ = QCoreApplication::translate("FinnOS", "The WireGuard file does not exist.");
+        emit hardwareChanged();
+        return;
+    }
+    runVpnCommand(QStringLiteral("import"),
+                  {QStringLiteral("import"), file}, file, adminPassword);
+}
+
+void SettingsController::clearVpnMessage() {
+    if (vpn_message_.isEmpty()) return;
+    vpn_message_.clear();
+    emit hardwareChanged();
+}
+
+// The proxy helper stores values in environment.d; the page can read them but
+// a running session keeps its old environment until the next sign-in.
+void SettingsController::readProxyFile() {
+    const QString helper = QStandardPaths::findExecutable(QStringLiteral("finn-proxy"));
+    if (helper.isEmpty()) return;
+    queryNetwork(this, helper, {QStringLiteral("get")}, [this](bool ok, const QString& out) {
+        if (!ok) return;
+        for (const QString& line : out.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+            const int eq = line.indexOf(QLatin1Char('='));
+            if (eq <= 0) continue;
+            const QString key = line.left(eq);
+            const QString value = line.mid(eq + 1);
+            if (key == QLatin1String("mode"))
+                proxy_mode_ = value == QLatin1String("manual") ? QStringLiteral("manual")
+                                                               : QStringLiteral("none");
+            else if (key == QLatin1String("http"))
+                proxy_http_ = value;
+            else if (key == QLatin1String("https"))
+                proxy_https_ = value;
+            else if (key == QLatin1String("no_proxy"))
+                proxy_no_proxy_ = value;
+        }
+        emit hardwareChanged();
+    });
+}
+
+void SettingsController::setProxy(const QString& mode, const QString& http,
+                                  const QString& https, const QString& noProxy) {
+    if (proxy_busy_) return;
+    auto t = [](const char* text) {
+        return QCoreApplication::translate("FinnOS", text);
+    };
+    const QString helper = QStandardPaths::findExecutable(QStringLiteral("finn-proxy"));
+    const QFileInfo info(helper);
+    if (helper.isEmpty() || !info.isExecutable()) {
+        proxy_message_ = t("The proxy helper is missing.");
+        emit hardwareChanged();
+        return;
+    }
+    const bool manual = mode == QLatin1String("manual");
+    const QString http_url = http.trimmed();
+    if (manual && http_url.isEmpty()) {
+        proxy_message_ = t("Enter the HTTP proxy.");
+        emit hardwareChanged();
+        return;
+    }
+    QStringList args;
+    if (manual) {
+        args << QStringLiteral("set") << QStringLiteral("--http") << http_url;
+        if (!https.trimmed().isEmpty())
+            args << QStringLiteral("--https") << https.trimmed();
+        if (!noProxy.trimmed().isEmpty())
+            args << QStringLiteral("--no-proxy") << noProxy.trimmed();
+    } else {
+        args << QStringLiteral("clear");
+    }
+    proxy_busy_ = true;
+    proxy_message_ = t("Saving…");
+    emit hardwareChanged();
+    proxy_process_.setProcessChannelMode(QProcess::SeparateChannels);
+    proxy_process_.start(helper, args);
+    if (!proxy_process_.waitForStarted(3000)) {
+        proxy_busy_ = false;
+        proxy_message_ = t("Could not start the proxy helper.");
+        emit hardwareChanged();
+    }
+}
+
+void SettingsController::clearProxyMessage() {
+    if (proxy_message_.isEmpty()) return;
+    proxy_message_.clear();
+    emit hardwareChanged();
+}
+
+void SettingsController::setHostname(const QString& name, const QString& adminPassword) {
+    if (hostname_busy_) return;
+    auto t = [](const char* text) {
+        return QCoreApplication::translate("FinnOS", text);
+    };
+    const QString host = name.trimmed();
+    static const QRegularExpression valid(
+        QStringLiteral("^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$"));
+    if (!valid.match(host).hasMatch()) {
+        hostname_message_ = t("Use 1–63 letters, digits or hyphens; no leading or trailing hyphen.");
+        emit hardwareChanged();
+        return;
+    }
+    if (sudo_password_required_ && adminPassword.isEmpty()) {
+        hostname_message_ = t("Enter the administrator password.");
+        emit hardwareChanged();
+        return;
+    }
+    // Absolute path and root owner: the tool runs through sudo, so a
+    // user-writable binary earlier on PATH must never reach it.
+    const QString tool = QStringLiteral("/usr/bin/hostnamectl");
+    const QFileInfo tool_info(tool);
+    if (!tool_info.isExecutable() || tool_info.ownerId() != 0) {
+        hostname_message_ = t("hostnamectl is not available.");
+        emit hardwareChanged();
+        return;
+    }
+    const QString sudo = QStringLiteral("/usr/bin/sudo");
+    if (!QFileInfo(sudo).isExecutable()) {
+        hostname_message_ = t("sudo is not available on this system.");
+        emit hardwareChanged();
+        return;
+    }
+    QStringList args;
+    if (sudo_password_required_) {
+        args << QStringLiteral("-S") << QStringLiteral("-p") << QString();
+    } else {
+        args << QStringLiteral("-n");
+    }
+    args << tool << QStringLiteral("set-hostname") << host;
+    hostname_busy_ = true;
+    hostname_message_ = t("Applying…");
+    emit hardwareChanged();
+    hostname_process_.setProcessChannelMode(QProcess::SeparateChannels);
+    hostname_process_.setProperty("finnHostname", host);
+    hostname_process_.start(sudo, args);
+    if (!hostname_process_.waitForStarted(3000)) {
+        hostname_busy_ = false;
+        hostname_message_ = t("Could not change the hostname.");
+        emit hardwareChanged();
+        return;
+    }
+    hostname_timer_.start();
+    if (sudo_password_required_) {
+        hostname_process_.write(adminPassword.toUtf8() + '\n');
+        hostname_process_.closeWriteChannel();
+    }
+}
+
+void SettingsController::clearHostnameMessage() {
+    if (hostname_message_.isEmpty()) return;
+    hostname_message_.clear();
+    emit hardwareChanged();
+}
+
+void SettingsController::applyNetworkClonedMac(const QString& value,
+                                               const QString& adminPassword) {
+    if (network_details_busy_) return;
+    auto fail = [this](const char* text) {
+        network_details_message_ = QCoreApplication::translate("FinnOS", text);
+        emit networkDetailsChanged();
+    };
+    if (!network_details_available_ || network_details_name_.isEmpty()) {
+        fail("No active connection.");
+        return;
+    }
+    if (sudo_password_required_ && adminPassword.isEmpty()) {
+        fail("Enter the administrator password.");
+        return;
+    }
+    const QString mac = value.trimmed();
+    static const QRegularExpression address(
+        QStringLiteral("^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$"));
+    if (!mac.isEmpty() && mac != QLatin1String("random") && mac != QLatin1String("stable") &&
+        mac != QLatin1String("preserve") && !address.match(mac).hasMatch()) {
+        fail("Use a MAC like 02:00:00:00:00:01, random, stable or preserve.");
+        return;
+    }
+    const QString property = network_details_wireless_
+        ? QStringLiteral("802-11-wireless.cloned-mac-address")
+        : QStringLiteral("802-3-ethernet.cloned-mac-address");
+    runNetworkDetailsCommand(
+        {{QStringLiteral("connection"), QStringLiteral("modify"), QStringLiteral("uuid"),
+          network_details_uuid_, property, mac},
+         {QStringLiteral("connection"), QStringLiteral("up"), QStringLiteral("uuid"),
+          network_details_uuid_, QStringLiteral("ifname"), network_details_device_}},
+        adminPassword);
+}
+
+void SettingsController::probeWifiDevices() {
+    if (wifi_devices_running_) return;
+    const QString nmcli = QStandardPaths::findExecutable(QStringLiteral("nmcli"));
+    if (nmcli.isEmpty()) return;
+    wifi_devices_running_ = true;
+    queryNetwork(this, nmcli,
+                 {QStringLiteral("-t"), QStringLiteral("-f"), QStringLiteral("DEVICE,TYPE,STATE"),
+                  QStringLiteral("device"), QStringLiteral("status")},
+                 [this](bool ok, const QString& out) {
+        wifi_devices_running_ = false;
+        if (!ok) return;
+        wifi_devices_.clear();
+        for (const QString& line : out.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+            const QStringList fields = split_nmcli_terse(line);
+            if (fields.size() < 3 || fields.at(1) != QLatin1String("wifi")) continue;
+            QVariantMap map;
+            map.insert(QStringLiteral("device"), fields.at(0));
+            map.insert(QStringLiteral("managed"), fields.at(2) != QLatin1String("unmanaged"));
+            wifi_devices_.append(map);
+        }
+        emit hardwareChanged();
+    });
+}
+
+// "Managed no" takes the interface out of NetworkManager without turning the
+// radio off for every other card.
+void SettingsController::setWifiDeviceManaged(const QString& device, bool managed,
+                                             const QString& adminPassword) {
+    if (device.trimmed().isEmpty()) return;
+    if (sudo_password_required_ && adminPassword.isEmpty()) {
+        network_details_message_ = QCoreApplication::translate(
+            "FinnOS", "Enter the administrator password.");
+        emit networkDetailsChanged();
+        return;
+    }
+    runNetworkDetailsCommand(
+        {{QStringLiteral("device"), QStringLiteral("set"), device.trimmed(),
+          QStringLiteral("managed"), managed ? QStringLiteral("yes") : QStringLiteral("no")}},
+        adminPassword);
+}
+
+void SettingsController::probeConnectivity() {
+    if (connectivity_running_) return;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (now - connectivity_checked_ms_ < 10000) return;
+    const QString nmcli = QStandardPaths::findExecutable(QStringLiteral("nmcli"));
+    if (nmcli.isEmpty()) return;
+    connectivity_checked_ms_ = now;
+    connectivity_running_ = true;
+    auto* probe = new QProcess(this);
+    probe->setProcessChannelMode(QProcess::SeparateChannels);
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("LC_ALL"), QStringLiteral("C"));
+    probe->setProcessEnvironment(env);
+    connect(probe, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
+            [this, probe](int code, QProcess::ExitStatus status) {
+                const QString answer =
+                    QString::fromUtf8(probe->readAllStandardOutput()).trimmed();
+                probe->deleteLater();
+                connectivity_running_ = false;
+                const bool portal = status == QProcess::ExitStatus::NormalExit && code == 0 &&
+                                    answer == QLatin1String("portal");
+                if (portal != captive_portal_) {
+                    captive_portal_ = portal;
+                    emit hardwareChanged();
+                }
+            });
+    connect(probe, &QProcess::errorOccurred, this, [this, probe](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart) return;
+        probe->deleteLater();
+        connectivity_running_ = false;
+    });
+    probe->start(nmcli, {QStringLiteral("networking"), QStringLiteral("connectivity"),
+                         QStringLiteral("check")});
+}
+
+// Any HTTP request is intercepted by the portal, so the gateway is the best
+// first stop. Without one, a plain HTTP page does the same job.
+void SettingsController::openCaptivePortal() {
+    QString url = QStringLiteral("http://neverssl.com/");
+    if (!network_details_gateway_.isEmpty() &&
+        QHostAddress(network_details_gateway_).protocol() == QAbstractSocket::IPv4Protocol) {
+        url = QStringLiteral("http://%1/").arg(network_details_gateway_);
+    }
+    QDesktopServices::openUrl(QUrl(url));
 }
 
 void SettingsController::probeNetworkDetails() {
@@ -1617,6 +2858,10 @@ void SettingsController::parseNetworkProfile(const QString& config) {
         : QCoreApplication::translate("FinnOS", "Unknown");
     network_details_autoconnect_ =
         autoconnect.compare(QLatin1String("yes"), Qt::CaseInsensitive) == 0;
+    network_details_cloned_mac_ = nmcli_field(
+        current, network_details_wireless_
+                     ? QStringLiteral("802-11-wireless.cloned-mac-address")
+                     : QStringLiteral("802-3-ethernet.cloned-mac-address"));
     bool mtu_ok = false;
     const QString mtu_text = mtu_ethernet.isEmpty() ? mtu_wireless : mtu_ethernet;
     const int mtu = mtu_text.toInt(&mtu_ok);
@@ -2971,7 +4216,11 @@ void SettingsController::refreshUsers() {
                 probe->deleteLater();
                 if (sudo_probe_ == probe) sudo_probe_ = nullptr;
                 const bool passwordless = status == QProcess::NormalExit && code == 0;
-                if (passwordless == !sudo_password_required_) {
+                // The flag means "a password is required", so it has to move
+                // when the probe disagrees with it. Comparing with the
+                // negated flag left a passwordless sudo asking for a password
+                // on every page that gates a button on the field.
+                if (passwordless == sudo_password_required_) {
                     sudo_password_required_ = !passwordless;
                     emit usersChanged();
                 }

@@ -1,0 +1,201 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# finn-proxy — a user-level proxy for new desktop sessions.
+#
+#   finn-proxy get
+#   finn-proxy set --http URL [--https URL] [--no-proxy LIST]
+#   finn-proxy clear
+#
+# The proxy lives in ~/.config/environment.d/90-finn-proxy.conf. systemd user
+# sessions read that directory at login, so every app started afterwards sees
+# http_proxy, https_proxy and no_proxy. No root and no NetworkManager are
+# involved. The trade-off is the timing: a running session keeps the old
+# values until the user signs in again.
+set -euo pipefail
+export PATH="/usr/sbin:/usr/bin:/sbin:/bin"
+
+die() { printf 'finn-proxy: error: %s\n' "$*" >&2; exit 2; }
+
+usage() {
+    cat <<'EOF'
+Usage: finn-proxy get
+       finn-proxy set --http URL [--https URL] [--no-proxy LIST]
+       finn-proxy clear
+
+Manage the proxy for new desktop sessions.
+
+  get         Print mode=manual|none, the http and https proxy and no_proxy.
+  set         Store a manual proxy. --https falls back to --http.
+              --no-proxy takes a comma list of hosts, domains or CIDRs.
+  clear       Remove the stored proxy.
+  --dry-run   Print the target path and the file content, change nothing.
+  FINN_PROXY_DIR overrides the directory (default:
+  ${XDG_CONFIG_HOME:-$HOME/.config}/environment.d).
+EOF
+}
+
+proxy_dir() {
+    if [ -n "${FINN_PROXY_DIR:-}" ]; then
+        printf '%s\n' "$FINN_PROXY_DIR"
+    else
+        printf '%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/environment.d"
+    fi
+}
+
+proxy_file() {
+    printf '%s/90-finn-proxy.conf\n' "$(proxy_dir)"
+}
+
+# Never echo a password that a user typed into the proxy URL.
+mask() {
+    printf '%s' "$1" | sed -E 's#(://)[^/@]*@#\1***@#'
+}
+
+check_url() {
+    local url="$1"
+    case "$url" in
+        *" "*) die "the proxy URL must not contain spaces: $(mask "$url")" ;;
+    esac
+    case "$url" in
+        http://*|https://*|socks5://*) ;;
+        *) die "the proxy URL must start with http://, https:// or socks5://: $(mask "$url")" ;;
+    esac
+    local rest host
+    rest="${url#*://}"
+    # Drop an optional user:password@ part before looking at the host.
+    host="${rest##*@}"
+    if [ -z "$host" ]; then
+        die "the proxy URL has no host: $(mask "$url")"
+    fi
+    case "$host" in
+        /*) die "the proxy URL has no host: $(mask "$url")" ;;
+    esac
+}
+
+render() {
+    local http="$1" https="$2" no="$3"
+    printf 'http_proxy=%s\n' "$http"
+    printf 'https_proxy=%s\n' "$https"
+    printf 'HTTP_PROXY=%s\n' "$http"
+    printf 'HTTPS_PROXY=%s\n' "$https"
+    if [ -n "$no" ]; then
+        printf 'no_proxy=%s\n' "$no"
+        printf 'NO_PROXY=%s\n' "$no"
+    fi
+}
+
+cmd_get() {
+    local file http="" https="" no=""
+    file="$(proxy_file)"
+    if [ "$dry" = 1 ]; then
+        printf 'path=%s\n' "$file"
+        [ -r "$file" ] && cat "$file"
+        return 0
+    fi
+    if [ -r "$file" ]; then
+        http="$(sed -n 's/^http_proxy=//p' "$file" | head -n 1)"
+        https="$(sed -n 's/^https_proxy=//p' "$file" | head -n 1)"
+        no="$(sed -n 's/^no_proxy=//p' "$file" | head -n 1)"
+    fi
+    if [ -n "$http$https$no" ]; then
+        printf 'mode=manual\n'
+    else
+        printf 'mode=none\n'
+    fi
+    printf 'http=%s\n' "$http"
+    printf 'https=%s\n' "$https"
+    printf 'no_proxy=%s\n' "$no"
+}
+
+cmd_set() {
+    local http="" https="" no="" have_https=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --http)
+                [ $# -ge 2 ] || die "--http needs a value"
+                http="$2"
+                shift 2
+                ;;
+            --https)
+                [ $# -ge 2 ] || die "--https needs a value"
+                https="$2"
+                have_https=1
+                shift 2
+                ;;
+            --no-proxy)
+                [ $# -ge 2 ] || die "--no-proxy needs a value"
+                no="$2"
+                shift 2
+                ;;
+            *)
+                die "unknown option: $1"
+                ;;
+        esac
+    done
+
+    [ -n "$http" ] || die "--http is required"
+    check_url "$http"
+    [ "$have_https" = 1 ] || https="$http"
+    check_url "$https"
+    case "$no" in
+        *" "*) die "no_proxy must not contain spaces" ;;
+        *"\\"*) die "no_proxy must use forward slashes" ;;
+    esac
+
+    local dir file
+    dir="$(proxy_dir)"
+    file="$(proxy_file)"
+    if [ "$dry" = 1 ]; then
+        printf 'path=%s\n' "$file"
+        render "$http" "$https" "$no"
+        return 0
+    fi
+
+    mkdir -p -m 700 "$dir"
+    local tmp
+    tmp="$(mktemp "$dir/.finn-proxy.XXXXXX")"
+    trap 'rm -f "$tmp"' EXIT
+    render "$http" "$https" "$no" >"$tmp"
+    chmod 600 "$tmp"
+    mv -f "$tmp" "$file"
+    trap - EXIT
+    printf 'saved %s\n' "$file"
+}
+
+cmd_clear() {
+    local file
+    file="$(proxy_file)"
+    if [ "$dry" = 1 ]; then
+        printf 'path=%s\n' "$file"
+        return 0
+    fi
+    rm -f "$file"
+    printf 'cleared %s\n' "$file"
+}
+
+dry=0
+args=()
+for arg in "$@"; do
+    if [ "$arg" = "--dry-run" ]; then
+        dry=1
+    else
+        args+=("$arg")
+    fi
+done
+if [ ${#args[@]} -gt 0 ]; then
+    set -- "${args[@]}"
+else
+    set --
+fi
+
+command="${1:-}"
+[ $# -gt 0 ] && shift
+
+case "$command" in
+    get) cmd_get "$@" ;;
+    set) cmd_set "$@" ;;
+    clear) cmd_clear "$@" ;;
+    -h|--help|help) usage ;;
+    "") usage; exit 2 ;;
+    *) die "unknown command: $command" ;;
+esac

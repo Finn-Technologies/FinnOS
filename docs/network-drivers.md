@@ -32,8 +32,11 @@ The late-2013 to 2015 iMacs (iMac14,x and iMac15,1) carry a BCM4360
 (`14e4:43a0`). Neither `b43` nor `brcmsmac` supports it, so the Apple page
 reports the card and says that only `broadcom-wl` can drive it. It offers an
 opt-in install that installs `broadcom-wl-dkms` through pacman after a licence step,
-because no in-kernel driver helps. Newer iMacs use other Broadcom parts
-(BCM43602, BCM4364) that this page does not handle.
+because no in-kernel driver helps. The page names the newer cards too: the
+BCM43602 (late 2015) runs on `brcmfmac` with the firmware in
+`linux-firmware-broadcom`, so it needs no `wl`; the BCM4364 (2019) is a
+`brcmfmac` part with Apple firmware from a newer `linux-firmware` and is
+outside this helper.
 
 `broadcom-wl` is **not** shipped. It is proprietary, builds through DKMS
 against every kernel, conflicts with the in-tree drivers and cannot be
