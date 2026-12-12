@@ -26,6 +26,8 @@ and the changes to it are worth reading.
   open beside their controls at fractional display settings.
 - The menu bar gives wider date icons room for the month and weekday
   while preserving the height of nearby icons.
+- macOS apps can compute SHA-1 checksums with the SDK's incremental
+  and one-shot APIs.
 - Itsycal shades the selected weekday columns in light and dark mode.
 - macOS settings grids can move columns and show labeled checkboxes.
   Itsycal keeps selected weekdays when the first day of the week changes.

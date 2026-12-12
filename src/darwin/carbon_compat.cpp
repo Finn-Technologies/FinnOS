@@ -755,13 +755,6 @@ signed char shim_cf_boolean_get_value(const void*) { return 0; }
 // CommonCrypto SHA-1 (FIPS 180-4), implemented locally so it works on every
 // host without a crypto library dependency.
 // ---------------------------------------------------------------------------
-struct Sha1Context {
-    std::uint32_t h[5] = {0x67452301u, 0xefcdab89u, 0x98badcfeu, 0x10325476u, 0xc3d2e1f0u};
-    std::uint8_t block[64] = {};
-    std::size_t used = 0;
-    std::uint64_t bits = 0;
-};
-
 void sha1_compress(Sha1Context* c, const std::uint8_t* p) {
     std::uint32_t w[80] = {};
     for (int i = 0; i < 16; ++i) {
@@ -795,12 +788,14 @@ int shim_CC_SHA1_Init(Sha1Context* c) {
     *c = Sha1Context{};
     return 1;
 }
-int shim_CC_SHA1_Update(Sha1Context* c, const void* data, std::size_t len) {
-    if (!c || !data) return 0;
+int shim_CC_SHA1_Update(Sha1Context* c, const void* data, std::uint32_t len) {
+    if (!c || (!data && len) || c->used >= sizeof(c->block)) return 0;
     const auto* p = static_cast<const std::uint8_t*>(data);
-    c->bits += static_cast<std::uint64_t>(len) * 8;
+    const auto bits = (std::uint64_t(c->high) << 32 | c->low) + std::uint64_t(len) * 8;
+    c->low = std::uint32_t(bits);
+    c->high = std::uint32_t(bits >> 32);
     while (len) {
-        const std::size_t n = std::min(len, sizeof(c->block) - c->used);
+        const auto n = std::min(len, std::uint32_t(sizeof(c->block)) - c->used);
         std::memcpy(c->block + c->used, p, n);
         c->used += n; p += n; len -= n;
         if (c->used == sizeof(c->block)) {
@@ -810,8 +805,9 @@ int shim_CC_SHA1_Update(Sha1Context* c, const void* data, std::size_t len) {
     }
     return 1;
 }
-unsigned char* shim_CC_SHA1_Final(Sha1Context* c, unsigned char* out) {
-    if (!c || !out) return nullptr;
+int shim_CC_SHA1_Final(unsigned char* out, Sha1Context* c) {
+    if (!c || !out || c->used >= sizeof(c->block)) return 0;
+    const auto bits = std::uint64_t(c->high) << 32 | c->low;
     c->block[c->used++] = 0x80;
     if (c->used > 56) {
         std::memset(c->block + c->used, 0, sizeof(c->block) - c->used);
@@ -820,7 +816,7 @@ unsigned char* shim_CC_SHA1_Final(Sha1Context* c, unsigned char* out) {
     }
     std::memset(c->block + c->used, 0, 56 - c->used);
     for (int i = 0; i < 8; ++i) {
-        c->block[56 + i] = static_cast<unsigned char>(c->bits >> (56 - i * 8));
+        c->block[56 + i] = static_cast<unsigned char>(bits >> (56 - i * 8));
     }
     sha1_compress(c, c->block);
     for (int i = 0; i < 5; ++i) {
@@ -829,7 +825,12 @@ unsigned char* shim_CC_SHA1_Final(Sha1Context* c, unsigned char* out) {
         out[i * 4 + 2] = static_cast<unsigned char>(c->h[i] >> 8);
         out[i * 4 + 3] = static_cast<unsigned char>(c->h[i]);
     }
-    return out;
+    return 1;
+}
+
+unsigned char* shim_CC_SHA1(const void* data, std::uint32_t len, unsigned char* out) {
+    Sha1Context ctx;
+    return shim_CC_SHA1_Update(&ctx, data, len) && shim_CC_SHA1_Final(out, &ctx) ? out : nullptr;
 }
 
 // User defaults backed by the real Foundation store.
@@ -1011,6 +1012,7 @@ void register_carbon_symbols(std::unordered_map<std::string, void*>* table) {
     (*table)["_CC_SHA1_Init"] = to_ptr(&shim_CC_SHA1_Init);
     (*table)["_CC_SHA1_Update"] = to_ptr(&shim_CC_SHA1_Update);
     (*table)["_CC_SHA1_Final"] = to_ptr(&shim_CC_SHA1_Final);
+    (*table)["_CC_SHA1"] = to_ptr(&shim_CC_SHA1);
     (*table)["_CFPreferencesCopyAppValue"] = to_ptr(&shim_CFPreferencesCopyAppValue);
     (*table)["_CFPreferencesSetValue"] = to_ptr(&shim_CFPreferencesSetValue);
     (*table)["_CFPreferencesSynchronize"] = to_ptr(&shim_CFPreferencesSynchronize);

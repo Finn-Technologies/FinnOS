@@ -2815,6 +2815,9 @@ bool test_live_macho_comprehensive() {
             << "    unsigned char md[CC_SHA256_DIGEST_LENGTH];\n"
             << "    CC_SHA256(\"abc\", 3, md);\n"
             << "    if (md[0] != 0xba || md[1] != 0x78 || md[31] != 0xad) return 30;\n"
+            << "    CC_SHA1_CTX hash;\n"
+            << "    if (CC_SHA1_Init(&hash) != 1 || CC_SHA1_Update(&hash, \"abc\", 3) != 1 ||\n"
+            << "        CC_SHA1_Final(md, &hash) != 1 || md[0] != 0xa9 || md[19] != 0x9d) return 91;\n"
             << "\n"
             << "    // 10. IndexSet ranges, NSSet, dict merge/enumeration, sort, defaults, timer init, screen, layout marks\n"
             << "    NSMutableIndexSet *iset = [NSMutableIndexSet indexSetWithIndexesInRange:NSMakeRange(2, 3)];\n"
@@ -3576,21 +3579,32 @@ bool test_carbon_compat() {
     CHECK(keyboard_type() == 44);
 
     // SHA-1 must match the NIST FIPS 180-4 vector for "abc".
-    struct Sha1Ctx { std::uint32_t h[5]; std::uint8_t block[64]; std::size_t used; std::uint64_t bits; };
-    auto sha1_init = from_void_ptr<int (*)(Sha1Ctx*)>(syms["_CC_SHA1_Init"]);
-    auto sha1_update = from_void_ptr<int (*)(Sha1Ctx*, const void*, std::size_t)>(
+    auto sha1_init = from_void_ptr<int (*)(Sha1Context*)>(syms["_CC_SHA1_Init"]);
+    auto sha1_update = from_void_ptr<int (*)(Sha1Context*, const void*, std::uint32_t)>(
         syms["_CC_SHA1_Update"]);
-    auto sha1_final = from_void_ptr<unsigned char* (*)(Sha1Ctx*, unsigned char*)>(
+    auto sha1_final = from_void_ptr<int (*)(unsigned char*, Sha1Context*)>(
         syms["_CC_SHA1_Final"]);
-    Sha1Ctx ctx{};
+    auto sha1 = from_void_ptr<unsigned char* (*)(const void*, std::uint32_t, unsigned char*)>(syms["_CC_SHA1"]);
+    Sha1Context ctx{};
     unsigned char digest[20] = {};
     CHECK(sha1_init(&ctx) == 1);
-    CHECK(sha1_update(&ctx, "abc", 3) == 1);
-    CHECK(sha1_final(&ctx, digest) == digest);
+    CHECK(sha1_update(&ctx, "a", 1) && sha1_update(&ctx, "bc", 2));
+    CHECK(ctx.low == 24 && !ctx.high && ctx.used == 3);
+    CHECK(sha1_final(digest, &ctx) == 1);
     static constexpr unsigned char kAbcSha1[20] = {
         0xa9, 0x99, 0x3e, 0x36, 0x47, 0x06, 0x81, 0x6a, 0xba, 0x3e,
         0x25, 0x71, 0x78, 0x50, 0xc2, 0x6c, 0x9c, 0xd0, 0xd8, 0x9d};
     CHECK(std::memcmp(digest, kAbcSha1, 20) == 0);
+    CHECK(sha1 && sha1("abc", 3, digest) == digest && std::memcmp(digest, kAbcSha1, 20) == 0);
+    // The 56-byte vector needs a second block for padding.
+    constexpr char message[] = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+    constexpr unsigned char expected[20] = {
+        0x84, 0x98, 0x3e, 0x44, 0x1c, 0x3b, 0xd2, 0x6e, 0xba, 0xae,
+        0x4a, 0xa1, 0xf9, 0x51, 0x29, 0xe5, 0xe5, 0x46, 0x70, 0xf1};
+    CHECK(sha1(message, sizeof(message) - 1, digest) == digest);
+    CHECK(std::memcmp(digest, expected, 20) == 0);
+    ctx.used = 64;
+    CHECK(!sha1_update(&ctx, "a", 1) && !sha1_final(digest, &ctx));
     return true;
 }
 

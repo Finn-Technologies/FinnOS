@@ -133,8 +133,8 @@ these framework surfaces are real:
   optional object occupies 32 bytes including its metadata.
 - **Carbon/HIToolbox and late AppKit slice** (`src/darwin/carbon_compat.cpp`):
   real global-hotkey registration and dispatch, `UCKeyTranslate` with a US
-  QWERTY keycode table, `TIS` layout queries, `CGRectDivide`, a real SHA-1
-  implementation, CommonCrypto-style SHA-1, Foundation-backed `CFPreferences`,
+  QWERTY keycode table, `TIS` layout queries, `CGRectDivide`, CommonCrypto
+  SHA-1 (one-shot and incremental with a 96-byte context), Foundation-backed `CFPreferences`,
   UUID creation, late AppKit/EventKit/WebKit class registration, named Cocoa
   constants, host libc bindings, and honest failure returns for the code-signing,
   LaunchServices, CoreAudio and XAR-update services that genuinely do not exist
