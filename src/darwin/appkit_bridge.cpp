@@ -436,6 +436,10 @@ ObjcId g_shared_app = nullptr;
 ObjcId g_general_pasteboard = nullptr;
 ObjcId g_shared_workspace = nullptr;
 ObjcId g_pasteboard_type_string = nullptr;
+ObjcId g_app_launched = nullptr;
+ObjcId g_window_will_close = nullptr;
+ObjcId g_control_text_changed = nullptr;
+ObjcId g_text_changed = nullptr;
 
 // Global (screen-top) macOS menu bar is the native place for NSMenu:
 // finn-darwin publishes the main-menu tree to the per-pid state file and
@@ -528,6 +532,28 @@ ViewTransform transform_to_window(ObjcId view) {
 DarwinPoint convert_point(DarwinPoint point, ObjcId source, ObjcId target) {
     const auto from = transform_to_window(source), to = transform_to_window(target);
     return {point.x + from.x - to.x, (from.y + point.y * from.direction - to.y) * to.direction};
+}
+
+void send_appkit_notification(ObjcId sender, ObjcId delegate, const char* action, ObjcId name) {
+    auto* pool = finn_objc_autoreleasePoolPush();
+    auto note = objc_send_name<ObjcId>(
+        reinterpret_cast<ObjcId>(finn_objc_getClass("NSNotification")),
+        "notificationWithName:object:userInfo:", name, sender, nullptr);
+    auto selector = finn_sel_registerName(action);
+    if (delegate && finn_objc_respondsToSelector(delegate, selector))
+        objc_send<void>(delegate, selector, note);
+    auto center = objc_send_name<ObjcId>(
+        reinterpret_cast<ObjcId>(finn_objc_getClass("NSNotificationCenter")), "defaultCenter");
+    objc_send_name<void>(center, "postNotification:", note);
+    finn_objc_autoreleasePoolPop(pool);
+}
+
+void notify_window_close(NSWindowObj* win) {
+    if (!win || win->close_notified) return;
+    win->visible = false;
+    win->close_notified = true;
+    send_appkit_notification(reinterpret_cast<ObjcId>(win), win->delegate,
+                             "windowWillClose:", g_window_will_close);
 }
 
 int g_qt_argc = 0;
@@ -684,15 +710,7 @@ public:
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override {
         auto* win_ = reinterpret_cast<NSWindowObj*>(owner_);
-        if (event->type() == QEvent::Close && win_ && !win_->close_notified) {
-            win_->visible = false;
-            win_->close_notified = true;
-            if (win_->delegate &&
-                finn_objc_respondsToSelector(win_->delegate,
-                                             finn_sel_registerName("windowWillClose:"))) {
-                objc_send_name<void>(win_->delegate, "windowWillClose:", nullptr);
-            }
-        }
+        if (event->type() == QEvent::Close) notify_window_close(win_);
         return QObject::eventFilter(watched, event);
     }
 
@@ -1597,17 +1615,7 @@ ObjcId nsapp_mainMenu(ObjcId self, ObjcSel) {
 }
 void nsapp_run(ObjcId self, ObjcSel) {
     auto* app = reinterpret_cast<NSAppObj*>(self);
-    if (app->delegate &&
-        finn_objc_respondsToSelector(app->delegate,
-                                     finn_sel_registerName("applicationDidFinishLaunching:"))) {
-        ObjcId name = nsstring_from_utf8("NSApplicationDidFinishLaunchingNotification");
-        ObjcId note = objc_send_name<ObjcId>(
-            reinterpret_cast<ObjcId>(finn_objc_getClass("NSNotification")),
-            "notificationWithName:object:userInfo:", name, self, nullptr);
-        objc_send_name<void>(app->delegate, "applicationDidFinishLaunching:", note);
-        finn_objc_release(note);
-        finn_objc_release(name);
-    }
+    send_appkit_notification(self, app->delegate, "applicationDidFinishLaunching:", g_app_launched);
 #ifdef FINN_DARWIN_QT6
     if (QApplication* qa = ensure_qapp()) {
         // Menu-bar-only apps may never activate a window, so publish the
@@ -2119,22 +2127,6 @@ void nsbutton_performClick(ObjcId self, ObjcSel, ObjcId) {
 }
 
 // --- NSTextField ---
-#ifdef FINN_DARWIN_QT6
-void notify_text_delegate(ObjcId self, const char* action, const char* notification) {
-    auto delegate = reinterpret_cast<NSViewObj*>(self)->delegate;
-    auto selector = finn_sel_registerName(action);
-    if (!delegate || !finn_objc_respondsToSelector(delegate, selector)) return;
-    auto pool = finn_objc_autoreleasePoolPush();
-    auto name = nsstring_from_utf8(notification);
-    auto note = objc_send_name<ObjcId>(
-        reinterpret_cast<ObjcId>(finn_objc_getClass("NSNotification")),
-        "notificationWithName:object:userInfo:", name, self, nullptr);
-    objc_send<void>(delegate, selector, note);
-    finn_objc_release(note);
-    finn_objc_release(name);
-    finn_objc_autoreleasePoolPop(pool);
-}
-#endif
 ObjcId init_text_field(ObjcId self, DarwinRect frame, [[maybe_unused]] bool multiline) {
     auto* v = reinterpret_cast<NSViewObj*>(self);
     init_view_defaults(v, frame);
@@ -2157,7 +2149,8 @@ ObjcId init_text_field(ObjcId self, DarwinRect frame, [[maybe_unused]] bool mult
         auto value = nsstring_from_utf8(text.toStdString());
         commit_control_binding(self, "value", value);
         finn_objc_release(value);
-        notify_text_delegate(self, "controlTextDidChange:", "NSControlTextDidChangeNotification");
+        send_appkit_notification(self, reinterpret_cast<NSViewObj*>(self)->delegate,
+                                 "controlTextDidChange:", g_control_text_changed);
     });
     QObject::connect(edit, &QLineEdit::returnPressed, [self]() {
         auto* field = reinterpret_cast<NSViewObj*>(self);
@@ -2418,7 +2411,8 @@ ObjcId nstextview_initWithFrame(ObjcId self, ObjcSel, DarwinRect frame) {
                  std::max(1, static_cast<int>(frame.size.height)));
     v->widget = edit;
     QObject::connect(edit, &QPlainTextEdit::textChanged, edit, [self] {
-        notify_text_delegate(self, "textDidChange:", "NSTextDidChangeNotification");
+        send_appkit_notification(self, reinterpret_cast<NSViewObj*>(self)->delegate,
+                                 "textDidChange:", g_text_changed);
     });
 #endif
     return self;
@@ -3492,18 +3486,14 @@ ObjcId nswindow_firstResponder(ObjcId self, ObjcSel) {
 void nswindow_center(ObjcId, ObjcSel) {}
 void nswindow_close(ObjcId self, ObjcSel) {
     auto* w = reinterpret_cast<NSWindowObj*>(self);
-    w->visible = false;
 #ifdef FINN_DARWIN_QT6
-    if (w->window) w->window->close();
-#endif
-    if (!w->close_notified) {
-        w->close_notified = true;
-        if (w->delegate &&
-            finn_objc_respondsToSelector(w->delegate,
-                                         finn_sel_registerName("windowWillClose:"))) {
-            objc_send_name<void>(w->delegate, "windowWillClose:", nullptr);
-        }
+    if (w->window) {
+        // The event filter handles both this path and a title-bar close.
+        w->window->close();
+        return;
     }
+#endif
+    notify_window_close(w);
 }
 
 #ifdef FINN_DARWIN_QT6
@@ -8522,12 +8512,20 @@ void init_appkit(int argc, char** argv) {
     finn_objc_registerClassPair(g_cls_nstimer);
 
     g_pasteboard_type_string = nsstring_from_utf8("public.utf8-plain-text");
+    g_app_launched = nsstring_from_utf8("NSApplicationDidFinishLaunchingNotification");
+    g_window_will_close = nsstring_from_utf8("NSWindowWillCloseNotification");
+    g_control_text_changed = nsstring_from_utf8("NSControlTextDidChangeNotification");
+    g_text_changed = nsstring_from_utf8("NSTextDidChangeNotification");
 }
 
 void register_appkit_symbols(std::unordered_map<std::string, void*>* table) {
     (*table)["_NSApplicationMain"] = to_ptr(&shim_NSApplicationMain);
     (*table)["_NSApp"] = &g_shared_app;
     (*table)["_NSPasteboardTypeString"] = &g_pasteboard_type_string;
+    (*table)["_NSApplicationDidFinishLaunchingNotification"] = &g_app_launched;
+    (*table)["_NSWindowWillCloseNotification"] = &g_window_will_close;
+    (*table)["_NSControlTextDidChangeNotification"] = &g_control_text_changed;
+    (*table)["_NSTextDidChangeNotification"] = &g_text_changed;
     if (g_cls_nswindowcontroller) {
         (*table)["_OBJC_CLASS_$_NSWindowController"] = g_cls_nswindowcontroller;
         (*table)["_OBJC_METACLASS_$_NSWindowController"] = g_cls_nswindowcontroller->isa;

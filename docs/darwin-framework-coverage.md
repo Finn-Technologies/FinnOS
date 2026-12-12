@@ -80,7 +80,10 @@ these framework surfaces are real:
     distinct removal token for each registration. An observer can remove
     itself during delivery. A nil queue delivers on the posting thread.
     The main queue delivers on the main thread, with a running AppKit event
-    loop required for posts from a worker.
+    loop required for posts from a worker. Launch, user edits in text
+    fields and text views, and window close post to the default center.
+    The delegate and observers receive the same notification object with
+    its sender. Programmatic text replacement leaves edit listeners idle.
   - `NSSearchPathForDirectoriesInDomains`, `NSHomeDirectory` and
     `NSTemporaryDirectory`. User-domain paths are mapped onto `$HOME` and the
     XDG cache/data directories; system-domain paths use the conventional

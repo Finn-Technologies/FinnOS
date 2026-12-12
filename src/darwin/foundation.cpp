@@ -5132,7 +5132,7 @@ static ObjcId nsnotification_with_name(ObjcId, ObjcSel, ObjcId name, ObjcId obj,
     n->name = finn_objc_retain(name);
     n->object = finn_objc_retain(obj);
     n->user_info = finn_objc_retain(user_info);
-    return reinterpret_cast<ObjcId>(n);
+    return finn_objc_autorelease(reinterpret_cast<ObjcId>(n));
 }
 
 ObjcId nsnotification_name(ObjcId self, ObjcSel) {
@@ -5197,7 +5197,6 @@ ObjcId nsnotifcenter_addObserverForName(ObjcId self, ObjcSel, ObjcId name, ObjcI
 void nsnotifcenter_post(ObjcId self, ObjcSel sel, ObjcId name, ObjcId obj, ObjcId user_info) {
     auto notification = nsnotification_with_name(nullptr, nullptr, name, obj, user_info);
     nsnotifcenter_post_notification(self, sel, notification);
-    finn_objc_autorelease(notification);
 }
 
 void nsnotifcenter_post_name_object(ObjcId self, ObjcSel sel, ObjcId name, ObjcId obj) {
