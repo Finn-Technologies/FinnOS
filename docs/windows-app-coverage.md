@@ -71,8 +71,16 @@ Concurrent launches share one setup per prefix. The runner releases
 the prefix lock before opening each Windows app. Different prefixes can
 initialize independently.
 
+In an empty prefix, the runner provides the display keys in a new Wine
+user registry before `wineboot` draws its setup window. It creates this file
+only if no file already exists. Existing prefixes and all later updates
+use Wine's registry importer. Wine's setup dialog can still appear on
+first launch. It uses the selected colors and scale.
+
 On a cold start the runner allows three minutes for Wine to create the
-prefix and 90 seconds for the first registry import. If initialization
+prefix and 90 seconds for the first registry import. After an import,
+the runner waits for the prefix's Wine server to exit for up to 50
+seconds on first setup and 10 seconds on later changes. If initialization
 fails it reports the error and leaves the new prefix unmarked so the
 next launch retries. First launch uses `wineboot -i`. Existing configured
 prefixes skip initialization. An explicit `finn-win init` forces a
@@ -167,6 +175,10 @@ selected app in that prefix.
   fresh prefix. Notepad accepted text and maximized from 855 × 641 to
   1440 × 900. Restore returned it to 855 × 641 and minimize returned
   focus to the previous app.
+  Concurrent first launches of two Notepad windows each ran one setup
+  and displayed both captions in the selected theme. The ARM64 check
+  used 150% Wayland in light and dark. The x86-64 check used 100% X11
+  in light mode.
   Other Wine builds, XWayland and physical displays still need separate checks.
 - **Windows sandbox, signed-installer verification and an enforced per-app
   permission model** remain unimplemented in v1.

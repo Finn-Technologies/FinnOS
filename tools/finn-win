@@ -356,22 +356,13 @@ def _window_font(height: int, weight: int) -> str:
     return "hex:" + font.hex(",")
 
 
-def _sync_wine_dpi_and_theme(rt: Dict[str, object], env: Dict[str, str], *, initial: bool = False) -> None:
-    """Keep Wine DPI (LogPixels) and light/dark theme aligned with FinnOS."""
-    prefix = str(rt["prefix"])
-    _install_window_symbols(rt)
+def _wine_display() -> tuple[int, int]:
     scale, dark = _read_finn_display_settings()
-    dpi = max(72, min(384, int(round(96.0 * scale))))
-    light_flag = 0 if dark else 1
-    stamp_val = f"dpi={dpi};light={light_flag};frame=client-v2\n"
-    stamp_path = os.path.join(prefix, ".finn-dpi-theme")
-    try:
-        if not initial and Path(stamp_path).read_text(encoding="utf-8") == stamp_val:
-            return
-    except (OSError, UnicodeError):
-        pass
+    return max(72, min(384, int(round(96.0 * scale)))), 0 if dark else 1
 
-    if dark:
+
+def _window_registry(dpi: int, light_flag: int, initial: bool) -> str:
+    if not light_flag:
         win_bg = "23 27 36"
         win_fg = "245 247 250"
         btn_bg = "28 33 45"
@@ -393,7 +384,7 @@ def _sync_wine_dpi_and_theme(rt: Dict[str, object], env: Dict[str, str], *, init
     # During wineboot the registry may still be in memory. Apply the same
     # settings to a fresh prefix and a migrated prefix on their first launch.
     header = WIN11_REG if initial else "Windows Registry Editor Version 5.00"
-    reg_content = f"""{header}
+    return f"""{header}
 
 [HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\ThemeManager]
 "ThemeActive"="{light_flag}"
@@ -466,6 +457,47 @@ def _sync_wine_dpi_and_theme(rt: Dict[str, object], env: Dict[str, str], *, init
 "WindowFrame"="{border_c}"
 "WindowText"="{win_fg}"
 """
+
+
+def _seed_wine_display(prefix: Path, arch: str) -> None:
+    # Wine paints its first setup dialog before regedit can run. Publish only
+    # the display keys in Wine's user hive format, only in an empty directory.
+    # All subsequent imports go through Wine, including after a failed boot.
+    if any(prefix.iterdir()):
+        return
+    sections = ["WINE REGISTRY Version 2", f"#arch={arch}"]
+    for section in _window_registry(*_wine_display(), initial=True).split("\n\n"):
+        header, _, values = section.strip().partition("\n")
+        if header.startswith(("[HKEY_CURRENT_USER\\Control Panel\\", "[HKEY_CURRENT_USER\\Software\\Wine\\")):
+            key = header.removeprefix("[HKEY_CURRENT_USER\\").removesuffix("]")
+            path = key.replace("\\", "\\\\")
+            sections.append(f"[{path}]\n{values}")
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=prefix) as tmp:
+            tmp.write("\n\n".join(sections) + "\n")
+            tmp.flush()
+            os.link(tmp.name, prefix / "user.reg")
+    except FileExistsError:
+        pass
+    except OSError as exc:
+        print(f"finn-win: using Wine's default setup colors: {exc}", file=sys.stderr)
+
+
+def _sync_wine_dpi_and_theme(rt: Dict[str, object], env: Dict[str, str], *,
+                             initial: bool = False, fresh: bool = False) -> None:
+    """Keep Wine DPI (LogPixels) and light/dark theme aligned with FinnOS."""
+    prefix = str(rt["prefix"])
+    _install_window_symbols(rt)
+    dpi, light_flag = _wine_display()
+    stamp_val = f"dpi={dpi};light={light_flag};frame=client-v2\n"
+    stamp_path = os.path.join(prefix, ".finn-dpi-theme")
+    try:
+        if not initial and Path(stamp_path).read_text(encoding="utf-8") == stamp_val:
+            return
+    except (OSError, UnicodeError):
+        pass
+
+    reg_content = _window_registry(dpi, light_flag, initial)
     reg_path = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=prefix,
@@ -484,7 +516,7 @@ def _sync_wine_dpi_and_theme(rt: Dict[str, object], env: Dict[str, str], *, init
         if server.is_file() and os.access(server, os.X_OK):
             try:
                 subprocess.run(_wrap_cmd(rt, [str(server), "-w"]), env=init_env,
-                               check=True, timeout=10)
+                               check=True, timeout=50 if fresh else 10)
             except (OSError, subprocess.SubprocessError):
                 print("finn-win: the new window theme may apply after Wine exits", file=sys.stderr)
         Path(stamp_path).write_text(stamp_val, encoding="utf-8")
@@ -586,6 +618,9 @@ def _prepare_prefix(rt: Dict[str, object], prefix: str, force: bool) -> int:
 
     env = _build_env(rt)
     wine_bin = str(rt["selected_bin"])
+    fresh = not os.path.exists(os.path.join(prefix, "system.reg"))
+    if fresh:
+        _seed_wine_display(Path(prefix), env["WINEARCH"])
 
     # A cold prefix on an emulated CPU can take over a minute. Importing
     # settings while wineboot is still creating the hives can lose the frame
@@ -619,7 +654,7 @@ def _prepare_prefix(rt: Dict[str, object], prefix: str, force: bool) -> int:
                 break
 
     try:
-        _sync_wine_dpi_and_theme(rt, env, initial=True)
+        _sync_wine_dpi_and_theme(rt, env, initial=True, fresh=fresh)
     except (OSError, subprocess.SubprocessError):
         return 1
 

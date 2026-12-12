@@ -95,6 +95,11 @@ Login and logout need the VM and a real PAM stack:
   that the prefix has a private symbol font and Wine's original is unchanged.
   Repeat with a user-supplied Marlett and verify that the runner skips it. See
   [Windows coverage](windows-app-coverage.md#window-decorations).
+- Open two Notepad windows at once with the same empty Wine prefix.
+  Check for one setup dialog in the selected theme, then drag one
+  Notepad window aside. Each window should have its own single caption.
+  Close the first and type in the second. Repeat with light and dark
+  themes, using a fresh empty directory each time.
 - Open a two-file ZIP in 7-Zip File Manager and click Test. Check the size of
   the result dialog and click OK. With Wayland tracing, compare the visible
   viewport to the frame recorded in `/run/finn/state/windows.tsv`. In the

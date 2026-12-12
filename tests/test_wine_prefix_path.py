@@ -78,6 +78,56 @@ class WineWindowSettingsTest(unittest.TestCase):
              mock.patch.object(Path, "read_text", autospec=True, side_effect=lambda path, **kw: files[str(path)]):
             self.assertEqual(self.runner._read_finn_display_settings(), (1.0, True))
 
+    def test_setup_dialog_inherits_display_before_wineboot(self):
+        self.rt["ready"] = True
+        server = self.prefix / "wineserver"
+        server.touch(mode=0o700)
+        fresh = self.prefix / "fresh"
+        self.rt["prefix"] = str(fresh)
+        hive = fresh / "user.reg"
+
+        def inspect(cmd, **kwargs):
+            if "wineboot" in cmd:
+                seed = hive.read_text()
+                self.assertTrue(seed.startswith("WINE REGISTRY Version 2\n\n#arch=win64\n"))
+                self.assertIn("[Control Panel\\\\Colors]", seed)
+                self.assertIn('"ActiveTitle"="28 33 45"', seed)
+                self.assertIn('"LogPixels"=dword:00000090', seed)
+                self.assertIn('"CaptionFont"=hex:', seed)
+                self.assertNotIn("HKEY_", seed)
+                self.assertNotIn("ProductName", seed)
+                self.assertNotIn('"Version"="win11"', seed)
+                (fresh / "system.reg").touch()
+            if "-w" in cmd:
+                self.assertEqual(kwargs["timeout"], 50)
+            self.registry(cmd, **kwargs)
+
+        with mock.patch.object(subprocess, "run", side_effect=inspect), \
+             mock.patch.object(self.runner, "_sync_wine_user_dirs"), \
+             mock.patch.object(self.runner, "_read_finn_display_settings", return_value=(1.5, True)):
+            self.assertEqual(self.runner.init_prefix(self.rt), 0)
+        reg, = self.imports
+        self.assertIn('"Version"="win11"', reg)
+        self.assertIn('"ActiveTitle"="28 33 45"', reg)
+
+    def test_existing_prefix_and_racing_wine_hive_are_preserved(self):
+        hive = self.prefix / "user.reg"
+        marker = self.prefix / "drive_c"
+        marker.mkdir()
+        self.runner._seed_wine_display(self.prefix, "win64")
+        self.assertFalse(hive.exists())
+        marker.rmdir()
+
+        def competing_writer(_, destination):
+            Path(destination).write_text("wine data")
+            raise FileExistsError
+
+        with mock.patch.object(os, "link", side_effect=competing_writer):
+            self.runner._seed_wine_display(self.prefix, "win64")
+        self.assertEqual(list(self.prefix.iterdir()), [hive])
+        self.runner._seed_wine_display(self.prefix, "win64")
+        self.assertEqual(hive.read_text(), "wine data")
+
     def test_first_launch_can_precede_registry_flush(self):
         server = self.prefix / "wineserver"
         server.touch(mode=0o700)
@@ -85,6 +135,7 @@ class WineWindowSettingsTest(unittest.TestCase):
             self.sync(1.5, False, initial=True)
             self.assertFalse((self.prefix / "system.reg").exists())
             self.assertEqual(run.call_args.args[0], [str(server), "-w"])
+            self.assertEqual(run.call_args.kwargs["timeout"], 10)
             self.sync(1.5, False)
             self.assertEqual(run.call_count, 2)
         reg, = self.imports
