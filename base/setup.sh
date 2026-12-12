@@ -214,6 +214,8 @@ install -Dm644 "$HERE/finn-login-auth.service" /etc/systemd/system/finn-login-au
 install -Dm644 "$HERE/finn-greeter.service" /etc/systemd/system/finn-greeter.service
 install -Dm644 "$HERE/airootfs/etc/pam.d/finn-login-auth" /etc/pam.d/finn-login-auth
 install -Dm644 "$HERE/finn-tmpfiles.conf"   /usr/lib/tmpfiles.d/finn.conf
+install -Dm644 "$HERE/airootfs/etc/polkit-1/rules.d/50-finn-media.rules" \
+    /etc/polkit-1/rules.d/50-finn-media.rules
 if [ -f "$HERE/airootfs/etc/polkit-1/rules.d/50-finn-power.rules" ]; then
     install -Dm644 "$HERE/airootfs/etc/polkit-1/rules.d/50-finn-power.rules" \
         /etc/polkit-1/rules.d/50-finn-power.rules

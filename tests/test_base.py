@@ -15,6 +15,18 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 class BaseImageTest(unittest.TestCase):
 
+    def test_signed_in_desktop_media_support(self):
+        root = Path(ROOT)
+        for arch in ("aarch64", "x86_64"):
+            packages = (root / "base" / ("packages." + arch)).read_text().splitlines()
+            self.assertIn("udiskie", packages)
+            self.assertIn("udisks2", packages)
+        for installer in ("Makefile", "base/setup.sh", "vm/finn-chroot.sh"):
+            self.assertIn("50-finn-media.rules", (root / installer).read_text())
+        rule = (root / "base/airootfs/etc/polkit-1/rules.d/50-finn-media.rules").read_text()
+        self.assertIn('subject.system_unit === "finn-shell.service"', rule)
+        self.assertNotIn("filesystem-mount-system", rule)
+
     def test_runtime_installers_ship_all_udev_rules(self):
         root = Path(ROOT)
         rules = root / "base/airootfs/etc/udev/rules.d"

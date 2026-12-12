@@ -83,5 +83,20 @@ int main(int argc, char** argv) {
         }
     }
 
-    return app.exec();
+    // Tie removable media access to the signed-in desktop, excluding setup and previews.
+    QProcess automount;
+    if (app.options().screenshot_path.isEmpty() && QFileInfo::exists(finn::kLoginMarkerPath)
+        && qEnvironmentVariable("QT_QPA_PLATFORM") == "wayland") {
+        automount.setProcessChannelMode(QProcess::ForwardedChannels);
+        QObject::connect(&automount, &QProcess::errorOccurred, &automount, [&automount] {
+            qWarning() << "Removable drive automount unavailable:" << automount.errorString();
+        });
+        automount.start("/usr/bin/udiskie", {"--no-tray", "--no-notify", "--no-password-prompt"});
+    }
+    const int result = app.exec();
+    if (automount.state() != QProcess::NotRunning) {
+        automount.terminate();
+        automount.waitForFinished(1000);
+    }
+    return result;
 }

@@ -21,6 +21,8 @@ systemd-sysvcompat
 pam
 sudo
 util-linux
+udisks2
+udiskie
 kbd
 
 # Plymouth draws the Finn boot mark from inside the initramfs. With quiet and

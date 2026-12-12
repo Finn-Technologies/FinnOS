@@ -21,7 +21,7 @@ arch=('x86_64' 'aarch64')
 url='https://finnos.org'
 license=('MIT')
 depends=('glibc' 'wlroots0.20' 'systemd-libs' 'libdrm' 'libinput' 'libxkbcommon'
-         'wayland' 'freetype2' 'fontconfig' 'python-fonttools' 'libwebp' 'mesa' 'libglvnd' 'seatd')
+         'wayland' 'freetype2' 'fontconfig' 'python-fonttools' 'libwebp' 'mesa' 'libglvnd' 'seatd' 'udiskie')
 makedepends=('base-devel' 'pkgconf' 'wayland')
 options=('!strip')
 

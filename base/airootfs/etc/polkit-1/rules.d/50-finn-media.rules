@@ -1,0 +1,9 @@
+/* seatd desktops lack a logind seat. Limit the exception to the shell
+ * service and leave system devices and encrypted volumes to UDisks. */
+polkit.addRule(function(action, subject) {
+    if (subject.system_unit === "finn-shell.service" &&
+        (action.id === "org.freedesktop.udisks2.filesystem-mount" ||
+         action.id === "org.freedesktop.udisks2.filesystem-mount-other-seat")) {
+        return polkit.Result.YES;
+    }
+});
