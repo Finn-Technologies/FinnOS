@@ -575,17 +575,37 @@ Other deliberate limits of the implemented subset:
 - `NSDateFormatter` does not implement style-based presets (`dateStyle`,
   `timeStyle`); the explicit `dateFormat` path is the supported one.
 
-## Observed ceiling with real packages
+## Real downloaded apps
 
-Installation and execution are separate capabilities. The installers handle
-real App Store / vendor packages correctly (`.zip` for Itsycal and Hidden Bar,
-`.dmg` for Nightfall, `.pkg` for AquaSKK), but launching the installed binary
-still fails honestly when it needs frameworks we do not implement:
+The Linux checks installed each archive into a temporary home and
+compared each installer verdict with a second `finn-darwin diagnose`
+run on the installed bundle. All five packages installed on both CPUs.
+Counts include imports from bundled libraries. A zero means that the
+loader resolved all imports in the chosen slice. The
+[application checks](#applications-exercised-on-arm64) describe the
+controls and features exercised after launch.
 
-Counts below are from `finn-darwin diagnose` on the aarch64 dev VM after the
-shared ABI shim slice. They include imports from bundled dylibs (Sparkle,
-MASShortcut) that the loader really maps; the smaller `run` refusal lists only
-the symbols that are still unresolved at bind time.
+| Package | ARM64 Linux | x86-64 Linux |
+| --- | --- | --- |
+| Itsycal 0.29.0 ZIP | 0 missing of 479, calendar tested | ARM64 only |
+| Itsycal 0.15.15 ZIP | 0 missing of 447, calendar tested | 0 missing of 449, calendar tested |
+| Hidden Bar 1.13.2 ZIP | 190 missing | 190 missing |
+| Nightfall 3.1.0 DMG | 288 missing | 301 missing |
+| AquaSKK 4.7.3 PKG | 68 missing | 95 missing |
+
+The last three apps failed their launch checks. Nightfall required
+7-Zip to extract its APFS volume. The test used version 26.06.
+See [the package test](testing.md#host-python-suite-make-test) for
+instructions. The test reads the sample URLs in
+`tests/test_downloadable_apps.py` when network checks are enabled.
+The older Itsycal archive is linked in
+[Intel Linux and universal bundles](#intel-linux-and-universal-bundles).
+
+### Earlier ARM64 measurements
+
+These two tables record earlier runtime revisions. The first was taken
+after the shared ABI shims landed. A load-time refusal counts only
+the unresolved symbols needed during binding.
 
 | Package | Install | Launch diagnosis |
 |---|---|---|
@@ -596,26 +616,14 @@ the symbols that are still unresolved at bind time.
 | Rectangle (2.0.4) | succeeds (real `.dmg`) | 1128 unresolved across 19 frameworks; links SwiftUI and Combine; 98 at load time (down from 119) including WebKit (`WKWebView`, `WKContentRuleListStore`), Security/CodeSigning transforms, ServiceManagement, IOKit power assertions and 40+ AppKit classes |
 | Figma Agent | succeeds (real `.dmg`) | architecture mismatch: x86_64-only binary on an aarch64 host; 190 unresolved as well |
 
-This is the ceiling, not a bug to paper over: a `.app` can be unpacked,
-registered and given an icon while `finn-darwin diagnose` still refuses to run
-it. Neither path claims the app is runnable when it is not. The SwiftUI wall is
-now partial rather than total: a minimal `Text`/`Button`/`VStack`/`WindowGroup`
-app imports a few dozen compiler-generated metadata symbols, and those are
-backed by real descriptors and thunks in `src/darwin/swiftui/`. Larger SwiftUI
-apps still import hundreds of additional `_$s7SwiftUI...`/`_$s7Combine...`
-descriptors, modifiers and dispatch thunks that are not registered, and
-`diagnose` keeps naming every one of them instead of inventing metadata. The
-full render graph remains Apple-private and is not claimed.
+The early SwiftUI implementation supported a small
+`Text`/`Button`/`VStack`/`WindowGroup` example. Larger apps import
+additional SwiftUI and Combine descriptors, modifiers and dispatch
+thunks. `diagnose` lists each missing symbol.
 
-## Real downloaded apps: current status
+The next snapshot recorded the following results on ARM64.
 
-The table below records `finn-darwin diagnose` on the aarch64 dev VM for the
-real packages in `/tmp/finnapps/`, after installing each into
-`~/.local/share/finn/macos/Applications`. The diagnose count includes imports of
-bundled dylibs (Sparkle, MASShortcut) that the loader really maps; the smaller
-`run` refusal list is the set that actually blocks launch.
-
-| App | Install | Diagnose (baseline) | Load-time refusal (baseline) | Current |
+| App | Install | Diagnose (baseline) | Load-time refusal (baseline) | Result at that revision |
 |---|---|---|---|---|
 | Itsycal 0.29.0 | succeeds (real `.zip`) | 224 → **0** | 26 → **0** | launches and stays alive; its compiled binary and bundled dylibs bind cleanly. Rendering is only partial: the live window is an empty `NSAlert` because `NSBundle localizedStringForKey:value:table:` and several `NSAlert` setters are not bridged; these are named on stderr, not faked. |
 | Hidden Bar 1.13.2 | succeeds (real `.zip`) | 569 | 119 | precise wall: the Swift *Foundation overlay* ABI — `URL`, `Data`, `Date`, `UUID`, `Locale`, `CharacterSet`, `JSONDecoder`/`Encoder`, KVO, `Hasher.combine`, weak-reference and enum-tag runtime entry points — plus `SMAppService` (ServiceManagement). None is registered, so `diagnose` names every one. |
@@ -624,8 +632,9 @@ bundled dylibs (Sparkle, MASShortcut) that the loader really maps; the smaller
 | AquaSKK 4.7.3 | succeeds (real `.pkg`) | 80 | — | not yet addressed; libc++ string/locale/exception typeinfo |
 | Figma Agent | succeeds (real `.dmg`) | 190 | — | **architecture mismatch**: x86_64-only binary on an aarch64 host; no amount of symbol coverage can run it here, and this runtime does not claim to emulate x86_64 |
 
-Retest on 2026-12-07 (aarch64 dev VM, `finn-darwin` built from this tree,
-isolated `HOME`): Itsycal (current release, real `.zip`) installs and
+### December 7, 2026 ARM64 retest
+
+With an isolated `HOME`, Itsycal 0.29.0 installs from the published ZIP and
 `diagnose` exits 0 — 479 imported symbols, 0 missing, ~90 ms — and the app
 **stays alive** under `run` offscreen. Deeper probing the same day
 (host + VM) found the real startup sequence: a modal "Move Itsycal to
