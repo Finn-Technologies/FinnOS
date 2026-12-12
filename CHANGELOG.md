@@ -26,6 +26,8 @@ and the changes to it are worth reading.
   open beside their controls at fractional display settings.
 - The menu bar gives wider date icons room for the month and weekday
   while preserving the height of nearby icons.
+- macOS settings grids can move columns and show labeled checkboxes.
+  Itsycal keeps selected weekdays when the first day of the week changes.
 - macOS windows and their inner views can grow and shrink together.
   Itsycal shows the full calendar at all three sizes and can add week
   numbers without clipping the last day of each row.

@@ -1,5 +1,6 @@
 #include "darwin/appkit_bridge.hpp"
 #include "darwin/appkit_layout.hpp"
+#include "darwin/appkit_grid.hpp"
 #include "darwin/appkit_path.hpp"
 #include "darwin/appkit_toolbar.hpp"
 #include "darwin/asset_catalog.hpp"
@@ -41,6 +42,7 @@
 #include <QAbstractButton>
 #include <QAction>
 #include <QCheckBox>
+#include <QStyleOptionButton>
 #include <QComboBox>
 #include <QApplication>
 #include <QClipboard>
@@ -66,7 +68,6 @@
 #include <QGroupBox>
 #include <QGraphicsOpacityEffect>
 #include <QKeySequence>
-#include <QLabel>
 #include <QLineEdit>
 #include <QMainWindow>
 #include <QMenu>
@@ -123,6 +124,7 @@ struct NSViewObj {
     ObjcId controller;
     double alpha;
     std::vector<ObjcId>* subviews;
+    Grid* grid;
     ObjcId target;
     ObjcSel action;
     ObjcId identifier;
@@ -1351,6 +1353,7 @@ bool macos_menu_dispatch_popup(const std::string& path) {
 // --- Destructors ---
 void nsview_dtor(ObjcId obj) {
     auto* v = reinterpret_cast<NSViewObj*>(obj);
+    delete v->grid;
     finn_objc_release(v->identifier);
     compat_weak_store(&v->delegate, nullptr);
     compat_weak_store(&v->controller, nullptr);
@@ -1778,6 +1781,7 @@ void nsview_setFrame(ObjcId self, ObjcSel, DarwinRect frame) {
         sync_qt_geometry(v, ph);
     }
 #endif
+    if (v->grid) arrange_grid(self);
 }
 
 DarwinRect nsview_frame(ObjcId self, ObjcSel) {
@@ -1859,6 +1863,11 @@ void nscontrol_setAction(ObjcId self, ObjcSel, ObjcSel action) {
 ObjcSel nscontrol_action(ObjcId self, ObjcSel) {
     return reinterpret_cast<const NSViewObj*>(self)->action;
 }
+signed char nscontrol_sendAction(ObjcId self, ObjcSel, ObjcSel action, ObjcId target) {
+    if (!action || !target || !finn_objc_respondsToSelector(target, action)) return 0;
+    objc_send<void>(target, action, self);
+    return 1;
+}
 void nscontrol_setEnabled(ObjcId self, ObjcSel, signed char enabled) {
     auto* v = reinterpret_cast<NSViewObj*>(self);
     v->enabled = (enabled != 0);
@@ -1907,6 +1916,38 @@ ObjcId nsbutton_initWithFrame(ObjcId self, ObjcSel, DarwinRect frame) {
     return self;
 }
 
+#ifdef FINN_DARWIN_QT6
+class GuestCheckBox final : public QCheckBox {
+public:
+    using QCheckBox::QCheckBox;
+    int position = 2;
+    bool vertical() const { return position == 4 || position == 5; }
+    QSize sizeHint() const override {
+        if (!vertical()) return QCheckBox::sizeHint();
+        return {std::max(fontMetrics().horizontalAdvance(text()), style()->pixelMetric(QStyle::PM_IndicatorWidth, nullptr, this)),
+                fontMetrics().height() + 3 + style()->pixelMetric(QStyle::PM_IndicatorHeight, nullptr, this)};
+    }
+
+protected:
+    bool hitButton(const QPoint& pos) const override {
+        return vertical() ? rect().contains(pos) : QCheckBox::hitButton(pos);
+    }
+    void paintEvent(QPaintEvent* event) override {
+        if (!vertical()) return QCheckBox::paintEvent(event);
+        QStyleOptionButton opt;
+        initStyleOption(&opt);
+        QPainter painter(this);
+        const int w = style()->pixelMetric(QStyle::PM_IndicatorWidth, &opt, this);
+        const int h = style()->pixelMetric(QStyle::PM_IndicatorHeight, &opt, this);
+        const int label = fontMetrics().height();
+        opt.rect = QRect((width() - w) / 2, position == 4 ? label + 3 : 0, w, h);
+        style()->drawPrimitive(QStyle::PE_IndicatorCheckBox, &opt, &painter, this);
+        style()->drawItemText(&painter, QRect(0, position == 4 ? 0 : h + 3, width(), label),
+                              Qt::AlignCenter, palette(), isEnabled(), text(), QPalette::WindowText);
+    }
+};
+#endif
+
 ObjcId nsbutton_checkbox(ObjcId cls, ObjcSel, ObjcId title, ObjcId target, ObjcSel action) {
     ObjcId obj = finn_objc_alloc_object(reinterpret_cast<ObjcClass*>(cls), sizeof(NSViewObj));
     if (!obj) return nullptr;
@@ -1918,7 +1959,7 @@ ObjcId nsbutton_checkbox(ObjcId cls, ObjcSel, ObjcId title, ObjcId target, ObjcS
     nscontrol_setAction(obj, nullptr, action);
 #ifdef FINN_DARWIN_QT6
     (void)ensure_qapp();
-    auto* checkbox = new QCheckBox(QString::fromStdString(*v->title));
+    auto* checkbox = new GuestCheckBox(QString::fromStdString(*v->title));
     v->widget = checkbox;
     QObject::connect(checkbox, &QCheckBox::clicked, [obj, v](bool checked) {
         v->button_state = checked;
@@ -2005,7 +2046,7 @@ std::uintptr_t nsbutton_buttonType(ObjcId self, ObjcSel) {
 
 void nsbutton_setState(ObjcId self, ObjcSel, std::intptr_t st) {
     auto* v = reinterpret_cast<NSViewObj*>(self);
-    v->button_state = st;
+    v->button_state = std::clamp<std::intptr_t>(st, -1, 1);
 #ifdef FINN_DARWIN_QT6
     if (auto* btn = qobject_cast<QAbstractButton*>(v->widget)) {
         if (btn->isCheckable()) btn->setChecked(st != 0);
@@ -5021,7 +5062,7 @@ bool solve_view_tree(ObjcId root, DarwinSize available, DarwinSize* fit = nullpt
     for (std::size_t i = 0; i < objects.size(); ++i) {
         auto* v = reinterpret_cast<NSViewObj*>(objects[i]);
         constrained |= v->constraints && !v->constraints->empty();
-        if (!v->subviews) continue;
+        if (!v->subviews || v->grid) continue;
         for (auto child : *v->subviews) {
             if (objects.size() >= 1024) return false;
             if (!indices.emplace(child, int(objects.size())).second) continue;
@@ -5095,6 +5136,7 @@ bool solve_view_tree(ObjcId root, DarwinSize available, DarwinSize* fit = nullpt
             v->widget->resize(int(std::lround(f.width)), int(std::lround(f.height)));
         }
 #endif
+        if (v->grid) arrange_grid(objects[i]);
     }
     return true;
 }
@@ -5606,7 +5648,15 @@ signed char nsbutton_sendActionOn(ObjcId self, ObjcSel, std::uint64_t mask) {
     return (mask & 0x2ull) ? 1 : 0;  // NSLeftMouseDownMask bit: integrate into click chain
 }
 void nsbutton_setImagePosition(ObjcId self, ObjcSel, std::int64_t position) {
-    reinterpret_cast<NSViewObj*>(self)->image_position = position;
+    auto* v = reinterpret_cast<NSViewObj*>(self);
+    v->image_position = position;
+#ifdef FINN_DARWIN_QT6
+    if (auto* checkbox = dynamic_cast<GuestCheckBox*>(v->widget)) {
+        checkbox->position = int(position);
+        checkbox->updateGeometry();
+        checkbox->update();
+    }
+#endif
 }
 std::int64_t nsbutton_imagePosition(ObjcId self, ObjcSel) {
     return reinterpret_cast<NSViewObj*>(self)->image_position;
@@ -6666,6 +6716,8 @@ ObjcId nsimage_imageWithSize_flipped_drawingHandler(ObjcId, ObjcSel, DarwinSize 
 
 }  // namespace
 
+Grid*& view_grid(ObjcId obj) { return reinterpret_cast<NSViewObj*>(obj)->grid; }
+
 #ifdef FINN_DARWIN_QT6
 static QFont drawing_font(ObjcId font) {
     QFont result = QApplication::font();
@@ -6961,6 +7013,8 @@ void init_appkit(int argc, char** argv) {
     g_cls_nsview = finn_objc_allocateClassPair(nsobj, "NSView", sizeof(NSViewObj));
     g_cls_nsview->cpp_destructor = &nsview_dtor;
     finn_class_addMethod(g_cls_nsview, finn_sel_registerName("init"), to_imp(&nsview_init));
+    finn_class_addMethod(g_cls_nsview, finn_sel_registerName("isFlipped"),
+                         to_imp(+[](ObjcId, ObjcSel) -> signed char { return 0; }));
     finn_class_addMethod(g_cls_nsview, finn_sel_registerName("initWithFrame:"), to_imp(&nsview_initWithFrame));
     finn_class_addMethod(g_cls_nsview, finn_sel_registerName("addSubview:"), to_imp(&nsview_addSubview));
     finn_class_addMethod(g_cls_nsview, finn_sel_registerName("addSubview:positioned:relativeTo:"), to_imp(&nsview_positioned));
@@ -7077,6 +7131,8 @@ void init_appkit(int argc, char** argv) {
     finn_class_addMethod(g_cls_nsview, finn_sel_registerName("setLayer:"), to_imp(&nsview_setLayer));
     finn_objc_registerClassPair(g_cls_nsview);
 
+    register_grid_classes(g_cls_nsview);
+
     // NSControl
     g_cls_nscontrol = finn_objc_allocateClassPair(g_cls_nsview, "NSControl");
     g_cls_nscontrol->cpp_destructor = &nsview_dtor;
@@ -7084,6 +7140,7 @@ void init_appkit(int argc, char** argv) {
     finn_class_addMethod(g_cls_nscontrol, finn_sel_registerName("target"), to_imp(&nscontrol_target));
     finn_class_addMethod(g_cls_nscontrol, finn_sel_registerName("setAction:"), to_imp(&nscontrol_setAction));
     finn_class_addMethod(g_cls_nscontrol, finn_sel_registerName("action"), to_imp(&nscontrol_action));
+    finn_class_addMethod(g_cls_nscontrol, finn_sel_registerName("sendAction:to:"), to_imp(&nscontrol_sendAction));
     finn_class_addMethod(g_cls_nscontrol, finn_sel_registerName("setEnabled:"), to_imp(&nscontrol_setEnabled));
     finn_class_addMethod(g_cls_nscontrol, finn_sel_registerName("isEnabled"), to_imp(&nscontrol_isEnabled));
     finn_objc_registerClassPair(g_cls_nscontrol);

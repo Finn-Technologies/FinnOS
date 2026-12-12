@@ -255,6 +255,14 @@ and removing and reattaching views. Window positioning remains a compositor
 decision on Wayland. Local Qt menus respect an item's image visibility.
 The global menu transports text and shortcuts for individual entries.
 
+`NSGridView` can lay out rows of views, measure its content, adjust
+spacing and move columns without losing cell identity. Checkboxes can
+place a caption above or below the indicator. The grid approximates
+baseline alignment with the upper or lower edge. Merged cells, row
+hiding and per-cell constraints remain unsupported. Itsycal kept both
+weekend checkboxes checked after changing the first day of the week to
+Monday, quitting and reopening the app.
+
 A delegate can supply an `NSToolbar` with selectable or momentary items,
 identifiers, tags, labels and images. The bridge forwards enabled actions
 to their targets and reports the items visible after layout. Programmatic

@@ -22,6 +22,7 @@ add_executable(finn-darwin
     asset_catalog.cpp
     lzfse.cpp
     appkit_layout.cpp
+    appkit_grid.cpp
     appkit_toolbar.cpp
     appkit_bridge.cpp
     macho_loader.cpp

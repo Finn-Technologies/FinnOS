@@ -32,6 +32,7 @@ DARWIN_SRCS   = ../../src/darwin/plist.cpp \
                 ../../src/darwin/asset_catalog.cpp \
                 ../../src/darwin/lzfse.cpp \
                 ../../src/darwin/appkit_layout.cpp \
+                ../../src/darwin/appkit_grid.cpp \
                 ../../src/darwin/appkit_toolbar.cpp \
                 ../../src/darwin/appkit_bridge.cpp \
                 ../../src/darwin/carbon_compat.cpp \
@@ -189,7 +190,8 @@ test_darwin_msgsend.o: ../../src/darwin/objc_msgsend.S
 	$(CC) -c -o $@ $<
 
 test_darwin: test_darwin.cpp ../../src/darwin/asset_catalog.hpp ../../src/darwin/lzfse.hpp \
-             ../../src/darwin/appkit_layout.hpp ../../src/darwin/appkit_path.hpp ../../src/darwin/appkit_toolbar.hpp \
+             ../../src/darwin/appkit_layout.hpp ../../src/darwin/appkit_grid.hpp \
+             ../../src/darwin/appkit_path.hpp ../../src/darwin/appkit_toolbar.hpp \
              ../../src/darwin/appkit_bridge.hpp ../../src/darwin/carbon_compat.hpp \
              $(DARWIN_SRCS) test_darwin_msgsend.o
 	$(CXX) $(CXXFLAGS) $(SAN) -I../../src $(DARWIN_ICU_FLAGS) -o $@ test_darwin.cpp \

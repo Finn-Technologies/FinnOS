@@ -3285,6 +3285,57 @@ bool test_window_toolbar() {
     return true;
 }
 
+bool test_appkit_grid() {
+    using namespace finn::darwin;
+    using drawing::Rect;
+    using drawing::Size;
+    auto pool = finn_objc_autoreleasePoolPush();
+    auto cls = [](const char* name) { return reinterpret_cast<ObjcId>(finn_objc_getClass(name)); };
+    auto view = [&](double w, double h) {
+        return objc_send_name<ObjcId>(objc_send_name<ObjcId>(cls("NSView"), "alloc"),
+                                     "initWithFrame:", Rect{{0, 0}, {w, h}});
+    };
+    auto list = [&](std::initializer_list<ObjcId> values) {
+        return objc_send_name<ObjcId>(cls("NSArray"), "arrayWithObjects:count:", values.begin(), values.size());
+    };
+    auto a = view(40, 20), b = view(24, 30), c = view(60, 10);
+    auto grid = objc_send_name<ObjcId>(cls("NSGridView"), "gridViewWithViews:", list({list({a, b}), list({c})}));
+    CHECK(grid && objc_send_name<std::intptr_t>(grid, "numberOfRows") == 2);
+    CHECK(objc_send_name<std::intptr_t>(grid, "numberOfColumns") == 2);
+    auto cell = [&](std::intptr_t x, std::intptr_t y) {
+        return objc_send_name<ObjcId>(grid, "cellAtColumnIndex:rowIndex:", x, y);
+    };
+    auto first = cell(0, 0);
+    CHECK(objc_send_name<ObjcId>(first, "contentView") == a);
+    CHECK(cell(1, 1) && !objc_send_name<ObjcId>(cell(1, 1), "contentView"));
+    CHECK(!cell(2, 0) && !cell(0, -1));
+    CHECK(objc_send_name<Size>(grid, "intrinsicContentSize").width == 90);
+    objc_send_name<void>(grid, "setColumnSpacing:", 8.);
+    objc_send_name<void>(grid, "setRowSpacing:", 5.);
+    auto size = objc_send_name<Size>(grid, "fittingSize");
+    CHECK(size.width == 92 && size.height == 45);
+    objc_send_name<void>(grid, "setFrame:", Rect{{0, 0}, size});
+    auto frame = [](ObjcId s) { return objc_send_name<Rect>(s, "frame"); };
+    CHECK(frame(a).origin.y == 20 && frame(b).origin.x == 68 && frame(c).origin.y == 0);
+    objc_send_name<void>(grid, "moveColumnAtIndex:toIndex:", std::intptr_t{0}, std::intptr_t{1});
+    CHECK(cell(1, 0) == first && frame(a).origin.x == 32 && frame(c).origin.x == 32);
+    objc_send_name<void>(grid, "moveColumnAtIndex:toIndex:", std::intptr_t{1}, std::intptr_t{0});
+    CHECK(cell(0, 0) == first && frame(c).origin.x == 0);
+    CHECK(!objc_send_name<ObjcId>(cls("NSGridView"), "gridViewWithViews:", list({list({a, a})})));
+    CHECK(objc_send_name<ObjcId>(a, "superview") == grid);
+    auto checkbox = objc_send_name<ObjcId>(cls("NSButton"), "checkboxWithTitle:target:action:",
+                                          nsstring_from_utf8("Sat"), ObjcId{}, ObjcSel{});
+    objc_send_name<void>(checkbox, "setState:", std::intptr_t{64});
+    CHECK(objc_send_name<std::intptr_t>(checkbox, "state") == 1);
+    auto target = objc_send_name<ObjcId>(cls("NSMutableArray"), "new");
+    CHECK(objc_send_name<signed char>(checkbox, "sendAction:to:", finn_sel_registerName("addObject:"), target));
+    CHECK(objc_send_name<ObjcId>(target, "firstObject") == checkbox);
+    CHECK(!objc_send_name<signed char>(checkbox, "sendAction:to:", finn_sel_registerName("missing:"), target));
+    for (auto obj : {a, b, c, target}) finn_objc_release(obj);
+    finn_objc_autoreleasePoolPop(pool);
+    return true;
+}
+
 bool test_controller_hierarchy() {
     using namespace finn::darwin;
     init_foundation();
@@ -4189,6 +4240,7 @@ int main() {
     ok &= test_installer_symlink_and_apple_toc_regressions();
     ok &= test_framework_coverage_honesty();
     ok &= test_controller_hierarchy();
+    ok &= test_appkit_grid();
     ok &= test_window_toolbar();
     ok &= test_cocoa_blocks();
     ok &= test_nsarray_fast_enumeration();
