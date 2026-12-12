@@ -3024,6 +3024,9 @@ bool test_live_macho_comprehensive() {
             << "    NSTimer *timer = [[NSTimer alloc] initWithTimeInterval:5 target:nil selector:nil userInfo:nil repeats:NO];\n"
             << "    if (!timer || [timer timeInterval] != 5.0) return 46;\n"
             << "    if (![timer isValid]) return 47;\n"
+            << "    if (timer.fireDate.timeIntervalSinceNow < 1) return 148;\n"
+            << "    timer.fireDate = [NSDate dateWithTimeIntervalSince1970:0];\n"
+            << "    if (timer.fireDate.timeIntervalSince1970 != 0) return 149;\n"
             << "    [timer invalidate];\n"
             << "    if ([timer isValid]) return 48;\n"
             << "    if (![NSScreen mainScreen]) return 49;\n"
@@ -3669,6 +3672,49 @@ bool test_controller_hierarchy() {
     objc_send_name<void>(parent, "setChildViewControllers:", ObjcId{});
     CHECK(!objc_send_name<ObjcId>(second, "parentViewController"));
     for (auto obj : {parent, first, second, source}) finn_objc_release(obj);
+    finn_objc_autoreleasePoolPop(pool);
+    return true;
+}
+
+bool test_cocoa_timers() {
+    using namespace finn::darwin;
+    auto* pool = finn_objc_autoreleasePoolPush();
+    auto* timer_class = reinterpret_cast<ObjcId>(finn_objc_getClass("NSTimer"));
+    auto* date_class = reinterpret_cast<ObjcId>(finn_objc_getClass("NSDate"));
+    auto* klass = finn_objc_allocateClassPair(finn_objc_getClass("NSObject"), "FinnTimerTarget");
+    auto sel = finn_sel_registerName("tick:");
+    static int fired = 0;
+    CHECK(finn_class_addMethod(klass, sel, test_to_imp(+[](ObjcId target, ObjcSel, ObjcId timer) {
+        objc_send_name<void>(timer, "invalidate");
+        if (auto live = finn_objc_try_retain(target)) {
+            ++fired;
+            finn_objc_release(live);
+        }
+    })));
+    finn_objc_registerClassPair(klass);
+    auto target = finn_objc_alloc_object(klass);
+    auto timer = objc_send_name<ObjcId>(timer_class, "scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:",
+                                       60.0, target, sel, ObjcId{}, static_cast<signed char>(1));
+    finn_objc_release(target);
+    auto first = objc_send_name<ObjcId>(timer, "fireDate");
+    const double remaining = objc_send_name<double>(first, "timeIntervalSinceNow");
+    CHECK(remaining > 50 && remaining <= 60);
+    auto past = objc_send_name<ObjcId>(date_class, "dateWithTimeIntervalSince1970:", -125.25);
+    objc_send_name<void>(timer, "setFireDate:", past);
+    CHECK(objc_send_name<double>(objc_send_name<ObjcId>(timer, "fireDate"), "timeIntervalSince1970") == -125.25);
+    CHECK(objc_send_name<double>(first, "timeIntervalSince1970") > 0);
+    objc_send_name<void>(timer, "fire");
+    CHECK(!objc_send_name<signed char>(timer, "isValid") && fired == 1);
+    objc_send_name<void>(timer, "fire");
+    CHECK(fired == 1 && !finn_objc_try_retain(target));
+    auto once = objc_send_name<ObjcId>(timer_class, "alloc");
+    once = objc_send_name<ObjcId>(once, "initWithFireDate:interval:target:selector:userInfo:repeats:",
+                                 past, 3.0, ObjcId{}, ObjcSel{}, ObjcId{}, static_cast<signed char>(0));
+    CHECK(objc_send_name<double>(objc_send_name<ObjcId>(once, "fireDate"), "timeIntervalSince1970") == -125.25);
+    objc_send_name<void>(once, "fire");
+    CHECK(!objc_send_name<signed char>(once, "isValid"));
+    finn_objc_release(once);
+    finn_objc_release(past);
     finn_objc_autoreleasePoolPop(pool);
     return true;
 }
@@ -4741,6 +4787,7 @@ int main() {
     ok &= test_appkit_boxes();
     ok &= test_appkit_grid();
     ok &= test_window_toolbar();
+    ok &= test_cocoa_timers();
     ok &= test_cocoa_blocks();
     ok &= test_nsarray_fast_enumeration();
     ok &= test_carbon_compat();

@@ -27,6 +27,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -380,7 +381,7 @@ struct NSTimerObj {
     ObjcId user_info;
     bool repeats;
     bool valid;
-    double fire_date;  // epoch seconds of first fire; 0 = now + interval
+    double fire_date;
     bool scheduled;
 #ifdef FINN_DARWIN_QT6
     QTimer* qtimer;
@@ -1500,10 +1501,11 @@ void nstimer_dtor(ObjcId obj) {
 #ifdef FINN_DARWIN_QT6
     if (t->qtimer) {
         t->qtimer->stop();
-        delete t->qtimer;
+        t->qtimer->deleteLater();
         t->qtimer = nullptr;
     }
 #endif
+    finn_objc_release(t->target);
     finn_objc_release(t->user_info);
     t->user_info = nullptr;
 }
@@ -6576,58 +6578,94 @@ void nstimer_fill(ObjcId self, double interval, ObjcId target, ObjcSel sel, Objc
                   signed char repeats, double fire_date_epoch) {
     auto* t = reinterpret_cast<NSTimerObj*>(self);
     if (!t) return;
-    t->interval = std::max(0.0, interval);
-    t->target = target;
+    t->interval = std::isfinite(interval) ? std::max(0.0, interval) : 0.0;
+    if (t->target != target) {
+        finn_objc_release(t->target);
+        t->target = finn_objc_retain(target);
+    }
     t->selector = sel;
     if (t->user_info != user_info) {
         finn_objc_release(t->user_info);
         t->user_info = finn_objc_retain(user_info);
     }
     t->repeats = (repeats != 0);
-    t->fire_date = fire_date_epoch;
+    t->fire_date = std::isfinite(fire_date_epoch) ? fire_date_epoch : timer_now_epoch();
     t->valid = true;
     t->scheduled = false;
 }
 
-// Starts the backing QTimer so the first fire happens after `delay`
-// seconds and repeats every interval when repeats is set.
-void nstimer_start(ObjcId self, double delay) {
-#ifdef FINN_DARWIN_QT6
+void nstimer_invalidate(ObjcId self, ObjcSel) {
     auto* t = reinterpret_cast<NSTimerObj*>(self);
-    if (!ensure_qapp()) return;
-    auto* qt = new QTimer();
-    qt->setSingleShot(!t->repeats);
-    const int delay_ms = std::max(1, static_cast<int>(std::lround(delay * 1000.0)));
-    const int interval_ms = std::max(1, static_cast<int>(std::lround(t->interval * 1000.0)));
-    QObject::connect(qt, &QTimer::timeout, [self, interval_ms]() mutable {
-        auto* tm = reinterpret_cast<NSTimerObj*>(self);
-        if (!tm->valid) return;
-        if (!tm->repeats) tm->valid = false;
-        if (tm->target && tm->selector) {
-            objc_send<void>(tm->target, tm->selector, self);
-        }
-        // After the first (possibly delayed) fire, repeat on the interval.
-        if (tm->repeats && tm->qtimer) {
-            tm->qtimer->setInterval(interval_ms);
-        }
-    });
-    qt->start(delay_ms);
-    t->qtimer = qt;
-#else
-    (void)self;
-    (void)delay;
+    if (!t->valid) return;
+    t->valid = false;
+    const bool scheduled = t->scheduled;
+    t->scheduled = false;
+#ifdef FINN_DARWIN_QT6
+    if (t->qtimer) t->qtimer->stop();
 #endif
+    auto target = t->target;
+    t->target = nullptr;
+    finn_objc_release(target);
+    if (scheduled) finn_objc_release(self);
 }
 
-void nstimer_schedule(ObjcId self) {
+void nstimer_fire(ObjcId self, ObjcSel) {
     auto* t = reinterpret_cast<NSTimerObj*>(self);
-    if (!t || !t->valid || t->scheduled) return;
-    t->scheduled = true;
-    double delay = t->interval;
-    if (t->fire_date > 0.0) {
-        delay = std::max(0.0, t->fire_date - timer_now_epoch());
+    if (!t->valid) return;
+    // A callback can invalidate its timer and drop both owners during dispatch.
+    finn_objc_retain(self);
+    auto target = finn_objc_retain(t->target);
+    if (target && t->selector) objc_send<void>(target, t->selector, self);
+    if (!t->repeats) nstimer_invalidate(self, nullptr);
+    finn_objc_release(target);
+    finn_objc_release(self);
+}
+
+#ifdef FINN_DARWIN_QT6
+void nstimer_arm(NSTimerObj* timer) {
+    const double ms = std::ceil((timer->fire_date - timer_now_epoch()) * 1000.0);
+    timer->qtimer->start(static_cast<int>(std::clamp(ms, 1.0, double(std::numeric_limits<int>::max()))));
+}
+
+void nstimer_timeout(ObjcId self) {
+    auto* timer = reinterpret_cast<NSTimerObj*>(self);
+    if (!timer->valid) return;
+    // QTimer's maximum interval is shorter than a distant Cocoa deadline.
+    if (timer->fire_date > timer_now_epoch()) {
+        nstimer_arm(timer);
+        return;
     }
-    nstimer_start(self, delay);
+    finn_objc_retain(self);
+    auto* pool = finn_objc_autoreleasePoolPush();
+    nstimer_fire(self, nullptr);
+    if (timer->valid && timer->repeats && !timer->qtimer->isActive()) {
+        // Preserve the original cadence across late callbacks. An explicit
+        // setFireDate: in the callback has already rearmed the timer.
+        const double now = timer_now_epoch();
+        const double period = std::max(0.0001, timer->interval);
+        const double elapsed = std::max(0.0, now - timer->fire_date);
+        timer->fire_date += (std::floor(elapsed / period) + 1) * period;
+        nstimer_arm(timer);
+    }
+    finn_objc_autoreleasePoolPop(pool);
+    finn_objc_release(self);
+}
+#endif
+
+void nstimer_schedule(ObjcId self) {
+#ifdef FINN_DARWIN_QT6
+    auto* t = reinterpret_cast<NSTimerObj*>(self);
+    if (!t || !t->valid || t->scheduled || !ensure_qapp()) return;
+    t->scheduled = true;
+    finn_objc_retain(self);  // The run loop owns a scheduled timer until invalidation.
+    t->qtimer = new QTimer();
+    t->qtimer->setSingleShot(true);
+    t->qtimer->setTimerType(Qt::PreciseTimer);
+    QObject::connect(t->qtimer, &QTimer::timeout, [self] { nstimer_timeout(self); });
+    nstimer_arm(t);
+#else
+    (void)self;
+#endif
 }
 
 ObjcId nstimer_scheduledTimer(ObjcId, ObjcSel, double interval, ObjcId target, ObjcSel sel,
@@ -6635,9 +6673,10 @@ ObjcId nstimer_scheduledTimer(ObjcId, ObjcSel, double interval, ObjcId target, O
     auto* t = reinterpret_cast<NSTimerObj*>(
         finn_objc_alloc_object(g_cls_nstimer, sizeof(NSTimerObj)));
     ObjcId self = reinterpret_cast<ObjcId>(t);
-    nstimer_fill(self, interval, target, sel, user_info, repeats, 0.0);
+    nstimer_fill(self, interval, target, sel, user_info, repeats,
+                 timer_now_epoch() + std::max(0.0, interval));
     nstimer_schedule(self);
-    return self;
+    return finn_objc_autorelease(self);
 }
 
 // Unscheduled timers: configured here, started by -[NSRunLoop addTimer:forMode:].
@@ -6659,27 +6698,25 @@ ObjcId nstimer_init_with_fire_date(ObjcId self, ObjcSel, ObjcId fire_date, doubl
     return self;
 }
 
-void nstimer_invalidate(ObjcId self, ObjcSel) {
-    auto* t = reinterpret_cast<NSTimerObj*>(self);
-    t->valid = false;
-#ifdef FINN_DARWIN_QT6
-    if (t->qtimer) {
-        t->qtimer->stop();
-    }
-#endif
-}
-
 signed char nstimer_isValid(ObjcId self, ObjcSel) {
     return reinterpret_cast<const NSTimerObj*>(self)->valid ? 1 : 0;
 }
 
-void nstimer_fire(ObjcId self, ObjcSel) {
+ObjcId nstimer_fireDate(ObjcId self, ObjcSel) {
     auto* t = reinterpret_cast<NSTimerObj*>(self);
-    if (!t->valid) return;
-    if (t->target && t->selector) {
-        objc_send<void>(t->target, t->selector, self);
-    }
-    if (!t->repeats) t->valid = false;
+    auto date = reinterpret_cast<ObjcId>(finn_objc_getClass("NSDate"));
+    return finn_objc_autorelease(objc_send_name<ObjcId>(date, "dateWithTimeIntervalSince1970:", t->fire_date));
+}
+
+void nstimer_setFireDate(ObjcId self, ObjcSel, ObjcId date) {
+    auto* t = reinterpret_cast<NSTimerObj*>(self);
+    if (!t->valid || !finn_objc_isKindOfClass(date, finn_objc_getClass("NSDate"))) return;
+    const double next = objc_send_name<double>(date, "timeIntervalSince1970");
+    if (!std::isfinite(next)) return;
+    t->fire_date = next;
+#ifdef FINN_DARWIN_QT6
+    if (t->scheduled) nstimer_arm(t);
+#endif
 }
 
 ObjcId nstimer_userInfo(ObjcId self, ObjcSel) {
@@ -8367,6 +8404,8 @@ void init_appkit(int argc, char** argv) {
                          to_imp(&nstimer_init_with_fire_date));
     finn_class_addMethod(g_cls_nstimer, finn_sel_registerName("isValid"), to_imp(&nstimer_isValid));
     finn_class_addMethod(g_cls_nstimer, finn_sel_registerName("fire"), to_imp(&nstimer_fire));
+    finn_class_addMethod(g_cls_nstimer, finn_sel_registerName("fireDate"), to_imp(&nstimer_fireDate));
+    finn_class_addMethod(g_cls_nstimer, finn_sel_registerName("setFireDate:"), to_imp(&nstimer_setFireDate));
     finn_class_addMethod(g_cls_nstimer, finn_sel_registerName("userInfo"), to_imp(&nstimer_userInfo));
     finn_class_addMethod(g_cls_nstimer, finn_sel_registerName("timeInterval"), to_imp(&nstimer_timeInterval));
     finn_objc_registerClassPair(g_cls_nstimer);

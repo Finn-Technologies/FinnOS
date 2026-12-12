@@ -47,6 +47,8 @@ and the changes to it are worth reading.
 - Compiled Mac interfaces can show integer fields with zero padding and
   pop-up menus populated through an array controller. Empty bound menus
   and buttons without an action stay disabled.
+- Cocoa countdowns can read and move the next timer deadline. Delayed
+  repeating timers skip missed ticks and keep their original cadence.
 - Core Graphics and Foundation split a rectangle from the requested
   edge, including the right and upper edges, and limit oversized slices.
 - macOS apps can read the US keyboard layout and translate Shift,

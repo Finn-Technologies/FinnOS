@@ -92,6 +92,10 @@ these framework surfaces are real:
   the signed amount.
 - **AppKit-on-Qt6**: windows, menus, buttons, text fields/views, scroll views,
   sliders, progress indicators, panels, timers, pasteboard and workspace.
+  Selector-based `NSTimer` instances expose a mutable `fireDate`. The Qt
+  event loop keeps a scheduled timer alive until it fires once or the
+  app invalidates it. Repeating callbacks skip missed intervals, and
+  manual firing preserves the scheduled deadline of a repeating timer.
   Programmatic views created with `new` run the subclass's `initWithFrame:`
   with a zero frame. Subviews honor a flipped parent. Text fields support
   integer values, text color, alignment and fonts. The class factories for
