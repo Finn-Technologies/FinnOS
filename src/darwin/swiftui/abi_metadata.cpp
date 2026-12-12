@@ -1,5 +1,6 @@
 #include "abi_metadata.hpp"
 #include "darwin/swift_values.hpp"
+#include "darwin/swift_runtime.hpp"
 
 #include <cstddef>
 #include <cstdio>
@@ -637,10 +638,7 @@ void register_abi_metadata(SymbolTable* table) {
     // every empty Swift array shares.  Count and capacity at +16/+24 are
     // zero; retain/release of a non-live allocation is ignored by the ARC
     // shims, so the singleton can never be freed.
-    static void* const kEmptyArrayStorage = [] {
-        return static_cast<void*>(std::calloc(4, sizeof(void*)));
-    }();
-    (*table)["__swiftEmptyArrayStorage"] = kEmptyArrayStorage;
+    (*table)["__swiftEmptyArrayStorage"] = swift_empty_array();
 
     // __swiftEmptyDictionarySingleton / __swiftEmptySetSingleton: the
     // immortal empty-collection storages Swift shares for empty literals.

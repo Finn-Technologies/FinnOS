@@ -15,13 +15,6 @@
 
 namespace finn::darwin {
 
-// Matches Swift 5.x 64-bit HeapObject header layout (16 bytes).
-struct SwiftHeapObject {
-    void* metadata;
-    std::atomic<std::uint64_t> ref_counts;
-};
-static_assert(sizeof(SwiftHeapObject) == 16);
-
 namespace {
 
 template <typename Fn>
@@ -47,9 +40,16 @@ struct SwiftBoxMetadata {
     const SwiftValueWitnesses* witnesses;
 };
 
+struct Allocation {
+    std::size_t size;
+    const SwiftBoxMetadata* box = nullptr;
+    const SwiftValueWitnesses* elements = nullptr;
+    const void* element_type = nullptr;
+};
+
 struct SwiftRuntimeState {
     std::mutex mu;
-    std::unordered_map<void*, const SwiftBoxMetadata*> live_objects;
+    std::unordered_map<void*, Allocation> live_objects;
     std::unordered_map<const void*, SwiftBoxMetadata> box_types;
 };
 
@@ -100,26 +100,33 @@ SwiftHeapObject* shim_swift_allocObject(void* metadata, std::size_t required_siz
 
     auto& st = swift_rt();
     std::lock_guard<std::mutex> lk(st.mu);
-    st.live_objects.emplace(obj, nullptr);
+    st.live_objects.emplace(obj, Allocation{sz});
     return obj;
 }
 
 void deallocate(SwiftHeapObject* obj, bool destroy_payload) {
     if (!obj) return;
-    const SwiftBoxMetadata* box = nullptr;
+    Allocation allocation{};
     {
         auto& st = swift_rt();
         std::lock_guard<std::mutex> lk(st.mu);
         auto it = st.live_objects.find(obj);
         if (it == st.live_objects.end()) return;
-        box = it->second;
+        allocation = it->second;
         st.live_objects.erase(it);
     }
     compat_weak_zero(reinterpret_cast<ObjcId>(obj));
     // A payload can release another Swift object, so run the witness
     // outside the allocation lock. deallocBox receives uninitialized storage.
-    if (box && destroy_payload)
+    if (const auto* box = allocation.box; box && destroy_payload)
         box->witnesses->destroy(reinterpret_cast<char*>(obj) + box->offset, box->type);
+    if (const auto* ops = allocation.elements; ops && destroy_payload) {
+        auto* array = reinterpret_cast<SwiftArrayStorage*>(obj);
+        const auto capacity = (allocation.size - sizeof(*array)) / ops->stride;
+        // A move or a partially initialized conversion can reduce the count.
+        for (std::size_t i = 0; i < std::min(array->count, capacity); ++i)
+            ops->destroy(array->elements() + i * ops->stride, allocation.element_type);
+    }
     std::free(obj);
 }
 
@@ -329,7 +336,7 @@ const SwiftBoxMetadata* box_type(SwiftHeapObject* box) {
     auto& st = swift_rt();
     std::lock_guard<std::mutex> lk(st.mu);
     const auto it = st.live_objects.find(box);
-    return it == st.live_objects.end() ? nullptr : it->second;
+    return it == st.live_objects.end() ? nullptr : it->second.box;
 }
 
 SwiftBoxPair shim_swift_allocBox(const void* type) {
@@ -349,13 +356,26 @@ SwiftBoxPair shim_swift_allocBox(const void* type) {
                                         value->flags & 0xffu);
     if (!obj) return {};
     std::lock_guard<std::mutex> lk(st.mu);
-    st.live_objects.at(obj) = metadata;
+    st.live_objects.at(obj).box = metadata;
     return {obj, reinterpret_cast<char*>(obj) + metadata->offset};
 }
 
 void* shim_swift_projectBox(SwiftHeapObject* box) {
     const auto* metadata = box_type(box);
     return metadata ? reinterpret_cast<char*>(box) + metadata->offset : nullptr;
+}
+
+void array_init_copy(void* dest, const void* source, std::size_t count, const void* type) {
+    if (!count) return;
+    const auto* ops = swift_value_witnesses(type);
+    if (!ops || count > SIZE_MAX / ops->stride) {
+        std::fprintf(stderr, "finn-darwin: unsupported Swift array copy\n");
+        std::abort();
+    }
+    auto* dst = static_cast<char*>(dest);
+    const auto* src = static_cast<const char*>(source);
+    for (std::size_t i = 0; i < count; ++i)
+        ops->initialize_copy(dst + i * ops->stride, src + i * ops->stride, type);
 }
 
 void shim_swift_deallocBox(SwiftHeapObject* box) {
@@ -646,6 +666,42 @@ void swift_bridge_release(std::uintptr_t bits) {
     shim_swift_bridgeObjectRelease_n(bits, 1);
 }
 
+SwiftArrayStorage* swift_empty_array() {
+    static SwiftArrayStorage empty{};
+    return &empty;
+}
+
+bool swift_track_array(SwiftArrayStorage* storage, const void* element_type) {
+    const auto* ops = swift_value_witnesses(element_type);
+    if (!ops || !storage) return false;
+    auto& st = swift_rt();
+    std::lock_guard<std::mutex> guard(st.mu);
+    auto it = st.live_objects.find(storage);
+    if (it == st.live_objects.end()) return false;
+    auto& allocation = it->second;
+    if (allocation.box || allocation.size < sizeof(*storage) ||
+        storage->count > (allocation.size - sizeof(*storage)) / ops->stride ||
+        (allocation.element_type && allocation.element_type != element_type))
+        return false;
+    allocation.elements = ops;
+    allocation.element_type = element_type;
+    return true;
+}
+
+SwiftArrayStorage* swift_allocate_array(std::size_t capacity, const void* element_type) {
+    const auto* ops = swift_value_witnesses(element_type);
+    if (!ops || capacity > (SIZE_MAX - sizeof(SwiftArrayStorage)) / ops->stride) return nullptr;
+    auto* array = reinterpret_cast<SwiftArrayStorage*>(shim_swift_allocObject(
+        nullptr, sizeof(SwiftArrayStorage) + capacity * ops->stride, 7));
+    if (!array) return nullptr;
+    array->capacity_and_flags = (capacity << 1) | 1;
+    if (!swift_track_array(array, element_type)) {
+        deallocate(&array->heap, false);
+        return nullptr;
+    }
+    return array;
+}
+
 std::size_t swift_live_object_count() {
     auto& st = swift_rt();
     std::lock_guard<std::mutex> lk(st.mu);
@@ -653,6 +709,7 @@ std::size_t swift_live_object_count() {
 }
 
 void register_swift_runtime_symbols(std::unordered_map<std::string, void*>* table) {
+    (*table)["_swift_arrayInitWithCopy"] = to_ptr(&array_init_copy);
     (*table)["_swift_allocObject"] = to_ptr(&shim_swift_allocObject);
     (*table)["_swift_deallocObject"] = to_ptr(&shim_swift_deallocObject);
     (*table)["_swift_deallocClassInstance"] = to_ptr(&shim_swift_deallocClassInstance);

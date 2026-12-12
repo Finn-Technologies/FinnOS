@@ -4,6 +4,7 @@
 #include "darwin/foundation.hpp"
 #include "darwin/objc_runtime.hpp"
 #include "darwin/swift_values.hpp"
+#include "darwin/swift_runtime.hpp"
 
 #include <algorithm>
 #include <new>
@@ -2595,9 +2596,144 @@ SwiftString shim_ns_localized_string(SwiftString key, SwiftString table_name, vo
                                                               : from_swift_string(value));
 }
 
-// Swift Error existentials and KVO observed-change structs carry generic
-// witness-table state and cannot be synthesized without the full runtime, so
-// their conversion/observation entry points are intentionally omitted.
+// A Cocoa collection owns every element, including NSString objects made
+// from inline Swift strings. Borrow the Swift storage for ordinary bridges
+// and consume it only for the variadic literal initializer.
+[[noreturn]] void bridge_failure(const char* operation) {
+    std::fprintf(stderr, "finn-darwin: unsupported value in Swift %s bridge\n", operation);
+    std::abort();
+}
+
+bool string_conditional(ObjcId object, SwiftString* result) {
+    if (!result) return false;
+    const bool ok = finn_objc_isKindOfClass(object, finn_objc_getClass("NSString"));
+    auto old = result->word1();
+    *result = ok ? shim_string_unbridge_objc(object) : SwiftString{};
+    if (old) swift_bridge_release(old);
+    return ok;
+}
+
+void string_force(ObjcId object, SwiftString* result) {
+    if (!string_conditional(object, result)) bridge_failure("NSString");
+}
+
+ObjcId value_to_object(const void* data, const void* type) {
+    if (type == swift_any_type()) {
+        SwiftAny value;
+        std::memcpy(&value, data, sizeof(value));
+        if (!value.type || value.type == type) return nullptr;
+        return value_to_object(value.buffer, value.type);
+    }
+    if (type == g_url_meta)
+        return static_cast<ObjcId>(shim_url_bridge(*static_cast<const SwiftURL*>(data)));
+    if (type == find_metadata_by_mangled("_$sSSN"))
+        return shim_string_bridge_objc(*static_cast<const SwiftString*>(data));
+    auto* number = reinterpret_cast<ObjcId>(finn_objc_getClass("NSNumber"));
+    if (type == find_metadata_by_mangled("_$sSiN"))
+        return objc_send_name<ObjcId>(number, "numberWithInteger:", *static_cast<const std::intptr_t*>(data));
+    if (type == find_metadata_by_mangled("_$sSbN"))
+        return objc_send_name<ObjcId>(number, "numberWithBool:", *static_cast<const signed char*>(data));
+    return nullptr;
+}
+
+ObjcId array_to_object(SwiftArrayStorage* storage, const void* type) {
+    if (!finn_guest_range_is_mapped(storage, sizeof(*storage))) bridge_failure("array storage");
+    std::vector<ObjcId> items;
+    if (storage->count) {
+        const auto* ops = swift_value_witnesses(type);
+        if (!ops || storage->count > SIZE_MAX / ops->stride ||
+            storage->count > (storage->capacity_and_flags >> 1))
+            bridge_failure("array element");
+        if (!swift_track_array(storage, type) &&
+            !finn_guest_range_is_mapped(storage->elements(), storage->count * ops->stride))
+            bridge_failure("array buffer");
+        items.reserve(storage->count);
+        for (std::size_t i = 0; i < storage->count; ++i) {
+            auto* item = value_to_object(storage->elements() + i * ops->stride, type);
+            if (!item) bridge_failure("array element");
+            items.push_back(item);
+        }
+    }
+
+    auto* cls = reinterpret_cast<ObjcId>(finn_objc_getClass("NSArray"));
+    const ObjcId* data = items.data();
+    auto* array = objc_send_name<ObjcId>(cls, "arrayWithObjects:count:", data, items.size());
+    for (auto* item : items) finn_objc_release(item);
+    return array;
+}
+
+ObjcId array_literal(SwiftArrayStorage* storage) {
+    auto* result = array_to_object(storage, swift_any_type());
+    swift_bridge_release(reinterpret_cast<std::uintptr_t>(storage));
+    return result;
+}
+
+bool object_to_value(ObjcId object, void* dest, const void* type) {
+    if (type == g_url_meta) {
+        auto value = shim_url_unbridge(object);
+        if (!value.object) return false;
+        std::memcpy(dest, &value, sizeof(value));
+        return true;
+    }
+    if (type == find_metadata_by_mangled("_$sSSN")) {
+        SwiftString value;
+        if (!string_conditional(object, &value)) return false;
+        std::memcpy(dest, &value, sizeof(value));
+        return true;
+    }
+    if (!finn_objc_isKindOfClass(object, finn_objc_getClass("NSNumber"))) return false;
+    const auto integer = objc_send_name<std::intptr_t>(object, "integerValue");
+    if (objc_send_name<double>(object, "doubleValue") != static_cast<double>(integer)) return false;
+    if (type == find_metadata_by_mangled("_$sSiN")) {
+        std::memcpy(dest, &integer, sizeof(integer));
+        return true;
+    }
+    if (type == find_metadata_by_mangled("_$sSbN") && (integer == 0 || integer == 1)) {
+        *static_cast<unsigned char*>(dest) = static_cast<unsigned char>(integer);
+        return true;
+    }
+    return false;
+}
+
+SwiftArrayStorage* array_from_object(ObjcId object, const void* type) {
+    if (object && !finn_objc_isKindOfClass(object, finn_objc_getClass("NSArray"))) return nullptr;
+    const auto count = object ? objc_send_name<std::size_t>(object, "count") : 0;
+    if (!count) return swift_empty_array();
+    const auto* ops = swift_value_witnesses(type);
+    if (!ops) return nullptr;
+    auto* storage = swift_allocate_array(count, type);
+    if (!storage) return nullptr;
+    for (; storage->count < count; ++storage->count) {
+        auto* item = objc_send_name<ObjcId>(object, "objectAtIndex:", storage->count);
+        if (!object_to_value(item, storage->elements() + storage->count * ops->stride, type)) {
+            swift_bridge_release(reinterpret_cast<std::uintptr_t>(storage));
+            return nullptr;
+        }
+    }
+    return storage;
+}
+
+SwiftArrayStorage* array_unconditional(ObjcId object, const void* type) {
+    auto* value = array_from_object(object, type);
+    if (!value) bridge_failure("NSArray");
+    return value;
+}
+
+bool array_conditional(ObjcId object, SwiftArrayStorage** result, const void* type) {
+    if (!result) return false;
+    auto* old = *result;
+    *result = array_from_object(object, type);
+    if (old) swift_bridge_release(reinterpret_cast<std::uintptr_t>(old));
+    return *result != nullptr;
+}
+
+void array_force(ObjcId object, SwiftArrayStorage** result, const void* type) {
+    if (!array_conditional(object, result, type)) bridge_failure("NSArray");
+}
+
+ObjcId error_from_object(ObjcId error) {
+    return error ? finn_objc_retain(error) : nserror_create("Foundation._GenericObjCError", 0, {});
+}
 
 // ---------------------------------------------------------------------------
 // Registration
@@ -2699,6 +2835,19 @@ void register_swift_foundation_overlay(SymbolTable* table) {
         to_ptr(&shim_string_bridge_objc);
     (*table)["_$sSS10FoundationE36_unconditionallyBridgeFromObjectiveCySSSo8NSStringCSgFZ"] =
         to_ptr(&shim_string_unbridge_objc);
+    (*table)["_$sSS10FoundationE26_forceBridgeFromObjectiveC_6resultySo8NSStringC_SSSgztFZ"] =
+        to_ptr(&string_force);
+    (*table)["_$sSS10FoundationE34_conditionallyBridgeFromObjectiveC_6resultSbSo8NSStringC_SSSgztFZ"] =
+        to_ptr(&string_conditional);
+    (*table)["_$sSa10FoundationE19_bridgeToObjectiveCSo7NSArrayCyF"] = to_ptr(&array_to_object);
+    (*table)["_$sSa10FoundationE36_unconditionallyBridgeFromObjectiveCySayxGSo7NSArrayCSgFZ"] =
+        to_ptr(&array_unconditional);
+    (*table)["_$sSa10FoundationE26_forceBridgeFromObjectiveC_6resultySo7NSArrayC_SayxGSgztFZ"] =
+        to_ptr(&array_force);
+    (*table)["_$sSa10FoundationE34_conditionallyBridgeFromObjectiveC_6resultSbSo7NSArrayC_SayxGSgztFZ"] =
+        to_ptr(&array_conditional);
+    (*table)["_$sSo7NSArrayC10FoundationE12arrayLiteralABypd_tcfC"] = to_ptr(&array_literal);
+    (*table)["_$s10Foundation22_convertNSErrorToErrorys0E0_pSo0C0CSgF"] = to_ptr(&error_from_object);
     (*table)["_$sSS10FoundationEySSSo8NSStringCcfC"] = to_ptr(&shim_string_init_nsstring);
     (*table)["_$s10Foundation3URLV36_unconditionallyBridgeFromObjectiveCyACSo5NSURLCSgFZ"] =
         to_ptr(result_arg<&shim_url_unbridge_guest>);

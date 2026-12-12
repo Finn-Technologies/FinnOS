@@ -38,6 +38,7 @@ std::string swift_decimal(double value);
 const SwiftValueWitnesses* swift_builtin_witnesses(std::string_view symbol);
 const SwiftValueWitnesses* swift_value_witnesses(const void* type);
 void* swift_any_symbol();
+const void* swift_any_type();
 bool swift_dynamic_cast(void* dest, void* source, const void* source_type,
                         const void* target_type, std::size_t flags);
 

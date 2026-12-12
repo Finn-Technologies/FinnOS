@@ -153,7 +153,14 @@ these framework surfaces are real:
   `swift_allocBox` returns the object and projected storage. Shared boxes
   copy their payload through its witness before modification. Releasing
   the last reference destroys the payload, while `swift_deallocBox`
-  frees uninitialized storage.
+  frees uninitialized storage. URL values use their own copy and destruction
+  witnesses in boxes, arrays and inline existential buffers.
+  The Foundation bridge converts contiguous Swift arrays of strings, URLs,
+  signed native integers or booleans to and from NSArray. Array literals
+  can contain a mixture of these values. Conditional conversion releases
+  any initialized prefix on failure. The bridge retains an NSError across
+  the Swift catch boundary. Arbitrary element types, reflective array
+  metadata and general Swift Error conformances remain unsupported.
 - **Carbon/HIToolbox and late AppKit slice** (`src/darwin/carbon_compat.cpp`):
   real global-hotkey registration and dispatch, `UCKeyTranslate` with a US
   QWERTY keycode table, `TIS` layout queries, `CGRectDivide`, CommonCrypto
@@ -801,7 +808,8 @@ On macOS with Xcode the unit suite compiles Swift binaries for the CPU
 of the test process. It runs a hello-world guest, then checks the output
 of a Foundation probe that prints dates, a UUID, a notification name,
 Boolean and floating-point values, encoding flags, URL components and
-conditional casts including a long non-ASCII string.
+conditional casts including a long non-ASCII string. It also exercises
+empty and nonempty Swift arrays, NSArray literals and a rejected cast.
 This test skips when the host cannot compile the probes. The Foundation
 probe also ran as a Mach-O executable under the Linux Qt builds for
 ARM64 and x86-64.

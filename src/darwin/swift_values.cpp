@@ -42,7 +42,18 @@ void reference(const void* src, bool retain) {
         SwiftAny value;
         std::memcpy(&value, src, N);
         const auto* witnesses = swift_value_witnesses(value.type);
-        if (witnesses && witnesses->size == 16) reference<16>(value.buffer, retain);
+        if (!witnesses) return;
+        if (witnesses->size > sizeof(value.buffer)) {
+            if (retain) swift_bridge_retain(value.buffer[0]);
+            else swift_bridge_release(value.buffer[0]);
+        } else if (retain) {
+            // The reference acquired by this copy travels with the inline
+            // buffer. URL and String own different words of a 16-byte value.
+            std::uintptr_t copy[3];
+            witnesses->initialize_copy(copy, value.buffer, value.type);
+        } else {
+            witnesses->destroy(value.buffer, value.type);
+        }
     } else if constexpr (N == 16) {
         std::uintptr_t bits;
         std::memcpy(&bits, static_cast<const char*>(src) + 8, sizeof(bits));
@@ -167,6 +178,7 @@ bool swift_string_bytes(std::uint64_t first, std::uint64_t second, std::string* 
 }
 
 void* swift_any_symbol() { return &any; }
+const void* swift_any_type() { return &any.kind; }
 
 const SwiftValueWitnesses* swift_builtin_witnesses(std::string_view symbol) {
     for (const auto& builtin : builtins)

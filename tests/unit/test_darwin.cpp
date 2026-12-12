@@ -2696,11 +2696,25 @@ bool test_live_swift_honest_diagnosis() {
                "print(number(42), number(true), number(\"12\"))\n"
                "print(word(\"FinnOS, İstanbul • macOS\"), word(42))\n"
                "print(real(1.2345678901234567), real(7), real(-0.0))\n"
-               "print(Float(1.23456789), 1e-05, 1e16)\n";
+               "print(Float(1.23456789), 1e-05, 1e16)\n"
+               "@inline(never) func strings(_ a: [String]) -> NSArray { a as NSArray }\n"
+               "@inline(never) func accept(_ a: NSArray) {\n"
+               "  if let items = a as? [String] {\n"
+               "    print(items.count); for item in items { print(item) }\n"
+               "  } else { print(\"wrong type\") }\n"
+               "}\n"
+               "accept(strings([\"\", \"FinnOS\", \"İstanbul  •  €  •  日本語\"]))\n"
+               "accept(strings([]))\n"
+               "let nums: NSArray = [12, 42, -1]\n"
+               "accept(nums)\n"
+               "for n in nums as! [Int] { print(n) }\n"
+               "let flags: NSArray = [true, false]\n"
+               "for flag in flags as! [Bool] { print(flag) }\n";
     }
     const std::string cmd2 = swiftc + "\"" + src2.string() + "\" -o \"" +
                              bin2.string() + "\" 2>/dev/null";
-    if (std::system(cmd2.c_str()) == 0) {
+    CHECK(std::system(cmd2.c_str()) == 0);
+    {
         MachoLoader diag2;
         const auto d2 = diag2.diagnose(bin2.string());
         CHECK(d2.runnable);
@@ -2725,7 +2739,7 @@ bool test_live_swift_honest_diagnosis() {
         std::ifstream read(output);
         std::vector<std::string> lines;
         for (std::string line; std::getline(read, line);) lines.push_back(line);
-        CHECK(lines.size() == 26);
+        CHECK(lines.size() == 37);
         CHECK(lines[0] == "a-1-b!" && lines[1] == "3.5 true 1.25 false");
         CHECK(lines[2] == "1234.5" && lines[3].size() == 36 && lines[3][14] == '4');
         CHECK(lines[4] == "T.N" && lines[5] == "false");
@@ -2741,6 +2755,11 @@ bool test_live_swift_honest_diagnosis() {
         CHECK(lines[23] == "FinnOS, İstanbul • macOS other");
         CHECK(lines[24] == "1.2345678901234567 -1.0 -0.0");
         CHECK(lines[25] == "1.2345679 1e-05 1e+16");
+        CHECK(lines[26] == "3" && lines[27].empty() && lines[28] == "FinnOS");
+        CHECK(lines[29] == "İstanbul  •  €  •  日本語");
+        CHECK(lines[30] == "0" && lines[31] == "wrong type");
+        CHECK(lines[32] == "12" && lines[33] == "42" && lines[34] == "-1");
+        CHECK(lines[35] == "true" && lines[36] == "false");
     }
     return true;
 }
@@ -4428,6 +4447,38 @@ bool test_swift_runtime_batch() {
     CHECK(!weak_url);
     url_ops->store_tag(moved, 1, 1, url_type);
     CHECK(!moved[0] && !moved[1] && url_ops->get_tag(moved, 1, url_type) == 1);
+
+    using ArrayToObject = ObjcId (*)(SwiftArrayStorage*, const void*);
+    using ArrayCast = bool (*)(ObjcId, SwiftArrayStorage**, const void*);
+    auto array_object = from_void_ptr<ArrayToObject>(sym(
+        "_$sSa10FoundationE19_bridgeToObjectiveCSo7NSArrayCyF"));
+    auto array_cast = from_void_ptr<ArrayCast>(sym(
+        "_$sSa10FoundationE34_conditionallyBridgeFromObjectiveC_6resultSbSo7NSArrayC_SayxGSgztFZ"));
+    auto copy = from_void_ptr<void (*)(void*, const void*, std::size_t, const void*)>(
+        sym("_swift_arrayInitWithCopy"));
+    auto* list = swift_allocate_array(2, url_type);
+    CHECK(list && !list->count && list->capacity_and_flags == 5);
+    original = nsurl_from_path("/tmp/€");
+    weak_init(&weak_url, original);
+    void* values[] = {original, original->isa, original, original->isa};
+    copy(list->elements(), values, 2, url_type);
+    list->count = 2;
+    finn_objc_release(original);
+    auto* array = array_object(list, url_type);
+    release(&list->heap);
+    CHECK(weak_url && objc_send_name<std::size_t>(array, "count") == 2);
+    SwiftArrayStorage* cast = nullptr;
+    CHECK(!array_cast(array, &cast, string_type) && !cast);
+    CHECK(array_cast(array, &cast, url_type) && cast && cast->count == 2);
+    finn_objc_release(array);
+    CHECK(weak_url && nsurl_absolute_string(weak_url) == url_from_file_path("/tmp/€"));
+    release(&cast->heap);
+    CHECK(!weak_url && swift_live_object_count() == live0);
+    CHECK(!swift_allocate_array(SIZE_MAX, url_type));
+    auto* empty = array_object(swift_empty_array(), nullptr);
+    cast = nullptr;
+    CHECK(array_cast(empty, &cast, url_type) && cast == swift_empty_array());
+    finn_objc_release(empty);
 
     // An Any buffer occupies three words, while the full value needs four.
     // The buffer copy witness retains a box and only writes its pointer.

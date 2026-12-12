@@ -7,6 +7,7 @@
 #ifndef FINN_DARWIN_SWIFT_RUNTIME_HPP
 #define FINN_DARWIN_SWIFT_RUNTIME_HPP
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -14,7 +15,25 @@
 
 namespace finn::darwin {
 
-struct SwiftHeapObject;
+struct SwiftHeapObject {
+    void* metadata;
+    std::atomic<std::uint64_t> ref_counts;
+};
+static_assert(sizeof(SwiftHeapObject) == 16);
+
+// The Swift standard library projects elements directly at storage + 32.
+struct SwiftArrayStorage {
+    SwiftHeapObject heap;
+    std::size_t count;
+    std::size_t capacity_and_flags;
+
+    char* elements() { return reinterpret_cast<char*>(this + 1); }
+};
+static_assert(sizeof(SwiftArrayStorage) == 32);
+
+SwiftArrayStorage* swift_empty_array();
+SwiftArrayStorage* swift_allocate_array(std::size_t capacity, const void* element_type);
+bool swift_track_array(SwiftArrayStorage* storage, const void* element_type);
 
 struct SwiftBoxPair {
     SwiftHeapObject* object;
