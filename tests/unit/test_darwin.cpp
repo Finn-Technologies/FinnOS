@@ -3759,6 +3759,10 @@ bool test_swiftui_symbols() {
     SymbolTable table;
     finn::darwin::register_swift_runtime_symbols(&table);
     register_all_swiftui_symbols(&table);
+    SymbolTable again;
+    register_abi_metadata(&again);
+    CHECK(again.at("_$sytWV") == table.at("_$sytWV"));
+    CHECK(again.at("_$sSSN") == table.at("_$sSSN"));
 
     // Every symbol the SwiftHello Mach-O imports must now have a real binding.
     static const char* kRequired[] = {

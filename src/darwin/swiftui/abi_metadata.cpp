@@ -544,8 +544,6 @@ const char* kAssociatedTypeNames[] = {
 
 // `Mc` conformance records.  The compiler emits one per concrete conformance;
 // the witness table pointer is filled with our opaque witness table.
-SwiftWitnessTable* g_any_witness = nullptr;
-
 SwiftConformanceRecord* make_conformance(const SwiftWitnessTable* wt) {
     auto* conformance = static_cast<SwiftConformanceDescriptor*>(
         std::calloc(1, sizeof(SwiftConformanceDescriptor)));
@@ -623,16 +621,16 @@ const std::unordered_map<std::string, const void*>& all_metadata() {
     return registry().by_mangled;
 }
 
-void register_abi_metadata(SymbolTable* table) {
+static void build_abi_metadata(SymbolTable* table) {
     // The Any witness table.  Its witness slots point at the real no-op
     // operations above, which are correct for our immutable token values.
-    g_any_witness = static_cast<SwiftWitnessTable*>(
+    auto* any_witness = static_cast<SwiftWitnessTable*>(
         std::calloc(1, sizeof(SwiftWitnessTable)));
-    if (!g_any_witness) return;
-    g_any_witness->witnesses[0] = reinterpret_cast<void*>(&opaque_noop2);
-    g_any_witness->witnesses[1] = reinterpret_cast<void*>(&opaque_noop);
-    (*table)["_$sytWV"] = g_any_witness;
-    register_witness("Swift.Any", g_any_witness);
+    if (!any_witness) return;
+    any_witness->witnesses[0] = reinterpret_cast<void*>(&opaque_noop2);
+    any_witness->witnesses[1] = reinterpret_cast<void*>(&opaque_noop);
+    (*table)["_$sytWV"] = any_witness;
+    register_witness("Swift.Any", any_witness);
 
     // __swiftEmptyArrayStorage: the immortal empty _ContiguousArrayStorage
     // every empty Swift array shares.  Count and capacity at +16/+24 are
@@ -718,8 +716,8 @@ void register_abi_metadata(SymbolTable* table) {
 
     // Real conformance records for the two concrete conformances the binary
     // imports (WindowGroup: Scene and VStack: View).
-    SwiftConformanceRecord* scene_conf = make_conformance(g_any_witness);
-    SwiftConformanceRecord* view_conf = make_conformance(g_any_witness);
+    SwiftConformanceRecord* scene_conf = make_conformance(any_witness);
+    SwiftConformanceRecord* view_conf = make_conformance(any_witness);
     if (scene_conf) {
         (*table)["_$s7SwiftUI11WindowGroupVyxGAA5SceneAAMc"] = scene_conf;
         register_conformance("SwiftUI.WindowGroup:SwiftUI.Scene", scene_conf);
@@ -733,9 +731,20 @@ void register_abi_metadata(SymbolTable* table) {
     // lists (data symbols consumed via _swift_getWitnessTable).
     for (const char* symbol : kConformanceSymbols) {
         if (table->count(symbol) != 0) continue;
-        SwiftConformanceRecord* record = make_conformance(g_any_witness);
+        SwiftConformanceRecord* record = make_conformance(any_witness);
         if (record) (*table)[symbol] = record;
     }
+}
+
+void register_abi_metadata(SymbolTable* table) {
+    // A diagnosis and a launch can share one process. Replacing metadata
+    // would leak the first table and break the identity of stored values.
+    static const SymbolTable shared = [] {
+        SymbolTable symbols;
+        build_abi_metadata(&symbols);
+        return symbols;
+    }();
+    table->insert(shared.begin(), shared.end());
 }
 
 }  // namespace finn::darwin::swiftui

@@ -138,7 +138,7 @@ these framework surfaces are real:
   `sleepForTimeInterval:` suspends the calling thread.
 - **Core Swift ABI**: `HeapObject` allocation, ARC retain/release (including
   `_n`, unknown-object and bridged forms), exclusivity markers, `swift_once`,
-  slow allocation and ObjC class interop. The Foundation bridge reads
+  slow allocation and ObjC class interop. Repeated loads in one process\n  share the same built-in type metadata and witnesses. The Foundation bridge reads
   indirect results and projected receivers from the guest registers
   (`rax` and `r13` on x86-64, `x8` and `x20` on ARM64). A notification's
   optional object occupies 32 bytes including its metadata.
