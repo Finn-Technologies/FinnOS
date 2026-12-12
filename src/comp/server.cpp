@@ -1357,10 +1357,32 @@ void CompositorServer::pollWindowCommands() {
     if (parts.size() < 2) return;
     const QString verb = parts[0];
     bool ok = false;
-    const quint64 wid = parts[1].toULongLong(&ok);
-    if (!ok || wid == 0) return;
-
-    if (verb == QLatin1String("focus")) {
+    const quint64 argument = parts[1].toULongLong(&ok);
+    if (!ok || argument == 0) return;
+    const bool yielding = verb == QLatin1String("yield-focus");
+    const quint64 wid = yielding ? workspace_.focused_window_id() : argument;
+    if (yielding) {
+#ifdef FINN_HAVE_QT_WAYLAND_COMPOSITOR
+        // The argument identifies the dismissing overlay's process. A late
+        // request must leave a newly focused app or the lock screen alone.
+        const auto* overlay = workspace_.find_window(wid);
+        if (session_locked_ || !overlay || !overlay->fullscreen) return;
+        auto* top = toplevel_map_.value(wid, nullptr);
+        auto* xdg = top ? top->xdgSurface() : nullptr;
+        auto* surface = xdg ? xdg->surface() : nullptr;
+#ifdef FINN_HAVE_WAYLAND_SERVER
+        if (!live_client(surface)) return;
+#endif
+        if (!surface || !surface->client()) return;
+        const auto owner = surface->client()->processId();
+        if (owner <= 0 || static_cast<quint64>(owner) != argument) return;
+        workspace_.restore_focus(wid);
+        syncKeyboardFocus();
+#else
+        return;
+#endif
+    } else if (verb == QLatin1String("focus")) {
+        if (!workspace_.find_window(wid)) return;
         workspace_.cancel_snap_assist();
         workspace_.set_minimized(wid, false);
         workspace_.focus_window(wid);

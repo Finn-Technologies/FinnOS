@@ -243,6 +243,22 @@ bool test_workspace_focus_after_disconnect() {
     CHECK(ws.focused_window_id() == document);
     CHECK(!ws.find_window(overlay)->focused);
     CHECK(ws.find_window(hidden)->minimized);
+
+    // The overlay may still own focus when its menu action closes the
+    // source. The current MRU order covers either order of delivery.
+    const auto source = ws.add_window("Menu source");
+    ws.focus_window(overlay);
+    ws.restore_focus(overlay);
+    CHECK(ws.focused_window_id() == source);
+    CHECK(ws.remove_window(source));
+    CHECK(ws.focused_window_id() == document);
+    const auto closing = ws.add_window("Closing source");
+    ws.focus_window(overlay);
+    CHECK(ws.remove_window(closing));
+    CHECK(ws.focused_window_id() == overlay);
+    ws.restore_focus(overlay);
+    CHECK(ws.focused_window_id() == document);
+    CHECK(ws.find_window(hidden)->minimized);
     ws.remove_window(document);
     ws.restore_focus(overlay);
     CHECK(ws.focused_window_id() == 0);

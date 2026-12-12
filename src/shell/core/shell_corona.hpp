@@ -365,7 +365,8 @@ private:
     void pollMacosMenu();
     void pollMacosStatus();
     void pollMacosPopup();
-    void sendWindowCommand(const QString& verb, const QString& windowId);
+    void yieldOverlayFocus();
+    void sendWindowCommand(const QString& verb, const QString& argument);
     void loadUsers();
     void setupLockWatchers();
     void setupCatalogWatchers();
@@ -439,7 +440,6 @@ private:
     int macos_popup_y_ = 0;
     bool macos_popup_visible_ = false;
     QByteArray macos_popup_raw_;
-    QString macos_popup_window_id_;
     QString macos_popup_dismissed_key_;
     int compositor_out_w_ = 0;
     int compositor_out_h_ = 0;

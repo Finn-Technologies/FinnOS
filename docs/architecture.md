@@ -54,6 +54,13 @@ Setup uses the chosen language and region to suggest a layout, scrolls it into v
 - **Backdrop blur & Liquid Glass**: `CompositorServer::sampleBlurredBackdrop()` composites quarter-resolution wallpaper and lower window buffers through a 2-pass CPU separable box blur, and `CompositorBackdropItem` runs CPU SDF refraction (`finn::glass::render_liquid_glass()`) at half resolution. The crop is taken on whole sampled pixels (pure rule in `src/comp/core/backdrop_crop.hpp`) because QPainter snaps a 1:1 image blit to an integer position, the surface's sub-pixel offset from that grid is carried as a residual, and the sample is drawn back at exactly four screen pixels per sampled pixel with the residual applied, so the frost shows the pixels it covers rather than snapping them a few pixels sideways. The wallpaper scrim and all backdrop samples use the same animated opacity. Backdrop refreshes happen on the compositor's frame while window geometry animates, and coalesce by one frame for client content, so glass follows what moves behind it instead of a fixed 30 Hz timer. (`src/comp/shaders/dual_kawase_blur.frag` is compiled via `qt6_add_shaders` when available, but is not yet wired into QML.)
 - **File-based IPC in `/run/finn/state/` (`0775 root:finn`)**:
   - `windows.tsv`, `window-cmd` (`focus`, `minimize`, `toggle`, `close`), and `window-layout` (`<title>\t<preset>`, written by FinnUI apps' hover snap-layout menu) — live window list and window control
+  - `window-cmd` also accepts `yield-focus <pid>` when the shell closes
+    search or a menu. The compositor checks that the focused fullscreen
+    surface belongs to that process and that the desktop is unlocked.
+    It returns focus to the most recently used visible window on the
+    current desktop. The dismissed overlay stays out of the focus order
+    until it takes focus again, including when the menu action quits its app.
+    A later focus change wins.
   - `capture-request` — triggers `output_window_->grabWindow()` PNG capture + `<png>.done`
   - `lock-request` — triggers `finn-shell` Lock Screen on idle or lock requests
   - `shell-action` (`home`, `search`) & `blur-rects.tsv` — shell triggers and live frosted-glass regions

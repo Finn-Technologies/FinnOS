@@ -130,6 +130,12 @@ Login and logout need the VM and a real PAM stack:
   the app menu, check that the guest regains keyboard focus and use Quit.
   Remove the declared main nib from a disposable copy. Diagnosis must exit 2
   with the missing file name and launch must exit without a hidden event loop.
+- With Notepad focused, open Search and launch Itsycal. Type in
+  Notepad without clicking it again. Open the calendar and use the gear
+  menu to quit. Press Return and type another line. The keystrokes should
+  go to Notepad and Itsycal should stay closed. Repeat with a quick click
+  and with a pause while the mouse button is down. Close Search with
+  Escape and verify that Return cannot activate the previous result.
 - Launch the installed DeskTimer bundle from the session at 75%, 100%,
   125%, 150% and 175%. Compare its 480 × 400 point frame with the measured
   widths of 360, 480, 600, 720 and 840 pixels. At 150% start the timer

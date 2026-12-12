@@ -1886,7 +1886,6 @@ void ShellCorona::pollMacosPopup() {
         pid == macos_popup_pid_) {
         return;
     }
-    macos_popup_window_id_.clear();
     if (visible && parsed->window_width > 0) {
         // Wayland does not expose the global window origin to the guest.
         // Translate once, before the shell grabs focus for the menu.
@@ -1895,7 +1894,6 @@ void ShellCorona::pollMacosPopup() {
                 return w.activated && !w.minimized && w.id == macos_menu_window_id_;
             });
         if (source == open_windows_.end() || !shell_window_) return;
-        macos_popup_window_id_ = source->id;
         using finn::macos_menu::popup_output_axis;
         parsed->x = compositor_to_shell(
             popup_output_axis(parsed->x, parsed->window_width, source->x, source->width,
@@ -1926,12 +1924,7 @@ void ShellCorona::dismissMacosPopup() {
     if (!macos_popup_visible_) return;
     macos_popup_visible_ = false;
     emit macosPopupChanged();
-    if (!locked_ && !macos_popup_window_id_.isEmpty() &&
-        std::none_of(open_windows_.begin(), open_windows_.end(), [](const auto& w) {
-            return w.activated;
-        })) {
-        sendWindowCommand(QStringLiteral("focus"), macos_popup_window_id_);
-    }
+    yieldOverlayFocus();
 }
 
 void ShellCorona::triggerMacosMenuItem(const QString& path) {
@@ -1985,29 +1978,32 @@ void ShellCorona::triggerMacosMenuItem(const QString& path) {
     f.close();
     QFile::rename(tmp_path, action_path);
     if (popup) dismissMacosPopup();
+    if (status_button) yieldOverlayFocus();
 }
 
 void ShellCorona::setMacosMenuOpen(bool open) {
     if (macos_menu_dropdown_open_ == open) return;
     macos_menu_dropdown_open_ = open;
-    if (!open && !locked_ && macos_menu_visible_ && !macos_menu_window_id_.isEmpty() &&
-        std::none_of(open_windows_.begin(), open_windows_.end(), [this](const auto& w) {
-            return w.activated && w.id != macos_menu_window_id_;
-        })) {
-        sendWindowCommand(QStringLiteral("focus"), macos_menu_window_id_);
-    }
     updateInputRegion();
+    if (!open) yieldOverlayFocus();
 }
 
-void ShellCorona::sendWindowCommand(const QString& verb, const QString& windowId) {
-    if (windowId.isEmpty()) return;
+void ShellCorona::yieldOverlayFocus() {
+    // A menu click can start and finish between two window-list polls.
+    // Only the compositor knows which window still has keyboard focus.
+    if (locked_ || !active_panel_.isEmpty() || macos_popup_visible_ || macos_menu_dropdown_open_) return;
+    sendWindowCommand(QStringLiteral("yield-focus"), QString::number(QCoreApplication::applicationPid()));
+}
+
+void ShellCorona::sendWindowCommand(const QString& verb, const QString& argument) {
+    if (argument.isEmpty()) return;
     const QString cmd_path =
         QString::fromLatin1(finn::kCompositorStateDir) + QStringLiteral("/window-cmd");
-    QFile f(cmd_path);
-    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
-        f.write((verb + QLatin1Char(' ') + windowId + QLatin1Char('\n')).toUtf8());
-        f.close();
-    }
+    // A directory watcher can read and remove a newly created empty file.
+    QSaveFile f(cmd_path);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) return;
+    const auto line = (verb + QLatin1Char(' ') + argument + QLatin1Char('\n')).toUtf8();
+    if (f.write(line) == line.size()) f.commit();
 }
 
 QVariantList ShellCorona::dockItems() const {
@@ -2239,10 +2235,10 @@ void ShellCorona::handleDockAppClick(const QString& appId, const QString& window
 void ShellCorona::togglePanel(const QString& panelName) {
     const QString cleaned = panelName.trimmed().toLower();
     if (active_panel_ == cleaned) {
-        active_panel_.clear();
-    } else {
-        active_panel_ = cleaned;
+        closePanels();
+        return;
     }
+    active_panel_ = cleaned;
     emit panelChanged();
 }
 
@@ -2253,8 +2249,10 @@ void ShellCorona::openPanel(const QString& panelName) {
 
 void ShellCorona::closePanels() {
     if (active_panel_.isEmpty()) return;
+    const bool hadSearch = active_panel_ == QLatin1String("search");
     active_panel_.clear();
     emit panelChanged();
+    if (hadSearch) yieldOverlayFocus();
 }
 
 void ShellCorona::setHoverBlurRect(double x, double y, double w, double h, double radius) {

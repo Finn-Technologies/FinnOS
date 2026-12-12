@@ -185,10 +185,12 @@ void WorkspaceModel::switch_desktop(int index) {
     restore_focus();
 }
 
-void WorkspaceModel::restore_focus(std::uint64_t skip) {
+void WorkspaceModel::restore_focus(std::uint64_t dismissed_overlay) {
+    // A menu action may close its source before the new input mask arrives.
+    // Leave the dismissed overlay out of the MRU until it takes focus again.
+    if (dismissed_overlay != 0) std::erase(mru_order_, dismissed_overlay);
     std::uint64_t next_focus = 0;
     for (std::uint64_t wid : mru_order_) {
-        if (wid == skip) continue;
         const auto* w = find_window(wid);
         if (w && w->mapped && !w->minimized &&
             (w->desktop_index == current_desktop_ || w->desktop_index < 0)) {

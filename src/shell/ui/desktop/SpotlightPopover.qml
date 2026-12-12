@@ -13,6 +13,7 @@ Column {
 
     spacing: 14
     width: 350
+    enabled: shown
     visible: openSpring.value > 0.01
     opacity: Math.max(0.0, Math.min(1.0, openSpring.value))
     transform: Translate { y: (1.0 - openSpring.value) * -6 }
