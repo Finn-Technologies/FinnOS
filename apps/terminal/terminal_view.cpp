@@ -5,6 +5,7 @@
 
 #include <QClipboard>
 #include <QDir>
+#include <QFile>
 #include <QFontDatabase>
 #include <QFontMetrics>
 #include <QGuiApplication>
@@ -32,6 +33,8 @@ namespace finn::apps {
 
 FinnTerminalView::FinnTerminalView(QQuickItem* parent)
     : QQuickPaintedItem(parent) {
+    connect(this, &FinnTerminalView::paletteChanged,
+            this, [this] { update(); });
     setFlag(ItemHasContents, true);
     setAcceptedMouseButtons(Qt::LeftButton | Qt::RightButton);
     setFocus(true);
@@ -130,6 +133,7 @@ void FinnTerminalView::startShell(const QString& workdir) {
     ws.ws_col = static_cast<unsigned short>(cols_);
     ws.ws_row = static_cast<unsigned short>(rows_);
 
+    const QByteArray directory = QFile::encodeName(workdir.isEmpty() ? QDir::homePath() : workdir);
     int master_fd = -1;
     const pid_t pid = ::forkpty(&master_fd, nullptr, nullptr, &ws);
     if (pid < 0) {
@@ -139,12 +143,9 @@ void FinnTerminalView::startShell(const QString& workdir) {
     if (pid == 0) {
         ::setenv("TERM", "xterm-256color", 1);
         ::setenv("COLORTERM", "truecolor", 1);
-        const QString dir = workdir.isEmpty() ? QDir::homePath() : workdir;
-        // A failed chdir is not fatal: the shell starts in whatever the
-        // default directory is. Testing the result keeps glibc's
-        // warn_unused_result quiet without pretending the call succeeded.
-        if (::chdir(dir.toLocal8Bit().constData()) != 0) {
-            // Stay in the inherited working directory.
+        if (::chdir(directory.constData()) != 0) {
+            ::perror("Terminal: cannot open working directory");
+            ::_exit(1);
         }
         const char* sh = std::getenv("SHELL");
         if (!sh || !*sh) sh = "/bin/sh";
@@ -648,8 +649,8 @@ void FinnTerminalView::wheelEvent(QWheelEvent* event) {
 
 void FinnTerminalView::paint(QPainter* p) {
     p->setRenderHint(QPainter::TextAntialiasing, true);
-    const QColor default_fg(0xEB, 0xEF, 0xF5);
-    const QColor cursor_col(0x00, 0x7B, 0xFF);
+    const QColor default_fg = foreground_;
+    const QColor cursor_col = accent_;
     p->setFont(font_);
 
     const int pad_x = 12;
@@ -660,7 +661,8 @@ void FinnTerminalView::paint(QPainter* p) {
     const bool show_sel = hasSelection();
     int sel_r0 = 0, sel_c0 = 0, sel_r1 = 0, sel_c1 = 0;
     if (show_sel) normalizedSelection(sel_r0, sel_c0, sel_r1, sel_c1);
-    const QColor sel_bg(0x00, 0x66, 0xDB, 115);
+    QColor sel_bg = accent_;
+    sel_bg.setAlpha(100);
 
     const int sb_size = static_cast<int>(scrollback_.size());
     for (int r = 0; r < rows_; ++r) {
@@ -687,7 +689,11 @@ void FinnTerminalView::paint(QPainter* p) {
         for (int c = 0; c < cols_ && c < row.size(); ++c) {
             const Cell& cell = row[c];
             if (cell.ch == QLatin1Char(' ')) continue;
-            p->setPen(cell.fg.isValid() ? cell.fg : default_fg);
+            QColor fg = cell.fg.isValid() ? cell.fg : default_fg;
+            // Keep bright ANSI output legible on a light canvas.
+            if (default_fg.lightness() < 128 && fg.lightness() > 115)
+                fg.setHsl(fg.hslHue(), fg.hslSaturation(), 100);
+            p->setPen(fg);
             if (cell.bold) {
                 QFont bf = font_;
                 bf.setBold(true);

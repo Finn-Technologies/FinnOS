@@ -5,6 +5,8 @@ and the changes to it are worth reading.
 
 ## Unreleased
 
+- Terminal follows light and dark appearance across tabs, split panes and scrollback.
+
 - Recovery fits the restart instructions and offers a single-system erase option alongside default A/B rollback. Setup and Recovery arrows accept click focus as well as keyboard focus.
 
 - A session broker disconnect during a request now returns a client error without terminating the caller.

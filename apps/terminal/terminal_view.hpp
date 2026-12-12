@@ -15,6 +15,8 @@ namespace finn::apps {
 
 class FinnTerminalView : public QQuickPaintedItem {
     Q_OBJECT
+    Q_PROPERTY(QColor foreground MEMBER foreground_ NOTIFY paletteChanged)
+    Q_PROPERTY(QColor accent MEMBER accent_ NOTIFY paletteChanged)
     Q_PROPERTY(QString title READ title NOTIFY titleChanged)
     Q_PROPERTY(bool running READ running NOTIFY runningChanged)
     Q_PROPERTY(int fontSize READ fontSize WRITE setFontSize NOTIFY fontSizeChanged)
@@ -42,6 +44,7 @@ public:
     Q_INVOKABLE void clearSelection();
 
 signals:
+    void paletteChanged();
     void titleChanged();
     void runningChanged();
     void fontSizeChanged();
@@ -89,6 +92,8 @@ private:
     int cur_x_ = 0;
     int cur_y_ = 0;
 
+    QColor foreground_;
+    QColor accent_;
     QColor cur_fg_;
     bool cur_bold_ = false;
     enum class ParseState { Ground, Esc, Csi, Osc } state_ = ParseState::Ground;

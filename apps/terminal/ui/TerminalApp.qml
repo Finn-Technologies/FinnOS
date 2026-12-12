@@ -3,7 +3,7 @@ import FinnUI 1.0
 import FinnTerminal 1.0
 
 // Terminal — Full-space KDE Konsole-style tabbed terminal (NO sidebar).
-// Translucent obsidian glass window over real-time compositor backdrop blur,
+// Translucent themed glass window over real-time compositor backdrop blur,
 // with multi-tab persistent PTY sessions and integrated top tab strip.
 FinnApplicationWindow {
     id: win
@@ -14,7 +14,7 @@ FinnApplicationWindow {
     navItems: []
     showSidebarSearch: false
     fullBleedContent: true
-    windowContentColor: "#B80E121B"
+    windowContentColor: FinnTheme.withAlpha(FinnTheme.bone, FinnTheme.dark ? 0.78 : 0.94)
 
     property int nextTabId: 2
     property int activeTabIndex: 0
@@ -94,7 +94,7 @@ FinnApplicationWindow {
 
             Rectangle {
                 anchors.fill: parent
-                color: "#22FFFFFF"
+                color: FinnTheme.withAlpha(FinnTheme.ink, 0.12)
                 opacity: 0.25
             }
 
@@ -117,8 +117,8 @@ FinnApplicationWindow {
                         FinnSquircle {
                             anchors.fill: parent
                             radius: 8
-                            color: isSel ? "#2EFFFFFF" : (tabMa.containsMouse ? "#18FFFFFF" : "transparent")
-                            borderColor: isSel ? "#30FFFFFF" : "transparent"
+                            color: isSel ? FinnTheme.withAlpha(FinnTheme.ink, 0.14) : (tabMa.containsMouse ? FinnTheme.withAlpha(FinnTheme.ink, 0.08) : "transparent")
+                            borderColor: isSel ? FinnTheme.hair : "transparent"
                             borderWidth: isSel ? 0.6 : 0
                         }
 
@@ -140,14 +140,14 @@ FinnApplicationWindow {
                                 width: 6
                                 height: 6
                                 radius: 3
-                                color: isSel ? "#10B981" : "#64748B"
+                                color: isSel ? FinnTheme.accent : FinnTheme.mute
                                 anchors.verticalCenter: parent.verticalCenter
                             }
 
                             Text {
                                 id: tabLabel
                                 text: model.label
-                                color: isSel ? "#F8FAFC" : "#94A3B8"
+                                color: isSel ? FinnTheme.ink : FinnTheme.dim
                                 font.family: FinnTheme.fontFamily
                                 font.pixelSize: 12
                                 font.weight: isSel ? Font.Medium : Font.Normal
@@ -165,15 +165,15 @@ FinnApplicationWindow {
                                 Rectangle {
                                     anchors.fill: parent
                                     radius: 4
-                                    color: closeMa.containsPress ? FinnTheme.withAlpha("#FFFFFF", 0.16)
-                                         : (closeMa.containsMouse ? FinnTheme.withAlpha("#FFFFFF", 0.10) : "transparent")
+                                    color: closeMa.containsPress ? FinnTheme.withAlpha(FinnTheme.ink, 0.16)
+                                         : (closeMa.containsMouse ? FinnTheme.withAlpha(FinnTheme.ink, 0.10) : "transparent")
                                 }
 
                                 FinnIcon {
                                     anchors.centerIn: parent
                                     name: "x"
                                     size: 11
-                                    tint: closeMa.containsMouse ? "#F8FAFC" : "#94A3B8"
+                                    tint: closeMa.containsMouse ? FinnTheme.ink : FinnTheme.dim
                                 }
 
                                 MouseArea {
@@ -197,8 +197,8 @@ FinnApplicationWindow {
                     FinnSquircle {
                         anchors.fill: parent
                         radius: FinnTheme.radiusSm
-                        color: addMa.containsPress ? FinnTheme.withAlpha("#FFFFFF", 0.20)
-                             : (addMa.containsMouse ? FinnTheme.withAlpha("#FFFFFF", 0.12) : "transparent")
+                        color: addMa.containsPress ? FinnTheme.withAlpha(FinnTheme.ink, 0.20)
+                             : (addMa.containsMouse ? FinnTheme.withAlpha(FinnTheme.ink, 0.12) : "transparent")
                         borderWidth: 0
                     }
 
@@ -206,7 +206,7 @@ FinnApplicationWindow {
                         anchors.centerIn: parent
                         name: "plus"
                         size: 14
-                        tint: addMa.containsMouse ? "#F8FAFC" : "#CBD5E1"
+                        tint: addMa.containsMouse ? FinnTheme.ink : FinnTheme.dim
                     }
 
                     MouseArea {
@@ -231,14 +231,14 @@ FinnApplicationWindow {
                     width: splitLbl.implicitWidth + 12
                     height: 24
                     radius: FinnTheme.radiusSm
-                    color: splitMa.containsPress ? FinnTheme.withAlpha("#FFFFFF", 0.16)
-                         : (splitMa.containsMouse ? FinnTheme.withAlpha("#FFFFFF", 0.08) : "transparent")
+                    color: splitMa.containsPress ? FinnTheme.withAlpha(FinnTheme.ink, 0.16)
+                         : (splitMa.containsMouse ? FinnTheme.withAlpha(FinnTheme.ink, 0.08) : "transparent")
                     anchors.verticalCenter: parent.verticalCenter
                     Text {
                         id: splitLbl
                         anchors.centerIn: parent
                         text: win.splitView ? qsTranslate("FinnOS", "Unsplit") : qsTranslate("FinnOS", "Split")
-                        color: win.splitView ? FinnTheme.on : "#94A3B8"
+                        color: win.splitView ? FinnTheme.on : FinnTheme.dim
                         font.family: FinnTheme.fontFamily
                         font.pixelSize: 11
                         font.weight: win.splitView ? Font.Medium : Font.Normal
@@ -256,13 +256,13 @@ FinnApplicationWindow {
                     width: 26
                     height: 24
                     radius: FinnTheme.radiusSm
-                    color: decMa.containsPress ? FinnTheme.withAlpha("#FFFFFF", 0.16)
-                         : (decMa.containsMouse ? FinnTheme.withAlpha("#FFFFFF", 0.08) : "transparent")
+                    color: decMa.containsPress ? FinnTheme.withAlpha(FinnTheme.ink, 0.16)
+                         : (decMa.containsMouse ? FinnTheme.withAlpha(FinnTheme.ink, 0.08) : "transparent")
                     anchors.verticalCenter: parent.verticalCenter
                     Text {
                         anchors.centerIn: parent
                         text: "A-"
-                        color: decMa.containsMouse ? "#F8FAFC" : "#94A3B8"
+                        color: decMa.containsMouse ? FinnTheme.ink : FinnTheme.dim
                         font.family: FinnTheme.fontFamily
                         font.pixelSize: 11
                     }
@@ -279,13 +279,13 @@ FinnApplicationWindow {
                     width: 26
                     height: 24
                     radius: FinnTheme.radiusSm
-                    color: incMa.containsPress ? FinnTheme.withAlpha("#FFFFFF", 0.16)
-                         : (incMa.containsMouse ? FinnTheme.withAlpha("#FFFFFF", 0.08) : "transparent")
+                    color: incMa.containsPress ? FinnTheme.withAlpha(FinnTheme.ink, 0.16)
+                         : (incMa.containsMouse ? FinnTheme.withAlpha(FinnTheme.ink, 0.08) : "transparent")
                     anchors.verticalCenter: parent.verticalCenter
                     Text {
                         anchors.centerIn: parent
                         text: "A+"
-                        color: incMa.containsMouse ? "#F8FAFC" : "#94A3B8"
+                        color: incMa.containsMouse ? FinnTheme.ink : FinnTheme.dim
                         font.family: FinnTheme.fontFamily
                         font.pixelSize: 11
                     }
@@ -302,14 +302,14 @@ FinnApplicationWindow {
                     width: clearLbl.implicitWidth + 12
                     height: 24
                     radius: FinnTheme.radiusSm
-                    color: clearMa.containsPress ? FinnTheme.withAlpha("#FFFFFF", 0.16)
-                         : (clearMa.containsMouse ? FinnTheme.withAlpha("#FFFFFF", 0.08) : "transparent")
+                    color: clearMa.containsPress ? FinnTheme.withAlpha(FinnTheme.ink, 0.16)
+                         : (clearMa.containsMouse ? FinnTheme.withAlpha(FinnTheme.ink, 0.08) : "transparent")
                     anchors.verticalCenter: parent.verticalCenter
                     Text {
                         id: clearLbl
                         anchors.centerIn: parent
                         text: qsTranslate("FinnOS", "Clear")
-                        color: clearMa.containsMouse ? "#F8FAFC" : "#94A3B8"
+                        color: clearMa.containsMouse ? FinnTheme.ink : FinnTheme.dim
                         font.family: FinnTheme.fontFamily
                         font.pixelSize: 11
                     }
@@ -331,7 +331,7 @@ FinnApplicationWindow {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 height: 1
-                color: "#1CFFFFFF"
+                color: FinnTheme.hair
             }
         }
 
@@ -353,8 +353,10 @@ FinnApplicationWindow {
                         anchors.margins: 8
                         visible: index === win.activeTabIndex
                         focus: index === win.activeTabIndex
+                        foreground: FinnTheme.ink
+                        accent: FinnTheme.accent
                         fontSize: win.termFontSize
-                        Component.onCompleted: startShell()
+                        Component.onCompleted: startShell(TerminalDirectory)
                         onContextMenuRequested: function(mx, my) {
                             win.openTermContextMenu(this, mx, my)
                         }
@@ -371,7 +373,7 @@ FinnApplicationWindow {
                 visible: win.splitView
                 width: 1
                 height: parent.height
-                color: "#26FFFFFF"
+                color: FinnTheme.hair
             }
 
             Item {
@@ -384,11 +386,13 @@ FinnApplicationWindow {
                     anchors.fill: parent
                     anchors.margins: 8
                     fontSize: win.termFontSize
+                    foreground: FinnTheme.ink
+                    accent: FinnTheme.accent
                     property bool started: false
                     onVisibleChanged: {
                         if (visible && !started) {
                             started = true
-                            startShell()
+                            startShell(TerminalDirectory)
                         }
                     }
                     onContextMenuRequested: function(mx, my) {

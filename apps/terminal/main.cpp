@@ -4,6 +4,7 @@
 #include "ui/qml/finn_qml_app.hpp"
 
 #include <QQmlEngine>
+#include <QDir>
 #include <QUrl>
 #include <cstdio>
 #include <cstring>
@@ -21,6 +22,12 @@ int main(int argc, char** argv) {
                                   QStringLiteral("Terminal"),
                                   QStringLiteral("1.0.0"));
 
+    QString directory = QDir::homePath();
+    for (int i = 1; i + 1 < argc; ++i) {
+        if (std::strcmp(argv[i], "--working-directory") == 0)
+            directory = QDir(QString::fromLocal8Bit(argv[++i])).absolutePath();
+    }
+    app.setContextProperty(QStringLiteral("TerminalDirectory"), directory);
     qmlRegisterType<finn::apps::FinnTerminalView>("FinnTerminal", 1, 0, "FinnTerminalView");
 
     if (!app.load(QUrl(QStringLiteral("qrc:/qt/qml/FinnTerminal/TerminalApp.qml")))) {
