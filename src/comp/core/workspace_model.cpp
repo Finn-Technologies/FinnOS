@@ -649,7 +649,7 @@ std::vector<std::uint64_t> WorkspaceModel::snap_assist_candidates() const {
     for (std::uint64_t wid : mru_order_) {
         if (wid == snap_assist_.anchor_id || placed(wid)) continue;
         const auto* w = find_window(wid);
-        if (!w || !w->mapped) continue;
+        if (!w || !w->mapped || w->fullscreen || w->minimized) continue;
         if (w->desktop_index >= 0 && w->desktop_index != current_desktop_) continue;
         out.push_back(wid);
     }

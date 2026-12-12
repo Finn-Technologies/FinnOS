@@ -703,6 +703,15 @@ bool test_snap_layouts_and_assist() {
           std::find(cands.begin(), cands.end(), w2) != cands.end() &&
           std::find(cands.begin(), cands.end(), w3) != cands.end());
 
+    // A fullscreen system surface must never be moved into the other
+    // half. The picker also hides minimized windows.
+    ws.set_fullscreen(w3, true);
+    CHECK(ws.snap_assist_candidates() == std::vector<std::uint64_t>{w2});
+    CHECK(!ws.snap_assist_pick(w3));
+    ws.set_fullscreen(w3, false);
+    ws.set_minimized(w3, true);
+    CHECK(!ws.snap_assist_pick(w3));
+    ws.set_minimized(w3, false);
     // Only candidates may be picked.
     CHECK(!ws.snap_assist_pick(w1));
     CHECK(!ws.snap_assist_pick(9999));
