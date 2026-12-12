@@ -1,10 +1,8 @@
 # Windows app coverage
 
-FinnOS runs Windows programs through `finn-win` / Wine on `x86_64`. There is no
-Windows compatibility layer in the compositor: once Wine starts a program its
-window is an ordinary Xwayland `xdg_toplevel` like any other app. This page
-records what the launcher code actually inspects and plans, and what it does
-not do. The implementation lives in `src/compat/wine_runner.*`,
+FinnOS launches Windows programs with `finn-win` and a compatible Wine engine.
+Wine can present Wayland windows directly or use X11 where available.
+The implementation lives in `src/compat/wine_runner.*`,
 `src/compat/wine_prefix.*`, `src/compat/msi_installer.*`,
 `src/compat/windows_registry.*`, `src/compat/desktop_entry.*` and
 `src/compat/app_suggest.*`, and is shared by `finn-session` and Finn Files. A
@@ -55,19 +53,67 @@ presence of a Wine binary.
 Per-app prefixes live separately under
 `~/.local/share/finn/wine/prefixes/<slug>` and are only planned by C++.
 
+## Window decorations
+
+Wine owns the standard Windows caption and its minimize, maximize and close
+buttons. Apps that draw custom frames keep them. The compositor adds a title
+bar only on negotiated server-side decoration. An executable name conveys no
+information about the presence or height of a caption.
+
+`finn-win` applies FinnOS light or dark colors, Fixel Display font metrics
+and the display DPI to the prefix on launch. It imports these settings on
+first use, on an older theme stamp, and after a scale or theme change. A
+successful import updates `.finn-dpi-theme`. If the matching `wineserver` is
+available, the runner waits briefly for cached settings to clear. Existing
+applications keep running and may need to exit before Wine picks up a change.
+
+Concurrent launches share one setup per prefix. The runner releases
+the prefix lock before opening each Windows app. Different prefixes can
+initialize independently.
+
+In an empty prefix, the runner provides the display keys in a new Wine
+user registry before `wineboot` draws its setup window. It creates this file
+only if no file already exists. Existing prefixes and all later updates
+use Wine's registry importer. Wine's setup dialog can still appear on
+first launch. It uses the selected colors and scale.
+
+On a cold start the runner allows three minutes for Wine to create the
+prefix and 90 seconds for the first registry import. After an import,
+the runner waits for the prefix's Wine server to exit for up to 50
+seconds on first setup and 10 seconds on later changes. If initialization
+fails it reports the error and leaves the new prefix unmarked so the
+next launch retries. First launch uses `wineboot -i`. Existing configured
+prefixes skip initialization. An explicit `finn-win init` forces a
+`wineboot -u` update.
+
+For standard captions, `python-fonttools` builds a private
+`drive_c/windows/Fonts/FinnWindowSymbols.ttf` from Wine's installed Marlett.
+Only minimize, maximize, restore and close change. The other symbols,
+attribution and license stay in the copy. The runner leaves the engine font
+and existing prefix fonts alone. A missing dependency or an unrecognized
+source font leaves Wine's symbols in place and prints a diagnostic.
+
+An app with its own title bar controls its own buttons. For example,
+SumatraPDF 3.6.1 can hand off those buttons to Windows' desktop compositor
+and leave the space empty under Wine. In `finn-win winecfg`, open
+**Applications**, add the viewer executable and select **Windows 8** for
+that entry. Close the viewer before relaunching it. To undo the change,
+select the same entry and restore its previous version. Leave **Default
+Settings** unchanged. This affects the Windows version reported to the
+selected app in that prefix.
+
 ## Runtime requirements
 
 - **x86_64 host with Wine or Proton.** `probe_wine_runtime()` is the authority.
   If no engine exists, `build_wine_launch()` returns an error; launch buttons
   stay disabled. Optional DXVK/VKD3D and the native Wayland driver are detected
   and reflected in env/override planning, not assumed.
-- **aarch64 host.** `base/packages.aarch64` does not invent upstream Wine
-  packages. `probe_wine_runtime()` reports the missing engine/translator
-  honestly (`box64`/FEX may be present, but no x86 Wine is manufactured).
-- **ARM64 PE binaries.** `inspect_pe_bytes` recognises `IMAGE_FILE_MACHINE_ARM64`,
-  but x86_64 Wine/Proton cannot execute them. A plan using such a binary carries
-  an explicit unsupported diagnostic; there is no native ARM64 Wine in this
-  release.
+- **aarch64 host.** The launcher recognizes Hangover Wine with ARM64 WoW64.
+  See `scripts/install-hangover-arm64.sh`. An x86 Wine build needs a
+  compatible translator. Check `finn-win status` for the selected engine.
+- **ARM64 PE binaries.** `inspect_pe_bytes` identifies `IMAGE_FILE_MACHINE_ARM64`.
+  Execution depends on the engine and host architecture. An x86_64 host
+  without a translator gets a launch diagnostic.
 - **Direct3D.** FinnOS ships no D3D implementation. Acceleration depends on
   host DXVK/VKD3D detection by the caller; otherwise Wine's built-in D3D is
   used, with no promise of performance or feature parity.
@@ -116,9 +162,28 @@ Per-app prefixes live separately under
 - **Windows DRM and anti-cheat.** Kernel-level DRM, Easy Anti-Cheat, BattlEye
   and driver-level protections are out of scope; such programs may refuse to
   start even with a working Wine engine.
-- **Verified Windows GUI behaviour.** Headless plan/parse tests and the ARM dev
-  VM (where Wine is unavailable) cannot prove real GUI behaviour on x86_64
-  hardware; see [testing.md](testing.md).
+- **Windows GUI coverage.** The ARM64 dev VM check used Hangover Wine
+  11.16 and native Wayland. Notepad showed one full caption and a usable
+  menu at 100% and 150% scale. This included the Open dialog at 100%,
+  a fresh light prefix and an upgraded dark prefix. Minimize, maximize,
+  restore and close were exercised with pointer input, including
+  maximize, restore and close at 200%. In a 150% split with the macOS
+  Base64 app, Notepad copied text to the encoder and received the result
+  back across 12 focus switches. Both panes resized with the top bar.
+  7-Zip 26.06 x64
+  tested an archive and displayed the result. SumatraPDF 3.6.1 x64 opened
+  a PDF and changed pages. Its custom maximize, restore and close buttons
+  worked with the per-app setting above. On Xvfb with Openbox, Notepad
+  showed a single caption and handled maximize, restore and close at 150%.
+  A second Xvfb and Openbox check on x86-64 Linux used Wine 11.23 and a
+  fresh prefix. Notepad accepted text and maximized from 855 × 641 to
+  1440 × 900. Restore returned it to 855 × 641 and minimize returned
+  focus to the previous app.
+  Concurrent first launches of two Notepad windows each ran one setup
+  and displayed both captions in the selected theme. The ARM64 check
+  used 150% Wayland in light and dark. The x86-64 check used 100% X11
+  in light mode.
+  Other Wine builds, XWayland and physical displays still need separate checks.
 - **Windows sandbox, signed-installer verification and an enforced per-app
   permission model** remain unimplemented in v1.
 

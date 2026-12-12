@@ -1,5 +1,7 @@
 #include "carbon_compat.hpp"
 
+#include "darwin/abi_geometry.hpp"
+#include "appkit_bridge.hpp"
 #include "foundation.hpp"
 #include "objc_runtime.hpp"
 
@@ -9,12 +11,14 @@
 #include <pthread.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -150,12 +154,59 @@ std::uint32_t shim_LMGetKbdType() { return 44; }  // ANSI US key layout
 // invented value.
 static const std::uint8_t kKeyLayoutToken = 0;
 
-struct UCKeyboardLayout {
-    std::uint16_t keyLayoutSize = 0;
-    std::uint16_t keyLayoutVersion = 0;
-    std::uint32_t keyLayoutType = 0;
+char keycode_to_ascii(std::uint16_t code) {
+    static constexpr char kMap[128] = {
+        'a', 's', 'd', 'f', 'h', 'g', 'z', 'x', 'c', 'v', 0, 'b',
+        'q', 'w', 'e', 'r', 'y', 't', '1', '2', '3', '4', '6', '5',
+        '=', '9', '7', '-', '8', '0', ']', 'o', 'u', '[', 'i', 'p',
+        '\r', 'l', 'j', '\'', 'k', ';', '\\', ',', '/', 'n', 'm', '.',
+        '\t', ' ', '`', '\x7f', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    };
+    if (code >= 128) return 0;
+    return kMap[code];
+}
+
+// A 'uchr' resource with a single ANSI keyboard and four direct tables.
+// Offsets are relative to the beginning of the CFData, including in a copy.
+struct USLayout {
+    std::uint16_t format = 0x1002, version = 0x100;
+    std::uint32_t features = 0, keyboards = 1;
+    std::uint32_t first = 0, last = UINT32_MAX;
+    std::uint32_t modifiers_offset = offsetof(USLayout, modifier_format);
+    std::uint32_t index_offset = offsetof(USLayout, index_format);
+    std::uint32_t states = 0, terminators = 0, sequences = 0;
+    std::uint16_t modifier_format = 0x3001, default_table = 0;
+    std::uint32_t modifier_count = 256;
+    std::uint8_t modifiers[256]{};
+    std::uint16_t index_format = 0x4001, keys = 128;
+    std::uint32_t table_count = 4, offsets[4]{};
+    std::uint16_t tables[4][128]{};
+
+    USLayout() {
+        for (unsigned i = 0; i < modifier_count; ++i) modifiers[i] = (i >> 1) & 3;
+        constexpr std::string_view plain = R"keys(1234567890-=[]\;',./`)keys";
+        constexpr std::string_view upper = R"keys(!@#$%^&*()_+{}|:"<>?~)keys";
+        static_assert(plain.size() == upper.size());
+        for (unsigned table = 0; table < table_count; ++table) {
+            offsets[table] = offsetof(USLayout, tables) + table * sizeof(tables[0]);
+            for (unsigned n = 0; n < keys; ++n) {
+                char key = keycode_to_ascii(n);
+                if (key >= 'a' && key <= 'z') {
+                    if (table == 1 || table == 2) key -= 'a' - 'A';
+                } else if (table & 1) {
+                    if (auto i = plain.find(key); i != plain.npos) key = upper[i];
+                }
+                tables[table][n] = key ? static_cast<unsigned char>(key) : 0xfffe;
+            }
+        }
+    }
 };
-static UCKeyboardLayout g_layout{};
+static_assert(offsetof(USLayout, modifier_format) == 40 && offsetof(USLayout, tables) == 328);
+const USLayout g_layout;
+ObjcId layout_data() {
+    static ObjcId data = nsdata_from_bytes(&g_layout, sizeof(g_layout));
+    return data;
+}
 
 void* shim_TISCopyCurrentASCIICapableKeyboardLayoutInputSource() {
     return const_cast<void*>(static_cast<const void*>(&kKeyLayoutToken));
@@ -179,7 +230,7 @@ void* shim_TISGetInputSourceProperty(void* source, const void* property) {
             "numberWithBool:", static_cast<signed char>(1));
     }
     if (key == "kTISPropertyUnicodeKeyLayoutData" || key == "UnicodeKeyLayoutData") {
-        return &g_layout;
+        return layout_data();
     }
     if (key == "LocalizedName" || key == "kTISPropertyLocalizedName") return s_us_name;
     if (key == "InputSourceID" || key == "kTISPropertyInputSourceID" ||
@@ -262,35 +313,21 @@ ObjcId g_tis_property_is_select_capable = nullptr;
 ObjcId g_tis_notify_enabled_changed = nullptr;
 ObjcId g_tis_notify_selected_changed = nullptr;
 
-char keycode_to_ascii(std::uint16_t code) {
-    static constexpr char kMap[128] = {
-        'a', 's', 'd', 'f', 'h', 'g', 'z', 'x', 'c', 'v', 0, 'b',
-        'q', 'w', 'e', 'r', 'y', 't', '1', '2', '3', '4', '6', '5',
-        '=', '9', '7', '-', '8', '0', ']', 'o', 'u', '[', 'i', 'p',
-        '\r', 'l', 'j', '\'', 'k', ';', '\\', ',', '/', 'n', 'm', '.',
-        '\t', ' ', '`', '\x7f', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    };
-    if (code >= 128) return 0;
-    return kMap[code];
-}
-
-std::uint32_t shim_UCKeyTranslate(const UCKeyboardLayout*, std::uint16_t code,
-                                  std::uint16_t, std::uint32_t modifiers,
-                                  std::uint32_t, std::uint32_t, std::uint32_t*,
-                                  std::size_t max_len, std::size_t* out_len,
-                                  std::uint16_t* out) {
-    if (!out || max_len == 0) return -1;
-    const char c = keycode_to_ascii(code);
-    if (!c) {
-        if (out_len) *out_len = 0;
-        return 0;
-    }
-    const bool shift = ((modifiers >> 9) & 1u) != 0;
-    const std::uint16_t unicode = (shift && c >= 'a' && c <= 'z')
-                                      ? static_cast<std::uint16_t>(c - 'a' + 'A')
-                                      : static_cast<std::uint16_t>(static_cast<unsigned char>(c));
-    out[0] = unicode;
-    if (out_len) *out_len = 1;
+std::int32_t shim_UCKeyTranslate(const void* layout, std::uint16_t code,
+                                 std::uint16_t action, std::uint32_t modifiers,
+                                 std::uint32_t, std::uint32_t, std::uint32_t* dead_state,
+                                 std::size_t max_len, std::size_t* out_len,
+                                 std::uint16_t* out) {
+    if (!layout || !out || !out_len || !dead_state || code >= g_layout.keys || action > 3) return -50;
+    // Only the input source published by this bridge is supported.
+    if (layout != objc_send_name<const void*>(layout_data(), "bytes")) return -50;
+    *out_len = 0;
+    *dead_state = 0;
+    const auto value = g_layout.tables[g_layout.modifiers[modifiers & 255]][code];
+    if (value == 0xfffe) return 0;
+    if (!max_len) return -25340;
+    out[0] = value;
+    *out_len = 1;
     return 0;
 }
 
@@ -304,37 +341,13 @@ int shim_availability_version_check(int, int major, int minor, int patch, int) {
     return patch <= 0;
 }
 
-struct CGFloatPoint {
-    double x = 0, y = 0;
-};
-struct CGFloatSize {
-    double width = 0, height = 0;
-};
-struct CGFloatRect {
-    CGFloatPoint origin;
-    CGFloatSize size;
-};
+using CGFloatPoint = drawing::Point;
+using CGFloatRect = drawing::Rect;
 
-// CGRectDivide splits a rect into a leading slice and the remainder along the
-// requested edge.  A zero amount yields an empty slice and the full remainder.
 void shim_CGRectDivide(CGFloatRect rect, CGFloatRect* slice, CGFloatRect* remainder,
                        double amount, unsigned edge) {
-    const bool horizontal = (edge & 1u) == 0;
-    const double extent = horizontal ? rect.size.width : rect.size.height;
-    const double clamped = std::max(0.0, std::min(amount, extent));
-    CGFloatRect a = rect;
-    CGFloatRect b = rect;
-    if (horizontal) {
-        a.size.width = clamped;
-        b.origin.x += clamped;
-        b.size.width = extent - clamped;
-    } else {
-        a.size.height = clamped;
-        b.origin.y += clamped;
-        b.size.height = extent - clamped;
-    }
-    if (slice) *slice = a;
-    if (remainder) *remainder = b;
+    // Core Graphics clamps negative amounts. Foundation permits them.
+    drawing::divide(rect, slice, remainder, std::max(0.0, amount), edge);
 }
 
 void shim_NSAccessibilityPostNotificationWithUserInfo(ObjcId, ObjcId notification,
@@ -394,10 +407,33 @@ ObjcId user_defaults_controller_shared(ObjcId, ObjcSel) {
     return controller;
 }
 
+ObjcId user_defaults_controller_values(ObjcId, ObjcSel) {
+    return objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(finn_objc_getClass("NSUserDefaults")),
+                                  "standardUserDefaults");
+}
+
 void button_cell_set_title(ObjcId, ObjcSel, ObjcId) {}
 
 std::uint64_t event_key_code(ObjcId, ObjcSel) { return 0; }
-std::uint64_t event_modifier_flags(ObjcId, ObjcSel) { return 0; }
+struct MouseEvent {
+    ObjcObject base;
+    CGFloatPoint position;
+    std::int64_t clicks;
+    std::uint64_t type;
+    std::uint64_t modifiers;
+};
+std::uint64_t event_modifier_flags(ObjcId self, ObjcSel) {
+    return reinterpret_cast<MouseEvent*>(self)->modifiers;
+}
+CGFloatPoint event_location(ObjcId self, ObjcSel) {
+    return reinterpret_cast<MouseEvent*>(self)->position;
+}
+std::int64_t event_clicks(ObjcId self, ObjcSel) {
+    return reinterpret_cast<MouseEvent*>(self)->clicks;
+}
+std::uint64_t event_type(ObjcId self, ObjcSel) {
+    return reinterpret_cast<MouseEvent*>(self)->type;
+}
 
 // Local event monitors are recorded (the handler token is returned for
 // later removal) but no event tap exists in this runtime to fire them.
@@ -439,6 +475,18 @@ ObjcId tracking_area_init(ObjcId self, ObjcSel, TrackingRect rect,
 
 }  // namespace
 
+ObjcObject* make_mouse_event(double x, double y, int clicks, int type, unsigned modifiers) {
+    auto* cls = finn_objc_getClass("NSEvent");
+    if (!cls) return nullptr;
+    auto* ev = reinterpret_cast<MouseEvent*>(finn_objc_alloc_object(cls, sizeof(MouseEvent)));
+    if (!ev) return nullptr;
+    ev->position = {x, y};
+    ev->clicks = clicks;
+    ev->type = type;
+    ev->modifiers = modifiers;
+    return reinterpret_cast<ObjcId>(ev);
+}
+
 void register_carbon_classes() {
     ObjcClass* nsobj = finn_objc_getClass("NSObject");
     if (!nsobj) return;
@@ -471,7 +519,10 @@ void register_carbon_classes() {
                          to_imp(&button_cell_set_title));
     finn_objc_registerClassPair(button_cell);
 
-    ObjcClass* event = finn_objc_allocateClassPair(nsobj, "NSEvent", 0);
+    ObjcClass* event = finn_objc_allocateClassPair(nsobj, "NSEvent", sizeof(MouseEvent));
+    finn_class_addMethod(event, finn_sel_registerName("locationInWindow"), to_imp(&event_location));
+    finn_class_addMethod(event, finn_sel_registerName("clickCount"), to_imp(&event_clicks));
+    finn_class_addMethod(event, finn_sel_registerName("type"), to_imp(&event_type));
     finn_class_addMethod(event, finn_sel_registerName("keyCode"), to_imp(&event_key_code));
     finn_class_addMethod(event, finn_sel_registerName("modifierFlags"),
                          to_imp(&event_modifier_flags));
@@ -496,6 +547,7 @@ void register_carbon_classes() {
     ObjcClass* udc = finn_objc_allocateClassPair(nsobj, "NSUserDefaultsController", 0);
     finn_class_addClassMethod(udc, finn_sel_registerName("sharedUserDefaultsController"),
                               to_imp(&user_defaults_controller_shared));
+    finn_class_addMethod(udc, finn_sel_registerName("values"), to_imp(&user_defaults_controller_values));
     finn_objc_registerClassPair(udc);
 }
 
@@ -508,9 +560,9 @@ void register_late_classes() {
     ObjcClass* nsobj = finn_objc_getClass("NSObject");
     if (!nsobj) return;
     static const char* kNames[] = {
-        "NSBox", "NSViewController", "NSWindowController", "NSAssertionHandler",
+        "NSViewController", "NSWindowController", "NSAssertionHandler",
         "NSByteCountFormatter", "NSFileHandle", "NSLayoutConstraint",
-        "NSMutableURLRequest", "NSPipe", "NSTask", "NSThread", "NSURLSession",
+        "NSMutableURLRequest", "NSPipe", "NSTask", "NSURLSession",
         "NSURLSessionConfiguration", "NSValue", "NSXMLDocument", "NSXMLElement",
         "NSException", "NSInputStream", "NSInvocation", "NSLocale", "NSSet",
         "WKUserContentController", "WKUserScript", "WKWebView",
@@ -519,15 +571,15 @@ void register_late_classes() {
         "NSDateComponentsFormatter", "NSDateIntervalFormatter", "NSIndexSet",
         "NSMutableIndexSet", "NSNumberFormatter", "NSRegularExpression",
         "NSURLComponents", "NSAnimationContext", "NSAppearance", "NSBezierPath",
-        "NSCursor", "NSDatePicker", "NSGradient", "NSGraphicsContext", "NSGridView",
+        "NSCursor", "NSGradient", "NSGraphicsContext", "NSGridView",
         "NSImageSymbolConfiguration", "NSImageView", "NSMutableParagraphStyle",
         "NSPanel", "NSPasteboardItem", "NSPopUpButton", "NSScreen", "NSScroller",
-        "NSSegmentedControl", "NSSound", "NSStackView", "NSStatusBar",
-        "NSStatusBarButton", "NSTableColumn", "NSTableView", "NSToolbar",
-        "NSToolbarItem", "NSMutableOrderedSet", "NSMutableSet", "NSTimeZone",
+        "NSSound", "NSStackView", "NSStatusBar",
+        "NSStatusBarButton", "NSTableColumn", "NSTableView",
+        "NSMutableOrderedSet", "NSMutableSet", "NSTimeZone",
         "EKAlarm", "EKEvent", "EKEventStore", "EKRecurrenceEnd", "EKRecurrenceRule",
         "EKReminder", "CAShapeLayer", "CATransaction", "SBApplication", "UTType",
-        "NSPopover", "NSTextFieldCell", "NSTableRowView",
+        "NSTextFieldCell", "NSTableRowView",
     };
     for (const char* name : kNames) {
         // True AppKit superclasses where the bridge has the superclass:
@@ -539,10 +591,7 @@ void register_late_classes() {
             {"NSStatusBarButton", "NSButton"},
             {"NSTableView", "NSControl"},
             {"NSScroller", "NSControl"},
-            {"NSSegmentedControl", "NSControl"},
-            {"NSDatePicker", "NSControl"},
             {"NSImageView", "NSControl"},
-            {"NSBox", "NSView"},
             {"NSGridView", "NSView"},
             {"NSStackView", "NSView"},
             {"WKWebView", "NSView"},
@@ -575,7 +624,32 @@ struct ConstantSpec {
     const char* value;
 };
 
+ObjcId preferred_type_for_tag(ObjcId tag_class, ObjcId tag, ObjcId parent) {
+    if (nsstring_to_utf8(tag_class) != "public.filename-extension") return nullptr;
+    auto ext = nsstring_to_utf8(tag);
+    std::transform(ext.begin(), ext.end(), ext.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    static const std::unordered_map<std::string, std::string> types{
+        {"ics", "com.apple.ical.ics"}, {"pdf", "com.adobe.pdf"}, {"txt", "public.plain-text"},
+        {"png", "public.png"}, {"jpg", "public.jpeg"}, {"jpeg", "public.jpeg"},
+        {"gif", "com.compuserve.gif"}, {"rtf", "public.rtf"}, {"html", "public.html"},
+        {"json", "public.json"}, {"zip", "public.zip-archive"}, {"heic", "public.heic"},
+        {"csv", "public.comma-separated-values-text"}, {"xml", "public.xml"}};
+    const auto found = types.find(ext);
+    if (found == types.end()) return nullptr;
+    if (parent) {
+        auto type = nsstring_to_utf8(parent);
+        if (type != "public.data" && type != "public.item" && type != found->second) return nullptr;
+    }
+    return nsstring_from_utf8(found->second);
+}
+
 void register_named_constants(std::unordered_map<std::string, void*>* table) {
+    static ObjcId filename_extension = nsstring_from_utf8("public.filename-extension");
+    static ObjcId data_type = nsstring_from_utf8("public.data");
+    (*table)["_kUTTagClassFilenameExtension"] = &filename_extension;
+    (*table)["_kUTTypeData"] = &data_type;
+    (*table)["_UTTypeCreatePreferredIdentifierForTag"] = to_ptr(&preferred_type_for_tag);
     static const ConstantSpec kConstants[] = {
         {"_NSApplicationWillTerminateNotification", "NSApplicationWillTerminateNotification"},
         {"_NSWorkspaceWillSleepNotification", "NSWorkspaceWillSleepNotification"},
@@ -691,13 +765,6 @@ signed char shim_cf_boolean_get_value(const void*) { return 0; }
 // CommonCrypto SHA-1 (FIPS 180-4), implemented locally so it works on every
 // host without a crypto library dependency.
 // ---------------------------------------------------------------------------
-struct Sha1Context {
-    std::uint32_t h[5] = {0x67452301u, 0xefcdab89u, 0x98badcfeu, 0x10325476u, 0xc3d2e1f0u};
-    std::uint8_t block[64] = {};
-    std::size_t used = 0;
-    std::uint64_t bits = 0;
-};
-
 void sha1_compress(Sha1Context* c, const std::uint8_t* p) {
     std::uint32_t w[80] = {};
     for (int i = 0; i < 16; ++i) {
@@ -731,12 +798,14 @@ int shim_CC_SHA1_Init(Sha1Context* c) {
     *c = Sha1Context{};
     return 1;
 }
-int shim_CC_SHA1_Update(Sha1Context* c, const void* data, std::size_t len) {
-    if (!c || !data) return 0;
+int shim_CC_SHA1_Update(Sha1Context* c, const void* data, std::uint32_t len) {
+    if (!c || (!data && len) || c->used >= sizeof(c->block)) return 0;
     const auto* p = static_cast<const std::uint8_t*>(data);
-    c->bits += static_cast<std::uint64_t>(len) * 8;
+    const auto bits = (std::uint64_t(c->high) << 32 | c->low) + std::uint64_t(len) * 8;
+    c->low = std::uint32_t(bits);
+    c->high = std::uint32_t(bits >> 32);
     while (len) {
-        const std::size_t n = std::min(len, sizeof(c->block) - c->used);
+        const auto n = std::min(len, std::uint32_t(sizeof(c->block)) - c->used);
         std::memcpy(c->block + c->used, p, n);
         c->used += n; p += n; len -= n;
         if (c->used == sizeof(c->block)) {
@@ -746,8 +815,9 @@ int shim_CC_SHA1_Update(Sha1Context* c, const void* data, std::size_t len) {
     }
     return 1;
 }
-unsigned char* shim_CC_SHA1_Final(Sha1Context* c, unsigned char* out) {
-    if (!c || !out) return nullptr;
+int shim_CC_SHA1_Final(unsigned char* out, Sha1Context* c) {
+    if (!c || !out || c->used >= sizeof(c->block)) return 0;
+    const auto bits = std::uint64_t(c->high) << 32 | c->low;
     c->block[c->used++] = 0x80;
     if (c->used > 56) {
         std::memset(c->block + c->used, 0, sizeof(c->block) - c->used);
@@ -756,7 +826,7 @@ unsigned char* shim_CC_SHA1_Final(Sha1Context* c, unsigned char* out) {
     }
     std::memset(c->block + c->used, 0, 56 - c->used);
     for (int i = 0; i < 8; ++i) {
-        c->block[56 + i] = static_cast<unsigned char>(c->bits >> (56 - i * 8));
+        c->block[56 + i] = static_cast<unsigned char>(bits >> (56 - i * 8));
     }
     sha1_compress(c, c->block);
     for (int i = 0; i < 5; ++i) {
@@ -765,7 +835,12 @@ unsigned char* shim_CC_SHA1_Final(Sha1Context* c, unsigned char* out) {
         out[i * 4 + 2] = static_cast<unsigned char>(c->h[i] >> 8);
         out[i * 4 + 3] = static_cast<unsigned char>(c->h[i]);
     }
-    return out;
+    return 1;
+}
+
+unsigned char* shim_CC_SHA1(const void* data, std::uint32_t len, unsigned char* out) {
+    Sha1Context ctx;
+    return shim_CC_SHA1_Update(&ctx, data, len) && shim_CC_SHA1_Final(out, &ctx) ? out : nullptr;
 }
 
 // User defaults backed by the real Foundation store.
@@ -867,10 +942,6 @@ void shim_warn(const char* fmt, ...) {
     std::fputc('\n', stderr);
     va_end(args);
 }
-void* shim_fts_open() { return nullptr; }
-void* shim_fts_read() { return nullptr; }
-int shim_fts_close() { return 0; }
-int shim_statfs() { return -1; }
 
 // dispatch_after: a real delayed invocation.  A dispatch block's invoke
 // function lives at offset 16 of the block object; we wait for the requested
@@ -902,10 +973,10 @@ void shim_dispatch_after(void*, void*, void* block) {
     ::pthread_detach(tid);
 }
 
-// AppKit drawing helpers have no renderer behind this bridge; they accept the
-// geometry and do not fabricate drawn output.
-void shim_NSRectFill(CGFloatRect) {}
-void shim_NSRectFillUsingOperation(CGFloatRect, unsigned) {}
+void shim_NSRectFillUsingOperation(CGFloatRect r, unsigned operation) {
+    darwin_fill_rect(r.origin.x, r.origin.y, r.size.width, r.size.height, operation);
+}
+void shim_NSRectFill(CGFloatRect r) { shim_NSRectFillUsingOperation(r, 1); }
 void shim_CGContextSetShouldSmoothFonts(void*, signed char) {}
 
 // CoreAudio and LaunchServices services are not bridged; report unavailable.
@@ -934,10 +1005,6 @@ void register_carbon_symbols(std::unordered_map<std::string, void*>* table) {
     (*table)["_CFBooleanGetValue"] = to_ptr(&shim_cf_boolean_get_value);
     (*table)["_warn"] = to_ptr(&shim_warn);
     (*table)["_warnx"] = to_ptr(&shim_warn);
-    (*table)["_fts_open"] = to_ptr(&shim_fts_open);
-    (*table)["_fts_read"] = to_ptr(&shim_fts_read);
-    (*table)["_fts_close"] = to_ptr(&shim_fts_close);
-    (*table)["_statfs"] = to_ptr(&shim_statfs);
     (*table)["_dispatch_after"] = to_ptr(&shim_dispatch_after);
     (*table)["_NSRectFill"] = to_ptr(&shim_NSRectFill);
     (*table)["_NSRectFillUsingOperation"] = to_ptr(&shim_NSRectFillUsingOperation);
@@ -955,6 +1022,7 @@ void register_carbon_symbols(std::unordered_map<std::string, void*>* table) {
     (*table)["_CC_SHA1_Init"] = to_ptr(&shim_CC_SHA1_Init);
     (*table)["_CC_SHA1_Update"] = to_ptr(&shim_CC_SHA1_Update);
     (*table)["_CC_SHA1_Final"] = to_ptr(&shim_CC_SHA1_Final);
+    (*table)["_CC_SHA1"] = to_ptr(&shim_CC_SHA1);
     (*table)["_CFPreferencesCopyAppValue"] = to_ptr(&shim_CFPreferencesCopyAppValue);
     (*table)["_CFPreferencesSetValue"] = to_ptr(&shim_CFPreferencesSetValue);
     (*table)["_CFPreferencesSynchronize"] = to_ptr(&shim_CFPreferencesSynchronize);

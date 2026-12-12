@@ -81,7 +81,7 @@ InstallResult install_pkg_native(const std::string& pkg_path,
                                  const std::string& apps_dir = {},
                                  const std::string& icons_dir = {});
 
-// Inspects and installs .app bundles from a .dmg (native UDIF + 7z/darling-dmg extractor).
+// Inspects and installs .app bundles from a .dmg (native UDIF + 7z or 7zz).
 InstallResult install_dmg_package(const std::string& dmg_path,
                                   const std::string& apps_dir = {},
                                   const std::string& icons_dir = {});

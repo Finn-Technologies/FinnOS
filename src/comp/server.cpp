@@ -22,6 +22,7 @@
 #endif
 #include "comp/core/backdrop_crop.hpp"
 #include "comp/core/screen_zoom.hpp"
+#include "comp/core/surface_geometry.hpp"
 #include "comp/cursor_item.hpp"
 #include "comp/rounded_clip_item.hpp"
 #include "system/sys_files.hpp"
@@ -119,6 +120,31 @@ qint64 lockOwnerPid(const QString& marker) {
 std::uint64_t monotonic_now_ms() {
     return static_cast<std::uint64_t>(QDateTime::currentMSecsSinceEpoch());
 }
+
+#ifdef FINN_HAVE_QT_WAYLAND_COMPOSITOR
+struct SurfaceViewport {
+    SurfaceAxis x, y;
+    explicit SurfaceViewport(const QWaylandSurface* surface)
+        : x{surface->bufferSize().width(), surface->sourceGeometry().width(),
+            surface->destinationSize().width(), std::max(1, surface->bufferScale())},
+          y{surface->bufferSize().height(), surface->sourceGeometry().height(),
+            surface->destinationSize().height(), std::max(1, surface->bufferScale())} {}
+
+    QSize size() const { return {x.extent(), y.extent()}; }
+    bool cropped() const {
+        return x.visible_pixels() < x.buffer || y.visible_pixels() < y.buffer;
+    }
+};
+
+QPointF surface_point(QWaylandXdgSurface* xdg, const RectI& g, int inset, const QPointF& point) {
+    QRect rect = xdg->windowGeometry();
+    if (rect.width() <= 16 || rect.height() <= 16)
+        rect = QRect(QPoint(), xdg->surface()->destinationSize());
+    return {surface_coordinate(point.x() - g.x, g.width, rect.x(), rect.width()),
+            surface_coordinate(std::max(0.0, point.y() - g.y - inset),
+                               g.height - inset, rect.y(), rect.height())};
+}
+#endif
 
 #ifdef FINN_HAVE_WAYLAND_SERVER
 // While libwayland destroys a client, its resource table still lists the
@@ -224,11 +250,10 @@ QVariant CompositorWindowListModel::data(const QModelIndex& index, int role) con
         case FullscreenRole:      return w.fullscreen;
         case MinimizedRole:       return w.minimized;
         case ServerDecoratedRole: return w.server_decorated;
-        case CsdNegotiatedRole:   return w.csd_negotiated;
-        case TopCropPxRole:       return w.top_crop_px;
         case ZIndexRole:          return w.z_index(index.row() + (w.focused ? 500 : 0));
         case DesktopIndexRole:    return w.desktop_index;
-        case SurfaceObjectRole:   return QVariant::fromValue(surface_objects_.value(w.id, nullptr));
+        case SurfaceObjectRole:   return QVariant::fromValue(surface_objects_.value(w.id).data());
+        case WindowGeometryRole:  return window_geometries_.value(w.id);
         case WantsBackdropBlurRole:   return w.backdrop.wants_blur;
         case BackdropInsetLeftRole:   return w.backdrop.inset_left;
         case BackdropInsetRightRole:  return w.backdrop.inset_right;
@@ -254,11 +279,10 @@ QHash<int, QByteArray> CompositorWindowListModel::roleNames() const {
         {FullscreenRole, "fullscreen"},
         {MinimizedRole, "minimized"},
         {ServerDecoratedRole, "serverDecorated"},
-        {CsdNegotiatedRole, "csdNegotiated"},
-        {TopCropPxRole, "topCropPx"},
         {ZIndexRole, "zIndex"},
         {DesktopIndexRole, "desktopIndex"},
         {SurfaceObjectRole, "surfaceObject"},
+        {WindowGeometryRole, "xdgWindowGeometry"},
         {WantsBackdropBlurRole, "wantsBackdropBlur"},
         {BackdropInsetLeftRole, "backdropInsetLeft"},
         {BackdropInsetRightRole, "backdropInsetRight"},
@@ -268,12 +292,25 @@ QHash<int, QByteArray> CompositorWindowListModel::roleNames() const {
     };
 }
 
-void CompositorWindowListModel::bindSurfaceObject(std::uint64_t id, QObject* surfaceObj) {
-    surface_objects_.insert(id, surfaceObj);
+void CompositorWindowListModel::bindSurfaceObject(std::uint64_t id, QObject* surface,
+                                                   const QRect& geometry) {
+    surface_objects_.insert(id, surface);
+    window_geometries_.insert(id, geometry);
+}
+
+void CompositorWindowListModel::setWindowGeometry(std::uint64_t id, const QRect& geometry) {
+    if (!surface_objects_.contains(id) || window_geometries_.value(id) == geometry) return;
+    window_geometries_[id] = geometry;
+    for (int row = 0; row < rowCount(); ++row) {
+        if (workspace_->windows()[static_cast<std::size_t>(row)].id != id) continue;
+        emit dataChanged(index(row), index(row), {WindowGeometryRole});
+        break;
+    }
 }
 
 void CompositorWindowListModel::unbindSurfaceObject(std::uint64_t id) {
     surface_objects_.remove(id);
+    window_geometries_.remove(id);
 }
 
 void CompositorWindowListModel::beginAddWindow() {
@@ -301,16 +338,12 @@ void CompositorWindowListModel::syncAll() {
 void CompositorWindowListModel::syncWindowRoles() {
     const int n = rowCount();
     if (n <= 0) return;
-    // SurfaceObjectRole belongs here: a delegate created for a row whose
-    // surface binds a moment later (toplevelCreated inserts the window,
-    // then binds the xdg surface) must be told, or its WaylandQuickItem
-    // keeps a null surface forever and the window renders as an empty
-    // frame. Omitting it left every first window blank on a fresh boot.
+    // The surface is bound before endInsertRows. Geometry changes have
+    // their own notification and never require a second shell object lookup.
     emit dataChanged(index(0), index(n - 1),
                      {TitleRole, XRole, YRole, WidthRole, HeightRole, OpacityRole, ScaleRole,
                       FocusedRole, MaximizedRole, FullscreenRole, MinimizedRole,
-                      ServerDecoratedRole, CsdNegotiatedRole, ZIndexRole, DesktopIndexRole,
-                      SurfaceObjectRole,
+                      ServerDecoratedRole, ZIndexRole, DesktopIndexRole,
                       WantsBackdropBlurRole, BackdropInsetLeftRole, BackdropInsetRightRole,
                       BackdropInsetTopRole, BackdropInsetBottomRole, BackdropRadiusRole});
 }
@@ -521,12 +554,8 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
         xdg_decoration_ = new QWaylandXdgDecorationManagerV1();
         xdg_decoration_->setExtensionContainer(wayland_compositor_);
         xdg_decoration_->setParent(wayland_compositor_);
-        // Prefer client-side decorations: third-party apps keep their own
-        // native frames (with their own [minimize][maximize][close] buttons).
-        // Clients that explicitly request server-side decoration still get
-        // the FinnOS titlebar via should_use_ssd() below, and Win32 clients
-        // still get the cropped SSD wrap. Frameless FinnSDK apps do not
-        // negotiate xdg_decoration at all.
+        // A client may paint a caption, custom controls or no frame at all.
+        // Only xdg-decoration can hand ownership to the compositor.
         xdg_decoration_->setPreferredMode(QWaylandXdgToplevel::ClientSideDecoration);
         // Deliberately do not advertise zwp_text_input_manager_v3: FinnOS
         // has no input-method server, and with the manager present Qt
@@ -543,28 +572,13 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
             viewporter_ = new QWaylandViewporter(wayland_compositor_);
         }
 
-        auto is_win32_client = [](const QWaylandXdgToplevel* top) -> bool {
-            return top && !top->fullscreen() &&
-                   top->appId().endsWith(QStringLiteral(".exe"), Qt::CaseInsensitive);
-        };
-        auto should_use_ssd = [is_win32_client](const QWaylandXdgToplevel* top) -> bool {
-            if (!top || top->fullscreen()) return false;
-            if (top->decorationMode() == QWaylandXdgToplevel::ServerSideDecoration) {
-                return true;
-            }
-            // Win32 clients running via Wine/Proton draw legacy Win32 captions
-            // inside their Wayland surface; wrap them in FinnOS's native SSD
-            // top bar and rounded frame and crop the legacy caption behind it.
-            return is_win32_client(top);
-        };
-
         connect(xdg_shell_, &QWaylandXdgShell::toplevelCreated, this,
-                [this, should_use_ssd, is_win32_client](QWaylandXdgToplevel* toplevel, QWaylandXdgSurface* xdg_surface) {
+                [this](QWaylandXdgToplevel* toplevel, QWaylandXdgSurface* xdg_surface) {
                     const QString title = toplevel->title().isEmpty()
                                               ? QStringLiteral("Application")
                                               : toplevel->title();
-                    const bool ssd = should_use_ssd(toplevel);
-                    const int top_crop = is_win32_client(toplevel) ? 36 : 0;
+                    const bool ssd = toplevel->decorationMode() ==
+                                     QWaylandXdgToplevel::ServerSideDecoration;
                     const auto out_rect = workspace_.outputs().empty()
                                               ? RectI{0, 0, 1280, 832}
                                               : workspace_.outputs().front().geometry;
@@ -574,19 +588,15 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                     window_model_->beginAddWindow();
                     const std::uint64_t wid =
                         workspace_.add_window(title.toStdString(), init_w, init_h, ssd, false);
-                    if (auto* w = workspace_.find_window(wid)) {
-                        w->top_crop_px = top_crop;
-                        // No forced FinnOS titlebar: clients that never
-                        // negotiate xdg-decoration (Firefox/GDK, FinnUI)
-                        // keep their own native frames and buttons. Only
-                        // explicit ServerSideDecoration requests and Win32
-                        // clients (should_use_ssd) get compositor chrome.
-                    }
                     if (start_fullscreen) {
                         workspace_.set_fullscreen(wid, true, false);
                     }
                     toplevel_map_.insert(wid, toplevel);
-                    window_model_->bindSurfaceObject(wid, xdg_surface);
+                    window_model_->bindSurfaceObject(wid, xdg_surface->surface(), xdg_surface->windowGeometry());
+                    connect(xdg_surface, &QWaylandXdgSurface::windowGeometryChanged, this,
+                            [this, wid, xdg_surface]() {
+                                window_model_->setWindowGeometry(wid, xdg_surface->windowGeometry());
+                            });
                     window_model_->endAddWindow();
                     window_model_->syncWindowRoles();
 
@@ -610,36 +620,16 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                     emit stateChanged();
 
                     connect(toplevel, &QWaylandXdgToplevel::decorationModeChanged, this,
-                            [this, wid, toplevel, should_use_ssd, is_win32_client]() {
-                                const bool ssd = should_use_ssd(toplevel);
-                                const int crop = is_win32_client(toplevel) ? 36 : 0;
-                                // A client that negotiates CSD via
-                                // xdg-decoration (Chromium/Electron/GTK4)
-                                // keeps its native frame and buttons; no
-                                // FinnOS chrome is floated over it.
-                                const bool csd =
-                                    toplevel->decorationMode() ==
-                                    QWaylandXdgToplevel::ClientSideDecoration;
-                                if (auto* w = workspace_.find_window(wid); w) {
-                                    bool changed = false;
-                                    if (w->server_decorated != ssd || w->top_crop_px != crop) {
-                                        w->server_decorated = ssd;
-                                        w->top_crop_px = crop;
-                                        changed = true;
-                                    }
-                                    // Recorded for window-state consumers;
-                                    // the scene no longer floats a FinnOS
-                                    // pill over CSD windows — native frames
-                                    // carry their own working buttons.
-                                    if (csd && !w->csd_negotiated) {
-                                        w->csd_negotiated = true;
-                                        changed = true;
-                                    }
-                                    if (changed) {
-                                        window_model_->syncWindowRoles();
-                                        scheduleBackdropRefresh(wid);
-                                    }
-                                }
+                            [this, wid, toplevel]() {
+                                auto* w = workspace_.find_window(wid);
+                                const bool server = toplevel->decorationMode() ==
+                                                    QWaylandXdgToplevel::ServerSideDecoration;
+                                if (!w || w->server_decorated == server) return;
+                                w->server_decorated = server;
+                                window_model_->syncWindowRoles();
+                                if (w->initial_size_committed && !w->fullscreen)
+                                    sendToplevelConfigure(wid);
+                                scheduleBackdropRefresh(wid);
                             });
 
                     if (auto* surf = xdg_surface->surface()) {
@@ -667,71 +657,31 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                         auto sync_surface_size = [this, wid,
                                                   topPtr = QPointer<QWaylandXdgToplevel>(toplevel),
                                                   surfPtr = QPointer<QWaylandSurface>(surf)]() {
-                                    QWaylandXdgToplevel* toplevel = topPtr.data();
-                                    QWaylandSurface* surf = surfPtr.data();
-                                    if (!toplevel || !surf) return;
-                                    const QSize logical_sz = surf->destinationSize();
-                                    const QSize buf_sz = surf->bufferSize();
-                                    if (logical_sz.width() <= 0 || logical_sz.height() <= 0) return;
-                                    // Clients committing HiDPI buffers (via wl_surface.set_buffer_scale
-                                    // or wp_viewporter destinationSize < bufferSize) against our scale=1
-                                    // output should occupy their full physical buffer dimensions.
-                                    const int bscale = std::max(1, surf->bufferScale());
-                                    const QSize sz(
-                                        std::max(logical_sz.width() * bscale, buf_sz.width()),
-                                        std::max(logical_sz.height() * bscale, buf_sz.height()));
-                                    if (toplevel->fullscreen()) {
-                                        if (const auto* w = workspace_.find_window(wid); !w || !w->fullscreen) {
-                                            workspace_.set_fullscreen(wid, true, false);
-                                            window_model_->syncWindowRoles();
-                                            scheduleBackdropRefresh(wid);
-                                        }
-                                        return;
-                                    }
-                                    if (auto* w = workspace_.find_window(wid)) {
-                                        if (w->fullscreen) {
-                                            // Keep fullscreen shell overlay fullscreen
-                                            return;
-                                        }
-                                        const int ssd_extra_h = (w->server_decorated && !w->fullscreen)
-                                            ? std::max(0, static_cast<int>(std::lround(36.0 * ui_scale_)) - w->top_crop_px)
-                                            : 0;
-                                        const int total_h = sz.height() + ssd_extra_h;
-                                        if (!w->initial_size_committed) {
-                                            w->initial_size_committed = true;
-                                            if (!w->maximized &&
-                                                (w->target_geometry.width != sz.width() ||
-                                                 w->target_geometry.height != total_h)) {
-                                                const auto ua = workspace_.primary_output().usable_area;
-                                                const int fit_w = std::min(sz.width(), ua.width);
-                                                const int fit_h = std::min(total_h, ua.height);
-                                                const int cx = ua.x + std::max(0, (ua.width - fit_w) / 2);
-                                                const int cy = ua.y + std::max(0, (ua.height - fit_h) / 2);
-                                                workspace_.move_window(wid, cx, cy, false);
-                                                workspace_.resize_window(wid, fit_w, fit_h, false);
-                                                window_model_->syncWindowRoles();
-                                                writeWindowStateFile();
-                                                scheduleBackdropRefresh(wid);
-                                            }
-                                            return;
-                                        }
-                                        // After initial map, never re-center or clobber in-flight
-                                        // spring/interactive geometry transitions.
-                                        if (!w->maximized && grab_.window_id != wid &&
-                                            w->spring_w.settled() && w->spring_h.settled() &&
-                                            (w->target_geometry.width != sz.width() ||
-                                             w->target_geometry.height != total_h)) {
-                                            const auto ua = workspace_.primary_output().usable_area;
-                                            workspace_.resize_window(
-                                                wid, std::min(sz.width(), ua.width),
-                                                std::min(total_h, ua.height), false);
-                                            window_model_->syncWindowRoles();
-                                            writeWindowStateFile();
-                                            scheduleBackdropRefresh(wid);
-                                        }
-                                    }
-                                };
+                            QWaylandXdgToplevel* toplevel = topPtr.data();
+                            QWaylandSurface* surf = surfPtr.data();
+                            if (!toplevel || !surf) return;
+                            if (surf->destinationSize().isEmpty()) return;
+                            const QSize sz = SurfaceViewport(surf).size();
+                            if (toplevel->fullscreen()) {
+                                if (const auto* w = workspace_.find_window(wid); !w || !w->fullscreen) {
+                                    workspace_.set_fullscreen(wid, true, false);
+                                    window_model_->syncWindowRoles();
+                                    scheduleBackdropRefresh(wid);
+                                }
+                                return;
+                            }
+                            const auto* w = workspace_.find_window(wid);
+                            if (!w || grab_.window_id == wid) return;
+                            if (w->initial_size_committed &&
+                                (!w->spring_w.settled() || !w->spring_h.settled())) return;
+                            if (workspace_.commit_surface_size(wid, sz.width(), sz.height())) {
+                                window_model_->syncWindowRoles();
+                                writeWindowStateFile();
+                                scheduleBackdropRefresh(wid);
+                            }
+                        };
                         connect(surf, &QWaylandSurface::destinationSizeChanged, this, sync_surface_size);
+                        connect(surf, &QWaylandSurface::sourceGeometryChanged, this, sync_surface_size);
                         connect(surf, &QWaylandSurface::bufferSizeChanged, this, sync_surface_size);
                         connect(surf, &QWaylandSurface::bufferScaleChanged, this, sync_surface_size);
                     }
@@ -744,23 +694,7 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                         }
                     });
                     connect(toplevel, &QWaylandXdgToplevel::appIdChanged, this,
-                            [this, wid, toplevel, should_use_ssd, is_win32_client]() {
-                                const bool ssd = should_use_ssd(toplevel);
-                                const int crop = is_win32_client(toplevel) ? 36 : 0;
-                                if (auto* w = workspace_.find_window(wid); w) {
-                                    bool changed = false;
-                                    if (w->server_decorated != ssd || w->top_crop_px != crop) {
-                                        w->server_decorated = ssd;
-                                        w->top_crop_px = crop;
-                                        changed = true;
-                                    }
-                                    if (changed) {
-                                        window_model_->syncWindowRoles();
-                                        scheduleBackdropRefresh(wid);
-                                    }
-                                }
-                                writeWindowStateFile();
-                            });
+                            &CompositorServer::writeWindowStateFile);
                     if (const QSize ms = toplevel->minSize(); ms.width() > 0 || ms.height() > 0) {
                         workspace_.set_window_min_size(wid, ms.width(), ms.height());
                     }
@@ -820,12 +754,20 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                         writeWindowStateFile();
                         scheduleBackdropRefresh(wid);
                     });
+                    connect(toplevel, &QWaylandXdgToplevel::resizingChanged, this, [this, wid, toplevel]() {
+                        const auto* w = workspace_.find_window(wid);
+                        // Finish the snap only after the client acknowledges
+                        // its resize. Sending both together lets it skip the size.
+                        if (w && w->snap != SnapEdge::None && toplevel->resizing())
+                            sendToplevelConfigure(wid);
+                    });
                     connect(toplevel, &QWaylandXdgToplevel::setMinimized, this, [this, wid]() {
                         minimizeWindow(wid);
                     });
                     connect(toplevel, &QWaylandXdgToplevel::startMove, this,
                             [this, wid](QWaylandSeat*) {
                                 startWindowMove(wid);
+                                if (grab_.window_id == wid) grab_.client_requested = true;
                             });
                     connect(toplevel, &QWaylandXdgToplevel::startResize, this,
                             [this, wid](QWaylandSeat*, Qt::Edges edges) {
@@ -835,118 +777,73 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                                 if (edges & Qt::TopEdge) mask |= ResizeEdgeTop;
                                 if (edges & Qt::BottomEdge) mask |= ResizeEdgeBottom;
                                 startWindowResize(wid, mask);
+                                if (grab_.window_id == wid) grab_.client_requested = true;
                             });
-                    connect(toplevel, &QObject::destroyed, this, [this, wid]() {
-                        if (grab_.window_id == wid) {
-                            grab_ = {};
-                            clearSnapPreview();
-                        }
-                        toplevel_map_.remove(wid);
-                        surface_thumbs_.remove(wid);
-                        preview_thumb_saved_ms_.remove(wid);
-                        dirty_thumbs_.remove(wid);
-                        QFile::remove(QString::fromLatin1(finn::kCompositorStateDir) +
-                                      QStringLiteral("/thumbs/%1.png").arg(wid));
-                        window_model_->unbindSurfaceObject(wid);
-                        int row = -1;
-                        const auto& wins = workspace_.windows();
-                        for (int i = 0; i < static_cast<int>(wins.size()); ++i) {
-                            if (wins[static_cast<std::size_t>(i)].id == wid) {
-                                row = i;
-                                break;
-                            }
-                        }
-                        if (row >= 0) {
-                            window_model_->beginRemoveWindow(row);
-                            workspace_.remove_window(wid);
-                            window_model_->endRemoveWindow();
-                            window_model_->syncWindowRoles();
-                        } else {
-                            workspace_.remove_window(wid);
-                            window_model_->syncAll();
-                        }
-                        syncKeyboardFocus();
-                        writeWindowStateFile();
-                        scheduleBackdropRefresh();
-                        publishSnapAssist();
-                    });
+                    // A disconnect can destroy these resources in any order.
+                    const auto detach = [this, wid]() { detachToplevel(wid); };
+                    connect(toplevel, &QObject::destroyed, this, detach);
+                    connect(xdg_surface, &QObject::destroyed, this, detach);
+                    if (auto* surf = xdg_surface->surface())
+                        connect(surf, &QWaylandSurface::surfaceDestroyed, this, detach);
                     writeWindowStateFile();
                     scheduleBackdropRefresh(wid);
                 });
 
+        connect(window_model_, &QAbstractItemModel::dataChanged, this, [this] {
+            if (!popup_entries_.isEmpty()) rebuildActivePopups();
+        });
         connect(xdg_shell_, &QWaylandXdgShell::popupCreated, this,
                 [this](QWaylandXdgPopup* popup, QWaylandXdgSurface* xdg_surface) {
                     if (!popup || !xdg_surface) return;
-                    const auto out_rect = workspace_.outputs().empty()
-                                              ? RectI{0, 0, 1280, 832}
-                                              : workspace_.outputs().front().geometry;
-
-                    // Resolve parent screen origin (toplevel or nested popup).
-                    int parent_x = 0;
-                    int parent_y = 0;
-                    QWaylandXdgSurface* parent_xdg = popup->parentXdgSurface();
-                    bool found_parent = false;
+                    PopupEntry entry;
+                    entry.popup = popup;
+                    entry.xdg_surface = xdg_surface;
+                    entry.surface = xdg_surface->surface();
+                    auto* parent = popup->parentXdgSurface();
                     for (const auto& pe : popup_entries_) {
-                        if (pe.xdg_surface == parent_xdg) {
-                            parent_x = pe.screen_x;
-                            parent_y = pe.screen_y;
-                            found_parent = true;
+                        if (parent && pe.xdg_surface == parent) {
+                            entry.root = pe.root;
+                            entry.root_id = pe.root_id;
+                            entry.relative = pe.relative;
                             break;
                         }
                     }
-                    if (!found_parent && parent_xdg) {
-                        for (auto it = toplevel_map_.constBegin(); it != toplevel_map_.constEnd(); ++it) {
-                            if (it.value() && it.value()->xdgSurface() == parent_xdg) {
-                                if (const auto* w = workspace_.find_window(it.key())) {
-                                    parent_x = w->fullscreen ? 0 : w->target_geometry.x;
-                                    parent_y = w->fullscreen ? 0
-                                                             : (w->target_geometry.y +
-                                                                (w->server_decorated ? 36 : 0));
-                                    found_parent = true;
-                                }
+                    if (!entry.root && parent) {
+                        for (auto it = toplevel_map_.cbegin(); it != toplevel_map_.cend(); ++it) {
+                            if (it.value() && it.value()->xdgSurface() == parent) {
+                                entry.root_id = it.key();
+                                entry.root = parent;
                                 break;
                             }
                         }
                     }
-
+                    const QSize size = popup->positionerSize();
+                    const auto transform = popupTransform(entry);
+                    if (!entry.surface || size.isEmpty() || transform.scale_x <= 0 || transform.scale_y <= 0) {
+                        popup->sendPopupDone();
+                        return;
+                    }
+                    const auto out = workspace_.primary_output().geometry;
+                    const QPoint desired = popup->unconstrainedPosition();
                     const QRect anchor = popup->anchorRect();
-                    QSize psz = popup->positionerSize();
-                    if (!psz.isValid() || psz.width() <= 0 || psz.height() <= 0) {
-                        psz = QSize(220, 180);
-                    }
-                    int rel_x = anchor.x();
-                    int rel_y = anchor.y() + anchor.height();
-                    int sx = parent_x + rel_x;
-                    int sy = parent_y + rel_y;
-                    if (sx + psz.width() > out_rect.width) {
-                        sx = std::max(0, out_rect.width - psz.width());
-                    }
-                    if (sy + psz.height() > out_rect.height) {
-                        const int above = parent_y + anchor.y() - psz.height();
-                        sy = (above >= 0) ? above : std::max(0, out_rect.height - psz.height());
-                    }
-                    sx = std::max(0, sx);
-                    sy = std::max(0, sy);
-
-                    const QRect configured_rel(sx - parent_x, sy - parent_y, psz.width(), psz.height());
-                    popup->sendConfigure(configured_rel);
-
-                    PopupEntry entry;
-                    entry.popup = popup;
-                    entry.xdg_surface = xdg_surface;
-                    entry.screen_x = sx;
-                    entry.screen_y = sy;
-                    entry.width = psz.width();
-                    entry.height = psz.height();
+                    auto place = [&](Qt::Orientation axis, double start, double scale, int base, int len,
+                                     int pos, int extent, int edge, int distance) {
+                        return place_popup_axis(start, scale, base, len, pos, extent, edge, distance,
+                            popup->flipConstraints().testFlag(axis), popup->slideConstraints().testFlag(axis),
+                            popup->resizeConstraints().testFlag(axis));
+                    };
+                    const auto x = place(Qt::Horizontal, transform.x, transform.scale_x, out.x, out.width,
+                                         desired.x(), size.width(), anchor.x(), anchor.width());
+                    const auto y = place(Qt::Vertical, transform.y, transform.scale_y, out.y, out.height,
+                                         desired.y(), size.height(), anchor.y(), anchor.height());
+                    popup->sendConfigure(QRect(x.position, y.position, x.size, y.size));
+                    entry.relative += QPointF(x.position, y.position);
                     popup_entries_.append(entry);
                     rebuildActivePopups();
-
+                    connect(xdg_surface, &QWaylandXdgSurface::windowGeometryChanged, this,
+                            &CompositorServer::rebuildActivePopups);
                     connect(popup, &QObject::destroyed, this, [this, popup]() {
-                        for (int i = popup_entries_.size() - 1; i >= 0; --i) {
-                            if (popup_entries_[i].popup == popup) {
-                                popup_entries_.removeAt(i);
-                            }
-                        }
+                        popup_entries_.removeIf([popup](const PopupEntry& pe) { return pe.popup == popup; });
                         rebuildActivePopups();
                     });
                 });
@@ -1200,7 +1097,7 @@ void CompositorServer::setOutputSize(int width, int height) {
                 if (w->fullscreen) {
                     w->target_geometry = out.geometry;
                 } else if (w->maximized) {
-                    w->target_geometry = out.usable_area;
+                    w->target_geometry = ua;
                 } else {
                     // Normal windows keep their geometry across a mode
                     // switch unless it no longer fits: shrink and move
@@ -1238,7 +1135,7 @@ void CompositorServer::setOutputSize(int width, int height) {
                 sendToplevelConfigure(wid);
             }
             ensureFrameTimerRunning();
-            window_model_->syncAll();
+            window_model_->syncGeometryFrames();
             writeWindowStateFile();
         }
     }
@@ -1460,10 +1357,32 @@ void CompositorServer::pollWindowCommands() {
     if (parts.size() < 2) return;
     const QString verb = parts[0];
     bool ok = false;
-    const quint64 wid = parts[1].toULongLong(&ok);
-    if (!ok || wid == 0) return;
-
-    if (verb == QLatin1String("focus")) {
+    const quint64 argument = parts[1].toULongLong(&ok);
+    if (!ok || argument == 0) return;
+    const bool yielding = verb == QLatin1String("yield-focus");
+    const quint64 wid = yielding ? workspace_.focused_window_id() : argument;
+    if (yielding) {
+#ifdef FINN_HAVE_QT_WAYLAND_COMPOSITOR
+        // The argument identifies the dismissing overlay's process. A late
+        // request must leave a newly focused app or the lock screen alone.
+        const auto* overlay = workspace_.find_window(wid);
+        if (session_locked_ || !overlay || !overlay->fullscreen) return;
+        auto* top = toplevel_map_.value(wid, nullptr);
+        auto* xdg = top ? top->xdgSurface() : nullptr;
+        auto* surface = xdg ? xdg->surface() : nullptr;
+#ifdef FINN_HAVE_WAYLAND_SERVER
+        if (!live_client(surface)) return;
+#endif
+        if (!surface || !surface->client()) return;
+        const auto owner = surface->client()->processId();
+        if (owner <= 0 || static_cast<quint64>(owner) != argument) return;
+        workspace_.restore_focus(wid);
+        syncKeyboardFocus();
+#else
+        return;
+#endif
+    } else if (verb == QLatin1String("focus")) {
+        if (!workspace_.find_window(wid)) return;
         workspace_.cancel_snap_assist();
         workspace_.set_minimized(wid, false);
         workspace_.focus_window(wid);
@@ -1684,7 +1603,61 @@ void CompositorServer::focusWindow(quint64 id) {
     publishSnapAssist();
 }
 
+#ifdef FINN_HAVE_QT_WAYLAND_COMPOSITOR
+void CompositorServer::detachToplevel(std::uint64_t wid) {
+    if (!toplevel_map_.remove(wid)) return;
+    window_model_->unbindSurfaceObject(wid);
+    // wl_client_destroy tears down every resource synchronously. Moving
+    // focus inside a destructor can configure another dying toplevel.
+    // Refresh delegates and choose a new focus only after the batch.
+    if (detached_windows_.isEmpty())
+        QTimer::singleShot(0, this, &CompositorServer::removeDetachedWindows);
+    detached_windows_.insert(wid);
+}
+
+void CompositorServer::removeDetachedWindows() {
+    QSet<std::uint64_t> removed;
+    removed.swap(detached_windows_);
+    const bool lost_focus = removed.contains(workspace_.focused_window_id());
+    for (const auto wid : removed) {
+        if (grab_.window_id == wid) {
+            grab_ = {};
+            clearSnapPreview();
+        }
+        surface_thumbs_.remove(wid);
+        preview_thumb_saved_ms_.remove(wid);
+        dirty_thumbs_.remove(wid);
+        QFile::remove(QString::fromLatin1(finn::kCompositorStateDir) +
+                      QStringLiteral("/thumbs/%1.png").arg(wid));
+        const auto& wins = workspace_.windows();
+        const auto it = std::find_if(wins.begin(), wins.end(), [wid](const auto& w) { return w.id == wid; });
+        if (it == wins.end()) continue;
+        window_model_->beginRemoveWindow(static_cast<int>(it - wins.begin()));
+        workspace_.remove_window(wid);
+        window_model_->endRemoveWindow();
+    }
+    // A click on a status item can put a masked fullscreen overlay just
+    // behind the window it opened. Keep typing in the previous workspace
+    // window when the overlay passes the center of the desktop through.
+    const auto next = workspace_.focused_window_id();
+    const auto* w = workspace_.find_window(next);
+    if (lost_focus && !session_locked_ && w && w->fullscreen) {
+        const auto& out = workspace_.primary_output().geometry;
+        if (hitTestWindowAt(out.x + out.width / 2, out.y + out.height / 2) != next)
+            workspace_.restore_focus(next);
+    }
+    window_model_->syncWindowRoles();
+    syncKeyboardFocus();
+    writeWindowStateFile();
+    scheduleBackdropRefresh();
+    publishSnapAssist();
+}
+#endif
+
 void CompositorServer::syncKeyboardFocus() {
+#ifdef FINN_HAVE_QT_WAYLAND_COMPOSITOR
+    if (!detached_windows_.isEmpty()) return;
+#endif
     const std::uint64_t fid = workspace_.focused_window_id();
     if (last_keyboard_focus_wid_ != fid) {
         const std::uint64_t prev = last_keyboard_focus_wid_;
@@ -1757,40 +1730,10 @@ std::uint64_t CompositorServer::hitTestWindowAt(int x, int y) const {
         if (auto* top = toplevel_map_.value(w.id, nullptr)) {
             if (auto* xdg = top->xdgSurface()) {
                 if (auto* surf = xdg->surface()) {
-                    const int top_bar =
-                        (w.server_decorated && !w.fullscreen)
-                            ? std::max(0, static_cast<int>(std::lround(36.0 * ui_scale_)) -
-                                              w.top_crop_px)
-                            : 0;
-                    const double local_x = static_cast<double>(x - g.x);
-                    const double local_y = static_cast<double>(y - g.y - top_bar);
-                    if (local_y >= 0.0) {
-                        // inputRegionContains expects surface-local
-                        // (destination) coordinates; convert from output
-                        // pixels via the window geometry rect. Without
-                        // this, scaled clients (dest != output size) fail
-                        // the hit test over their right/bottom half.
-                        double dest_x = local_x;
-                        double dest_y = local_y;
-                        const QRect geo = xdg->windowGeometry();
-                        const QSize dest = surf->destinationSize();
-                        const QSize buf = surf->bufferSize();
-                        if (geo.width() > 0 && geo.height() > 0 && dest.width() > 0 &&
-                            dest.height() > 0 && buf.width() > 0 && buf.height() > 0) {
-                            const double gx = geo.x() * double(dest.width()) / buf.width();
-                            const double gy = geo.y() * double(dest.height()) / buf.height();
-                            const double gw = geo.width() * double(dest.width()) / buf.width();
-                            const double gh = geo.height() * double(dest.height()) / buf.height();
-                            const double cw = std::max(1, g.width);
-                            const double ch = std::max(1, g.height - top_bar);
-                            if (gw > 0.0 && gh > 0.0) {
-                                dest_x = gx + local_x * (gw / cw);
-                                dest_y = gy + local_y * (gh / ch);
-                            }
-                        }
-                        if (!surf->inputRegionContains(QPointF(dest_x, dest_y))) {
-                            continue;
-                        }
+                    const int top_bar = w.content_inset(ui_scale_);
+                    if (y >= g.y + top_bar &&
+                        !surf->inputRegionContains(surface_point(xdg, g, top_bar, QPointF(x, y)))) {
+                        continue;
                     }
                 }
             }
@@ -1806,19 +1749,40 @@ std::uint64_t CompositorServer::hitTestWindowAt(int x, int y) const {
 }
 
 #ifdef FINN_HAVE_QT_WAYLAND_COMPOSITOR
+// Match the parent WaylandQuickItem's transform, which can differ by
+// axis after rounding. A nested popup carries its cumulative local offset.
+CompositorServer::PopupTransform CompositorServer::popupTransform(const PopupEntry& pe) const {
+    const auto* w = workspace_.find_window(pe.root_id);
+    if (!w || !w->mapped || w->minimized || !pe.root || !pe.root->surface()) return {};
+    if (w->desktop_index >= 0 && w->desktop_index != workspace_.current_desktop()) return {};
+    const auto g = w->fullscreen ? workspace_.primary_output().geometry : w->target_geometry;
+    const int inset = w->content_inset(ui_scale_);
+    auto local = pe.root->windowGeometry().size();
+    if (local.width() <= 16 || local.height() <= 16) local = pe.root->surface()->destinationSize();
+    const double sx = local.width() > 16 ? double(g.width) / local.width() : 1.;
+    const double sy = local.height() > 16 ? double(g.height - inset) / local.height() : 1.;
+    return {g.x + pe.relative.x() * sx, g.y + inset + pe.relative.y() * sy, sx, sy};
+}
+
 void CompositorServer::rebuildActivePopups() {
     QVariantList list;
     list.reserve(popup_entries_.size());
     for (const auto& pe : popup_entries_) {
-        if (!pe.xdg_surface || !pe.xdg_surface->surface()) continue;
+        if (!pe.surface || !pe.xdg_surface) continue;
+        const auto t = popupTransform(pe);
+        if (t.scale_x <= 0 || t.scale_y <= 0) continue;
+        const QPoint offset = pe.xdg_surface->windowGeometry().topLeft();
         QVariantMap m;
-        m.insert(QStringLiteral("surface"), QVariant::fromValue(pe.xdg_surface->surface()));
-        m.insert(QStringLiteral("x"), pe.screen_x);
-        m.insert(QStringLiteral("y"), pe.screen_y);
-        m.insert(QStringLiteral("width"), pe.width);
-        m.insert(QStringLiteral("height"), pe.height);
+        m.insert(QStringLiteral("surface"), QVariant::fromValue(pe.surface.data()));
+        m.insert(QStringLiteral("x"), t.x - offset.x() * t.scale_x);
+        m.insert(QStringLiteral("y"), t.y - offset.y() * t.scale_y);
+        m.insert(QStringLiteral("scaleX"), t.scale_x);
+        m.insert(QStringLiteral("scaleY"), t.scale_y);
+        m.insert(QStringLiteral("z"), layer_z_base(SceneLayer::LayerOverlay) +
+                                      std::min<int>(list.size(), 999));
         list.append(m);
     }
+    if (list == active_popups_) return;
     active_popups_ = list;
     emit popupsChanged();
 }
@@ -1905,49 +1869,36 @@ void CompositorServer::sendToplevelConfigure(std::uint64_t wid, bool resizing) {
     auto* top = toplevel_map_.value(wid, nullptr);
     const auto* w = workspace_.find_window(wid);
     if (!top || !w) return;
+    auto* xdg = top->xdgSurface();
+    auto* surface = xdg ? xdg->surface() : nullptr;
+    if (!surface) return;
+    double preferred = 0;
+#ifdef FINN_HAVE_WAYLAND_SERVER
+    auto* resource = live_resource(surface);
+    if (!resource) return;
+#ifdef FINN_HAVE_FRACTIONAL_SCALE
+    if (fractional_scale_) preferred = fractional_scale_->preferredScaleFor(resource);
+#endif
+#endif
     QList<QWaylandXdgToplevel::State> st;
     if (w->focused) st.append(QWaylandXdgToplevel::ActivatedState);
     if (w->maximized) st.append(QWaylandXdgToplevel::MaximizedState);
     if (w->fullscreen) st.append(QWaylandXdgToplevel::FullscreenState);
-    if (resizing) st.append(QWaylandXdgToplevel::ResizingState);
-    const int ssd_h = std::max(0, static_cast<int>(std::lround(36.0 * ui_scale_)) - w->top_crop_px);
-    const int content_h = (w->server_decorated && !w->fullscreen)
-                              ? std::max(120, w->target_geometry.height - ssd_h)
-                              : w->target_geometry.height;
-    double sx = 1.0;
-    double sy = 1.0;
-    if (auto* xdg_surf = top->xdgSurface()) {
-        if (auto* surf = xdg_surf->surface()) {
-            const QSize dest = surf->destinationSize();
-            const QSize buf = surf->bufferSize();
-            const double bs = static_cast<double>(std::max(1, surf->bufferScale()));
-            // Viewporter clients (fractional QT_SCALE_FACTOR, GTK4) expect
-            // configure sizes in destination coordinates, so divide the
-            // target by buf/dest. Force-scaled Chromium/Electron clients
-            // (integer buf/dest ratio with bufferScale==1) instead treat
-            // configure sizes as DIP and divide again themselves, so
-            // sending target/ratio shrinks their window on every
-            // configure; send the target unchanged for those.
-            const auto axis_scale = [bs](double ratio) -> double {
-                if (bs > 1.0) return bs;
-                const double rounded = std::lround(ratio);
-                if (rounded >= 1.0 && std::abs(ratio - rounded) < 0.01) return 1.0;
-                return ratio;
-            };
-            if (dest.width() > 0 && dest.height() > 0 &&
-                buf.width() > dest.width() && buf.height() > dest.height()) {
-                sx = axis_scale(static_cast<double>(buf.width()) / dest.width());
-                sy = axis_scale(static_cast<double>(buf.height()) / dest.height());
-            } else {
-                sx = bs;
-                sy = bs;
-            }
-        }
-    }
+    const int inset = w->content_inset(ui_scale_);
+    const int content_h = inset ? std::max(120, w->target_geometry.height - inset)
+                                : w->target_geometry.height;
+    const SurfaceViewport viewport(surface);
+    const auto sx = viewport.x.configure_scale(viewport.cropped(), preferred);
+    const auto sy = viewport.y.configure_scale(viewport.cropped(), preferred);
     const QSize cfg_size = (!w->initial_size_committed && !w->maximized && !w->fullscreen)
                                ? QSize(0, 0)
                                : QSize(std::max(1, static_cast<int>(std::lround(w->target_geometry.width / sx))),
                                        std::max(1, static_cast<int>(std::lround(content_h / sy))));
+    // Qt advertises xdg-shell v1. With no tiled states, clients may
+    // ignore an ordinary size hint and keep drawing their old frame.
+    if (resizing || (w->snap != SnapEdge::None && !top->resizing() &&
+                     cfg_size != surface->destinationSize()))
+        st.append(QWaylandXdgToplevel::ResizingState);
     top->sendConfigure(cfg_size, st);
 #else
     Q_UNUSED(wid);
@@ -2514,14 +2465,9 @@ bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
                                     if (!seat->mouseFocus() || !seat->mouseFocus()->surface() ||
                                         seat->mouseFocus()->surface()->client() != surf->client()) {
                                         const auto* w = workspace_.find_window(hit_wid);
-                                        const int top_bar =
-                                            (w && w->server_decorated && !w->fullscreen)
-                                                ? std::max(0, static_cast<int>(std::lround(36.0 * ui_scale_)) -
-                                                                  w->top_crop_px)
-                                                : 0;
+                                        const int top_bar = w ? w->content_inset(ui_scale_) : 0;
                                         const QPointF local =
-                                            w ? QPointF(pos.x() - w->target_geometry.x,
-                                                        std::max(0.0, pos.y() - w->target_geometry.y - top_bar))
+                                            w ? surface_point(xdg, w->target_geometry, top_bar, pos)
                                               : QPointF(0, 0);
                                         seat->sendMouseMoveEvent(view, local, pos);
                                     }
@@ -2575,7 +2521,7 @@ bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
                         if (grab_.pending_unmaximize) {
                             if (std::hypot(dx, dy) >= 6.0) {
                                 if (const auto* w = workspace_.find_window(grab_.window_id)) {
-                                    const int rw = std::max(280, w->saved_geometry.width > 0 ? w->saved_geometry.width : 800);
+                                    const int rw = w->saved_geometry.width > 0 ? w->saved_geometry.width : 800;
                                     const int new_x = static_cast<int>(std::lround(pos.x() - rw * grab_.anchor_ratio_x));
                                     const int new_y = std::max(0, static_cast<int>(std::lround(pos.y() - grab_.anchor_offset_y)));
                                     workspace_.restore_for_drag(grab_.window_id, new_x, new_y);
@@ -2692,6 +2638,10 @@ bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
                 } else if (event->type() == QEvent::MouseButtonRelease) {
                     const GrabMode finished_mode = grab_.mode;
                     const std::uint64_t finished_wid = grab_.window_id;
+                    // A client-initiated grab began with a press delivered
+                    // by QWaylandQuickItem. It needs the matching release,
+                    // even when the compositor consumed every motion.
+                    const bool consume_release = !grab_.client_requested;
                     const bool did_move = grab_.moved;
                     const SnapZone release_zone =
                         (finished_mode == GrabMode::Move && did_move) ? snap_preview_zone_
@@ -2711,7 +2661,7 @@ bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
                         std::hypot(release_dx, release_dy) >= 4.0) {
                         applySnapZone(finished_wid, release_zone);
                         updateResizeHoverCursor(pos.x(), pos.y());
-                        return true;
+                        return consume_release;
                     }
                     if (did_move) {
                         writeWindowStateFile();
@@ -2719,7 +2669,7 @@ bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
                     }
                     updateResizeHoverCursor(pos.x(), pos.y());
                     if (finished_mode == GrabMode::Resize || did_move) {
-                        return true;
+                        return consume_release;
                     }
                 }
             }
@@ -2734,7 +2684,7 @@ bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
             // output window, from the committed window geometry.
             if (event->type() == QEvent::MouseButtonPress &&
                 (me->button() == Qt::LeftButton || me->button() == Qt::RightButton) &&
-                !session_locked_ && !workspace_.overview_active()) {
+                !session_locked_ && !workspace_.overview_active() && !workspace_.snap_assist_active()) {
                 const int ix = static_cast<int>(std::lround(pos.x()));
                 const int iy = static_cast<int>(std::lround(pos.y()));
                 // Check edge/corner resize border first (including the 2px
@@ -3541,8 +3491,18 @@ void CompositorServer::flushBackdropRefresh() {
             if (auto* view = surf->primaryView()) {
                 QWaylandBufferRef buf = view->currentBuffer();
                 if (buf.hasContent()) {
-                    const QImage img = buf.image();
+                    QImage img = buf.image();
                     if (!img.isNull()) {
+                        const SurfaceViewport viewport(surf);
+                        if (viewport.cropped()) {
+                            const auto src = surf->sourceGeometry();
+                            const QRect visible(qRound(src.x() * viewport.x.scale),
+                                                qRound(src.y() * viewport.y.scale),
+                                                viewport.x.visible_pixels(), viewport.y.visible_pixels());
+                            const auto region = visible.intersected(img.rect());
+                            if (region.isEmpty()) continue;
+                            img = img.copy(region);
+                        }
                         if (auto* w = workspace_.find_window(wid); w && !w->fullscreen) {
                             SurfaceBackdropMetrics m;
                             if (!img.hasAlphaChannel()) {
@@ -3558,11 +3518,7 @@ void CompositorServer::flushBackdropRefresh() {
                                         const auto* row = reinterpret_cast<const QRgb*>(argb.constScanLine(y));
                                         return static_cast<std::uint8_t>(qAlpha(row[x]));
                                     });
-                                const int bscale = std::max(1, surf->bufferScale());
-                                const QSize buf = surf->bufferSize();
-                                const QSize dest(
-                                    std::max(surf->destinationSize().width() * bscale, buf.width()),
-                                    std::max(surf->destinationSize().height() * bscale, buf.height()));
+                                const QSize dest = viewport.size();
                                 if (dest.width() > 0 && dest.height() > 0 &&
                                     argb.width() > 0 && argb.height() > 0) {
                                     const double sx = static_cast<double>(dest.width()) / argb.width();
@@ -3669,15 +3625,21 @@ void CompositorServer::captureWindowPreviewNow(std::uint64_t wid) {
 
 void CompositorServer::pollDockTargets() {
     const QString path =
-        QString::fromLatin1(finn::kCompositorStateDir) + QStringLiteral("/dock-targets.tsv");
+        QString::fromLatin1(finn::kCompositorStateDir) + QLatin1Char('/') +
+        QString::fromLatin1(finn::kDockTargetsFile);
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) return;
     const QByteArray raw = f.readAll();
     if (raw == dock_targets_raw_) return;
     dock_targets_raw_ = raw;
 
+    int top = 0;
     const QList<QByteArray> lines = raw.split('\n');
     for (const QByteArray& raw_line : lines) {
+        if (raw_line.startsWith("#TOP\t")) {
+            top = raw_line.mid(5).toInt();
+            continue;
+        }
         const QString line = QString::fromUtf8(raw_line).trimmed();
         if (line.isEmpty() || line.startsWith(QLatin1Char('#'))) continue;
         const QStringList p = line.split(QLatin1Char('\t'));
@@ -3693,6 +3655,21 @@ void CompositorServer::pollDockTargets() {
         const int cy = static_cast<int>(std::lround(std::clamp(dy, -100000.0, 100000.0)));
         workspace_.set_minimize_target(wid, cx, cy);
     }
+    const auto previous = workspace_.primary_output().usable_area;
+    const auto changed = workspace_.set_shell_top(top);
+    const auto area = workspace_.primary_output().usable_area;
+    if (previous == area) return;
+#ifdef FINN_HAVE_QT_WAYLAND_COMPOSITOR
+    if (wayland_output_)
+        wayland_output_->setAvailableGeometry(QRect(area.x, area.y, area.width, area.height));
+#endif
+    for (const auto wid : changed) sendToplevelConfigure(wid);
+    // The top bar can appear or disappear between a press and its
+    // release. Resetting the model would destroy the surface's mouse grab.
+    window_model_->syncGeometryFrames();
+    writeWindowStateFile();
+    ensureFrameTimerRunning();
+    emit stateChanged();
 }
 
 void CompositorServer::pollOverlayBlurRects() {

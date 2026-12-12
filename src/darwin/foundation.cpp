@@ -1,12 +1,21 @@
 #include "darwin/foundation.hpp"
 
+#include "darwin/abi_geometry.hpp"
 #include "darwin/appkit_bridge.hpp"
+#include "darwin/libsystem.hpp"
 #include "darwin/plist.hpp"
+#include "darwin/swift_runtime.hpp"
 
 #include <unistd.h>
+#ifdef __APPLE__
+#include <pthread.h>
+#else
+#include <sys/syscall.h>
+#endif
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdarg>
@@ -19,10 +28,18 @@
 #include <fstream>
 #include <limits>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <sstream>
 #include <thread>
 #include <vector>
+
+#ifdef FINN_DARWIN_ICU
+#include <unicode/dtfmtsym.h>
+#include <unicode/dtptngen.h>
+#include <unicode/smpdtfmt.h>
+#include <unicode/timezone.h>
+#endif
 
 extern "C" char** environ;
 
@@ -47,17 +64,8 @@ void* to_ptr(Fn fn) {
     return out;
 }
 
-struct DarwinRange {
-    std::size_t location;
-    std::size_t length;
-};
-
-struct DrawRect {
-    double x;
-    double y;
-    double width;
-    double height;
-};
+using AttrPoint = drawing::Point;
+using AttrSize = drawing::Size;
 
 // --- Backing C++ structs laid out after ObjcObject::isa ---
 struct NSStringObj {
@@ -93,9 +101,7 @@ struct NSDateObj {
     double since_1970;
 };
 
-// Each byte of the backing UTF-8 string carries its own (retained) attributes
-// dictionary. This makes range edits and effective ranges straightforward and
-// correct; the trade-off is O(length) attribute slots, which is fine for text.
+// Cocoa indexes attributes in UTF-16 units, even though text is stored as UTF-8.
 struct NSAttributedStringObj {
     ObjcObject base;
     std::string* text;
@@ -106,6 +112,7 @@ struct NSDateFormatterObj {
     ObjcObject base;
     std::string* format;
     ObjcId calendar;
+    ObjcId locale;
     std::int64_t formatting_context;
 };
 
@@ -159,6 +166,7 @@ struct NSBundleObj {
     ObjcObject base;
     std::string* path;
     ObjcId info_dict;
+    std::string* resource_path;
 };
 
 struct NSNotificationObj {
@@ -173,7 +181,28 @@ struct NotificationObserver {
     ObjcSel selector;
     std::string name;
     ObjcId object;
-    ObjcId block = nullptr;  // non-null for block-based registrations
+    DarwinBlockPtr block;
+    bool main_queue = false;
+
+    NotificationObserver(ObjcId target, ObjcSel sel, ObjcId key, ObjcId sender, DarwinBlockPtr callback)
+        : observer(finn_objc_retain(target)), selector(sel), name(nsstring_to_utf8(key)),
+          object(finn_objc_retain(sender)), block(std::move(callback)) {}
+    NotificationObserver(const NotificationObserver&) = delete;
+    NotificationObserver& operator=(const NotificationObserver&) = delete;
+    ~NotificationObserver() {
+        finn_objc_release(observer);
+        finn_objc_release(object);
+    }
+};
+
+using NotificationList = std::vector<std::shared_ptr<NotificationObserver>>;
+struct NotificationRegistry {
+    std::mutex mutex;
+    NotificationList entries;
+};
+struct NSNotificationCenterObj {
+    ObjcObject base;
+    NotificationRegistry* registry;
 };
 
 // Clang 13+ constant Objective-C literal layouts in __DATA,__objc_* sections
@@ -208,6 +237,7 @@ struct DarwinConstDict {
 };
 
 ObjcClass* g_cls_nsobject = nullptr;
+ObjcId g_main_thread = nullptr;
 ObjcClass* g_cls_nsstring = nullptr;
 ObjcClass* g_cls_nsmutablestring = nullptr;
 ObjcClass* g_cls_nsconststring = nullptr;
@@ -227,6 +257,7 @@ ObjcClass* g_cls_nsdate = nullptr;
 ObjcClass* g_cls_nsattributedstring = nullptr;
 ObjcClass* g_cls_nsmutableattributedstring = nullptr;
 ObjcClass* g_cls_nsdateformatter = nullptr;
+ObjcClass* g_cls_nslocale = nullptr;
 ObjcClass* g_cls_nscalendar = nullptr;
 ObjcClass* g_cls_nsdatecomponents = nullptr;
 ObjcClass* g_cls_nserror = nullptr;
@@ -250,7 +281,6 @@ ObjcId g_main_bundle_obj = nullptr;
 ObjcId g_process_info_obj = nullptr;
 ObjcId g_file_manager_obj = nullptr;
 ObjcId g_user_defaults_obj = nullptr;
-ObjcId g_notification_center_obj = nullptr;
 ObjcId g_null_singleton = nullptr;
 ObjcId g_main_runloop_obj = nullptr;
 // 16-byte zero prefix ensures objc_runtime::heap_header_of() reads valid memory
@@ -287,7 +317,10 @@ std::uintptr_t g_cf_dict_val_callbacks[6] = {};
 
 std::map<std::string, ObjcId> g_defaults_store;
 std::string g_loaded_defaults_path;
-std::vector<NotificationObserver> g_observers;
+// Registration supplies a fallback for this process. Only the user's
+// persistent domain is serialized by synchronize.
+std::map<std::string, ObjcId> g_registered_defaults;
+std::string g_registration_path;
 
 // Placeholder global for Mach-O __DATA,__cfstring constant strings
 ObjcClass g_cf_const_string_placeholder;
@@ -474,6 +507,8 @@ std::string format_nsstring_va(std::string_view fmt, va_list ap) {
         } else if (conv == 'd' || conv == 'i') {
             if (spec.find("ll") != std::string::npos) {
                 std::snprintf(tmp, sizeof(tmp), spec.c_str(), va_arg(ap, long long));
+            } else if (spec.find('z') != std::string::npos) {
+                std::snprintf(tmp, sizeof(tmp), spec.c_str(), va_arg(ap, ssize_t));
             } else if (spec.find('l') != std::string::npos) {
                 std::snprintf(tmp, sizeof(tmp), spec.c_str(), va_arg(ap, long));
             } else {
@@ -483,6 +518,8 @@ std::string format_nsstring_va(std::string_view fmt, va_list ap) {
         } else if (conv == 'u' || conv == 'x' || conv == 'X' || conv == 'o') {
             if (spec.find("ll") != std::string::npos) {
                 std::snprintf(tmp, sizeof(tmp), spec.c_str(), va_arg(ap, unsigned long long));
+            } else if (spec.find('z') != std::string::npos) {
+                std::snprintf(tmp, sizeof(tmp), spec.c_str(), va_arg(ap, std::size_t));
             } else if (spec.find('l') != std::string::npos) {
                 std::snprintf(tmp, sizeof(tmp), spec.c_str(), va_arg(ap, unsigned long));
             } else {
@@ -509,6 +546,7 @@ ObjcId nsobject_alloc(ObjcId self, ObjcSel) {
     return finn_objc_alloc_object(reinterpret_cast<ObjcClass*>(self));
 }
 ObjcId nsobject_init(ObjcId self, ObjcSel) { return self; }
+ObjcId nsobject_class_object(ObjcId self, ObjcSel) { return self; }
 ObjcId nsobject_new(ObjcId self, ObjcSel) {
     ObjcId obj = objc_send_name<ObjcId>(self, "alloc");
     return objc_send_name<ObjcId>(obj, "init");
@@ -566,6 +604,20 @@ struct KvoBinding {
     std::string name;
     ObjcId source = nullptr;
     std::string key_path;
+    bool negate = false;
+    ObjcId transformer = nullptr;
+    ObjcId placeholder = nullptr;
+
+    void retain() const {
+        finn_objc_retain(source);
+        finn_objc_retain(transformer);
+        finn_objc_retain(placeholder);
+    }
+    void release() const {
+        finn_objc_release(source);
+        finn_objc_release(transformer);
+        finn_objc_release(placeholder);
+    }
 };
 struct KvoObserver {
     ObjcId observer = nullptr;
@@ -589,6 +641,8 @@ ObjcId kvc_value_for_key_path(ObjcId obj, const std::string& path);
 bool kvc_set_value_for_key(ObjcId obj, const std::string& key, ObjcId value);
 bool kvc_set_value_for_key_path(ObjcId obj, const std::string& path, ObjcId value);
 
+void apply_binding(ObjcId destination, const KvoBinding& binding);
+
 void kvo_notify(ObjcId obj, const std::string& key, ObjcId value) {
     // Live binding propagation: destinations bound to this keyPath receive
     // the new value (the synchronous half of CocoaBindings; the KVO
@@ -604,15 +658,18 @@ void kvo_notify(ObjcId obj, const std::string& key, ObjcId value) {
                          (b.key_path.size() > key.size() &&
                           b.key_path.compare(0, key.size(), key) == 0 &&
                           b.key_path[key.size()] == '.'))) {
+                        // A guest setter can remove a sibling or rebind it during delivery.
+                        if (!finn_objc_try_retain(dest)) continue;
+                        b.retain();
                         to_update.emplace_back(dest, b);
                     }
                 }
             }
         }
         for (const auto& [dest, binding] : to_update) {
-            ObjcId fresh = kvc_value_for_key_path(obj, binding.key_path);
-            (void)value;
-            kvc_set_value_for_key_path(dest, binding.name, fresh);
+            apply_binding(dest, binding);
+            binding.release();
+            finn_objc_release(dest);
         }
     }
     std::vector<KvoObserver> entries;
@@ -660,7 +717,22 @@ ObjcId kvc_value_for_key(ObjcId obj, const std::string& key) {
          {std::string("get") + cap, key, std::string("is") + cap}) {
         const ObjcSel sel = finn_sel_registerName(getter.c_str());
         if (finn_objc_respondsToSelector(obj, sel)) {
-            return objc_send_name<ObjcId>(obj, sel);
+            auto integer = [](auto n) { return finn_objc_autorelease(make_nsnumber_int(n)); };
+            switch (finn_objc_property_type(obj, sel)) {
+            case 'B': case 'c':
+                return finn_objc_autorelease(make_nsnumber_bool(objc_send<signed char>(obj, sel) != 0));
+            case 'C': return integer(objc_send<unsigned char>(obj, sel));
+            case 's': return integer(objc_send<short>(obj, sel));
+            case 'S': return integer(objc_send<unsigned short>(obj, sel));
+            case 'i': case 'l': return integer(objc_send<int>(obj, sel));
+            case 'I': case 'L': return integer(objc_send<unsigned>(obj, sel));
+            case 'q': return integer(objc_send<std::intptr_t>(obj, sel));
+            case 'Q': return integer(objc_send<std::uintptr_t>(obj, sel));
+            case 'f': return finn_objc_autorelease(make_nsnumber_double(objc_send<float>(obj, sel)));
+            case 'd': return finn_objc_autorelease(make_nsnumber_double(objc_send<double>(obj, sel)));
+            case '@': case '#': case 0: return objc_send_name<ObjcId>(obj, sel);
+            default: return nullptr;
+            }
         }
     }
     // Direct protocol: valueForKey: itself would recurse; the remaining
@@ -692,11 +764,26 @@ bool kvc_set_value_for_key(ObjcId obj, const std::string& key, ObjcId value) {
         const std::string setter = "set" + kvc_capitalized(key) + ":";
         const ObjcSel sel = finn_sel_registerName(setter.c_str());
         if (finn_objc_respondsToSelector(obj, sel)) {
-            objc_send_name<void>(obj, sel, value);
+            auto integer = [&] { return objc_send_name<std::intptr_t>(value, "integerValue"); };
+            auto real = [&] { return objc_send_name<double>(value, "doubleValue"); };
+            switch (finn_objc_property_type(obj, sel)) {
+            case 'B': case 'c': objc_send<void>(obj, sel, objc_send_name<signed char>(value, "boolValue")); break;
+            case 'C': objc_send<void>(obj, sel, static_cast<unsigned char>(integer())); break;
+            case 's': objc_send<void>(obj, sel, static_cast<short>(integer())); break;
+            case 'S': objc_send<void>(obj, sel, static_cast<unsigned short>(integer())); break;
+            case 'i': case 'l': objc_send<void>(obj, sel, int(integer())); break;
+            case 'I': case 'L': objc_send<void>(obj, sel, unsigned(integer())); break;
+            case 'q': objc_send<void>(obj, sel, integer()); break;
+            case 'Q': objc_send<void>(obj, sel, std::uintptr_t(integer())); break;
+            case 'f': objc_send<void>(obj, sel, float(real())); break;
+            case 'd': objc_send<void>(obj, sel, real()); break;
+            case '@': case '#': case 0: objc_send<void>(obj, sel, value); break;
+            default: return false;
+            }
             done = true;
         }
     }
-    if (done) kvo_notify(obj, key, value);
+    if (done && obj != g_user_defaults_obj) kvo_notify(obj, key, value);
     return done;
 }
 
@@ -721,35 +808,82 @@ void nsobject_setValueForKeyPath(ObjcId self, ObjcSel, ObjcId value, ObjcId path
     kvc_set_value_for_key_path(self, nsstring_to_utf8(path), value);
 }
 
-ObjcId nsobject_bindToObject(ObjcId self, ObjcSel, ObjcId binding, ObjcId source,
-                             ObjcId key_path, ObjcId) {
-    const std::string name = nsstring_to_utf8(binding);
-    const std::string path = nsstring_to_utf8(key_path);
-    {
-        std::lock_guard<std::mutex> lk(g_kvo_mutex);
-        auto& vec = g_kvo_bindings[self];
-        if (vec.empty()) finn_objc_retain(self);  // keep the registry key stable
-        vec.erase(std::remove_if(vec.begin(), vec.end(),
-                                 [&](const KvoBinding& b) { return b.name == name; }),
-                  vec.end());
-        if (source) finn_objc_retain(source);
-        vec.push_back(KvoBinding{name, source, path});
-    }
-    if (source && !name.empty()) {
-        ObjcId value = kvc_value_for_key_path(source, path);
-        kvc_set_value_for_key_path(self, name, value);
-    }
-    return self;
+void apply_binding(ObjcId destination, const KvoBinding& binding) {
+    // A two-way model can notify the originating property synchronously.
+    using Key = std::pair<ObjcId, std::string>;
+    static thread_local std::vector<Key> active;
+    Key key{destination, binding.name};
+    if (std::find(active.begin(), active.end(), key) != active.end()) return;
+    active.push_back(std::move(key));
+    auto value = kvc_value_for_key_path(binding.source, binding.key_path);
+    // A field's placeholder is a hint and must leave the edited string empty.
+    if (!value && binding.placeholder &&
+        !(binding.name == "value" && finn_objc_isKindOfClass(destination, finn_objc_getClass("NSTextField"))))
+        value = binding.placeholder;
+    if (binding.transformer)
+        value = objc_send_name<ObjcId>(binding.transformer, "transformedValue:", value);
+    if (binding.negate)
+        value = finn_objc_autorelease(make_nsnumber_bool(!objc_send_name<signed char>(value, "boolValue")));
+    const auto state = binding.source ? BindingState::Active : BindingState::Unavailable;
+    if (!darwin_apply_control_binding(destination, binding.name, value, state) && binding.source)
+        kvc_set_value_for_key_path(destination, binding.name, value);
+    active.pop_back();
 }
 
 void nsobject_unregisterBinding(ObjcId self, ObjcSel, ObjcId binding) {
     const std::string name = nsstring_to_utf8(binding);
-    std::lock_guard<std::mutex> lk(g_kvo_mutex);
-    auto it = g_kvo_bindings.find(self);
-    if (it == g_kvo_bindings.end()) return;
-    it->second.erase(std::remove_if(it->second.begin(), it->second.end(),
-                                    [&](const KvoBinding& b) { return b.name == name; }),
-                     it->second.end());
+    KvoBinding removed;
+    {
+        std::lock_guard<std::mutex> lk(g_kvo_mutex);
+        auto it = g_kvo_bindings.find(self);
+        if (it == g_kvo_bindings.end()) return;
+        auto& items = it->second;
+        auto old = std::find_if(items.begin(), items.end(), [&](const auto& b) { return b.name == name; });
+        if (old == items.end()) return;
+        removed = *old;
+        items.erase(old);
+        if (items.empty()) g_kvo_bindings.erase(it);
+    }
+    darwin_apply_control_binding(self, name, nullptr, BindingState::Removed);
+    removed.release();
+}
+
+ObjcId nsobject_bindToObject(ObjcId self, ObjcSel, ObjcId binding, ObjcId source,
+                             ObjcId key_path, ObjcId options) {
+    const auto name = nsstring_to_utf8(binding);
+    if (name.empty()) return self;
+    auto option = [options](const char* key) -> ObjcId {
+        if (!is_nsdict_obj(options)) return nullptr;
+        auto key_obj = make_nsstring(key);
+        auto value = nsdict_objectForKey(options, nullptr, key_obj);
+        finn_objc_release(key_obj);
+        return value;
+    };
+    const auto transform_name = nsstring_to_utf8(option("NSValueTransformerName"));
+    const bool negate = transform_name == "NSNegateBoolean";
+    auto transformer = option("NSValueTransformer");
+    if (!transform_name.empty() && !negate) {
+        std::fprintf(stderr, "finn-darwin: unavailable value transformer %s\n", transform_name.c_str());
+        source = nullptr;
+    }
+    if (transformer && !finn_objc_respondsToSelector(transformer, finn_sel_registerName("transformedValue:"))) {
+        transformer = nullptr;
+        source = nullptr;
+    }
+    KvoBinding item{name, source, nsstring_to_utf8(key_path), negate,
+                    transformer, option("NSNoSelectionPlaceholder")};
+    item.retain();
+    finn_objc_retain(self);
+    nsobject_unregisterBinding(self, nullptr, binding);
+    {
+        std::lock_guard<std::mutex> lk(g_kvo_mutex);
+        item.retain();
+        g_kvo_bindings[self].push_back(item);
+    }
+    apply_binding(self, item);
+    item.release();
+    finn_objc_release(self);
+    return self;
 }
 
 void nsobject_addObserver(ObjcId self, ObjcSel, ObjcId observer, ObjcId key_path,
@@ -912,6 +1046,25 @@ signed char nsstring_writeToFile(ObjcId self, ObjcSel, ObjcId path_obj, signed c
 }
 
 #if defined(__linux__) && defined(__aarch64__)
+ObjcId nsstring_initWithFormatArguments(ObjcId self, ObjcSel, ObjcId format, void* stack) {
+    // Darwin passes this va_list as a pointer to the stack. Zero offsets
+    // tell the host AAPCS64 reader that no register arguments remain.
+    va_list ap{};
+    std::memcpy(&ap, &stack, sizeof(stack));
+#else
+ObjcId nsstring_initWithFormatArguments(ObjcId self, ObjcSel, ObjcId format, va_list arguments) {
+    va_list ap;
+    va_copy(ap, arguments);
+#endif
+    const auto text = format_nsstring_va(nsstring_to_utf8(format), ap);
+    va_end(ap);
+    auto* s = reinterpret_cast<NSStringObj*>(self);
+    delete s->value;
+    s->value = new std::string(text);
+    return self;
+}
+
+#if defined(__linux__) && defined(__aarch64__)
 ObjcId nsstring_stringWithFormat(ObjcId, ObjcSel, ObjcId fmt_obj,
                                  std::uintptr_t, std::uintptr_t, std::uintptr_t,
                                  std::uintptr_t, std::uintptr_t,
@@ -935,18 +1088,99 @@ ObjcId nsstring_stringWithFormat(ObjcId, ObjcSel, ObjcId fmt_obj, ...) {
 }
 #endif
 
+static void append_utf8(std::string* out, std::uint32_t cp) {
+    if (cp <= 0x7fu) {
+        out->push_back(static_cast<char>(cp));
+    } else if (cp <= 0x7ffu) {
+        out->push_back(static_cast<char>(0xc0u | (cp >> 6)));
+        out->push_back(static_cast<char>(0x80u | (cp & 0x3fu)));
+    } else if (cp <= 0xffffu) {
+        out->push_back(static_cast<char>(0xe0u | (cp >> 12)));
+        out->push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3fu)));
+        out->push_back(static_cast<char>(0x80u | (cp & 0x3fu)));
+    } else {
+        out->push_back(static_cast<char>(0xf0u | (cp >> 18)));
+        out->push_back(static_cast<char>(0x80u | ((cp >> 12) & 0x3fu)));
+        out->push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3fu)));
+        out->push_back(static_cast<char>(0x80u | (cp & 0x3fu)));
+    }
+}
+
+// Clang emits eight-bit literals with flags 0x7c8 and UTF-16 literals
+// with flags 0x7d0. The length counts storage units in either representation.
+constexpr std::uintptr_t cfstring_unicode = 1u << 4;
+
+std::string literal_utf8(const DarwinCFStringLiteral& lit) {
+    if (!lit.data || lit.length <= 0) return {};
+    const auto size = static_cast<std::size_t>(lit.length);
+    if (!(lit.flags & cfstring_unicode)) return std::string(lit.data, size);
+    auto unit = [&](std::size_t i) {
+        std::uint16_t u;
+        std::memcpy(&u, lit.data + i * sizeof(u), sizeof(u));
+        return static_cast<std::uint32_t>(u);
+    };
+    std::string out;
+    for (std::size_t i = 0; i < size; ++i) {
+        auto cp = unit(i);
+        if (cp >= 0xd800 && cp <= 0xdfff) {
+            const auto next = i + 1 < size ? unit(i + 1) : 0;
+            if (cp <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
+                cp = 0x10000 + ((cp - 0xd800) << 10) + next - 0xdc00;
+                ++i;
+            } else {
+                cp = 0xfffd;
+            }
+        }
+        append_utf8(&out, cp);
+    }
+    return out;
+}
+
 const char* nsstring_utf8String(ObjcId self, ObjcSel) {
     if (!self) return "";
     if (self->isa == g_cls_nsconststring) {
         const auto* lit = reinterpret_cast<const DarwinCFStringLiteral*>(self);
-        return lit->data ? lit->data : "";
+        if (!(lit->flags & cfstring_unicode)) return lit->data ? lit->data : "";
+        // The converted buffer must survive the return to guest code.
+        self = finn_objc_autorelease(make_nsstring(literal_utf8(*lit)));
     }
     const auto* s = reinterpret_cast<const NSStringObj*>(self);
     return s->value ? s->value->c_str() : "";
 }
 
+// Cocoa ranges count UTF-16 units. Each UTF-8 scalar contributes one
+// unit, or two for a supplementary character such as an emoji.
+static std::size_t utf16_length(std::string_view text) {
+    std::size_t length = 0;
+    for (unsigned char c : text) {
+        if ((c & 0xc0) != 0x80) length += c >= 0xf0 ? 2 : 1;
+    }
+    return length;
+}
+
+static std::string utf16_slice(std::string_view text, DarwinRange range) {
+    std::string result;
+    for (std::size_t pos = 0; pos < text.size() && range.length;) {
+        const auto start = pos++;
+        const unsigned char lead = text[start];
+        while (pos < text.size() && (text[pos] & 0xc0) == 0x80) ++pos;
+        const std::size_t units = lead >= 0xf0 ? 2 : 1;
+        if (range.location >= units) {
+            range.location -= units;
+            continue;
+        }
+        const auto take = std::min(range.length, units - range.location);
+        // UTF-8 cannot represent a lone half of a surrogate pair.
+        if (take != units) result += "\xef\xbf\xbd";
+        else result.append(text.substr(start, pos - start));
+        range.location = 0;
+        range.length -= take;
+    }
+    return result;
+}
+
 std::size_t nsstring_length(ObjcId self, ObjcSel) {
-    return nsstring_to_utf8(self).size();
+    return utf16_length(nsstring_to_utf8(self));
 }
 
 signed char nsstring_isEqualToString(ObjcId self, ObjcSel, ObjcId other) {
@@ -979,17 +1213,28 @@ DarwinRange nsstring_rangeOfString(ObjcId self, ObjcSel, ObjcId sub) {
     if (b.empty()) return {static_cast<std::size_t>(-1), 0};
     const std::size_t pos = a.find(b);
     if (pos == std::string::npos) return {static_cast<std::size_t>(-1), 0};
-    return {pos, b.size()};
+    return {utf16_length(std::string_view(a).substr(0, pos)), utf16_length(b)};
 }
 
-// Text rasterization has no backend in this runtime (drawing goes through
-// Qt widgets); drawing into a rect is therefore a recorded no-op, exactly
-// like the NSBezierPath fill/stroke entries.  The method exists so guests
-// that draw status-item titles do not stall on an unimplemented selector.
-void nsstring_draw_in_rect(ObjcId self, ObjcSel, DrawRect rect, ObjcId attrs) {
-    (void)self;
-    (void)rect;
-    (void)attrs;
+void nsstring_draw_in_rect(ObjcId self, ObjcSel, drawing::Rect rect, ObjcId attrs) {
+    if (attrs && !is_nsdict_obj(attrs)) return;
+    static ObjcId paragraph_key = make_nsstring("NSParagraphStyle");
+    auto get = [attrs](ObjcId key) { return attrs ? nsdict_objectForKey(attrs, nullptr, key) : nullptr; };
+    darwin_draw_text(nsstring_to_utf8(self), rect.origin.x, rect.origin.y, rect.size.width, rect.size.height,
+                     get(g_const_nsfont_attribute), get(g_const_nsforeground_attribute), get(paragraph_key));
+}
+
+AttrSize nsstring_size_with_attributes(ObjcId self, ObjcSel, ObjcId attrs) {
+    if (attrs && !is_nsdict_obj(attrs)) return {};
+    auto font = attrs ? nsdict_objectForKey(attrs, nullptr, g_const_nsfont_attribute) : nullptr;
+    AttrSize size{};
+    darwin_measure_text(nsstring_to_utf8(self), font, size.width, size.height);
+    return size;
+}
+
+void nsstring_draw_at_point(ObjcId self, ObjcSel, AttrPoint origin, ObjcId attrs) {
+    auto size = nsstring_size_with_attributes(self, nullptr, attrs);
+    nsstring_draw_in_rect(self, nullptr, {origin, size}, attrs);
 }
 
 ObjcId nsstring_byAppendingString(ObjcId self, ObjcSel, ObjcId other) {
@@ -1205,20 +1450,15 @@ ObjcId nsstring_replacingOccurrences(ObjcId self, ObjcSel, ObjcId target_obj, Ob
 }
 
 ObjcId nsstring_substringFromIndex(ObjcId self, ObjcSel, std::size_t idx) {
-    const std::string s = nsstring_to_utf8(self);
-    if (idx >= s.size()) return make_nsstring("");
-    return make_nsstring(s.substr(idx));
+    return make_nsstring(utf16_slice(nsstring_to_utf8(self), {idx, std::string::npos}));
 }
 
 ObjcId nsstring_substringToIndex(ObjcId self, ObjcSel, std::size_t idx) {
-    const std::string s = nsstring_to_utf8(self);
-    return make_nsstring(s.substr(0, std::min(idx, s.size())));
+    return make_nsstring(utf16_slice(nsstring_to_utf8(self), {0, idx}));
 }
 
 ObjcId nsstring_substringWithRange(ObjcId self, ObjcSel, DarwinRange range) {
-    const std::string s = nsstring_to_utf8(self);
-    if (range.location >= s.size()) return make_nsstring("");
-    return make_nsstring(s.substr(range.location, range.length));
+    return make_nsstring(utf16_slice(nsstring_to_utf8(self), range));
 }
 
 ObjcId nsstring_lowercase(ObjcId self, ObjcSel) {
@@ -1419,16 +1659,33 @@ ObjcId nsarray_lastObject(ObjcId self, ObjcSel) {
     return cnt > 0 ? nsarray_objectAtIndex(self, nullptr, cnt - 1) : nullptr;
 }
 
-signed char nsarray_containsObject(ObjcId self, ObjcSel, ObjcId target) {
-    if (!self || !target) return 0;
-    const std::size_t cnt = nsarray_count(self, nullptr);
-    for (std::size_t i = 0; i < cnt; ++i) {
+constexpr std::size_t kArrayNotFound = static_cast<std::size_t>(INTPTR_MAX);
+
+std::size_t nsarray_indexOfObject(ObjcId self, ObjcSel, ObjcId target) {
+    if (!self || !target) return kArrayNotFound;
+    const std::size_t count = nsarray_count(self, nullptr);
+    for (std::size_t i = 0; i < count; ++i) {
         ObjcId item = nsarray_objectAtIndex(self, nullptr, i);
-        if (item == target || objc_send_name<signed char>(item, "isEqual:", target) != 0) {
-            return 1;
-        }
+        if (item == target || objc_send_name<signed char>(item, "isEqual:", target)) return i;
     }
-    return 0;
+    return kArrayNotFound;
+}
+
+std::size_t nsarray_indexPassingTest(ObjcId self, ObjcSel, ObjcId block) {
+    auto* predicate = reinterpret_cast<DarwinBlockLayout*>(block);
+    if (!predicate || !predicate->invoke) return kArrayNotFound;
+    using Test = signed char (*)(void*, ObjcId, std::size_t, signed char*);
+    Test invoke;
+    std::memcpy(&invoke, &predicate->invoke, sizeof(invoke));
+    signed char stop = 0;
+    const auto count = nsarray_count(self, nullptr);
+    for (std::size_t i = 0; i < count && !stop; ++i)
+        if (invoke(predicate, nsarray_objectAtIndex(self, nullptr, i), i, &stop)) return i;
+    return kArrayNotFound;
+}
+
+signed char nsarray_containsObject(ObjcId self, ObjcSel, ObjcId target) {
+    return nsarray_indexOfObject(self, nullptr, target) != kArrayNotFound;
 }
 
 void nsarray_addObject(ObjcId self, ObjcSel, ObjcId item) {
@@ -1527,6 +1784,11 @@ std::size_t nsdict_count(ObjcId self, ObjcSel) {
     }
     const auto* d = reinterpret_cast<const NSDictObj*>(self);
     return d->map ? d->map->size() : 0;
+}
+
+ObjcId nsdict_withObjectForKey(ObjcId self, ObjcSel, ObjcId value, ObjcId key) {
+    if (!value || !key) return nullptr;
+    return finn_objc_autorelease(nsdict_withObjectsForKeysCount(self, nullptr, &value, &key, 1));
 }
 
 ObjcId nsdict_objectForKey(ObjcId self, ObjcSel, ObjcId key) {
@@ -1788,6 +2050,135 @@ signed char nsnumber_isEqual(ObjcId self, ObjcSel, ObjcId other) {
     if (aflt || bflt) return adv == bdv ? 1 : 0;
     return aiv == biv ? 1 : 0;
 }
+// Interface Builder can attach the same formatter to a field and to a
+// controller outlet. Keep the options on the shared object, so edits made
+// by awakeFromNib affect every subsequent conversion.
+struct NumberFormatter {
+    ObjcObject base;
+    ObjcId format;
+    ObjcId padding;
+    std::size_t minimum;
+    std::size_t maximum;
+    std::size_t significant;
+    std::size_t width;
+    bool floats;
+    bool unsupported;
+};
+
+NumberFormatter& number_format(ObjcId self) {
+    return *reinterpret_cast<NumberFormatter*>(self);
+}
+
+ObjcId number_format_init(ObjcId self, ObjcSel) {
+    auto& f = number_format(self);
+    f.minimum = 1;
+    f.maximum = 42;
+    f.floats = true;
+    return self;
+}
+
+void number_format_destroy(ObjcId self) {
+    const auto& f = number_format(self);
+    finn_objc_release(f.format);
+    finn_objc_release(f.padding);
+}
+
+void number_format_set(ObjcId self, ObjcSel, ObjcId value) {
+    auto& f = number_format(self);
+    auto* old = f.format;
+    f.format = finn_objc_retain(value);
+    finn_objc_release(old);
+    const auto pattern = nsstring_to_utf8(value);
+    f.unsupported = pattern.size() > 1024 || pattern.find_first_not_of("#0") != std::string::npos;
+    if (f.unsupported) {
+        std::fprintf(stderr, "finn-darwin: unsupported NSNumberFormatter pattern\n");
+        return;
+    }
+    f.minimum = std::count(pattern.begin(), pattern.end(), '0');
+}
+
+ObjcId number_format_string(ObjcId self, ObjcSel, ObjcId value) {
+    const auto& f = number_format(self);
+    std::int64_t integer;
+    double real;
+    bool floating;
+    if (f.unsupported || !read_nsnumber(value, &integer, &real, &floating, nullptr)) return nullptr;
+    if (floating && (!std::isfinite(real) || std::trunc(real) != real)) {
+        std::fprintf(stderr, "finn-darwin: unsupported fractional NSNumberFormatter value\n");
+        return nullptr;
+    }
+    auto digits = std::to_string(integer);
+    if (integer < 0) digits.erase(0, 1);
+    // Round significant digits before applying the integer width. Working
+    // with decimal digits preserves both ends of the signed 64-bit range.
+    if (f.significant && digits.size() > f.significant) {
+        const auto n = f.significant;
+        const bool up = digits[n] > '5' || (digits[n] == '5' &&
+            ((digits[n - 1] - '0') % 2 || digits.find_first_not_of('0', n + 1) != std::string::npos));
+        std::fill(digits.begin() + n, digits.end(), '0');
+        if (up) {
+            auto pos = n;
+            while (pos && digits[pos - 1] == '9') digits[--pos] = '0';
+            if (pos) ++digits[pos - 1];
+            else digits.insert(0, "1");
+        }
+    }
+    if (digits.size() > f.maximum) digits.erase(0, digits.size() - f.maximum);
+    if (digits.size() < f.minimum) digits.insert(0, f.minimum - digits.size(), '0');
+    if (integer < 0) digits.insert(0, "-");
+    if (digits.size() < f.width) {
+        auto padding = f.padding ? nsstring_to_utf8(f.padding) : " ";
+        if (padding.empty() || padding.size() > 4) return nullptr;
+        std::string prefix;
+        for (auto i = digits.size(); i < f.width; ++i) prefix += padding;
+        digits = prefix + digits;
+    }
+    return finn_objc_autorelease(make_nsstring(digits));
+}
+
+template<std::size_t NumberFormatter::*Member>
+std::size_t format_get(ObjcId self, ObjcSel) {
+    return number_format(self).*Member;
+}
+
+template<std::size_t NumberFormatter::*Member>
+void format_set(ObjcId self, ObjcSel, std::size_t value) {
+    number_format(self).*Member = std::min<std::size_t>(value, 1024);
+}
+
+void register_number_formatter(ObjcClass* root) {
+    auto* base = finn_objc_allocateClassPair(root, "NSFormatter");
+    finn_objc_registerClassPair(base);
+    auto* cls = finn_objc_allocateClassPair(base, "NSNumberFormatter", sizeof(NumberFormatter));
+    cls->cpp_destructor = number_format_destroy;
+    auto method = [cls](const char* name, auto fn, const char* types = "") {
+        finn_class_addMethod(cls, finn_sel_registerName(name), to_imp(fn), types);
+    };
+    method("init", &number_format_init);
+    method("stringFromNumber:", &number_format_string);
+    method("stringForObjectValue:", &number_format_string);
+    method("format", +[](ObjcId s, ObjcSel) { return number_format(s).format; });
+    method("setFormat:", &number_format_set);
+    method("allowsFloats", +[](ObjcId s, ObjcSel) -> signed char { return number_format(s).floats; }, "B@:");
+    method("setAllowsFloats:", +[](ObjcId s, ObjcSel, signed char v) { number_format(s).floats = v; }, "v@:B");
+    method("paddingCharacter", +[](ObjcId s, ObjcSel) { return number_format(s).padding; });
+    method("setPaddingCharacter:", +[](ObjcId s, ObjcSel, ObjcId v) {
+        auto& f = number_format(s);
+        auto* old = f.padding;
+        f.padding = finn_objc_retain(v);
+        finn_objc_release(old);
+    });
+    method("formatWidth", &format_get<&NumberFormatter::width>, "Q@:");
+    method("setFormatWidth:", &format_set<&NumberFormatter::width>, "v@:Q");
+    method("minimumIntegerDigits", &format_get<&NumberFormatter::minimum>, "Q@:");
+    method("setMinimumIntegerDigits:", &format_set<&NumberFormatter::minimum>, "v@:Q");
+    method("maximumIntegerDigits", &format_get<&NumberFormatter::maximum>, "Q@:");
+    method("setMaximumIntegerDigits:", &format_set<&NumberFormatter::maximum>, "v@:Q");
+    method("maximumSignificantDigits", &format_get<&NumberFormatter::significant>, "Q@:");
+    method("setMaximumSignificantDigits:", &format_set<&NumberFormatter::significant>, "v@:Q");
+    finn_objc_registerClassPair(cls);
+}
+
 ObjcId nsnumber_stringValue(ObjcId self, ObjcSel) {
     std::int64_t iv = 0;
     double dv = 0.0;
@@ -1843,6 +2234,82 @@ ObjcId nsdata_initWithBytesLength(ObjcId self, ObjcSel, const void* ptr, std::si
     } else {
         d->bytes = new std::vector<std::uint8_t>();
     }
+    return self;
+}
+
+constexpr std::string_view base64_alphabet =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+std::string base64_text(ObjcId self, std::uintptr_t options) {
+    const auto* bytes = reinterpret_cast<const NSDataObj*>(self)->bytes;
+    if (!bytes || bytes->empty()) return {};
+    const unsigned width = (options & 1) ? 64 : (options & 2) ? 76 : 0;
+    const auto ending = options & 0x30;
+    const char* newline = ending == 0x10 ? "\r" : ending == 0x20 ? "\n" : "\r\n";
+    unsigned column = 0;
+    std::string out;
+    out.reserve(((bytes->size() + 2) / 3) * 4);
+    for (std::size_t i = 0; i < bytes->size(); i += 3) {
+        if (width && column == width) {
+            out += newline;
+            column = 0;
+        }
+        const auto count = bytes->size() - i;
+        const unsigned bits = ((*bytes)[i] << 16) |
+                              (count > 1 ? (*bytes)[i + 1] << 8 : 0) |
+                              (count > 2 ? (*bytes)[i + 2] : 0);
+        out += base64_alphabet[bits >> 18];
+        out += base64_alphabet[(bits >> 12) & 63];
+        out += count > 1 ? base64_alphabet[(bits >> 6) & 63] : '=';
+        out += count > 2 ? base64_alphabet[bits & 63] : '=';
+        column += 4;
+    }
+    return out;
+}
+
+ObjcId nsdata_base64String(ObjcId self, ObjcSel, std::uintptr_t options) {
+    return finn_objc_autorelease(nsstring_from_utf8(base64_text(self, options)));
+}
+
+ObjcId nsdata_base64Data(ObjcId self, ObjcSel, std::uintptr_t options) {
+    const auto text = base64_text(self, options);
+    return finn_objc_autorelease(nsdata_from_bytes(text.data(), text.size(), false));
+}
+
+ObjcId nsdata_initBase64(ObjcId self, ObjcSel, ObjcId input, std::uintptr_t options) {
+    auto invalid = [self]() -> ObjcId {
+        finn_objc_release(self);
+        return nullptr;
+    };
+    std::string storage;
+    std::string_view text;
+    if (is_nsstring_obj(input)) {
+        storage = nsstring_to_utf8(input);
+        text = storage;
+    } else if (is_nsdata_obj(input)) {
+        const auto* bytes = reinterpret_cast<const NSDataObj*>(input)->bytes;
+        if (bytes && !bytes->empty())
+            text = {reinterpret_cast<const char*>(bytes->data()), bytes->size()};
+    } else return invalid();
+
+    // The plist decoder tolerates arbitrary separators. NSData callers
+    // expect nil for malformed input and opt in to ignoring separators.
+    std::size_t count = 0;
+    unsigned padding = 0;
+    for (char ch : text) {
+        if (ch == '=') {
+            if (++padding > 2) return invalid();
+        } else if (base64_alphabet.find(ch) == std::string_view::npos) {
+            if (options & 1) continue;
+            return invalid();
+        } else if (padding) return invalid();
+        ++count;
+    }
+    if (count % 4 != 0) return invalid();
+    auto decoded = decode_base64(text);
+    auto* data = reinterpret_cast<NSDataObj*>(self);
+    delete data->bytes;
+    data->bytes = new std::vector<std::uint8_t>(std::move(decoded));
     return self;
 }
 
@@ -2072,8 +2539,6 @@ ObjcId nsdate_description(ObjcId self, ObjcSel) {
 }
 
 // --- NSAttributedString / NSMutableAttributedString ---
-// Ranges are UTF-8 byte offsets, matching NSString.length in this runtime.
-// The string is the source of truth; attribute slots follow its size exactly.
 static void attributed_dtor(ObjcId obj) {
     auto* a = reinterpret_cast<NSAttributedStringObj*>(obj);
     if (a->attributes) {
@@ -2094,11 +2559,11 @@ static ObjcId attributed_alloc(bool mut) {
     return reinterpret_cast<ObjcId>(a);
 }
 
-static DarwinRange attributed_clamp(const std::string& text, DarwinRange r) {
-    DarwinRange out{};
-    out.location = std::min(r.location, text.size());
-    out.length = std::min(r.length, text.size() - out.location);
-    return out;
+static DarwinRange attributed_clamp(const NSAttributedStringObj* a, DarwinRange r) {
+    const auto units = a->attributes->size();
+    r.location = std::min(r.location, units);
+    r.length = std::min(r.length, units - r.location);
+    return r;
 }
 
 static ObjcId attributed_init_with(ObjcId self, ObjcSel, ObjcId str, ObjcId attrs) {
@@ -2107,7 +2572,7 @@ static ObjcId attributed_init_with(ObjcId self, ObjcSel, ObjcId str, ObjcId attr
     if (!a->attributes) a->attributes = new std::vector<ObjcId>();
     *a->text = nsstring_to_utf8(str);
     for (ObjcId d : *a->attributes) finn_objc_release(d);
-    a->attributes->assign(a->text->size(), nullptr);
+    a->attributes->assign(utf16_length(*a->text), nullptr);
     if (attrs && is_nsdict_obj(attrs) && nsdict_count(attrs, nullptr) > 0) {
         for (ObjcId& slot : *a->attributes) slot = finn_objc_retain(attrs);
     }
@@ -2123,26 +2588,28 @@ static ObjcId attributed_string(ObjcId self, ObjcSel) {
     return make_nsstring(a->text ? *a->text : std::string{});
 }
 
-// No text layout engine exists here; report a deterministic estimate
-// (7pt per UTF-8 byte at the default system font) clamped to the
-// proposed size. Callers use this for sizing only.
-struct AttrPoint { double x, y; };
-struct AttrSize { double width, height; };
-struct AttrRect { AttrPoint origin; AttrSize size; };
+// Use the first run's font for single-line text. Headless callers keep
+// the existing estimate when no font engine is available.
+using AttrRect = drawing::Rect;
 static AttrRect attributed_bounding_rect_with_size(ObjcId self, ObjcSel, AttrSize proposed,
                                                    std::int64_t, ObjcId) {
     const auto* a = reinterpret_cast<const NSAttributedStringObj*>(self);
-    const double len = static_cast<double>(a->text ? a->text->size() : 0);
+    const double len = static_cast<double>(a->attributes ? a->attributes->size() : 0);
     double width = len * 7.0;
-    if (proposed.width > 0) width = std::min(width, proposed.width);
     double height = 16.0;
+    if (a->text && a->attributes && !a->attributes->empty()) {
+        auto attrs = a->attributes->front();
+        auto font = is_nsdict_obj(attrs) ? nsdict_objectForKey(attrs, nullptr, g_const_nsfont_attribute) : nullptr;
+        darwin_measure_text(*a->text, font, width, height);
+    }
+    if (proposed.width > 0) width = std::min(width, proposed.width);
     if (proposed.height > 0) height = std::min(height, proposed.height);
     return AttrRect{{0, 0}, {width, height}};
 }
 
 static std::size_t attributed_length(ObjcId self, ObjcSel) {
     const auto* a = reinterpret_cast<const NSAttributedStringObj*>(self);
-    return a->text ? a->text->size() : 0;
+    return a->attributes ? a->attributes->size() : 0;
 }
 
 static bool attr_value_equal(ObjcId a, ObjcId b) {
@@ -2177,7 +2644,7 @@ static bool attr_dict_equal(ObjcId a, ObjcId b) {
 static ObjcId attributed_attributes_at(ObjcId self, ObjcSel, std::size_t index,
                                         DarwinRange* effective) {
     auto* a = reinterpret_cast<NSAttributedStringObj*>(self);
-    const std::size_t n = a->text->size();
+    const std::size_t n = a->attributes->size();
     if (index >= n) {
         if (effective) *effective = {n, 0};
         return make_nsdict(false);
@@ -2193,10 +2660,10 @@ static ObjcId attributed_attributes_at(ObjcId self, ObjcSel, std::size_t index,
 
 static ObjcId attributed_substring(ObjcId self, ObjcSel, DarwinRange range) {
     auto* a = reinterpret_cast<NSAttributedStringObj*>(self);
-    const DarwinRange r = attributed_clamp(*a->text, range);
+    const DarwinRange r = attributed_clamp(a, range);
     ObjcId sub = attributed_alloc(self->isa == g_cls_nsmutableattributedstring);
     auto* s = reinterpret_cast<NSAttributedStringObj*>(sub);
-    *s->text = a->text->substr(r.location, r.length);
+    *s->text = utf16_slice(*a->text, r);
     s->attributes->assign(r.length, nullptr);
     for (std::size_t i = 0; i < r.length; ++i) {
         (*s->attributes)[i] = finn_objc_retain((*a->attributes)[r.location + i]);
@@ -2236,7 +2703,7 @@ static ObjcId attr_mutable_copy(ObjcId src) {
 }
 
 static void attributed_replace_slots(NSAttributedStringObj* a, DarwinRange r, ObjcId attrs) {
-    r = attributed_clamp(*a->text, r);
+    r = attributed_clamp(a, r);
     for (std::size_t i = r.location; i < r.location + r.length; ++i) {
         finn_objc_release((*a->attributes)[i]);
         (*a->attributes)[i] = attrs ? finn_objc_retain(attrs) : nullptr;
@@ -2255,7 +2722,7 @@ static void attributed_add_attribute(ObjcId self, ObjcSel, ObjcId key, ObjcId va
     auto* a = reinterpret_cast<NSAttributedStringObj*>(self);
     const std::string k = nsstring_to_utf8(key);
     if (k.empty()) return;
-    const DarwinRange r = attributed_clamp(*a->text, range);
+    const DarwinRange r = attributed_clamp(a, range);
     for (std::size_t i = r.location; i < r.location + r.length; ++i) {
         ObjcId cur = (*a->attributes)[i];
         ObjcId dict = attr_mutable_copy(cur);
@@ -2272,7 +2739,7 @@ static void attributed_add_attribute(ObjcId self, ObjcSel, ObjcId key, ObjcId va
 static void attributed_add_attributes(ObjcId self, ObjcSel, ObjcId attrs, DarwinRange range) {
     if (!attrs || !is_nsdict_obj(attrs)) return;
     auto* a = reinterpret_cast<NSAttributedStringObj*>(self);
-    const DarwinRange r = attributed_clamp(*a->text, range);
+    const DarwinRange r = attributed_clamp(a, range);
     ObjcId keys = nsdict_allKeys(attrs, nullptr);
     const std::size_t count = nsarray_count(keys, nullptr);
     for (std::size_t i = r.location; i < r.location + r.length; ++i) {
@@ -2295,13 +2762,17 @@ static void attributed_remove_attribute(ObjcId self, ObjcSel, ObjcId key, Darwin
 
 static void attributed_replace_characters(ObjcId self, ObjcSel, DarwinRange range, ObjcId str) {
     auto* a = reinterpret_cast<NSAttributedStringObj*>(self);
-    const DarwinRange r = attributed_clamp(*a->text, range);
+    const DarwinRange r = attributed_clamp(a, range);
     const std::string replacement = nsstring_to_utf8(str);
-    a->text->replace(r.location, r.length, replacement);
+    if (!r.length && replacement.empty()) return;
+    *a->text = utf16_slice(*a->text, {0, r.location}) + replacement +
+               utf16_slice(*a->text, {r.location + r.length, std::string::npos});
+    for (std::size_t i = r.location; i < r.location + r.length; ++i)
+        finn_objc_release((*a->attributes)[i]);
     a->attributes->erase(a->attributes->begin() + static_cast<std::ptrdiff_t>(r.location),
                          a->attributes->begin() + static_cast<std::ptrdiff_t>(r.location + r.length));
     a->attributes->insert(a->attributes->begin() + static_cast<std::ptrdiff_t>(r.location),
-                          replacement.size(), nullptr);
+                          utf16_length(replacement), nullptr);
 }
 
 static void attributed_delete_characters(ObjcId self, ObjcSel, DarwinRange range) {
@@ -2320,9 +2791,65 @@ static void attributed_append(ObjcId self, ObjcSel, ObjcId other) {
 }
 
 // --- NSDateFormatter / NSCalendar / NSDateComponents ---
-// The formatter supports the common strftime-compatible date-format tokens
-// below and formats in UTC. Unsupported tokens are passed through literally;
-// named time zones and locale-sensitive ordering are not implemented.
+#ifdef FINN_DARWIN_ICU
+static ObjcId nslocale_current(ObjcId, ObjcSel);
+
+static ObjcId dateformatter_locale(ObjcId self, ObjcSel) {
+    const auto locale = reinterpret_cast<NSDateFormatterObj*>(self)->locale;
+    return locale ? locale : nslocale_current(nullptr, nullptr);
+}
+
+static void dateformatter_set_locale(ObjcId self, ObjcSel, ObjcId locale) {
+    if (locale && !finn_objc_isKindOfClass(locale, g_cls_nslocale)) return;
+    auto* f = reinterpret_cast<NSDateFormatterObj*>(self);
+    auto old = f->locale;
+    f->locale = finn_objc_retain(locale);
+    finn_objc_release(old);
+}
+
+static icu::Locale formatter_locale(ObjcId locale) {
+    if (!locale) locale = nslocale_current(nullptr, nullptr);
+    const auto* obj = reinterpret_cast<const NSLocaleObj*>(locale);
+    if (!obj || !obj->identifier || obj->identifier->empty()) return icu::Locale::getDefault();
+    return icu::Locale::createCanonical(obj->identifier->c_str());
+}
+
+static ObjcId formatted_string(const icu::UnicodeString& value) {
+    std::string text;
+    value.toUTF8String(text);
+    return make_nsstring(text);
+}
+
+static ObjcId dateformatter_pattern(ObjcId, ObjcSel, ObjcId source, std::uintptr_t options, ObjcId locale) {
+    auto spec = nsstring_to_utf8(source);
+    if (spec.empty() || spec.size() > 1024 || options ||
+        (locale && !finn_objc_isKindOfClass(locale, g_cls_nslocale))) return nullptr;
+    UErrorCode status = U_ZERO_ERROR;
+    std::unique_ptr<icu::DateTimePatternGenerator> generator(
+        icu::DateTimePatternGenerator::createInstance(formatter_locale(locale), status));
+    if (U_FAILURE(status) || !generator) return nullptr;
+    auto pattern = generator->getBestPattern(icu::UnicodeString::fromUTF8(spec), status);
+    return U_SUCCESS(status) && !pattern.isEmpty() ? formatted_string(pattern) : nullptr;
+}
+
+static std::unique_ptr<icu::SimpleDateFormat> local_formatter(ObjcId self) {
+    auto* f = reinterpret_cast<NSDateFormatterObj*>(self);
+    if (!f->format || f->format->empty() || f->format->size() > 4096) return {};
+    UErrorCode status = U_ZERO_ERROR;
+    auto formatter = std::make_unique<icu::SimpleDateFormat>(
+        icu::UnicodeString::fromUTF8(*f->format), formatter_locale(f->locale), status);
+    if (U_FAILURE(status)) return {};
+    // ICU caches the default timezone. A process can change TZ after startup.
+    if (const char* zone = std::getenv("TZ"); zone && *zone) {
+        auto* tz = icu::TimeZone::createTimeZone(icu::UnicodeString::fromUTF8(zone));
+        if (tz && *tz != icu::TimeZone::getUnknown()) formatter->adoptTimeZone(tz);
+        else delete tz;
+    }
+    formatter->setLenient(false);
+    return formatter;
+}
+#else
+// A headless build without ICU keeps the original explicit local-time subset.
 static std::string date_format_to_strftime(std::string_view fmt) {
     static const struct {
         const char* token;
@@ -2349,6 +2876,8 @@ static std::string date_format_to_strftime(std::string_view fmt) {
     }
     return out;
 }
+
+#endif
 
 static ObjcId dateformatter_init(ObjcId self, ObjcSel) {
     auto* f = reinterpret_cast<NSDateFormatterObj*>(self);
@@ -2392,21 +2921,83 @@ static std::int64_t dateformatter_formatting_context(ObjcId self, ObjcSel) {
     return reinterpret_cast<NSDateFormatterObj*>(self)->formatting_context;
 }
 
+static ObjcId dateformatter_symbols(ObjcId self, ObjcSel sel) {
+    const std::string_view name = finn_sel_getName(sel);
+    const bool months = name.find("Month") != std::string_view::npos || name == "monthSymbols";
+#ifdef FINN_DARWIN_ICU
+    using Symbols = icu::DateFormatSymbols;
+    UErrorCode status = U_ZERO_ERROR;
+    Symbols data(formatter_locale(dateformatter_locale(self, nullptr)), status);
+    if (U_FAILURE(status)) return nullptr;
+    const auto width = name.starts_with("veryShort") ? Symbols::NARROW :
+                       name.starts_with("short") ? Symbols::ABBREVIATED : Symbols::WIDE;
+    const auto context = name.starts_with("standalone") ? Symbols::STANDALONE : Symbols::FORMAT;
+    int32_t count = 0;
+    auto entries = months ? data.getMonths(count, context, width) : data.getWeekdays(count, context, width);
+    // ICU weekdays start with an unused slot, followed by Sunday.
+    if (!entries || count < (months ? 12 : 8)) return nullptr;
+    auto array = make_nsarray(false);
+    for (int i = months ? 0 : 1; i < (months ? 12 : 8); ++i) {
+        auto text = formatted_string(entries[i]);
+        nsarray_addObject(array, nullptr, text);
+        finn_objc_release(text);
+    }
+    return finn_objc_autorelease(array);
+#else
+    (void)self;
+    const bool abbreviated = name.starts_with("short") || name.starts_with("veryShort");
+    const char* spec = months ? (abbreviated ? "%b" : "%B") : (abbreviated ? "%a" : "%A");
+    ObjcId symbols = make_nsarray(false);
+    for (int i = 0; i < (months ? 12 : 7); ++i) {
+        std::tm value{};
+        if (months) value.tm_mon = i;
+        else value.tm_wday = i;
+        char buffer[128]{};
+        if (!std::strftime(buffer, sizeof(buffer), spec, &value)) {
+            finn_objc_release(symbols);
+            return nullptr;
+        }
+        auto symbol = make_nsstring(name.starts_with("veryShort") ? utf16_slice(buffer, {0, 1}) : buffer);
+        nsarray_addObject(symbols, nullptr, symbol);
+        finn_objc_release(symbol);
+    }
+    return finn_objc_autorelease(symbols);
+#endif
+}
+
 static ObjcId dateformatter_string_from_date(ObjcId self, ObjcSel, ObjcId date) {
     if (!date || date->isa != g_cls_nsdate) return nullptr;
+#ifdef FINN_DARWIN_ICU
+    auto formatter = local_formatter(self);
+    const double millis = reinterpret_cast<NSDateObj*>(date)->since_1970 * 1000.;
+    if (!formatter || !std::isfinite(millis)) return nullptr;
+    icu::UnicodeString text;
+    formatter->format(millis, text);
+    return formatted_string(text);
+#else
     const auto* f = reinterpret_cast<const NSDateFormatterObj*>(self);
     const auto t = static_cast<std::time_t>(
         reinterpret_cast<const NSDateObj*>(date)->since_1970);
-    struct tm tm_utc{};
-    if (!::gmtime_r(&t, &tm_utc)) return nullptr;
+    struct tm local{};
+    if (!::localtime_r(&t, &local)) return nullptr;
     const std::string spec = date_format_to_strftime(f->format ? *f->format : std::string{});
     char buf[512] = {};
-    const std::size_t written = ::strftime(buf, sizeof(buf), spec.c_str(), &tm_utc);
+    const std::size_t written = ::strftime(buf, sizeof(buf), spec.c_str(), &local);
     return written ? make_nsstring(buf) : nullptr;
+#endif
 }
 
 static ObjcId dateformatter_date_from_string(ObjcId self, ObjcSel, ObjcId str) {
     if (!str || !is_nsstring_obj(str)) return nullptr;
+#ifdef FINN_DARWIN_ICU
+    auto formatter = local_formatter(self);
+    if (!formatter) return nullptr;
+    auto text = icu::UnicodeString::fromUTF8(nsstring_to_utf8(str));
+    icu::ParsePosition position(0);
+    const double millis = formatter->parse(text, position);
+    if (!position.getIndex() || position.getIndex() != text.length()) return nullptr;
+    const double seconds = millis / 1000.;
+#else
     const auto* f = reinterpret_cast<const NSDateFormatterObj*>(self);
     const std::string spec = date_format_to_strftime(f->format ? *f->format : std::string{});
     struct tm tm_val{};
@@ -2414,10 +3005,12 @@ static ObjcId dateformatter_date_from_string(ObjcId self, ObjcSel, ObjcId str) {
     tm_val.tm_year = 70;
     const std::string input = nsstring_to_utf8(str);
     if (!::strptime(input.c_str(), spec.c_str(), &tm_val)) return nullptr;
-    const std::time_t t = ::timegm(&tm_val);
+    tm_val.tm_isdst = -1;
+    const double seconds = static_cast<double>(std::mktime(&tm_val));
+#endif
     auto* d = reinterpret_cast<NSDateObj*>(
         finn_objc_alloc_object(g_cls_nsdate, sizeof(NSDateObj)));
-    d->since_1970 = static_cast<double>(t);
+    d->since_1970 = seconds;
     return reinterpret_cast<ObjcId>(d);
 }
 
@@ -2515,7 +3108,7 @@ static ObjcId calendar_identifier(ObjcId self, ObjcSel) {
 static void date_to_tm(ObjcId date, struct tm* out) {
     const auto t = static_cast<std::time_t>(
         reinterpret_cast<const NSDateObj*>(date)->since_1970);
-    if (!::gmtime_r(&t, out)) *out = {};
+    if (!::localtime_r(&t, out)) *out = {};
 }
 
 static std::int64_t calendar_component(ObjcId, ObjcSel, std::uintptr_t unit, ObjcId date) {
@@ -2523,7 +3116,7 @@ static std::int64_t calendar_component(ObjcId, ObjcSel, std::uintptr_t unit, Obj
     struct tm t{};
     date_to_tm(date, &t);
     switch (unit) {
-        case 1u << 1: return t.tm_year / 100 + 1;                 // era
+        case 1u << 1: return t.tm_year > -1900 ? 1 : 0;          // era
         case 1u << 2: return t.tm_year + 1900;                    // year
         case 1u << 3: return t.tm_mon + 1;                        // month
         case 1u << 4: return t.tm_mday;                           // day
@@ -2561,37 +3154,16 @@ static ObjcId calendar_date_from_components(ObjcId, ObjcSel, ObjcId comps) {
     t.tm_hour = static_cast<int>(c->hour);
     t.tm_min = static_cast<int>(c->minute);
     t.tm_sec = static_cast<int>(c->second);
-    const std::time_t epoch = ::timegm(&t);
+    t.tm_isdst = -1;
+    const std::time_t epoch = std::mktime(&t);
     auto* d = reinterpret_cast<NSDateObj*>(
         finn_objc_alloc_object(g_cls_nsdate, sizeof(NSDateObj)));
     d->since_1970 = static_cast<double>(epoch) + c->nanosecond / 1e9;
     return reinterpret_cast<ObjcId>(d);
 }
 
-static ObjcId calendar_add_unit(ObjcId self, ObjcSel, std::uintptr_t unit,
-                                std::int64_t value, ObjcId date, std::uintptr_t) {
-    (void)self;
-    if (!date || date->isa != g_cls_nsdate) return nullptr;
-    struct tm t{};
-    date_to_tm(date, &t);
-    switch (unit) {
-        case 1u << 2: t.tm_year += static_cast<int>(value); break;  // year
-        case 1u << 3: t.tm_mon += static_cast<int>(value); break;   // month
-        case 1u << 4: t.tm_mday += static_cast<int>(value); break;  // day
-        case 1u << 5: t.tm_hour += static_cast<int>(value); break;  // hour
-        case 1u << 6: t.tm_min += static_cast<int>(value); break;   // minute
-        case 1u << 7: t.tm_sec += static_cast<int>(value); break;   // second
-        default: return nullptr;  // unsupported unit: report, do not fake
-    }
-    const std::time_t epoch = ::timegm(&t);
-    auto* d = reinterpret_cast<NSDateObj*>(
-        finn_objc_alloc_object(g_cls_nsdate, sizeof(NSDateObj)));
-    d->since_1970 = static_cast<double>(epoch);
-    return reinterpret_cast<ObjcId>(d);
-}
-
-// --- NSCalendar era/date constructors (Gregorian, UTC) ---
-
+// Calendar days can span 23 or 25 hours. Build local clock fields first
+// and let the zone rules choose the offset on the resulting date.
 static ObjcId nsdate_from_epoch(double secs) {
     auto* d = reinterpret_cast<NSDateObj*>(
         finn_objc_alloc_object(g_cls_nsdate, sizeof(NSDateObj)));
@@ -2599,14 +3171,33 @@ static ObjcId nsdate_from_epoch(double secs) {
     return reinterpret_cast<ObjcId>(d);
 }
 
-// Howard Hinnant's days-from-civil (proleptic Gregorian).
-static std::int64_t days_from_civil(std::int64_t y, unsigned m, unsigned d) {
-    y -= m <= 2;
-    const std::int64_t era = (y >= 0 ? y : y - 399) / 400;
-    const unsigned yoe = static_cast<unsigned>(y - era * 400);
-    const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    return era * 146097 + static_cast<std::int64_t>(doe) - 719468;
+static ObjcId calendar_add_unit(ObjcId, ObjcSel, std::uintptr_t unit,
+                                std::int64_t value, ObjcId date, std::uintptr_t) {
+    if (!date || date->isa != g_cls_nsdate) return nullptr;
+    const double epoch = reinterpret_cast<const NSDateObj*>(date)->since_1970;
+    if (unit == 1u << 5) return nsdate_from_epoch(epoch + value * 3600.0);
+    if (unit == 1u << 6) return nsdate_from_epoch(epoch + value * 60.0);
+    if (unit == 1u << 7) return nsdate_from_epoch(epoch + static_cast<double>(value));
+    if (value < -1000000 || value > 1000000) return nullptr;
+    struct tm t{};
+    date_to_tm(date, &t);
+    if (unit == 1u << 4) {
+        t.tm_mday += static_cast<int>(value);
+    } else if (unit == 1u << 2 || unit == 1u << 3) {
+        const int day = t.tm_mday;
+        if (unit == 1u << 2) t.tm_year += static_cast<int>(value);
+        else t.tm_mon += static_cast<int>(value);
+        // Day zero of the following month is the last valid day.
+        ++t.tm_mon;
+        t.tm_mday = 0;
+        t.tm_isdst = -1;
+        std::mktime(&t);
+        t.tm_mday = std::min(t.tm_mday, day);
+    } else {
+        return nullptr;
+    }
+    t.tm_isdst = -1;
+    return nsdate_from_epoch(double(std::mktime(&t)) + (epoch - std::floor(epoch)));
 }
 
 static ObjcId calendar_date_with_era(ObjcId, ObjcSel, std::int64_t era, std::int64_t year,
@@ -2615,14 +3206,16 @@ static ObjcId calendar_date_with_era(ObjcId, ObjcSel, std::int64_t era, std::int
                                      std::int64_t nanosecond) {
     // Astronomical year numbering: era 1 = AD (year as given), era 0 = BC
     // (1 BC = year 0, 2 BC = year -1, ...).
-    const std::int64_t astro_year = (era >= 1) ? year : 1 - year;
-    const std::int64_t days =
-        days_from_civil(astro_year, static_cast<unsigned>(month),
-                        static_cast<unsigned>(day));
-    const double secs = static_cast<double>(days) * 86400.0 +
-                        static_cast<double>(hour * 3600 + minute * 60 + second) +
-                        static_cast<double>(nanosecond) / 1e9;
-    return nsdate_from_epoch(secs);
+    if (year < 1 || year > 1000000) return nullptr;
+    struct tm t{};
+    t.tm_year = static_cast<int>((era >= 1 ? year : 1 - year) - 1900);
+    t.tm_mon = static_cast<int>(month) - 1;
+    t.tm_mday = static_cast<int>(day);
+    t.tm_hour = static_cast<int>(hour);
+    t.tm_min = static_cast<int>(minute);
+    t.tm_sec = static_cast<int>(second);
+    t.tm_isdst = -1;
+    return nsdate_from_epoch(double(std::mktime(&t)) + nanosecond / 1e9);
 }
 
 static void calendar_get_era_year_month_day(ObjcId self, ObjcSel, std::int64_t* era,
@@ -2636,9 +3229,11 @@ static void calendar_get_era_year_month_day(ObjcId self, ObjcSel, std::int64_t* 
 
 static ObjcId calendar_start_of_day(ObjcId, ObjcSel, ObjcId date) {
     if (!date || date->isa != g_cls_nsdate) return nullptr;
-    const double t = reinterpret_cast<const NSDateObj*>(date)->since_1970;
-    const double midnight = std::floor(t / 86400.0) * 86400.0;
-    return nsdate_from_epoch(midnight);
+    struct tm local{};
+    date_to_tm(date, &local);
+    local.tm_hour = local.tm_min = local.tm_sec = 0;
+    local.tm_isdst = -1;
+    return nsdate_from_epoch(double(std::mktime(&local)));
 }
 
 static ObjcId calendar_next_date_after(ObjcId self, ObjcSel, ObjcId date, ObjcId matching,
@@ -2649,7 +3244,6 @@ static ObjcId calendar_next_date_after(ObjcId self, ObjcSel, ObjcId date, ObjcId
     }
     const auto* c = reinterpret_cast<const NSDateComponentsObj*>(matching);
     const double start = reinterpret_cast<const NSDateObj*>(date)->since_1970;
-    double day0 = std::floor(start / 86400.0) * 86400.0 + 86400.0;
     // Time-of-day for candidates: matching hour/min/sec when specified
     // (non-zero here — zero fields are indistinguishable from unspecified
     // in this runtime's components), else the after-date's time of day.
@@ -2659,8 +3253,13 @@ static ObjcId calendar_next_date_after(ObjcId self, ObjcSel, ObjcId date, ObjcId
     const std::int64_t minute = c->minute ? c->minute : tm_after.tm_min;
     const std::int64_t second = c->second ? c->second : tm_after.tm_sec;
     for (int delta = 0; delta < 366; ++delta) {
-        const double candidate =
-            day0 + delta * 86400.0 + hour * 3600.0 + minute * 60.0 + second;
+        auto later = tm_after;
+        later.tm_mday += delta + 1;
+        later.tm_hour = static_cast<int>(hour);
+        later.tm_min = static_cast<int>(minute);
+        later.tm_sec = static_cast<int>(second);
+        later.tm_isdst = -1;
+        const double candidate = static_cast<double>(std::mktime(&later));
         if (candidate <= start) continue;
         ObjcId candidate_date = nsdate_from_epoch(candidate);
         bool matches = true;
@@ -2675,7 +3274,6 @@ static ObjcId calendar_next_date_after(ObjcId self, ObjcSel, ObjcId date, ObjcId
 }
 
 // --- NSLocale / NSMutableIndexSet (bounded real subsets) ---
-ObjcClass* g_cls_nslocale = nullptr;
 ObjcClass* g_cls_nsmutableindexset = nullptr;
 
 static ObjcId nslocale_current(ObjcId, ObjcSel) {
@@ -2684,7 +3282,16 @@ static ObjcId nslocale_current(ObjcId, ObjcSel) {
         auto* obj = reinterpret_cast<NSLocaleObj*>(
             finn_objc_alloc_object(g_cls_nslocale, sizeof(NSLocaleObj)));
         if (obj) {
-            obj->identifier = new std::string("en_US");
+            std::string locale;
+            for (auto key : {"LC_ALL", "LC_MESSAGES", "LANG"}) {
+                if (auto value = std::getenv(key); value && *value) {
+                    locale = value;
+                    break;
+                }
+            }
+            locale = locale.substr(0, locale.find_first_of(".@"));
+            if (locale == "C" || locale == "POSIX" || locale.empty()) locale = "en_US_POSIX";
+            obj->identifier = new std::string(locale);
             current = reinterpret_cast<ObjcId>(obj);
         }
     }
@@ -2703,6 +3310,47 @@ static ObjcId nslocale_init_with_identifier(ObjcId self, ObjcSel, ObjcId ident) 
 static ObjcId nslocale_identifier(ObjcId self, ObjcSel) {
     const auto* obj = reinterpret_cast<const NSLocaleObj*>(self);
     return make_nsstring(obj->identifier ? *obj->identifier : std::string{"en_US"});
+}
+
+static ObjcId nslocale_with_identifier(ObjcId, ObjcSel, ObjcId ident) {
+    if (!is_nsstring_obj(ident)) return nullptr;
+    return nslocale_init_with_identifier(finn_objc_alloc_object(g_cls_nslocale), nullptr, ident);
+}
+
+static ObjcId nslocale_language_code(ObjcId self, ObjcSel) {
+    const auto* id = reinterpret_cast<NSLocaleObj*>(self)->identifier;
+    if (!id) return nullptr;
+    auto language = id->substr(0, id->find_first_of("_-.@"));
+    if (language.size() < 2 || language.size() > 8) return nullptr;
+    for (char& c : language) {
+        if (!std::isalpha(static_cast<unsigned char>(c))) return nullptr;
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return make_nsstring(language);
+}
+
+static ObjcId nslocale_country_code(ObjcId self, ObjcSel) {
+    auto* identifier = reinterpret_cast<NSLocaleObj*>(self)->identifier;
+    if (!identifier) return nullptr;
+    std::string_view rest(*identifier);
+    rest = rest.substr(0, rest.find_first_of(".@"));
+    auto split = rest.find_first_of("_-");
+    if (split == rest.npos) return nullptr;
+    rest.remove_prefix(split + 1);
+    auto field = rest.substr(0, rest.find_first_of("_-"));
+    if (field.size() == 4 && rest.size() > 4) {
+        rest.remove_prefix(5);
+        field = rest.substr(0, rest.find_first_of("_-"));
+    }
+    if (field.size() == 3 && field.find_first_not_of("0123456789") == field.npos)
+        return make_nsstring(field);
+    if (field.size() != 2) return nullptr;
+    std::string code(field);
+    for (char& c : code) {
+        if (!std::isalpha(static_cast<unsigned char>(c))) return nullptr;
+        c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    }
+    return make_nsstring(code);
 }
 
 static std::vector<std::pair<std::uint64_t, std::uint64_t>>& indexset_ranges(NSMutableIndexSetObj* obj) {
@@ -2799,6 +3447,15 @@ static signed char nsindexset_contains(ObjcId self, ObjcSel, std::uint64_t index
             if (index >= lo && index < hi) return 1;
         }
     }
+    return 0;
+}
+
+static signed char nsindexset_contains_range(ObjcId self, ObjcSel, DarwinRange range) {
+    if (!range.length) return 0;
+    if (const auto* ranges = indexset_ranges_of(self))
+        for (const auto& [lo, hi] : *ranges)
+            if (range.location >= lo && range.location < hi && range.length <= hi - range.location)
+                return 1;
     return 0;
 }
 
@@ -3147,24 +3804,6 @@ private:
             const char c = s_[pos_];
             if (c == ' ' || c == '\t' || c == '\r' || c == '\n') ++pos_;
             else break;
-        }
-    }
-
-    static void append_utf8(std::string* out, std::uint32_t cp) {
-        if (cp <= 0x7fu) {
-            out->push_back(static_cast<char>(cp));
-        } else if (cp <= 0x7ffu) {
-            out->push_back(static_cast<char>(0xc0u | (cp >> 6)));
-            out->push_back(static_cast<char>(0x80u | (cp & 0x3fu)));
-        } else if (cp <= 0xffffu) {
-            out->push_back(static_cast<char>(0xe0u | (cp >> 12)));
-            out->push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3fu)));
-            out->push_back(static_cast<char>(0x80u | (cp & 0x3fu)));
-        } else {
-            out->push_back(static_cast<char>(0xf0u | (cp >> 18)));
-            out->push_back(static_cast<char>(0x80u | ((cp >> 12) & 0x3fu)));
-            out->push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3fu)));
-            out->push_back(static_cast<char>(0x80u | (cp & 0x3fu)));
         }
     }
 
@@ -3581,7 +4220,8 @@ ObjcId make_nsurl_parsed(std::string_view raw, bool force_file) {
     if (force_file) {
         *u->scheme = "file";
         *u->path = std::string(raw);
-        *u->raw_str = "file://" + std::string(raw);
+        *u->raw_str = url_from_file_path(raw);
+        if (u->raw_str->empty()) *u->raw_str = "file://" + std::string(raw);
         return reinterpret_cast<ObjcId>(u);
     }
 
@@ -3595,7 +4235,8 @@ ObjcId make_nsurl_parsed(std::string_view raw, bool force_file) {
             (qpos == std::string_view::npos) ? rest : rest.substr(0, qpos);
         if (*u->scheme == "file") {
             u->is_file_url = true;
-            *u->path = std::string(auth_and_path);
+            *u->path = decoded_file_path(auth_and_path);
+            while (u->path->size() > 1 && u->path->back() == '/') u->path->pop_back();
         } else {
             const std::size_t slash = auth_and_path.find('/');
             std::string_view host_part =
@@ -3616,6 +4257,21 @@ ObjcId make_nsurl_parsed(std::string_view raw, bool force_file) {
 
 ObjcId nsurl_fileURLWithPath(ObjcId, ObjcSel, ObjcId path) {
     return make_nsurl_parsed(nsstring_to_utf8(path), true);
+}
+
+ObjcId file_url(std::string path, bool directory) {
+    while (path.size() > 1 && path.back() == '/') path.pop_back();
+    auto* url = make_nsurl_parsed(path, true);
+    auto& absolute = *reinterpret_cast<NSURLObj*>(url)->raw_str;
+    if (directory && !absolute.ends_with('/')) absolute.push_back('/');
+    return url;
+}
+
+ObjcId nsurl_file_directory(ObjcId, ObjcSel, ObjcId value, signed char directory) {
+    std::error_code ec;
+    const auto path = fs::absolute(nsstring_to_utf8(value), ec);
+    if (ec) return nullptr;
+    return file_url(path.string(), directory);
 }
 
 ObjcId nsurl_URLWithString(ObjcId, ObjcSel, ObjcId str) {
@@ -3735,23 +4391,137 @@ ObjcId plist_to_objc(const PlistValue& v) {
     }
 }
 
-ObjcId nsbundle_mainBundle(ObjcId, ObjcSel) {
-    if (!g_main_bundle_obj) {
-        auto* b = reinterpret_cast<NSBundleObj*>(
-            finn_objc_alloc_object(g_cls_nsbundle, sizeof(NSBundleObj)));
-        b->path = new std::string(g_main_bundle_path);
-        b->info_dict = make_nsdict(false);
-        if (!g_main_bundle_path.empty()) {
-            const fs::path plist_path = fs::path(g_main_bundle_path) / "Contents" / "Info.plist";
-            if (auto p = parse_plist_file(plist_path.string())) {
-                finn_objc_release(b->info_dict);
-                b->info_dict = plist_to_objc(*p);
-                g_main_bundle_id = p->get_string("CFBundleIdentifier");
-            }
+// NSKeyedUnarchiver exposes only the fields of the explicitly allowed root.
+// Nested classes in an archive never select an initializer.
+struct ScalarDecoder {
+    ObjcObject base;
+    const PlistValue* fields;
+    bool invalid;
+};
+
+const PlistValue* keyed_field(ObjcId self, ObjcId key) {
+    const auto* fields = reinterpret_cast<ScalarDecoder*>(self)->fields;
+    return fields && key ? fields->get(nsstring_to_utf8(key)) : nullptr;
+}
+signed char keyed_contains(ObjcId self, ObjcSel, ObjcId key) {
+    return keyed_field(self, key) != nullptr;
+}
+std::int64_t keyed_integer(ObjcId self, ObjcSel, ObjcId key) {
+    const auto* value = keyed_field(self, key);
+    if (!value) return 0;
+    if (value->kind == PlistValue::Kind::Int) return value->int_val;
+    if (value->kind == PlistValue::Kind::Bool) return value->bool_val;
+    reinterpret_cast<ScalarDecoder*>(self)->invalid = true;
+    return 0;
+}
+signed char keyed_bool(ObjcId self, ObjcSel sel, ObjcId key) {
+    return keyed_integer(self, sel, key) != 0;
+}
+signed char keyed_enabled(ObjcId, ObjcSel) { return 1; }
+
+ObjcId keyed_unarchive(ObjcId decoder_class, ObjcSel, ObjcClass* allowed, ObjcId data,
+                       ObjcId* error) {
+    using Kind = PlistValue::Kind;
+    auto fail = [&](std::string_view message) -> ObjcId {
+        if (error) *error = finn_objc_autorelease(nserror_create("NSCocoaErrorDomain", 4864, message));
+        return nullptr;
+    };
+    if (!allowed || !finn_objc_isKindOfClass(data, g_cls_nsdata))
+        return fail("A class and archive data are required.");
+    const auto length = nsdata_length(data, nullptr);
+    if (!length || length > 16 * 1024 * 1024) return fail("Invalid keyed archive size.");
+    auto archive = parse_plist_bytes({static_cast<const char*>(nsdata_bytes(data, nullptr)), length});
+    if (!archive || archive->get_string("$archiver") != "NSKeyedArchiver")
+        return fail("The data is not a supported keyed archive.");
+    auto* objects = archive->get("$objects");
+    auto* top = archive->get("$top");
+    auto resolve = [&](const PlistValue* ref) -> const PlistValue* {
+        if (!objects || objects->kind != Kind::Array || !ref) return nullptr;
+        if (ref->kind == Kind::Dict) {
+            ref = ref->get("CF$UID");
+            if (!ref || ref->kind != Kind::Int) return nullptr;
+        } else if (ref->kind != Kind::Uid) return nullptr;
+        if (ref->int_val <= 0 || static_cast<std::uint64_t>(ref->int_val) >= objects->array_val.size())
+            return nullptr;
+        return &objects->array_val[static_cast<std::size_t>(ref->int_val)];
+    };
+    auto* root = top ? resolve(top->get("root")) : nullptr;
+    if (!root) return fail("Invalid keyed archive root.");
+    ObjcId result = nullptr;
+    if (root->kind == Kind::String && allowed == g_cls_nsstring) {
+        result = make_nsstring(root->string_val);
+    } else if (root->kind == Kind::Data && allowed == g_cls_nsdata) {
+        result = nsdata_from_bytes(root->data_val.data(), root->data_val.size());
+    } else if (allowed == g_cls_nsnumber &&
+               (root->kind == Kind::Int || root->kind == Kind::Bool || root->kind == Kind::Real)) {
+        result = plist_to_objc(*root);
+    } else if (auto* record = resolve(root->get("$class"))) {
+        auto* cls = finn_objc_getClass(record->get_string("$classname").c_str());
+        if (!cls || (cls != allowed && cls->mach_class_ptr != allowed))
+            return fail("The archived class does not match the requested class.");
+        auto class_id = reinterpret_cast<ObjcId>(cls);
+        if (!finn_objc_respondsToSelector(class_id, finn_sel_registerName("supportsSecureCoding")) ||
+            !objc_send_name<signed char>(class_id, "supportsSecureCoding") ||
+            !finn_class_instances_respond_to_selector(cls, finn_sel_registerName("initWithCoder:")))
+            return fail("The requested class requires a secure initializer.");
+        for (const auto& [key, value] : root->dict_val) {
+            if (key != "$class" && value.kind != Kind::Int && value.kind != Kind::Bool)
+                return fail("Only integer and Boolean fields are supported for custom classes.");
         }
-        g_main_bundle_obj = reinterpret_cast<ObjcId>(b);
+        ObjcId context = finn_objc_alloc_object(reinterpret_cast<ObjcClass*>(decoder_class));
+        auto* decoder = reinterpret_cast<ScalarDecoder*>(context);
+        decoder->fields = root;
+        result = objc_send_name<ObjcId>(finn_objc_alloc_object(cls), "initWithCoder:", context);
+        decoder->fields = nullptr;
+        if (decoder->invalid || !finn_objc_isKindOfClass(result, cls)) {
+            finn_objc_release(result);
+            result = nullptr;
+        }
+        finn_objc_release(context);
     }
+    if (!result) return fail("Unsupported or mismatched keyed archive value.");
+    return finn_objc_autorelease(result);
+}
+
+void nsbundle_dtor(ObjcId obj) {
+    auto* b = reinterpret_cast<NSBundleObj*>(obj);
+    delete b->path;
+    delete b->resource_path;
+    finn_objc_release(b->info_dict);
+}
+
+ObjcId load_bundle(const std::string& path, bool framework) {
+    auto* b = reinterpret_cast<NSBundleObj*>(finn_objc_alloc_object(g_cls_nsbundle));
+    b->path = new std::string(path);
+    const auto contents = framework ? fs::path(path) : fs::path(path) / "Contents";
+    const auto resources = contents / "Resources";
+    b->resource_path = new std::string(resources.string());
+    if (!path.empty()) {
+        const auto plist = (framework ? resources : contents) / "Info.plist";
+        if (auto info = parse_plist_file(plist.string())) {
+            b->info_dict = plist_to_objc(*info);
+            if (!framework) g_main_bundle_id = info->get_string("CFBundleIdentifier");
+        }
+    }
+    if (!b->info_dict) b->info_dict = make_nsdict(false);
+    return reinterpret_cast<ObjcId>(b);
+}
+
+ObjcId nsbundle_mainBundle(ObjcId, ObjcSel) {
+    if (!g_main_bundle_obj) g_main_bundle_obj = load_bundle(g_main_bundle_path, false);
     return g_main_bundle_obj;
+}
+
+ObjcId nsbundle_for_class(ObjcId, ObjcSel, ObjcClass* cls) {
+    if (!cls) return nullptr;
+    const auto path = finn_class_framework_path(cls);
+    if (path.empty()) return nsbundle_mainBundle(nullptr, nullptr);
+    static std::map<std::string, ObjcId> frameworks;
+    static std::mutex mutex;
+    std::lock_guard lock(mutex);
+    auto& entry = frameworks[path];
+    if (!entry) entry = load_bundle(path, true);
+    return entry;
 }
 
 ObjcId nsbundle_bundlePath(ObjcId self, ObjcSel) {
@@ -3801,7 +4571,7 @@ ObjcId nsbundle_localizedStringForKey(ObjcId self, ObjcSel, ObjcId key,
     const std::string fallback = value ? nsstring_to_utf8(value) : std::string();
     const std::string table_name = table ? nsstring_to_utf8(table) : std::string();
     const auto* b = reinterpret_cast<const NSBundleObj*>(self);
-    if (b && b->path && !k.empty()) {
+    if (b && b->resource_path && !k.empty()) {
         const std::string base = table_name.empty() ? "Localizable" : table_name;
         // Try each preferred language from Info.plist, then the base table.
         std::vector<std::string> languages{"Base"};
@@ -3817,7 +4587,7 @@ ObjcId nsbundle_localizedStringForKey(ObjcId self, ObjcSel, ObjcId key,
             }
         }
         for (const auto& lang : languages) {
-            const std::string path = *b->path + "/Contents/Resources/" + lang +
+            const std::string path = *b->resource_path + "/" + lang +
                                      ".lproj/" + base + ".strings";
             std::ifstream in(path);
             if (!in) continue;
@@ -3851,8 +4621,9 @@ ObjcId nsprocessinfo_processInfo(ObjcId, ObjcSel) {
 }
 
 ObjcId nsprocessinfo_osVersionString(ObjcId, ObjcSel) {
-    return make_nsstring("Version 14.0 (FinnOS Darwin Compatibility)");
+    return make_nsstring("Version " + kDarwinOSVersion.short_name() + " (FinnOS Darwin Compatibility)");
 }
+DarwinOSVersion nsprocessinfo_osVersion(ObjcId, ObjcSel) { return kDarwinOSVersion; }
 
 std::size_t nsprocessinfo_processorCount(ObjcId, ObjcSel) {
     return std::max<std::size_t>(1, std::thread::hardware_concurrency());
@@ -3910,6 +4681,12 @@ ObjcId nsfilemanager_defaultManager(ObjcId, ObjcSel) {
     return g_file_manager_obj;
 }
 
+ObjcId nsfilemanager_display_name(ObjcId, ObjcSel, ObjcId path) {
+    auto p = fs::path(nsstring_to_utf8(path));
+    if (p.empty()) return nullptr;
+    while (p.filename().empty() && p.has_relative_path()) p = p.parent_path();
+    return make_nsstring((p.has_relative_path() ? p.filename() : p).string());
+}
 signed char nsfilemanager_fileExists(ObjcId, ObjcSel, ObjcId path) {
     std::error_code ec;
     return fs::exists(nsstring_to_utf8(path), ec) ? 1 : 0;
@@ -3937,30 +4714,50 @@ signed char nsfilemanager_changeCurrentDir(ObjcId, ObjcSel, ObjcId path) {
     return ec ? 0 : 1;
 }
 
-ObjcId nsfilemanager_contentsOfDirectory(ObjcId, ObjcSel, ObjcId path_obj, ObjcId* err_out) {
-    const std::string path = nsstring_to_utf8(path_obj);
+ObjcId directory_contents(const fs::path& path, bool urls, bool skip_hidden, ObjcId* err_out) {
     std::error_code ec;
-    if (!fs::is_directory(path, ec)) {
-        set_out_error(err_out, "NSCocoaErrorDomain", 260,
-                      "Directory does not exist: " + path);
+    fs::directory_iterator it(path, ec);
+    if (ec == std::errc::no_such_file_or_directory) {
+        set_out_error(err_out, "NSCocoaErrorDomain", 260, "Directory does not exist: " + path.string());
         return nullptr;
     }
-    std::vector<std::string> names;
-    for (const auto& entry : fs::directory_iterator(path, ec)) {
-        if (ec) {
-            set_out_error(err_out, "NSPOSIXErrorDomain", ec.value(), ec.message());
-            return nullptr;
-        }
-        names.push_back(entry.path().filename().string());
+    std::vector<std::pair<std::string, bool>> names;
+    for (; !ec && it != fs::directory_iterator{}; it.increment(ec)) {
+        auto name = it->path().filename().string();
+        if (skip_hidden && name.starts_with('.')) continue;
+        std::error_code status_error;
+        names.emplace_back(std::move(name), urls && it->is_directory(status_error));
+    }
+    if (ec) {
+        set_out_error(err_out, "NSPOSIXErrorDomain", ec.value(), ec.message());
+        return nullptr;
     }
     std::sort(names.begin(), names.end());
     ObjcId arr = make_nsarray(false);
-    for (const auto& n : names) {
-        ObjcId s = make_nsstring(n);
-        nsarray_addObject(arr, nullptr, s);
-        finn_objc_release(s);
+    for (const auto& [name, directory] : names) {
+        auto* entry = urls ? file_url((path / name).string(), directory) : make_nsstring(name);
+        nsarray_addObject(arr, nullptr, entry);
+        finn_objc_release(entry);
     }
     return finn_objc_autorelease(arr);
+}
+
+ObjcId nsfilemanager_contentsOfDirectory(ObjcId, ObjcSel, ObjcId path_obj, ObjcId* err_out) {
+    return directory_contents(nsstring_to_utf8(path_obj), false, false, err_out);
+}
+
+ObjcId nsfilemanager_directory_urls(ObjcId, ObjcSel, ObjcId url, ObjcId,
+                                     std::uintptr_t options, ObjcId* err_out) {
+    if (!finn_objc_isKindOfClass(url, g_cls_nsurl) || !nsurl_isFileURL(url, nullptr)) {
+        set_out_error(err_out, "NSCocoaErrorDomain", 262, "Directory requires a file URL");
+        return nullptr;
+    }
+    if (options & ~std::uintptr_t{15}) {
+        set_out_error(err_out, "NSCocoaErrorDomain", 3328, "Unsupported directory enumeration option");
+        return nullptr;
+    }
+    const auto* u = reinterpret_cast<const NSURLObj*>(url);
+    return directory_contents(*u->path, true, options & 4, err_out);
 }
 
 signed char nsfilemanager_createDirectory(ObjcId, ObjcSel, ObjcId path_obj,
@@ -4077,10 +4874,17 @@ void clear_defaults_store() {
     g_defaults_store.clear();
 }
 
+constexpr std::string_view defaults_data_format = "finn-defaults-data-1";
+
 void ensure_defaults_loaded() {
     const std::string path = user_defaults_file_path();
     if (path == g_loaded_defaults_path) return;
     g_loaded_defaults_path = path;
+    if (g_registration_path != path) {
+        for (const auto& [_, value] : g_registered_defaults) finn_objc_release(value);
+        g_registered_defaults.clear();
+        g_registration_path = path;
+    }
     clear_defaults_store();
 
     std::ifstream in(path, std::ios::binary);
@@ -4092,11 +4896,28 @@ void ensure_defaults_loaded() {
 
     std::string err;
     ObjcId parsed = json_parse_bytes(content, false, &err);
-    if (parsed && is_nsdict_obj(parsed)) {
-        const auto* d = reinterpret_cast<const NSDictObj*>(parsed);
+    ObjcId values = parsed;
+    ObjcId binary = nullptr;
+    if (is_nsarray_obj(parsed) && nsarray_count(parsed, nullptr) == 3) {
+        auto version = nsarray_objectAtIndex(parsed, nullptr, 0);
+        if (is_nsstring_obj(version) && nsstring_to_utf8(version) == defaults_data_format) {
+            values = nsarray_objectAtIndex(parsed, nullptr, 1);
+            binary = nsarray_objectAtIndex(parsed, nullptr, 2);
+        }
+    }
+    if (is_nsdict_obj(values) && (!binary || is_nsdict_obj(binary))) {
+        const auto* d = reinterpret_cast<const NSDictObj*>(values);
         if (d->map) {
             for (const auto& [k, v] : *d->map) {
                 g_defaults_store[k] = finn_objc_retain(v);
+            }
+        }
+        auto* data = reinterpret_cast<const NSDictObj*>(binary);
+        if (data && data->map) {
+            for (const auto& [k, v] : *data->map) {
+                if (!is_nsstring_obj(v) || g_defaults_store.contains(k)) continue;
+                if (auto decoded = nsdata_initBase64(finn_objc_alloc_object(g_cls_nsdata), nullptr, v, 0))
+                    g_defaults_store[k] = decoded;
             }
         }
     }
@@ -4113,10 +4934,32 @@ ObjcId nsuserdefaults_standard(ObjcId, ObjcSel) {
 
 ObjcId nsuserdefaults_objectForKey(ObjcId, ObjcSel, ObjcId key) {
     ensure_defaults_loaded();
-    auto it = g_defaults_store.find(nsstring_to_utf8(key));
-    return (it == g_defaults_store.end()) ? nullptr : it->second;
+    const auto k = nsstring_to_utf8(key);
+    if (auto it = g_defaults_store.find(k); it != g_defaults_store.end()) return it->second;
+    if (auto it = g_registered_defaults.find(k); it != g_registered_defaults.end()) return it->second;
+    return nullptr;
 }
 
+void nsuserdefaults_register(ObjcId, ObjcSel, ObjcId defaults) {
+    if (!is_nsdict_obj(defaults)) return;
+    ensure_defaults_loaded();
+    auto keys = nsdict_allKeys(defaults, nullptr);
+    for (std::size_t i = 0, n = nsarray_count(keys, nullptr); i < n; ++i) {
+        auto key = nsarray_objectAtIndex(keys, nullptr, i);
+        auto value = nsdict_objectForKey(defaults, nullptr, key);
+        if (!value || !is_nsstring_obj(key)) continue;
+        auto& stored = g_registered_defaults[nsstring_to_utf8(key)];
+        finn_objc_retain(value);
+        finn_objc_release(stored);
+        stored = value;
+    }
+    finn_objc_release(keys);
+}
+
+ObjcId nsuserdefaults_dataForKey(ObjcId, ObjcSel, ObjcId key) {
+    ObjcId value = nsuserdefaults_objectForKey(nullptr, nullptr, key);
+    return is_nsdata_obj(value) ? value : nullptr;
+}
 ObjcId nsuserdefaults_stringForKey(ObjcId, ObjcSel, ObjcId key) {
     ObjcId val = nsuserdefaults_objectForKey(nullptr, nullptr, key);
     if (!val) return nullptr;
@@ -4159,14 +5002,23 @@ ObjcId nsuserdefaults_dictionaryForKey(ObjcId, ObjcSel, ObjcId key) {
     return (val && is_nsdict_obj(val)) ? val : nullptr;
 }
 
-void nsuserdefaults_setObjectForKey(ObjcId, ObjcSel, ObjcId val, ObjcId key) {
+void nsuserdefaults_setObjectForKey(ObjcId self, ObjcSel, ObjcId val, ObjcId key) {
     ensure_defaults_loaded();
     const std::string k = nsstring_to_utf8(key);
-    if (auto it = g_defaults_store.find(k); it != g_defaults_store.end()) {
-        finn_objc_release(it->second);
-        g_defaults_store.erase(it);
-    }
+    if (k.empty()) return;
+    const auto it = g_defaults_store.find(k);
+    auto previous = it == g_defaults_store.end() ? nullptr : it->second;
+    if (previous == val || (previous && val && objc_send_name<signed char>(previous, "isEqual:", val))) return;
     if (val) g_defaults_store[k] = finn_objc_retain(val);
+    else g_defaults_store.erase(it);
+    finn_objc_release(previous);
+    const auto current = finn_objc_retain(nsuserdefaults_objectForKey(self, nullptr, key));
+    kvo_notify(self, k, current);
+    if (auto* cls = finn_objc_getClass("NSUserDefaultsController")) {
+        auto controller = objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(cls), "sharedUserDefaultsController");
+        if (controller) kvo_notify(controller, "values." + k, current);
+    }
+    finn_objc_release(current);
 }
 
 void nsuserdefaults_setIntegerForKey(ObjcId self, ObjcSel, std::intptr_t v, ObjcId key) {
@@ -4187,22 +5039,29 @@ void nsuserdefaults_setDoubleForKey(ObjcId self, ObjcSel, double v, ObjcId key) 
     finn_objc_release(num);
 }
 
-void nsuserdefaults_removeObjectForKey(ObjcId, ObjcSel, ObjcId key) {
-    ensure_defaults_loaded();
-    const std::string k = nsstring_to_utf8(key);
-    if (auto it = g_defaults_store.find(k); it != g_defaults_store.end()) {
-        finn_objc_release(it->second);
-        g_defaults_store.erase(it);
-    }
+void nsuserdefaults_removeObjectForKey(ObjcId self, ObjcSel, ObjcId key) {
+    nsuserdefaults_setObjectForKey(self, nullptr, nullptr, key);
 }
 
 signed char nsuserdefaults_synchronize(ObjcId, ObjcSel) {
     ensure_defaults_loaded();
     ObjcId dict = make_nsdict(false);
     auto* d = reinterpret_cast<NSDictObj*>(dict);
+    ObjcId binary = make_nsdict(false);
+    auto* data = reinterpret_cast<NSDictObj*>(binary);
     for (const auto& [k, v] : g_defaults_store) {
-        (*d->map)[k] = finn_objc_retain(v);
+        if (is_nsdata_obj(v)) (*data->map)[k] = make_nsstring(base64_text(v, 0));
+        else (*d->map)[k] = finn_objc_retain(v);
     }
+    // Old files contain a dictionary with unrestricted user keys. A
+    // separate root shape keeps binary values distinct from user strings.
+    if (!data->map->empty()) {
+        ObjcId values[] = {make_nsstring(defaults_data_format), dict, binary};
+        dict = nsarray_arrayWithObjectsCount(nullptr, nullptr, values, 3);
+        finn_objc_release(values[0]);
+        finn_objc_release(values[1]);
+    }
+    finn_objc_release(binary);
     std::string json;
     std::string err;
     const bool serialized = json_serialize_object(dict, true, 0, &json, &err);
@@ -4215,48 +5074,49 @@ signed char nsuserdefaults_synchronize(ObjcId, ObjcSel) {
 }
 
 // --- NSNotificationCenter & NSRunLoop ---
+ObjcId nsnotifcenter_init(ObjcId self, ObjcSel) {
+    auto& registry = reinterpret_cast<NSNotificationCenterObj*>(self)->registry;
+    if (!registry) registry = new NotificationRegistry;
+    return self;
+}
+void nsnotifcenter_dtor(ObjcId self) {
+    delete reinterpret_cast<NSNotificationCenterObj*>(self)->registry;
+}
 ObjcId nsnotifcenter_default(ObjcId, ObjcSel) {
-    if (!g_notification_center_obj) {
-        g_notification_center_obj = finn_objc_alloc_object(g_cls_nsnotificationcenter);
-    }
-    return g_notification_center_obj;
+    static const auto center = nsnotifcenter_init(finn_objc_alloc_object(g_cls_nsnotificationcenter), nullptr);
+    return center;
 }
-void nsnotifcenter_addObserver(ObjcId, ObjcSel, ObjcId obs, ObjcSel sel,
+void add_notification_observer(ObjcId self, ObjcId obs, ObjcSel sel, ObjcId name, ObjcId obj,
+                               DarwinBlockPtr block = {}, bool main_queue = false) {
+    auto* registry = reinterpret_cast<NSNotificationCenterObj*>(self)->registry;
+    if (!registry || !obs) return;
+    auto entry = std::make_shared<NotificationObserver>(obs, sel, name, obj, std::move(block));
+    entry->main_queue = main_queue;
+    std::lock_guard lock(registry->mutex);
+    registry->entries.push_back(std::move(entry));
+}
+void nsnotifcenter_addObserver(ObjcId self, ObjcSel, ObjcId obs, ObjcSel sel,
                                ObjcId name, ObjcId obj) {
-    if (!obs) return;
-    // A registration owns its observer and observed object. Without these
-    // retains an autorelease-pool drain can free either one while it is still
-    // in the table, and posting would then dispatch through a dangling IMP.
-    g_observers.push_back(
-        {finn_objc_retain(obs), sel, nsstring_to_utf8(name), finn_objc_retain(obj)});
+    add_notification_observer(self, obs, sel, name, obj);
 }
-void nsnotifcenter_removeObserver(ObjcId, ObjcSel, ObjcId obs) {
-    const auto first = std::remove_if(
-        g_observers.begin(), g_observers.end(),
-        [obs](const NotificationObserver& o) { return o.observer == obs; });
-    for (auto it = first; it != g_observers.end(); ++it) {
-        finn_objc_release(it->observer);
-        finn_objc_release(it->object);
-    }
-    g_observers.erase(first, g_observers.end());
-}
-void nsnotifcenter_removeObserverNameObject(ObjcId, ObjcSel, ObjcId obs, ObjcId name,
+void nsnotifcenter_removeObserverNameObject(ObjcId self, ObjcSel, ObjcId obs, ObjcId name,
                                             ObjcId obj) {
-    const std::string n = nsstring_to_utf8(name);
-    const bool has_name = (name != nullptr);
-    const auto first = std::remove_if(
-        g_observers.begin(), g_observers.end(),
-        [obs, &n, has_name, obj](const NotificationObserver& o) {
-            if (o.observer != obs) return false;
-            if (has_name && o.name != n) return false;
-            if (obj && o.object != obj) return false;
-            return true;
-        });
-    for (auto it = first; it != g_observers.end(); ++it) {
-        finn_objc_release(it->observer);
-        finn_objc_release(it->object);
-    }
-    g_observers.erase(first, g_observers.end());
+    auto* registry = reinterpret_cast<NSNotificationCenterObj*>(self)->registry;
+    if (!registry) return;
+    const auto n = nsstring_to_utf8(name);
+    // Releasing a captured object can reenter the center. Keep matching
+    // entries alive until after the lock has been released.
+    NotificationList removed;
+    std::lock_guard lock(registry->mutex);
+    std::erase_if(registry->entries, [&](const auto& entry) {
+        if (entry->observer != obs || (name && entry->name != n) ||
+            (obj && entry->object != obj)) return false;
+        removed.push_back(entry);
+        return true;
+    });
+}
+void nsnotifcenter_removeObserver(ObjcId self, ObjcSel sel, ObjcId obs) {
+    nsnotifcenter_removeObserverNameObject(self, sel, obs, nullptr, nullptr);
 }
 static void nsnotification_dtor(ObjcId obj) {
     auto* n = reinterpret_cast<NSNotificationObj*>(obj);
@@ -4272,7 +5132,7 @@ static ObjcId nsnotification_with_name(ObjcId, ObjcSel, ObjcId name, ObjcId obj,
     n->name = finn_objc_retain(name);
     n->object = finn_objc_retain(obj);
     n->user_info = finn_objc_retain(user_info);
-    return reinterpret_cast<ObjcId>(n);
+    return finn_objc_autorelease(reinterpret_cast<ObjcId>(n));
 }
 
 ObjcId nsnotification_name(ObjcId self, ObjcSel) {
@@ -4284,61 +5144,59 @@ ObjcId nsnotification_object(ObjcId self, ObjcSel) {
 ObjcId nsnotification_userinfo(ObjcId self, ObjcSel) {
     return reinterpret_cast<const NSNotificationObj*>(self)->user_info;
 }
-void nsnotifcenter_post_notification(ObjcId, ObjcSel, ObjcId notification) {
+void nsnotifcenter_post_notification(ObjcId self, ObjcSel, ObjcId notification) {
     if (!notification || notification->isa != g_cls_nsnotification) return;
-    auto* notif = reinterpret_cast<NSNotificationObj*>(notification);
-    const std::string n = nsstring_to_utf8(notif->name);
-    const auto snapshot = g_observers;
-    for (const auto& o : snapshot) {
-        if ((o.name.empty() || o.name == n) && (!o.object || o.object == notif->object)) {
-            if (o.block) {
-                auto* layout = reinterpret_cast<DarwinBlockLayout*>(o.block);
-                if (layout && layout->invoke) {
-                    reinterpret_cast<void (*)(void*, ObjcId)>(layout->invoke)(o.block,
-                                                                               notification);
-                }
-            } else {
-                objc_send<void>(o.observer, o.selector, notification);
-            }
+    auto* registry = reinterpret_cast<NSNotificationCenterObj*>(self)->registry;
+    if (!registry) return;
+    const auto* notif = reinterpret_cast<NSNotificationObj*>(notification);
+    const auto name = nsstring_to_utf8(notif->name);
+    NotificationList snapshot;
+    {
+        std::lock_guard lock(registry->mutex);
+        for (const auto& entry : registry->entries) {
+            if ((entry->name.empty() || entry->name == name) &&
+                (!entry->object || entry->object == notif->object))
+                snapshot.push_back(entry);
+        }
+    }
+    // A callback may remove itself or post another notification.
+    for (const auto& entry : snapshot) {
+        if (const auto& block = entry->block) {
+            // AArch64 Darwin passes variadic arguments on the stack,
+            // whereas the block expects its notification in a register.
+            using Invoke = void (*)(void*, ObjcId);
+            auto send = [block, notification] {
+                reinterpret_cast<Invoke>(block->invoke)(block.get(), notification);
+            };
+            if (!entry->main_queue) send();
+            else if (!darwin_run_on_main_sync(send))
+                std::fprintf(stderr, "finn-darwin: no active main loop for notification delivery\n");
+        } else {
+            objc_send<void>(entry->observer, entry->selector, notification);
         }
     }
 }
 
-// Block-based observation: the queue argument is honoured by synchronous
-// delivery on the posting thread (no operation queue exists here); the
-// returned token is the retained block itself, and removeObserver:
-// matches it by identity.
-ObjcId nsnotifcenter_addObserverForName(ObjcId, ObjcSel, ObjcId name, ObjcId obj,
-                                        ObjcId, ObjcId block) {
-    if (!block) return nullptr;
-    ObjcId retained = finn_objc_retain(block);
-    g_observers.push_back(
-        {retained, nullptr, nsstring_to_utf8(name), finn_objc_retain(obj), retained});
-    return retained;
-}
-void nsnotifcenter_post(ObjcId, ObjcSel, ObjcId name, ObjcId obj, ObjcId user_info) {
-    const std::string n = nsstring_to_utf8(name);
-    auto* notif = reinterpret_cast<NSNotificationObj*>(
-        finn_objc_alloc_object(g_cls_nsnotification, sizeof(NSNotificationObj)));
-    notif->name = finn_objc_retain(name);
-    notif->object = finn_objc_retain(obj);
-    notif->user_info = finn_objc_retain(user_info);
-    const auto snapshot = g_observers;
-    for (const auto& o : snapshot) {
-        if ((o.name.empty() || o.name == n) && (!o.object || o.object == obj)) {
-            if (o.block) {
-                auto* layout = reinterpret_cast<DarwinBlockLayout*>(o.block);
-                if (layout && layout->invoke) {
-                    reinterpret_cast<void (*)(void*, ObjcId)>(layout->invoke)(
-                        o.block, reinterpret_cast<ObjcId>(notif));
-                }
-            } else {
-                objc_send<void>(o.observer, o.selector, reinterpret_cast<ObjcId>(notif));
-            }
+ObjcId nsnotifcenter_addObserverForName(ObjcId self, ObjcSel, ObjcId name, ObjcId obj,
+                                        ObjcId queue, ObjcId block) {
+    if (queue) {
+        auto cls = reinterpret_cast<ObjcId>(finn_objc_getClass("NSOperationQueue"));
+        if (!cls || queue != objc_send_name<ObjcId>(cls, "mainQueue")) {
+            std::fprintf(stderr, "finn-darwin: custom notification queues are unavailable\n");
+            return nullptr;
         }
     }
-    // Foundation posts an autoreleased notification; observers may retain it.
-    finn_objc_autorelease(reinterpret_cast<ObjcId>(notif));
+    auto callback = own_block(block);
+    if (!callback || !callback->invoke || !reinterpret_cast<NSNotificationCenterObj*>(self)->registry)
+        return nullptr;
+    // Multiple registrations of one global block need distinct removal tokens.
+    auto token = finn_objc_alloc_object(g_cls_nsobject);
+    add_notification_observer(self, token, nullptr, name, obj, std::move(callback), queue != nullptr);
+    return finn_objc_autorelease(token);
+}
+void nsnotifcenter_post(ObjcId self, ObjcSel sel, ObjcId name, ObjcId obj, ObjcId user_info) {
+    auto notification = nsnotification_with_name(nullptr, nullptr, name, obj, user_info);
+    nsnotifcenter_post_notification(self, sel, notification);
 }
 
 void nsnotifcenter_post_name_object(ObjcId self, ObjcSel sel, ObjcId name, ObjcId obj) {
@@ -4690,6 +5548,16 @@ void shim_CFShow(ObjcId obj) {
 
 }  // namespace
 
+bool darwin_is_main_thread() {
+    // A second loader may be initialized on a worker. It must not
+    // redefine the thread that owns the application event loop.
+#ifdef __APPLE__
+    return ::pthread_main_np() != 0;
+#else
+    return ::syscall(SYS_gettid) == ::getpid();
+#endif
+}
+
 void set_foundation_process_args(int argc, char** argv) {
     g_process_args.clear();
     if (argv && argc > 0) {
@@ -4714,6 +5582,67 @@ std::string user_defaults_file_path() {
     return home + "/.local/share/finn/macos/defaults/" + sanitize_bundle_slug(bundle) + ".conf";
 }
 
+void forget_bindings(ObjcId obj) {
+    std::vector<KvoBinding> removed;
+    {
+        std::lock_guard<std::mutex> lk(g_kvo_mutex);
+        const auto it = g_kvo_bindings.find(obj);
+        if (it == g_kvo_bindings.end()) return;
+        removed = std::move(it->second);
+        g_kvo_bindings.erase(it);
+    }
+    for (const auto& item : removed) item.release();
+}
+
+// Only a user edit writes back. Programmatic changes made while applying a
+// binding must not recursively turn into new edits.
+bool commit_control_binding(ObjcId obj, std::string_view name, ObjcId value) {
+    KvoBinding binding;
+    {
+        std::lock_guard<std::mutex> lock(g_kvo_mutex);
+        auto it = g_kvo_bindings.find(obj);
+        if (it == g_kvo_bindings.end()) return false;
+        for (const auto& item : it->second) {
+            if (item.name != name) continue;
+            binding = item;
+            binding.retain();
+            break;
+        }
+    }
+    struct Release {
+        const KvoBinding& item;
+        ~Release() { item.release(); }
+    } release{binding};
+    if (!binding.source || binding.key_path.empty()) return false;
+    auto key = binding.key_path;
+    auto source = binding.source;
+    if (key.starts_with("values.") &&
+        finn_objc_isKindOfClass(source, finn_objc_getClass("NSUserDefaultsController"))) {
+        source = nsuserdefaults_standard(nullptr, nullptr);
+        key.erase(0, 7);
+    }
+    if (binding.negate)
+        value = finn_objc_autorelease(make_nsnumber_bool(!objc_send_name<signed char>(value, "boolValue")));
+    if (binding.transformer) {
+        if (!finn_objc_respondsToSelector(binding.transformer, finn_sel_registerName("reverseTransformedValue:")))
+            return false;
+        value = objc_send_name<ObjcId>(binding.transformer, "reverseTransformedValue:", value);
+    }
+    if (source != g_user_defaults_obj) return kvc_set_value_for_key_path(source, key, value);
+    auto key_obj = make_nsstring(key);
+    nsuserdefaults_setObjectForKey(source, nullptr, value, key_obj);
+    finn_objc_release(key_obj);
+    if (!nsuserdefaults_synchronize(source, nullptr)) {
+        std::fprintf(stderr, "finn-darwin: could not save user preferences\n");
+        return false;
+    }
+    return true;
+}
+
+void notify_bound_property(ObjcId object, const std::string& name, ObjcId value) {
+    kvo_notify(object, name, value);
+}
+
 void reload_user_defaults() {
     g_loaded_defaults_path.clear();
     ensure_defaults_loaded();
@@ -4726,10 +5655,7 @@ ObjcId nsstring_from_utf8(std::string_view text) {
 std::string nsstring_to_utf8(ObjcId str_obj) {
     if (!str_obj) return {};
     if (str_obj->isa == g_cls_nsconststring) {
-        const auto* lit = reinterpret_cast<const DarwinCFStringLiteral*>(str_obj);
-        if (!lit->data) return {};
-        return (lit->length > 0) ? std::string(lit->data, static_cast<std::size_t>(lit->length))
-                                 : std::string(lit->data);
+        return literal_utf8(*reinterpret_cast<const DarwinCFStringLiteral*>(str_obj));
     }
     if (str_obj->isa == g_cls_nsstring || str_obj->isa == g_cls_nsmutablestring) {
         const auto* s = reinterpret_cast<const NSStringObj*>(str_obj);
@@ -4751,8 +5677,53 @@ ObjcId nsdata_from_bytes(const void* ptr, std::size_t len, bool mut) {
     return reinterpret_cast<ObjcId>(d);
 }
 
+std::string url_from_file_path(std::string_view path) {
+    if (path.empty() || path[0] != '/') return {};
+    std::string out = "file://";
+    for (char c : path) {
+        if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '/' || c == '-' || c == '_' ||
+            c == '.' || c == '~')
+            out.push_back(c);
+        else {
+            static const char* hex = "0123456789ABCDEF";
+            out.push_back('%');
+            out.push_back(hex[(static_cast<unsigned char>(c) >> 4) & 0xf]);
+            out.push_back(hex[static_cast<unsigned char>(c) & 0xf]);
+        }
+    }
+    return out;
+}
+
+std::string decoded_file_path(std::string_view path) {
+    std::string out;
+    for (std::size_t i = 0; i < path.size(); ++i) {
+        if (path[i] == '%' && i + 2 < path.size()) {
+            const auto* start = path.data() + i + 1;
+            unsigned value = 0;
+            const auto parsed = std::from_chars(start, start + 2, value, 16);
+            if (parsed.ec == std::errc{} && parsed.ptr == start + 2 && value && value != '/') {
+                out.push_back(static_cast<char>(value));
+                i += 2;
+                continue;
+            }
+        }
+        out.push_back(path[i]);
+    }
+    return out;
+}
+
 ObjcId nsurl_from_path(std::string_view path) {
     return make_nsurl_parsed(path, true);
+}
+
+ObjcId nsurl_from_string(std::string_view text) {
+    return make_nsurl_parsed(text, false);
+}
+
+std::string nsurl_absolute_string(ObjcId obj) {
+    if (!finn_objc_isKindOfClass(obj, g_cls_nsurl)) return {};
+    const auto* url = reinterpret_cast<const NSURLObj*>(obj);
+    return url->raw_str ? *url->raw_str : std::string{};
 }
 
 ObjcId nserror_create(std::string_view domain, std::intptr_t code, std::string_view description) {
@@ -4778,9 +5749,6 @@ void init_foundation(const std::string& bundle_path) {
         g_main_bundle_path = bundle_path;
         g_main_bundle_id.clear();
         if (g_main_bundle_obj) {
-            auto* b = reinterpret_cast<NSBundleObj*>(g_main_bundle_obj);
-            delete b->path;
-            finn_objc_release(b->info_dict);
             finn_objc_release(g_main_bundle_obj);
             g_main_bundle_obj = nullptr;
         }
@@ -4794,7 +5762,7 @@ void init_foundation(const std::string& bundle_path) {
     g_cls_nsobject = finn_objc_allocateClassPair(nullptr, "NSObject");
     finn_class_addClassMethod(g_cls_nsobject, finn_sel_registerName("alloc"), to_imp(&nsobject_alloc));
     finn_class_addClassMethod(g_cls_nsobject, finn_sel_registerName("new"), to_imp(&nsobject_new));
-    finn_class_addClassMethod(g_cls_nsobject, finn_sel_registerName("class"), to_imp(&nsobject_class));
+    finn_class_addClassMethod(g_cls_nsobject, finn_sel_registerName("class"), to_imp(&nsobject_class_object));
     finn_class_addMethod(g_cls_nsobject, finn_sel_registerName("init"), to_imp(&nsobject_init));
     finn_class_addMethod(g_cls_nsobject, finn_sel_registerName("retain"), to_imp(&nsobject_retain));
     finn_class_addMethod(g_cls_nsobject, finn_sel_registerName("release"), to_imp(&nsobject_release));
@@ -4818,6 +5786,7 @@ void init_foundation(const std::string& bundle_path) {
     finn_class_addMethod(g_cls_nsobject, finn_sel_registerName("setValue:forKeyPath:"), to_imp(&nsobject_setValueForKeyPath));
     finn_class_addMethod(g_cls_nsobject, finn_sel_registerName("bind:toObject:withKeyPath:options:"),
                          to_imp(&nsobject_bindToObject));
+    finn_class_addMethod(g_cls_nsobject, finn_sel_registerName("unbind:"), to_imp(&nsobject_unregisterBinding));
     finn_class_addMethod(g_cls_nsobject, finn_sel_registerName("unregisterBinding:"),
                          to_imp(&nsobject_unregisterBinding));
     finn_class_addMethod(g_cls_nsobject, finn_sel_registerName("addObserver:forKeyPath:options:context:"),
@@ -4825,6 +5794,52 @@ void init_foundation(const std::string& bundle_path) {
     finn_class_addMethod(g_cls_nsobject, finn_sel_registerName("removeObserver:forKeyPath:"),
                          to_imp(&nsobject_removeObserver));
     finn_objc_registerClassPair(g_cls_nsobject);
+
+    // SwiftObject is a separate root. Swift classes use the second word
+    // for reference counts even when their methods are reached via ObjC.
+    auto* swift_root = finn_objc_allocateClassPair(nullptr, "_TtCs12_SwiftObject",
+        sizeof(SwiftHeapObject) - sizeof(ObjcObject));
+    finn_class_addClassMethod(swift_root, finn_sel_registerName("class"), to_imp(&nsobject_class_object));
+    finn_class_addClassMethod(swift_root, finn_sel_registerName("superclass"),
+        to_imp(+[](ObjcId self, ObjcSel) { return reinterpret_cast<ObjcClass*>(self)->superclass; }));
+    finn_class_addClassMethod(swift_root, finn_sel_registerName("instancesRespondToSelector:"),
+                              to_imp(&nsobject_instancesRespondToSelector));
+    finn_class_addMethod(swift_root, finn_sel_registerName("class"), to_imp(&nsobject_class));
+    finn_class_addMethod(swift_root, finn_sel_registerName("superclass"), to_imp(&nsobject_superclass));
+    finn_class_addMethod(swift_root, finn_sel_registerName("isKindOfClass:"), to_imp(&nsobject_isKindOfClass));
+    finn_class_addMethod(swift_root, finn_sel_registerName("respondsToSelector:"), to_imp(&nsobject_respondsToSelector));
+    finn_class_addMethod(swift_root, finn_sel_registerName("isEqual:"), to_imp(&nsobject_isEqual));
+    finn_class_addMethod(swift_root, finn_sel_registerName("hash"), to_imp(&nsobject_hash));
+    finn_class_addMethod(swift_root, finn_sel_registerName("retain"), to_imp(+[](ObjcId self, ObjcSel) {
+        swift_bridge_retain(reinterpret_cast<std::uintptr_t>(self));
+        return self;
+    }));
+    finn_class_addMethod(swift_root, finn_sel_registerName("release"), to_imp(+[](ObjcId self, ObjcSel) {
+        swift_bridge_release(reinterpret_cast<std::uintptr_t>(self));
+    }));
+    finn_objc_registerClassPair(swift_root);
+
+    auto* thread = finn_objc_allocateClassPair(g_cls_nsobject, "NSThread");
+    finn_class_addClassMethod(thread, finn_sel_registerName("isMainThread"),
+        to_imp(+[](ObjcId, ObjcSel) -> signed char { return darwin_is_main_thread(); }));
+    finn_class_addMethod(thread, finn_sel_registerName("isMainThread"),
+        to_imp(+[](ObjcId self, ObjcSel) -> signed char { return self == g_main_thread; }));
+    finn_class_addClassMethod(thread, finn_sel_registerName("mainThread"),
+        to_imp(+[](ObjcId, ObjcSel) { return g_main_thread; }));
+    finn_class_addClassMethod(thread, finn_sel_registerName("currentThread"),
+        to_imp(+[](ObjcId, ObjcSel) {
+            if (darwin_is_main_thread()) return g_main_thread;
+            static thread_local std::unique_ptr<ObjcObject, decltype(&finn_objc_release)> current(
+                finn_objc_alloc_object(finn_objc_getClass("NSThread")), &finn_objc_release);
+            return current.get();
+        }));
+    finn_class_addClassMethod(thread, finn_sel_registerName("sleepForTimeInterval:"),
+        to_imp(+[](ObjcId, ObjcSel, double seconds) {
+            if (seconds > 0 && std::isfinite(seconds))
+                std::this_thread::sleep_for(std::chrono::duration<double>(seconds));
+        }));
+    finn_objc_registerClassPair(thread);
+    g_main_thread = finn_objc_alloc_object(thread);
 
     // NSString / NSMutableString / NSConstantString
     g_cls_nsstring = finn_objc_allocateClassPair(g_cls_nsobject, "NSString", sizeof(std::string*));
@@ -4836,6 +5851,8 @@ void init_foundation(const std::string& bundle_path) {
     finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("init"), to_imp(&nsstring_init));
     finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("initWithUTF8String:"), to_imp(&nsstring_initWithUTF8));
     finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("initWithString:"), to_imp(&nsstring_initWithString));
+    finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("initWithFormat:arguments:"),
+                         to_imp(&nsstring_initWithFormatArguments));
     finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("initWithData:encoding:"), to_imp(&nsstring_initWithDataEncoding));
     finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("initWithContentsOfFile:encoding:error:"), to_imp(&nsstring_initWithContentsOfFile));
     finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("writeToFile:atomically:encoding:error:"), to_imp(&nsstring_writeToFile));
@@ -4849,6 +5866,10 @@ void init_foundation(const std::string& bundle_path) {
     finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("hasSuffix:"), to_imp(&nsstring_hasSuffix));
     finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("containsString:"), to_imp(&nsstring_containsString));
     finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("rangeOfString:"), to_imp(&nsstring_rangeOfString));
+    finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("sizeWithAttributes:"),
+                         to_imp(&nsstring_size_with_attributes));
+    finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("drawAtPoint:withAttributes:"),
+                         to_imp(&nsstring_draw_at_point));
     finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("drawInRect:withAttributes:"),
                          to_imp(&nsstring_draw_in_rect));
     finn_class_addMethod(g_cls_nsstring, finn_sel_registerName("stringByAppendingString:"), to_imp(&nsstring_byAppendingString));
@@ -4903,6 +5924,8 @@ void init_foundation(const std::string& bundle_path) {
     finn_class_addMethod(g_cls_nsarray, finn_sel_registerName("objectAtIndexedSubscript:"), to_imp(&nsarray_objectAtIndex));
     finn_class_addMethod(g_cls_nsarray, finn_sel_registerName("firstObject"), to_imp(&nsarray_firstObject));
     finn_class_addMethod(g_cls_nsarray, finn_sel_registerName("lastObject"), to_imp(&nsarray_lastObject));
+    finn_class_addMethod(g_cls_nsarray, finn_sel_registerName("indexOfObject:"), to_imp(&nsarray_indexOfObject));
+    finn_class_addMethod(g_cls_nsarray, finn_sel_registerName("indexOfObjectPassingTest:"), to_imp(&nsarray_indexPassingTest));
     finn_class_addMethod(g_cls_nsarray, finn_sel_registerName("containsObject:"), to_imp(&nsarray_containsObject));
     finn_class_addMethod(g_cls_nsarray, finn_sel_registerName("componentsJoinedByString:"), to_imp(&nsarray_componentsJoinedByString));
     finn_class_addMethod(g_cls_nsarray, finn_sel_registerName("mutableCopy"), to_imp(&nsarray_mutableCopy));
@@ -4927,6 +5950,7 @@ void init_foundation(const std::string& bundle_path) {
     g_cls_nsdict = finn_objc_allocateClassPair(g_cls_nsobject, "NSDictionary", sizeof(void*));
     g_cls_nsdict->cpp_destructor = &nsdict_dtor;
     finn_class_addClassMethod(g_cls_nsdict, finn_sel_registerName("dictionary"), to_imp(&nsdict_dictionary));
+    finn_class_addClassMethod(g_cls_nsdict, finn_sel_registerName("dictionaryWithObject:forKey:"), to_imp(&nsdict_withObjectForKey));
     finn_class_addClassMethod(g_cls_nsdict, finn_sel_registerName("dictionaryWithObjects:forKeys:count:"), to_imp(&nsdict_withObjectsForKeysCount));
     finn_class_addMethod(g_cls_nsdict, finn_sel_registerName("init"), to_imp(&nsdict_init));
     finn_class_addMethod(g_cls_nsdict, finn_sel_registerName("count"), to_imp(&nsdict_count));
@@ -4988,6 +6012,7 @@ void init_foundation(const std::string& bundle_path) {
     finn_class_addMethod(g_cls_nsnumber, finn_sel_registerName("initWithUnsignedInteger:"), to_imp(&nsnumber_initWithUnsignedLongLong));
     finn_class_addMethod(g_cls_nsnumber, finn_sel_registerName("initWithBool:"), to_imp(&nsnumber_initWithBool));
     finn_objc_registerClassPair(g_cls_nsnumber);
+    register_number_formatter(g_cls_nsobject);
 
     g_cls_nsconstint = finn_objc_allocateClassPair(g_cls_nsnumber, "NSConstantIntegerNumber");
     finn_objc_registerClassPair(g_cls_nsconstint);
@@ -5011,6 +6036,10 @@ void init_foundation(const std::string& bundle_path) {
     finn_class_addClassMethod(g_cls_nsdata, finn_sel_registerName("dataWithContentsOfFile:options:error:"), to_imp(&nsdata_dataWithContentsOfFileOptsErr));
     finn_class_addMethod(g_cls_nsdata, finn_sel_registerName("init"), to_imp(&nsdata_init));
     finn_class_addMethod(g_cls_nsdata, finn_sel_registerName("initWithBytes:length:"), to_imp(&nsdata_initWithBytesLength));
+    finn_class_addMethod(g_cls_nsdata, finn_sel_registerName("initWithBase64EncodedString:options:"), to_imp(&nsdata_initBase64));
+    finn_class_addMethod(g_cls_nsdata, finn_sel_registerName("initWithBase64EncodedData:options:"), to_imp(&nsdata_initBase64));
+    finn_class_addMethod(g_cls_nsdata, finn_sel_registerName("base64EncodedStringWithOptions:"), to_imp(&nsdata_base64String));
+    finn_class_addMethod(g_cls_nsdata, finn_sel_registerName("base64EncodedDataWithOptions:"), to_imp(&nsdata_base64Data));
     finn_class_addMethod(g_cls_nsdata, finn_sel_registerName("bytes"), to_imp(&nsdata_bytes));
     finn_class_addMethod(g_cls_nsdata, finn_sel_registerName("length"), to_imp(&nsdata_length));
     finn_class_addMethod(g_cls_nsdata, finn_sel_registerName("writeToFile:atomically:"), to_imp(&nsdata_writeToFileAtomically));
@@ -5041,6 +6070,18 @@ void init_foundation(const std::string& bundle_path) {
     finn_class_addMethod(g_cls_nserror, finn_sel_registerName("localizedDescription"), to_imp(&nserror_localizedDescription));
     finn_class_addMethod(g_cls_nserror, finn_sel_registerName("description"), to_imp(&nserror_localizedDescription));
     finn_objc_registerClassPair(g_cls_nserror);
+
+    auto* decoder = finn_objc_allocateClassPair(g_cls_nsobject, "NSKeyedUnarchiver", sizeof(ScalarDecoder));
+    finn_class_addClassMethod(decoder, finn_sel_registerName("unarchivedObjectOfClass:fromData:error:"),
+                              to_imp(&keyed_unarchive));
+    finn_class_addMethod(decoder, finn_sel_registerName("allowsKeyedCoding"), to_imp(&keyed_enabled));
+    finn_class_addMethod(decoder, finn_sel_registerName("requiresSecureCoding"), to_imp(&keyed_enabled));
+    finn_class_addMethod(decoder, finn_sel_registerName("containsValueForKey:"), to_imp(&keyed_contains));
+    for (const char* name : {"decodeIntegerForKey:", "decodeIntForKey:", "decodeInt32ForKey:",
+                             "decodeInt64ForKey:"})
+        finn_class_addMethod(decoder, finn_sel_registerName(name), to_imp(&keyed_integer));
+    finn_class_addMethod(decoder, finn_sel_registerName("decodeBoolForKey:"), to_imp(&keyed_bool));
+    finn_objc_registerClassPair(decoder);
 
     // NSDate
     g_cls_nsdate = finn_objc_allocateClassPair(g_cls_nsobject, "NSDate", sizeof(NSDateObj));
@@ -5118,11 +6159,18 @@ void init_foundation(const std::string& bundle_path) {
     g_cls_nsdateformatter->cpp_destructor = [](ObjcId obj) {
         auto* f = reinterpret_cast<NSDateFormatterObj*>(obj);
         delete f->format;
+        finn_objc_release(f->locale);
         finn_objc_release(f->calendar);
         f->calendar = nullptr;
     };
     finn_class_addMethod(g_cls_nsdateformatter, finn_sel_registerName("init"),
                          to_imp(&dateformatter_init));
+#ifdef FINN_DARWIN_ICU
+    finn_class_addMethod(g_cls_nsdateformatter, finn_sel_registerName("locale"), to_imp(&dateformatter_locale));
+    finn_class_addMethod(g_cls_nsdateformatter, finn_sel_registerName("setLocale:"), to_imp(&dateformatter_set_locale));
+    finn_class_addClassMethod(g_cls_nsdateformatter, finn_sel_registerName("dateFormatFromTemplate:options:locale:"),
+                              to_imp(&dateformatter_pattern));
+#endif
     finn_class_addMethod(g_cls_nsdateformatter, finn_sel_registerName("setDateFormat:"),
                          to_imp(&dateformatter_set_format));
     finn_class_addMethod(g_cls_nsdateformatter, finn_sel_registerName("setCalendar:"),
@@ -5139,6 +6187,10 @@ void init_foundation(const std::string& bundle_path) {
                          to_imp(&dateformatter_string_from_date));
     finn_class_addMethod(g_cls_nsdateformatter, finn_sel_registerName("dateFromString:"),
                          to_imp(&dateformatter_date_from_string));
+    for (const auto* name : {"shortMonthSymbols", "veryShortMonthSymbols", "monthSymbols",
+                             "shortWeekdaySymbols", "veryShortWeekdaySymbols", "weekdaySymbols",
+                             "standaloneWeekdaySymbols"})
+        finn_class_addMethod(g_cls_nsdateformatter, finn_sel_registerName(name), to_imp(&dateformatter_symbols));
     finn_objc_registerClassPair(g_cls_nsdateformatter);
 
     // NSCalendar / NSDateComponents (Gregorian, UTC only)
@@ -5235,6 +6287,10 @@ void init_foundation(const std::string& bundle_path) {
                          to_imp(&nslocale_init_with_identifier));
     finn_class_addMethod(g_cls_nslocale, finn_sel_registerName("localeIdentifier"),
                          to_imp(&nslocale_identifier));
+    finn_class_addClassMethod(g_cls_nslocale, finn_sel_registerName("localeWithLocaleIdentifier:"),
+                              to_imp(&nslocale_with_identifier));
+    finn_class_addMethod(g_cls_nslocale, finn_sel_registerName("languageCode"), to_imp(&nslocale_language_code));
+    finn_class_addMethod(g_cls_nslocale, finn_sel_registerName("countryCode"), to_imp(&nslocale_country_code));
     finn_objc_registerClassPair(g_cls_nslocale);
 
     // NSIndexSet / NSMutableIndexSet (merged-range storage, see above)
@@ -5251,6 +6307,8 @@ void init_foundation(const std::string& bundle_path) {
             finn_class_addMethod(cls, finn_sel_registerName("count"), to_imp(&nsindexset_count));
             finn_class_addMethod(cls, finn_sel_registerName("containsIndex:"),
                                  to_imp(&nsindexset_contains));
+            finn_class_addMethod(cls, finn_sel_registerName("containsIndexesInRange:"),
+                                 to_imp(&nsindexset_contains_range));
             finn_class_addMethod(cls, finn_sel_registerName("firstIndex"),
                                  to_imp(&nsindexset_first_index));
             finn_class_addMethod(cls, finn_sel_registerName("lastIndex"),
@@ -5349,6 +6407,8 @@ void init_foundation(const std::string& bundle_path) {
     g_cls_nsurl = finn_objc_allocateClassPair(g_cls_nsobject, "NSURL", sizeof(NSURLObj));
     g_cls_nsurl->cpp_destructor = &nsurl_dtor;
     finn_class_addClassMethod(g_cls_nsurl, finn_sel_registerName("fileURLWithPath:"), to_imp(&nsurl_fileURLWithPath));
+    finn_class_addClassMethod(g_cls_nsurl, finn_sel_registerName("fileURLWithPath:isDirectory:"),
+                              to_imp(&nsurl_file_directory));
     finn_class_addClassMethod(g_cls_nsurl, finn_sel_registerName("URLWithString:"), to_imp(&nsurl_URLWithString));
     finn_class_addMethod(g_cls_nsurl, finn_sel_registerName("path"), to_imp(&nsurl_path));
     finn_class_addMethod(g_cls_nsurl, finn_sel_registerName("absoluteString"), to_imp(&nsurl_absoluteString));
@@ -5365,6 +6425,8 @@ void init_foundation(const std::string& bundle_path) {
 
     // NSBundle
     g_cls_nsbundle = finn_objc_allocateClassPair(g_cls_nsobject, "NSBundle", sizeof(NSBundleObj));
+    g_cls_nsbundle->cpp_destructor = &nsbundle_dtor;
+    finn_class_addClassMethod(g_cls_nsbundle, finn_sel_registerName("bundleForClass:"), to_imp(&nsbundle_for_class));
     finn_class_addClassMethod(g_cls_nsbundle, finn_sel_registerName("mainBundle"), to_imp(&nsbundle_mainBundle));
     finn_class_addMethod(g_cls_nsbundle, finn_sel_registerName("bundlePath"), to_imp(&nsbundle_bundlePath));
     finn_class_addMethod(g_cls_nsbundle, finn_sel_registerName("bundleIdentifier"), to_imp(&nsbundle_bundleIdentifier));
@@ -5377,6 +6439,7 @@ void init_foundation(const std::string& bundle_path) {
     g_cls_nsprocessinfo = finn_objc_allocateClassPair(g_cls_nsobject, "NSProcessInfo");
     finn_class_addClassMethod(g_cls_nsprocessinfo, finn_sel_registerName("processInfo"), to_imp(&nsprocessinfo_processInfo));
     finn_class_addMethod(g_cls_nsprocessinfo, finn_sel_registerName("operatingSystemVersionString"), to_imp(&nsprocessinfo_osVersionString));
+    finn_class_addMethod(g_cls_nsprocessinfo, finn_sel_registerName("operatingSystemVersion"), to_imp(&nsprocessinfo_osVersion));
     finn_class_addMethod(g_cls_nsprocessinfo, finn_sel_registerName("processorCount"), to_imp(&nsprocessinfo_processorCount));
     finn_class_addMethod(g_cls_nsprocessinfo, finn_sel_registerName("activeProcessorCount"), to_imp(&nsprocessinfo_processorCount));
     finn_class_addMethod(g_cls_nsprocessinfo, finn_sel_registerName("processName"), to_imp(&nsprocessinfo_processName));
@@ -5390,9 +6453,13 @@ void init_foundation(const std::string& bundle_path) {
     g_cls_nsfilemanager = finn_objc_allocateClassPair(g_cls_nsobject, "NSFileManager");
     finn_class_addClassMethod(g_cls_nsfilemanager, finn_sel_registerName("defaultManager"), to_imp(&nsfilemanager_defaultManager));
     finn_class_addMethod(g_cls_nsfilemanager, finn_sel_registerName("fileExistsAtPath:"), to_imp(&nsfilemanager_fileExists));
+    finn_class_addMethod(g_cls_nsfilemanager, finn_sel_registerName("displayNameAtPath:"), to_imp(&nsfilemanager_display_name));
     finn_class_addMethod(g_cls_nsfilemanager, finn_sel_registerName("fileExistsAtPath:isDirectory:"), to_imp(&nsfilemanager_fileExistsIsDir));
     finn_class_addMethod(g_cls_nsfilemanager, finn_sel_registerName("currentDirectoryPath"), to_imp(&nsfilemanager_currentDir));
     finn_class_addMethod(g_cls_nsfilemanager, finn_sel_registerName("changeCurrentDirectoryPath:"), to_imp(&nsfilemanager_changeCurrentDir));
+    finn_class_addMethod(g_cls_nsfilemanager,
+        finn_sel_registerName("contentsOfDirectoryAtURL:includingPropertiesForKeys:options:error:"),
+        to_imp(&nsfilemanager_directory_urls));
     finn_class_addMethod(g_cls_nsfilemanager, finn_sel_registerName("contentsOfDirectoryAtPath:error:"), to_imp(&nsfilemanager_contentsOfDirectory));
     finn_class_addMethod(g_cls_nsfilemanager, finn_sel_registerName("createDirectoryAtPath:withIntermediateDirectories:attributes:error:"), to_imp(&nsfilemanager_createDirectory));
     finn_class_addMethod(g_cls_nsfilemanager, finn_sel_registerName("removeItemAtPath:error:"), to_imp(&nsfilemanager_removeItem));
@@ -5407,6 +6474,7 @@ void init_foundation(const std::string& bundle_path) {
     // NSUserDefaults
     g_cls_nsuserdefaults = finn_objc_allocateClassPair(g_cls_nsobject, "NSUserDefaults");
     finn_class_addClassMethod(g_cls_nsuserdefaults, finn_sel_registerName("standardUserDefaults"), to_imp(&nsuserdefaults_standard));
+    finn_class_addMethod(g_cls_nsuserdefaults, finn_sel_registerName("registerDefaults:"), to_imp(&nsuserdefaults_register));
     finn_class_addMethod(g_cls_nsuserdefaults, finn_sel_registerName("objectForKey:"), to_imp(&nsuserdefaults_objectForKey));
     finn_class_addMethod(g_cls_nsuserdefaults, finn_sel_registerName("stringForKey:"), to_imp(&nsuserdefaults_stringForKey));
     finn_class_addMethod(g_cls_nsuserdefaults, finn_sel_registerName("integerForKey:"), to_imp(&nsuserdefaults_integerForKey));
@@ -5414,6 +6482,7 @@ void init_foundation(const std::string& bundle_path) {
     finn_class_addMethod(g_cls_nsuserdefaults, finn_sel_registerName("doubleForKey:"), to_imp(&nsuserdefaults_doubleForKey));
     finn_class_addMethod(g_cls_nsuserdefaults, finn_sel_registerName("arrayForKey:"), to_imp(&nsuserdefaults_arrayForKey));
     finn_class_addMethod(g_cls_nsuserdefaults, finn_sel_registerName("dictionaryForKey:"), to_imp(&nsuserdefaults_dictionaryForKey));
+    finn_class_addMethod(g_cls_nsuserdefaults, finn_sel_registerName("dataForKey:"), to_imp(&nsuserdefaults_dataForKey));
     finn_class_addMethod(g_cls_nsuserdefaults, finn_sel_registerName("setObject:forKey:"), to_imp(&nsuserdefaults_setObjectForKey));
     finn_class_addMethod(g_cls_nsuserdefaults, finn_sel_registerName("setInteger:forKey:"), to_imp(&nsuserdefaults_setIntegerForKey));
     finn_class_addMethod(g_cls_nsuserdefaults, finn_sel_registerName("setBool:forKey:"), to_imp(&nsuserdefaults_setBoolForKey));
@@ -5436,7 +6505,10 @@ void init_foundation(const std::string& bundle_path) {
                          to_imp(&nsnotification_userinfo));
     finn_objc_registerClassPair(g_cls_nsnotification);
 
-    g_cls_nsnotificationcenter = finn_objc_allocateClassPair(g_cls_nsobject, "NSNotificationCenter");
+    g_cls_nsnotificationcenter = finn_objc_allocateClassPair(g_cls_nsobject, "NSNotificationCenter",
+                                                               sizeof(NSNotificationCenterObj));
+    g_cls_nsnotificationcenter->cpp_destructor = &nsnotifcenter_dtor;
+    finn_class_addMethod(g_cls_nsnotificationcenter, finn_sel_registerName("init"), to_imp(&nsnotifcenter_init));
     finn_class_addClassMethod(g_cls_nsnotificationcenter, finn_sel_registerName("defaultCenter"), to_imp(&nsnotifcenter_default));
     finn_class_addMethod(g_cls_nsnotificationcenter, finn_sel_registerName("addObserver:selector:name:object:"), to_imp(&nsnotifcenter_addObserver));
     finn_class_addMethod(g_cls_nsnotificationcenter,

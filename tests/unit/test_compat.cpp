@@ -12,6 +12,7 @@
 #include "compat/wine_prefix.hpp"
 #include "compat/wine_runner.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -328,6 +329,37 @@ bool test_macos_inspection() {
     CHECK(app.version == "5.0.0");
     CHECK(app.binary.valid);
     CHECK(app.binary.is_universal);
+
+    // A broker launch inherits a toolkit scale as well as a native
+    // Wayland buffer scale. Only one should multiply the AppKit frame.
+    const bool has_path = std::getenv("PATH") != nullptr;
+    const std::string saved_path = has_path ? std::getenv("PATH") : "";
+    const auto runtime = dir.path("finn-darwin");
+    std::ofstream(runtime) << "#!/bin/sh\nexit 1\n";
+    std::filesystem::permissions(runtime, std::filesystem::perms::owner_exec,
+                                 std::filesystem::perm_options::add);
+    const auto bin_dir = std::filesystem::path(runtime).parent_path();
+    ::setenv("PATH", bin_dir.c_str(), 1);
+    const auto launch = build_macos_launch_plan(bundle.string());
+    if (!has_path) ::unsetenv("PATH");
+    else ::setenv("PATH", saved_path.c_str(), 1);
+    CHECK(launch.ok && launch.qt_uses_wayland_scale);
+    LinuxSandboxOptions options;
+    options.wayland_display = "wayland-0";
+    options.display_scale = 1.5;
+    auto qt_scale = [&](const std::string& factor) {
+        const auto env = apply_linux_launch_env({{"QT_SCALE_FACTOR", "2"}}, build_linux_launch_env(options));
+        return std::count(env.begin(), env.end(), "QT_SCALE_FACTOR=" + factor) == 1 &&
+               std::count_if(env.begin(), env.end(), [](const auto& e) { return e.starts_with("QT_SCALE_FACTOR="); }) == 1;
+    };
+    CHECK(qt_scale("1.5"));
+    options.qt_uses_wayland_scale = launch.qt_uses_wayland_scale;
+    CHECK(qt_scale("1"));
+    options.display_scale = 0.75;
+    CHECK(qt_scale("0.75"));
+    options.display_scale = 1.5;
+    options.wayland_display.clear();
+    CHECK(qt_scale("1.5"));
 
     // .dmg (UDIF koly trailer) and .pkg (xar! magic)
     const std::string dmg_path = dir.path("App.dmg");

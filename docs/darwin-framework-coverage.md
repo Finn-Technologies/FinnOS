@@ -13,7 +13,19 @@ it worked.
 ## What runs today
 
 The loader executes unmodified 64-bit Mach-O (thin or Universal) on a matching
-CPU. On top of `libSystem`, `libobjc` and the Objective-C message-send assembly,
+CPU. Missing optional imports remain null for both chained fixups and
+classic bind records. A guest can check them and use its own fallback.
+Missing required imports still fail diagnosis and normal launch.
+On x86-64 the Objective-C dispatcher handles the extra return buffer
+for large structures such as view frames, including calls to a superclass.
+The legacy 64-bit `fts_open`, `fts_read` and `fts_close` entries support
+unsorted file tree walks, including the Intel `$INODE64` imports. Visitors
+receive full access paths without changing the process working directory.
+Custom sort callbacks and platform-specific options return an error.
+`statfs` translates capacity, inode counts and common mount flags. Linux
+leaves Darwin mount names and filesystem type numbers unset.
+
+On top of `libSystem`, `libobjc` and the Objective-C message-send assembly,
 these framework surfaces are real:
 
 - **Foundation / CoreFoundation**: strings, arrays, dictionaries, numbers,
@@ -21,23 +33,42 @@ these framework surfaces are real:
   info, run loop, error objects, notification center and the common `CF*`
   C APIs.
 - **Foundation additions in this slice**:
+  - `NSFileManager` can list the immediate children of a file URL and
+    skip hidden names. Entries keep their full paths, including escaped
+    UTF-8 and reserved URL characters. Missing folders return an error.
+    Resource-key prefetch and relative-path result URLs are unsupported.
+  - Constant strings embedded in Mach-O images support eight-bit and
+    UTF-16 storage, including surrogate pairs. Invalid pairs produce U+FFFD.
+  - `NSData` supports Base64 string and data conversion, 64- and 76-column
+    wrapping, and the option to ignore unknown characters. Incomplete
+    groups and misplaced padding return nil. The CoreFoundation bundle keys
+    include `kCFBundleExecutableKey`.
   - `NSAttributedString` / `NSMutableAttributedString`: `initWithString:`,
     `initWithString:attributes:`, `string`, `length`,
     `attributesAtIndex:effectiveRange:`, `attributedSubstringFromRange:`,
     `isEqualToAttributedString:`, `addAttribute:value:range:`,
     `addAttributes:range:`, `setAttributes:range:`, `removeAttribute:range:`,
     `replaceCharactersInRange:withString:`, `deleteCharactersInRange:` and
-    `appendAttributedString:`. Attribute dictionaries are stored per UTF-8 byte
-    and effective ranges are computed by comparing adjacent runs.
-  - `NSDateFormatter`: `dateFormat` / `setDateFormat:`, `stringFromDate:` and
-    `dateFromString:` using a documented `strftime`/`strptime` token subset
-    (`yyyy`, `yy`, `MMMM`, `MMM`, `MM`, `dd`, `HH`, `hh`, `mm`, `ss`, `EEEE`,
-    `EEE`, `a`, plus non-padded single-letter forms). Formatting and parsing
-    are in UTC.
+    `appendAttributedString:`. Attribute dictionaries are stored per UTF-16
+    code unit. String lengths, search results, substrings and attributed
+    edits use those same offsets. Effective ranges follow adjacent runs.
+  - `NSDateFormatter` uses the system ICU library when available. Its
+    explicit patterns, parsing, month names, weekday names and
+    `dateFormatFromTemplate:options:locale:` (options zero) follow the
+    selected locale. `NSLocale` accepts a locale identifier and exposes
+    the language and country codes. The runtime uses the desktop time
+    zone. Builds without ICU keep the local `strftime` and `strptime`
+    subset for explicit dates (`yyyy`, `yy`, `MMMM`, `MMM`, `MM`, `dd`,
+    `HH`, `hh`, `mm`, `ss`, `EEEE`, `EEE`, `a` and single-letter forms)
+    and use the process locale for symbol arrays.
   - `NSCalendar` / `NSDateComponents`: `currentCalendar`,
     `calendarWithIdentifier:` (Gregorian only), `calendarIdentifier`,
     `component:fromDate:`, `components:fromDate:`, `dateFromComponents:`,
-    `dateByAddingUnit:value:toDate:options:` and component getters/setters.
+    `startOfDayForDate:`, `dateByAddingUnit:value:toDate:options:` and component
+    getters/setters. The calendar uses local civil time. Adding a day
+    preserves the wall-clock time across offset changes when that time
+    exists. Adding months or years clamps to the last day of the destination
+    month. The plain `NSDate` description still shows UTC.
     Unsupported calendar identifiers and units return `nil` rather than
     quietly behaving like a Gregorian calendar.
   - `NSNotificationCenter`: `defaultCenter`, `addObserver:selector:name:object:`,
@@ -45,7 +76,14 @@ these framework surfaces are real:
     `postNotificationName:object:userInfo:` and `postNotification:`, plus
     `NSNotification` accessors (`name`, `object`, `userInfo`) and
     `notificationWithName:object:userInfo:`. Posted notifications are
-    autoreleased, so an observer may keep one.
+    autoreleased, so an observer may keep one. The block form returns a
+    distinct removal token for each registration. An observer can remove
+    itself during delivery. A nil queue delivers on the posting thread.
+    The main queue delivers on the main thread, with a running AppKit event
+    loop required for posts from a worker. Launch, user edits in text
+    fields and text views, and window close post to the default center.
+    The delegate and observers receive the same notification object with
+    its sender. Programmatic text replacement leaves edit listeners idle.
   - `NSSearchPathForDirectoriesInDomains`, `NSHomeDirectory` and
     `NSTemporaryDirectory`. User-domain paths are mapped onto `$HOME` and the
     XDG cache/data directories; system-domain paths use the conventional
@@ -55,20 +93,113 @@ these framework surfaces are real:
     `NSForegroundColorAttributeName`, `NSBackgroundColorAttributeName`,
     `NSUnderlineStyleAttributeName` and `NSCalendarIdentifierGregorian`.
 - **CoreGraphics / QuartzCore**: RGBA8 bitmap contexts, drawing primitives,
-  `CGRect` geometry and `CALayer`.
+  `CGRect` geometry and `CALayer`. Both `CGRectDivide` and `NSDivideRect`
+  split from any of the four edges and cap oversized slices at the rectangle
+  bounds. Core Graphics clamps negative amounts to zero. Foundation keeps
+  the signed amount.
 - **AppKit-on-Qt6**: windows, menus, buttons, text fields/views, scroll views,
   sliders, progress indicators, panels, timers, pasteboard and workspace.
+  Selector-based `NSTimer` instances expose a mutable `fireDate`. The Qt
+  event loop keeps a scheduled timer alive until it fires once or the
+  app invalidates it. Repeating callbacks skip missed intervals, and
+  manual firing preserves the scheduled deadline of a repeating timer.
+  `NSAlert` presents the guest's button titles and enabled states. Blocking
+  alerts return the selected button's index plus 1000. Window-modal alerts
+  return to the caller immediately and deliver that result to a copied
+  completion block on dismissal. They appear as Qt dialogs. A headless
+  build cannot present a sheet.
+  Programmatic views created with `new` run the subclass's `initWithFrame:`
+  with a zero frame. Subviews honor a flipped parent. Text fields support
+  integer values, text color, alignment and fonts. The class factories for
+  labels and editable fields preserve guest subclasses. Editing a field
+  updates its binding and notifies the delegate. A placeholder remains
+  separate from the edited string. Labels can receive guest mouse events.
+  Compiled nibs encode
+  center as 1 and right as 2. Intel AppKit calls reverse those two values.
+  The runtime translates at the nib boundary. AppKit's variable binding
+  dictionary receives the first named object and trailing variadic objects
+  using the guest calling convention. Unhiding the app preserves individually
+  hidden windows.
+- **Older Cocoa applications** can look up and exchange Objective-C method
+  implementations and use the light font weight. The filename extension
+  lookup covers 14 common extensions including calendar files. The keyed
+  unarchiver accepts Foundation strings, numbers and data plus an explicitly
+  requested secure class with integer or Boolean fields. It rejects nested
+  custom objects, invalid references and mismatched classes with an error.
+  The binary plist reader limits the expanded graph to one million values
+  and 64 MiB of data and string storage charged at up to three bytes per
+  UTF-16 unit. `NSUserDefaults` reads existing dictionary files and can
+  now persist top-level `NSData` preferences. Files containing data use a
+  tagged array with separate dictionaries for ordinary values and Base64
+  data. Nested binary values remain unsupported. Registered defaults
+  stay in memory, supply missing keys and reappear when a saved override
+  is removed. `NSUserDefaultsController.values` exposes the same store.
+  Changes notify observers and bound properties. Guest method encodings
+  determine when to box or unbox Boolean, integer and floating-point values.
+  Checkboxes, text fields and popup buttons can read bound values and
+  write user edits back to preferences. The bridge understands negative
+  Boolean bindings, explicit transformers, a no-selection placeholder
+  and two independent enable conditions. A missing binding source
+  disables the control. Preference storage alone does not supply the
+  guest's login items, update service, audio or window positioning.
+- **Framework metadata** comes from the framework containing the requested
+  Mach-O class, including the framework's own Info.plist, bundle identifier
+  and strings directory. `NSProcessInfo`, the Swift standard library
+  and the libSystem product-version query share one compatibility version.
+  Locale country codes accept language, script and region tags. File
+  display names use the last path component, without Finder localization.
+- **Thread identity** uses the process main thread for `NSThread` and
+  `pthread_main_np`. Each worker has a stable `currentThread` object.
+  Initializing another loader on a worker leaves the main thread unchanged.
+  `sleepForTimeInterval:` suspends the calling thread.
 - **Core Swift ABI**: `HeapObject` allocation, ARC retain/release (including
   `_n`, unknown-object and bridged forms), exclusivity markers, `swift_once`,
-  slow allocation and ObjC class interop.
+  slow allocation and ObjC class interop. Repeated loads in one process\n  share the same built-in type metadata and witnesses.
+  The separate SwiftObject root supports Objective-C class lookup,
+  instance and class introspection, identity, retain and release. Full
+  Swift class layout and dynamic dispatch remain incomplete. The Foundation bridge reads
+  indirect results and projected receivers from the guest registers
+  (`rax` and `r13` on x86-64, `x8` and `x20` on ARM64). A notification's
+  optional object occupies 32 bytes including its metadata.
+  The five-argument `swift_dynamicCast` supports exact casts between
+  `Any` and `Int`, `UInt`, `Bool`, `Float`, `Double` and `String`. Each
+  has copy, move and destruction witnesses. A failed conditional cast
+  leaves the destination untouched. Two-argument class checks use
+  separate entry points. General protocol casts, bridging between numeric
+  types and arbitrary user-defined payloads remain unsupported. Swift
+  printing, Foundation and string hashing share a decoder for short
+  inline text and long UTF-8 literals. The direct String entry points and
+  protocol witnesses use the same SipHash-1-3 byte stream. ICU builds
+  compare and hash NFC text, including canonically equivalent file names.
+  Minimal builds compare UTF-8 bytes without normalization.
+  String-backed imported keys support conversion to AnyHashable, copying
+  and equality, including optional values. A URL resource key and a file
+  attribute key with the same raw string compare equal. Other raw types,
+  generic AnyHashable construction and full Hashable dispatch remain
+  unsupported.
+  For these six types and `Any`,
+  `swift_allocBox` returns the object and projected storage. Shared boxes
+  copy their payload through its witness before modification. Releasing
+  the last reference destroys the payload, while `swift_deallocBox`
+  frees uninitialized storage. URL values use their own copy and destruction
+  witnesses in boxes, arrays and inline existential buffers.
+  The Foundation bridge converts contiguous Swift arrays of strings, URLs,
+  signed native integers or booleans to and from NSArray. Array literals
+  can contain a mixture of these values. Conditional conversion releases
+  any initialized prefix on failure. The bridge retains an NSError across
+  the Swift catch boundary. Arbitrary element types, reflective array
+  metadata and general Swift Error conformances remain unsupported.
 - **Carbon/HIToolbox and late AppKit slice** (`src/darwin/carbon_compat.cpp`):
   real global-hotkey registration and dispatch, `UCKeyTranslate` with a US
-  QWERTY keycode table, `TIS` layout queries, `CGRectDivide`, a real SHA-1
-  implementation, CommonCrypto-style SHA-1, Foundation-backed `CFPreferences`,
+  QWERTY keycode table, `TIS` layout queries, `CGRectDivide`, CommonCrypto
+  SHA-1 (one-shot and incremental with a 96-byte context), Foundation-backed `CFPreferences`,
   UUID creation, late AppKit/EventKit/WebKit class registration, named Cocoa
   constants, host libc bindings, and honest failure returns for the code-signing,
   LaunchServices, CoreAudio and XAR-update services that genuinely do not exist
-  on this platform. This slice closes the static-link gaps of real menu-bar apps
+  on this platform. The US input source supplies a keyboard resource as
+  `CFData`. The bridge translates its ASCII keys with Shift and Caps Lock,
+  including shifted punctuation. Custom layouts, dead keys and Option
+  combinations remain unsupported. This closes some static-link gaps of menu-bar apps
   such as Itsycal. `NSArray` now implements real `NSFastEnumeration`
   (`countByEnumeratingWithState:objects:count:`) with a unit test; its
   `NSBundle localizedStringForKey:value:table:` and several `NSAlert` setters
@@ -93,17 +224,243 @@ these framework surfaces are real:
   `NSStringFromRange`) and the `NSZeroPoint` / `NSZeroSize` / `NSZeroRect`
   constants; Foundation reflection (`NSStringFromClass`,
   `NSStringFromSelector`, `NSClassFromString`, `NSSelectorFromString`);
+  optimized class queries that preserve the identity of a class receiver,
   exported `NSString` constants (appearance names, attribute keys,
   notification names, binding options, locale/file/URL keys, bundle keys);
-  libobjc associated objects, selector-backed property accessors, weak
-  references zeroed on deallocation, `objc_retainBlock`,
+  libobjc associated objects, retained and copied properties at declared
+  object ivar offsets, weak slots shared by Objective-C and Swift
+  (copy, move, reassignment, conditional retain and clearing on deallocation),
+  `objc_retainBlock` and `_Block_copy` with shared ownership of heap blocks
+  and captured `__block` variables. Capture helpers run when a stack block
+  escapes and on its final release. Other covered symbols include
   `objc_begin_catch` / `objc_end_catch`; libdispatch semaphores with real
   blocking; QuartzCore transform math and `CACurrentMediaTime`; and host
   libc / Itanium C++ ABI entries (`fseeko`, `ftello`, `strerror`,
   `pthread_*`, `__Unwind_Resume`, `__cxa_*`, `operator new/delete`). Every
   entry has a real implementation or binds to a real host function; none is a
   trap.
-- **Installer**: HTTP(S), `.app`, `.pkg`, `.zip` and `.dmg`.
+- **Installer** handles HTTP(S), .app, .pkg, .zip and .dmg. The runtime
+  verifies a UDIF disk image before calling 7z or 7zz to extract it.
+  The diagnostic distinguishes a missing tool from an extraction failure
+  and reports the extractor's exit code when available.
+
+## Compiled main nibs
+
+`NSApplicationMain` reads `NSMainStoryboardFile` or `NSMainNibFile` from the main bundle. It looks in
+`Contents/Resources`, Base, the development region and English localizations.
+A programmatic app can omit both keys. The Qt build supports a subset of
+Interface Builder's NIBArchive v1 format with a 16 MiB total interface budget.
+
+- The decoder validates the tables, references, frame sizes and tree depth.
+  `diagnose` uses the same decoder without creating windows or calling the
+  guest. Missing files, unsupported classes and unresolved storyboard
+  placeholders produce diagnostics even when all imports resolve.
+- For compiled version 1 storyboards, the loader follows the designated
+  window controller to a single content view controller and its view nib.
+  The menu, window and view each have a separate object table. The guest's
+  controllers receive their outlets before `viewDidLoad` and `windowDidLoad`.
+  Segues between scenes and arbitrary storyboard graphs remain unsupported.
+- A guest `NSWindowController` can open a separate compiled nib by name.
+  The runtime checks its File's Owner class and single window, connects
+  the existing controller and calls `windowDidLoad` before `showWindow:`.
+  These resources are checked on demand. A main interface check cannot
+  predict which windows the guest will request later.
+- The bridge creates NSWindow templates, plain NSViews, titled NSBox groups
+  and horizontal or vertical separators,
+  push buttons, editable and read-only text fields, labels, menus and guest
+  Objective-C controllers. Tall fields can display several lines. Actions
+  and string outlets wired to a cell use its control. Separate cell objects
+  and custom cell drawing remain unsupported.
+  Outlets can use a setter or an object instance variable. Connections
+  precede `awakeFromNib`, the initial windows and the launch notification.
+  Buttons and menu commands with no recognized action stay disabled.
+  Numeric text fields accept archived integer values. An attached
+  NSNumberFormatter shares its settings with the controller outlet.
+  Integer formats support zero padding, field width, integer and
+  significant digit limits and signed decimal input. Fractional,
+  currency and localized format patterns remain unsupported.
+  A popup can show archived titles or bind its content to the arranged
+  objects of an NSArrayController. Replacing the bound source updates
+  the choices. A bound empty list disables the popup. Sorting, filtering
+  and observing in-place mutations of the source are unsupported.
+  Menu commands with a nil target follow edits to the action selector
+  and look up the current application delegate and application.
+  A programmatic `NSBox` can paint a custom fill, border and rounded
+  corners and follows theme-dependent colors. Custom boxes in compiled
+  nibs and separators containing controls are rejected during diagnosis.
+- Tabs include inactive pages. Split views use Qt splitters, and scroll views
+  can display plain text editors. User edits deliver `textDidChange:` with
+  the source view and its identifier. Programmatic replacements do not send
+  a second edit. Missing guest fonts are reported on stderr.
+- Archived frames, flexible dimensions and simple parent-edge constraints
+  supply the initial layout and resizing. The bridge lacks NSKeyedArchiver nib
+  directories and arbitrary custom views.
+  Missing controller classes fail at launch. An independent top-level object
+  can decline initialization. The loader reports the missing object and
+  continues only when it has no children, outlets or actions. Programmatic
+  window controllers load their content view controller on assignment
+  and send the view through the window's own setter. Unmatched outlets
+  are reported on stderr. A successful preflight
+  cannot guarantee that a guest implements the expected selectors.
+
+### Programmatic layout
+
+For programmatically created views, the runtime solves horizontal and
+vertical constraints when a window opens or the guest requests layout.
+It handles edges, dimensions, centers, safe area insets, intrinsic sizes,
+manual frames and flipped coordinates. Visual Format strings support
+superview edges, adjacent views, numeric and named gaps, size predicates
+and alignment. When multiple rows specify minimum margins, the solver
+first fits the largest shortfall at the highest priority. Shorter rows
+can keep their natural widths. Work on conflicting inputs is bounded.
+Single-line baseline alignment uses each widget's font metrics.
+An unconstrained child with a flexible width or height can preserve its
+insets as the parent resizes. Explicit rules for that axis take precedence.
+Cross-axis constraints, multiline baselines, right-to-left mirroring and automatic
+layout on every interaction remain unsupported. Conflicting required
+constraints leave the original frames intact and produce a diagnostic.
+
+A programmatic view can query `fittingSize` without changing its frame.
+A window with a zero requested dimension can fit its content again after
+the first layout. The Qt event loop batches changes to constraint constants
+and intrinsic sizes in visible windows. Itsycal's week number column can
+appear and disappear while the calendar is open. On ARM64 at 150%,
+changing the size from small to large to medium to small produced
+285 × 440, 360 × 542, 318 × 497 and 285 × 440 pixel windows.
+A window controller can attach a hierarchy of titled child controllers.
+Their views receive appearance callbacks on presentation. The Qt bridge
+supports checkboxes, popup buttons with tagged menu items, single-choice
+and momentary segmented controls with images or text, view opacity
+and removing and reattaching views. Window positioning remains a compositor
+decision on Wayland. Local Qt menus respect an item's image visibility.
+The global menu transports text and shortcuts for individual entries.
+
+`NSGridView` can lay out rows of views, measure its content, adjust
+spacing and move columns without losing cell identity. Checkboxes can
+place a caption above or below the indicator. The grid approximates
+baseline alignment with the upper or lower edge. Merged cells, row
+hiding and per-cell constraints remain unsupported. Itsycal kept both
+weekend checkboxes checked after changing the first day of the week to
+Monday, quitting and reopening the app.
+Its weekday shading uses `NSColor.secondarySystemFillColor`, which follows
+the FinnOS theme's translucent hairline color. A live theme switch updates
+the fill without changing the selection.
+
+A delegate can supply an `NSToolbar` with selectable or momentary items,
+identifiers, tags, labels and images. The bridge forwards enabled actions
+to their targets and reports the items visible after layout. Programmatic
+selection updates the strip without firing an action. Qt uses one toolbar
+style. Customization, custom item views and autosaving are unavailable.
+
+`NSPopover` supports a content view controller and a panel anchored inside
+the host window. The date field accepts local year, month and day edits,
+uses the selected locale and preserves the time of day. Return invokes
+the default button. Escape and clicking outside dismiss a transient panel.
+Panels larger than the host, detached popovers, animation, clock controls
+and date ranges remain unsupported. A panel that cannot fit is reported.
+
+### Custom views
+
+The Qt bridge calls a programmatic view's `drawRect:` with a painter scoped
+to that view. `NSColor` sets the stroke or fill for rectangles, ellipses,
+rounded rectangles and paths built from lines and tangent arcs.
+`NSBezierPath` records the current point, bounds and stroke width.
+`CGPath` exposes bounds only. There is no general Quartz drawing context
+for the view.
+
+Left mouse presses and releases deliver `NSEvent` objects with the window
+location, modifier flags and single or double click count. Point and
+rectangle conversion handles nested views with opposite Y directions.
+Tracking areas, drag selection and event monitors remain incomplete.
+
+Strings can measure a single line and draw it at a point using the current
+Qt painter. System fonts expose point size, cap height and descent.
+An image copy keeps its own template flag and accessibility description
+without acquiring the original's registered name.
+
+### Named images
+
+`NSImage imageNamed:` searches the installed bundle's actual resources
+directory, even when the app sees a virtual path under `/Applications`.
+The asset catalog reader uses the BOM key tables to match a named facet
+to an atlas rectangle. It supports single-block grayscale and alpha
+Deepmap2 images compressed with raw or v2 LZFSE blocks. Buttons use
+the image's point size, template tint and alternate state. Named sRGB
+colors use four components and the catalog's own appearance IDs. Apps
+can request light and dark variants, falling back to the system color
+when a variant is absent. Window chrome, labels and template images
+refresh on a FinnOS theme change. Color image atlases, vector assets
+and other compression methods remain outside this reader. Failed image
+lookups return nil and log the image name.
+
+### Status images
+
+The Qt backend runs an `NSImage` drawing handler immediately, once, on
+a transparent bitmap at 2×. Both orientations, nested image draws,
+attributed text with one font, path fills, graphics-state save/restore
+and the Porter–Duff operations through XOR are supported. The maximum
+drawing size is 1024 × 1024 points. A missing handler, failed drawing
+or headless backend returns nil. A name registered with `setName:`
+finds the image while the app still owns it.
+
+An image-only status item remains clickable. The existing path field
+accepts a file path or an inline bitmap up to 192 × 48 pixels. The shell
+checks the decoded dimensions and exact pixel count before display.
+Template masks take the shell's current text color, including when an app
+uses another appearance. An unreadable image falls back to the grid icon.
+
+### Applications exercised on ARM64
+
+These tests used arm64 Mach-O bundles compiled on macOS from the linked
+Objective-C and Swift sources and interfaces with Xcode or Clang and `ibtool`. The resulting bundles
+ran with `finn-darwin` on the ARM64 Linux dev VM with Qt 6 and Wayland.
+The tests used pointer and keyboard input. The Itsycal test used the published
+app directly. No guest binaries are in the tree.
+
+| App | Observed result | Known limit |
+| --- | --- | --- |
+| [Itsycal 0.29.0](https://itsycal.s3.amazonaws.com/Itsycal-0.29.0.zip) | Installed the original ZIP and opened the calendar from its own day-number icon. Advanced from December 2026 to January 2027, selected February 29 in 2028 and returned with Today. Go to Date accepted February 29, 2028 with Return and March 29 with the arrow button. Escape and an outside click left the date unchanged. | EventKit accounts and events remain unavailable. |
+| [DeskTimer](https://github.com/Denyam/DeskTimer/tree/654a10ee96b0f6e005781f3df0a7e317bb9f13f4) | The Release bundle counted down, stopped at 10 seconds, resumed and displayed “Time elapsed!” at zero. The alert closed with OK and with Return in separate runs. | The app reads `/System/Library/Sounds`. That directory was absent, so the alarm was visual only. Its original interface connects no action to Restart. |
+| [Rechner](https://github.com/Clashsoft/Rechner-macOS/tree/24db11ec7ebfebf9fd5378bef23c8ab9bcf5f889) | The installed Xcode Release app calculated 7 × 6 = 42, 1 ÷ 4 = 0.25 and the sum of 2 through 4 = 9. Two presses of C reset both operands. The console also accepted a typed calculation. | The guest's console log uses the previously selected operator for typed commands. |
+| [Base64 1.1](https://github.com/jaseemtan/base64/tree/a9cd2e69ed40fef58afcbe68643a3f22a99f3a48) | Installed the Xcode Release bundle, typed `Hello FinnOS`, copied `SGVsbG8gRmlubk9T` from the output, switched tabs and pasted it. Decode returned the original text. About opened twice and showed the bundle version and website. | The requested Monaco font was absent on the test VM. The editor used its default font. |
+| [Count Characters](https://github.com/jpavley/Count-Characters/tree/00f3fcaa0a99e301dcc3207ec6108a6d704791fc) | Installed the bundle, launched the installed copy, counted `FinnOS` as 6 and `İstanbul` as 8, and handled empty input. Quit worked from the menu and Ctrl+Q. | The XIB contains an unused `countButton` outlet absent from the delegate. The button's `countIt:` action is connected. |
+| [LetterCountChallenge](https://github.com/preble/Cocoa4eSolutions/tree/676242ad283d6466b5bbfac2c24578625d9e704a) | `awakeFromNib` cleared the output. Entering `Hello FinnOS` and clicking the button gave 12. | The unused `textField` outlet is absent. The input and output properties are connected. |
+| [Random](https://github.com/preble/Cocoa4eSolutions/tree/676242ad283d6466b5bbfac2c24578625d9e704a) | The controller's direct outlet displayed a date, then `Generator seeded`, then an integer matching the guest's log. | The date uses UTC. |
+
+The session launches installed bundles with the AppKit window size in
+points. Qt scales the Wayland buffer. For example, DeskTimer's 480 × 400
+window uses 720 × 600 pixels at 150% on the ARM64 VM. Relaunch after
+switching to or from a scale below 100% to apply the smaller multiplier.
+
+### Intel Linux and universal bundles
+
+The x86-64 check used an emulated Linux machine with Qt 6, Xvfb and
+Openbox. A test client sent the same status and popup action records as
+the FinnOS shell. Pointer and keyboard events went to the Qt windows.
+
+- The original [Itsycal 0.15.15 ZIP](https://d1w6hgnrqxn8i.cloudfront.net/Itsycal-0.15.15.zip)
+  contains Intel and ARM64 slices. The installed Intel copy resolved 449
+  imports, opened its calendar, crossed the December–January boundary,
+  selected December 28 and jumped to February 29, 2028 through Go to Date.
+  The ARM64 copy also opened, advanced the month and changed themes
+  in place. The independent updater declined initialization. Calendar
+  accounts, event sync and app updates remain unavailable.
+- Intel Release builds of the linked Rechner and Base64 sources returned
+  42 for 7 × 6 and round-tripped `Hello FinnOS` through `SGVsbG8gRmlubk9T`.
+- The Intel DeskTimer bundle stopped at 11 seconds, resumed and displayed
+  its alarm. A separate compiled AppKit app received 1001 after selecting
+  its second sheet button on both Linux machines. Its ARM64 build also
+  returned 1000 for the first button and ignored a disabled third button.
+- A compiled Swift probe exercised strings, numbers, dates, UUIDs,
+  notifications, arrays and URLs on both Linux machines. The two runs
+  matched the native results apart from the generated UUIDs.
+
+The tested 0.29.0 executable is ARM64 only. `finn-darwin` runs a matching
+CPU slice. The archive SHA-256 values used for these checks are
+`35116fb8a6afe79ca6177554774be9a4c961f1bf47371c7a8f0f39a8b0c7d331`
+for 0.15.15 and
+`612f2300340a48b6ea959982a754b5596aa78138485717b1a94bec6df7b9d8b0`
+for 0.29.0.
 
 ## Global menu bar (screen-top)
 
@@ -118,16 +475,21 @@ event loop (one stat per 100 ms tick), dispatches the item through the
 same target/delegate/action path as a `QMenuBar` action, and removes the
 file. Publishing is coalesced (an unchanged tree is never rewritten) and
 triggered from `setMainMenu:`, `addItem:`, and the menu/item title,
-enabled and submenu setters; the file is removed on window deactivation
-and exit so a stale app's menus never linger. `FINN_DARWIN_WINDOW_MENU=1`
+enabled and submenu setters. The guest removes the file on window deactivation
+and exit. The shell ignores main menus, popups and status items from exited
+processes, including files left behind by an abrupt exit. `FINN_DARWIN_WINDOW_MENU=1`
 restores the legacy per-window `QMenuBar` in the guest chrome;
 `FINN_MACOS_MENU_BAR=0` disables publishing. `NSMenu` population is
 incremental now (`addItem:` appends one `QAction` instead of rebuilding
 the whole menu, which was O(n²) at startup).
 
-Limits, honestly: the shell shows the main bar only while a `finn-darwin`
-window is the activated window. `NSStatusItem` popup menus **are**
-bridged: `finn-darwin` registers status items as apps create them
+When a press transfers focus to the shell, the shell keeps the original
+window's menu through the press and while its dropdown is open. Dismissing
+the menu returns focus to that window if it is still available and no other
+app has taken focus. The nib bridge maps supported single-key Command
+shortcuts to Control.
+
+For `NSStatusItem` popup menus, `finn-darwin` registers status items as apps create them
 (`workspace_shims`), publishes their menus to
 `macos-status-<pid>.tsv` (button title included, via `-title` or
 `-attributedTitle`), and `finn-shell` renders them at the right of the
@@ -135,11 +497,18 @@ top bar regardless of focus; picks dispatch by (status index, path).
 The legacy always-on-top status strip is suppressed in global mode.
 Manual `popUpMenuPositioningItem:atLocation:inView:` /
 `popUpContextMenu:withEvent:forView:` popups publish to
-`macos-popup-<pid>.tsv` and render as a transient modal popup at the
-guest-requested position (the call itself returns immediately instead
-of blocking like AppKit, and the origin is approximated from view
-frames). Hovering another title while a menu is open switches menus,
-as on macOS; submenus open on click, three levels deep.
+`macos-popup-<pid>.tsv`. The call returns immediately. The runtime keeps
+the menu alive until a pick, replacement or exit. Indexed insertions keep
+the order of commands and separators. When a command has no target,
+dispatch checks the source window's responders before the app delegate.
+An outside click dismisses the current presentation. Showing the same
+menu again starts a new sequence.
+
+For a view in a Qt window, the version 2 popup header carries the origin
+relative to the top left of that window and its logical dimensions.
+The shell maps that point through the active window frame, including
+fractional scale, and keeps the menu inside the screen. Version 1 screen
+positions remain readable. Submenus open on click up to three levels deep.
 
 Verified end-to-end with a compiled test app (app/File menus, separator,
 disabled item, nested Export submenu, status item with attributed
@@ -174,11 +543,13 @@ commands:
   symbol and explaining the ones we know. `--allow-missing` is the explicit
   opt-in that binds those imports to a trap; it is never the default.
 
-A real `swiftc`-compiled "hello world" Mach-O, for example, imports
-`_swift_getTypeByMangledNameInContext2` and Swift stdlib metadata such as
-`_$ss5print_9separator10terminatoryypd_S2StF`. `diagnose` names both and
-explains that Swift type-metadata materialization and the full standard library
-are not implemented; `run` refuses to execute it.
+A Swift hello-world binary is covered by the host test below. Larger
+binaries can still require unsupported runtime and standard library symbols.
+For apps importing `NSApplicationMain`, the [main nib check](#compiled-main-nibs)
+runs after the strong imports resolve.
+Installation reports the launch check separately for each copied bundle.
+A passed check covers the CPU slice, imports and supported main interface.
+Guest code may still need a missing selector or drawing operation at runtime.
 
 ## What is genuinely not implemented
 
@@ -193,28 +564,48 @@ are not implemented; `run` refuses to execute it.
 
 Other deliberate limits of the implemented subset:
 
-- Attributed-string ranges are UTF-8 byte offsets (matching this runtime's
-  `NSString.length`), not UTF-16 indices. Non-ASCII text therefore reports
-  different offsets from real Foundation.
-- Date formatting is UTC/Gregorian only. Named time zones, locales and
-  user-defined calendar identifiers are not applied; unsupported tokens pass
-  through literally.
-- Block-based notification observers (`addObserverForName:object:queue:usingBlock:`)
-  are not implemented. Use the target/selector API.
+- The bridge stores text as UTF-8. A substring that splits a UTF-16
+  surrogate pair uses U+FFFD for the isolated half. A whole pair stays
+  intact and counts as two units in `NSString.length` and `CFStringGetLength`.
+- Date formatting supports the system time zone and the Gregorian calendar.
+  Per-formatter time zones and custom calendar objects remain unsupported.
+  Without ICU, date templates and locale overrides are unavailable.
+- Custom operation queues for notification delivery are unavailable.
+  Registration reports this and returns nil.
 - `NSDateFormatter` does not implement style-based presets (`dateStyle`,
   `timeStyle`); the explicit `dateFormat` path is the supported one.
 
-## Observed ceiling with real packages
+## Real downloaded apps
 
-Installation and execution are separate capabilities. The installers handle
-real App Store / vendor packages correctly (`.zip` for Itsycal and Hidden Bar,
-`.dmg` for Nightfall, `.pkg` for AquaSKK), but launching the installed binary
-still fails honestly when it needs frameworks we do not implement:
+The Linux checks installed each archive into a temporary home and
+compared each installer verdict with a second `finn-darwin diagnose`
+run on the installed bundle. All five packages installed on both CPUs.
+Counts include imports from bundled libraries. A zero means that the
+loader resolved all imports in the chosen slice. The
+[application checks](#applications-exercised-on-arm64) describe the
+controls and features exercised after launch.
 
-Counts below are from `finn-darwin diagnose` on the aarch64 dev VM after the
-shared ABI shim slice. They include imports from bundled dylibs (Sparkle,
-MASShortcut) that the loader really maps; the smaller `run` refusal lists only
-the symbols that are still unresolved at bind time.
+| Package | ARM64 Linux | x86-64 Linux |
+| --- | --- | --- |
+| Itsycal 0.29.0 ZIP | 0 missing of 479, calendar tested | ARM64 only |
+| Itsycal 0.15.15 ZIP | 0 missing of 447, calendar tested | 0 missing of 449, calendar tested |
+| Hidden Bar 1.13.2 ZIP | 190 missing | 190 missing |
+| Nightfall 3.1.0 DMG | 288 missing | 301 missing |
+| AquaSKK 4.7.3 PKG | 68 missing | 95 missing |
+
+The last three apps failed their launch checks. Nightfall required
+7-Zip to extract its APFS volume. The test used version 26.06.
+See [the package test](testing.md#host-python-suite-make-test) for
+instructions. The test reads the sample URLs in
+`tests/test_downloadable_apps.py` when network checks are enabled.
+The older Itsycal archive is linked in
+[Intel Linux and universal bundles](#intel-linux-and-universal-bundles).
+
+### Earlier ARM64 measurements
+
+These two tables record earlier runtime revisions. The first was taken
+after the shared ABI shims landed. A load-time refusal counts only
+the unresolved symbols needed during binding.
 
 | Package | Install | Launch diagnosis |
 |---|---|---|
@@ -225,26 +616,14 @@ the symbols that are still unresolved at bind time.
 | Rectangle (2.0.4) | succeeds (real `.dmg`) | 1128 unresolved across 19 frameworks; links SwiftUI and Combine; 98 at load time (down from 119) including WebKit (`WKWebView`, `WKContentRuleListStore`), Security/CodeSigning transforms, ServiceManagement, IOKit power assertions and 40+ AppKit classes |
 | Figma Agent | succeeds (real `.dmg`) | architecture mismatch: x86_64-only binary on an aarch64 host; 190 unresolved as well |
 
-This is the ceiling, not a bug to paper over: a `.app` can be unpacked,
-registered and given an icon while `finn-darwin diagnose` still refuses to run
-it. Neither path claims the app is runnable when it is not. The SwiftUI wall is
-now partial rather than total: a minimal `Text`/`Button`/`VStack`/`WindowGroup`
-app imports a few dozen compiler-generated metadata symbols, and those are
-backed by real descriptors and thunks in `src/darwin/swiftui/`. Larger SwiftUI
-apps still import hundreds of additional `_$s7SwiftUI...`/`_$s7Combine...`
-descriptors, modifiers and dispatch thunks that are not registered, and
-`diagnose` keeps naming every one of them instead of inventing metadata. The
-full render graph remains Apple-private and is not claimed.
+The early SwiftUI implementation supported a small
+`Text`/`Button`/`VStack`/`WindowGroup` example. Larger apps import
+additional SwiftUI and Combine descriptors, modifiers and dispatch
+thunks. `diagnose` lists each missing symbol.
 
-## Real downloaded apps: current status
+The next snapshot recorded the following results on ARM64.
 
-The table below records `finn-darwin diagnose` on the aarch64 dev VM for the
-real packages in `/tmp/finnapps/`, after installing each into
-`~/.local/share/finn/macos/Applications`. The diagnose count includes imports of
-bundled dylibs (Sparkle, MASShortcut) that the loader really maps; the smaller
-`run` refusal list is the set that actually blocks launch.
-
-| App | Install | Diagnose (baseline) | Load-time refusal (baseline) | Current |
+| App | Install | Diagnose (baseline) | Load-time refusal (baseline) | Result at that revision |
 |---|---|---|---|---|
 | Itsycal 0.29.0 | succeeds (real `.zip`) | 224 → **0** | 26 → **0** | launches and stays alive; its compiled binary and bundled dylibs bind cleanly. Rendering is only partial: the live window is an empty `NSAlert` because `NSBundle localizedStringForKey:value:table:` and several `NSAlert` setters are not bridged; these are named on stderr, not faked. |
 | Hidden Bar 1.13.2 | succeeds (real `.zip`) | 569 | 119 | precise wall: the Swift *Foundation overlay* ABI — `URL`, `Data`, `Date`, `UUID`, `Locale`, `CharacterSet`, `JSONDecoder`/`Encoder`, KVO, `Hasher.combine`, weak-reference and enum-tag runtime entry points — plus `SMAppService` (ServiceManagement). None is registered, so `diagnose` names every one. |
@@ -253,8 +632,9 @@ bundled dylibs (Sparkle, MASShortcut) that the loader really maps; the smaller
 | AquaSKK 4.7.3 | succeeds (real `.pkg`) | 80 | — | not yet addressed; libc++ string/locale/exception typeinfo |
 | Figma Agent | succeeds (real `.dmg`) | 190 | — | **architecture mismatch**: x86_64-only binary on an aarch64 host; no amount of symbol coverage can run it here, and this runtime does not claim to emulate x86_64 |
 
-Retest on 2026-12-07 (aarch64 dev VM, `finn-darwin` built from this tree,
-isolated `HOME`): Itsycal (current release, real `.zip`) installs and
+### December 7, 2026 ARM64 retest
+
+With an isolated `HOME`, Itsycal 0.29.0 installs from the published ZIP and
 `diagnose` exits 0 — 479 imported symbols, 0 missing, ~90 ms — and the app
 **stays alive** under `run` offscreen. Deeper probing the same day
 (host + VM) found the real startup sequence: a modal "Move Itsycal to
@@ -284,13 +664,13 @@ intermittent startup SIGBUS is also fixed (the mapped-pointer probe
 now uses a kernel-mediated one-byte read instead of `msync`, which
 reported success for past-EOF file pages). Itsycal now sets its
 status-item button image and **publishes a status file**
-(image-only items are first-class in the wire format: the status line
-carries a has-image flag and file path, and the shell renders a glyph
-for custom-drawn images it cannot rasterize), and a button click
+with its [button image](#status-images). A button click
 dispatches the guest's `statusItemClicked:` action, opening its
-popover window path (remaining sends there: none beyond a bogus
-`setDuration:` from a corrupted guest block capture, which degrades
-to a safe no-op). Its clock/menu are driven by manual
+popover window. `NSAnimationContext` passes the group context to
+the changes block and restores the previous context before completion.
+An animator applies the requested final value synchronously. There is
+no interpolation. `NSArray` supports finding an index by value or by a
+predicate with early termination. The clock and menu use manual
 `popUpMenuPositioningItem:` popups and a calendar update path whose
 EventKit predicate/fetch surface is implemented against the
 honestly-empty store (access is denied by default;
@@ -330,9 +710,15 @@ empty-collection singletons; `__swift_stdlib_operatingSystemVersion`
 `__swift_stdlib_reportUnimplementedInitializer` trap semantics;
 `+instancesRespondToSelector:` on `NSObject`; libdispatch
 `dispatch_walltime`, QoS queue attributes, groups (real
-enter/leave/wait/notify), and timer sources (real threads honouring
-start/interval, suspend-until-resume and cancel; other source types are
-reported and dormant); Foundation gained multi-range
+enter/leave/wait/notify), and timers. Group notifications run on the
+thread that empties the group or registers an immediate notification.
+A timer waits for resume and a deadline, accepts a new deadline while
+running and delivers callbacks on its worker thread. A callback can
+cancel the timer and drop the last handle. Groups and timers retain
+captured values through delivery and release them on completion,
+replacement or cancellation. Target queues and timer leeway are
+ignored. The runtime reports other source types and leaves them idle.
+Foundation gained multi-range
 `NSIndexSet`/`NSMutableIndexSet`, a real `NSSet`/`NSMutableSet`,
 `-[NSDictionary addEntriesFromDictionary:]` and dictionary fast
 enumeration, `-[NSMutableArray sortUsingComparator:]`,
@@ -342,14 +728,13 @@ enumeration, `-[NSMutableArray sortUsingComparator:]`,
 `NSScreen` geometry from the host display (zero frame headless),
 paragraph-style storage, `NSView` layout marks and containing-window
 `close`, scroll-view `drawsBackground`, `NSBezierPath` fill/stroke entry
-points (recorded paths only — there is no rasterizer), and status-item
+points (recorded paths at that stage, now painted by Qt), and status-item
 `setAutosaveName:`. Guest superclass resolution also now follows
 two-hop superref→classref slot chains to the real superclass. Verified
 on the host and in an isolated VM copy: clean builds, `test_darwin`
 (including new live index-set/set/dictionary/sort/timer/dispatch
-checks), Itsycal alive through repeated 12–20 s runs with only a
-bogus `setDuration:` send left (a corrupted guest block capture,
-degrading to a safe no-op), MenuTest popup + status-Quit end to end, both Swift probes
+checks), Itsycal alive through repeated 12–20 s runs, MenuTest popup +
+status-Quit end to end, both Swift probes
 printing correctly, and `diagnose` at 1,309 (Maccy) / 467 (Rectangle)
 missing symbols in ~15 ms each.
 
@@ -363,16 +748,15 @@ class's ivar offset slots are shifted by
 `realized superclass size − ro.instanceStart` (once per ivar list),
 and allocations are sized for bridge superclass + own ivar span.
 With that, Itsycal's constraint setup, `EventCenter` fetches, and
-popover window path run clean (one bogus `setDuration:` send from a
-corrupted guest block capture remains, degrading to a safe no-op).
+popover window path ran through. The remaining `setDuration:` warning
+was later traced to a missing context argument in the bridge's block call.
 The intermittent startup SIGBUS is fixed too: the mapped-pointer
 probe now uses a kernel-mediated one-byte read (`vm_read_overwrite` /
 `process_vm_readv`) instead of `msync`, which reported success for
 past-EOF file pages whose reads fault. Status items are now
 first-class for icon-only apps: the status wire line carries a
-has-image flag and image path (custom-drawn images publish presence
-only — there is no rasterizer — and the shell renders a generic
-glyph), button clicks dispatch a new `b` action kind that fires the
+has-image flag and a path or [inline bitmap](#status-images).
+Button clicks dispatch a `b` action that fires the
 guest button's target/action, and the action poller now consumes
 actions before publishing (publishing an empty main menu previously
 deleted pending actions for menu-bar-only apps). Foundation gained
@@ -431,9 +815,12 @@ takes projected-buffer pointers, and `Optional<URL>` keeps the
 tail-branch trampolines (reading x20 inside a plain C++ body proved
 unreliable: some builds' prologues reuse the register, which silently
 failed getter self-resolution in the unit-test binary). `URL` also
-gained a real value-witness table (16-byte memcpy copies, tag slot
-reading the zero-word nil encoding) replacing the shared opaque
-no-op table that had been zeroing guest value buffers. Two helper
+owns an NSURL that can be passed to Objective-C. Copying retains
+it, moving transfers ownership, and destroying the last copy releases it.
+The bridge supports out-of-line URL operations. Calling private URL
+protocol methods directly is unsupported. Imported static type metadata
+uses the candidate in the loaded image. Cross-image type uniquing and
+dynamic foreign metadata initialization remain unsupported. Two helper
 bugs were fixed on the way: empty-authority URLs (`file:///`) lost
 their `//` on reassembly, and `path` now strips a trailing slash
 except for `/`. `appendingPathComponent(_:isDirectory:)` and the
@@ -485,10 +872,16 @@ Maccy diagnose: 1,653 → 1,328; Rectangle: 541 → 484.
 
 ## Verification
 
-On the host (Apple Silicon with Xcode) the unit suite includes a live test that
-compiles Swift binaries with `xcrun swiftc`, diagnoses them (hello-world is
-now runnable with 0 missing symbols), runs them and checks their exit
-status. It skips itself when `swiftc` is not available.
+On macOS with Xcode the unit suite compiles Swift binaries for the CPU
+of the test process. It runs a hello-world guest, then checks the output
+of a Foundation probe that prints dates, a UUID, a notification name,
+Boolean and floating-point values, encoding flags, URL components and
+conditional casts including a long non-ASCII string. It also exercises
+empty and nonempty Swift arrays, NSArray literals, a rejected cast,
+typed file keys, directory enumeration and its missing-directory error.
+This test skips when the host cannot compile the probes. The Foundation
+probe also ran as a Mach-O executable under the Linux Qt builds for
+ARM64 and x86-64.
 
 ```sh
 make -C tests/unit test_darwin && ./tests/unit/test_darwin

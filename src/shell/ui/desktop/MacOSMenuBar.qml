@@ -118,7 +118,7 @@ Item {
                         anchors.margins: Math.round(3 * root.scaleFactor)
                         radius: FinnTheme.radiusSm
                         color: topBtn.isOpen
-                               ? FinnTheme.withAlpha(FinnTheme.accent, 0.85)
+                               ? FinnTheme.withAlpha(FinnTheme.accent, 0.18)
                                : (topBtn.isHovered
                                   ? FinnTheme.withAlpha(FinnTheme.ink, FinnTheme.dark ? 0.10 : 0.07)
                                   : "transparent")
@@ -128,7 +128,7 @@ Item {
                         id: topLabel
                         anchors.centerIn: parent
                         text: topBtn.modelData.label || ""
-                        color: topBtn.isOpen ? FinnTheme.on : FinnTheme.ink
+                        color: FinnTheme.ink
                         font.family: FinnTheme.fontFamily
                         font.pixelSize: 13
                         font.weight: topBtn.index === 0 ? Font.Bold : Font.Normal
@@ -148,7 +148,7 @@ Item {
                                 root.openSubPath = ""
                             }
                         }
-                        onClicked: {
+                        onPressed: {
                             if (root.openTop === topBtn.index) {
                                 root.closeAll()
                             } else {
@@ -193,10 +193,13 @@ Item {
                     required property int index
                     readonly property bool hasTitle: (modelData.label || "").length > 0
                     readonly property bool hasImage: modelData.hasImage === true
-                    readonly property string imagePath: modelData.imagePath || ""
+                    readonly property string imageSource: (isOpen && modelData.selectedSource)
+                                                         || modelData.imageSource || ""
                     readonly property bool hasMenu: (modelData.children || []).length > 0
                     readonly property bool isOpen: root.statusOpenIndex === index
-                    readonly property real iconSlot: Math.round(16 * root.scaleFactor)
+                    readonly property real iconHeight: Math.round(16 * root.scaleFactor)
+                    readonly property real iconSlot: Math.round(iconHeight * Math.min(6,
+                        Math.max(1, statusPathImage.implicitWidth / Math.max(1, statusPathImage.implicitHeight))))
                     width: hasTitle
                            ? statusLabel.implicitWidth + Math.round(16 * root.scaleFactor)
                                + (hasImage ? iconSlot + Math.round(6 * root.scaleFactor) : 0)
@@ -209,23 +212,20 @@ Item {
                         anchors.margins: Math.round(3 * root.scaleFactor)
                         radius: FinnTheme.radiusSm
                         color: statusBtn.isOpen
-                               ? FinnTheme.withAlpha(FinnTheme.accent, 0.85)
+                               ? FinnTheme.withAlpha(FinnTheme.accent, 0.18)
                                : (statusMa.containsMouse && (statusBtn.hasMenu || statusBtn.hasImage)
                                   ? FinnTheme.withAlpha(FinnTheme.ink, FinnTheme.dark ? 0.10 : 0.07)
                                   : "transparent")
                     }
 
-                    // Button image: the guest's own file when it has one;
-                    // custom-drawn images have no raster here, so a generic
-                    // glyph marks the item's presence instead of faking it.
                     Image {
                         id: statusPathImage
                         anchors.verticalCenter: parent.verticalCenter
                         x: Math.round((parent.width - (statusBtn.hasTitle ? statusLabel.implicitWidth + statusBtn.iconSlot + Math.round(6 * root.scaleFactor) : statusBtn.iconSlot)) / 2)
                         width: statusBtn.iconSlot
-                        height: statusBtn.iconSlot
-                        visible: statusBtn.hasImage && statusBtn.imagePath.length > 0
-                        source: visible ? "file://" + statusBtn.imagePath : ""
+                        height: statusBtn.iconHeight
+                        visible: statusBtn.hasImage && status === Image.Ready
+                        source: statusBtn.hasImage ? statusBtn.imageSource : ""
                         fillMode: Image.PreserveAspectFit
                         smooth: true
                     }
@@ -234,8 +234,8 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         x: statusPathImage.x
                         width: statusBtn.iconSlot
-                        height: statusBtn.iconSlot
-                        visible: statusBtn.hasImage && statusBtn.imagePath.length === 0
+                        height: statusBtn.iconHeight
+                        visible: statusBtn.hasImage && statusPathImage.status !== Image.Ready
                         name: "grid"
                         size: Math.round(16 * root.scaleFactor)
                         tint: statusBtn.isOpen ? FinnTheme.on : FinnTheme.ink
@@ -243,7 +243,9 @@ Item {
 
                     Text {
                         id: statusLabel
-                        anchors.centerIn: parent
+                        anchors.verticalCenter: parent.verticalCenter
+                        x: Math.round(8 * root.scaleFactor) +
+                           (statusBtn.hasImage ? statusBtn.iconSlot + Math.round(6 * root.scaleFactor) : 0)
                         text: statusBtn.modelData.label || ""
                         color: statusBtn.isOpen ? FinnTheme.on : FinnTheme.ink
                         font.family: FinnTheme.fontFamily
@@ -288,9 +290,7 @@ Item {
     }
 
     // Recursive dropdown column (one level per component instance).
-    // Geometry mirrors FinnContextMenu: the card sizes from the column's
-    // implicit size, delegates fill the column width, and no width binding
-    // feeds back into an implicitWidth it is derived from.
+    // Leave room for keyboard shortcuts even when the label is a long app name.
     Component {
         id: menuColumnComp
 
@@ -298,7 +298,7 @@ Item {
             id: wrapRoot
             property var itemsModel: []
             property int depth: 0
-            width: Math.max(200, col.implicitWidth + 12)
+            width: Math.min(260, root.width - 8)
             height: col.implicitHeight + 12
 
             Rectangle {
@@ -330,7 +330,6 @@ Item {
                         readonly property bool subOpen: hasChildren && root.openSubPath === modelData.id
                         width: col.width
                         height: isSep ? 9 : 28
-                        implicitWidth: isSep ? 100 : (rowContent.implicitWidth + 24)
 
                         Rectangle {
                             visible: rowWrap.isSep
@@ -356,22 +355,17 @@ Item {
                                 return "transparent"
                             }
 
-                            Row {
-                                id: rowContent
+                            Text {
                                 anchors.left: parent.left
                                 anchors.leftMargin: 12
                                 anchors.right: shortcutText.left
                                 anchors.rightMargin: 8
                                 anchors.verticalCenter: parent.verticalCenter
-                                spacing: 8
-
-                                Text {
-                                    text: rowWrap.modelData.label || ""
-                                    color: rowWrap.isEnabled ? FinnTheme.ink : FinnTheme.mute
-                                    font.family: FinnTheme.fontFamily
-                                    font.pixelSize: 13
-                                    elide: Text.ElideRight
-                                }
+                                text: rowWrap.modelData.label || ""
+                                color: rowWrap.isEnabled ? FinnTheme.ink : FinnTheme.mute
+                                font.family: FinnTheme.fontFamily
+                                font.pixelSize: 13
+                                elide: Text.ElideRight
                             }
 
                             Text {
@@ -436,7 +430,7 @@ Item {
         id: dropLoader
         active: root.openTop >= 0 && root.openTop < ShellCorona.macosMenuItems.length
         sourceComponent: menuColumnComp
-        x: Math.max(4, Math.min(root.openX, root.width - 230))
+        x: Math.max(4, Math.min(root.openX, root.width - width - 4))
         y: root.barHeight + 2
         z: 11
         onLoaded: {

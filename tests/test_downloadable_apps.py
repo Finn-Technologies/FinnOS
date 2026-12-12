@@ -16,6 +16,7 @@ shared reader behind .zip macOS app archives and OpenHarmony .hap packages.
 """
 
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -153,6 +154,21 @@ class DownloadableAppsIntegrationTest(unittest.TestCase):
         return subprocess.run([binary, *args], env=env,
                               capture_output=True, text=True, timeout=180)
 
+    def _check_macos_bundles(self, binary, output):
+        # An archive may contain several apps, each with its own CPU and API
+        # requirements. Diagnose the installed executables individually.
+        installed = re.findall(r"^Installed (.+) -> (.+\.app)$", output, re.MULTILINE)
+        self.assertTrue(installed, output)
+        expected = []
+        for name, bundle in installed:
+            self.assertTrue(os.path.isdir(bundle), bundle)
+            diagnosis = self._run(binary, "diagnose", bundle)
+            self.assertIn(diagnosis.returncode, (0, 2), diagnosis.stdout + diagnosis.stderr)
+            expected.append(("passed" if diagnosis.returncode == 0 else "failed", name))
+        reported = re.findall(r"^Launch check (passed|failed): (.+) \(macos:[^)]+\)$",
+                              output, re.MULTILINE)
+        self.assertCountEqual(reported, expected, output)
+
     def test_install_real_packages(self):
         self.assertTrue(self.packages, "no packages found or downloaded")
         for name, path in sorted(self.packages.items()):
@@ -166,13 +182,12 @@ class DownloadableAppsIntegrationTest(unittest.TestCase):
                     name_of_binary = "finn-darwin"
                 if not binary:
                     self.skipTest(name_of_binary + " is not installed")
-                pre = self._run(binary, "diagnose", path)
                 result = self._run(binary, "install", path)
-                self.assertEqual(result.returncode, 0,
-                                 "diagnose rc=%d: %s\n%s\ninstall rc=%d: %s\n%s" % (
-                                     pre.returncode, pre.stdout, pre.stderr,
-                                     result.returncode, result.stdout, result.stderr))
-                self.assertIn("Ready:", result.stdout, result.stdout + result.stderr)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                if name_of_binary == "finn-darwin":
+                    self._check_macos_bundles(binary, result.stdout)
+                else:
+                    self.assertIn("Ready:", result.stdout, result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

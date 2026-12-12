@@ -98,6 +98,40 @@ CSYM(finn_objc_msgSend):
 CSYM(finn_objc_msgSend_fpret):
     testq   %rdi, %rdi
     jz      L_msg_nil_x64
+    xorl    %r10d, %r10d
+    jmp     L_save_x64
+
+.p2align 4
+.globl CSYM(finn_objc_msgSendSuper2)
+CSYM(finn_objc_msgSendSuper2):
+    testq   %rdi, %rdi
+    jz      L_msg_nil_x64
+    cmpq    $0, (%rdi)
+    jz      L_msg_nil_x64
+    movl    $1, %r10d
+    jmp     L_save_x64
+
+// Intel returns large structs in caller-owned storage. The result pointer
+// occupies rdi, shifting the receiver and selector to rsi and rdx. Bit 1
+// selects this layout and bit 0 selects superclass lookup.
+.p2align 4
+.globl CSYM(finn_objc_msgSend_stret)
+CSYM(finn_objc_msgSend_stret):
+    testq   %rsi, %rsi
+    jz      L_msg_nil_x64
+    movl    $2, %r10d
+    jmp     L_save_x64
+
+.p2align 4
+.globl CSYM(finn_objc_msgSendSuper2_stret)
+CSYM(finn_objc_msgSendSuper2_stret):
+    testq   %rsi, %rsi
+    jz      L_msg_nil_x64
+    cmpq    $0, (%rsi)
+    jz      L_msg_nil_x64
+    movl    $3, %r10d
+
+L_save_x64:
     pushq   %rbp
     movq    %rsp, %rbp
     subq    $192, %rsp
@@ -117,7 +151,31 @@ CSYM(finn_objc_msgSend_fpret):
     movdqu  %xmm6, 160(%rsp)
     movdqu  %xmm7, 176(%rsp)
 
+    testl   $2, %r10d
+    jnz     L_lookup_stret_x64
+    testl   $1, %r10d
+    jnz     L_lookup_super_x64
     call    CSYM(finn_objc_lookup_imp)
+    jmp     L_restore_x64
+
+L_lookup_super_x64:
+    movq    (%rdi), %rax
+    movq    %rax, 0(%rsp)
+    call    CSYM(finn_objc_lookup_super_imp)
+    jmp     L_restore_x64
+
+L_lookup_stret_x64:
+    movq    %rsi, %rdi
+    movq    %rdx, %rsi
+    movl    %r10d, %edx
+    andl    $1, %edx
+    jz      L_call_stret_x64
+    movq    (%rdi), %rax
+    movq    %rax, 8(%rsp)
+L_call_stret_x64:
+    call    CSYM(finn_objc_lookup_stret_imp)
+
+L_restore_x64:
     movq    %rax, %r11
 
     movdqu  176(%rsp), %xmm7
@@ -149,57 +207,6 @@ L_msg_nil_x64:
     pxor    %xmm1, %xmm1
     ret
 
-.p2align 4
-.globl CSYM(finn_objc_msgSendSuper2)
-CSYM(finn_objc_msgSendSuper2):
-    testq   %rdi, %rdi
-    jz      L_msg_nil_x64
-    cmpq    $0, (%rdi)
-    jz      L_msg_nil_x64
-    pushq   %rbp
-    movq    %rsp, %rbp
-    subq    $192, %rsp
-    movq    %rdi, 0(%rsp)
-    movq    %rsi, 8(%rsp)
-    movq    %rdx, 16(%rsp)
-    movq    %rcx, 24(%rsp)
-    movq    %r8,  32(%rsp)
-    movq    %r9,  40(%rsp)
-    movq    %rax, 48(%rsp)
-    movdqu  %xmm0, 64(%rsp)
-    movdqu  %xmm1, 80(%rsp)
-    movdqu  %xmm2, 96(%rsp)
-    movdqu  %xmm3, 112(%rsp)
-    movdqu  %xmm4, 128(%rsp)
-    movdqu  %xmm5, 144(%rsp)
-    movdqu  %xmm6, 160(%rsp)
-    movdqu  %xmm7, 176(%rsp)
-
-    call    CSYM(finn_objc_lookup_super_imp)
-    movq    %rax, %r11
-
-    movdqu  176(%rsp), %xmm7
-    movdqu  160(%rsp), %xmm6
-    movdqu  144(%rsp), %xmm5
-    movdqu  128(%rsp), %xmm4
-    movdqu  112(%rsp), %xmm3
-    movdqu  96(%rsp),  %xmm2
-    movdqu  80(%rsp),  %xmm1
-    movdqu  64(%rsp),  %xmm0
-    movq    48(%rsp), %rax
-    movq    40(%rsp), %r9
-    movq    32(%rsp), %r8
-    movq    24(%rsp), %rcx
-    movq    16(%rsp), %rdx
-    movq    8(%rsp),  %rsi
-    movq    0(%rsp),  %rdi
-    addq    $192, %rsp
-    popq    %rbp
-
-    testq   %r11, %r11
-    jz      L_msg_nil_x64
-    movq    (%rdi), %rdi
-    jmp     *%r11
 
 #endif
 

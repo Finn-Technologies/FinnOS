@@ -9,6 +9,7 @@
 #include "shell/oobe_capability_probe.hpp"
 #include "ui/finn/theme.hpp"
 
+#include <QBuffer>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QLocale>
@@ -17,14 +18,17 @@
 #include <QSaveFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QImage>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QQuickWindow>
 #include <QRegion>
 #include <QStandardPaths>
+#include <QUrl>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include <pwd.h>
 #include <sys/stat.h>
@@ -38,6 +42,32 @@
 
 namespace finn::shell {
 namespace {
+
+QString status_image_source(std::string_view value, const QColor& tint) {
+    if (value.empty()) return {};
+    const bool mask = value.starts_with(macos_menu::kStatusMask);
+    if (!mask && !value.starts_with(macos_menu::kStatusBitmap))
+        return QUrl::fromLocalFile(QString::fromUtf8(value.data(), value.size())).toString();
+    value.remove_prefix(mask ? macos_menu::kStatusMask.size() : macos_menu::kStatusBitmap.size());
+    if (value.size() > macos_menu::kStatusEncodedLimit) return {};
+    const auto bytes = QByteArray::fromBase64(QByteArray::fromRawData(value.data(), value.size()),
+                                               QByteArray::AbortOnBase64DecodingErrors);
+    if (!macos_menu::valid_status_pixels({bytes.constData(), std::size_t(bytes.size())}, mask)) return {};
+    const auto* pixels = reinterpret_cast<const uchar*>(bytes.constData());
+    QImage bitmap(pixels[0], pixels[1], QImage::Format_RGBA8888);
+    if (bitmap.isNull()) return {};
+    if (mask) {
+        const auto rgb = tint.rgb() & 0x00ffffff;
+        for (int y = 0; y < bitmap.height(); ++y)
+            for (int x = 0; x < bitmap.width(); ++x)
+                bitmap.setPixel(x, y, rgb | (unsigned(pixels[2 + y * bitmap.width() + x]) << 24));
+    } else {
+        std::memcpy(bitmap.bits(), pixels + 2, std::size_t(bytes.size() - 2));
+    }
+    QBuffer output;
+    if (!output.open(QIODevice::WriteOnly) || !bitmap.save(&output, "PNG")) return {};
+    return QStringLiteral("data:image/png;base64,") + QString::fromLatin1(output.data().toBase64());
+}
 
 QString resolve_catalogue_path() {
     if (QFileInfo::exists(QString::fromLatin1(finn::kCataloguePath))) {
@@ -503,7 +533,13 @@ ShellCorona::ShellCorona(QObject* parent)
     connect(this, &ShellCorona::dockDockedChanged, this, &ShellCorona::updateInputRegion);
     connect(&finn::ui::FinnThemeManager::instance(),
             &finn::ui::FinnThemeManager::themeChanged, this,
-            [this]() { updateInputRegion(); });
+            [this]() {
+                if (macos_status_visible_) {
+                    macos_status_raw_.clear();
+                    pollMacosStatus();
+                }
+                updateInputRegion();
+            });
     connect(notif_model_, &NotificationListModel::countChanged, this,
             &ShellCorona::updateInputRegion);
 }
@@ -727,7 +763,11 @@ void ShellCorona::publishBlurRects() {
     double cur_x = static_cast<double>(dock_x) + std::max(0.0, (apps_pill_w - row_w) * 0.5);
     const double icon_cy = (static_cast<double>(dock_y) + 22.0) * sy;
 
-    QByteArray targets;
+    // Menu dropdowns float over windows. Only their persistent bar needs
+    // space in the desktop work area, in the same units as the dock targets.
+    const int top = (macos_menu_visible_ || macos_status_visible_) && !locked_
+        ? static_cast<int>(std::lround(std::max(22, scaled(30)) * sy)) : 0;
+    QByteArray targets = "#TOP\t" + QByteArray::number(top) + '\n';
     for (const QVariant& iv : items) {
         const QVariantMap im = iv.toMap();
         if (im.value(QStringLiteral("separatorBefore")).toBool()) {
@@ -746,15 +786,15 @@ void ShellCorona::publishBlurRects() {
         cur_x += static_cast<double>(kDockAppTileWidthPx + kDockAppTileSpacingPx);
     }
     if (targets != dock_targets_raw_) {
-        dock_targets_raw_ = targets;
-        const QString t_tmp = dir + QStringLiteral("/dock-targets.tsv.tmp");
-        const QString t_dst = dir + QStringLiteral("/dock-targets.tsv");
+        const QString t_dst = dir + QLatin1Char('/') + QString::fromLatin1(finn::kDockTargetsFile);
+        const QString t_tmp = t_dst + QStringLiteral(".tmp");
         QFile tf(t_tmp);
         if (tf.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
             tf.write(targets);
             tf.close();
             ::chmod(t_tmp.toUtf8().constData(), 0644);
-            ::rename(t_tmp.toUtf8().constData(), t_dst.toUtf8().constData());
+            if (::rename(t_tmp.toUtf8().constData(), t_dst.toUtf8().constData()) == 0)
+                dock_targets_raw_ = targets;
         }
     }
 }
@@ -849,7 +889,7 @@ void ShellCorona::updateInputRegion() {
     // macOS global menu bar strip (and its open dropdown band): without
     // these rects the mask would pass every top-bar click to the app.
     if (macos_menu_visible_ || macos_status_visible_) {
-        const int bar_h = scaled(30);
+        const int bar_h = std::max(22, scaled(30));
         reg |= QRect(0, 0, w, bar_h);
         if (macos_menu_dropdown_open_) {
             reg |= QRect(0, bar_h, w, scaled(340));
@@ -1685,13 +1725,28 @@ void ShellCorona::pollMacosMenu() {
     // (common/macos_menu_bar.hpp). The newest valid file wins; the bar is
     // only visible while a finn-darwin window is the activated window, so
     // another app's menus never linger over a native FinnOS app.
+    // The windows file can report focus moving to the shell before the
+    // Wayland press reaches QML. Allow one polling interval for that press,
+    // then hold the tree only for an open menu on the original window.
+    if (macos_menu_visible_ && !locked_ &&
+        std::any_of(open_windows_.begin(), open_windows_.end(), [this](const auto& w) {
+            return w.id == macos_menu_window_id_ && !w.minimized;
+        }) && std::none_of(open_windows_.begin(), open_windows_.end(),
+                          [](const auto& w) { return w.activated; })) {
+        if (!macos_menu_focus_loss_.isValid()) macos_menu_focus_loss_.start();
+        if (macos_menu_dropdown_open_ || macos_menu_focus_loss_.elapsed() < windows_timer_.interval())
+            return;
+    }
+    macos_menu_focus_loss_.invalidate();
     bool mac_focused = false;
+    macos_menu_window_id_.clear();
     for (const auto& w : open_windows_) {
         if (w.activated && !w.minimized &&
             (w.app_id == QLatin1String("finn-darwin") ||
              w.app_id.startsWith(QLatin1String("macos:")) ||
              w.app_id.contains(QLatin1String("finn-darwin")))) {
             mac_focused = true;
+            macos_menu_window_id_ = w.id;
             break;
         }
     }
@@ -1711,7 +1766,7 @@ void ShellCorona::pollMacosMenu() {
         const QByteArray bytes = f.readAll();
         auto candidate = finn::macos_menu::parse(
             std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())));
-        if (candidate) {
+        if (candidate && finn::macos_menu::publisher_alive(candidate->pid)) {
             parsed = std::move(*candidate);
             raw = bytes;
             break;
@@ -1756,7 +1811,7 @@ void ShellCorona::pollMacosStatus() {
         const QByteArray bytes = f.readAll();
         auto candidate = finn::macos_menu::parse_status(
             std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())));
-        if (candidate) {
+        if (candidate && finn::macos_menu::publisher_alive(candidate->pid)) {
             parsed = std::move(*candidate);
             raw = bytes;
             break;
@@ -1781,8 +1836,10 @@ void ShellCorona::pollMacosStatus() {
                      QStringLiteral("s:%1").arg(static_cast<int>(i)));
             m.insert(QStringLiteral("label"), QString::fromStdString(menu.title));
             m.insert(QStringLiteral("hasImage"), menu.has_image);
-            m.insert(QStringLiteral("imagePath"),
-                     QString::fromStdString(menu.image_path));
+            const auto& tokens = finn::ui::FinnThemeManager::instance().tokens();
+            m.insert(QStringLiteral("imageSource"), status_image_source(menu.image_path, tokens.ink));
+            if (menu.image_path.starts_with(macos_menu::kStatusMask))
+                m.insert(QStringLiteral("selectedSource"), status_image_source(menu.image_path, tokens.on));
             m.insert(QStringLiteral("enabled"), true);
             m.insert(QStringLiteral("separator"), false);
             m.insert(QStringLiteral("shortcut"), QString{});
@@ -1812,7 +1869,7 @@ void ShellCorona::pollMacosPopup() {
         const QByteArray bytes = f.readAll();
         auto candidate = finn::macos_menu::parse_popup(
             std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())));
-        if (candidate) {
+        if (candidate && finn::macos_menu::publisher_alive(candidate->pid)) {
             parsed = std::move(*candidate);
             raw = bytes;
             break;
@@ -1828,6 +1885,22 @@ void ShellCorona::pollMacosPopup() {
     if (raw == macos_popup_raw_ && visible == macos_popup_visible_ &&
         pid == macos_popup_pid_) {
         return;
+    }
+    if (visible && parsed->window_width > 0) {
+        // Wayland does not expose the global window origin to the guest.
+        // Translate once, before the shell grabs focus for the menu.
+        const auto source = std::find_if(open_windows_.begin(), open_windows_.end(),
+            [this](const auto& w) {
+                return w.activated && !w.minimized && w.id == macos_menu_window_id_;
+            });
+        if (source == open_windows_.end() || !shell_window_) return;
+        using finn::macos_menu::popup_output_axis;
+        parsed->x = compositor_to_shell(
+            popup_output_axis(parsed->x, parsed->window_width, source->x, source->width,
+                              compositor_out_w_), compositor_out_w_, shell_window_->width());
+        parsed->y = compositor_to_shell(
+            popup_output_axis(parsed->y, parsed->window_height, source->y, source->height,
+                              compositor_out_h_), compositor_out_h_, shell_window_->height());
     }
     macos_popup_raw_ = raw;
     macos_popup_visible_ = visible;
@@ -1851,6 +1924,7 @@ void ShellCorona::dismissMacosPopup() {
     if (!macos_popup_visible_) return;
     macos_popup_visible_ = false;
     emit macosPopupChanged();
+    yieldOverlayFocus();
 }
 
 void ShellCorona::triggerMacosMenuItem(const QString& path) {
@@ -1887,7 +1961,7 @@ void ShellCorona::triggerMacosMenuItem(const QString& path) {
     } else if (path.startsWith(QLatin1String("m:"))) {
         sub_path = path.mid(2);
     }
-    if (pid <= 0 || sub_path.isEmpty()) return;
+    if (sub_path.isEmpty() || !finn::macos_menu::publisher_alive(pid)) return;
     const QString action_path =
         QString::fromStdString(finn::macos_menu_action_path(pid));
     QDir().mkpath(QFileInfo(action_path).absolutePath());
@@ -1904,23 +1978,32 @@ void ShellCorona::triggerMacosMenuItem(const QString& path) {
     f.close();
     QFile::rename(tmp_path, action_path);
     if (popup) dismissMacosPopup();
+    if (status_button) yieldOverlayFocus();
 }
 
 void ShellCorona::setMacosMenuOpen(bool open) {
     if (macos_menu_dropdown_open_ == open) return;
     macos_menu_dropdown_open_ = open;
     updateInputRegion();
+    if (!open) yieldOverlayFocus();
 }
 
-void ShellCorona::sendWindowCommand(const QString& verb, const QString& windowId) {
-    if (windowId.isEmpty()) return;
+void ShellCorona::yieldOverlayFocus() {
+    // A menu click can start and finish between two window-list polls.
+    // Only the compositor knows which window still has keyboard focus.
+    if (locked_ || !active_panel_.isEmpty() || macos_popup_visible_ || macos_menu_dropdown_open_) return;
+    sendWindowCommand(QStringLiteral("yield-focus"), QString::number(QCoreApplication::applicationPid()));
+}
+
+void ShellCorona::sendWindowCommand(const QString& verb, const QString& argument) {
+    if (argument.isEmpty()) return;
     const QString cmd_path =
         QString::fromLatin1(finn::kCompositorStateDir) + QStringLiteral("/window-cmd");
-    QFile f(cmd_path);
-    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
-        f.write((verb + QLatin1Char(' ') + windowId + QLatin1Char('\n')).toUtf8());
-        f.close();
-    }
+    // A directory watcher can read and remove a newly created empty file.
+    QSaveFile f(cmd_path);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Text)) return;
+    const auto line = (verb + QLatin1Char(' ') + argument + QLatin1Char('\n')).toUtf8();
+    if (f.write(line) == line.size()) f.commit();
 }
 
 QVariantList ShellCorona::dockItems() const {
@@ -2152,10 +2235,10 @@ void ShellCorona::handleDockAppClick(const QString& appId, const QString& window
 void ShellCorona::togglePanel(const QString& panelName) {
     const QString cleaned = panelName.trimmed().toLower();
     if (active_panel_ == cleaned) {
-        active_panel_.clear();
-    } else {
-        active_panel_ = cleaned;
+        closePanels();
+        return;
     }
+    active_panel_ = cleaned;
     emit panelChanged();
 }
 
@@ -2166,8 +2249,10 @@ void ShellCorona::openPanel(const QString& panelName) {
 
 void ShellCorona::closePanels() {
     if (active_panel_.isEmpty()) return;
+    const bool hadSearch = active_panel_ == QLatin1String("search");
     active_panel_.clear();
     emit panelChanged();
+    if (hadSearch) yieldOverlayFocus();
 }
 
 void ShellCorona::setHoverBlurRect(double x, double y, double w, double h, double radius) {

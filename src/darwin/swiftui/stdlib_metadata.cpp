@@ -11,6 +11,8 @@
 // layout, so this module defines and emits that layout itself.
 
 #include "stdlib_metadata.hpp"
+#include "darwin/swift_runtime.hpp"
+#include "darwin/swift_values.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -361,7 +363,6 @@ static const UnimplementedRow kUnimplemented[] = {
     {"_$sSo9NSRunLoopC10FoundationE16SchedulerOptionsVMa", "nominal type metadata accessor not backed by a real metadata object"},
     {"_$sSo9NSRunLoopC7Combine9Scheduler10FoundationMc", "generic or framework conformance needs a full witness-table pattern"},
     {"_$sSqMa", "nominal type metadata accessor not backed by a real metadata object"},
-    {"_$ss11AnyHashableVN", "metadata object not backed by a real implementation"},
     {"_$ss11AnyHashableVSHsWP", "concrete witness semantics require unimplemented framework behaviour"},
     {"_$ss11_StringGutsVN", "metadata object not backed by a real implementation"},
     {"_$ss26DefaultStringInterpolationVN", "metadata object not backed by a real implementation"},
@@ -425,10 +426,8 @@ Registration& registration() {
 // ---------------------------------------------------------------------------
 
 using HashU64Fn = std::intptr_t (*)(std::intptr_t, std::uint64_t);
-using HashCombineFn = std::intptr_t (*)(void*, std::uintptr_t);
 
 HashU64Fn g_hash_u64 = nullptr;
-HashCombineFn g_hash_combine = nullptr;
 
 template <typename Fn>
 void load_function(const SymbolTable& table, const char* symbol, Fn& out) {
@@ -465,10 +464,7 @@ std::intptr_t witness_hash_value(const void* self, const void*, const void*) {
 
 template <std::size_t N>
 void witness_hash_into(void* self, void* hasher, const void*, const void*) {
-    if (g_hash_combine != nullptr && hasher != nullptr) {
-        (void)g_hash_combine(hasher,
-                             static_cast<std::uintptr_t>(load_uint<N>(self)));
-    }
+    if (hasher) hasher_combine_u64(static_cast<SwiftHasher*>(hasher), load_uint<N>(self));
 }
 
 template <std::size_t N>
@@ -543,6 +539,8 @@ std::intptr_t test_hash_combine(void*, std::uintptr_t) {
 // Reference-count stubs used only by the self-test to exercise the VWT wiring.
 void* test_retain(void* p) { return p; }
 void test_release(void*) {}
+SwiftHeapObject* test_native_retain(SwiftHeapObject* p) { return p; }
+void test_native_release(SwiftHeapObject*) {}
 std::uintptr_t test_bridge_retain(std::uintptr_t bits) { return bits; }
 void test_bridge_release(std::uintptr_t) {}
 
@@ -721,16 +719,16 @@ using ReleaseFn = void (*)(void*);
 using BridgeRetainFn = std::uintptr_t (*)(std::uintptr_t);
 using BridgeReleaseFn = void (*)(std::uintptr_t);
 
-RetainFn g_retain = nullptr;
-ReleaseFn g_release = nullptr;
+SwiftHeapObject* (*g_retain)(SwiftHeapObject*) = nullptr;
+void (*g_release)(SwiftHeapObject*) = nullptr;
 RetainFn g_unknown_retain = nullptr;
 ReleaseFn g_unknown_release = nullptr;
 BridgeRetainFn g_bridge_retain = nullptr;
 BridgeReleaseFn g_bridge_release = nullptr;
 
 struct NativeRefPolicy {
-    static void* retain(void* p) { return g_retain != nullptr ? g_retain(p) : p; }
-    static void release(void* p) { if (g_release != nullptr) g_release(p); }
+    static void* retain(void* p) { return g_retain ? g_retain(static_cast<SwiftHeapObject*>(p)) : p; }
+    static void release(void* p) { if (g_release) g_release(static_cast<SwiftHeapObject*>(p)); }
 };
 
 struct UnknownRefPolicy {
@@ -817,12 +815,7 @@ TargetValueWitnessTable* make_ref_vwt(Registration& reg) {
 }
 
 // ---------------------------------------------------------------------------
-// String representation and SipHash-2-4 byte streaming.  The String layout is
-// the one documented in foundation_overlay.cpp; SipHash constants and seed are
-// the same, but a local byte-streaming implementation is needed because the
-// registered Hasher shims only accept whole UInt64 chunks.
-// ---------------------------------------------------------------------------
-
+// Keep equality and hashing identical to the direct String entry points.
 struct SwiftStringBits {
     std::uint64_t word0;
     std::uint64_t word1;
@@ -832,107 +825,32 @@ bool read_swift_string(const void* self, std::string& out) {
     if (self == nullptr) return false;
     SwiftStringBits bits;
     std::memcpy(&bits, self, sizeof(bits));
-    const auto tag1 = static_cast<std::uint8_t>(bits.word1 >> 56);
-    if (((tag1 >> 4) == 0xEu || (tag1 >> 4) == 0xAu)) {  // small/inline form
-        const std::size_t n = tag1 & 0x1fu;
-        out.assign(n, '\0');
-        std::memcpy(&out[0], &bits.word0, std::min<std::size_t>(8, n));
-        if (n > 8) std::memcpy(&out[8], &bits.word1, n - 8);
-        return true;
-    }
-    const auto tag0 = static_cast<std::uint8_t>(bits.word0 >> 56);
-    if (tag0 == 0xd0u || tag0 == 0x90u) {  // native / ASCII heap form
-        const std::size_t n = static_cast<std::size_t>(bits.word0 & 0xffffffffu);
-        const char* ptr = reinterpret_cast<const char*>(bits.word1);
-        if (ptr == nullptr || n > (1u << 24)) return false;
-        out.assign(ptr, n);
-        return true;
-    }
-    return false;  // unknown representation: never invent content
-}
-
-constexpr std::uint64_t kSipC0 = 0x736f6d6570736575ull;
-constexpr std::uint64_t kSipC1 = 0x646f72616e646f6dull;
-constexpr std::uint64_t kSipC2 = 0x6c7967656e657261ull;
-constexpr std::uint64_t kSipC3 = 0x7465646279746573ull;
-constexpr std::uint64_t kExecSeed0 = 0x9e3779b97f4a7c15ull;
-constexpr std::uint64_t kExecSeed1 = 0xbf58476d1ce4e5b9ull;
-
-std::uint64_t rotl64(std::uint64_t x, unsigned b) {
-    return (x << b) | (x >> (64 - b));
-}
-
-void sip_round(std::uint64_t* v) {
-    v[0] += v[1]; v[1] = rotl64(v[1], 13); v[1] ^= v[0]; v[0] = rotl64(v[0], 32);
-    v[2] += v[3]; v[3] = rotl64(v[3], 16); v[3] ^= v[2];
-    v[0] += v[3]; v[3] = rotl64(v[3], 21); v[3] ^= v[0];
-    v[2] += v[1]; v[1] = rotl64(v[1], 17); v[1] ^= v[2]; v[2] = rotl64(v[2], 32);
-}
-
-void sip_compress(std::uint64_t* v, std::uint64_t m) {
-    v[3] ^= m;
-    sip_round(v);
-    v[0] ^= m;
-}
-
-std::intptr_t sip_hash_bytes(const std::string& bytes, std::uint64_t seed) {
-    std::uint64_t v[4] = {
-        kSipC0 ^ (kExecSeed0 ^ seed),
-        kSipC1 ^ kExecSeed1,
-        kSipC2 ^ (kExecSeed0 ^ seed),
-        kSipC3 ^ kExecSeed1,
-    };
-    std::size_t pos = 0;
-    for (; pos + 8 <= bytes.size(); pos += 8) {
-        std::uint64_t m = 0;
-        std::memcpy(&m, bytes.data() + pos, 8);
-        sip_compress(v, m);
-    }
-    const std::size_t tail = bytes.size() - pos;
-    std::uint64_t last = static_cast<std::uint64_t>(tail) << 56;
-    for (std::size_t i = 0; i < tail; ++i) {
-        last |= static_cast<std::uint64_t>(static_cast<unsigned char>(bytes[pos + i]))
-                << (i * 8);
-    }
-    sip_compress(v, last);
-    v[2] ^= 0xff;
-    for (int i = 0; i < 3; ++i) sip_round(v);
-    return static_cast<std::intptr_t>(v[0] ^ v[1] ^ v[2] ^ v[3]);
+    return swift_string_bytes(bits.word0, bits.word1, &out);
 }
 
 bool string_equal(const void* a, const void* b, const void*, const void*) {
     std::string x, y;
     if (!read_swift_string(a, x) || !read_swift_string(b, y)) return false;
-    return x == y;
+    return swift_nfc(x) == swift_nfc(y);
 }
 
 std::intptr_t string_hash_value(const void* self, const void*, const void*) {
     std::string s;
     if (!read_swift_string(self, s)) return 0;
-    return sip_hash_bytes(s, 0);
+    return swift_hash_string(s, 0);
 }
 
 std::intptr_t string_raw_hash(const void* self, std::intptr_t seed,
                               const void*, const void*) {
     std::string s;
     if (!read_swift_string(self, s)) return 0;
-    return sip_hash_bytes(s, static_cast<std::uint64_t>(seed));
+    return swift_hash_string(s, static_cast<std::uint64_t>(seed));
 }
 
-// The registered Hasher shim only accepts whole UInt64 words, so the final
-// short chunk is zero-padded.  This stays deterministic and equality-consistent;
-// it is not byte-for-byte Swift's own String hash(into:) stream.
 void string_hash_into(void* self, void* hasher, const void*, const void*) {
-    std::string s;
-    if (!read_swift_string(self, s) || hasher == nullptr || g_hash_combine == nullptr) {
-        return;
-    }
-    for (std::size_t pos = 0; pos < s.size(); pos += 8) {
-        std::uint64_t chunk = 0;
-        const std::size_t n = std::min<std::size_t>(8, s.size() - pos);
-        std::memcpy(&chunk, s.data() + pos, n);
-        (void)g_hash_combine(hasher, static_cast<std::uintptr_t>(chunk));
-    }
+    std::string text;
+    if (hasher && read_swift_string(self, text))
+        hasher_combine_string(static_cast<SwiftHasher*>(hasher), text);
 }
 
 // Function values are two words: an entry point and a reference-counted
@@ -1073,7 +991,6 @@ void register_swift_stdlib_metadata(SymbolTable* table) {
     // Never inherit function pointers left over from a self-test or an earlier
     // registration: no shim in the table means no capability is claimed.
     g_hash_u64 = nullptr;
-    g_hash_combine = nullptr;
     g_retain = nullptr;
     g_release = nullptr;
     g_unknown_retain = nullptr;
@@ -1081,7 +998,6 @@ void register_swift_stdlib_metadata(SymbolTable* table) {
     g_bridge_retain = nullptr;
     g_bridge_release = nullptr;
     load_function(*table, "_$ss6HasherV5_hash4seed_S2i_s6UInt64VtFZ", g_hash_u64);
-    load_function(*table, "_$ss6HasherV8_combineyySuF", g_hash_combine);
 
     Registration& reg = registration();
     {
@@ -1117,7 +1033,7 @@ void register_swift_stdlib_metadata(SymbolTable* table) {
     // overlay; if those were not registered, we leave the WP symbols absent.
     const void* eq_mp = reg.symbols["_$sSQMp"];
     const void* hash_mp = reg.symbols["_$sSHMp"];
-    if (g_hash_u64 != nullptr && g_hash_combine != nullptr &&
+    if (g_hash_u64 != nullptr && table->count("_$ss6HasherV8_combineyySuF") &&
         eq_mp != nullptr && hash_mp != nullptr) {
         TargetWitnessTable* bool_eq = make_witness_table(
             eq_mp, "$sSb", witness_slots_bool_eq(), 1, nullptr, reg);
@@ -1262,8 +1178,8 @@ bool swift_stdlib_metadata_self_test() {
     // registration path still exercises the real foundation-overlay lookup.
     table["_$ss6HasherV5_hash4seed_S2i_s6UInt64VtFZ"] = fn_ptr(&test_hash_u64);
     table["_$ss6HasherV8_combineyySuF"] = fn_ptr(&test_hash_combine);
-    table["_swift_retain"] = fn_ptr(&test_retain);
-    table["_swift_release"] = fn_ptr(&test_release);
+    table["_swift_retain"] = fn_ptr(&test_native_retain);
+    table["_swift_release"] = fn_ptr(&test_native_release);
     table["_swift_unknownObjectRetain"] = fn_ptr(&test_retain);
     table["_swift_unknownObjectRelease"] = fn_ptr(&test_release);
     table["_swift_bridgeObjectRetain"] = fn_ptr(&test_bridge_retain);

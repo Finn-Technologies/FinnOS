@@ -91,6 +91,7 @@ inline constexpr std::uint8_t kBindOpcodeSetDylibOrdinalImm = 0x10u;
 inline constexpr std::uint8_t kBindOpcodeSetDylibOrdinalUleb = 0x20u;
 inline constexpr std::uint8_t kBindOpcodeSetDylibSpecialImm = 0x30u;
 inline constexpr std::uint8_t kBindOpcodeSetSymbolTrailingFlagsImm = 0x40u;
+inline constexpr std::uint8_t kBindSymbolFlagsWeakImport = 0x1u;
 inline constexpr std::uint8_t kBindOpcodeSetTypeImm = 0x50u;
 inline constexpr std::uint8_t kBindOpcodeSetAddendSleb = 0x60u;
 inline constexpr std::uint8_t kBindOpcodeSetSegmentAndOffsetUleb = 0x70u;

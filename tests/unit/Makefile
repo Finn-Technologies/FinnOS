@@ -17,6 +17,7 @@ REGISTRY_SRCS = ../../src/session/app_registry.cpp \
                 ../../src/compat/msi_installer.cpp \
                 ../../src/compat/windows_registry.cpp \
                 ../../src/system/sys_files.cpp
+include $(dir $(lastword $(MAKEFILE_LIST)))../../src/darwin/icu.mk
 DARWIN_SRCS   = ../../src/darwin/plist.cpp \
                 ../../src/darwin/framework_coverage.cpp \
                 ../../src/darwin/icns.cpp \
@@ -26,7 +27,14 @@ DARWIN_SRCS   = ../../src/darwin/plist.cpp \
                 ../../src/darwin/foundation.cpp \
                 ../../src/darwin/coregraphics.cpp \
                 ../../src/darwin/swift_runtime.cpp \
+                ../../src/darwin/swift_values.cpp \
                 ../../src/darwin/compat_symbols.cpp \
+                ../../src/darwin/main_nib.cpp \
+                ../../src/darwin/asset_catalog.cpp \
+                ../../src/darwin/lzfse.cpp \
+                ../../src/darwin/appkit_layout.cpp \
+                ../../src/darwin/appkit_grid.cpp \
+                ../../src/darwin/appkit_toolbar.cpp \
                 ../../src/darwin/appkit_bridge.cpp \
                 ../../src/darwin/carbon_compat.cpp \
                 ../../src/darwin/macho_loader.cpp \
@@ -38,6 +46,7 @@ DARWIN_SRCS   = ../../src/darwin/plist.cpp \
                 ../../src/darwin/swiftui/foundation_overlay.cpp \
                 ../../src/darwin/swiftui/render_graph.cpp \
                 ../../src/darwin/swiftui/stdlib_metadata.cpp \
+                ../../src/darwin/swiftui/hashable.cpp \
                 ../../src/darwin/late_frameworks.cpp \
                 ../../src/darwin/workspace_shims.cpp \
                 ../../src/compat/desktop_entry.cpp
@@ -99,6 +108,7 @@ test_macos_menu_bar: test_macos_menu_bar.cpp ../../src/common/macos_menu_bar.hpp
 	$(CXX) $(CXXFLAGS) $(SAN) -I../../src -o $@ test_macos_menu_bar.cpp
 
 test_compositor: test_compositor.cpp ../../src/common/pointer_tuning.hpp ../../src/comp/core/backdrop_crop.hpp ../../src/comp/core/finger_scroll.hpp \
+		../../src/comp/core/surface_geometry.hpp \
 		../../src/comp/core/snap_layout.hpp \
 		../../src/comp/core/workspace_model.cpp \
 		../../src/comp/core/workspace_model.hpp \
@@ -181,9 +191,15 @@ test_windows_modules: test_windows_modules.cpp $(WINDOWS_SRCS) \
 test_darwin_msgsend.o: ../../src/darwin/objc_msgsend.S
 	$(CC) -c -o $@ $<
 
-test_darwin: test_darwin.cpp $(DARWIN_SRCS) test_darwin_msgsend.o
-	$(CXX) $(CXXFLAGS) $(SAN) -I../../src -o $@ test_darwin.cpp \
-		$(DARWIN_SRCS) test_darwin_msgsend.o -lz -lpthread -ldl
+test_darwin: test_darwin.cpp ../../src/darwin/asset_catalog.hpp ../../src/darwin/lzfse.hpp \
+             ../../src/darwin/abi_geometry.hpp ../../src/darwin/compat_symbols.hpp ../../src/darwin/swift_runtime.hpp \
+             ../../src/darwin/swift_values.hpp ../../src/darwin/swiftui/abi_metadata.hpp \
+             ../../src/darwin/appkit_layout.hpp ../../src/darwin/appkit_grid.hpp \
+             ../../src/darwin/appkit_path.hpp ../../src/darwin/appkit_toolbar.hpp \
+             ../../src/darwin/appkit_bridge.hpp ../../src/darwin/carbon_compat.hpp \
+             $(DARWIN_SRCS) test_darwin_msgsend.o
+	$(CXX) $(CXXFLAGS) $(SAN) -I../../src $(DARWIN_ICU_FLAGS) -o $@ test_darwin.cpp \
+		$(DARWIN_SRCS) test_darwin_msgsend.o -lz -lpthread -ldl $(DARWIN_ICU_LIBS)
 
 test_ohos: test_ohos.cpp $(OHOS_SRCS)
 	$(MAKE) -C ../../src/ohos
@@ -258,6 +274,7 @@ endif
 	./test_app_suggest
 	./test_shell_dock
 	./test_catalog_watch
+	./test_macos_menu_bar
 	python3 test_tokens.py
 
 clean:

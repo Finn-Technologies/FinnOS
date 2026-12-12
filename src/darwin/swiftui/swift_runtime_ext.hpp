@@ -10,10 +10,16 @@
 #include "contract.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 
 namespace finn::darwin::swiftui {
+
+struct ForeignMetadataResponse {
+    const void* type;
+    std::uintptr_t state;
+};
 
 // Parse a Swift mangled type name into its "Module.Type" canonical form.
 // Supports the length-prefixed identifier grammar and the common one-letter

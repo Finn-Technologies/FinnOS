@@ -1,5 +1,6 @@
 #include "darwin/coregraphics.hpp"
 
+#include "darwin/abi_geometry.hpp"
 #include "darwin/foundation.hpp"
 #include "darwin/objc_runtime.hpp"
 
@@ -30,21 +31,9 @@ void* to_ptr(Fn fn) {
     return out;
 }
 
-// Darwin 64-bit CoreGraphics geometry ABI (CGFloat = double)
-struct CGPoint {
-    double x;
-    double y;
-};
-
-struct CGSize {
-    double width;
-    double height;
-};
-
-struct CGRect {
-    CGPoint origin;
-    CGSize size;
-};
+using CGPoint = drawing::Point;
+using CGSize = drawing::Size;
+using CGRect = drawing::Rect;
 
 // Exported global geometry & color space constants
 CGPoint g_cg_point_zero{0.0, 0.0};

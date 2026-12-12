@@ -88,13 +88,14 @@ CI (`make lint`) fails if any known app id appears under `src/comp`.
 
 `finn-comp` is a Qt 6 `QWaylandQuickCompositor` implementing `xdg-shell`,
 `xdg-decoration`, `text-input-v3`, `wp_viewporter`, and `wp_fractional_scale_v1`
-(served by finn-comp itself; Qt 6.12 has no fractional-scale support). Native
+(served by `finn-comp` directly). Qt Wayland clients such as the AppKit
+bridge can use that preferred scale when allocating their buffers. Native
 Qt 6 `FinnSDK` apps use custom client-side chrome (`FinnApplicationWindow` or
 `FinnWindow`, with `AdaptiveFormFactor` across `Desktop`/`Tablet`/`Mobile`/`TV`);
-unmodified toolkits keep their own titlebars and buttons — finn-comp draws
-chrome only for clients that explicitly request server-side decoration (and
-for Win32 clients, whose legacy captions it crops). Chromium-family and GDK
-clients take their native button layout from
+clients keep their own title bars and buttons unless they negotiate
+server-side decoration through `xdg-decoration`. This includes Wine and apps
+that paint their own Windows frames. Client buffers stay intact at every
+display scale. Chromium-family and GDK clients take their native button layout from
 `org.gnome.desktop.wm/preferences/button-layout`, which `finn-session` writes
 via dconf so their own [minimize][maximize][close] buttons actually appear.
 Window multitasking is compositor-owned for every client kind:

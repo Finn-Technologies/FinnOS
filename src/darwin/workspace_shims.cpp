@@ -25,14 +25,6 @@ namespace finn::darwin {
 namespace {
 
 template <typename Fn>
-void* to_ptr(Fn fn) {
-    void* out = nullptr;
-    static_assert(sizeof(out) == sizeof(fn));
-    std::memcpy(&out, &fn, sizeof(out));
-    return out;
-}
-
-template <typename Fn>
 ObjcImp to_imp(Fn fn) {
     ObjcImp out = nullptr;
     static_assert(sizeof(out) == sizeof(fn));
@@ -42,60 +34,16 @@ ObjcImp to_imp(Fn fn) {
 
 // --- Block classes ---------------------------------------------------------
 //
-// A block literal has an `isa` just like any other Objective-C object. The
-// stock runtime binds the NSConcreteBlock symbols to bare `int` sentinels, so
-// `objc_msgSend(block, @selector(copy))` makes the dispatch table read through
-// an `int*`. Real classes fix that and let ARC's block retains work normally.
-
+// A guest can message a block directly or pass it to ARC.
 ObjcClass* g_block_stack_class = nullptr;
 ObjcClass* g_block_global_class = nullptr;
 ObjcClass* g_block_malloc_class = nullptr;
 
-// The compiler emits a block literal's isa as the *address* of the
-// NSConcrete*Block symbol, so the symbol must resolve to the Class itself.
-
-// Mirrors libclosure's _Block_copy: a global/malloc block is returned with a
-// retain, a stack block is copied to the heap. The heap copy keeps a *real*
-// Class as its isa so later messages are dispatched safely.
-void* ws_block_copy_raw(const void* block) {
-    if (!block) return nullptr;
-    auto* blk = reinterpret_cast<const DarwinBlockLayout*>(block);
-    if (blk->isa == g_block_global_class || blk->isa == g_block_malloc_class) {
-        return const_cast<void*>(block);
-    }
-    std::size_t size = sizeof(DarwinBlockLayout);
-    if (blk->descriptor) {
-        const auto* desc = reinterpret_cast<const std::uintptr_t*>(blk->descriptor);
-        if (desc[1] >= sizeof(DarwinBlockLayout) && desc[1] < 65536) {
-            size = static_cast<std::size_t>(desc[1]);
-        }
-    }
-    void* copy = std::malloc(size);
-    if (!copy) return nullptr;
-    std::memcpy(copy, blk, size);
-    reinterpret_cast<DarwinBlockLayout*>(copy)->isa = g_block_malloc_class;
-    // Run the descriptor copy helper (retain captures, move __block
-    // storage to the heap) — memcpy alone leaves copied blocks pointing
-    // at dead stack captures.
-    if (blk->flags & 0x20000000u) {  // BLOCK_HAS_COPY_DISPOSE
-        const auto* desc = reinterpret_cast<void* const*>(blk->descriptor);
-        if (desc && desc[2]) {
-            using CopyFn = void (*)(void*, const void*);
-            reinterpret_cast<CopyFn>(desc[2])(copy, blk);
-        }
-    }
-    return copy;
-}
-
-ObjcId block_copy_imp(ObjcId self, ObjcSel) {
-    return reinterpret_cast<ObjcId>(ws_block_copy_raw(self));
-}
-ObjcId block_copyWithZone_imp(ObjcId self, ObjcSel, void*) {
-    return reinterpret_cast<ObjcId>(ws_block_copy_raw(self));
-}
-ObjcId block_retain_imp(ObjcId self, ObjcSel) { return self; }
-void block_release_imp(ObjcId, ObjcSel) {}
-ObjcId block_autorelease_imp(ObjcId self, ObjcSel) { return self; }
+ObjcId block_copy_imp(ObjcId self, ObjcSel) { return finn_block_copy(self); }
+ObjcId block_copyWithZone_imp(ObjcId self, ObjcSel, void*) { return finn_block_copy(self); }
+ObjcId block_retain_imp(ObjcId self, ObjcSel) { return finn_objc_retain(self); }
+void block_release_imp(ObjcId self, ObjcSel) { finn_objc_release(self); }
+ObjcId block_autorelease_imp(ObjcId self, ObjcSel) { return finn_objc_autorelease(self); }
 ObjcId block_description_imp(ObjcId, ObjcSel) {
     return nsstring_from_utf8("<NSBlock>");
 }
@@ -379,52 +327,6 @@ std::string local_time_string(const char* fmt) {
     return n ? std::string(buf, n) : std::string{};
 }
 
-// The stock NSDateFormatter formats in UTC. A menu-bar clock must show the
-// user's local time, so translate the documented Foundation token subset and
-// render with localtime_r. Unknown tokens are left literal rather than faked.
-std::string date_format_to_strftime(std::string_view fmt) {
-    struct Token { const char* from; const char* to; };
-    static const Token kTokens[] = {
-        {"yyyy", "%Y"}, {"yy", "%y"}, {"MMMM", "%B"}, {"MMM", "%b"},
-        {"MM", "%m"}, {"dd", "%d"}, {"HH", "%H"}, {"hh", "%I"},
-        {"mm", "%M"}, {"ss", "%S"}, {"EEEE", "%A"}, {"EEE", "%a"},
-        {"a", "%p"}, {"M", "%m"}, {"d", "%d"}, {"H", "%H"},
-        {"h", "%I"}, {"m", "%M"}, {"s", "%S"},
-    };
-    std::string out;
-    for (std::size_t i = 0; i < fmt.size();) {
-        bool matched = false;
-        for (const Token& t : kTokens) {
-            const std::size_t n = std::strlen(t.from);
-            if (fmt.compare(i, n, t.from) == 0) {
-                out += t.to;
-                i += n;
-                matched = true;
-                break;
-            }
-        }
-        if (!matched) {
-            if (fmt[i] == '%') out += '%';  // strftime escape
-            out += fmt[i++];
-        }
-    }
-    return out;
-}
-
-ObjcId dateformatter_stringFromDate(ObjcId self, ObjcSel, ObjcId date) {
-    ObjcId fmt_obj = objc_send_name<ObjcId>(self, "dateFormat");
-    const std::string pattern = date_format_to_strftime(nsstring_to_utf8(fmt_obj));
-    double seconds = std::time(nullptr);
-    if (date) seconds = objc_send_name<double>(date, "timeIntervalSince1970");
-    std::time_t ticks = static_cast<std::time_t>(seconds);
-    struct tm local{};
-    if (!::localtime_r(&ticks, &local)) return nullptr;
-    char buf[256] = {};
-    const std::size_t n = std::strftime(buf, sizeof(buf), pattern.c_str(), &local);
-    return nsstring_from_utf8(std::string(buf, n));
-}
-
-
 // --- NSWorkspace -----------------------------------------------------------
 
 ObjcId workspace_shared(ObjcId, ObjcSel) {
@@ -448,30 +350,6 @@ ObjcId workspace_urlForApplicationToOpenURL(ObjcId, ObjcSel, ObjcId url) {
     const std::string spec = nsstring_to_utf8(url);
     if (spec.empty()) return nullptr;
     return nullptr;
-}
-
-// NSUserDefaults +registerDefaults: is missing from Foundation. Defaults are
-// only installed for keys the user has not already set; this is real state,
-// not a fabricated preference value.
-void userdefaults_registerDefaults(ObjcId self, ObjcSel, ObjcId defaults) {
-    if (!self || !defaults) return;
-    ObjcId keys = objc_send_name<ObjcId>(defaults, "allKeys");
-    if (!keys) return;
-    const std::size_t count = objc_send_name<std::size_t>(keys, "count");
-    for (std::size_t i = 0; i < count; ++i) {
-        ObjcId key = objc_send_name<ObjcId>(keys, "objectAtIndex:", i);
-        if (!key) continue;
-        if (objc_send_name<ObjcId>(self, "objectForKey:", key)) continue;
-        ObjcId value = objc_send_name<ObjcId>(defaults, "objectForKey:", key);
-        if (value) objc_send_name<void>(self, "setObject:forKey:", value, key);
-    }
-}
-
-void register_userdefaults_shim() {
-    ObjcClass* cls = finn_objc_getClass("NSUserDefaults");
-    if (!cls) return;
-    finn_class_addMethod(cls, finn_sel_registerName("registerDefaults:"),
-                         to_imp(&userdefaults_registerDefaults));
 }
 
 void register_workspace_class() {
@@ -523,25 +401,16 @@ bool darwin_status_item_button_image(void* item, std::string* path_out) {
     auto* ivar = reinterpret_cast<StatusItemIvar*>(item);
     if (!ivar->button) return false;
     ObjcId image = objc_send_name<ObjcId>(ivar->button, "image");
-    if (!image) return false;
-    if (path_out) darwin_image_file_path(image, path_out);
-    return true;
+    return darwin_status_image_source(image, path_out);
 }
 
 void register_workspace_shims(std::unordered_map<std::string, void*>* symbols) {
     register_block_classes();
     register_status_item_classes();
     register_workspace_class();
-    register_userdefaults_shim();
-    // Do not override NSDateFormatter's existing stringFromDate: here: the
-    // stock implementation is UTC and is used by Foundation callers. The
-    // menu-bar strip below paints real local time directly via the Qt clock.
-
     if (!symbols) return;
 
-    // The three block class symbols must be real classes. This is the fix for
-    // the crash in finn_objc_lookup_imp when Objective-C code sends -copy to a
-    // stack block (ARC does this for every block capture).
+    // Class imports and block literal isa fields must agree.
     if (g_block_stack_class) {
         bind_symbol(symbols,"__NSConcreteStackBlock", g_block_stack_class);
         bind_symbol(symbols,"_OBJC_CLASS_$_NSConcreteStackBlock", g_block_stack_class);
@@ -554,7 +423,6 @@ void register_workspace_shims(std::unordered_map<std::string, void*>* symbols) {
         bind_symbol(symbols,"__NSConcreteMallocBlock", g_block_malloc_class);
         bind_symbol(symbols,"_OBJC_CLASS_$_NSConcreteMallocBlock", g_block_malloc_class);
     }
-    bind_symbol(symbols,"__Block_copy", to_ptr(&ws_block_copy_raw));
 
     // Status-bar class symbols point at the real classes we just populated.
     if (ObjcClass* bar = finn_objc_getClass("NSStatusBar")) {
@@ -579,14 +447,16 @@ bool workspace_shims_self_test() {
     // dispatch -copy without touching an int sentinel.
     alignas(DarwinBlockLayout) unsigned char storage[sizeof(DarwinBlockLayout) + 16] = {};
     auto* stack_block = reinterpret_cast<DarwinBlockLayout*>(storage);
+    std::uintptr_t descriptor[] = {0, sizeof(storage)};
+    stack_block->descriptor = descriptor;
     stack_block->isa = g_block_stack_class;
     ObjcId copied = block_copy_imp(reinterpret_cast<ObjcId>(stack_block), nullptr);
     ok = ok && copied != nullptr &&
          reinterpret_cast<DarwinBlockLayout*>(copied)->isa == g_block_malloc_class;
     ObjcId again = block_copy_imp(copied, nullptr);
     ok = ok && again == copied;
-    // The test block is deliberately left allocated: a malloc'd copy is a
-    // valid heap block and freeing it here would confuse GCC's -Wfree-nonheap.
+    finn_objc_release(again);
+    finn_objc_release(copied);
 
     const std::string now = local_time_string("%Y-%m-%d %H:%M");
     ok = ok && now.size() == 16 && now[4] == '-' && now[7] == '-' && now[10] == ' ';
@@ -600,7 +470,7 @@ bool workspace_shims_self_test() {
         ObjcClass* date_cls = finn_objc_getClass("NSDate");
         ObjcId date = date_cls ? objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(date_cls), "date")
                                : nullptr;
-        ObjcId text = dateformatter_stringFromDate(formatter, nullptr, date);
+        ObjcId text = objc_send_name<ObjcId>(formatter, "stringFromDate:", date);
         const std::string rendered = nsstring_to_utf8(text);
         ok = ok && rendered.size() == 10 && rendered[4] == '-' && rendered[7] == '-';
         finn_objc_release(formatter);

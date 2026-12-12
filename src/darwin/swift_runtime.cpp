@@ -1,6 +1,8 @@
 #include "darwin/swift_runtime.hpp"
+#include "darwin/swift_values.hpp"
 
 #include "darwin/objc_runtime.hpp"
+#include "darwin/compat_symbols.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -9,9 +11,10 @@
 #include <mutex>
 #include <thread>
 #include <unistd.h>
-#include <unordered_set>
+#include <unordered_map>
 
 namespace finn::darwin {
+
 namespace {
 
 template <typename Fn>
@@ -22,22 +25,32 @@ void* to_ptr(Fn fn) {
     return out;
 }
 
-// Matches Swift 5.x 64-bit HeapObject header layout (16 bytes).
-struct SwiftHeapObject {
-    void* metadata;
-    std::atomic<std::uint64_t> ref_counts;
-};
-static_assert(sizeof(SwiftHeapObject) == 16);
-
 struct SwiftAccessBuffer {
     void* pointer;
     std::uintptr_t flags;
     void* pc;
 };
 
+// Generic box metadata is shared by boxes of the same type. The first
+// three words are consumed directly by compiled projection helpers.
+struct SwiftBoxMetadata {
+    std::uintptr_t kind = 0x500;
+    std::size_t offset = sizeof(SwiftHeapObject);
+    const void* type;
+    const SwiftValueWitnesses* witnesses;
+};
+
+struct Allocation {
+    std::size_t size;
+    const SwiftBoxMetadata* box = nullptr;
+    const SwiftValueWitnesses* elements = nullptr;
+    const void* element_type = nullptr;
+};
+
 struct SwiftRuntimeState {
     std::mutex mu;
-    std::unordered_set<void*> live_objects;
+    std::unordered_map<void*, Allocation> live_objects;
+    std::unordered_map<const void*, SwiftBoxMetadata> box_types;
 };
 
 SwiftRuntimeState& swift_rt() {
@@ -87,23 +100,38 @@ SwiftHeapObject* shim_swift_allocObject(void* metadata, std::size_t required_siz
 
     auto& st = swift_rt();
     std::lock_guard<std::mutex> lk(st.mu);
-    st.live_objects.insert(obj);
+    st.live_objects.emplace(obj, Allocation{sz});
     return obj;
 }
 
-void shim_swift_deallocObject(SwiftHeapObject* obj, std::size_t, std::size_t) {
+void deallocate(SwiftHeapObject* obj, bool destroy_payload) {
     if (!obj) return;
-    bool owned = false;
+    Allocation allocation{};
     {
         auto& st = swift_rt();
         std::lock_guard<std::mutex> lk(st.mu);
-        owned = (st.live_objects.erase(obj) > 0);
+        auto it = st.live_objects.find(obj);
+        if (it == st.live_objects.end()) return;
+        allocation = it->second;
+        st.live_objects.erase(it);
     }
-    if (owned) {
-        obj->metadata = nullptr;
-        obj->ref_counts.store(0, std::memory_order_relaxed);
-        std::free(obj);
+    compat_weak_zero(reinterpret_cast<ObjcId>(obj));
+    // A payload can release another Swift object, so run the witness
+    // outside the allocation lock. deallocBox receives uninitialized storage.
+    if (const auto* box = allocation.box; box && destroy_payload)
+        box->witnesses->destroy(reinterpret_cast<char*>(obj) + box->offset, box->type);
+    if (const auto* ops = allocation.elements; ops && destroy_payload) {
+        auto* array = reinterpret_cast<SwiftArrayStorage*>(obj);
+        const auto capacity = (allocation.size - sizeof(*array)) / ops->stride;
+        // A move or a partially initialized conversion can reduce the count.
+        for (std::size_t i = 0; i < std::min(array->count, capacity); ++i)
+            ops->destroy(array->elements() + i * ops->stride, allocation.element_type);
     }
+    std::free(obj);
+}
+
+void shim_swift_deallocObject(SwiftHeapObject* obj, std::size_t, std::size_t) {
+    deallocate(obj, false);
 }
 
 void shim_swift_deallocClassInstance(SwiftHeapObject* obj, std::size_t size,
@@ -134,12 +162,12 @@ void shim_swift_release_n(SwiftHeapObject* obj, std::uint32_t n) {
         // swift_setDeallocating marked the object: the next release frees
         // it regardless of the remaining count (real runtime semantics).
         if (cur & (std::uint64_t{1} << 63)) {
-            shim_swift_deallocObject(obj, 0, 0);
+            deallocate(obj, true);
             return;
         }
         const std::uint64_t prev = obj->ref_counts.fetch_sub(n, std::memory_order_acq_rel);
         if (prev <= n) {
-            shim_swift_deallocObject(obj, 0, 0);
+            deallocate(obj, true);
         }
     } else {
         for (std::uint32_t i = 0; i < n; ++i) {
@@ -203,18 +231,10 @@ std::uintptr_t shim_swift_bridgeObjectRetain_n(std::uintptr_t bits, std::uint32_
     return bits;
 }
 
-std::uintptr_t shim_swift_bridgeObjectRetain(std::uintptr_t bits) {
-    return shim_swift_bridgeObjectRetain_n(bits, 1);
-}
-
 void shim_swift_bridgeObjectRelease_n(std::uintptr_t bits, std::uint32_t n) {
     if (bits == 0 || n == 0 || (bits & kSwiftBridgeImmortalBit) != 0) return;
     void* ptr = reinterpret_cast<void*>(bits & kSwiftBridgePtrMask);
     if (ptr) shim_swift_unknownObjectRelease_n(ptr, n);
-}
-
-void shim_swift_bridgeObjectRelease(std::uintptr_t bits) {
-    shim_swift_bridgeObjectRelease_n(bits, 1);
 }
 
 bool shim_swift_isUniquelyReferenced_nonNull_bridgeObject(std::uintptr_t bits) {
@@ -286,8 +306,9 @@ void* shim_swift_getInitializedObjCClass(void* c) {
 // parent as a relative pointer at descriptor+4.
 
 bool swift_meta_kind_valid(const void* meta) {
-    if (!meta) return false;
-    const std::uintptr_t kind = *reinterpret_cast<const std::uintptr_t*>(meta);
+    if (!finn_guest_range_is_mapped(meta, 2 * sizeof(void*))) return false;
+    std::uintptr_t kind;
+    std::memcpy(&kind, meta, sizeof(kind));
     return kind == 0x200 || kind == 0x201 || kind == 0x202 || kind == 0x203 ||
            kind == 0x204 || kind == 0x205;
 }
@@ -295,29 +316,86 @@ bool swift_meta_kind_valid(const void* meta) {
 const void* swift_meta_parent(const void* meta) {
     if (!swift_meta_kind_valid(meta)) return nullptr;
     const void* desc = reinterpret_cast<const void* const*>(meta)[1];
-    if (!desc) return nullptr;
-    const std::int32_t rel = reinterpret_cast<const std::int32_t*>(desc)[1];
+    if (!finn_guest_range_is_mapped(desc, 8)) return nullptr;
+    std::int32_t rel;
+    std::memcpy(&rel, static_cast<const char*>(desc) + 4, sizeof(rel));
     if (rel == 0) return nullptr;
-    return reinterpret_cast<const std::int8_t*>(desc) + 4 + rel;
+    return reinterpret_cast<const void*>(reinterpret_cast<std::uintptr_t>(desc) + 4 + rel);
 }
 
 bool swift_meta_is_a(const void* meta, const void* target) {
-    for (const void* cur = meta; cur;) {
+    const void* cur = meta;
+    for (unsigned depth = 0; cur && depth < 128; ++depth) {
         if (cur == target) return true;
         cur = swift_meta_parent(cur);
     }
     return false;
 }
 
-// swift_allocBox(value): call sites pass exactly one pointer argument and
-// use the result as a heap object. Box payload here is that one pointer.
-SwiftHeapObject* shim_swift_allocBox(void* value) {
-    auto* obj = shim_swift_allocObject(nullptr, sizeof(SwiftHeapObject) + 8,
-                                       alignof(void*));
-    if (obj) {
-        reinterpret_cast<void**>(obj)[2] = value;
+const SwiftBoxMetadata* box_type(SwiftHeapObject* box) {
+    auto& st = swift_rt();
+    std::lock_guard<std::mutex> lk(st.mu);
+    const auto it = st.live_objects.find(box);
+    return it == st.live_objects.end() ? nullptr : it->second.box;
+}
+
+SwiftBoxPair shim_swift_allocBox(const void* type) {
+    const auto* value = swift_value_witnesses(type);
+    if (!value) {
+        std::fprintf(stderr, "finn-darwin: unsupported Swift box payload\n");
+        return {};
     }
-    return obj;
+    auto& st = swift_rt();
+    SwiftBoxMetadata* metadata;
+    {
+        std::lock_guard<std::mutex> lk(st.mu);
+        metadata = &st.box_types.try_emplace(type, SwiftBoxMetadata{
+            .type = type, .witnesses = value}).first->second;
+    }
+    auto* obj = shim_swift_allocObject(metadata, metadata->offset + value->size,
+                                        value->flags & 0xffu);
+    if (!obj) return {};
+    std::lock_guard<std::mutex> lk(st.mu);
+    st.live_objects.at(obj).box = metadata;
+    return {obj, reinterpret_cast<char*>(obj) + metadata->offset};
+}
+
+void* shim_swift_projectBox(SwiftHeapObject* box) {
+    const auto* metadata = box_type(box);
+    return metadata ? reinterpret_cast<char*>(box) + metadata->offset : nullptr;
+}
+
+void array_init_copy(void* dest, const void* source, std::size_t count, const void* type) {
+    if (!count) return;
+    const auto* ops = swift_value_witnesses(type);
+    if (!ops || count > SIZE_MAX / ops->stride) {
+        std::fprintf(stderr, "finn-darwin: unsupported Swift array copy\n");
+        std::abort();
+    }
+    auto* dst = static_cast<char*>(dest);
+    const auto* src = static_cast<const char*>(source);
+    for (std::size_t i = 0; i < count; ++i)
+        ops->initialize_copy(dst + i * ops->stride, src + i * ops->stride, type);
+}
+
+void shim_swift_deallocBox(SwiftHeapObject* box) {
+    if (box_type(box)) deallocate(box, false);
+}
+
+SwiftBoxPair shim_swift_makeBoxUnique(SwiftHeapObject** buffer, const void* type,
+                                      std::size_t align_mask) {
+    if (!buffer || !*buffer || align_mask >= alignof(SwiftHeapObject)) return {};
+    auto* box = *buffer;
+    const auto* metadata = box_type(box);
+    if (!metadata || metadata->type != type) return {};
+    auto* payload = reinterpret_cast<char*>(box) + metadata->offset;
+    if (box->ref_counts.load(std::memory_order_acquire) == 1) return {box, payload};
+    const auto copy = shim_swift_allocBox(type);
+    if (!copy.object) return {};
+    metadata->witnesses->initialize_copy(copy.buffer, payload, type);
+    *buffer = copy.object;
+    shim_swift_release(box);
+    return copy;
 }
 
 void* shim_swift_allocateGenericMetadata(void* template_meta) {
@@ -343,52 +421,8 @@ void* shim_swift_getGenericMetadata(void* template_meta, ...) {
     return shim_swift_allocateGenericMetadata(template_meta);
 }
 
-void* shim_swift_dynamicCast(void* obj, void* target, const void* type = nullptr,
-                             std::int64_t /*flags*/ = 0) {
+void* shim_swift_dynamicCastClass(void* obj, void* target) {
     if (!obj || !target) return nullptr;
-    // Existential-container cast (modern 4-arg form): src is a container
-    // whose metadata word at +24 is a valid Swift metadata pointer, dst
-    // (the "target" register) is the result buffer, and the result is a
-    // bool in w0.  Detected by the metadata word so legacy 2-arg heap
-    //object casts (target in the same register) keep working.
-    if (finn_guest_range_is_mapped(obj, 40)) {
-        const void* container_meta = reinterpret_cast<const void* const*>(obj)[3];
-        if (container_meta && finn_guest_range_is_mapped(container_meta, 8) &&
-            swift_meta_kind_valid(container_meta)) {
-            auto* object = reinterpret_cast<ObjcId*>(obj)[0];
-            bool ok = false;
-            ObjcClass* want = nullptr;
-            if (type && finn_guest_range_is_mapped(type, 8)) {
-                want = const_cast<ObjcClass*>(reinterpret_cast<const ObjcClass*>(type));
-                // type may point 8 bytes into a metadata object; the
-                // ObjC-class check below validates via the owned/mach
-                // registries through isa-chain comparison only when the
-                // pointer is a known class (checked by pointer identity
-                // against the chain, which is safe for arbitrary bits).
-            }
-            if (!object) {
-                ok = false;
-            } else if (!want) {
-                ok = true;  // cast to Any (or unknown target form): object exists
-            } else {
-                for (ObjcClass* cur = reinterpret_cast<ObjcObject*>(object)->isa; cur;
-                     cur = cur->superclass) {
-                    if (cur == want) {
-                        ok = true;
-                        break;
-                    }
-                }
-            }
-            if (ok) {
-                if (target != obj) {
-                    std::memcpy(target, obj, 40);
-                    reinterpret_cast<ObjcId*>(target)[0] = object;
-                }
-                return reinterpret_cast<void*>(std::uintptr_t{1});
-            }
-            return nullptr;
-        }
-    }
     if (is_live_swift_object(obj)) {
         const void* meta = reinterpret_cast<SwiftHeapObject*>(obj)->metadata;
         return swift_meta_is_a(meta, target) ? obj : nullptr;
@@ -403,7 +437,7 @@ void* shim_swift_dynamicCast(void* obj, void* target, const void* type = nullptr
 }
 
 void* shim_swift_dynamicCastUnconditional(void* obj, void* target) {
-    void* result = shim_swift_dynamicCast(obj, target);
+    void* result = shim_swift_dynamicCastClass(obj, target);
     if (obj && !result) {
         std::fprintf(stderr, "finn-darwin: unconditional dynamic cast failed (trapping, as libswift does)\n");
         std::abort();
@@ -567,50 +601,106 @@ bool shim_swift_isEscapingClosureAtFileLocation(void*, const char*, std::uint32_
     return false;
 }
 
-// Weak slots are SwiftWeakRef { ObjcObject *heapref } in this runtime's
-// use; assignment stores without retaining, take releases the old value.
-void shim_swift_weakCopyInit(void* slot, void* object) {
-    if (slot) *reinterpret_cast<void**>(slot) = object;
-}
-void shim_swift_weakTakeInit(void* slot, void* object) {
-    if (slot) *reinterpret_cast<void**>(slot) = object;
-}
-void shim_swift_weakCopyAssign(void* slot, void* object) {
-    if (slot) *reinterpret_cast<void**>(slot) = object;
-}
-void shim_swift_weakTakeAssign(void* slot, void* object) {
-    if (!slot) return;
-    auto** slotp = reinterpret_cast<void**>(slot);
-    void* old = *slotp;
-    *slotp = object;
-    if (old && old != object) shim_swift_unknownObjectRelease(old);
-}
-
-SwiftHeapObject* shim_swift_makeBoxUnique(SwiftHeapObject* box) {
-    if (!box) return nullptr;
-    if (!is_live_swift_object(box)) return box;
-    if (box->ref_counts.load(std::memory_order_acquire) == 1) return box;
-    std::size_t payload = 8;
-    const void* meta = box->metadata;
-    if (swift_meta_kind_valid(meta)) {
-        const void* vwt = reinterpret_cast<void* const*>(meta)[-1];
-        if (vwt) {
-            const std::uintptr_t size =
-                reinterpret_cast<const std::uintptr_t*>(vwt)[6];  // size slot
-            if (size >= 8 && size <= 4096) payload = static_cast<std::size_t>(size);
+// Swift and Objective-C share one weak-slot registry. Removing the native
+// allocation before clearing slots prevents resurrection during teardown.
+ObjcId try_retain_unknown(ObjcId value) {
+    auto& st = swift_rt();
+    {
+        std::lock_guard<std::mutex> guard(st.mu);
+        if (st.live_objects.count(value)) {
+            auto* object = reinterpret_cast<SwiftHeapObject*>(value);
+            auto count = object->ref_counts.load(std::memory_order_relaxed);
+            while (count && count < INT64_MAX) {
+                if (object->ref_counts.compare_exchange_weak(count, count + 1,
+                                                            std::memory_order_relaxed))
+                    return value;
+            }
+            return nullptr;
         }
     }
-    auto* copy = shim_swift_allocObject(box->metadata,
-                                        sizeof(SwiftHeapObject) + payload,
-                                        alignof(void*));
-    if (!copy) return box;
-    std::memcpy(reinterpret_cast<std::uint8_t*>(copy) + sizeof(SwiftHeapObject),
-                reinterpret_cast<std::uint8_t*>(box) + sizeof(SwiftHeapObject), payload);
-    shim_swift_release(box);
-    return copy;
+    return finn_objc_try_retain(value);
+}
+
+template<bool Init, bool Take>
+ObjcId* weak_transfer(ObjcId* dest, ObjcId* source) {
+    return compat_weak_transfer(dest, source, Init, Take);
+}
+
+ObjcId* weak_init(ObjcId* ref, ObjcId value) {
+    if (ref) *ref = nullptr;
+    compat_weak_store(ref, value);
+    return ref;
+}
+
+ObjcId* weak_assign(ObjcId* ref, ObjcId value) {
+    compat_weak_store(ref, value);
+    return ref;
+}
+
+void weak_destroy(ObjcId* ref) {
+    compat_weak_store(ref, nullptr);
+}
+
+template<bool Take>
+ObjcId weak_load(ObjcId* ref) {
+    return compat_weak_load(ref, &try_retain_unknown, Take);
 }
 
 }  // namespace
+
+void* swift_copy_box_buffer(void* dest, const void* source, const void* type) {
+    SwiftHeapObject* obj;
+    std::memcpy(&obj, source, sizeof(obj));
+    const auto* metadata = box_type(obj);
+    if (!metadata || metadata->type != type) return nullptr;
+    shim_swift_retain(obj);
+    std::memcpy(dest, &obj, sizeof(obj));
+    return reinterpret_cast<char*>(obj) + metadata->offset;
+}
+
+std::uintptr_t swift_bridge_retain(std::uintptr_t bits) {
+    return shim_swift_bridgeObjectRetain_n(bits, 1);
+}
+
+void swift_bridge_release(std::uintptr_t bits) {
+    shim_swift_bridgeObjectRelease_n(bits, 1);
+}
+
+SwiftArrayStorage* swift_empty_array() {
+    static SwiftArrayStorage empty{};
+    return &empty;
+}
+
+bool swift_track_array(SwiftArrayStorage* storage, const void* element_type) {
+    const auto* ops = swift_value_witnesses(element_type);
+    if (!ops || !storage) return false;
+    auto& st = swift_rt();
+    std::lock_guard<std::mutex> guard(st.mu);
+    auto it = st.live_objects.find(storage);
+    if (it == st.live_objects.end()) return false;
+    auto& allocation = it->second;
+    if (allocation.box || allocation.size < sizeof(*storage) ||
+        storage->count > (allocation.size - sizeof(*storage)) / ops->stride ||
+        (allocation.element_type && allocation.element_type != element_type))
+        return false;
+    allocation.elements = ops;
+    allocation.element_type = element_type;
+    return true;
+}
+
+SwiftArrayStorage* swift_allocate_array(std::size_t capacity, const void* element_type) {
+    const auto* ops = swift_value_witnesses(element_type);
+    if (!ops || capacity > (SIZE_MAX - sizeof(SwiftArrayStorage)) / ops->stride) return nullptr;
+    auto* array = reinterpret_cast<SwiftArrayStorage*>(shim_swift_allocObject(
+        nullptr, sizeof(SwiftArrayStorage) + capacity * ops->stride, 7));
+    if (!array) return nullptr;
+    array->capacity_and_flags = (capacity << 1) | 1;
+    if (!swift_track_array(array, element_type)) {
+        deallocate(&array->heap, false);
+        return nullptr;
+    }
+    return array;
+}
 
 std::size_t swift_live_object_count() {
     auto& st = swift_rt();
@@ -619,6 +709,7 @@ std::size_t swift_live_object_count() {
 }
 
 void register_swift_runtime_symbols(std::unordered_map<std::string, void*>* table) {
+    (*table)["_swift_arrayInitWithCopy"] = to_ptr(&array_init_copy);
     (*table)["_swift_allocObject"] = to_ptr(&shim_swift_allocObject);
     (*table)["_swift_deallocObject"] = to_ptr(&shim_swift_deallocObject);
     (*table)["_swift_deallocClassInstance"] = to_ptr(&shim_swift_deallocClassInstance);
@@ -627,8 +718,8 @@ void register_swift_runtime_symbols(std::unordered_map<std::string, void*>* tabl
     (*table)["_swift_retain_n"] = to_ptr(&shim_swift_retain_n);
     (*table)["_swift_release_n"] = to_ptr(&shim_swift_release_n);
     (*table)["_swift_retainCount"] = to_ptr(&shim_swift_retainCount);
-    (*table)["_swift_bridgeObjectRetain"] = to_ptr(&shim_swift_bridgeObjectRetain);
-    (*table)["_swift_bridgeObjectRelease"] = to_ptr(&shim_swift_bridgeObjectRelease);
+    (*table)["_swift_bridgeObjectRetain"] = to_ptr(&swift_bridge_retain);
+    (*table)["_swift_bridgeObjectRelease"] = to_ptr(&swift_bridge_release);
     (*table)["_swift_bridgeObjectRetain_n"] = to_ptr(&shim_swift_bridgeObjectRetain_n);
     (*table)["_swift_bridgeObjectRelease_n"] = to_ptr(&shim_swift_bridgeObjectRelease_n);
     (*table)["_swift_unknownObjectRetain"] = to_ptr(&shim_swift_unknownObjectRetain);
@@ -649,19 +740,22 @@ void register_swift_runtime_symbols(std::unordered_map<std::string, void*>* tabl
     (*table)["__swift_stdlib_reportUnimplementedInitializer"] =
         to_ptr(&shim_swift_report_unimplemented_initializer);
     (*table)["_swift_allocBox"] = to_ptr(&shim_swift_allocBox);
+    (*table)["_swift_projectBox"] = to_ptr(&shim_swift_projectBox);
+    (*table)["_swift_deallocBox"] = to_ptr(&shim_swift_deallocBox);
     (*table)["_swift_allocateGenericClassMetadata"] =
         to_ptr(&shim_swift_allocateGenericMetadata);
     (*table)["_swift_allocateGenericValueMetadata"] =
         to_ptr(&shim_swift_allocateGenericMetadata);
     (*table)["_swift_getGenericMetadata"] = to_ptr(&shim_swift_getGenericMetadata);
-    (*table)["_swift_dynamicCast"] = to_ptr(&shim_swift_dynamicCast);
-    (*table)["_swift_dynamicCastClass"] = to_ptr(&shim_swift_dynamicCast);
+    (*table)["_swift_dynamicCast"] = to_ptr(&swift_dynamic_cast);
+    (*table)["_$sypN"] = swift_any_symbol();
+    (*table)["_swift_dynamicCastClass"] = to_ptr(&shim_swift_dynamicCastClass);
     (*table)["_swift_dynamicCastClassUnconditional"] =
         to_ptr(&shim_swift_dynamicCastUnconditional);
     (*table)["_swift_dynamicCastUnknownClassUnconditional"] =
         to_ptr(&shim_swift_dynamicCastUnconditional);
-    (*table)["_swift_dynamicCastUnknownClass"] = to_ptr(&shim_swift_dynamicCast);
-    (*table)["_swift_dynamicCastObjCClass"] = to_ptr(&shim_swift_dynamicCast);
+    (*table)["_swift_dynamicCastUnknownClass"] = to_ptr(&shim_swift_dynamicCastClass);
+    (*table)["_swift_dynamicCastObjCClass"] = to_ptr(&shim_swift_dynamicCastClass);
     (*table)["_swift_dynamicCastMetatype"] = to_ptr(&shim_swift_dynamicCastMetatype);
     (*table)["_swift_dynamicCastObjCProtocolConditional"] =
         to_ptr(&shim_swift_dynamicCastObjCProtocolConditional);
@@ -698,11 +792,18 @@ void register_swift_runtime_symbols(std::unordered_map<std::string, void*>* tabl
     (*table)["_swift_getErrorValue"] = to_ptr(&shim_swift_getErrorValue);
     (*table)["_swift_isEscapingClosureAtFileLocation"] =
         to_ptr(&shim_swift_isEscapingClosureAtFileLocation);
-    (*table)["_swift_weakCopyInit"] = to_ptr(&shim_swift_weakCopyInit);
-    (*table)["_swift_weakTakeInit"] = to_ptr(&shim_swift_weakTakeInit);
-    (*table)["_swift_weakCopyAssign"] = to_ptr(&shim_swift_weakCopyAssign);
-    (*table)["_swift_weakTakeAssign"] = to_ptr(&shim_swift_weakTakeAssign);
     (*table)["_swift_makeBoxUnique"] = to_ptr(&shim_swift_makeBoxUnique);
+    for (const std::string prefix : {"_swift_weak", "_swift_unknownObjectWeak"}) {
+        (*table)[prefix + "Init"] = to_ptr(&weak_init);
+        (*table)[prefix + "Assign"] = to_ptr(&weak_assign);
+        (*table)[prefix + "LoadStrong"] = to_ptr(&weak_load<false>);
+        (*table)[prefix + "TakeStrong"] = to_ptr(&weak_load<true>);
+        (*table)[prefix + "Destroy"] = to_ptr(&weak_destroy);
+        (*table)[prefix + "CopyInit"] = to_ptr(&weak_transfer<true, false>);
+        (*table)[prefix + "TakeInit"] = to_ptr(&weak_transfer<true, true>);
+        (*table)[prefix + "CopyAssign"] = to_ptr(&weak_transfer<false, false>);
+        (*table)[prefix + "TakeAssign"] = to_ptr(&weak_transfer<false, true>);
+    }
 }
 
 }  // namespace finn::darwin

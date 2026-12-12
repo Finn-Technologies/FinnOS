@@ -69,13 +69,6 @@ struct WindowNode {
     bool maximized = false;
     bool fullscreen = false;
     bool server_decorated = false;
-    // True once the client negotiated client-side decorations via
-    // xdg-decoration (decorationModeChanged to ClientSideDecoration).
-    // FinnUI apps never negotiate, so this distinguishes third-party CSD
-    // windows (whose frames often draw only a close button) for the
-    // floating controls pill in the scene.
-    bool csd_negotiated = false;
-    int top_crop_px = 0;
     bool focused = false;
     bool xwayland = false;
     bool initial_size_committed = false;
@@ -98,6 +91,14 @@ struct WindowNode {
     finn::ui::SpringAnimator spring_h{finn::ui::springs::kSmooth, 500.0};
     finn::ui::SpringAnimator spring_opacity{finn::ui::springs::kSnappy, 1.0};
     finn::ui::SpringAnimator spring_scale{finn::ui::springs::kSmooth, 1.0};
+
+    static int titlebar_height(double scale) noexcept {
+        return static_cast<int>(std::lround(36.0 * scale));
+    }
+
+    int content_inset(double scale) const noexcept {
+        return server_decorated && !fullscreen ? titlebar_height(scale) : 0;
+    }
 
     SceneLayer scene_layer() const noexcept {
         return fullscreen ? SceneLayer::Fullscreen : SceneLayer::Toplevels;
@@ -130,6 +131,7 @@ public:
 
     // Layer exclusive zones update primary output usable work area
     void set_exclusive_margins(int top, int bottom, int left, int right);
+    std::vector<std::uint64_t> set_shell_top(int pixels);
 
     // Virtual desktops (KWin-style)
     int desktop_count() const { return desktop_count_; }
@@ -148,6 +150,7 @@ public:
 
     std::uint64_t focused_window_id() const { return focused_id_; }
     void focus_window(std::uint64_t id);
+    void restore_focus(std::uint64_t dismissed_overlay = 0);
     void cycle_focus(bool forward = true);
 
     // Raise-on-interaction: the id of the topmost visible window whose
@@ -158,7 +161,7 @@ public:
     bool raise_window_at(int x, int y);
 
     void move_window(std::uint64_t id, int x, int y, bool animate = false);
-    void resize_window(std::uint64_t id, int w, int h, bool animate = false);
+    bool commit_surface_size(std::uint64_t id, int width, int height);
     void resize_window_rect(std::uint64_t id, int x, int y, int w, int h,
                             bool animate = false);
     void set_window_min_size(std::uint64_t id, int min_w, int min_h);
@@ -206,6 +209,7 @@ private:
     void recompute_form_factor();
     void apply_form_factor_policy_to_window(WindowNode& win, bool is_new);
     void retarget_window_springs(WindowNode& win, bool animate);
+    void keep_title_visible(RectI& rect) const;
     void compute_overview_layout();
     RectI cascade_geometry(int w, int h) const;
 
@@ -224,6 +228,7 @@ private:
     int cascade_step_ = 0;
     double ui_scale_ = 1.0;
     int excl_top_ = 0;
+    int shell_top_ = 0;
     int excl_bottom_ = 52;  // Desktop docked taskbar height (44px row + 2*4px inset)
     int excl_left_ = 0;
     int excl_right_ = 0;

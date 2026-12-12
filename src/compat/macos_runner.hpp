@@ -89,6 +89,7 @@ struct MacosCommandPlan {
     std::vector<std::string> argv;
     std::string note;
     std::string error;
+    bool qt_uses_wayland_scale = false;
 };
 
 std::string macho_arch_name(MachoArch arch);

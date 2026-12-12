@@ -11,6 +11,7 @@
 #include "comp/core/pointer_morph.hpp"
 #include "comp/core/scene_stack.hpp"
 #include "comp/core/screen_zoom.hpp"
+#include "comp/core/surface_geometry.hpp"
 #include "comp/core/workspace_model.hpp"
 
 #include <algorithm>
@@ -27,6 +28,127 @@ namespace {
             return false;                                                  \
         }                                                                  \
     } while (false)
+
+bool test_viewport_geometry() {
+    using finn::comp::SurfaceAxis;
+    using finn::comp::surface_coordinate;
+    // Padded SHM allocation with a fractional viewport, then the same
+    // allocation reused for a narrower window without a buffer resize.
+    SurfaceAxis width{896, 855, 570, 1};
+    const SurfaceAxis height{768, 641, 427, 1};
+    CHECK(width.extent() == 855 && height.extent() == 641);
+    CHECK(width.configure_scale(true) == 1.5);
+    CHECK(std::lround(height.extent() / height.configure_scale(true)) == 427);
+    width.source = 800;
+    width.destination = 400;
+    CHECK(width.extent() == 800 && width.configure_scale(true) == 2);
+    const SurfaceAxis doubled{960, 960, 480, 1};
+    CHECK(doubled.configure_scale(false) == 1);
+    CHECK(doubled.configure_scale(false, 1.5) == 1);
+    CHECK(doubled.configure_scale(false, 2) == 2);
+    CHECK((SurfaceAxis{1440, 1440, 480, 1}.configure_scale(false, 3) == 3));
+    CHECK((SurfaceAxis{800, 400, 400, 2}.extent() == 800));
+    CHECK((SurfaceAxis{800, 320.5, 300, 2}.extent() == 641));
+    CHECK((SurfaceAxis{800, 400, 500, 1}.extent() == 500));
+    CHECK((SurfaceAxis{800, 0, 0, 1}.configure_scale(false) == 1));
+    CHECK(surface_coordinate(825, 855, 0, 570) == 550);
+    CHECK(surface_coordinate(120, 240, 8, 160) == 88);
+    CHECK(surface_coordinate(12, 0, 8, 0) == 12);
+    // Positioners use logical coordinates relative to the parent's
+    // visible geometry. Only the renderer applies the parent's scale.
+    using finn::comp::place_popup_axis;
+    auto list = place_popup_axis(469, 1.5, 0, 1440, 146, 181, 146, 10, true, true, true);
+    CHECK(list.position == 146 && list.size == 181);
+    CHECK(469 + list.position * 1.5 == 688);
+    auto flipped = place_popup_axis(1000, 1.5, 0, 1440, 200, 200, 200, 10, true, true, false);
+    CHECK(flipped.position == 10 && flipped.size == 200);
+    auto slid = place_popup_axis(1000, 1.5, 0, 1440, 200, 200, 200, 10, false, true, false);
+    CHECK(slid.position == 93 && slid.size == 200);
+    auto wide = place_popup_axis(1200, 2, 1080, 800, -90, 900, 0, 1, false, true, true);
+    CHECK(wide.position == -60 && wide.size == 400);
+    auto free = place_popup_axis(10, 1, 0, 600, -20, 12, 0, 1, false, false, false);
+    CHECK(free.position == -20 && free.size == 12);
+    finn::comp::WorkspaceModel ws;
+    const auto id = ws.add_window("Dialog", 800, 500);
+    CHECK(ws.commit_surface_size(id, 214, 176));
+    const auto* dialog = ws.find_window(id);
+    CHECK(dialog->target_geometry.width == 214 && dialog->target_geometry.height == 176);
+    ws.set_maximized(id, true);
+    ws.commit_surface_size(id, 600, 500);
+    ws.restore_for_drag(id, 30, 50);
+    CHECK(dialog->target_geometry.width == 214 && dialog->target_geometry.height == 176);
+    ws.resize_window_rect(id, 30, 50, 180, 120);
+    CHECK(dialog->target_geometry.width == dialog->min_width);
+    CHECK(ws.commit_surface_size(id, 1020, 810));
+    CHECK(dialog->target_geometry.y == 0 && dialog->target_geometry.height == 780);
+    CHECK(!ws.commit_surface_size(id, 1020, 810));
+    const auto second = ws.add_window("Scaled", 800, 500, true, false);
+    CHECK(ws.commit_surface_size(second, 680, 400));
+    CHECK(ws.commit_surface_size(second, 1020, 600));
+    const auto* scaled = ws.find_window(second);
+    CHECK(scaled->target_geometry.x == 130 && scaled->target_geometry.y == 72);
+    CHECK(scaled->target_geometry.height == 636);
+    ws.snap_window(second, finn::comp::SnapEdge::Left);
+    CHECK(!ws.commit_surface_size(second, 992, 744));
+    return true;
+}
+
+bool test_shell_top_reservation() {
+    using namespace finn::comp;
+    WorkspaceModel ws;
+    const auto full = ws.primary_output().geometry;
+    const auto area = ws.primary_output().usable_area;
+    const auto large = ws.add_window("Large", 800, 500);
+    ws.commit_surface_size(large, area.width, area.height);
+    const auto normal = ws.add_window("Ordinary", 380, 300);
+    const auto original = ws.find_window(normal)->target_geometry;
+    const auto side = ws.add_window("Snapped", 600, 500);
+    ws.snap_window(side, SnapEdge::Left);
+    const auto zoom = ws.add_window("Maximized", 800, 500);
+    ws.set_maximized(zoom, true);
+    const auto presentation = ws.add_window("Fullscreen", 600, 500);
+    ws.set_fullscreen(presentation, true);
+    CHECK(ws.set_shell_top(45).size() == 3);
+    const RectI below{0, 45, area.width, area.height - 45};
+    CHECK(ws.primary_output().usable_area == below);
+    CHECK(ws.find_window(large)->target_geometry == below);
+    CHECK(ws.find_window(zoom)->target_geometry == below);
+    CHECK(ws.find_window(side)->target_geometry.y == below.y);
+    CHECK(ws.find_window(normal)->target_geometry == original);
+    CHECK(ws.find_window(presentation)->target_geometry == full);
+    CHECK(ws.set_shell_top(45).empty());
+    CHECK(ws.set_shell_top(0).size() == 3);
+    CHECK(ws.primary_output().usable_area == area);
+    CHECK(ws.find_window(large)->target_geometry == area);
+    ws.set_maximized(large, true);
+    ws.set_shell_top(30);
+    ws.set_maximized(large, false);
+    CHECK(ws.find_window(large)->target_geometry.y == 30);
+    ws.move_window(normal, 100, -5);
+    CHECK(ws.find_window(normal)->target_geometry.y == 30);
+    ws.set_shell_top(1000000);
+    CHECK(ws.primary_output().usable_area.height >= area.height - full.height / 4);
+    ws.set_shell_top(-1);
+    CHECK(ws.primary_output().usable_area == area);
+    return true;
+}
+
+bool test_decoration_inset() {
+    finn::comp::WindowNode window;
+    CHECK(window.content_inset(1.0) == 0);
+    CHECK(window.content_inset(1.5) == 0);
+    window.server_decorated = true;
+    CHECK(window.content_inset(1.0) == 36);
+    CHECK(window.content_inset(1.25) == 45);
+    CHECK(window.content_inset(1.5) == 54);
+    window.fullscreen = true;
+    CHECK(window.content_inset(1.5) == 0);
+    window.fullscreen = false;
+    CHECK(window.content_inset(2.0) == 72);
+    window.server_decorated = false;
+    CHECK(window.content_inset(2.0) == 0);
+    return true;
+}
 
 bool test_screen_zoom_geometry() {
     using finn::comp::screen_zoom_offset;
@@ -102,6 +224,44 @@ bool test_workspace_desktop_and_virtual_desktops() {
     CHECK(ws.focused_window_id() == 0);
     ws.switch_desktop(0);
     CHECK(ws.focused_window_id() == w2);
+    return true;
+}
+
+bool test_workspace_focus_after_disconnect() {
+    finn::comp::WorkspaceModel ws;
+    const auto document = ws.add_window("Document");
+    const auto hidden = ws.add_window("Hidden");
+    ws.set_minimized(hidden, true);
+    const auto overlay = ws.add_window("Overlay");
+    ws.set_fullscreen(overlay, true);
+    const auto dialog = ws.add_window("Dialog");
+    const auto helper = ws.add_window("Helper");
+    CHECK(ws.remove_window(helper));
+    CHECK(ws.remove_window(dialog));
+    CHECK(ws.focused_window_id() == overlay);
+    ws.restore_focus(overlay);
+    CHECK(ws.focused_window_id() == document);
+    CHECK(!ws.find_window(overlay)->focused);
+    CHECK(ws.find_window(hidden)->minimized);
+
+    // The overlay may still own focus when its menu action closes the
+    // source. The current MRU order covers either order of delivery.
+    const auto source = ws.add_window("Menu source");
+    ws.focus_window(overlay);
+    ws.restore_focus(overlay);
+    CHECK(ws.focused_window_id() == source);
+    CHECK(ws.remove_window(source));
+    CHECK(ws.focused_window_id() == document);
+    const auto closing = ws.add_window("Closing source");
+    ws.focus_window(overlay);
+    CHECK(ws.remove_window(closing));
+    CHECK(ws.focused_window_id() == overlay);
+    ws.restore_focus(overlay);
+    CHECK(ws.focused_window_id() == document);
+    CHECK(ws.find_window(hidden)->minimized);
+    ws.remove_window(document);
+    ws.restore_focus(overlay);
+    CHECK(ws.focused_window_id() == 0);
     return true;
 }
 
@@ -559,6 +719,15 @@ bool test_snap_layouts_and_assist() {
           std::find(cands.begin(), cands.end(), w2) != cands.end() &&
           std::find(cands.begin(), cands.end(), w3) != cands.end());
 
+    // A fullscreen system surface must never be moved into the other
+    // half. The picker also hides minimized windows.
+    ws.set_fullscreen(w3, true);
+    CHECK(ws.snap_assist_candidates() == std::vector<std::uint64_t>{w2});
+    CHECK(!ws.snap_assist_pick(w3));
+    ws.set_fullscreen(w3, false);
+    ws.set_minimized(w3, true);
+    CHECK(!ws.snap_assist_pick(w3));
+    ws.set_minimized(w3, false);
     // Only candidates may be picked.
     CHECK(!ws.snap_assist_pick(w1));
     CHECK(!ws.snap_assist_pick(9999));
@@ -720,9 +889,13 @@ int main() {
     bool ok = true;
     ok &= test_finger_scroll_angle();
     ok &= test_pointer_tuning();
+    ok &= test_viewport_geometry();
+    ok &= test_shell_top_reservation();
+    ok &= test_decoration_inset();
     ok &= test_screen_zoom_geometry();
     ok &= test_scene_stack_order_and_lock();
     ok &= test_workspace_desktop_and_virtual_desktops();
+    ok &= test_workspace_focus_after_disconnect();
     ok &= test_workspace_adaptive_form_factors();
     ok &= test_input_router_and_lock_security();
     ok &= test_pointer_morph_and_loading_animation();

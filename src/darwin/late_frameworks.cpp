@@ -482,9 +482,8 @@ ObjcId sc_copy_console_user(void*, unsigned* uid_out, unsigned* gid_out) {
     return nsstring_from_utf8(pw->pw_name);
 }
 
-pthread_t g_main_thread{};
 int pthread_main_np_shim() {
-    return ::pthread_equal(::pthread_self(), g_main_thread) ? 1 : 0;
+    return darwin_is_main_thread();
 }
 
 struct AsyncJob { void* context; void (*work)(void*); };
@@ -583,7 +582,6 @@ int authorization_right_set(void*, const char* right_name, void*, ObjcId, void*,
 
 void register_late_framework_symbols(std::unordered_map<std::string, void*>* table) {
     if (!table) return;
-    g_main_thread = ::pthread_self();
 
     register_late_classes(table);
     register_constants(table);

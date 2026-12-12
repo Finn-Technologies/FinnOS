@@ -7,17 +7,22 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <fts.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <pthread.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/time.h>
 #include <sys/utsname.h>
 #include <unistd.h>
 
-#if defined(__linux__)
+#if defined(__APPLE__)
+#include <sys/mount.h>
+#elif defined(__linux__)
+#include <sys/vfs.h>
 #include <sys/random.h>
 #endif
 
@@ -34,10 +39,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <memory>
 #include <mutex>
 #include <vector>
 #include <random>
 #include <thread>
+#include <utility>
 
 namespace finn::darwin {
 namespace {
@@ -112,33 +119,6 @@ int translate_host_open_flags_to_darwin(int hflags) {
 }
 #endif
 
-// Darwin 64-bit struct stat64 (144 bytes, used by _stat$INODE64 / arm64 _stat).
-struct DarwinStat64 {
-    std::int32_t st_dev;
-    std::uint16_t st_mode;
-    std::uint16_t st_nlink;
-    std::uint64_t st_ino;
-    std::uint32_t st_uid;
-    std::uint32_t st_gid;
-    std::int32_t st_rdev;
-    std::int32_t pad0;
-    std::int64_t st_atime_sec;
-    std::int64_t st_atime_nsec;
-    std::int64_t st_mtime_sec;
-    std::int64_t st_mtime_nsec;
-    std::int64_t st_ctime_sec;
-    std::int64_t st_ctime_nsec;
-    std::int64_t st_birthtime_sec;
-    std::int64_t st_birthtime_nsec;
-    std::int64_t st_size;
-    std::int64_t st_blocks;
-    std::int32_t st_blksize;
-    std::uint32_t st_flags;
-    std::uint32_t st_gen;
-    std::int32_t st_lspare;
-    std::int64_t st_qspare[2];
-};
-
 void fill_darwin_stat(const struct stat& st, DarwinStat64* out) {
     std::memset(out, 0, sizeof(*out));
     out->st_dev = static_cast<std::int32_t>(st.st_dev);
@@ -168,15 +148,6 @@ void fill_darwin_stat(const struct stat& st, DarwinStat64* out) {
 #endif
 }
 
-// Darwin 64-bit struct dirent (1048 bytes, used by _readdir$INODE64 / arm64 _readdir).
-struct DarwinDirent64 {
-    std::uint64_t d_ino;
-    std::uint64_t d_seekoff;
-    std::uint16_t d_reclen;
-    std::uint16_t d_namlen;
-    std::uint8_t d_type;
-    char d_name[1024];
-};
 #if defined(__APPLE__)
 static_assert(offsetof(DarwinDirent64, d_name) == offsetof(struct dirent, d_name));
 static_assert(sizeof(DarwinDirent64) == sizeof(struct dirent));
@@ -226,6 +197,131 @@ int shim_closedir(void* dirp) {
     const int rc = ::closedir(h->host_dir);
     delete h;
     return rc;
+}
+
+// A host FTSENT embeds host-size device, link, inode and stat fields.
+// Keep the translated directory entries alive while reading descendants
+// so a visitor can store context on a parent and recover it at FTS_DP.
+struct TraversalNode {
+    DarwinFtsEntry entry{};
+    DarwinStat64 status{};
+    std::string path;
+};
+
+struct Traversal {
+    FTS* tree;
+    bool no_stat;
+    std::vector<std::unique_ptr<TraversalNode>> stack;
+    DarwinFtsEntry root_parent{};
+};
+
+void* shim_fts_open(char* const* roots, int options, void* compare) {
+    if (!roots || !*roots) {
+        errno = EINVAL;
+        return nullptr;
+    }
+    // A comparator would receive host entries. Darwin's private traversal
+    // options also have different meanings on the host.
+    if (compare || (options & ~0x7f)) {
+        errno = EOPNOTSUPP;
+        return nullptr;
+    }
+    // A GUI guest shares its current directory with the Qt event loop.
+    FTS* tree = ::fts_open(roots, options | FTS_NOCHDIR, nullptr);
+    if (!tree) return nullptr;
+    auto* traversal = new Traversal{};
+    traversal->tree = tree;
+    traversal->no_stat = options & FTS_NOSTAT;
+    traversal->root_parent.level = -1;
+    return traversal;
+}
+
+DarwinFtsEntry* shim_fts_read(void* handle) {
+    if (!handle) {
+        errno = EBADF;
+        return nullptr;
+    }
+    auto& t = *static_cast<Traversal*>(handle);
+    FTSENT* src = ::fts_read(t.tree);
+    if (!src) return nullptr;
+    if (src->fts_level < 0 || src->fts_namelen >= sizeof(DarwinFtsEntry::name) ||
+        std::strlen(src->fts_path) > UINT16_MAX || !std::in_range<std::int16_t>(src->fts_level)) {
+        errno = ENAMETOOLONG;
+        return nullptr;
+    }
+    const auto level = static_cast<std::size_t>(src->fts_level);
+    if (level > t.stack.size()) {
+        errno = EIO;
+        return nullptr;
+    }
+    t.stack.resize(level + 1);
+    if (!t.stack.back() || src->fts_info != FTS_DP)
+        t.stack.back() = std::make_unique<TraversalNode>();
+    auto& node = *t.stack.back();
+    auto& dst = node.entry;
+    dst.parent = level ? &t.stack[level - 1]->entry : &t.root_parent;
+    dst.level = static_cast<std::int16_t>(level);
+    dst.info = src->fts_info;
+    dst.error = to_darwin_errno(src->fts_errno);
+    if (src->fts_info == FTS_DC && src->fts_cycle && src->fts_cycle->fts_level >= 0) {
+        const auto ancestor = static_cast<std::size_t>(src->fts_cycle->fts_level);
+        if (ancestor < level) dst.cycle = &t.stack[ancestor]->entry;
+    }
+    node.path = src->fts_path;
+    dst.path = dst.access_path = node.path.data();
+    dst.path_length = static_cast<std::uint16_t>(node.path.size());
+    dst.name_length = static_cast<std::uint16_t>(src->fts_namelen);
+    std::memcpy(dst.name, src->fts_name, dst.name_length + 1);
+    dst.status = nullptr;
+    if (!t.no_stat && src->fts_info != FTS_NS && src->fts_info != FTS_NSOK &&
+        src->fts_info != FTS_ERR && src->fts_statp) {
+        fill_darwin_stat(*src->fts_statp, &node.status);
+        dst.status = &node.status;
+        dst.inode = node.status.st_ino;
+        dst.device = node.status.st_dev;
+        dst.links = node.status.st_nlink;
+    }
+    return &dst;
+}
+
+int shim_fts_close(void* handle) {
+    if (!handle) {
+        errno = EBADF;
+        return -1;
+    }
+    std::unique_ptr<Traversal> traversal(static_cast<Traversal*>(handle));
+    return ::fts_close(traversal->tree);
+}
+
+int shim_statfs(const char* path, DarwinStatfs* out) {
+    if (!path || !out) {
+        errno = EFAULT;
+        return -1;
+    }
+    struct statfs host{};
+    if (::statfs(path, &host) != 0) return -1;
+#if defined(__APPLE__)
+    static_assert(sizeof(host) == sizeof(*out));
+    std::memcpy(out, &host, sizeof(host));
+#else
+    *out = {};
+    out->block_size = host.f_bsize;
+    out->io_size = host.f_bsize;
+    out->blocks = host.f_blocks;
+    out->free_blocks = host.f_bfree;
+    out->available_blocks = host.f_bavail;
+    out->files = host.f_files;
+    out->free_files = host.f_ffree;
+    static_assert(sizeof(host.f_fsid) == sizeof(out->fsid));
+    std::memcpy(out->fsid, &host.f_fsid, sizeof(out->fsid));
+    // Mount names and Darwin filesystem type numbers are unavailable.
+    if (host.f_flags & ST_RDONLY) out->flags |= 0x01;
+    if (host.f_flags & ST_SYNCHRONOUS) out->flags |= 0x02;
+    if (host.f_flags & ST_NOEXEC) out->flags |= 0x04;
+    if (host.f_flags & ST_NOSUID) out->flags |= 0x08;
+    if (host.f_flags & ST_NODEV) out->flags |= 0x10;
+#endif
+    return 0;
 }
 
 int* shim_errno() {
@@ -1216,19 +1312,52 @@ int g_dispatch_global_q = 2;
 void* shim_dispatch_get_main_queue() { return &g_dispatch_main_q; }
 void* shim_dispatch_get_global_queue(long, unsigned long) { return &g_dispatch_global_q; }
 void* shim_dispatch_queue_create(const char*, void*) { return &g_dispatch_global_q; }
-void dispatch_source_retain(void* object);
-void dispatch_source_release(void* object);
+// A guest can mix C dispatch_retain/release with ARC on the same handle.
+void shim_dispatch_retain(void* object) { finn_objc_retain(static_cast<ObjcId>(object)); }
+void shim_dispatch_release(void* object) { finn_objc_release(static_cast<ObjcId>(object)); }
 
-void shim_dispatch_retain(void* object) { dispatch_source_retain(object); }
-void shim_dispatch_release(void* object) { dispatch_source_release(object); }
+template<class T>
+struct DispatchHandle {
+    ObjcObject base;
+    T* state;
+
+    static ObjcClass* type() {
+        static auto* cls = [] {
+            auto* c = finn_objc_allocateClassPair(finn_objc_getClass("NSObject"), T::name,
+                                                  sizeof(DispatchHandle) - sizeof(ObjcObject));
+            c->cpp_destructor = [](ObjcId id) { delete reinterpret_cast<DispatchHandle*>(id)->state; };
+            finn_objc_registerClassPair(c);
+            return c;
+        }();
+        return cls;
+    }
+
+    static void* create() {
+        auto* handle = reinterpret_cast<DispatchHandle*>(finn_objc_alloc_object(type()));
+        if (handle) handle->state = new T();
+        return handle;
+    }
+
+    static T* get(void* obj) {
+        if (!obj || obj == &g_dispatch_main_q || obj == &g_dispatch_global_q ||
+            !finn_guest_range_is_mapped(obj, sizeof(DispatchHandle))) return nullptr;
+        auto* handle = static_cast<DispatchHandle*>(obj);
+        return handle->base.isa == type() ? handle->state : nullptr;
+    }
+};
+
+void dispatch_invoke_block(void* block) {
+    if (!block) return;
+    auto invoke = static_cast<DarwinBlockLayout*>(block)->invoke;
+    if (invoke) reinterpret_cast<void (*)(void*)>(invoke)(block);
+}
 
 void shim_dispatch_once(std::intptr_t* predicate, void* block) {
     if (!predicate || !block) return;
     auto* pred = reinterpret_cast<std::atomic<std::intptr_t>*>(predicate);
     std::intptr_t expected = 0;
     if (pred->compare_exchange_strong(expected, -1, std::memory_order_acq_rel)) {
-        const auto* blk = reinterpret_cast<const DarwinBlockLayout*>(block);
-        if (blk->invoke) blk->invoke(block);
+        dispatch_invoke_block(block);
     }
 }
 
@@ -1241,55 +1370,8 @@ void shim_dispatch_once_f(std::intptr_t* predicate, void* ctx, void (*fn)(void*)
     }
 }
 
-void shim_dispatch_sync(void*, void* block) {
-    if (!block) return;
-    const auto* blk = reinterpret_cast<const DarwinBlockLayout*>(block);
-    if (blk->invoke) blk->invoke(block);
-}
-
-void shim_dispatch_async(void*, void* block) {
-    if (!block) return;
-    const auto* blk = reinterpret_cast<const DarwinBlockLayout*>(block);
-    if (blk->invoke) blk->invoke(block);
-}
-
-void dispatch_invoke_block(void* block) {
-    if (!block) return;
-    const auto* blk = reinterpret_cast<const DarwinBlockLayout*>(block);
-    if (blk->invoke) blk->invoke(block);
-}
-
-// Heap copy of a block for long-lived registration (dispatch sources and
-// group notifications retain their handlers).  Mirrors _Block_copy:
-// memcpy the descriptor-sized block, then run the copy helper so __block
-// captures move to the heap.
-void* dispatch_block_copy(const void* block) {
-    if (!block) return nullptr;
-    const auto* blk = reinterpret_cast<const DarwinBlockLayout*>(block);
-    std::size_t size = sizeof(DarwinBlockLayout);
-    const void* desc_ptr = blk->descriptor;
-    if (desc_ptr && finn_guest_range_is_mapped(desc_ptr, 32)) {
-        const auto* desc = reinterpret_cast<const std::uintptr_t*>(desc_ptr);
-        if (desc[1] >= sizeof(DarwinBlockLayout) && desc[1] < 65536) {
-            size = static_cast<std::size_t>(desc[1]);
-        }
-    }
-    if (!finn_guest_range_is_mapped(block, size)) return nullptr;
-    void* copy = std::malloc(size);
-    if (!copy) return nullptr;
-    std::memcpy(copy, blk, size);
-    if ((blk->flags & 0x20000000u) != 0 && desc_ptr &&
-        finn_guest_range_is_mapped(desc_ptr, 32)) {
-        const auto* desc = reinterpret_cast<void* const*>(desc_ptr);
-        if (desc[2]) {
-            using CopyFn = void (*)(void*, const void*);
-            CopyFn fn = nullptr;
-            std::memcpy(&fn, &desc[2], sizeof(fn));
-            fn(copy, blk);
-        }
-    }
-    return copy;
-}
+void shim_dispatch_sync(void*, void* block) { dispatch_invoke_block(block); }
+void shim_dispatch_async(void*, void* block) { dispatch_invoke_block(block); }
 
 // --- dispatch_walltime / queue attributes ---
 // DISPATCH_TIME_NOW is 0 in domain of dispatch_time (steady clock ns);
@@ -1328,41 +1410,43 @@ void* shim_dispatch_queue_attr_make_with_qos_class(std::uint64_t qos_class,
 
 // --- dispatch groups ---
 struct DispatchGroupObj {
+    static constexpr const char* name = "FinnDispatchGroup";
     std::mutex mu;
     std::condition_variable cv;
     int count = 0;
-    std::vector<void*> notifications;
+    std::vector<DarwinBlockPtr> notifications;
 };
 
-void* shim_dispatch_group_create() { return new DispatchGroupObj(); }
+using Group = DispatchHandle<DispatchGroupObj>;
+
+void* shim_dispatch_group_create() { return Group::create(); }
 
 void shim_dispatch_group_enter(void* group) {
-    auto* g = static_cast<DispatchGroupObj*>(group);
+    auto* g = Group::get(group);
     if (!g) return;
     std::lock_guard<std::mutex> lk(g->mu);
-    ++g->count;
+    if (g->count++ == 0) shim_dispatch_retain(group);
 }
 
 void shim_dispatch_group_leave(void* group) {
-    std::vector<void*> fire;
+    std::vector<DarwinBlockPtr> fire;
     {
-        auto* g = static_cast<DispatchGroupObj*>(group);
+        auto* g = Group::get(group);
         if (!g) return;
         std::lock_guard<std::mutex> lk(g->mu);
-        if (g->count > 0) --g->count;
-        if (g->count == 0) {
-            fire.swap(g->notifications);
-            g->cv.notify_all();
-        }
+        if (g->count == 0 || --g->count != 0) return;
+        fire.swap(g->notifications);
+        g->cv.notify_all();
     }
-    for (void* block : fire) dispatch_invoke_block(block);
+    for (const auto& block : fire) dispatch_invoke_block(block.get());
+    shim_dispatch_release(group);
 }
 
 // Returns 0 when the group empties by the deadline (DISPATCH_TIME_NOW=0
 // is non-blocking; DISPATCH_TIME_FOREVER=~0 waits indefinitely; any other
 // value is an absolute dispatch_time_t deadline).
 std::int64_t shim_dispatch_group_wait(void* group, std::uint64_t timeout) {
-    auto* g = static_cast<DispatchGroupObj*>(group);
+    auto* g = Group::get(group);
     if (!g) return 0;
     std::unique_lock<std::mutex> lk(g->mu);
     if (g->count == 0) return 0;
@@ -1383,16 +1467,17 @@ std::int64_t shim_dispatch_group_wait(void* group, std::uint64_t timeout) {
 }
 
 void shim_dispatch_group_notify(void* group, void* /*queue*/, void* block) {
-    auto* g = static_cast<DispatchGroupObj*>(group);
+    auto* g = Group::get(group);
     if (!g || !block) return;
-    void* copy = dispatch_block_copy(block);
+    auto copy = own_block(block);
+    if (!copy) return;
     bool fire_now = false;
     {
         std::lock_guard<std::mutex> lk(g->mu);
         if (g->count == 0) fire_now = true;
         else g->notifications.push_back(copy);
     }
-    if (fire_now) dispatch_invoke_block(copy);
+    if (fire_now) dispatch_invoke_block(copy.get());
 }
 
 // --- dispatch sources (timer) ---
@@ -1401,152 +1486,115 @@ struct DispatchSourceTimerType {
 };
 const DispatchSourceTimerType g_dispatch_source_type_timer{0x3154};// 'T1'
 
-struct DispatchSourceObj {
-    std::uint64_t magic = 0x46534f5552434531ull;  // FINNSOURC1-ish tag
-    bool is_timer = false;
-    std::atomic<int> refcount{1};
+struct DispatchTimer {
+    static constexpr std::uint64_t forever = ~std::uint64_t{0};
     std::mutex mu;
     std::condition_variable cv;
-    void* handler = nullptr;  // owned block copy
-    std::uint64_t start = 0;
+    DarwinBlockPtr handler;
+    std::uint64_t deadline = forever;
     std::uint64_t interval = 0;
     bool cancelled = false;
-    bool started = false;
     std::thread worker;
+
+    void cancel() {
+        DarwinBlockPtr retired;
+        std::thread thread;
+        {
+            std::lock_guard lock(mu);
+            cancelled = true;
+            retired.swap(handler);
+            thread = std::move(worker);
+        }
+        cv.notify_all();
+        // The guest can cancel and drop the last handle from its own callback.
+        if (!thread.joinable()) return;
+        if (thread.get_id() == std::this_thread::get_id()) thread.detach();
+        else thread.join();
+    }
+
+    void run() {
+        std::unique_lock lock(mu);
+        while (!cancelled) {
+            if (deadline == forever) {
+                cv.wait(lock);
+                continue;
+            }
+            const auto now = shim_mach_absolute_time();
+            if (deadline > now) {
+                // Limit the signed wait duration even for a distant unsigned deadline.
+                constexpr std::uint64_t hour = 3600'000'000'000;
+                cv.wait_for(lock, std::chrono::nanoseconds(std::min(deadline - now, hour)));
+                continue;
+            }
+            if (interval == 0 || interval >= forever - now) deadline = forever;
+            else deadline = now + interval;
+            auto current = handler;
+            lock.unlock();
+            if (current) dispatch_invoke_block(current.get());
+            // Disposing the captures may itself call cancel or set a handler.
+            current.reset();
+            lock.lock();
+        }
+    }
 };
 
-bool dispatch_source_is_valid(void* p) {
-    if (!p || !finn_guest_range_is_mapped(p, sizeof(std::uint64_t))) return false;
-    return *static_cast<const std::uint64_t*>(p) == 0x46534f5552434531ull;
-}
+struct DispatchSourceObj {
+    static constexpr const char* name = "FinnDispatchSource";
+    std::shared_ptr<DispatchTimer> timer;
+    ~DispatchSourceObj() { if (timer) timer->cancel(); }
+};
 
-void dispatch_source_thread_main(DispatchSourceObj* src) {
-    const std::uint64_t kForever = ~std::uint64_t{0};
-    std::uint64_t interval = 0;
-    {
-        std::lock_guard<std::mutex> lk(src->mu);
-        interval = src->interval;
-    }
-    using SteadyNs = std::chrono::nanoseconds;
-    auto steady_now_ns = [] {
-        return static_cast<std::uint64_t>(
-            std::chrono::duration_cast<SteadyNs>(std::chrono::steady_clock::now().time_since_epoch())
-                .count());
-    };
-    std::uint64_t next_fire = 0;
-    {
-        std::lock_guard<std::mutex> lk(src->mu);
-        if (src->start != 0 && src->start != kForever) {
-            next_fire = src->start;
-        } else {
-            next_fire = steady_now_ns() + interval;
-        }
-    }
-    for (;;) {
-        {
-            std::unique_lock<std::mutex> lk(src->mu);
-            if (src->cancelled) return;
-            const std::uint64_t now = steady_now_ns();
-            if (next_fire > now) {
-                if (src->cv.wait_for(lk, SteadyNs(next_fire - now),
-                                     [&] { return src->cancelled; })) {
-                    return;
-                }
-            }
-            if (src->cancelled) return;
-        }
-        void* handler = nullptr;
-        bool one_shot = false;
-        {
-            std::lock_guard<std::mutex> lk(src->mu);
-            handler = src->handler;
-            one_shot = (interval == 0 || interval == kForever);
-        }
-        if (handler) dispatch_invoke_block(handler);
-        if (one_shot) return;
-        next_fire += interval;
-        const std::uint64_t now = steady_now_ns();
-        if (next_fire <= now) next_fire = now + 1;
-    }
-}
-
-void dispatch_source_start(DispatchSourceObj* src) {
-    std::lock_guard<std::mutex> lk(src->mu);
-    if (src->started || src->cancelled) return;
-    src->started = true;
-    if (!src->is_timer) return;  // dormant: only timer sources are armed
-    src->worker = std::thread(dispatch_source_thread_main, src);
-}
-
-void dispatch_source_stop(DispatchSourceObj* src, bool from_worker) {
-    {
-        std::lock_guard<std::mutex> lk(src->mu);
-        src->cancelled = true;
-    }
-    src->cv.notify_all();
-    if (src->worker.joinable()) {
-        if (from_worker || src->worker.get_id() == std::this_thread::get_id()) {
-            src->worker.detach();
-        } else {
-            src->worker.join();
-        }
-    }
-}
+using Source = DispatchHandle<DispatchSourceObj>;
 
 void* shim_dispatch_source_create(const void* type, std::uintptr_t /*handle*/,
                                   std::uint64_t /*mask*/, void* /*queue*/) {
-    auto* src = new DispatchSourceObj();
-    src->is_timer = (type == &g_dispatch_source_type_timer);
-    if (!src->is_timer) {
+    auto* handle = Source::create();
+    auto* src = Source::get(handle);
+    if (!src) return nullptr;
+    if (type == &g_dispatch_source_type_timer) {
+        src->timer = std::make_shared<DispatchTimer>();
+    } else {
         std::fprintf(stderr,
                      "finn-darwin: dispatch_source_create: unsupported source "
                      "type (only timer sources are armed)\n");
     }
-    return src;
+    return handle;
 }
 
 void shim_dispatch_source_set_event_handler(void* source, void* block) {
-    if (!dispatch_source_is_valid(source)) return;
-    auto* src = static_cast<DispatchSourceObj*>(source);
-    std::lock_guard<std::mutex> lk(src->mu);
-    src->handler = dispatch_block_copy(block);
+    auto* src = Source::get(source);
+    if (!src || !src->timer) return;
+    auto next = own_block(block);
+    auto timer = src->timer;
+    std::lock_guard lock(timer->mu);
+    if (!timer->cancelled) timer->handler.swap(next);
 }
 
 void shim_dispatch_source_set_timer(void* source, std::uint64_t start, std::uint64_t interval,
                                     std::uint64_t /*leeway*/) {
-    if (!dispatch_source_is_valid(source)) return;
-    auto* src = static_cast<DispatchSourceObj*>(source);
-    std::lock_guard<std::mutex> lk(src->mu);
-    src->start = start;
-    src->interval = interval;
+    auto* src = Source::get(source);
+    if (!src || !src->timer) return;
+    auto timer = src->timer;
+    {
+        std::lock_guard lock(timer->mu);
+        timer->deadline = start;
+        timer->interval = interval;
+    }
+    timer->cv.notify_all();
 }
 
 void shim_dispatch_source_cancel(void* source) {
-    if (!dispatch_source_is_valid(source)) return;
-    dispatch_source_stop(static_cast<DispatchSourceObj*>(source), false);
+    auto* src = Source::get(source);
+    if (src && src->timer) src->timer->cancel();
 }
 
 void shim_dispatch_resume(void* object) {
-    if (!dispatch_source_is_valid(object)) return;  // queues are always active here
-    dispatch_source_start(static_cast<DispatchSourceObj*>(object));
-}
-
-void dispatch_source_retain(void* object) {
-    if (!dispatch_source_is_valid(object)) return;
-    static_cast<DispatchSourceObj*>(object)->refcount.fetch_add(1, std::memory_order_relaxed);
-}
-
-void dispatch_source_release(void* object) {
-    if (!dispatch_source_is_valid(object)) return;
-    auto* src = static_cast<DispatchSourceObj*>(object);
-    if (src->refcount.fetch_sub(1, std::memory_order_acq_rel) != 1) return;
-    const bool on_worker =
-        src->worker.joinable() && src->worker.get_id() == std::this_thread::get_id();
-    dispatch_source_stop(src, on_worker);
-    if (!on_worker) delete src;
-    // On the worker thread the object stays allocated (leaked by design):
-    // the thread still holds `this` until it observes cancellation and
-    // returns, which is exactly libdispatch's lifetime guarantee.
+    auto* src = Source::get(object);
+    if (!src || !src->timer) return;
+    auto timer = src->timer;
+    std::lock_guard lock(timer->mu);
+    if (timer->worker.joinable() || timer->cancelled) return;
+    timer->worker = std::thread([timer] { timer->run(); });
 }
 
 // --- Darwin process introspection & sysctlbyname ---
@@ -1581,7 +1629,8 @@ int shim_sysctlbyname(const char* name, void* oldp, std::size_t* oldlenp, void*,
         *oldlenp = sizeof(v);
         return 0;
     };
-    if (std::strcmp(name, "kern.osproductversion") == 0) return write_str("14.0");
+    if (std::strcmp(name, "kern.osproductversion") == 0)
+        return write_str(kDarwinOSVersion.short_name().c_str());
     if (std::strcmp(name, "kern.ostype") == 0) return write_str("Darwin");
     if (std::strcmp(name, "hw.ncpu") == 0 || std::strcmp(name, "hw.logicalcpu") == 0 ||
         std::strcmp(name, "hw.physicalcpu") == 0) {
@@ -1756,6 +1805,14 @@ void register_libsystem_symbols(std::unordered_map<std::string, void*>* table) {
     add_fn("_munmap", &::munmap);
     add_fn("_mprotect", &::mprotect);
     add_fn("_sysconf", &shim_sysconf);
+    add_fn("_fts_open", &shim_fts_open);
+    add_fn("_fts_open$INODE64", &shim_fts_open);
+    add_fn("_fts_read", &shim_fts_read);
+    add_fn("_fts_read$INODE64", &shim_fts_read);
+    add_fn("_fts_close", &shim_fts_close);
+    add_fn("_fts_close$INODE64", &shim_fts_close);
+    add_fn("_statfs", &shim_statfs);
+    add_fn("_statfs$INODE64", &shim_statfs);
     add_fn("_stat", &shim_stat);
     add_fn("_stat$INODE64", &shim_stat);
     add_fn("_lstat", &shim_lstat);
@@ -1811,6 +1868,8 @@ void register_libsystem_symbols(std::unordered_map<std::string, void*>* table) {
     add_fn("_inet_pton", &shim_inet_pton);
 
     // CSPRNG & CommonCrypto SHA-256
+    add_fn("_random", &::random);
+    add_fn("_srandom", &::srandom);
     add_fn("_arc4random", &shim_arc4random);
     add_fn("_arc4random_buf", &shim_arc4random_buf);
     add_fn("_arc4random_uniform", &shim_arc4random_uniform);

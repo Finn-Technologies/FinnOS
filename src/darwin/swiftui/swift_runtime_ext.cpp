@@ -1,6 +1,8 @@
 #include "swift_runtime_ext.hpp"
 #include "abi_metadata.hpp"
+#include "darwin/swift_values.hpp"
 #include "darwin/objc_runtime.hpp"
+#include "darwin/libsystem.hpp"
 
 #include <cstdint>
 #include <cstdio>
@@ -82,6 +84,26 @@ const void* shim_get_type_by_mangled_name(const char* name, std::size_t length,
     if (length > 4096) return find_metadata_by_demangled("Swift.String");
     const std::string mangled(name, length);
 
+    // Swift can encode a nominal descriptor as an indirect relative
+    // reference, followed by the ordinary optional or tuple suffix.
+    if ((length == 7 || length == 11) && name[0] == 2 && mangled.compare(5, 2, "Sg") == 0) {
+        std::int32_t offset;
+        std::memcpy(&offset, name + 1, sizeof(offset));
+        const auto* slot = reinterpret_cast<const void*>(
+            reinterpret_cast<std::uintptr_t>(name + 1) + offset);
+        const auto* key = static_cast<const SwiftStructMetadata*>(
+            find_metadata_by_mangled("s11AnyHashableV"));
+        if (key && finn_guest_pointer_in_image(slot) &&
+            finn_guest_range_is_mapped(slot, sizeof(void*))) {
+            const void* descriptor;
+            std::memcpy(&descriptor, slot, sizeof(descriptor));
+            if (descriptor == key->desc) {
+                if (auto* resolved = find_metadata_by_mangled(
+                        "s11AnyHashableV" + mangled.substr(5))) return resolved;
+            }
+        }
+    }
+
     // Exact registered mangled names first.
     if (const void* m = find_metadata_by_mangled(mangled)) return m;
 
@@ -152,11 +174,11 @@ const void* shim_get_opaque_type_conformance(const void* descriptor, const void*
     return find_witness("Swift.Any");
 }
 
-// Foreign types are referenced by their mangled symbol name.
-const void* shim_get_foreign_type_metadata(const char* mangled_name) {
-    if (!mangled_name) return nullptr;
-    return shim_get_type_by_mangled_name(mangled_name, std::strlen(mangled_name),
-                                         nullptr, nullptr);
+// An imported value type carries its own candidate metadata in the image.
+// For a single image its complete candidate is already the canonical type.
+// The first register holds a metadata request, never a C string.
+ForeignMetadataResponse shim_get_foreign_type_metadata(std::uintptr_t, const void* candidate) {
+    return {candidate, 0};
 }
 
 // Opaque-type metadata materialization is not modelled; the documented
@@ -245,17 +267,8 @@ bool shim_is_os_version_at_least(unsigned major, unsigned minor, unsigned patch)
     return patch <= kPatch;
 }
 
-// `__swift_stdlib_operatingSystemVersion`: returned by value (major,
-// minor, patch).  Matches the NSProcessInfo operatingSystemVersionString
-// declaration (Version 14.0) reported by the Foundation bridge.
-struct SwiftOSVersion {
-    std::int64_t major;
-    std::int64_t minor;
-    std::int64_t patch;
-};
-
-SwiftOSVersion shim_stdlib_operating_system_version() {
-    return SwiftOSVersion{14, 0, 0};
+DarwinOSVersion shim_stdlib_operating_system_version() {
+    return kDarwinOSVersion;
 }
 
 // ---------------------------------------------------------------------------
@@ -271,39 +284,10 @@ struct SwiftString {
     std::uint64_t word1 = 0;
 };
 
-// Decodes a Swift String's (word0, word1).  Small strings keep the tag in
-// word1's top byte (0xE0|count) and their bytes in word0 then word1's low
-// bytes.  Native/static strings keep the count in word0's low bits with
-// 0xD0 in its top byte and a character pointer in word1; static literals
-// tag that pointer with bit 63 and bias it by -0x20 (compiler-emitted
-// encoding, verified in hello-world disassembly).  A range is only read
-// once every page it spans is mapped; anything else decodes to empty
-// rather than inventing content or dereferencing blindly.
 std::string decode_swift_string(SwiftString s) {
-    const auto tag1 = static_cast<std::uint8_t>(s.word1 >> 56);
-    if (((tag1 >> 4) == 0xEu || (tag1 >> 4) == 0xAu)) {
-        const std::size_t n = tag1 & 0x1fu;
-        std::string out(n, '\0');
-        std::memcpy(out.data(), &s.word0, std::min<std::size_t>(8, n));
-        if (n > 8) std::memcpy(out.data() + 8, &s.word1, n - 8);
-        return out;
-    }
-    const auto tag0 = static_cast<std::uint8_t>(s.word0 >> 56);
-    if (tag0 == 0xd0u || tag0 == 0x90u) {
-        const std::size_t n = static_cast<std::size_t>(s.word0 & 0xffffffffu);
-        if (n > (1u << 24)) return {};
-        std::uintptr_t ptr = static_cast<std::uintptr_t>(s.word1);
-        if ((ptr & (std::uintptr_t{1} << 63)) != 0) {
-            const std::uintptr_t cand = (ptr & ~(std::uintptr_t{1} << 63)) + 0x20u;
-            if (finn_guest_range_is_mapped(reinterpret_cast<const void*>(cand), n)) {
-                return std::string(reinterpret_cast<const char*>(cand), n);
-            }
-            ptr &= ~(std::uintptr_t{1} << 63);
-        }
-        if (!finn_guest_range_is_mapped(reinterpret_cast<const void*>(ptr), n)) return {};
-        return std::string(reinterpret_cast<const char*>(ptr), n);
-    }
-    return {};
+    std::string text;
+    swift_string_bytes(s.word0, s.word1, &text);
+    return text;
 }
 
 bool metadata_is(const void* meta, std::initializer_list<const void*> known) {
@@ -334,11 +318,17 @@ std::string metadata_mangled_name(const void* meta) {
     return std::string(name);
 }
 
+template<typename Float>
+std::string printed_number(const char* elem) {
+    Float value;
+    std::memcpy(&value, elem, sizeof(value));
+    return swift_decimal(value);
+}
+
 void shim_swift_print(const void* storage, SwiftString separator, SwiftString terminator) {
     const auto* base = reinterpret_cast<const char*>(storage);
     const void* string_meta = find_metadata_by_demangled("Swift.String");
-    // Guest GOT loads of `_$sSSN` yield the nominal descriptor registered
-    // in the symbol table, so it is an equally valid String identity here.
+    // Older guest overlays can also supply the nominal descriptor.
     const void* string_nominal = find_nominal("Swift.String");
     const void* int_meta = find_metadata_by_demangled("Swift.Int");
     const void* int_nominal = find_nominal("Swift.Int");
@@ -380,41 +370,24 @@ void shim_swift_print(const void* storage, SwiftString separator, SwiftString te
             text = std::to_string(word_at(elem, 0));
         } else if (metadata_is(meta, {bool_meta, bool_nominal,
                                       find_metadata_by_mangled("_$sSbN")})) {
-            text = word_at(elem, 0) ? "true" : "false";
+            // Swift writes a single byte for Bool. The remaining bytes
+            // can still hold an earlier value in a reused print buffer.
+            text = elem[0] ? "true" : "false";
         } else if (metadata_is(meta, {double_meta, double_nominal, cgfloat_meta, cgfloat_nominal,
                                       find_metadata_by_mangled("_$sSdN")})) {
-            const double d = [&] {
-                double out;
-                const std::uint64_t bits = word_at(elem, 0);
-                std::memcpy(&out, &bits, sizeof(out));
-                return out;
-            }();
-            char buf[64];
-            std::snprintf(buf, sizeof(buf), "%g", d);
-            text = buf;
+            text = printed_number<double>(elem);
         } else if (metadata_is(meta, {float_meta, float_nominal,
                                       find_metadata_by_mangled("_$sSfN")})) {
-            const float f = static_cast<float>(static_cast<std::uint32_t>(word_at(elem, 0)));
-            char buf[64];
-            std::snprintf(buf, sizeof(buf), "%g", static_cast<double>(f));
-            text = buf;
+            text = printed_number<float>(elem);
         }
         if (text.empty()) {
             const std::string mname = metadata_mangled_name(meta);
             if (mname.find("7CGFloatV") != std::string::npos ||
                 mname.find("CGFloat") != std::string::npos ||
                 mname == "$sSd" || mname == "sSd") {
-                double dv;
-                const std::uint64_t bits = word_at(elem, 0);
-                std::memcpy(&dv, &bits, sizeof(dv));
-                char buf[64];
-                std::snprintf(buf, sizeof(buf), "%g", dv);
-                text = buf;
+                text = printed_number<double>(elem);
             } else if (mname == "$sSf" || mname == "sSf") {
-                const float fv = static_cast<float>(static_cast<std::uint32_t>(word_at(elem, 0)));
-                char buf[64];
-                std::snprintf(buf, sizeof(buf), "%g", static_cast<double>(fv));
-                text = buf;
+                text = printed_number<float>(elem);
             }
         }
         if (i > 0) std::fwrite(sep.data(), 1, sep.size(), stdout);

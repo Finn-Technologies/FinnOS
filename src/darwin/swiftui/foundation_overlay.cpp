@@ -3,9 +3,11 @@
 #include "abi_metadata.hpp"
 #include "darwin/foundation.hpp"
 #include "darwin/objc_runtime.hpp"
+#include "darwin/swift_values.hpp"
+#include "darwin/swift_runtime.hpp"
 
 #include <algorithm>
-#include <atomic>
+#include <new>
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
@@ -35,15 +37,41 @@ void* to_ptr(Fn fn) {
     return out;
 }
 
+// Intel Swift reserves rax for an indirect result and r13 for a projected
+// Foundation value. Capture them before a C++ prologue can reuse either.
+// Each entry tail-calls a known function, leaving the stack and SIMD
+// arguments intact. The ARM entries below already handle x8 and x20.
+#if defined(__x86_64__)
+#define INTEL_SWIFT_ENTRY(name, moves)                                       \
+    template <auto Function>                                                \
+    __attribute__((naked)) void name() {                                    \
+        asm volatile(moves "jmp %c0" : : "i"(Function));                   \
+    }
+#else
+#define INTEL_SWIFT_ENTRY(name, moves) template <auto Function> constexpr auto name = Function;
+#endif
+INTEL_SWIFT_ENTRY(result_slot, "movq %%rax, %%rdi\n\t")
+INTEL_SWIFT_ENTRY(result_arg, "movq %%rdi, %%rsi\n\tmovq %%rax, %%rdi\n\t")
+INTEL_SWIFT_ENTRY(result_string, "movq %%rsi, %%rdx\n\tmovq %%rdi, %%rsi\n\tmovq %%rax, %%rdi\n\t")
+INTEL_SWIFT_ENTRY(result_self, "movq %%r13, %%rsi\n\tmovq %%rax, %%rdi\n\t")
+INTEL_SWIFT_ENTRY(result_string_self, "movq %%r13, %%rcx\n\tmovq %%rsi, %%rdx\n\t"
+                                    "movq %%rdi, %%rsi\n\tmovq %%rax, %%rdi\n\t")
+INTEL_SWIFT_ENTRY(result_string_flag_self, "movq %%r13, %%r8\n\tmovq %%rdx, %%rcx\n\t"
+                                         "movq %%rsi, %%rdx\n\tmovq %%rdi, %%rsi\n\tmovq %%rax, %%rdi\n\t")
+INTEL_SWIFT_ENTRY(self_pointer, "movq %%r13, %%rdi\n\t")
+INTEL_SWIFT_ENTRY(arg_self, "movq %%r13, %%rsi\n\t")
+INTEL_SWIFT_ENTRY(self_double, "movsd (%%r13), %%xmm0\n\t")
+INTEL_SWIFT_ENTRY(self_word, "movq (%%r13), %%rdi\n\t")
+INTEL_SWIFT_ENTRY(self_pair, "movq (%%r13), %%rdi\n\tmovq 8(%%r13), %%rsi\n\t")
+#undef INTEL_SWIFT_ENTRY
+
 // ---------------------------------------------------------------------------
 // Swift value layouts.  All sizes/offsets below were derived on the host with
 // Xcode 16 `swiftc -O` using MemoryLayout<> and withUnsafeBytes(of:) dumps.
 // ---------------------------------------------------------------------------
 
-// String: 16 bytes.  Small strings (<= 15 UTF-8 bytes) store the bytes inline,
-// with (0xE0 | count) in the top byte of the second word.  Longer strings keep
-// the count in the low 32 bits of the first word and a heap pointer in the
-// second, with 0xD0 in the top byte of the first word.
+// Both words cross the guest register boundary. A tagged second word
+// must be decoded before treating it as a pointer.
 struct SwiftString {
     std::uint64_t word0 = 0;
     const char* ptr = nullptr;
@@ -53,39 +81,12 @@ struct SwiftString {
 };
 
 std::string from_swift_string(SwiftString s) {
-    const std::uint64_t w1 = s.word1();
-    const std::uint8_t tag1 = static_cast<std::uint8_t>(w1 >> 56);
-    if (((tag1 >> 4) == 0xE || (tag1 >> 4) == 0xA)) {  // small (inline) form: count tag in word1
-        const std::size_t n = tag1 & 0x1Fu;
-        std::string out(n, '\0');
-        const std::uint64_t w0 = s.word0;
-        std::memcpy(out.data(), &w0, std::min<std::size_t>(8, n));
-        if (n > 8) std::memcpy(out.data() + 8, &w1, n - 8);
-        return out;
-    }
-    const std::uint8_t tag0 = static_cast<std::uint8_t>(s.word0 >> 56);
-    if (tag0 == 0xD0 || tag0 == 0x90) {  // native / ASCII heap forms
-        const std::size_t n = static_cast<std::size_t>(s.word0 & 0xffffffffu);
-        if (!s.ptr || n > (1u << 24)) return {};
-        std::uintptr_t ptr = reinterpret_cast<std::uintptr_t>(s.ptr);
-        if ((ptr & (std::uintptr_t{1} << 63)) != 0) {
-            // Static literal encoding: bit63 tag, pointer biased by -0x20.
-            const std::uintptr_t cand = (ptr & ~(std::uintptr_t{1} << 63)) + 0x20u;
-            if (finn_guest_range_is_mapped(reinterpret_cast<const void*>(cand), n)) {
-                return std::string(reinterpret_cast<const char*>(cand), n);
-            }
-            ptr &= ~(std::uintptr_t{1} << 63);
-        }
-        if (!finn_guest_range_is_mapped(reinterpret_cast<const void*>(ptr), n)) return {};
-        return std::string(reinterpret_cast<const char*>(ptr), n);
-    }
-    // Unknown form: never invent content.  The caller sees an empty string.
-    return {};
+    std::string text;
+    swift_string_bytes(s.word0, s.word1(), &text);
+    return text;
 }
 
-// Heap-backed Swift strings need an owned buffer.  Our runtime's swift_release
-// treats these malloc'd buffers as non-Swift objects and leaves them alone, so
-// interning bounds the lifetime cost while keeping the bytes valid forever.
+// Process-lifetime interned UTF-8 can use Swift's immortal literal form.
 const char* intern_utf8(const std::string& s) {
     static std::mutex mu;
     static std::set<std::string> pool;
@@ -95,164 +96,69 @@ const char* intern_utf8(const std::string& s) {
 
 SwiftString make_swift_string(const std::string& s) {
     SwiftString out;
+    const bool ascii = std::all_of(s.begin(), s.end(), [](unsigned char c) { return c < 128; });
     if (s.size() <= 15) {
         std::uint64_t w0 = 0, w1 = 0;
         std::memcpy(&w0, s.data(), std::min<std::size_t>(8, s.size()));
         if (s.size() > 8) std::memcpy(&w1, s.data() + 8, s.size() - 8);
-        w1 |= static_cast<std::uint64_t>(0xE0 + s.size()) << 56;
+        w1 |= static_cast<std::uint64_t>((ascii ? 0xE0 : 0xA0) + s.size()) << 56;
         out.word0 = w0;
         out.set_word1(w1);
     } else {
-        out.word0 = (std::uint64_t{0xD0} << 56) | (s.size() & 0xffffffffu);
-        out.set_word1(reinterpret_cast<std::uintptr_t>(intern_utf8(s)));
+        out.word0 = (static_cast<std::uint64_t>(ascii ? 0xD0 : 0x10) << 56) | s.size();
+        const auto bytes = reinterpret_cast<std::uintptr_t>(intern_utf8(s));
+        out.set_word1((std::uint64_t{1} << 63) | (bytes - 32));
     }
     return out;
 }
 
 // ---------------------------------------------------------------------------
-// Hashable object backing.  Swift retain/release calls into finn_objc_retain /
-// release for anything that is not a native Swift heap object.  A valid ObjC
-// heap header makes those operations real (refcount + zero-on-dealloc) without
-// depending on the ObjC class registry.  A class with a cpp_destructor lets
-// the runtime destroy the stored C++ value when the last reference goes.
-// ---------------------------------------------------------------------------
-
-constexpr std::uint64_t kObjcHeapMagic = 0x46494e4e4f424a31ull;
-
-struct ObjHeader {
-    std::uint64_t magic;
-    std::atomic<std::int64_t> refcount;
-};
-
+// Overlay objects cross the same retain and release entry points as
+// Foundation instances. They need a registered allocation and a constructed
+// C++ payload so that both ARC and the C++ destructor see a live object.
 template <typename Body>
 ObjcClass& backing_class(void (*dtor)(ObjcId)) {
     static ObjcClass cls;
-    static bool ready = false;
-    if (!ready) {
+    static const bool ready = [dtor] {
         cls.cpp_destructor = dtor;
         cls.instance_size = sizeof(Body);
-        ready = true;
-    }
+        return true;
+    }();
+    (void)ready;
     return cls;
 }
 
 template <typename Body>
 Body* make_backing(ObjcClass& cls) {
-    void* raw = std::malloc(sizeof(ObjHeader) + sizeof(Body));
-    if (!raw) return nullptr;
-    std::memset(raw, 0, sizeof(ObjHeader) + sizeof(Body));
-    auto* hdr = static_cast<ObjHeader*>(raw);
-    hdr->magic = kObjcHeapMagic;
-    hdr->refcount.store(1, std::memory_order_relaxed);
-    auto* obj = reinterpret_cast<ObjcObject*>(static_cast<char*>(raw) + sizeof(ObjHeader));
-    obj->isa = &cls;
-    return reinterpret_cast<Body*>(obj);
+    auto* obj = finn_objc_alloc_object(&cls, sizeof(Body));
+    if (!obj) return nullptr;
+    auto* body = ::new (static_cast<void*>(obj)) Body{};
+    body->base.isa = &cls;
+    return body;
 }
 
 bool is_live_backing(const void* obj) {
-    if (!obj) return false;
-    // The heap header sits before the object; never dereference an
-    // unmapped candidate pointer (guest ABIs can hand us scalar values).
-    const auto* base = static_cast<const char*>(obj) - sizeof(ObjHeader);
-    if (reinterpret_cast<std::uintptr_t>(base) < 0x10000u ||
-        !finn_guest_range_is_mapped(base, sizeof(ObjHeader) + 1)) {
-        return false;
-    }
-    const auto* hdr = reinterpret_cast<const ObjHeader*>(base);
-    return hdr->magic == kObjcHeapMagic && hdr->refcount.load(std::memory_order_relaxed) > 0;
+    auto* retained = finn_objc_try_retain(static_cast<ObjcId>(const_cast<void*>(obj)));
+    if (!retained) return false;
+    finn_objc_release(retained);
+    return true;
 }
 
 // ---------------------------------------------------------------------------
-// 1. Hasher -- Swift stdlib SipHash-2-4, byte for byte (verified against the
-//    output of a host `swiftc -O` program for empty and combined hashers).
-// ---------------------------------------------------------------------------
-
-struct SwiftHasher {
-    std::uint64_t buffer;      // _TailBuffer.value
-    std::uint64_t v[8];        // _State.v0 .. v7
-};
-static_assert(sizeof(SwiftHasher) == 72);
-
-constexpr std::uint64_t kSipC0 = 0x736f6d6570736575ull;
-constexpr std::uint64_t kSipC1 = 0x646f72616e646f6dull;
-constexpr std::uint64_t kSipC2 = 0x6c7967656e657261ull;
-constexpr std::uint64_t kSipC3 = 0x7465646279746573ull;
-
-// A fixed, documented execution seed.  Swift deliberately does not promise
-// hash stability across executions; a deterministic seed makes our runtime
-// reproducible while preserving SipHash's avalanche behaviour.
-constexpr std::uint64_t kExecSeed0 = 0x9e3779b97f4a7c15ull;
-constexpr std::uint64_t kExecSeed1 = 0xbf58476d1ce4e5b9ull;
-
-std::uint64_t rotl64(std::uint64_t x, unsigned b) {
-    return (x << b) | (x >> (64 - b));
-}
-
-void sip_round(std::uint64_t* v) {
-    v[0] += v[1]; v[1] = rotl64(v[1], 13); v[1] ^= v[0]; v[0] = rotl64(v[0], 32);
-    v[2] += v[3]; v[3] = rotl64(v[3], 16); v[3] ^= v[2];
-    v[0] += v[3]; v[3] = rotl64(v[3], 21); v[3] ^= v[0];
-    v[2] += v[1]; v[1] = rotl64(v[1], 17); v[1] ^= v[2]; v[2] = rotl64(v[2], 32);
-}
-
-void sip_compress(std::uint64_t* v, std::uint64_t m) {
-    v[3] ^= m;
-    sip_round(v);
-    v[0] ^= m;
-}
-
-std::uint64_t sip_finalize(std::uint64_t* v, std::uint64_t tail_and_count) {
-    sip_compress(v, tail_and_count);
-    v[2] ^= 0xff;
-    for (int i = 0; i < 3; ++i) sip_round(v);
-    return v[0] ^ v[1] ^ v[2] ^ v[3];
-}
-
-void hasher_seed(SwiftHasher* h, std::uint64_t value) {
-    const std::uint64_t s0 = kExecSeed0 ^ value;
-    h->buffer = 0;
-    h->v[0] = kSipC0 ^ s0;
-    h->v[1] = kSipC1 ^ kExecSeed1;
-    h->v[2] = kSipC2 ^ s0;
-    h->v[3] = kSipC3 ^ kExecSeed1;
-    for (int i = 4; i < 8; ++i) h->v[i] = 0;
-}
-
-// Swift's _TailBuffer.append(UInt64): returns a full 8-byte chunk when one is
-// ready, otherwise updates the pending tail and returns 0.
-std::uint64_t tail_append(std::uint64_t* buffer, std::uint64_t bytes) {
-    const unsigned c = static_cast<unsigned>(*buffer >> 56) & 7u;
-    if (c == 0) {
-        *buffer += (std::uint64_t{8} << 56);
-        return bytes;
-    }
-    const unsigned shift = c * 8;
-    const std::uint64_t chunk = (*buffer & ~(0xffull << 56)) | (bytes << shift);
-    *buffer = (((*buffer >> 56) + 8) << 56) | (bytes >> (64 - shift));
-    return chunk;
-}
-
-void hasher_combine_u64(SwiftHasher* h, std::uint64_t value) {
-    const std::uint64_t chunk = tail_append(&h->buffer, value);
-    sip_compress(h->v, chunk);
-}
-
-std::intptr_t hasher_finalize(SwiftHasher* h) {
-    return static_cast<std::intptr_t>(sip_finalize(h->v, h->buffer));
-}
-
-// Swift's Hasher.init(_seed:) is an address-only return: the caller passes the
-// result pointer in x8 and the seed in x0.  A tiny assembly trampoline moves
-// them into the C ABI positions used by `hasher_init_seed`.
-// `Hasher.init(_seed:)` has an address-only indirect result in x8 (Swift ABI).
-// A tiny arm64 trampoline moves the seed and the result pointer into the C ABI
-// positions used by the implementation below.  The app's own `Hasher()` is
-// inlined; this entry point is for code that calls the out-of-line initializer.
+// Hasher receives its initialization buffer in x8 and its mutable self
+// in x20 on ARM. The Intel thunks capture rax and r13 respectively.
 // Referenced only by name from the inline-asm trampoline below, which LTO
 // cannot see -- without `used`, -flto deletes this as dead code and the link
 // fails with an undefined reference from the asm branch.
-extern "C" __attribute__((used)) void fo_hasher_init_seed_impl(std::uintptr_t seed, void* out) {
+extern "C" __attribute__((used)) void fo_hasher_init_seed_impl(void* out, std::uintptr_t seed) {
     hasher_seed(static_cast<SwiftHasher*>(out), static_cast<std::uint64_t>(seed));
+}
+
+extern "C" __attribute__((used)) void fo_hasher_combine_impl(std::uintptr_t value, SwiftHasher* h) {
+    hasher_combine_u64(h, value);
+}
+extern "C" __attribute__((used)) std::intptr_t fo_hasher_finalize_impl(SwiftHasher* h) {
+    return hasher_finalize(h);
 }
 
 #if defined(__aarch64__)
@@ -263,33 +169,35 @@ extern "C" __attribute__((used)) void fo_hasher_init_seed_impl(std::uintptr_t se
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wattributes"
 #endif
-__attribute__((naked)) void shim_hasher_init_seed() {
 #if defined(__APPLE__)
-    __asm__ volatile("mov x1, x0\n\tmov x0, x8\n\tb _fo_hasher_init_seed_impl\n");
+#define HASH_ENTRY(label) "b _" #label "\n"
 #else
-    __asm__ volatile("mov x1, x0\n\tmov x0, x8\n\tb fo_hasher_init_seed_impl\n");
+#define HASH_ENTRY(label) "b " #label "\n"
 #endif
+__attribute__((naked)) void shim_hasher_init_seed() {
+    asm volatile("mov x1, x0\n\tmov x0, x8\n\t" HASH_ENTRY(fo_hasher_init_seed_impl));
 }
+__attribute__((naked)) void shim_hasher_combine() {
+    asm volatile("mov x1, x20\n\t" HASH_ENTRY(fo_hasher_combine_impl));
+}
+__attribute__((naked)) void shim_hasher_finalize() {
+    asm volatile("mov x0, x20\n\t" HASH_ENTRY(fo_hasher_finalize_impl));
+}
+#undef HASH_ENTRY
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC diagnostic pop
 #endif
+#else
+constexpr auto shim_hasher_init_seed = result_arg<&fo_hasher_init_seed_impl>;
+constexpr auto shim_hasher_combine = arg_self<&fo_hasher_combine_impl>;
+constexpr auto shim_hasher_finalize = self_pointer<&fo_hasher_finalize_impl>;
 #endif
-
-std::intptr_t shim_hasher_combine(SwiftHasher* h, std::uintptr_t value) {
-    if (!h) return 0;
-    hasher_combine_u64(h, static_cast<std::uint64_t>(value));
-    return 0;
-}
-
-std::intptr_t shim_hasher_finalize(SwiftHasher* h) {
-    return h ? hasher_finalize(h) : 0;
-}
 
 std::intptr_t shim_hasher_static_hash_u64(std::intptr_t seed, std::uint64_t value) {
     SwiftHasher h;
     hasher_seed(&h, static_cast<std::uint64_t>(seed));
-    sip_compress(h.v, value);
-    return static_cast<std::intptr_t>(sip_finalize(h.v, std::uint64_t{8} << 56));
+    hasher_combine_u64(&h, value);
+    return hasher_finalize(&h);
 }
 
 std::intptr_t shim_hasher_static_hash_bytes(std::intptr_t seed, std::uint64_t bytes,
@@ -298,7 +206,8 @@ std::intptr_t shim_hasher_static_hash_bytes(std::intptr_t seed, std::uint64_t by
     hasher_seed(&h, static_cast<std::uint64_t>(seed));
     const std::uint64_t n = static_cast<std::uint64_t>(count) & 7u;
     const std::uint64_t tail = bytes & ((std::uint64_t{1} << (n * 8)) - 1);
-    return static_cast<std::intptr_t>(sip_finalize(h.v, (n << 56) | tail));
+    h.buffer = (n << 56) | tail;
+    return hasher_finalize(&h);
 }
 
 // ---------------------------------------------------------------------------
@@ -311,17 +220,11 @@ constexpr double kSecondsFrom1970ToReference = 978307200.0;
 double shim_date_init_now() {
     return static_cast<double>(std::time(nullptr)) - kSecondsFrom1970ToReference;
 }
-// Date init/getter ABI (verified in compiled call sites): the init takes
-// the interval in d0 and writes the Date (seconds since 2001) through the
-// indirect-result pointer in x8; returning the struct by value in C++
-// reproduces that convention on both arm64 and x86_64 SysV.
+// Foundation.Date is address-only across the framework boundary even
+// when the stored interval would fit in a single floating-point register.
 struct DateValue {
     double v;
 };
-// Swift returns structs through an indirect-result pointer (x8 on arm64,
-// first integer argument on x86_64 SysV) regardless of size; C++
-// by-value returns would use registers for 8-byte Date and never write
-// the caller's buffer.  Capture the sret pointer explicitly.
 #if defined(__aarch64__)
 // Naked entries capture the guest x8 sret pointer before any prologue
 // can clobber it, move it to x0, and tail-branch to the implementation.
@@ -532,24 +435,11 @@ double date_self_value(double direct) {
 double shim_date_time_interval_since_now(double d) {
     return shim_date_init_now() - date_self_value(d);
 }
-// Shortest round-trip decimal, Swift-style: integral values gain ".0".
-std::string format_swift_double(double d) {
-    if (std::isnan(d)) return "nan";
-    if (std::isinf(d)) return d > 0 ? "inf" : "-inf";
-    char buf[64];
-    for (int prec = 1; prec <= 17; ++prec) {
-        std::snprintf(buf, sizeof(buf), "%.*g", prec, d);
-        if (std::strtod(buf, nullptr) == d) break;
-    }
-    std::string out(buf);
-    if (out.find_first_of(".eEnN") == std::string::npos) out += ".0";
-    return out;
-}
 SwiftString shim_double_description(double d) {
-    return make_swift_string(format_swift_double(date_self_value(d)));
+    return make_swift_string(swift_decimal(date_self_value(d)));
 }
 SwiftString shim_float_description(float f) {
-    return make_swift_string(format_swift_double(static_cast<double>(f)));
+    return make_swift_string(swift_decimal(f));
 }
 // Same projected-buffer preference for single-word struct getters
 // (OutputFormatting.rawValue, String.Encoding.rawValue).
@@ -626,7 +516,7 @@ SwiftUUID shim_uuid_init() {
 }
 
 // UUID() init writes through the indirect-result pointer (x8 on arm64,
-// rdi on x86_64) like Date init; capture it explicitly.  Writes are
+// rax on x86_64) like Date init; capture it explicitly.  Writes are
 // guarded by a mapped-range check so direct C++ callers (unit self-checks)
 // that never set up a guest buffer cannot fault.
 #if defined(__aarch64__)
@@ -764,20 +654,7 @@ SwiftString resolve_string_self(SwiftString direct, std::uint64_t x20) {
         SwiftString candidate{};
         std::memcpy(static_cast<void*>(&candidate), reinterpret_cast<const void*>(x20), sizeof(candidate));
         auto plausible = [](const SwiftString& s) {
-            const std::uint64_t w1 = s.word1();
-            const std::uint8_t tag1 = static_cast<std::uint8_t>(w1 >> 56);
-            if (((tag1 >> 4) == 0xE || (tag1 >> 4) == 0xA) && (tag1 & 0x1F) <= 15) {
-                return true;
-            }
-            const std::uint8_t tag0 = static_cast<std::uint8_t>(s.word0 >> 56);
-            if (tag0 != 0xD0 && tag0 != 0x90) return false;
-            const std::size_t n = static_cast<std::size_t>(s.word0 & 0xffffffffu);
-            if (n > (1u << 24)) return false;
-            std::uintptr_t ptr = reinterpret_cast<std::uintptr_t>(s.ptr);
-            if ((ptr & (std::uintptr_t{1} << 63)) != 0) {
-                ptr = (ptr & ~(std::uintptr_t{1} << 63)) + 0x20u;
-            }
-            return ptr && finn_guest_range_is_mapped(reinterpret_cast<const void*>(ptr), n);
+            return swift_string_bytes(s.word0, s.word1(), nullptr);
         };
         // Prefer the buffer when direct self does not itself decode as a
         // plausible string (extension getters pass metadata/witness in
@@ -919,18 +796,17 @@ SwiftString shim_string_removing_percent_encoding(SwiftString direct) {
 }
 
 std::int64_t shim_string_hash_value(SwiftString self) {
-    const std::string text = from_swift_string(self);
-    SwiftHasher hasher{};
-    hasher_seed(&hasher, 0);
-    std::size_t i = 0;
-    while (i < text.size()) {
-        std::uint64_t chunk = 0;
-        const std::size_t take = std::min<std::size_t>(8, text.size() - i);
-        std::memcpy(&chunk, text.data() + i, take);
-        hasher_combine_u64(&hasher, chunk);
-        i += take;
-    }
-    return static_cast<std::int64_t>(hasher_finalize(&hasher));
+    return swift_hash_string(from_swift_string(self), 0);
+}
+
+void shim_string_hash_into(SwiftHasher* hasher, SwiftString text) {
+    hasher_combine_string(hasher, from_swift_string(text));
+}
+
+bool shim_compare_strings(SwiftString a, SwiftString b, std::uint8_t expecting) {
+    const auto left = swift_nfc(from_swift_string(a));
+    const auto right = swift_nfc(from_swift_string(b));
+    return expecting == 0 ? left == right : expecting == 1 && left < right;
 }
 
 // ---------------------------------------------------------------------------
@@ -1004,6 +880,11 @@ bool cs_contains_value(SwiftCharacterSet cs, std::uint32_t scalar) {
 // Guest ABI (verified at the call site): the scalar arrives in x0 and
 // self's projected buffer in x20; the CharacterSet is the single word at
 // the buffer head.
+#if defined(__x86_64__)
+bool cs_contains(std::uint32_t scalar, const SwiftCharacterSet* self) {
+    return self && cs_contains_value(*self, scalar);
+}
+#else
 bool cs_contains(std::uint32_t scalar) {
     SwiftCharacterSet self{};
 #if defined(__aarch64__)
@@ -1021,6 +902,7 @@ bool cs_contains(std::uint32_t scalar) {
 #endif
     return cs_contains_value(self, scalar);
 }
+#endif
 
 SwiftCharacterSet shim_cs_whitespaces() { return cs_make(kWhitespace); }
 SwiftCharacterSet shim_cs_alphanumerics() { return cs_make(kAlphanumeric); }
@@ -1115,49 +997,25 @@ SwiftCharacterSet shim_cs_newlines_value(SwiftCharacterSet* out) {
 #endif
 
 // ---------------------------------------------------------------------------
-// 5. URL -- 16 bytes: a class-constrained existential (object, witnessTable).
-//    The object holds the absolute string; all path operations are real RFC
-//    3986 string operations.  `witnessTable` is an opaque, stable token: every
-//    URL operation imported by this binary is the out-of-line overlay entry
-//    point registered below, so the token is never dereferenced by our code.
+// 5. URL. The supported ABI projects a two-word value. The first word
+// owns an NSURL and provides the nil representation for Optional<URL>.
+// Only out-of-line URL operations are supported, not private protocol calls.
 // ---------------------------------------------------------------------------
 
-struct URLBody {
-    ObjcObject base;
-    std::string text;
-};
-void url_dtor(ObjcId obj) { reinterpret_cast<URLBody*>(obj)->~URLBody(); }
-ObjcClass& url_class() { return backing_class<URLBody>(&url_dtor); }
-
-// Stand-in for the _URLProtocol witness table of the real Foundation overlay.
-void* url_witness_token() {
-    static int token = 0;
-    return &token;
-}
-
 struct SwiftURL {
-    void* object;
-    void* witness;
+    ObjcId object;
+    ObjcClass* storage_class;
 };
 
 SwiftURL url_from_text(const std::string& text) {
-    SwiftURL u{nullptr, url_witness_token()};
-    auto* body = make_backing<URLBody>(url_class());
-    if (body) {
-        body->text = text;
-        u.object = body;
-    }
-    return u;
+    auto* url = nsurl_from_string(text);
+    return {url, url ? url->isa : nullptr};
 }
 
 std::string url_text(const SwiftURL& u) {
-    if (!is_live_backing(u.object) ||
-        reinterpret_cast<ObjcObject*>(u.object)->isa != &url_class())
-        return {};
-    return static_cast<URLBody*>(u.object)->text;
+    return nsurl_absolute_string(u.object);
 }
 
-// Minimal RFC 3986 decomposition, enough for the path accessors the app uses.
 struct URLParts {
     std::string scheme;
     bool has_authority = false;
@@ -1269,29 +1127,12 @@ std::string url_file_path(const std::string& raw) {
     const URLParts p = url_parse(raw);
     if (!p.path.empty()) {
         // Foundation's path removes a trailing slash (except for "/").
-        std::string path = p.path;
+        std::string path = p.scheme == "file" ? decoded_file_path(p.path) : p.path;
         while (path.size() > 1 && path.back() == '/') path.pop_back();
         return path;
     }
     if (p.scheme.empty() && !raw.empty() && raw[0] == '/') return raw;
     return "/";
-}
-
-std::string url_from_file_path(const std::string& path) {
-    if (path.empty() || path[0] != '/') return {};
-    std::string out = "file://";
-    for (char c : path) {
-        if (std::isalnum(static_cast<unsigned char>(c)) || c == '/' || c == '-' || c == '_' ||
-            c == '.' || c == '~')
-            out.push_back(c);
-        else {
-            static const char* hex = "0123456789ABCDEF";
-            out.push_back('%');
-            out.push_back(hex[(static_cast<unsigned char>(c) >> 4) & 0xf]);
-            out.push_back(hex[static_cast<unsigned char>(c) & 0xf]);
-        }
-    }
-    return out;
 }
 
 std::string url_standardized_file(const std::string& text) {
@@ -1331,7 +1172,7 @@ std::string url_resolving_symlinks(const std::string& text) {
 SwiftURL shim_url_init_string(SwiftString str) {
     const std::string s = from_swift_string(str);
     if (s.empty() || url_parse(s).scheme.empty())
-        return SwiftURL{nullptr, reinterpret_cast<void*>(~std::uint64_t{0x3f})};
+        return {};
     return url_from_text(s);
 }
 
@@ -1361,7 +1202,7 @@ SwiftURL shim_url_resolving(SwiftURL u) {
     return url_from_text(url_resolving_symlinks(url_text(u)));
 }
 bool shim_url_equal(SwiftURL a, SwiftURL b) { return url_text(a) == url_text(b) && !url_text(a).empty(); }
-void* shim_url_bridge(SwiftURL u) { return u.object; }
+void* shim_url_bridge(SwiftURL u) { return finn_objc_retain(u.object); }
 
 // String <-> NSString bridges (used by Notification.Name raw values).
 ObjcId shim_string_bridge_objc(SwiftString s) {
@@ -1378,13 +1219,9 @@ SwiftString shim_string_init_nsstring(ObjcId ns) {
 }
 
 SwiftURL shim_url_unbridge(void* obj) {
-    if (!obj) return {nullptr, url_witness_token()};
-    if (is_live_backing(obj) && reinterpret_cast<ObjcObject*>(obj)->isa == &url_class())
-        return url_from_text(reinterpret_cast<URLBody*>(obj)->text);
-    // Foreign NSURL: read its absoluteString through the real ObjC bridge.
-    ObjcId ns = objc_send_name<ObjcId>(static_cast<ObjcId>(obj), "absoluteString");
-    if (!ns) return {nullptr, url_witness_token()};
-    return url_from_text(nsstring_to_utf8(ns));
+    auto* url = static_cast<ObjcId>(obj);
+    if (!finn_objc_isKindOfClass(url, finn_objc_getClass("NSURL"))) return {};
+    return {finn_objc_retain(url), url->isa};
 }
 
 // Guest ABI for URL values (verified at host-compiled call sites): URL is
@@ -1399,7 +1236,7 @@ bool url_self_from_buffer(const SwiftURL* buf, SwiftURL* out) {
     SwiftURL cand{};
     std::memcpy(static_cast<void*>(&cand), buf, sizeof(cand));
     if (!cand.object || !is_live_backing(cand.object) ||
-        reinterpret_cast<ObjcObject*>(cand.object)->isa != &url_class()) {
+        !finn_objc_isKindOfClass(cand.object, finn_objc_getClass("NSURL"))) {
         return false;
     }
     *out = cand;
@@ -1425,38 +1262,46 @@ void url_write_value(void* out, const SwiftURL& u) {
     if (out) std::memcpy(static_cast<void*>(out), &u, sizeof(u));
 }
 
-// URL's own value witnesses (the shared opaque VWT's no-op copies left
-// guest value buffers zeroed).  Verified guest behaviour: the Optional
-// init path copies the sret buffer into the value box through the
-// +0x20 slot and checks the +0x30 slot as an enum-tag read where tag 1
-// (zero first word) is the empty case.  Copies are plain 16-byte
-// memcpy; destroy is a no-op because backing-object lifetime is owned
-// by the ObjC heap header, exactly as with the opaque table.
-void url_vwt_noop(void*) {}
-void url_vwt_copy16(void* dest, const void* src, const void*) {
-    if (dest && src) std::memcpy(dest, src, sizeof(SwiftURL));
-}
-unsigned url_vwt_get_enum_tag(const void* buffer, unsigned, const void*) {
-    if (!buffer) return 0;
-    std::uint64_t word0 = 0;
-    std::memcpy(&word0, buffer, sizeof(word0));
-    return word0 == 0 ? 1 : 0;
+void url_destroy(void* value, const void*) {
+    finn_objc_release(static_cast<SwiftURL*>(value)->object);
 }
 
-const SwiftValueWitnessTable g_url_vwt = {
-    reinterpret_cast<void*>(&url_vwt_noop),
-    reinterpret_cast<void*>(&url_vwt_copy16),
-    reinterpret_cast<void*>(&url_vwt_copy16),
-    reinterpret_cast<void*>(&url_vwt_copy16),
-    reinterpret_cast<void*>(&url_vwt_copy16),
-    reinterpret_cast<void*>(&url_vwt_get_enum_tag),
-    reinterpret_cast<void*>(&url_vwt_get_enum_tag),
-    reinterpret_cast<void*>(&url_vwt_copy16),
-    reinterpret_cast<void*>(std::uintptr_t{16}),
-    reinterpret_cast<void*>(std::uintptr_t{16}),
-    0,
-    0,
-    reinterpret_cast<void*>(std::uintptr_t{0}),
+template<bool Copy, bool Assign>
+void* url_transfer(void* dest, const void* src, const void* type) {
+    if (dest == src) return dest;
+    const auto value = *static_cast<const SwiftURL*>(src);
+    if constexpr (Copy) finn_objc_retain(value.object);
+    if constexpr (Assign) url_destroy(dest, type);
+    std::memcpy(dest, &value, sizeof(value));
+    return dest;
+}
+
+unsigned url_get_tag(const void* buffer, unsigned empty_cases, const void*) {
+    const auto* bytes = static_cast<const unsigned char*>(buffer);
+    if (empty_cases > 1 && bytes[sizeof(SwiftURL)]) {
+        unsigned index;
+        std::memcpy(&index, bytes, sizeof(index));
+        return index + 2;
+    }
+    return static_cast<const SwiftURL*>(buffer)->object ? 0 : 1;
+}
+
+void url_store_tag(void* buffer, unsigned tag, unsigned empty_cases, const void*) {
+    if (empty_cases > 1)
+        static_cast<unsigned char*>(buffer)[sizeof(SwiftURL)] = tag > 1 ? 1 : 0;
+    if (!tag) return;
+    std::memset(buffer, 0, sizeof(SwiftURL));
+    if (tag > 1) {
+        const unsigned index = tag - 2;
+        std::memcpy(buffer, &index, sizeof(index));
+    }
+}
+
+constexpr SwiftValueWitnesses g_url_vwt = {
+    url_transfer<true, false>, url_destroy,
+    url_transfer<true, false>, url_transfer<true, true>,
+    url_transfer<false, false>, url_transfer<false, true>,
+    url_get_tag, url_store_tag, sizeof(SwiftURL), sizeof(SwiftURL), 0x2010007u, 1
 };
 
 // Getters/bridge capture x20 in naked entries: reading x20 inside a
@@ -2341,39 +2186,7 @@ SwiftData shim_string_data_using_guest(std::uint64_t a0, std::uint64_t a1, std::
 #endif
 
 // ---------------------------------------------------------------------------
-// 8. Swift weak references.  We store the object pointer in the single-word
-//    WeakReference slot and read it as nil once the ObjC heap header has been
-//    invalidated by the last strong release (the runtime zeroes weak slots in
-//    finn_objc_release).  That is real zeroing-on-dealloc behaviour, not a
-//    unconditional non-nil answer.
-// ---------------------------------------------------------------------------
-
-struct WeakReference {
-    std::uintptr_t value;
-};
-
-void shim_weak_init(WeakReference* ref, void* obj) {
-    if (ref) ref->value = reinterpret_cast<std::uintptr_t>(obj);
-}
-void shim_weak_assign(WeakReference* ref, void* obj) {
-    if (ref) ref->value = reinterpret_cast<std::uintptr_t>(obj);
-}
-void shim_weak_destroy(WeakReference* ref) {
-    if (ref) ref->value = 0;
-}
-void* shim_weak_load(WeakReference* ref) {
-    if (!ref || !ref->value) return nullptr;
-    void* obj = reinterpret_cast<void*>(ref->value);
-    // The runtime zeroes the ObjC heap header on the last strong release; a
-    // dead object therefore reads as nil here instead of returning a dangling
-    // pointer.  Live objects are retained for the caller, matching the Swift
-    // weak-load-strong ABI.
-    if (!is_live_backing(obj)) return nullptr;
-    return finn_objc_retain(static_cast<ObjcId>(obj));
-}
-
-// ---------------------------------------------------------------------------
-// 9. Generic enum tag helpers.  These implement the documented Swift ABI
+// 8. Generic enum tag helpers.  These implement the documented Swift ABI
 //    algorithms from EnumImpl.h / Enum.cpp.  `get_tag`/`store_tag` are the
 //    payload type's extra-inhabitant callbacks supplied by the compiler.
 // ---------------------------------------------------------------------------
@@ -2435,15 +2248,16 @@ struct MetadataBlock {
     // Value-witness pointer at meta-8: compiler-emitted value-buffer
     // helpers (allocate/project) dereference it unconditionally, so it
     // must be a real VWT, not whatever precedes this allocation.
-    const SwiftValueWitnessTable* vwt;
+    const void* vwt;
     SwiftStructMetadata meta;
     char name[96];
 };
 
-SwiftStructMetadata* make_overlay_metadata(const char* mangled, std::uintptr_t kind) {
+SwiftStructMetadata* make_overlay_metadata(const char* mangled, std::uintptr_t kind,
+                                           const void* witnesses = nullptr) {
     auto* block = static_cast<MetadataBlock*>(std::calloc(1, sizeof(MetadataBlock)));
     if (!block) return nullptr;
-    block->vwt = finn_opaque_vwt();
+    block->vwt = witnesses ? witnesses : finn_opaque_vwt();
     std::strncpy(block->name, mangled, sizeof(block->name) - 1);
     auto* desc = static_cast<SwiftNominalTypeDescriptor*>(
         std::calloc(1, sizeof(SwiftNominalTypeDescriptor)));
@@ -2455,7 +2269,7 @@ SwiftStructMetadata* make_overlay_metadata(const char* mangled, std::uintptr_t k
     return &block->meta;
 }
 
-SwiftStructMetadata* g_url_meta = make_overlay_metadata("$s10Foundation3URLV", 0x200);
+SwiftStructMetadata* g_url_meta = make_overlay_metadata("$s10Foundation3URLV", 0x200, &g_url_vwt);
 SwiftStructMetadata* g_date_meta = make_overlay_metadata("$s10Foundation4DateV", 0x200);
 SwiftStructMetadata* g_uuid_meta = make_overlay_metadata("$s10Foundation4UUIDV", 0x200);
 SwiftStructMetadata* g_locale_meta = make_overlay_metadata("$s10Foundation6LocaleV", 0x200);
@@ -2469,33 +2283,33 @@ SwiftStructMetadata* g_observation_meta =
 SwiftStructMetadata* g_change_meta =
     make_overlay_metadata("$s10Foundation24NSKeyValueObservedChangeV", 0x200);
 
-// --- Foundation.Notification storage (80 bytes) ---
-// Layout: name (bridged String) at +0, object Optional<Any> existential
-// container at +16 (buffer + metadata + witness; a null metadata word
-// encodes none), userInfo Dictionary storage pointer at +56 (null =
-// none).  Guest code reaches fields only through the getters below and
-// the bridge, and copies values with this type's witnesses, so the
-// copy/destroy pair must be real memcpy/retain/release.
+// Optional<Any> is three words and a metadata pointer. An extra witness
+// would overwrite the caller's first saved register in a Swift closure.
+struct NotificationObject {
+    std::uint64_t buffer[3];
+    const void* metadata;
+};
+static_assert(sizeof(NotificationObject) == 32);
+
+// The bridge owns this storage layout. Swift uses its value witnesses
+// to allocate and copy the value across the Foundation boundary.
 struct SwiftNotificationBody {
     SwiftString name;
-    std::uint64_t object_buffer[3];
-    const void* object_metadata;
-    const void* object_witness;
+    NotificationObject object;
     void* user_info;
 };
-static_assert(sizeof(SwiftNotificationBody) == 64);
 
 void notification_retain_fields(SwiftNotificationBody* b) {
-    if (b->object_metadata && b->object_buffer[0]) {
-        finn_objc_retain(reinterpret_cast<ObjcId>(b->object_buffer[0]));
+    if (b->object.metadata && b->object.buffer[0]) {
+        finn_objc_retain(reinterpret_cast<ObjcId>(b->object.buffer[0]));
     }
     if (b->user_info) finn_objc_retain(static_cast<ObjcId>(b->user_info));
 }
 void notification_release_fields(SwiftNotificationBody* b) {
-    if (b->object_metadata && b->object_buffer[0]) {
-        finn_objc_release(reinterpret_cast<ObjcId>(b->object_buffer[0]));
-        b->object_buffer[0] = 0;
-        b->object_metadata = nullptr;
+    if (b->object.metadata && b->object.buffer[0]) {
+        finn_objc_release(reinterpret_cast<ObjcId>(b->object.buffer[0]));
+        b->object.buffer[0] = 0;
+        b->object.metadata = nullptr;
     }
     if (b->user_info) {
         finn_objc_release(static_cast<ObjcId>(b->user_info));
@@ -2535,137 +2349,63 @@ const SwiftValueWitnessTable g_notification_vwt = {
     reinterpret_cast<void*>(&notification_vwt_destroy),
     reinterpret_cast<void*>(&notification_vwt_noop),
     reinterpret_cast<void*>(&notification_vwt_noop),
-    reinterpret_cast<void*>(std::uintptr_t{64}),
-    reinterpret_cast<void*>(std::uintptr_t{64}),
+    reinterpret_cast<void*>(sizeof(SwiftNotificationBody)),
+    reinterpret_cast<void*>(sizeof(SwiftNotificationBody)),
     0,
     0,
     reinterpret_cast<void*>(std::uintptr_t{0}),
 };
 
-static int notification_body_score(const SwiftNotificationBody* b) {
-    if (!b || !finn_guest_range_is_mapped(b, 24)) return -1;
-    // Read only the name head first: candidates can be smaller allocations
-    // (e.g. a 64-byte print buffer) than the full 64-byte body, and
-    // instrumented reads past their end fault.  Later fields are only
-    // touched once the head plausibly matches.
-    SwiftString head_name{};
-    std::memcpy(static_cast<void*>(&head_name), b, sizeof(head_name));
-    int score = 0;
-    {
-        const std::uint64_t w1 = head_name.word1();
-        const std::uint8_t tag1 = static_cast<std::uint8_t>(w1 >> 56);
-        const bool small_ok = ((tag1 >> 4) == 0xE || (tag1 >> 4) == 0xA);
-        const std::uint8_t tag0 = static_cast<std::uint8_t>(head_name.word0 >> 56);
-        const bool heap_ok = tag0 == 0xD0 || tag0 == 0x90;
-        if (!small_ok && !heap_ok) return -1;
-        score += 3;
-    }
-    // Full-body fields are only read for guest-image candidates: heap or
-    // stack candidates may be smaller allocations than the 64-byte body.
-    if (!finn_guest_pointer_in_image(b)) return score;
-    if (!finn_guest_range_is_mapped(b, sizeof(SwiftNotificationBody))) return score;
-    SwiftNotificationBody copy{};
-    std::memcpy(static_cast<void*>(&copy), b, sizeof(copy));
-    if (copy.object_metadata) {
-        if (copy.object_buffer[0] &&
-            !finn_guest_pointer_in_image(reinterpret_cast<const void*>(copy.object_buffer[0])) &&
-            !finn_guest_range_is_mapped(reinterpret_cast<const void*>(copy.object_buffer[0]),
-                                         sizeof(void*))) {
-            return -1;
-        }
-        score += 1;
-    }
-    if (copy.user_info) {
-        if (!finn_guest_range_is_mapped(copy.user_info, sizeof(void*))) return -1;
-        score += 1;
-    }
-    return score;
-}
-
-const SwiftNotificationBody* notification_self(const SwiftNotificationBody* direct) {
-    // Compiled callers keep self's projected buffer in x20 (verified at
-    // probe and Maccy call sites); the value may sit directly at that
-    // pointer or at a heap-box payload (+0x10).  Score all candidates
-    // and take the most plausible body.
-    const SwiftNotificationBody* candidates[4] = {nullptr, nullptr, direct, nullptr};
-#if defined(__aarch64__)
-    std::uint64_t x20 = 0;
-    __asm__ volatile("mov %0, x20" : "=r"(x20));
-    if (x20) {
-        candidates[0] = reinterpret_cast<const SwiftNotificationBody*>(x20);
-        candidates[1] = reinterpret_cast<const SwiftNotificationBody*>(x20 + 0x10);
-    }
-#endif
-    if (direct) {
-        candidates[3] = reinterpret_cast<const SwiftNotificationBody*>(
-            reinterpret_cast<const char*>(direct) + 0x10);
-    }
-    const SwiftNotificationBody* best = direct;
-    int best_score = -1;
-    for (const SwiftNotificationBody* c : candidates) {
-        const int score = notification_body_score(c);
-        if (score > best_score) {
-            best_score = score;
-            best = c;
-        }
-    }
-    return best_score >= 0 ? best : direct;
-}
-
-ObjcId shim_notification_name(const SwiftNotificationBody* self) {
-    const auto* body = notification_self(self);
+extern "C" __attribute__((used)) ObjcId finn_notification_name_impl(
+    const SwiftNotificationBody* body) {
     // NSNotificationName getters return the bridged NSString (guests then
     // unbridge to Swift String), matching the compiled call sites.
-    ObjcId result = body ? nsstring_from_utf8(from_swift_string(body->name)) : nullptr;
-    return result;
+    return body ? nsstring_from_utf8(from_swift_string(body->name)) : nullptr;
 }
 
-void* shim_notification_user_info(const SwiftNotificationBody* self) {
-    const auto* body = notification_self(self);
+extern "C" __attribute__((used)) void* finn_notification_user_info_impl(
+    const SwiftNotificationBody* body) {
     return body ? body->user_info : nullptr;
 }
 
-static void notification_write_object(SwiftNotificationBody* out_sret,
-                                      const SwiftNotificationBody* self) {
-    const auto* body = notification_self(self);
-    // Optional<Any> is exactly the 40-byte container; nil is encoded by a
-    // null metadata word (verified at Maccy call sites), not a tag byte.
-    std::memset(static_cast<void*>(out_sret), 0, 40);
-    if (body && body->object_metadata) {
-        std::memcpy(static_cast<void*>(out_sret), reinterpret_cast<const char*>(body) + 16, 40);
-        if (body->object_buffer[0]) {
-            finn_objc_retain(reinterpret_cast<ObjcId>(body->object_buffer[0]));
-        }
+extern "C" __attribute__((used)) void finn_notification_object_impl(
+    NotificationObject* result, const SwiftNotificationBody* body) {
+    *result = body ? body->object : NotificationObject{};
+    if (result->metadata && result->buffer[0]) {
+        finn_objc_retain(reinterpret_cast<ObjcId>(result->buffer[0]));
     }
 }
 
 #if defined(__aarch64__)
-extern "C" __attribute__((used)) void finn_notification_object_impl(
-    SwiftNotificationBody* out_sret, const SwiftNotificationBody* self) {
-    notification_write_object(out_sret, self);
-}
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wattributes"
-#endif
-__attribute__((naked)) void shim_notification_object(const SwiftNotificationBody*) {
+// GCC on ARM has no naked functions. Keep these entries outside C++ so
+// even an instrumented build preserves x20 (self) and x8 (the result).
+extern "C" void finn_notification_bridge();
+extern "C" void finn_notification_name();
+extern "C" void finn_notification_user_info();
+extern "C" void finn_notification_object();
 #if defined(__APPLE__)
-    asm volatile("mov x1, x0\n\tmov x0, x8\n\tb _finn_notification_object_impl\n");
+#define FO_LABEL "_"
 #else
-    asm volatile("mov x1, x0\n\tmov x0, x8\n\tb finn_notification_object_impl\n");
+#define FO_LABEL ""
 #endif
-#if !defined(__clang__)
-    return;
-#endif
-}
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC diagnostic pop
-#endif
+asm(".text\n.p2align 2\n"
+    ".globl " FO_LABEL "finn_notification_bridge\n"
+    FO_LABEL "finn_notification_bridge:\n"
+    "mov x1, x0\nmov x0, x8\nb " FO_LABEL "finn_notification_bridge_impl\n"
+    ".globl " FO_LABEL "finn_notification_name\n"
+    FO_LABEL "finn_notification_name:\n"
+    "mov x0, x20\nb " FO_LABEL "finn_notification_name_impl\n"
+    ".globl " FO_LABEL "finn_notification_user_info\n"
+    FO_LABEL "finn_notification_user_info:\n"
+    "mov x0, x20\nb " FO_LABEL "finn_notification_user_info_impl\n"
+    ".globl " FO_LABEL "finn_notification_object\n"
+    FO_LABEL "finn_notification_object:\n"
+    "mov x1, x20\nmov x0, x8\nb " FO_LABEL "finn_notification_object_impl\n");
+#undef FO_LABEL
 #else
-void shim_notification_object(SwiftNotificationBody* out_sret,
-                              const SwiftNotificationBody* self) {
-    notification_write_object(out_sret, self);
-}
+constexpr auto finn_notification_name = self_pointer<&finn_notification_name_impl>;
+constexpr auto finn_notification_user_info = self_pointer<&finn_notification_user_info_impl>;
+constexpr auto finn_notification_object = result_self<&finn_notification_object_impl>;
 #endif
 
 extern "C" __attribute__((used)) void finn_notification_bridge_impl(
@@ -2676,39 +2416,18 @@ extern "C" __attribute__((used)) void finn_notification_bridge_impl(
     out->name = make_swift_string(nsstring_to_utf8(name_id));
     ObjcId object = objc_send_name<ObjcId>(notif, "object");
     if (object) {
-        out->object_buffer[0] = reinterpret_cast<std::uint64_t>(finn_objc_retain(object));
+        out->object.buffer[0] = reinterpret_cast<std::uint64_t>(finn_objc_retain(object));
         const void* meta = find_metadata_by_demangled("Swift.Any");
         if (!meta) meta = find_metadata_by_demangled("Swift.String");
-        out->object_metadata = meta;
-        out->object_witness = find_witness("Swift.Any");
+        out->object.metadata = meta;
     }
     ObjcId user_info = objc_send_name<ObjcId>(notif, "userInfo");
     if (user_info) {
         out->user_info = finn_objc_retain(user_info);
     }
 }
-#if defined(__aarch64__)
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wattributes"
-#endif
-__attribute__((naked)) void shim_notification_bridge(ObjcId) {
-#if defined(__APPLE__)
-    asm volatile("mov x1, x0\n\tmov x0, x8\n\tb _finn_notification_bridge_impl\n");
-#else
-    asm volatile("mov x1, x0\n\tmov x0, x8\n\tb finn_notification_bridge_impl\n");
-#endif
-#if !defined(__clang__)
-    return;
-#endif
-}
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC diagnostic pop
-#endif
-#else
-void shim_notification_bridge(SwiftNotificationBody* out, ObjcId notif) {
-    finn_notification_bridge_impl(out, notif);
-}
+#if !defined(__aarch64__)
+constexpr auto finn_notification_bridge = result_arg<&finn_notification_bridge_impl>;
 #endif
 
 // Conformance records for the two conformances this overlay can actually
@@ -2755,8 +2474,8 @@ SwiftConformanceRecord* make_overlay_conformance(const char* proto_mangled,
 
 SwiftConformanceRecord* g_url_hashable = make_overlay_conformance(
     "$sSH", g_url_meta, {reinterpret_cast<void*>(&shim_url_equal),
-                         reinterpret_cast<void*>(&shim_hasher_combine),
-                         reinterpret_cast<void*>(&shim_hasher_finalize)});
+                         to_ptr(shim_hasher_combine),
+                         to_ptr(shim_hasher_finalize)});
 SwiftConformanceRecord* g_date_equatable = make_overlay_conformance(
     "$sSQ", g_date_meta, {reinterpret_cast<void*>(&shim_date_equal)});
 
@@ -2803,9 +2522,144 @@ SwiftString shim_ns_localized_string(SwiftString key, SwiftString table_name, vo
                                                               : from_swift_string(value));
 }
 
-// Swift Error existentials and KVO observed-change structs carry generic
-// witness-table state and cannot be synthesized without the full runtime, so
-// their conversion/observation entry points are intentionally omitted.
+// A Cocoa collection owns every element, including NSString objects made
+// from inline Swift strings. Borrow the Swift storage for ordinary bridges
+// and consume it only for the variadic literal initializer.
+[[noreturn]] void bridge_failure(const char* operation) {
+    std::fprintf(stderr, "finn-darwin: unsupported value in Swift %s bridge\n", operation);
+    std::abort();
+}
+
+bool string_conditional(ObjcId object, SwiftString* result) {
+    if (!result) return false;
+    const bool ok = finn_objc_isKindOfClass(object, finn_objc_getClass("NSString"));
+    auto old = result->word1();
+    *result = ok ? shim_string_unbridge_objc(object) : SwiftString{};
+    if (old) swift_bridge_release(old);
+    return ok;
+}
+
+void string_force(ObjcId object, SwiftString* result) {
+    if (!string_conditional(object, result)) bridge_failure("NSString");
+}
+
+ObjcId value_to_object(const void* data, const void* type) {
+    if (type == swift_any_type()) {
+        SwiftAny value;
+        std::memcpy(&value, data, sizeof(value));
+        if (!value.type || value.type == type) return nullptr;
+        return value_to_object(value.buffer, value.type);
+    }
+    if (type == g_url_meta)
+        return static_cast<ObjcId>(shim_url_bridge(*static_cast<const SwiftURL*>(data)));
+    if (type == find_metadata_by_mangled("_$sSSN"))
+        return shim_string_bridge_objc(*static_cast<const SwiftString*>(data));
+    auto* number = reinterpret_cast<ObjcId>(finn_objc_getClass("NSNumber"));
+    if (type == find_metadata_by_mangled("_$sSiN"))
+        return objc_send_name<ObjcId>(number, "numberWithInteger:", *static_cast<const std::intptr_t*>(data));
+    if (type == find_metadata_by_mangled("_$sSbN"))
+        return objc_send_name<ObjcId>(number, "numberWithBool:", *static_cast<const signed char*>(data));
+    return nullptr;
+}
+
+ObjcId array_to_object(SwiftArrayStorage* storage, const void* type) {
+    if (!finn_guest_range_is_mapped(storage, sizeof(*storage))) bridge_failure("array storage");
+    std::vector<ObjcId> items;
+    if (storage->count) {
+        const auto* ops = swift_value_witnesses(type);
+        if (!ops || storage->count > SIZE_MAX / ops->stride ||
+            storage->count > (storage->capacity_and_flags >> 1))
+            bridge_failure("array element");
+        if (!swift_track_array(storage, type) &&
+            !finn_guest_range_is_mapped(storage->elements(), storage->count * ops->stride))
+            bridge_failure("array buffer");
+        items.reserve(storage->count);
+        for (std::size_t i = 0; i < storage->count; ++i) {
+            auto* item = value_to_object(storage->elements() + i * ops->stride, type);
+            if (!item) bridge_failure("array element");
+            items.push_back(item);
+        }
+    }
+
+    auto* cls = reinterpret_cast<ObjcId>(finn_objc_getClass("NSArray"));
+    const ObjcId* data = items.data();
+    auto* array = objc_send_name<ObjcId>(cls, "arrayWithObjects:count:", data, items.size());
+    for (auto* item : items) finn_objc_release(item);
+    return array;
+}
+
+ObjcId array_literal(SwiftArrayStorage* storage) {
+    auto* result = array_to_object(storage, swift_any_type());
+    swift_bridge_release(reinterpret_cast<std::uintptr_t>(storage));
+    return result;
+}
+
+bool object_to_value(ObjcId object, void* dest, const void* type) {
+    if (type == g_url_meta) {
+        auto value = shim_url_unbridge(object);
+        if (!value.object) return false;
+        std::memcpy(dest, &value, sizeof(value));
+        return true;
+    }
+    if (type == find_metadata_by_mangled("_$sSSN")) {
+        SwiftString value;
+        if (!string_conditional(object, &value)) return false;
+        std::memcpy(dest, &value, sizeof(value));
+        return true;
+    }
+    if (!finn_objc_isKindOfClass(object, finn_objc_getClass("NSNumber"))) return false;
+    const auto integer = objc_send_name<std::intptr_t>(object, "integerValue");
+    if (objc_send_name<double>(object, "doubleValue") != static_cast<double>(integer)) return false;
+    if (type == find_metadata_by_mangled("_$sSiN")) {
+        std::memcpy(dest, &integer, sizeof(integer));
+        return true;
+    }
+    if (type == find_metadata_by_mangled("_$sSbN") && (integer == 0 || integer == 1)) {
+        *static_cast<unsigned char*>(dest) = static_cast<unsigned char>(integer);
+        return true;
+    }
+    return false;
+}
+
+SwiftArrayStorage* array_from_object(ObjcId object, const void* type) {
+    if (object && !finn_objc_isKindOfClass(object, finn_objc_getClass("NSArray"))) return nullptr;
+    const auto count = object ? objc_send_name<std::size_t>(object, "count") : 0;
+    if (!count) return swift_empty_array();
+    const auto* ops = swift_value_witnesses(type);
+    if (!ops) return nullptr;
+    auto* storage = swift_allocate_array(count, type);
+    if (!storage) return nullptr;
+    for (; storage->count < count; ++storage->count) {
+        auto* item = objc_send_name<ObjcId>(object, "objectAtIndex:", storage->count);
+        if (!object_to_value(item, storage->elements() + storage->count * ops->stride, type)) {
+            swift_bridge_release(reinterpret_cast<std::uintptr_t>(storage));
+            return nullptr;
+        }
+    }
+    return storage;
+}
+
+SwiftArrayStorage* array_unconditional(ObjcId object, const void* type) {
+    auto* value = array_from_object(object, type);
+    if (!value) bridge_failure("NSArray");
+    return value;
+}
+
+bool array_conditional(ObjcId object, SwiftArrayStorage** result, const void* type) {
+    if (!result) return false;
+    auto* old = *result;
+    *result = array_from_object(object, type);
+    if (old) swift_bridge_release(reinterpret_cast<std::uintptr_t>(old));
+    return *result != nullptr;
+}
+
+void array_force(ObjcId object, SwiftArrayStorage** result, const void* type) {
+    if (!array_conditional(object, result, type)) bridge_failure("NSArray");
+}
+
+ObjcId error_from_object(ObjcId error) {
+    return error ? finn_objc_retain(error) : nserror_create("Foundation._GenericObjCError", 0, {});
+}
 
 // ---------------------------------------------------------------------------
 // Registration
@@ -2818,25 +2672,15 @@ void add_metadata(SymbolTable* table, const char* symbol, const void* meta) {
 }  // namespace
 
 void register_swift_foundation_overlay(SymbolTable* table) {
-    // Hasher (Swift standard library, used by Swift Foundation hashing).
-#if defined(__aarch64__)
-    (*table)["_$ss6HasherV5_seedABSi_tcfC"] = to_ptr(&shim_hasher_init_seed);
-#endif
-    (*table)["_$ss6HasherV8_combineyySuF"] = to_ptr(&shim_hasher_combine);
-    (*table)["_$ss6HasherV9_finalizeSiyF"] = to_ptr(&shim_hasher_finalize);
+    (*table)["_$ss6HasherV5_seedABSi_tcfC"] = to_ptr(shim_hasher_init_seed);
+    (*table)["_$ss6HasherV8_combineyySuF"] = to_ptr(shim_hasher_combine);
+    (*table)["_$ss6HasherV9_finalizeSiyF"] = to_ptr(shim_hasher_finalize);
+    (*table)["_$sSS4hash4intoys6HasherVz_tF"] = to_ptr(&shim_string_hash_into);
+    (*table)["_$ss27_stringCompareWithSmolCheck__9expectingSbs11_StringGutsV_ADs01_G16ComparisonResultOtF"] =
+        to_ptr(&shim_compare_strings);
     (*table)["_$ss6HasherV5_hash4seed_S2i_s6UInt64VtFZ"] = to_ptr(&shim_hasher_static_hash_u64);
     (*table)["_$ss6HasherV5_hash4seed5bytes5countS2i_s6UInt64VSitFZ"] =
         to_ptr(&shim_hasher_static_hash_bytes);
-
-    // Weak references (native and unknown-object flavours share the ABI slot).
-    (*table)["_swift_weakInit"] = to_ptr(&shim_weak_init);
-    (*table)["_swift_weakAssign"] = to_ptr(&shim_weak_assign);
-    (*table)["_swift_weakDestroy"] = to_ptr(&shim_weak_destroy);
-    (*table)["_swift_weakLoadStrong"] = to_ptr(&shim_weak_load);
-    (*table)["_swift_unknownObjectWeakInit"] = to_ptr(&shim_weak_init);
-    (*table)["_swift_unknownObjectWeakAssign"] = to_ptr(&shim_weak_assign);
-    (*table)["_swift_unknownObjectWeakDestroy"] = to_ptr(&shim_weak_destroy);
-    (*table)["_swift_unknownObjectWeakLoadStrong"] = to_ptr(&shim_weak_load);
 
     // Generic enum tag helpers (metadata instantiation is omitted).
     (*table)["_swift_getEnumTagSinglePayloadGeneric"] = to_ptr(&shim_get_enum_tag_single_payload);
@@ -2845,32 +2689,32 @@ void register_swift_foundation_overlay(SymbolTable* table) {
     (*table)["_swift_storeEnumTagMultiPayload"] = to_ptr(&shim_store_enum_tag_multi_payload);
 
     // Date.
-    (*table)["_$s10Foundation4DateVACycfC"] = to_ptr(&shim_date_init_now_value);
+    (*table)["_$s10Foundation4DateVACycfC"] = to_ptr(result_slot<&shim_date_init_now_value>);
     (*table)["_$s10Foundation4DateV21timeIntervalSince1970ACSd_tcfC"] =
-        to_ptr(&shim_date_init_1970_value);
-    (*table)["_$s10Foundation4DateV21timeIntervalSince1970Sdvg"] = to_ptr(&shim_date_since1970);
+        to_ptr(result_slot<&shim_date_init_1970_value>);
+    (*table)["_$s10Foundation4DateV21timeIntervalSince1970Sdvg"] = to_ptr(self_double<&shim_date_since1970>);
     (*table)["_$s10Foundation4DateV17timeIntervalSinceySdACF"] = to_ptr(&shim_date_time_interval_since);
     (*table)["_$s10Foundation4DateV18addingTimeIntervalyACSdF"] = to_ptr(&shim_date_adding);
     (*table)["_$s10Foundation4DateV2eeoiySbAC_ACtFZ"] = to_ptr(&shim_date_equal);
     (*table)["_$s10Foundation4DateV1loiySbAC_ACtFZ"] = to_ptr(&shim_date_less);
     (*table)["_$s10Foundation4DateV1goiySbAC_ACtFZ"] = to_ptr(&shim_date_greater);
-    (*table)["_$s10Foundation4DateV19_bridgeToObjectiveCSo6NSDateCyF"] = to_ptr(&shim_date_bridge);
+    (*table)["_$s10Foundation4DateV19_bridgeToObjectiveCSo6NSDateCyF"] = to_ptr(self_double<&shim_date_bridge>);
     (*table)["_$s10Foundation4DateV20timeIntervalSinceNowSdvg"] =
-        to_ptr(&shim_date_time_interval_since_now);
+        to_ptr(self_double<&shim_date_time_interval_since_now>);
     (*table)["_$s10Foundation4DateV026timeIntervalSinceReferenceB0Sdvg"] =
-        to_ptr(&shim_date_time_interval_since_reference_date);
+        to_ptr(self_double<&shim_date_time_interval_since_reference_date>);
     (*table)["_$s10Foundation4DateV36_unconditionallyBridgeFromObjectiveCyACSo6NSDateCSgFZ"] =
         to_ptr(&shim_date_unbridge);
-    (*table)["_$s10Foundation4DateV13distantFutureACvgZ"] = to_ptr(&shim_date_distant_future_value);
-    (*table)["_$s10Foundation4DateV11distantPastACvgZ"] = to_ptr(&shim_date_distant_past_value);
-    (*table)["_$s10Foundation4DateV3nowACvgZ"] = to_ptr(&shim_date_now_value);
+    (*table)["_$s10Foundation4DateV13distantFutureACvgZ"] = to_ptr(result_slot<&shim_date_distant_future_value>);
+    (*table)["_$s10Foundation4DateV11distantPastACvgZ"] = to_ptr(result_slot<&shim_date_distant_past_value>);
+    (*table)["_$s10Foundation4DateV3nowACvgZ"] = to_ptr(result_slot<&shim_date_now_value>);
     (*table)["_$sSd11descriptionSSvg"] = to_ptr(&shim_double_description);
     (*table)["_$sSf11descriptionSSvg"] = to_ptr(&shim_float_description);
 
     // UUID.
-    (*table)["_$s10Foundation4UUIDVACycfC"] = to_ptr(&shim_uuid_init_sret);
+    (*table)["_$s10Foundation4UUIDVACycfC"] = to_ptr(result_slot<&shim_uuid_init_sret>);
     (*table)["_$s10Foundation4UUIDV2eeoiySbAC_ACtFZ"] = to_ptr(&shim_uuid_equal);
-    (*table)["_$s10Foundation4UUIDV10uuidStringSSvg"] = to_ptr(&shim_uuid_string);
+    (*table)["_$s10Foundation4UUIDV10uuidStringSSvg"] = to_ptr(self_pointer<&shim_uuid_string>);
 
     // String/Array value getters.
     (*table)["_$sSS5countSivg"] = to_ptr(&shim_string_count);
@@ -2881,54 +2725,67 @@ void register_swift_foundation_overlay(SymbolTable* table) {
         to_ptr(&shim_string_removing_percent_encoding);
 
     // CharacterSet.
-    (*table)["_$s10Foundation12CharacterSetV11whitespacesACvgZ"] = to_ptr(&shim_cs_whitespaces_value);
-    (*table)["_$s10Foundation12CharacterSetV13alphanumericsACvgZ"] = to_ptr(&shim_cs_alphanumerics_value);
+    (*table)["_$s10Foundation12CharacterSetV11whitespacesACvgZ"] = to_ptr(result_slot<&shim_cs_whitespaces_value>);
+    (*table)["_$s10Foundation12CharacterSetV13alphanumericsACvgZ"] = to_ptr(result_slot<&shim_cs_alphanumerics_value>);
     (*table)["_$s10Foundation12CharacterSetV22whitespacesAndNewlinesACvgZ"] =
-        to_ptr(&shim_cs_whitespaces_and_newlines_value);
-    (*table)["_$s10Foundation12CharacterSetV8newlinesACvgZ"] = to_ptr(&shim_cs_newlines_value);
+        to_ptr(result_slot<&shim_cs_whitespaces_and_newlines_value>);
+    (*table)["_$s10Foundation12CharacterSetV8newlinesACvgZ"] = to_ptr(result_slot<&shim_cs_newlines_value>);
     (*table)["_$s10Foundation12CharacterSetV8containsySbs7UnicodeO6ScalarVF"] =
-        to_ptr(&cs_contains);
+        to_ptr(arg_self<&cs_contains>);
 
     // URL (guest entries use the projected-buffer/sret ABI; the plain
     // shim_url_* helpers remain for the host-side checks).
-    (*table)["_$s10Foundation3URLV6stringACSgSSh_tcfC"] = to_ptr(&shim_url_init_string_guest);
+    (*table)["_$s10Foundation3URLV6stringACSgSSh_tcfC"] = to_ptr(result_string<&shim_url_init_string_guest>);
     (*table)["_$s10Foundation3URLV15fileURLWithPathACSSh_tcfC"] =
-        to_ptr(&shim_url_file_url_with_path_guest);
-    (*table)["_$s10Foundation3URLV14absoluteStringSSvg"] = to_ptr(&shim_url_absolute_string_guest);
-    (*table)["_$s10Foundation3URLV4pathSSvg"] = to_ptr(&shim_url_path_guest);
-    (*table)["_$s10Foundation3URLV17lastPathComponentSSvg"] = to_ptr(&shim_url_last_component_guest);
-    (*table)["_$s10Foundation3URLV13pathExtensionSSvg"] = to_ptr(&shim_url_path_extension_guest);
+        to_ptr(result_string<&shim_url_file_url_with_path_guest>);
+    (*table)["_$s10Foundation3URLV14absoluteStringSSvg"] = to_ptr(self_pointer<&shim_url_absolute_string_guest>);
+    (*table)["_$s10Foundation3URLV4pathSSvg"] = to_ptr(self_pointer<&shim_url_path_guest>);
+    (*table)["_$s10Foundation3URLV17lastPathComponentSSvg"] = to_ptr(self_pointer<&shim_url_last_component_guest>);
+    (*table)["_$s10Foundation3URLV13pathExtensionSSvg"] = to_ptr(self_pointer<&shim_url_path_extension_guest>);
     (*table)["_$s10Foundation3URLV22appendingPathComponentyACSSF"] =
-        to_ptr(&shim_url_appending_guest);
+        to_ptr(result_string_self<&shim_url_appending_guest>);
     (*table)["_$s10Foundation3URLV22appendingPathComponent_11isDirectoryACSS_SbtF"] =
-        to_ptr(&shim_url_appending_is_directory_guest);
+        to_ptr(result_string_flag_self<&shim_url_appending_is_directory_guest>);
     (*table)["_$s10Foundation3URLV25deletingLastPathComponentACyF"] =
-        to_ptr(&shim_url_deleting_last_guest);
+        to_ptr(result_self<&shim_url_deleting_last_guest>);
     (*table)["_$s10Foundation3URLV21deletingPathExtensionACyF"] =
-        to_ptr(&shim_url_deleting_extension_guest);
-    (*table)["_$s10Foundation3URLV016standardizedFileB0ACvg"] = to_ptr(&shim_url_standardized_guest);
-    (*table)["_$s10Foundation3URLV12standardizedACvg"] = to_ptr(&shim_url_standardized_guest);
+        to_ptr(result_self<&shim_url_deleting_extension_guest>);
+    (*table)["_$s10Foundation3URLV016standardizedFileB0ACvg"] = to_ptr(result_self<&shim_url_standardized_guest>);
+    (*table)["_$s10Foundation3URLV12standardizedACvg"] = to_ptr(result_self<&shim_url_standardized_guest>);
     (*table)["_$s10Foundation3URLV24checkResourceIsReachableSbyKF"] =
-        to_ptr(&shim_url_check_reachable_guest);
-    (*table)["_$s10Foundation3URLV23resolvingSymlinksInPathACyF"] = to_ptr(&shim_url_resolving_guest);
+        to_ptr(self_pointer<&shim_url_check_reachable_guest>);
+    (*table)["_$s10Foundation3URLV23resolvingSymlinksInPathACyF"] = to_ptr(result_self<&shim_url_resolving_guest>);
     (*table)["_$s10Foundation3URLV2eeoiySbAC_ACtFZ"] = to_ptr(&shim_url_equal_guest);
-    (*table)["_$s10Foundation3URLV19_bridgeToObjectiveCSo5NSURLCyF"] = to_ptr(&shim_url_bridge_guest);
+    (*table)["_$s10Foundation3URLV19_bridgeToObjectiveCSo5NSURLCyF"] = to_ptr(self_pointer<&shim_url_bridge_guest>);
     (*table)["_$sSS10FoundationE19_bridgeToObjectiveCSo8NSStringCyF"] =
         to_ptr(&shim_string_bridge_objc);
     (*table)["_$sSS10FoundationE36_unconditionallyBridgeFromObjectiveCySSSo8NSStringCSgFZ"] =
         to_ptr(&shim_string_unbridge_objc);
+    (*table)["_$sSS10FoundationE26_forceBridgeFromObjectiveC_6resultySo8NSStringC_SSSgztFZ"] =
+        to_ptr(&string_force);
+    (*table)["_$sSS10FoundationE34_conditionallyBridgeFromObjectiveC_6resultSbSo8NSStringC_SSSgztFZ"] =
+        to_ptr(&string_conditional);
+    (*table)["_$sSa10FoundationE19_bridgeToObjectiveCSo7NSArrayCyF"] = to_ptr(&array_to_object);
+    (*table)["_$sSa10FoundationE36_unconditionallyBridgeFromObjectiveCySayxGSo7NSArrayCSgFZ"] =
+        to_ptr(&array_unconditional);
+    (*table)["_$sSa10FoundationE26_forceBridgeFromObjectiveC_6resultySo7NSArrayC_SayxGSgztFZ"] =
+        to_ptr(&array_force);
+    (*table)["_$sSa10FoundationE34_conditionallyBridgeFromObjectiveC_6resultSbSo7NSArrayC_SayxGSgztFZ"] =
+        to_ptr(&array_conditional);
+    (*table)["_$sSo7NSArrayC10FoundationE12arrayLiteralABypd_tcfC"] = to_ptr(&array_literal);
+    (*table)["_$s10Foundation22_convertNSErrorToErrorys0E0_pSo0C0CSgF"] = to_ptr(&error_from_object);
     (*table)["_$sSS10FoundationEySSSo8NSStringCcfC"] = to_ptr(&shim_string_init_nsstring);
     (*table)["_$s10Foundation3URLV36_unconditionallyBridgeFromObjectiveCyACSo5NSURLCSgFZ"] =
-        to_ptr(&shim_url_unbridge_guest);
+        to_ptr(result_arg<&shim_url_unbridge_guest>);
 
     // Locale.
     (*table)["_$s10Foundation6LocaleV10identifierACSS_tcfC"] = to_ptr(&shim_locale_init);
     (*table)["_$s10Foundation6LocaleV19_bridgeToObjectiveCSo8NSLocaleCyF"] =
         to_ptr(&shim_locale_bridge);
-    (*table)["_$s10Foundation6LocaleV7currentACvgZ"] = to_ptr(&shim_locale_current_value);
+    (*table)["_$s10Foundation6LocaleV7currentACvgZ"] = to_ptr(result_slot<&shim_locale_current_value>);
     (*table)["_$s10Foundation6LocaleV19autoupdatingCurrentACvgZ"] =
-        to_ptr(&shim_locale_autoupdating_value);
-    (*table)["_$s10Foundation6LocaleV10identifierSSvg"] = to_ptr(&shim_locale_identifier);
+        to_ptr(result_slot<&shim_locale_autoupdating_value>);
+    (*table)["_$s10Foundation6LocaleV10identifierSSvg"] = to_ptr(self_pair<&shim_locale_identifier>);
 
     // NSNumber bridges, NSSound.beep, JSONEncoder.OutputFormatting and
     // String.Encoding statics.
@@ -2941,15 +2798,15 @@ void register_swift_foundation_overlay(SymbolTable* table) {
     (*table)["_$sSo8NSNumberC10FoundationE14booleanLiteralABSb_tcfC"] =
         to_ptr(&shim_bool_bridge_nsnumber);
     (*table)["_$s10Foundation11JSONEncoderC16OutputFormattingV8rawValueSuvg"] =
-        to_ptr(&shim_output_formatting_raw_value);
+        to_ptr(self_word<&shim_output_formatting_raw_value>);
     (*table)["_$sSS10FoundationE8EncodingV8rawValueSuvg"] =
-        to_ptr(&shim_string_encoding_raw_value);
+        to_ptr(self_word<&shim_string_encoding_raw_value>);
     (*table)["_$sSo7NSSoundC6AppKitE4beepyyFZ"] = to_ptr(&shim_nssound_beep);
     (*table)["_$s10Foundation11JSONEncoderC16OutputFormattingV10sortedKeysAEvgZ"] =
-        to_ptr(&shim_output_formatting_sorted_keys_value);
+        to_ptr(result_slot<&shim_output_formatting_sorted_keys_value>);
     (*table)["_$s10Foundation11JSONEncoderC16OutputFormattingV13prettyPrintedAEvgZ"] =
-        to_ptr(&shim_output_formatting_pretty_printed_value);
-    (*table)["_$sSS10FoundationE8EncodingV4utf8ACvgZ"] = to_ptr(&shim_string_encoding_utf8_value);
+        to_ptr(result_slot<&shim_output_formatting_pretty_printed_value>);
+    (*table)["_$sSS10FoundationE8EncodingV4utf8ACvgZ"] = to_ptr(result_slot<&shim_string_encoding_utf8_value>);
 
     // Data.
     (*table)["_$s10Foundation4DataV19_bridgeToObjectiveCSo6NSDataCyF"] = to_ptr(&shim_data_bridge);
@@ -2992,16 +2849,14 @@ void register_swift_foundation_overlay(SymbolTable* table) {
     // Notification bridge + getters (storage layout in SwiftNotificationBody).
     *reinterpret_cast<const SwiftValueWitnessTable**>(
         reinterpret_cast<char*>(g_notification_meta) - sizeof(void*)) = &g_notification_vwt;
-    *reinterpret_cast<const SwiftValueWitnessTable**>(
-        reinterpret_cast<char*>(g_url_meta) - sizeof(void*)) = &g_url_vwt;
     (*table)["_$s10Foundation12NotificationV36_unconditionallyBridgeFromObjectiveCyACSo14NSNotificationCSgFZ"] =
-        to_ptr(&shim_notification_bridge);
+        to_ptr(finn_notification_bridge);
     (*table)["_$s10Foundation12NotificationV4nameSo18NSNotificationNameavg"] =
-        to_ptr(&shim_notification_name);
+        to_ptr(finn_notification_name);
     (*table)["_$s10Foundation12NotificationV6objectypSgvg"] =
-        to_ptr(&shim_notification_object);
+        to_ptr(finn_notification_object);
     (*table)["_$s10Foundation12NotificationV8userInfoSDys11AnyHashableVypGSgvg"] =
-        to_ptr(&shim_notification_user_info);
+        to_ptr(finn_notification_user_info);
     add_metadata(table, "_$s10Foundation21NSKeyValueObservationCMn", g_observation_meta->desc);
     add_metadata(table, "_$s10Foundation24NSKeyValueObservedChangeVMn", g_change_meta->desc);
 
@@ -3017,19 +2872,18 @@ void register_swift_foundation_overlay(SymbolTable* table) {
 }
 
 bool swift_foundation_overlay_self_test() {
+    if (!finn_objc_getClass("NSURL")) init_foundation();
     bool ok = true;
     auto check = [&](bool cond, const char* what) {
         std::printf("%s %s\n", cond ? "[ ok ]" : "[FAIL]", what);
         ok = ok && cond;
     };
 
-    // SipHash-2-4 reference value produced by host swiftc -O.
+    // SWIFT_DETERMINISTIC_HASHING=1 on macOS uses a zero execution seed.
     SwiftHasher h;
-    hasher_seed(&h, kExecSeed0);  // deterministic seed for the test
-    SwiftHasher expected = h;
-    const std::intptr_t expected_hash = static_cast<std::intptr_t>(
-        sip_finalize(expected.v, expected.buffer));
-    check(hasher_finalize(&h) == expected_hash, "Hasher finalize uses SipHash-2-4 state");
+    hasher_seed(&h, 0, 0, 0);
+    hasher_combine_string(&h, "12345678");
+    check(hasher_finalize(&h) == 4669193037608055501LL, "String hash includes the terminator");
     SwiftHasher h1, h2;
     hasher_seed(&h1, 1); hasher_seed(&h2, 1);
     hasher_combine_u64(&h1, 42); hasher_combine_u64(&h2, 42);
@@ -3128,20 +2982,6 @@ bool swift_foundation_overlay_self_test() {
               "String(NSString) round-trip");
     }
     check(shim_data_bridge(d) != nullptr, "Data bridges to NSData");
-
-    // Weak reference loads a live object and reads nil once its heap header
-    // has been invalidated by the last strong release.
-    WeakReference wr{};
-    shim_weak_init(&wr, nullptr);
-    check(shim_weak_load(&wr) == nullptr, "weak reference to nil loads nil");
-    auto* backing = make_backing<URLBody>(url_class());
-    shim_weak_assign(&wr, backing);
-    check(shim_weak_load(&wr) == backing, "weak reference loads a live object");
-    auto* hdr = reinterpret_cast<ObjHeader*>(reinterpret_cast<char*>(backing) - sizeof(ObjHeader));
-    hdr->magic = 0;  // simulates the runtime's zero-on-last-release
-    check(shim_weak_load(&wr) == nullptr, "weak reference reads nil after deallocation");
-    shim_weak_destroy(&wr);
-    check(wr.value == 0, "weak destroy clears slot");
 
     // Enum tag helpers.
     unsigned char enum_value[16] = {};

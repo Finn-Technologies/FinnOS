@@ -586,6 +586,9 @@ MacosCommandPlan build_macos_launch_plan(const std::string& app_or_binary_path) 
     const MacosRuntimeStatus rt = probe_macos_runtime();
     if (rt.finn_darwin_installed) {
         plan.argv = {rt.finn_darwin_bin, "run", app_or_binary_path};
+        // AppKit frames are in points. Qt already scales their Wayland
+        // buffers according to the compositor's preferred scale.
+        plan.qt_uses_wayland_scale = true;
         plan.note = "Launch via FinnOS Darwin runtime (finn-darwin)";
         plan.ok = true;
         return plan;

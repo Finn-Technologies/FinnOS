@@ -7,6 +7,7 @@
 #include "darwin/objc_runtime.hpp"
 
 #include "darwin/compat_symbols.hpp"
+#include "darwin/foundation.hpp"
 
 #include <cerrno>
 #include <sys/mman.h>
@@ -45,6 +46,8 @@ struct ObjcHeapHeader {
 
 struct RuntimeState {
     std::mutex mu;
+    std::mutex methods_mu;
+    std::unordered_set<ObjcImp*> method_handles;
     bool initialized = false;
     std::unordered_map<std::string, const char*> selectors;
     std::unordered_map<std::string, ObjcClass*> classes;
@@ -198,8 +201,10 @@ void import_mach_method_list(ObjcClass* target_cls, std::uintptr_t list_addr) {
             const std::uintptr_t imp_target =
                 static_cast<std::uintptr_t>(static_cast<std::intptr_t>(imp_field_addr) + rm->imp_offset);
             if (sel_str && imp_target) {
+                const auto types = reinterpret_cast<std::uintptr_t>(&rm->types_offset) + rm->types_offset;
                 finn_class_addMethod(target_cls, finn_sel_registerName(sel_str),
-                                     reinterpret_cast<ObjcImp>(imp_target));
+                                     reinterpret_cast<ObjcImp>(imp_target),
+                                     rm->types_offset ? reinterpret_cast<const char*>(types) : nullptr);
             }
         } else {
             const auto* m = reinterpret_cast<const MachObjcMethod64*>(elem);
@@ -597,7 +602,7 @@ ObjcClass* lookup_or_realize_mach_class(std::uintptr_t raw_ptr) {
                                 : static_cast<std::size_t>(ro->instance_size),
                       delta == 0 ? static_cast<std::size_t>(ro->instance_size)
                                  : std::size_t{0}});
-        if (delta != 0 && ro->ivars != 0 &&
+        if (ro->ivars != 0 &&
             state.patched_ivar_lists.insert(ro->ivars).second &&
             guest_pointer_is_mapped(ro->ivars) && guest_pointer_is_mapped(ro->ivars + 7)) {
             const auto* list = reinterpret_cast<const MachObjcIvarList*>(ro->ivars);
@@ -615,8 +620,24 @@ ObjcClass* lookup_or_realize_mach_class(std::uintptr_t raw_ptr) {
                         continue;
                     }
                     const std::int64_t patched = static_cast<std::int64_t>(*slot) + delta;
-                    if (patched >= 0 && patched < (1 << 20)) {
-                        *slot = static_cast<std::int32_t>(patched);
+                    if (patched < 0 || patched >= (1 << 20)) continue;
+                    if (delta != 0) *slot = static_cast<std::int32_t>(patched);
+                    // Older Interface Builder outlets can be direct object ivars.
+                    // Never expose scalar slots or the bridge superclass storage.
+                    const auto offset = static_cast<std::size_t>(patched);
+                    const auto name = reinterpret_cast<std::uintptr_t>(ivar->name);
+                    if (ivar->size == sizeof(ObjcId) && offset % alignof(ObjcId) == 0 &&
+                        offset >= (super_cls ? super_cls->instance_size : sizeof(ObjcObject)) &&
+                        offset + sizeof(ObjcId) <= cls->instance_size &&
+                        guest_pointer_is_mapped(reinterpret_cast<std::uintptr_t>(ivar->type)) &&
+                        *ivar->type == '@' && guest_pointer_is_mapped(name)) {
+                        // Probe the next page only when the name straddles it.
+                        constexpr std::size_t limit = 256;
+                        const auto bound = guest_pointer_is_mapped(name + limit - 1)
+                                               ? limit : 4096 - (name % 4096);
+                        const auto len = ::strnlen(ivar->name, bound);
+                        if (len && len < bound)
+                            cls->object_ivars.emplace(std::string(ivar->name, len), offset);
                     }
                 }
             }
@@ -650,54 +671,64 @@ ObjcClass* lookup_or_realize_mach_class(std::uintptr_t raw_ptr) {
 }
 
 // --- Blocks runtime shims ---
-int g_concrete_global_block_isa = 0;
-int g_concrete_stack_block_isa = 0;
-int g_concrete_malloc_block_isa = 0;
 std::uintptr_t g_objc_empty_cache[4] = {};
 std::uintptr_t g_objc_empty_vtable[4] = {};
 
-void* shim_block_copy(const void* aBlock) {
-    if (!aBlock) return nullptr;
-    const auto* blk = reinterpret_cast<const DarwinBlockLayout*>(aBlock);
-    if (blk->isa == &g_concrete_global_block_isa ||
-        blk->isa == &g_concrete_malloc_block_isa) {
-        return const_cast<void*>(aBlock);
-    }
-    // Copy stack block to heap (descriptor->size is at offset 8 of descriptor)
-    std::size_t size = sizeof(DarwinBlockLayout);
-    if (blk->descriptor) {
-        const auto* desc = reinterpret_cast<const std::uintptr_t*>(blk->descriptor);
-        if (desc[1] >= sizeof(DarwinBlockLayout) && desc[1] < 65536) {
-            size = static_cast<std::size_t>(desc[1]);
-        }
-    }
-    auto* copy = reinterpret_cast<DarwinBlockLayout*>(std::malloc(size));
-    if (!copy) return nullptr;
-    std::memcpy(copy, blk, size);
-    copy->isa = &g_concrete_malloc_block_isa;
-    // Run the descriptor copy helper when present: it retains captured
-    // objects and moves __block storage to the heap. Skipping it (the old
-    // behavior) left heap copies pointing at dead stack byref storage.
-    if (blk->flags & 0x20000000u) {  // BLOCK_HAS_COPY_DISPOSE
-        const auto* desc = reinterpret_cast<void* const*>(blk->descriptor);
-        if (desc && desc[2]) {
-            using CopyFn = void (*)(void*, const void*);
-            reinterpret_cast<CopyFn>(desc[2])(copy, blk);
-        }
-    }
-    return copy;
+constexpr int kCopyDispose = 1 << 25;
+constexpr int kGlobalBlock = 1 << 28;
+constexpr std::size_t kMaxCaptureSize = 64 * 1024;
+
+struct BlockDescriptor {
+    std::uintptr_t reserved;
+    std::size_t size;
+    void (*copy)(void*, const void*);
+    void (*dispose)(const void*);
+};
+
+void block_dtor(ObjcId self) {
+    auto* b = reinterpret_cast<DarwinBlockLayout*>(self);
+    if (!(b->flags & kCopyDispose)) return;
+    auto* descriptor = static_cast<const BlockDescriptor*>(b->descriptor);
+    if (descriptor && descriptor->dispose) descriptor->dispose(b);
 }
 
-void shim_block_release(const void*) {}
-// libclosure field flags (Block_private.h): low bits select the field
-// kind (3=object, 7=block), bit 3 (8) is BLOCK_FIELD_IS_BYREF for
-// __block variables, and 0x1000000 is BLOCK_FIELD_IS_BYREF_LAYOUT (an
-// additional layout hint, not the byref bit itself).
+// ARC and -copy can both own the same block. A normal runtime instance
+// gives them one reference count, weak references and a final destructor.
+struct BlockClasses {
+    ObjcClass* global;
+    ObjcClass* stack;
+    ObjcClass* heap;
+};
+const BlockClasses& block_classes() {
+    static const auto classes = [] {
+        auto* root = finn_objc_getClass("NSObject");
+        if (!root) {
+            root = finn_objc_allocateClassPair(nullptr, "NSObject");
+            finn_objc_registerClassPair(root);
+        }
+        auto make = [root](const char* name) {
+            auto* cls = finn_objc_allocateClassPair(root, name);
+            finn_objc_registerClassPair(cls);
+            return cls;
+        };
+        BlockClasses result{make("NSConcreteGlobalBlock"), make("NSConcreteStackBlock"),
+                            make("NSConcreteMallocBlock")};
+        result.heap->cpp_destructor = &block_dtor;
+        return result;
+    }();
+    return classes;
+}
+
+void* shim_block_copy(const void* block) { return finn_block_copy(block); }
+void shim_block_release(const void* block) {
+    finn_objc_release(static_cast<ObjcId>(const_cast<void*>(block)));
+}
+
 enum : int {
     kBlockFieldIsObject = 3,
     kBlockFieldIsBlock = 7,
     kBlockFieldIsByref = 8,
-    kBlockFieldIsByrefLayout = 0x1000000,
+    kBlockByrefCaller = 128,
 };
 
 struct BlockByref {
@@ -706,44 +737,83 @@ struct BlockByref {
     int flags;
     std::uint32_t size;
 };
+struct ByrefHelpers {
+    void (*keep)(void*, void*);
+    void (*destroy)(void*);
+};
+
+// The stack scope and every escaping block share a single forwarding
+// cell. Its fields can include other blocks, so call guest helpers without
+// holding the registry lock.
+std::mutex g_byref_mutex;
+std::unordered_map<BlockByref*, std::size_t> g_byref_owners;
+
+BlockByref* copy_byref(BlockByref* source) {
+    if (!finn_guest_range_is_mapped(source, sizeof(BlockByref))) return nullptr;
+    std::unique_lock lock(g_byref_mutex);
+    auto* current = source->forwarding ? source->forwarding : source;
+    if (auto it = g_byref_owners.find(current); it != g_byref_owners.end()) {
+        ++it->second;
+        return current;
+    }
+    if (current != source) return nullptr;
+    const bool helpers = (source->flags & kCopyDispose) != 0;
+    const auto minimum = sizeof(BlockByref) + (helpers ? sizeof(ByrefHelpers) : 0);
+    if (source->size < minimum || source->size > kMaxCaptureSize ||
+        !finn_guest_range_is_mapped(source, source->size)) return nullptr;
+    auto* cell = static_cast<BlockByref*>(std::malloc(source->size));
+    if (!cell) return nullptr;
+    std::memcpy(cell, source, source->size);
+    source->forwarding = cell->forwarding = cell;
+    g_byref_owners.emplace(cell, 2);
+    lock.unlock();
+    if (helpers) {
+        auto* ops = reinterpret_cast<ByrefHelpers*>(cell + 1);
+        if (ops->keep) ops->keep(cell, source);
+    }
+    return cell;
+}
+
+void release_byref(const BlockByref* source) {
+    if (!source) return;
+    std::unique_lock lock(g_byref_mutex);
+    auto* cell = source->forwarding;
+    auto it = g_byref_owners.find(cell);
+    if (it == g_byref_owners.end() || --it->second) return;
+    g_byref_owners.erase(it);
+    lock.unlock();
+    if (cell->flags & kCopyDispose) {
+        auto* ops = reinterpret_cast<ByrefHelpers*>(cell + 1);
+        if (ops->destroy) ops->destroy(cell);
+    }
+    std::free(cell);
+}
 
 void shim_block_object_assign(void* dst, const void* src, int flags) {
-    if (!dst || !src) return;
-    auto* slot = reinterpret_cast<void**>(dst);
-    if (flags & kBlockFieldIsByref) {
-        // Move the byref storage to the heap and swing both the source
-        // slot's forwarding pointer and the destination at it. Storing
-        // the stack address instead (the old behavior) leaves the heap
-        // block dereferencing dead stack once the creating frame returns
-        // — the bogus-self msgSend seen in Release builds.
-        auto* src_ref = const_cast<BlockByref*>(reinterpret_cast<const BlockByref*>(src));
-        BlockByref* actual = src_ref->forwarding ? src_ref->forwarding : src_ref;
-        if (actual != src_ref && actual->forwarding == actual) {
-            *slot = actual;  // already heap-resident
-            return;
-        }
-        const std::size_t size =
-            actual->size >= sizeof(BlockByref) && actual->size <= 64 * 1024
-                ? actual->size
-                : sizeof(BlockByref);
-        auto* copy = static_cast<BlockByref*>(std::malloc(size));
-        if (!copy) return;
-        std::memcpy(copy, actual, size);
-        copy->forwarding = copy;
-        if (src_ref != actual) src_ref->forwarding = copy;
-        *slot = copy;
-        return;
-    }
-    const int kind = flags & 0x7;
-    if (kind == kBlockFieldIsBlock) {
-        *slot = shim_block_copy(src);
-    } else if (kind == kBlockFieldIsObject) {
-        *slot = finn_objc_retain(reinterpret_cast<ObjcId>(const_cast<void*>(src)));
+    if (!dst) return;
+    auto* slot = static_cast<void**>(dst);
+    auto* value = const_cast<void*>(src);
+    if (!src || (flags & kBlockByrefCaller)) {
+        *slot = value;
+    } else if (flags & kBlockFieldIsByref) {
+        *slot = copy_byref(static_cast<BlockByref*>(value));
+    } else if ((flags & 0x7) == kBlockFieldIsBlock) {
+        *slot = finn_block_copy(src);
+    } else if ((flags & 0x7) == kBlockFieldIsObject) {
+        *slot = finn_objc_retain(static_cast<ObjcId>(value));
     } else {
-        *slot = const_cast<void*>(src);
+        *slot = value;
     }
 }
-void shim_block_object_dispose(const void*, int) {}
+
+void shim_block_object_dispose(const void* src, int flags) {
+    if (!src || (flags & kBlockByrefCaller)) return;
+    if (flags & kBlockFieldIsByref) {
+        release_byref(static_cast<const BlockByref*>(src));
+    } else if ((flags & 0x7) == kBlockFieldIsBlock || (flags & 0x7) == kBlockFieldIsObject) {
+        shim_block_release(src);
+    }
+}
 
 ObjcClass* resolve_class_ptr(void* raw) {
     if (!raw) return nullptr;
@@ -780,7 +850,9 @@ ObjcId shim_objc_opt_self(ObjcId obj) {
 }
 
 ObjcClass* shim_objc_opt_class(ObjcId obj) {
-    return finn_object_getClass(obj);
+    // Optimized +class returns the class itself. object_getClass would
+    // return its metaclass and break predicates involving guest classes.
+    return resolve_class_ptr(objc_send_name<ObjcId>(obj, "class"));
 }
 
 int shim_objc_opt_isKindOfClass(ObjcId obj, ObjcClass* cls) {
@@ -801,22 +873,16 @@ void shim_objc_storeStrong(ObjcId* location, ObjcId obj) {
 }
 
 ObjcId shim_objc_initWeak(ObjcId* location, ObjcId obj) {
-    if (location) *location = obj;
-    return obj;
-}
-
-ObjcId shim_objc_storeWeak(ObjcId* location, ObjcId obj) {
-    if (location) *location = obj;
-    return obj;
+    if (location) *location = nullptr;
+    return compat_weak_store(location, obj);
 }
 
 ObjcId shim_objc_loadWeakRetained(ObjcId* location) {
-    if (!location || !*location) return nullptr;
-    return finn_objc_retain(*location);
+    return compat_weak_load(location, &finn_objc_try_retain);
 }
 
 void shim_objc_destroyWeak(ObjcId* location) {
-    if (location) *location = nullptr;
+    compat_weak_store(location, nullptr);
 }
 
 ObjcId shim_objc_retainAutorelease(ObjcId obj) {
@@ -855,6 +921,30 @@ const char* shim_class_getName(ObjcClass* cls) {
 
 ObjcClass* shim_class_getSuperclass(ObjcClass* cls) {
     return cls ? cls->superclass : nullptr;
+}
+
+ObjcImp* shim_class_getInstanceMethod(ObjcClass* cls, ObjcSel selector) {
+    if (!cls || !selector) return nullptr;
+    auto& state = rt();
+    cls = resolve_class_ptr(cls);
+    auto sel = finn_sel_registerName(selector);
+    std::lock_guard<std::mutex> lock(state.methods_mu);
+    for (; cls; cls = cls->superclass) {
+        auto it = cls->methods.find(sel);
+        if (it == cls->methods.end()) continue;
+        // Class records live for the process. An unordered_map rehash
+        // preserves references to entries, including inherited methods.
+        auto* handle = &it->second;
+        state.method_handles.insert(handle);
+        return handle;
+    }
+    return nullptr;
+}
+
+void shim_method_exchangeImplementations(ObjcImp* a, ObjcImp* b) {
+    auto& state = rt();
+    std::lock_guard<std::mutex> lock(state.methods_mu);
+    if (state.method_handles.contains(a) && state.method_handles.contains(b)) std::swap(*a, *b);
 }
 
 ObjcId shim_unimplemented_sel(ObjcId self, ObjcSel sel) {
@@ -1046,6 +1136,7 @@ ObjcImp finn_objc_lookup_imp(ObjcId self, ObjcSel sel) {
     }
     if (!cls) return nullptr;
     // Fast pointer lookup first (selectors are interned), with strcmp fallback
+    std::lock_guard<std::mutex> lock(state.methods_mu);
     for (ObjcClass* cur = cls; cur != nullptr; cur = cur->superclass) {
         if (auto it = cur->methods.find(sel); it != cur->methods.end()) {
             if (std::getenv("FINN_DARWIN_VIEW_DEBUG") && sel &&
@@ -1075,6 +1166,7 @@ ObjcImp finn_objc_lookup_imp(ObjcId self, ObjcSel sel) {
 
 ObjcImp finn_objc_lookup_super_imp(ObjcSuper* super_info, ObjcSel sel) {
     if (!super_info || !super_info->receiver || !sel) return nullptr;
+    std::lock_guard<std::mutex> lock(rt().methods_mu);
     ObjcClass* cls = super_info->current_class ? super_info->current_class->superclass : nullptr;
     for (ObjcClass* cur = cls; cur != nullptr; cur = cur->superclass) {
         if (auto it = cur->methods.find(sel); it != cur->methods.end()) {
@@ -1086,6 +1178,20 @@ ObjcImp finn_objc_lookup_super_imp(ObjcSuper* super_info, ObjcSel sel) {
     }
     return reinterpret_cast<ObjcImp>(&shim_unimplemented_sel);
 }
+
+#if defined(__x86_64__)
+ObjcImp finn_objc_lookup_stret_imp(void* receiver, ObjcSel sel, int super) {
+    const auto imp = super ? finn_objc_lookup_super_imp(static_cast<ObjcSuper*>(receiver), sel)
+                           : finn_objc_lookup_imp(static_cast<ObjcId>(receiver), sel);
+    // The usual missing-method handler expects self in rdi. Tail-calling
+    // it here would treat the result buffer as a receiver.
+    if (imp == reinterpret_cast<ObjcImp>(&shim_unimplemented_sel)) {
+        std::fputs("finn-darwin: unimplemented structure-returning selector\n", stderr);
+        return nullptr;
+    }
+    return imp;
+}
+#endif
 
 }  // extern "C"
 
@@ -1162,10 +1268,55 @@ ObjcClass* finn_objc_getMetaClass(const char* name) {
     return cls ? cls->isa : nullptr;
 }
 
-bool finn_class_addMethod(ObjcClass* cls, ObjcSel sel, ObjcImp imp, const char*) {
+std::string finn_class_framework_path(ObjcClass* cls) {
+    auto& state = rt();
+    std::lock_guard<std::mutex> lock(state.mu);
+    cls = resolve_class_ptr(cls);
+    if (std::find(state.owned_classes.begin(), state.owned_classes.end(), cls) ==
+        state.owned_classes.end()) return {};
+    return cls->framework_path;
+}
+
+// Bindings box getters and unbox single-argument setters. The value
+// type leads a getter signature and follows self and _cmd in a setter.
+static char property_type(const char* types, bool getter) {
+    if (!types) return 0;
+    const auto addr = reinterpret_cast<std::uintptr_t>(types);
+    if (!guest_pointer_is_mapped(addr) || !guest_pointer_is_mapped(addr + 31)) return 0;
+    if (getter) return types[0];
+    std::string_view encoded(types, strnlen(types, 32));
+    for (const char part : {'v', '@', ':'}) {
+        if (encoded.empty() || encoded.front() != part) return 0;
+        encoded.remove_prefix(1);
+        while (!encoded.empty() && encoded.front() >= '0' && encoded.front() <= '9')
+            encoded.remove_prefix(1);
+    }
+    return encoded.empty() ? 0 : encoded.front();
+}
+
+char finn_objc_property_type(ObjcId obj, ObjcSel sel) {
+    if (!obj || !sel) return 0;
+    std::lock_guard<std::mutex> lock(rt().methods_mu);
+    for (auto* c = obj->isa; c; c = c->superclass) {
+        auto it = c->property_types.find(sel);
+        if (it != c->property_types.end()) return it->second;
+        if (c->methods.contains(sel)) break;
+    }
+    return 0;
+}
+
+bool finn_class_addMethod(ObjcClass* cls, ObjcSel sel, ObjcImp imp, const char* types) {
     if (!cls || !sel || !imp) return false;
     ObjcSel interned = finn_sel_registerName(sel);
+    std::lock_guard<std::mutex> lock(rt().methods_mu);
     cls->methods[interned] = imp;
+    const std::string_view name(interned);
+    const auto colon = name.find(':');
+    const bool getter = colon == std::string_view::npos;
+    if (getter || (name.starts_with("set") && colon == name.size() - 1)) {
+        if (auto type = property_type(types, getter)) cls->property_types[interned] = type;
+        else cls->property_types.erase(interned);
+    }
     return true;
 }
 
@@ -1206,17 +1357,12 @@ bool finn_objc_respondsToSelector(ObjcId obj, ObjcSel sel) {
                       reinterpret_cast<ObjcClass*>(obj)) != state.owned_classes.end();
         if (!live && !mach_class && !owned_class) return false;
     }
-    for (ObjcClass* cur = obj->isa; cur != nullptr; cur = cur->superclass) {
-        if (cur->methods.find(sel) != cur->methods.end()) return true;
-        for (const auto& [k, imp] : cur->methods) {
-            if (std::strcmp(k, sel) == 0) return true;
-        }
-    }
-    return false;
+    return finn_class_instances_respond_to_selector(obj->isa, sel);
 }
 
 bool finn_class_instances_respond_to_selector(ObjcClass* cls, ObjcSel sel) {
     if (!cls || !sel) return false;
+    std::lock_guard<std::mutex> lock(rt().methods_mu);
     for (ObjcClass* cur = cls; cur != nullptr; cur = cur->superclass) {
         if (cur->methods.find(sel) != cur->methods.end()) return true;
         for (const auto& [k, imp] : cur->methods) {
@@ -1228,6 +1374,9 @@ bool finn_class_instances_respond_to_selector(ObjcClass* cls, ObjcSel sel) {
 }
 
 ObjcId finn_objc_alloc_object(ObjcClass* cls, std::size_t total_size) {
+    // A class method can receive the image's class_t as self. Only its
+    // realized class has the adjusted instance size and host method tables.
+    cls = resolve_class_ptr(cls);
     if (!cls) return nullptr;
     const std::size_t body = std::max(total_size, cls->instance_size);
     const std::size_t alloc_size = sizeof(ObjcHeapHeader) + body;
@@ -1252,11 +1401,62 @@ ObjcId finn_objc_alloc_object(ObjcClass* cls, std::size_t total_size) {
     return obj;
 }
 
+ObjcId* finn_objc_property_slot(ObjcId obj, std::ptrdiff_t offset) {
+    if (offset <= 0 || !heap_header_of(obj)) return nullptr;
+    const auto index = static_cast<std::size_t>(offset);
+    // Only realized object ivars are eligible. A bad offset must never
+    // overwrite the bridge's C++ fields, the isa or a guest scalar.
+    for (auto* cls = obj->isa; cls; cls = cls->superclass) {
+        if (index % alignof(ObjcId) || index + sizeof(ObjcId) > cls->instance_size) break;
+        for (auto& [name, pos] : cls->object_ivars)
+            if (pos == index)
+                return reinterpret_cast<ObjcId*>(reinterpret_cast<std::uint8_t*>(obj) + index);
+    }
+    return nullptr;
+}
+
+ObjcId finn_block_copy(const void* block) {
+    if (!finn_guest_range_is_mapped(block, sizeof(DarwinBlockLayout))) return nullptr;
+    auto* src = static_cast<const DarwinBlockLayout*>(block);
+    const auto& classes = block_classes();
+    if (src->isa == classes.global || src->isa == classes.heap || (src->flags & kGlobalBlock))
+        return finn_objc_retain(static_cast<ObjcId>(const_cast<void*>(block)));
+    auto* descriptor = static_cast<const BlockDescriptor*>(src->descriptor);
+    const bool helpers = (src->flags & kCopyDispose) != 0;
+    const auto bytes = helpers ? sizeof(BlockDescriptor) : offsetof(BlockDescriptor, copy);
+    if (!finn_guest_range_is_mapped(descriptor, bytes) ||
+        descriptor->size < sizeof(*src) || descriptor->size > kMaxCaptureSize ||
+        !finn_guest_range_is_mapped(block, descriptor->size)) return nullptr;
+    auto obj = finn_objc_alloc_object(classes.heap, descriptor->size);
+    if (!obj) return nullptr;
+    auto* dst = reinterpret_cast<DarwinBlockLayout*>(obj);
+    std::memcpy(dst, src, descriptor->size);
+    dst->isa = classes.heap;
+    if (helpers && descriptor->copy) descriptor->copy(dst, src);
+    return obj;
+}
+
 ObjcId finn_objc_retain(ObjcId obj) {
     if (auto* hdr = heap_header_of(obj)) {
         hdr->refcount.fetch_add(1, std::memory_order_relaxed);
     }
     return obj;
+}
+
+ObjcId finn_objc_try_retain(ObjcId obj) {
+    if (!obj) return nullptr;
+    // A weak load can race the final release. Keep the storage pinned from
+    // the live-set lookup through the conditional increment.
+    auto* hdr = reinterpret_cast<ObjcHeapHeader*>(
+        reinterpret_cast<std::uintptr_t>(obj) - sizeof(ObjcHeapHeader));
+    std::lock_guard<std::mutex> lock(rt().mu);
+    if (!rt().live_allocs.count(hdr)) return nullptr;
+    auto count = hdr->refcount.load(std::memory_order_relaxed);
+    while (count > 0 && count < INT64_MAX) {
+        if (hdr->refcount.compare_exchange_weak(count, count + 1, std::memory_order_relaxed))
+            return obj;
+    }
+    return nullptr;
 }
 
 void finn_objc_make_immortal(ObjcId obj) {
@@ -1271,8 +1471,14 @@ void finn_objc_release(ObjcId obj) {
     if (hdr->refcount.fetch_sub(1, std::memory_order_acq_rel) == 1) {
         // A weak reference must read as nil after the last strong release.
         compat_weak_zero(obj);
-        if (obj->isa && obj->isa->cpp_destructor) {
-            obj->isa->cpp_destructor(obj);
+        compat_release_properties(obj);
+        forget_bindings(obj);
+        // A guest subclass inherits its bridge superclass's storage. Each
+        // bridge destructor owns the complete layout, so call only the nearest.
+        for (auto* cls = obj->isa; cls; cls = cls->superclass) {
+            if (!cls->cpp_destructor) continue;
+            cls->cpp_destructor(obj);
+            break;
         }
         hdr->magic = 0;
         {
@@ -1463,7 +1669,9 @@ void realize_objc_sections(const ObjcImageSections& sections,
         const std::size_t count = sections.classlist.size / sizeof(void*);
         auto* slots = reinterpret_cast<std::uintptr_t*>(sections.classlist.addr);
         for (std::size_t i = 0; i < count; ++i) {
-            if (slots[i]) (void)lookup_with_rebase(slots[i]);
+            if (!slots[i]) continue;
+            if (auto* cls = lookup_with_rebase(slots[i]))
+                cls->framework_path = sections.framework_path;
         }
     }
 
@@ -1540,7 +1748,8 @@ void register_objc_symbols(std::unordered_map<std::string, void*>* table) {
     add("_objc_msgSendSuper2", &finn_objc_msgSendSuper2);
 #if defined(__x86_64__)
     add("_objc_msgSend_fpret", &finn_objc_msgSend_fpret);
-    add("_objc_msgSend_stret", &finn_objc_msgSend);
+    add("_objc_msgSend_stret", &finn_objc_msgSend_stret);
+    add("_objc_msgSendSuper2_stret", &finn_objc_msgSendSuper2_stret);
 #endif
     add("_objc_alloc", &shim_objc_alloc);
     add("_objc_alloc_init", &shim_objc_alloc_init);
@@ -1561,7 +1770,7 @@ void register_objc_symbols(std::unordered_map<std::string, void*>* table) {
     add("_objc_unsafeClaimAutoreleasedReturnValue", &shim_objc_retainAutoreleasedReturnValue);
     add("_objc_storeStrong", &shim_objc_storeStrong);
     add("_objc_initWeak", &shim_objc_initWeak);
-    add("_objc_storeWeak", &shim_objc_storeWeak);
+    add("_objc_storeWeak", &compat_weak_store);
     add("_objc_loadWeakRetained", &shim_objc_loadWeakRetained);
     add("_objc_destroyWeak", &shim_objc_destroyWeak);
     add("_objc_autoreleasePoolPush", &finn_objc_autoreleasePoolPush);
@@ -1574,6 +1783,8 @@ void register_objc_symbols(std::unordered_map<std::string, void*>* table) {
     add("_objc_allocateClassPair", &finn_objc_allocateClassPair);
     add("_objc_registerClassPair", &finn_objc_registerClassPair);
     add("_class_addMethod", &finn_class_addMethod);
+    add("_class_getInstanceMethod", &shim_class_getInstanceMethod);
+    add("_method_exchangeImplementations", &shim_method_exchangeImplementations);
     add("_class_getName", &shim_class_getName);
     add("_class_getSuperclass", &shim_class_getSuperclass);
     add("_object_getClass", &finn_object_getClass);
@@ -1583,9 +1794,9 @@ void register_objc_symbols(std::unordered_map<std::string, void*>* table) {
     // Blocks runtime & ObjC static class cache symbols
     add("__objc_empty_cache", &g_objc_empty_cache);
     add("__objc_empty_vtable", &g_objc_empty_vtable);
-    add("__NSConcreteGlobalBlock", &g_concrete_global_block_isa);
-    add("__NSConcreteStackBlock", &g_concrete_stack_block_isa);
-    add("__NSConcreteMallocBlock", &g_concrete_malloc_block_isa);
+    add("__NSConcreteGlobalBlock", block_classes().global);
+    add("__NSConcreteStackBlock", block_classes().stack);
+    add("__NSConcreteMallocBlock", block_classes().heap);
     add("__Block_copy", &shim_block_copy);
     add("__Block_release", &shim_block_release);
     add("__Block_object_assign", &shim_block_object_assign);

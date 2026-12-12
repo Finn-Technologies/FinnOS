@@ -3,6 +3,8 @@
 
 #include <cstdio>
 #include <string>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #define CHECK(cond)                                                            \
     do {                                                                       \
@@ -32,6 +34,13 @@ static MenuBar sample_bar() {
 }
 
 int main() {
+    CHECK(!publisher_alive(0) && !publisher_alive(-1));
+    CHECK(publisher_alive(::getpid()));
+    const auto pid = ::fork();
+    CHECK(pid >= 0);
+    if (pid == 0) ::_exit(0);
+    CHECK(::waitpid(pid, nullptr, 0) == pid);
+    CHECK(!publisher_alive(pid));
     // Round-trip: structure, flags, shortcuts and ordering survive.
     const MenuBar bar = sample_bar();
     const std::string text = serialize(bar);
@@ -152,6 +161,34 @@ int main() {
     CHECK(spars->menus[1].items[1].separator);
     CHECK(spars->menus[1].items[2].children.size() == 1);
     CHECK(serialize_status(*spars) == stext);
+    std::string rgba(10, '\0');
+    rgba[0] = 2;
+    rgba[1] = 1;
+    CHECK(valid_status_pixels(rgba, false));
+    CHECK(!valid_status_pixels(rgba, true));
+    CHECK(!valid_status_pixels(rgba.substr(0, 9), false));
+    CHECK(!valid_status_pixels(rgba + "x", false));
+    CHECK(!valid_status_pixels("", true));
+    CHECK(!valid_status_pixels("x", true));
+    CHECK(!valid_status_pixels(std::string(2, '\0'), false));
+    std::string alpha(2 + kStatusMaxWidth * kStatusMaxHeight, char(255));
+    alpha[0] = static_cast<char>(kStatusMaxWidth);
+    alpha[1] = kStatusMaxHeight;
+    CHECK(valid_status_pixels(alpha, true));
+    alpha[0] = static_cast<char>(kStatusMaxWidth + 1);
+    alpha.append(kStatusMaxHeight, char(255));
+    CHECK(!valid_status_pixels(alpha, true));
+    alpha[0] = 1;
+    alpha[1] = kStatusMaxHeight + 1;
+    alpha.resize(3 + kStatusMaxHeight);
+    CHECK(!valid_status_pixels(alpha, true));
+    sb.menus[0].image_path = std::string(kStatusMask) + "AgEA/w==";
+    sb.menus[1].has_image = true;
+    sb.menus[1].image_path = std::string(kStatusBitmap) + "AgEAAAAAAAAAAA==";
+    const auto icons = parse_status(serialize_status(sb));
+    CHECK(icons && icons->menus.size() == 2);
+    CHECK(icons->menus[0].image_path == sb.menus[0].image_path);
+    CHECK(icons->menus[1].image_path == sb.menus[1].image_path);
     CHECK(!parse_status("").has_value());
     CHECK(!parse_status("finn-macos-status\t1\t0\t1\n").has_value());
     CHECK(!parse_status("finn-macos-status\t1\t7\t1\nstatus\t1\tT\n").has_value());
@@ -171,6 +208,18 @@ int main() {
     CHECK(pop_parsed->items.size() == 1);
     CHECK(serialize_popup(*pop_parsed) == pop_text);
     CHECK(!parse_popup("finn-macos-popup\t1\t99\t5\tx\t28\n").has_value());
+    CHECK(!parse_popup("finn-macos-popup\t1\t99\t5\t2147483648\t28\n"));
+    CHECK(!parse_popup("finn-macos-popup\t2\t99\t5\t1\t28\t0\t8\n"));
+    CHECK(!parse_popup("finn-macos-popup\t2\t99\t5\t1\t28\n"));
+    pop.x = -7;
+    pop.window_width = 200;
+    pop.window_height = 300;
+    const auto local = parse_popup(serialize_popup(pop));
+    CHECK(local && local->x == -7 && local->window_width == 200 && local->window_height == 300);
+    CHECK(serialize_popup(*local) == serialize_popup(pop));
+    CHECK(popup_output_axis(160, 200, 550, 300, 1440) == 790);
+    CHECK(popup_output_axis(-100, 200, 20, 300, 1440) == 0);
+    CHECK(popup_output_axis(2147483647, 1, 200, 300, 1440) == 1440);
     const auto paction = parse_action(serialize_popup_action(99, "0"));
     CHECK(paction.has_value() && paction->popup && paction->pid == 99);
 

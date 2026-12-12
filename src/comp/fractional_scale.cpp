@@ -141,6 +141,15 @@ FractionalScaleManager::~FractionalScaleManager() {
     }
 }
 
+double FractionalScaleManager::preferredScaleFor(const wl_resource* surface) const {
+    if (impl_ && surface) {
+        for (const auto* entry : impl_->entries) {
+            if (entry->surface == surface) return impl_->scale120 / 120.0;
+        }
+    }
+    return 0;
+}
+
 void FractionalScaleManager::setPreferredScale(double scale) {
     if (!impl_) return;
     const double clamped = std::clamp(scale, 0.25, 8.0);

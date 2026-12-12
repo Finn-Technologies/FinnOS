@@ -31,6 +31,7 @@ void register_all_swiftui_symbols(SymbolTable* table) {
     register_swift_foundation_overlay(table);
     register_swiftui_render_graph(table);
     register_swift_stdlib_metadata(table);
+    register_swift_hashable(table);
 }
 
 bool swiftui_available() { return !all_metadata().empty(); }

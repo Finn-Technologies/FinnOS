@@ -17,7 +17,7 @@ Window {
     title: "FinnOS Compositor"
 
     readonly property real uiScale: FinnComp.uiScale
-    readonly property int ssdBarHeight: Math.round(36 * uiScale)
+    readonly property int ssdBarHeight: FinnComp.titlebarHeight
     // Single canonical window corner radius matching Start Menu & Taskbar pills (FinnTheme.radiusLg)
     readonly property int appWindowRadius: Math.round(FinnTheme.radiusLg * uiScale)
 
@@ -94,21 +94,7 @@ Window {
             // Check only non-zero origin offsets (x/y > 0) so transient 1-frame
             // buffer-vs-geometry size deltas during interactive resize never hide
             // the live behind-window blur.
-            readonly property real surfHiDpiScaleX: (surfaceObject && surfaceObject.surface &&
-                surfaceObject.surface.destinationSize.width > 0 &&
-                surfaceObject.surface.bufferSize.width > surfaceObject.surface.destinationSize.width)
-                ? (surfaceObject.surface.bufferSize.width / surfaceObject.surface.destinationSize.width)
-                : ((surfaceObject && surfaceObject.surface && surfaceObject.surface.bufferScale > 1)
-                    ? surfaceObject.surface.bufferScale : 1.0)
-            readonly property real surfHiDpiScaleY: (surfaceObject && surfaceObject.surface &&
-                surfaceObject.surface.destinationSize.height > 0 &&
-                surfaceObject.surface.bufferSize.height > surfaceObject.surface.destinationSize.height)
-                ? (surfaceObject.surface.bufferSize.height / surfaceObject.surface.destinationSize.height)
-                : ((surfaceObject && surfaceObject.surface && surfaceObject.surface.bufferScale > 1)
-                    ? surfaceObject.surface.bufferScale : 1.0)
-            readonly property bool isHiDpiBuffered: surfHiDpiScaleX > 1.05 || surfHiDpiScaleY > 1.05
-            readonly property rect xdgGeomRaw: (surfaceObject && surfaceObject.windowGeometry !== undefined)
-                ? surfaceObject.windowGeometry : Qt.rect(0, 0, 0, 0)
+            readonly property rect xdgGeomRaw: xdgWindowGeometry
             // xdg_surface.set_window_geometry is in surface-local
             // (destination) coordinates per the xdg-shell spec, NOT buffer
             // coordinates. Dividing it by the buffer/destination ratio
@@ -182,17 +168,13 @@ Window {
                 height: outputWindow.ssdBarHeight
                 z: 4
 
-                // Translucent frosted FinnOS headerbar fill (kept opaque when topCropPx > 0
-                // so cropped legacy Win32 captions never bleed through).
                 FinnSquircle {
                     anchors.fill: parent
                     topLeftRadius: maximized ? 0 : outputWindow.appWindowRadius
                     topRightRadius: maximized ? 0 : outputWindow.appWindowRadius
                     bottomLeftRadius: 0
                     bottomRightRadius: 0
-                    color: topCropPx > 0
-                        ? FinnTheme.bone
-                        : FinnTheme.withAlpha(FinnTheme.bone, focused ? (FinnTheme.dark ? 0.84 : 0.86) : (FinnTheme.dark ? 0.76 : 0.80))
+                    color: FinnTheme.withAlpha(FinnTheme.bone, focused ? (FinnTheme.dark ? 0.84 : 0.86) : (FinnTheme.dark ? 0.76 : 0.80))
                     borderWidth: 0
                     specularRim: false
                     shadow: false
@@ -289,10 +271,9 @@ Window {
                 // Live Wayland client surface buffer rendered directly via WaylandQuickItem
                 WaylandQuickItem {
                     id: surfaceItem
-                    readonly property real availH: winDelegate.height -
-                        ((serverDecorated && !fullscreen) ? (outputWindow.ssdBarHeight - topCropPx) : 0)
-                    readonly property real topMargin: (serverDecorated && !fullscreen)
-                        ? (outputWindow.ssdBarHeight - topCropPx) : 0
+                    readonly property real topMargin: serverDecorated && !fullscreen
+                        ? outputWindow.ssdBarHeight : 0
+                    readonly property real availH: winDelegate.height - topMargin
                     // Align the surface by its xdg window geometry (not the
                     // buffer corner) via item offset + Scale transform:
                     // clients with shadow-margin insets (Chromium/GDK)
@@ -310,20 +291,12 @@ Window {
                         ? availH / geoDestH : 1.0
                     x: hasGeom ? -winDelegate.xdgGeomRaw.x * geoScaleX : 0
                     y: topMargin - (hasGeom ? winDelegate.xdgGeomRaw.y * geoScaleY : 0)
-                    surface: surfaceObject ? surfaceObject.surface : null
+                    surface: surfaceObject
                     inputEventsEnabled: true
                     touchEventsEnabled: true
                     focusOnClick: true
                     focus: focused
-                    onSurfaceDestroyed: FinnComp.closeWindow(windowId)
-                    onSurfaceChanged: {
-                        if (focused && surface) {
-                            Qt.callLater(function() {
-                                surfaceItem.forceActiveFocus()
-                                surfaceItem.takeFocus()
-                            })
-                        }
-                    }
+                    onSurfaceChanged: if (focused && surface) Qt.callLater(winDelegate.takeFocusIfCurrent)
 
                     transform: Scale {
                         origin.x: 0
@@ -382,33 +355,14 @@ Window {
                 shadow: false
             }
 
-            // No floating FinnOS pill over client-decorated windows: they
-            // keep their own native frames and window buttons. Compositor
-            // chrome (the SSD header above) only appears for windows that
-            // asked for server-side decoration or Win32 clients.
-
-            property bool _wasFocused: false
+            function takeFocusIfCurrent() {
+                if (!surfaceItem || !surfaceItem.surface || !focused) return
+                surfaceItem.forceActiveFocus()
+                surfaceItem.takeFocus()
+            }
             readonly property bool _isFocused: focused
-            on_IsFocusedChanged: {
-                if (_isFocused && !_wasFocused) {
-                    Qt.callLater(function() {
-                        if (surfaceItem.surface) {
-                            surfaceItem.forceActiveFocus()
-                            surfaceItem.takeFocus()
-                        }
-                    })
-                }
-                _wasFocused = _isFocused
-            }
-            Component.onCompleted: {
-                _wasFocused = _isFocused
-                if (_isFocused && surfaceItem.surface) {
-                    Qt.callLater(function() {
-                        surfaceItem.forceActiveFocus()
-                        surfaceItem.takeFocus()
-                    })
-                }
-            }
+            on_IsFocusedChanged: if (_isFocused) Qt.callLater(takeFocusIfCurrent)
+            Component.onCompleted: if (_isFocused) Qt.callLater(takeFocusIfCurrent)
 
             MouseArea {
                 anchors.fill: parent
@@ -433,7 +387,13 @@ Window {
         delegate: WaylandQuickItem {
             x: modelData.x
             y: modelData.y
-            z: 6000 + index
+            z: modelData.z
+            transform: Scale {
+                origin.x: 0
+                origin.y: 0
+                xScale: modelData.scaleX
+                yScale: modelData.scaleY
+            }
             surface: modelData.surface
             inputEventsEnabled: true
             touchEventsEnabled: true
@@ -636,7 +596,7 @@ Window {
                             id: assistTile
                             visible: FinnComp.snapAssistActive
                                 && windowId !== FinnComp.snapAssistAnchorId
-                                && !minimized
+                                && !minimized && !fullscreen
                                 && (desktopIndex < 0 || desktopIndex === FinnComp.currentDesktop)
                                 && FinnComp.snapAssistPlacedIds.indexOf(windowId) < 0
                             width: Math.round(176 * outputWindow.uiScale)
@@ -663,12 +623,12 @@ Window {
                                     height: Math.round(88 * outputWindow.uiScale)
                                     clip: true
 
-                                    readonly property real natW: (surfaceObject && surfaceObject.surface && surfaceObject.surface.destinationSize.width > 0)
-                                        ? surfaceObject.surface.destinationSize.width
-                                        : (surfaceObject && surfaceObject.surface ? surfaceObject.surface.bufferSize.width : 0)
-                                    readonly property real natH: (surfaceObject && surfaceObject.surface && surfaceObject.surface.destinationSize.height > 0)
-                                        ? surfaceObject.surface.destinationSize.height
-                                        : (surfaceObject && surfaceObject.surface ? surfaceObject.surface.bufferSize.height : 0)
+                                    readonly property real natW: (surfaceObject && surfaceObject.destinationSize.width > 0)
+                                        ? surfaceObject.destinationSize.width
+                                        : (surfaceObject ? surfaceObject.bufferSize.width : 0)
+                                    readonly property real natH: (surfaceObject && surfaceObject.destinationSize.height > 0)
+                                        ? surfaceObject.destinationSize.height
+                                        : (surfaceObject ? surfaceObject.bufferSize.height : 0)
                                     readonly property real coverScale: natW > 0 && natH > 0
                                         ? Math.max(width / natW, height / natH) : 1
 
@@ -692,7 +652,7 @@ Window {
                                         y: (thumbArea.height - thumbArea.natH * thumbArea.coverScale) / 2
                                         width: thumbArea.natW > 0 ? thumbArea.natW : thumbArea.width
                                         height: thumbArea.natH > 0 ? thumbArea.natH : thumbArea.height
-                                        surface: surfaceObject ? surfaceObject.surface : null
+                                        surface: surfaceObject
                                         inputEventsEnabled: false
                                         touchEventsEnabled: false
                                         transform: Scale {

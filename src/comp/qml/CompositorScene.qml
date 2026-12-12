@@ -318,7 +318,7 @@ Window {
                             id: assistTile
                             visible: FinnComp.snapAssistActive
                                 && windowId !== FinnComp.snapAssistAnchorId
-                                && !minimized
+                                && !minimized && !fullscreen
                                 && (desktopIndex < 0 || desktopIndex === FinnComp.currentDesktop)
                                 && FinnComp.snapAssistPlacedIds.indexOf(windowId) < 0
                             width: 176

@@ -1,5 +1,6 @@
 #include "darwin/compat_symbols.hpp"
 
+#include "darwin/abi_geometry.hpp"
 #include "darwin/foundation.hpp"
 #include "darwin/objc_runtime.hpp"
 
@@ -21,6 +22,14 @@
 #include <vector>
 
 namespace finn::darwin {
+
+struct DispatchSemaphore {
+    std::mutex mu;
+    std::condition_variable cv;
+    long count;
+    explicit DispatchSemaphore(long v) : count(v) {}
+};
+
 namespace {
 
 template <typename Fn>
@@ -36,27 +45,13 @@ void* host_symbol(const char* name) {
 }
 
 // ---------------------------------------------------------------------------
-// Foundation geometry (NSGeometry.h / NSRange.h). CGFloat is double on the
-// 64-bit ABIs we support; the structs are returned in registers by both
-// Darwin and the host AArch64/x86-64 SysV ABI, so plain C++ functions match.
+// Foundation geometry
 // ---------------------------------------------------------------------------
 
-struct CGFloatPoint {
-    double x = 0;
-    double y = 0;
-};
-struct CGFloatSize {
-    double width = 0;
-    double height = 0;
-};
-struct CGFloatRect {
-    CGFloatPoint origin;
-    CGFloatSize size;
-};
-struct NSUIntegerRange {
-    std::uint64_t location = 0;
-    std::uint64_t length = 0;
-};
+using CGFloatPoint = drawing::Point;
+using CGFloatSize = drawing::Size;
+using CGFloatRect = drawing::Rect;
+using NSUIntegerRange = DarwinRange;
 
 const CGFloatPoint kZeroPoint{};
 const CGFloatSize kZeroSize{};
@@ -147,41 +142,6 @@ void ns_beep() {
     std::fflush(stderr);
 }
 
-// NSDivideRect splits aRect at amount from the requested edge. slice and
-// remainder are real NSRect out-parameters (NSRectEdge: 0=minX 1=minY 2=maxX
-// 3=maxY), so the guest sees the same values as Foundation.
-void divide_rect(CGFloatRect r, CGFloatRect* slice, CGFloatRect* remainder,
-                 double amount, int edge) {
-    CGFloatRect s = kZeroRect;
-    CGFloatRect rem = r;
-    switch (edge) {
-        case 0:
-            s = {{r.origin.x, r.origin.y}, {amount, r.size.height}};
-            rem.origin.x += amount;
-            rem.size.width -= amount;
-            break;
-        case 1:
-            s = {{r.origin.x, r.origin.y}, {r.size.width, amount}};
-            rem.origin.y += amount;
-            rem.size.height -= amount;
-            break;
-        case 2:
-            s = {{r.origin.x + r.size.width - amount, r.origin.y},
-                 {amount, r.size.height}};
-            rem.size.width -= amount;
-            break;
-        case 3:
-            s = {{r.origin.x, r.origin.y + r.size.height - amount},
-                 {r.size.width, amount}};
-            rem.size.height -= amount;
-            break;
-        default:
-            break;
-    }
-    if (slice) *slice = s;
-    if (remainder) *remainder = rem;
-}
-
 int fpclassify_double(double value) {
     return std::fpclassify(value);
 }
@@ -201,7 +161,15 @@ ObjcId string_from_range(NSUIntegerRange r) {
     return nsstring_from_utf8("{" + std::to_string(r.location) + ", " +
                               std::to_string(r.length) + "}");
 }
-ObjcId dictionary_of_variable_bindings(ObjcId keys_string, ...) {
+#if defined(__linux__) && defined(__aarch64__)
+// Darwin passes the first two named arguments in x0/x1 and every
+// variadic object on the stack. Drain the remaining Linux GPR slots.
+ObjcId dictionary_of_variable_bindings(ObjcId keys_string, ObjcId first_value,
+                                        std::uintptr_t, std::uintptr_t, std::uintptr_t,
+                                        std::uintptr_t, std::uintptr_t, std::uintptr_t last, ...) {
+#else
+ObjcId dictionary_of_variable_bindings(ObjcId keys_string, ObjcId first_value, ...) {
+#endif
     // _NSDictionaryOfVariableBindings(NSString *commaSeparatedKeys,
     // id firstValue, ...) — the macro passes the stringified argument
     // list ("v1, v2") followed by the objects and a nil terminator.
@@ -223,14 +191,19 @@ ObjcId dictionary_of_variable_bindings(ObjcId keys_string, ...) {
     std::vector<ObjcId> keys;
     std::vector<ObjcId> values;
     va_list args;
-    va_start(args, keys_string);
+#if defined(__linux__) && defined(__aarch64__)
+    va_start(args, last);
+#else
+    va_start(args, first_value);
+#endif
     for (const std::string& name : names) {
-        ObjcId value = va_arg(args, ObjcId);
-        keys.push_back(nsstring_from_utf8(name));
+        ObjcId value = keys.empty() ? first_value : va_arg(args, ObjcId);
+        if (!value) break;
+        keys.push_back(finn_objc_autorelease(nsstring_from_utf8(name)));
         values.push_back(value);
     }
     va_end(args);
-    if (keys.empty() || keys.size() != values.size()) return nullptr;
+    if (keys.empty() || keys.size() != names.size()) return nullptr;
     ObjcId dict_cls = reinterpret_cast<ObjcId>(finn_objc_getClass("NSDictionary"));
     if (!dict_cls) return nullptr;
     return objc_send_name<ObjcId>(dict_cls, "dictionaryWithObjects:forKeys:count:",
@@ -321,6 +294,7 @@ const NamedConstant kStringConstants[] = {
     {"_NSMaxValueBinding", "NSMaxValue"},
     {"_NSTitleBinding", "NSTitle"},
     {"_NSValueBinding", "NSValue"},
+    {"_kCFBundleExecutableKey", "CFBundleExecutable"},
     {"_kCFBundleIdentifierKey", "CFBundleIdentifier"},
     {"_kCFBundleNameKey", "CFBundleName"},
     {"_kCFBundleVersionKey", "CFBundleVersion"},
@@ -329,10 +303,11 @@ const NamedConstant kStringConstants[] = {
 };
 
 ObjcId g_string_constants[std::size(kStringConstants)]{};
-double g_font_weight_bold = -0.8;
-double g_font_weight_medium = 0.0;
+double g_font_weight_bold = 0.4;
+double g_font_weight_light = -0.4f;
+double g_font_weight_medium = 0.23;
 double g_font_weight_regular = 0.0;
-double g_font_weight_semibold = 0.4;
+double g_font_weight_semibold = 0.3;
 double g_view_no_intrinsic_metric = -1.0;
 std::int64_t g_url_session_transfer_size_unknown = -1;
 
@@ -357,7 +332,7 @@ struct AssociationValue {
 std::mutex g_assoc_mu;
 std::map<AssociationKey, AssociationValue> g_assoc;
 std::mutex g_weak_mu;
-std::map<void*, std::set<void**>> g_weak_slots;
+std::map<ObjcId, std::set<ObjcId*>> g_weak_slots;
 
 constexpr int kPolicyRetain = 0x01;
 constexpr int kPolicyCopy = 0x03;
@@ -390,26 +365,7 @@ ObjcId objc_getAssociatedObject(ObjcId object, const void* key) {
 }
 
 void objc_copyWeak(ObjcId* dst, ObjcId* src) {
-    if (!dst) return;
-    if (!src || !*src) {
-        *dst = nullptr;
-        return;
-    }
-    void* obj = *src;
-    {
-        std::lock_guard<std::mutex> lk(g_weak_mu);
-        g_weak_slots[obj].insert(reinterpret_cast<void**>(dst));
-    }
-    *dst = *src;
-}
-
-void objc_storeWeak(ObjcId* dst, ObjcId value) {
-    if (!dst) return;
-    if (value) {
-        std::lock_guard<std::mutex> lk(g_weak_mu);
-        g_weak_slots[value].insert(reinterpret_cast<void**>(dst));
-    }
-    *dst = value;
+    compat_weak_transfer(dst, src, true, false);
 }
 
 void* objc_begin_catch(void* exception) {
@@ -424,31 +380,52 @@ void objc_end_catch() {
     if (fn) fn();
 }
 
-// objc_getProperty/objc_setProperty are emitted by the compiler for @property
-// access when no direct ivar is available. A selector-keyed associated-object
-// store gives them real, per-object backing with the requested ownership.
-ObjcId objc_getProperty(ObjcId self, ObjcSel sel, bool atomic) {
-    (void)atomic;
-    if (!self || !sel) return nullptr;
-    return objc_getAssociatedObject(self, sel);
+// A compiled setter may be paired with a direct ivar load in the getter.
+// Both must use the same, adjusted byte offset, even with distinct selectors.
+std::mutex g_property_mu;
+std::unordered_map<ObjcId, std::set<ObjcId*>> g_owned_properties;
+
+ObjcId objc_getProperty(ObjcId self, ObjcSel, std::ptrdiff_t offset, signed char atomic) {
+    if (offset == 0) return reinterpret_cast<ObjcId>(finn_object_getClass(self));
+    auto* slot = finn_objc_property_slot(self, offset);
+    if (!slot) return nullptr;
+    if (!atomic) return *slot;
+    std::lock_guard<std::mutex> lock(g_property_mu);
+    return finn_objc_autorelease(finn_objc_retain(*slot));
 }
 
-void objc_setProperty(ObjcId self, ObjcSel sel, ObjcId value, bool atomic, bool copy) {
-    (void)atomic;
-    if (!self || !sel) return;
-    objc_setAssociatedObject(self, sel, value, copy ? kPolicyCopy : kPolicyRetain);
+void objc_setProperty(ObjcId self, ObjcSel, std::ptrdiff_t offset, ObjcId value,
+                      signed char, signed char copy) {
+    auto* slot = finn_objc_property_slot(self, offset);
+    if (!slot) return;
+    // Copying and releasing can run arbitrary guest code outside the lock.
+    auto stored = copy ? objc_send_name<ObjcId>(value, copy == 2 ? "mutableCopy" : "copy")
+                       : finn_objc_retain(value);
+    ObjcId previous;
+    {
+        std::lock_guard<std::mutex> lock(g_property_mu);
+        previous = *slot;
+        *slot = stored;
+        if (stored) {
+            g_owned_properties[self].insert(slot);
+        } else if (auto it = g_owned_properties.find(self); it != g_owned_properties.end()) {
+            it->second.erase(slot);
+            if (it->second.empty()) g_owned_properties.erase(it);
+        }
+    }
+    finn_objc_release(previous);
+}
+
+template <bool Copy>
+void set_property_fast(ObjcId self, ObjcSel sel, ObjcId value, std::ptrdiff_t offset) {
+    // The specialized entry points reverse the value and offset arguments.
+    // The shared ownership table serializes writes for both variants.
+    objc_setProperty(self, sel, offset, value, 1, Copy);
 }
 
 // ---------------------------------------------------------------------------
 // libdispatch semaphores (real blocking primitives).
 // ---------------------------------------------------------------------------
-
-struct DispatchSemaphore {
-    std::mutex mu;
-    std::condition_variable cv;
-    long count;
-    explicit DispatchSemaphore(long v) : count(v) {}
-};
 
 using DispatchTimeT = std::uint64_t;
 
@@ -496,13 +473,6 @@ DispatchTimeT dispatch_time(DispatchTimeT base, std::int64_t delta) {
 // ---------------------------------------------------------------------------
 // QuartzCore / CoreGraphics helpers.
 // ---------------------------------------------------------------------------
-
-struct CATransform3D {
-    double m11, m12, m13, m14;
-    double m21, m22, m23, m24;
-    double m31, m32, m33, m34;
-    double m41, m42, m43, m44;
-};
 
 const CATransform3D kCATransform3DIdentity = {
     1, 0, 0, 0,
@@ -595,7 +565,7 @@ void init_compat_symbols() {
     add_fn("_NSClassFromString", to_ptr(&class_from_string));
     add_fn("_NSSelectorFromString", to_ptr(&selector_from_string));
     add_fn("_NSBeep", to_ptr(&ns_beep));
-    add_fn("_NSDivideRect", to_ptr(&divide_rect));
+    add_fn("_NSDivideRect", to_ptr(&drawing::divide));
     add_fn("__fpclassifyd", to_ptr(&fpclassify_double));
     add_fn("__NSDictionaryOfVariableBindings", to_ptr(&dictionary_of_variable_bindings));
     g_symbols["_NSZeroPoint"] = const_cast<CGFloatPoint*>(&kZeroPoint);
@@ -606,6 +576,7 @@ void init_compat_symbols() {
         g_symbols[kStringConstants[i].symbol] = &g_string_constants[i];
     }
     g_symbols["_NSFontWeightBold"] = &g_font_weight_bold;
+    g_symbols["_NSFontWeightLight"] = &g_font_weight_light;
     g_symbols["_NSFontWeightMedium"] = &g_font_weight_medium;
     g_symbols["_NSFontWeightRegular"] = &g_font_weight_regular;
     g_symbols["_NSFontWeightSemibold"] = &g_font_weight_semibold;
@@ -615,15 +586,16 @@ void init_compat_symbols() {
     add_fn("_objc_setAssociatedObject", to_ptr(&objc_setAssociatedObject));
     add_fn("_objc_getAssociatedObject", to_ptr(&objc_getAssociatedObject));
     add_fn("_objc_copyWeak", to_ptr(&objc_copyWeak));
-    add_fn("_objc_storeWeak", to_ptr(&objc_storeWeak));
+    add_fn("_objc_storeWeak", to_ptr(&compat_weak_store));
     add_fn("_objc_begin_catch", to_ptr(&objc_begin_catch));
     add_fn("_objc_end_catch", to_ptr(&objc_end_catch));
     add_fn("_objc_getProperty", to_ptr(&objc_getProperty));
     add_fn("_objc_setProperty", to_ptr(&objc_setProperty));
-    add_fn("_objc_setProperty_atomic", to_ptr(&objc_setProperty));
-    add_fn("_objc_setProperty_nonatomic_copy", to_ptr(&objc_setProperty));
-    add_fn("_objc_setProperty_atomic_copy", to_ptr(&objc_setProperty));
-    add_fn("_objc_retainBlock", to_ptr(&finn_objc_retain));
+    add_fn("_objc_setProperty_atomic", to_ptr(&set_property_fast<false>));
+    add_fn("_objc_setProperty_nonatomic", to_ptr(&set_property_fast<false>));
+    add_fn("_objc_setProperty_nonatomic_copy", to_ptr(&set_property_fast<true>));
+    add_fn("_objc_setProperty_atomic_copy", to_ptr(&set_property_fast<true>));
+    add_fn("_objc_retainBlock", to_ptr(&finn_block_copy));
 
     add_fn("_dispatch_semaphore_create", to_ptr(&dispatch_semaphore_create));
     add_fn("_dispatch_semaphore_signal", to_ptr(&dispatch_semaphore_signal));
@@ -685,17 +657,60 @@ void dispatch_semaphore_release(void* semaphore) {
     delete static_cast<DispatchSemaphore*>(semaphore);
 }
 
-void compat_weak_zero(void* object) {
-    if (!object) return;
-    std::vector<void**> slots;
-    {
-        std::lock_guard<std::mutex> lk(g_weak_mu);
-        auto it = g_weak_slots.find(object);
-        if (it == g_weak_slots.end()) return;
-        slots.assign(it->second.begin(), it->second.end());
-        g_weak_slots.erase(it);
+static ObjcId weak_store_locked(ObjcId* slot, ObjcId object) {
+    if (auto old = g_weak_slots.find(*slot); old != g_weak_slots.end()) {
+        old->second.erase(slot);
+        if (old->second.empty()) g_weak_slots.erase(old);
     }
-    for (void** slot : slots) *slot = nullptr;
+    if (object) g_weak_slots[object].insert(slot);
+    return *slot = object;
+}
+
+ObjcId compat_weak_store(ObjcId* slot, ObjcId object) {
+    if (!slot) return nullptr;
+    std::lock_guard<std::mutex> lk(g_weak_mu);
+    return weak_store_locked(slot, object);
+}
+
+ObjcId compat_weak_load(ObjcId* slot, ObjcId (*try_retain)(ObjcId), bool take) {
+    if (!slot) return nullptr;
+    std::lock_guard<std::mutex> lk(g_weak_mu);
+    auto* value = *slot ? try_retain(*slot) : nullptr;
+    if (take) weak_store_locked(slot, nullptr);
+    return value;
+}
+
+ObjcId* compat_weak_transfer(ObjcId* dest, ObjcId* source, bool init, bool take) {
+    if (!dest || dest == source) return dest;
+    std::lock_guard<std::mutex> lk(g_weak_mu);
+    if (init) *dest = nullptr;
+    weak_store_locked(dest, source ? *source : nullptr);
+    if (take && source) weak_store_locked(source, nullptr);
+    return dest;
+}
+
+void compat_weak_zero(ObjcId object) {
+    std::lock_guard<std::mutex> lk(g_weak_mu);
+    auto it = g_weak_slots.find(object);
+    if (it == g_weak_slots.end()) return;
+    for (auto slot : it->second) *slot = nullptr;
+    g_weak_slots.erase(it);
+}
+
+void compat_release_properties(ObjcId object) {
+    std::set<ObjcId*> slots;
+    {
+        std::lock_guard<std::mutex> lock(g_property_mu);
+        auto it = g_owned_properties.find(object);
+        if (it == g_owned_properties.end()) return;
+        slots.swap(it->second);
+        g_owned_properties.erase(it);
+    }
+    for (auto* slot : slots) {
+        auto value = *slot;
+        *slot = nullptr;
+        finn_objc_release(value);
+    }
 }
 
 bool compat_has_symbol(const std::string& macho_symbol) {

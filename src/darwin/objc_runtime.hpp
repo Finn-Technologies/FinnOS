@@ -8,8 +8,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <unordered_map>
 
 namespace finn::darwin {
@@ -58,9 +60,12 @@ struct ObjcClass {
     std::size_t instance_size = sizeof(ObjcObject);
     bool is_meta = false;
     std::unordered_map<const char*, ObjcImp> methods;
+    std::unordered_map<const char*, char> property_types;
     void (*cpp_destructor)(ObjcId) = nullptr;
     void* mach_class_ptr = nullptr;    // Original Mach-O class_t pointer when realized from image
+    std::unordered_map<std::string, std::size_t> object_ivars;
     std::uint32_t mach_instance_size = 0;  // Guest ro.instance_size (0 for bridge classes)
+    std::string framework_path;
 };
 
 // Assembly trampolines in objc_msgsend.S
@@ -69,6 +74,9 @@ void finn_objc_msgSend();
 void finn_objc_msgSendSuper2();
 #if defined(__x86_64__)
 void finn_objc_msgSend_fpret();
+void finn_objc_msgSend_stret();
+void finn_objc_msgSendSuper2_stret();
+ObjcImp finn_objc_lookup_stret_imp(void* receiver, ObjcSel sel, int super);
 #endif
 ObjcImp finn_objc_lookup_imp(ObjcId self, ObjcSel sel);
 ObjcImp finn_objc_lookup_super_imp(ObjcSuper* super_info, ObjcSel sel);
@@ -85,20 +93,37 @@ ObjcClass* finn_objc_allocateClassPair(ObjcClass* super_cls, const char* name,
                                        std::size_t extra_bytes = 0);
 void finn_objc_registerClassPair(ObjcClass* cls);
 ObjcClass* finn_objc_getClass(const char* name);
+std::string finn_class_framework_path(ObjcClass* cls);
 ObjcClass* finn_objc_getMetaClass(const char* name);
 bool finn_class_addMethod(ObjcClass* cls, ObjcSel sel, ObjcImp imp, const char* types = "");
 bool finn_class_addClassMethod(ObjcClass* cls, ObjcSel sel, ObjcImp imp, const char* types = "");
 ObjcClass* finn_object_getClass(ObjcId obj);
 bool finn_objc_isKindOfClass(ObjcId obj, ObjcClass* cls);
 bool finn_objc_respondsToSelector(ObjcId obj, ObjcSel sel);
+char finn_objc_property_type(ObjcId obj, ObjcSel sel);
 // True when instances of `cls` respond to `sel` (walks the class chain
 // itself rather than a metaclass chain, for +instancesRespondToSelector:).
 bool finn_class_instances_respond_to_selector(ObjcClass* cls, ObjcSel sel);
 
 // Object allocation and ARC memory management
 ObjcId finn_objc_alloc_object(ObjcClass* cls, std::size_t total_size = 0);
+ObjcId* finn_objc_property_slot(ObjcId obj, std::ptrdiff_t offset);
+// An escaping block may still occupy a guest stack frame. The returned
+// block owns its captures until the last finn_objc_release.
+ObjcId finn_block_copy(const void* block);
 ObjcId finn_objc_retain(ObjcId obj);
+// Caller holds a lock the destructor must acquire before freeing the object.
+ObjcId finn_objc_try_retain(ObjcId obj);
 void finn_objc_release(ObjcId obj);
+using DarwinBlockPtr = std::shared_ptr<DarwinBlockLayout>;
+inline DarwinBlockPtr own_block(const void* block) {
+    if (auto copy = finn_block_copy(block)) {
+        return DarwinBlockPtr(reinterpret_cast<DarwinBlockLayout*>(copy),
+                              [](DarwinBlockLayout* b) { finn_objc_release(reinterpret_cast<ObjcId>(b)); });
+    }
+    return {};
+}
+
 // Marks a heap object immortal (refcount pinned so release never reaches
 // zero), for process-lifetime singletons guests may release repeatedly
 // (Foundation's empty-collection singletons behave this way).
@@ -112,6 +137,16 @@ template <typename Ret, typename... Args>
 Ret objc_send(ObjcId self, ObjcSel sel, Args... args) {
     using Fn = Ret (*)(ObjcId, ObjcSel, Args...);
     auto fn = reinterpret_cast<Fn>(&finn_objc_msgSend);
+#if defined(__x86_64__)
+    // The bridge uses plain aggregates for Cocoa rectangles and edge
+    // insets. Two eightbytes still fit in registers (points and sizes).
+    if constexpr (std::is_class_v<Ret> || std::is_union_v<Ret>) {
+        if constexpr (sizeof(Ret) > 16) {
+            if (!self) return Ret{};
+            fn = reinterpret_cast<Fn>(&finn_objc_msgSend_stret);
+        }
+    }
+#endif
     return fn(self, sel, args...);
 }
 
@@ -137,6 +172,7 @@ struct ObjcImageSections {
     ObjcSectionSpan catlist;
     ObjcSectionSpan cfstring;
     std::uintptr_t image_slide = 0;
+    std::string framework_path;
 };
 
 void realize_objc_sections(const ObjcImageSections& sections,

@@ -2,9 +2,9 @@
 //
 // The symbols registered here are the out-of-line entry points that a compiled
 // Swift binary imports from the Foundation *Swift overlay* (the `_$s10Foundation...`
-// symbols), plus the Swift runtime entry points they depend on (Hasher, weak
-// references, generic enum tags).  Every registered symbol has a real
-// implementation: the Hasher uses the same SipHash-2-4 state machine as the
+// symbols), plus the Swift runtime entry points they depend on (Hasher and
+// generic enum tags).  Every registered symbol has a real
+// implementation: the Hasher uses the same SipHash-1-3 state machine as the
 // Swift standard library; URL/Date/UUID/Data/Locale/CharacterSet are backed by
 // real value representations whose layouts were derived from `MemoryLayout`
 // probes and the Swift ABI; the enum helpers implement the documented

@@ -192,6 +192,8 @@ efibootmgr
 # Python for FinnSDK and the shell's tooling; git, curl, procps-ng, file and
 # base-devel satisfy both building FinnOS from source and Homebrew on Linux.
 python
+# finn-win draws caption glyphs in a prefix-local Wine symbol font.
+python-fonttools
 git
 procps-ng
 file

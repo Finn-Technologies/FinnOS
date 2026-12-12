@@ -15,6 +15,12 @@ Runs `python3 -m unittest discover` in `tests/` (needs no display):
 - `test_greeter_wiring.py` — the greeter is a client of the login service, not a second authority, and it is not an app.
 - `test_accounts_page.py` — the Users page state machine, panel exclusivity, and logout confirmation (skips without PyQt6).
 - `test_icons.py`, `test_chroot_password.py`, `test_wine_prefix_path.py`, `test_downloadable_apps.py`, `test_release.py`, `test_x86_boot.py`.
+- For a local macOS package check, put `finn-darwin` on `PATH` and run
+  `FINN_TEST_PACKAGE_DIR=/path/to/packages python3 tests/test_downloadable_apps.py -v`.
+  The test installs each ZIP, DMG or PKG in a temporary home and compares
+  the launch check of each installed app with a separate `diagnose` run.
+  A copied bundle can still lack a matching CPU slice or required API.
+  This check leaves the apps closed.
 - `test_accounts.py` — `finn-accounts --dry-run` and fixture-based account policy (filter, UID allocation, guards, argv shape).
 - `test_accounts_page.py` — the Users QML page's batch/preview/result state machine with Qt's QML engine (skips when PyQt6 is unavailable).
 - `test_lock_screen.py` — a source-level regression check that the lock screen names only the current session user, has no user switcher, and has no cross-user authentication path. It does not execute a password check; `test_unlock_command` covers the argv/payload shape and the real PAM check is a VM/manual check.
@@ -31,12 +37,19 @@ Built and executed under `-fsanitize=address,undefined` in `tests/unit/`:
 - `test_store` — curated catalog, Flathub/winget/Aurora provider parsing, store controller logic
 - `test_app_registry` & `test_session_client` — 7-source app discovery & socket protocol
 - `test_compat` & `test_windows_modules` — `.desktop`, Flatpak, AppImage, ELF probe, Wine prefix/MSI/PE/ICO/registry
-- `test_darwin` — Mach-O loader, ObjC runtime, plist, Foundation/AppKit/Swift shims
+- `test_darwin` — Mach-O loader, ObjC runtime, plist, compiled main nib and storyboard decoding and rejection, Foundation/AppKit/Swift shims
 - `test_ohos` — `.hap` ZIP reader, `module.json`, Panda `.abc` VM, ArkUI/NAPI
 - `test_android` — APK/AXML/`resources.arsc` parser, DEX verifier/disassembler, installer
 - `test_spring`, `test_animation`, `test_search`, `test_sys_files`, `test_shell_dock` (the pure taskbar docking rule), plus `test_tokens.py`
 - `test_accounts` — human-account filter and UID policy, shadow status (including passwordless), roles, guards, and argv builders
 - `test_login_session` — login marker/drop-ins, predicates, framing, the socket readers, the offer policy for LIST, and the limiter
+
+With Xcode installed, `test_darwin` compiles guest executables for the
+test process architecture. It checks fallback through missing weak
+imports and the values printed by a Swift Foundation guest. To check a
+Linux build, copy the compiled probe to a VM with the same CPU type and
+run it with `finn-darwin run`. Compare the output with the assertions in
+`test_live_swift_honest_diagnosis`.
 
 ## Lint & ISO checks
 
@@ -65,6 +78,7 @@ On a running Linux VM (`vm/deploy.sh`):
 - Test a touchpad present at compositor startup and one attached afterward. Move the pointer, tap once, physically click once and scroll vertically with two fingers. A Wayland input trace should contain one press and release for each click, with vertical scroll events and no horizontal motion during the vertical gesture.
 - Open Settings → Mouse & Touchpad and change pointer speed, scroll speed and natural scrolling while moving the pointer and scrolling. Each change should apply immediately to a mouse, a pointing stick and a touchpad without restarting the session; touchscreens and tablets should stay unaffected.
 - Open two apps with editable fields. Close the focused app, focus the surviving window and type into it. The compositor should stay active and deliver the keystrokes to that window.
+- Leave an editor focused and open a second client with several windows, including a dialog. Terminate that test client without closing the windows individually. Check that all its rows disappear from `windows.tsv`, `systemctl show -p MainPID -p NRestarts finn-comp` remains unchanged and the editor accepts typing again without a click. Repeat after launching the client from a status item.
 
 Login and logout need the VM and a real PAM stack:
 
@@ -78,6 +92,128 @@ Login and logout need the VM and a real PAM stack:
 - A stale `/run/finn/login-user` with no session behind it is reconciled on service restart, not answered `ERR session-active` forever.
 - A machine without `/var/lib/finn/oobe_complete` runs OOBE instead of the greeter; after OOBE the next boot shows the greeter.
 - Suspend wakes back to the greeter; restart reboots.
+
+### Compatibility windows
+
+- With an isolated `FINN_WIN_PREFIX`, launch `finn-win notepad.exe`. Check
+  the caption, File menu and Open dialog at 100% and 150%, then change the
+  theme and relaunch. Check minimize, maximize, restore and close. Verify
+  that the prefix has a private symbol font and Wine's original is unchanged.
+  Repeat with a user-supplied Marlett and verify that the runner skips it. See
+  [Windows coverage](windows-app-coverage.md#window-decorations).
+- Open two Notepad windows at once with the same empty Wine prefix.
+  Check for one setup dialog in the selected theme, then drag one
+  Notepad window aside. Each window should have its own single caption.
+  Close the first and type in the second. Repeat with light and dark
+  themes, using a fresh empty directory each time.
+- Drag Notepad's title bar to the left edge. The split picker must
+  exclude the fullscreen shell. Dismiss it, launch Base64, drag it to the
+  right edge and choose Notepad for the other side. Switch between them. At 150% and
+  1440 × 900, expect 716 × 777 per pane with the menu bar and 716 × 822
+  without it. In a Wayland trace check the viewport source dimensions,
+  the resize acknowledgement and the final button release. Copy
+  `Hello FinnOS` from Notepad to Base64, then paste the encoded result
+  back into Notepad. Hold the button across the focus change and repeat.
+  Check the Edit menu and close both apps using their title bars.
+- Open a two-file ZIP in 7-Zip File Manager and click Test. Check the size of
+  the result dialog and click OK. With Wayland tracing, compare the visible
+  viewport to the frame recorded in `/run/finn/state/windows.tsv`. In the
+  ARM64 VM at 150%, a Notepad surface used an 896 × 768 buffer for an
+  855 × 641 viewport and a 570 × 427 destination. The window measured
+  855 × 641. The 7-Zip result dialog measured 222 × 196.
+- Open a multi-page PDF in SumatraPDF 3.6.1 x64, page forward, maximize,
+  restore and close the viewer. Check its [per-app Wine setting](windows-app-coverage.md#window-decorations)
+  if the control area is blank. Verify that other programs keep the default.
+- For [the example Cocoa apps](darwin-framework-coverage.md#applications-exercised-on-arm64),
+  run `finn-darwin diagnose App.app`, then `finn-darwin run App.app` on a
+  matching CPU. Exercise the controls and check the result. Open and dismiss
+  the app menu, check that the guest regains keyboard focus and use Quit.
+  Remove the declared main nib from a disposable copy. Diagnosis must exit 2
+  with the missing file name and launch must exit without a hidden event loop.
+- With Notepad focused, open Search and launch Itsycal. Type in
+  Notepad without clicking it again. Open the calendar and use the gear
+  menu to quit. Press Return and type another line. The keystrokes should
+  go to Notepad and Itsycal should stay closed. Repeat with a quick click
+  and with a pause while the mouse button is down. Close Search with
+  Escape and verify that Return cannot activate the previous result.
+- Launch the installed DeskTimer bundle from the session at 75%, 100%,
+  125%, 150% and 175%. Compare its 480 × 400 point frame with the measured
+  widths of 360, 480, 600, 720 and 840 pixels. At 150% start the timer
+  and check that the alert accepts both pointer and keyboard input.
+  At 200% and 300%, check for widths of 960 and 1440 on a 1440 × 900
+  output. The desktop constrains the height. Maximize and restore at
+  200%, then repeat with Notepad and check for a single title bar.
+- At 150% scale, open a Wayland combo box and a nested menu. Compare
+  the list width and left edge with the field. Move the window close
+  to the bottom right and pick an entry above the field and in the
+  left-opening submenu. Check the text the app receives. Stop the test
+  client with both menus open and check the compositor process and focus.
+- Install Itsycal 0.29.0 from the published ZIP in an isolated home. Click
+  the day number in the menu bar. Compare it with the local date and
+  switch between light and dark while the app is open. Check the number
+  remains legible with a different theme in the app. Compare the month, weekday headings and 42 day labels
+  against the calendar, including the adjacent months. Check that the
+  navigation images are present. Click another date in the current month.
+  Today's accent outline should remain, with a separate outline on the
+  clicked date. Use Next and Previous across a year boundary. Select
+  February 29 in a leap year, check the outline ends there and return
+  with Today. Click the gear, click outside the popup, then open it
+  again. Drag the window and verify that the popup follows it. Choose
+  Quit Itsycal. Check that the status and popup files disappear and
+  the compositor process stays up.
+- In Itsycal Settings, select About and compare the build number with
+  Info.plist. Return to General, then choose About from the gear menu.
+  Check the selected toolbar item, the window size and the visible panel.
+- With networking isolated, choose Check for Updates in Itsycal 0.29.0.
+  Dismiss the app's configuration warning, advance the month and repeat
+  the check. Verify that Quit stops the process cleanly and removes its
+  menu files. This tests the error path only.
+- In Appearance, select each menu icon and compare it with the menu
+  bar. The grid and face should disable the month and weekday options.
+  Select the filled date and enable month and weekday. Verify the date
+  order and day name against the local calendar, then relaunch and check
+  that the same settings persist. Restore the day-only icon after testing.
+- In Settings, change the hourly checkbox and window position in the
+  isolated home. Quit and relaunch, verify both values, then restore
+  them. Confirm that the automatic update checkbox stays disabled when
+  its updater is missing. This checks preference storage only.
+- Choose Go to Date, change the year to 2028, enter February 29 and
+  press Return. Verify the selected date and reopen the field. Try Escape
+  and a click outside, then confirm a change with the arrow button.
+  Repeat on Intel with the universal build linked in
+  [the compatibility table](darwin-framework-coverage.md#intel-linux-and-universal-bundles).
+  Verify the day numbers fit and remain centered in both appearances.
+- At 150% scale on a 1440 × 900 desktop, open a large Cocoa window with
+  a global menu. Check `#TOP` in `dock-targets.tsv` and the frame in
+  `windows.tsv`. With a 45-pixel menu and a 78-pixel dock the maximized
+  frame starts at y = 45 and is 777 pixels tall. Check the menu shortcuts,
+  maximize, restore and minimize. The reservation should clear on minimize
+  and return on activation from the dock.
+- Build the Base64 target linked in the Cocoa examples for arm64 in Release
+  with the deployment target set to macOS 12 and code signing off. Install
+  the bundle, run the installed copy, encode `Hello FinnOS` and paste its
+  result into Decode. Verify the original text, read-only output, draggable
+  split, complete labels and Ctrl+Q. Open About from the global menu, check
+  the version and website, close it, type into the main window and reopen
+  About. The text should remain in place. Remove the view nib from a disposable
+  copy and check that diagnosis identifies the missing file and exits 2.
+- Build and install Rechner with the same settings. Click 7, *, 6 and =.
+  Clear twice, then divide 1 by 4. Clear twice and press 2, ∑, 4 and =.
+  The history should contain 42, 0.25 and 9 with legible operators.
+  Check all four group titles and the input and output fields.
+- Build the linked DeskTimer Release target with the same settings and
+  run the bundle on the matching architecture. Set Sec to 15 and click
+  Start. Confirm that the digits change every second and Stop becomes
+  available. Click Stop with time remaining. Wait three seconds, check
+  the digits are unchanged and click Start. Dismiss “Time elapsed!” with
+  OK, repeat with Return and verify Start is available again. Check the
+  open alert across a theme switch. With no system sounds installed,
+  the sound selector should stay empty and disabled.
+- Present a three-button `NSAlert` with its third button disabled.
+  Check that a disabled click keeps the alert open, and that the first
+  two choices deliver 1000 and 1001 on separate runs. Verify the sheet
+  completion sees changes to a captured `__block` variable made after
+  presentation, and that `runModal` waits for the button click.
 
 ## Honest testing gaps
 

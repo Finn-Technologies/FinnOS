@@ -11,6 +11,7 @@
 #include "darwin/foundation.hpp"
 #include "darwin/libsystem.hpp"
 #include "darwin/macho_format.hpp"
+#include "darwin/main_nib.hpp"
 #include "darwin/objc_runtime.hpp"
 #include "darwin/plist.hpp"
 #include "darwin/swift_runtime.hpp"
@@ -434,8 +435,9 @@ bool parse_chained_imports(const std::uint8_t* slice, std::size_t slice_size,
 
 void collect_classic_bind_symbols(const std::uint8_t* slice, std::size_t slice_size,
                                   std::uint32_t off, std::uint32_t sz,
-                                  std::vector<std::string>* out) {
-    if (off == 0 || sz == 0 || off + sz > slice_size) return;
+                                  std::vector<std::string>* out,
+                                  std::vector<std::string>* weak) {
+    if (off == 0 || sz == 0 || off > slice_size || sz > slice_size - off) return;
     const std::uint8_t* p = slice + off;
     const std::uint8_t* end = p + sz;
     while (p < end) {
@@ -467,8 +469,9 @@ void collect_classic_bind_symbols(const std::uint8_t* slice, std::size_t slice_s
             case kBindOpcodeSetSymbolTrailingFlagsImm: {
                 const char* s = reinterpret_cast<const char*>(p);
                 while (p < end && *p != 0) ++p;
-                if (p < end) ++p;
-                out->emplace_back(s);
+                if (p == end) return;
+                ++p;
+                ((b & kBindSymbolFlagsWeakImport) ? weak : out)->emplace_back(s);
                 break;
             }
             default:
@@ -560,9 +563,9 @@ void collect_bundled_closure(const std::string& path, std::set<std::string>* vis
     }
     if (parsed.has_dyld_info) {
         collect_classic_bind_symbols(slice, span.size, parsed.dyld_info.bind_off,
-                                     parsed.dyld_info.bind_size, &out->imports);
+                                     parsed.dyld_info.bind_size, &out->imports, &out->weak_imports);
         collect_classic_bind_symbols(slice, span.size, parsed.dyld_info.lazy_bind_off,
-                                     parsed.dyld_info.lazy_bind_size, &out->imports);
+                                     parsed.dyld_info.lazy_bind_size, &out->imports, &out->weak_imports);
     }
 
     const std::string main_dir = fs::path(abs).parent_path().string();
@@ -813,16 +816,16 @@ MachoDiagnosis MachoLoader::diagnose(const std::string& binary_or_app_path) {
         }
     }
     if (parsed.has_dyld_info) {
-        collect_classic_bind_symbols(file.data() + slice.offset, slice.size,
-                                     parsed.dyld_info.bind_off, parsed.dyld_info.bind_size,
-                                     &raw_imports);
-        collect_classic_bind_symbols(file.data() + slice.offset, slice.size,
-                                     parsed.dyld_info.lazy_bind_off, parsed.dyld_info.lazy_bind_size,
-                                     &raw_imports);
         std::vector<std::string> weak_binds;
         collect_classic_bind_symbols(file.data() + slice.offset, slice.size,
+                                     parsed.dyld_info.bind_off, parsed.dyld_info.bind_size,
+                                     &raw_imports, &weak_binds);
+        collect_classic_bind_symbols(file.data() + slice.offset, slice.size,
+                                     parsed.dyld_info.lazy_bind_off, parsed.dyld_info.lazy_bind_size,
+                                     &raw_imports, &weak_binds);
+        collect_classic_bind_symbols(file.data() + slice.offset, slice.size,
                                      parsed.dyld_info.weak_bind_off, parsed.dyld_info.weak_bind_size,
-                                     &weak_binds);
+                                     &weak_binds, &weak_binds);
         weak_imports.insert(weak_binds.begin(), weak_binds.end());
     }
 
@@ -884,7 +887,14 @@ MachoDiagnosis MachoLoader::diagnose(const std::string& binary_or_app_path) {
         diag.summary = "Architecture mismatch: binary is " + diag.selected_arch +
                        ", host is " + diag.host_arch + ".";
     } else if (diag.missing_symbols.empty()) {
-        diag.summary = "Ready to execute natively on " + diag.host_arch + " (" +
+        MainNib nib;
+        std::string reason;
+        if (seen.count("_NSApplicationMain") && !read_main_nib(bundle_root, nib, reason)) {
+            diag.runnable = false;
+            diag.summary = "Cannot load main interface: " + reason + ".";
+            return diag;
+        }
+        diag.summary = "Preflight passed on " + diag.host_arch + " (" +
                        std::to_string(diag.imported_symbols.size()) +
                        " imported symbols resolved by finn-darwin).";
     } else {
@@ -1071,9 +1081,12 @@ bool MachoLoader::load_image(const std::string& path, bool is_main,
 
         std::vector<std::uintptr_t> resolved_imports(imports.size(), 0);
         for (std::size_t i = 0; i < imports.size(); ++i) {
+            // The caller tests weak addresses before invoking a fallback.
+            // A trap or even the addend alone would pass that test.
             void* addr = lookup_symbol(imports[i].name,
-                                       allow_missing_symbols || imports[i].weak,
+                                       allow_missing_symbols && !imports[i].weak,
                                        imports[i].weak ? nullptr : &missing_syms);
+            if (!addr) continue;
             resolved_imports[i] =
                 reinterpret_cast<std::uintptr_t>(addr) +
                 static_cast<std::uintptr_t>(imports[i].addend);
@@ -1107,7 +1120,7 @@ bool MachoLoader::load_image(const std::string& path, bool is_main,
                         if (is_bind) {
                             const std::uint32_t ord = static_cast<std::uint32_t>(raw & 0xffffffu);
                             const std::int8_t add = static_cast<std::int8_t>((raw >> 24) & 0xffu);
-                            patched = (ord < resolved_imports.size())
+                            patched = (ord < resolved_imports.size() && resolved_imports[ord])
                                           ? static_cast<std::uint64_t>(resolved_imports[ord] + add)
                                           : 0;
                         } else {
@@ -1245,23 +1258,27 @@ bool MachoLoader::load_image(const std::string& path, bool is_main,
             }
         };
 
-        auto apply_binds = [&](std::uint32_t off, std::uint32_t sz, bool is_weak) {
-            if (off == 0 || sz == 0 || off + sz > slice_size) return;
+        auto apply_binds = [&](std::uint32_t off, std::uint32_t sz, bool coalescing) {
+            if (off == 0 || sz == 0 || off > slice_size || sz > slice_size - off) return;
             const std::uint8_t* p = slice + off;
             const std::uint8_t* end = p + sz;
             std::size_t seg_idx = 0;
             std::uint64_t seg_off = 0;
             std::int64_t addend = 0;
             std::string sym_name;
+            bool weak_import = false;
             auto do_bind = [&]() {
                 if (seg_idx >= parsed.segments.size() || sym_name.empty()) return;
                 const std::uint64_t vm = parsed.segments[seg_idx].vmaddr + seg_off;
                 std::uint8_t* slot = img->map_base + (vm - min_vm);
                 if (slot >= img->map_base && slot + 8 <= img->map_base + img->map_size) {
-                    void* addr = lookup_symbol(sym_name, allow_missing_symbols || is_weak,
-                                               is_weak ? nullptr : &missing_syms);
-                    const std::uint64_t v =
-                        reinterpret_cast<std::uintptr_t>(addr) + static_cast<std::uint64_t>(addend);
+                    const bool optional = coalescing || weak_import;
+                    void* addr = lookup_symbol(sym_name, allow_missing_symbols && !optional,
+                                               optional ? nullptr : &missing_syms);
+                    // A weak-bind stream can describe an existing local definition.
+                    if (!addr && coalescing) return;
+                    const std::uint64_t v = addr ? reinterpret_cast<std::uintptr_t>(addr) +
+                                                       static_cast<std::uint64_t>(addend) : 0;
                     std::memcpy(slot, &v, 8);
                 }
             };
@@ -1281,7 +1298,9 @@ bool MachoLoader::load_image(const std::string& path, bool is_main,
                     case kBindOpcodeSetSymbolTrailingFlagsImm: {
                         const char* s = reinterpret_cast<const char*>(p);
                         while (p < end && *p != 0) ++p;
-                        if (p < end) ++p;
+                        if (p == end) return;
+                        ++p;
+                        weak_import = (imm & kBindSymbolFlagsWeakImport) != 0;
                         sym_name = s;
                         break;
                     }
@@ -1345,6 +1364,16 @@ bool MachoLoader::load_image(const std::string& path, bool is_main,
     // Collect ObjC sections and C++/__mod_init_func initializers
     ObjcImageSections objc_secs{};
     objc_secs.image_slide = static_cast<std::uintptr_t>(img->slide);
+    // A framework's own classes need its metadata even when the application
+    // embeds it through a Versions/Current symlink.
+    for (auto dir = fs::path(path).lexically_normal().parent_path();
+         !dir.empty() && dir != dir.root_path(); dir = dir.parent_path()) {
+        if (dir.extension() == ".app") break;
+        if (dir.extension() == ".framework") {
+            objc_secs.framework_path = dir.string();
+            break;
+        }
+    }
     for (const auto& sec : parsed.sections) {
         const std::string sname = fixed_cstr(sec.sectname, 16);
         if (sec.addr < min_vm || sec.size == 0) continue;

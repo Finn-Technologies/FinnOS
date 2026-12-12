@@ -5,13 +5,16 @@ MSI install/uninstall, package detect/diagnose)."""
 from __future__ import annotations
 
 import argparse
+import fcntl
 import glob
 import json
 import os
 import platform
 import shutil
+import struct
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -34,8 +37,6 @@ WIN11_REG = """Windows Registry Editor Version 5.00
 "CurrentMinorVersionNumber"=dword:00000000
 
 [HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize]
-"AppsUseLightTheme"=dword:00000001
-"SystemUsesLightTheme"=dword:00000001
 "EnableTransparency"=dword:00000001
 
 [HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\DWM]
@@ -45,7 +46,6 @@ WIN11_REG = """Windows Registry Editor Version 5.00
 "ColorizationColor"=dword:ffff7a00
 
 [HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\ThemeManager]
-"ThemeActive"="1"
 "DllName"="C:\\\\windows\\\\resources\\\\themes\\\\aero\\\\aero.msstyles"
 "ColorName"="Blue"
 "SizeName"="NormalSize"
@@ -57,50 +57,6 @@ WIN11_REG = """Windows Registry Editor Version 5.00
 "FontSmoothingGamma"=dword:00000578
 "UserPreferencesMask"=hex:9e,1e,07,80,12,00,00,00
 
-[HKEY_CURRENT_USER\\Control Panel\\Desktop\\WindowMetrics]
-"BorderWidth"="-15"
-"PaddedBorderWidth"="-15"
-"CaptionHeight"="-480"
-"CaptionWidth"="-510"
-"SmCaptionHeight"="-390"
-"SmCaptionWidth"="-390"
-"MenuHeight"="-330"
-"ScrollWidth"="-195"
-"ScrollHeight"="-195"
-
-[HKEY_CURRENT_USER\\Control Panel\\Colors]
-"ActiveBorder"="229 231 235"
-"ActiveTitle"="247 248 250"
-"AppWorkSpace"="247 248 250"
-"Background"="247 248 250"
-"ButtonAlternateFace"="247 248 250"
-"ButtonDkShadow"="229 231 235"
-"ButtonFace"="247 248 250"
-"ButtonHilight"="255 255 255"
-"ButtonLight"="247 248 250"
-"ButtonShadow"="229 231 235"
-"ButtonText"="15 23 42"
-"GradientActiveTitle"="247 248 250"
-"GradientInactiveTitle"="247 248 250"
-"GrayText"="148 163 184"
-"Hilight"="0 122 255"
-"HilightText"="255 255 255"
-"HotTrackingColor"="0 122 255"
-"InactiveBorder"="229 231 235"
-"InactiveTitle"="247 248 250"
-"InactiveTitleText"="100 116 139"
-"InfoText"="15 23 42"
-"InfoWindow"="255 255 255"
-"Menu"="255 255 255"
-"MenuBar"="247 248 250"
-"MenuHilight"="0 122 255"
-"MenuText"="15 23 42"
-"Scrollbar"="247 248 250"
-"TitleText"="15 23 42"
-"Window"="255 255 255"
-"WindowFrame"="229 231 235"
-"WindowText"="15 23 42"
-
 [HKEY_CURRENT_USER\\Software\\Wine\\Fonts\\Replacements]
 "Segoe UI"="Fixel Display"
 "MS Shell Dlg"="Fixel Display"
@@ -111,13 +67,6 @@ WIN11_REG = """Windows Registry Editor Version 5.00
 
 [HKEY_CURRENT_USER\\Software\\Wine\\Drivers]
 "Graphics"="wayland,x11"
-
-[HKEY_CURRENT_USER\\Software\\Wine\\X11 Driver]
-"Decorated"="N"
-"Managed"="Y"
-
-[HKEY_CURRENT_USER\\Software\\Wine\\Wayland Driver]
-"Decorated"="N"
 """
 
 
@@ -296,7 +245,7 @@ def _read_finn_display_settings() -> tuple[float, bool]:
                 scale = v
         except ValueError:
             pass
-    for path in ("/etc/finn/settings", os.path.expanduser("~/.config/finn/settings")):
+    for path in ("/var/lib/finn/settings", os.path.expanduser("~/.config/finn/settings")):
         if not os.path.isfile(path):
             continue
         try:
@@ -312,7 +261,7 @@ def _read_finn_display_settings() -> tuple[float, bool]:
                 elif k == "scale":
                     try:
                         sv = float(v)
-                        if 0.5 <= sv <= 4.0 and abs(sv - 1.0) > 0.01:
+                        if 0.5 <= sv <= 4.0:
                             scale = sv
                     except ValueError:
                         pass
@@ -321,23 +270,99 @@ def _read_finn_display_settings() -> tuple[float, bool]:
     return scale, dark
 
 
-def _sync_wine_dpi_and_theme(rt: Dict[str, object], env: Dict[str, str]) -> None:
-    """Keep Wine DPI (LogPixels) and light/dark theme aligned with FinnOS."""
-    prefix = str(rt["prefix"])
-    if not os.path.isfile(os.path.join(prefix, "system.reg")):
-        return
-    scale, dark = _read_finn_display_settings()
-    dpi = max(72, min(384, int(round(96.0 * scale))))
-    light_flag = 0 if dark else 1
-    stamp_val = f"dpi={dpi};light={light_flag};decorated=0\n"
-    stamp_path = os.path.join(prefix, ".finn-dpi-theme")
-    try:
-        if os.path.isfile(stamp_path) and Path(stamp_path).read_text(encoding="utf-8") == stamp_val:
-            return
-    except OSError:
-        pass
+def _draw_window_symbols(font) -> None:
+    from fontTools.pens.transformPen import TransformPen
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+    from fontTools.svgLib.path import parse_path
 
-    if dark:
+    # Wine asks for these four Marlett symbols in a square em. Draw in a
+    # 64-unit grid and preserve the menu, radio and scroll symbols verbatim.
+    symbols = font["cmap"].getcmap(3, 0)
+    if (font["OS/2"].achVendID != "Wine" or font["name"].getDebugName(1) != "Marlett"
+            or not symbols or font["head"].unitsPerEm != 2048):
+        raise ValueError("unrecognized Wine symbol font")
+
+    def draw(key, path, paired=False):
+        name = symbols.cmap[0xF000 + ord(key)]
+        pen = TTGlyphPen(None)
+        parse_path(path, TransformPen(pen, (32, 0, 0, 32, 0, 0)))
+        if paired:
+            parse_path(path, TransformPen(pen, (-32, 0, 0, -32, 2048, 2048)))
+        glyph = pen.glyph()
+        glyph.recalcBounds(font["glyf"])
+        font["glyf"][name] = glyph
+        font["hmtx"][name] = (2048, glyph.xMin)
+
+    draw("0", "M17 34 H47 Q49 34 49 32 T47 30 H17 Q15 30 15 32 T17 34 Z")
+    draw("1", "M32 49 H41 Q49 49 49 41 V32 Q49 30 47 30 T45 32 V41 "
+              "Q45 45 41 45 H32 Q30 45 30 47 T32 49 Z", paired=True)
+    draw("2", "M33 48 V40 Q33 33 40 33 H48 Q50 33 50 35 T48 37 H40 "
+              "Q37 37 37 40 V48 Q37 50 35 50 T33 48 Z", paired=True)
+    draw("r", "M32 35 L44 47 Q45.5 48.5 47 47 T47 44 L35 32 L47 20 "
+              "Q48.5 18.5 47 17 T44 17 L32 29 L20 17 Q18.5 15.5 17 17 "
+              "T17 20 L29 32 L17 44 Q15.5 45.5 17 47 T20 47 Z")
+
+    # GDI picks the newer face in the requested family. Keep Wine's
+    # attribution and license records in the private prefix copy.
+    font["head"].fontRevision = 1.0
+    names = {3: "FinnOS Window Symbols 1", 4: "FinnOS Window Symbols",
+             5: "Version 1.0", 6: "FinnOSWindowSymbols"}
+    for record in font["name"].names:
+        if record.nameID in names:
+            record.string = names[record.nameID].encode(record.getEncoding())
+
+
+def _write_window_symbols(source: Path, stream) -> None:
+    from fontTools.ttLib import TTFont
+
+    with TTFont(source, recalcTimestamp=False) as font:
+        _draw_window_symbols(font)
+        font.save(stream)
+
+
+def _install_window_symbols(rt: Dict[str, object]) -> None:
+    directory = Path(str(rt["prefix"])) / "drive_c/windows/Fonts"
+    target = directory / "FinnWindowSymbols.ttf"
+    try:
+        if not directory.is_dir() or target.exists():
+            return
+        # A user-supplied face in this prefix takes precedence over our theme.
+        if any(p.name.casefold() in ("marlett.ttf", target.name.casefold()) for p in directory.iterdir()):
+            return
+        root = Path(str(rt["selected_bin"])).resolve().parent.parent
+        candidates = [root / "share/wine/fonts", Path("/usr/share/wine/fonts"),
+                      Path("/usr/share/fonts/wine"), Path("/opt/hangover/usr/share/wine/fonts")]
+        source = next((p / "marlett.ttf" for p in candidates if (p / "marlett.ttf").is_file()), None)
+        if source is None:
+            raise FileNotFoundError("Wine's marlett.ttf is missing")
+        # A concurrent first launch must see either a complete font or
+        # Wine's default face. Never open a pre-existing target for write.
+        with tempfile.NamedTemporaryFile(dir=directory) as stream:
+            _write_window_symbols(source, stream)
+            stream.flush()
+            os.link(stream.name, target)
+    except FileExistsError:
+        pass
+    except Exception as exc:
+        # Fonts are optional. A failure in the external font reader must
+        # leave the prefix usable and allow a retry on the next launch.
+        print(f"finn-win: using default Wine window symbols: {exc}", file=sys.stderr)
+
+
+def _window_font(height: int, weight: int) -> str:
+    # Wine reads a binary LOGFONTW in 96-DPI units and scales it once.
+    face = "Fixel Display".encode("utf-16le")
+    font = struct.pack("<5i8B64s", -height, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 4, 0, face)
+    return "hex:" + font.hex(",")
+
+
+def _wine_display() -> tuple[int, int]:
+    scale, dark = _read_finn_display_settings()
+    return max(72, min(384, int(round(96.0 * scale)))), 0 if dark else 1
+
+
+def _window_registry(dpi: int, light_flag: int, initial: bool) -> str:
+    if not light_flag:
         win_bg = "23 27 36"
         win_fg = "245 247 250"
         btn_bg = "28 33 45"
@@ -352,7 +377,33 @@ def _sync_wine_dpi_and_theme(rt: Dict[str, object], env: Dict[str, str]) -> None
         accent_c = "0 123 255"
         dim_fg = "134 142 155"
 
-    reg_content = f"""Windows Registry Editor Version 5.00
+    # One soft outline around flat controls keeps the classic beveled
+    # edges from overpowering the caption at high DPI.
+    rim_c = " ".join(str((int(a) + int(b)) // 2) for a, b in zip(btn_bg.split(), border_c.split()))
+
+    # During wineboot the registry may still be in memory. Apply the same
+    # settings to a fresh prefix and a migrated prefix on their first launch.
+    header = WIN11_REG if initial else "Windows Registry Editor Version 5.00"
+    return f"""{header}
+
+[HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\ThemeManager]
+"ThemeActive"="{light_flag}"
+
+[HKEY_CURRENT_USER\\Control Panel\\Desktop\\WindowMetrics]
+"BorderWidth"="-15"
+"PaddedBorderWidth"="0"
+"CaptionHeight"="-390"
+"CaptionWidth"="-450"
+"SmCaptionHeight"="-300"
+"SmCaptionWidth"="-330"
+"MenuHeight"="-330"
+"ScrollWidth"="-195"
+"ScrollHeight"="-195"
+"CaptionFont"={_window_font(13, 500)}
+"SmCaptionFont"={_window_font(12, 500)}
+"MenuFont"={_window_font(12, 400)}
+"StatusFont"={_window_font(12, 400)}
+"MessageFont"={_window_font(12, 400)}
 
 [HKEY_CURRENT_USER\\Control Panel\\Desktop]
 "LogPixels"=dword:{dpi:08x}
@@ -377,15 +428,25 @@ def _sync_wine_dpi_and_theme(rt: Dict[str, object], env: Dict[str, str]) -> None
 [HKEY_CURRENT_USER\\Control Panel\\Colors]
 "ActiveBorder"="{border_c}"
 "ActiveTitle"="{btn_bg}"
+"GradientActiveTitle"="{btn_bg}"
+"InactiveTitle"="{btn_bg}"
+"GradientInactiveTitle"="{btn_bg}"
+"InactiveTitleText"="{dim_fg}"
 "AppWorkSpace"="{btn_bg}"
 "Background"="{btn_bg}"
 "ButtonFace"="{btn_bg}"
+"ButtonHilight"="{rim_c}"
+"ButtonLight"="{btn_bg}"
+"ButtonDkShadow"="{rim_c}"
+"ButtonShadow"="{btn_bg}"
 "ButtonText"="{win_fg}"
 "GrayText"="{dim_fg}"
 "Hilight"="{accent_c}"
 "HilightText"="255 255 255"
 "HotTrackingColor"="{accent_c}"
 "InactiveBorder"="{border_c}"
+"InfoText"="{win_fg}"
+"InfoWindow"="{win_bg}"
 "Menu"="{win_bg}"
 "MenuBar"="{btn_bg}"
 "MenuHilight"="{accent_c}"
@@ -396,22 +457,79 @@ def _sync_wine_dpi_and_theme(rt: Dict[str, object], env: Dict[str, str]) -> None
 "WindowFrame"="{border_c}"
 "WindowText"="{win_fg}"
 """
-    reg_path = os.path.join(prefix, ".finn-dpi-theme.reg")
+
+
+def _seed_wine_display(prefix: Path, arch: str) -> None:
+    # Wine paints its first setup dialog before regedit can run. Publish only
+    # the display keys in Wine's user hive format, only in an empty directory.
+    # All subsequent imports go through Wine, including after a failed boot.
+    if any(prefix.iterdir()):
+        return
+    sections = ["WINE REGISTRY Version 2", f"#arch={arch}"]
+    for section in _window_registry(*_wine_display(), initial=True).split("\n\n"):
+        header, _, values = section.strip().partition("\n")
+        if header.startswith(("[HKEY_CURRENT_USER\\Control Panel\\", "[HKEY_CURRENT_USER\\Software\\Wine\\")):
+            key = header.removeprefix("[HKEY_CURRENT_USER\\").removesuffix("]")
+            path = key.replace("\\", "\\\\")
+            sections.append(f"[{path}]\n{values}")
     try:
-        Path(reg_path).write_text(reg_content, encoding="utf-8")
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=prefix) as tmp:
+            tmp.write("\n\n".join(sections) + "\n")
+            tmp.flush()
+            os.link(tmp.name, prefix / "user.reg")
+    except FileExistsError:
+        pass
+    except OSError as exc:
+        print(f"finn-win: using Wine's default setup colors: {exc}", file=sys.stderr)
+
+
+def _sync_wine_dpi_and_theme(rt: Dict[str, object], env: Dict[str, str], *,
+                             initial: bool = False, fresh: bool = False) -> None:
+    """Keep Wine DPI (LogPixels) and light/dark theme aligned with FinnOS."""
+    prefix = str(rt["prefix"])
+    _install_window_symbols(rt)
+    dpi, light_flag = _wine_display()
+    stamp_val = f"dpi={dpi};light={light_flag};frame=client-v2\n"
+    stamp_path = os.path.join(prefix, ".finn-dpi-theme")
+    try:
+        if not initial and Path(stamp_path).read_text(encoding="utf-8") == stamp_val:
+            return
+    except (OSError, UnicodeError):
+        pass
+
+    reg_content = _window_registry(dpi, light_flag, initial)
+    reg_path = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=prefix,
+                                         prefix=".finn-dpi-", suffix=".reg", delete=False) as reg:
+            reg_path = reg.name
+            reg.write(reg_content)
         init_env = dict(env)
         prev_ovr = init_env.get("WINEDLLOVERRIDES", "")
         init_env["WINEDLLOVERRIDES"] = f"{prev_ovr};mscoree,mshtml=" if prev_ovr else "mscoree,mshtml="
         subprocess.run(_wrap_cmd(rt, [str(rt["selected_bin"]), "regedit", "/S", reg_path]),
-                       env=init_env, check=False, timeout=15)
+                       env=init_env, check=True, timeout=90 if initial else 20)
+        # wineboot can leave old system parameters cached until wineserver
+        # exits. Only wait on this prefix after an import, never stop a
+        # running application to force a refresh.
+        server = Path(str(rt["selected_bin"])).with_name("wineserver")
+        if server.is_file() and os.access(server, os.X_OK):
+            try:
+                subprocess.run(_wrap_cmd(rt, [str(server), "-w"]), env=init_env,
+                               check=True, timeout=50 if fresh else 10)
+            except (OSError, subprocess.SubprocessError):
+                print("finn-win: the new window theme may apply after Wine exits", file=sys.stderr)
         Path(stamp_path).write_text(stamp_val, encoding="utf-8")
-    except (OSError, subprocess.TimeoutExpired):
-        pass
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"finn-win: could not sync Wine settings: {exc}", file=sys.stderr)
+        if initial:
+            raise
     finally:
-        try:
-            os.remove(reg_path)
-        except OSError:
-            pass
+        if reg_path:
+            try:
+                os.remove(reg_path)
+            except OSError:
+                pass
 
 
 def _sync_wine_user_dirs(prefix: str) -> None:
@@ -475,24 +593,49 @@ def init_prefix(rt: Dict[str, object], force: bool = False) -> int:
         return 1
 
     prefix = str(rt["prefix"])
+    try:
+        os.makedirs(prefix, mode=0o700, exist_ok=True)
+        # Two icons can be opened before wineboot writes system.reg. Lock
+        # this prefix through registry import, then release before starting
+        # the app so ordinary Windows processes can still run together.
+        fd = os.open(prefix, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            return _prepare_prefix(rt, prefix, force)
+        finally:
+            os.close(fd)
+    except OSError as exc:
+        print(f"finn-win: could not prepare Wine prefix {prefix}: {exc}", file=sys.stderr)
+        return 1
+
+
+def _prepare_prefix(rt: Dict[str, object], prefix: str, force: bool) -> int:
     stamp = os.path.join(prefix, ".finn-win11-ready")
     if not force and os.path.isfile(stamp) and os.path.isfile(os.path.join(prefix, "system.reg")):
         _sync_wine_user_dirs(prefix)
         _sync_wine_dpi_and_theme(rt, _build_env(rt))
         return 0
 
-    os.makedirs(prefix, exist_ok=True)
     env = _build_env(rt)
     wine_bin = str(rt["selected_bin"])
+    fresh = not os.path.exists(os.path.join(prefix, "system.reg"))
+    if fresh:
+        _seed_wine_display(Path(prefix), env["WINEARCH"])
 
-    # Initialize or update prefix silently without blocking on Mono/Gecko prompts
+    # A cold prefix on an emulated CPU can take over a minute. Importing
+    # settings while wineboot is still creating the hives can lose the frame
+    # settings or leave a broken prefix marked ready.
     init_env = dict(env)
     prev_ovr = init_env.get("WINEDLLOVERRIDES", "")
     init_env["WINEDLLOVERRIDES"] = f"{prev_ovr};mscoree,mshtml=" if prev_ovr else "mscoree,mshtml="
     try:
-        subprocess.run(_wrap_cmd(rt, [wine_bin, "wineboot", "-u"]), env=init_env, check=False, timeout=45)
-    except subprocess.TimeoutExpired:
-        pass
+        # Wine already performs an initial setup when its first process
+        # starts. Only an explicit update should force it to repeat the work.
+        subprocess.run(_wrap_cmd(rt, [wine_bin, "wineboot", "-u" if force else "-i"]), env=init_env,
+                       check=True, timeout=180)
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"finn-win: could not initialize Wine prefix {prefix}: {exc}", file=sys.stderr)
+        return 1
 
     # Ensure modern visual style (aero.msstyles) is installed in the prefix
     theme_dst = os.path.join(prefix, "drive_c", "windows", "resources", "themes", "aero", "aero.msstyles")
@@ -510,18 +653,10 @@ def init_prefix(rt: Dict[str, object], force: bool = False) -> int:
                 shutil.copy2(cand, theme_dst)
                 break
 
-    # Apply Windows 11 Pro + Modern Fluent/Aero Theme + ClearType + Wayland driver registry keys
-    reg_path = os.path.join(prefix, ".finn-win11.reg")
-    Path(reg_path).write_text(WIN11_REG, encoding="utf-8")
     try:
-        subprocess.run(_wrap_cmd(rt, [wine_bin, "regedit", "/S", reg_path]), env=init_env, check=False, timeout=20)
-    except subprocess.TimeoutExpired:
-        pass
-    finally:
-        try:
-            os.remove(reg_path)
-        except OSError:
-            pass
+        _sync_wine_dpi_and_theme(rt, env, initial=True, fresh=fresh)
+    except (OSError, subprocess.SubprocessError):
+        return 1
 
     # Link DXVK / VKD3D-Proton DLLs into system32 when installed on the host
     sys32 = os.path.join(prefix, "drive_c", "windows", "system32")
@@ -532,7 +667,6 @@ def init_prefix(rt: Dict[str, object], force: bool = False) -> int:
 
     Path(stamp).write_text("win11\n", encoding="utf-8")
     _sync_wine_user_dirs(prefix)
-    _sync_wine_dpi_and_theme(rt, env)
     return 0
 
 

@@ -25,7 +25,7 @@
 //
 // Status file (per finn-darwin pid, same lifecycle as the main file):
 //   finn-macos-status\t1\t<pid>\t<sequence>\n
-//   status\t<index>\t<escaped button title>\t<has-image 0/1>\t<image path, escaped>
+//   status\t<index>\t<escaped button title>\t<has-image 0/1>\t<image source, escaped>
 //     (the last two fields are omitted by older publishers)
 //   item\t<path>\t<depth>\t<flags>\t<key equivalent, escaped>\t<title, escaped>
 //     ... item lines restart paths per status item (raw menu order,
@@ -35,11 +35,10 @@
 // popUpMenuPositioningItem:atLocation:inView: or popUpContextMenu:):
 //   finn-macos-popup\t1\t<pid>\t<sequence>\t<x>\t<y>\n
 //   item\t...   (raw menu order, as status)
-// x/y are the requested popup origin in shell logical coordinates
-// (approximate: the bridge sums view frames; AppKit's own conversion is
-// window-server state this runtime does not model). Unlike AppKit the
-// popUp* call does not block: the popup is published asynchronously and
-// the action file carries the pick (or the shell simply hides it).
+// Version 1 uses screen coordinates. Version 2 appends the width and
+// height of the guest window and measures x/y from its top left. Wayland
+// clients know the local position, while the shell knows the frame on
+// screen. The action file carries a pick after the popUp* call returns.
 //
 // A menu with no main menu publishes nothing (no file), and finn-darwin
 // removes its file when its window loses activation or the process exits,
@@ -48,13 +47,25 @@
 #ifndef FINN_COMMON_MACOS_MENU_BAR_HPP
 #define FINN_COMMON_MACOS_MENU_BAR_HPP
 
+#include <algorithm>
+#include <cerrno>
+#include <charconv>
+#include <csignal>
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace finn::macos_menu {
+
+// An abrupt exit can leave the last atomic publication behind. Signal
+// zero checks the process without delivering a signal or removing a file
+// that a new publisher could already have replaced.
+inline bool publisher_alive(int pid) {
+    return pid > 0 && (::kill(pid, 0) == 0 || errno == EPERM);
+}
 
 inline constexpr std::string_view kMenuMagic = "finn-macos-menu";
 inline constexpr std::string_view kStatusMagic = "finn-macos-status";
@@ -65,6 +76,26 @@ inline constexpr int kMenuFormatVersion = 1;
 // guest tree cannot make publisher or parser loop.
 inline constexpr int kMaxDepth = 8;
 inline constexpr std::size_t kMaxItems = 4096;
+
+// Small guest-drawn icons travel in the same atomic publication as the
+// title. The base64 payload contains two unsigned bytes (width, height)
+// followed by RGBA pixels or a template mask tinted by the shell. An
+// application can have a different appearance from the menu bar.
+inline constexpr std::string_view kStatusBitmap = "rgba8:";
+inline constexpr std::string_view kStatusMask = "alpha8:";
+// A locale may spell out the weekday and month in the same 2x image.
+inline constexpr int kStatusMaxWidth = 192;
+inline constexpr int kStatusMaxHeight = 48;
+inline constexpr std::size_t kStatusEncodedLimit =
+    ((2 + 4 * kStatusMaxWidth * kStatusMaxHeight + 2) / 3) * 4;
+
+inline bool valid_status_pixels(std::string_view raw, bool mask) {
+    if (raw.size() < 2) return false;
+    const auto w = static_cast<unsigned char>(raw[0]);
+    const auto h = static_cast<unsigned char>(raw[1]);
+    return w && h && w <= kStatusMaxWidth && h <= kStatusMaxHeight &&
+           raw.size() == 2u + (mask ? 1u : 4u) * w * h;
+}
 
 struct Item {
     std::string title;
@@ -86,8 +117,7 @@ struct StatusMenu {
     std::string title;
     std::vector<Item> items;
     // Button image (icon-only status items): has_image marks presence;
-    // image_path is set only for file-backed images (custom-drawn images
-    // have no raster here and publish an empty path).
+    // image_path holds a local path or a kStatusBitmap or kStatusMask payload.
     bool has_image = false;
     std::string image_path;
 };
@@ -104,6 +134,8 @@ struct PopupMenu {
     int x = 0;
     int y = 0;
     std::vector<Item> items;
+    int window_width = 0;
+    int window_height = 0;
 };
 
 struct Action {
@@ -451,55 +483,54 @@ inline std::optional<StatusMenuBar> parse_status(std::string_view text) {
 }
 
 inline std::string serialize_popup(const PopupMenu& popup) {
-    std::string out = std::string(kPopupMagic) + "\t1\t" + std::to_string(popup.pid) +
-                      "\t" + std::to_string(popup.sequence) + "\t" +
-                      std::to_string(popup.x) + "\t" + std::to_string(popup.y) + "\n";
+    const bool local = popup.window_width > 0 && popup.window_height > 0;
+    std::string out = std::string(kPopupMagic) + (local ? "\t2\t" : "\t1\t") +
+                      std::to_string(popup.pid) + "\t" + std::to_string(popup.sequence) +
+                      "\t" + std::to_string(popup.x) + "\t" + std::to_string(popup.y);
+    if (local) {
+        out += "\t" + std::to_string(popup.window_width) +
+               "\t" + std::to_string(popup.window_height);
+    }
+    out += "\n";
     std::size_t count = 0;
     detail::serialize_items(popup.items, "", 0, out, count);
     return out;
 }
 
 inline std::optional<PopupMenu> parse_popup(std::string_view text) {
-    // Rebuild through parse() with a synthetic main-menu header, keeping
-    // path/depth validation in exactly one place (as for status sections).
-    std::size_t nl = text.find('\n');
-    if (nl == std::string_view::npos) nl = text.size();
+    const auto nl = text.find('\n');
     const auto head = split_tabs(text.substr(0, nl));
-    if (head.size() != 6 || head[0] != kPopupMagic || head[1] != "1") return std::nullopt;
-    auto to_int = [](std::string_view s, bool allow_minus, long& out) {
-        if (s.empty() || s.size() > 10) return false;
-        std::size_t i = 0;
-        bool neg = false;
-        if (s[0] == '-') {
-            if (!allow_minus) return false;
-            neg = true;
-            i = 1;
-        }
-        if (i >= s.size()) return false;
-        long v = 0;
-        for (; i < s.size(); ++i) {
-            if (s[i] < '0' || s[i] > '9') return false;
-            v = v * 10 + (s[i] - '0');
-        }
-        out = neg ? -v : v;
-        return true;
+    const bool local = head.size() == 8 && head[1] == "2";
+    if ((!local && (head.size() != 6 || head[1] != "1")) || head[0] != kPopupMagic)
+        return std::nullopt;
+    auto number = [](std::string_view s, int& value) {
+        const auto end = s.data() + s.size();
+        const auto [pos, error] = std::from_chars(s.data(), end, value);
+        return error == std::errc{} && pos == end;
     };
-    long pid = 0, x = 0, y = 0;
-    std::uint64_t seq = 0;
-    {
-        long seq_l = 0;
-        if (!to_int(head[3], false, seq_l) || seq_l < 0) return std::nullopt;
-        seq = static_cast<std::uint64_t>(seq_l);
-    }
-    if (!to_int(head[2], false, pid) || pid <= 0 || pid > 0x7fffffffL) return std::nullopt;
-    if (!to_int(head[4], true, x) || !to_int(head[5], true, y)) return std::nullopt;
-    std::string synth = std::string(kMenuMagic) + "\t1\t" + std::to_string(pid) + "\t" +
-                        std::to_string(seq) + "\t\n";
+    PopupMenu popup;
+    if (!number(head[4], popup.x) || !number(head[5], popup.y)) return std::nullopt;
+    if (local && (!number(head[6], popup.window_width) || popup.window_width <= 0 ||
+                  !number(head[7], popup.window_height) || popup.window_height <= 0))
+        return std::nullopt;
+
+    // Share pid, sequence, path and depth checks with the main menu.
+    std::string synth = std::string(kMenuMagic) + "\t1\t" + std::string(head[2]) + "\t" +
+                        std::string(head[3]) + "\t\n";
     if (nl < text.size()) synth += text.substr(nl + 1);
-    const auto parsed = parse(synth);
+    auto parsed = parse(synth);
     if (!parsed) return std::nullopt;
-    return PopupMenu{parsed->pid, parsed->sequence, static_cast<int>(x),
-                     static_cast<int>(y), parsed->items};
+    popup.pid = parsed->pid;
+    popup.sequence = parsed->sequence;
+    popup.items = std::move(parsed->items);
+    return popup;
+}
+
+inline int popup_output_axis(int offset, int guest_extent, int origin, int window_extent,
+                             int output_extent) {
+    if (guest_extent <= 0 || output_extent <= 0) return 0;
+    const auto scaled = static_cast<std::int64_t>(offset) * window_extent / guest_extent;
+    return static_cast<int>(std::clamp<std::int64_t>(origin + scaled, 0, output_extent));
 }
 
 inline std::string serialize_action(bool status, int pid, int status_index,

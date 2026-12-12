@@ -22,10 +22,16 @@ void init_compat_symbols();
 // Populates the loader symbol table with the shims above.
 void register_compat_symbols(std::unordered_map<std::string, void*>* table);
 
-// Zeroes weak references to an object when the Objective-C runtime deallocates
-// it. Called from finn_objc_release; declared here so the linker keeps the two
-// modules independent of include order.
-void compat_weak_zero(void* object);
+// Both the guest ABI and AppKit delegates need to forget a previous target
+// before the same weak slot can be reassigned or destroyed.
+struct ObjcObject;
+struct DispatchSemaphore;
+ObjcObject* compat_weak_store(ObjcObject** slot, ObjcObject* object);
+ObjcObject* compat_weak_load(ObjcObject** slot, ObjcObject* (*try_retain)(ObjcObject*),
+                            bool take = false);
+ObjcObject** compat_weak_transfer(ObjcObject** dest, ObjcObject** source, bool init, bool take);
+void compat_weak_zero(ObjcObject* object);
+void compat_release_properties(ObjcObject* object);
 
 // Releases a semaphore created by dispatch_semaphore_create. libdispatch has
 // no exported destroy symbol; guests rely on ARC-style ownership, but callers

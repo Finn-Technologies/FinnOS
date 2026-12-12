@@ -22,6 +22,7 @@
 
 struct wl_display;
 struct wl_global;
+struct wl_resource;
 
 namespace finn::comp {
 
@@ -36,6 +37,7 @@ public:
 
     bool active() const { return global_ != nullptr; }
     void setPreferredScale(double scale);
+    double preferredScaleFor(const wl_resource* surface) const;
 
 private:
     Impl* impl_ = nullptr;

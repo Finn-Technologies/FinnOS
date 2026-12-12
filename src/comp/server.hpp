@@ -75,17 +75,16 @@ public:
         FullscreenRole,
         MinimizedRole,
         ServerDecoratedRole,
-        TopCropPxRole,
         ZIndexRole,
         DesktopIndexRole,
         SurfaceObjectRole,
+        WindowGeometryRole,
         WantsBackdropBlurRole,
         BackdropInsetLeftRole,
         BackdropInsetRightRole,
         BackdropInsetTopRole,
         BackdropInsetBottomRole,
         BackdropRadiusRole,
-        CsdNegotiatedRole,
     };
 
     explicit CompositorWindowListModel(WorkspaceModel* workspace,
@@ -95,7 +94,8 @@ public:
     QVariant data(const QModelIndex& index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
-    void bindSurfaceObject(std::uint64_t id, QObject* surfaceObj);
+    void bindSurfaceObject(std::uint64_t id, QObject* surface, const QRect& geometry);
+    void setWindowGeometry(std::uint64_t id, const QRect& geometry);
     void unbindSurfaceObject(std::uint64_t id);
     void beginAddWindow();
     void endAddWindow();
@@ -107,7 +107,8 @@ public:
 
 private:
     WorkspaceModel* workspace_ = nullptr;
-    QHash<std::uint64_t, QObject*> surface_objects_;
+    QHash<std::uint64_t, QPointer<QObject>> surface_objects_;
+    QHash<std::uint64_t, QRect> window_geometries_;
 };
 
 class CompositorServer final : public QObject {
@@ -137,6 +138,7 @@ class CompositorServer final : public QObject {
     Q_PROPERTY(bool cursorVisible READ cursorVisible NOTIFY cursorChanged)
     Q_PROPERTY(int cursorVersion READ cursorVersion NOTIFY cursorChanged)
     Q_PROPERTY(double uiScale READ uiScale NOTIFY uiScaleChanged)
+    Q_PROPERTY(int titlebarHeight READ titlebarHeight NOTIFY uiScaleChanged)
     Q_PROPERTY(QString cursorShapeName READ cursorShapeName NOTIFY cursorChanged)
     Q_PROPERTY(QVariantList activePopups READ activePopups NOTIFY popupsChanged)
     // Drag-to-edge snap preview ghost. Zone is a SnapZone value (0 none,
@@ -196,6 +198,7 @@ public:
     double cursorHotspotY() const;
     int cursorSize() const { return cursor_size_; }
     double uiScale() const { return ui_scale_; }
+    int titlebarHeight() const { return WindowNode::titlebar_height(ui_scale_); }
     bool cursorVisible() const { return cursor_visible_; }
     int cursorVersion() const { return cursor_version_; }
     QString cursorShapeName() const;
@@ -330,6 +333,7 @@ private:
         std::uint8_t resize_edges = ResizeEdgeNone;
         QPointF start_pointer;
         RectI start_geometry{};
+        bool client_requested = false;
         bool pending_unmaximize = false;
         double anchor_ratio_x = 0.5;
         double anchor_offset_y = 18.0;
@@ -482,6 +486,9 @@ private:
     QWaylandTextInputManagerV3* text_input_ = nullptr;
     QWaylandViewporter* viewporter_ = nullptr;
     QHash<std::uint64_t, QWaylandXdgToplevel*> toplevel_map_;
+    QSet<std::uint64_t> detached_windows_;
+    void detachToplevel(std::uint64_t wid);
+    void removeDetachedWindows();
 #ifdef FINN_HAVE_FRACTIONAL_SCALE
     std::unique_ptr<FractionalScaleManager> fractional_scale_;
 #endif
@@ -495,12 +502,19 @@ private:
     int cursor_surface_hot_y_ = 0;
     struct PopupEntry {
         QWaylandXdgPopup* popup = nullptr;
-        QWaylandXdgSurface* xdg_surface = nullptr;
-        int screen_x = 0;
-        int screen_y = 0;
-        int width = 0;
-        int height = 0;
+        QPointer<QWaylandXdgSurface> xdg_surface;
+        QPointer<QWaylandSurface> surface;
+        QPointer<QWaylandXdgSurface> root;
+        std::uint64_t root_id = 0;
+        QPointF relative;
     };
+    struct PopupTransform {
+        double x = 0;
+        double y = 0;
+        double scale_x = 0;
+        double scale_y = 0;
+    };
+    PopupTransform popupTransform(const PopupEntry& entry) const;
     QList<PopupEntry> popup_entries_;
     void rebuildActivePopups();
 #endif

@@ -22,6 +22,163 @@ and the changes to it are worth reading.
 - **`finn-fetch` 2.0 (`tools/finn-fetch.cpp`, `tools/CMakeLists.txt`, `Makefile`)**: FinnOS's own fetch, written from scratch, now renders the Finn mark analytically: the four brand shapes (rounded square, circle, star, diamond from `assets/icons/shell/finn-logo-*.svg`) are evaluated as signed distance fields with 4x4 supersampling into half-block art (quadrant blocks turned out striped on fonts that inset them, so the crisp half-block form ships), coloured with the vertical brand gradient `#5CAEFF` → `#0066DB` → teal. On a terminal the mark materialises out of sparse braille samples in a diagonal wave over ~340 ms; every frame is one `write()` with deduplicated SGR runs inside DEC SET sync mode 2026, the cursor hides for the animation and is restored even on Ctrl+C. In pipes, CI, `NO_COLOR`, `--plain` or `--no-anim` it renders instantly. Facts are read honestly from `/proc`, `uname`, `/usr/share/finn/version` and the pacman local database — a missing fact is omitted, never guessed; memory shows a ten-step accent gauge.
 - **Apple iMac Wi-Fi in Settings → Network (`apps/settings/`, `tools/finn-apple-wifi`, `base/packages.x86_64`)**: iMacs from 2006 to 2015 use the Broadcom cards this page knows: `b43` and `brcmsmac` cover the 2006–2012 models, and the BCM4360 in the late-2013 to mid-2015 iMacs (iMac14,x and iMac15,1) needs Broadcom's proprietary `broadcom-wl`, which FinnOS does not ship. The Network page now shows an **Apple Wi-Fi** row when that hardware is present. Its subpage reports the chip and the bound driver. When the proprietary b43 firmware is missing, one button downloads and installs it after an explicit licence notice; when the card is a BCM4360, the page offers an **Install** button that installs `broadcom-wl-dkms` through pacman after the same licence step. The brcmsmac firmware ships through `linux-firmware-broadcom`; the b43 firmware is never shipped. The kernel drivers are GPL-2.0 and the firmware is proprietary, while FinnOS's own code stays MIT. The page's strings ship in Turkish and German (`src/ui/i18n/{tr,de}.json`); untranslated text falls back to English.
 
+- Wayland drop-downs and submenus follow their window's scale and
+  open beside their controls at fractional display settings.
+- The menu bar gives wider date icons room for the month and weekday
+  while preserving the height of nearby icons.
+- Mac apps can list folders using file URLs. Filenames containing spaces,
+  non-ASCII letters or URL delimiters survive a round trip.
+- Cocoa apps can distinguish the main thread from a worker. Dismissing
+  Itsycal's unavailable update alert now returns to the calendar.
+- Cocoa apps can draw separators and rounded boxes with their own border
+  and fill colors. Itsycal now shows the handle under its calendar grid.
+- Swift apps can cast `Any` to the matching `Int`, `UInt`, `Bool`,
+  `Float`, `Double` or `String`. Long UTF-8 literals keep their text,
+  and printed numbers keep the precision needed to read them back.
+  Swift boxes for those values preserve copy-on-write behavior.
+  Weak references to Swift and Objective-C objects now clear when the
+  last owner releases them, including after a weak reference is moved.
+  Swift file URLs keep their path when copied and passed to Objective-C.
+  Cocoa apps can exchange lists of URLs, text, integers and booleans
+  between Swift and Objective-C. Swift string comparisons and hashing
+  recognize canonically equivalent Unicode text on ICU builds.
+  FileManager calls from Swift can read directory entries as URLs,
+  compare file keys and handle a missing directory.
+- Compiled Mac interfaces can show integer fields with zero padding and
+  pop-up menus populated through an array controller. Empty bound menus
+  and buttons without an action stay disabled.
+- Mac callbacks keep their captured values when the function that
+  created the callback returns. A copied callback shares changes to
+  variables declared with `__block`.
+- Cocoa alerts present the app's buttons and return the selected choice.
+  DeskTimer can show and dismiss its visual alarm in a window-modal dialog.
+- Cocoa countdowns can read and move the next timer deadline. Delayed
+  repeating timers skip missed ticks and keep their original cadence.
+- Core Graphics and Foundation split a rectangle from the requested
+  edge, including the right and upper edges, and limit oversized slices.
+- macOS apps can read the US keyboard layout and translate Shift,
+  Caps Lock and shifted punctuation.
+- macOS apps can compute SHA-1 checksums with the SDK's incremental
+  and one-shot APIs.
+- Itsycal shades the selected weekday columns in light and dark mode.
+- macOS settings grids can move columns and show labeled checkboxes.
+  Itsycal keeps selected weekdays when the first day of the week changes.
+- macOS windows and their inner views can grow and shrink together.
+  Itsycal shows the full calendar at all three sizes and can add week
+  numbers without clipping the last day of each row.
+- Itsycal applies datetime patterns as you type. Clearing the field
+  restores the icon. Its Help links pass the app's saved URLs to FinnOS.
+- With ICU installed, macOS apps can format dates and day names for a
+  selected locale, including Itsycal's optional month and weekday.
+- macOS segmented controls show an app's text and images, update the
+  selected option and send the change to bound preferences.
+- macOS apps can measure and draw labels into icons with their chosen
+  font and set accessibility text on independent copies.
+- macOS toolbar buttons can switch settings tabs. Itsycal opens the
+  About panel from both its toolbar and its gear menu.
+- Supported macOS settings panels save checkbox, text and menu edits
+  and reflect changes made by the app.
+- Resetting an app preference restores its registered default. Bound
+  macOS properties receive numeric changes with the expected type.
+- macOS panels can measure their contents, display checkboxes and
+  drop-down menus, and switch between child views.
+- macOS dialogs with flexible margins give longer labels and lists
+  room to show their full text.
+- The menu bar displays images drawn by macOS apps, including the current
+  day on Itsycal's button. Template icons follow the desktop theme.
+- Windows with padded Wayland buffers and small fixed-size dialogs keep
+  their proportions. A late scale change keeps the frame inside the usable desktop.
+- At 200% and 300%, Wayland windows following the preferred scale keep
+  their proportions when resized to fit the desktop.
+- Snapped windows resize to fit their pane. Dragging a client title bar
+  releases the mouse button when the window lands.
+- The split-screen picker excludes fullscreen and minimized windows,
+  including the shell overlay.
+- The desktop reserves room for a visible global menu so it leaves window
+  titles and controls accessible.
+- The shell releases the top bar when a macOS menu app stops unexpectedly.
+- Closing Search or a macOS menu returns typing to the previous visible
+  window. A hidden search field cannot launch the last result again.
+- The compositor waits for all windows of a disconnected client to close
+  before restoring keyboard focus. Closing a group of windows from a
+  status item returns typing to the previous desktop window.
+- The macOS installer reports launch check failures even when it copied
+  the application successfully. Disk image errors identify a missing
+  extractor or show which tool failed and its exit code when available.
+- Windows apps keep a single Wine or app-drawn title bar. FinnOS no longer
+  crops captions by executable name. `finn-win` updates standard Wine
+  caption colors, typography and metrics on new and existing prefixes.
+  It draws four FinnOS window symbols in a private copy of Wine's symbol font.
+- Windows apps launched together share the first setup of their Wine
+  prefix, so each launch can read the imported window settings. Wine's
+  first setup dialog uses the selected colors and scale in a new prefix.
+- First launch allows extra time to create the Wine prefix on slower
+  systems. A failed setup reports the prefix and retries on the next launch.
+  Only `finn-win init` forces a Wine prefix update.
+- The session applies the desktop scale once when launching installed
+  macOS apps. A 480 × 400 window opens at 720 × 600 pixels at 150%.
+- `finn-darwin` loads simple compiled Interface Builder windows, controls and
+  menus for same-CPU Objective-C apps. Diagnosis reports missing or
+  unsupported main interfaces. The shell keeps a guest's menu open during
+  the focus change and returns focus on dismissal.
+- Cocoa notification callbacks keep their captures alive after registration.
+  Apps can remove a listener during delivery and receive UI updates on the
+  main thread.
+- macOS apps can reschedule dispatch timers after launch. Cancelling a
+  timer or replacing its callback releases the captured objects once the
+  active callback returns.
+- AppKit delivers launch, text edit and window close notifications to
+  registered listeners. Window delegates receive the closing window.
+- Cocoa apps now count and index text using UTF-16 units. For example,
+  `NSString.length` returns 8 for `İstanbul`.
+- The Cocoa runtime reads Unicode literals in Mach-O executables, including
+  mathematical symbols and emoji.
+- Cocoa apps can encode and decode Base64 strings and binary data with
+  `NSData`.
+- Older macOS apps can read simple keyed preferences, look up common
+  filename extensions and exchange Objective-C method implementations.
+- Apps can read an embedded framework's own metadata and save top-level
+  binary preferences across launches.
+- The macOS runtime can load an initial storyboard window and connect its
+  controllers, tabs, resizable split panes and plain text editors. Edited
+  text reaches the guest app's delegate.
+- Compiled Cocoa windows now support titled groups, multiline text fields
+  and actions and outlets attached to button and text cells.
+- Cocoa apps can change menu actions at launch and use a window
+  controller to open a second interface file on demand.
+- macOS apps can attach a content view controller in code. If an
+  independent helper declines initialization, other windows still open.
+- Programmatic Cocoa views now initialize their children, including on
+  ARM64 apps that bind several named views at once. Text fields support
+  integer values and formatting. Unhiding an app keeps helper windows hidden.
+- Intel macOS apps now center and right-align text consistently in code
+  and in compiled interfaces.
+- Cocoa windows now apply a subset of programmatic Auto Layout, including
+  safe area anchors, Visual Format spacing and intrinsic view sizes.
+  The published Itsycal 0.29.0 app draws its month grid.
+- Cocoa apps can show a transient date picker in their window. Itsycal's
+  Go to Date menu accepts a date by keyboard or pointer.
+- Installed macOS apps can use linked grayscale button images from
+  `Assets.car`, including the month controls in Itsycal.
+- The macOS runtime reads named sRGB colors from compiled catalogs and
+  refreshes guest windows and labels when FinnOS changes appearance.
+- Cocoa date formatters and calendars use the desktop time zone.
+  Calendar days follow local changes in the UTC offset.
+- Custom Cocoa views draw lines, tangent arcs and filled or outlined
+  shapes. Itsycal shows the current day and responds to date selection.
+- Intel Cocoa apps can read rectangles returned by Objective-C methods
+  and their superclass implementations.
+- Mac apps can detect a missing optional function and use their built-in
+  fallback.
+- Swift guests can read Foundation values on Intel and receive notification
+  names and optional objects on both architectures. Swift printing handles
+  single-precision numbers and Boolean values in reused buffers.
+- Mac apps using the legacy file tree API can walk directories and read
+  disk space and file counts on both architectures.
+- Cocoa apps can insert commands into popup menus. The Itsycal gear menu
+  follows the window and can be reopened after dismissal. Switching focus
+  to the shell preserves commands such as Quit.
+
 ## 0.0.3 (2026-12-11)
 
 - Settings' Sound page no longer offers controls that can never act. There is no system-sound player and no sound files in the image, so the alert-sound picker, alert volume, and the three interface-sound toggles are drawn disabled with the reason named, and the preview button no longer claims to play a sound. The saved preferences are kept for when sounds land.
