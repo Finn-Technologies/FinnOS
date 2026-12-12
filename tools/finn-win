@@ -5,6 +5,7 @@ MSI install/uninstall, package detect/diagnose)."""
 from __future__ import annotations
 
 import argparse
+import fcntl
 import glob
 import json
 import os
@@ -465,9 +466,12 @@ def _sync_wine_dpi_and_theme(rt: Dict[str, object], env: Dict[str, str], *, init
 "WindowFrame"="{border_c}"
 "WindowText"="{win_fg}"
 """
-    reg_path = os.path.join(prefix, ".finn-dpi-theme.reg")
+    reg_path = None
     try:
-        Path(reg_path).write_text(reg_content, encoding="utf-8")
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=prefix,
+                                         prefix=".finn-dpi-", suffix=".reg", delete=False) as reg:
+            reg_path = reg.name
+            reg.write(reg_content)
         init_env = dict(env)
         prev_ovr = init_env.get("WINEDLLOVERRIDES", "")
         init_env["WINEDLLOVERRIDES"] = f"{prev_ovr};mscoree,mshtml=" if prev_ovr else "mscoree,mshtml="
@@ -489,10 +493,11 @@ def _sync_wine_dpi_and_theme(rt: Dict[str, object], env: Dict[str, str], *, init
         if initial:
             raise
     finally:
-        try:
-            os.remove(reg_path)
-        except OSError:
-            pass
+        if reg_path:
+            try:
+                os.remove(reg_path)
+            except OSError:
+                pass
 
 
 def _sync_wine_user_dirs(prefix: str) -> None:
@@ -556,13 +561,29 @@ def init_prefix(rt: Dict[str, object], force: bool = False) -> int:
         return 1
 
     prefix = str(rt["prefix"])
+    try:
+        os.makedirs(prefix, mode=0o700, exist_ok=True)
+        # Two icons can be opened before wineboot writes system.reg. Lock
+        # this prefix through registry import, then release before starting
+        # the app so ordinary Windows processes can still run together.
+        fd = os.open(prefix, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            return _prepare_prefix(rt, prefix, force)
+        finally:
+            os.close(fd)
+    except OSError as exc:
+        print(f"finn-win: could not prepare Wine prefix {prefix}: {exc}", file=sys.stderr)
+        return 1
+
+
+def _prepare_prefix(rt: Dict[str, object], prefix: str, force: bool) -> int:
     stamp = os.path.join(prefix, ".finn-win11-ready")
     if not force and os.path.isfile(stamp) and os.path.isfile(os.path.join(prefix, "system.reg")):
         _sync_wine_user_dirs(prefix)
         _sync_wine_dpi_and_theme(rt, _build_env(rt))
         return 0
 
-    os.makedirs(prefix, exist_ok=True)
     env = _build_env(rt)
     wine_bin = str(rt["selected_bin"])
 

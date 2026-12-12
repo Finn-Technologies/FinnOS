@@ -5,6 +5,7 @@ script installed as /usr/local/bin/finn-win, so it cannot include a C++ header;
 this test is the guard that stops the two literals drifting apart again.
 """
 
+import fcntl
 import importlib.machinery
 import importlib.util
 import os
@@ -97,7 +98,33 @@ class WineWindowSettingsTest(unittest.TestCase):
         self.assertLess(struct.unpack_from("<i", font)[0], 0)
         self.assertEqual(font[28:].decode("utf-16-le").rstrip("\0"), "Fixel Display")
         self.assertTrue(self.stamp.is_file())
-        self.assertFalse((self.prefix / ".finn-dpi-theme.reg").exists())
+        self.assertFalse(list(self.prefix.glob(".finn-dpi-*.reg")))
+
+    def test_setup_holds_only_its_prefix_through_import(self):
+        self.rt["ready"] = True
+        prior = self.prefix / ".finn-dpi-theme.reg"
+        prior.write_text("previous data")
+        fd = os.open(self.prefix, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, fd)
+
+        def check_locked(cmd, **kwargs):
+            with self.assertRaises(BlockingIOError):
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if "wineboot" in cmd:
+                (self.prefix / "system.reg").touch()
+            self.registry(cmd, **kwargs)
+
+        with mock.patch.object(subprocess, "run", side_effect=check_locked) as run, \
+             mock.patch.object(self.runner, "_sync_wine_user_dirs"), \
+             mock.patch.object(self.runner, "_read_finn_display_settings", return_value=(1, False)):
+            self.assertEqual(self.runner.init_prefix(self.rt), 0)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            self.assertEqual(self.runner.init_prefix(self.rt), 0)
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(len(self.imports), 1)
+        self.assertEqual(prior.read_text(), "previous data")
+        self.assertEqual(list(self.prefix.glob(".finn-dpi-*.reg")), [prior])
 
     def test_failed_wineboot_stops_before_import_and_retries(self):
         self.rt["ready"] = True
@@ -197,7 +224,7 @@ class WineWindowSettingsTest(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 self.sync(1, True, initial=True)
         self.assertFalse(self.stamp.exists())
-        self.assertFalse((self.prefix / ".finn-dpi-theme.reg").exists())
+        self.assertFalse(list(self.prefix.glob(".finn-dpi-*.reg")))
 
 
 if __name__ == "__main__":
