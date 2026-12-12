@@ -154,11 +154,11 @@ const void* shim_get_opaque_type_conformance(const void* descriptor, const void*
     return find_witness("Swift.Any");
 }
 
-// Foreign types are referenced by their mangled symbol name.
-const void* shim_get_foreign_type_metadata(const char* mangled_name) {
-    if (!mangled_name) return nullptr;
-    return shim_get_type_by_mangled_name(mangled_name, std::strlen(mangled_name),
-                                         nullptr, nullptr);
+// An imported value type carries its own candidate metadata in the image.
+// For a single image its complete candidate is already the canonical type.
+// The first register holds a metadata request, never a C string.
+ForeignMetadataResponse shim_get_foreign_type_metadata(std::uintptr_t, const void* candidate) {
+    return {candidate, 0};
 }
 
 // Opaque-type metadata materialization is not modelled; the documented

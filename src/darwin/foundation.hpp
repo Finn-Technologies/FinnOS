@@ -43,6 +43,8 @@ ObjcId nsdata_from_bytes(const void* ptr, std::size_t len, bool mut = false);
 std::string url_from_file_path(std::string_view path);
 std::string decoded_file_path(std::string_view path);
 ObjcId nsurl_from_path(std::string_view path);
+ObjcId nsurl_from_string(std::string_view text);
+std::string nsurl_absolute_string(ObjcId url);
 ObjcId nserror_create(std::string_view domain, std::intptr_t code, std::string_view description);
 
 }  // namespace finn::darwin

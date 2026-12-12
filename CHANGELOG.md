@@ -38,6 +38,7 @@ and the changes to it are worth reading.
   Swift boxes for those values preserve copy-on-write behavior.
   Weak references to Swift and Objective-C objects now clear when the
   last owner releases them, including after a weak reference is moved.
+  Swift file URLs keep their path when copied and passed to Objective-C.
 - Core Graphics and Foundation split a rectangle from the requested
   edge, including the right and upper edges, and limit oversized slices.
 - macOS apps can read the US keyboard layout and translate Shift,

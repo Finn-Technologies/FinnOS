@@ -5564,6 +5564,16 @@ ObjcId nsurl_from_path(std::string_view path) {
     return make_nsurl_parsed(path, true);
 }
 
+ObjcId nsurl_from_string(std::string_view text) {
+    return make_nsurl_parsed(text, false);
+}
+
+std::string nsurl_absolute_string(ObjcId obj) {
+    if (!finn_objc_isKindOfClass(obj, g_cls_nsurl)) return {};
+    const auto* url = reinterpret_cast<const NSURLObj*>(obj);
+    return url->raw_str ? *url->raw_str : std::string{};
+}
+
 ObjcId nserror_create(std::string_view domain, std::intptr_t code, std::string_view description) {
     ObjcId dom = make_nsstring(domain);
     ObjcId info = make_nsdict(false);

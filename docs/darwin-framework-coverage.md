@@ -740,9 +740,12 @@ takes projected-buffer pointers, and `Optional<URL>` keeps the
 tail-branch trampolines (reading x20 inside a plain C++ body proved
 unreliable: some builds' prologues reuse the register, which silently
 failed getter self-resolution in the unit-test binary). `URL` also
-gained a real value-witness table (16-byte memcpy copies, tag slot
-reading the zero-word nil encoding) replacing the shared opaque
-no-op table that had been zeroing guest value buffers. Two helper
+owns an NSURL that can be passed to Objective-C. Copying retains
+it, moving transfers ownership, and destroying the last copy releases it.
+The bridge supports out-of-line URL operations. Calling private URL
+protocol methods directly is unsupported. Imported static type metadata
+uses the candidate in the loaded image. Cross-image type uniquing and
+dynamic foreign metadata initialization remain unsupported. Two helper
 bugs were fixed on the way: empty-authority URLs (`file:///`) lost
 their `//` on reassembly, and `path` now strips a trailing slash
 except for `/`. `appendingPathComponent(_:isDirectory:)` and the

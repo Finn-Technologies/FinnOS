@@ -4401,6 +4401,34 @@ bool test_swift_runtime_batch() {
     }
     CHECK(swift_live_object_count() == live0);
 
+    swiftui::register_swift_runtime(&table);
+    using Foreign = swiftui::ForeignMetadataResponse (*)(std::uintptr_t, const void*);
+    auto foreign_type = from_void_ptr<Foreign>(sym("_swift_getForeignTypeMetadata"));
+    for (auto request : {0u, 0xffu, 0x100u}) {
+        const auto result = foreign_type(request, int_type);
+        CHECK(result.type == int_type && result.state == 0);
+    }
+
+    swiftui::register_swift_foundation_overlay(&table);
+    const void* url_type = swiftui::find_metadata_by_mangled("$s10Foundation3URLV");
+    const auto* url_ops = swift_value_witnesses(url_type);
+    CHECK(url_ops && url_ops->size == 16 && url_ops->stride == 16);
+    auto* original = nsurl_from_path("/tmp/İstanbul ? #1");
+    ObjcId weak_url;
+    weak_init(&weak_url, original);
+    void* initial[] = {original, original->isa};
+    void* copied[2] = {};
+    void* moved[2] = {};
+    CHECK(url_ops->initialize_copy(copied, initial, url_type) == copied);
+    url_ops->destroy(initial, url_type);
+    CHECK(weak_url && nsurl_absolute_string(weak_url) == url_from_file_path("/tmp/İstanbul ? #1"));
+    CHECK(url_ops->initialize_take(moved, copied, url_type) == moved);
+    CHECK(url_ops->get_tag(moved, 1, url_type) == 0);
+    url_ops->destroy(moved, url_type);
+    CHECK(!weak_url);
+    url_ops->store_tag(moved, 1, 1, url_type);
+    CHECK(!moved[0] && !moved[1] && url_ops->get_tag(moved, 1, url_type) == 1);
+
     // An Any buffer occupies three words, while the full value needs four.
     // The buffer copy witness retains a box and only writes its pointer.
     const auto* any_type = static_cast<const std::uintptr_t*>(sym("_$sypN")) + 1;

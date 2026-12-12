@@ -6,7 +6,7 @@
 #include "darwin/swift_values.hpp"
 
 #include <algorithm>
-#include <atomic>
+#include <new>
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
@@ -112,56 +112,35 @@ SwiftString make_swift_string(const std::string& s) {
 }
 
 // ---------------------------------------------------------------------------
-// Hashable object backing.  Swift retain/release calls into finn_objc_retain /
-// release for anything that is not a native Swift heap object.  A valid ObjC
-// heap header makes those operations real (refcount + zero-on-dealloc) without
-// depending on the ObjC class registry.  A class with a cpp_destructor lets
-// the runtime destroy the stored C++ value when the last reference goes.
-// ---------------------------------------------------------------------------
-
-constexpr std::uint64_t kObjcHeapMagic = 0x46494e4e4f424a31ull;
-
-struct ObjHeader {
-    std::uint64_t magic;
-    std::atomic<std::int64_t> refcount;
-};
-
+// Overlay objects cross the same retain and release entry points as
+// Foundation instances. They need a registered allocation and a constructed
+// C++ payload so that both ARC and the C++ destructor see a live object.
 template <typename Body>
 ObjcClass& backing_class(void (*dtor)(ObjcId)) {
     static ObjcClass cls;
-    static bool ready = false;
-    if (!ready) {
+    static const bool ready = [dtor] {
         cls.cpp_destructor = dtor;
         cls.instance_size = sizeof(Body);
-        ready = true;
-    }
+        return true;
+    }();
+    (void)ready;
     return cls;
 }
 
 template <typename Body>
 Body* make_backing(ObjcClass& cls) {
-    void* raw = std::malloc(sizeof(ObjHeader) + sizeof(Body));
-    if (!raw) return nullptr;
-    std::memset(raw, 0, sizeof(ObjHeader) + sizeof(Body));
-    auto* hdr = static_cast<ObjHeader*>(raw);
-    hdr->magic = kObjcHeapMagic;
-    hdr->refcount.store(1, std::memory_order_relaxed);
-    auto* obj = reinterpret_cast<ObjcObject*>(static_cast<char*>(raw) + sizeof(ObjHeader));
-    obj->isa = &cls;
-    return reinterpret_cast<Body*>(obj);
+    auto* obj = finn_objc_alloc_object(&cls, sizeof(Body));
+    if (!obj) return nullptr;
+    auto* body = ::new (static_cast<void*>(obj)) Body{};
+    body->base.isa = &cls;
+    return body;
 }
 
 bool is_live_backing(const void* obj) {
-    if (!obj) return false;
-    // The heap header sits before the object; never dereference an
-    // unmapped candidate pointer (guest ABIs can hand us scalar values).
-    const auto* base = static_cast<const char*>(obj) - sizeof(ObjHeader);
-    if (reinterpret_cast<std::uintptr_t>(base) < 0x10000u ||
-        !finn_guest_range_is_mapped(base, sizeof(ObjHeader) + 1)) {
-        return false;
-    }
-    const auto* hdr = reinterpret_cast<const ObjHeader*>(base);
-    return hdr->magic == kObjcHeapMagic && hdr->refcount.load(std::memory_order_relaxed) > 0;
+    auto* retained = finn_objc_try_retain(static_cast<ObjcId>(const_cast<void*>(obj)));
+    if (!retained) return false;
+    finn_objc_release(retained);
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -1091,49 +1070,25 @@ SwiftCharacterSet shim_cs_newlines_value(SwiftCharacterSet* out) {
 #endif
 
 // ---------------------------------------------------------------------------
-// 5. URL -- 16 bytes: a class-constrained existential (object, witnessTable).
-//    The object holds the absolute string; all path operations are real RFC
-//    3986 string operations.  `witnessTable` is an opaque, stable token: every
-//    URL operation imported by this binary is the out-of-line overlay entry
-//    point registered below, so the token is never dereferenced by our code.
+// 5. URL. The supported ABI projects a two-word value. The first word
+// owns an NSURL and provides the nil representation for Optional<URL>.
+// Only out-of-line URL operations are supported, not private protocol calls.
 // ---------------------------------------------------------------------------
 
-struct URLBody {
-    ObjcObject base;
-    std::string text;
-};
-void url_dtor(ObjcId obj) { reinterpret_cast<URLBody*>(obj)->~URLBody(); }
-ObjcClass& url_class() { return backing_class<URLBody>(&url_dtor); }
-
-// Stand-in for the _URLProtocol witness table of the real Foundation overlay.
-void* url_witness_token() {
-    static int token = 0;
-    return &token;
-}
-
 struct SwiftURL {
-    void* object;
-    void* witness;
+    ObjcId object;
+    ObjcClass* storage_class;
 };
 
 SwiftURL url_from_text(const std::string& text) {
-    SwiftURL u{nullptr, url_witness_token()};
-    auto* body = make_backing<URLBody>(url_class());
-    if (body) {
-        body->text = text;
-        u.object = body;
-    }
-    return u;
+    auto* url = nsurl_from_string(text);
+    return {url, url ? url->isa : nullptr};
 }
 
 std::string url_text(const SwiftURL& u) {
-    if (!is_live_backing(u.object) ||
-        reinterpret_cast<ObjcObject*>(u.object)->isa != &url_class())
-        return {};
-    return static_cast<URLBody*>(u.object)->text;
+    return nsurl_absolute_string(u.object);
 }
 
-// Minimal RFC 3986 decomposition, enough for the path accessors the app uses.
 struct URLParts {
     std::string scheme;
     bool has_authority = false;
@@ -1290,7 +1245,7 @@ std::string url_resolving_symlinks(const std::string& text) {
 SwiftURL shim_url_init_string(SwiftString str) {
     const std::string s = from_swift_string(str);
     if (s.empty() || url_parse(s).scheme.empty())
-        return SwiftURL{nullptr, reinterpret_cast<void*>(~std::uint64_t{0x3f})};
+        return {};
     return url_from_text(s);
 }
 
@@ -1320,7 +1275,7 @@ SwiftURL shim_url_resolving(SwiftURL u) {
     return url_from_text(url_resolving_symlinks(url_text(u)));
 }
 bool shim_url_equal(SwiftURL a, SwiftURL b) { return url_text(a) == url_text(b) && !url_text(a).empty(); }
-void* shim_url_bridge(SwiftURL u) { return u.object; }
+void* shim_url_bridge(SwiftURL u) { return finn_objc_retain(u.object); }
 
 // String <-> NSString bridges (used by Notification.Name raw values).
 ObjcId shim_string_bridge_objc(SwiftString s) {
@@ -1337,13 +1292,9 @@ SwiftString shim_string_init_nsstring(ObjcId ns) {
 }
 
 SwiftURL shim_url_unbridge(void* obj) {
-    if (!obj) return {nullptr, url_witness_token()};
-    if (is_live_backing(obj) && reinterpret_cast<ObjcObject*>(obj)->isa == &url_class())
-        return url_from_text(reinterpret_cast<URLBody*>(obj)->text);
-    // Foreign NSURL: read its absoluteString through the real ObjC bridge.
-    ObjcId ns = objc_send_name<ObjcId>(static_cast<ObjcId>(obj), "absoluteString");
-    if (!ns) return {nullptr, url_witness_token()};
-    return url_from_text(nsstring_to_utf8(ns));
+    auto* url = static_cast<ObjcId>(obj);
+    if (!finn_objc_isKindOfClass(url, finn_objc_getClass("NSURL"))) return {};
+    return {finn_objc_retain(url), url->isa};
 }
 
 // Guest ABI for URL values (verified at host-compiled call sites): URL is
@@ -1358,7 +1309,7 @@ bool url_self_from_buffer(const SwiftURL* buf, SwiftURL* out) {
     SwiftURL cand{};
     std::memcpy(static_cast<void*>(&cand), buf, sizeof(cand));
     if (!cand.object || !is_live_backing(cand.object) ||
-        reinterpret_cast<ObjcObject*>(cand.object)->isa != &url_class()) {
+        !finn_objc_isKindOfClass(cand.object, finn_objc_getClass("NSURL"))) {
         return false;
     }
     *out = cand;
@@ -1384,38 +1335,46 @@ void url_write_value(void* out, const SwiftURL& u) {
     if (out) std::memcpy(static_cast<void*>(out), &u, sizeof(u));
 }
 
-// URL's own value witnesses (the shared opaque VWT's no-op copies left
-// guest value buffers zeroed).  Verified guest behaviour: the Optional
-// init path copies the sret buffer into the value box through the
-// +0x20 slot and checks the +0x30 slot as an enum-tag read where tag 1
-// (zero first word) is the empty case.  Copies are plain 16-byte
-// memcpy; destroy is a no-op because backing-object lifetime is owned
-// by the ObjC heap header, exactly as with the opaque table.
-void url_vwt_noop(void*) {}
-void url_vwt_copy16(void* dest, const void* src, const void*) {
-    if (dest && src) std::memcpy(dest, src, sizeof(SwiftURL));
-}
-unsigned url_vwt_get_enum_tag(const void* buffer, unsigned, const void*) {
-    if (!buffer) return 0;
-    std::uint64_t word0 = 0;
-    std::memcpy(&word0, buffer, sizeof(word0));
-    return word0 == 0 ? 1 : 0;
+void url_destroy(void* value, const void*) {
+    finn_objc_release(static_cast<SwiftURL*>(value)->object);
 }
 
-const SwiftValueWitnessTable g_url_vwt = {
-    reinterpret_cast<void*>(&url_vwt_noop),
-    reinterpret_cast<void*>(&url_vwt_copy16),
-    reinterpret_cast<void*>(&url_vwt_copy16),
-    reinterpret_cast<void*>(&url_vwt_copy16),
-    reinterpret_cast<void*>(&url_vwt_copy16),
-    reinterpret_cast<void*>(&url_vwt_get_enum_tag),
-    reinterpret_cast<void*>(&url_vwt_get_enum_tag),
-    reinterpret_cast<void*>(&url_vwt_copy16),
-    reinterpret_cast<void*>(std::uintptr_t{16}),
-    reinterpret_cast<void*>(std::uintptr_t{16}),
-    0,
-    0,
-    reinterpret_cast<void*>(std::uintptr_t{0}),
+template<bool Copy, bool Assign>
+void* url_transfer(void* dest, const void* src, const void* type) {
+    if (dest == src) return dest;
+    const auto value = *static_cast<const SwiftURL*>(src);
+    if constexpr (Copy) finn_objc_retain(value.object);
+    if constexpr (Assign) url_destroy(dest, type);
+    std::memcpy(dest, &value, sizeof(value));
+    return dest;
+}
+
+unsigned url_get_tag(const void* buffer, unsigned empty_cases, const void*) {
+    const auto* bytes = static_cast<const unsigned char*>(buffer);
+    if (empty_cases > 1 && bytes[sizeof(SwiftURL)]) {
+        unsigned index;
+        std::memcpy(&index, bytes, sizeof(index));
+        return index + 2;
+    }
+    return static_cast<const SwiftURL*>(buffer)->object ? 0 : 1;
+}
+
+void url_store_tag(void* buffer, unsigned tag, unsigned empty_cases, const void*) {
+    if (empty_cases > 1)
+        static_cast<unsigned char*>(buffer)[sizeof(SwiftURL)] = tag > 1 ? 1 : 0;
+    if (!tag) return;
+    std::memset(buffer, 0, sizeof(SwiftURL));
+    if (tag > 1) {
+        const unsigned index = tag - 2;
+        std::memcpy(buffer, &index, sizeof(index));
+    }
+}
+
+constexpr SwiftValueWitnesses g_url_vwt = {
+    url_transfer<true, false>, url_destroy,
+    url_transfer<true, false>, url_transfer<true, true>,
+    url_transfer<false, false>, url_transfer<false, true>,
+    url_get_tag, url_store_tag, sizeof(SwiftURL), sizeof(SwiftURL), 0x2010007u, 1
 };
 
 // Getters/bridge capture x20 in naked entries: reading x20 inside a
@@ -2362,15 +2321,16 @@ struct MetadataBlock {
     // Value-witness pointer at meta-8: compiler-emitted value-buffer
     // helpers (allocate/project) dereference it unconditionally, so it
     // must be a real VWT, not whatever precedes this allocation.
-    const SwiftValueWitnessTable* vwt;
+    const void* vwt;
     SwiftStructMetadata meta;
     char name[96];
 };
 
-SwiftStructMetadata* make_overlay_metadata(const char* mangled, std::uintptr_t kind) {
+SwiftStructMetadata* make_overlay_metadata(const char* mangled, std::uintptr_t kind,
+                                           const void* witnesses = nullptr) {
     auto* block = static_cast<MetadataBlock*>(std::calloc(1, sizeof(MetadataBlock)));
     if (!block) return nullptr;
-    block->vwt = finn_opaque_vwt();
+    block->vwt = witnesses ? witnesses : finn_opaque_vwt();
     std::strncpy(block->name, mangled, sizeof(block->name) - 1);
     auto* desc = static_cast<SwiftNominalTypeDescriptor*>(
         std::calloc(1, sizeof(SwiftNominalTypeDescriptor)));
@@ -2382,7 +2342,7 @@ SwiftStructMetadata* make_overlay_metadata(const char* mangled, std::uintptr_t k
     return &block->meta;
 }
 
-SwiftStructMetadata* g_url_meta = make_overlay_metadata("$s10Foundation3URLV", 0x200);
+SwiftStructMetadata* g_url_meta = make_overlay_metadata("$s10Foundation3URLV", 0x200, &g_url_vwt);
 SwiftStructMetadata* g_date_meta = make_overlay_metadata("$s10Foundation4DateV", 0x200);
 SwiftStructMetadata* g_uuid_meta = make_overlay_metadata("$s10Foundation4UUIDV", 0x200);
 SwiftStructMetadata* g_locale_meta = make_overlay_metadata("$s10Foundation6LocaleV", 0x200);
@@ -2814,8 +2774,6 @@ void register_swift_foundation_overlay(SymbolTable* table) {
     // Notification bridge + getters (storage layout in SwiftNotificationBody).
     *reinterpret_cast<const SwiftValueWitnessTable**>(
         reinterpret_cast<char*>(g_notification_meta) - sizeof(void*)) = &g_notification_vwt;
-    *reinterpret_cast<const SwiftValueWitnessTable**>(
-        reinterpret_cast<char*>(g_url_meta) - sizeof(void*)) = &g_url_vwt;
     (*table)["_$s10Foundation12NotificationV36_unconditionallyBridgeFromObjectiveCyACSo14NSNotificationCSgFZ"] =
         to_ptr(finn_notification_bridge);
     (*table)["_$s10Foundation12NotificationV4nameSo18NSNotificationNameavg"] =
@@ -2839,6 +2797,7 @@ void register_swift_foundation_overlay(SymbolTable* table) {
 }
 
 bool swift_foundation_overlay_self_test() {
+    if (!finn_objc_getClass("NSURL")) init_foundation();
     bool ok = true;
     auto check = [&](bool cond, const char* what) {
         std::printf("%s %s\n", cond ? "[ ok ]" : "[FAIL]", what);
