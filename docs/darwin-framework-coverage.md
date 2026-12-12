@@ -96,6 +96,11 @@ these framework surfaces are real:
   event loop keeps a scheduled timer alive until it fires once or the
   app invalidates it. Repeating callbacks skip missed intervals, and
   manual firing preserves the scheduled deadline of a repeating timer.
+  `NSAlert` presents the guest's button titles and enabled states. Blocking
+  alerts return the selected button's index plus 1000. Window-modal alerts
+  return to the caller immediately and deliver that result to a copied
+  completion block on dismissal. They appear as Qt dialogs. A headless
+  build cannot present a sheet.
   Programmatic views created with `new` run the subclass's `initWithFrame:`
   with a zero frame. Subviews honor a flipped parent. Text fields support
   integer values, text color, alignment and fonts. The class factories for
@@ -397,7 +402,7 @@ uses another appearance. An unreadable image falls back to the grid icon.
 ### Applications exercised on ARM64
 
 These tests used arm64 Mach-O bundles compiled on macOS from the linked
-Objective-C sources and interfaces with Xcode or Clang and `ibtool`. The resulting bundles
+Objective-C and Swift sources and interfaces with Xcode or Clang and `ibtool`. The resulting bundles
 ran with `finn-darwin` on the ARM64 Linux dev VM with Qt 6 and Wayland.
 The tests used pointer and keyboard input. The Itsycal test used the published
 app directly. No guest binaries are in the tree.
@@ -405,6 +410,7 @@ app directly. No guest binaries are in the tree.
 | App | Observed result | Known limit |
 | --- | --- | --- |
 | [Itsycal 0.29.0](https://itsycal.s3.amazonaws.com/Itsycal-0.29.0.zip) | Installed the original ZIP and opened the calendar from its own day-number icon. Advanced from December 2026 to January 2027, selected February 29 in 2028 and returned with Today. Go to Date accepted February 29, 2028 with Return and March 29 with the arrow button. Escape and an outside click left the date unchanged. | EventKit accounts and events remain unavailable. |
+| [DeskTimer](https://github.com/Denyam/DeskTimer/tree/654a10ee96b0f6e005781f3df0a7e317bb9f13f4) | The Release bundle counted down, stopped at 10 seconds, resumed and displayed “Time elapsed!” at zero. The alert closed with OK and with Return in separate runs. | The app reads `/System/Library/Sounds`. That directory was absent, so the alarm was visual only. Its original interface connects no action to Restart. |
 | [Rechner](https://github.com/Clashsoft/Rechner-macOS/tree/24db11ec7ebfebf9fd5378bef23c8ab9bcf5f889) | The installed Xcode Release app calculated 7 × 6 = 42, 1 ÷ 4 = 0.25 and the sum of 2 through 4 = 9. Two presses of C reset both operands. The console also accepted a typed calculation. | The guest's console log uses the previously selected operator for typed commands. |
 | [Base64 1.1](https://github.com/jaseemtan/base64/tree/a9cd2e69ed40fef58afcbe68643a3f22a99f3a48) | Installed the Xcode Release bundle, typed `Hello FinnOS`, copied `SGVsbG8gRmlubk9T` from the output, switched tabs and pasted it. Decode returned the original text. About opened twice and showed the bundle version and website. | The requested Monaco font was absent on the test VM. The editor used its default font. |
 | [Count Characters](https://github.com/jpavley/Count-Characters/tree/00f3fcaa0a99e301dcc3207ec6108a6d704791fc) | Installed the bundle, launched the installed copy, counted `FinnOS` as 6 and `İstanbul` as 8, and handled empty input. Quit worked from the menu and Ctrl+Q. | The XIB contains an unused `countButton` outlet absent from the delegate. The button's `countIt:` action is connected. |
@@ -426,6 +432,10 @@ the FinnOS shell. Pointer and keyboard events went to the Qt windows.
   accounts, event sync and app updates remain unavailable.
 - Intel Release builds of the linked Rechner and Base64 sources returned
   42 for 7 × 6 and round-tripped `Hello FinnOS` through `SGVsbG8gRmlubk9T`.
+- The Intel DeskTimer bundle stopped at 11 seconds, resumed and displayed
+  its alarm. A separate compiled AppKit app received 1001 after selecting
+  its second sheet button on both Linux machines. Its ARM64 build also
+  returned 1000 for the first button and ignored a disabled third button.
 - A compiled Swift probe exercised strings, numbers, dates, UUIDs,
   notifications, arrays and URLs on both Linux machines. The two runs
   matched the native results apart from the generated UUIDs.

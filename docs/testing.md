@@ -168,6 +168,19 @@ Login and logout need the VM and a real PAM stack:
   Clear twice, then divide 1 by 4. Clear twice and press 2, ∑, 4 and =.
   The history should contain 42, 0.25 and 9 with legible operators.
   Check all four group titles and the input and output fields.
+- Build the linked DeskTimer Release target with the same settings and
+  run the bundle on the matching architecture. Set Sec to 15 and click
+  Start. Confirm that the digits change every second and Stop becomes
+  available. Click Stop with time remaining. Wait three seconds, check
+  the digits are unchanged and click Start. Dismiss “Time elapsed!” with
+  OK, repeat with Return and verify Start is available again. Check the
+  open alert across a theme switch. With no system sounds installed,
+  the sound selector should stay empty and disabled.
+- Present a three-button `NSAlert` with its third button disabled.
+  Check that a disabled click keeps the alert open, and that the first
+  two choices deliver 1000 and 1001 on separate runs. Verify the sheet
+  completion sees changes to a captured `__block` variable made after
+  presentation, and that `runModal` waits for the button click.
 
 ## Honest testing gaps
 

@@ -3683,6 +3683,36 @@ bool test_controller_hierarchy() {
     return true;
 }
 
+bool test_cocoa_alerts() {
+    using namespace finn::darwin;
+    auto* pool = finn_objc_autoreleasePoolPush();
+    auto* klass = reinterpret_cast<ObjcId>(finn_objc_getClass("NSAlert"));
+    auto alert = objc_send_name<ObjcId>(klass, "new");
+    CHECK(alert);
+    auto first = nsstring_from_utf8("Keep");
+    auto second = nsstring_from_utf8("Discard");
+    objc_send_name<void>(alert, "setMessageText:", first);
+    objc_send_name<void>(alert, "setInformativeText:", second);
+    CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(alert, "messageText")) == "Keep");
+    CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(alert, "informativeText")) == "Discard");
+    auto keep = objc_send_name<ObjcId>(alert, "addButtonWithTitle:", first);
+    auto discard = objc_send_name<ObjcId>(alert, "addButtonWithTitle:", second);
+    CHECK(keep && discard && keep != discard);
+    objc_send_name<void>(discard, "setEnabled:", static_cast<signed char>(0));
+    auto buttons = objc_send_name<ObjcId>(alert, "buttons");
+    CHECK(objc_send_name<std::size_t>(buttons, "count") == 2);
+    CHECK(objc_send_name<ObjcId>(buttons, "objectAtIndex:", std::size_t{0}) == keep);
+    CHECK(objc_send_name<ObjcId>(buttons, "objectAtIndex:", std::size_t{1}) == discard);
+    CHECK(objc_send_name<signed char>(keep, "isEnabled"));
+    CHECK(!objc_send_name<signed char>(discard, "isEnabled"));
+    finn_objc_release(first);
+    finn_objc_release(second);
+    finn_objc_release(alert);
+    finn_objc_autoreleasePoolPop(pool);
+    CHECK(!finn_objc_try_retain(discard));
+    return true;
+}
+
 bool test_cocoa_timers() {
     using namespace finn::darwin;
     auto* pool = finn_objc_autoreleasePoolPush();
@@ -4878,6 +4908,7 @@ int main() {
     ok &= test_appkit_boxes();
     ok &= test_appkit_grid();
     ok &= test_window_toolbar();
+    ok &= test_cocoa_alerts();
     ok &= test_cocoa_timers();
     ok &= test_escaping_blocks();
     ok &= test_cocoa_blocks();

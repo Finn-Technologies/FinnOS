@@ -335,7 +335,7 @@ struct NSAlertObj {
     ObjcObject base;
     std::string* message;
     std::string* info;
-    std::vector<std::string>* buttons;
+    std::vector<ObjcId>* buttons;
     ObjcId icon;
     ObjcId delegate;
     bool shows_help;
@@ -1454,6 +1454,7 @@ void nsalert_dtor(ObjcId obj) {
     auto* a = reinterpret_cast<NSAlertObj*>(obj);
     delete a->message;
     delete a->info;
+    if (a->buttons) for (auto button : *a->buttons) finn_objc_release(button);
     delete a->buttons;
     a->message = nullptr;
     a->info = nullptr;
@@ -6738,6 +6739,14 @@ void nsalert_setInformativeText(ObjcId self, ObjcSel, ObjcId txt) {
     if (!a->info) a->info = new std::string();
     *a->info = nsstring_to_utf8(txt);
 }
+ObjcId nsalert_messageText(ObjcId self, ObjcSel) {
+    const auto* message = reinterpret_cast<NSAlertObj*>(self)->message;
+    return finn_objc_autorelease(nsstring_from_utf8(message ? *message : ""));
+}
+ObjcId nsalert_informativeText(ObjcId self, ObjcSel) {
+    const auto* info = reinterpret_cast<NSAlertObj*>(self)->info;
+    return finn_objc_autorelease(nsstring_from_utf8(info ? *info : ""));
+}
 void nsalert_setIcon(ObjcId self, ObjcSel, ObjcId icon) {
     auto* a = reinterpret_cast<NSAlertObj*>(self);
     if (icon != a->icon) {
@@ -6757,23 +6766,91 @@ void nsalert_setDelegate(ObjcId self, ObjcSel, ObjcId delegate) {
         a->delegate = delegate;
     }
 }
-// NSAlert's addButtonWithTitle: returns the NSButton it created, not an index.
-// Returning an integer here makes callers dereference a bogus object pointer.
 ObjcId nsalert_addButtonWithTitle(ObjcId self, ObjcSel, ObjcId title) {
     auto* a = reinterpret_cast<NSAlertObj*>(self);
-    if (!a->buttons) a->buttons = new std::vector<std::string>();
-    a->buttons->push_back(nsstring_to_utf8(title));
+    if (!a->buttons) a->buttons = new std::vector<ObjcId>();
+    // The guest can change the title or disable this button before presentation.
+    // QMessageBox owns the actual widgets during each presentation.
     ObjcId button = finn_objc_alloc_object(g_cls_nsbutton, sizeof(NSViewObj));
-    nsbutton_initWithFrame(button, nullptr, {{0, 0}, {120, 32}});
-    objc_send_name<void>(button, "setTitle:", title);
+    init_view_defaults(reinterpret_cast<NSViewObj*>(button), {{0, 0}, {120, 32}});
+    nsbutton_setTitle(button, nullptr, title);
+    a->buttons->push_back(button);
     return button;
 }
+
+ObjcId nsalert_buttons(ObjcId self, ObjcSel) {
+    const auto* buttons = reinterpret_cast<NSAlertObj*>(self)->buttons;
+    auto cls = reinterpret_cast<ObjcId>(finn_objc_getClass("NSArray"));
+    return finn_objc_autorelease(objc_send_name<ObjcId>(cls, "arrayWithObjects:count:",
+        buttons ? buttons->data() : nullptr, buttons ? buttons->size() : std::size_t{0}));
+}
+
+#ifdef FINN_DARWIN_QT6
+void configure_alert(QMessageBox& box, const NSAlertObj& alert) {
+    const auto bundle = main_bundle_path();
+    if (!bundle.empty()) box.setWindowTitle(QString::fromStdString(fs::path(bundle).stem().string()));
+    else if (auto* parent = box.parentWidget()) box.setWindowTitle(parent->windowTitle());
+    // A short message still needs room for the window title and controls.
+    box.setStyleSheet(QStringLiteral(
+        "QMessageBox QLabel { min-width: 204px; }"
+        "QMessageBox QPushButton { min-width: 56px; }"
+        "QMessageBox QPushButton:focus { outline: none; border: 1px solid palette(highlight); }"
+        "QMessageBox QPushButton:default:focus { border: 1px solid palette(highlighted-text); }"));
+    box.setTextFormat(Qt::PlainText);
+    if (alert.message) box.setText(QString::fromStdString(*alert.message));
+    if (alert.info) box.setInformativeText(QString::fromStdString(*alert.info));
+    const auto count = alert.buttons ? alert.buttons->size() : 0;
+    for (std::size_t i = 0; i < std::max<std::size_t>(1, count); ++i) {
+        auto* model = count ? reinterpret_cast<NSViewObj*>((*alert.buttons)[i]) : nullptr;
+        auto title = model ? QString::fromStdString(*model->title) : QMessageBox::tr("OK");
+        auto* button = box.addButton(title.replace("&", "&&"),
+            i == 0 ? QMessageBox::AcceptRole : QMessageBox::ActionRole);
+        button->setEnabled(!model || model->enabled);
+        // Platform button layouts may change the visual order. Cocoa returns
+        // the index in addButtonWithTitle: order, starting at 1000.
+        button->setProperty("finnResponse", int(1000 + i));
+        const auto* key = model ? model->key_equivalent : nullptr;
+        if (i == 0 || (key && *key == "\r")) box.setDefaultButton(button);
+        if (count <= 1 || (key && *key == "\x1b") || title == QMessageBox::tr("Cancel"))
+            box.setEscapeButton(button);
+    }
+}
+
+std::intptr_t alert_response(const QMessageBox& box) {
+    auto* button = box.clickedButton();
+    return button ? button->property("finnResponse").toInt() : 0;
+}
+
+void nsalert_beginSheet(ObjcId self, ObjcSel, ObjcId window, void* completion) {
+    if (!ensure_qapp() || !finn_objc_isKindOfClass(window, g_cls_nswindow)) return;
+    auto* parent = reinterpret_cast<NSWindowObj*>(window)->window;
+    if (!parent) return;
+    auto handler = own_block(completion);
+    if (completion && (!handler || !handler->invoke)) {
+        std::fprintf(stderr, "finn-darwin: NSAlert could not copy its completion handler\n");
+        return;
+    }
+    auto* box = new QMessageBox(parent);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    configure_alert(*box, *reinterpret_cast<NSAlertObj*>(self));
+    if (handler) {
+        QObject::connect(box, &QDialog::finished, box, [handler, box](int) {
+            auto* pool = finn_objc_autoreleasePoolPush();
+            using Completion = void (*)(void*, std::intptr_t);
+            Completion invoke;
+            std::memcpy(&invoke, &handler->invoke, sizeof(invoke));
+            invoke(handler.get(), alert_response(*box));
+            finn_objc_autoreleasePoolPop(pool);
+        }, Qt::SingleShotConnection);
+    }
+    box->open();
+}
+#endif
+
 std::intptr_t nsalert_runModal(ObjcId self, ObjcSel) {
     auto* a = reinterpret_cast<NSAlertObj*>(self);
     const std::string msg = a->message ? *a->message : "";
     const std::string info = a->info ? *a->info : "";
-    const bool help = a->shows_help;
-    (void)help;
     std::fprintf(stderr, "finn-darwin: NSAlert runModal: %s%s%s\n", msg.c_str(),
                  info.empty() ? "" : " — ", info.c_str());
     // Headless/offscreen runs have nobody to click the button; tests that
@@ -6784,33 +6861,15 @@ std::intptr_t nsalert_runModal(ObjcId self, ObjcSel) {
         return 1000;  // NSAlertFirstButtonReturn
     }
 #ifdef FINN_DARWIN_QT6
-    (void)ensure_qapp();
+    if (!ensure_qapp()) return 0;
     QMessageBox box;
-    box.setText(QString::fromStdString(msg));
-    if (!info.empty()) box.setInformativeText(QString::fromStdString(info));
-    if (a->buttons && !a->buttons->empty()) {
-        // Qt's QMessageBox has a fixed button set; map the first guest button
-        // onto OK and report the rest as additional informational text rather
-        // than pretending the extra buttons exist.
-        box.setStandardButtons(QMessageBox::Ok);
-        box.button(QMessageBox::Ok)->setText(
-            QString::fromStdString(a->buttons->front()));
-        if (a->buttons->size() > 1) {
-            QString extra;
-            for (std::size_t i = 1; i < a->buttons->size(); ++i) {
-                if (i > 1) extra += QStringLiteral(" | ");
-                extra += QString::fromStdString((*a->buttons)[i]);
-            }
-            if (!info.empty()) box.setInformativeText(
-                QString::fromStdString(info) + QStringLiteral("\n") + extra);
-            else box.setInformativeText(extra);
-        }
-    }
+    configure_alert(box, *a);
     box.exec();
+    return alert_response(box);
 #else
-    std::fprintf(stderr, "NSAlert: %s — %s\n", msg.c_str(), info.c_str());
+    std::fprintf(stderr, "finn-darwin: NSAlert requires a Qt display for user input\n");
+    return 0;
 #endif
-    return 1000;  // NSAlertFirstButtonReturn
 }
 
 ObjcId nscolor_rgba(ObjcId, ObjcSel, double r, double g, double b, double a) {
@@ -8264,13 +8323,20 @@ void init_appkit(int argc, char** argv) {
     // NSAlert
     g_cls_nsalert = finn_objc_allocateClassPair(nsobj, "NSAlert", sizeof(NSAlertObj));
     g_cls_nsalert->cpp_destructor = &nsalert_dtor;
+    finn_class_addMethod(g_cls_nsalert, finn_sel_registerName("messageText"), to_imp(&nsalert_messageText));
+    finn_class_addMethod(g_cls_nsalert, finn_sel_registerName("informativeText"), to_imp(&nsalert_informativeText));
     finn_class_addMethod(g_cls_nsalert, finn_sel_registerName("setMessageText:"), to_imp(&nsalert_setMessageText));
     finn_class_addMethod(g_cls_nsalert, finn_sel_registerName("setInformativeText:"), to_imp(&nsalert_setInformativeText));
     finn_class_addMethod(g_cls_nsalert, finn_sel_registerName("setIcon:"), to_imp(&nsalert_setIcon));
     finn_class_addMethod(g_cls_nsalert, finn_sel_registerName("setShowsHelp:"), to_imp(&nsalert_setShowsHelp));
     finn_class_addMethod(g_cls_nsalert, finn_sel_registerName("setDelegate:"), to_imp(&nsalert_setDelegate));
     finn_class_addMethod(g_cls_nsalert, finn_sel_registerName("addButtonWithTitle:"), to_imp(&nsalert_addButtonWithTitle));
+    finn_class_addMethod(g_cls_nsalert, finn_sel_registerName("buttons"), to_imp(&nsalert_buttons));
     finn_class_addMethod(g_cls_nsalert, finn_sel_registerName("runModal"), to_imp(&nsalert_runModal));
+#ifdef FINN_DARWIN_QT6
+    finn_class_addMethod(g_cls_nsalert, finn_sel_registerName("beginSheetModalForWindow:completionHandler:"),
+                         to_imp(&nsalert_beginSheet));
+#endif
     finn_objc_registerClassPair(g_cls_nsalert);
 
     // NSSavePanel & NSOpenPanel

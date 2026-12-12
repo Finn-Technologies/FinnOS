@@ -50,6 +50,8 @@ and the changes to it are worth reading.
 - Mac callbacks keep their captured values when the function that
   created the callback returns. A copied callback shares changes to
   variables declared with `__block`.
+- Cocoa alerts present the app's buttons and return the selected choice.
+  DeskTimer can show and dismiss its visual alarm in a window-modal dialog.
 - Cocoa countdowns can read and move the next timer deadline. Delayed
   repeating timers skip missed ticks and keep their original cadence.
 - Core Graphics and Foundation split a rectangle from the requested
