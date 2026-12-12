@@ -26,6 +26,8 @@ and the changes to it are worth reading.
   open beside their controls at fractional display settings.
 - The menu bar gives wider date icons room for the month and weekday
   while preserving the height of nearby icons.
+- Itsycal applies datetime patterns as you type. Clearing the field
+  restores the icon. Its Help links pass the app's saved URLs to FinnOS.
 - With ICU installed, macOS apps can format dates and day names for a
   selected locale, including Itsycal's optional month and weekday.
 - macOS segmented controls show an app's text and images, update the

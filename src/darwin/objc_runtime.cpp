@@ -1326,6 +1326,9 @@ bool finn_class_instances_respond_to_selector(ObjcClass* cls, ObjcSel sel) {
 }
 
 ObjcId finn_objc_alloc_object(ObjcClass* cls, std::size_t total_size) {
+    // A class method can receive the image's class_t as self. Only its
+    // realized class has the adjusted instance size and host method tables.
+    cls = resolve_class_ptr(cls);
     if (!cls) return nullptr;
     const std::size_t body = std::max(total_size, cls->instance_size);
     const std::size_t alloc_size = sizeof(ObjcHeapHeader) + body;

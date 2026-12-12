@@ -87,7 +87,11 @@ these framework surfaces are real:
   sliders, progress indicators, panels, timers, pasteboard and workspace.
   Programmatic views created with `new` run the subclass's `initWithFrame:`
   with a zero frame. Subviews honor a flipped parent. Text fields support
-  integer values, text color, alignment and fonts. Compiled nibs encode
+  integer values, text color, alignment and fonts. The class factories for
+  labels and editable fields preserve guest subclasses. Editing a field
+  updates its binding and notifies the delegate. A placeholder remains
+  separate from the edited string. Labels can receive guest mouse events.
+  Compiled nibs encode
   center as 1 and right as 2. Intel AppKit calls reverse those two values.
   The runtime translates at the nib boundary. AppKit's variable binding
   dictionary receives the first named object and trailing variadic objects
@@ -163,8 +167,8 @@ these framework surfaces are real:
   exported `NSString` constants (appearance names, attribute keys,
   notification names, binding options, locale/file/URL keys, bundle keys);
   libobjc associated objects, retained and copied properties at declared
-  object ivar offsets, weak
-  references that track reassignment and clear on deallocation, `objc_retainBlock`,
+  object ivar offsets, weak references that track reassignment and clear
+  on deallocation, `objc_retainBlock`,
   `objc_begin_catch` / `objc_end_catch`; libdispatch semaphores with real
   blocking; QuartzCore transform math and `CACurrentMediaTime`; and host
   libc / Itanium C++ ABI entries (`fseeko`, `ftello`, `strerror`,

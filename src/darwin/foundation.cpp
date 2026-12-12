@@ -799,7 +799,10 @@ void apply_binding(ObjcId destination, const KvoBinding& binding) {
     if (std::find(active.begin(), active.end(), key) != active.end()) return;
     active.push_back(std::move(key));
     auto value = kvc_value_for_key_path(binding.source, binding.key_path);
-    if (!value) value = binding.placeholder;
+    // A field's placeholder is a hint and must leave the edited string empty.
+    if (!value && binding.placeholder &&
+        !(binding.name == "value" && finn_objc_isKindOfClass(destination, finn_objc_getClass("NSTextField"))))
+        value = binding.placeholder;
     if (binding.transformer)
         value = objc_send_name<ObjcId>(binding.transformer, "transformedValue:", value);
     if (binding.negate)

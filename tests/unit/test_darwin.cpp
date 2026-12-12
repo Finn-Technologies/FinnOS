@@ -1745,6 +1745,44 @@ bool test_objc_foundation_cg_swift_and_appkit() {
 
     ObjcId label = objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(finn_objc_getClass("NSTextField")),
                                          "labelWithString:", nsstring_from_utf8("Initial"));
+    CHECK(!objc_send_name<signed char>(label, "isEditable"));
+    // Mach-O class_t and class_ro_t with an 8-byte opaque superclass and
+    // one pointer-sized guest ivar. A class method can receive the raw class.
+    static std::uintptr_t field_ro[9] = {
+        std::uintptr_t{8} << 32, 16, 0, reinterpret_cast<std::uintptr_t>("TestGuestField")
+    };
+    auto* base_field = finn_objc_getClass("NSTextField");
+    static std::uintptr_t raw_class[5] = {
+        0, reinterpret_cast<std::uintptr_t>(base_field), 0, 0, reinterpret_cast<std::uintptr_t>(field_ro)
+    };
+    auto raw = reinterpret_cast<std::uintptr_t>(raw_class);
+    ObjcImageSections image;
+    image.classlist = {reinterpret_cast<std::uint8_t*>(&raw), sizeof(raw)};
+    realize_objc_sections(image, {});
+    auto* field_type = finn_objc_getClass("TestGuestField");
+    CHECK(field_type && field_type->instance_size == base_field->instance_size + 8);
+    auto field = objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(field_type),
+                                         "textFieldWithString:", nsstring_from_utf8(""));
+    auto tagged = objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(raw_class),
+                                          "labelWithString:", nsstring_from_utf8("Link"));
+    CHECK(finn_object_getClass(field) == field_type && finn_object_getClass(tagged) == field_type);
+    CHECK(objc_send_name<signed char>(field, "isEditable"));
+    auto hint = nsstring_from_utf8("Date format");
+    objc_send_name<void>(field, "setPlaceholderString:", hint);
+    objc_send_name<void>(field, "setRefusesFirstResponder:", static_cast<signed char>(1));
+    CHECK(objc_send_name<signed char>(field, "refusesFirstResponder"));
+    CHECK(objc_send_name<ObjcId>(field, "placeholderString") == hint);
+    auto hints = objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(finn_objc_getClass("NSDictionary")),
+        "dictionaryWithObject:forKey:", hint, nsstring_from_utf8("NSNoSelectionPlaceholder"));
+    objc_send_name<void>(field, "bind:toObject:withKeyPath:options:", nsstring_from_utf8("value"), ud,
+                         nsstring_from_utf8("missing"), hints);
+    CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(field, "stringValue")).empty());
+    objc_send_name<void>(field, "setDelegate:", tagged);
+    CHECK(objc_send_name<ObjcId>(field, "delegate") == tagged);
+    finn_objc_release(tagged);
+    CHECK(!objc_send_name<ObjcId>(field, "delegate"));
+    finn_objc_release(field);
+    finn_objc_release(hint);
     objc_send_name<void>(label, "setIntValue:", -37);
     CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(label, "stringValue")) == "-37");
     objc_send_name<void>(label, "setIntegerValue:", std::intptr_t{4294967297});

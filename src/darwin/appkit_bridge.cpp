@@ -26,6 +26,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_set>
@@ -85,6 +86,7 @@
 #include <QString>
 #include <QTabWidget>
 #include <QTimer>
+#include <QThread>
 #include <QToolBar>
 #include <QWidget>
 #endif
@@ -138,6 +140,9 @@ struct NSViewObj {
     std::uintptr_t bezel_style;
     bool borderless;
     bool editable;
+    bool label;
+    bool refuses_first_responder;
+    ObjcId placeholder;
     bool hidden;
     bool enabled;
     bool has_vscroller;
@@ -532,6 +537,24 @@ QApplication* ensure_qapp() {
     return qobject_cast<QApplication*>(QApplication::instance());
 }
 
+void perform_on_main(ObjcId self, ObjcSel, ObjcSel action, ObjcId arg, signed char wait) {
+    auto* app = QCoreApplication::instance();
+    if (!app || !action || !finn_objc_respondsToSelector(self, action)) {
+        std::fprintf(stderr, "finn-darwin: unavailable main-thread selector or event loop\n");
+        return;
+    }
+    // Both arguments must outlive the caller's autorelease pool. The Qt
+    // event queue can also discard the functor during shutdown.
+    auto hold = [](ObjcId obj) { return std::shared_ptr<ObjcObject>(finn_objc_retain(obj), finn_objc_release); };
+    auto send = [receiver = hold(self), argument = hold(arg), action] {
+        auto* pool = finn_objc_autoreleasePoolPush();
+        objc_send<void>(receiver.get(), action, argument.get());
+        finn_objc_autoreleasePoolPop(pool);
+    };
+    if (wait && app->thread() == QThread::currentThread()) send();
+    else QMetaObject::invokeMethod(app, send, wait ? Qt::BlockingQueuedConnection : Qt::QueuedConnection);
+}
+
 // A guest can request nested drawing. Keep the painter scoped to the
 // current callback so a later color change cannot affect another view.
 thread_local QPainter* current_painter = nullptr;
@@ -553,40 +576,41 @@ struct DrawingScope {
     }
 };
 
-class GuestView final : public QWidget {
+template<typename Base>
+class GuestWidget final : public Base {
 public:
-    explicit GuestView(ObjcId owner) { compat_weak_store(&owner_, owner); }
-    ~GuestView() override { compat_weak_store(&owner_, nullptr); }
+    explicit GuestWidget(ObjcId owner) { compat_weak_store(&owner_, owner); }
+    ~GuestWidget() override { compat_weak_store(&owner_, nullptr); }
 
 protected:
     void paintEvent(QPaintEvent* event) override {
-        QWidget::paintEvent(event);
+        Base::paintEvent(event);
         if (!owner_ || !finn_objc_respondsToSelector(owner_, finn_sel_registerName("drawRect:"))) return;
         auto* pool = finn_objc_autoreleasePoolPush();
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(palette().windowText().color());
-        painter.setBrush(palette().windowText());
+        painter.setPen(this->palette().windowText().color());
+        painter.setBrush(this->palette().windowText());
         if (!view_flipped(owner_)) {
-            painter.translate(0, height());
+            painter.translate(0, this->height());
             painter.scale(1, -1);
         }
         DrawingScope drawing(painter);
-        const DarwinRect bounds{{0, 0}, {double(width()), double(height())}};
+        const DarwinRect bounds{{0, 0}, {double(this->width()), double(this->height())}};
         objc_send_name<void>(owner_, "drawRect:", bounds);
         finn_objc_autoreleasePoolPop(pool);
     }
 
     void mousePressEvent(QMouseEvent* e) override {
         clicks_ = 1;
-        if (!send_mouse(e, "mouseDown:", 1)) QWidget::mousePressEvent(e);
+        if (!send_mouse(e, "mouseDown:", 1)) Base::mousePressEvent(e);
     }
     void mouseDoubleClickEvent(QMouseEvent* e) override {
         clicks_ = 2;
         if (!send_mouse(e, "mouseDown:", 1)) e->ignore();
     }
     void mouseReleaseEvent(QMouseEvent* e) override {
-        if (!send_mouse(e, "mouseUp:", 2)) QWidget::mouseReleaseEvent(e);
+        if (!send_mouse(e, "mouseUp:", 2)) Base::mouseReleaseEvent(e);
     }
 
 private:
@@ -594,7 +618,7 @@ private:
         if (e->button() != Qt::LeftButton || !owner_ ||
             !finn_objc_respondsToSelector(owner_, finn_sel_registerName(selector))) return false;
         const auto pos = e->position();
-        const auto point = convert_point({pos.x(), view_flipped(owner_) ? pos.y() : height() - pos.y()},
+        const auto point = convert_point({pos.x(), view_flipped(owner_) ? pos.y() : this->height() - pos.y()},
                                          owner_, nullptr);
         unsigned flags = 0;
         if (e->modifiers() & Qt::ShiftModifier) flags |= 1u << 17;
@@ -612,6 +636,8 @@ private:
     ObjcId owner_ = nullptr;
     int clicks_ = 1;
 };
+using GuestView = GuestWidget<QWidget>;
+using GuestLabel = GuestWidget<QLabel>;
 
 // Converts macOS bottom-left coordinates into Qt top-left widget geometry.
 void sync_qt_geometry(NSViewObj* view, int parent_height) {
@@ -1349,6 +1375,7 @@ void nsview_dtor(ObjcId obj) {
     finn_objc_release(v->alternate_image);
     finn_objc_release(v->content_tint_color);
     finn_objc_release(v->text_color);
+    finn_objc_release(v->placeholder);
     finn_objc_release(v->font);
     finn_objc_release(v->menu);
     finn_objc_release(v->cell);
@@ -1989,7 +2016,19 @@ std::intptr_t nsbutton_state(ObjcId self, ObjcSel) {
 }
 
 void nsbutton_setBezelStyle(ObjcId self, ObjcSel, std::uintptr_t style) {
-    reinterpret_cast<NSViewObj*>(self)->bezel_style = style;
+    auto* view = reinterpret_cast<NSViewObj*>(self);
+    view->bezel_style = style;
+    // A help glyph should keep its width when its row includes an editor.
+    if (style == 9) view->hugging[0] = 751;
+#ifdef FINN_DARWIN_QT6
+    if (auto* button = qobject_cast<QPushButton*>(view->widget);
+        button && view->title && view->title->empty()) {
+        const bool help = style == 9;
+        button->setText(help ? QStringLiteral("?") : QString());
+        button->setAccessibleName(help ? QApplication::translate("QDialogButtonBox", "Help") : QString());
+        button->setStyleSheet(help ? QStringLiteral("QPushButton { padding: 0 3px; }") : QString());
+    }
+#endif
 }
 
 std::uintptr_t nsbutton_bezelStyle(ObjcId self, ObjcSel) {
@@ -2014,11 +2053,34 @@ void nsbutton_performClick(ObjcId self, ObjcSel, ObjcId) {
 }
 
 // --- NSTextField ---
+#ifdef FINN_DARWIN_QT6
+void notify_text_delegate(ObjcId self, const char* action, const char* notification) {
+    auto delegate = reinterpret_cast<NSViewObj*>(self)->delegate;
+    auto selector = finn_sel_registerName(action);
+    if (!delegate || !finn_objc_respondsToSelector(delegate, selector)) return;
+    auto pool = finn_objc_autoreleasePoolPush();
+    auto name = nsstring_from_utf8(notification);
+    auto note = objc_send_name<ObjcId>(
+        reinterpret_cast<ObjcId>(finn_objc_getClass("NSNotification")),
+        "notificationWithName:object:userInfo:", name, self, nullptr);
+    objc_send<void>(delegate, selector, note);
+    finn_objc_release(note);
+    finn_objc_release(name);
+    finn_objc_autoreleasePoolPop(pool);
+}
+#endif
 ObjcId init_text_field(ObjcId self, DarwinRect frame, [[maybe_unused]] bool multiline) {
     auto* v = reinterpret_cast<NSViewObj*>(self);
     init_view_defaults(v, frame);
+    v->editable = !v->label;
 #ifdef FINN_DARWIN_QT6
     (void)ensure_qapp();
+    if (v->label) {
+        auto* label = new GuestLabel(self);
+        label->setTextFormat(Qt::PlainText);
+        v->widget = label;
+        return self;
+    }
     if (multiline) {
         v->widget = new QPlainTextEdit;
         return self;
@@ -2029,6 +2091,7 @@ ObjcId init_text_field(ObjcId self, DarwinRect frame, [[maybe_unused]] bool mult
         auto value = nsstring_from_utf8(text.toStdString());
         commit_control_binding(self, "value", value);
         finn_objc_release(value);
+        notify_text_delegate(self, "controlTextDidChange:", "NSControlTextDidChangeNotification");
     });
     QObject::connect(edit, &QLineEdit::returnPressed, [self]() {
         auto* field = reinterpret_cast<NSViewObj*>(self);
@@ -2043,17 +2106,41 @@ ObjcId nstextfield_initWithFrame(ObjcId self, ObjcSel, DarwinRect frame) {
     return init_text_field(self, frame, false);
 }
 
-ObjcId nstextfield_labelWithString(ObjcId, ObjcSel, ObjcId text) {
-    ObjcId tf = finn_objc_alloc_object(g_cls_nstextfield, sizeof(NSViewObj));
-    auto* v = reinterpret_cast<NSViewObj*>(tf);
-    init_view_defaults(v, {{0, 0}, {220, 24}});
-    *v->title = nsstring_to_utf8(text);
-    v->editable = false;
-#ifdef FINN_DARWIN_QT6
-    (void)ensure_qapp();
-    v->widget = new QLabel(QString::fromStdString(*v->title));
-#endif
+ObjcId nstextfield_with_string(ObjcId cls, ObjcId text, bool label) {
+    auto* type = cls ? reinterpret_cast<ObjcClass*>(cls) : g_cls_nstextfield;
+    auto tf = finn_objc_alloc_object(type);
+    if (!tf) return nullptr;
+    reinterpret_cast<NSViewObj*>(tf)->label = label;
+    tf = objc_send_name<ObjcId>(tf, "initWithFrame:", DarwinRect{{0, 0}, {220, 24}});
+    if (tf) objc_send_name<void>(tf, "setStringValue:", text);
     return tf;
+}
+
+ObjcId nstextfield_labelWithString(ObjcId cls, ObjcSel, ObjcId text) {
+    return nstextfield_with_string(cls, text, true);
+}
+
+ObjcId nstextfield_textFieldWithString(ObjcId cls, ObjcSel, ObjcId text) {
+    return nstextfield_with_string(cls, text, false);
+}
+
+void nstextfield_setPlaceholder(ObjcId self, ObjcSel, ObjcId text) {
+    auto* v = reinterpret_cast<NSViewObj*>(self);
+    auto old = v->placeholder;
+    v->placeholder = finn_objc_retain(text);
+    finn_objc_release(old);
+#ifdef FINN_DARWIN_QT6
+    if (auto* edit = qobject_cast<QLineEdit*>(v->widget))
+        edit->setPlaceholderText(QString::fromStdString(nsstring_to_utf8(text)));
+#endif
+}
+
+void nstextfield_refuse_focus(ObjcId self, ObjcSel, signed char refuse) {
+    auto* v = reinterpret_cast<NSViewObj*>(self);
+    v->refuses_first_responder = refuse != 0;
+#ifdef FINN_DARWIN_QT6
+    if (v->widget && !v->label) v->widget->setFocusPolicy(refuse ? Qt::ClickFocus : Qt::StrongFocus);
+#endif
 }
 
 void nstextfield_setStringValue(ObjcId self, ObjcSel, ObjcId text) {
@@ -2063,7 +2150,9 @@ void nstextfield_setStringValue(ObjcId self, ObjcSel, ObjcId text) {
     *v->title = s;
 #ifdef FINN_DARWIN_QT6
     if (auto* le = qobject_cast<QLineEdit*>(v->widget)) {
-        le->setText(QString::fromStdString(s));
+        // A binding can echo an edit synchronously. Preserve the insertion point.
+        auto value = QString::fromStdString(s);
+        if (le->text() != value) le->setText(value);
     } else if (auto* edit = qobject_cast<QPlainTextEdit*>(v->widget)) {
         edit->setPlainText(QString::fromStdString(s));
     } else if (auto* lbl = qobject_cast<QLabel*>(v->widget)) {
@@ -2214,18 +2303,8 @@ ObjcId nstextview_initWithFrame(ObjcId self, ObjcSel, DarwinRect frame) {
     edit->resize(std::max(1, static_cast<int>(frame.size.width)),
                  std::max(1, static_cast<int>(frame.size.height)));
     v->widget = edit;
-    QObject::connect(edit, &QPlainTextEdit::textChanged, edit, [v, self] {
-        auto selector = finn_sel_registerName("textDidChange:");
-        if (!v->delegate || !finn_objc_respondsToSelector(v->delegate, selector)) return;
-        auto pool = finn_objc_autoreleasePoolPush();
-        auto name = nsstring_from_utf8("NSTextDidChangeNotification");
-        auto note = objc_send_name<ObjcId>(
-            reinterpret_cast<ObjcId>(finn_objc_getClass("NSNotification")),
-            "notificationWithName:object:userInfo:", name, self, nullptr);
-        objc_send<void>(v->delegate, selector, note);
-        finn_objc_release(note);
-        finn_objc_release(name);
-        finn_objc_autoreleasePoolPop(pool);
+    QObject::connect(edit, &QPlainTextEdit::textChanged, edit, [self] {
+        notify_text_delegate(self, "textDidChange:", "NSTextDidChangeNotification");
     });
 #endif
     return self;
@@ -6828,6 +6907,10 @@ void init_appkit(int argc, char** argv) {
 
     ObjcClass* nsobj = finn_objc_getClass("NSObject");
 
+#ifdef FINN_DARWIN_QT6
+    finn_class_addMethod(nsobj, finn_sel_registerName("performSelectorOnMainThread:withObject:waitUntilDone:"),
+                         to_imp(&perform_on_main));
+#endif
     // NSApplication
     g_cls_nsapp = finn_objc_allocateClassPair(nsobj, "NSApplication", sizeof(NSAppObj));
     finn_class_addClassMethod(g_cls_nsapp, finn_sel_registerName("sharedApplication"), to_imp(&nsapp_shared));
@@ -7033,7 +7116,17 @@ void init_appkit(int argc, char** argv) {
     g_cls_nstextfield = finn_objc_allocateClassPair(g_cls_nscontrol, "NSTextField");
     g_cls_nstextfield->cpp_destructor = &nsview_dtor;
     finn_class_addClassMethod(g_cls_nstextfield, finn_sel_registerName("labelWithString:"), to_imp(&nstextfield_labelWithString));
-    finn_class_addClassMethod(g_cls_nstextfield, finn_sel_registerName("textFieldWithString:"), to_imp(&nstextfield_labelWithString));
+    finn_class_addClassMethod(g_cls_nstextfield, finn_sel_registerName("textFieldWithString:"),
+                              to_imp(&nstextfield_textFieldWithString));
+    finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("setPlaceholderString:"), to_imp(&nstextfield_setPlaceholder));
+    finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("placeholderString"),
+        to_imp(+[](ObjcId s, ObjcSel) { return reinterpret_cast<NSViewObj*>(s)->placeholder; }));
+    finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("setRefusesFirstResponder:"),
+                         to_imp(&nstextfield_refuse_focus));
+    finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("refusesFirstResponder"),
+        to_imp(+[](ObjcId s, ObjcSel) -> signed char { return reinterpret_cast<NSViewObj*>(s)->refuses_first_responder; }));
+    finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("setDelegate:"), to_imp(&nstextview_setDelegate));
+    finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("delegate"), to_imp(&nstextview_delegate));
     finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("initWithFrame:"), to_imp(&nstextfield_initWithFrame));
     finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("setStringValue:"), to_imp(&nstextfield_setStringValue));
     finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("setObjectValue:"), to_imp(&nstextfield_setObjectValue));
