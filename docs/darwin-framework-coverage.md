@@ -698,9 +698,15 @@ empty-collection singletons; `__swift_stdlib_operatingSystemVersion`
 `__swift_stdlib_reportUnimplementedInitializer` trap semantics;
 `+instancesRespondToSelector:` on `NSObject`; libdispatch
 `dispatch_walltime`, QoS queue attributes, groups (real
-enter/leave/wait/notify), and timer sources (real threads honouring
-start/interval, suspend-until-resume and cancel; other source types are
-reported and dormant); Foundation gained multi-range
+enter/leave/wait/notify), and timers. Group notifications run on the
+thread that empties the group or registers an immediate notification.
+A timer waits for resume and a deadline, accepts a new deadline while
+running and delivers callbacks on its worker thread. A callback can
+cancel the timer and drop the last handle. Groups and timers retain
+captured values through delivery and release them on completion,
+replacement or cancellation. Target queues and timer leeway are
+ignored. The runtime reports other source types and leaves them idle.
+Foundation gained multi-range
 `NSIndexSet`/`NSMutableIndexSet`, a real `NSSet`/`NSMutableSet`,
 `-[NSDictionary addEntriesFromDictionary:]` and dictionary fast
 enumeration, `-[NSMutableArray sortUsingComparator:]`,

@@ -121,6 +121,9 @@ and the changes to it are worth reading.
 - Cocoa notification callbacks keep their captures alive after registration.
   Apps can remove a listener during delivery and receive UI updates on the
   main thread.
+- macOS apps can reschedule dispatch timers after launch. Cancelling a
+  timer or replacing its callback releases the captured objects once the
+  active callback returns.
 - AppKit delivers launch, text edit and window close notifications to
   registered listeners. Window delegates receive the closing window.
 - Cocoa apps now count and index text using UTF-16 units. For example,

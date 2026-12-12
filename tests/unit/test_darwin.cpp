@@ -50,6 +50,7 @@
 #include <cstdarg>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -3789,6 +3790,9 @@ bool test_escaping_blocks() {
         DarwinBlockLayout header;
         ObjcId value;
         int* owners;
+        void (*action)(void*) = nullptr;
+        void* context = nullptr;
+        std::promise<int>* disposed = nullptr;
     };
     struct Descriptor {
         std::uintptr_t reserved;
@@ -3805,6 +3809,7 @@ bool test_escaping_blocks() {
             auto* c = static_cast<const Closure*>(p);
             --*c->owners;
             finn_objc_release(c->value);
+            if (c->disposed) c->disposed->set_value(*c->owners);
         }};
     int owners = 0;
     auto make = [&] {
@@ -3826,6 +3831,75 @@ bool test_escaping_blocks() {
     CHECK(owners == 1);
     finn_objc_release(third);
     CHECK(owners == 0);
+
+    register_libsystem_symbols(&symbols);
+    auto dispatch = [&](const char* name) {
+        return from_void_ptr<void (*)(void*)>(symbols.at(name));
+    };
+    auto drop = dispatch("_dispatch_release");
+    auto group_create = from_void_ptr<void* (*)()>(symbols.at("_dispatch_group_create"));
+    auto notify = from_void_ptr<void (*)(void*, void*, void*)>(symbols.at("_dispatch_group_notify"));
+    auto invoke = +[](void* p) {
+        auto* c = static_cast<Closure*>(p);
+        c->action(c->context);
+    };
+    int delivered = 0;
+    Closure callback{{symbols.at("__NSConcreteStackBlock"), 1 << 25, 0,
+                      reinterpret_cast<void (*)(void*, ...)>(invoke), &descriptor}, nullptr, &owners,
+                     +[](void* n) { ++*static_cast<int*>(n); }, &delivered};
+    auto* group = group_create();
+    CHECK(group);
+    notify(group, nullptr, &callback);
+    CHECK(delivered == 1 && owners == 0);
+    dispatch("_dispatch_group_enter")(group);
+    notify(group, nullptr, &callback);
+    CHECK(delivered == 1 && owners == 1);
+    drop(group);
+    dispatch("_dispatch_group_leave")(group);
+    CHECK(delivered == 2 && owners == 0);
+
+    auto source_create = from_void_ptr<void* (*)(const void*, std::uintptr_t, std::uint64_t, void*)>(
+        symbols.at("_dispatch_source_create"));
+    auto timer = [&] { return source_create(symbols.at("__dispatch_source_type_timer"), 0, 0, nullptr); };
+    auto install = from_void_ptr<void (*)(void*, void*)>(symbols.at("_dispatch_source_set_event_handler"));
+    auto arm = from_void_ptr<void (*)(void*, std::uint64_t, std::uint64_t, std::uint64_t)>(
+        symbols.at("_dispatch_source_set_timer"));
+    auto cancel = dispatch("_dispatch_source_cancel");
+    auto resume = dispatch("_dispatch_resume");
+    auto* src = timer();
+    CHECK(src);
+    install(src, &callback);
+    install(src, &callback);
+    CHECK(owners == 1);
+    cancel(src);
+    CHECK(owners == 0);
+    install(src, &callback);
+    CHECK(owners == 0);
+    drop(src);
+
+    src = timer();
+    install(src, &callback);
+    dispatch("_dispatch_retain")(src);
+    drop(src);
+    CHECK(owners == 1);
+    finn_objc_release(static_cast<ObjcId>(src));
+    CHECK(owners == 0);
+
+    // A dormant timer can be armed after resume. Its handler may relinquish
+    // the last handle even while the worker still uses the block's captures.
+    std::promise<int> disposed;
+    auto result = disposed.get_future();
+    src = timer();
+    callback.action = drop;
+    callback.context = src;
+    callback.disposed = &disposed;
+    install(src, &callback);
+    arm(src, ~std::uint64_t{0}, 0, 0);
+    resume(src);
+    CHECK(result.wait_for(std::chrono::milliseconds(10)) == std::future_status::timeout);
+    arm(src, 0, ~std::uint64_t{0}, 0);
+    CHECK(result.wait_for(std::chrono::seconds(3)) == std::future_status::ready);
+    CHECK(result.get() == 0 && owners == 0);
     descriptor.size = sizeof(DarwinBlockLayout) - 1;
     Closure invalid{{symbols.at("__NSConcreteStackBlock"), 0, 0, nullptr, &descriptor}, nullptr, nullptr};
     CHECK(!copy(&invalid));
