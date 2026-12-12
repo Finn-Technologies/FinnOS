@@ -19,7 +19,7 @@ CXX_SRCS = main.cpp plist.cpp framework_coverage.cpp icns.cpp installer.cpp \
 ASM_SRCS = objc_msgsend.S
 HDRS     = macho_format.hpp plist.hpp framework_coverage.hpp icns.hpp installer.hpp \
            objc_runtime.hpp libsystem.hpp foundation.hpp \
-           coregraphics.hpp swift_runtime.hpp compat_symbols.hpp \
+           abi_geometry.hpp coregraphics.hpp swift_runtime.hpp compat_symbols.hpp \
            main_nib.hpp asset_catalog.hpp lzfse.hpp appkit_layout.hpp appkit_grid.hpp appkit_path.hpp appkit_toolbar.hpp \
            appkit_bridge.hpp carbon_compat.hpp macho_loader.hpp
 BIN      = finn-darwin

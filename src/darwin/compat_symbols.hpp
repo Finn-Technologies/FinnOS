@@ -25,6 +25,7 @@ void register_compat_symbols(std::unordered_map<std::string, void*>* table);
 // Both the guest ABI and AppKit delegates need to forget a previous target
 // before the same weak slot can be reassigned or destroyed.
 struct ObjcObject;
+struct DispatchSemaphore;
 ObjcObject* compat_weak_store(ObjcObject** slot, ObjcObject* object);
 void compat_weak_zero(ObjcObject* object);
 void compat_release_properties(ObjcObject* object);

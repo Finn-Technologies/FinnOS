@@ -26,6 +26,8 @@ and the changes to it are worth reading.
   open beside their controls at fractional display settings.
 - The menu bar gives wider date icons room for the month and weekday
   while preserving the height of nearby icons.
+- Core Graphics and Foundation split a rectangle from the requested
+  edge, including the right and upper edges, and limit oversized slices.
 - macOS apps can read the US keyboard layout and translate Shift,
   Caps Lock and shifted punctuation.
 - macOS apps can compute SHA-1 checksums with the SDK's incremental

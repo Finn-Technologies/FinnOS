@@ -82,7 +82,10 @@ these framework surfaces are real:
     `NSForegroundColorAttributeName`, `NSBackgroundColorAttributeName`,
     `NSUnderlineStyleAttributeName` and `NSCalendarIdentifierGregorian`.
 - **CoreGraphics / QuartzCore**: RGBA8 bitmap contexts, drawing primitives,
-  `CGRect` geometry and `CALayer`.
+  `CGRect` geometry and `CALayer`. Both `CGRectDivide` and `NSDivideRect`
+  split from any of the four edges and cap oversized slices at the rectangle
+  bounds. Core Graphics clamps negative amounts to zero. Foundation keeps
+  the signed amount.
 - **AppKit-on-Qt6**: windows, menus, buttons, text fields/views, scroll views,
   sliders, progress indicators, panels, timers, pasteboard and workspace.
   Programmatic views created with `new` run the subclass's `initWithFrame:`

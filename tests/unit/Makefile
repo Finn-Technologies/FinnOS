@@ -190,6 +190,7 @@ test_darwin_msgsend.o: ../../src/darwin/objc_msgsend.S
 	$(CC) -c -o $@ $<
 
 test_darwin: test_darwin.cpp ../../src/darwin/asset_catalog.hpp ../../src/darwin/lzfse.hpp \
+             ../../src/darwin/abi_geometry.hpp ../../src/darwin/compat_symbols.hpp ../../src/darwin/swift_runtime.hpp \
              ../../src/darwin/appkit_layout.hpp ../../src/darwin/appkit_grid.hpp \
              ../../src/darwin/appkit_path.hpp ../../src/darwin/appkit_toolbar.hpp \
              ../../src/darwin/appkit_bridge.hpp ../../src/darwin/carbon_compat.hpp \

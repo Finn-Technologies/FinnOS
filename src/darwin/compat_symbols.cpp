@@ -1,5 +1,6 @@
 #include "darwin/compat_symbols.hpp"
 
+#include "darwin/abi_geometry.hpp"
 #include "darwin/foundation.hpp"
 #include "darwin/objc_runtime.hpp"
 
@@ -21,6 +22,14 @@
 #include <vector>
 
 namespace finn::darwin {
+
+struct DispatchSemaphore {
+    std::mutex mu;
+    std::condition_variable cv;
+    long count;
+    explicit DispatchSemaphore(long v) : count(v) {}
+};
+
 namespace {
 
 template <typename Fn>
@@ -36,27 +45,13 @@ void* host_symbol(const char* name) {
 }
 
 // ---------------------------------------------------------------------------
-// Foundation geometry (NSGeometry.h / NSRange.h). CGFloat is double on the
-// 64-bit ABIs we support; the structs are returned in registers by both
-// Darwin and the host AArch64/x86-64 SysV ABI, so plain C++ functions match.
+// Foundation geometry
 // ---------------------------------------------------------------------------
 
-struct CGFloatPoint {
-    double x = 0;
-    double y = 0;
-};
-struct CGFloatSize {
-    double width = 0;
-    double height = 0;
-};
-struct CGFloatRect {
-    CGFloatPoint origin;
-    CGFloatSize size;
-};
-struct NSUIntegerRange {
-    std::uint64_t location = 0;
-    std::uint64_t length = 0;
-};
+using CGFloatPoint = drawing::Point;
+using CGFloatSize = drawing::Size;
+using CGFloatRect = drawing::Rect;
+using NSUIntegerRange = DarwinRange;
 
 const CGFloatPoint kZeroPoint{};
 const CGFloatSize kZeroSize{};
@@ -145,41 +140,6 @@ ObjcSel selector_from_string(ObjcId name) {
 void ns_beep() {
     std::fputs("\a", stderr);
     std::fflush(stderr);
-}
-
-// NSDivideRect splits aRect at amount from the requested edge. slice and
-// remainder are real NSRect out-parameters (NSRectEdge: 0=minX 1=minY 2=maxX
-// 3=maxY), so the guest sees the same values as Foundation.
-void divide_rect(CGFloatRect r, CGFloatRect* slice, CGFloatRect* remainder,
-                 double amount, int edge) {
-    CGFloatRect s = kZeroRect;
-    CGFloatRect rem = r;
-    switch (edge) {
-        case 0:
-            s = {{r.origin.x, r.origin.y}, {amount, r.size.height}};
-            rem.origin.x += amount;
-            rem.size.width -= amount;
-            break;
-        case 1:
-            s = {{r.origin.x, r.origin.y}, {r.size.width, amount}};
-            rem.origin.y += amount;
-            rem.size.height -= amount;
-            break;
-        case 2:
-            s = {{r.origin.x + r.size.width - amount, r.origin.y},
-                 {amount, r.size.height}};
-            rem.size.width -= amount;
-            break;
-        case 3:
-            s = {{r.origin.x, r.origin.y + r.size.height - amount},
-                 {r.size.width, amount}};
-            rem.size.height -= amount;
-            break;
-        default:
-            break;
-    }
-    if (slice) *slice = s;
-    if (remainder) *remainder = rem;
 }
 
 int fpclassify_double(double value) {
@@ -469,13 +429,6 @@ void set_property_fast(ObjcId self, ObjcSel sel, ObjcId value, std::ptrdiff_t of
 // libdispatch semaphores (real blocking primitives).
 // ---------------------------------------------------------------------------
 
-struct DispatchSemaphore {
-    std::mutex mu;
-    std::condition_variable cv;
-    long count;
-    explicit DispatchSemaphore(long v) : count(v) {}
-};
-
 using DispatchTimeT = std::uint64_t;
 
 DispatchSemaphore* dispatch_semaphore_create(long value) {
@@ -522,13 +475,6 @@ DispatchTimeT dispatch_time(DispatchTimeT base, std::int64_t delta) {
 // ---------------------------------------------------------------------------
 // QuartzCore / CoreGraphics helpers.
 // ---------------------------------------------------------------------------
-
-struct CATransform3D {
-    double m11, m12, m13, m14;
-    double m21, m22, m23, m24;
-    double m31, m32, m33, m34;
-    double m41, m42, m43, m44;
-};
 
 const CATransform3D kCATransform3DIdentity = {
     1, 0, 0, 0,
@@ -621,7 +567,7 @@ void init_compat_symbols() {
     add_fn("_NSClassFromString", to_ptr(&class_from_string));
     add_fn("_NSSelectorFromString", to_ptr(&selector_from_string));
     add_fn("_NSBeep", to_ptr(&ns_beep));
-    add_fn("_NSDivideRect", to_ptr(&divide_rect));
+    add_fn("_NSDivideRect", to_ptr(&drawing::divide));
     add_fn("__fpclassifyd", to_ptr(&fpclassify_double));
     add_fn("__NSDictionaryOfVariableBindings", to_ptr(&dictionary_of_variable_bindings));
     g_symbols["_NSZeroPoint"] = const_cast<CGFloatPoint*>(&kZeroPoint);

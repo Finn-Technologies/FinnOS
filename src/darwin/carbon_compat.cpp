@@ -1,5 +1,6 @@
 #include "carbon_compat.hpp"
 
+#include "darwin/abi_geometry.hpp"
 #include "appkit_bridge.hpp"
 #include "foundation.hpp"
 #include "objc_runtime.hpp"
@@ -340,37 +341,13 @@ int shim_availability_version_check(int, int major, int minor, int patch, int) {
     return patch <= 0;
 }
 
-struct CGFloatPoint {
-    double x = 0, y = 0;
-};
-struct CGFloatSize {
-    double width = 0, height = 0;
-};
-struct CGFloatRect {
-    CGFloatPoint origin;
-    CGFloatSize size;
-};
+using CGFloatPoint = drawing::Point;
+using CGFloatRect = drawing::Rect;
 
-// CGRectDivide splits a rect into a leading slice and the remainder along the
-// requested edge.  A zero amount yields an empty slice and the full remainder.
 void shim_CGRectDivide(CGFloatRect rect, CGFloatRect* slice, CGFloatRect* remainder,
                        double amount, unsigned edge) {
-    const bool horizontal = (edge & 1u) == 0;
-    const double extent = horizontal ? rect.size.width : rect.size.height;
-    const double clamped = std::max(0.0, std::min(amount, extent));
-    CGFloatRect a = rect;
-    CGFloatRect b = rect;
-    if (horizontal) {
-        a.size.width = clamped;
-        b.origin.x += clamped;
-        b.size.width = extent - clamped;
-    } else {
-        a.size.height = clamped;
-        b.origin.y += clamped;
-        b.size.height = extent - clamped;
-    }
-    if (slice) *slice = a;
-    if (remainder) *remainder = b;
+    // Core Graphics clamps negative amounts. Foundation permits them.
+    drawing::divide(rect, slice, remainder, std::max(0.0, amount), edge);
 }
 
 void shim_NSAccessibilityPostNotificationWithUserInfo(ObjcId, ObjcId notification,

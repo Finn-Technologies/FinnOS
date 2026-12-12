@@ -1,15 +1,12 @@
 #pragma once
 
+#include "darwin/abi_geometry.hpp"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
 #include <vector>
 
 namespace finn::darwin::drawing {
-
-struct Point { double x, y; };
-struct Size { double width, height; };
-struct Rect { Point origin; Size size; };
 
 // Keep paths in the guest coordinate system. A flipped view changes the
 // painter's transform, including the direction of every corner in the path.

@@ -1,5 +1,6 @@
 #include "darwin/foundation.hpp"
 
+#include "darwin/abi_geometry.hpp"
 #include "darwin/appkit_bridge.hpp"
 #include "darwin/libsystem.hpp"
 #include "darwin/plist.hpp"
@@ -56,19 +57,8 @@ void* to_ptr(Fn fn) {
     return out;
 }
 
-struct DarwinRange {
-    std::size_t location;
-    std::size_t length;
-};
-
-struct AttrPoint { double x, y; };
-struct AttrSize { double width, height; };
-struct DrawRect {
-    double x;
-    double y;
-    double width;
-    double height;
-};
+using AttrPoint = drawing::Point;
+using AttrSize = drawing::Size;
 
 // --- Backing C++ structs laid out after ObjcObject::isa ---
 struct NSStringObj {
@@ -1199,11 +1189,11 @@ DarwinRange nsstring_rangeOfString(ObjcId self, ObjcSel, ObjcId sub) {
     return {utf16_length(std::string_view(a).substr(0, pos)), utf16_length(b)};
 }
 
-void nsstring_draw_in_rect(ObjcId self, ObjcSel, DrawRect rect, ObjcId attrs) {
+void nsstring_draw_in_rect(ObjcId self, ObjcSel, drawing::Rect rect, ObjcId attrs) {
     if (attrs && !is_nsdict_obj(attrs)) return;
     static ObjcId paragraph_key = make_nsstring("NSParagraphStyle");
     auto get = [attrs](ObjcId key) { return attrs ? nsdict_objectForKey(attrs, nullptr, key) : nullptr; };
-    darwin_draw_text(nsstring_to_utf8(self), rect.x, rect.y, rect.width, rect.height,
+    darwin_draw_text(nsstring_to_utf8(self), rect.origin.x, rect.origin.y, rect.size.width, rect.size.height,
                      get(g_const_nsfont_attribute), get(g_const_nsforeground_attribute), get(paragraph_key));
 }
 
@@ -1217,7 +1207,7 @@ AttrSize nsstring_size_with_attributes(ObjcId self, ObjcSel, ObjcId attrs) {
 
 void nsstring_draw_at_point(ObjcId self, ObjcSel, AttrPoint origin, ObjcId attrs) {
     auto size = nsstring_size_with_attributes(self, nullptr, attrs);
-    nsstring_draw_in_rect(self, nullptr, {origin.x, origin.y, size.width, size.height}, attrs);
+    nsstring_draw_in_rect(self, nullptr, {origin, size}, attrs);
 }
 
 ObjcId nsstring_byAppendingString(ObjcId self, ObjcSel, ObjcId other) {
@@ -2444,7 +2434,7 @@ static ObjcId attributed_string(ObjcId self, ObjcSel) {
 
 // Use the first run's font for single-line text. Headless callers keep
 // the existing estimate when no font engine is available.
-struct AttrRect { AttrPoint origin; AttrSize size; };
+using AttrRect = drawing::Rect;
 static AttrRect attributed_bounding_rect_with_size(ObjcId self, ObjcSel, AttrSize proposed,
                                                    std::int64_t, ObjcId) {
     const auto* a = reinterpret_cast<const NSAttributedStringObj*>(self);

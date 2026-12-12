@@ -78,11 +78,7 @@ using finn::darwin::ObjcId;
 using finn::darwin::ObjcImp;
 using finn::darwin::ObjcSel;
 
-// Matches Foundation's internal DarwinRange (NSRange) layout: two word-sized fields.
-struct DarwinRange {
-    std::size_t location;
-    std::size_t length;
-};
+using finn::darwin::DarwinRange;
 
 std::atomic<int> g_tmp_seq{0};
 
@@ -1698,7 +1694,7 @@ bool test_objc_foundation_cg_swift_and_appkit() {
     auto ctx_data = from_void_ptr<void*(*)(void*)>(cg_syms["_CGBitmapContextGetData"]);
     auto ctx_fill_rgb = from_void_ptr<void(*)(void*, double, double, double, double)>(
         cg_syms["_CGContextSetRGBFillColor"]);
-    struct Rect { double x, y, w, h; };
+    using Rect = drawing::Rect;
     auto ctx_fill_rect = from_void_ptr<void(*)(void*, Rect)>(cg_syms["_CGContextFillRect"]);
     auto ctx_release = from_void_ptr<void(*)(void*)>(cg_syms["_CGContextRelease"]);
     auto rect_empty = from_void_ptr<bool(*)(Rect)>(cg_syms["_CGRectIsEmpty"]);
@@ -1706,16 +1702,16 @@ bool test_objc_foundation_cg_swift_and_appkit() {
     auto rect_inter = from_void_ptr<Rect(*)(Rect, Rect)>(cg_syms["_CGRectIntersection"]);
     auto rect_union = from_void_ptr<Rect(*)(Rect, Rect)>(cg_syms["_CGRectUnion"]);
 
-    CHECK(rect_empty({0, 0, 0, 10}));
-    CHECK(!rect_empty({0, 0, 10, 10}));
-    CHECK(rect_eq(rect_inter({0, 0, 10, 10}, {5, 5, 10, 10}), {5, 5, 5, 5}));
-    CHECK(rect_eq(rect_union({0, 0, 10, 10}, {5, 5, 10, 10}), {0, 0, 15, 15}));
+    CHECK(rect_empty({{0, 0}, {0, 10}}));
+    CHECK(!rect_empty({{0, 0}, {10, 10}}));
+    CHECK(rect_eq(rect_inter({{0, 0}, {10, 10}}, {{5, 5}, {10, 10}}), {{5, 5}, {5, 5}}));
+    CHECK(rect_eq(rect_union({{0, 0}, {10, 10}}, {{5, 5}, {10, 10}}), {{0, 0}, {15, 15}}));
 
     void* cs = cs_create();
     void* ctx = ctx_create(nullptr, 4, 4, 8, 16, cs, 1u);
     CHECK(ctx != nullptr);
     ctx_fill_rgb(ctx, 1.0, 0.5, 0.0, 1.0);
-    ctx_fill_rect(ctx, {0.0, 0.0, 4.0, 4.0});
+    ctx_fill_rect(ctx, {{0.0, 0.0}, {4.0, 4.0}});
     const auto* px = static_cast<const std::uint8_t*>(ctx_data(ctx));
     CHECK(px[0] == 255 && px[1] == 128 && px[2] == 0 && px[3] == 255);
     ctx_release(ctx);
@@ -1837,7 +1833,7 @@ bool test_objc_foundation_cg_swift_and_appkit() {
     finn_objc_release(fresh);
     auto viewClass = reinterpret_cast<ObjcId>(finn_objc_getClass("NSView"));
     ObjcId container = objc_send_name<ObjcId>(objc_send_name<ObjcId>(viewClass, "alloc"),
-                                               "initWithFrame:", Rect{0, 0, 130, 80});
+                                               "initWithFrame:", Rect{{0, 0}, {130, 80}});
     ObjcId child = objc_send_name<ObjcId>(viewClass, "new");
     objc_send_name<void>(container, "addSubview:", child);
     auto datefield = objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(finn_objc_getClass("NSDatePicker")), "new");
@@ -1879,10 +1875,10 @@ bool test_objc_foundation_cg_swift_and_appkit() {
     objc_send_name<void>(panel, "close");
     finn_objc_release(panel);
     objc_send_name<void>(child, "setTranslatesAutoresizingMaskIntoConstraints:", static_cast<signed char>(0));
-    objc_send_name<void>(container, "setAdditionalSafeAreaInsets:", Rect{8, 6, 2, 5});
+    objc_send_name<void>(container, "setAdditionalSafeAreaInsets:", layout::Insets{8, 6, 2, 5});
     ObjcId guide = objc_send_name<ObjcId>(container, "safeAreaLayoutGuide");
     auto safeFrame = objc_send_name<Rect>(guide, "layoutFrame");
-    CHECK(safeFrame.x == 6 && safeFrame.y == 2 && safeFrame.w == 119 && safeFrame.h == 70);
+    CHECK(safeFrame.origin.x == 6 && safeFrame.origin.y == 2 && safeFrame.size.width == 119 && safeFrame.size.height == 70);
     ObjcId topEdge = objc_send_name<ObjcId>(objc_send_name<ObjcId>(child, "topAnchor"),
         "constraintEqualToAnchor:constant:", objc_send_name<ObjcId>(guide, "topAnchor"), 2.0);
     CHECK(objc_send_name<std::int64_t>(topEdge, "firstAttribute") == 3);
@@ -1894,11 +1890,11 @@ bool test_objc_foundation_cg_swift_and_appkit() {
     objc_send_name<void>(sizeRule, "setActive:", static_cast<signed char>(1));
     objc_send_name<void>(container, "layoutSubtreeIfNeeded");
     auto placed = objc_send_name<Rect>(child, "frame");
-    CHECK(placed.y == 50 && placed.h == 20);
+    CHECK(placed.origin.y == 50 && placed.size.height == 20);
     objc_send_name<void>(sizeRule, "setConstant:", 30.0);
     objc_send_name<void>(child, "layoutSubtreeIfNeeded");
     placed = objc_send_name<Rect>(child, "frame");
-    CHECK(placed.y == 40 && placed.h == 30);
+    CHECK(placed.origin.y == 40 && placed.size.height == 30);
     objc_send_name<void>(topEdge, "setActive:", static_cast<signed char>(0));
     CHECK(!objc_send_name<signed char>(topEdge, "isActive"));
     CHECK(!objc_send_name<std::size_t>(objc_send_name<ObjcId>(container, "constraints"), "count"));
@@ -1913,7 +1909,7 @@ bool test_objc_foundation_cg_swift_and_appkit() {
     ObjcClass* tv_cls = finn_objc_getClass("NSTextView");
     ObjcId tv = objc_send_name<ObjcId>(
         objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(tv_cls), "alloc"),
-        "initWithFrame:", Rect{0, 0, 200, 100});
+        "initWithFrame:", Rect{{0, 0}, {200, 100}});
     objc_send_name<void>(tv, "setString:", nsstring_from_utf8("Hello TextView"));
     CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(tv, "string")) == "Hello TextView");
 
@@ -1930,7 +1926,7 @@ bool test_objc_foundation_cg_swift_and_appkit() {
     ObjcClass* sl_cls = finn_objc_getClass("NSSlider");
     ObjcId sl = objc_send_name<ObjcId>(
         objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(sl_cls), "alloc"),
-        "initWithFrame:", Rect{0, 0, 120, 20});
+        "initWithFrame:", Rect{{0, 0}, {120, 20}});
     objc_send_name<void>(sl, "setMinValue:", 0.0);
     objc_send_name<void>(sl, "setMaxValue:", 50.0);
     objc_send_name<void>(sl, "setDoubleValue:", 25.0);
@@ -3025,10 +3021,9 @@ static bool test_compat_symbols() {
     CHECK(objc_send_name<ObjcId>(named, "objectForKey:", nsstring_from_utf8("third")) == three);
 
     // Foundation geometry is computed with real NS behaviour.
-    struct Point { double x, y; };
-    struct Size { double width, height; };
-    struct Rect { Point origin; Size size; };
-    struct Range { std::size_t location, length; };
+    using Point = drawing::Point;
+    using Rect = drawing::Rect;
+    using Range = DarwinRange;
     auto equal_rects = from_void_ptr<bool(*)(Rect, Rect)>(syms["_NSEqualRects"]);
     auto inset_rect = from_void_ptr<Rect(*)(Rect, double, double)>(syms["_NSInsetRect"]);
     auto union_rect = from_void_ptr<Rect(*)(Rect, Rect)>(syms["_NSUnionRect"]);
@@ -3156,10 +3151,10 @@ static bool test_compat_symbols() {
     finn_objc_release(replacement);
 
     // libdispatch semaphores really block and really wake.
-    auto sem_create = from_void_ptr<void*(*)(long)>(syms["_dispatch_semaphore_create"]);
-    auto sem_signal = from_void_ptr<long(*)(void*)>(syms["_dispatch_semaphore_signal"]);
-    auto sem_wait = from_void_ptr<long(*)(void*, std::uint64_t)>(syms["_dispatch_semaphore_wait"]);
-    void* sem = sem_create(0);
+    auto sem_create = from_void_ptr<DispatchSemaphore*(*)(long)>(syms["_dispatch_semaphore_create"]);
+    auto sem_signal = from_void_ptr<long(*)(DispatchSemaphore*)>(syms["_dispatch_semaphore_signal"]);
+    auto sem_wait = from_void_ptr<long(*)(DispatchSemaphore*, std::uint64_t)>(syms["_dispatch_semaphore_wait"]);
+    auto* sem = sem_create(0);
     CHECK(sem != nullptr);
     CHECK(sem_wait(sem, 1) != 0);  // immediate timeout on a zero-count semaphore
     CHECK(sem_signal(sem) == 0);
@@ -3175,7 +3170,7 @@ static bool test_compat_symbols() {
     dispatch_semaphore_release(sem);
 
     // QuartzCore matrix math and monotonic clock.
-    struct Transform3D { double m[16]; };
+    using Transform3D = CATransform3D;
     auto media_time = from_void_ptr<double(*)()>(syms["_CACurrentMediaTime"]);
     CHECK(media_time() > 0);
     auto make_scale = from_void_ptr<Transform3D(*)(double, double, double)>(
@@ -3186,12 +3181,12 @@ static bool test_compat_symbols() {
         syms["_CATransform3DConcat"]);
     CHECK(make_scale != nullptr && make_translation != nullptr && concat != nullptr);
     Transform3D s = make_scale(2, 3, 4);
-    CHECK(s.m[0] == 2 && s.m[5] == 3 && s.m[10] == 4 && s.m[15] == 1);
+    CHECK(s.m11 == 2 && s.m22 == 3 && s.m33 == 4 && s.m44 == 1);
     Transform3D t = make_translation(5, 6, 7);
-    CHECK(t.m[12] == 5 && t.m[13] == 6 && t.m[14] == 7);
+    CHECK(t.m41 == 5 && t.m42 == 6 && t.m43 == 7);
     Transform3D identity = make_scale(1, 1, 1);
     Transform3D st = concat(identity, s);
-    CHECK(st.m[0] == 2 && st.m[5] == 3 && st.m[10] == 4 && st.m[15] == 1);
+    CHECK(st.m11 == 2 && st.m22 == 3 && st.m33 == 4 && st.m44 == 1);
 
     // Host libc / Itanium ABI entries are genuinely bound.
     CHECK(syms.count("_strerror") == 1 && syms["_strerror"] != nullptr);
@@ -3213,12 +3208,16 @@ static bool test_compat_symbols() {
     CHECK(sel != nullptr && nsstring_to_utf8(string_from_selector(sel)) == "testProperty");
 
     // NSDivideRect returns real slice/remainder rects.
-    auto divide_rect = from_void_ptr<void(*)(Rect, Rect*, Rect*, double, int)>(
+    auto divide_rect = from_void_ptr<void(*)(Rect, Rect*, Rect*, double, std::size_t)>(
         syms["_NSDivideRect"]);
     Rect slice{}, remainder{};
     divide_rect({{0, 0}, {10, 10}}, &slice, &remainder, 3, 0);
     CHECK(slice.origin.x == 0 && slice.size.width == 3);
     CHECK(remainder.origin.x == 3 && remainder.size.width == 7);
+    divide_rect({{3, 4}, {10, 20}}, &slice, &remainder, 24, 3);
+    CHECK(slice.origin.y == 4 && slice.size.height == 20 && remainder.size.height == 0);
+    divide_rect({{3, 4}, {10, 20}}, &slice, &remainder, -2, 2);
+    CHECK(slice.origin.x == 15 && slice.size.width == -2 && remainder.size.width == 12);
     auto fpclass = from_void_ptr<int(*)(double)>(syms["__fpclassifyd"]);
     CHECK(fpclass(0.0) == FP_ZERO);
     CHECK(fpclass(1.0) == FP_NORMAL);
@@ -3587,6 +3586,16 @@ bool test_carbon_compat() {
     CHECK(translate(layout, 0, 0, 4, 0, 0, &state, 4, &len, out) == 0 && out[0] == 'A');
     CHECK(translate(layout, 0, 0, 6, 0, 0, &state, 4, &len, out) == 0 && out[0] == 'a');
     CHECK(translate(layout, 127, 0, 0, 0, 0, &state, 4, &len, out) == 0 && !len);
+
+    auto divide = from_void_ptr<void (*)(drawing::Rect, drawing::Rect*, drawing::Rect*, double, unsigned)>(
+        syms["_CGRectDivide"]);
+    drawing::Rect part{}, rest{};
+    divide({{3, 4}, {10, 20}}, &part, &rest, 3, 2);
+    CHECK(part.origin.x == 10 && part.size.width == 3 && rest.origin.x == 3 && rest.size.width == 7);
+    divide({{3, 4}, {10, 20}}, &part, &rest, 12, 3);
+    CHECK(part.origin.y == 12 && part.size.height == 12 && rest.origin.y == 4 && rest.size.height == 8);
+    divide({{3, 4}, {10, 20}}, &part, &rest, -12, 3);
+    CHECK(part.origin.y == 24 && part.size.height == 0 && rest.size.height == 20);
 
     auto keyboard_type = from_void_ptr<std::uint32_t (*)()>(syms["_LMGetKbdType"]);
     CHECK(keyboard_type() == 44);
