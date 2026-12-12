@@ -262,6 +262,9 @@ baseline alignment with the upper or lower edge. Merged cells, row
 hiding and per-cell constraints remain unsupported. Itsycal kept both
 weekend checkboxes checked after changing the first day of the week to
 Monday, quitting and reopening the app.
+Its weekday shading uses `NSColor.secondarySystemFillColor`, which follows
+the FinnOS theme's translucent hairline color. A live theme switch updates
+the fill without changing the selection.
 
 A delegate can supply an `NSToolbar` with selectable or momentary items,
 identifiers, tags, labels and images. The bridge forwards enabled actions

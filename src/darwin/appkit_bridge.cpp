@@ -338,7 +338,7 @@ struct NSAlertObj {
 struct NSColorObj {
     ObjcObject base;
     double r, g, b, a;
-    enum class Source { Fixed, Label, Accent, Window, Asset } source;
+    enum class Source { Fixed, Label, Accent, Window, SubtleFill, Asset } source;
     std::string* name;
 };
 
@@ -3038,6 +3038,16 @@ ObjcId nscolor_windowBackground(ObjcId self, ObjcSel sel) {
     const QColor color = finn::ui::FinnThemeManager::instance().tokens().bone;
     return dynamic_color(nscolor_rgba(self, sel, color.redF(), color.greenF(), color.blueF(),
                                      color.alphaF()), NSColorObj::Source::Window);
+#else
+    (void)self; (void)sel;
+    return nullptr;
+#endif
+}
+ObjcId nscolor_secondarySystemFill(ObjcId self, ObjcSel sel) {
+#ifdef FINN_DARWIN_QT6
+    const auto color = finn::ui::FinnThemeManager::instance().tokens().hair;
+    auto value = nscolor_rgba(self, sel, color.redF(), color.greenF(), color.blueF(), color.alphaF());
+    return finn_objc_autorelease(dynamic_color(value, NSColorObj::Source::SubtleFill));
 #else
     (void)self; (void)sel;
     return nullptr;
@@ -6269,6 +6279,7 @@ QColor resolved_color(const NSColorObj& color) {
         }
         case Source::Accent: return theme.tokens().accent;
         case Source::Window: return theme.tokens().bone;
+        case Source::SubtleFill: return theme.tokens().hair;
         case Source::Asset:
             if (auto c = catalog_color(main_asset_catalog(), *color.name, theme.isDark()))
                 return QColor::fromRgbF(c->red, c->green, c->blue, c->alpha);
@@ -7990,6 +8001,8 @@ void init_appkit(int argc, char** argv) {
                               to_imp(&nscolor_controlAccentColor));
     finn_class_addClassMethod(g_cls_nscolor, finn_sel_registerName("windowBackgroundColor"),
                               to_imp(&nscolor_windowBackground));
+    finn_class_addClassMethod(g_cls_nscolor, finn_sel_registerName("secondarySystemFillColor"),
+                              to_imp(&nscolor_secondarySystemFill));
     finn_class_addMethod(g_cls_nscolor, finn_sel_registerName("setStroke"), to_imp(&nscolor_set));
     finn_class_addMethod(g_cls_nscolor, finn_sel_registerName("setFill"), to_imp(&nscolor_set));
     finn_class_addMethod(g_cls_nscolor, finn_sel_registerName("set"), to_imp(&nscolor_set));
