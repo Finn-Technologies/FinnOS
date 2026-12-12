@@ -252,3 +252,13 @@ Login and logout need the VM and a real PAM stack:
 - **Mutating `finn-accounts` verbs**: `create`, `import`, `set-role`, `set-enabled`, `passwd`, `delete`, and rollback are covered by VM manual checks only, not by the automated suite. The host tests cover the pure policy, argv builders, and the QML state machine around them.
 - **Fast user switching**: not implemented, so it is not tested. The login path is one account at a time; a concurrent desktop or switch-user menu has no coverage because it does not exist.
 - **aarch64 VM login**: no aarch64 build or run was performed; the PAM prompt sequence and seat handoff are verified on `x86_64` only.
+
+## Recovery interface
+
+Configure with `-DFINN_RECOVERY_TESTS=ON`, build the `test-recovery-ui` target
+and run `build/apps/recovery-mode/test-recovery-ui` on Linux with Qt Test.
+It checks the desktop pointer pixels and hotspot, clicks through the overlay,
+interrupts navigation with Escape and reopens Install with Return. It also checks background log loading, Network and Keyboard navigation, and access to all ten rows at 800 × 600. It does
+not start an installation. On a recovery boot, still check physical mouse and
+touchpad motion, text entry, terminal resizing and frame pacing on linuxfb
+and EGLFS.

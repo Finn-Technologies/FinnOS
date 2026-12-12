@@ -1,17 +1,4 @@
 // FinnOS Recovery Mode (recovery-mode).
-// Built pixel-for-pixel on the FinnOS OOBE design language (apps/oobe/main.cpp):
-//   - Responsive OOBE form factors (Phone / Tablet / Desktop)
-//   - Full-bleed bone canvas with NO top-left branding header on split pages
-//   - Exact OOBE split two-column layout (46x46 icon + 40px gap + 24px prompt,
-//     right 350px column at y=195, stationary circular Back/Next chevrons)
-//   - Exact OobeOptionRow, OobeToggleRow, OobeInputField, OobeCircleNavButton,
-//     OobeGetStartedPill, OobeBrandingHeader, OobeProgressiveList +
-//     ProgressiveBlurOverlay (60.7%), and OobeSlideTransitionOverlay (0.52s)
-//   - Exact OOBE plain, calm Completion Screen matching OOBE's visual system
-//   - 100% Offline OS installation from local live/recovery media with SHA-512
-//     integrity verification, auto-generated EFI/BIOS-Boot partitions, GPT & MBR
-//     support, dual-boot alongside Windows / macOS / Linux, Disk Utility,
-//     Bootloader Repair, System Logs, World Keyboards, Wi-Fi, and PTY Terminal.
 
 #include <FinnSDK/FinnSDK.hpp>
 
@@ -30,10 +17,9 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFontMetrics>
-#include <QGridLayout>
 #include <QGuiApplication>
 #include <QHBoxLayout>
-#include <QImage>
+
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -49,9 +35,12 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSlider>
-#include <QTime>
 #include <QStandardPaths>
-#include <QSvgRenderer>
+#include "common/pointer_painter.hpp"
+#include <QPropertyAnimation>
+#include <QFutureWatcher>
+#include <QtConcurrentRun>
+#include <QWindow>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -129,95 +118,6 @@ void set_wrapped_label_text(QLabel* lbl, const QString& text) {
     lbl->updateGeometry();
 }
 
-// Fast division-free, row-major 2-pass separable box blur for Recovery Mode
-// progressive list blur and page transitions.
-QImage box_blur_image(const QImage& src, int radius) {
-    if (radius <= 0 || src.isNull()) return src;
-    QImage a = (src.format() == QImage::Format_ARGB32_Premultiplied)
-                   ? src.copy()
-                   : src.convertToFormat(QImage::Format_ARGB32_Premultiplied);
-    const int w = a.width();
-    const int h = a.height();
-    if (w <= 0 || h <= 0) return a;
-    const int d = 2 * radius + 1;
-    const uint32_t inv_d = static_cast<uint32_t>((65536 + d / 2) / d);
-
-    thread_local std::vector<QRgb> tmp;
-    thread_local std::vector<int> cr, cg, cb, ca;
-    const size_t pixels = static_cast<size_t>(w) * static_cast<size_t>(h);
-    if (tmp.size() < pixels) tmp.resize(pixels);
-    if (static_cast<int>(cr.size()) < w) {
-        cr.resize(static_cast<size_t>(w));
-        cg.resize(static_cast<size_t>(w));
-        cb.resize(static_cast<size_t>(w));
-        ca.resize(static_cast<size_t>(w));
-    }
-
-    const int mid_lo = std::min(radius, w);
-    const int mid_hi = std::max(mid_lo, w - radius - 1);
-
-    for (int pass = 0; pass < 2; ++pass) {
-        for (int y = 0; y < h; ++y) {
-            const QRgb* in_row = reinterpret_cast<const QRgb*>(a.constScanLine(y));
-            QRgb* out_row = tmp.data() + static_cast<size_t>(y) * static_cast<size_t>(w);
-            int sr = 0, sg = 0, sb = 0, sa = 0;
-            for (int k = -radius; k <= radius; ++k) {
-                const QRgb px = in_row[std::clamp(k, 0, w - 1)];
-                sr += qRed(px); sg += qGreen(px); sb += qBlue(px); sa += qAlpha(px);
-            }
-            for (int x = 0; x < mid_lo; ++x) {
-                out_row[x] = qRgba((sr * inv_d) >> 16, (sg * inv_d) >> 16,
-                                   (sb * inv_d) >> 16, (sa * inv_d) >> 16);
-                const QRgb rem = in_row[std::clamp(x - radius, 0, w - 1)];
-                const QRgb add = in_row[std::clamp(x + radius + 1, 0, w - 1)];
-                sr += qRed(add) - qRed(rem); sg += qGreen(add) - qGreen(rem);
-                sb += qBlue(add) - qBlue(rem); sa += qAlpha(add) - qAlpha(rem);
-            }
-            for (int x = mid_lo; x < mid_hi; ++x) {
-                out_row[x] = qRgba((sr * inv_d) >> 16, (sg * inv_d) >> 16,
-                                   (sb * inv_d) >> 16, (sa * inv_d) >> 16);
-                const QRgb rem = in_row[x - radius];
-                const QRgb add = in_row[x + radius + 1];
-                sr += qRed(add) - qRed(rem); sg += qGreen(add) - qGreen(rem);
-                sb += qBlue(add) - qBlue(rem); sa += qAlpha(add) - qAlpha(rem);
-            }
-            for (int x = mid_hi; x < w; ++x) {
-                out_row[x] = qRgba((sr * inv_d) >> 16, (sg * inv_d) >> 16,
-                                   (sb * inv_d) >> 16, (sa * inv_d) >> 16);
-                const QRgb rem = in_row[std::clamp(x - radius, 0, w - 1)];
-                const QRgb add = in_row[std::clamp(x + radius + 1, 0, w - 1)];
-                sr += qRed(add) - qRed(rem); sg += qGreen(add) - qGreen(rem);
-                sb += qBlue(add) - qBlue(rem); sa += qAlpha(add) - qAlpha(rem);
-            }
-        }
-        std::fill_n(cr.data(), w, 0);
-        std::fill_n(cg.data(), w, 0);
-        std::fill_n(cb.data(), w, 0);
-        std::fill_n(ca.data(), w, 0);
-        for (int k = -radius; k <= radius; ++k) {
-            const QRgb* row = tmp.data() + static_cast<size_t>(std::clamp(k, 0, h - 1)) * static_cast<size_t>(w);
-            for (int x = 0; x < w; ++x) {
-                const QRgb px = row[x];
-                cr[x] += qRed(px); cg[x] += qGreen(px); cb[x] += qBlue(px); ca[x] += qAlpha(px);
-            }
-        }
-        for (int y = 0; y < h; ++y) {
-            QRgb* out_row = reinterpret_cast<QRgb*>(a.scanLine(y));
-            const QRgb* rem_row = tmp.data() + static_cast<size_t>(std::clamp(y - radius, 0, h - 1)) * static_cast<size_t>(w);
-            const QRgb* add_row = tmp.data() + static_cast<size_t>(std::clamp(y + radius + 1, 0, h - 1)) * static_cast<size_t>(w);
-            for (int x = 0; x < w; ++x) {
-                out_row[x] = qRgba((cr[x] * inv_d) >> 16, (cg[x] * inv_d) >> 16,
-                                   (cb[x] * inv_d) >> 16, (ca[x] * inv_d) >> 16);
-                const QRgb rem = rem_row[x];
-                const QRgb add = add_row[x];
-                cr[x] += qRed(add) - qRed(rem); cg[x] += qGreen(add) - qGreen(rem);
-                cb[x] += qBlue(add) - qBlue(rem); ca[x] += qAlpha(add) - qAlpha(rem);
-            }
-        }
-    }
-    return a;
-}
-
 // Exact OOBE Branding Header (Figma 36:45, used on Completion screen).
 class OobeBrandingHeader final : public QWidget {
     Q_OBJECT
@@ -270,6 +170,10 @@ public:
         connect(&anim_timer_, &QTimer::timeout, this, [this, k_h, k_p]() {
             const qreal target_h = hovered_ ? 1.0 : 0.0;
             const qreal target_p = isDown() ? 1.0 : 0.0;
+            if (FinnThemeManager::instance().reducedMotion()) {
+                hover_t_ = target_h;
+                press_t_ = target_p;
+            }
             hover_t_ += (target_h - hover_t_) * k_h;
             press_t_ += (target_p - press_t_) * k_p;
             if (std::abs(target_h - hover_t_) < 0.01 &&
@@ -430,6 +334,10 @@ public:
         connect(&anim_timer_, &QTimer::timeout, this, [this, k_h, k_s]() {
             const qreal target_h = hovered_ ? 1.0 : 0.0;
             const qreal target_s = selected_ ? 1.0 : 0.0;
+            if (FinnThemeManager::instance().reducedMotion()) {
+                hover_t_ = target_h;
+                sel_t_ = target_s;
+            }
             hover_t_ += (target_h - hover_t_) * k_h;
             sel_t_ += (target_s - sel_t_) * k_s;
             if (std::abs(target_h - hover_t_) < 0.01 &&
@@ -445,7 +353,7 @@ public:
     void setSelected(bool selected) {
         if (selected_ == selected) return;
         selected_ = selected;
-        if (FinnThemeManager::instance().reducedMotion()) {
+        if (!isVisible() || FinnThemeManager::instance().reducedMotion()) {
             sel_t_ = selected_ ? 1.0 : 0.0;
             update();
         } else if (!anim_timer_.isActive()) {
@@ -463,34 +371,77 @@ protected:
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
 
-        const QRectF r(0.0, 0.0, width(), height());
-        const qreal base_a = t.dark
-            ? (hover_t_ * 14.0 + sel_t_ * 28.0 + (pressed_ ? 12.0 : 0.0))
-            : (hover_t_ * 110.0 + sel_t_ * 255.0 + (pressed_ ? 50.0 : 0.0));
-        if (base_a > 0.5 && isEnabled()) {
-            const QColor pill_base = t.dark ? t.tile_on : t.tile;
-            const QColor bg(pill_base.red(), pill_base.green(), pill_base.blue(),
-                            std::min(255, qRound(t.dark ? base_a * 8.0 : base_a)));
-            p.setPen(t.high_contrast && selected_ ? QPen(t.ink, 2.0) : Qt::NoPen);
-            p.setBrush(bg);
-            p.drawRoundedRect(r, 10.0, 10.0);
+        const QRectF row(0.5, 0.5, width() - 1.0, height() - 1.0);
+        constexpr qreal radius = finn::ui::radii::r_nav;
+        QColor hover = pressed_ ? t.surface_pressed : t.surface_hover;
+        if (!pressed_) hover.setAlphaF(hover.alphaF() * hover_t_);
+        p.setPen(Qt::NoPen);
+        p.setBrush(hover);
+        p.drawRoundedRect(row, radius, radius);
+        if (sel_t_ > 0.0) {
+            p.save();
+            p.setOpacity(sel_t_);
+            p.setBrush(QColor::fromRgba(t.dark ? finn::ui::colors::oobe_selected_dark
+                                              : finn::ui::colors::oobe_selected_light));
+            if (!t.dark || t.high_contrast) p.setPen(QPen(t.hair, 1.0));
+            p.drawRoundedRect(row, radius, radius);
+            p.restore();
         }
         if (hasFocus()) {
             p.setPen(QPen(t.on, 1.5));
             p.setBrush(Qt::NoBrush);
-            p.drawRoundedRect(r.adjusted(1.0, 1.0, -1.0, -1.0), 10.0, 10.0);
+            p.drawRoundedRect(row.adjusted(2.0, 2.0, -2.0, -2.0), radius - 2.0, radius - 2.0);
         }
 
-        const QColor ink = isEnabled() ? t.ink : t.dim;
+        constexpr int text_left = 8;
+        const int text_right = width() - 34;
+        const int label_width = text_right - text_left;
         p.setFont(oobe_font(18, QFont::Normal));
-        p.setPen(ink);
-        const QRectF text_r(10.0, 0.0, width() - 20.0, height());
-        p.drawText(text_r, Qt::AlignLeft | Qt::AlignVCenter,
-                   p.fontMetrics().elidedText(label_, Qt::ElideRight, qRound(text_r.width())));
+        p.setPen(isEnabled() ? t.ink : t.dim);
+        p.drawText(QRectF(text_left, 0, label_width, height()),
+                   Qt::AlignLeft | Qt::AlignVCenter,
+                   p.fontMetrics().elidedText(label_, Qt::ElideRight, label_width));
+
+        if (selected_) {
+            const QPointF centre(width() - 17.0, height() / 2.0);
+            QPainterPath check;
+            check.moveTo(centre + QPointF(-5.0, 0.0));
+            check.lineTo(centre + QPointF(-1.5, 3.5));
+            check.lineTo(centre + QPointF(5.0, -3.5));
+            p.setPen(QPen(t.ink, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.drawPath(check);
+        }
     }
 
-    void enterEvent(QEnterEvent*) override { if (!isEnabled()) return; hovered_ = true; if (!anim_timer_.isActive()) anim_timer_.start(); }
-    void leaveEvent(QEvent*) override { hovered_ = false; pressed_ = false; if (!anim_timer_.isActive()) anim_timer_.start(); }
+    void hideEvent(QHideEvent* e) override {
+        anim_timer_.stop();
+        sel_t_ = selected_ ? 1.0 : 0.0;
+        hover_t_ = 0.0;
+        hovered_ = false;
+        pressed_ = false;
+        QWidget::hideEvent(e);
+    }
+
+    void enterEvent(QEnterEvent*) override {
+        if (!isEnabled()) return;
+        hovered_ = true;
+        if (FinnThemeManager::instance().reducedMotion()) {
+            hover_t_ = 1.0;
+            update();
+            return;
+        }
+        if (!anim_timer_.isActive()) anim_timer_.start();
+    }
+    void leaveEvent(QEvent*) override {
+        hovered_ = false;
+        pressed_ = false;
+        if (FinnThemeManager::instance().reducedMotion()) {
+            hover_t_ = 0.0;
+            update();
+            return;
+        }
+        if (!anim_timer_.isActive()) anim_timer_.start();
+    }
     void mousePressEvent(QMouseEvent* e) override {
         if (isEnabled() && e->button() == Qt::LeftButton) { pressed_ = true; update(); }
         else QWidget::mousePressEvent(e);
@@ -620,7 +571,7 @@ private:
     FinnToggle* toggle_ = nullptr;
 };
 
-// Exact OOBE scrollable list + progressive blur overlay (startOffset 60.7%).
+
 class OobeProgressiveList final : public QWidget {
     Q_OBJECT
 public:
@@ -634,29 +585,30 @@ public:
         scroll_->setWidgetResizable(true);
         scroll_->setFrameShape(QFrame::NoFrame);
         scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        scroll_->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        scroll_->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
         scroll_->viewport()->setAutoFillBackground(false);
         scroll_->viewport()->setAttribute(Qt::WA_TranslucentBackground, true);
-        scroll_->setStyleSheet(QStringLiteral("background: transparent; border: none;"));
+        scroll_->setStyleSheet(QStringLiteral(
+            "QWidget { background: transparent; border: none; }"
+            "QScrollBar:vertical { width: 6px; background: transparent; }"
+            "QScrollBar::handle:vertical { background: palette(mid); border-radius: 3px; min-height: 24px; }"
+            "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
+            "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }"));
 
         host_ = new QWidget(scroll_);
         host_->setAutoFillBackground(false);
         host_->setAttribute(Qt::WA_TranslucentBackground, true);
         list_lay_ = new QVBoxLayout(host_);
-        list_lay_->setContentsMargins(0, 0, 6, 80);
+        list_lay_->setContentsMargins(0, 0, 0, 4);
         list_lay_->setSpacing(10);
         scroll_->setWidget(host_);
 
-        connect(scroll_->verticalScrollBar(), &QScrollBar::valueChanged,
-                this, qOverload<>(&QWidget::update));
         connect(&FinnThemeManager::instance(), &FinnThemeManager::themeChanged,
                 this, qOverload<>(&QWidget::update));
     }
 
     QVBoxLayout* listLayout() const { return list_lay_; }
     QWidget* hostWidget() const { return host_; }
-    QScrollBar* verticalScrollBar() const { return scroll_ ? scroll_->verticalScrollBar() : nullptr; }
-    int scrollOffset() const { return scroll_ && scroll_->verticalScrollBar() ? scroll_->verticalScrollBar()->value() : 0; }
 
 protected:
     void resizeEvent(QResizeEvent* event) override {
@@ -670,239 +622,18 @@ private:
     QVBoxLayout* list_lay_ = nullptr;
 };
 
-class ProgressiveBlurOverlay final : public QWidget {
-    Q_OBJECT
-public:
-    explicit ProgressiveBlurOverlay(OobeProgressiveList* target_list, QWidget* parent = nullptr)
-        : QWidget(parent), target_(target_list) {
-        setAttribute(Qt::WA_TransparentForMouseEvents, true);
-        setAttribute(Qt::WA_NoSystemBackground, true);
-        if (target_ && target_->verticalScrollBar()) {
-            connect(target_->verticalScrollBar(), &QScrollBar::valueChanged,
-                    this, &ProgressiveBlurOverlay::invalidateCache);
-        }
-        connect(&FinnThemeManager::instance(), &FinnThemeManager::themeChanged,
-                this, &ProgressiveBlurOverlay::invalidateCache);
-    }
-
-    void invalidateCache() { cache_dirty_ = true; update(); }
-
-protected:
-    void resizeEvent(QResizeEvent* event) override { QWidget::resizeEvent(event); cache_dirty_ = true; }
-
-    void paintEvent(QPaintEvent*) override {
-        if (!target_ || height() < 40 || in_capture_) return;
-        const auto& t = FinnThemeManager::instance().tokens();
-        const QColor bg = t.bone;
-
-        const int blur_top = qRound(height() * 0.607);
-        const int blur_h = height() - blur_top;
-        if (blur_h <= 8) return;
-
-        const int scroll = target_->scrollOffset();
-        const bool need_rebuild = cache_dirty_ ||
-                                  cached_comp_.isNull() ||
-                                  cached_size_ != size() ||
-                                  cached_dark_ != t.dark ||
-                                  cached_scroll_ != scroll;
-        if (need_rebuild) {
-            in_capture_ = true;
-            // Capture ONLY the bottom progressive strip at 1/4 resolution (~88x75 px)
-            // and run our division-free 2-pass blur (< 0.05 ms even on linuxfb).
-            const int sw = std::max(8, width() / 4);
-            const int sh = std::max(8, blur_h / 4);
-            QImage strip(sw, sh, QImage::Format_ARGB32_Premultiplied);
-            strip.fill(bg);
-            {
-                QPainter sp(&strip);
-                sp.scale(static_cast<qreal>(sw) / std::max(1, width()),
-                         static_cast<qreal>(sh) / std::max(1, blur_h));
-                target_->render(&sp, QPoint(0, 0), QRegion(0, blur_top, width(), blur_h),
-                                QWidget::DrawChildren);
-            }
-            QImage blurred = box_blur_image(strip, 2);
-
-            QLinearGradient mask_grad(0.0, 0.0, 0.0, sh);
-            mask_grad.setColorAt(0.0, QColor(255, 255, 255, 0));
-            mask_grad.setColorAt(0.45, QColor(255, 255, 255, 190));
-            mask_grad.setColorAt(1.0, QColor(255, 255, 255, 255));
-            {
-                QPainter mp(&blurred);
-                mp.setCompositionMode(QPainter::CompositionMode_DestinationIn);
-                mp.fillRect(blurred.rect(), mask_grad);
-            }
-
-            cached_comp_ = std::move(blurred);
-            cached_size_ = size();
-            cached_dark_ = t.dark;
-            cached_scroll_ = scroll;
-            cache_dirty_ = false;
-            in_capture_ = false;
-        }
-
-        QPainter p(this);
-        p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-        if (!cached_comp_.isNull()) {
-            p.drawImage(QRect(0, blur_top, width(), blur_h), cached_comp_);
-        }
-        QLinearGradient fade(0, blur_top, 0, height());
-        QColor c0 = bg; c0.setAlpha(0);
-        QColor c1 = bg; c1.setAlpha(135);
-        QColor c2 = bg; c2.setAlpha(255);
-        fade.setColorAt(0.0, c0);
-        fade.setColorAt(0.58, c1);
-        fade.setColorAt(1.0, c2);
-        p.fillRect(QRect(0, blur_top, width(), blur_h), fade);
-    }
-
-private:
-    OobeProgressiveList* target_ = nullptr;
-    bool in_capture_ = false;
-    bool cache_dirty_ = true;
-    QImage cached_comp_;
-    QSize cached_size_;
-    bool cached_dark_ = false;
-    int cached_scroll_ = -1;
-};
-
-// Exact OOBE sequential fade + whisper optical blur transition (0.52s).
-class OobeSlideTransitionOverlay final : public QWidget {
-public:
-    OobeSlideTransitionOverlay(QWidget* parent, QWidget* stack_widget,
-                               QPixmap old_snap, QPixmap new_snap, bool forward)
-        : QWidget(parent),
-          stack_widget_(stack_widget),
-          old_snap_(std::move(old_snap)),
-          new_snap_(std::move(new_snap)),
-          forward_(forward) {
-        setAttribute(Qt::WA_TransparentForMouseEvents, true);
-        setAttribute(Qt::WA_NoSystemBackground, true);
-        setAttribute(Qt::WA_TranslucentBackground, true);
-        if (stack_widget_) {
-            setGeometry(stack_widget_->geometry());
-            stack_widget_->setVisible(false);
-        } else if (parent) {
-            setGeometry(parent->rect());
-        }
-        auto make_quarter_blur = [](const QPixmap& pm) -> QPixmap {
-            if (pm.isNull()) return {};
-            const QImage img = pm.toImage();
-            const int qw = std::max(8, img.width() / 4);
-            const int qh = std::max(8, img.height() / 4);
-            QImage small = img.scaled(qw, qh, Qt::IgnoreAspectRatio, Qt::FastTransformation);
-            return QPixmap::fromImage(box_blur_image(small, 2));
-        };
-        old_blur_ = make_quarter_blur(old_snap_);
-        new_blur_ = make_quarter_blur(new_snap_);
-
-        elapsed_.start();
-        timer_ = new QTimer(this);
-        timer_->setTimerType(Qt::PreciseTimer);
-        timer_->setInterval(display_frame_interval_ms());
-        connect(timer_, &QTimer::timeout, this, [this]() {
-            if (stack_widget_ && geometry() != stack_widget_->geometry()) {
-                setGeometry(stack_widget_->geometry());
-            }
-            if (elapsed_.nsecsElapsed() / 1e9 >= kDurationSec) {
-                finish();
-                return;
-            }
-            update();
-        });
-        timer_->start();
-        show();
-        raise();
-    }
-
-    ~OobeSlideTransitionOverlay() override {
-        if (!cancelled_ && stack_widget_) stack_widget_->setVisible(true);
-    }
-
-    QPixmap grabCurrentFrame() {
-        const qreal dpr = devicePixelRatioF();
-        QPixmap pix(qRound(width() * dpr), qRound(height() * dpr));
-        pix.setDevicePixelRatio(dpr);
-        pix.fill(Qt::transparent);
-        render(&pix);
-        return pix;
-    }
-
-    void cancel() { cancelled_ = true; if (timer_) timer_->stop(); hide(); deleteLater(); }
-    void finish() {
-        if (timer_) timer_->stop();
-        if (stack_widget_) { stack_widget_->setVisible(true); stack_widget_->update(); }
-        hide();
-        deleteLater();
-    }
-
-protected:
-    void paintEvent(QPaintEvent*) override {
-        const double t = std::clamp((elapsed_.nsecsElapsed() / 1e9) / kDurationSec, 0.0, 1.0);
-        constexpr qreal kDrift = 28.0;
-        const qreal dir = forward_ ? 1.0 : -1.0;
-
-        QPainter p(this);
-        p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-
-        if (t < 0.38) {
-            const double u = std::clamp(t / 0.38, 0.0, 1.0);
-            const double ease_in = u * u * (3.0 - 2.0 * u);
-            const double alpha = 1.0 - ease_in;
-            const QPointF off(-dir * kDrift * ease_in, 0.0);
-            if (alpha > 0.01) {
-                const double blur_mix = ease_in * 0.55;
-                p.setOpacity(alpha * (1.0 - blur_mix));
-                p.drawPixmap(off, old_snap_);
-                if (!old_blur_.isNull() && blur_mix > 0.02) {
-                    p.setOpacity(alpha * blur_mix);
-                    p.drawPixmap(QRectF(off.x(), off.y(), width(), height()),
-                                 old_blur_, QRectF(old_blur_.rect()));
-                }
-            }
-        } else {
-            const double u = std::clamp((t - 0.38) / 0.62, 0.0, 1.0);
-            const double inv = 1.0 - u;
-            const double ease_out = 1.0 - inv * inv * inv;
-            const QPointF off(dir * kDrift * (1.0 - ease_out), 0.0);
-            if (ease_out > 0.01) {
-                const double blur_mix = (1.0 - ease_out) * 0.55;
-                p.setOpacity(ease_out * (1.0 - blur_mix));
-                p.drawPixmap(off, new_snap_);
-                if (!new_blur_.isNull() && blur_mix > 0.02) {
-                    p.setOpacity(ease_out * blur_mix);
-                    p.drawPixmap(QRectF(off.x(), off.y(), width(), height()),
-                                 new_blur_, QRectF(new_blur_.rect()));
-                }
-            }
-        }
-        p.setOpacity(1.0);
-    }
-
-private:
-    static constexpr double kDurationSec = 0.28;
-    QPointer<QWidget> stack_widget_;
-    QPixmap old_snap_;
-    QPixmap new_snap_;
-    QPixmap old_blur_;
-    QPixmap new_blur_;
-    bool forward_ = true;
-    bool cancelled_ = false;
-    QElapsedTimer elapsed_;
-    QTimer* timer_ = nullptr;
-};
-
-// Quiet inline utility button.
 class QuietLink final : public QAbstractButton {
     Q_OBJECT
 public:
     explicit QuietLink(QString text, bool destructive = false, QWidget* parent = nullptr)
         : QAbstractButton(parent), text_(std::move(text)), destructive_(destructive) {
         setCursor(Qt::PointingHandCursor);
+        setAccessibleName(text_);
         setFixedHeight(28);
         setFont(oobe_font(13, QFont::Medium));
         setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     }
-    void setLabelText(const QString& t) { text_ = t; updateGeometry(); update(); }
+    void setLabelText(const QString& t) { setAccessibleName(t); text_ = t; updateGeometry(); update(); }
     QSize sizeHint() const override { return QSize(fontMetrics().horizontalAdvance(text_) + 14, 28); }
 
 protected:
@@ -912,7 +643,7 @@ protected:
         const auto& t = FinnThemeManager::instance().tokens();
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
-        if ((hovered_ || isDown()) && isEnabled()) {
+        if ((hasFocus() || hovered_ || isDown()) && isEnabled()) {
             p.setPen(Qt::NoPen);
             p.setBrush(isDown() ? t.surface_pressed : t.surface_hover);
             p.drawRoundedRect(rect(), 8.0, 8.0);
@@ -928,68 +659,6 @@ private:
     QString text_;
     bool destructive_ = false;
     bool hovered_ = false;
-};
-
-// macOS-inspired recovery chrome: one top menu bar carries the session title,
-// the recovery actions, and the clock, instead of scattered footer links.
-class RecoveryMenuBar final : public QWidget {
-    Q_OBJECT
-public:
-    explicit RecoveryMenuBar(QWidget* parent = nullptr) : QWidget(parent) {
-        setFixedHeight(30);
-        setAccessibleName(QStringLiteral("Recovery menu bar"));
-        auto* row = new QHBoxLayout(this);
-        row->setContentsMargins(18, 0, 18, 0);
-        row->setSpacing(2);
-        actions_row_ = row;
-        title_ = new QLabel(QStringLiteral("FinnOS Recovery"), this);
-        title_->setFont(oobe_font(13, QFont::DemiBold));
-        row->addWidget(title_);
-        row->addSpacing(20);
-        row->addStretch(1);
-        clock_ = new QLabel(this);
-        clock_->setFont(oobe_font(13, QFont::Normal));
-        clock_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        row->addWidget(clock_);
-
-        clock_timer_.setInterval(15000);
-        connect(&clock_timer_, &QTimer::timeout, this, &RecoveryMenuBar::updateClock);
-        clock_timer_.start();
-        connect(&FinnThemeManager::instance(), &FinnThemeManager::themeChanged,
-                this, [this]() { applyTheme(); update(); });
-        updateClock();
-        applyTheme();
-    }
-
-    // Recovery actions sit beside the title, before the trailing clock.
-    void addAction(QWidget* action) {
-        if (!action) return;
-        actions_row_->insertWidget(actions_row_->count() - 2, action);
-    }
-
-protected:
-    void paintEvent(QPaintEvent*) override {
-        const auto& t = FinnThemeManager::instance().tokens();
-        QPainter p(this);
-        p.fillRect(rect(), t.dark ? QColor(11, 14, 20, 214) : QColor(244, 246, 250, 224));
-        p.setPen(QPen(t.hair, 1.0));
-        p.drawLine(0, height() - 1, width(), height() - 1);
-    }
-
-private:
-    void updateClock() {
-        clock_->setText(QTime::currentTime().toString(QStringLiteral("h:mm AP")));
-    }
-    void applyTheme() {
-        const auto& t = FinnThemeManager::instance().tokens();
-        title_->setStyleSheet(QStringLiteral("color:%1;").arg(t.ink.name()));
-        clock_->setStyleSheet(QStringLiteral("color:%1;").arg(t.dim.name()));
-    }
-
-    QLabel* title_ = nullptr;
-    QLabel* clock_ = nullptr;
-    QHBoxLayout* actions_row_ = nullptr;
-    QTimer clock_timer_;
 };
 
 // Rounded pill progress bar matching the FinnOS boot splash progress bar.
@@ -1306,9 +975,8 @@ private:
     QSize resize_start_size_;
 };
 
-// Software FinnOS pointer overlay for standalone linuxfb/eglfs sessions where
-// Qt's built-in QFbCursor/QEglFSCursor ignores XCURSOR_THEME. Pre-renders the
-// FinnOS vector cursor once and invalidates only the ~32x32 dirty rect on move.
+// Direct display backends ignore XCURSOR_THEME. Keep the desktop hotspot
+// attached to the input point even while the contour changes shape.
 class FinnPointerOverlay final : public QWidget {
 public:
     explicit FinnPointerOverlay(QWidget* parent) : QWidget(parent) {
@@ -1316,101 +984,88 @@ public:
         setAttribute(Qt::WA_NoSystemBackground, true);
         setAttribute(Qt::WA_TranslucentBackground, true);
         setFocusPolicy(Qt::NoFocus);
-        rebuildSprite();
-        pos_ = parent ? parent->rect().center() : QPoint(640, 400);
-        if (auto* app = QCoreApplication::instance()) {
-            app->installEventFilter(this);
-        }
+        timer_.setTimerType(Qt::PreciseTimer);
+        timer_.setInterval(display_frame_interval_ms());
+        connect(&timer_, &QTimer::timeout, this, [this] {
+            const double dt = elapsed_.nsecsElapsed() / 1e9;
+            elapsed_.restart();
+            if (!morph_.step(dt)) timer_.stop();
+            placeFrame();
+        });
         connect(&FinnThemeManager::instance(), &FinnThemeManager::themeChanged,
-                this, [this]() { rebuildSprite(); update(cursorRect(pos_)); });
-    }
-
-    ~FinnPointerOverlay() override {
-        if (auto* app = QCoreApplication::instance()) {
-            app->removeEventFilter(this);
-        }
+                this, &FinnPointerOverlay::syncTheme);
+        qApp->installEventFilter(this);
+        syncTheme();
     }
 
 protected:
-    bool eventFilter(QObject*, QEvent* ev) override {
-        switch (ev->type()) {
-            case QEvent::MouseMove:
-            case QEvent::MouseButtonPress:
-            case QEvent::MouseButtonRelease:
-            case QEvent::HoverMove: {
-                if (!parentWidget()) break;
-                const QPoint next = parentWidget()->mapFromGlobal(QCursor::pos());
-                if (next != pos_) {
-                    const QRect dirty = cursorRect(pos_).united(cursorRect(next));
-                    pos_ = next;
-                    update(dirty);
-                }
-                break;
-            }
-            default:
-                break;
+    bool eventFilter(QObject* obj, QEvent* e) override {
+        if (!parentWidget()) return false;
+        if (obj == parentWidget()->windowHandle() &&
+            (e->type() == QEvent::MouseMove || e->type() == QEvent::MouseButtonPress ||
+             e->type() == QEvent::MouseButtonRelease)) {
+            track(static_cast<QMouseEvent*>(e)->globalPosition().toPoint());
+        } else if (e->type() == QEvent::CursorChange || e->type() == QEvent::Enter) {
+            if (auto* w = qobject_cast<QWidget*>(obj); w && w != this && w->window() == parentWidget())
+                track(e->type() == QEvent::Enter
+                          ? static_cast<QEnterEvent*>(e)->globalPosition().toPoint()
+                          : parentWidget()->mapToGlobal(pos_));
         }
         return false;
     }
 
-    void paintEvent(QPaintEvent* ev) override {
-        if (sprite_.isNull()) return;
-        const QRect target = cursorRect(pos_);
-        if (!ev->rect().intersects(target)) return;
-        QPainter p(this);
-        p.drawPixmap(target.topLeft(), sprite_);
+    void paintEvent(QPaintEvent*) override {
+        QPainter painter(this);
+        finn::comp::paint_pointer_morph_frame(&painter, morph_.evaluate(), width(),
+                                            FinnThemeManager::instance().tokens().dark);
     }
 
 private:
-    static constexpr int kSizePx = 24;
-    static constexpr int kHotX = 4;
-    static constexpr int kHotY = 4;
-
-    QRect cursorRect(const QPoint& pt) const {
-        return QRect(pt.x() - kHotX, pt.y() - kHotY, kSizePx + 2, kSizePx + 2);
+    void syncTheme() {
+        const auto& t = FinnThemeManager::instance().tokens();
+        morph_.set_reduced_motion(t.reduced_motion);
+        setFixedSize(t.cursor_size, t.cursor_size);
+        track(QCursor::pos());
     }
 
-    void rebuildSprite() {
-        const qreal dpr = std::max<qreal>(1.0, devicePixelRatioF());
-        QPixmap pm(qRound(kSizePx * dpr), qRound(kSizePx * dpr));
-        pm.setDevicePixelRatio(dpr);
-        pm.fill(Qt::transparent);
-
-        const QStringList candidates{
-            QStringLiteral("/usr/share/finn/pointers/left_ptr.svg"),
-            QStringLiteral("/usr/local/share/finn/pointers/left_ptr.svg"),
-            QStringLiteral("assets/pointers/left_ptr.svg"),
-        };
-        bool loaded = false;
-        for (const QString& path : candidates) {
-            if (!QFileInfo::exists(path)) continue;
-            QSvgRenderer svg(path);
-            if (svg.isValid()) {
-                QPainter p(&pm);
-                p.setRenderHint(QPainter::Antialiasing, true);
-                svg.render(&p, QRectF(0, 0, kSizePx, kSizePx));
-                loaded = true;
-                break;
+    void track(QPoint global) {
+        using Shape = finn::comp::PointerShape;
+        pos_ = parentWidget()->mapFromGlobal(global);
+        auto* hit = parentWidget()->childAt(pos_);
+        auto shape = Shape::Default;
+        if (hit && hit->isEnabled()) {
+            switch (hit->cursor().shape()) {
+            case Qt::PointingHandCursor: shape = Shape::Pointer; break;
+            case Qt::IBeamCursor: shape = Shape::Text; break;
+            case Qt::SizeFDiagCursor: shape = Shape::ResizeNWSE; break;
+            case Qt::SizeBDiagCursor: shape = Shape::ResizeNESW; break;
+            case Qt::SizeHorCursor: shape = Shape::ResizeEW; break;
+            case Qt::SizeVerCursor: shape = Shape::ResizeNS; break;
+            case Qt::SizeAllCursor: shape = Shape::Move; break;
+            case Qt::WaitCursor: case Qt::BusyCursor: shape = Shape::Loading; break;
+            case Qt::ForbiddenCursor: shape = Shape::Forbidden; break;
+            case Qt::CrossCursor: shape = Shape::Cross; break;
+            default: break;
             }
         }
-        if (!loaded) {
-            // Fallback vector FinnOS pointer when SVG assets are absent.
-            QPainter p(&pm);
-            p.setRenderHint(QPainter::Antialiasing, true);
-            QPainterPath arrow;
-            arrow.moveTo(4.5, 4.5);
-            arrow.lineTo(10.0, 20.0);
-            arrow.lineTo(12.8, 13.8);
-            arrow.lineTo(19.5, 11.2);
-            arrow.closeSubpath();
-            p.setPen(QPen(QColor(255, 255, 255, 235), 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-            p.setBrush(QColor(24, 24, 27));
-            p.drawPath(arrow);
+        if (shape != morph_.target_shape()) morph_.set_target(shape);
+        if (morph_.is_animating() && !timer_.isActive()) {
+            elapsed_.start();
+            timer_.start();
         }
-        sprite_ = std::move(pm);
+        placeFrame();
     }
 
-    QPixmap sprite_;
+    void placeFrame() {
+        const auto frame = morph_.evaluate();
+        const double scale = width() / finn::comp::kPointerCanonicalSize;
+        move(pos_ - QPoint(qRound(frame.hot_x * scale), qRound(frame.hot_y * scale)));
+        update();
+    }
+
+    finn::comp::PointerMorphController morph_;
+    QTimer timer_;
+    QElapsedTimer elapsed_;
     QPoint pos_;
 };
 
@@ -1481,13 +1136,14 @@ int first_installable_disk_index(const std::vector<DiskInfo>& disks) {
     return 0;
 }
 
-// Exact responsive OOBE split page (1:1 match with createSplitStepPage in apps/oobe/main.cpp).
+enum class ListPlacement { Standard, Centered };
 QWidget* create_oobe_split_page(const QString& icon_name,
                                 const QString& prompt_text,
                                 const QString& sub_caption,
                                 QWidget* right_column,
                                 QLabel** out_sub = nullptr,
-                                QLabel** out_prompt = nullptr) {
+                                QLabel** out_prompt = nullptr,
+                                ListPlacement placement = ListPlacement::Standard) {
     auto* page = new QWidget();
     page->setAutoFillBackground(false);
 
@@ -1507,8 +1163,7 @@ QWidget* create_oobe_split_page(const QString& icon_name,
 
     auto* left_host = new QWidget(page);
     auto* left = new QVBoxLayout(left_host);
-    left->setContentsMargins(form == OobeForm::Desktop ? 80 : 0, 0,
-                             form == OobeForm::Desktop ? 20 : 0, 0);
+    left->setContentsMargins(0, 0, 0, 0);
     left->setSpacing(0);
     if (form != OobeForm::Phone) left->addStretch(49);
 
@@ -1562,23 +1217,21 @@ QWidget* create_oobe_split_page(const QString& icon_name,
 
     auto* right_host = new QWidget(page);
     auto* right_col = new QVBoxLayout(right_host);
-    const int right_top = (form == OobeForm::Desktop) ? 195
-                        : (form == OobeForm::Tablet) ? 96 : 0;
-    const int right_bot = (form == OobeForm::Desktop) ? 160
-                        : (form == OobeForm::Tablet) ? 110 : 12;
-    right_col->setContentsMargins(0, right_top, form == OobeForm::Desktop ? 45 : 0, right_bot);
+    const int right_top = form == OobeForm::Desktop ? 195 : form == OobeForm::Tablet ? 80 : 0;
+    if (placement == ListPlacement::Centered)
+        right_col->setContentsMargins(0, 16, 0, 16);
+    else
+        right_col->setContentsMargins(0, right_top, 0, form == OobeForm::Phone ? 12 : 64);
     right_col->setSpacing(0);
     right_column->setParent(right_host);
-    right_col->addWidget(right_column, 1,
-                         form == OobeForm::Desktop ? Qt::AlignRight : Qt::AlignHCenter);
+    right_col->addWidget(right_column, 1, Qt::AlignHCenter);
 
     if (form == OobeForm::Phone) {
         row->addWidget(left_host, 0, Qt::AlignHCenter);
         row->addWidget(right_host, 1);
     } else {
         row->addWidget(left_host, 1);
-        row->addSpacing(form == OobeForm::Tablet ? 16 : 132);
-        row->addWidget(right_host, 1, Qt::AlignRight);
+        row->addWidget(right_host, 1, Qt::AlignHCenter);
     }
     main_col->addLayout(row, 1);
     return page;
@@ -1638,8 +1291,7 @@ public:
         }
 
         auto* root = new QVBoxLayout(this);
-        // Leave the top strip to the recovery menu bar.
-        root->setContentsMargins(0, 30, 0, 0);
+        root->setContentsMargins(0, 0, 0, 0);
         root->setSpacing(0);
 
         stack_ = new FinnPageStack(this);
@@ -1671,45 +1323,10 @@ public:
         nav_row->addWidget(nav_next_);
         shared_nav_box_->raise();
 
-        // macOS-inspired recovery chrome: the session's actions live in one
-        // top menu bar with the clock, not in a footer.
-        menu_bar_ = new RecoveryMenuBar(this);
-        auto* l_term = new QuietLink(QStringLiteral("Terminal"), false, menu_bar_);
-        net_link_ = new QuietLink(QStringLiteral("Network"), false, menu_bar_);
-        kb_link_ = new QuietLink(QStringLiteral("Keyboard: US"), false, menu_bar_);
-        auto* l_reb = new QuietLink(QStringLiteral("Restart"), false, menu_bar_);
-        auto* l_off = new QuietLink(QStringLiteral("Shut Down"), false, menu_bar_);
-
-        connect(l_term, &QAbstractButton::clicked, this, &RecoveryWindow::toggleTerminalWindow);
-        connect(net_link_, &QAbstractButton::clicked, this, [this]() {
-            if (stack_->currentIndex() == PageNetwork) { goBack(); return; }
-            if (stack_->currentIndex() != PageKeyboard) prev_utility_page_ = static_cast<Page>(stack_->currentIndex());
-            refreshNetwork();
-            goTo(PageNetwork);
-        });
-        connect(kb_link_, &QAbstractButton::clicked, this, [this]() {
-            if (stack_->currentIndex() == PageKeyboard) { goBack(); return; }
-            if (stack_->currentIndex() != PageNetwork) prev_utility_page_ = static_cast<Page>(stack_->currentIndex());
-            goTo(PageKeyboard);
-        });
-        connect(l_reb, &QAbstractButton::clicked, this, []() {
-            QProcess::startDetached(QStringLiteral("systemctl"), {QStringLiteral("reboot")});
-        });
-        connect(l_off, &QAbstractButton::clicked, this, []() {
-            QProcess::startDetached(QStringLiteral("systemctl"), {QStringLiteral("poweroff")});
-        });
-        menu_bar_->addAction(l_term);
-        menu_bar_->addAction(net_link_);
-        menu_bar_->addAction(kb_link_);
-        menu_bar_->addAction(l_reb);
-        menu_bar_->addAction(l_off);
-        menu_bar_->raise();
-
         const QString plat = QGuiApplication::platformName();
         if (plat == QLatin1String("linuxfb") || plat == QLatin1String("eglfs")) {
             setCursor(Qt::BlankCursor);
             pointer_overlay_ = new FinnPointerOverlay(this);
-            pointer_overlay_->setGeometry(rect());
             pointer_overlay_->show();
             pointer_overlay_->raise();
         }
@@ -1788,7 +1405,7 @@ protected:
                 FinnLayerWindow::keyPressEvent(e);
                 return;
             }
-            if (stack_->currentIndex() == PageInstallReview) return;
+            if (e->isAutoRepeat() || stack_->currentIndex() == PageInstallReview) return;
             if (nav_next_->isVisible() && nav_next_->isEnabled()) goNext();
             return;
         }
@@ -1830,22 +1447,15 @@ private:
     }
 
     void positionChrome() {
-        const int bottom = (oobe_form() == OobeForm::Phone) ? 24 : 145;
+        const int bottom = oobe_form() == OobeForm::Phone ? 24 : std::clamp(height() - 687, 24, 145);
         if (shared_nav_box_) {
             const int y = std::max(16, height() - bottom - shared_nav_box_->height());
             const int x = (width() - shared_nav_box_->width()) / 2;
             shared_nav_box_->move(x, y);
             shared_nav_box_->raise();
         }
-        if (menu_bar_) {
-            menu_bar_->setGeometry(0, 0, width(), menu_bar_->height());
-            menu_bar_->raise();
-        }
         if (terminal_win_ && terminal_win_->isVisible()) terminal_win_->raise();
-        if (pointer_overlay_) {
-            pointer_overlay_->setGeometry(rect());
-            pointer_overlay_->raise();
-        }
+        if (pointer_overlay_) pointer_overlay_->raise();
     }
 
     void toggleTerminalWindow() {
@@ -1866,9 +1476,7 @@ private:
         if (idx < 0 || idx >= static_cast<int>(world_kb_layouts_.size())) return;
         kb_idx_ = idx;
         const auto& kb = world_kb_layouts_[static_cast<std::size_t>(idx)];
-        kb_link_->setLabelText(QStringLiteral("Keyboard: %1").arg(kb.code_badge));
         for (const auto& pair : kb_rows_) pair.second->setSelected(pair.first == idx);
-        if (kb_blur_ov_) kb_blur_ov_->invalidateCache();
         QProcess::startDetached(QStringLiteral("loadkeys"), {kb.loadkeys_name});
         QProcess::startDetached(QStringLiteral("localectl"),
                                 {QStringLiteral("--no-convert"), QStringLiteral("set-keymap"), kb.loadkeys_name});
@@ -1876,55 +1484,27 @@ private:
         if (xkb_filter_) xkb_filter_->setLayout(kb.xkb_layout, kb.xkb_variant);
     }
 
-    QPixmap grabTransparentStack() const {
-        if (!stack_ || stack_->size().isEmpty()) return {};
-        const qreal dpr = devicePixelRatioF();
-        QPixmap pix(qRound(stack_->width() * dpr), qRound(stack_->height() * dpr));
-        pix.setDevicePixelRatio(dpr);
-        pix.fill(Qt::transparent);
-        const bool was_visible = stack_->isVisible();
-        if (!was_visible) stack_->setVisible(true);
-        stack_->render(&pix, QPoint(), QRegion(), QWidget::DrawChildren);
-        if (!was_visible) stack_->setVisible(false);
-        return pix;
-    }
-
     void goTo(Page p, bool animate = true) {
         const int idx = static_cast<int>(p);
         const int prev = stack_->currentIndex();
         if (prev == idx) { updateChrome(); return; }
 
-        // Skip full-screen CPU pixmap-blur slide transitions on linuxfb:
-        // rendering and alpha-blending two full-screen pixmaps on CPU stalls
-        // navigation. Keep instant switches on linuxfb and smooth slides on GPU.
-        const bool hw_accel = QGuiApplication::platformName() != QLatin1String("linuxfb");
-        const bool do_slide = animate && hw_accel && prev >= 0 && isVisible() &&
-                              !FinnThemeManager::instance().tokens().reduced_motion;
-        QPixmap old_snap;
-        if (do_slide) {
-            if (slide_overlay_) {
-                old_snap = slide_overlay_->grabCurrentFrame();
-                slide_overlay_->cancel();
-                slide_overlay_.clear();
-            } else {
-                old_snap = grabTransparentStack();
-            }
-        } else if (slide_overlay_) {
-            slide_overlay_->finish();
-            slide_overlay_.clear();
-        }
-
+        page_motion_.stop();
+        if (auto* old = stack_->currentWidget()) old->move(0, 0);
         stack_->setCurrentIndex(idx);
         updateChrome();
+        auto* page = stack_->currentWidget();
+        page->move(0, 0);
+        if (!animate || !isVisible() || FinnThemeManager::instance().reducedMotion()) return;
 
-        if (do_slide && !old_snap.isNull()) {
-            stack_->widget(idx)->resize(stack_->size());
-            if (stack_->widget(idx)->layout()) stack_->widget(idx)->layout()->activate();
-            const QPixmap new_snap = grabTransparentStack();
-            slide_overlay_ = new OobeSlideTransitionOverlay(
-                this, stack_, std::move(old_snap), new_snap, idx > prev);
-            positionChrome();
-        }
+        // Animate the live page so input and progress remain current on linuxfb.
+        page_motion_.setTargetObject(page);
+        page_motion_.setPropertyName("pos");
+        page_motion_.setDuration(motion::surface_close_ms);
+        page_motion_.setEasingCurve(QEasingCurve::OutCubic);
+        page_motion_.setStartValue(QPoint(idx > prev ? 16 : -16, 0));
+        page_motion_.setEndValue(QPoint());
+        page_motion_.start();
     }
 
     void updateChrome() {
@@ -1937,9 +1517,7 @@ private:
         nav_back_->setVisible(!is_hub && !is_prog && !is_done);
         nav_next_->setVisible(!is_prog && !is_done && idx != PageDiskUtility &&
                               idx != PageLogs && idx != PageKeyboard && idx != PageNetwork);
-        if (idx == PageHub) {
-            nav_next_->setEnabled(hub_choice_ >= 0);
-        } else if (idx == PageInstallTarget) {
+        if (idx == PageInstallTarget) {
             const bool has_valid = !disks_.empty() &&
                 !disks_[static_cast<std::size_t>(selected_disk_idx_)].is_live_medium;
             nav_next_->setEnabled(has_valid);
@@ -1957,7 +1535,7 @@ private:
 
     void goBack() {
         const int idx = stack_->currentIndex();
-        if (idx == PageKeyboard || idx == PageNetwork) { goTo(prev_utility_page_); return; }
+        if (idx == PageKeyboard || idx == PageNetwork) { goTo(PageHub); return; }
         if (idx == PageDiskUtility && du_return_to_target_) {
             du_return_to_target_ = false;
             ensureDisksFresh();
@@ -1978,24 +1556,7 @@ private:
     void goNext() {
         const int idx = stack_->currentIndex();
         if (idx == PageHub) {
-            if (hub_choice_ == 0) {
-                goTo(PageInstallMode);
-            } else if (hub_choice_ == 1) {
-                selected_mode_ = InstallMode::ReinstallPreserveData;
-                ensureDisksFresh();
-                refreshTargets();
-                goTo(PageInstallTarget);
-            } else if (hub_choice_ == 2) {
-                du_return_to_target_ = false;
-                ensureDisksFresh();
-                refreshDiskUtility();
-                goTo(PageDiskUtility);
-            } else if (hub_choice_ == 3) {
-                goTo(PageBootRepair);
-            } else if (hub_choice_ == 4) {
-                refreshLogs();
-                goTo(PageLogs);
-            }
+            if (open_hub_choice_) open_hub_choice_();
         } else if (idx == PageInstallMode) {
             ensureDisksFresh();
             refreshTargets();
@@ -2012,85 +1573,79 @@ private:
 
     // ── Page 0: Recovery Hub ─────────────────────────────────────────────────
     QWidget* buildHubPage() {
-        auto* list_wrap = new QWidget();
-        list_wrap->setFixedWidth(oobe_content_width() + 6);
-        list_wrap->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
-        list_wrap->setAttribute(Qt::WA_TranslucentBackground, true);
-
-        auto* prog_list = new OobeProgressiveList(list_wrap);
-        auto* blur_ov = new ProgressiveBlurOverlay(prog_list, list_wrap);
-        auto* stack_lay = new QGridLayout(list_wrap);
-        stack_lay->setContentsMargins(0, 0, 0, 0);
-        stack_lay->addWidget(prog_list, 0, 0);
-        stack_lay->addWidget(blur_ov, 0, 0);
-
-        const char* items[] = {
-            "Install FinnOS",
-            "Reinstall FinnOS",
-            "Partition & Disks",
-            "Repair Startup",
-            "System Logs & Verify",
+        auto* list = new OobeProgressiveList();
+        auto* page = create_oobe_split_page(QStringLiteral("boot-mark"),
+                                            QStringLiteral("FinnOS Recovery"), {}, list,
+                                            nullptr, nullptr, ListPlacement::Centered);
+        list->listLayout()->addStretch();
+        auto add = [&](QString name, QString detail, std::function<void()> open) {
+            const bool first = !open_hub_choice_;
+            auto* row = new OobeOptionRow(name, first, list->hostWidget());
+            row->setAccessibleDescription(detail);
+            list->listLayout()->addWidget(row);
+            auto select = [this, list, row, open] {
+                for (auto* item : list->hostWidget()->findChildren<OobeOptionRow*>())
+                    item->setSelected(item == row);
+                open_hub_choice_ = open;
+            };
+            connect(row, &OobeOptionRow::clicked, this, select);
+            if (first) select();
         };
-
-        for (int i = 0; i < 5; ++i) {
-            auto* row = new OobeOptionRow(QString::fromUtf8(items[i]),
-                                          i == 0, prog_list->hostWidget());
-            connect(row, &OobeOptionRow::clicked, this, [this, i, blur_ov]() {
-                hub_choice_ = i;
-                for (int j = 0; j < static_cast<int>(hub_rows_.size()); ++j) {
-                    hub_rows_[static_cast<std::size_t>(j)]->setSelected(j == i);
-                }
-                blur_ov->invalidateCache();
-                updateChrome();
-            });
-            hub_rows_.push_back(row);
-            prog_list->listLayout()->addWidget(row);
-        }
-        prog_list->listLayout()->addStretch(1);
-
-        QStringList sub_parts;
-        sub_parts << QStringLiteral("%1 · %2")
-                         .arg(QString::fromUtf8(firmware_mode_label(host_env_.firmware).data(),
-                                                static_cast<int>(firmware_mode_label(host_env_.firmware).size())),
-                              host_env_.image.found ? QString::fromStdString(host_env_.image.label)
-                                                    : QStringLiteral("Offline image missing"));
-        if (!detected_oses_.empty()) {
-            QStringList names;
-            for (const auto& os : detected_oses_) {
-                const QString n = QString::fromStdString(os.name);
-                if (!names.contains(n)) names << n;
+        add("Install FinnOS", "Install on a drive or alongside another system.", [this] {
+            if (selected_mode_ == InstallMode::ReinstallPreserveData) {
+                selected_mode_ = InstallMode::CleanEraseAB;
+                refreshModeRows();
             }
-            sub_parts << (QStringLiteral("Found: ") + names.join(QStringLiteral(", ")));
-        }
-        return create_oobe_split_page(QStringLiteral("boot-mark"),
-                                      QStringLiteral("FinnOS Recovery"),
-                                      sub_parts.join(QLatin1Char('\n')), list_wrap);
+            goTo(PageInstallMode);
+        });
+        add("Reinstall FinnOS", "Replace the system and keep your data.", [this] {
+            selected_mode_ = InstallMode::ReinstallPreserveData;
+            ensureDisksFresh();
+            refreshTargets();
+            goTo(PageInstallTarget);
+        });
+        add("Disk Utility", "Inspect drives and manage partitions.", [this] {
+            du_return_to_target_ = false;
+            ensureDisksFresh();
+            refreshDiskUtility();
+            goTo(PageDiskUtility);
+        });
+        add("Repair Startup", "Repair the bootloader on an installed system.",
+            [this] { goTo(PageBootRepair); });
+        add("System Logs", "Read diagnostics or verify the installation image.", [this] {
+            goTo(PageLogs);
+            refreshLogs();
+        });
+        list->listLayout()->addSpacing(10);
+        add("Terminal", "Open a command prompt.", [this] { toggleTerminalWindow(); });
+        add("Network", "View connections and join Wi-Fi.", [this] {
+            refreshNetwork();
+            goTo(PageNetwork);
+        });
+        add("Keyboard", "Choose a keyboard layout.", [this] { goTo(PageKeyboard); });
+        list->listLayout()->addSpacing(10);
+        add("Restart", "Restart this computer.", [] {
+            QProcess::startDetached(QStringLiteral("systemctl"), {QStringLiteral("reboot")});
+        });
+        add("Shut Down", "Turn off this computer.", [] {
+            QProcess::startDetached(QStringLiteral("systemctl"), {QStringLiteral("poweroff")});
+        });
+        list->listLayout()->addStretch();
+        return page;
     }
 
     // ── Page 1: Install Mode ─────────────────────────────────────────────────
     QWidget* buildInstallModePage() {
-        auto* list_wrap = new QWidget();
-        list_wrap->setFixedWidth(oobe_content_width() + 6);
-        list_wrap->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
-        list_wrap->setAttribute(Qt::WA_TranslucentBackground, true);
-
-        auto* prog_list = new OobeProgressiveList(list_wrap);
-        auto* blur_ov = new ProgressiveBlurOverlay(prog_list, list_wrap);
-        auto* stack_lay = new QGridLayout(list_wrap);
-        stack_lay->setContentsMargins(0, 0, 0, 0);
-        stack_lay->addWidget(prog_list, 0, 0);
-        stack_lay->addWidget(blur_ov, 0, 0);
-
+        auto* prog_list = new OobeProgressiveList();
         const char* opts[] = { "Erase disk · A/B rollback", "Multi boot", "Erase disk · Single system" };
         for (int i = 0; i < 3; ++i) {
             const bool selected = modeSelected(i);
             auto* row = new OobeOptionRow(QString::fromUtf8(opts[i]),
                                           selected, prog_list->hostWidget());
-            connect(row, &OobeOptionRow::clicked, this, [this, i, blur_ov]() {
+            connect(row, &OobeOptionRow::clicked, this, [this, i]() {
                 selected_mode_ = i == 0 ? InstallMode::CleanEraseAB
                                : i == 1 ? chooseDefaultDualBootMode() : InstallMode::CleanErase;
                 refreshModeRows();
-                blur_ov->invalidateCache();
             });
             mode_rows_.push_back(row);
             prog_list->listLayout()->addWidget(row);
@@ -2100,7 +1655,7 @@ private:
         return create_oobe_split_page(QStringLiteral("download"),
                                       QStringLiteral("How should we install?"),
                                       QStringLiteral("A/B splits space between two systems and data. Single system gives more space to files without A/B rollback."),
-                                      list_wrap);
+                                      prog_list);
     }
 
     // ── Page 2: Pick Drive / Partition + Dual-Boot Controls ──────────────────
@@ -3092,7 +2647,6 @@ private:
         col->addWidget(logs_edit_);
         col->addStretch(1);
 
-        refreshLogs();
         return create_oobe_split_page(QStringLiteral("terminal-square"),
                                       QStringLiteral("System logs"),
                                       QStringLiteral("Image integrity, storage, kernel & install logs."),
@@ -3100,7 +2654,26 @@ private:
     }
 
     void refreshLogs() {
-        if (!logs_edit_) return;
+        const int source = log_source_idx_;
+        logs_edit_->setPlainText(source == 1 ? tr("Verifying installation image…") : tr("Reading logs…"));
+        if (log_jobs_[source]) return;
+        auto* job = new QFutureWatcher<QString>(this);
+        log_jobs_[source] = job;
+        connect(job, &QFutureWatcher<QString>::finished, this, [this, source, job] {
+            log_jobs_[source] = nullptr;
+            job->deleteLater();
+            if (source != log_source_idx_) return;
+            logs_edit_->setPlainText(job->result());
+            if (source == 2 || source == 4) {
+                auto* bar = logs_edit_->verticalScrollBar();
+                bar->setValue(bar->maximum());
+            }
+        });
+        job->setFuture(QtConcurrent::run(readLogs, source, host_env_, disks_, detected_oses_));
+    }
+
+    static QString readLogs(int source, HostEnvironment env, const std::vector<DiskInfo>& disks,
+                            const std::vector<DetectedOs>& systems) {
         auto run_cap = [](const QString& prog, const QStringList& args) -> QString {
             if (QStandardPaths::findExecutable(prog).isEmpty()) {
                 return QStringLiteral("%1 is not available on this host.").arg(prog);
@@ -3113,59 +2686,53 @@ private:
             return out.isEmpty() ? QStringLiteral("(no output)") : out;
         };
 
-        if (log_source_idx_ == 1) {
-            host_env_.image = discover_offline_image();
-            const bool ok = verify_offline_image(host_env_.image);
+        if (source == 1) {
+            env.image = discover_offline_image();
+            const bool ok = verify_offline_image(env.image);
             QString txt;
             txt += QStringLiteral("Offline OS Image Integrity Check\n");
             txt += QStringLiteral("────────────────────────────────\n");
             txt += QStringLiteral("Firmware: %1\n").arg(
-                QString::fromUtf8(firmware_mode_label(host_env_.firmware).data(),
-                                  static_cast<int>(firmware_mode_label(host_env_.firmware).size())));
+                QString::fromUtf8(firmware_mode_label(env.firmware).data(),
+                                  static_cast<int>(firmware_mode_label(env.firmware).size())));
             txt += QStringLiteral("Source:   %1\n").arg(
-                host_env_.image.found ? QString::fromStdString(host_env_.image.source_path)
+                env.image.found ? QString::fromStdString(env.image.source_path)
                                       : QStringLiteral("(none found)"));
             txt += QStringLiteral("Checksum: %1\n").arg(
-                host_env_.image.checksum_path.empty() ? QStringLiteral("(no .sha512 sidecar)")
-                                                      : QString::fromStdString(host_env_.image.checksum_path));
+                env.image.checksum_path.empty() ? QStringLiteral("(no .sha512 sidecar)")
+                                                      : QString::fromStdString(env.image.checksum_path));
             txt += QStringLiteral("Status:   %1\n").arg(ok ? QStringLiteral("PASS") : QStringLiteral("FAIL"));
-            txt += QStringLiteral("Detail:   %1\n").arg(QString::fromStdString(host_env_.image.integrity_detail));
-            logs_edit_->setPlainText(txt);
-            return;
+            txt += QStringLiteral("Detail:   %1\n").arg(QString::fromStdString(env.image.integrity_detail));
+            return txt;
         }
-        if (log_source_idx_ == 2) {
-            logs_edit_->setPlainText(run_cap(QStringLiteral("dmesg"), {QStringLiteral("--color=never")}));
-            logs_edit_->verticalScrollBar()->setValue(logs_edit_->verticalScrollBar()->maximum());
-            return;
+        if (source == 2) {
+            return run_cap(QStringLiteral("dmesg"), {QStringLiteral("--color=never")});
         }
-        if (log_source_idx_ == 3) {
-            logs_edit_->setPlainText(run_cap(QStringLiteral("lsblk"),
+        if (source == 3) {
+            return run_cap(QStringLiteral("lsblk"),
                                              {QStringLiteral("-o"),
-                                              QStringLiteral("NAME,SIZE,TYPE,PTTYPE,FSTYPE,LABEL,MOUNTPOINT")}));
-            return;
+                                              QStringLiteral("NAME,SIZE,TYPE,PTTYPE,FSTYPE,LABEL,MOUNTPOINT")});
         }
-        if (log_source_idx_ == 4) {
+        if (source == 4) {
             QFile f(QStringLiteral("/tmp/finn-install.log"));
             if (!f.exists()) {
-                logs_edit_->setPlainText(QStringLiteral("No /tmp/finn-install.log found yet."));
+                return QStringLiteral("No /tmp/finn-install.log found yet.");
             } else if (f.open(QIODevice::ReadOnly | QIODevice::Text)) {
                 const QString body = QString::fromUtf8(f.readAll());
-                logs_edit_->setPlainText(body.isEmpty() ? QStringLiteral("Install log is empty.") : body);
-                logs_edit_->verticalScrollBar()->setValue(logs_edit_->verticalScrollBar()->maximum());
+                return body.isEmpty() ? QStringLiteral("Install log is empty.") : body;
             } else {
-                logs_edit_->setPlainText(QStringLiteral("Could not open /tmp/finn-install.log."));
+                return QStringLiteral("Could not open /tmp/finn-install.log.");
             }
-            return;
         }
 
         QString txt = run_cap(QStringLiteral("uname"), {QStringLiteral("-a")});
         txt += QStringLiteral("\nFirmware: %1\nOffline image: %2\nDetected disks: %3\nDetected OSes: %4\n")
-                   .arg(QString::fromUtf8(firmware_mode_label(host_env_.firmware).data(),
-                                          static_cast<int>(firmware_mode_label(host_env_.firmware).size())),
-                        host_env_.image.found ? QString::fromStdString(host_env_.image.source_path)
+                   .arg(QString::fromUtf8(firmware_mode_label(env.firmware).data(),
+                                          static_cast<int>(firmware_mode_label(env.firmware).size())),
+                        env.image.found ? QString::fromStdString(env.image.source_path)
                                               : QStringLiteral("not found"))
-                   .arg(disks_.size()).arg(detected_oses_.size());
-        for (const auto& d : disks_) {
+                   .arg(disks.size()).arg(systems.size());
+        for (const auto& d : disks) {
             txt += QStringLiteral("  %1 (%2, %3)%4\n")
                        .arg(QString::fromStdString(d.path),
                             QString::fromStdString(format_bytes(d.size_bytes)),
@@ -3173,12 +2740,12 @@ private:
                                               static_cast<int>(partition_table_label(d.table_kind).size())),
                             d.is_live_medium ? QStringLiteral(" [LIVE MEDIA]") : QString());
         }
-        for (const auto& os : detected_oses_) {
+        for (const auto& os : systems) {
             txt += QStringLiteral("  OS: %1 — %2\n")
                        .arg(QString::fromStdString(os.name),
                             QString::fromStdString(os.detail));
         }
-        logs_edit_->setPlainText(txt);
+        return txt;
     }
 
     // ── Page 9: World Keyboard Layout Picker (OOBE Exact) ────────────────────
@@ -3196,18 +2763,8 @@ private:
         connect(search->lineEdit(), &QLineEdit::textChanged, this, &RecoveryWindow::rebuildKeyboardList);
         col->addWidget(search);
 
-        auto* list_wrap = new QWidget(host);
-        list_wrap->setFixedWidth(oobe_content_width() + 6);
-        list_wrap->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
-        list_wrap->setAttribute(Qt::WA_TranslucentBackground, true);
-
-        kb_prog_list_ = new OobeProgressiveList(list_wrap);
-        kb_blur_ov_ = new ProgressiveBlurOverlay(kb_prog_list_, list_wrap);
-        auto* stack_lay = new QGridLayout(list_wrap);
-        stack_lay->setContentsMargins(0, 0, 0, 0);
-        stack_lay->addWidget(kb_prog_list_, 0, 0);
-        stack_lay->addWidget(kb_blur_ov_, 0, 0);
-        col->addWidget(list_wrap, 1);
+        kb_prog_list_ = new OobeProgressiveList(host);
+        col->addWidget(kb_prog_list_, 1);
 
         rebuildKeyboardList({});
         return create_oobe_split_page(
@@ -3224,7 +2781,6 @@ private:
         kb_rows_.clear();
 
         const QString q = filter.trimmed();
-        int shown = 0;
         for (int i = 0; i < static_cast<int>(world_kb_layouts_.size()); ++i) {
             const auto& kb = world_kb_layouts_[static_cast<std::size_t>(i)];
             if (!q.isEmpty() &&
@@ -3238,10 +2794,8 @@ private:
             connect(row, &OobeOptionRow::clicked, this, [this, i]() { applyKeyboardLayout(i); });
             kb_rows_.emplace_back(i, row);
             lay->addWidget(row);
-            ++shown;
         }
         lay->addStretch(1);
-        if (kb_blur_ov_) { kb_blur_ov_->setVisible(shown > 6); kb_blur_ov_->invalidateCache(); }
     }
 
     // ── Page 10: Network / Wi-Fi (Exact OOBE Split Layout) ───────────────────
@@ -3254,18 +2808,8 @@ private:
         col->setContentsMargins(0, 0, 0, 0);
         col->setSpacing(8);
 
-        auto* list_wrap = new QWidget(host);
-        list_wrap->setFixedWidth(oobe_content_width() + 6);
-        list_wrap->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
-        list_wrap->setAttribute(Qt::WA_TranslucentBackground, true);
-
-        net_prog_list_ = new OobeProgressiveList(list_wrap);
-        net_blur_ov_ = new ProgressiveBlurOverlay(net_prog_list_, list_wrap);
-        auto* stack_lay = new QGridLayout(list_wrap);
-        stack_lay->setContentsMargins(0, 0, 0, 0);
-        stack_lay->addWidget(net_prog_list_, 0, 0);
-        stack_lay->addWidget(net_blur_ov_, 0, 0);
-        col->addWidget(list_wrap, 1);
+        net_prog_list_ = new OobeProgressiveList(host);
+        col->addWidget(net_prog_list_, 1);
 
         auto* bar = new QHBoxLayout();
         bar->setSpacing(10);
@@ -3323,7 +2867,13 @@ private:
         connect(field->lineEdit(), &QLineEdit::returnPressed, &dlg, &QDialog::accept);
         field->lineEdit()->setFocus();
 
-        return (dlg.exec() == QDialog::Accepted) ? field->text() : QString();
+        if (pointer_overlay_) {
+            pointer_overlay_->hide();
+            new FinnPointerOverlay(&dlg);
+        }
+        const int result = dlg.exec();
+        if (pointer_overlay_) pointer_overlay_->show();
+        return (result == QDialog::Accepted) ? field->text() : QString();
     }
 
     void connectWifiNetwork(QString ssid, bool secured) {
@@ -3365,13 +2915,7 @@ private:
             row->setEnabled(false);
             lay->addWidget(row);
         }
-        net_blur_ov_->setVisible(lay->count() > 6);
-        net_blur_ov_->invalidateCache();
         lay->addStretch(1);
-        if (net_link_) {
-            net_link_->setLabelText(!net.active_wifi_ssid.isEmpty() ? tr("Wi-Fi: %1").arg(net.active_wifi_ssid)
-                                    : net.wired_connected ? tr("Network: Ethernet") : tr("Network"));
-        }
         net_status_lbl_->setText(!net.nm_running ? tr("NetworkManager is unavailable. Offline installation is available.")
                                  : !net_message_.isEmpty() ? net_message_
                                  : net.wired_connected ? tr("Ethernet connected.") : tr("Network is optional."));
@@ -3383,29 +2927,23 @@ private:
     std::vector<DetectedOs> detected_oses_;
 
     FinnPageStack* stack_ = nullptr;
-    QPointer<OobeSlideTransitionOverlay> slide_overlay_;
+    QPropertyAnimation page_motion_;
     QWidget* shared_nav_box_ = nullptr;
     OobeCircleNavButton* nav_back_ = nullptr;
     OobeCircleNavButton* nav_next_ = nullptr;
-    RecoveryMenuBar* menu_bar_ = nullptr;
-    QuietLink* net_link_ = nullptr;
-    QuietLink* kb_link_ = nullptr;
-    int kb_idx_ = 0;
-    Page prev_utility_page_ = PageHub;
+    std::function<void()> open_hub_choice_;
     RecoveryTerminalWindow* terminal_win_ = nullptr;
 
+    int kb_idx_ = 0;
     std::vector<WorldKeyboardLayout> world_kb_layouts_;
     LiveXkbKeymapFilter* xkb_filter_ = nullptr;
     OobeProgressiveList* kb_prog_list_ = nullptr;
     std::vector<std::pair<int, OobeOptionRow*>> kb_rows_;
-    ProgressiveBlurOverlay* kb_blur_ov_ = nullptr;
 
     OobeProgressiveList* net_prog_list_ = nullptr;
-    ProgressiveBlurOverlay* net_blur_ov_ = nullptr;
     QLabel* net_status_lbl_ = nullptr;
 
-    int hub_choice_ = 0;
-    std::vector<OobeOptionRow*> hub_rows_;
+
 
     InstallMode selected_mode_ = InstallMode::CleanErase;
     PartitionTableKind preferred_table_ = PartitionTableKind::GPT;
@@ -3473,12 +3011,16 @@ private:
     std::vector<OobeOptionRow*> boot_rows_;
     QLabel* boot_status_ = nullptr;
 
+    QFutureWatcher<QString>* log_jobs_[5]{};
     int log_source_idx_ = 0;
     QPlainTextEdit* logs_edit_ = nullptr;
 };
 
 }  // namespace
 
+#ifdef FINN_RECOVERY_TESTS
+#include "test_recovery_ui.hpp"
+#else
 int main(int argc, char** argv) {
     QString initial_page;
     QString screenshot_path;
@@ -3521,5 +3063,7 @@ int main(int argc, char** argv) {
     }
     return app.exec();
 }
+
+#endif
 
 #include "main.moc"

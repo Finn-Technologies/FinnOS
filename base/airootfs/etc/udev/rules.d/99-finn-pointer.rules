@@ -11,7 +11,11 @@
 # instead, which neither seat assignment nor the ignore property on the seat
 # side affects once the seat tag points elsewhere.
 #
+# Recovery runs Qt directly without the compositor's path context.
+SUBSYSTEM=="input", IMPORT{cmdline}="finn.recovery", GOTO="finn_pointer_end"
+
 # Touchscreens and tablets are absolute devices and stay with Qt on seat0.
 SUBSYSTEM=="input", ENV{ID_INPUT_TOUCHPAD}=="1", ENV{ID_SEAT}="seat99"
 SUBSYSTEM=="input", ENV{ID_INPUT_MOUSE}=="1", ENV{ID_INPUT_TOUCHSCREEN}!="1", ENV{ID_INPUT_TABLET}!="1", ENV{ID_SEAT}="seat99"
 SUBSYSTEM=="input", ENV{ID_INPUT_POINTINGSTICK}=="1", ENV{ID_SEAT}="seat99"
+LABEL="finn_pointer_end"

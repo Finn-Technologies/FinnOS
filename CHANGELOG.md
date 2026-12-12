@@ -5,6 +5,8 @@ and the changes to it are worth reading.
 
 ## Unreleased
 
+- Recovery puts all ten actions in one list beside the Finn mark and title. It uses the first-time setup layout and desktop pointers. Page changes use lighter motion and log reads and image checks run in the background.
+
 - FinnUI toolbars wrap in narrow windows. Spotlight scrolls long result lists, Settings wraps longer labels, and Notes, Calculator and Monitor fit more controls on small displays.
 - Desktop MCP resolves typed characters using the desktop’s keyboard layout and variant, including Shift and AltGr.
 

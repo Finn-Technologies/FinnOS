@@ -8,22 +8,39 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 endif()
 
 set(CMAKE_AUTOMOC ON)
-find_package(Qt6 REQUIRED COMPONENTS DBus Network)
+find_package(Qt6 REQUIRED COMPONENTS DBus Network Concurrent)
 
-add_executable(recovery-mode
+set(recovery_sources
     main.cpp
+    ../../src/common/pointer_painter.cpp
+    ../../src/comp/core/pointer_morph.cpp
     finn_terminal_widget.hpp
     finn_terminal_widget.cpp
     ../../src/recovery/recovery_engine.cpp
     ../../src/system/desktop_services.cpp
     ../../src/system/sys_files.cpp
 )
-target_include_directories(recovery-mode PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../src
-)
-target_link_libraries(recovery-mode PRIVATE FinnSDK::FinnUI Qt6::DBus Qt6::Network ${CMAKE_DL_LIBS})
-if(UNIX AND NOT APPLE)
-    target_link_libraries(recovery-mode PRIVATE util)
+
+function(configure_recovery target)
+    target_include_directories(${target} PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../src
+    )
+    target_link_libraries(${target} PRIVATE FinnSDK::FinnUI Qt6::DBus Qt6::Network Qt6::Concurrent ${CMAKE_DL_LIBS})
+    if(UNIX AND NOT APPLE)
+        target_link_libraries(${target} PRIVATE util)
+    endif()
+endfunction()
+
+add_executable(recovery-mode ${recovery_sources})
+configure_recovery(recovery-mode)
+
+option(FINN_RECOVERY_TESTS "Build the offscreen recovery navigation test" OFF)
+if(FINN_RECOVERY_TESTS)
+    find_package(Qt6 REQUIRED COMPONENTS Test)
+    add_executable(test-recovery-ui ${recovery_sources})
+    configure_recovery(test-recovery-ui)
+    target_compile_definitions(test-recovery-ui PRIVATE FINN_RECOVERY_TESTS)
+    target_link_libraries(test-recovery-ui PRIVATE Qt6::Test)
 endif()
 
 include(GNUInstallDirs)

@@ -704,6 +704,16 @@ class RecoveryInstallerEndToEndTest(unittest.TestCase):
         self.assertIn("ConditionKernelCommandLine=finn.recovery", rec_a)
         self.assertIn("/usr/local/bin/recovery-mode", rec_a)
 
+    def test_recovery_keeps_pointers_on_the_qt_seat(self):
+        path = os.path.join(ROOT, "base", "airootfs", "etc", "udev", "rules.d",
+                            "99-finn-pointer.rules")
+        with open(path, encoding="utf-8") as f:
+            rules = f.read()
+        guard = rules.index('IMPORT{cmdline}="finn.recovery", GOTO="finn_pointer_end"')
+        end = rules.index('LABEL="finn_pointer_end"')
+        self.assertLess(guard, rules.index('ENV{ID_SEAT}="seat99"'))
+        self.assertGreater(end, rules.rindex('ENV{ID_SEAT}="seat99"'))
+
     def test_chroot_offline_dualboot_and_reinstall_contracts(self):
         chroot = os.path.join(ROOT, "vm", "finn-chroot.sh")
         chk = subprocess.run(["bash", "-n", chroot], capture_output=True, text=True, check=False)

@@ -71,11 +71,12 @@ anywhere on disk.
 
 ## Recovery mode
 
-Recovery (`recovery-mode`) has no Figma frame of its own, so it reuses the
-exact OOBE split layout, typography, progressive list blur, circular chevron
-navigation, and sequential slide+blur transition engine from `apps/oobe/main.cpp`
-(with no top-left branding header on split pages). It keeps the same one-accent /
-one-neutral rule and never imitates another operating system's recovery chrome.
+Recovery follows the first-time setup layout. The left side shows the Finn
+mark and “FinnOS Recovery”. The right list groups the five recovery tools,
+Terminal, Network and Keyboard, then Restart and Shut Down. The circular
+Next button opens the checked choice. Lists scroll without blurring the last rows. A short
+slide moves the live page and stops on a new navigation request. Reduced
+Motion skips the slide and pointer morphs.
 
 ## One accent, one neutral
 

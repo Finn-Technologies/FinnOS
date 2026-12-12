@@ -25,7 +25,7 @@ See [docs/motion-spec.md](motion-spec.md) for the exact stiffness, damping, and 
 | Notifications | Receding 3-card stack with smooth entrance/dismissal | `src/shell/ui/common/NotificationStack.qml` |
 | Native QML apps | `FinnSpringValue`, `FinnButton`, `FinnToggle`, `FinnNavItem`, and `FinnApplicationWindow` transitions | `src/ui/qml/finn_qml_types.cpp`, `src/ui/qml/controls/*.qml` |
 | First-time setup (`finn-oobe`) | Ribbon "hi." intro over the 72 × 72 px Finn mark, slide transitions, interactive 3D pendant lamp cord physics, calm minimal completion screen | `apps/oobe/main.cpp`, `apps/oobe/lamp_widget.hpp`, `src/ui/finn/components.cpp` |
-| Recovery Mode (`recovery-mode`) | Matches OOBE's slide transitions (`OobeSlideTransitionOverlay`), progressive list blur, and calm Finn-mark completion screen | `apps/recovery-mode/main.cpp` |
+| Recovery Mode (`recovery-mode`) | Live 16 px slide using `surface_close_ms`, desktop pointer springs and a stationary Finn-mark completion screen | `apps/recovery-mode/main.cpp` |
 
 ## Reduced motion
 
