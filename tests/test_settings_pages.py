@@ -18,9 +18,12 @@ ACCOUNTS = ROOT / "apps/settings/ui/AccountsPage.qml"
 SECTION = ROOT / "apps/settings/ui/SettingsSection.qml"
 ROW = ROOT / "apps/settings/ui/SettingsRow.qml"
 NETWORK_DETAILS = ROOT / "apps/settings/ui/NetworkDetailsPage.qml"
+SAVED_WIFI = ROOT / "apps/settings/ui/SavedWifiPage.qml"
+SAVED_WIFI_LIST = ROOT / "apps/settings/ui/SavedWifiListPage.qml"
 FIELD = ROOT / "apps/settings/ui/SettingsTextField.qml"
 CMAKE = ROOT / "apps/settings/CMakeLists.txt"
 TRANSLATIONS = ROOT / "src/ui/i18n/tr.json"
+EN_TRANSLATIONS = ROOT / "src/ui/i18n/en.json"
 
 # Page ids in the order they appear in SettingsApp.qml. About is an Item with
 # a nested Column, so it is split on its own id and the next page. The Users
@@ -164,7 +167,7 @@ class PagesTest(unittest.TestCase):
 
     def test_shared_components_use_only_qtquick_and_finnui(self):
         for path in (SECTION, ROW, APP, APP.parent / "AppleWifiPage.qml",
-                     NETWORK_DETAILS, FIELD):
+                     NETWORK_DETAILS, SAVED_WIFI, SAVED_WIFI_LIST, FIELD):
             imports = re.findall(r"^import\s+([\w.]+)", read(path), re.MULTILINE)
             self.assertNotIn("QtQuick.Controls", imports, path.name)
             self.assertTrue(set(imports) <= {"QtQuick", "FinnUI"}, path.name)
@@ -184,6 +187,35 @@ class PagesTest(unittest.TestCase):
         # Fixed-width trailing controls stay inside the narrower rows.
         for match in re.finditer(r"implicitWidth:\s*(\d+)", source):
             self.assertLessEqual(int(match.group(1)), 148)
+
+
+class SavedWifiPageTest(unittest.TestCase):
+    def test_saved_list_scrolls_and_opens_a_page(self):
+        source = read(APP)
+        # The saved networks have their own page, opened from the Wi-Fi card.
+        self.assertIn("SavedWifiListPage {", source)
+        self.assertIn("wifiShowSavedList", source)
+        self.assertIn("if (win.wifiShowSavedList) return savedWifiListPage.implicitHeight",
+                      source)
+        list_page = read(SAVED_WIFI_LIST)
+        self.assertIn("ListView {", list_page)
+        self.assertIn("interactive: contentHeight > height", list_page)
+        self.assertIn("savedList.visibleArea", list_page)
+        # The list fills the window down to the bottom; four rows are the floor.
+        self.assertIn("Math.max(4 * 52", list_page)
+        self.assertIn("root.listHeight", list_page)
+        # Each Wi-Fi subpage owns its height; the saved list must not decide
+        # how far the join page can scroll.
+        self.assertIn("if (win.wifiShowJoin) return wifiJoinPage.implicitHeight", source)
+        self.assertIn("if (win.wifiShowSaved) return savedWifiPage.implicitHeight", source)
+        page = read(SAVED_WIFI)
+        for needle in ("Connect automatically", "setWifiAutoconnect",
+                       "Forget this network", "setWifiSavedPriority",
+                       "setWifiSavedMetered", "setWifiSavedMacMode",
+                       "loadWifiSavedProfile"):
+            self.assertIn(needle, page)
+        # A failed modify must not leave the switch on a state NM rejected.
+        self.assertIn("controlled: true", page)
 
 
 class UsersSplitTest(unittest.TestCase):
@@ -217,12 +249,27 @@ class UsersSplitTest(unittest.TestCase):
 class TranslationTest(unittest.TestCase):
     def test_every_settings_string_has_a_catalog_entry(self):
         catalog = json.loads(read(TRANSLATIONS))
+        english = json.loads(read(EN_TRANSLATIONS))
         pattern = re.compile(r'qsTranslate\("FinnOS",\s*"((?:[^"\\]|\\.)*)"')
         for path in (APP, ACCOUNTS, ROOT / "apps/settings/ui/AppleWifiPage.qml",
+                     ROOT / "apps/settings/ui/WifiJoinPage.qml",
+                     SAVED_WIFI, SAVED_WIFI_LIST,
+                     ROOT / "apps/settings/ui/VpnPage.qml",
+                     ROOT / "apps/settings/ui/ProxyPage.qml",
                      ROOT / "apps/settings/ui/UpdatePage.qml",
                      NETWORK_DETAILS, FIELD, SECTION, ROW):
             for key in pattern.findall(read(path)):
                 self.assertIn(key, catalog, "%s: %r has no Turkish entry" % (path.name, key))
+                self.assertIn(key, english, "%s: %r has no English entry" % (path.name, key))
+                self.assertTrue(english[key].strip(), "%s: %r has an empty English entry"
+                                % (path.name, key))
+
+    def test_english_catalog_is_complete_and_sorted(self):
+        english = json.loads(read(EN_TRANSLATIONS))
+        self.assertEqual(list(english), sorted(english))
+        # English is the source language: every entry is its own key.
+        for key, value in english.items():
+            self.assertEqual(value, key)
 
     def test_catalog_is_valid_and_sorted(self):
         raw = read(TRANSLATIONS)
