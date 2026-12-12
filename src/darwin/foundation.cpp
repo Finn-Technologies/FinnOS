@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdarg>
@@ -4070,7 +4071,8 @@ ObjcId make_nsurl_parsed(std::string_view raw, bool force_file) {
     if (force_file) {
         *u->scheme = "file";
         *u->path = std::string(raw);
-        *u->raw_str = "file://" + std::string(raw);
+        *u->raw_str = url_from_file_path(raw);
+        if (u->raw_str->empty()) *u->raw_str = "file://" + std::string(raw);
         return reinterpret_cast<ObjcId>(u);
     }
 
@@ -4084,7 +4086,8 @@ ObjcId make_nsurl_parsed(std::string_view raw, bool force_file) {
             (qpos == std::string_view::npos) ? rest : rest.substr(0, qpos);
         if (*u->scheme == "file") {
             u->is_file_url = true;
-            *u->path = std::string(auth_and_path);
+            *u->path = decoded_file_path(auth_and_path);
+            while (u->path->size() > 1 && u->path->back() == '/') u->path->pop_back();
         } else {
             const std::size_t slash = auth_and_path.find('/');
             std::string_view host_part =
@@ -4105,6 +4108,21 @@ ObjcId make_nsurl_parsed(std::string_view raw, bool force_file) {
 
 ObjcId nsurl_fileURLWithPath(ObjcId, ObjcSel, ObjcId path) {
     return make_nsurl_parsed(nsstring_to_utf8(path), true);
+}
+
+ObjcId file_url(std::string path, bool directory) {
+    while (path.size() > 1 && path.back() == '/') path.pop_back();
+    auto* url = make_nsurl_parsed(path, true);
+    auto& absolute = *reinterpret_cast<NSURLObj*>(url)->raw_str;
+    if (directory && !absolute.ends_with('/')) absolute.push_back('/');
+    return url;
+}
+
+ObjcId nsurl_file_directory(ObjcId, ObjcSel, ObjcId value, signed char directory) {
+    std::error_code ec;
+    const auto path = fs::absolute(nsstring_to_utf8(value), ec);
+    if (ec) return nullptr;
+    return file_url(path.string(), directory);
 }
 
 ObjcId nsurl_URLWithString(ObjcId, ObjcSel, ObjcId str) {
@@ -4547,30 +4565,50 @@ signed char nsfilemanager_changeCurrentDir(ObjcId, ObjcSel, ObjcId path) {
     return ec ? 0 : 1;
 }
 
-ObjcId nsfilemanager_contentsOfDirectory(ObjcId, ObjcSel, ObjcId path_obj, ObjcId* err_out) {
-    const std::string path = nsstring_to_utf8(path_obj);
+ObjcId directory_contents(const fs::path& path, bool urls, bool skip_hidden, ObjcId* err_out) {
     std::error_code ec;
-    if (!fs::is_directory(path, ec)) {
-        set_out_error(err_out, "NSCocoaErrorDomain", 260,
-                      "Directory does not exist: " + path);
+    fs::directory_iterator it(path, ec);
+    if (ec == std::errc::no_such_file_or_directory) {
+        set_out_error(err_out, "NSCocoaErrorDomain", 260, "Directory does not exist: " + path.string());
         return nullptr;
     }
-    std::vector<std::string> names;
-    for (const auto& entry : fs::directory_iterator(path, ec)) {
-        if (ec) {
-            set_out_error(err_out, "NSPOSIXErrorDomain", ec.value(), ec.message());
-            return nullptr;
-        }
-        names.push_back(entry.path().filename().string());
+    std::vector<std::pair<std::string, bool>> names;
+    for (; !ec && it != fs::directory_iterator{}; it.increment(ec)) {
+        auto name = it->path().filename().string();
+        if (skip_hidden && name.starts_with('.')) continue;
+        std::error_code status_error;
+        names.emplace_back(std::move(name), urls && it->is_directory(status_error));
+    }
+    if (ec) {
+        set_out_error(err_out, "NSPOSIXErrorDomain", ec.value(), ec.message());
+        return nullptr;
     }
     std::sort(names.begin(), names.end());
     ObjcId arr = make_nsarray(false);
-    for (const auto& n : names) {
-        ObjcId s = make_nsstring(n);
-        nsarray_addObject(arr, nullptr, s);
-        finn_objc_release(s);
+    for (const auto& [name, directory] : names) {
+        auto* entry = urls ? file_url((path / name).string(), directory) : make_nsstring(name);
+        nsarray_addObject(arr, nullptr, entry);
+        finn_objc_release(entry);
     }
     return finn_objc_autorelease(arr);
+}
+
+ObjcId nsfilemanager_contentsOfDirectory(ObjcId, ObjcSel, ObjcId path_obj, ObjcId* err_out) {
+    return directory_contents(nsstring_to_utf8(path_obj), false, false, err_out);
+}
+
+ObjcId nsfilemanager_directory_urls(ObjcId, ObjcSel, ObjcId url, ObjcId,
+                                     std::uintptr_t options, ObjcId* err_out) {
+    if (!finn_objc_isKindOfClass(url, g_cls_nsurl) || !nsurl_isFileURL(url, nullptr)) {
+        set_out_error(err_out, "NSCocoaErrorDomain", 262, "Directory requires a file URL");
+        return nullptr;
+    }
+    if (options & ~std::uintptr_t{15}) {
+        set_out_error(err_out, "NSCocoaErrorDomain", 3328, "Unsupported directory enumeration option");
+        return nullptr;
+    }
+    const auto* u = reinterpret_cast<const NSURLObj*>(url);
+    return directory_contents(*u->path, true, options & 4, err_out);
 }
 
 signed char nsfilemanager_createDirectory(ObjcId, ObjcSel, ObjcId path_obj,
@@ -5487,6 +5525,41 @@ ObjcId nsdata_from_bytes(const void* ptr, std::size_t len, bool mut) {
     return reinterpret_cast<ObjcId>(d);
 }
 
+std::string url_from_file_path(std::string_view path) {
+    if (path.empty() || path[0] != '/') return {};
+    std::string out = "file://";
+    for (char c : path) {
+        if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '/' || c == '-' || c == '_' ||
+            c == '.' || c == '~')
+            out.push_back(c);
+        else {
+            static const char* hex = "0123456789ABCDEF";
+            out.push_back('%');
+            out.push_back(hex[(static_cast<unsigned char>(c) >> 4) & 0xf]);
+            out.push_back(hex[static_cast<unsigned char>(c) & 0xf]);
+        }
+    }
+    return out;
+}
+
+std::string decoded_file_path(std::string_view path) {
+    std::string out;
+    for (std::size_t i = 0; i < path.size(); ++i) {
+        if (path[i] == '%' && i + 2 < path.size()) {
+            const auto* start = path.data() + i + 1;
+            unsigned value = 0;
+            const auto parsed = std::from_chars(start, start + 2, value, 16);
+            if (parsed.ec == std::errc{} && parsed.ptr == start + 2 && value && value != '/') {
+                out.push_back(static_cast<char>(value));
+                i += 2;
+                continue;
+            }
+        }
+        out.push_back(path[i]);
+    }
+    return out;
+}
+
 ObjcId nsurl_from_path(std::string_view path) {
     return make_nsurl_parsed(path, true);
 }
@@ -6147,6 +6220,8 @@ void init_foundation(const std::string& bundle_path) {
     g_cls_nsurl = finn_objc_allocateClassPair(g_cls_nsobject, "NSURL", sizeof(NSURLObj));
     g_cls_nsurl->cpp_destructor = &nsurl_dtor;
     finn_class_addClassMethod(g_cls_nsurl, finn_sel_registerName("fileURLWithPath:"), to_imp(&nsurl_fileURLWithPath));
+    finn_class_addClassMethod(g_cls_nsurl, finn_sel_registerName("fileURLWithPath:isDirectory:"),
+                              to_imp(&nsurl_file_directory));
     finn_class_addClassMethod(g_cls_nsurl, finn_sel_registerName("URLWithString:"), to_imp(&nsurl_URLWithString));
     finn_class_addMethod(g_cls_nsurl, finn_sel_registerName("path"), to_imp(&nsurl_path));
     finn_class_addMethod(g_cls_nsurl, finn_sel_registerName("absoluteString"), to_imp(&nsurl_absoluteString));
@@ -6195,6 +6270,9 @@ void init_foundation(const std::string& bundle_path) {
     finn_class_addMethod(g_cls_nsfilemanager, finn_sel_registerName("fileExistsAtPath:isDirectory:"), to_imp(&nsfilemanager_fileExistsIsDir));
     finn_class_addMethod(g_cls_nsfilemanager, finn_sel_registerName("currentDirectoryPath"), to_imp(&nsfilemanager_currentDir));
     finn_class_addMethod(g_cls_nsfilemanager, finn_sel_registerName("changeCurrentDirectoryPath:"), to_imp(&nsfilemanager_changeCurrentDir));
+    finn_class_addMethod(g_cls_nsfilemanager,
+        finn_sel_registerName("contentsOfDirectoryAtURL:includingPropertiesForKeys:options:error:"),
+        to_imp(&nsfilemanager_directory_urls));
     finn_class_addMethod(g_cls_nsfilemanager, finn_sel_registerName("contentsOfDirectoryAtPath:error:"), to_imp(&nsfilemanager_contentsOfDirectory));
     finn_class_addMethod(g_cls_nsfilemanager, finn_sel_registerName("createDirectoryAtPath:withIntermediateDirectories:attributes:error:"), to_imp(&nsfilemanager_createDirectory));
     finn_class_addMethod(g_cls_nsfilemanager, finn_sel_registerName("removeItemAtPath:error:"), to_imp(&nsfilemanager_removeItem));

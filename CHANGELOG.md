@@ -26,6 +26,8 @@ and the changes to it are worth reading.
   open beside their controls at fractional display settings.
 - The menu bar gives wider date icons room for the month and weekday
   while preserving the height of nearby icons.
+- Mac apps can list folders using file URLs. Filenames containing spaces,
+  non-ASCII letters or URL delimiters survive a round trip.
 - Cocoa apps can distinguish the main thread from a worker. Dismissing
   Itsycal's unavailable update alert now returns to the calendar.
 - Cocoa apps can draw separators and rounded boxes with their own border

@@ -1709,6 +1709,39 @@ bool test_objc_foundation_cg_swift_and_appkit() {
     auto fmgr = objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(finn_objc_getClass("NSFileManager")), "defaultManager");
     CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(fmgr, "displayNameAtPath:",
           objc_send_name<ObjcId>(bundle, "bundlePath"))) == "Test.framework");
+    {
+        const auto dir = tmp.path("Samples #1");
+        fs::create_directory(dir);
+        const auto file = dir / "İstanbul ? 50%.aiff";
+        std::ofstream(file) << "test";
+        std::ofstream(dir / ".hidden") << "test";
+        const auto directory = [&](const fs::path& path) {
+            return objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(url_cls), "fileURLWithPath:isDirectory:",
+                                           nsstring_from_utf8(path.string()), static_cast<signed char>(1));
+        };
+        const auto list = [&](ObjcId url, std::uintptr_t options, ObjcId* error) {
+            return objc_send_name<ObjcId>(fmgr,
+                "contentsOfDirectoryAtURL:includingPropertiesForKeys:options:error:",
+                url, nullptr, options, error);
+        };
+        auto* dir_url = directory(dir);
+        auto* entries = list(dir_url, 0, nullptr);
+        CHECK(entries && objc_send_name<std::size_t>(entries, "count") == 2);
+        entries = list(dir_url, 4, nullptr);
+        CHECK(entries && objc_send_name<std::size_t>(entries, "count") == 1);
+        auto* item = objc_send_name<ObjcId>(entries, "firstObject");
+        auto* link = objc_send_name<ObjcId>(item, "absoluteString");
+        CHECK(nsstring_to_utf8(link).ends_with("/Samples%20%231/%C4%B0stanbul%20%3F%2050%25.aiff"));
+        auto* parsed = objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(url_cls), "URLWithString:", link);
+        CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(parsed, "path")) == file.string());
+        ObjcId error = nullptr;
+        CHECK(!list(directory(dir / "absent"), 0, &error));
+        CHECK(error && objc_send_name<std::intptr_t>(error, "code") == 260);
+        CHECK(!list(directory(file), 0, &error) && error);
+        fs::remove(file);
+        entries = list(dir_url, 4, nullptr);
+        CHECK(entries && objc_send_name<std::size_t>(entries, "count") == 0);
+    }
     CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(pi, "processName")) == "test_darwin");
     ObjcId pargs = objc_send_name<ObjcId>(pi, "arguments");
     CHECK(objc_send_name<std::size_t>(pargs, "count") == 2);

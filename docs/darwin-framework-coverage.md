@@ -33,6 +33,10 @@ these framework surfaces are real:
   info, run loop, error objects, notification center and the common `CF*`
   C APIs.
 - **Foundation additions in this slice**:
+  - `NSFileManager` can list the immediate children of a file URL and
+    skip hidden names. Entries keep their full paths, including escaped
+    UTF-8 and reserved URL characters. Missing folders return an error.
+    Resource-key prefetch and relative-path result URLs are unsupported.
   - Constant strings embedded in Mach-O images support eight-bit and
     UTF-16 storage, including surrogate pairs. Invalid pairs produce U+FFFD.
   - `NSData` supports Base64 string and data conversion, 64- and 76-column

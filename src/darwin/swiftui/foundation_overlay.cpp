@@ -1245,29 +1245,12 @@ std::string url_file_path(const std::string& raw) {
     const URLParts p = url_parse(raw);
     if (!p.path.empty()) {
         // Foundation's path removes a trailing slash (except for "/").
-        std::string path = p.path;
+        std::string path = p.scheme == "file" ? decoded_file_path(p.path) : p.path;
         while (path.size() > 1 && path.back() == '/') path.pop_back();
         return path;
     }
     if (p.scheme.empty() && !raw.empty() && raw[0] == '/') return raw;
     return "/";
-}
-
-std::string url_from_file_path(const std::string& path) {
-    if (path.empty() || path[0] != '/') return {};
-    std::string out = "file://";
-    for (char c : path) {
-        if (std::isalnum(static_cast<unsigned char>(c)) || c == '/' || c == '-' || c == '_' ||
-            c == '.' || c == '~')
-            out.push_back(c);
-        else {
-            static const char* hex = "0123456789ABCDEF";
-            out.push_back('%');
-            out.push_back(hex[(static_cast<unsigned char>(c) >> 4) & 0xf]);
-            out.push_back(hex[static_cast<unsigned char>(c) & 0xf]);
-        }
-    }
-    return out;
 }
 
 std::string url_standardized_file(const std::string& text) {
