@@ -25,6 +25,8 @@ Column {
         dnsSearch.text = SettingsCtrl.networkDetailsSearchDomains
         mtuInput.text = SettingsCtrl.networkDetailsMtu > 0
                         ? String(SettingsCtrl.networkDetailsMtu) : ""
+        clonedMacInput.text = SettingsCtrl.networkDetailsClonedMac
+        hostnameInput.text = SettingsCtrl.hostnameName
     }
 
     onVisibleChanged: {
@@ -466,6 +468,32 @@ Column {
         }
 
         SettingsRow {
+            title: qsTranslate("FinnOS", "Cloned MAC")
+            subtitle: qsTranslate("FinnOS", "Takes effect when the connection comes up again.")
+            Row {
+                spacing: 8
+                SettingsTextField {
+                    id: clonedMacInput
+                    width: 150
+                    placeholder: qsTranslate("FinnOS", "Preserve")
+                }
+                FinnButton {
+                    text: SettingsCtrl.networkDetailsBusy
+                          ? qsTranslate("FinnOS", "Applying…")
+                          : qsTranslate("FinnOS", "Apply")
+                    Accessible.name: qsTranslate("FinnOS", "Apply cloned MAC")
+                    variant: "primary"
+                    implicitHeight: 26
+                    enabled: SettingsCtrl.networkDetailsAvailable
+                             && !SettingsCtrl.networkDetailsBusy
+                             && (!SettingsCtrl.sudoPasswordRequired || adminInput.text.length > 0)
+                    onClicked: SettingsCtrl.applyNetworkClonedMac(clonedMacInput.text,
+                                                                  adminInput.text)
+                }
+            }
+        }
+
+        SettingsRow {
             title: qsTranslate("FinnOS", "Link speed")
             Text {
                 width: Math.min(220, root.width * 0.45)
@@ -505,6 +533,106 @@ Column {
                 }
             }
         }
+    }
+
+    // Every interface, not only the active one. The Network page stays a short
+    // summary; this list is the place for the details.
+    SettingsSection {
+        title: qsTranslate("FinnOS", "Interfaces")
+
+        SettingsRow {
+            visible: SettingsCtrl.networkInterfaces.length === 0
+            title: qsTranslate("FinnOS", "No active network interfaces detected")
+            showDivider: false
+        }
+
+        Repeater {
+            model: SettingsCtrl.networkInterfaces
+            delegate: SettingsRow {
+                width: parent.width
+                iconName: modelData.type === "Ethernet" ? "ethernet" : (modelData.type === "Wi-Fi" ? "wifi" : "globe")
+                title: qsTranslate("FinnOS", modelData.type) + " (" + modelData.name + ")"
+                subtitle: (modelData.ipv4.length > 0 ? modelData.ipv4 : qsTranslate("FinnOS", "No IPv4"))
+                          + (modelData.ipv6.length > 0 ? "  ·  " + modelData.ipv6 : "")
+                          + (modelData.mac.length > 0 ? "  ·  " + modelData.mac : "")
+                showDivider: index < SettingsCtrl.networkInterfaces.length - 1
+
+                Row {
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 10
+
+                    // Per interface: removing it from NetworkManager stops
+                    // scan and connect for this card without touching the others.
+                    FinnToggle {
+                        visible: modelData.wifi === true
+                        checked: modelData.managed === true
+                        enabled: !SettingsCtrl.networkDetailsBusy
+                                 && (!SettingsCtrl.sudoPasswordRequired
+                                     || adminInput.text.length > 0)
+                        onToggled: (v) => SettingsCtrl.setWifiDeviceManaged(
+                                        modelData.name, v, adminInput.text)
+                        Accessible.role: Accessible.CheckBox
+                        Accessible.name: qsTranslate("FinnOS", "Wi-Fi for this interface")
+                        Accessible.checked: checked
+                    }
+
+                    FinnBadge {
+                        text: modelData.connected
+                              ? qsTranslate("FinnOS", "Connected")
+                              : (modelData.state.length > 0
+                                 ? qsTranslate("FinnOS", modelData.state)
+                                 : (modelData.up ? qsTranslate("FinnOS", "Link up")
+                                                 : qsTranslate("FinnOS", "Disconnected")))
+                        tone: modelData.connected ? "success" : "neutral"
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                }
+            }
+        }
+    }
+
+    SettingsSection {
+        title: qsTranslate("FinnOS", "System")
+
+        SettingsRow {
+            title: qsTranslate("FinnOS", "Hostname")
+            subtitle: qsTranslate("FinnOS", "The name this device uses on the network.")
+            showDivider: false
+
+            Row {
+                spacing: 8
+                SettingsTextField {
+                    id: hostnameInput
+                    width: 160
+                    placeholder: "finnos"
+                }
+                FinnButton {
+                    text: SettingsCtrl.hostnameBusy
+                          ? qsTranslate("FinnOS", "Applying…")
+                          : qsTranslate("FinnOS", "Apply")
+                    Accessible.name: qsTranslate("FinnOS", "Apply hostname")
+                    variant: "primary"
+                    implicitHeight: 26
+                    enabled: hostnameInput.text.length > 0
+                             && !SettingsCtrl.hostnameBusy
+                             && (!SettingsCtrl.sudoPasswordRequired
+                                 || adminInput.text.length > 0)
+                    onClicked: SettingsCtrl.setHostname(hostnameInput.text, adminInput.text)
+                }
+            }
+        }
+    }
+
+    Text {
+        width: parent.width
+        visible: SettingsCtrl.hostnameMessage.length > 0
+        text: SettingsCtrl.hostnameMessage
+        wrapMode: Text.Wrap
+        color: FinnTheme.dim
+        font.family: FinnTheme.fontFamily
+        font.pixelSize: 12
+        lineHeight: 16
+        lineHeightMode: Text.FixedHeight
     }
 
 }

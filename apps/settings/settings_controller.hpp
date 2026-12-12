@@ -65,6 +65,32 @@ class SettingsController : public QObject {
     Q_PROPERTY(bool wifiConnected READ wifiConnected NOTIFY hardwareChanged)
     Q_PROPERTY(QString wifiSsid READ wifiSsid NOTIFY hardwareChanged)
     Q_PROPERTY(QVariantList wifiNetworks READ wifiNetworks NOTIFY hardwareChanged)
+    Q_PROPERTY(QVariantList wifiSavedNetworks READ wifiSavedNetworks NOTIFY hardwareChanged)
+    Q_PROPERTY(bool wifiSavedBusy READ wifiSavedBusy NOTIFY hardwareChanged)
+    Q_PROPERTY(QString wifiSavedMessage READ wifiSavedMessage NOTIFY hardwareChanged)
+    Q_PROPERTY(int wifiSavedPriority READ wifiSavedPriority NOTIFY hardwareChanged)
+    Q_PROPERTY(QString wifiSavedMetered READ wifiSavedMetered NOTIFY hardwareChanged)
+    Q_PROPERTY(QString wifiSavedMacMode READ wifiSavedMacMode NOTIFY hardwareChanged)
+    Q_PROPERTY(bool wifiSavedProfileLoaded READ wifiSavedProfileLoaded NOTIFY hardwareChanged)
+    Q_PROPERTY(bool wifiJoinBusy READ wifiJoinBusy NOTIFY hardwareChanged)
+    Q_PROPERTY(QString wifiJoinMessage READ wifiJoinMessage NOTIFY hardwareChanged)
+
+    // VPN, proxy, hostname, cloned MAC and the captive-portal state.
+    Q_PROPERTY(QVariantList vpnProfiles READ vpnProfiles NOTIFY hardwareChanged)
+    Q_PROPERTY(bool vpnBusy READ vpnBusy NOTIFY hardwareChanged)
+    Q_PROPERTY(QString vpnMessage READ vpnMessage NOTIFY hardwareChanged)
+    Q_PROPERTY(QString vpnSummary READ vpnSummary NOTIFY hardwareChanged)
+    Q_PROPERTY(QString proxyMode READ proxyMode NOTIFY hardwareChanged)
+    Q_PROPERTY(QString proxyHttp READ proxyHttp NOTIFY hardwareChanged)
+    Q_PROPERTY(QString proxyHttps READ proxyHttps NOTIFY hardwareChanged)
+    Q_PROPERTY(QString proxyNoProxy READ proxyNoProxy NOTIFY hardwareChanged)
+    Q_PROPERTY(bool proxyBusy READ proxyBusy NOTIFY hardwareChanged)
+    Q_PROPERTY(QString proxyMessage READ proxyMessage NOTIFY hardwareChanged)
+    Q_PROPERTY(QString hostnameName READ hostnameName NOTIFY hardwareChanged)
+    Q_PROPERTY(bool hostnameBusy READ hostnameBusy NOTIFY hardwareChanged)
+    Q_PROPERTY(QString hostnameMessage READ hostnameMessage NOTIFY hardwareChanged)
+    Q_PROPERTY(QString networkDetailsClonedMac READ networkDetailsClonedMac NOTIFY networkDetailsChanged)
+    Q_PROPERTY(bool captivePortal READ captivePortal NOTIFY hardwareChanged)
 
     // Apple iMac Broadcom Wi-Fi (b43 / brcmsmac), a Network subpage.
     Q_PROPERTY(bool appleWifiPresent READ appleWifiPresent NOTIFY hardwareChanged)
@@ -78,6 +104,12 @@ class SettingsController : public QObject {
     Q_PROPERTY(QString appleWifiStatus READ appleWifiStatus NOTIFY hardwareChanged)
     Q_PROPERTY(QString appleWifiInstallMessage READ appleWifiInstallMessage NOTIFY hardwareChanged)
     Q_PROPERTY(bool appleWifiNeedsSetup READ appleWifiNeedsSetup NOTIFY hardwareChanged)
+    Q_PROPERTY(QString appleWifiInstallProgress READ appleWifiInstallProgress NOTIFY appleWifiProgressChanged)
+    Q_PROPERTY(QString appleWifiInstallElapsed READ appleWifiInstallElapsed NOTIFY appleWifiProgressChanged)
+    Q_PROPERTY(QVariantList appleWifiChecks READ appleWifiChecks NOTIFY hardwareChanged)
+    Q_PROPERTY(bool appleWifiHelperMissing READ appleWifiHelperMissing NOTIFY hardwareChanged)
+    Q_PROPERTY(bool appleWifiCanRemove READ appleWifiCanRemove NOTIFY hardwareChanged)
+    Q_PROPERTY(bool appleWifiRemoving READ appleWifiRemoving NOTIFY hardwareChanged)
 
     Q_PROPERTY(bool bluetoothAvailable READ bluetoothAvailable NOTIFY hardwareChanged)
     Q_PROPERTY(bool bluetoothEnabled READ bluetoothEnabled NOTIFY hardwareChanged)
@@ -239,6 +271,30 @@ public:
     bool wifiConnected() const { return wifiEnabled() && !services_.network().active_wifi_ssid.isEmpty(); }
     QString wifiSsid() const;
     QVariantList wifiNetworks() const;
+    QVariantList wifiSavedNetworks() const { return wifi_saved_networks_; }
+    bool wifiSavedBusy() const { return wifi_saved_busy_; }
+    QString wifiSavedMessage() const { return wifi_saved_message_; }
+    int wifiSavedPriority() const { return wifi_saved_priority_; }
+    QString wifiSavedMetered() const { return wifi_saved_metered_; }
+    QString wifiSavedMacMode() const { return wifi_saved_mac_mode_; }
+    bool wifiSavedProfileLoaded() const { return wifi_saved_profile_loaded_; }
+    bool wifiJoinBusy() const { return wifi_join_busy_; }
+    QString wifiJoinMessage() const { return wifi_join_message_; }
+    QVariantList vpnProfiles() const { return vpn_profiles_; }
+    bool vpnBusy() const { return vpn_busy_; }
+    QString vpnMessage() const { return vpn_message_; }
+    QString vpnSummary() const { return vpn_summary_; }
+    QString proxyMode() const { return proxy_mode_; }
+    QString proxyHttp() const { return proxy_http_; }
+    QString proxyHttps() const { return proxy_https_; }
+    QString proxyNoProxy() const { return proxy_no_proxy_; }
+    bool proxyBusy() const { return proxy_busy_; }
+    QString proxyMessage() const { return proxy_message_; }
+    QString hostnameName() const { return hostname_name_; }
+    bool hostnameBusy() const { return hostname_busy_; }
+    QString hostnameMessage() const { return hostname_message_; }
+    QString networkDetailsClonedMac() const { return network_details_cloned_mac_; }
+    bool captivePortal() const { return captive_portal_; }
 
     bool appleWifiPresent() const { return apple_wifi_present_; }
     QString appleWifiChip() const { return apple_wifi_chip_; }
@@ -251,6 +307,12 @@ public:
     QString appleWifiStatus() const { return apple_wifi_status_; }
     QString appleWifiInstallMessage() const { return apple_wifi_install_message_; }
     bool appleWifiNeedsSetup() const { return apple_wifi_needs_setup_; }
+    QString appleWifiInstallProgress() const { return apple_wifi_install_progress_; }
+    QString appleWifiInstallElapsed() const { return apple_wifi_install_elapsed_; }
+    QVariantList appleWifiChecks() const { return apple_wifi_checks_; }
+    bool appleWifiHelperMissing() const { return apple_wifi_helper_missing_; }
+    bool appleWifiCanRemove() const { return apple_wifi_can_remove_; }
+    bool appleWifiRemoving() const { return apple_wifi_removing_; }
 
     bool bluetoothAvailable() const { return services_.bluetooth().available; }
     bool bluetoothEnabled() const { return services_.bluetooth().powered; }
@@ -374,6 +436,43 @@ public:
     Q_INVOKABLE void connectWifi(const QString& ssid, const QString& password = QString());
     Q_INVOKABLE void installAppleWifiFirmware(const QString& adminPassword = QString());
     Q_INVOKABLE void installAppleWifiWl(const QString& adminPassword = QString());
+    Q_INVOKABLE void removeAppleWifiWl(const QString& adminPassword = QString());
+    Q_INVOKABLE void refreshAppleWifi();
+    Q_INVOKABLE void rebootForAppleWifi();
+    Q_INVOKABLE void copyAppleWifiReport();
+    Q_INVOKABLE void forgetWifi(const QString& name, const QString& adminPassword = QString());
+    Q_INVOKABLE void setWifiAutoconnect(const QString& name, bool enabled,
+                                        const QString& adminPassword = QString());
+    Q_INVOKABLE void loadWifiSavedProfile(const QString& name);
+    Q_INVOKABLE void setWifiSavedPriority(const QString& name, int priority,
+                                          const QString& adminPassword = QString());
+    Q_INVOKABLE void setWifiSavedMetered(const QString& name, const QString& metered,
+                                         const QString& adminPassword = QString());
+    Q_INVOKABLE void setWifiSavedMacMode(const QString& name, const QString& mode,
+                                         const QString& adminPassword = QString());
+    Q_INVOKABLE void joinWifi(const QString& ssid, const QString& password,
+                              const QString& security, const QString& username,
+                              const QString& caCertPath, bool hidden,
+                              const QString& adminPassword = QString(),
+                              const QString& eapMethod = QStringLiteral("peap"),
+                              const QString& clientCert = QString(),
+                              const QString& clientKey = QString());
+    Q_INVOKABLE void clearWifiJoinMessage();
+    Q_INVOKABLE void refreshVpn();
+    Q_INVOKABLE void vpnConnect(const QString& name, const QString& adminPassword = QString());
+    Q_INVOKABLE void vpnDisconnect(const QString& name, const QString& adminPassword = QString());
+    Q_INVOKABLE void vpnImport(const QString& path, const QString& adminPassword = QString());
+    Q_INVOKABLE void clearVpnMessage();
+    Q_INVOKABLE void setProxy(const QString& mode, const QString& http,
+                              const QString& https, const QString& noProxy);
+    Q_INVOKABLE void clearProxyMessage();
+    Q_INVOKABLE void setHostname(const QString& name, const QString& adminPassword = QString());
+    Q_INVOKABLE void clearHostnameMessage();
+    Q_INVOKABLE void applyNetworkClonedMac(const QString& value,
+                                           const QString& adminPassword = QString());
+    Q_INVOKABLE void setWifiDeviceManaged(const QString& device, bool managed,
+                                          const QString& adminPassword = QString());
+    Q_INVOKABLE void openCaptivePortal();
     Q_INVOKABLE void refreshNetworkDetails();
     Q_INVOKABLE void clearNetworkDetailsMessage();
     Q_INVOKABLE void applyNetworkDns(const QString& mode, const QString& servers,
@@ -451,6 +550,9 @@ signals:
     void localeDetailsChanged();
     void hardwareChanged();
     void appleWifiInstallFinished(bool ok, const QString& message);
+    // Separate from hardwareChanged: the build clock ticks every second and
+    // must not wake every binding on the page.
+    void appleWifiProgressChanged();
     void networkDetailsProbed();
     void networkDetailsChanged();
     void displayChanged();
@@ -474,6 +576,21 @@ private:
     void startAppleWifiInstall(const QString& subcommand, bool wl, const QString& unavailable,
                                const QString& starting, const QString& start_error,
                                const QString& adminPassword);
+    void runAppleWifiHelper(const QString& subcommand, bool with_license, bool removing,
+                            const QString& starting, const QString& start_error,
+                            const QString& adminPassword);
+    void appendAppleWifiOutput(const QByteArray& chunk);
+    void probeAppleWifiChecks();
+    void probeWifiSaved();
+    void runWifiSavedCommand(const QStringList& nmcli_args, const QString& adminPassword,
+                             const QString& progress);
+    void probeVpn();
+    void runVpnCommand(const QString& action, const QStringList& args, const QString& name,
+                       const QString& adminPassword);
+    void readProxyFile();
+    void runProxyTool(const QStringList& args, const QString& done_message);
+    void probeWifiDevices();
+    void probeConnectivity();
     void probeNetworkDetails();
     void runNetworkDetailsCommand(const QList<QStringList>& commands,
                                   const QString& adminPassword);
@@ -514,6 +631,71 @@ private:
     QString apple_wifi_status_;
     QString apple_wifi_install_message_;
     bool apple_wifi_needs_setup_ = false;
+    QString apple_wifi_subcommand_;
+    bool apple_wifi_can_remove_ = false;
+    bool apple_wifi_removing_ = false;
+    bool apple_wifi_helper_missing_ = false;
+    QVariantList apple_wifi_checks_;
+    QString apple_wifi_install_progress_;
+    QString apple_wifi_install_elapsed_;
+    QStringList apple_wifi_progress_lines_;
+    QString apple_wifi_progress_buffer_;
+    QString apple_wifi_output_;
+    int apple_wifi_install_seconds_ = 0;
+    QTimer apple_wifi_timer_;
+    QTimer wifi_saved_probe_timer_;
+    QTimer wifi_join_timer_;
+    QTimer vpn_timer_;
+    QTimer hostname_timer_;
+    QProcess wifi_saved_process_;
+    bool wifi_saved_busy_ = false;
+    QString wifi_saved_message_;
+    QVariantList wifi_saved_networks_;
+    // The saved-profile list is read in the background: a slow NetworkManager
+    // must not freeze the page on every state change.
+    QProcess wifi_saved_probe_;
+    bool wifi_saved_probe_running_ = false;
+    bool wifi_saved_probe_pending_ = false;
+    // The saved-profile page reads the editable properties of one profile.
+    QString wifi_saved_profile_name_;
+    int wifi_saved_priority_ = 0;  // -1 low, 0 normal, 1 high
+    QString wifi_saved_metered_ = QStringLiteral("unknown");
+    QString wifi_saved_mac_mode_ = QStringLiteral("preserve");
+    bool wifi_saved_profile_loaded_ = false;
+    QProcess wifi_join_process_;
+    bool wifi_join_busy_ = false;
+    bool wifi_join_timed_out_ = false;
+    QString wifi_join_message_;
+    QString wifi_join_ssid_;
+    // VPN
+    QVariantList vpn_profiles_;
+    QString vpn_summary_;
+    bool vpn_probe_running_ = false;
+    QProcess vpn_process_;
+    bool vpn_busy_ = false;
+    QString vpn_message_;
+    QString vpn_action_;
+    // Proxy
+    QString proxy_mode_ = QStringLiteral("none");
+    QString proxy_http_;
+    QString proxy_https_;
+    QString proxy_no_proxy_;
+    QProcess proxy_process_;
+    bool proxy_busy_ = false;
+    QString proxy_message_;
+    // Hostname
+    QString hostname_name_;
+    QProcess hostname_process_;
+    bool hostname_busy_ = false;
+    QString hostname_message_;
+    // Wi-Fi devices by NetworkManager and the captive portal state.
+    QVariantList wifi_devices_;
+    bool wifi_devices_running_ = false;
+    bool captive_portal_ = false;
+    QProcess connectivity_process_;
+    bool connectivity_running_ = false;
+    qint64 connectivity_checked_ms_ = 0;
+    QString network_details_cloned_mac_;
     QString device_name_;
     QString os_name_;
     QString os_version_;
