@@ -16,6 +16,14 @@ namespace finn::darwin {
 
 struct SwiftHeapObject;
 
+struct SwiftBoxPair {
+    SwiftHeapObject* object;
+    void* buffer;
+};
+static_assert(sizeof(SwiftBoxPair) == 16);
+
+void* swift_copy_box_buffer(void* dest, const void* source, const void* type);
+
 // A stored String owns its bridge object across copies of the value.
 std::uintptr_t swift_bridge_retain(std::uintptr_t bits);
 void swift_bridge_release(std::uintptr_t bits);

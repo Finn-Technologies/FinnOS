@@ -29,6 +29,7 @@ and the changes to it are worth reading.
 - Swift apps can cast `Any` to the matching `Int`, `UInt`, `Bool`,
   `Float`, `Double` or `String`. Long UTF-8 literals keep their text,
   and printed numbers keep the precision needed to read them back.
+  Swift boxes for those values preserve copy-on-write behavior.
 - Core Graphics and Foundation split a rectangle from the requested
   edge, including the right and upper edges, and limit oversized slices.
 - macOS apps can read the US keyboard layout and translate Shift,

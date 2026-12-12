@@ -42,14 +42,7 @@ void reference(const void* src, bool retain) {
         SwiftAny value;
         std::memcpy(&value, src, N);
         const auto* witnesses = swift_value_witnesses(value.type);
-        if (witnesses && witnesses->size <= sizeof(value.buffer)) {
-            if (retain) {
-                std::uintptr_t copy[3];
-                witnesses->initialize_copy(copy, value.buffer, value.type);
-            } else {
-                witnesses->destroy(value.buffer, value.type);
-            }
-        }
+        if (witnesses && witnesses->size == 16) reference<16>(value.buffer, retain);
     } else if constexpr (N == 16) {
         std::uintptr_t bits;
         std::memcpy(&bits, static_cast<const char*>(src) + 8, sizeof(bits));
@@ -113,7 +106,8 @@ void store_tag(void* dst, unsigned tag, unsigned empty_cases, const void*) {
 
 template<std::size_t N>
 constexpr SwiftValueWitnesses witnesses = {
-    &transfer<N, true, false>, &destroy<N>,
+    N > sizeof(SwiftAny::buffer) ? &swift_copy_box_buffer : &transfer<N, true, false>,
+    &destroy<N>,
     &transfer<N, true, false>, &transfer<N, true, true>,
     &transfer<N, false, false>, &transfer<N, false, true>,
     &get_tag<N>, &store_tag<N>, N, N,

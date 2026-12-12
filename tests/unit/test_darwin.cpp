@@ -4219,19 +4219,71 @@ bool test_swift_runtime_batch() {
     register_swift_runtime_symbols(&table);
     auto sym = [&](const char* n) { return table.at(n); };
 
-    // allocBox: one pointer payload at +16, released via swift_release.
-    using AllocBoxFn = SwiftHeapObject* (*)(void*);
+    using AllocBoxFn = SwiftBoxPair (*)(const void*);
+    using ProjectFn = void* (*)(SwiftHeapObject*);
+    using MakeUniqueFn = SwiftBoxPair (*)(SwiftHeapObject**, const void*, std::size_t);
     using AllocObjFn = SwiftHeapObject* (*)(void*, std::size_t, std::size_t);
+    using RetainFn = SwiftHeapObject* (*)(SwiftHeapObject*);
     using ReleaseFn = void (*)(SwiftHeapObject*);
     auto* alloc_box = from_void_ptr<AllocBoxFn>(sym("_swift_allocBox"));
+    auto* project = from_void_ptr<ProjectFn>(sym("_swift_projectBox"));
+    auto* make_unique = from_void_ptr<MakeUniqueFn>(sym("_swift_makeBoxUnique"));
+    auto* dealloc_box = from_void_ptr<ReleaseFn>(sym("_swift_deallocBox"));
     auto* alloc_obj = from_void_ptr<AllocObjFn>(sym("_swift_allocObject"));
+    auto* retain = from_void_ptr<RetainFn>(sym("_swift_retain"));
     auto* release = from_void_ptr<ReleaseFn>(sym("_swift_release"));
     const std::size_t live0 = swift_live_object_count();
-    auto* box = alloc_box(reinterpret_cast<void*>(std::uintptr_t{0x1234}));
-    CHECK(box != nullptr);
-    CHECK(reinterpret_cast<void**>(box)[2] ==
-          reinterpret_cast<void*>(std::uintptr_t{0x1234}));
-    release(box);
+    swiftui::register_abi_metadata(&table);
+    const auto* int_type = sym("_$sSiN");
+    const auto box = alloc_box(int_type);
+    CHECK(box.object && box.buffer == reinterpret_cast<char*>(box.object) + 16);
+    CHECK(project(box.object) == box.buffer);
+    *static_cast<long*>(box.buffer) = 42;
+    auto* work = box.object;
+    const auto one = make_unique(&work, int_type, 7);
+    CHECK(one.object == work && one.buffer == box.buffer);
+    retain(work);
+    const auto two = make_unique(&work, int_type, 7);
+    CHECK(two.object && two.object == work && work != box.object && two.buffer != box.buffer);
+    CHECK(*static_cast<long*>(two.buffer) == 42);
+    *static_cast<long*>(two.buffer) = -41;
+    CHECK(*static_cast<long*>(box.buffer) == 42);
+    release(work);
+    release(box.object);
+    dealloc_box(alloc_box(int_type).object);
+
+    // A String copy owns another reference. Its destructor can re-enter
+    // the runtime to release its storage on the last box release.
+    const auto* string_type = sym("_$sSSN");
+    auto* storage = alloc_obj(nullptr, 64, 7);
+    const auto str = alloc_box(string_type);
+    CHECK(storage && str.buffer);
+    auto* words = static_cast<std::uintptr_t*>(str.buffer);
+    words[0] = 0xd000000000000010ull;
+    words[1] = reinterpret_cast<std::uintptr_t>(storage);
+    work = retain(str.object);
+    auto clone = make_unique(&work, string_type, 7);
+    CHECK(clone.object && clone.object != str.object);
+    release(str.object);
+    CHECK(swift_live_object_count() == live0 + 2);
+    release(clone.object);
+    CHECK(swift_live_object_count() == live0);
+    CHECK(project(nullptr) == nullptr);
+
+    // An Any buffer occupies three words, while the full value needs four.
+    // The buffer copy witness retains a box and only writes its pointer.
+    const auto* any_type = static_cast<const std::uintptr_t*>(sym("_$sypN")) + 1;
+    const auto large = alloc_box(any_type);
+    CHECK(large.buffer);
+    *static_cast<SwiftAny*>(large.buffer) = {{42, 0, 0}, int_type};
+    SwiftHeapObject* boxed = nullptr;
+    auto* any_witnesses = swift_value_witnesses(any_type);
+    CHECK(any_witnesses && any_witnesses->size == 32);
+    CHECK(any_witnesses->initialize_buffer(&boxed, &large.object, any_type) == large.buffer);
+    CHECK(boxed == large.object);
+    release(large.object);
+    CHECK(static_cast<SwiftAny*>(project(boxed))->buffer[0] == 42);
+    release(boxed);
     CHECK(swift_live_object_count() == live0);
 
     // dynamicCast walks the descriptor parent chain (fake metadata pair

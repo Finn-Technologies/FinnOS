@@ -141,7 +141,11 @@ these framework surfaces are real:
   separate entry points. General protocol casts, bridging between numeric
   types and arbitrary user-defined payloads remain unsupported. Swift
   printing, Foundation and string hashing share a decoder for short
-  inline text and long UTF-8 literals.
+  inline text and long UTF-8 literals. For these six types and `Any`,
+  `swift_allocBox` returns the object and projected storage. Shared boxes
+  copy their payload through its witness before modification. Releasing
+  the last reference destroys the payload, while `swift_deallocBox`
+  frees uninitialized storage.
 - **Carbon/HIToolbox and late AppKit slice** (`src/darwin/carbon_compat.cpp`):
   real global-hotkey registration and dispatch, `UCKeyTranslate` with a US
   QWERTY keycode table, `TIS` layout queries, `CGRectDivide`, CommonCrypto
