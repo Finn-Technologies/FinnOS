@@ -108,7 +108,7 @@ FinnApplicationWindow {
     }
 
     headerActions: [
-        FinnBadge { text: "M: " + win.fmtNum(win.memoryVal); tone: win.memoryVal !== 0 ? "accent" : "neutral" },
+        FinnBadge { height: 26; text: "M: " + win.fmtNum(win.memoryVal); tone: win.memoryVal !== 0 ? "accent" : "neutral" },
         FinnButton { text: "MC"; implicitHeight: 26; onClicked: win.memoryVal = 0 },
         FinnButton { text: "MR"; implicitHeight: 26; onClicked: { win.display = win.fmtNum(win.memoryVal); win.resetNext = true } },
         FinnButton { text: "M+"; implicitHeight: 26; onClicked: win.memoryVal += parseFloat(win.display) || 0 }
@@ -116,9 +116,11 @@ FinnApplicationWindow {
 
     // Standard & Scientific Keypad View
     Column {
+        id: keypad
         visible: win.activeNavId !== "history"
         anchors.fill: parent
-        spacing: 12
+        readonly property bool compact: height < (scientific.visible ? 454 : 370)
+        spacing: compact ? 6 : 12
         focus: true
 
         Keys.onPressed: (ev) => {
@@ -136,12 +138,13 @@ FinnApplicationWindow {
         // Readout Card
         FinnCard {
             width: parent.width
-            height: 108
+            id: readout
+            height: keypad.compact ? 70 : 108
             radius: FinnTheme.radiusLg
 
             Column {
                 anchors.fill: parent
-                anchors.margins: 16
+                anchors.margins: keypad.compact ? 8 : 16
                 spacing: 4
 
                 Text {
@@ -160,7 +163,7 @@ FinnApplicationWindow {
                     text: win.display
                     color: FinnTheme.ink
                     font.family: FinnTheme.fontMono
-                    font.pixelSize: 36
+                    font.pixelSize: keypad.compact ? 26 : 36
                     font.weight: Font.Medium
                     elide: Text.ElideLeft
                 }
@@ -169,18 +172,19 @@ FinnApplicationWindow {
 
         // Scientific Function Strip
         Grid {
+            id: scientific
             visible: win.activeNavId === "scientific"
             width: parent.width
             columns: 5
             columnSpacing: 8
-            rowSpacing: 8
+            rowSpacing: keypad.compact ? 4 : 8
             readonly property real bw: (width - 32) / 5
 
             Repeater {
                 model: ["sin", "cos", "tan", "ln", "log", "√", "x²", "1/x", "π", "e"]
                 delegate: FinnButton {
                     width: parent.bw
-                    implicitHeight: 36
+                    implicitHeight: keypad.compact ? 26 : 36
                     text: modelData
                     onClicked: win.applyUnary(modelData)
                 }
@@ -190,12 +194,13 @@ FinnApplicationWindow {
         // Core 4x5 Keypad
         Grid {
             width: parent.width
-            height: parent.height - 120 - (win.activeNavId === "scientific" ? 88 : 0)
+            height: parent.height - readout.height - keypad.spacing
+                    - (scientific.visible ? scientific.height + keypad.spacing : 0)
             columns: 4
             columnSpacing: 8
-            rowSpacing: 8
+            rowSpacing: keypad.compact ? 4 : 8
             readonly property real bw: (width - 24) / 4
-            readonly property real bh: Math.max(42, (height - 32) / 5)
+            readonly property real bh: Math.max(1, (height - 4 * rowSpacing) / 5)
 
             Repeater {
                 model: [
@@ -252,6 +257,9 @@ FinnApplicationWindow {
                     anchors.verticalCenter: parent.verticalCenter
                     anchors.left: parent.left
                     anchors.leftMargin: 12
+                    anchors.right: parent.right
+                    anchors.rightMargin: 12
+                    elide: Text.ElideLeft
                     text: modelData
                     color: FinnTheme.ink
                     font.family: FinnTheme.fontMono

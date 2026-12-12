@@ -120,12 +120,12 @@ Column {
 
             Row {
                 width: parent.width
-                spacing: 16
+                spacing: 0
 
                 Repeater {
                     model: root.recApps
                     delegate: Item {
-                        width: 52
+                        width: parent.width / 5
                         height: 56
 
                         FinnSquircle {
@@ -247,76 +247,84 @@ Column {
             }
         }
 
-        // Live Results view
-        Column {
+        // A broad query returns up to eight matches. Keep the panel inside
+        // its input mask and scroll the keyboard selection into view.
+        ListView {
+            id: results
             visible: root.queryText.trim().length > 0
             anchors.fill: parent
             anchors.margins: 12
             spacing: 4
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            model: root.liveResults
+            currentIndex: root.selectedIndex
+            highlightMoveDuration: FinnTheme.reducedMotion ? 0 : FinnTheme.motionHoverIn
+            onCurrentIndexChanged: {
+                if (currentIndex >= 0) positionViewAtIndex(currentIndex, ListView.Contain)
+            }
 
-            Repeater {
-                model: root.liveResults
-                delegate: Item {
-                    width: parent.width
-                    height: 38
+            delegate: Item {
+                width: ListView.view.width
+                height: 38
 
-                    FinnSquircle {
-                        anchors.fill: parent
-                        radius: FinnTheme.radiusMd
-                        color: index === root.selectedIndex ? FinnTheme.tileOn : (resMa.containsMouse ? FinnTheme.surfaceHover : "transparent")
-                        borderWidth: 0
+                FinnSquircle {
+                    anchors.fill: parent
+                    radius: FinnTheme.radiusMd
+                    color: index === root.selectedIndex ? FinnTheme.tileOn : (resMa.containsMouse ? FinnTheme.surfaceHover : "transparent")
+                    borderWidth: 0
+                }
+
+                Row {
+                    anchors.fill: parent
+                    anchors.leftMargin: 8
+                    anchors.rightMargin: 8
+                    spacing: 10
+
+                    FinnIcon {
+                        name: modelData.icon
+                        size: 24
+                        monochrome: modelData.kind !== "app"
+                        tint: FinnTheme.ink
+                        anchors.verticalCenter: parent.verticalCenter
                     }
 
-                    Row {
-                        anchors.fill: parent
-                        anchors.leftMargin: 8
-                        anchors.rightMargin: 8
-                        spacing: 10
-
-                        FinnIcon {
-                            name: modelData.icon
-                            size: 24
-                            monochrome: modelData.kind !== "app"
-                            tint: FinnTheme.ink
-                            anchors.verticalCenter: parent.verticalCenter
+                    Column {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width - 42
+                        Text {
+                            text: modelData.title
+                            color: FinnTheme.ink
+                            font.family: FinnTheme.fontFamily
+                            font.pixelSize: 13
+                            elide: Text.ElideRight
+                            width: parent.width
                         }
-
-                        Column {
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: parent.width - 42
-                            Text {
-                                text: modelData.title
-                                color: FinnTheme.ink
-                                font.family: FinnTheme.fontFamily
-                                font.pixelSize: 13
-                                elide: Text.ElideRight
-                                width: parent.width
-                            }
-                            Text {
-                                visible: modelData.subtitle && modelData.subtitle.length > 0
-                                text: modelData.subtitle || ""
-                                color: FinnTheme.dim
-                                font.family: FinnTheme.fontFamily
-                                font.pixelSize: 11
-                                elide: Text.ElideRight
-                                width: parent.width
-                            }
+                        Text {
+                            visible: modelData.subtitle && modelData.subtitle.length > 0
+                            text: modelData.subtitle || ""
+                            color: FinnTheme.dim
+                            font.family: FinnTheme.fontFamily
+                            font.pixelSize: 11
+                            elide: Text.ElideRight
+                            width: parent.width
                         }
                     }
+                }
 
-                    MouseArea {
-                        id: resMa
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: root.activateResult(modelData)
-                    }
+                MouseArea {
+                    id: resMa
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.activateResult(modelData)
                 }
             }
 
             FinnEmptyState {
                 visible: root.liveResults.length === 0
-                width: parent.width
+                anchors.centerIn: parent
+                width: results.width
                 height: 180
                 iconName: "search-01"
                 headline: qsTranslate("FinnOS", "No matches found")

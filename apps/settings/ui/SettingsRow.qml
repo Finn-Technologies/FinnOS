@@ -14,7 +14,8 @@ Item {
     default property alias trailingData: trailingRow.data
 
     implicitWidth: 300
-    implicitHeight: subtitle.length > 0 ? 52 : (dense ? 44 : 48)
+    readonly property int minimumRowHeight: subtitle.length > 0 ? 52 : (dense ? 44 : 48)
+    implicitHeight: Math.max(minimumRowHeight, labels.implicitHeight + 14, trailingRow.implicitHeight + 12)
     height: implicitHeight
     width: parent ? parent.width : implicitWidth
 
@@ -37,6 +38,7 @@ Item {
     }
 
     Column {
+        id: labels
         anchors.left: leadingIcon.visible ? leadingIcon.right : parent.left
         anchors.leftMargin: leadingIcon.visible ? 10 : 14
         anchors.right: trailingRow.left
@@ -53,6 +55,9 @@ Item {
             font.weight: Font.Normal
             lineHeight: 20
             lineHeightMode: Text.FixedHeight
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            maximumLineCount: 2
             elide: Text.ElideRight
         }
 
@@ -66,6 +71,9 @@ Item {
             font.weight: Font.Normal
             lineHeight: 16
             lineHeightMode: Text.FixedHeight
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            maximumLineCount: 2
             elide: Text.ElideRight
         }
     }

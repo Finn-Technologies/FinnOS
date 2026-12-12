@@ -134,6 +134,10 @@ Both `FinnSDK` apps and unpatched third-party Qt 6 apps run with:
 - `src/ui/finn/spring.hpp`: analytic damped-harmonic-oscillator spring solver (`SpringAnimator`, `kSnappy`/`kSmooth`/`kBouncy`/`kGentle`/`kOverscroll`, rubber-band overscroll) exposed to both C++ widgets and QML (`FinnSpringValue`), with live reduced-motion fallbacks.
 - `src/compat/finn_qt_theme.hpp`: applies the live FinnOS palette, typography, and `finn` widget style to `finn-darwin` and `finn-ohos` windows.
 
+FinnUI measures the page title and toolbar separately. When horizontal space runs out, the title stays beside the window controls and actions wrap below it. Toasts wrap up to three lines within the window. Settings rows grow for wrapped labels. Monitor fits the CPU chart and process list to the viewport and scrolls on short outputs. Calculator sizes its keypad from the available height. Notes reserves room for the Find and Replace controls above the editor.
+
+Spotlight keeps the selected search result visible in a scrolling list inside its glass panel. Search results share the panel’s input region.
+
 FinnUI sidebars reveal the selected row after layout. Settings expands the sidebar from 204 to 250 logical pixels as the window grows from 744 to 790 pixels. Button hover and page transitions use the hover timing token and respect Reduced Motion. The desktop lock screen uses a 240 × 38 logical pixel password field.
 
 Settings uses the window header for the active page title. Software Update fills the detail pane. It uses the About card’s 24 px mark and 16 px product and version text in a single monochrome row. The wordmark pulses while checking, installing or offering an update unless Reduced Motion is enabled. The information button reveals installed version, channel, last check and system details. The OTA client caches release notes alongside eligible updates. Use Markdown headings such as `## Files` or prefixed bullets such as `- Notes: Improved search` to show 32 px full-color app icons. System and unmatched sections use the Settings icon.

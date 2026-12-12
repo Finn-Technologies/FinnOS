@@ -5,6 +5,7 @@ and the changes to it are worth reading.
 
 ## Unreleased
 
+- FinnUI toolbars wrap in narrow windows. Spotlight scrolls long result lists, Settings wraps longer labels, and Notes, Calculator and Monitor fit more controls on small displays.
 - Desktop MCP resolves typed characters using the desktop’s keyboard layout and variant, including Shift and AltGr.
 
 - Desktop MCP clients can inspect windows, launch apps, capture the screen and send batched keyboard and pointer input locally or over SSH on an unlocked desktop.

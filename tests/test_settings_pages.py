@@ -96,8 +96,10 @@ class SharedComponentsTest(unittest.TestCase):
         source = read(ROW)
         self.assertIn("font.pixelSize: 14", source)
         self.assertIn("font.pixelSize: 12", source)
-        self.assertIn("implicitHeight: subtitle.length > 0 ? 52 : (dense ? 44 : 48)",
+        self.assertIn("minimumRowHeight: subtitle.length > 0 ? 52 : (dense ? 44 : 48)",
                       " ".join(source.split()))
+        self.assertIn("Math.max(minimumRowHeight, labels.implicitHeight", source)
+        self.assertEqual(source.count("wrapMode: Text.Wrap"), 2)
         self.assertIn("height: implicitHeight", source)
         self.assertIn("height: 1", source)
         self.assertIn("color: FinnTheme.hair", source)

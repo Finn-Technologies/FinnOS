@@ -162,25 +162,31 @@ FinnApplicationWindow {
 
         // Kate-style Find & Replace Strip
         FinnSquircle {
+            id: findBar
             visible: win.showFindBar
             width: parent.width
-            height: 40
+            height: findControls.implicitHeight + 12
             radius: FinnTheme.radiusMd
             color: FinnTheme.surfaceCanvas
             borderColor: FinnTheme.hairSoft
             borderWidth: 0.7
 
-            Row {
-                anchors.fill: parent
-                anchors.leftMargin: 12
-                anchors.rightMargin: 12
+            Flow {
+                id: findControls
+                x: 12
+                y: 6
+                width: parent.width - 24
                 spacing: 8
+                readonly property real fieldsWidth: width - 1 - 2 * spacing
+                readonly property real toolsWidth: matchBadge.width + replaceButton.width + 2 * spacing
+                readonly property real fieldWidth: Math.max(0, Math.floor(
+                    (fieldsWidth - (fieldsWidth >= toolsWidth + 240 ? toolsWidth : 0)) / 2))
 
                 TextInput {
                     id: findInput
-                    width: 160
+                    width: findControls.fieldWidth
+                    clip: true
                     height: 28
-                    anchors.verticalCenter: parent.verticalCenter
                     verticalAlignment: TextInput.AlignVCenter
                     color: FinnTheme.ink
                     selectionColor: FinnTheme.accent
@@ -209,13 +215,13 @@ FinnApplicationWindow {
                     }
                 }
 
-                Rectangle { width: 1; height: 16; color: FinnTheme.hairSoft; anchors.verticalCenter: parent.verticalCenter }
+                Rectangle { width: 1; height: 28; color: FinnTheme.hairSoft }
 
                 TextInput {
                     id: replaceInput
-                    width: 150
+                    width: findControls.fieldWidth
+                    clip: true
                     height: 28
-                    anchors.verticalCenter: parent.verticalCenter
                     verticalAlignment: TextInput.AlignVCenter
                     color: FinnTheme.ink
                     selectionColor: FinnTheme.accent
@@ -245,7 +251,8 @@ FinnApplicationWindow {
                 }
 
                 FinnBadge {
-                    anchors.verticalCenter: parent.verticalCenter
+                    id: matchBadge
+                    height: 28
                     text: {
                         var n = win.findQuery.length > 0 ? win.matchCount() : 0
                         return n === 1 ? "1 match" : (n + " matches")
@@ -255,8 +262,8 @@ FinnApplicationWindow {
 
                 FinnButton {
                     text: qsTranslate("FinnOS", "Replace All")
-                    implicitHeight: 24
-                    anchors.verticalCenter: parent.verticalCenter
+                    id: replaceButton
+                    implicitHeight: 28
                     enabled: win.matchCount() > 0
                     onClicked: win.replaceAllMatches()
                 }
@@ -266,7 +273,7 @@ FinnApplicationWindow {
         // Clean Editor / Markdown Canvas with subtle Line Numbers Gutter
         FinnCard {
             width: parent.width
-            height: parent.height - 30 - (win.showFindBar ? 46 : 0)
+            height: Math.max(0, parent.height - 30 - (findBar.visible ? findBar.height + parent.spacing : 0))
             radius: FinnTheme.radiusSm
 
             Flickable {
@@ -385,6 +392,9 @@ FinnApplicationWindow {
             Text {
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
+                anchors.right: deleteButton.left
+                anchors.rightMargin: 8
+                elide: Text.ElideRight
                 text: NotesCtrl.wordCount + " words · " + NotesCtrl.lineCount + " lines · " +
                       (win.codeMode ? "Monospace" : "Prose") + " · " +
                       (NotesCtrl.dirty ? "Unsaved" : "Saved")
@@ -396,6 +406,7 @@ FinnApplicationWindow {
             FinnButton {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
+                id: deleteButton
                 text: qsTranslate("FinnOS", "Delete")
                 variant: "ghost"
                 implicitHeight: 22

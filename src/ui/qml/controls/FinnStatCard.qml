@@ -23,9 +23,9 @@ FinnCard {
         anchors.fill: parent
         anchors.leftMargin: 12
         anchors.rightMargin: 12
-        anchors.topMargin: 12
-        anchors.bottomMargin: 12
-        spacing: root.tvMode ? 16 : 12
+        anchors.topMargin: root.height < 72 ? 8 : 12
+        anchors.bottomMargin: anchors.topMargin
+        spacing: root.tvMode ? 16 : (root.height < 72 ? 6 : 12)
 
         Row {
             width: parent.width

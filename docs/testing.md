@@ -15,6 +15,16 @@ UID. Verify pointer and keyboard delivery on physical DRM/KMS separately.
 
 ## Desktop regression checks
 
+At 540 × 420, check Notes with a long title and Find open. Save, Replace All
+and Delete should all stay reachable. In Calculator switch between Standard
+and Scientific and check the bottom row. In Monitor scroll the process list
+and check column alignment. At 940 × 590 the same pages should use the extra
+width. In Settings → Sound check that long labels wrap above their dividers.
+Search for a single letter in Spotlight with eight matches. Arrow down to the
+last match and back to the first. The highlight and all text should stay
+within the results panel. Test a German keyboard with the MCP `type` step
+using `Zürich Yz @ €` to exercise swapped letters, Shift and AltGr.
+
 On Linux with Qt, `test_files_controller` exercises two controllers sharing the clipboard, asynchronous paste, cut, conflicts and recursive destinations. On a signed-in desktop, copy between separate Files processes and check the footer during a large transfer. Attach a removable drive, check that it mounts under the signed-in user and disappears from Files after unmount. Physical hotplug and DRM input still need hardware verification.
 
 Check Recovery with `--page complete`, Setup with `--step 2` and Terminal in both themes. Click each arrow and verify Tab focus remains visible. For intermittent desktop exits, collect the event time, `journalctl -b -u finn-shell -u finn-comp -u finn-session` and `coredumpctl list`. The client disconnect test covers a broken broker socket only.

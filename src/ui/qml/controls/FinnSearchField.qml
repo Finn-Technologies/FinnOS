@@ -54,6 +54,7 @@ Item {
         spacing: 8
 
         FinnIcon {
+            id: searchIcon
             name: "search-01"
             size: Math.min(22, Math.round(root.height * 0.56))
             tint: FinnTheme.ink
@@ -61,7 +62,8 @@ Item {
         }
 
         Item {
-            width: Math.max(20, parent.width - (root.height * 0.56) - (clearBtn.visible ? 28 : 8))
+            width: Math.max(0, parent.width - searchIcon.width - parent.spacing
+                            - (clearBtn.visible ? clearBtn.width + parent.spacing : 0))
             height: parent.height
 
             Text {
@@ -87,7 +89,7 @@ Item {
                 font.family: FinnTheme.fontFamily
                 font.pixelSize: root.fontSize
                 selectByMouse: true
-                cursorVisible: input.text.length > 0
+                cursorVisible: activeFocus
                 clip: true
                 onAccepted: root.accepted()
                 onTextEdited: root.textEdited(text)

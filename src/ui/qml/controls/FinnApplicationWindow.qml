@@ -168,6 +168,8 @@ Window {
                 Text {
                     visible: !root.compactSidebar
                     text: root.appTitle
+                    width: parent.width
+                    elide: Text.ElideRight
                     color: FinnTheme.ink
                     font.family: FinnTheme.fontFamily
                     font.pixelSize: root.isTv ? 26 : 16
@@ -351,41 +353,64 @@ Window {
                 onCloseRequested: root.close()
             }
 
-            // Page header row (Figma 71:108: x=12, y=32, h=22, 16px Regular)
-            Row {
+            // Reserve the controls band when a wide toolbar needs a second line.
+            // Measure the actions before wrapping so resizing cannot oscillate
+            // between stacked and inline layouts.
+            Item {
                 id: headerRow
                 visible: !root.fullBleedContent
                 anchors.top: parent.top
-                anchors.topMargin: root.isTv ? 28 : 32
+                anchors.topMargin: root.isTv ? 28 : (stacked ? 6 : (hasActions && winControls.visible ? 38 : 32))
                 anchors.left: parent.left
-                anchors.leftMargin: root.isTv ? 32 : 12
                 anchors.right: parent.right
-                anchors.rightMargin: (winControls.visible ? 100 : 12)
-                spacing: 10
-                height: root.isTv ? 36 : 22
+                anchors.leftMargin: root.isTv ? 32 : 12
+                anchors.rightMargin: anchors.leftMargin
+                readonly property real naturalActionsWidth: {
+                    let sum = 0
+                    const items = headerActionRow.visibleChildren
+                    for (let i = 0; i < items.length; ++i)
+                        sum += items[i].width + (i ? headerActionRow.spacing : 0)
+                    return sum
+                }
+                readonly property bool hasActions: naturalActionsWidth > 0
+                readonly property real titleStart: backButton.visible ? backButton.width + 8 : 0
+                readonly property bool stacked: hasActions && width < titleStart + 148 + naturalActionsWidth
+                readonly property real lineHeight: Math.max(root.isTv ? 36 : 22,
+                    backButton.visible ? backButton.height : 0,
+                    stacked ? 28 : headerActionRow.implicitHeight)
+                height: stacked ? headerActionRow.y + headerActionRow.implicitHeight : lineHeight
 
                 FinnIconButton {
+                    id: backButton
                     visible: root.isMobile && root.mobileDetailOpen && root.navItems.length > 0
                     iconName: "chevron-left"
                     buttonSize: 32
                     iconSize: 18
-                    anchors.verticalCenter: parent.verticalCenter
                     onClicked: root.mobileDetailOpen = false
                 }
 
                 Text {
+                    x: headerRow.titleStart
+                    height: headerRow.lineHeight
+                    width: Math.max(0, headerRow.width - x - (headerRow.stacked || !headerRow.hasActions
+                        ? (winControls.visible ? winControls.width + 4 : 0)
+                        : headerRow.naturalActionsWidth + 12))
                     text: root.pageTitle.length > 0 ? root.pageTitle : root.appTitle
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    verticalAlignment: Text.AlignVCenter
                     color: FinnTheme.ink
                     font.family: FinnTheme.fontFamily
                     font.pixelSize: root.isTv ? 28 : 16
-                    font.weight: Font.Normal
-                    anchors.verticalCenter: parent.verticalCenter
+                    font.weight: Font.Medium
                 }
 
-                Row {
+                Flow {
                     id: headerActionRow
                     spacing: 8
-                    anchors.verticalCenter: parent.verticalCenter
+                    width: Math.max(0, Math.min(headerRow.width, headerRow.naturalActionsWidth))
+                    x: headerRow.stacked ? 0 : headerRow.width - width
+                    y: headerRow.stacked ? headerRow.lineHeight + 6 : (headerRow.lineHeight - implicitHeight) / 2
                 }
             }
 
@@ -484,6 +509,7 @@ Window {
         // ---- Floating Toast Notification ----
         FinnToast {
             id: toast
+            width: Math.max(0, Math.min(implicitWidth, parent.width - 32))
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: mobileBottomBar.visible ? mobileBottomBar.top : parent.bottom
             anchors.bottomMargin: 16

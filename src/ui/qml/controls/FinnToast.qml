@@ -7,8 +7,8 @@ Item {
     property string severity: "info" // info | success | warning | error
     property bool shown: false
 
-    implicitWidth: Math.min(420, row.implicitWidth + 32)
-    implicitHeight: 40
+    implicitWidth: Math.min(420, messageLabel.implicitWidth + 48)
+    implicitHeight: Math.max(40, messageLabel.height + 20)
     visible: opacity > 0.01
     opacity: shown ? 1.0 : 0.0
     Behavior on opacity {
@@ -67,7 +67,7 @@ Item {
         }
 
         Row {
-            id: row
+            width: Math.max(0, root.width - 32)
             anchors.centerIn: parent
             spacing: 8
 
@@ -85,7 +85,13 @@ Item {
             }
 
             Text {
+                id: messageLabel
+                width: Math.max(0, parent.width - 16)
                 text: root.message
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                maximumLineCount: 3
+                elide: Text.ElideRight
                 color: FinnTheme.ink
                 font.family: FinnTheme.fontFamily
                 font.pixelSize: 13
