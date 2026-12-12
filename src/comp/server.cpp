@@ -1850,8 +1850,13 @@ void CompositorServer::sendToplevelConfigure(std::uint64_t wid, bool resizing) {
     auto* xdg = top->xdgSurface();
     auto* surface = xdg ? xdg->surface() : nullptr;
     if (!surface) return;
+    double preferred = 0;
 #ifdef FINN_HAVE_WAYLAND_SERVER
-    if (!live_resource(surface)) return;
+    auto* resource = live_resource(surface);
+    if (!resource) return;
+#ifdef FINN_HAVE_FRACTIONAL_SCALE
+    if (fractional_scale_) preferred = fractional_scale_->preferredScaleFor(resource);
+#endif
 #endif
     QList<QWaylandXdgToplevel::State> st;
     if (w->focused) st.append(QWaylandXdgToplevel::ActivatedState);
@@ -1861,10 +1866,6 @@ void CompositorServer::sendToplevelConfigure(std::uint64_t wid, bool resizing) {
     const int content_h = inset ? std::max(120, w->target_geometry.height - inset)
                                 : w->target_geometry.height;
     const SurfaceViewport viewport(surface);
-    double preferred = 0;
-#ifdef FINN_HAVE_FRACTIONAL_SCALE
-    if (fractional_scale_) preferred = fractional_scale_->preferredScaleFor(surface->resource());
-#endif
     const auto sx = viewport.x.configure_scale(viewport.cropped(), preferred);
     const auto sy = viewport.y.configure_scale(viewport.cropped(), preferred);
     const QSize cfg_size = (!w->initial_size_committed && !w->maximized && !w->fullscreen)
