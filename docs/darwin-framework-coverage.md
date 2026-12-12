@@ -193,8 +193,8 @@ these framework surfaces are real:
   exported `NSString` constants (appearance names, attribute keys,
   notification names, binding options, locale/file/URL keys, bundle keys);
   libobjc associated objects, retained and copied properties at declared
-  object ivar offsets, weak references that track reassignment and clear
-  on deallocation, `objc_retainBlock`,
+  object ivar offsets, weak slots shared by Objective-C and Swift
+  (copy, move, reassignment, conditional retain and clearing on deallocation), `objc_retainBlock`,
   `objc_begin_catch` / `objc_end_catch`; libdispatch semaphores with real
   blocking; QuartzCore transform math and `CACurrentMediaTime`; and host
   libc / Itanium C++ ABI entries (`fseeko`, `ftello`, `strerror`,

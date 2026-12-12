@@ -2,6 +2,7 @@
 #include "darwin/swift_values.hpp"
 
 #include "darwin/objc_runtime.hpp"
+#include "darwin/compat_symbols.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -114,6 +115,7 @@ void deallocate(SwiftHeapObject* obj, bool destroy_payload) {
         box = it->second;
         st.live_objects.erase(it);
     }
+    compat_weak_zero(reinterpret_cast<ObjcId>(obj));
     // A payload can release another Swift object, so run the witness
     // outside the allocation lock. deallocBox receives uninitialized storage.
     if (box && destroy_payload)
@@ -579,23 +581,49 @@ bool shim_swift_isEscapingClosureAtFileLocation(void*, const char*, std::uint32_
     return false;
 }
 
-// Weak slots are SwiftWeakRef { ObjcObject *heapref } in this runtime's
-// use; assignment stores without retaining, take releases the old value.
-void shim_swift_weakCopyInit(void* slot, void* object) {
-    if (slot) *reinterpret_cast<void**>(slot) = object;
+// Swift and Objective-C share one weak-slot registry. Removing the native
+// allocation before clearing slots prevents resurrection during teardown.
+ObjcId try_retain_unknown(ObjcId value) {
+    auto& st = swift_rt();
+    {
+        std::lock_guard<std::mutex> guard(st.mu);
+        if (st.live_objects.count(value)) {
+            auto* object = reinterpret_cast<SwiftHeapObject*>(value);
+            auto count = object->ref_counts.load(std::memory_order_relaxed);
+            while (count && count < INT64_MAX) {
+                if (object->ref_counts.compare_exchange_weak(count, count + 1,
+                                                            std::memory_order_relaxed))
+                    return value;
+            }
+            return nullptr;
+        }
+    }
+    return finn_objc_try_retain(value);
 }
-void shim_swift_weakTakeInit(void* slot, void* object) {
-    if (slot) *reinterpret_cast<void**>(slot) = object;
+
+template<bool Init, bool Take>
+ObjcId* weak_transfer(ObjcId* dest, ObjcId* source) {
+    return compat_weak_transfer(dest, source, Init, Take);
 }
-void shim_swift_weakCopyAssign(void* slot, void* object) {
-    if (slot) *reinterpret_cast<void**>(slot) = object;
+
+ObjcId* weak_init(ObjcId* ref, ObjcId value) {
+    if (ref) *ref = nullptr;
+    compat_weak_store(ref, value);
+    return ref;
 }
-void shim_swift_weakTakeAssign(void* slot, void* object) {
-    if (!slot) return;
-    auto** slotp = reinterpret_cast<void**>(slot);
-    void* old = *slotp;
-    *slotp = object;
-    if (old && old != object) shim_swift_unknownObjectRelease(old);
+
+ObjcId* weak_assign(ObjcId* ref, ObjcId value) {
+    compat_weak_store(ref, value);
+    return ref;
+}
+
+void weak_destroy(ObjcId* ref) {
+    compat_weak_store(ref, nullptr);
+}
+
+template<bool Take>
+ObjcId weak_load(ObjcId* ref) {
+    return compat_weak_load(ref, &try_retain_unknown, Take);
 }
 
 }  // namespace
@@ -707,11 +735,18 @@ void register_swift_runtime_symbols(std::unordered_map<std::string, void*>* tabl
     (*table)["_swift_getErrorValue"] = to_ptr(&shim_swift_getErrorValue);
     (*table)["_swift_isEscapingClosureAtFileLocation"] =
         to_ptr(&shim_swift_isEscapingClosureAtFileLocation);
-    (*table)["_swift_weakCopyInit"] = to_ptr(&shim_swift_weakCopyInit);
-    (*table)["_swift_weakTakeInit"] = to_ptr(&shim_swift_weakTakeInit);
-    (*table)["_swift_weakCopyAssign"] = to_ptr(&shim_swift_weakCopyAssign);
-    (*table)["_swift_weakTakeAssign"] = to_ptr(&shim_swift_weakTakeAssign);
     (*table)["_swift_makeBoxUnique"] = to_ptr(&shim_swift_makeBoxUnique);
+    for (const std::string prefix : {"_swift_weak", "_swift_unknownObjectWeak"}) {
+        (*table)[prefix + "Init"] = to_ptr(&weak_init);
+        (*table)[prefix + "Assign"] = to_ptr(&weak_assign);
+        (*table)[prefix + "LoadStrong"] = to_ptr(&weak_load<false>);
+        (*table)[prefix + "TakeStrong"] = to_ptr(&weak_load<true>);
+        (*table)[prefix + "Destroy"] = to_ptr(&weak_destroy);
+        (*table)[prefix + "CopyInit"] = to_ptr(&weak_transfer<true, false>);
+        (*table)[prefix + "TakeInit"] = to_ptr(&weak_transfer<true, true>);
+        (*table)[prefix + "CopyAssign"] = to_ptr(&weak_transfer<false, false>);
+        (*table)[prefix + "TakeAssign"] = to_ptr(&weak_transfer<false, true>);
+    }
 }
 
 }  // namespace finn::darwin

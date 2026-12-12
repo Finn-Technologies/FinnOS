@@ -4360,6 +4360,47 @@ bool test_swift_runtime_batch() {
     CHECK(swift_live_object_count() == live0);
     CHECK(project(nullptr) == nullptr);
 
+    // Both runtimes must clear moved slots, including when an object dies
+    // concurrently with a guest attempting to promote its weak reference.
+    init_foundation();
+    auto weak_init = from_void_ptr<ObjcId* (*)(ObjcId*, ObjcId)>(sym("_swift_weakInit"));
+    auto weak_copy = from_void_ptr<ObjcId* (*)(ObjcId*, ObjcId*)>(sym("_swift_weakCopyInit"));
+    auto weak_move = from_void_ptr<ObjcId* (*)(ObjcId*, ObjcId*)>(
+        sym("_swift_unknownObjectWeakTakeAssign"));
+    auto weak_load = from_void_ptr<ObjcId (*)(ObjcId*)>(sym("_swift_weakLoadStrong"));
+    auto weak_take = from_void_ptr<ObjcId (*)(ObjcId*)>(sym("_swift_weakTakeStrong"));
+    for (bool native : {false, true}) {
+        auto object = native ? reinterpret_cast<ObjcId>(alloc_obj(nullptr, 32, 7))
+                             : finn_objc_alloc_object(finn_objc_getClass("NSObject"));
+        auto drop = [&](ObjcId value) {
+            if (native) release(reinterpret_cast<SwiftHeapObject*>(value));
+            else finn_objc_release(value);
+        };
+        ObjcId first, second, third = nullptr;
+        CHECK(weak_init(&first, object) == &first);
+        CHECK(weak_copy(&second, &first) == &second);
+        CHECK(weak_move(&third, &second) == &third);
+        CHECK(!second && third == object);
+        CHECK(weak_take(&third) == object && !third);
+        drop(object);
+        CHECK(weak_load(&first) == object);
+        drop(object);
+        std::atomic<bool> ready = false;
+        std::thread reader([&] {
+            ready = true;
+            for (int i = 0; i < 1000; ++i) {
+                auto current = weak_load(&first);
+                if (!current) break;
+                drop(current);
+            }
+        });
+        while (!ready) std::this_thread::yield();
+        drop(object);
+        reader.join();
+        CHECK(!first && !weak_load(&first));
+    }
+    CHECK(swift_live_object_count() == live0);
+
     // An Any buffer occupies three words, while the full value needs four.
     // The buffer copy witness retains a box and only writes its pointer.
     const auto* any_type = static_cast<const std::uintptr_t*>(sym("_$sypN")) + 1;

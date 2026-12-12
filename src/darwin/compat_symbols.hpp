@@ -27,6 +27,9 @@ void register_compat_symbols(std::unordered_map<std::string, void*>* table);
 struct ObjcObject;
 struct DispatchSemaphore;
 ObjcObject* compat_weak_store(ObjcObject** slot, ObjcObject* object);
+ObjcObject* compat_weak_load(ObjcObject** slot, ObjcObject* (*try_retain)(ObjcObject*),
+                            bool take = false);
+ObjcObject** compat_weak_transfer(ObjcObject** dest, ObjcObject** source, bool init, bool take);
 void compat_weak_zero(ObjcObject* object);
 void compat_release_properties(ObjcObject* object);
 

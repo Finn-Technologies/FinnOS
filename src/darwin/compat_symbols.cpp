@@ -365,9 +365,7 @@ ObjcId objc_getAssociatedObject(ObjcId object, const void* key) {
 }
 
 void objc_copyWeak(ObjcId* dst, ObjcId* src) {
-    if (!dst) return;
-    *dst = nullptr;
-    compat_weak_store(dst, src ? *src : nullptr);
+    compat_weak_transfer(dst, src, true, false);
 }
 
 void* objc_begin_catch(void* exception) {
@@ -659,15 +657,36 @@ void dispatch_semaphore_release(void* semaphore) {
     delete static_cast<DispatchSemaphore*>(semaphore);
 }
 
-ObjcId compat_weak_store(ObjcId* slot, ObjcId object) {
-    if (!slot) return nullptr;
-    std::lock_guard<std::mutex> lk(g_weak_mu);
+static ObjcId weak_store_locked(ObjcId* slot, ObjcId object) {
     if (auto old = g_weak_slots.find(*slot); old != g_weak_slots.end()) {
         old->second.erase(slot);
         if (old->second.empty()) g_weak_slots.erase(old);
     }
     if (object) g_weak_slots[object].insert(slot);
     return *slot = object;
+}
+
+ObjcId compat_weak_store(ObjcId* slot, ObjcId object) {
+    if (!slot) return nullptr;
+    std::lock_guard<std::mutex> lk(g_weak_mu);
+    return weak_store_locked(slot, object);
+}
+
+ObjcId compat_weak_load(ObjcId* slot, ObjcId (*try_retain)(ObjcId), bool take) {
+    if (!slot) return nullptr;
+    std::lock_guard<std::mutex> lk(g_weak_mu);
+    auto* value = *slot ? try_retain(*slot) : nullptr;
+    if (take) weak_store_locked(slot, nullptr);
+    return value;
+}
+
+ObjcId* compat_weak_transfer(ObjcId* dest, ObjcId* source, bool init, bool take) {
+    if (!dest || dest == source) return dest;
+    std::lock_guard<std::mutex> lk(g_weak_mu);
+    if (init) *dest = nullptr;
+    weak_store_locked(dest, source ? *source : nullptr);
+    if (take && source) weak_store_locked(source, nullptr);
+    return dest;
 }
 
 void compat_weak_zero(ObjcId object) {

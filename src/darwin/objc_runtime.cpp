@@ -829,8 +829,7 @@ ObjcId shim_objc_initWeak(ObjcId* location, ObjcId obj) {
 }
 
 ObjcId shim_objc_loadWeakRetained(ObjcId* location) {
-    if (!location || !*location) return nullptr;
-    return finn_objc_retain(*location);
+    return compat_weak_load(location, &finn_objc_try_retain);
 }
 
 void shim_objc_destroyWeak(ObjcId* location) {
@@ -1375,8 +1374,13 @@ ObjcId finn_objc_retain(ObjcId obj) {
 }
 
 ObjcId finn_objc_try_retain(ObjcId obj) {
-    auto* hdr = heap_header_of(obj);
-    if (!hdr) return nullptr;
+    if (!obj) return nullptr;
+    // A weak load can race the final release. Keep the storage pinned from
+    // the live-set lookup through the conditional increment.
+    auto* hdr = reinterpret_cast<ObjcHeapHeader*>(
+        reinterpret_cast<std::uintptr_t>(obj) - sizeof(ObjcHeapHeader));
+    std::lock_guard<std::mutex> lock(rt().mu);
+    if (!rt().live_allocs.count(hdr)) return nullptr;
     auto count = hdr->refcount.load(std::memory_order_relaxed);
     while (count > 0 && count < INT64_MAX) {
         if (hdr->refcount.compare_exchange_weak(count, count + 1, std::memory_order_relaxed))

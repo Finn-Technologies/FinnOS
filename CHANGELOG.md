@@ -36,6 +36,8 @@ and the changes to it are worth reading.
   `Float`, `Double` or `String`. Long UTF-8 literals keep their text,
   and printed numbers keep the precision needed to read them back.
   Swift boxes for those values preserve copy-on-write behavior.
+  Weak references to Swift and Objective-C objects now clear when the
+  last owner releases them, including after a weak reference is moved.
 - Core Graphics and Foundation split a rectangle from the requested
   edge, including the right and upper edges, and limit oversized slices.
 - macOS apps can read the US keyboard layout and translate Shift,

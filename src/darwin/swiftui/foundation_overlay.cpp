@@ -2300,39 +2300,7 @@ SwiftData shim_string_data_using_guest(std::uint64_t a0, std::uint64_t a1, std::
 #endif
 
 // ---------------------------------------------------------------------------
-// 8. Swift weak references.  We store the object pointer in the single-word
-//    WeakReference slot and read it as nil once the ObjC heap header has been
-//    invalidated by the last strong release (the runtime zeroes weak slots in
-//    finn_objc_release).  That is real zeroing-on-dealloc behaviour, not a
-//    unconditional non-nil answer.
-// ---------------------------------------------------------------------------
-
-struct WeakReference {
-    std::uintptr_t value;
-};
-
-void shim_weak_init(WeakReference* ref, void* obj) {
-    if (ref) ref->value = reinterpret_cast<std::uintptr_t>(obj);
-}
-void shim_weak_assign(WeakReference* ref, void* obj) {
-    if (ref) ref->value = reinterpret_cast<std::uintptr_t>(obj);
-}
-void shim_weak_destroy(WeakReference* ref) {
-    if (ref) ref->value = 0;
-}
-void* shim_weak_load(WeakReference* ref) {
-    if (!ref || !ref->value) return nullptr;
-    void* obj = reinterpret_cast<void*>(ref->value);
-    // The runtime zeroes the ObjC heap header on the last strong release; a
-    // dead object therefore reads as nil here instead of returning a dangling
-    // pointer.  Live objects are retained for the caller, matching the Swift
-    // weak-load-strong ABI.
-    if (!is_live_backing(obj)) return nullptr;
-    return finn_objc_retain(static_cast<ObjcId>(obj));
-}
-
-// ---------------------------------------------------------------------------
-// 9. Generic enum tag helpers.  These implement the documented Swift ABI
+// 8. Generic enum tag helpers.  These implement the documented Swift ABI
 //    algorithms from EnumImpl.h / Enum.cpp.  `get_tag`/`store_tag` are the
 //    payload type's extra-inhabitant callbacks supplied by the compiler.
 // ---------------------------------------------------------------------------
@@ -2692,16 +2660,6 @@ void register_swift_foundation_overlay(SymbolTable* table) {
     (*table)["_$ss6HasherV5_hash4seed5bytes5countS2i_s6UInt64VSitFZ"] =
         to_ptr(&shim_hasher_static_hash_bytes);
 
-    // Weak references (native and unknown-object flavours share the ABI slot).
-    (*table)["_swift_weakInit"] = to_ptr(&shim_weak_init);
-    (*table)["_swift_weakAssign"] = to_ptr(&shim_weak_assign);
-    (*table)["_swift_weakDestroy"] = to_ptr(&shim_weak_destroy);
-    (*table)["_swift_weakLoadStrong"] = to_ptr(&shim_weak_load);
-    (*table)["_swift_unknownObjectWeakInit"] = to_ptr(&shim_weak_init);
-    (*table)["_swift_unknownObjectWeakAssign"] = to_ptr(&shim_weak_assign);
-    (*table)["_swift_unknownObjectWeakDestroy"] = to_ptr(&shim_weak_destroy);
-    (*table)["_swift_unknownObjectWeakLoadStrong"] = to_ptr(&shim_weak_load);
-
     // Generic enum tag helpers (metadata instantiation is omitted).
     (*table)["_swift_getEnumTagSinglePayloadGeneric"] = to_ptr(&shim_get_enum_tag_single_payload);
     (*table)["_swift_storeEnumTagSinglePayloadGeneric"] = to_ptr(&shim_store_enum_tag_single_payload);
@@ -2992,20 +2950,6 @@ bool swift_foundation_overlay_self_test() {
               "String(NSString) round-trip");
     }
     check(shim_data_bridge(d) != nullptr, "Data bridges to NSData");
-
-    // Weak reference loads a live object and reads nil once its heap header
-    // has been invalidated by the last strong release.
-    WeakReference wr{};
-    shim_weak_init(&wr, nullptr);
-    check(shim_weak_load(&wr) == nullptr, "weak reference to nil loads nil");
-    auto* backing = make_backing<URLBody>(url_class());
-    shim_weak_assign(&wr, backing);
-    check(shim_weak_load(&wr) == backing, "weak reference loads a live object");
-    auto* hdr = reinterpret_cast<ObjHeader*>(reinterpret_cast<char*>(backing) - sizeof(ObjHeader));
-    hdr->magic = 0;  // simulates the runtime's zero-on-last-release
-    check(shim_weak_load(&wr) == nullptr, "weak reference reads nil after deallocation");
-    shim_weak_destroy(&wr);
-    check(wr.value == 0, "weak destroy clears slot");
 
     // Enum tag helpers.
     unsigned char enum_value[16] = {};
