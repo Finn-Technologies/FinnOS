@@ -186,6 +186,8 @@ struct NSViewObj {
 struct NSWindowObj {
     ObjcObject base;
     DarwinRect frame;
+    DarwinSize requested_size;
+    bool layout_queued;
     DarwinSize min_size;
     std::string* title;
     ObjcId content_view;
@@ -3137,6 +3139,7 @@ ObjcId nswindow_init(ObjcId self, ObjcSel, DarwinRect rect, std::uintptr_t,
                      std::uintptr_t, signed char) {
     auto* w = reinterpret_cast<NSWindowObj*>(self);
     w->frame = rect;
+    w->requested_size = rect.size;
     w->min_size = {0.0, 0.0};
     w->title = new std::string();
     w->visible = false;
@@ -3257,7 +3260,7 @@ void nswindow_setContentViewController(ObjcId self, ObjcSel, ObjcId controller) 
     auto* view = controller ? objc_send_name<ObjcId>(controller, "view") : nullptr;
     if (w->content_controller == controller) {
         if (view && !w->frame.size.width && !w->frame.size.height)
-            w->frame.size = nsview_frame(view, nullptr).size;
+            w->requested_size = w->frame.size = nsview_frame(view, nullptr).size;
         objc_send_name<void>(self, "setContentView:", view);
     }
     finn_objc_release(previous);
@@ -4050,10 +4053,30 @@ void nslayoutconstraint_setActive(ObjcId self, ObjcSel, signed char active) {
     if (first) nsview_addConstraint(first, nullptr, self);
 }
 
+void invalidate_view_layout(ObjcId owner) {
+    if (!owner) return;
+    reinterpret_cast<NSViewObj*>(owner)->needs_layout = true;
+#ifdef FINN_DARWIN_QT6
+    auto window = nsview_window(owner, nullptr);
+    auto* w = reinterpret_cast<NSWindowObj*>(window);
+    if (!w || !w->visible || !w->window || w->layout_queued) return;
+    // Constraint updates in an animation block belong to a single pass.
+    // Waiting until the next event also avoids entering guest code midway
+    // through a setter or solving a temporarily inconsistent set of rules.
+    w->layout_queued = true;
+    std::shared_ptr<ObjcObject> hold(finn_objc_retain(window), finn_objc_release);
+    QTimer::singleShot(0, w->window, [hold, w] {
+        if (w->visible) nswindow_layoutIfNeeded(hold.get(), nullptr);
+        w->layout_queued = false;
+    });
+#endif
+}
+
 void nslayoutconstraint_setConstant(ObjcId self, ObjcSel, double constant) {
     auto* c = reinterpret_cast<NSLayoutConstraintObj*>(self);
+    if (constant == c->constant || !std::isfinite(constant)) return;
     c->constant = constant;
-    if (c->owner) reinterpret_cast<NSViewObj*>(c->owner)->needs_layout = true;
+    invalidate_view_layout(c->owner);
 }
 float nslayoutconstraint_priority(ObjcId self, ObjcSel) {
     return reinterpret_cast<NSLayoutConstraintObj*>(self)->priority;
@@ -4975,7 +4998,7 @@ DarwinSize nsview_intrinsicContentSize(ObjcId self, ObjcSel) {
 }
 
 void nsview_invalidateIntrinsicContentSize(ObjcId self, ObjcSel) {
-    reinterpret_cast<NSViewObj*>(self)->needs_layout = true;
+    invalidate_view_layout(self);
 }
 
 ObjcId nsview_superview(ObjcId self, ObjcSel) {
@@ -5098,7 +5121,9 @@ void nswindow_set_toolbar(ObjcId self, ObjcSel, ObjcId toolbar) {
 
 void nswindow_layoutIfNeeded(ObjcId self, ObjcSel) {
     auto* w = reinterpret_cast<NSWindowObj*>(self);
-    if (!w || !solve_view_tree(w->content_view, w->frame.size)) return;
+    // A zero requested dimension stays content-sized. The previous result
+    // must not become a required constraint on the next pass.
+    if (!w || !solve_view_tree(w->content_view, w->requested_size)) return;
     w->frame.size = reinterpret_cast<NSViewObj*>(w->content_view)->frame.size;
 #ifdef FINN_DARWIN_QT6
     if (w->window) {
@@ -5148,7 +5173,7 @@ void nswindow_setFrame(ObjcId self, ObjcSel, DarwinRect frame, signed char displ
     const auto size = frame.size;
     if (!(size.width >= 0 && size.width <= 1e6 && size.height >= 0 && size.height <= 1e6)) return;
     auto* w = reinterpret_cast<NSWindowObj*>(self);
-    w->frame.size = size;
+    w->requested_size = w->frame.size = size;
     if (w->content_view) {
         nsview_setFrameSize(w->content_view, nullptr, size);
         nswindow_layoutIfNeeded(self, nullptr);

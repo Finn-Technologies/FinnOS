@@ -239,6 +239,10 @@ layout on every interaction remain unsupported. Conflicting required
 constraints leave the original frames intact and produce a diagnostic.
 
 A programmatic view can query `fittingSize` without changing its frame.
+A window with a zero requested dimension can fit its content again after
+the first layout. The Qt event loop batches changes to constraint constants
+and intrinsic sizes in visible windows. Itsycal's week number column can
+appear and disappear while the calendar is open.
 A window controller can attach a hierarchy of titled child controllers.
 Their views receive appearance callbacks on presentation. The Qt bridge
 supports checkboxes, popup buttons with tagged menu items, single-choice

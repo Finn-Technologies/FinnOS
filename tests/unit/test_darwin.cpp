@@ -3335,6 +3335,16 @@ bool test_controller_hierarchy() {
     objc_send_name<void>(width, "setActive:", static_cast<signed char>(1));
     CHECK(objc_send_name<drawing::Size>(view, "fittingSize").width == 170);
     CHECK(objc_send_name<drawing::Rect>(view, "frame").size.width == 0);
+    auto panel = objc_send_name<ObjcId>(objc_send_name<ObjcId>(cls("NSPanel"), "alloc"),
+        "initWithContentRect:styleMask:backing:defer:", drawing::Rect{},
+        std::uintptr_t{0}, std::uintptr_t{2}, static_cast<signed char>(0));
+    objc_send_name<void>(panel, "setContentView:", view);
+    for (double expected : {170., 195., 170.}) {
+        objc_send_name<void>(width, "setConstant:", expected);
+        objc_send_name<void>(panel, "layoutIfNeeded");
+        CHECK(objc_send_name<drawing::Rect>(panel, "frame").size.width == expected);
+    }
+    finn_objc_release(panel);
     objc_send_name<void>(parent, "setChildViewControllers:", ObjcId{});
     CHECK(!objc_send_name<ObjcId>(second, "parentViewController"));
     for (auto obj : {parent, first, second, source}) finn_objc_release(obj);
