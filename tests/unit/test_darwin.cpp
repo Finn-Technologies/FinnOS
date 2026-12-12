@@ -10,6 +10,7 @@
 #include "darwin/coregraphics.hpp"
 #include "darwin/foundation.hpp"
 #include "darwin/framework_coverage.hpp"
+#include "darwin/late_frameworks.hpp"
 #include "darwin/icns.hpp"
 #include "darwin/installer.hpp"
 #include "darwin/libsystem.hpp"
@@ -1382,6 +1383,27 @@ bool test_objc_foundation_cg_swift_and_appkit() {
 
     // nil receiver must safely return 0 through objc_msgsend.S
     CHECK(objc_send_name<std::intptr_t>(nullptr, "length") == 0);
+    auto* thread_class = reinterpret_cast<ObjcId>(finn_objc_getClass("NSThread"));
+    auto* main_thread = objc_send_name<ObjcId>(thread_class, "mainThread");
+    CHECK(main_thread && objc_send_name<ObjcId>(thread_class, "currentThread") == main_thread);
+    CHECK(objc_send_name<signed char>(thread_class, "isMainThread"));
+    CHECK(objc_send_name<signed char>(main_thread, "isMainThread"));
+    std::unordered_map<std::string, void*> late_symbols;
+    bool worker_checked = false;
+    std::thread worker([&] {
+        auto* current = objc_send_name<ObjcId>(thread_class, "currentThread");
+        register_late_framework_symbols(&late_symbols);
+        auto on_main = from_void_ptr<int(*)()>(late_symbols.at("_pthread_main_np"));
+        worker_checked = current && current != main_thread && !on_main() &&
+            !objc_send_name<signed char>(current, "isMainThread") &&
+            !objc_send_name<signed char>(thread_class, "isMainThread") &&
+            objc_send_name<ObjcId>(thread_class, "currentThread") == current &&
+            objc_send_name<ObjcId>(thread_class, "mainThread") == main_thread &&
+            objc_send_name<signed char>(main_thread, "isMainThread");
+    });
+    worker.join();
+    CHECK(worker_checked);
+    CHECK(from_void_ptr<int(*)()>(late_symbols.at("_pthread_main_np"))() == 1);
     ObjcId city = nsstring_from_utf8("İstanbul");
     CHECK(objc_send_name<std::size_t>(city, "length") == 8);
     auto format = nsstring_from_utf8("%@ %ld %.2f");

@@ -22,6 +22,7 @@ std::string main_bundle_path();
 
 // Registers all Foundation & CoreFoundation Objective-C classes and C symbols.
 void init_foundation(const std::string& bundle_path = {});
+bool darwin_is_main_thread();
 void register_foundation_symbols(std::unordered_map<std::string, void*>* table);
 
 // Provides process arguments exposed via NSProcessInfo.processInfo.arguments / processName.

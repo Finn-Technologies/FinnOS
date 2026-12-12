@@ -562,7 +562,7 @@ void register_late_classes() {
     static const char* kNames[] = {
         "NSViewController", "NSWindowController", "NSAssertionHandler",
         "NSByteCountFormatter", "NSFileHandle", "NSLayoutConstraint",
-        "NSMutableURLRequest", "NSPipe", "NSTask", "NSThread", "NSURLSession",
+        "NSMutableURLRequest", "NSPipe", "NSTask", "NSURLSession",
         "NSURLSessionConfiguration", "NSValue", "NSXMLDocument", "NSXMLElement",
         "NSException", "NSInputStream", "NSInvocation", "NSLocale", "NSSet",
         "WKUserContentController", "WKUserScript", "WKWebView",

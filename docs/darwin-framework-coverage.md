@@ -128,6 +128,10 @@ these framework surfaces are real:
   and the libSystem product-version query share one compatibility version.
   Locale country codes accept language, script and region tags. File
   display names use the last path component, without Finder localization.
+- **Thread identity** uses the process main thread for `NSThread` and
+  `pthread_main_np`. Each worker has a stable `currentThread` object.
+  Initializing another loader on a worker leaves the main thread unchanged.
+  `sleepForTimeInterval:` suspends the calling thread.
 - **Core Swift ABI**: `HeapObject` allocation, ARC retain/release (including
   `_n`, unknown-object and bridged forms), exclusivity markers, `swift_once`,
   slow allocation and ObjC class interop. The Foundation bridge reads

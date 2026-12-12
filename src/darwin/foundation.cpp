@@ -6,6 +6,11 @@
 #include "darwin/plist.hpp"
 
 #include <unistd.h>
+#ifdef __APPLE__
+#include <pthread.h>
+#else
+#include <sys/syscall.h>
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -209,6 +214,7 @@ struct DarwinConstDict {
 };
 
 ObjcClass* g_cls_nsobject = nullptr;
+ObjcId g_main_thread = nullptr;
 ObjcClass* g_cls_nsstring = nullptr;
 ObjcClass* g_cls_nsmutablestring = nullptr;
 ObjcClass* g_cls_nsconststring = nullptr;
@@ -5356,6 +5362,16 @@ void shim_CFShow(ObjcId obj) {
 
 }  // namespace
 
+bool darwin_is_main_thread() {
+    // A second loader may be initialized on a worker. It must not
+    // redefine the thread that owns the application event loop.
+#ifdef __APPLE__
+    return ::pthread_main_np() != 0;
+#else
+    return ::syscall(SYS_gettid) == ::getpid();
+#endif
+}
+
 void set_foundation_process_args(int argc, char** argv) {
     g_process_args.clear();
     if (argv && argc > 0) {
@@ -5543,6 +5559,28 @@ void init_foundation(const std::string& bundle_path) {
     finn_class_addMethod(g_cls_nsobject, finn_sel_registerName("removeObserver:forKeyPath:"),
                          to_imp(&nsobject_removeObserver));
     finn_objc_registerClassPair(g_cls_nsobject);
+
+    auto* thread = finn_objc_allocateClassPair(g_cls_nsobject, "NSThread");
+    finn_class_addClassMethod(thread, finn_sel_registerName("isMainThread"),
+        to_imp(+[](ObjcId, ObjcSel) -> signed char { return darwin_is_main_thread(); }));
+    finn_class_addMethod(thread, finn_sel_registerName("isMainThread"),
+        to_imp(+[](ObjcId self, ObjcSel) -> signed char { return self == g_main_thread; }));
+    finn_class_addClassMethod(thread, finn_sel_registerName("mainThread"),
+        to_imp(+[](ObjcId, ObjcSel) { return g_main_thread; }));
+    finn_class_addClassMethod(thread, finn_sel_registerName("currentThread"),
+        to_imp(+[](ObjcId, ObjcSel) {
+            if (darwin_is_main_thread()) return g_main_thread;
+            static thread_local std::unique_ptr<ObjcObject, decltype(&finn_objc_release)> current(
+                finn_objc_alloc_object(finn_objc_getClass("NSThread")), &finn_objc_release);
+            return current.get();
+        }));
+    finn_class_addClassMethod(thread, finn_sel_registerName("sleepForTimeInterval:"),
+        to_imp(+[](ObjcId, ObjcSel, double seconds) {
+            if (seconds > 0 && std::isfinite(seconds))
+                std::this_thread::sleep_for(std::chrono::duration<double>(seconds));
+        }));
+    finn_objc_registerClassPair(thread);
+    g_main_thread = finn_objc_alloc_object(thread);
 
     // NSString / NSMutableString / NSConstantString
     g_cls_nsstring = finn_objc_allocateClassPair(g_cls_nsobject, "NSString", sizeof(std::string*));

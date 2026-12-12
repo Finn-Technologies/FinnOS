@@ -131,6 +131,10 @@ Login and logout need the VM and a real PAM stack:
 - In Itsycal Settings, select About and compare the build number with
   Info.plist. Return to General, then choose About from the gear menu.
   Check the selected toolbar item, the window size and the visible panel.
+- With networking isolated, choose Check for Updates in Itsycal 0.29.0.
+  Dismiss the app's configuration warning, advance the month and repeat
+  the check. Verify that Quit stops the process cleanly and removes its
+  menu files. This tests the error path only.
 - In Appearance, select each menu icon and compare it with the menu
   bar. The grid and face should disable the month and weekday options.
   Select the filled date and enable month and weekday. Verify the date
