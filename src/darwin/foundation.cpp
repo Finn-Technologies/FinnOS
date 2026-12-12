@@ -181,7 +181,28 @@ struct NotificationObserver {
     ObjcSel selector;
     std::string name;
     ObjcId object;
-    ObjcId block = nullptr;  // non-null for block-based registrations
+    DarwinBlockPtr block;
+    bool main_queue = false;
+
+    NotificationObserver(ObjcId target, ObjcSel sel, ObjcId key, ObjcId sender, DarwinBlockPtr callback)
+        : observer(finn_objc_retain(target)), selector(sel), name(nsstring_to_utf8(key)),
+          object(finn_objc_retain(sender)), block(std::move(callback)) {}
+    NotificationObserver(const NotificationObserver&) = delete;
+    NotificationObserver& operator=(const NotificationObserver&) = delete;
+    ~NotificationObserver() {
+        finn_objc_release(observer);
+        finn_objc_release(object);
+    }
+};
+
+using NotificationList = std::vector<std::shared_ptr<NotificationObserver>>;
+struct NotificationRegistry {
+    std::mutex mutex;
+    NotificationList entries;
+};
+struct NSNotificationCenterObj {
+    ObjcObject base;
+    NotificationRegistry* registry;
 };
 
 // Clang 13+ constant Objective-C literal layouts in __DATA,__objc_* sections
@@ -260,7 +281,6 @@ ObjcId g_main_bundle_obj = nullptr;
 ObjcId g_process_info_obj = nullptr;
 ObjcId g_file_manager_obj = nullptr;
 ObjcId g_user_defaults_obj = nullptr;
-ObjcId g_notification_center_obj = nullptr;
 ObjcId g_null_singleton = nullptr;
 ObjcId g_main_runloop_obj = nullptr;
 // 16-byte zero prefix ensures objc_runtime::heap_header_of() reads valid memory
@@ -301,7 +321,6 @@ std::string g_loaded_defaults_path;
 // persistent domain is serialized by synchronize.
 std::map<std::string, ObjcId> g_registered_defaults;
 std::string g_registration_path;
-std::vector<NotificationObserver> g_observers;
 
 // Placeholder global for Mach-O __DATA,__cfstring constant strings
 ObjcClass g_cf_const_string_placeholder;
@@ -5055,48 +5074,49 @@ signed char nsuserdefaults_synchronize(ObjcId, ObjcSel) {
 }
 
 // --- NSNotificationCenter & NSRunLoop ---
+ObjcId nsnotifcenter_init(ObjcId self, ObjcSel) {
+    auto& registry = reinterpret_cast<NSNotificationCenterObj*>(self)->registry;
+    if (!registry) registry = new NotificationRegistry;
+    return self;
+}
+void nsnotifcenter_dtor(ObjcId self) {
+    delete reinterpret_cast<NSNotificationCenterObj*>(self)->registry;
+}
 ObjcId nsnotifcenter_default(ObjcId, ObjcSel) {
-    if (!g_notification_center_obj) {
-        g_notification_center_obj = finn_objc_alloc_object(g_cls_nsnotificationcenter);
-    }
-    return g_notification_center_obj;
+    static const auto center = nsnotifcenter_init(finn_objc_alloc_object(g_cls_nsnotificationcenter), nullptr);
+    return center;
 }
-void nsnotifcenter_addObserver(ObjcId, ObjcSel, ObjcId obs, ObjcSel sel,
+void add_notification_observer(ObjcId self, ObjcId obs, ObjcSel sel, ObjcId name, ObjcId obj,
+                               DarwinBlockPtr block = {}, bool main_queue = false) {
+    auto* registry = reinterpret_cast<NSNotificationCenterObj*>(self)->registry;
+    if (!registry || !obs) return;
+    auto entry = std::make_shared<NotificationObserver>(obs, sel, name, obj, std::move(block));
+    entry->main_queue = main_queue;
+    std::lock_guard lock(registry->mutex);
+    registry->entries.push_back(std::move(entry));
+}
+void nsnotifcenter_addObserver(ObjcId self, ObjcSel, ObjcId obs, ObjcSel sel,
                                ObjcId name, ObjcId obj) {
-    if (!obs) return;
-    // A registration owns its observer and observed object. Without these
-    // retains an autorelease-pool drain can free either one while it is still
-    // in the table, and posting would then dispatch through a dangling IMP.
-    g_observers.push_back(
-        {finn_objc_retain(obs), sel, nsstring_to_utf8(name), finn_objc_retain(obj)});
+    add_notification_observer(self, obs, sel, name, obj);
 }
-void nsnotifcenter_removeObserver(ObjcId, ObjcSel, ObjcId obs) {
-    const auto first = std::remove_if(
-        g_observers.begin(), g_observers.end(),
-        [obs](const NotificationObserver& o) { return o.observer == obs; });
-    for (auto it = first; it != g_observers.end(); ++it) {
-        finn_objc_release(it->observer);
-        finn_objc_release(it->object);
-    }
-    g_observers.erase(first, g_observers.end());
-}
-void nsnotifcenter_removeObserverNameObject(ObjcId, ObjcSel, ObjcId obs, ObjcId name,
+void nsnotifcenter_removeObserverNameObject(ObjcId self, ObjcSel, ObjcId obs, ObjcId name,
                                             ObjcId obj) {
-    const std::string n = nsstring_to_utf8(name);
-    const bool has_name = (name != nullptr);
-    const auto first = std::remove_if(
-        g_observers.begin(), g_observers.end(),
-        [obs, &n, has_name, obj](const NotificationObserver& o) {
-            if (o.observer != obs) return false;
-            if (has_name && o.name != n) return false;
-            if (obj && o.object != obj) return false;
-            return true;
-        });
-    for (auto it = first; it != g_observers.end(); ++it) {
-        finn_objc_release(it->observer);
-        finn_objc_release(it->object);
-    }
-    g_observers.erase(first, g_observers.end());
+    auto* registry = reinterpret_cast<NSNotificationCenterObj*>(self)->registry;
+    if (!registry) return;
+    const auto n = nsstring_to_utf8(name);
+    // Releasing a captured object can reenter the center. Keep matching
+    // entries alive until after the lock has been released.
+    NotificationList removed;
+    std::lock_guard lock(registry->mutex);
+    std::erase_if(registry->entries, [&](const auto& entry) {
+        if (entry->observer != obs || (name && entry->name != n) ||
+            (obj && entry->object != obj)) return false;
+        removed.push_back(entry);
+        return true;
+    });
+}
+void nsnotifcenter_removeObserver(ObjcId self, ObjcSel sel, ObjcId obs) {
+    nsnotifcenter_removeObserverNameObject(self, sel, obs, nullptr, nullptr);
 }
 static void nsnotification_dtor(ObjcId obj) {
     auto* n = reinterpret_cast<NSNotificationObj*>(obj);
@@ -5124,61 +5144,60 @@ ObjcId nsnotification_object(ObjcId self, ObjcSel) {
 ObjcId nsnotification_userinfo(ObjcId self, ObjcSel) {
     return reinterpret_cast<const NSNotificationObj*>(self)->user_info;
 }
-void nsnotifcenter_post_notification(ObjcId, ObjcSel, ObjcId notification) {
+void nsnotifcenter_post_notification(ObjcId self, ObjcSel, ObjcId notification) {
     if (!notification || notification->isa != g_cls_nsnotification) return;
-    auto* notif = reinterpret_cast<NSNotificationObj*>(notification);
-    const std::string n = nsstring_to_utf8(notif->name);
-    const auto snapshot = g_observers;
-    for (const auto& o : snapshot) {
-        if ((o.name.empty() || o.name == n) && (!o.object || o.object == notif->object)) {
-            if (o.block) {
-                auto* layout = reinterpret_cast<DarwinBlockLayout*>(o.block);
-                if (layout && layout->invoke) {
-                    reinterpret_cast<void (*)(void*, ObjcId)>(layout->invoke)(o.block,
-                                                                               notification);
-                }
-            } else {
-                objc_send<void>(o.observer, o.selector, notification);
-            }
+    auto* registry = reinterpret_cast<NSNotificationCenterObj*>(self)->registry;
+    if (!registry) return;
+    const auto* notif = reinterpret_cast<NSNotificationObj*>(notification);
+    const auto name = nsstring_to_utf8(notif->name);
+    NotificationList snapshot;
+    {
+        std::lock_guard lock(registry->mutex);
+        for (const auto& entry : registry->entries) {
+            if ((entry->name.empty() || entry->name == name) &&
+                (!entry->object || entry->object == notif->object))
+                snapshot.push_back(entry);
+        }
+    }
+    // A callback may remove itself or post another notification.
+    for (const auto& entry : snapshot) {
+        if (const auto& block = entry->block) {
+            // AArch64 Darwin passes variadic arguments on the stack,
+            // whereas the block expects its notification in a register.
+            using Invoke = void (*)(void*, ObjcId);
+            auto send = [block, notification] {
+                reinterpret_cast<Invoke>(block->invoke)(block.get(), notification);
+            };
+            if (!entry->main_queue) send();
+            else if (!darwin_run_on_main_sync(send))
+                std::fprintf(stderr, "finn-darwin: no active main loop for notification delivery\n");
+        } else {
+            objc_send<void>(entry->observer, entry->selector, notification);
         }
     }
 }
 
-// Block-based observation: the queue argument is honoured by synchronous
-// delivery on the posting thread (no operation queue exists here); the
-// returned token is the retained block itself, and removeObserver:
-// matches it by identity.
-ObjcId nsnotifcenter_addObserverForName(ObjcId, ObjcSel, ObjcId name, ObjcId obj,
-                                        ObjcId, ObjcId block) {
-    if (!block) return nullptr;
-    ObjcId retained = finn_objc_retain(block);
-    g_observers.push_back(
-        {retained, nullptr, nsstring_to_utf8(name), finn_objc_retain(obj), retained});
-    return retained;
-}
-void nsnotifcenter_post(ObjcId, ObjcSel, ObjcId name, ObjcId obj, ObjcId user_info) {
-    const std::string n = nsstring_to_utf8(name);
-    auto* notif = reinterpret_cast<NSNotificationObj*>(
-        finn_objc_alloc_object(g_cls_nsnotification, sizeof(NSNotificationObj)));
-    notif->name = finn_objc_retain(name);
-    notif->object = finn_objc_retain(obj);
-    notif->user_info = finn_objc_retain(user_info);
-    const auto snapshot = g_observers;
-    for (const auto& o : snapshot) {
-        if ((o.name.empty() || o.name == n) && (!o.object || o.object == obj)) {
-            if (o.block) {
-                auto* layout = reinterpret_cast<DarwinBlockLayout*>(o.block);
-                if (layout && layout->invoke) {
-                    reinterpret_cast<void (*)(void*, ObjcId)>(layout->invoke)(
-                        o.block, reinterpret_cast<ObjcId>(notif));
-                }
-            } else {
-                objc_send<void>(o.observer, o.selector, reinterpret_cast<ObjcId>(notif));
-            }
+ObjcId nsnotifcenter_addObserverForName(ObjcId self, ObjcSel, ObjcId name, ObjcId obj,
+                                        ObjcId queue, ObjcId block) {
+    if (queue) {
+        auto cls = reinterpret_cast<ObjcId>(finn_objc_getClass("NSOperationQueue"));
+        if (!cls || queue != objc_send_name<ObjcId>(cls, "mainQueue")) {
+            std::fprintf(stderr, "finn-darwin: custom notification queues are unavailable\n");
+            return nullptr;
         }
     }
-    // Foundation posts an autoreleased notification; observers may retain it.
-    finn_objc_autorelease(reinterpret_cast<ObjcId>(notif));
+    auto callback = own_block(block);
+    if (!callback || !callback->invoke || !reinterpret_cast<NSNotificationCenterObj*>(self)->registry)
+        return nullptr;
+    // Multiple registrations of one global block need distinct removal tokens.
+    auto token = finn_objc_alloc_object(g_cls_nsobject);
+    add_notification_observer(self, token, nullptr, name, obj, std::move(callback), queue != nullptr);
+    return finn_objc_autorelease(token);
+}
+void nsnotifcenter_post(ObjcId self, ObjcSel sel, ObjcId name, ObjcId obj, ObjcId user_info) {
+    auto notification = nsnotification_with_name(nullptr, nullptr, name, obj, user_info);
+    nsnotifcenter_post_notification(self, sel, notification);
+    finn_objc_autorelease(notification);
 }
 
 void nsnotifcenter_post_name_object(ObjcId self, ObjcSel sel, ObjcId name, ObjcId obj) {
@@ -6487,7 +6506,10 @@ void init_foundation(const std::string& bundle_path) {
                          to_imp(&nsnotification_userinfo));
     finn_objc_registerClassPair(g_cls_nsnotification);
 
-    g_cls_nsnotificationcenter = finn_objc_allocateClassPair(g_cls_nsobject, "NSNotificationCenter");
+    g_cls_nsnotificationcenter = finn_objc_allocateClassPair(g_cls_nsobject, "NSNotificationCenter",
+                                                               sizeof(NSNotificationCenterObj));
+    g_cls_nsnotificationcenter->cpp_destructor = &nsnotifcenter_dtor;
+    finn_class_addMethod(g_cls_nsnotificationcenter, finn_sel_registerName("init"), to_imp(&nsnotifcenter_init));
     finn_class_addClassMethod(g_cls_nsnotificationcenter, finn_sel_registerName("defaultCenter"), to_imp(&nsnotifcenter_default));
     finn_class_addMethod(g_cls_nsnotificationcenter, finn_sel_registerName("addObserver:selector:name:object:"), to_imp(&nsnotifcenter_addObserver));
     finn_class_addMethod(g_cls_nsnotificationcenter,

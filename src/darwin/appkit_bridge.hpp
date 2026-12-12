@@ -7,6 +7,7 @@
 #ifndef FINN_DARWIN_APPKIT_BRIDGE_HPP
 #define FINN_DARWIN_APPKIT_BRIDGE_HPP
 
+#include <functional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -16,6 +17,8 @@ namespace finn::darwin {
 
 // Returns true when this binary was built with the live Qt6/Wayland AppKit backend.
 bool appkit_qt_backend_available();
+// Wait for delivery, or return false if there is no active application loop.
+bool darwin_run_on_main_sync(std::function<void()> action);
 void darwin_fill_rect(double x, double y, double width, double height, unsigned operation);
 struct ObjcObject;
 enum class BindingState { Active, Unavailable, Removed };

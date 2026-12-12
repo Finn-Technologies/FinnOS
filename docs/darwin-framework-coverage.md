@@ -76,7 +76,11 @@ these framework surfaces are real:
     `postNotificationName:object:userInfo:` and `postNotification:`, plus
     `NSNotification` accessors (`name`, `object`, `userInfo`) and
     `notificationWithName:object:userInfo:`. Posted notifications are
-    autoreleased, so an observer may keep one.
+    autoreleased, so an observer may keep one. The block form returns a
+    distinct removal token for each registration. An observer can remove
+    itself during delivery. A nil queue delivers on the posting thread.
+    The main queue delivers on the main thread, with a running AppKit event
+    loop required for posts from a worker.
   - `NSSearchPathForDirectoriesInDomains`, `NSHomeDirectory` and
     `NSTemporaryDirectory`. User-domain paths are mapped onto `$HOME` and the
     XDG cache/data directories; system-domain paths use the conventional
@@ -560,8 +564,8 @@ Other deliberate limits of the implemented subset:
 - Date formatting supports the system time zone and the Gregorian calendar.
   Per-formatter time zones and custom calendar objects remain unsupported.
   Without ICU, date templates and locale overrides are unavailable.
-- Block-based notification observers (`addObserverForName:object:queue:usingBlock:`)
-  are not implemented. Use the target/selector API.
+- Custom operation queues for notification delivery are unavailable.
+  Registration reports this and returns nil.
 - `NSDateFormatter` does not implement style-based presets (`dateStyle`,
   `timeStyle`); the explicit `dateFormat` path is the supported one.
 

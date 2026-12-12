@@ -26,6 +26,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <map>
 #include <limits>
 #include <memory>
@@ -534,6 +535,8 @@ char** g_qt_argv = nullptr;
 
 #ifdef FINN_DARWIN_QT6
 QApplication* g_qapp = nullptr;
+std::mutex main_queue_mutex;
+QObject* main_queue_target = nullptr;
 
 QApplication* ensure_qapp() {
     if (!g_qapp) {
@@ -1624,7 +1627,18 @@ void nsapp_run(ObjcId self, ObjcSel) {
             macos_menu_unpublish_status();
             macos_menu_unpublish_popup();
         });
-        qa->exec();
+        // Limit queued notifications to this run. Destroying the target
+        // discards any undelivered calls and wakes their waiting threads.
+        {
+            QObject target;
+            {
+                std::lock_guard lock(main_queue_mutex);
+                main_queue_target = &target;
+            }
+            qa->exec();
+            std::lock_guard lock(main_queue_mutex);
+            main_queue_target = nullptr;
+        }
         macos_menu_unpublish();
         macos_menu_unpublish_status();
         macos_menu_unpublish_popup();
@@ -7336,6 +7350,37 @@ bool darwin_status_image_source(void* image, std::string* source) {
     }
 #endif
     return true;
+}
+
+bool darwin_run_on_main_sync(std::function<void()> action) {
+    if (darwin_is_main_thread()) {
+        action();
+        return true;
+    }
+#ifdef FINN_DARWIN_QT6
+    std::future<void> delivered;
+    {
+        std::lock_guard lock(main_queue_mutex);
+        if (!main_queue_target) return false;
+        auto completion = std::make_shared<std::promise<void>>();
+        delivered = completion->get_future();
+        if (!QMetaObject::invokeMethod(main_queue_target, [action = std::move(action), completion] {
+                auto* pool = finn_objc_autoreleasePoolPush();
+                action();
+                finn_objc_autoreleasePoolPop(pool);
+                completion->set_value();
+            }, Qt::QueuedConnection)) return false;
+    }
+    try {
+        delivered.get();
+        return true;
+    } catch (const std::future_error&) {
+        // The event loop stopped before taking the call.
+        return false;
+    }
+#else
+    return false;
+#endif
 }
 
 bool appkit_qt_backend_available() {

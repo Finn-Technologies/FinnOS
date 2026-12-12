@@ -118,6 +118,9 @@ and the changes to it are worth reading.
   menus for same-CPU Objective-C apps. Diagnosis reports missing or
   unsupported main interfaces. The shell keeps a guest's menu open during
   the focus change and returns focus on dismissal.
+- Cocoa notification callbacks keep their captures alive after registration.
+  Apps can remove a listener during delivery and receive UI updates on the
+  main thread.
 - Cocoa apps now count and index text using UTF-16 units. For example,
   `NSString.length` returns 8 for `İstanbul`.
 - The Cocoa runtime reads Unicode literals in Mach-O executables, including

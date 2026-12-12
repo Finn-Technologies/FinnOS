@@ -2875,6 +2875,11 @@ bool test_live_macho_comprehensive() {
             << "- (void)windowWillClose:(NSNotification *)n { (void)n; self.closedCount += 1; }\n"
             << "@end\n"
             << "\n"
+            << "__attribute__((noinline)) static id observeTick(int *result, int initial) {\n"
+            << "    __block int count = initial;\n"
+            << "    return [NSNotificationCenter.defaultCenter addObserverForName:@\"Tick\" object:nil queue:nil\n"
+            << "        usingBlock:^(NSNotification *n) { if ([n.name isEqualToString:@\"Tick\"]) *result = ++count; }];\n"
+            << "}\n"
             << "__attribute__((noinline)) static int (^makeCounter(int n))(void) {\n"
             << "    __block int value = n;\n"
             << "    return ^{ return ++value; };\n"
@@ -2884,6 +2889,15 @@ bool test_live_macho_comprehensive() {
             << "    int (^counter)(void) = makeCounter(argc);\n"
             << "    int (^another)(void) = [counter copy];\n"
             << "    if(counter() != argc + 1 || another() != argc + 2) return 150;\n"
+            << "    int left = 0, right = 0;\n"
+            << "    id x = observeTick(&left, 10), y = observeTick(&right, 90);\n"
+            << "    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;\n"
+            << "    [center postNotificationName:@\"Tick\" object:nil];\n"
+            << "    if (left != 11 || right != 91) return 151;\n"
+            << "    [center removeObserver:x name:@\"Tick\" object:nil];\n"
+            << "    [center postNotification:[NSNotification notificationWithName:@\"Tick\" object:nil userInfo:nil]];\n"
+            << "    [center removeObserver:y];\n"
+            << "    if (left != 11 || right != 92) return 152;\n"
             << "    if (argc < 2) return 1;\n"
             << "    NSString *workDir = [NSString stringWithUTF8String:argv[1]];\n"
             << "\n"
@@ -3837,6 +3851,75 @@ bool test_escaping_blocks() {
     CHECK(owners == 1 && other->value == 10);
     dispose(other, 8);
     CHECK(owners == 0);
+    return true;
+}
+
+bool test_notification_blocks() {
+    using namespace finn::darwin;
+    init_foundation();
+    auto cls = reinterpret_cast<ObjcId>(finn_objc_getClass("NSNotificationCenter"));
+    auto center = objc_send_name<ObjcId>(cls, "new");
+    auto other = objc_send_name<ObjcId>(cls, "defaultCenter");
+    auto name = nsstring_from_utf8("Tick");
+    auto sender = nsstring_from_utf8("Timer");
+    auto pool = finn_objc_autoreleasePoolPush();
+    int delivered = 0;
+    ObjcId once = nullptr;
+    struct Callback {
+        DarwinBlockLayout block;
+        ObjcId center;
+        ObjcId* once;
+        int* delivered;
+    };
+    auto invoke = +[](void* raw, ObjcId notification) {
+        auto* cb = static_cast<Callback*>(raw);
+        if (*cb->once) {
+            objc_send_name<void>(cb->center, "removeObserver:", *cb->once);
+            *cb->once = nullptr;
+            objc_send_name<void>(cb->center, "postNotification:", notification);
+        }
+        if (nsstring_to_utf8(objc_send_name<ObjcId>(notification, "name")) == "Tick")
+            ++*cb->delivered;
+    };
+    // Reusing the same heap block must still give independent tokens.
+    std::uintptr_t descriptor[] = {0, sizeof(Callback)};
+    Callback local{{}, center, &once, &delivered};
+    local.block.descriptor = descriptor;
+    std::memcpy(&local.block.invoke, &invoke, sizeof(invoke));
+    auto heap = own_block(&local);
+    CHECK(heap);
+    auto add = [&](ObjcId queue) {
+        return objc_send_name<ObjcId>(center, "addObserverForName:object:queue:usingBlock:",
+                                     name, sender, queue, heap.get());
+    };
+    if (!finn_objc_getClass("NSOperationQueue")) register_carbon_classes();
+    auto queues = reinterpret_cast<ObjcId>(finn_objc_getClass("NSOperationQueue"));
+    auto main_queue = objc_send_name<ObjcId>(queues, "mainQueue");
+    CHECK(main_queue && !add(sender));
+    once = add(nullptr);
+    auto second = add(main_queue);
+    CHECK(once && second && once != second);
+    heap.reset();
+    finn_objc_autoreleasePoolPop(pool);
+    pool = finn_objc_autoreleasePoolPush();
+    objc_send_name<void>(other, "postNotificationName:object:", name, sender);
+    objc_send_name<void>(center, "postNotificationName:object:", name, nullptr);
+    CHECK(delivered == 0);
+    objc_send_name<void>(center, "postNotificationName:object:", name, sender);
+    CHECK(!once && delivered == 3);
+    objc_send_name<void>(center, "removeObserver:name:object:", second, name, sender);
+    objc_send_name<void>(center, "postNotificationName:object:", name, sender);
+    CHECK(delivered == 3);
+    bool ran = false, dispatched = false;
+    std::thread worker([&] {
+        dispatched = darwin_run_on_main_sync([&] { ran = true; });
+    });
+    worker.join();
+    CHECK(!dispatched && !ran);
+    finn_objc_autoreleasePoolPop(pool);
+    finn_objc_release(center);
+    finn_objc_release(sender);
+    finn_objc_release(name);
     return true;
 }
 
@@ -4911,6 +4994,7 @@ int main() {
     ok &= test_cocoa_alerts();
     ok &= test_cocoa_timers();
     ok &= test_escaping_blocks();
+    ok &= test_notification_blocks();
     ok &= test_cocoa_blocks();
     ok &= test_nsarray_fast_enumeration();
     ok &= test_carbon_compat();
