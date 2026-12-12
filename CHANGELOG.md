@@ -5,6 +5,8 @@ and the changes to it are worth reading.
 
 ## Unreleased
 
+## 0.0.3 (2026-12-12)
+
 - Recovery puts all ten actions in one list beside the Finn mark and title. It uses the first-time setup layout and desktop pointers. Page changes use lighter motion and log reads and image checks run in the background.
 
 - FinnUI toolbars wrap in narrow windows. Spotlight scrolls long result lists, Settings wraps longer labels, and Notes, Calculator and Monitor fit more controls on small displays.
@@ -195,8 +197,6 @@ and the changes to it are worth reading.
 - Cocoa apps can insert commands into popup menus. The Itsycal gear menu
   follows the window and can be reopened after dismissal. Switching focus
   to the shell preserves commands such as Quit.
-
-## 0.0.3 (2026-12-11)
 
 - Settings' Sound page no longer offers controls that can never act. There is no system-sound player and no sound files in the image, so the alert-sound picker, alert volume, and the three interface-sound toggles are drawn disabled with the reason named, and the preview button no longer claims to play a sound. The saved preferences are kept for when sounds land.
 - Store no longer invents facts: the detail page's Version tile shows "Not reported" instead of "Latest" when a provider reports no version; downloads without a Content-Length stay indeterminate instead of showing a fabricated 30%; Aurora and winget items no longer carry "Verified Publisher" badges that nothing verified; curated catalogue sizes are gone rather than shown as measured; and the Windows-installer dialog's **Run Windows version anyway** button is disabled with a reason when no `finn-win`/Wine runtime exists.
