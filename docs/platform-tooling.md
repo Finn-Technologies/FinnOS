@@ -118,7 +118,7 @@ support exists.**
 SHIPPED (protocol & toolkit level):
 
 - `finn-comp` (Qt 6 `QWaylandQuickCompositor`) implements `xdg-shell`,
-  `xdg-decoration`, `text-input-v3`, and `wp_viewporter`, plus `InputRouter`
+  `xdg-decoration`, and `wp_viewporter`, plus `InputRouter`
   gesture/touch handling (`src/comp/core/input_router.cpp`).
 - `AdaptiveFormFactor::{Desktop,Tablet,Mobile,TV}` exists in `src/ui/finn/form_factor.hpp`,
   and `FinnApplicationWindow` (`FinnUI 1.0`), `finn-oobe`, and `recovery-mode`

@@ -39,6 +39,18 @@ target_link_libraries(finn-cursors PRIVATE
 
 include(GNUInstallDirs)
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    enable_language(C)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(DESKTOP_CLIENT REQUIRED IMPORTED_TARGET wayland-client xkbcommon)
+    include(../src/protocol/desktop.cmake)
+    add_executable(finn-mcp finn_mcp.cpp ../src/session/client.cpp)
+    finn_desktop_protocol(finn-mcp client)
+    target_include_directories(finn-mcp PRIVATE ../src)
+    target_link_libraries(finn-mcp PRIVATE Qt6::Gui PkgConfig::DESKTOP_CLIENT)
+    install(TARGETS finn-mcp RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+endif()
+
 # The login service needs PAM headers and libpam; a host without them must
 # still configure and build the rest of the tree. The VM is where it is built
 # and installed.

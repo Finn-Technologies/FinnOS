@@ -5,6 +5,10 @@ and the changes to it are worth reading.
 
 ## Unreleased
 
+- Desktop MCP resolves typed characters using the desktop’s keyboard layout and variant, including Shift and AltGr.
+
+- Desktop MCP clients can inspect windows, launch apps, capture the screen and send batched keyboard and pointer input locally or over SSH on an unlocked desktop.
+
 - Files supports cross-window copy and cut, shows transfer progress and mounted volumes, and opens Terminal in the current folder.
 
 - The signed-in desktop requests automatic mounting of supported removable drives through UDisks.

@@ -25,7 +25,7 @@
 | Binary | Role |
 |---|---|
 | `finn-bootx64.efi` / `finn-bootaa64.efi` | Freestanding UEFI GOP graphical Startup Manager (`src/boot/`, BLS Type #1/#2, boot-counting, multi-OS detection) |
-| `finn-comp` | The Qt 6 `QWaylandQuickCompositor`: `xdg-shell`, `xdg-decoration`, `text-input-v3`, `wp_viewporter`, 8-layer scene stack, 4 virtual desktops, CPU backdrop blur + Liquid Glass SDF |
+| `finn-comp` | The Qt 6 `QWaylandQuickCompositor`: `xdg-shell`, `xdg-decoration`, `wp_viewporter`, 8-layer scene stack, 4 virtual desktops, CPU backdrop blur + Liquid Glass SDF |
 | `finn-session` | The user broker: unified catalogue across 7 sources, `.desktop`/Flatpak/AppImage/Wine/macOS/OHOS/Android launch & uninstall, compat probe |
 | `finn-shell` | The Qt Quick System UI: 4-pill dock, Home Menu, Spotlight search, Control Center, notifications, workspace overview, lock screen, and first-boot OOBE launch |
 | `finn-wallpaper` | Standalone background WebP wallpaper surface (`background` layer; `finn-comp` renders the wallpaper directly on Wayland unless `FINN_WALLPAPER_STANDALONE=1`) |
@@ -42,6 +42,7 @@
 | `finn-flourish` | Flourish (optional multi-tab Chromium web browser via `Qt6::WebEngineQuick`) |
 | `recovery-mode` | FinnOS Recovery Mode (100% offline squashfs installer, GPT/MBR & UEFI/BIOS dual-boot, Disk Utility, Bootloader Repair, System Logs, World Keyboards, Network, embedded PTY terminal) |
 | `finn-oobe` | First-Time Setup (10-step onboarding: `hi.`, language, region, keyboard, Wi-Fi, account, appearance + 3D lamp, accessibility, privacy, complete) |
+| `finn-mcp` | Desktop MCP server over local or SSH stdio |
 | `finn-open` | Unified CLI target/file/URL opener (`finn-session` client) |
 | `finn-cursors` | SVG-to-XCursor theme generator (`finn-light`, `finn-dark`) |
 | `finn-display` | Display resolution, refresh-rate & scale helper |

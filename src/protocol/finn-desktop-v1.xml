@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="finn_desktop">
+  <interface name="finn_desktop_v1" version="1">
+    <description summary="control the calling user's unlocked desktop">
+      Every request produces exactly one done event, preceded by a frame
+      for successful captures. Coordinates are output window coordinates.
+    </description>
+    <enum name="operation">
+      <entry name="check" value="0"/>
+      <entry name="capture" value="1"/>
+      <entry name="focus" value="2"/>
+      <entry name="pointer" value="3"/>
+      <entry name="key" value="4"/>
+      <entry name="state" value="5"/>
+    </enum>
+    <request name="perform">
+      <arg name="op" type="uint" enum="operation"/>
+      <arg name="x" type="int" summary="pointer x, window id or evdev keycode"/>
+      <arg name="y" type="int" summary="pointer y or modifier bits (shift 1, ctrl 2, alt 4, meta 8, AltGr 16)"/>
+      <arg name="button" type="uint" summary="0 move, 1 left, 2 right, 4 middle"/>
+      <arg name="scroll" type="int" summary="vertical wheel detents"/>
+    </request>
+    <event name="frame">
+      <arg name="pixels" type="fd" summary="packed RGB32 pixels"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
+    <event name="window">
+      <arg name="id" type="uint"/>
+      <arg name="app" type="string"/>
+      <arg name="title" type="string"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+      <arg name="desktop" type="int"/>
+      <arg name="focused" type="uint"/>
+      <arg name="minimized" type="uint"/>
+      <arg name="maximized" type="uint"/>
+    </event>
+    <event name="keyboard">
+      <arg name="layout" type="string"/>
+      <arg name="variant" type="string"/>
+    </event>
+    <event name="done">
+      <arg name="error" type="string" summary="empty on success"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+      <arg name="desktop" type="int"/>
+    </event>
+  </interface>
+</protocol>

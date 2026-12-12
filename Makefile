@@ -53,7 +53,7 @@ apps: configure
 		finn-greeter recovery-mode finn-oobe
 
 tools: configure
-	cmake --build $(BUILD_DIR) --target finn-open finn-cursors finn-display finn-accounts
+	cmake --build $(BUILD_DIR) --target $(if $(filter Linux,$(shell uname -s)),finn-mcp) finn-open finn-cursors finn-display finn-accounts
 
 # A separate target: a host without libpam configures with the target absent,
 # and `make tools` must still succeed there.
@@ -182,6 +182,7 @@ install: all install-udev-rules
 	ln -sf $(PREFIX)/bin/finn-display $(DESTDIR)/usr/bin/finn-display
 	ln -sf $(PREFIX)/bin/finn-guest-tools $(DESTDIR)/usr/bin/finn-guest-tools
 	ln -sf $(PREFIX)/bin/finn-sdk $(DESTDIR)/usr/bin/finn-sdk
+	@if [ -x "$(DESTDIR)$(PREFIX)/bin/finn-mcp" ]; then ln -sf $(PREFIX)/bin/finn-mcp $(DESTDIR)/usr/bin/finn-mcp; fi
 	ln -sf $(PREFIX)/bin/finn-open $(DESTDIR)/usr/bin/finn-open
 	ln -sf $(PREFIX)/bin/finn-cursors $(DESTDIR)/usr/bin/finn-cursors
 	ln -sf $(PREFIX)/bin/finn-win $(DESTDIR)/usr/bin/finn-win

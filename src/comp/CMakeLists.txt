@@ -92,6 +92,17 @@ if(Qt6WaylandCompositor_FOUND)
     target_compile_definitions(finn-comp PRIVATE FINN_HAVE_QT_WAYLAND_COMPOSITOR=1)
     target_link_libraries(finn-comp PRIVATE Qt6::WaylandCompositor)
 
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        enable_language(C)
+        find_package(PkgConfig REQUIRED)
+        pkg_check_modules(DESKTOP_SERVER REQUIRED IMPORTED_TARGET wayland-server)
+        include(../protocol/desktop.cmake)
+        finn_desktop_protocol(finn-comp server)
+        target_sources(finn-comp PRIVATE desktop.cpp ../system/login_session.cpp ../system/accounts.cpp)
+        target_link_libraries(finn-comp PRIVATE PkgConfig::DESKTOP_SERVER)
+        target_compile_definitions(finn-comp PRIVATE FINN_DESKTOP_PROTOCOL=1)
+    endif()
+
     # QWaylandCompositor needs a server-side wp_fractional_scale_v1
     # implementation even when Qt clients support the protocol.
     # Without it Chromium-family/GDK clients cannot follow the display

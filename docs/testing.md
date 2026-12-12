@@ -2,6 +2,17 @@
 
 Automated host suites, ASan/UBSan C++20 unit tests, VM verification, and honest gaps.
 
+## Desktop MCP
+
+On a Linux build run `python3 tests/test_mcp.py` after building `finn-mcp`.
+Set `FINN_MCP_BINARY` for a custom build directory. The tests need no display.
+On a disposable desktop try the [local and SSH examples](desktop-mcp.md).
+Check Calculator shows 168, click 7 and send +45 and Enter in one batch,
+then verify 52 in the returned frame. Launch another app and focus Calculator
+by ID. Keep the same connection open across lock and logout and verify that
+capture, input and window listing fail. Check the same refusal for a different
+UID. Verify pointer and keyboard delivery on physical DRM/KMS separately.
+
 ## Desktop regression checks
 
 On Linux with Qt, `test_files_controller` exercises two controllers sharing the clipboard, asynchronous paste, cut, conflicts and recursive destinations. On a signed-in desktop, copy between separate Files processes and check the footer during a large transfer. Attach a removable drive, check that it mounts under the signed-in user and disappears from Files after unmount. Physical hotplug and DRM input still need hardware verification.

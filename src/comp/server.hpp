@@ -292,6 +292,7 @@ private:
     // slot rect, step, placed ids, candidate count) actually changed, so
     // QML bindings stay quiet while nothing relevant moved.
     void publishSnapAssist();
+    void registerDesktopProtocol();
     void updateSnapPreview(SnapZone zone, std::uint64_t window_id);
     void clearSnapPreview();
     void applySnapZone(std::uint64_t window_id, SnapZone zone);

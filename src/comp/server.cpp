@@ -540,6 +540,9 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
 #endif
         wayland_compositor_->setSocketName(sock_info.fileName().toUtf8());
         wayland_compositor_->setRetainedSelectionEnabled(true);
+#ifdef FINN_DESKTOP_PROTOCOL
+        registerDesktopProtocol();
+#endif
 #ifdef FINN_HAVE_FRACTIONAL_SCALE
         fractional_scale_ =
             std::make_unique<FractionalScaleManager>(wayland_compositor_->display());
