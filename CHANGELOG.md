@@ -44,6 +44,9 @@ and the changes to it are worth reading.
   recognize canonically equivalent Unicode text on ICU builds.
   FileManager calls from Swift can read directory entries as URLs,
   compare file keys and handle a missing directory.
+- Compiled Mac interfaces can show integer fields with zero padding and
+  pop-up menus populated through an array controller. Empty bound menus
+  and buttons without an action stay disabled.
 - Core Graphics and Foundation split a rectangle from the requested
   edge, including the right and upper edges, and limit oversized slices.
 - macOS apps can read the US keyboard layout and translate Shift,

@@ -226,6 +226,40 @@ struct Archive {
         return f;
     }
 
+    Id number_format(Id id) {
+        require(objects[id].type == "NSNumberFormatter", "unsupported NIB field formatter");
+        if (used.contains(id)) return resolved(id);
+        used.insert(id);
+        MainNib::NumberFormat format;
+        format.id = resolved(id);
+        const auto attrs = objects[id].ref("NS.attributes");
+        if (attrs) {
+            const auto& dict = objects[attrs];
+            require((dict.type == "NSDictionary" || dict.type == "NSMutableDictionary") &&
+                    dict.number("NSInlinedValue"), "unsupported number formatter attributes");
+            Id key = 0;
+            for (const auto& field : dict.fields) {
+                if (field.key != "UINibEncoderEmptyKey") continue;
+                require(field.object, "invalid number formatter attribute");
+                if (!key) { key = field.object; continue; }
+                const auto name = string_at(key);
+                key = 0;
+                const auto& value = objects[field.object];
+                if (name == "allowsFloats") format.allows_floats = value.number("NS.boolval");
+                if (name != "minimumIntegerDigits" && name != "maximumIntegerDigits" &&
+                    name != "formatWidth") continue;
+                const auto digits = value.number("NS.intval", UINT64_MAX);
+                require(digits <= 1024, "invalid NIB integer format");
+                if (name == "minimumIntegerDigits") format.minimum_digits = digits;
+                if (name == "maximumIntegerDigits") format.maximum_digits = digits;
+                if (name == "formatWidth") format.width = digits;
+            }
+            require(!key, "missing number formatter value");
+        }
+        plan.number_formats.push_back(format);
+        return format.id;
+    }
+
     void view(Id id, Id parent, unsigned depth, Id page = 0) {
         require(depth <= 64, "NIB view tree too deep");
         const auto& obj = objects[id];
@@ -239,7 +273,10 @@ struct Archive {
         else if (obj.type == "NSSplitView") kind = Kind::Split;
         else if (obj.type == "NSScrollView") kind = Kind::Scroll;
         else if (obj.type == "NSTextView") kind = Kind::TextView;
-        else if (obj.type == "NSButton") {
+        else if (obj.type == "NSPopUpButton") {
+            require(objects[cell].type == "NSPopUpButtonCell", "unsupported NIB popup cell");
+            kind = Kind::Popup;
+        } else if (obj.type == "NSButton") {
             require(objects[cell].type == "NSButtonCell", "unsupported NIB button cell");
             kind = Kind::Button;
         } else if (obj.type == "NSTextField") {
@@ -252,13 +289,33 @@ struct Archive {
         require(!page || kind == Kind::Page, "unsupported NIB tab content");
         auto& n = add(id, kind, parent);
         if (depth) n.frame = frame(id, false);
-        if (kind == Kind::Button || kind == Kind::Field || kind == Kind::Label) {
+        if (kind == Kind::Button || kind == Kind::Popup || kind == Kind::Field || kind == Kind::Label) {
             // Interface Builder can attach actions and value outlets to
             // either the control or its cell. Both use the same Qt widget.
             require(bindings.emplace(cell, resolved(id)).second, "shared NIB control cell");
-            n.text = string(cell, "NSContents");
+            const auto& contents = objects[objects[cell].ref("NSContents")];
+            if (contents.type == "NSNumber" && contents.field("NS.intval"))
+                n.text = std::to_string(static_cast<std::int64_t>(contents.number("NS.intval")));
+            else if (kind != Kind::Popup)
+                n.text = string(cell, "NSContents");
+            if (const auto formatter = objects[cell].ref("NSFormatter"))
+                n.formatter = number_format(formatter);
         }
-        n.enabled = obj.number("NSEnabled", 1);
+        n.enabled = obj.number("NSEnabled", 1) && !(objects[cell].number("NSCellFlags") & (1u << 29));
+        if (kind == Kind::Popup) {
+            const auto menu = objects[cell].ref("NSMenu");
+            require(objects[menu].type == "NSMenu", "missing NIB popup menu");
+            for (auto item : members(menu, "NSMenuItems")) {
+                require(objects[item].type == "NSMenuItem" && !objects[item].number("NSIsSeparator"),
+                        "unsupported NIB popup item");
+                n.titles.push_back(string(item, "NSTitle"));
+            }
+            const auto selected = static_cast<std::int64_t>(
+                objects[cell].number("NSSelectedIndex", n.titles.empty() ? UINT64_MAX : 0));
+            require(selected >= -1 && selected < static_cast<std::int64_t>(n.titles.size()),
+                    "invalid NIB popup selection");
+            n.selection = static_cast<int>(selected);
+        }
         n.alignment = obj.number("NSControlTextAlignment");
         n.visible = !(obj.number("NSvFlags") & 0x80000000);
         n.resize_mask = obj.number("NSvFlags") & 63;
@@ -411,6 +468,19 @@ struct Archive {
                 if (n.id == resolved(dst)) n.tooltip = string(id, "NSMarker");
             return;
         }
+        if (obj.type == "NSNibBindingConnector") {
+            auto name = string(id, "NSBinding");
+            auto path = string(id, "NSKeyPath");
+            require(src && dst && used.contains(src) && used.contains(dst) &&
+                    !path.empty() && path.size() <= 256 && !obj.ref("NSOptions") &&
+                    plan.bindings.size() < 8192, "invalid NIB binding");
+            const auto control = objects[src].type;
+            require((name == "content" && control == "NSPopUpButton") ||
+                    (name == "contentArray" && control == "NSArrayController"),
+                    "unsupported NIB binding");
+            plan.bindings.push_back({resolved(src), resolved(dst), std::move(name), std::move(path)});
+            return;
+        }
         const bool outlet = obj.type == "NSNibOutletConnector";
         require(outlet || obj.type == "NSNibControlConnector", "unsupported NIB connector");
         auto label = string(id, "NSLabel");
@@ -442,6 +512,8 @@ struct Archive {
                 if (name == "NSFontManager") continue;
                 require(!name.empty() && name.size() < 256);
                 add(i, name == "NSApplication" ? Kind::Application : Kind::Controller).text = name;
+            } else if (obj.type == "NSArrayController") {
+                add(i, Kind::ArrayController);
             } else if (obj.type == "NSWindowTemplate") {
                 require(!storyboard_menu, "unexpected window in storyboard menu");
                 if (!controller.empty()) {
@@ -640,6 +712,8 @@ bool MainNib::independent_controller(const Node& node) const {
     return node.kind == Kind::Controller && node.id && !node.parent &&
            std::none_of(nodes.begin(), nodes.end(),
                [&](const auto& child) { return child.parent == node.id; }) &&
+           std::none_of(bindings.begin(), bindings.end(),
+               [&](const auto& b) { return b.control == node.id || b.source == node.id; }) &&
            std::none_of(connections.begin(), connections.end(),
                [&](const auto& c) { return c.source == node.id || c.destination == node.id; });
 }

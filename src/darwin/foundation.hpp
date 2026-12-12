@@ -31,6 +31,7 @@ void set_foundation_process_args(int argc, char** argv);
 // Forces NSUserDefaults to reload from disk (used on bundle change and in tests).
 void reload_user_defaults();
 void forget_bindings(ObjcId obj);
+void notify_bound_property(ObjcId object, const std::string& name, ObjcId value);
 bool commit_control_binding(ObjcId obj, std::string_view name, ObjcId value);
 
 // Returns the current on-disk path used by NSUserDefaults.standardUserDefaults.

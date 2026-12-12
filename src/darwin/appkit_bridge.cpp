@@ -69,6 +69,7 @@
 #include <QGraphicsOpacityEffect>
 #include <QKeySequence>
 #include <QLineEdit>
+#include <QValidator>
 #include <QMainWindow>
 #include <QMenu>
 #include <QMenuBar>
@@ -145,6 +146,7 @@ struct NSViewObj {
     bool label;
     bool refuses_first_responder;
     ObjcId placeholder;
+    ObjcId formatter;
     bool hidden;
     bool enabled;
     bool has_vscroller;
@@ -1384,6 +1386,7 @@ void nsview_dtor(ObjcId obj) {
     finn_objc_release(v->content_tint_color);
     finn_objc_release(v->text_color);
     finn_objc_release(v->placeholder);
+    finn_objc_release(v->formatter);
     finn_objc_release(v->font);
     finn_objc_release(v->menu);
     finn_objc_release(v->cell);
@@ -2207,12 +2210,60 @@ void nstextfield_setStringValue(ObjcId self, ObjcSel, ObjcId text) {
 #endif
 }
 
+ObjcId text_formatter(ObjcId self, ObjcSel) {
+    return reinterpret_cast<NSViewObj*>(self)->formatter;
+}
+
+#ifdef FINN_DARWIN_QT6
+class FieldValidator final : public QValidator {
+public:
+    FieldValidator(ObjcId owner, QLineEdit* edit) : QValidator(edit), field(owner) {}
+    State validate(QString& input, int&) const override {
+        // awakeFromNib can reconfigure the formatter after attachment.
+        auto* formatter = text_formatter(field, nullptr);
+        if (!finn_objc_isKindOfClass(formatter, finn_objc_getClass("NSNumberFormatter")) ||
+            objc_send_name<signed char>(formatter, "allowsFloats")) return Acceptable;
+        if (input.isEmpty() || input == "+" || input == "-") return Intermediate;
+        bool valid = false;
+        input.toLongLong(&valid);
+        return valid ? Acceptable : Invalid;
+    }
+private:
+    ObjcId field;
+};
+#endif
+
+void set_text_formatter(ObjcId self, ObjcSel, ObjcId formatter) {
+    auto* view = reinterpret_cast<NSViewObj*>(self);
+    if (view->formatter == formatter) return;
+    auto* previous = view->formatter;
+    view->formatter = finn_objc_retain(formatter);
+    finn_objc_release(previous);
+#ifdef FINN_DARWIN_QT6
+    if (auto* edit = qobject_cast<QLineEdit*>(view->widget); edit && !edit->validator())
+        edit->setValidator(new FieldValidator(self, edit));
+#endif
+}
+
 void nstextfield_setObjectValue(ObjcId self, ObjcSel, ObjcId obj) {
+    if (auto* formatter = text_formatter(self, nullptr); formatter && obj) {
+        if (auto* converted = objc_send_name<ObjcId>(formatter, "stringForObjectValue:", obj)) {
+            nstextfield_setStringValue(self, nullptr, converted);
+            return;
+        }
+    }
     ObjcId text = obj ? objc_send_name<ObjcId>(obj, "description") : nullptr;
     nstextfield_setStringValue(self, nullptr, text);
 }
 
 void nstextfield_setIntegerValue(ObjcId self, ObjcSel, std::intptr_t value) {
+    if (text_formatter(self, nullptr)) {
+        auto* cls = reinterpret_cast<ObjcId>(finn_objc_getClass("NSNumber"));
+        auto* number = objc_send_name<ObjcId>(cls, "numberWithInteger:", value);
+        nstextfield_setObjectValue(self, nullptr, number);
+        finn_objc_release(number);
+        return;
+    }
     auto text = nsstring_from_utf8(std::to_string(value));
     nstextfield_setStringValue(self, nullptr, text);
     finn_objc_release(text);
@@ -3518,6 +3569,16 @@ bool instantiate_nib(ObjcId app, const MainNib& nib, ObjcId owner = nullptr) {
     };
     ObjcId main_menu = nullptr;
     QMainWindow* shortcut_host = nullptr;
+    for (const auto& f : nib.number_formats) {
+        auto* cls = reinterpret_cast<ObjcId>(finn_objc_getClass("NSNumberFormatter"));
+        auto* obj = objc_send_name<ObjcId>(cls, "new");
+        if (!obj) return false;
+        objc_send_name<void>(obj, "setMinimumIntegerDigits:", f.minimum_digits);
+        objc_send_name<void>(obj, "setMaximumIntegerDigits:", f.maximum_digits);
+        objc_send_name<void>(obj, "setFormatWidth:", f.width);
+        objc_send_name<void>(obj, "setAllowsFloats:", static_cast<signed char>(f.allows_floats));
+        objects[f.id] = finn_objc_autorelease(obj);
+    }
     // Containers precede their children, but an outlet may reference any
     // other object. Finish constructing the graph before running guest code
     // through the setters, awakeFromNib and the launch delegate.
@@ -3621,11 +3682,31 @@ bool instantiate_nib(ObjcId app, const MainNib& nib, ObjcId owner = nullptr) {
                 nstextview_setString(obj, nullptr, string(n.text));
                 nstextview_setEditable(obj, nullptr, n.editable);
                 break;
+            case Kind::ArrayController:
+                obj = objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(finn_objc_getClass("NSArrayController")), "new");
+                if (!obj) return false;
+                break;
+            case Kind::Popup:
+                obj = objc_send_name<ObjcId>(finn_objc_alloc_object(finn_objc_getClass("NSPopUpButton")),
+                                             "initWithFrame:", frame);
+                if (!obj) return false;
+                for (const auto& title : n.titles)
+                    objc_send_name<void>(obj, "addItemWithTitle:", string(title));
+                objc_send_name<void>(obj, "selectItemAtIndex:", static_cast<std::intptr_t>(n.selection));
+                nscontrol_setEnabled(obj, nullptr, n.enabled);
+                reinterpret_cast<NSViewObj*>(obj)->widget->setStyleSheet(QStringLiteral(
+                    "QComboBox { padding: 0 4px; min-height: 0; }"
+                    "QComboBox::drop-down { border: none; width: 18px; }"));
+                break;
             case Kind::Button:
                 // AppKit's push-button frame includes space for its outer bezel.
                 if (frame.size.height >= 28) {
                     frame.origin.y += 2;
                     frame.size.height -= 4;
+                    if (frame.size.width >= 60) {
+                        frame.origin.x += 3;
+                        frame.size.width -= 6;
+                    }
                 }
                 obj = nsbutton_initWithFrame(finn_objc_alloc_object(g_cls_nsbutton, sizeof(NSViewObj)),
                                              nullptr, frame);
@@ -3665,6 +3746,7 @@ bool instantiate_nib(ObjcId app, const MainNib& nib, ObjcId owner = nullptr) {
         }
         objects[n.id] = finn_objc_autorelease(obj);
         if (n.kind == Kind::Field || n.kind == Kind::Label) {
+            if (n.formatter) set_text_formatter(obj, nullptr, objects.at(n.formatter));
             auto* widget = reinterpret_cast<NSViewObj*>(obj)->widget;
             nstextfield_setAlignment(obj, nullptr, layout::nib_alignment(n.alignment));
             if (auto* label = qobject_cast<QLabel*>(widget)) {
@@ -3678,7 +3760,9 @@ bool instantiate_nib(ObjcId app, const MainNib& nib, ObjcId owner = nullptr) {
                 }
             }
             if (auto* edit = qobject_cast<QLineEdit*>(widget)) {
-                edit->setStyleSheet(QStringLiteral("QLineEdit { padding: 0 5px; }"));
+                edit->setStyleSheet(n.formatter && n.frame.width < 48
+                    ? QStringLiteral("QLineEdit { padding: 0 1px; }")
+                    : QStringLiteral("QLineEdit { padding: 0 5px; }"));
             }
             nscontrol_setEnabled(obj, nullptr, n.enabled);
         }
@@ -3716,8 +3800,19 @@ bool instantiate_nib(ObjcId app, const MainNib& nib, ObjcId owner = nullptr) {
         else if (!connect_outlet(objects[c.source], c.label, objects[c.destination]))
             std::fprintf(stderr, "finn-darwin: unconnected nib outlet %s\n", c.label.c_str());
     }
+    // Bind controller content before the dependent menu, independent of
+    // the order in which Interface Builder archived the two connections.
+    for (const auto* name : {"contentArray", "content"}) {
+        for (const auto& b : nib.bindings) {
+            if (b.name != name) continue;
+            if (!objects[b.control] || !objects[b.source]) return false;
+            objc_send_name<ObjcId>(objects[b.control], "bind:toObject:withKeyPath:options:",
+                string(b.name), objects[b.source], string(b.path), static_cast<ObjcId>(nullptr));
+        }
+    }
     for (const auto& n : nib.nodes) {
-        if (n.kind != Kind::Item && n.kind != Kind::Button && n.kind != Kind::Field) continue;
+        if (n.kind != Kind::Item && n.kind != Kind::Button && n.kind != Kind::Field &&
+            n.kind != Kind::Popup) continue;
         auto obj = objects.at(n.id);
         ObjcId target = nullptr;
         ObjcSel sel = nullptr;
@@ -4737,12 +4832,77 @@ void register_segments() {
     finn_objc_registerClassPair(cls);
 }
 
+struct ArrayController {
+    ObjcObject base;
+    ObjcId content;
+};
+
+ObjcId array_content(ObjcId self, ObjcSel) {
+    return reinterpret_cast<ArrayController*>(self)->content;
+}
+
+void set_array_content(ObjcId self, ObjcSel, ObjcId value) {
+    auto* controller = reinterpret_cast<ArrayController*>(self);
+    if (value && !finn_objc_isKindOfClass(value, finn_objc_getClass("NSArray"))) {
+        std::fprintf(stderr, "finn-darwin: NSArrayController requires array content\n");
+        value = nullptr;
+    }
+    auto* previous = controller->content;
+    controller->content = finn_objc_retain(value);
+    finn_objc_release(previous);
+    notify_bound_property(self, "arrangedObjects", value);
+}
+
+void popup_clear(ObjcId self, ObjcSel) {
+    auto* v = reinterpret_cast<NSViewObj*>(self);
+    auto* menu = reinterpret_cast<NSMenuObj*>(v->menu);
+    if (menu && menu->items) {
+        for (auto* item : *menu->items) finn_objc_release(item);
+        menu->items->clear();
+    }
+    v->selected_index = -1;
+#ifdef FINN_DARWIN_QT6
+    if (auto* combo = qobject_cast<QComboBox*>(v->widget)) combo->clear();
+#endif
+}
+
+void popup_select_title(ObjcId self, ObjcSel, ObjcId title) {
+    const auto text = nsstring_to_utf8(title);
+    for (std::intptr_t i = 0, count = popup_count(self, nullptr); i < count; ++i) {
+        auto* item = reinterpret_cast<NSMenuItemObj*>(popup_item(self, nullptr, i));
+        if (item->title && *item->title == text) {
+            popup_select_index(self, nullptr, i);
+            return;
+        }
+    }
+}
+
+ObjcId popup_title(ObjcId self, ObjcSel) {
+    auto* item = popup_selected(self, nullptr);
+    return item ? nsmenuitem_title(item, nullptr) : nullptr;
+}
+
 void register_menu_controls() {
     auto* popup = finn_objc_allocateClassPair(g_cls_nsbutton, "NSPopUpButton");
     auto method = [](ObjcClass* cls, const char* name, auto fn) {
         finn_class_addMethod(cls, finn_sel_registerName(name), to_imp(fn));
     };
+    auto* array = finn_objc_allocateClassPair(finn_objc_getClass("NSObject"),
+                                             "NSArrayController", sizeof(ArrayController));
+    array->cpp_destructor = +[](ObjcId obj) { finn_objc_release(array_content(obj, nullptr)); };
+    method(array, "content", &array_content);
+    method(array, "contentArray", &array_content);
+    method(array, "arrangedObjects", &array_content);
+    method(array, "setContent:", &set_array_content);
+    method(array, "setContentArray:", &set_array_content);
+    finn_objc_registerClassPair(array);
+
     method(popup, "initWithFrame:", &popup_init);
+    method(popup, "removeAllItems", &popup_clear);
+    method(popup, "selectItemWithTitle:", &popup_select_title);
+    method(popup, "setTitle:", &popup_select_title);
+    method(popup, "title", &popup_title);
+    method(popup, "titleOfSelectedItem", &popup_title);
     method(popup, "itemAtIndex:", &popup_item);
     method(popup, "numberOfItems", &popup_count);
     method(popup, "addItemWithTitle:", &popup_add_title);
@@ -6998,6 +7158,21 @@ void darwin_timer_schedule(void* timer) {
 }
 
 bool darwin_apply_control_binding(ObjcId obj, std::string_view name, ObjcId value, BindingState state) {
+    if (name == "content" && finn_objc_isKindOfClass(obj, finn_objc_getClass("NSPopUpButton"))) {
+        auto* control = reinterpret_cast<NSViewObj*>(obj);
+        constexpr unsigned empty_content = 32;
+        if (state != BindingState::Removed) {
+            popup_clear(obj, nullptr);
+            if (state == BindingState::Active &&
+                finn_objc_isKindOfClass(value, finn_objc_getClass("NSArray")))
+                popup_add_titles(obj, nullptr, value);
+        }
+        if (state != BindingState::Removed && !popup_count(obj, nullptr))
+            control->disabled_by_binding |= empty_content;
+        else control->disabled_by_binding &= ~empty_content;
+        nscontrol_setEnabled(obj, nullptr, control->enabled);
+        return true;
+    }
     const unsigned flag = name == "enabled" ? 1 : name == "enabled2" ? 2 : name == "value" ? 4 :
                           name == "selectedIndex" ? 8 : name == "selectedTag" ? 16 : 0;
     if (!flag || !finn_objc_isKindOfClass(obj, g_cls_nscontrol)) return false;
@@ -7336,6 +7511,8 @@ void init_appkit(int argc, char** argv) {
     finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("setStringValue:"), to_imp(&nstextfield_setStringValue));
     finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("setObjectValue:"), to_imp(&nstextfield_setObjectValue));
     finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("setIntValue:"), to_imp(&nstextfield_setIntValue));
+    finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("formatter"), to_imp(&text_formatter));
+    finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("setFormatter:"), to_imp(&set_text_formatter));
     finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("integerValue"), to_imp(&nstextfield_integerValue));
     finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("setIntegerValue:"), to_imp(&nstextfield_setIntegerValue));
     finn_class_addMethod(g_cls_nstextfield, finn_sel_registerName("setAlignment:"), to_imp(&nstextfield_setAlignment));

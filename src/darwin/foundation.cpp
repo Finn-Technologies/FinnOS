@@ -2031,6 +2031,135 @@ signed char nsnumber_isEqual(ObjcId self, ObjcSel, ObjcId other) {
     if (aflt || bflt) return adv == bdv ? 1 : 0;
     return aiv == biv ? 1 : 0;
 }
+// Interface Builder can attach the same formatter to a field and to a
+// controller outlet. Keep the options on the shared object, so edits made
+// by awakeFromNib affect every subsequent conversion.
+struct NumberFormatter {
+    ObjcObject base;
+    ObjcId format;
+    ObjcId padding;
+    std::size_t minimum;
+    std::size_t maximum;
+    std::size_t significant;
+    std::size_t width;
+    bool floats;
+    bool unsupported;
+};
+
+NumberFormatter& number_format(ObjcId self) {
+    return *reinterpret_cast<NumberFormatter*>(self);
+}
+
+ObjcId number_format_init(ObjcId self, ObjcSel) {
+    auto& f = number_format(self);
+    f.minimum = 1;
+    f.maximum = 42;
+    f.floats = true;
+    return self;
+}
+
+void number_format_destroy(ObjcId self) {
+    const auto& f = number_format(self);
+    finn_objc_release(f.format);
+    finn_objc_release(f.padding);
+}
+
+void number_format_set(ObjcId self, ObjcSel, ObjcId value) {
+    auto& f = number_format(self);
+    auto* old = f.format;
+    f.format = finn_objc_retain(value);
+    finn_objc_release(old);
+    const auto pattern = nsstring_to_utf8(value);
+    f.unsupported = pattern.size() > 1024 || pattern.find_first_not_of("#0") != std::string::npos;
+    if (f.unsupported) {
+        std::fprintf(stderr, "finn-darwin: unsupported NSNumberFormatter pattern\n");
+        return;
+    }
+    f.minimum = std::count(pattern.begin(), pattern.end(), '0');
+}
+
+ObjcId number_format_string(ObjcId self, ObjcSel, ObjcId value) {
+    const auto& f = number_format(self);
+    std::int64_t integer;
+    double real;
+    bool floating;
+    if (f.unsupported || !read_nsnumber(value, &integer, &real, &floating, nullptr)) return nullptr;
+    if (floating && (!std::isfinite(real) || std::trunc(real) != real)) {
+        std::fprintf(stderr, "finn-darwin: unsupported fractional NSNumberFormatter value\n");
+        return nullptr;
+    }
+    auto digits = std::to_string(integer);
+    if (integer < 0) digits.erase(0, 1);
+    // Round significant digits before applying the integer width. Working
+    // with decimal digits preserves both ends of the signed 64-bit range.
+    if (f.significant && digits.size() > f.significant) {
+        const auto n = f.significant;
+        const bool up = digits[n] > '5' || (digits[n] == '5' &&
+            ((digits[n - 1] - '0') % 2 || digits.find_first_not_of('0', n + 1) != std::string::npos));
+        std::fill(digits.begin() + n, digits.end(), '0');
+        if (up) {
+            auto pos = n;
+            while (pos && digits[pos - 1] == '9') digits[--pos] = '0';
+            if (pos) ++digits[pos - 1];
+            else digits.insert(0, "1");
+        }
+    }
+    if (digits.size() > f.maximum) digits.erase(0, digits.size() - f.maximum);
+    if (digits.size() < f.minimum) digits.insert(0, f.minimum - digits.size(), '0');
+    if (integer < 0) digits.insert(0, "-");
+    if (digits.size() < f.width) {
+        auto padding = f.padding ? nsstring_to_utf8(f.padding) : " ";
+        if (padding.empty() || padding.size() > 4) return nullptr;
+        std::string prefix;
+        for (auto i = digits.size(); i < f.width; ++i) prefix += padding;
+        digits = prefix + digits;
+    }
+    return finn_objc_autorelease(make_nsstring(digits));
+}
+
+template<std::size_t NumberFormatter::*Member>
+std::size_t format_get(ObjcId self, ObjcSel) {
+    return number_format(self).*Member;
+}
+
+template<std::size_t NumberFormatter::*Member>
+void format_set(ObjcId self, ObjcSel, std::size_t value) {
+    number_format(self).*Member = std::min<std::size_t>(value, 1024);
+}
+
+void register_number_formatter(ObjcClass* root) {
+    auto* base = finn_objc_allocateClassPair(root, "NSFormatter");
+    finn_objc_registerClassPair(base);
+    auto* cls = finn_objc_allocateClassPair(base, "NSNumberFormatter", sizeof(NumberFormatter));
+    cls->cpp_destructor = number_format_destroy;
+    auto method = [cls](const char* name, auto fn, const char* types = "") {
+        finn_class_addMethod(cls, finn_sel_registerName(name), to_imp(fn), types);
+    };
+    method("init", &number_format_init);
+    method("stringFromNumber:", &number_format_string);
+    method("stringForObjectValue:", &number_format_string);
+    method("format", +[](ObjcId s, ObjcSel) { return number_format(s).format; });
+    method("setFormat:", &number_format_set);
+    method("allowsFloats", +[](ObjcId s, ObjcSel) -> signed char { return number_format(s).floats; }, "B@:");
+    method("setAllowsFloats:", +[](ObjcId s, ObjcSel, signed char v) { number_format(s).floats = v; }, "v@:B");
+    method("paddingCharacter", +[](ObjcId s, ObjcSel) { return number_format(s).padding; });
+    method("setPaddingCharacter:", +[](ObjcId s, ObjcSel, ObjcId v) {
+        auto& f = number_format(s);
+        auto* old = f.padding;
+        f.padding = finn_objc_retain(v);
+        finn_objc_release(old);
+    });
+    method("formatWidth", &format_get<&NumberFormatter::width>, "Q@:");
+    method("setFormatWidth:", &format_set<&NumberFormatter::width>, "v@:Q");
+    method("minimumIntegerDigits", &format_get<&NumberFormatter::minimum>, "Q@:");
+    method("setMinimumIntegerDigits:", &format_set<&NumberFormatter::minimum>, "v@:Q");
+    method("maximumIntegerDigits", &format_get<&NumberFormatter::maximum>, "Q@:");
+    method("setMaximumIntegerDigits:", &format_set<&NumberFormatter::maximum>, "v@:Q");
+    method("maximumSignificantDigits", &format_get<&NumberFormatter::significant>, "Q@:");
+    method("setMaximumSignificantDigits:", &format_set<&NumberFormatter::significant>, "v@:Q");
+    finn_objc_registerClassPair(cls);
+}
+
 ObjcId nsnumber_stringValue(ObjcId self, ObjcSel) {
     std::int64_t iv = 0;
     double dv = 0.0;
@@ -5492,6 +5621,10 @@ bool commit_control_binding(ObjcId obj, std::string_view name, ObjcId value) {
     return true;
 }
 
+void notify_bound_property(ObjcId object, const std::string& name, ObjcId value) {
+    kvo_notify(object, name, value);
+}
+
 void reload_user_defaults() {
     g_loaded_defaults_path.clear();
     ensure_defaults_loaded();
@@ -5861,6 +5994,7 @@ void init_foundation(const std::string& bundle_path) {
     finn_class_addMethod(g_cls_nsnumber, finn_sel_registerName("initWithUnsignedInteger:"), to_imp(&nsnumber_initWithUnsignedLongLong));
     finn_class_addMethod(g_cls_nsnumber, finn_sel_registerName("initWithBool:"), to_imp(&nsnumber_initWithBool));
     finn_objc_registerClassPair(g_cls_nsnumber);
+    register_number_formatter(g_cls_nsobject);
 
     g_cls_nsconstint = finn_objc_allocateClassPair(g_cls_nsnumber, "NSConstantIntegerNumber");
     finn_objc_registerClassPair(g_cls_nsconstint);

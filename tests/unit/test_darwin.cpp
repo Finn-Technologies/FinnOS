@@ -806,6 +806,46 @@ bool test_main_nib() {
     CHECK(nib.nodes[3].text == "Quit" && nib.nodes[3].frame.height == 30);
     CHECK(nib.connections[0].source == 10 && nib.connections[0].destination == 2);
     CHECK(nib.connections[0].label == "terminate:" && !nib.connections[0].outlet);
+    auto numeric = [](const char* format, const char* binding) {
+        return make_archive([&](auto object, auto ref, auto text, auto number) {
+            object("NSObject", 1); ref("IB.objectdata", 1);
+            object("NSIBObjectData", 2); ref("NSRoot", 2); ref("NSConnections", 20);
+            object("NSCustomObject", 1); ref("NSClassName", 3);
+            text("NSApplication");
+            object("NSWindowTemplate", 3); ref("NSWindowClass", 5); ref("NSWindowRect", 6);
+            ref("NSWindowView", 7);
+            text("NSWindow");
+            text("{{0, 0}, {240, 160}}");
+            object("NSView", 1); ref("NSSubviews", 8);
+            object("NSArray", 2); ref("UINibEncoderEmptyKey", 9); ref("UINibEncoderEmptyKey", 14);
+            object("NSTextField", 2); ref("NSCell", 10); ref("NSFrameSize", 11);
+            object("NSTextFieldCell", 3); ref("NSContents", 12); ref("NSFormatter", 13);
+            number("NSCellFlags", 1u << 28);
+            text("{40, 22}");
+            object("NSNumber", 1); number("NS.intval", 7);
+            object(format, 0);
+            object("NSPopUpButton", 2); ref("NSCell", 15); ref("NSFrameSize", 11);
+            object("NSPopUpButtonCell", 2); ref("NSMenu", 16); number("NSSelectedIndex", 0);
+            object("NSMenu", 1); ref("NSMenuItems", 17);
+            object("NSArray", 1); ref("UINibEncoderEmptyKey", 18);
+            object("NSMenuItem", 1); ref("NSTitle", 19);
+            text("Choose");
+            object("NSArray", 1); ref("UINibEncoderEmptyKey", 21);
+            object("NSNibBindingConnector", 4); ref("NSSource", 14); ref("NSDestination", 22);
+            ref("NSBinding", 23); ref("NSKeyPath", 24);
+            object("NSArrayController", 0);
+            text(binding);
+            text("arrangedObjects");
+        });
+    };
+    CHECK(decode_main_nib(numeric("NSNumberFormatter", "content"), nib, error));
+    CHECK(nib.nodes.size() == 6 && nib.nodes[3].text == "7" && nib.nodes[3].formatter == 13);
+    CHECK(nib.number_formats.size() == 1 && nib.number_formats[0].id == 13);
+    CHECK(nib.nodes[4].kind == MainNib::Kind::Popup && nib.nodes[4].titles.size() == 1);
+    CHECK(nib.nodes[4].titles[0] == "Choose" && nib.nodes[4].selection == 0);
+    CHECK(nib.bindings.size() == 1 && nib.bindings[0].control == 14 && nib.bindings[0].source == 22);
+    CHECK(!decode_main_nib(numeric("OtherFormatter", "content"), nib, error));
+    CHECK(!decode_main_nib(numeric("NSNumberFormatter", "sortDescriptors"), nib, error));
     for (std::size_t n : {0u, 9u, 49u, 51u, static_cast<unsigned>(bytes.size() - 1)}) {
         CHECK(!decode_main_nib(std::string_view(bytes).substr(0, n), nib, error));
         CHECK(nib.nodes.empty() && !error.empty());
@@ -3532,9 +3572,52 @@ bool test_controller_hierarchy() {
     objc_send_name<void>(checkbox, "setEnabled:", static_cast<signed char>(0));
     objc_send_name<void>(checkbox, "performClick:", ObjcId{});
     CHECK(objc_send_name<std::intptr_t>(checkbox, "state") == 1);
+    auto format = fresh("NSNumberFormatter");
+    auto numeric = fresh("NSTextField");
+    objc_send_name<void>(numeric, "setFormatter:", format);
+    finn_objc_release(format);
+    CHECK(objc_send_name<ObjcId>(numeric, "formatter") == format);
+    objc_send_name<void>(format, "setFormat:", nsstring_from_utf8("00"));
+    objc_send_name<void>(format, "setFormatWidth:", std::size_t{2});
+    objc_send_name<void>(format, "setPaddingCharacter:", nsstring_from_utf8("0"));
+    objc_send_name<void>(format, "setAllowsFloats:", static_cast<signed char>(0));
+    objc_send_name<void>(format, "setMaximumSignificantDigits:", std::size_t{2});
+    objc_send_name<void>(format, "setMaximumIntegerDigits:", std::size_t{2});
+    CHECK(!objc_send_name<signed char>(format, "allowsFloats"));
+    auto formatted = [&](std::intptr_t n) {
+        objc_send_name<void>(numeric, "setIntegerValue:", n);
+        return nsstring_to_utf8(objc_send_name<ObjcId>(numeric, "stringValue"));
+    };
+    CHECK(formatted(0) == "00" && formatted(9) == "09" && formatted(59) == "59");
+    CHECK(formatted(-3) == "-03" && formatted(123) == "20");
+    objc_send_name<void>(numeric, "setFormatter:", ObjcId{});
+    CHECK(formatted(9) == "9");
+    finn_objc_release(numeric);
+
     auto popup = fresh("NSPopUpButton");
     auto names = fresh("NSMutableArray");
     for (auto text : {"Left", "Right"}) objc_send_name<void>(names, "addObject:", nsstring_from_utf8(text));
+    auto bound = fresh("NSPopUpButton");
+    auto items = fresh("NSArrayController");
+    auto data = fresh("NSMutableDictionary");
+    auto content = nsstring_from_utf8("choices");
+    objc_send_name<void>(items, "bind:toObject:withKeyPath:options:",
+        nsstring_from_utf8("contentArray"), data, content, ObjcId{});
+    objc_send_name<void>(bound, "bind:toObject:withKeyPath:options:",
+        nsstring_from_utf8("content"), items, nsstring_from_utf8("arrangedObjects"), ObjcId{});
+    CHECK(!objc_send_name<signed char>(bound, "isEnabled"));
+    objc_send_name<void>(data, "setValue:forKey:", names, content);
+    CHECK(objc_send_name<signed char>(bound, "isEnabled"));
+    CHECK(objc_send_name<std::intptr_t>(bound, "numberOfItems") == 2);
+    objc_send_name<void>(bound, "setTitle:", nsstring_from_utf8("Right"));
+    CHECK(objc_send_name<std::intptr_t>(bound, "indexOfSelectedItem") == 1);
+    CHECK(nsstring_to_utf8(objc_send_name<ObjcId>(bound, "titleOfSelectedItem")) == "Right");
+    objc_send_name<void>(items, "setContent:", ObjcId{});
+    CHECK(!objc_send_name<signed char>(bound, "isEnabled"));
+    CHECK(objc_send_name<std::intptr_t>(bound, "numberOfItems") == 0);
+    finn_objc_release(bound);
+    finn_objc_release(items);
+    finn_objc_release(data);
     auto segments = objc_send_name<ObjcId>(cls("NSSegmentedControl"),
         "segmentedControlWithLabels:trackingMode:target:action:", names, std::intptr_t{0}, ObjcId{}, ObjcSel{});
     CHECK(segments && objc_send_name<std::intptr_t>(segments, "segmentCount") == 2);

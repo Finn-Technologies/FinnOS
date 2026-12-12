@@ -252,6 +252,15 @@ Interface Builder's NIBArchive v1 format with a 16 MiB total interface budget.
   Outlets can use a setter or an object instance variable. Connections
   precede `awakeFromNib`, the initial windows and the launch notification.
   Buttons and menu commands with no recognized action stay disabled.
+  Numeric text fields accept archived integer values. An attached
+  NSNumberFormatter shares its settings with the controller outlet.
+  Integer formats support zero padding, field width, integer and
+  significant digit limits and signed decimal input. Fractional,
+  currency and localized format patterns remain unsupported.
+  A popup can show archived titles or bind its content to the arranged
+  objects of an NSArrayController. Replacing the bound source updates
+  the choices. A bound empty list disables the popup. Sorting, filtering
+  and observing in-place mutations of the source are unsupported.
   Menu commands with a nil target follow edits to the action selector
   and look up the current application delegate and application.
   A programmatic `NSBox` can paint a custom fill, border and rounded

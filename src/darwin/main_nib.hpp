@@ -14,7 +14,7 @@ struct MainNib {
     struct Frame { double x{}, y{}, width{}, height{}; };
     enum class Kind { Application, Owner, Controller, WindowController, ViewController,
                       Window, Content, View, Box, Button, Field, Label, Tabs, Page, Split, Scroll, TextView,
-                      Menu, Item, Separator };
+                      Menu, Item, Separator, Popup, ArrayController };
     struct Node {
         Id id{};
         Kind kind{};
@@ -35,6 +35,9 @@ struct MainNib {
         bool autoresizes_subviews = true;
         unsigned resize_mask = 0;
         int alignment = 0;
+        Id formatter{};
+        int selection = -1;
+        std::vector<std::string> titles;
     };
     struct Connection {
         Id source;
@@ -42,6 +45,21 @@ struct MainNib {
         std::string label;
         bool outlet;
     };
+    struct NumberFormat {
+        Id id{};
+        std::size_t minimum_digits = 1;
+        std::size_t maximum_digits = 42;
+        std::size_t width = 0;
+        bool allows_floats = true;
+    };
+    struct Binding {
+        Id control;
+        Id source;
+        std::string name;
+        std::string path;
+    };
+    std::vector<NumberFormat> number_formats;
+    std::vector<Binding> bindings;
     std::vector<Node> nodes;
     std::vector<Connection> connections;
     bool independent_controller(const Node& node) const;
