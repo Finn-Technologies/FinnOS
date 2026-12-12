@@ -48,6 +48,8 @@ struct View {
     Frame frame;
     bool flipped = false;
     bool use_frame = true;
+    // A flexible width or height preserves the combined margins on that axis.
+    std::array<std::optional<double>, 2> fixed_margins{};
     std::array<double, 2> intrinsic{-1, -1};
     std::array<float, 2> hugging{250, 250};
     std::array<float, 2> resistance{750, 750};

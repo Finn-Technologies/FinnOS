@@ -5053,6 +5053,11 @@ bool solve_view_tree(ObjcId root, DarwinSize available, DarwinSize* fit = nullpt
         node.frame = {v->frame.origin.x, v->frame.origin.y, v->frame.size.width, v->frame.size.height};
         node.flipped = view_flipped(objects[i]);
         node.use_frame = v->translates_autoresizing;
+        if (node.use_frame && node.parent >= 0) {
+            const auto& parent = views[node.parent].frame;
+            if (v->autoresizing_mask & 2) node.fixed_margins[0] = parent.width - node.frame.width;
+            if (v->autoresizing_mask & 16) node.fixed_margins[1] = parent.height - node.frame.height;
+        }
         node.hugging = {v->hugging[0], v->hugging[1]};
         node.resistance = {v->resistance[0], v->resistance[1]};
         const auto size = objc_send_name<DarwinSize>(objects[i], "intrinsicContentSize");

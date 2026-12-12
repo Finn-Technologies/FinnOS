@@ -142,9 +142,14 @@ bool solve_axis(std::vector<View>& views, const std::vector<Constraint>& rules, 
         }
         rows.push_back(std::move(position));
         rows.push_back({{{k + 1, 1}}, 0, 1000, 1});
-        // In a fitting-size window the children determine the parent.
-        // Prefer an empty leaf over collapsing the whole container.
-        const double hint = size > 0 ? (fixed ? 1000 : 0) : i - n;
+        // A previous layout may have given the container a nonzero size.
+        // Prefer its children's frames even when a leaf is empty. Otherwise
+        // a shrinking sibling can leave all the extra space in that leaf.
+        const bool stretch = fixed && p >= 0 && v.fixed_margins[dim].has_value();
+        if (stretch) {
+            rows.push_back({{{k + 1, 1}, {2 * p + 1, -1}}, -*v.fixed_margins[dim], 999});
+        }
+        const double hint = size > 0 && fixed && !stretch ? 1000 : i - n;
         rows.push_back({{{k + 1, 1}}, size, hint});
         const double intrinsic = v.intrinsic[dim];
         if (intrinsic >= 0 && std::isfinite(intrinsic)) {

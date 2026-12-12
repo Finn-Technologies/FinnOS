@@ -26,8 +26,9 @@ and the changes to it are worth reading.
   open beside their controls at fractional display settings.
 - The menu bar gives wider date icons room for the month and weekday
   while preserving the height of nearby icons.
-- macOS windows can grow and shrink with their contents. Itsycal can
-  show calendar weeks without clipping the last day of each row.
+- macOS windows and their inner views can grow and shrink together.
+  Itsycal shows the full calendar at all three sizes and can add week
+  numbers without clipping the last day of each row.
 - Itsycal applies datetime patterns as you type. Clearing the field
   restores the icon. Its Help links pass the app's saved URLs to FinnOS.
 - With ICU installed, macOS apps can format dates and day names for a

@@ -684,9 +684,38 @@ bool test_appkit_layout() {
     CHECK(l::solve(line, {{{1, l::top}, {0, l::top}, 10},
                           {{1, l::lastBaseline, {}, 5}, {2, l::lastBaseline, {}, 3}}}));
     CHECK(line[1].frame.y == 10 && line[2].frame.y == 9);
+    for (bool flipped : {false, true}) {
+        std::vector<l::View> views(3);
+        views[1].parent = 0;
+        views[1].flipped = flipped;
+        views[2].parent = 1;
+        views[2].frame = {6, 4, 180, 150};
+        views[2].fixed_margins = {12, 10};
+        for (double size : {240., 155.}) {
+            CHECK(l::solve(views, {{{1, l::width}, {}, size}, {{1, l::height}, {}, size - 20}}));
+            const auto& inset = views[2].frame;
+            CHECK(inset.x == 6 && inset.y == 4);
+            CHECK(inset.width == size - 12 && inset.height == size - 30);
+        }
+        CHECK(l::solve(views, {{{1, l::width}, {}, 240.}, {{2, l::width}, {}, 40.}}));
+        CHECK(views[2].frame.width == 40);
+    }
 
     // Independent trailing margins are lower bounds. The longest row
     // decides the fitting width even when the shortest was inserted first.
+    {
+        std::vector<l::View> fit(4);
+        fit[1].parent = 0;
+        fit[2].parent = fit[3].parent = 1;
+        for (double height : {195., 233., 195.}) {
+            fit[0].frame.height = 0;
+            fit[2].intrinsic[1] = height;
+            CHECK(l::solve(fit, {{{1, l::top}, {0, l::top}}, {{1, l::bottom}, {0, l::bottom}},
+                                 {{2, l::top}, {1, l::top}}, {{3, l::top}, {2, l::bottom}},
+                                 {{3, l::bottom}, {1, l::bottom}}}));
+            CHECK(fit[0].frame.height == height && fit[3].frame.height == 0);
+        }
+    }
     for (bool reverse : {false, true}) {
         std::vector<l::View> panel(4);
         for (int i = 1; i <= 3; ++i) {
