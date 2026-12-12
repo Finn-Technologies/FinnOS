@@ -88,7 +88,8 @@ CI (`make lint`) fails if any known app id appears under `src/comp`.
 
 `finn-comp` is a Qt 6 `QWaylandQuickCompositor` implementing `xdg-shell`,
 `xdg-decoration`, `text-input-v3`, `wp_viewporter`, and `wp_fractional_scale_v1`
-(served by finn-comp itself; Qt 6.12 has no fractional-scale support). Native
+(served by `finn-comp` directly). Qt Wayland clients such as the AppKit
+bridge can use that preferred scale when allocating their buffers. Native
 Qt 6 `FinnSDK` apps use custom client-side chrome (`FinnApplicationWindow` or
 `FinnWindow`, with `AdaptiveFormFactor` across `Desktop`/`Tablet`/`Mobile`/`TV`);
 clients keep their own title bars and buttons unless they negotiate

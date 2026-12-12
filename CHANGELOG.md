@@ -106,6 +106,8 @@ and the changes to it are worth reading.
 - First launch allows extra time to create the Wine prefix on slower
   systems. A failed setup reports the prefix and retries on the next launch.
   Only `finn-win init` forces a Wine prefix update.
+- The session applies the desktop scale once when launching installed
+  macOS apps. A 480 × 400 window opens at 720 × 600 pixels at 150%.
 - `finn-darwin` loads simple compiled Interface Builder windows, controls and
   menus for same-CPU Objective-C apps. Diagnosis reports missing or
   unsupported main interfaces. The shell keeps a guest's menu open during

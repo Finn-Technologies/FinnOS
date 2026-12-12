@@ -25,6 +25,7 @@ struct LinuxSandboxOptions {
     std::string xdisplay;       // Empty when Xwayland has no display yet.
     std::string icon;           // Declared icon; empty when the app has none.
     std::vector<std::string> icon_dirs;  // Extra icon roots for extraction dirs.
+    bool qt_uses_wayland_scale = false;
 };
 
 struct LinuxLaunchEnv {

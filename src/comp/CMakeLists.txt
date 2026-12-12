@@ -92,8 +92,8 @@ if(Qt6WaylandCompositor_FOUND)
     target_compile_definitions(finn-comp PRIVATE FINN_HAVE_QT_WAYLAND_COMPOSITOR=1)
     target_link_libraries(finn-comp PRIVATE Qt6::WaylandCompositor)
 
-    # wp_fractional_scale_v1: Qt 6.12 has no fractional-scale support, so
-    # generate the protocol code and serve it from fractional_scale.cpp.
+    # QWaylandCompositor needs a server-side wp_fractional_scale_v1
+    # implementation even when Qt clients support the protocol.
     # Without it Chromium-family/GDK clients cannot follow the display
     # scale (wl_output.scale stays 1) except via a forced device scale
     # factor, which crops their frames inside their own buffers.

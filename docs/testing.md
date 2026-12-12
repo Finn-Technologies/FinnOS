@@ -115,6 +115,10 @@ Login and logout need the VM and a real PAM stack:
   the app menu, check that the guest regains keyboard focus and use Quit.
   Remove the declared main nib from a disposable copy. Diagnosis must exit 2
   with the missing file name and launch must exit without a hidden event loop.
+- Launch the installed DeskTimer bundle from the session at 75%, 100%,
+  125%, 150% and 175%. Compare its 480 × 400 point frame with the measured
+  widths of 360, 480, 600, 720 and 840 pixels. At 150% start the timer
+  and check that the alert accepts both pointer and keyboard input.
 - At 150% scale, open a Wayland combo box and a nested menu. Compare
   the list width and left edge with the field. Move the window close
   to the bottom right and pick an entry above the field and in the

@@ -417,6 +417,11 @@ app directly. No guest binaries are in the tree.
 | [LetterCountChallenge](https://github.com/preble/Cocoa4eSolutions/tree/676242ad283d6466b5bbfac2c24578625d9e704a) | `awakeFromNib` cleared the output. Entering `Hello FinnOS` and clicking the button gave 12. | The unused `textField` outlet is absent. The input and output properties are connected. |
 | [Random](https://github.com/preble/Cocoa4eSolutions/tree/676242ad283d6466b5bbfac2c24578625d9e704a) | The controller's direct outlet displayed a date, then `Generator seeded`, then an integer matching the guest's log. | The date uses UTC. |
 
+The session launches installed bundles with the AppKit window size in
+points. Qt scales the Wayland buffer. For example, DeskTimer's 480 × 400
+window uses 720 × 600 pixels at 150% on the ARM64 VM. Relaunch after
+switching to or from a scale below 100% to apply the smaller multiplier.
+
 ### Intel Linux and universal bundles
 
 The x86-64 check used an emulated Linux machine with Qt 6, Xvfb and

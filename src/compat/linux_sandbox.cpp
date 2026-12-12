@@ -178,7 +178,10 @@ LinuxLaunchEnv build_linux_launch_env(const LinuxSandboxOptions& options) {
         const double s = options.display_scale;
         char buf[32];
         std::snprintf(buf, sizeof(buf), "%.4g", s);
-        plan.overrides.emplace_back("QT_SCALE_FACTOR", buf);
+        // Qt uses a minimum native device pixel ratio of 1. At 75% the
+        // environment still needs to supply the reduction.
+        const bool native_scale = s >= 1.0 && options.qt_uses_wayland_scale && !options.wayland_display.empty();
+        plan.overrides.emplace_back("QT_SCALE_FACTOR", native_scale ? "1" : buf);
         plan.overrides.emplace_back("QT_AUTO_SCREEN_SCALE_FACTOR", "0");
         // On Wayland, GTK3/GTK4/Firefox ignore GDK_SCALE and scale via GDK_DPI_SCALE
         // (and gtk-xft-dpi). Keeping GDK_SCALE=1 and setting GDK_DPI_SCALE=<scale>

@@ -986,7 +986,7 @@ void sync_dbus_activation_env(bool dark_theme, double display_scale) {
 
 bool spawn_argv(const std::vector<std::string>& argv,
                 const std::vector<std::pair<std::string, std::string>>& extra_env,
-                std::string* error) {
+                std::string* error, bool qt_uses_wayland_scale = false) {
     if (argv.empty()) {
         if (error) *error = "empty launch command";
         return false;
@@ -1008,6 +1008,7 @@ bool spawn_argv(const std::vector<std::string>& argv,
     sandbox.set_theme = true;
     sandbox.dark_theme = settings.dark;
     sandbox.display_scale = display_scale;
+    sandbox.qt_uses_wayland_scale = qt_uses_wayland_scale;
     sandbox.wayland_display = finn::kWaylandPath;
     sandbox.xdisplay = read_xdisplay();
     auto launch_env = finn::compat::build_linux_launch_env(sandbox);
@@ -1253,7 +1254,7 @@ bool spawn_app(const finn::App& app, std::string_view arg, std::string* error) {
         }
         auto argv = plan.argv;
         if (!arg.empty()) argv.emplace_back(arg);
-        if (!spawn_argv(argv, {}, error)) return false;
+        if (!spawn_argv(argv, {}, error, plan.qt_uses_wayland_scale)) return false;
         finn::sys::record_recent_app(app.id);
         return true;
     }
