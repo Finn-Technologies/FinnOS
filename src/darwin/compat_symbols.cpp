@@ -422,19 +422,47 @@ void objc_end_catch() {
     if (fn) fn();
 }
 
-// objc_getProperty/objc_setProperty are emitted by the compiler for @property
-// access when no direct ivar is available. A selector-keyed associated-object
-// store gives them real, per-object backing with the requested ownership.
-ObjcId objc_getProperty(ObjcId self, ObjcSel sel, bool atomic) {
-    (void)atomic;
-    if (!self || !sel) return nullptr;
-    return objc_getAssociatedObject(self, sel);
+// A compiled setter may be paired with a direct ivar load in the getter.
+// Both must use the same, adjusted byte offset, even with distinct selectors.
+std::mutex g_property_mu;
+std::unordered_map<ObjcId, std::set<ObjcId*>> g_owned_properties;
+
+ObjcId objc_getProperty(ObjcId self, ObjcSel, std::ptrdiff_t offset, signed char atomic) {
+    if (offset == 0) return reinterpret_cast<ObjcId>(finn_object_getClass(self));
+    auto* slot = finn_objc_property_slot(self, offset);
+    if (!slot) return nullptr;
+    if (!atomic) return *slot;
+    std::lock_guard<std::mutex> lock(g_property_mu);
+    return finn_objc_autorelease(finn_objc_retain(*slot));
 }
 
-void objc_setProperty(ObjcId self, ObjcSel sel, ObjcId value, bool atomic, bool copy) {
-    (void)atomic;
-    if (!self || !sel) return;
-    objc_setAssociatedObject(self, sel, value, copy ? kPolicyCopy : kPolicyRetain);
+void objc_setProperty(ObjcId self, ObjcSel, std::ptrdiff_t offset, ObjcId value,
+                      signed char, signed char copy) {
+    auto* slot = finn_objc_property_slot(self, offset);
+    if (!slot) return;
+    // Copying and releasing can run arbitrary guest code outside the lock.
+    auto stored = copy ? objc_send_name<ObjcId>(value, copy == 2 ? "mutableCopy" : "copy")
+                       : finn_objc_retain(value);
+    ObjcId previous;
+    {
+        std::lock_guard<std::mutex> lock(g_property_mu);
+        previous = *slot;
+        *slot = stored;
+        if (stored) {
+            g_owned_properties[self].insert(slot);
+        } else if (auto it = g_owned_properties.find(self); it != g_owned_properties.end()) {
+            it->second.erase(slot);
+            if (it->second.empty()) g_owned_properties.erase(it);
+        }
+    }
+    finn_objc_release(previous);
+}
+
+template <bool Copy>
+void set_property_fast(ObjcId self, ObjcSel sel, ObjcId value, std::ptrdiff_t offset) {
+    // The specialized entry points reverse the value and offset arguments.
+    // The shared ownership table serializes writes for both variants.
+    objc_setProperty(self, sel, offset, value, 1, Copy);
 }
 
 // ---------------------------------------------------------------------------
@@ -619,9 +647,10 @@ void init_compat_symbols() {
     add_fn("_objc_end_catch", to_ptr(&objc_end_catch));
     add_fn("_objc_getProperty", to_ptr(&objc_getProperty));
     add_fn("_objc_setProperty", to_ptr(&objc_setProperty));
-    add_fn("_objc_setProperty_atomic", to_ptr(&objc_setProperty));
-    add_fn("_objc_setProperty_nonatomic_copy", to_ptr(&objc_setProperty));
-    add_fn("_objc_setProperty_atomic_copy", to_ptr(&objc_setProperty));
+    add_fn("_objc_setProperty_atomic", to_ptr(&set_property_fast<false>));
+    add_fn("_objc_setProperty_nonatomic", to_ptr(&set_property_fast<false>));
+    add_fn("_objc_setProperty_nonatomic_copy", to_ptr(&set_property_fast<true>));
+    add_fn("_objc_setProperty_atomic_copy", to_ptr(&set_property_fast<true>));
     add_fn("_objc_retainBlock", to_ptr(&finn_objc_retain));
 
     add_fn("_dispatch_semaphore_create", to_ptr(&dispatch_semaphore_create));
@@ -701,6 +730,22 @@ void compat_weak_zero(ObjcId object) {
     if (it == g_weak_slots.end()) return;
     for (auto slot : it->second) *slot = nullptr;
     g_weak_slots.erase(it);
+}
+
+void compat_release_properties(ObjcId object) {
+    std::set<ObjcId*> slots;
+    {
+        std::lock_guard<std::mutex> lock(g_property_mu);
+        auto it = g_owned_properties.find(object);
+        if (it == g_owned_properties.end()) return;
+        slots.swap(it->second);
+        g_owned_properties.erase(it);
+    }
+    for (auto* slot : slots) {
+        auto value = *slot;
+        *slot = nullptr;
+        finn_objc_release(value);
+    }
 }
 
 bool compat_has_symbol(const std::string& macho_symbol) {

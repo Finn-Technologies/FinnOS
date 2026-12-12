@@ -3014,14 +3014,47 @@ static bool test_compat_symbols() {
     set_assoc(owner, &kKey, nullptr, 0);
     CHECK(get_assoc(owner, &kKey) == nullptr);
 
-    ObjcSel prop_sel = finn_sel_registerName("testProperty");
-    auto set_prop = from_void_ptr<void(*)(ObjcId, ObjcSel, ObjcId, bool, bool)>(
-        syms["_objc_setProperty"]);
-    auto get_prop = from_void_ptr<ObjcId(*)(ObjcId, ObjcSel, bool)>(
-        syms["_objc_getProperty"]);
-    set_prop(owner, prop_sel, value, false, false);
-    CHECK(get_prop(owner, prop_sel, false) == value);
-    set_prop(owner, prop_sel, nullptr, false, false);
+    auto* base = finn_objc_allocateClassPair(obj_cls, "TestPropertyOwner", 2 * sizeof(ObjcId));
+    const auto offset = static_cast<std::ptrdiff_t>(obj_cls->instance_size);
+    base->object_ivars.emplace("_title", offset);
+    finn_objc_registerClassPair(base);
+    auto* child = finn_objc_allocateClassPair(base, "TestPropertyChild");
+    finn_objc_registerClassPair(child);
+    auto instance = finn_objc_alloc_object(child);
+    auto* direct = reinterpret_cast<ObjcId*>(reinterpret_cast<char*>(instance) + offset);
+    auto setter = finn_sel_registerName("setTitle:");
+    auto getter = finn_sel_registerName("title");
+    using Set = void (*)(ObjcId, ObjcSel, std::ptrdiff_t, ObjcId, signed char, signed char);
+    using Get = ObjcId (*)(ObjcId, ObjcSel, std::ptrdiff_t, signed char);
+    using FastSet = void (*)(ObjcId, ObjcSel, ObjcId, std::ptrdiff_t);
+    auto set_prop = from_void_ptr<Set>(syms["_objc_setProperty"]);
+    auto get_prop = from_void_ptr<Get>(syms["_objc_getProperty"]);
+    set_prop(instance, setter, offset, value, 0, 0);
+    CHECK(*direct == value && get_prop(instance, getter, offset, 0) == value);
+    set_prop(instance, setter, offset, nullptr, 0, 0);
+    CHECK(!*direct);
+    for (auto key : {"_objc_setProperty_atomic", "_objc_setProperty_nonatomic",
+                     "_objc_setProperty_atomic_copy", "_objc_setProperty_nonatomic_copy"}) {
+        auto fast = from_void_ptr<FastSet>(syms[key]);
+        CHECK(fast);
+        fast(instance, setter, value, offset);
+        auto pool = finn_objc_autoreleasePoolPush();
+        CHECK(*direct == value && get_prop(instance, getter, offset, 1) == value);
+        fast(instance, setter, nullptr, offset);
+        finn_objc_autoreleasePoolPop(pool);
+        CHECK(!*direct);
+    }
+    for (auto invalid : {-1, 0, 1, int(offset + 8), INT_MAX})
+        set_prop(instance, setter, invalid, value, 1, 0);
+    CHECK(instance->isa == child && !*direct && !direct[1]);
+    auto temporary = finn_objc_alloc_object(obj_cls);
+    ObjcId watched = nullptr;
+    compat_weak_store(&watched, temporary);
+    set_prop(instance, setter, offset, temporary, 1, 0);
+    finn_objc_release(temporary);
+    CHECK(watched && *direct == watched);
+    finn_objc_release(instance);
+    CHECK(!watched);
 
     auto copy_weak = from_void_ptr<void(*)(ObjcId*, ObjcId*)>(syms["_objc_copyWeak"]);
     ObjcId weak = nullptr;

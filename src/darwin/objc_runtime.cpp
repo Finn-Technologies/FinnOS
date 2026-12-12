@@ -1350,6 +1350,20 @@ ObjcId finn_objc_alloc_object(ObjcClass* cls, std::size_t total_size) {
     return obj;
 }
 
+ObjcId* finn_objc_property_slot(ObjcId obj, std::ptrdiff_t offset) {
+    if (offset <= 0 || !heap_header_of(obj)) return nullptr;
+    const auto index = static_cast<std::size_t>(offset);
+    // Only realized object ivars are eligible. A bad offset must never
+    // overwrite the bridge's C++ fields, the isa or a guest scalar.
+    for (auto* cls = obj->isa; cls; cls = cls->superclass) {
+        if (index % alignof(ObjcId) || index + sizeof(ObjcId) > cls->instance_size) break;
+        for (auto& [name, pos] : cls->object_ivars)
+            if (pos == index)
+                return reinterpret_cast<ObjcId*>(reinterpret_cast<std::uint8_t*>(obj) + index);
+    }
+    return nullptr;
+}
+
 ObjcId finn_objc_retain(ObjcId obj) {
     if (auto* hdr = heap_header_of(obj)) {
         hdr->refcount.fetch_add(1, std::memory_order_relaxed);
@@ -1380,6 +1394,7 @@ void finn_objc_release(ObjcId obj) {
     if (hdr->refcount.fetch_sub(1, std::memory_order_acq_rel) == 1) {
         // A weak reference must read as nil after the last strong release.
         compat_weak_zero(obj);
+        compat_release_properties(obj);
         forget_bindings(obj);
         // A guest subclass inherits its bridge superclass's storage. Each
         // bridge destructor owns the complete layout, so call only the nearest.
