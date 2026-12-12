@@ -7,6 +7,22 @@
 
 namespace finn::darwin {
 
+struct SwiftHasher {
+    std::uint64_t buffer;      // _TailBuffer.value
+    std::uint64_t v[8];        // _State.v0 .. v7
+};
+static_assert(sizeof(SwiftHasher) == 72);
+
+constexpr std::uint64_t kExecSeed0 = 0x9e3779b97f4a7c15ull;
+constexpr std::uint64_t kExecSeed1 = 0xbf58476d1ce4e5b9ull;
+void hasher_seed(SwiftHasher* h, std::uint64_t value, std::uint64_t seed0 = kExecSeed0,
+                 std::uint64_t seed1 = kExecSeed1);
+void hasher_combine_u64(SwiftHasher* h, std::uint64_t value);
+void hasher_combine_string(SwiftHasher* h, std::string_view value);
+std::intptr_t hasher_finalize(SwiftHasher* h);
+std::intptr_t swift_hash_string(std::string_view value, std::uint64_t seed);
+std::string swift_nfc(std::string_view text);
+
 // The compiler calls these slots directly for values held inside Any.
 struct SwiftValueWitnesses {
     using Transfer = void* (*)(void*, const void*, const void*);

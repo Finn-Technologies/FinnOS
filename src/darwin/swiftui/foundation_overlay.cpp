@@ -145,96 +145,20 @@ bool is_live_backing(const void* obj) {
 }
 
 // ---------------------------------------------------------------------------
-// 1. Hasher -- Swift stdlib SipHash-2-4, byte for byte (verified against the
-//    output of a host `swiftc -O` program for empty and combined hashers).
-// ---------------------------------------------------------------------------
-
-struct SwiftHasher {
-    std::uint64_t buffer;      // _TailBuffer.value
-    std::uint64_t v[8];        // _State.v0 .. v7
-};
-static_assert(sizeof(SwiftHasher) == 72);
-
-constexpr std::uint64_t kSipC0 = 0x736f6d6570736575ull;
-constexpr std::uint64_t kSipC1 = 0x646f72616e646f6dull;
-constexpr std::uint64_t kSipC2 = 0x6c7967656e657261ull;
-constexpr std::uint64_t kSipC3 = 0x7465646279746573ull;
-
-// A fixed, documented execution seed.  Swift deliberately does not promise
-// hash stability across executions; a deterministic seed makes our runtime
-// reproducible while preserving SipHash's avalanche behaviour.
-constexpr std::uint64_t kExecSeed0 = 0x9e3779b97f4a7c15ull;
-constexpr std::uint64_t kExecSeed1 = 0xbf58476d1ce4e5b9ull;
-
-std::uint64_t rotl64(std::uint64_t x, unsigned b) {
-    return (x << b) | (x >> (64 - b));
-}
-
-void sip_round(std::uint64_t* v) {
-    v[0] += v[1]; v[1] = rotl64(v[1], 13); v[1] ^= v[0]; v[0] = rotl64(v[0], 32);
-    v[2] += v[3]; v[3] = rotl64(v[3], 16); v[3] ^= v[2];
-    v[0] += v[3]; v[3] = rotl64(v[3], 21); v[3] ^= v[0];
-    v[2] += v[1]; v[1] = rotl64(v[1], 17); v[1] ^= v[2]; v[2] = rotl64(v[2], 32);
-}
-
-void sip_compress(std::uint64_t* v, std::uint64_t m) {
-    v[3] ^= m;
-    sip_round(v);
-    v[0] ^= m;
-}
-
-std::uint64_t sip_finalize(std::uint64_t* v, std::uint64_t tail_and_count) {
-    sip_compress(v, tail_and_count);
-    v[2] ^= 0xff;
-    for (int i = 0; i < 3; ++i) sip_round(v);
-    return v[0] ^ v[1] ^ v[2] ^ v[3];
-}
-
-void hasher_seed(SwiftHasher* h, std::uint64_t value) {
-    const std::uint64_t s0 = kExecSeed0 ^ value;
-    h->buffer = 0;
-    h->v[0] = kSipC0 ^ s0;
-    h->v[1] = kSipC1 ^ kExecSeed1;
-    h->v[2] = kSipC2 ^ s0;
-    h->v[3] = kSipC3 ^ kExecSeed1;
-    for (int i = 4; i < 8; ++i) h->v[i] = 0;
-}
-
-// Swift's _TailBuffer.append(UInt64): returns a full 8-byte chunk when one is
-// ready, otherwise updates the pending tail and returns 0.
-std::uint64_t tail_append(std::uint64_t* buffer, std::uint64_t bytes) {
-    const unsigned c = static_cast<unsigned>(*buffer >> 56) & 7u;
-    if (c == 0) {
-        *buffer += (std::uint64_t{8} << 56);
-        return bytes;
-    }
-    const unsigned shift = c * 8;
-    const std::uint64_t chunk = (*buffer & ~(0xffull << 56)) | (bytes << shift);
-    *buffer = (((*buffer >> 56) + 8) << 56) | (bytes >> (64 - shift));
-    return chunk;
-}
-
-void hasher_combine_u64(SwiftHasher* h, std::uint64_t value) {
-    const std::uint64_t chunk = tail_append(&h->buffer, value);
-    sip_compress(h->v, chunk);
-}
-
-std::intptr_t hasher_finalize(SwiftHasher* h) {
-    return static_cast<std::intptr_t>(sip_finalize(h->v, h->buffer));
-}
-
-// Swift's Hasher.init(_seed:) is an address-only return: the caller passes the
-// result pointer in x8 and the seed in x0.  A tiny assembly trampoline moves
-// them into the C ABI positions used by `hasher_init_seed`.
-// `Hasher.init(_seed:)` has an address-only indirect result in x8 (Swift ABI).
-// A tiny arm64 trampoline moves the seed and the result pointer into the C ABI
-// positions used by the implementation below.  The app's own `Hasher()` is
-// inlined; this entry point is for code that calls the out-of-line initializer.
+// Hasher receives its initialization buffer in x8 and its mutable self
+// in x20 on ARM. The Intel thunks capture rax and r13 respectively.
 // Referenced only by name from the inline-asm trampoline below, which LTO
 // cannot see -- without `used`, -flto deletes this as dead code and the link
 // fails with an undefined reference from the asm branch.
-extern "C" __attribute__((used)) void fo_hasher_init_seed_impl(std::uintptr_t seed, void* out) {
+extern "C" __attribute__((used)) void fo_hasher_init_seed_impl(void* out, std::uintptr_t seed) {
     hasher_seed(static_cast<SwiftHasher*>(out), static_cast<std::uint64_t>(seed));
+}
+
+extern "C" __attribute__((used)) void fo_hasher_combine_impl(std::uintptr_t value, SwiftHasher* h) {
+    hasher_combine_u64(h, value);
+}
+extern "C" __attribute__((used)) std::intptr_t fo_hasher_finalize_impl(SwiftHasher* h) {
+    return hasher_finalize(h);
 }
 
 #if defined(__aarch64__)
@@ -245,33 +169,35 @@ extern "C" __attribute__((used)) void fo_hasher_init_seed_impl(std::uintptr_t se
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wattributes"
 #endif
-__attribute__((naked)) void shim_hasher_init_seed() {
 #if defined(__APPLE__)
-    __asm__ volatile("mov x1, x0\n\tmov x0, x8\n\tb _fo_hasher_init_seed_impl\n");
+#define HASH_ENTRY(label) "b _" #label "\n"
 #else
-    __asm__ volatile("mov x1, x0\n\tmov x0, x8\n\tb fo_hasher_init_seed_impl\n");
+#define HASH_ENTRY(label) "b " #label "\n"
 #endif
+__attribute__((naked)) void shim_hasher_init_seed() {
+    asm volatile("mov x1, x0\n\tmov x0, x8\n\t" HASH_ENTRY(fo_hasher_init_seed_impl));
 }
+__attribute__((naked)) void shim_hasher_combine() {
+    asm volatile("mov x1, x20\n\t" HASH_ENTRY(fo_hasher_combine_impl));
+}
+__attribute__((naked)) void shim_hasher_finalize() {
+    asm volatile("mov x0, x20\n\t" HASH_ENTRY(fo_hasher_finalize_impl));
+}
+#undef HASH_ENTRY
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC diagnostic pop
 #endif
+#else
+constexpr auto shim_hasher_init_seed = result_arg<&fo_hasher_init_seed_impl>;
+constexpr auto shim_hasher_combine = arg_self<&fo_hasher_combine_impl>;
+constexpr auto shim_hasher_finalize = self_pointer<&fo_hasher_finalize_impl>;
 #endif
-
-std::intptr_t shim_hasher_combine(SwiftHasher* h, std::uintptr_t value) {
-    if (!h) return 0;
-    hasher_combine_u64(h, static_cast<std::uint64_t>(value));
-    return 0;
-}
-
-std::intptr_t shim_hasher_finalize(SwiftHasher* h) {
-    return h ? hasher_finalize(h) : 0;
-}
 
 std::intptr_t shim_hasher_static_hash_u64(std::intptr_t seed, std::uint64_t value) {
     SwiftHasher h;
     hasher_seed(&h, static_cast<std::uint64_t>(seed));
-    sip_compress(h.v, value);
-    return static_cast<std::intptr_t>(sip_finalize(h.v, std::uint64_t{8} << 56));
+    hasher_combine_u64(&h, value);
+    return hasher_finalize(&h);
 }
 
 std::intptr_t shim_hasher_static_hash_bytes(std::intptr_t seed, std::uint64_t bytes,
@@ -280,7 +206,8 @@ std::intptr_t shim_hasher_static_hash_bytes(std::intptr_t seed, std::uint64_t by
     hasher_seed(&h, static_cast<std::uint64_t>(seed));
     const std::uint64_t n = static_cast<std::uint64_t>(count) & 7u;
     const std::uint64_t tail = bytes & ((std::uint64_t{1} << (n * 8)) - 1);
-    return static_cast<std::intptr_t>(sip_finalize(h.v, (n << 56) | tail));
+    h.buffer = (n << 56) | tail;
+    return hasher_finalize(&h);
 }
 
 // ---------------------------------------------------------------------------
@@ -869,18 +796,17 @@ SwiftString shim_string_removing_percent_encoding(SwiftString direct) {
 }
 
 std::int64_t shim_string_hash_value(SwiftString self) {
-    const std::string text = from_swift_string(self);
-    SwiftHasher hasher{};
-    hasher_seed(&hasher, 0);
-    std::size_t i = 0;
-    while (i < text.size()) {
-        std::uint64_t chunk = 0;
-        const std::size_t take = std::min<std::size_t>(8, text.size() - i);
-        std::memcpy(&chunk, text.data() + i, take);
-        hasher_combine_u64(&hasher, chunk);
-        i += take;
-    }
-    return static_cast<std::int64_t>(hasher_finalize(&hasher));
+    return swift_hash_string(from_swift_string(self), 0);
+}
+
+void shim_string_hash_into(SwiftHasher* hasher, SwiftString text) {
+    hasher_combine_string(hasher, from_swift_string(text));
+}
+
+bool shim_compare_strings(SwiftString a, SwiftString b, std::uint8_t expecting) {
+    const auto left = swift_nfc(from_swift_string(a));
+    const auto right = swift_nfc(from_swift_string(b));
+    return expecting == 0 ? left == right : expecting == 1 && left < right;
 }
 
 // ---------------------------------------------------------------------------
@@ -2548,8 +2474,8 @@ SwiftConformanceRecord* make_overlay_conformance(const char* proto_mangled,
 
 SwiftConformanceRecord* g_url_hashable = make_overlay_conformance(
     "$sSH", g_url_meta, {reinterpret_cast<void*>(&shim_url_equal),
-                         reinterpret_cast<void*>(&shim_hasher_combine),
-                         reinterpret_cast<void*>(&shim_hasher_finalize)});
+                         to_ptr(shim_hasher_combine),
+                         to_ptr(shim_hasher_finalize)});
 SwiftConformanceRecord* g_date_equatable = make_overlay_conformance(
     "$sSQ", g_date_meta, {reinterpret_cast<void*>(&shim_date_equal)});
 
@@ -2746,12 +2672,12 @@ void add_metadata(SymbolTable* table, const char* symbol, const void* meta) {
 }  // namespace
 
 void register_swift_foundation_overlay(SymbolTable* table) {
-    // Hasher (Swift standard library, used by Swift Foundation hashing).
-#if defined(__aarch64__)
-    (*table)["_$ss6HasherV5_seedABSi_tcfC"] = to_ptr(&shim_hasher_init_seed);
-#endif
-    (*table)["_$ss6HasherV8_combineyySuF"] = to_ptr(&shim_hasher_combine);
-    (*table)["_$ss6HasherV9_finalizeSiyF"] = to_ptr(&shim_hasher_finalize);
+    (*table)["_$ss6HasherV5_seedABSi_tcfC"] = to_ptr(shim_hasher_init_seed);
+    (*table)["_$ss6HasherV8_combineyySuF"] = to_ptr(shim_hasher_combine);
+    (*table)["_$ss6HasherV9_finalizeSiyF"] = to_ptr(shim_hasher_finalize);
+    (*table)["_$sSS4hash4intoys6HasherVz_tF"] = to_ptr(&shim_string_hash_into);
+    (*table)["_$ss27_stringCompareWithSmolCheck__9expectingSbs11_StringGutsV_ADs01_G16ComparisonResultOtF"] =
+        to_ptr(&shim_compare_strings);
     (*table)["_$ss6HasherV5_hash4seed_S2i_s6UInt64VtFZ"] = to_ptr(&shim_hasher_static_hash_u64);
     (*table)["_$ss6HasherV5_hash4seed5bytes5countS2i_s6UInt64VSitFZ"] =
         to_ptr(&shim_hasher_static_hash_bytes);
@@ -2953,13 +2879,11 @@ bool swift_foundation_overlay_self_test() {
         ok = ok && cond;
     };
 
-    // SipHash-2-4 reference value produced by host swiftc -O.
+    // SWIFT_DETERMINISTIC_HASHING=1 on macOS uses a zero execution seed.
     SwiftHasher h;
-    hasher_seed(&h, kExecSeed0);  // deterministic seed for the test
-    SwiftHasher expected = h;
-    const std::intptr_t expected_hash = static_cast<std::intptr_t>(
-        sip_finalize(expected.v, expected.buffer));
-    check(hasher_finalize(&h) == expected_hash, "Hasher finalize uses SipHash-2-4 state");
+    hasher_seed(&h, 0, 0, 0);
+    hasher_combine_string(&h, "12345678");
+    check(hasher_finalize(&h) == 4669193037608055501LL, "String hash includes the terminator");
     SwiftHasher h1, h2;
     hasher_seed(&h1, 1); hasher_seed(&h2, 1);
     hasher_combine_u64(&h1, 42); hasher_combine_u64(&h2, 42);

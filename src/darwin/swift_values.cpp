@@ -12,6 +12,11 @@
 #include <cstring>
 #include <limits>
 
+#ifdef FINN_DARWIN_ICU
+#include <unicode/normalizer2.h>
+#include <unicode/unistr.h>
+#endif
+
 namespace finn::darwin {
 namespace {
 
@@ -146,6 +151,116 @@ struct AnyMetadata {
 } any;
 
 }  // namespace
+
+namespace {
+
+constexpr std::uint64_t kSipC0 = 0x736f6d6570736575ull;
+constexpr std::uint64_t kSipC1 = 0x646f72616e646f6dull;
+constexpr std::uint64_t kSipC2 = 0x6c7967656e657261ull;
+constexpr std::uint64_t kSipC3 = 0x7465646279746573ull;
+
+std::uint64_t rotl64(std::uint64_t x, unsigned b) {
+    return (x << b) | (x >> (64 - b));
+}
+
+void sip_round(std::uint64_t* v) {
+    v[0] += v[1]; v[1] = rotl64(v[1], 13); v[1] ^= v[0]; v[0] = rotl64(v[0], 32);
+    v[2] += v[3]; v[3] = rotl64(v[3], 16); v[3] ^= v[2];
+    v[0] += v[3]; v[3] = rotl64(v[3], 21); v[3] ^= v[0];
+    v[2] += v[1]; v[1] = rotl64(v[1], 17); v[1] ^= v[2]; v[2] = rotl64(v[2], 32);
+}
+
+void sip_compress(std::uint64_t* v, std::uint64_t m) {
+    v[3] ^= m;
+    sip_round(v);
+    v[0] ^= m;
+}
+
+std::uint64_t sip_finalize(std::uint64_t* v, std::uint64_t tail_and_count) {
+    sip_compress(v, tail_and_count);
+    v[2] ^= 0xff;
+    for (int i = 0; i < 3; ++i) sip_round(v);
+    return v[0] ^ v[1] ^ v[2] ^ v[3];
+}
+
+// The Swift ABI combines one full word per SipHash-1-3 compression.
+std::uint64_t tail_append(std::uint64_t* buffer, std::uint64_t bytes) {
+    const unsigned shift = (static_cast<unsigned>(*buffer >> 56) & 7u) * 8;
+    const auto count = (*buffer + (std::uint64_t{8} << 56)) & (0xffull << 56);
+    const auto chunk = (*buffer & ~(0xffull << 56)) | (bytes << shift);
+    *buffer = count | (shift ? bytes >> (64 - shift) : 0);
+    return chunk;
+}
+
+void hasher_byte(SwiftHasher* h, unsigned char value) {
+    const auto n = h->buffer >> 56;
+    const unsigned shift = (n & 7u) * 8;
+    const auto bytes = (h->buffer & ~(0xffull << 56)) | (std::uint64_t{value} << shift);
+    if (shift == 56) sip_compress(h->v, bytes);
+    h->buffer = ((n + 1) << 56) | (shift == 56 ? 0 : bytes);
+}
+
+}  // namespace
+
+void hasher_seed(SwiftHasher* h, std::uint64_t value, std::uint64_t seed0, std::uint64_t seed1) {
+    *h = {};
+    const std::uint64_t s0 = seed0 ^ value;
+    h->v[0] = kSipC0 ^ s0;
+    h->v[1] = kSipC1 ^ seed1;
+    h->v[2] = kSipC2 ^ s0;
+    h->v[3] = kSipC3 ^ seed1;
+}
+
+void hasher_combine_u64(SwiftHasher* h, std::uint64_t value) {
+    const std::uint64_t chunk = tail_append(&h->buffer, value);
+    sip_compress(h->v, chunk);
+}
+
+std::intptr_t hasher_finalize(SwiftHasher* h) {
+    return static_cast<std::intptr_t>(sip_finalize(h->v, h->buffer));
+}
+
+std::string swift_nfc(std::string_view text) {
+#ifdef FINN_DARWIN_ICU
+    if (text.size() <= INT32_MAX && std::any_of(text.begin(), text.end(),
+            [](unsigned char byte) { return byte >= 128; })) {
+        UErrorCode status = U_ZERO_ERROR;
+        const auto* nfc = icu::Normalizer2::getNFCInstance(status);
+        if (U_SUCCESS(status)) {
+            auto input = icu::UnicodeString::fromUTF8(
+                icu::StringPiece(text.data(), static_cast<int32_t>(text.size())));
+            icu::UnicodeString output;
+            nfc->normalize(input, output, status);
+            if (U_SUCCESS(status)) {
+                std::string utf8;
+                output.toUTF8String(utf8);
+                return utf8;
+            }
+        }
+    }
+#endif
+    return std::string(text);
+}
+
+void hasher_combine_string(SwiftHasher* h, std::string_view value) {
+    const auto text = swift_nfc(value);
+    std::size_t i = 0;
+    for (; i + 8 <= text.size(); i += 8) {
+        std::uint64_t word;
+        std::memcpy(&word, text.data() + i, sizeof(word));
+        hasher_combine_u64(h, word);
+    }
+    for (; i < text.size(); ++i) hasher_byte(h, static_cast<unsigned char>(text[i]));
+    // A byte that cannot occur in UTF-8 separates successive strings.
+    hasher_byte(h, 0xff);
+}
+
+std::intptr_t swift_hash_string(std::string_view value, std::uint64_t seed) {
+    SwiftHasher h;
+    hasher_seed(&h, seed);
+    hasher_combine_string(&h, value);
+    return hasher_finalize(&h);
+}
 
 std::string swift_decimal(float value) { return decimal(value); }
 std::string swift_decimal(double value) { return decimal(value); }

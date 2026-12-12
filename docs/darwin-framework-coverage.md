@@ -149,7 +149,11 @@ these framework surfaces are real:
   separate entry points. General protocol casts, bridging between numeric
   types and arbitrary user-defined payloads remain unsupported. Swift
   printing, Foundation and string hashing share a decoder for short
-  inline text and long UTF-8 literals. For these six types and `Any`,
+  inline text and long UTF-8 literals. The direct String entry points and
+  protocol witnesses use the same SipHash-1-3 byte stream. ICU builds
+  compare and hash NFC text, including canonically equivalent file names.
+  Minimal builds compare UTF-8 bytes without normalization.
+  For these six types and `Any`,
   `swift_allocBox` returns the object and projected storage. Shared boxes
   copy their payload through its witness before modification. Releasing
   the last reference destroys the payload, while `swift_deallocBox`

@@ -4332,6 +4332,23 @@ bool test_swift_runtime_batch() {
     register_swift_runtime_symbols(&table);
     auto sym = [&](const char* n) { return table.at(n); };
 
+    // Captured with SWIFT_DETERMINISTIC_HASHING=1 on macOS. Cover the
+    // terminator on either side of a complete SipHash input word.
+    auto digest = [](std::string_view text, std::uint64_t seed) {
+        SwiftHasher h;
+        hasher_seed(&h, seed, 0, 0);
+        hasher_combine_string(&h, text);
+        return hasher_finalize(&h);
+    };
+    CHECK(digest("", 0) == 3476900567878811119LL);
+    CHECK(digest("x", 42) == -8646285354831556030LL);
+    CHECK(digest("1234567", 0) == -5069660037085929404LL);
+    CHECK(digest("12345678", 0) == 4669193037608055501LL);
+    CHECK(digest("test & test", 42) == -6746186881375900975LL);
+    CHECK(digest("İstanbul", 0) == -3691096124672851237LL);
+#ifdef FINN_DARWIN_ICU
+    CHECK(digest("I\u0307stanbul", 42) == -2304081649546451459LL);
+#endif
     using AllocBoxFn = SwiftBoxPair (*)(const void*);
     using ProjectFn = void* (*)(SwiftHeapObject*);
     using MakeUniqueFn = SwiftBoxPair (*)(SwiftHeapObject**, const void*, std::size_t);

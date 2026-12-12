@@ -40,7 +40,8 @@ and the changes to it are worth reading.
   last owner releases them, including after a weak reference is moved.
   Swift file URLs keep their path when copied and passed to Objective-C.
   Cocoa apps can exchange lists of URLs, text, integers and booleans
-  between Swift and Objective-C.
+  between Swift and Objective-C. Swift string comparisons and hashing
+  recognize canonically equivalent Unicode text on ICU builds.
 - Core Graphics and Foundation split a rectangle from the requested
   edge, including the right and upper edges, and limit oversized slices.
 - macOS apps can read the US keyboard layout and translate Shift,

@@ -51,10 +51,10 @@ target_link_libraries(finn-darwin PRIVATE
 )
 
 if(ICU_FOUND)
-    set_property(SOURCE foundation.cpp APPEND PROPERTY COMPILE_DEFINITIONS FINN_DARWIN_ICU=1)
+    set_property(SOURCE foundation.cpp swift_values.cpp APPEND PROPERTY COMPILE_DEFINITIONS FINN_DARWIN_ICU=1)
     target_link_libraries(finn-darwin PRIVATE ICU::i18n ICU::uc)
 else()
-    message(STATUS "finn-darwin: ICU unavailable, date templates disabled")
+    message(STATUS "finn-darwin: ICU unavailable, date templates and Unicode normalization disabled")
 endif()
 
 if(Qt6Widgets_FOUND)
