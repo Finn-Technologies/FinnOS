@@ -76,6 +76,13 @@ BINS          = test_app_registry test_animation test_spring test_compositor \
 # The host-only suite also runs on machines without Qt. Native build jobs
 # provide Qt and exercise the same PDF and gallery controller used by Viewer.
 ifneq ($(shell pkg-config --exists Qt6Gui 2>/dev/null && echo yes),)
+ifeq ($(shell uname -s),Linux)
+BINS += test_files_controller
+test_files_controller: test_files_controller.cpp ../../apps/files/files_controller.cpp ../../apps/files/files_controller.hpp ../../src/session/client.cpp
+	$(shell pkg-config --variable=libexecdir Qt6Core)/moc ../../apps/files/files_controller.hpp -o moc_files_controller.cpp
+	$(CXX) $(CXXFLAGS) $(SAN) -fPIC -I../../src $(shell pkg-config --cflags Qt6Gui) -o $@ \
+		test_files_controller.cpp ../../apps/files/files_controller.cpp moc_files_controller.cpp ../../src/session/client.cpp $(shell pkg-config --libs Qt6Gui)
+endif
 BINS += test_viewer_controller
 test_viewer_controller: test_viewer_controller.cpp ../../apps/viewer/viewer_controller.cpp ../../apps/viewer/viewer_controller.hpp
 	$(shell pkg-config --variable=libexecdir Qt6Core)/moc ../../apps/viewer/viewer_controller.hpp -o moc_viewer_controller.cpp
@@ -248,6 +255,9 @@ test_app_suggest: test_app_suggest.cpp ../../src/compat/app_suggest.cpp \
 	$(CXX) $(CXXFLAGS) $(SAN) -Wno-maybe-uninitialized -I../../src -o $@ test_app_suggest.cpp ../../src/compat/app_suggest.cpp
 
 run: $(BINS)
+ifneq ($(filter test_files_controller,$(BINS)),)
+	./test_files_controller
+endif
 ifneq ($(filter test_viewer_controller,$(BINS)),)
 	./test_viewer_controller
 endif
@@ -278,6 +288,6 @@ endif
 	python3 test_tokens.py
 
 clean:
-	rm -f $(BINS) test_darwin_msgsend.o moc_viewer_controller.cpp
+	rm -f $(BINS) test_darwin_msgsend.o moc_viewer_controller.cpp moc_files_controller.cpp
 
 .PHONY: all run clean

@@ -28,6 +28,9 @@ class FilesController : public QAbstractListModel {
     Q_PROPERTY(bool showHidden READ showHidden WRITE setShowHidden NOTIFY filterChanged)
     Q_PROPERTY(QString filterText READ filterText WRITE setFilterText NOTIFY filterChanged)
     Q_PROPERTY(QString sortBy READ sortBy WRITE setSortBy NOTIFY filterChanged)
+    Q_PROPERTY(QVariantList volumes MEMBER volumes_ NOTIFY volumesChanged)
+    Q_PROPERTY(bool transferring MEMBER transferring_ NOTIFY transferChanged)
+    Q_PROPERTY(double progress MEMBER progress_ NOTIFY transferChanged)
     Q_PROPERTY(bool hasClipboard READ hasClipboard NOTIFY clipboardChanged)
     Q_PROPERTY(bool clipboardIsCut READ clipboardIsCut NOTIFY clipboardChanged)
     Q_PROPERTY(int itemCount READ itemCount NOTIFY entriesChanged)
@@ -66,7 +69,7 @@ public:
     void setFilterText(const QString& text);
     QString sortBy() const { return sort_by_; }
     void setSortBy(const QString& mode);
-    bool hasClipboard() const { return !clipboard_path_.isEmpty(); }
+    bool hasClipboard() const { return !transferring_ && !clipboard_path_.isEmpty(); }
     bool clipboardIsCut() const { return clipboard_cut_; }
     int itemCount() const { return entries_.size(); }
     int selectedIndex() const { return selected_index_; }
@@ -98,6 +101,8 @@ signals:
     void historyChanged();
     void filterChanged();
     void clipboardChanged();
+    void transferChanged();
+    void volumesChanged();
     void entriesChanged();
     void selectionChanged();
     void toastRequested(const QString& message, const QString& severity);
@@ -124,6 +129,13 @@ private:
     bool show_hidden_ = false;
     QString filter_text_;
     QString sort_by_ = QStringLiteral("name");
+    void readClipboard();
+    void putSelection(bool cut);
+    void updateVolumes();
+    QVariantList volumes_;
+    QTimer volume_timer_;
+    bool transferring_ = false;
+    double progress_ = -1;
     QString clipboard_path_;
     bool clipboard_cut_ = false;
     QList<QFileInfo> entries_;

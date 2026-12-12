@@ -5,6 +5,8 @@ and the changes to it are worth reading.
 
 ## Unreleased
 
+- Files supports cross-window copy and cut, shows transfer progress and mounted volumes, and opens Terminal in the current folder.
+
 - The signed-in desktop requests automatic mounting of supported removable drives through UDisks.
 
 - Terminal follows light and dark appearance across tabs, split panes and scrollback.

@@ -138,6 +138,12 @@ Settings uses the window header for the active page title. Software Update fills
 
 Settings shows [Network Details](network-settings.md) and [Apple Wi-Fi](network-drivers.md) in the Network pane. The window header owns the page title and navigation. Network reads run asynchronously and profile changes use the active UUID.
 
+## Files and Terminal
+
+Files shares one local file or folder through clipboard URLs and the KDE cut marker. Plain text stays text. Paste runs GNU coreutils asynchronously with overwrite protection. The footer tracks destination bytes for regular files and shows activity for directory transfers. Files opens Terminal with an explicit working directory. Terminal binds its canvas, tabs and PTY text to the live palette.
+
+After login the Wayland shell starts udiskie for removable filesystems. It relies on UDisks and a polkit exception scoped to the shell service for ordinary mounts on seatd. Encrypted media are left locked. Files refreshes mounted locations every two seconds, including manually mounted devices.
+
 ## Desktop language
 
 FinnOS uses the user’s language preference, the system locale, and `LANG` in that order. The shell and built-in apps using FinnUI watch the preference and refresh their translated text in place. The Turkish catalog includes app names and Spotlight results, shell dates, Settings status text, and built-in app controls. Spotlight accepts both the translated and original app names. Untranslated text uses English. The session broker passes the selected locale to newly launched third-party apps, which provide their own translations.

@@ -12,6 +12,8 @@
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMimeData>
+#include <QStorageInfo>
 #include <QProcess>
 #include <QStandardPaths>
 #include <QUrl>
@@ -41,6 +43,12 @@ FilesController::FilesController(QObject* parent) : QAbstractListModel(parent) {
         if (!pending_has_items_rows_.isEmpty()) has_items_timer_.start();
     });
 
+    connect(QGuiApplication::clipboard(), &QClipboard::dataChanged,
+            this, &FilesController::readClipboard);
+    readClipboard();
+    connect(&volume_timer_, &QTimer::timeout, this, &FilesController::updateVolumes);
+    volume_timer_.start(2000);
+    updateVolumes();
     loadFolderStyles();
     loadDirectory(QDir::homePath(), true);
 }
@@ -369,60 +377,113 @@ void FilesController::renameSelected(const QString& newName) {
     }
 }
 
-void FilesController::copySelected() {
-    if (selected_index_ < 0 || selected_index_ >= entries_.size()) return;
-    clipboard_path_ = entries_[selected_index_].absoluteFilePath();
-    clipboard_cut_ = false;
-    if (auto* cb = QGuiApplication::clipboard()) {
-        cb->setText(clipboard_path_);
+void FilesController::updateVolumes() {
+    QVariantList next;
+    for (const auto& volume : QStorageInfo::mountedVolumes()) {
+        const QString path = volume.rootPath();
+        if (!volume.isValid() || !volume.isReady() || volume.isRoot()) continue;
+        if (!path.startsWith("/run/media/") && !path.startsWith("/media/") &&
+            !path.startsWith("/mnt/") && path != "/mnt" && path != "/data" &&
+            (!volume.device().startsWith("/dev/") || path.startsWith("/boot"))) continue;
+        next.append(QVariantMap{{"id", path}, {"label", volume.name().isEmpty()
+            ? QFileInfo(path).fileName() : volume.name()}, {"icon", "hard-drive"}, {"section", "locations"}});
     }
-    emit clipboardChanged();
-    emit toastRequested(QStringLiteral("Copied \"%1\"").arg(entries_[selected_index_].fileName()), QStringLiteral("info"));
+    if (next == volumes_) return;
+    volumes_ = next;
+    emit volumesChanged();
 }
 
-void FilesController::cutSelected() {
-    if (selected_index_ < 0 || selected_index_ >= entries_.size()) return;
-    clipboard_path_ = entries_[selected_index_].absoluteFilePath();
-    clipboard_cut_ = true;
-    if (auto* cb = QGuiApplication::clipboard()) {
-        cb->setText(clipboard_path_);
+static const QString cutFormat = QStringLiteral("application/x-kde-cutselection");
+
+void FilesController::readClipboard() {
+    const auto* mime = QGuiApplication::clipboard()->mimeData();
+    const auto urls = mime ? mime->urls() : QList<QUrl>{};
+    clipboard_path_.clear();
+    clipboard_cut_ = false;
+    if (urls.size() == 1 && urls.first().isLocalFile() && QDir::isAbsolutePath(urls.first().toLocalFile())) {
+        clipboard_path_ = urls.first().toLocalFile();
+        clipboard_cut_ = mime->data(cutFormat) == "1";
     }
     emit clipboardChanged();
-    emit toastRequested(QStringLiteral("Cut \"%1\"").arg(entries_[selected_index_].fileName()), QStringLiteral("info"));
+}
+
+void FilesController::copySelected() { putSelection(false); }
+void FilesController::cutSelected() { putSelection(true); }
+
+void FilesController::putSelection(bool cut) {
+    if (selected_index_ < 0 || selected_index_ >= entries_.size()) return;
+    const QFileInfo src = entries_[selected_index_];
+    auto* mime = new QMimeData;
+    mime->setUrls({QUrl::fromLocalFile(src.absoluteFilePath())});
+    mime->setData(cutFormat, cut ? "1" : "0");
+    QGuiApplication::clipboard()->setMimeData(mime);
+    emit toastRequested((cut ? QStringLiteral("Cut \"%1\"") : QStringLiteral("Copied \"%1\"")).arg(src.fileName()), "info");
 }
 
 void FilesController::pasteHere() {
-    if (clipboard_path_.isEmpty()) return;
+    if (!hasClipboard()) return;
     const QFileInfo src(clipboard_path_);
-    if (!src.exists()) {
-        emit toastRequested(QStringLiteral("Source no longer exists"), QStringLiteral("warning"));
+    if ((!src.exists() && !src.isSymLink()) || src.fileName().isEmpty()) {
+        emit toastRequested("Source no longer exists", "warning");
         return;
     }
-    QString dst = QDir(current_path_).filePath(src.fileName());
-    if (QFileInfo::exists(dst)) {
-        dst = QDir(current_path_).filePath(
-            src.completeBaseName() + QStringLiteral(" (copy)") +
-            (src.suffix().isEmpty() ? QString() : QLatin1Char('.') + src.suffix()));
+    const QDir folder(current_path_);
+    if (src.isDir() && !src.isSymLink() &&
+        (folder.canonicalPath() + '/').startsWith(src.canonicalFilePath() + '/')) {
+        emit toastRequested("Cannot paste a folder inside itself", "warning");
+        return;
     }
-    bool ok = false;
-    if (clipboard_cut_) {
-        ok = QFile::rename(src.absoluteFilePath(), dst);
-        if (ok) {
-            clipboard_path_.clear();
-            clipboard_cut_ = false;
-            emit clipboardChanged();
+    const bool move = clipboard_cut_;
+    QString dst = folder.filePath(src.fileName());
+    if (move && dst == src.absoluteFilePath()) return;
+    if (QFileInfo::exists(dst) || QFileInfo(dst).isSymLink()) {
+        const QString suffix = src.isDir() || src.suffix().isEmpty() || src.completeBaseName().isEmpty()
+            ? QString() : "." + src.suffix();
+        dst = folder.filePath(src.fileName().chopped(suffix.size()) + " (copy)" + suffix);
+        // cp can merge an existing directory even with no-overwrite flags.
+        if (QFileInfo::exists(dst) || QFileInfo(dst).isSymLink()) {
+            emit toastRequested("A copy already exists in this folder", "error");
+            return;
         }
-    } else if (!src.isDir()) {
-        ok = QFile::copy(src.absoluteFilePath(), dst);
-    } else {
-        ok = (QProcess::execute(QStringLiteral("cp"), {QStringLiteral("-a"), src.absoluteFilePath(), dst}) == 0);
     }
-    if (ok) {
-        refresh();
-        emit toastRequested(QStringLiteral("Pasted \"%1\"").arg(QFileInfo(dst).fileName()), QStringLiteral("success"));
-    } else {
-        emit toastRequested(QStringLiteral("Paste failed"), QStringLiteral("error"));
+    auto* job = new QProcess(this);
+    transferring_ = true;
+    progress_ = -1;
+    emit transferChanged();
+    emit clipboardChanged();
+    if (src.isFile() && !src.isSymLink() && src.size() > 0) {
+        auto* timer = new QTimer(job);
+        connect(timer, &QTimer::timeout, this, [this, dst, size = src.size()] {
+            progress_ = qBound(0.0, double(QFileInfo(dst).size()) / size, 1.0);
+            emit transferChanged();
+        });
+        timer->start(100);
     }
+    const auto finish = [this, job, src, dst, move, folder](bool ok) {
+        job->deleteLater();
+        transferring_ = false;
+        progress_ = -1;
+        if (ok && move && clipboard_cut_ && clipboard_path_ == src.absoluteFilePath())
+            QGuiApplication::clipboard()->clear();
+        emit transferChanged();
+        emit clipboardChanged();
+        if (current_path_ == folder.path()) refresh();
+        if (ok) emit toastRequested(QStringLiteral("Pasted \"%1\"").arg(QFileInfo(dst).fileName()), "success");
+        else {
+            const QString reason = QString::fromLocal8Bit(job->readAllStandardError()).trimmed();
+            emit toastRequested("Paste failed — " + (reason.isEmpty() ? job->errorString() : reason), "error");
+        }
+    };
+    connect(job, &QProcess::finished, this, [finish](int code, QProcess::ExitStatus status) {
+        finish(status == QProcess::NormalExit && code == 0);
+    });
+    connect(job, &QProcess::errorOccurred, this, [finish](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) finish(false);
+    });
+    // Refuse to overwrite files created after the name check.
+    QStringList args{"-T", "--update=none-fail", "--", src.absoluteFilePath(), dst};
+    if (!move) args.prepend("-a");
+    job->start(move ? "/usr/bin/mv" : "/usr/bin/cp", args);
 }
 
 bool FilesController::moveItem(const QString& sourcePath, const QString& targetDir) {
@@ -465,7 +526,8 @@ bool FilesController::moveItem(const QString& sourcePath, const QString& targetD
 void FilesController::openInTerminal() {
     QString term = QStandardPaths::findExecutable(QStringLiteral("finn-terminal"));
     if (term.isEmpty()) term = QStringLiteral("/usr/local/bin/finn-terminal");
-    QProcess::startDetached(term, {}, current_path_);
+    if (!QProcess::startDetached(term, {"--working-directory", current_path_}, current_path_))
+        emit toastRequested("Could not start Terminal in this folder", "error");
 }
 
 void FilesController::deleteSelected() {

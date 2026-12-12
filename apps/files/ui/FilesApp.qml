@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls as Controls
 import FinnUI 1.0
 
 // Files — Settings-consistent FinnUI file manager with flat-edge Liquid Glass
@@ -196,9 +197,15 @@ FinnApplicationWindow {
         { id: "music",     label: qsTranslate("FinnOS", "Music"),      icon: "volume-02",  badgeColor: "#F59E0B", section: "favorites" },
         { id: "videos",    label: qsTranslate("FinnOS", "Videos"),     icon: "play",       badgeColor: "#8B5CF6", section: "favorites" },
         { id: "root",      label: qsTranslate("FinnOS", "Filesystem"), icon: "hard-drive", badgeColor: "#64748B", section: "locations" }
-    ]
+    ].concat(Array.from(FilesCtrl.volumes))
 
-    onNavSelected: (id) => FilesCtrl.navigatePlace(id)
+    onClosing: function(close) {
+        if (FilesCtrl.transferring) {
+            close.accepted = false
+            win.showToast(qsTr("Wait for the transfer to finish"), "info")
+        }
+    }
+    onNavSelected: (id) => id.startsWith("/") ? FilesCtrl.navigateTo(id) : FilesCtrl.navigatePlace(id)
     onSidebarSearchTextChanged: FilesCtrl.filterText = sidebarSearchText
 
     Connections {
@@ -1318,6 +1325,15 @@ FinnApplicationWindow {
                 anchors.rightMargin: 12
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 10
+
+                Controls.ProgressBar {
+                    visible: FilesCtrl.transferring
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 110
+                    indeterminate: visible && FilesCtrl.progress < 0
+                    value: Math.max(0, FilesCtrl.progress)
+                    Accessible.name: qsTr("File transfer")
+                }
 
                 Text {
                     visible: FilesCtrl.hasClipboard
