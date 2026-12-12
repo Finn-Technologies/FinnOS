@@ -671,54 +671,64 @@ ObjcClass* lookup_or_realize_mach_class(std::uintptr_t raw_ptr) {
 }
 
 // --- Blocks runtime shims ---
-int g_concrete_global_block_isa = 0;
-int g_concrete_stack_block_isa = 0;
-int g_concrete_malloc_block_isa = 0;
 std::uintptr_t g_objc_empty_cache[4] = {};
 std::uintptr_t g_objc_empty_vtable[4] = {};
 
-void* shim_block_copy(const void* aBlock) {
-    if (!aBlock) return nullptr;
-    const auto* blk = reinterpret_cast<const DarwinBlockLayout*>(aBlock);
-    if (blk->isa == &g_concrete_global_block_isa ||
-        blk->isa == &g_concrete_malloc_block_isa) {
-        return const_cast<void*>(aBlock);
-    }
-    // Copy stack block to heap (descriptor->size is at offset 8 of descriptor)
-    std::size_t size = sizeof(DarwinBlockLayout);
-    if (blk->descriptor) {
-        const auto* desc = reinterpret_cast<const std::uintptr_t*>(blk->descriptor);
-        if (desc[1] >= sizeof(DarwinBlockLayout) && desc[1] < 65536) {
-            size = static_cast<std::size_t>(desc[1]);
-        }
-    }
-    auto* copy = reinterpret_cast<DarwinBlockLayout*>(std::malloc(size));
-    if (!copy) return nullptr;
-    std::memcpy(copy, blk, size);
-    copy->isa = &g_concrete_malloc_block_isa;
-    // Run the descriptor copy helper when present: it retains captured
-    // objects and moves __block storage to the heap. Skipping it (the old
-    // behavior) left heap copies pointing at dead stack byref storage.
-    if (blk->flags & 0x20000000u) {  // BLOCK_HAS_COPY_DISPOSE
-        const auto* desc = reinterpret_cast<void* const*>(blk->descriptor);
-        if (desc && desc[2]) {
-            using CopyFn = void (*)(void*, const void*);
-            reinterpret_cast<CopyFn>(desc[2])(copy, blk);
-        }
-    }
-    return copy;
+constexpr int kCopyDispose = 1 << 25;
+constexpr int kGlobalBlock = 1 << 28;
+constexpr std::size_t kMaxCaptureSize = 64 * 1024;
+
+struct BlockDescriptor {
+    std::uintptr_t reserved;
+    std::size_t size;
+    void (*copy)(void*, const void*);
+    void (*dispose)(const void*);
+};
+
+void block_dtor(ObjcId self) {
+    auto* b = reinterpret_cast<DarwinBlockLayout*>(self);
+    if (!(b->flags & kCopyDispose)) return;
+    auto* descriptor = static_cast<const BlockDescriptor*>(b->descriptor);
+    if (descriptor && descriptor->dispose) descriptor->dispose(b);
 }
 
-void shim_block_release(const void*) {}
-// libclosure field flags (Block_private.h): low bits select the field
-// kind (3=object, 7=block), bit 3 (8) is BLOCK_FIELD_IS_BYREF for
-// __block variables, and 0x1000000 is BLOCK_FIELD_IS_BYREF_LAYOUT (an
-// additional layout hint, not the byref bit itself).
+// ARC and -copy can both own the same block. A normal runtime instance
+// gives them one reference count, weak references and a final destructor.
+struct BlockClasses {
+    ObjcClass* global;
+    ObjcClass* stack;
+    ObjcClass* heap;
+};
+const BlockClasses& block_classes() {
+    static const auto classes = [] {
+        auto* root = finn_objc_getClass("NSObject");
+        if (!root) {
+            root = finn_objc_allocateClassPair(nullptr, "NSObject");
+            finn_objc_registerClassPair(root);
+        }
+        auto make = [root](const char* name) {
+            auto* cls = finn_objc_allocateClassPair(root, name);
+            finn_objc_registerClassPair(cls);
+            return cls;
+        };
+        BlockClasses result{make("NSConcreteGlobalBlock"), make("NSConcreteStackBlock"),
+                            make("NSConcreteMallocBlock")};
+        result.heap->cpp_destructor = &block_dtor;
+        return result;
+    }();
+    return classes;
+}
+
+void* shim_block_copy(const void* block) { return finn_block_copy(block); }
+void shim_block_release(const void* block) {
+    finn_objc_release(static_cast<ObjcId>(const_cast<void*>(block)));
+}
+
 enum : int {
     kBlockFieldIsObject = 3,
     kBlockFieldIsBlock = 7,
     kBlockFieldIsByref = 8,
-    kBlockFieldIsByrefLayout = 0x1000000,
+    kBlockByrefCaller = 128,
 };
 
 struct BlockByref {
@@ -727,44 +737,83 @@ struct BlockByref {
     int flags;
     std::uint32_t size;
 };
+struct ByrefHelpers {
+    void (*keep)(void*, void*);
+    void (*destroy)(void*);
+};
+
+// The stack scope and every escaping block share a single forwarding
+// cell. Its fields can include other blocks, so call guest helpers without
+// holding the registry lock.
+std::mutex g_byref_mutex;
+std::unordered_map<BlockByref*, std::size_t> g_byref_owners;
+
+BlockByref* copy_byref(BlockByref* source) {
+    if (!finn_guest_range_is_mapped(source, sizeof(BlockByref))) return nullptr;
+    std::unique_lock lock(g_byref_mutex);
+    auto* current = source->forwarding ? source->forwarding : source;
+    if (auto it = g_byref_owners.find(current); it != g_byref_owners.end()) {
+        ++it->second;
+        return current;
+    }
+    if (current != source) return nullptr;
+    const bool helpers = (source->flags & kCopyDispose) != 0;
+    const auto minimum = sizeof(BlockByref) + (helpers ? sizeof(ByrefHelpers) : 0);
+    if (source->size < minimum || source->size > kMaxCaptureSize ||
+        !finn_guest_range_is_mapped(source, source->size)) return nullptr;
+    auto* cell = static_cast<BlockByref*>(std::malloc(source->size));
+    if (!cell) return nullptr;
+    std::memcpy(cell, source, source->size);
+    source->forwarding = cell->forwarding = cell;
+    g_byref_owners.emplace(cell, 2);
+    lock.unlock();
+    if (helpers) {
+        auto* ops = reinterpret_cast<ByrefHelpers*>(cell + 1);
+        if (ops->keep) ops->keep(cell, source);
+    }
+    return cell;
+}
+
+void release_byref(const BlockByref* source) {
+    if (!source) return;
+    std::unique_lock lock(g_byref_mutex);
+    auto* cell = source->forwarding;
+    auto it = g_byref_owners.find(cell);
+    if (it == g_byref_owners.end() || --it->second) return;
+    g_byref_owners.erase(it);
+    lock.unlock();
+    if (cell->flags & kCopyDispose) {
+        auto* ops = reinterpret_cast<ByrefHelpers*>(cell + 1);
+        if (ops->destroy) ops->destroy(cell);
+    }
+    std::free(cell);
+}
 
 void shim_block_object_assign(void* dst, const void* src, int flags) {
-    if (!dst || !src) return;
-    auto* slot = reinterpret_cast<void**>(dst);
-    if (flags & kBlockFieldIsByref) {
-        // Move the byref storage to the heap and swing both the source
-        // slot's forwarding pointer and the destination at it. Storing
-        // the stack address instead (the old behavior) leaves the heap
-        // block dereferencing dead stack once the creating frame returns
-        // — the bogus-self msgSend seen in Release builds.
-        auto* src_ref = const_cast<BlockByref*>(reinterpret_cast<const BlockByref*>(src));
-        BlockByref* actual = src_ref->forwarding ? src_ref->forwarding : src_ref;
-        if (actual != src_ref && actual->forwarding == actual) {
-            *slot = actual;  // already heap-resident
-            return;
-        }
-        const std::size_t size =
-            actual->size >= sizeof(BlockByref) && actual->size <= 64 * 1024
-                ? actual->size
-                : sizeof(BlockByref);
-        auto* copy = static_cast<BlockByref*>(std::malloc(size));
-        if (!copy) return;
-        std::memcpy(copy, actual, size);
-        copy->forwarding = copy;
-        if (src_ref != actual) src_ref->forwarding = copy;
-        *slot = copy;
-        return;
-    }
-    const int kind = flags & 0x7;
-    if (kind == kBlockFieldIsBlock) {
-        *slot = shim_block_copy(src);
-    } else if (kind == kBlockFieldIsObject) {
-        *slot = finn_objc_retain(reinterpret_cast<ObjcId>(const_cast<void*>(src)));
+    if (!dst) return;
+    auto* slot = static_cast<void**>(dst);
+    auto* value = const_cast<void*>(src);
+    if (!src || (flags & kBlockByrefCaller)) {
+        *slot = value;
+    } else if (flags & kBlockFieldIsByref) {
+        *slot = copy_byref(static_cast<BlockByref*>(value));
+    } else if ((flags & 0x7) == kBlockFieldIsBlock) {
+        *slot = finn_block_copy(src);
+    } else if ((flags & 0x7) == kBlockFieldIsObject) {
+        *slot = finn_objc_retain(static_cast<ObjcId>(value));
     } else {
-        *slot = const_cast<void*>(src);
+        *slot = value;
     }
 }
-void shim_block_object_dispose(const void*, int) {}
+
+void shim_block_object_dispose(const void* src, int flags) {
+    if (!src || (flags & kBlockByrefCaller)) return;
+    if (flags & kBlockFieldIsByref) {
+        release_byref(static_cast<const BlockByref*>(src));
+    } else if ((flags & 0x7) == kBlockFieldIsBlock || (flags & 0x7) == kBlockFieldIsObject) {
+        shim_block_release(src);
+    }
+}
 
 ObjcClass* resolve_class_ptr(void* raw) {
     if (!raw) return nullptr;
@@ -1366,6 +1415,27 @@ ObjcId* finn_objc_property_slot(ObjcId obj, std::ptrdiff_t offset) {
     return nullptr;
 }
 
+ObjcId finn_block_copy(const void* block) {
+    if (!finn_guest_range_is_mapped(block, sizeof(DarwinBlockLayout))) return nullptr;
+    auto* src = static_cast<const DarwinBlockLayout*>(block);
+    const auto& classes = block_classes();
+    if (src->isa == classes.global || src->isa == classes.heap || (src->flags & kGlobalBlock))
+        return finn_objc_retain(static_cast<ObjcId>(const_cast<void*>(block)));
+    auto* descriptor = static_cast<const BlockDescriptor*>(src->descriptor);
+    const bool helpers = (src->flags & kCopyDispose) != 0;
+    const auto bytes = helpers ? sizeof(BlockDescriptor) : offsetof(BlockDescriptor, copy);
+    if (!finn_guest_range_is_mapped(descriptor, bytes) ||
+        descriptor->size < sizeof(*src) || descriptor->size > kMaxCaptureSize ||
+        !finn_guest_range_is_mapped(block, descriptor->size)) return nullptr;
+    auto obj = finn_objc_alloc_object(classes.heap, descriptor->size);
+    if (!obj) return nullptr;
+    auto* dst = reinterpret_cast<DarwinBlockLayout*>(obj);
+    std::memcpy(dst, src, descriptor->size);
+    dst->isa = classes.heap;
+    if (helpers && descriptor->copy) descriptor->copy(dst, src);
+    return obj;
+}
+
 ObjcId finn_objc_retain(ObjcId obj) {
     if (auto* hdr = heap_header_of(obj)) {
         hdr->refcount.fetch_add(1, std::memory_order_relaxed);
@@ -1724,9 +1794,9 @@ void register_objc_symbols(std::unordered_map<std::string, void*>* table) {
     // Blocks runtime & ObjC static class cache symbols
     add("__objc_empty_cache", &g_objc_empty_cache);
     add("__objc_empty_vtable", &g_objc_empty_vtable);
-    add("__NSConcreteGlobalBlock", &g_concrete_global_block_isa);
-    add("__NSConcreteStackBlock", &g_concrete_stack_block_isa);
-    add("__NSConcreteMallocBlock", &g_concrete_malloc_block_isa);
+    add("__NSConcreteGlobalBlock", block_classes().global);
+    add("__NSConcreteStackBlock", block_classes().stack);
+    add("__NSConcreteMallocBlock", block_classes().heap);
     add("__Block_copy", &shim_block_copy);
     add("__Block_release", &shim_block_release);
     add("__Block_object_assign", &shim_block_object_assign);

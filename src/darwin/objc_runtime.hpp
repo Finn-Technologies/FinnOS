@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -107,10 +108,22 @@ bool finn_class_instances_respond_to_selector(ObjcClass* cls, ObjcSel sel);
 // Object allocation and ARC memory management
 ObjcId finn_objc_alloc_object(ObjcClass* cls, std::size_t total_size = 0);
 ObjcId* finn_objc_property_slot(ObjcId obj, std::ptrdiff_t offset);
+// An escaping block may still occupy a guest stack frame. The returned
+// block owns its captures until the last finn_objc_release.
+ObjcId finn_block_copy(const void* block);
 ObjcId finn_objc_retain(ObjcId obj);
 // Caller holds a lock the destructor must acquire before freeing the object.
 ObjcId finn_objc_try_retain(ObjcId obj);
 void finn_objc_release(ObjcId obj);
+using DarwinBlockPtr = std::shared_ptr<DarwinBlockLayout>;
+inline DarwinBlockPtr own_block(const void* block) {
+    if (auto copy = finn_block_copy(block)) {
+        return DarwinBlockPtr(reinterpret_cast<DarwinBlockLayout*>(copy),
+                              [](DarwinBlockLayout* b) { finn_objc_release(reinterpret_cast<ObjcId>(b)); });
+    }
+    return {};
+}
+
 // Marks a heap object immortal (refcount pinned so release never reaches
 // zero), for process-lifetime singletons guests may release repeatedly
 // (Foundation's empty-collection singletons behave this way).

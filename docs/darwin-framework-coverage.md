@@ -217,7 +217,10 @@ these framework surfaces are real:
   notification names, binding options, locale/file/URL keys, bundle keys);
   libobjc associated objects, retained and copied properties at declared
   object ivar offsets, weak slots shared by Objective-C and Swift
-  (copy, move, reassignment, conditional retain and clearing on deallocation), `objc_retainBlock`,
+  (copy, move, reassignment, conditional retain and clearing on deallocation),
+  `objc_retainBlock` and `_Block_copy` with shared ownership of heap blocks
+  and captured `__block` variables. Capture helpers run when a stack block
+  escapes and on its final release. Other covered symbols include
   `objc_begin_catch` / `objc_end_catch`; libdispatch semaphores with real
   blocking; QuartzCore transform math and `CACurrentMediaTime`; and host
   libc / Itanium C++ ABI entries (`fseeko`, `ftello`, `strerror`,

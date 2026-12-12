@@ -595,7 +595,7 @@ void init_compat_symbols() {
     add_fn("_objc_setProperty_nonatomic", to_ptr(&set_property_fast<false>));
     add_fn("_objc_setProperty_nonatomic_copy", to_ptr(&set_property_fast<true>));
     add_fn("_objc_setProperty_atomic_copy", to_ptr(&set_property_fast<true>));
-    add_fn("_objc_retainBlock", to_ptr(&finn_objc_retain));
+    add_fn("_objc_retainBlock", to_ptr(&finn_block_copy));
 
     add_fn("_dispatch_semaphore_create", to_ptr(&dispatch_semaphore_create));
     add_fn("_dispatch_semaphore_signal", to_ptr(&dispatch_semaphore_signal));

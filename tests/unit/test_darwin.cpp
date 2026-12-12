@@ -2875,8 +2875,15 @@ bool test_live_macho_comprehensive() {
             << "- (void)windowWillClose:(NSNotification *)n { (void)n; self.closedCount += 1; }\n"
             << "@end\n"
             << "\n"
+            << "__attribute__((noinline)) static int (^makeCounter(int n))(void) {\n"
+            << "    __block int value = n;\n"
+            << "    return ^{ return ++value; };\n"
+            << "}\n"
             << "int main(int argc, char **argv) {\n"
             << "  @autoreleasepool {\n"
+            << "    int (^counter)(void) = makeCounter(argc);\n"
+            << "    int (^another)(void) = [counter copy];\n"
+            << "    if(counter() != argc + 1 || another() != argc + 2) return 150;\n"
             << "    if (argc < 2) return 1;\n"
             << "    NSString *workDir = [NSString stringWithUTF8String:argv[1]];\n"
             << "\n"
@@ -3716,6 +3723,90 @@ bool test_cocoa_timers() {
     finn_objc_release(once);
     finn_objc_release(past);
     finn_objc_autoreleasePoolPop(pool);
+    return true;
+}
+
+bool test_escaping_blocks() {
+    using namespace finn::darwin;
+    std::unordered_map<std::string, void*> symbols;
+    register_objc_symbols(&symbols);
+    register_workspace_shims(&symbols);
+    auto copy = from_void_ptr<void* (*)(const void*)>(symbols.at("__Block_copy"));
+    auto release = from_void_ptr<void (*)(const void*)>(symbols.at("__Block_release"));
+    struct Closure {
+        DarwinBlockLayout header;
+        ObjcId value;
+        int* owners;
+    };
+    struct Descriptor {
+        std::uintptr_t reserved;
+        std::size_t size;
+        void (*copy)(void*, const void*);
+        void (*dispose)(const void*);
+    } descriptor{0, sizeof(Closure),
+        +[](void* p, const void*) {
+            auto* c = static_cast<Closure*>(p);
+            ++*c->owners;
+            finn_objc_retain(c->value);
+        },
+        +[](const void* p) {
+            auto* c = static_cast<const Closure*>(p);
+            --*c->owners;
+            finn_objc_release(c->value);
+        }};
+    int owners = 0;
+    auto make = [&] {
+        Closure local{{symbols.at("__NSConcreteStackBlock"), 1 << 25, 0, nullptr, &descriptor},
+                      nsstring_from_utf8("Inside the callback"), &owners};
+        auto handler = own_block(&local);
+        finn_objc_release(local.value);
+        return handler;
+    };
+    auto handler = make();
+    CHECK(handler && owners == 1 && handler->isa == symbols.at("__NSConcreteMallocBlock"));
+    auto* second = static_cast<Closure*>(copy(handler.get()));
+    CHECK(second && &second->header == handler.get() && owners == 1);
+    handler.reset();
+    CHECK(owners == 1 && nsstring_to_utf8(second->value) == "Inside the callback");
+    auto third = objc_send_name<ObjcId>(reinterpret_cast<ObjcId>(second), "copy");
+    CHECK(third == reinterpret_cast<ObjcId>(second));
+    release(second);
+    CHECK(owners == 1);
+    finn_objc_release(third);
+    CHECK(owners == 0);
+    descriptor.size = sizeof(DarwinBlockLayout) - 1;
+    Closure invalid{{symbols.at("__NSConcreteStackBlock"), 0, 0, nullptr, &descriptor}, nullptr, nullptr};
+    CHECK(!copy(&invalid));
+    invalid.header.isa = symbols.at("__NSConcreteGlobalBlock");
+    CHECK(copy(&invalid) == &invalid);
+    release(&invalid);
+
+    auto assign = from_void_ptr<void (*)(void*, const void*, int)>(symbols.at("__Block_object_assign"));
+    auto dispose = from_void_ptr<void (*)(const void*, int)>(symbols.at("__Block_object_dispose"));
+    struct Byref {
+        void* isa;
+        Byref* forwarding;
+        int flags;
+        std::uint32_t size;
+        void (*keep)(void*, void*);
+        void (*destroy)(void*);
+        int* owners;
+        int value;
+    } initial{nullptr, nullptr, 1 << 25, sizeof(Byref),
+        +[](void* p, void*) { ++*static_cast<Byref*>(p)->owners; },
+        +[](void* p) { --*static_cast<Byref*>(p)->owners; }, &owners, 9};
+    initial.forwarding = &initial;
+    Byref *first = nullptr, *other = nullptr;
+    assign(&first, &initial, 8);
+    CHECK(first && first != &initial && initial.forwarding == first);
+    assign(&other, first, 8);
+    CHECK(other == first && owners == 1);
+    first->value++;
+    dispose(&initial, 8);
+    dispose(first, 8);
+    CHECK(owners == 1 && other->value == 10);
+    dispose(other, 8);
+    CHECK(owners == 0);
     return true;
 }
 
@@ -4788,6 +4879,7 @@ int main() {
     ok &= test_appkit_grid();
     ok &= test_window_toolbar();
     ok &= test_cocoa_timers();
+    ok &= test_escaping_blocks();
     ok &= test_cocoa_blocks();
     ok &= test_nsarray_fast_enumeration();
     ok &= test_carbon_compat();

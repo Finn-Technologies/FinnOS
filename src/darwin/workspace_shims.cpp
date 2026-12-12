@@ -25,14 +25,6 @@ namespace finn::darwin {
 namespace {
 
 template <typename Fn>
-void* to_ptr(Fn fn) {
-    void* out = nullptr;
-    static_assert(sizeof(out) == sizeof(fn));
-    std::memcpy(&out, &fn, sizeof(out));
-    return out;
-}
-
-template <typename Fn>
 ObjcImp to_imp(Fn fn) {
     ObjcImp out = nullptr;
     static_assert(sizeof(out) == sizeof(fn));
@@ -42,60 +34,16 @@ ObjcImp to_imp(Fn fn) {
 
 // --- Block classes ---------------------------------------------------------
 //
-// A block literal has an `isa` just like any other Objective-C object. The
-// stock runtime binds the NSConcreteBlock symbols to bare `int` sentinels, so
-// `objc_msgSend(block, @selector(copy))` makes the dispatch table read through
-// an `int*`. Real classes fix that and let ARC's block retains work normally.
-
+// A guest can message a block directly or pass it to ARC.
 ObjcClass* g_block_stack_class = nullptr;
 ObjcClass* g_block_global_class = nullptr;
 ObjcClass* g_block_malloc_class = nullptr;
 
-// The compiler emits a block literal's isa as the *address* of the
-// NSConcrete*Block symbol, so the symbol must resolve to the Class itself.
-
-// Mirrors libclosure's _Block_copy: a global/malloc block is returned with a
-// retain, a stack block is copied to the heap. The heap copy keeps a *real*
-// Class as its isa so later messages are dispatched safely.
-void* ws_block_copy_raw(const void* block) {
-    if (!block) return nullptr;
-    auto* blk = reinterpret_cast<const DarwinBlockLayout*>(block);
-    if (blk->isa == g_block_global_class || blk->isa == g_block_malloc_class) {
-        return const_cast<void*>(block);
-    }
-    std::size_t size = sizeof(DarwinBlockLayout);
-    if (blk->descriptor) {
-        const auto* desc = reinterpret_cast<const std::uintptr_t*>(blk->descriptor);
-        if (desc[1] >= sizeof(DarwinBlockLayout) && desc[1] < 65536) {
-            size = static_cast<std::size_t>(desc[1]);
-        }
-    }
-    void* copy = std::malloc(size);
-    if (!copy) return nullptr;
-    std::memcpy(copy, blk, size);
-    reinterpret_cast<DarwinBlockLayout*>(copy)->isa = g_block_malloc_class;
-    // Run the descriptor copy helper (retain captures, move __block
-    // storage to the heap) — memcpy alone leaves copied blocks pointing
-    // at dead stack captures.
-    if (blk->flags & 0x20000000u) {  // BLOCK_HAS_COPY_DISPOSE
-        const auto* desc = reinterpret_cast<void* const*>(blk->descriptor);
-        if (desc && desc[2]) {
-            using CopyFn = void (*)(void*, const void*);
-            reinterpret_cast<CopyFn>(desc[2])(copy, blk);
-        }
-    }
-    return copy;
-}
-
-ObjcId block_copy_imp(ObjcId self, ObjcSel) {
-    return reinterpret_cast<ObjcId>(ws_block_copy_raw(self));
-}
-ObjcId block_copyWithZone_imp(ObjcId self, ObjcSel, void*) {
-    return reinterpret_cast<ObjcId>(ws_block_copy_raw(self));
-}
-ObjcId block_retain_imp(ObjcId self, ObjcSel) { return self; }
-void block_release_imp(ObjcId, ObjcSel) {}
-ObjcId block_autorelease_imp(ObjcId self, ObjcSel) { return self; }
+ObjcId block_copy_imp(ObjcId self, ObjcSel) { return finn_block_copy(self); }
+ObjcId block_copyWithZone_imp(ObjcId self, ObjcSel, void*) { return finn_block_copy(self); }
+ObjcId block_retain_imp(ObjcId self, ObjcSel) { return finn_objc_retain(self); }
+void block_release_imp(ObjcId self, ObjcSel) { finn_objc_release(self); }
+ObjcId block_autorelease_imp(ObjcId self, ObjcSel) { return finn_objc_autorelease(self); }
 ObjcId block_description_imp(ObjcId, ObjcSel) {
     return nsstring_from_utf8("<NSBlock>");
 }
@@ -462,9 +410,7 @@ void register_workspace_shims(std::unordered_map<std::string, void*>* symbols) {
     register_workspace_class();
     if (!symbols) return;
 
-    // The three block class symbols must be real classes. This is the fix for
-    // the crash in finn_objc_lookup_imp when Objective-C code sends -copy to a
-    // stack block (ARC does this for every block capture).
+    // Class imports and block literal isa fields must agree.
     if (g_block_stack_class) {
         bind_symbol(symbols,"__NSConcreteStackBlock", g_block_stack_class);
         bind_symbol(symbols,"_OBJC_CLASS_$_NSConcreteStackBlock", g_block_stack_class);
@@ -477,7 +423,6 @@ void register_workspace_shims(std::unordered_map<std::string, void*>* symbols) {
         bind_symbol(symbols,"__NSConcreteMallocBlock", g_block_malloc_class);
         bind_symbol(symbols,"_OBJC_CLASS_$_NSConcreteMallocBlock", g_block_malloc_class);
     }
-    bind_symbol(symbols,"__Block_copy", to_ptr(&ws_block_copy_raw));
 
     // Status-bar class symbols point at the real classes we just populated.
     if (ObjcClass* bar = finn_objc_getClass("NSStatusBar")) {
@@ -502,14 +447,16 @@ bool workspace_shims_self_test() {
     // dispatch -copy without touching an int sentinel.
     alignas(DarwinBlockLayout) unsigned char storage[sizeof(DarwinBlockLayout) + 16] = {};
     auto* stack_block = reinterpret_cast<DarwinBlockLayout*>(storage);
+    std::uintptr_t descriptor[] = {0, sizeof(storage)};
+    stack_block->descriptor = descriptor;
     stack_block->isa = g_block_stack_class;
     ObjcId copied = block_copy_imp(reinterpret_cast<ObjcId>(stack_block), nullptr);
     ok = ok && copied != nullptr &&
          reinterpret_cast<DarwinBlockLayout*>(copied)->isa == g_block_malloc_class;
     ObjcId again = block_copy_imp(copied, nullptr);
     ok = ok && again == copied;
-    // The test block is deliberately left allocated: a malloc'd copy is a
-    // valid heap block and freeing it here would confuse GCC's -Wfree-nonheap.
+    finn_objc_release(again);
+    finn_objc_release(copied);
 
     const std::string now = local_time_string("%Y-%m-%d %H:%M");
     ok = ok && now.size() == 16 && now[4] == '-' && now[7] == '-' && now[10] == ' ';
