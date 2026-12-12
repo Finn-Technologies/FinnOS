@@ -4,6 +4,7 @@
 #include "darwin/appkit_bridge.hpp"
 #include "darwin/libsystem.hpp"
 #include "darwin/plist.hpp"
+#include "darwin/swift_runtime.hpp"
 
 #include <unistd.h>
 #ifdef __APPLE__
@@ -5642,6 +5643,30 @@ void init_foundation(const std::string& bundle_path) {
     finn_class_addMethod(g_cls_nsobject, finn_sel_registerName("removeObserver:forKeyPath:"),
                          to_imp(&nsobject_removeObserver));
     finn_objc_registerClassPair(g_cls_nsobject);
+
+    // SwiftObject is a separate root. Swift classes use the second word
+    // for reference counts even when their methods are reached via ObjC.
+    auto* swift_root = finn_objc_allocateClassPair(nullptr, "_TtCs12_SwiftObject",
+        sizeof(SwiftHeapObject) - sizeof(ObjcObject));
+    finn_class_addClassMethod(swift_root, finn_sel_registerName("class"), to_imp(&nsobject_class_object));
+    finn_class_addClassMethod(swift_root, finn_sel_registerName("superclass"),
+        to_imp(+[](ObjcId self, ObjcSel) { return reinterpret_cast<ObjcClass*>(self)->superclass; }));
+    finn_class_addClassMethod(swift_root, finn_sel_registerName("instancesRespondToSelector:"),
+                              to_imp(&nsobject_instancesRespondToSelector));
+    finn_class_addMethod(swift_root, finn_sel_registerName("class"), to_imp(&nsobject_class));
+    finn_class_addMethod(swift_root, finn_sel_registerName("superclass"), to_imp(&nsobject_superclass));
+    finn_class_addMethod(swift_root, finn_sel_registerName("isKindOfClass:"), to_imp(&nsobject_isKindOfClass));
+    finn_class_addMethod(swift_root, finn_sel_registerName("respondsToSelector:"), to_imp(&nsobject_respondsToSelector));
+    finn_class_addMethod(swift_root, finn_sel_registerName("isEqual:"), to_imp(&nsobject_isEqual));
+    finn_class_addMethod(swift_root, finn_sel_registerName("hash"), to_imp(&nsobject_hash));
+    finn_class_addMethod(swift_root, finn_sel_registerName("retain"), to_imp(+[](ObjcId self, ObjcSel) {
+        swift_bridge_retain(reinterpret_cast<std::uintptr_t>(self));
+        return self;
+    }));
+    finn_class_addMethod(swift_root, finn_sel_registerName("release"), to_imp(+[](ObjcId self, ObjcSel) {
+        swift_bridge_release(reinterpret_cast<std::uintptr_t>(self));
+    }));
+    finn_objc_registerClassPair(swift_root);
 
     auto* thread = finn_objc_allocateClassPair(g_cls_nsobject, "NSThread");
     finn_class_addClassMethod(thread, finn_sel_registerName("isMainThread"),

@@ -4403,6 +4403,18 @@ bool test_swift_runtime_batch() {
     // Both runtimes must clear moved slots, including when an object dies
     // concurrently with a guest attempting to promote its weak reference.
     init_foundation();
+    auto* root = finn_objc_getClass("_TtCs12_SwiftObject");
+    CHECK(root && !root->superclass && root != finn_objc_getClass("NSObject"));
+    CHECK(resolve_objc_dynamic_symbol("_OBJC_CLASS_$__TtCs12_SwiftObject") == root);
+    CHECK(resolve_objc_dynamic_symbol("_OBJC_METACLASS_$__TtCs12_SwiftObject") == root->isa);
+    auto* swift_obj = reinterpret_cast<ObjcId>(alloc_obj(root, sizeof(SwiftHeapObject), 7));
+    CHECK(objc_send_name<ObjcClass*>(swift_obj, "class") == root);
+    CHECK(objc_send_name<signed char>(swift_obj, "isKindOfClass:", root));
+    CHECK(objc_send_name<ObjcId>(swift_obj, "retain") == swift_obj);
+    objc_send_name<void>(swift_obj, "release");
+    CHECK(swift_live_object_count() == live0 + 1);
+    objc_send_name<void>(swift_obj, "release");
+    CHECK(swift_live_object_count() == live0);
     auto weak_init = from_void_ptr<ObjcId* (*)(ObjcId*, ObjcId)>(sym("_swift_weakInit"));
     auto weak_copy = from_void_ptr<ObjcId* (*)(ObjcId*, ObjcId*)>(sym("_swift_weakCopyInit"));
     auto weak_move = from_void_ptr<ObjcId* (*)(ObjcId*, ObjcId*)>(
