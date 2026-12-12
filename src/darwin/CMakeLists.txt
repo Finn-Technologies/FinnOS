@@ -36,6 +36,7 @@ add_executable(finn-darwin
     swiftui/foundation_overlay.cpp
     swiftui/render_graph.cpp
     swiftui/stdlib_metadata.cpp
+    swiftui/hashable.cpp
     late_frameworks.cpp
     workspace_shims.cpp
     ../compat/desktop_entry.cpp

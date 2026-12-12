@@ -363,7 +363,6 @@ static const UnimplementedRow kUnimplemented[] = {
     {"_$sSo9NSRunLoopC10FoundationE16SchedulerOptionsVMa", "nominal type metadata accessor not backed by a real metadata object"},
     {"_$sSo9NSRunLoopC7Combine9Scheduler10FoundationMc", "generic or framework conformance needs a full witness-table pattern"},
     {"_$sSqMa", "nominal type metadata accessor not backed by a real metadata object"},
-    {"_$ss11AnyHashableVN", "metadata object not backed by a real implementation"},
     {"_$ss11AnyHashableVSHsWP", "concrete witness semantics require unimplemented framework behaviour"},
     {"_$ss11_StringGutsVN", "metadata object not backed by a real implementation"},
     {"_$ss26DefaultStringInterpolationVN", "metadata object not backed by a real implementation"},

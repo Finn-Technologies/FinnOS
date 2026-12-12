@@ -84,6 +84,26 @@ const void* shim_get_type_by_mangled_name(const char* name, std::size_t length,
     if (length > 4096) return find_metadata_by_demangled("Swift.String");
     const std::string mangled(name, length);
 
+    // Swift can encode a nominal descriptor as an indirect relative
+    // reference, followed by the ordinary optional or tuple suffix.
+    if ((length == 7 || length == 11) && name[0] == 2 && mangled.compare(5, 2, "Sg") == 0) {
+        std::int32_t offset;
+        std::memcpy(&offset, name + 1, sizeof(offset));
+        const auto* slot = reinterpret_cast<const void*>(
+            reinterpret_cast<std::uintptr_t>(name + 1) + offset);
+        const auto* key = static_cast<const SwiftStructMetadata*>(
+            find_metadata_by_mangled("s11AnyHashableV"));
+        if (key && finn_guest_pointer_in_image(slot) &&
+            finn_guest_range_is_mapped(slot, sizeof(void*))) {
+            const void* descriptor;
+            std::memcpy(&descriptor, slot, sizeof(descriptor));
+            if (descriptor == key->desc) {
+                if (auto* resolved = find_metadata_by_mangled(
+                        "s11AnyHashableV" + mangled.substr(5))) return resolved;
+            }
+        }
+    }
+
     // Exact registered mangled names first.
     if (const void* m = find_metadata_by_mangled(mangled)) return m;
 

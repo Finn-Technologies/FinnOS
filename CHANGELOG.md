@@ -42,6 +42,8 @@ and the changes to it are worth reading.
   Cocoa apps can exchange lists of URLs, text, integers and booleans
   between Swift and Objective-C. Swift string comparisons and hashing
   recognize canonically equivalent Unicode text on ICU builds.
+  FileManager calls from Swift can read directory entries as URLs,
+  compare file keys and handle a missing directory.
 - Core Graphics and Foundation split a rectangle from the requested
   edge, including the right and upper edges, and limit oversized slices.
 - macOS apps can read the US keyboard layout and translate Shift,

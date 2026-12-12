@@ -156,6 +156,11 @@ these framework surfaces are real:
   protocol witnesses use the same SipHash-1-3 byte stream. ICU builds
   compare and hash NFC text, including canonically equivalent file names.
   Minimal builds compare UTF-8 bytes without normalization.
+  String-backed imported keys support conversion to AnyHashable, copying
+  and equality, including optional values. A URL resource key and a file
+  attribute key with the same raw string compare equal. Other raw types,
+  generic AnyHashable construction and full Hashable dispatch remain
+  unsupported.
   For these six types and `Any`,
   `swift_allocBox` returns the object and projected storage. Shared boxes
   copy their payload through its witness before modification. Releasing
@@ -816,7 +821,8 @@ of the test process. It runs a hello-world guest, then checks the output
 of a Foundation probe that prints dates, a UUID, a notification name,
 Boolean and floating-point values, encoding flags, URL components and
 conditional casts including a long non-ASCII string. It also exercises
-empty and nonempty Swift arrays, NSArray literals and a rejected cast.
+empty and nonempty Swift arrays, NSArray literals, a rejected cast,
+typed file keys, directory enumeration and its missing-directory error.
 This test skips when the host cannot compile the probes. The Foundation
 probe also ran as a Mach-O executable under the Linux Qt builds for
 ARM64 and x86-64.

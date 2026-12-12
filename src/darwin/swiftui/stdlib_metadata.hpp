@@ -37,6 +37,7 @@ namespace finn::darwin::swiftui {
 // Register every stdlib metadata symbol with real behaviour.  Symbols whose
 // behaviour cannot be implemented are NOT inserted into `table`.
 void register_swift_stdlib_metadata(SymbolTable* table);
+void register_swift_hashable(SymbolTable* table);
 
 // Verifies descriptor layout, pointer arithmetic, requirement indices and the
 // behaviour of the real witness functions.  Prints a short report to stderr.

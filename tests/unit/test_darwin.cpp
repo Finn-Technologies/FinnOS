@@ -2655,6 +2655,10 @@ bool test_live_swift_honest_diagnosis() {
     // empty array storage must also run end to end.
     const fs::path src2 = tmp.path("swift_probe2.swift");
     const fs::path bin2 = tmp.path("swift_probe2");
+    const auto sounds = tmp.path("Test #1");
+    CHECK(fs::create_directory(sounds));
+    for (const char* name : {"İstanbul ? 50%.aiff", ".hidden.aiff", "other.txt"})
+        CHECK(std::ofstream(sounds / name).good());
     {
         std::ofstream out(src2);
         out << "import Foundation\n"
@@ -2709,7 +2713,34 @@ bool test_live_swift_honest_diagnosis() {
                "accept(nums)\n"
                "for n in nums as! [Int] { print(n) }\n"
                "let flags: NSArray = [true, false]\n"
-               "for flag in flags as! [Bool] { print(flag) }\n";
+               "for flag in flags as! [Bool] { print(flag) }\n"
+               "@inline(never) func keys(_ s: String, _ other: String) {\n"
+               "  let file = URLResourceKey(rawValue: s)\n"
+               "  let key = file._toCustomAnyHashable()\n"
+               "  let same = URLResourceKey(rawValue: s)._toCustomAnyHashable()\n"
+               "  let different = URLResourceKey(rawValue: other)._toCustomAnyHashable()\n"
+               "  let attribute = FileAttributeKey(rawValue: s)._toCustomAnyHashable()\n"
+               "  print(key != nil, key == same, key == different, key == attribute)\n"
+               "  print(file.hashValue == s.hashValue, s < other, s == other)\n"
+               "}\n"
+               "keys(\"one\", \"two\")\n"
+               "keys(\"İstanbul  •  €  •  日本語\", \"İstanbul  •  €  •  日本語\")\n"
+               "@inline(never) func names(_ path: String) -> [String] {\n"
+               "  let url = NSURL.fileURL(withPath: path, isDirectory: true)\n"
+               "  do {\n"
+               "    let files = try FileManager.default.contentsOfDirectory(at: url,\n"
+               "      includingPropertiesForKeys: [], options: [.skipsHiddenFiles])\n"
+               "    var names = [String]()\n"
+               "    for file in files {\n"
+               "      if file.pathExtension == \"aiff\" {\n"
+               "        names.append(file.deletingPathExtension().lastPathComponent)\n"
+               "      }\n"
+               "    }\n"
+               "    return names\n"
+               "  } catch { print(\"missing folder\"); return [] }\n"
+               "}\n"
+               "for name in names(#\"" << sounds.string() << "\"#) { print(name) }\n"
+               "print(names(#\"" << tmp.path("absent").string() << "\"#).count)\n";
     }
     const std::string cmd2 = swiftc + "\"" + src2.string() + "\" -o \"" +
                              bin2.string() + "\" 2>/dev/null";
@@ -2739,7 +2770,7 @@ bool test_live_swift_honest_diagnosis() {
         std::ifstream read(output);
         std::vector<std::string> lines;
         for (std::string line; std::getline(read, line);) lines.push_back(line);
-        CHECK(lines.size() == 37);
+        CHECK(lines.size() == 44);
         CHECK(lines[0] == "a-1-b!" && lines[1] == "3.5 true 1.25 false");
         CHECK(lines[2] == "1234.5" && lines[3].size() == 36 && lines[3][14] == '4');
         CHECK(lines[4] == "T.N" && lines[5] == "false");
@@ -2760,6 +2791,9 @@ bool test_live_swift_honest_diagnosis() {
         CHECK(lines[30] == "0" && lines[31] == "wrong type");
         CHECK(lines[32] == "12" && lines[33] == "42" && lines[34] == "-1");
         CHECK(lines[35] == "true" && lines[36] == "false");
+        CHECK(lines[37] == "true true false true" && lines[38] == "true true false");
+        CHECK(lines[39] == "true true true true" && lines[40] == "true false true");
+        CHECK(lines[41] == "İstanbul ? 50%" && lines[42] == "missing folder" && lines[43] == "0");
     }
     return true;
 }

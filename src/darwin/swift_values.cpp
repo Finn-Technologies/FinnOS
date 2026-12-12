@@ -304,7 +304,10 @@ const SwiftValueWitnesses* swift_builtin_witnesses(std::string_view symbol) {
 const SwiftValueWitnesses* swift_value_witnesses(const void* type) {
     if (!type) return nullptr;
     if (type == &any.kind) return any.table;
-    if (type == swiftui::find_metadata_by_mangled("$s10Foundation3URLV")) {
+    if (type == swiftui::find_metadata_by_mangled("$s10Foundation3URLV") ||
+        type == swiftui::find_metadata_by_mangled("s11AnyHashableV") ||
+        type == swiftui::find_metadata_by_mangled("s11AnyHashableVSg") ||
+        type == swiftui::find_metadata_by_mangled("s11AnyHashableVSg_ABt")) {
         const SwiftValueWitnesses* table;
         std::memcpy(&table, static_cast<const char*>(type) - sizeof(table), sizeof(table));
         return table;

@@ -46,6 +46,7 @@ DARWIN_SRCS   = ../../src/darwin/plist.cpp \
                 ../../src/darwin/swiftui/foundation_overlay.cpp \
                 ../../src/darwin/swiftui/render_graph.cpp \
                 ../../src/darwin/swiftui/stdlib_metadata.cpp \
+                ../../src/darwin/swiftui/hashable.cpp \
                 ../../src/darwin/late_frameworks.cpp \
                 ../../src/darwin/workspace_shims.cpp \
                 ../../src/compat/desktop_entry.cpp
