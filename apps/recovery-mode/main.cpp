@@ -255,7 +255,7 @@ public:
           is_back_(is_back),
           filled_default_(filled_by_default) {
         setFixedSize(56, 56);
-        setFocusPolicy(Qt::TabFocus);
+        setFocusPolicy(Qt::StrongFocus);
         setAccessibleName(is_back ? QStringLiteral("Back") : QStringLiteral("Next"));
         setCursor(Qt::PointingHandCursor);
         setAttribute(Qt::WA_Hover, true);
@@ -1731,6 +1731,7 @@ public:
             refreshReview();
             goTo(PageInstallReview, false);
         } else if (p == QLatin1String("complete")) {
+            showInstallResult();
             goTo(PageComplete, false);
         } else if (p == QLatin1String("reinstall")) {
             selected_mode_ = InstallMode::ReinstallPreserveData;
@@ -1800,13 +1801,21 @@ private:
                mode == InstallMode::DualBootFreeSpace;
     }
 
+    bool modeSelected(int row) const {
+        if (row == 0) return selected_mode_ == InstallMode::CleanEraseAB;
+        if (row == 1) return is_dual_boot_mode(selected_mode_);
+        return selected_mode_ == InstallMode::CleanErase;
+    }
+
+    void showInstallResult() {
+        complete_title_->setText(QStringLiteral("FinnOS is installed"));
+        complete_sub_->setText(QStringLiteral("Remove installation media and restart. First-time setup will greet you on boot."));
+        complete_sub_->setMinimumHeight(complete_sub_->heightForWidth(complete_sub_->width()));
+    }
+
     void refreshModeRows() {
         for (int j = 0; j < static_cast<int>(mode_rows_.size()); ++j) {
-            const bool erase_row = (j == 0);
-            mode_rows_[static_cast<std::size_t>(j)]->setSelected(
-                erase_row ? (selected_mode_ == InstallMode::CleanEraseAB ||
-                             selected_mode_ == InstallMode::CleanErase)
-                          : is_dual_boot_mode(selected_mode_));
+            mode_rows_[static_cast<std::size_t>(j)]->setSelected(modeSelected(j));
         }
     }
 
@@ -2072,18 +2081,14 @@ private:
         stack_lay->addWidget(prog_list, 0, 0);
         stack_lay->addWidget(blur_ov, 0, 0);
 
-        // Two choices, no manual partitioning detour: erase the disk (A/B by
-        // default) or install alongside what is already there.
-        const char* opts[] = { "Erase disk", "Multi boot" };
-        for (int i = 0; i < 2; ++i) {
-            const bool erase = (i == 0);
-            const bool selected = erase ? (selected_mode_ == InstallMode::CleanEraseAB)
-                                        : is_dual_boot_mode(selected_mode_);
+        const char* opts[] = { "Erase disk · A/B rollback", "Multi boot", "Erase disk · Single system" };
+        for (int i = 0; i < 3; ++i) {
+            const bool selected = modeSelected(i);
             auto* row = new OobeOptionRow(QString::fromUtf8(opts[i]),
                                           selected, prog_list->hostWidget());
-            connect(row, &OobeOptionRow::clicked, this, [this, erase, blur_ov]() {
-                selected_mode_ = erase ? InstallMode::CleanEraseAB
-                                       : chooseDefaultDualBootMode();
+            connect(row, &OobeOptionRow::clicked, this, [this, i, blur_ov]() {
+                selected_mode_ = i == 0 ? InstallMode::CleanEraseAB
+                               : i == 1 ? chooseDefaultDualBootMode() : InstallMode::CleanErase;
                 refreshModeRows();
                 blur_ov->invalidateCache();
             });
@@ -2094,7 +2099,7 @@ private:
 
         return create_oobe_split_page(QStringLiteral("download"),
                                       QStringLiteral("How should we install?"),
-                                      QStringLiteral("Installs directly offline. Personal setup runs on first boot."),
+                                      QStringLiteral("A/B splits space between two systems and data. Single system gives more space to files without A/B rollback."),
                                       list_wrap);
     }
 
@@ -2543,8 +2548,7 @@ private:
                     proc->deleteLater();
                     if (st == QProcess::NormalExit && code == 0) {
                         install_bar_->setProgress(1.0);
-                        complete_title_->setText(QStringLiteral("FinnOS is installed"));
-                        complete_sub_->setText(QStringLiteral("Remove installation media and restart. First-time setup will greet you on boot."));
+                        showInstallResult();
                         goTo(PageComplete);
                     } else {
                         install_bar_->stop();

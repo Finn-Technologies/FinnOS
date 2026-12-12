@@ -18,6 +18,7 @@ an isolated fake-tool + real-filesystem harness (no root, no internet):
 """
 
 import hashlib
+import re
 import os
 import stat
 import subprocess
@@ -432,6 +433,17 @@ class RecoveryInstallerEndToEndTest(unittest.TestCase):
             self.assertIn("FINN_INSTALL_COMPLETE", res.stdout)
             self.assertIn("label: dos", h.sfdisk_spec())
             self.assertNotIn("NETWORK_CALL_FORBIDDEN", h.calls())
+
+    def test_40_gib_ab_slot_scales_with_disk(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = _InstallerHarness(tmp, pttype="gpt", disk_bytes=40 * 1024**3)
+            res = h.run(["--disk", h.disk, "--mode", "clean", "--ab-slots",
+                         "--offline-only", "--firmware", "uefi", "--yes"])
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            slots = re.findall(r'size=(\d+)M, type=L, name="FINNOS_[AB]"', h.sfdisk_spec())
+            self.assertEqual(len(slots), 2)
+            self.assertEqual(slots[0], slots[1])
+            self.assertGreater(int(slots[0]), 13 * 1024)
 
     def test_clean_erase_ab_slots_gpt(self):
         with tempfile.TemporaryDirectory() as tmp:

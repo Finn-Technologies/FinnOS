@@ -587,7 +587,7 @@ public:
           is_back_(is_back),
           filled_default_(filled_by_default) {
         setFixedSize(56, 56);
-        setFocusPolicy(Qt::TabFocus);
+        setFocusPolicy(Qt::StrongFocus);
         setAccessibleName(is_back ? QStringLiteral("Back") : QStringLiteral("Next"));
         setCursor(Qt::PointingHandCursor);
         setAttribute(Qt::WA_Hover, true);

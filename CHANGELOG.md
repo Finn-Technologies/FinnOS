@@ -5,6 +5,8 @@ and the changes to it are worth reading.
 
 ## Unreleased
 
+- Recovery fits the restart instructions and offers a single-system erase option alongside default A/B rollback. Setup and Recovery arrows accept click focus as well as keyboard focus.
+
 - A session broker disconnect during a request now returns a client error without terminating the caller.
 
 - The greeter shows each account once. Idle locking waits for sign-in, and the dock disappears immediately when the screen locks.
