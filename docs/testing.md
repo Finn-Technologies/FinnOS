@@ -15,6 +15,12 @@ Runs `python3 -m unittest discover` in `tests/` (needs no display):
 - `test_greeter_wiring.py` — the greeter is a client of the login service, not a second authority, and it is not an app.
 - `test_accounts_page.py` — the Users page state machine, panel exclusivity, and logout confirmation (skips without PyQt6).
 - `test_icons.py`, `test_chroot_password.py`, `test_wine_prefix_path.py`, `test_downloadable_apps.py`, `test_release.py`, `test_x86_boot.py`.
+- For a local macOS package check, put `finn-darwin` on `PATH` and run
+  `FINN_TEST_PACKAGE_DIR=/path/to/packages python3 tests/test_downloadable_apps.py -v`.
+  The test installs each ZIP, DMG or PKG in a temporary home and compares
+  the launch check of each installed app with a separate `diagnose` run.
+  A copied bundle can still lack a matching CPU slice or required API.
+  This check leaves the apps closed.
 - `test_accounts.py` — `finn-accounts --dry-run` and fixture-based account policy (filter, UID allocation, guards, argv shape).
 - `test_accounts_page.py` — the Users QML page's batch/preview/result state machine with Qt's QML engine (skips when PyQt6 is unavailable).
 - `test_lock_screen.py` — a source-level regression check that the lock screen names only the current session user, has no user switcher, and has no cross-user authentication path. It does not execute a password check; `test_unlock_command` covers the argv/payload shape and the real PAM check is a VM/manual check.
