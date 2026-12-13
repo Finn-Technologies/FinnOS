@@ -3,13 +3,15 @@
 # finn-apple-wifi — install Broadcom's b43 firmware or wl driver on request.
 #
 #   sudo finn-apple-wifi install-b43 --accept-license [--archive FILE]
-#   sudo finn-apple-wifi install-wl --accept-license
+#   sudo finn-apple-wifi install-wl --accept-license [--dry-run]
+#   sudo finn-apple-wifi remove-wl
 #
 # FinnOS does not ship the b43 firmware or the broadcom-wl driver: Broadcom's
 # licence does not allow redistribution, and neither is MIT. install-b43
 # downloads the firmware from a pinned mirror, checks the SHA-256, and extracts
 # it with b43-fwcutter (GPL-2.0). The BCM4360 uses the packaged
-# broadcom-wl-dkms driver because it has no in-kernel driver.
+# broadcom-wl-dkms driver because it has no in-kernel driver. The helper itself
+# is MIT, like the rest of FinnOS's own code.
 set -euo pipefail
 export PATH="/usr/sbin:/usr/bin:/sbin:/bin"
 
@@ -17,6 +19,8 @@ readonly B43_VERSION="5.100.138"
 readonly B43_URL="https://github.com/minios-linux/b43-firmware/releases/download/b43-firmware/broadcom-wl-${B43_VERSION}.tar.bz2"
 readonly B43_SHA256="f1e7067aac5b62b67b8b6e4c517990277804339ac16065eb13c731ff909ae46f"
 readonly FW_DIR="${FINN_FIRMWARE_DIR:-/usr/lib/firmware}"
+readonly WL_MIN_FREE_MB=1024
+header_list=""
 
 die() { printf 'finn-apple-wifi: error: %s\n' "$*" >&2; exit 1; }
 note() { printf '==> %s\n' "$*"; }
@@ -24,36 +28,124 @@ note() { printf '==> %s\n' "$*"; }
 usage() {
     cat <<'EOF'
 Usage: finn-apple-wifi install-b43 --accept-license [--archive FILE]
-       finn-apple-wifi install-wl --accept-license
+       finn-apple-wifi install-wl --accept-license [--dry-run]
+       finn-apple-wifi remove-wl
 
-Install the proprietary Broadcom firmware or driver for Apple iMacs.
+Install or remove the proprietary Broadcom firmware and driver for Apple iMacs.
 
   install-b43        Download and install the b43 firmware (2006-2012 iMacs).
   install-wl         Install the packaged broadcom-wl-dkms for the
                      BCM4360 (late-2013 to mid-2015 iMacs). Needs network access
                      and the matching kernel headers.
+  remove-wl          Remove broadcom-wl-dkms again.
   --accept-license   Accept that the firmware or driver is proprietary and
-                     is not covered by FinnOS's MIT licence.
+                     is not covered by FinnOS's MIT licence. Required for both
+                     install commands.
   --archive FILE     (install-b43) Use a downloaded broadcom-wl tarball
                      instead of the network. The SHA-256 is still checked.
+  --dry-run          (install-wl) Check the machine and print the commands,
+                     but do not install anything.
 EOF
+}
+
+# Kernel headers for every installed kernel, not only the running one. A
+# machine that boots into an older kernel after a normal update needs the
+# module for that kernel too; without its headers dkms cannot build it and
+# Wi-Fi is gone with no way to fetch the headers.
+header_packages() {
+    local dir name pkg running
+    running="$(uname -r)"
+    for dir in /usr/lib/modules/*; do
+        [ -d "$dir" ] || continue
+        name="$(basename "$dir")"
+        case "$name" in
+            *-lts) pkg=linux-lts-headers ;;
+            *-zen) pkg=linux-zen-headers ;;
+            *-hardened) pkg=linux-hardened-headers ;;
+            *-arch[0-9]*-*) pkg=linux-headers ;;
+            *) pkg="" ;;
+        esac
+        # The running kernel always gets headers, even when its name does not
+        # match a known pattern (a rebuilt or custom kernel package).
+        if [ -z "$pkg" ] && [ "$name" = "$running" ]; then
+            case "$running" in
+                *-lts) pkg=linux-lts-headers ;;
+                *-zen) pkg=linux-zen-headers ;;
+                *-hardened) pkg=linux-hardened-headers ;;
+                *) pkg=linux-headers ;;
+            esac
+        fi
+        [ -n "$pkg" ] || continue
+        case " $header_list " in
+            *" $pkg "*) ;;
+            *) header_list="$header_list $pkg" ;;
+        esac
+    done
+    header_list="${header_list# }"
+}
+
+free_mb() {
+    df -Pm /var 2>/dev/null | awk 'NR == 2 { print $4 }'
+}
+
+check_chip() {
+    local dev
+    for dev in /sys/bus/pci/devices/*; do
+        [ -r "$dev/vendor" ] || continue
+        [ "$(cat "$dev/vendor")" = "0x14e4" ] || continue
+        [ "$(cat "$dev/device")" = "0x43a0" ] || continue
+        return 0
+    done
+    die "no BCM4360 (14e4:43a0) found; install-wl is only for that chip"
+}
+
+check_space() {
+    local mb
+    mb="$(free_mb)"
+    [ -n "$mb" ] || mb=0
+    [ "$mb" -ge "$WL_MIN_FREE_MB" ] ||
+        die "only ${mb} MB free in /var; the download needs about 1 GB"
+    note "Free space: ${mb} MB in /var"
+}
+
+remove_wl() {
+    [ "$(id -u)" = 0 ] ||
+        die "run this command as root: sudo finn-apple-wifi remove-wl"
+    if pacman -Q broadcom-wl-dkms >/dev/null 2>&1; then
+        note "Removing broadcom-wl-dkms..."
+        pacman -Rns --noconfirm broadcom-wl-dkms ||
+            die "pacman could not remove broadcom-wl-dkms"
+    else
+        note "broadcom-wl-dkms is not installed."
+    fi
+    note "Removed. Restart to return to the in-kernel driver."
 }
 
 [ $# -gt 0 ] || { usage; exit 2; }
 install_wl=0
+remove=0
 case "$1" in
     -h|--help) usage; exit 0 ;;
     install-b43) ;;
     install-wl) install_wl=1 ;;
+    remove-wl) remove=1 ;;
     *) usage; exit 2 ;;
 esac
 shift
 
+if [ "$remove" = 1 ]; then
+    [ $# -eq 0 ] || die "remove-wl takes no options"
+    remove_wl
+    exit 0
+fi
+
 if [ "$install_wl" = 1 ]; then
     accept=0
+    dry_run=0
     while [ $# -gt 0 ]; do
         case "$1" in
             --accept-license) accept=1 ;;
+            --dry-run) dry_run=1 ;;
             -h|--help) usage; exit 0 ;;
             *) die "unknown option: $1" ;;
         esac
@@ -68,27 +160,32 @@ EOF
     fi
     [ "$(id -u)" = 0 ] ||
         die "run this command as root: sudo finn-apple-wifi install-wl --accept-license"
+    check_chip
+    header_packages
+    [ -n "$header_list" ] ||
+        die "no kernel headers found under /usr/lib/modules"
 
-    found=0
-    for dev in /sys/bus/pci/devices/*; do
-        [ -r "$dev/vendor" ] || continue
-        [ "$(cat "$dev/vendor")" = "0x14e4" ] || continue
-        [ "$(cat "$dev/device")" = "0x43a0" ] || continue
-        found=1
-        break
+    if [ "$dry_run" = 1 ]; then
+        note "Dry run. Nothing is installed."
+        check_space
+        for pkg in $header_list; do
+            note "Kernel headers: $pkg"
+        done
+        note "Would run: pacman -S --needed --noconfirm extra/broadcom-wl-dkms $header_list"
+        note "Would check: modinfo -k $(uname -r) wl"
+        exit 0
+    fi
+
+    check_space
+    for pkg in $header_list; do
+        note "Kernel headers: $pkg"
     done
-    [ "$found" = 1 ] ||
-        die "no BCM4360 (14e4:43a0) found; install-wl is only for that chip"
-
-    case "$(uname -r)" in
-        *-lts) headers=linux-lts-headers ;;
-        *-zen) headers=linux-zen-headers ;;
-        *-hardened) headers=linux-hardened-headers ;;
-        *-arch*) headers=linux-headers ;;
-        *) die "no matching kernel headers for $(uname -r)" ;;
-    esac
-    pacman -S --needed --noconfirm "extra/broadcom-wl-dkms" "$headers" ||
-        die "cannot install broadcom-wl-dkms and $headers"
+    note "Installing broadcom-wl-dkms and the kernel headers..."
+    # No module is unloaded here: an interface that is up must stay up until
+    # the next start. The package's own dkms hook builds the module.
+    pacman -S --needed --noconfirm extra/broadcom-wl-dkms $header_list ||
+        die "cannot install broadcom-wl-dkms and $header_list"
+    note "Checking the module for $(uname -r)..."
     modinfo -k "$(uname -r)" wl >/dev/null 2>&1 ||
         die "the package was installed but wl is unavailable for the running kernel"
     note "Driver installed. Restart to load it."
