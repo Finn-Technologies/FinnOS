@@ -17,3 +17,12 @@ ACTION=="add|change", KERNEL=="nvme[0-9]n[0-9]*", ATTR{queue/scheduler}="none", 
 # eMMC / SD (mmcblk): deadline scheduling keeps UI reads ahead of background
 # writes on these slow, flash-wearing devices.
 ACTION=="add|change", KERNEL=="mmcblk[0-9]*", ATTR{queue/scheduler}="mq-deadline", ATTR{queue/read_ahead_kb}="1024"
+
+# USB flash sticks and card readers. USB hard disks are rotational and keep
+# the HDD rule above. This follows the SSD rule so it replaces scheduler
+# "none" and the 2 MiB readahead, which stall a small flash cache.
+ACTION=="add|change", KERNEL=="sd[a-z]|sd[a-z][a-z]", SUBSYSTEMS=="usb", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="mq-deadline", ATTR{queue/read_ahead_kb}="512"
+
+# UFS, used on phones and cheap tablets. Same shape as eMMC: deadline, and
+# a shorter readahead than NVMe.
+ACTION=="add|change", KERNEL=="sd[a-z]|sd[a-z][a-z]", DRIVERS=="ufshcd", ATTR{queue/scheduler}="mq-deadline", ATTR{queue/read_ahead_kb}="512"

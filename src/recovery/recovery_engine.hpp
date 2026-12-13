@@ -128,7 +128,9 @@ struct DiskInfo {
     std::string name;        // e.g. nvme0n1
     std::string path;        // e.g. /dev/nvme0n1
     std::string model;
-    std::string transport;   // nvme, sata, usb, virtio, ...
+    std::string transport;   // nvme, sata, usb, mmc, virtio, ...
+    bool rotational = false;
+    bool rotational_known = false; // false when lsblk omitted rota
     std::uint64_t size_bytes = 0;
     PartitionTableKind table_kind = PartitionTableKind::None;
     bool removable = false;
@@ -225,7 +227,16 @@ struct DiskOpPlan {
 // Detect active firmware mode (/sys/firmware/efi -> UEFI, else LegacyBios).
 FirmwareMode detect_firmware_mode(std::string_view sys_efi_path = "/sys/firmware/efi") noexcept;
 
-// Parse `lsblk -J -b -o NAME,PATH,PKNAME,SIZE,TYPE,FSTYPE,LABEL,PARTLABEL,UUID,PARTUUID,PARTTYPE,PTTYPE,MOUNTPOINT,MODEL,RO,RM,TRAN,FSAVAIL,START`.
+// Parse `lsblk -J -b -o NAME,PATH,PKNAME,SIZE,TYPE,FSTYPE,LABEL,PARTLABEL,UUID,PARTUUID,PARTTYPE,PTTYPE,MOUNTPOINT,MODEL,RO,RM,TRAN,ROTA,FSAVAIL,START`.
+
+// eMMC, SD, and non-rotational USB under 64 GiB. USB hard disks stay standard.
+bool is_low_storage_tier(const DiskInfo& disk) noexcept;
+
+// 8 GB (decimal) on a lower-tier drive, 12 GiB otherwise.
+std::uint64_t minimum_install_bytes(const DiskInfo& disk) noexcept;
+
+// 256 MiB EFI on a lower-tier drive, 512 MiB otherwise. A/B still uses 1024 MiB.
+std::uint64_t install_esp_bytes(const DiskInfo& disk) noexcept;
 std::vector<DiskInfo> parse_lsblk_json(std::string_view json,
                                        std::string_view live_backing_disk = {});
 

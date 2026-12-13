@@ -60,6 +60,14 @@ Network settings and the driver/firmware policy are described in
 [network-settings.md](network-settings.md) and
 [network-drivers.md](network-drivers.md).
 
+## Storage
+
+The desktop install needs **12 GiB**. A/B rollback needs **14 GiB** and a 1024 MiB EFI partition.
+
+eMMC, SD, and non-rotational USB flash under 64 GiB use a single-system layout from **8 GB** (8,000,000,000 bytes) with a 256 MiB EFI partition. Recovery Mode offers that layout by default on those drives. A USB hard disk, and a USB SSD of 64 GiB or larger, stay on the 12 GiB floor. The block queue for USB flash and UFS is deadline scheduling with a 512 KiB readahead; eMMC and SD keep deadline scheduling with a 1 MiB readahead.
+
+This layout is covered by the recovery planner tests and the installer harness. Booting it from a physical eMMC or SD card is not verified.
+
 ## Honest bare-metal & hardware limits
 
 **Not verified** is the state of every row below: these are untested claims, not

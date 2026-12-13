@@ -300,14 +300,17 @@ int bls_parse_uki_pe(const char *id, const char *efi_path,
                      const uint8_t *pe_buf, size_t pe_len, BootEntry *out) {
     if (!pe_buf || pe_len < 0x80 || pe_buf[0] != 'M' || pe_buf[1] != 'Z') return 0;
     uint32_t pe_off = rd_u32(pe_buf + 0x3C);
-    if (pe_off + 24 > pe_len) return 0;
+    /* e_lfanew is untrusted. Adding 24 in uint32_t wraps a huge offset into
+       a small one, and the wrapped value then indexes past pe_buf. */
+    if ((size_t)pe_off > pe_len || pe_len - (size_t)pe_off < 24) return 0;
     if (pe_buf[pe_off] != 'P' || pe_buf[pe_off + 1] != 'E' ||
         pe_buf[pe_off + 2] != 0 || pe_buf[pe_off + 3] != 0) return 0;
 
     uint16_t n_secs = rd_u16(pe_buf + pe_off + 6);
     uint16_t opt_sz = rd_u16(pe_buf + pe_off + 20);
+    if ((size_t)opt_sz > pe_len - (size_t)pe_off - 24) return 0;
     size_t sec_table = (size_t)pe_off + 24 + (size_t)opt_sz;
-    if (sec_table + (size_t)n_secs * 40 > pe_len) return 0;
+    if (n_secs > 0 && (pe_len - sec_table) / 40 < (size_t)n_secs) return 0;
 
     mem_zero(out, sizeof(*out));
     str_copy(out->id, sizeof(out->id), id, str_len(id));
@@ -324,7 +327,7 @@ int bls_parse_uki_pe(const char *id, const char *efi_path,
         uint32_t rsize = rd_u32(sh + 16);
         uint32_t roff  = rd_u32(sh + 20);
         uint32_t use_sz = (vsize > 0 && vsize < rsize) ? vsize : rsize;
-        if ((size_t)roff + (size_t)use_sz > pe_len) continue;
+        if ((size_t)use_sz > pe_len || (size_t)roff > pe_len - (size_t)use_sz) continue;
 
         if (str_eq_ci(sname, ".osrel")) {
             parse_osrel_section((const char *)(pe_buf + roff), use_sz, out);
@@ -342,7 +345,9 @@ int bls_parse_uki_pe(const char *id, const char *efi_path,
         str_copy(out->title, sizeof(out->title), id, str_len(id));
     }
     out->icon = bls_classify_icon(out);
-    return found_osrel ? 1 : 1;
+    /* Without .osrel this is some other EFI binary. Accepting it put every
+       file in \EFI\Linux on the startup menu. */
+    return found_osrel;
 }
 
 int bls_glob_match(const char *pattern, const char *text) {

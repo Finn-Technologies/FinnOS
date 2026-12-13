@@ -96,9 +96,15 @@ bool is_throwable_class(const std::string& cls) {
         "Ljava/lang/InvocationTargetException;", "Ljava/sql/SQLException;",
         "Ljava/security/GeneralSecurityException;"};
     if (kSet.count(cls) != 0u) return true;
-    return cls.size() > 10u &&
-           (cls.compare(cls.size() - 11u, 11u, "Exception;") == 0 ||
-            cls.compare(cls.size() - 6u, 6u, "Error;") == 0);
+    /* "Exception;" is 10 bytes. The old 11-byte window counted the trailing
+       NUL, so the compare never matched and <init>/getMessage on an app
+       exception dropped the message. The same window also hid short
+       "*Error;" names. */
+    const bool is_exception = cls.size() >= 10u &&
+        cls.compare(cls.size() - 10u, 10u, "Exception;") == 0;
+    const bool is_error = cls.size() >= 6u &&
+        cls.compare(cls.size() - 6u, 6u, "Error;") == 0;
+    return is_exception || is_error;
 }
 
 void seed_throwable_message(DexVm& vm, std::int32_t ref, const VmValue& arg0) {

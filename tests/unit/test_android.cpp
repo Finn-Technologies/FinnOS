@@ -2638,6 +2638,44 @@ bool test_file_output_stream_append() {
     return true;
 }
 
+bool test_throwable_names_and_stringbuffer() {
+    android::DexVm::Config cfg;
+    cfg.package_name = "com.example.vmtest";
+    android::DexVm vm(cfg);
+    auto fw = make_framework("com.example.vmtest");
+    attach_framework(vm, fw);
+
+    const std::int32_t ex = vm.alloc_object("Lcom/example/FooException;");
+    const std::int32_t msg = vm.alloc_string("disk full");
+    android::VmValue out;
+    std::string err;
+    CHECK(fw.dispatch(vm, "Lcom/example/FooException;", "<init>",
+                      "(Ljava/lang/String;)V",
+                      {android::VmValue::object(ex), android::VmValue::object(msg)},
+                      &out, &err));
+    CHECK(fw.dispatch(vm, "Lcom/example/FooException;", "getMessage",
+                      "()Ljava/lang/String;",
+                      {android::VmValue::object(ex)}, &out, &err));
+    CHECK(vm.string_value_of(out.ref) == "disk full");
+
+    // Nine characters: the old size > 10 guard never reached the Error suffix.
+    const std::int32_t err_obj = vm.alloc_object("LMyError;");
+    CHECK(fw.dispatch(vm, "LMyError;", "toString", "()Ljava/lang/String;",
+                      {android::VmValue::object(err_obj)}, &out, &err));
+    CHECK(vm.string_value_of(out.ref) == "MyError");
+
+    const std::int32_t not_ex = vm.alloc_object("Lcom/example/Exceptional;");
+    CHECK(!fw.dispatch(vm, "Lcom/example/Exceptional;", "getMessage",
+                       "()Ljava/lang/String;",
+                       {android::VmValue::object(not_ex)}, &out, &err));
+
+    const std::int32_t buffer = vm.alloc_object("Ljava/lang/StringBuffer;");
+    CHECK(!vm.is_instance_of(buffer, "Ljava/lang/StringBuilder;"));
+    CHECK(vm.is_instance_of(buffer, "Ljava/lang/CharSequence;"));
+    CHECK(vm.is_instance_of(buffer, "Ljava/lang/Object;"));
+    return true;
+}
+
 
 }  // namespace
 
@@ -2652,6 +2690,7 @@ bool android_unit_checks() {
            test_framework_bundle_prefs_pm() && test_microg_provider() &&
            test_apk_signature() && test_apk_signature_v1() &&
            test_pm_collections_reflection() && test_file_output_stream_append() &&
+           test_throwable_names_and_stringbuffer() &&
            test_jni_bridge();
 }
 

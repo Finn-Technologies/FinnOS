@@ -5,6 +5,9 @@ and the changes to it are worth reading.
 
 ## Unreleased
 
+- eMMC, SD, and USB flash under 64 GiB can take a single-system install from 8 GB (8,000,000,000 bytes), with a 256 MiB EFI partition. A/B rollback still needs 14 GiB. USB hard disks and USB SSDs of 64 GiB or more keep the 12 GiB layout. USB flash and UFS use deadline scheduling and a 512 KiB readahead instead of the SSD queue.
+- The startup menu lists an `/EFI/Linux/*.efi` file only when it has a UKI `.osrel` section. A PE header whose `e_lfanew` does not fit in the file is rejected instead of being read past the buffer.
+- Android apps keep the message on their own exception and error types. `StringBuffer` is no longer treated as a `StringBuilder`.
 - **Network settings: joining networks, saved profiles, VPN and proxy (`apps/settings/`, `tools/finn-wifi-join`, `tools/finn-vpn`, `tools/finn-proxy`, `src/ui/i18n/`)**: Wi-Fi → **Other network** joins a hidden SSID, a WPA2/WPA3 or Enhanced Open network, and a WPA-Enterprise network with PEAP/MSCHAPv2 or with TLS and a client certificate and key. The password reaches the root helper on stdin, never in `argv`. **Saved networks** is a page of its own that fills the window; each row shows whether the profile is connected or connects automatically, and opens a profile page with **Connect automatically**, **Priority**, **Metered network**, the per-network **MAC address** mode and **Forget**. Network also gains **VPN** (list, connect, disconnect, WireGuard import), **Proxy** (manual HTTP/HTTPS and bypass), a captive-portal notice, and cloned-MAC and hostname fields in Network Details. English is the source language and now has an explicit identity catalogue (`en.json`) so the English fallback is testable. Screenshots `09`–`18` are in `docs/network-settings/` (`16`–`18` in English).
 
 ## 0.0.3 (2026-12-12)
