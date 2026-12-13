@@ -578,6 +578,107 @@ void test_windows_bios_mbr_3_primary_dualboot_and_bls() {
     assert(bls.find("initrd  /initramfs-linux.img") != std::string::npos);
 }
 
+DiskInfo disk_from_json(const char* json) {
+    const auto disks = parse_lsblk_json(json);
+    assert(disks.size() == 1);
+    return disks[0];
+}
+
+void test_low_storage_tier() {
+    // An "8 GB" eMMC is 8e9 bytes. It is under the 12 GiB desktop floor and
+    // must still plan a single-system install with the compact flag.
+    const auto emmc = disk_from_json(R"json({
+      "blockdevices": [{
+        "name": "mmcblk0", "path": "/dev/mmcblk0", "size": 8000000000,
+        "type": "disk", "tran": "mmc", "rota": false, "model": "eMMC"
+      }]
+    })json");
+    assert(is_low_storage_tier(emmc));
+    assert(minimum_install_bytes(emmc) == 8000000000ULL);
+    assert(install_esp_bytes(emmc) == 256ULL * 1024ULL * 1024ULL);
+
+    InstallRequest ok;
+    ok.mode = InstallMode::CleanErase;
+    ok.target_disk = "/dev/mmcblk0";
+    ok.confirmed = true;
+    const auto plan = plan_install(ok, {emmc});
+    assert(plan.valid);
+    assert(has_arg(plan.finn_install_args, "--compact"));
+    bool saw_256 = false;
+    for (const auto& step : plan.steps) {
+        if (step.find("256 MiB") != std::string::npos) saw_256 = true;
+    }
+    assert(saw_256);
+
+    InstallRequest too_small = ok;
+    const auto tiny = disk_from_json(R"json({
+      "blockdevices": [{
+        "name": "mmcblk0", "path": "/dev/mmcblk0", "size": 7000000000,
+        "type": "disk", "tran": "mmc", "rota": 0
+      }]
+    })json");
+    const auto refused = plan_install(too_small, {tiny});
+    assert(!refused.valid);
+    assert(refused.error.find("8 GB") != std::string::npos);
+
+    InstallRequest ab = ok;
+    ab.mode = InstallMode::CleanEraseAB;
+    const auto ab_plan = plan_install(ab, {emmc});
+    assert(!ab_plan.valid);
+    assert(ab_plan.error.find("14 GiB") != std::string::npos);
+
+    // A 10 GiB NVMe is not lower tier and stays on the 12 GiB floor.
+    const auto nvme = disk_from_json(R"json({
+      "blockdevices": [{
+        "name": "nvme0n1", "path": "/dev/nvme0n1", "size": 10737418240,
+        "type": "disk", "tran": "nvme", "rota": false
+      }]
+    })json");
+    assert(!is_low_storage_tier(nvme));
+    InstallRequest nvme_req = ok;
+    nvme_req.target_disk = "/dev/nvme0n1";
+    const auto nvme_plan = plan_install(nvme_req, {nvme});
+    assert(!nvme_plan.valid);
+    assert(nvme_plan.error.find("12 GiB") != std::string::npos);
+
+    // USB flash under 64 GiB is lower tier. A USB hard disk is not.
+    // A USB disk with no rota field is not assumed to be flash.
+    const auto stick = disk_from_json(R"json({
+      "blockdevices": [{
+        "name": "sdb", "path": "/dev/sdb", "size": 16000000000,
+        "type": "disk", "tran": "usb", "rota": 0
+      }]
+    })json");
+    assert(is_low_storage_tier(stick));
+    const auto usb_hdd = disk_from_json(R"json({
+      "blockdevices": [{
+        "name": "sdc", "path": "/dev/sdc", "size": 1000000000000,
+        "type": "disk", "tran": "usb", "rota": 1
+      }]
+    })json");
+    assert(!is_low_storage_tier(usb_hdd));
+    const auto usb_unknown = disk_from_json(R"json({
+      "blockdevices": [{
+        "name": "sdd", "path": "/dev/sdd", "size": 16000000000,
+        "type": "disk", "tran": "usb"
+      }]
+    })json");
+    assert(!usb_unknown.rotational_known);
+    assert(!is_low_storage_tier(usb_unknown));
+
+    // A large USB SSD keeps the desktop layout.
+    const auto usb_ssd = disk_from_json(R"json({
+      "blockdevices": [{
+        "name": "sde", "path": "/dev/sde", "size": 128000000000,
+        "type": "disk", "tran": "usb", "rota": false
+      }]
+    })json");
+    assert(!is_low_storage_tier(usb_ssd));
+
+    const auto live = parse_lsblk_json(kFixtureLsblk);
+    assert(!is_low_storage_tier(live[0]));
+}
+
 void test_reinstall_and_bootloader_repair() {
     const auto disks = parse_lsblk_json(kFixtureLsblk);
     HostEnvironment uefi_env;
@@ -618,6 +719,7 @@ int main() {
     test_dualboot_free_space_and_parted_free_parser();
     test_mbr_esp_four_primary_limit_and_disk_ops();
     test_windows_bios_mbr_3_primary_dualboot_and_bls();
+    test_low_storage_tier();
     test_reinstall_and_bootloader_repair();
     std::puts("test_recovery: ok");
     return 0;

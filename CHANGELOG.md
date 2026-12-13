@@ -5,6 +5,7 @@ and the changes to it are worth reading.
 
 ## Unreleased
 
+- eMMC, SD, and USB flash under 64 GiB can take a single-system install from 8 GB (8,000,000,000 bytes), with a 256 MiB EFI partition. A/B rollback still needs 14 GiB. USB hard disks and USB SSDs of 64 GiB or more keep the 12 GiB layout. USB flash and UFS use deadline scheduling and a 512 KiB readahead instead of the SSD queue.
 - The startup menu lists an `/EFI/Linux/*.efi` file only when it has a UKI `.osrel` section. A PE header whose `e_lfanew` does not fit in the file is rejected instead of being read past the buffer.
 - Android apps keep the message on their own exception and error types. `StringBuffer` is no longer treated as a `StringBuilder`.
 

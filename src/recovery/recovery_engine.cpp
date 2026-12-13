@@ -19,7 +19,14 @@ constexpr std::uint64_t kMiB = 1024ULL * 1024ULL;
 constexpr std::uint64_t kGiB = 1024ULL * 1024ULL * 1024ULL;
 constexpr std::uint64_t kMinFinnRootBytes = 12ULL * kGiB;
 constexpr std::uint64_t kMinAbDiskBytes = 14ULL * kGiB;
+// Marketed eMMC and SD capacity is decimal. An "8 GB" part is 8,000,000,000
+// bytes (~7.45 GiB), which the 12 GiB desktop floor rejects.
+constexpr std::uint64_t kMinLowTierDiskBytes = 8000000000ULL;
+// USB sticks sit under this. A USB SSD is almost always larger and keeps the
+// desktop layout, including A/B when the disk is big enough.
+constexpr std::uint64_t kLowTierUsbMaxBytes = 64ULL * kGiB;
 constexpr std::uint64_t kAutoEspBytes = 512ULL * kMiB;
+constexpr std::uint64_t kLowTierEspBytes = 256ULL * kMiB;
 constexpr std::uint64_t kSpaciousEspThresholdBytes = 300ULL * kMiB;
 constexpr std::uint64_t kMinEspFreeForBootMountBytes = 220ULL * kMiB;
 constexpr std::uint64_t kMinDiskForRecoveryPartBytes = 24ULL * kGiB;
@@ -520,6 +527,45 @@ void attach_offline_image_args(InstallPlan& plan,
 
 }  // namespace
 
+bool is_low_storage_tier(const DiskInfo& disk) noexcept {
+    if (disk.transport == "mmc" || disk.name.rfind("mmcblk", 0) == 0) return true;
+    // rota has to be present. A USB disk with no rotational bit is not
+    // assumed to be flash, so a USB hard disk is not shrunk by a missing field.
+    if (disk.transport == "usb" && disk.rotational_known && !disk.rotational &&
+        disk.size_bytes > 0 && disk.size_bytes < kLowTierUsbMaxBytes) {
+        return true;
+    }
+    return false;
+}
+
+std::uint64_t minimum_install_bytes(const DiskInfo& disk) noexcept {
+    return is_low_storage_tier(disk) ? kMinLowTierDiskBytes : kMinFinnRootBytes;
+}
+
+std::uint64_t install_esp_bytes(const DiskInfo& disk) noexcept {
+    return is_low_storage_tier(disk) ? kLowTierEspBytes : kAutoEspBytes;
+}
+
+namespace {
+
+const char* new_esp_label(const DiskInfo& disk) noexcept {
+    return is_low_storage_tier(disk) ? "256 MiB" : "512 MiB";
+}
+
+void apply_low_tier_install(InstallPlan& plan, const DiskInfo& disk, bool ab_slots) {
+    if (!is_low_storage_tier(disk)) return;
+    if (ab_slots) {
+        plan.warnings.push_back(
+            "This drive is eMMC, SD, or USB flash. A/B rollback keeps two system copies, which leaves less room for files.");
+        return;
+    }
+    plan.warnings.push_back(
+        "This drive is eMMC, SD, or USB flash. FinnOS keeps one system copy and a 256 MiB EFI partition so more of the drive stays free.");
+    plan.finn_install_args.push_back("--compact");
+}
+
+}  // namespace
+
 std::string_view os_kind_id(OsKind kind) noexcept {
     switch (kind) {
         case OsKind::FinnOS:  return "finnos";
@@ -621,6 +667,10 @@ std::vector<DiskInfo> parse_lsblk_json(std::string_view json,
         d.path = dev.str("path").empty() ? ("/dev/" + name) : dev.str("path");
         d.model = trim(dev.str("model"));
         d.transport = to_lower(dev.str("tran"));
+        if (dev.field("rota")) {
+            d.rotational_known = true;
+            d.rotational = dev.flag("rota");
+        }
         d.size_bytes = dev.u64("size");
         d.table_kind = parse_pttype(dev.str("pttype"));
         d.removable = dev.flag("rm");
@@ -1223,8 +1273,13 @@ InstallPlan plan_install(const InstallRequest& req,
                 plan.error = "Target disk " + disk->path + " is read-only.";
                 return plan;
             }
-            if (disk->size_bytes > 0 && disk->size_bytes < kMinFinnRootBytes) {
-                plan.error = "Target disk is smaller than the 12 GiB minimum for FinnOS.";
+            const bool low = is_low_storage_tier(*disk);
+            const char* esp_label = low ? "256 MiB" : "512 MiB";
+            const std::uint64_t min_disk = low ? kMinLowTierDiskBytes : kMinFinnRootBytes;
+            if (disk->size_bytes > 0 && disk->size_bytes < min_disk) {
+                plan.error = low
+                    ? "Target disk is smaller than the 8 GB minimum for eMMC, SD, and USB flash."
+                    : "Target disk is smaller than the 12 GiB minimum for FinnOS.";
                 return plan;
             }
             if (req.mode == InstallMode::CleanEraseAB &&
@@ -1268,7 +1323,8 @@ InstallPlan plan_install(const InstallRequest& req,
                                std::string(firmware_mode_label(env.firmware)) + ").";
             } else {
                 plan.summary = "Erase " + disk->path +
-                               " and install FinnOS offline (GPT: 512 MiB FAT32 ESP + 1 MiB BIOS Boot + ext4 root).";
+                               " and install FinnOS offline (GPT: " + esp_label +
+                               " FAT32 ESP + 1 MiB BIOS Boot + ext4 root).";
             }
 
             plan.warnings.push_back("All existing partitions and data on " + disk->path + " will be permanently erased.");
@@ -1278,11 +1334,11 @@ InstallPlan plan_install(const InstallRequest& req,
                 plan.steps.push_back("Create clean GPT partition table on " + disk->path);
                 plan.steps.push_back(req.mode == InstallMode::CleanEraseAB
                     ? "Format 1024 MiB FAT32 ESP + 1 MiB BIOS Boot + FINNOS_A, FINNOS_B, FINNOS_DATA ext4 volumes"
-                    : "Format 512 MiB FAT32 ESP + 1 MiB BIOS Boot + ext4 root volume");
+                    : std::string("Format ") + esp_label + " FAT32 ESP + 1 MiB BIOS Boot + ext4 root volume");
             } else {
                 plan.steps.push_back("Create clean MBR partition table on " + disk->path);
                 plan.steps.push_back(env.firmware == FirmwareMode::UEFI
-                    ? "Format 512 MiB FAT32 EFI partition (0xef) + ext4 root partition"
+                    ? std::string("Format ") + esp_label + " FAT32 EFI partition (0xef) + ext4 root partition"
                     : "Format bootable ext4 root partition");
             }
             if (make_recovery) {
@@ -1307,6 +1363,7 @@ InstallPlan plan_install(const InstallRequest& req,
                 plan.finn_install_args.push_back("--create-recovery-part");
             }
             attach_offline_image_args(plan, req, env);
+            apply_low_tier_install(plan, *disk, req.mode == InstallMode::CleanEraseAB);
             plan.finn_install_args.push_back("--yes");
             return plan;
         }
@@ -1328,15 +1385,19 @@ InstallPlan plan_install(const InstallRequest& req,
 
             std::uint64_t start_mb = req.free_start_mb;
             std::uint64_t size_mb = req.free_size_mb;
+            std::uint64_t region_bytes = size_mb * kMiB;
             bool inside_ext = false;
             if (size_mb == 0) {
-                const FreeRegion* best = find_best_free_region(*disk, kMinFinnRootBytes);
+                const FreeRegion* best = find_best_free_region(*disk, minimum_install_bytes(*disk));
                 if (!best) {
-                    plan.error = "No unallocated free space of at least 12 GiB found on " + disk->path + ".";
+                    plan.error = is_low_storage_tier(*disk)
+                        ? "No unallocated free space of at least 8 GB found on " + disk->path + "."
+                        : "No unallocated free space of at least 12 GiB found on " + disk->path + ".";
                     return plan;
                 }
                 start_mb = (best->start_bytes + kMiB - 1) / kMiB;
                 size_mb = best->size_bytes / kMiB;
+                region_bytes = best->size_bytes;
                 inside_ext = best->inside_extended;
             }
 
@@ -1378,7 +1439,9 @@ InstallPlan plan_install(const InstallRequest& req,
                         ? BootloaderStrategy::SystemdBoot
                         : BootloaderStrategy::GrubUefi;
                     ++parts_needed;
-                    plan.auto_fixes.push_back("No EFI System Partition found — Recovery Mode will automatically create a 512 MiB FAT32 EFI partition.");
+                    plan.auto_fixes.push_back(
+                        std::string("No EFI System Partition found — Recovery Mode will automatically create a ") +
+                        new_esp_label(*disk) + " FAT32 EFI partition.");
                 }
             } else {
                 // Legacy BIOS
@@ -1390,13 +1453,13 @@ InstallPlan plan_install(const InstallRequest& req,
                 }
             }
 
-            const std::uint64_t required_mb =
-                (kMinFinnRootBytes / kMiB) +
-                (esp_act == EspAction::CreateNewEspFromFreeSpace ? 512ULL : 0ULL) +
-                (need_bios_boot ? 2ULL : 0ULL);
-            if (size_mb < required_mb) {
-                plan.error = "Unallocated space (" + format_bytes(size_mb * kMiB) +
-                             ") is smaller than the " + format_bytes(required_mb * kMiB) + " required.";
+            const std::uint64_t required_bytes =
+                minimum_install_bytes(*disk) +
+                (esp_act == EspAction::CreateNewEspFromFreeSpace ? install_esp_bytes(*disk) : 0ULL) +
+                (need_bios_boot ? 2ULL * kMiB : 0ULL);
+            if (region_bytes < required_bytes) {
+                plan.error = "Unallocated space (" + format_bytes(region_bytes) +
+                             ") is smaller than the " + format_bytes(required_bytes) + " required.";
                 return plan;
             }
 
@@ -1417,7 +1480,8 @@ InstallPlan plan_install(const InstallRequest& req,
             plan.warnings.push_back("Personal setup (user account, language, Wi-Fi) runs on first boot in OOBE.");
 
             if (esp_act == EspAction::CreateNewEspFromFreeSpace) {
-                plan.steps.push_back("Create 512 MiB FAT32 EFI System Partition in unallocated space on " + disk->path);
+                plan.steps.push_back(std::string("Create ") + new_esp_label(*disk) +
+                                     " FAT32 EFI System Partition in unallocated space on " + disk->path);
             }
             if (need_bios_boot) {
                 plan.steps.push_back("Create 1 MiB BIOS Boot (ef02) partition on GPT disk " + disk->path);
@@ -1446,6 +1510,7 @@ InstallPlan plan_install(const InstallRequest& req,
                 plan.finn_install_args.push_back("--need-bios-boot");
             }
             attach_offline_image_args(plan, req, env);
+            apply_low_tier_install(plan, *disk, false);
             plan.finn_install_args.push_back("--yes");
             return plan;
         }
@@ -1505,15 +1570,16 @@ InstallPlan plan_install(const InstallRequest& req,
                                                   ") will be mounted at /boot/efi with GRUB UEFI to avoid filling a small Windows/OEM ESP.");
                     }
                 } else {
-                    // Automatically carve a 512 MiB ESP from the freed dual-boot space on UEFI!
-                    // On legacy MBR disk with NO ESP and no explicit UEFI requirement, allow BIOS GRUB
-                    // ONLY when firmware is LegacyBios; when firmware is UEFI, auto-create ESP!
+                    // Carve an ESP from the freed dual-boot space on UEFI. Lower-tier
+                    // drives use 256 MiB so the system root still fits.
                     esp_act = EspAction::CreateNewEspFromFreeSpace;
                     strat = (table == PartitionTableKind::GPT)
                         ? BootloaderStrategy::SystemdBoot
                         : BootloaderStrategy::GrubUefi;
                     ++parts_needed;
-                    plan.auto_fixes.push_back("No EFI System Partition detected on UEFI system — Recovery Mode will automatically generate a 512 MiB FAT32 EFI partition.");
+                    plan.auto_fixes.push_back(
+                        std::string("No EFI System Partition detected on UEFI system — Recovery Mode will automatically generate a ") +
+                        new_esp_label(*disk) + " FAT32 EFI partition.");
                 }
             } else {
                 strat = BootloaderStrategy::GrubBios;
@@ -1530,9 +1596,9 @@ InstallPlan plan_install(const InstallRequest& req,
                 return plan;
             }
             const std::uint64_t extra_bytes =
-                (esp_act == EspAction::CreateNewEspFromFreeSpace ? kAutoEspBytes : 0ULL) +
+                (esp_act == EspAction::CreateNewEspFromFreeSpace ? install_esp_bytes(*disk) : 0ULL) +
                 (need_bios_boot ? 2ULL * kMiB : 0ULL);
-            const std::uint64_t min_freed = kMinFinnRootBytes + extra_bytes;
+            const std::uint64_t min_freed = minimum_install_bytes(*disk) + extra_bytes;
             if (new_bytes >= part->size_bytes || (part->size_bytes - new_bytes) < min_freed) {
                 plan.error = "Shrinking must free at least " + format_bytes(min_freed) + " for FinnOS.";
                 return plan;
@@ -1555,7 +1621,7 @@ InstallPlan plan_install(const InstallRequest& req,
                            ((env.firmware == FirmwareMode::UEFI && esp)
                                 ? (", preserving ESP " + esp->path + ".")
                                 : (esp_act == EspAction::CreateNewEspFromFreeSpace
-                                       ? ", and auto-create a 512 MiB FAT32 EFI partition."
+                                       ? std::string(", and auto-create a ") + new_esp_label(*disk) + " FAT32 EFI partition."
                                        : " (BIOS/MBR bootloader)."));
             if (env.firmware == FirmwareMode::UEFI && esp && esp_act != EspAction::FormatExistingEsp) {
                 plan.warnings.push_back("Existing EFI bootloaders on " + esp->path +
@@ -1567,7 +1633,8 @@ InstallPlan plan_install(const InstallRequest& req,
             plan.steps.push_back("Verify & shrink " + part->path + " (" + part->fstype + ") to " +
                                  std::to_string(req.resize_new_size_mb) + " MiB");
             if (esp_act == EspAction::CreateNewEspFromFreeSpace) {
-                plan.steps.push_back("Automatically create 512 MiB FAT32 EFI System Partition in freed space");
+                plan.steps.push_back(std::string("Automatically create ") + new_esp_label(*disk) +
+                                     " FAT32 EFI System Partition in freed space");
             }
             if (need_bios_boot) {
                 plan.steps.push_back("Automatically create 1 MiB BIOS Boot (ef02) partition on " + disk->path);
@@ -1599,6 +1666,7 @@ InstallPlan plan_install(const InstallRequest& req,
                 plan.finn_install_args.push_back("--need-bios-boot");
             }
             attach_offline_image_args(plan, req, env);
+            apply_low_tier_install(plan, *disk, false);
             plan.finn_install_args.push_back("--yes");
             return plan;
         }
@@ -1656,14 +1724,17 @@ InstallPlan plan_install(const InstallRequest& req,
                                                   ") will be mounted at /boot/efi with GRUB UEFI.");
                     }
                 } else {
-                    // Check if there's >= 512 MiB unallocated free space on the disk first!
-                    const FreeRegion* free_esp = find_best_free_region(*disk, kAutoEspBytes + 4ULL * kMiB);
+                    const FreeRegion* free_esp = find_best_free_region(*disk, install_esp_bytes(*disk) + 4ULL * kMiB);
                     if (free_esp) {
                         esp_act = EspAction::CreateNewEspFromFreeSpace;
-                        plan.auto_fixes.push_back("No EFI System Partition found — Recovery Mode will automatically create a 512 MiB FAT32 EFI partition in free space.");
+                        plan.auto_fixes.push_back(
+                            std::string("No EFI System Partition found — Recovery Mode will automatically create a ") +
+                            new_esp_label(*disk) + " FAT32 EFI partition in free space.");
                     } else {
                         esp_act = EspAction::SplitTargetForEsp;
-                        plan.auto_fixes.push_back("No EFI System Partition found — Recovery Mode will automatically carve a 512 MiB FAT32 EFI partition from " + part->path + ".");
+                        plan.auto_fixes.push_back(
+                            std::string("No EFI System Partition found — Recovery Mode will automatically carve a ") +
+                            new_esp_label(*disk) + " FAT32 EFI partition from " + part->path + ".");
                     }
                     strat = (table == PartitionTableKind::GPT)
                         ? BootloaderStrategy::SystemdBoot
@@ -1680,8 +1751,8 @@ InstallPlan plan_install(const InstallRequest& req,
             }
 
             const std::uint64_t min_part_bytes =
-                kMinFinnRootBytes +
-                (esp_act == EspAction::SplitTargetForEsp ? kAutoEspBytes : 0ULL) +
+                minimum_install_bytes(*disk) +
+                (esp_act == EspAction::SplitTargetForEsp ? install_esp_bytes(*disk) : 0ULL) +
                 (need_bios_boot ? 2ULL * kMiB : 0ULL);
             if (part->size_bytes > 0 && part->size_bytes < min_part_bytes) {
                 plan.error = "Selected partition is smaller than the " +
@@ -1703,14 +1774,16 @@ InstallPlan plan_install(const InstallRequest& req,
             plan.summary = "Format " + part->path + " as ext4, install FinnOS offline" +
                            (esp ? (", sharing ESP " + esp->path + ".")
                                 : (esp_act == EspAction::SplitTargetForEsp || esp_act == EspAction::CreateNewEspFromFreeSpace
-                                       ? ", and auto-generate a 512 MiB FAT32 EFI partition."
+                                       ? std::string(", and auto-generate a ") + new_esp_label(*disk) + " FAT32 EFI partition."
                                        : " (BIOS/MBR bootloader)."));
             plan.warnings.push_back("Data on " + part->path + " will be erased; other partitions are preserved.");
 
             if (esp_act == EspAction::SplitTargetForEsp) {
-                plan.steps.push_back("Automatically split " + part->path + " into 512 MiB FAT32 ESP + ext4 FinnOS root");
+                plan.steps.push_back("Automatically split " + part->path + " into " + new_esp_label(*disk) +
+                                     " FAT32 ESP + ext4 FinnOS root");
             } else if (esp_act == EspAction::CreateNewEspFromFreeSpace) {
-                plan.steps.push_back("Automatically create 512 MiB FAT32 ESP in unallocated space on " + disk->path);
+                plan.steps.push_back(std::string("Automatically create ") + new_esp_label(*disk) +
+                                     " FAT32 ESP in unallocated space on " + disk->path);
                 plan.steps.push_back("Format " + part->path + " as ext4 (label finnos)");
             } else {
                 plan.steps.push_back("Format " + part->path + " as ext4 (label finnos)");
@@ -1741,6 +1814,7 @@ InstallPlan plan_install(const InstallRequest& req,
                 plan.finn_install_args.push_back("--need-bios-boot");
             }
             attach_offline_image_args(plan, req, env);
+            apply_low_tier_install(plan, *disk, false);
             plan.finn_install_args.push_back("--yes");
             return plan;
         }
@@ -1779,11 +1853,13 @@ InstallPlan plan_install(const InstallRequest& req,
                     strat = BootloaderStrategy::GrubUefi;
                 }
             } else if (env.firmware == FirmwareMode::UEFI && !esp) {
-                const FreeRegion* free_esp = find_best_free_region(*disk, kAutoEspBytes + 4ULL * kMiB);
+                const FreeRegion* free_esp = find_best_free_region(*disk, install_esp_bytes(*disk) + 4ULL * kMiB);
                 if (free_esp) {
                     esp_act = EspAction::CreateNewEspFromFreeSpace;
                     strat = BootloaderStrategy::SystemdBoot;
-                    plan.auto_fixes.push_back("Missing EFI partition — will automatically create a 512 MiB FAT32 ESP in free space.");
+                    plan.auto_fixes.push_back(
+                        std::string("Missing EFI partition — will automatically create a ") +
+                        new_esp_label(*disk) + " FAT32 ESP in free space.");
                 }
             }
 
@@ -1849,11 +1925,13 @@ InstallPlan plan_install(const InstallRequest& req,
                         strat = BootloaderStrategy::GrubUefi;
                     }
                 } else {
-                    const FreeRegion* free_esp = find_best_free_region(*disk, kAutoEspBytes + 4ULL * kMiB);
+                    const FreeRegion* free_esp = find_best_free_region(*disk, install_esp_bytes(*disk) + 4ULL * kMiB);
                     if (free_esp) {
                         esp_act = EspAction::CreateNewEspFromFreeSpace;
                         strat = BootloaderStrategy::SystemdBoot;
-                        plan.auto_fixes.push_back("No EFI partition existed — Recovery Mode will automatically create a 512 MiB FAT32 ESP in free space.");
+                        plan.auto_fixes.push_back(
+                            std::string("No EFI partition existed — Recovery Mode will automatically create a ") +
+                            new_esp_label(*disk) + " FAT32 ESP in free space.");
                     }
                 }
             } else {

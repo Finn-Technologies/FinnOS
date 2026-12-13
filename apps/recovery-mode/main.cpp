@@ -1100,7 +1100,7 @@ std::vector<DiskInfo> probe_system_disks() {
     QProcess p;
     p.start(QStringLiteral("lsblk"),
             {QStringLiteral("-J"), QStringLiteral("-b"), QStringLiteral("-o"),
-             QStringLiteral("NAME,PATH,PKNAME,SIZE,TYPE,FSTYPE,LABEL,PARTLABEL,UUID,PARTUUID,PARTTYPE,PTTYPE,MOUNTPOINT,MODEL,RO,RM,TRAN,FSAVAIL,START")});
+             QStringLiteral("NAME,PATH,PKNAME,SIZE,TYPE,FSTYPE,LABEL,PARTLABEL,UUID,PARTUUID,PARTTYPE,PTTYPE,MOUNTPOINT,MODEL,RO,RM,TRAN,ROTA,FSAVAIL,START")});
     if (!p.waitForFinished(2500)) return {};
     const QByteArray raw = p.readAllStandardOutput();
     const std::string live = detect_live_backing_disk();
@@ -1283,8 +1283,14 @@ public:
 
         // A fresh install erases the disk into an A/B layout by default: the
         // rollback slots are what the OTA updater needs to undo a bad boot.
-        // Multi boot stays one choice away and never wipes an existing OS.
+        // eMMC, SD, and USB flash default to one system copy. A/B on those
+        // drives spends the space on a second copy of the system.
         selected_mode_ = InstallMode::CleanEraseAB;
+        if (selected_disk_idx_ >= 0 &&
+            selected_disk_idx_ < static_cast<int>(disks_.size()) &&
+            is_low_storage_tier(disks_[static_cast<std::size_t>(selected_disk_idx_)])) {
+            selected_mode_ = InstallMode::CleanErase;
+        }
         // Legacy BIOS machines boot from an MBR table; UEFI machines use GPT.
         if (host_env_.firmware == FirmwareMode::LegacyBios) {
             preferred_table_ = PartitionTableKind::MBR;
@@ -1861,7 +1867,8 @@ private:
                         .arg(QString::fromStdString(d.path)));
             } else {
                 constexpr std::uint64_t kGiB = 1024ULL * 1024ULL * 1024ULL;
-                const int min_free_gb = (host_env_.firmware == FirmwareMode::UEFI && d.esp_partition_path.empty()) ? 13 : 12;
+                const int min_free_gb = is_low_storage_tier(d) ? 8
+                    : (host_env_.firmware == FirmwareMode::UEFI && d.esp_partition_path.empty()) ? 13 : 12;
                 const int max_free_gb = static_cast<int>((best->size_bytes - best->min_size_bytes) / kGiB);
                 const int hi = std::max(min_free_gb, max_free_gb);
                 resize_slider_->setEnabled(true);
@@ -1875,16 +1882,25 @@ private:
         // Show automatic EFI / BIOS / Free Space status honestly right on the target screen.
         QStringList notes;
         if (is_dual_free) {
-            if (const FreeRegion* gap = find_best_free_region(d)) {
+            if (const FreeRegion* gap = find_best_free_region(d, minimum_install_bytes(d))) {
                 notes << QStringLiteral("Found %1 of unallocated space on %2.")
                              .arg(QString::fromStdString(format_bytes(gap->size_bytes)),
                                   QString::fromStdString(d.path));
             } else {
-                notes << QStringLiteral("No unallocated space >= 12 GiB on %1.").arg(QString::fromStdString(d.path));
+                notes << (is_low_storage_tier(d)
+                    ? QStringLiteral("No unallocated space >= 8 GB on %1.").arg(QString::fromStdString(d.path))
+                    : QStringLiteral("No unallocated space >= 12 GiB on %1.").arg(QString::fromStdString(d.path)));
             }
         }
+        if (is_low_storage_tier(d) && is_clean) {
+            notes << (selected_mode_ == InstallMode::CleanEraseAB
+                ? QStringLiteral("This drive is eMMC, SD, or USB flash. A/B rollback keeps two system copies.")
+                : QStringLiteral("This drive is eMMC, SD, or USB flash. FinnOS uses a 256 MB EFI partition and one system copy."));
+        }
         if (!is_clean && host_env_.firmware == FirmwareMode::UEFI && d.esp_partition_path.empty()) {
-            notes << QStringLiteral("No EFI partition on this drive — Recovery Mode will generate a 512 MB FAT32 EFI partition automatically.");
+            notes << (is_low_storage_tier(d)
+                ? QStringLiteral("No EFI partition on this drive — Recovery Mode will generate a 256 MB FAT32 EFI partition automatically.")
+                : QStringLiteral("No EFI partition on this drive — Recovery Mode will generate a 512 MB FAT32 EFI partition automatically."));
         } else if (!is_clean && host_env_.firmware == FirmwareMode::LegacyBios &&
                    d.table_kind == PartitionTableKind::GPT && !d.has_bios_boot) {
             notes << QStringLiteral("GPT drive lacks a BIOS Boot partition — Recovery Mode will generate one automatically.");

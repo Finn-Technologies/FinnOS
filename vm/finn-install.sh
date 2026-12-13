@@ -49,6 +49,8 @@ NEED_BIOS_BOOT=0
 CREATE_RECOVERY_PART=0
 OFFLINE_ONLY=0
 AB_SLOTS=0
+COMPACT=0
+ESP_MIB=512
 ASSUME_YES=0
 
 # Mirror output to serial console when the kernel cmdline explicitly enabled ttyS0.
@@ -160,6 +162,7 @@ usage: finn-install --disk <device> [options]
   --hostname <name>          optional CLI override (default: finnos; set in OOBE)
   --timezone <tz>            optional CLI override (default: UTC; set in OOBE)
   --ab-slots                 partition for OTA A/B slots (FINNOS_A/B/DATA)
+  --compact                  lower-tier layout: 8 GB minimum, 256 MiB EFI, one system copy
   --yes                      unattended: do not prompt for confirmation
   -h, --help                 show this help
 
@@ -201,6 +204,7 @@ while [ $# -gt 0 ]; do
         --timezone)         [ $# -ge 2 ] || die "--timezone needs a zone"; TIMEZONE_ARG="$2"; shift 2 ;;
         --timezone=*)       TIMEZONE_ARG="${1#*=}"; shift ;;
         --ab-slots)         AB_SLOTS=1; shift ;;
+        --compact)          COMPACT=1; shift ;;
         --yes|-y)           ASSUME_YES=1; shift ;;
         -h|--help)          usage; exit 0 ;;
         *)                  usage >&2; die "unknown argument: $1" ;;
@@ -549,6 +553,37 @@ case "$DISK_TYPE" in
     *) die "$DISK is not a whole disk (type: ${DISK_TYPE:-unknown})" ;;
 esac
 
+# eMMC/SD, and USB flash under 64 GiB. A USB hard disk reports rota=1.
+# Missing rota is not treated as flash.
+disk_is_low_storage_tier() {
+    local name tran rota bytes
+    name="$(basename "$DISK")"
+    case "$name" in
+        mmcblk*) return 0 ;;
+    esac
+    tran="$(lsblk -dno TRAN "$DISK" 2>/dev/null | head -n1 | tr '[:upper:]' '[:lower:]' || true)"
+    case "$tran" in
+        mmc) return 0 ;;
+    esac
+    [ "$tran" = "usb" ] || return 1
+    rota="$(lsblk -dno ROTA "$DISK" 2>/dev/null | head -n1 | tr -d '[:space:]' || true)"
+    [ "$rota" = "0" ] || return 1
+    bytes="$(lsblk -bno SIZE -d "$DISK" 2>/dev/null | head -n1 || true)"
+    if [ -n "$bytes" ] && [ "$bytes" -gt 0 ] && [ "$bytes" -lt 68719476736 ]; then
+        return 0
+    fi
+    return 1
+}
+
+if [ "$COMPACT" = 0 ] && disk_is_low_storage_tier; then
+    COMPACT=1
+    echo "lower storage tier: eMMC, SD, or USB flash"
+fi
+# A/B keeps its 1024 MiB EFI partition. Compact only shrinks the single-system ESP.
+if [ "$COMPACT" = 1 ] && [ "$AB_SLOTS" = 0 ]; then
+    ESP_MIB=256
+fi
+
 # nvme0n1 -> nvme0n1p1, mmcblk0 -> mmcblk0p1, loop0 -> loop0p1, sda -> sda1, vda -> vda1.
 case "$DISK" in
     *[0-9]) PART="${DISK}p" ;;
@@ -764,10 +799,10 @@ if [ "$INSTALL_MODE" = "repair-boot" ]; then
     if [ "$FIRMWARE_ARG" = "uefi" ]; then
         if [ "$ESP_ACTION" = "create-esp" ] || [ -z "$ESP" ]; then
             if [ -z "$ESP" ]; then
-                find_free_gap_mb 512
+                find_free_gap_mb "$ESP_MIB"
                 if [ -n "$GAP_START_MB" ]; then
-                    echo "auto-remediation: creating 512 MiB FAT32 EFI System Partition in unallocated space"
-                    create_part_in_range "$PT_TYPE" "FINNOS_EFI" "fat32" "$GAP_START_MB" "$((GAP_START_MB + 512))" "esp"
+                    echo "auto-remediation: creating ${ESP_MIB} MiB FAT32 EFI System Partition in unallocated space"
+                    create_part_in_range "$PT_TYPE" "FINNOS_EFI" "fat32" "$GAP_START_MB" "$((GAP_START_MB + ESP_MIB))" "esp"
                     ESP="$CREATED_PART"
                     mkfs.vfat -F32 -n FINNOS_EFI "$ESP" || die "mkfs.vfat failed on auto-created ESP $ESP"
                 fi
@@ -838,8 +873,13 @@ fi
 if [ "$INSTALL_MODE" = "dualboot-free" ]; then
     PT_TYPE="$(blkid -s PTTYPE -o value "$DISK" 2>/dev/null || echo gpt)"
     if [ -z "$FREE_START_MB" ] || [ -z "$FREE_END_MB" ]; then
-        find_free_gap_mb 12288
-        [ -n "$GAP_START_MB" ] || die "no unallocated free space >= 12 GiB found on $DISK"
+        if [ "$COMPACT" = 1 ]; then
+            find_free_gap_mb 7630
+            [ -n "$GAP_START_MB" ] || die "no unallocated free space >= 8 GB found on $DISK"
+        else
+            find_free_gap_mb 12288
+            [ -n "$GAP_START_MB" ] || die "no unallocated free space >= 12 GiB found on $DISK"
+        fi
         FREE_START_MB="$GAP_START_MB"
         FREE_END_MB="$GAP_END_MB"
     fi
@@ -848,11 +888,11 @@ if [ "$INSTALL_MODE" = "dualboot-free" ]; then
 
     step "[2/8] PARTITION UNALLOCATED SPACE (PRESERVING EXISTING OSES)"
     if [ "$FIRMWARE_ARG" = "uefi" ] && { [ "$ESP_ACTION" = "create-esp" ] || [ -z "$ESP" ]; }; then
-        echo "auto-remediation: creating 512 MiB FAT32 EFI System Partition at ${CURSOR_MB}..$((CURSOR_MB + 512)) MiB"
-        create_part_in_range "$PT_TYPE" "FINNOS_EFI" "fat32" "$CURSOR_MB" "$((CURSOR_MB + 512))" "esp"
+        echo "auto-remediation: creating ${ESP_MIB} MiB FAT32 EFI System Partition at ${CURSOR_MB}..$((CURSOR_MB + ESP_MIB)) MiB"
+        create_part_in_range "$PT_TYPE" "FINNOS_EFI" "fat32" "$CURSOR_MB" "$((CURSOR_MB + ESP_MIB))" "esp"
         ESP="$CREATED_PART"
         mkfs.vfat -F32 -n FINNOS_EFI "$ESP" || die "mkfs.vfat failed on $ESP"
-        CURSOR_MB=$((CURSOR_MB + 512))
+        CURSOR_MB=$((CURSOR_MB + ESP_MIB))
     elif [ "$ESP_ACTION" = "format-esp" ] && [ -n "$ESP" ]; then
         mkfs.vfat -F32 -n FINNOS_EFI "$ESP" || die "mkfs.vfat failed on $ESP"
     fi
@@ -864,7 +904,9 @@ if [ "$INSTALL_MODE" = "dualboot-free" ]; then
         CURSOR_MB=$((CURSOR_MB + 2))
     fi
 
-    [ $((FREE_END_MB - CURSOR_MB)) -ge 10240 ] || die "not enough unallocated space left for FinnOS root"
+    ROOT_LEFT_MIB=10240
+    [ "$COMPACT" = 1 ] && ROOT_LEFT_MIB=7372
+    [ $((FREE_END_MB - CURSOR_MB)) -ge "$ROOT_LEFT_MIB" ] || die "not enough unallocated space left for FinnOS root"
     create_part_in_range "$PT_TYPE" "FinnOS" "ext4" "$CURSOR_MB" "$FREE_END_MB" "linux"
     ROOT="$CREATED_PART"
 
@@ -947,13 +989,13 @@ elif [ "$INSTALL_MODE" = "dualboot-resize" ]; then
     CURSOR_MB="$NEW_END_MB"
     ESP="$ESP_PART_ARG"
 
-    # Auto-create 512 MiB ESP inside freed range [NEW_END_MB, ORIG_END_MB] if UEFI lacks an ESP.
+    # Auto-create the EFI partition inside freed range [NEW_END_MB, ORIG_END_MB] if UEFI lacks an ESP.
     if [ "$FIRMWARE_ARG" = "uefi" ] && { [ "$ESP_ACTION" = "create-esp" ] || [ -z "$ESP" ]; }; then
-        echo "auto-remediation: creating 512 MiB FAT32 EFI System Partition in freed space (${CURSOR_MB}..$((CURSOR_MB + 512)) MiB)"
-        create_part_in_range "$PT_TYPE" "FINNOS_EFI" "fat32" "$CURSOR_MB" "$((CURSOR_MB + 512))" "esp"
+        echo "auto-remediation: creating ${ESP_MIB} MiB FAT32 EFI System Partition in freed space (${CURSOR_MB}..$((CURSOR_MB + ESP_MIB)) MiB)"
+        create_part_in_range "$PT_TYPE" "FINNOS_EFI" "fat32" "$CURSOR_MB" "$((CURSOR_MB + ESP_MIB))" "esp"
         ESP="$CREATED_PART"
         mkfs.vfat -F32 -n FINNOS_EFI "$ESP" || die "mkfs.vfat failed on auto-created ESP $ESP"
-        CURSOR_MB=$((CURSOR_MB + 512))
+        CURSOR_MB=$((CURSOR_MB + ESP_MIB))
     elif [ "$ESP_ACTION" = "format-esp" ] && [ -n "$ESP" ]; then
         mkfs.vfat -F32 -n FINNOS_EFI "$ESP" || die "mkfs.vfat failed on $ESP"
     fi
@@ -998,10 +1040,10 @@ elif [ "$INSTALL_MODE" = "partition" ] || [ "$INSTALL_MODE" = "reinstall" ]; the
         # Auto-remediate missing EFI or BIOS Boot partition so TargetPartition NEVER fails!
         if [ "$FIRMWARE_ARG" = "uefi" ] && [ -z "$ESP" ]; then
             if [ "$ESP_ACTION" = "create-esp" ]; then
-                find_free_gap_mb 512
+                find_free_gap_mb "$ESP_MIB"
                 if [ -n "$GAP_START_MB" ]; then
-                    echo "auto-remediation: creating 512 MiB FAT32 EFI partition in unallocated space"
-                    create_part_in_range "$PT_TYPE" "FINNOS_EFI" "fat32" "$GAP_START_MB" "$((GAP_START_MB + 512))" "esp"
+                    echo "auto-remediation: creating ${ESP_MIB} MiB FAT32 EFI partition in unallocated space"
+                    create_part_in_range "$PT_TYPE" "FINNOS_EFI" "fat32" "$GAP_START_MB" "$((GAP_START_MB + ESP_MIB))" "esp"
                     ESP="$CREATED_PART"
                     mkfs.vfat -F32 -n FINNOS_EFI "$ESP" || die "mkfs.vfat failed on $ESP"
                 else
@@ -1009,19 +1051,25 @@ elif [ "$INSTALL_MODE" = "partition" ] || [ "$INSTALL_MODE" = "reinstall" ]; the
                 fi
             fi
             if [ "$ESP_ACTION" = "split-esp" ] || [ -z "$ESP" ]; then
-                # Automatically split the target partition into 512 MiB FAT32 ESP + ext4 FinnOS root!
+                # Split the target partition into an EFI partition plus the FinnOS root.
                 PART_NUM="$(lsblk -no PARTN "$ROOT" 2>/dev/null | tr -d '[:space:]')"
                 [ -n "$PART_NUM" ] || die "could not determine partition number of $ROOT to split for ESP"
                 read -r P_START P_END <<< "$(parted -ms "$DISK" unit MiB print 2>/dev/null | awk -F: -v n="$PART_NUM" '$1==n {gsub(/MiB/,"",$2); gsub(/MiB/,"",$3); print int($2), int($3)}')"
                 [ -n "$P_START" ] && [ -n "$P_END" ] || die "could not read boundaries of $ROOT"
-                [ $((P_END - P_START)) -ge 12800 ] || die "$ROOT is too small to split into 512 MiB ESP + 12 GiB root"
-                echo "auto-remediation: splitting $ROOT (${P_START}..${P_END} MiB) into 512 MiB FAT32 ESP + ext4 FinnOS root"
+                SPLIT_MIN=12800
+                SPLIT_WHY="512 MiB ESP + 12 GiB root"
+                if [ "$COMPACT" = 1 ]; then
+                    SPLIT_MIN=7630
+                    SPLIT_WHY="256 MiB ESP + 8 GB root"
+                fi
+                [ $((P_END - P_START)) -ge "$SPLIT_MIN" ] || die "$ROOT is too small to split into $SPLIT_WHY"
+                echo "auto-remediation: splitting $ROOT (${P_START}..${P_END} MiB) into ${ESP_MIB} MiB FAT32 ESP + ext4 FinnOS root"
                 parted -s "$DISK" rm "$PART_NUM" || die "failed to replace $ROOT while creating ESP"
                 refresh_disk_nodes
-                create_part_in_range "$PT_TYPE" "FINNOS_EFI" "fat32" "$P_START" "$((P_START + 512))" "esp"
+                create_part_in_range "$PT_TYPE" "FINNOS_EFI" "fat32" "$P_START" "$((P_START + ESP_MIB))" "esp"
                 ESP="$CREATED_PART"
                 mkfs.vfat -F32 -n FINNOS_EFI "$ESP" || die "mkfs.vfat failed on auto-split ESP $ESP"
-                create_part_in_range "$PT_TYPE" "FinnOS" "ext4" "$((P_START + 512))" "$P_END" "linux"
+                create_part_in_range "$PT_TYPE" "FinnOS" "ext4" "$((P_START + ESP_MIB))" "$P_END" "linux"
                 ROOT="$CREATED_PART"
             fi
         elif [ "$ESP_ACTION" = "format-esp" ] && [ -n "$ESP" ]; then
@@ -1057,9 +1105,9 @@ elif [ "$INSTALL_MODE" = "partition" ] || [ "$INSTALL_MODE" = "reinstall" ]; the
         if [ "$FIRMWARE_ARG" = "uefi" ] && [ "$ESP_ACTION" = "format-esp" ] && [ -n "$ESP" ]; then
             mkfs.vfat -F32 -n FINNOS_EFI "$ESP" || die "mkfs.vfat failed on $ESP"
         elif [ "$FIRMWARE_ARG" = "uefi" ] && [ -z "$ESP" ] && [ "$ESP_ACTION" = "create-esp" ]; then
-            find_free_gap_mb 512
+            find_free_gap_mb "$ESP_MIB"
             if [ -n "$GAP_START_MB" ]; then
-                create_part_in_range "$PT_TYPE" "FINNOS_EFI" "fat32" "$GAP_START_MB" "$((GAP_START_MB + 512))" "esp"
+                create_part_in_range "$PT_TYPE" "FINNOS_EFI" "fat32" "$GAP_START_MB" "$((GAP_START_MB + ESP_MIB))" "esp"
                 ESP="$CREATED_PART"
                 mkfs.vfat -F32 -n FINNOS_EFI "$ESP" || die "mkfs.vfat failed on $ESP"
             fi
@@ -1081,16 +1129,29 @@ elif [ "$INSTALL_MODE" = "partition" ] || [ "$INSTALL_MODE" = "reinstall" ]; the
 
 else
     # ── Clean Whole-Disk Erase (GPT default or explicit MBR) ─────────────────
+    DISK_BYTES="$(lsblk -bno SIZE -d "$DISK" 2>/dev/null | head -n1 || true)"
+    [ -n "$DISK_BYTES" ] || DISK_BYTES="$(blockdev --getsize64 "$DISK" 2>/dev/null || echo 0)"
+    DISK_MIB=$((DISK_BYTES / 1024 / 1024))
+    # Unknown size (0) is not a disk we can judge. A known disk is refused
+    # before wipefs so a too-small target is left untouched.
+    if [ "${DISK_BYTES:-0}" -gt 0 ]; then
+        if [ "$AB_SLOTS" = 1 ]; then
+            [ "$DISK_BYTES" -ge $((14 * 1024 * 1024 * 1024)) ] ||
+                die "A/B OTA slots require at least 14 GiB of storage (got ${DISK_MIB} MiB)."
+        elif [ "$COMPACT" = 1 ]; then
+            [ "$DISK_BYTES" -ge 8000000000 ] ||
+                die "This eMMC, SD, or USB flash drive is smaller than the 8 GB minimum (got ${DISK_MIB} MiB)."
+        else
+            [ "$DISK_BYTES" -ge $((12 * 1024 * 1024 * 1024)) ] ||
+                die "Target disk is smaller than the 12 GiB minimum for FinnOS (got ${DISK_MIB} MiB)."
+        fi
+    fi
     while read -r name; do
         [ -n "$name" ] || continue
         is_dev_node "/dev/$name" || continue
         wipefs -a "/dev/$name" 2>/dev/null || true
     done <<< "$(lsblk -lno NAME "$DISK" 2>/dev/null | tail -n +2)"
     wipefs -a "$DISK" || die "wipefs failed on $DISK"
-
-    DISK_BYTES="$(lsblk -bno SIZE -d "$DISK" 2>/dev/null | head -n1 || true)"
-    [ -n "$DISK_BYTES" ] || DISK_BYTES="$(blockdev --getsize64 "$DISK" 2>/dev/null || echo 0)"
-    DISK_MIB=$((DISK_BYTES / 1024 / 1024))
 
     # Determine whether to allocate a local FINNOS_RECOVERY partition (default 4096 MiB if requested & room).
     REC_MIB=0
@@ -1111,11 +1172,11 @@ else
             ESP_MOUNT_REL="/boot/efi"
             if [ "$REC_MIB" -gt 0 ]; then
                 RECOVERY_PART="${PART}3"
-                ROOT_MIB=$((DISK_MIB - 512 - REC_MIB - 8))
-                printf 'label: dos\nsize=512M, type=ef\nsize=%sM, type=83, bootable\ntype=83\n' "$ROOT_MIB" |
+                ROOT_MIB=$((DISK_MIB - ESP_MIB - REC_MIB - 8))
+                printf 'label: dos\nsize=%sM, type=ef\nsize=%sM, type=83, bootable\ntype=83\n' "$ESP_MIB" "$ROOT_MIB" |
                     sfdisk --wipe=always "$DISK" || die "sfdisk failed writing MBR+ESP table on $DISK"
             else
-                printf 'label: dos\nsize=512M, type=ef\ntype=83, bootable\n' |
+                printf 'label: dos\nsize=%sM, type=ef\ntype=83, bootable\n' "$ESP_MIB" |
                     sfdisk --wipe=always "$DISK" || die "sfdisk failed writing MBR+ESP table on $DISK"
             fi
         else
@@ -1154,18 +1215,18 @@ else
                 sfdisk --wipe=always "$DISK" || die "sfdisk did not write A/B partition table on $DISK"
         fi
     else
-        # Standard GPT hybrid (boots BOTH UEFI via 512M ESP AND Legacy BIOS via 1M BIOS Boot)
+        # Standard GPT hybrid (UEFI ESP + 1 MiB BIOS Boot). Compact uses a 256 MiB ESP.
         ESP="${PART}1"
         BIOSBOOT="${PART}2"
         ROOT="${PART}3"
         ESP_MOUNT_REL="/boot"
         if [ "$REC_MIB" -gt 0 ]; then
             RECOVERY_PART="${PART}4"
-            ROOT_MIB=$((DISK_MIB - 513 - REC_MIB - 8))
-            printf 'label: gpt\nsize=512M, type=U, name="FINNOS_EFI"\nsize=1M, type=21686148-6449-6E6F-744E-656564454649, name="BIOS_BOOT"\nsize=%sM, type=L, name="FINNOS"\ntype=L, name="FINNOS_RECOVERY"\n' "$ROOT_MIB" |
+            ROOT_MIB=$((DISK_MIB - ESP_MIB - 1 - REC_MIB - 8))
+            printf 'label: gpt\nsize=%sM, type=U, name="FINNOS_EFI"\nsize=1M, type=21686148-6449-6E6F-744E-656564454649, name="BIOS_BOOT"\nsize=%sM, type=L, name="FINNOS"\ntype=L, name="FINNOS_RECOVERY"\n' "$ESP_MIB" "$ROOT_MIB" |
                 sfdisk --wipe=always "$DISK" || die "sfdisk did not write GPT+Recovery table on $DISK"
         else
-            printf 'label: gpt\n,512M,U\n,+1M,21686148-6449-6E6F-744E-656564454649\n,,L\n' |
+            printf 'label: gpt\n,%sM,U\n,+1M,21686148-6449-6E6F-744E-656564454649\n,,L\n' "$ESP_MIB" |
                 sfdisk --wipe=always "$DISK" || die "sfdisk did not write a partition table on $DISK"
         fi
     fi

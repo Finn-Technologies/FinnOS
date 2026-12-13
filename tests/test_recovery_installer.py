@@ -422,6 +422,39 @@ class RecoveryInstallerEndToEndTest(unittest.TestCase):
             # Live hooks MUST be stripped.
             self.assertFalse(os.path.exists(os.path.join(h.mnt_dir, "root/.zprofile")))
 
+    def test_compact_8gb_emmc_uses_256m_esp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = _InstallerHarness(tmp, pttype="gpt", disk_bytes=8000000000)
+            res = h.run([
+                "--disk", h.disk, "--mode", "clean", "--table", "gpt",
+                "--compact", "--offline-only", "--firmware", "uefi", "--yes",
+            ])
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("FINN_INSTALL_COMPLETE", res.stdout)
+            self.assertIn(",256M,U", h.sfdisk_spec())
+
+    def test_compact_below_8gb_is_refused_before_partitioning(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = _InstallerHarness(tmp, pttype="gpt", disk_bytes=7000000000)
+            res = h.run([
+                "--disk", h.disk, "--mode", "clean", "--compact",
+                "--offline-only", "--firmware", "uefi", "--yes",
+            ])
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("8 GB minimum", res.stdout + res.stderr)
+            self.assertNotIn("sfdisk", h.calls())
+
+    def test_desktop_disk_below_12gib_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = _InstallerHarness(tmp, pttype="gpt", disk_bytes=10 * 1024**3)
+            res = h.run([
+                "--disk", h.disk, "--mode", "clean",
+                "--offline-only", "--firmware", "uefi", "--yes",
+            ])
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("12 GiB minimum", res.stdout + res.stderr)
+            self.assertNotIn("sfdisk", h.calls())
+
     def test_clean_erase_mbr_bios_offline(self):
         with tempfile.TemporaryDirectory() as tmp:
             h = _InstallerHarness(tmp, pttype="dos", disk_bytes=64 * 1024**3)

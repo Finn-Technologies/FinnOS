@@ -205,8 +205,9 @@ is honest about what was measured where.
   (metadata cache residency — the HDD launch/browse win), TCP buffer ceilings
   raised from the stock ~208 KiB to 16 MiB (OTA/package throughput),
   `fs.inotify.max_user_watches=524288`, journald persistent+compressed capped at
-  200M/2 weeks, udev rules giving HDDs `mq-deadline` + 2 MiB readahead and
-  NVMe/SATA-SSD `none` + 2 MiB, `lazytime` added to the installed fstab, the
+  200M/2 weeks, udev rules giving HDDs `mq-deadline` + 2 MiB readahead,
+  NVMe/SATA-SSD `none` + 2 MiB, eMMC/SD `mq-deadline` + 1 MiB, and USB flash
+  and UFS `mq-deadline` + 512 KiB, `lazytime` added to the installed fstab, the
   background update check deprioritised (`Nice=10`, idle IO), and 1 MiB squashfs
   blocks on x86_64 (matching ARM64). Locked in by `tests/test_base.py`.
 

@@ -409,6 +409,10 @@ class BaseImageTest(unittest.TestCase):
             "base", "airootfs", "etc", "udev", "rules.d", "60-finn-io.rules"))
         self.assertIn('ATTR{queue/scheduler}="mq-deadline"', udev)
         self.assertIn("nvme", udev)
+        self.assertIn("mmcblk", udev)
+        self.assertIn('SUBSYSTEMS=="usb"', udev)
+        self.assertIn('DRIVERS=="ufshcd"', udev)
+        self.assertIn('ATTR{queue/read_ahead_kb}="512"', udev)
 
         for rel in (
             os.path.join("base", "finn-update-check.service"),
