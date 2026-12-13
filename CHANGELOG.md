@@ -5,6 +5,9 @@ and the changes to it are worth reading.
 
 ## Unreleased
 
+- The startup menu lists an `/EFI/Linux/*.efi` file only when it has a UKI `.osrel` section. A PE header whose `e_lfanew` does not fit in the file is rejected instead of being read past the buffer.
+- Android apps keep the message on their own exception and error types. `StringBuffer` is no longer treated as a `StringBuilder`.
+
 ## 0.0.3 (2026-12-12)
 
 - Recovery puts all ten actions in one list beside the Finn mark and title. It uses the first-time setup layout and desktop pointers. Page changes use lighter motion and log reads and image checks run in the background.

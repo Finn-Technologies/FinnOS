@@ -98,7 +98,9 @@ std::string framework_superclass(std::string_view descriptor) {
         {"Ljava/lang/Short;", "Ljava/lang/Number;"},
         {"Ljava/lang/Number;", "Ljava/lang/Object;"},
         {"Ljava/lang/StringBuilder;", "Ljava/lang/Object;"},
-        {"Ljava/lang/StringBuffer;", "Ljava/lang/StringBuilder;"},
+        /* Sibling of StringBuilder. Linking it as a subclass made
+           instanceof StringBuilder succeed for every StringBuffer. */
+        {"Ljava/lang/StringBuffer;", "Ljava/lang/Object;"},
         {"Ljava/util/ArrayList;", "Ljava/util/AbstractList;"},
         {"Ljava/util/AbstractList;", "Ljava/util/AbstractCollection;"},
         {"Ljava/util/AbstractCollection;", "Ljava/lang/Object;"},

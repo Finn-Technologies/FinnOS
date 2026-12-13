@@ -68,7 +68,9 @@ int  bls_parse_entry_conf(const char *id, const char *text, size_t len, BootEntr
 int  bls_parse_boot_count(const char *filename, int *tries_left, int *tries_done);
 int  bls_format_decremented_filename(const char *filename, char *out, size_t out_cap);
 
-/* Parse PE32+ UKI sections (.osrel and .cmdline) from an in-memory buffer. */
+/* Parse PE32+ UKI sections (.osrel and .cmdline) from an in-memory buffer.
+   Returns 0 unless the image contains an .osrel section and its headers fit
+   in pe_len. A PE without .osrel is not a Type #2 UKI. */
 int  bls_parse_uki_pe(const char *id, const char *efi_path,
                       const uint8_t *pe_buf, size_t pe_len, BootEntry *out);
 

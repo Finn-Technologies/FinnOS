@@ -90,6 +90,24 @@ void test_uki_pe_and_sorting() {
     assert(ue.icon == OS_ICON_FINNOS);
     assert(ue.kind == ENTRY_KIND_UKI);
 
+    // A PE with no .osrel section is not a UKI, so it must not join the menu.
+    auto not_uki = uki;
+    const size_t section_table = 0x80 + 24 + 240;
+    std::memcpy(&not_uki[section_table], ".text\0\0\0", 8);
+    BootEntry rejected{};
+    assert(bls_parse_uki_pe("tool.efi", "\\EFI\\Linux\\tool.efi",
+                            not_uki.data(), not_uki.size(), &rejected) == 0);
+
+    // A wrapped e_lfanew used to pass the uint32 length check and read
+    // past the buffer.
+    std::vector<uint8_t> wrapped(0x80, 0);
+    wrapped[0] = 'M';
+    wrapped[1] = 'Z';
+    const uint32_t huge_lfanew = 0xFFFFFFF0u;
+    std::memcpy(&wrapped[0x3C], &huge_lfanew, 4);
+    assert(bls_parse_uki_pe("bad.efi", "\\EFI\\Linux\\bad.efi",
+                            wrapped.data(), wrapped.size(), &rejected) == 0);
+
     BootEntry list[4]{};
     std::strcpy(list[0].id, "recovery.conf"); std::strcpy(list[0].title, "FinnOS Recovery"); list[0].icon = OS_ICON_RECOVERY;
     std::strcpy(list[1].id, "ubuntu.conf");   std::strcpy(list[1].title, "Ubuntu");          list[1].icon = OS_ICON_LINUX;
