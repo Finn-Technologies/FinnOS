@@ -1,38 +1,23 @@
-# The base image
+# Base System & ISO Builder (`base/`)
 
-`base/` is the minimal pacman-based Linux system base FinnOS installs onto: the
-package lists, systemd units, Plymouth boot splash, ISO builder, and local
-PKGBUILDs that sit beneath the FinnOS session.
+`base/` defines the FinnOS operating system image, systemd services, package manifests, Plymouth boot splash, and the `mkfinniso` ISO builder.
 
-- `packages.x86_64`, `packages.aarch64` — supported architecture package lists (`packages.x86` and `packages.arm` are compatibility symlinks only).
-- `pacman.conf`, `pacman.multilib.conf` — repository configuration (excluding `xorg-server`, `gtk2`, `gtk4`, `qt5-base`; `gtk3` is permitted for `xdg-desktop-portal-gtk`).
-- `finn-comp.service`, `finn-recovery.service`, `finn-session.service`, `finn-shell.service`, `finn-wallpaper.service`, `finn-failure.service`, `finn-boot-health.service`, `finn-growfs.service`, `finn-update-check.service`, `finn-update-check.timer` — system and session units.
-- `finn-tmpfiles.conf` — `/run/finn` and `/run/finn/state` (`0775 root:finn`).
-- `airootfs/` — the live installation medium's root, including the `finnos` Plymouth theme (`72×72` `mark.png`) that draws the boot mark from inside the initramfs and `etc/profile.d/homebrew.sh` for preinstalled Homebrew.
-- `installed/` — the branding (`issue`, `motd`) and partition-boot `mkinitcpio.conf` an installed machine gets.
-- `setup.sh` — configures a minimal pacman-based rootfs for FinnOS and preinstalls Homebrew at `/home/linuxbrew/.linuxbrew` via `scripts/install-homebrew.sh`.
-- `mkfinniso` — builds and validates the live ISO (`native` or `assemble` mode), staging Homebrew into `airootfs` so offline installs include it out of the box.
-- `pkgbuilds/` — local package recipes (`finn-filesystem`, `finnos-compose`, `finnos-keyring` placeholder).
+---
 
-## The boot
+## 1. Key Files
 
-Every boot entry passes `quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles`: Plymouth starts in the initramfs with the 72×72 white Finn mark on `#0B0E14`, and there is no text console or blinking cursor between the firmware logo and the splash. Both the live and installed initramfs carry the theme. Passing `finn.recovery` starts `finn-recovery.service` (offline `recovery-mode`) instead of `finn-comp.service`. See `docs/architecture.md`, "The boot chain".
+- **`mkfinniso` & `profiledef.sh`:** Builds bootable `x86_64` (BIOS + UEFI) and `aarch64` (UEFI, with a 16 MiB FAT16 El Torito helper) ISOs (`iso_label='FINNOS'`, `install_dir='finn'`, squashfs `xz`). Supports `native` (`mkarchiso`), `assemble` (`xorriso` + `mksquashfs`), and `--check` (parity validation).
+- **`setup.sh [x86_64|aarch64]`:** Provisions a pacman-based Linux root into FinnOS: removes competing stacks (`xorg-server`, `gtk4`, `gtkmm3`, `qt5-base`), configures `pacman.conf` with clean fallback when `repo.finnos.org` is offline, installs `packages.<arch>`, stages `/etc/finn/ota/pubkey.pem`, and enables systemd units only when their binaries exist.
+- **`airootfs/` vs. `installed/`:** `airootfs/` is the live medium overlay; `installed/` holds the branding (`/etc/issue`, `/etc/motd`) copied onto installed machines. Never mix them.
+- **Systemd units:** `finn-comp.service`, `finn-session.service`, `finn-shell.service`, `finn-wallpaper.service`, `finn-greeter.service` (`Alias=display-manager.service`), `finn-login-auth.service`, `finn-recovery.service`, `finn-failure.service`, `finn-growfs.service`, `finn-boot-health.service`, `finn-update-check.service`, `finn-update-check.timer`, and `finn-tmpfiles.conf`.
 
-## The session
+---
 
-`finn-comp` (Qt 6 `QWaylandQuickCompositor`) runs as root on `tty1` with `LIBSEAT_BACKEND=seatd`, binds `/run/finn/wayland-0` (`0660 root:finn`), and feeds the systemd watchdog. `finn-session`, `finn-shell`, and `finn-wallpaper` run as `finn`; the session broker listens on `$XDG_RUNTIME_DIR/finn/session.sock`. `base/setup.sh` enables linger for `finn` so `/run/user/1000` exists before the first login.
+## 2. Rules & Checks
 
-There is no `finnd` daemon. App launch is `finn-session`'s job and the broker has no machine authority. A/B OTA updates (`finn-update`), `FinnSDK` (`finn-sdk`), and `[finnos]` repo tooling (`repo/`) are implemented in this tree; see `docs/ota.md`, `docs/sdk.md`, and `docs/roadmap.md`.
-
-## Building the ISO
-
-```sh
-base/mkfinniso --check
-sudo base/mkfinniso --arch x86_64
-```
-
-`mkfinniso --check` compares the units in `base/` with `base/airootfs/etc/systemd/system/`, checks the package lists, boot menus, and branding, and refuses any drifted unit.
-
-## The units are one file, twice
-
-`finn-comp.service`, `finn-recovery.service`, `finn-session.service`, `finn-shell.service`, `finn-wallpaper.service`, `finn-failure.service`, `finn-boot-health.service`, `finn-growfs.service`, `finn-update-check.service`, `finn-update-check.timer`, and `finn-tmpfiles.conf` exist in `base/` and in `base/airootfs/`. They must remain identical; `base/mkfinniso --check` fails when they drift. `base/setup.sh` enables the session only after the required binaries exist and linger is enabled for `finn`.
+- **Unit parity:** Every systemd unit in `base/` must match its copy in `base/airootfs/etc/systemd/system/` byte-for-byte. Run `base/mkfinniso --check` after editing any unit.
+- **Boot splash:** Standard kernel entries pass `quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles` (72×72 white Finn mark on `#0B0E14`). Passing `finn.recovery` starts `finn-recovery.service` (`recovery-mode`) instead of `finn-comp.service`.
+- **Build an ISO:**
+  ```sh
+  sudo base/mkfinniso finnos.iso
+  ```

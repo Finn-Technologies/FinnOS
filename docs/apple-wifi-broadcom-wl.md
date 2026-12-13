@@ -1,44 +1,42 @@
-# Broadcom BCM4360 on iMac
+# Apple iMac Broadcom Wi-Fi (`broadcom-wl` & `b43`)
 
-Settings → Network → Apple Wi-Fi identifies the BCM4360 (14e4:43a0).
-FinnOS does not ship Broadcom's proprietary driver. Connect via Ethernet
-or a supported USB adapter to download it. Review the license before
-enabling the consent switch and choosing Install.
+Older Intel iMacs equipped with Broadcom BCM4360 (`14e4:43a0`) or legacy `b43` cards need **proprietary** Broadcom drivers or firmware that FinnOS does not bundle in the ISO. FinnOS's own code remains MIT-licensed; installing these components is strictly opt-in and requires explicit license acceptance.
 
-The equivalent terminal command is `sudo finn-apple-wifi install-wl --accept-license`.
-The helper checks the PCI device, requests `extra/broadcom-wl-dkms` and the
-kernel headers through pacman, then checks that the running kernel can find
-the module. It stops if the package or matching module is unavailable.
+---
 
-While the install runs, the page shows a clock and the last lines of the helper
-output, so a slow download does not look frozen. Before it starts, the page
-warns when the network is down or `/var` has less than 1 GB free.
+## 1. Opt-In Installation
 
-## Check first
+Connect temporarily over Ethernet or a USB Wi-Fi adapter, then either open **Settings → Network → Apple Wi-Fi** (shown automatically when a supported card needs setup) or run `finn-apple-wifi` from Terminal:
 
-```
+### BCM4360 (`broadcom-wl` proprietary driver)
+Preview what will be installed without changing the system:
+```sh
 sudo finn-apple-wifi install-wl --accept-license --dry-run
 ```
 
-The dry run performs the checks and prints the pacman command. It installs
-nothing.
-
-## Kernel updates
-
-The helper asks pacman for headers for every installed kernel, not only the
-running one, so a later boot into another kernel still has the module. A kernel
-update may require a restart. Restart after installation and check the Wi-Fi
-page. Module availability alone does not establish connectivity.
-
-## Remove it
-
+Install `broadcom-wl-dkms` and matching kernel headers for every installed kernel:
+```sh
+sudo finn-apple-wifi install-wl --accept-license
 ```
+Reboot after installation so the kernel binds the new module cleanly without unloading active network devices mid-session.
+
+### Legacy `b43` Cards (proprietary firmware)
+Download the pinned `broadcom-wl-5.100.138.tar.bz2` archive (verified by SHA-256) and extract firmware with `b43-fwcutter`:
+```sh
+sudo finn-apple-wifi install-b43 --accept-license
+```
+For offline machines, pass `--archive /path/to/broadcom-wl-5.100.138.tar.bz2`.
+
+---
+
+## 2. Removal (Return to In-Kernel Drivers)
+
+Remove the proprietary `broadcom-wl` driver through **Settings → Network → Apple Wi-Fi → Remove driver**, via the helper:
+```sh
 sudo finn-apple-wifi remove-wl
 ```
-
-The same transaction by hand is `sudo pacman -Rns broadcom-wl-dkms`. Restart
-afterwards. Settings → Network → Apple Wi-Fi offers the same removal when `wl`
-is in use. The helper does not write a separate driver blacklist or unload
-active drivers.
-
-Physical BCM4360 association and DKMS builds on an iMac remain unverified.
+or directly with pacman:
+```sh
+sudo pacman -Rns broadcom-wl-dkms
+```
+Reboot afterward so the in-kernel driver stack takes over cleanly.

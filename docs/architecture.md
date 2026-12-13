@@ -1,181 +1,115 @@
-# Architecture
+# FinnOS Architecture
 
-The processes, shared libraries, boot chain, compatibility layers, and honest current limits of FinnOS.
+FinnOS is a modular Qt 6 / Wayland desktop operating system designed around strict process isolation, a single source of truth for shared state, and zero hidden daemons.
 
-| Component | Owns | Runs as |
-|---|---|---|
-| `finn-boot` (`src/boot/`) | Freestanding UEFI GOP graphical Startup Manager (`finn-bootx64.efi`, `finn-bootaa64.efi`): UAPI BLS Type #1/#2 (UKI), boot-counting, Windows/macOS/Firmware detection, `EFI_LOAD_FILE2_PROTOCOL` multi-initrd, systemd BLI EFI vars | UEFI firmware |
-| `finn-comp` (`src/comp/`) | Qt 6 `QWaylandQuickCompositor`: `xdg-shell`, `xdg-decoration`, `wp_viewporter`, 8-layer `SceneLayer` stack, 4 virtual desktops (`WorkspaceModel`), `InputRouter`, CPU backdrop blur + Liquid Glass SDF (`CompositorBackdropItem`), `/run/finn/state/` IPC, systemd watchdog, zero app IDs | root |
-| `libfinnui` & `libfinnui_qml` (`FinnSDK`) | Qt 6 C++20 + QML UI framework (`SOVERSION 1`): generated tokens from `ui/_tokens.fui`, `FinnThemeBridge`, 120 Hz analytic spring physics (`spring.hpp`), `AdaptiveFormFactor` (`Desktop`/`Tablet`/`Mobile`/`TV`), `FinnSquircle`, HugeIcons `image://finn-icon/`, 29 C++ widgets, 19 AOT-compiled `FinnUI 1.0` QML controls | shared libraries |
-| `libfinnplatformtheme` & `libfinnstyle` | Custom Qt 6 `QPlatformTheme` and `QProxyStyle` injected via `QT_QPA_PLATFORMTHEME=finn` & `QT_STYLE_OVERRIDE=finn` | Qt 6 plugins |
-| `finn-session` (`src/session/`) | Unified `AppRegistry` across 7 sources, `SO_PEERCRED` line-oriented launch/uninstall/compat broker (`posix_spawnp`) | signed-in account |
-| `finn-shell` (`src/shell/`) | Qt Quick System UI (`ShellCorona` + `DesktopShell.qml`): 4-pill dock, Home Menu, Spotlight search + inline math, Control Center, receding 3-card Notification stack, workspace Overview, current-user Lock Screen, first-boot OOBE launch | signed-in account (bootstrap `finn` before OOBE) |
-| `finn-wallpaper` (`apps/wallpaper/`) | Standalone WebP wallpaper surface (`background` layer; on Wayland under `finn-comp`, the compositor renders the wallpaper directly unless `FINN_WALLPAPER_STANDALONE=1`) | signed-in account (bootstrap `finn` before OOBE) |
-| `finn-update` (`src/ota/`) | A/B OTA client (`finn_ota`): pure-Python RFC 8032 Ed25519 manifest verification, resumable HTTP Range downloads, `zstd --patch-from` deltas, `systemd-boot` & `GRUB` slot switching, `finn-boot-health.service` | root (units) / `finn` (read-only status) |
-| `finn-darwin` (`src/darwin/`) | Clean-room 64-bit Mach-O/Universal loader, `objc_msgSend` asm, subset `libSystem`/Foundation/CoreGraphics/Swift/SwiftUI, `AppKit-on-Qt6` bridge, `.app`/`.pkg`/`.zip`/`.dmg` installer | signed-in account |
-| `finn-ohos` (`src/ohos/`) | Clean-room OpenHarmony 6.1 LTS (API 23) `.hap`/`.hsp`/`.app` installer, host-ABI NAPI `.so` loader, subset Panda `modules.abc` VM, `ArkUI-on-Qt6` + static bytecode UI reconstruction | signed-in account |
-| `finn-android` (`src/android/`) | Clean-room Android 17 (API 37) compatibility layer (no container/VM image): APK/split-APK installer with v1+v2 signature verification, binary AXML & `resources.arsc` parser, full Dalvik bytecode VM, native `java.*`/`android.*` framework layer, JNI bridge for host-ABI native libraries, pre-installed in-process microG provider, 14-widget Qt 6 AXML bridge | signed-in account |
-| First-party apps (`apps/`) | 11 registry apps (`finn-settings`, `finn-files`, `finn-terminal`, `finn-notes`, `finn-store`, `finn-viewer`, `finn-monitor`, `finn-calculator`, `finn-archive`, `finn-capture`, optional `finn-flourish`) plus `finn-oobe` and `recovery-mode` | signed-in account (or root for `recovery-mode` on live/recovery boot) |
+---
 
-`finnd` — a bespoke privileged system daemon — is not written. FinnOS integrates directly with standard upstream Linux mechanisms (systemd `logind`, `NetworkManager`, `BlueZ`, `PipeWire`/`wpctl`, `UPower`, sysfs, and audited one-shot helpers like `finn-oobe-apply`) when present, and marks missing hardware or services honestly disabled when absent.
+## 1. Boot Chain
 
-## The boot chain
+1. **Firmware & Bootloader (`src/boot`):**
+   - `finn-boot` (`finn-bootx64.efi`, `finn-bootaa64.efi`) is a freestanding C UEFI GOP bootloader with a BLS/UKI parser (`/usr/share/finn/boot/`).
+   - BIOS systems and 100 MiB Windows-shared ESPs use GRUB (`ota/grub-ab.cfg` for A/B slot switching).
+2. **Kernel & Plymouth Splash:**
+   - Standard boot entries pass `quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles`.
+   - Plymouth renders the 72×72 white Finn mark (`finn::kBootMarkSizePx`) on `#0B0E14` in the initramfs so there is no console flash or cursor blink before the compositor starts.
+   - Passing `finn.recovery` boots `finn-recovery.service` (`recovery-mode`) instead of `finn-comp.service`.
+3. **Graphical Session Startup:**
+   - `seatd` and `finn-comp.service` (`root:finn` on `tty1`) start the Wayland display at `/run/finn/wayland-0` (`0660 root:finn`).
+   - `finn-login-auth.service` (`root`) listens on `/run/finn/login.sock` (`0660 root:greeter`).
+   - Before OOBE completes (`/var/lib/finn/oobe_complete` absent), the provisioning session starts `finn-oobe` (only on installed systems — never on live/recovery media; governed by `finn::should_run_oobe_on_boot()` in `src/common/paths.hpp`).
+   - After OOBE completes, `finn-greeter.service` (`greeter:greeter`, `Alias=display-manager.service`) presents the login screen. On successful PAM auth, `finn-login-auth` writes the two-line tmpfs login marker `/run/finn/login-user` and starts the signed-in user's `finn-session`, `finn-shell`, and `finn-wallpaper`.
 
-Firmware → `finn-boot` (or GRUB/syslinux) → kernel → Plymouth → `finn-comp` → `finn-shell`. Every visible part is FinnOS's:
+---
 
-- **UEFI graphical bootloader (`src/boot/`)**: `finn-bootx64.efi` and `finn-bootaa64.efi` render a GOP 32-bit BGRA Startup Manager on UEFI machines, parsing `/loader/loader.conf`, `/loader/entries/*.conf` (with systemd-boot boot-counting), and `/EFI/Linux/*.efi` files that contain a UKI `.osrel` section, auto-detecting Windows/macOS/Firmware entries, exposing systemd Boot Loader Interface EFI variables, and offering a `T` text/debug fallback.
-- **Boot menus & kernel parameters**: Live boot menus (syslinux on x86_64 BIOS, GRUB on ARM64 optical media, systemd-boot on the EFI disk partition) and installed GRUB/systemd-boot configs pass `quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles`. `quiet` suppresses kernel console text, `splash` hands the framebuffer to Plymouth in the initramfs, `vt.global_cursor_default=0` hides the blinking cursor, and `plymouth.ignore-serial-consoles` prevents serial consoles (such as `ttyAMA0` on ARM VMs) from forcing Plymouth's text details theme.
-- **Plymouth splash (`base/airootfs/usr/share/plymouth/themes/finnos/`)**: Draws the 72 × 72 px white Finn mark (`mark.png`, matching `finn::kBootMarkSizePx` in `src/common/paths.hpp`) on `#0B0E14` with `ShowDelay=0` and a progress-driven bar beneath it. Both live and installed initramfs images carry the theme and assets.
-- **Recovery boot**: Passing `finn.recovery` on the kernel command line starts `finn-recovery.service` instead of `finn-comp.service` (`ConditionKernelCommandLine=!finn.recovery`), launching the offline `recovery-mode` installer and repair environment directly on `tty1`. On this boot the pointer udev rule leaves mice and touchpads on the Qt seat. Recovery shares the desktop vector painter and morph controller on linuxfb and EGLFS, including the theme, cursor size and animated hotspot.
-- **First-time setup (`finn-oobe`)**: Runs strictly on the first normal boot of an installed system (when `/var/lib/finn/oobe_complete` and `~/.config/finn/oobe_complete` are absent and the kernel command line is not a live/recovery boot). Its intro step draws the Finn mark at the exact same 72 px size and screen centre as the boot splash before playing the ribbon "hi." animation; normal boots go straight to the desktop.
-  - **First-time setup selections**: Language, region and keyboard rows show the selected choice in a rounded rectangle with a checkmark. The fill is white in light mode and gray in dark mode. Selecting a row in the bottom fade scrolls it into the readable area. Keyboard focus has its own ring.
-- **Rescue console**: `Ctrl+Alt+F2` opens `getty@tty2`. What the firmware draws before the kernel starts is outside this tree.
+## 2. Core Subsystems
 
-## Setup keyboard
-
-Setup uses the chosen language and region to suggest a layout, scrolls it into view, and preserves a manually selected layout.
-
-## The display & compositor (`finn-comp`)
-
-`finn-comp` (`src/comp/`) is a C++20 / Qt 6 `QWaylandQuickCompositor` built around a pure C++20 core (`finncomp_core`: `SceneLayer`, `WorkspaceModel`, `InputRouter`).
-
-- **Display backend**: Runs on Qt QPA (`QT_QPA_PLATFORM=eglfs` with `LIBSEAT_BACKEND=seatd` on DRM/KMS Linux hardware, or `linuxfb`/`offscreen`). On non-Linux hosts without `Qt6WaylandCompositor` (e.g. macOS), `finn-comp` builds into a `--preview` Qt Quick harness (`CompositorScene.qml`).
-- **Wayland protocols implemented**: `xdg-shell`, `xdg-decoration` (prefers client-side decoration; renders SSD chrome in QML when requested), `wp_viewporter`, and `wp_fractional_scale_v1` (hand-served by finn-comp, see System scale below).
-- **Keyboard input**. The compositor uses `wl_keyboard` and does not advertise `text-input-v3`. There is no input method server to handle clients that switch to it. Desktop MCP resolves text against the configured layout and variant with libxkbcommon before sending a batch.
-- **Window geometry** — The compositor sizes a client from the visible viewport and the buffer scale. Padding in a reusable buffer stays outside the window and its thumbnail. When a surface follows its negotiated fractional scale, resize requests stay in surface coordinates even at 200% and 300%. Input regions use the same surface-local geometry as the scene. A fixed-size dialog can be smaller than the interactive resize minimum.
-- **Wayland popups** use the [positioner](https://doc.qt.io/qt-6/qwaylandxdgpopup.html) in parent window coordinates. The compositor applies the client's flip, slide and resize permissions at the output edge. Nested menus inherit the toplevel's scale and content origin. Rendering and input share one transform.
-- **Top bar** — The shell includes a `#TOP` row in `/run/finn/state/dock-targets.tsv`. Its second column gives the occupied height in output pixels, zero when hidden. The compositor keeps ordinary title bars reachable, recomputes maximized and snapped frames, and leaves fullscreen geometry alone. A menu dropdown never changes this height.
-- **Client disconnects** — During Wayland teardown the server immediately detaches each dead toplevel. It removes all affected rows and restores keyboard focus on the next event-loop turn. Focus and resize handlers look up the resource recorded at surface creation and skip clients that are closing. The scene reads a guarded surface pointer and a copy of its window geometry. A masked fullscreen overlay that passes the center of the desktop through is skipped during focus restoration while unlocked.
-- **8-layer scene stack (`src/comp/core/scene_stack.hpp`)**:
+### Compositor (`src/comp` → `finn-comp`)
+- Built on Qt 6 `QWaylandQuickCompositor` with a pure C++20 core (`finncomp_core`: `SceneLayer`, `WorkspaceModel`, `InputRouter`, `PointerMorphController`, `SnapLayout`).
+- **Zero app IDs:** `src/comp` never hardcodes or inspects first-party app IDs (`make lint` enforces this).
+- **8-Layer `SceneLayer` stack (`src/comp/core/scene_stack.hpp`, 1000 Z-slots per layer):**
   ```
-  background → background layer → bottom layer → app toplevels → top layer → fullscreen → overlay → lock
+  Background (0) → LayerBackground (1) → LayerBottom (2) → Toplevels (3)
+    → LayerTop (4) → Fullscreen (5) → LayerOverlay (6) → SessionLock (7)
   ```
-- **Workspaces, cursors & motion**: 4 virtual desktops, MRU focus, snap left/right/quarters, maximize/minimize/fullscreen, show desktop, KWin-style Overview grid, multi-finger trackpad gestures (via Qt gestures and optional `libinput`), 120 Hz (60 Hz on software backend) analytic spring animations (`SpringAnimator`), and a compositor-rendered Figma vector pointer (`CompositorCursor` + `PointerMorphController`) at `z: 9000` (with `QT_QPA_EGLFS_HIDECURSOR=1`) that classifies `QWaylandSeat::cursorSurfaceRequest` buffers, spring-morphs every pointer switch with C1 mid-flight retargeting, and continuously animates the 8-spoke Figma Loading spinner.
-- **Snap layouts & split-screen assist (multitasking)**: Dragging a window to a screen edge or corner shows a live preview ghost of its landing rectangle (`snap_zone_at()` in `src/comp/core/snap_layout.hpp`; top edge maximizes, corners snap to quarters) and releasing snaps it there. Resting the pointer on the maximize button for ~650 ms opens six layout tiles in the shared `FinnWindowControls` pill (left/right half, wide left/right, thirds, quarters — `src/ui/qml/controls/FinnWindowControls.qml`); a place click still toggles maximize immediately. After any snap that leaves slots open (drag, `Super+Left/Right`, hover layout, title-bar menu), a split-screen picker appears over the next open slot offering the other windows on the desktop (`WorkspaceModel` owns the assist state, candidate list, and slot rectangles; the compositor scenes render it with live surface thumbnails on Wayland and title tiles in the preview harness). Picking a window fills the slot and advances; `Esc`, the panel close button, or a click outside dismisses it, and it cancels itself if the anchor window closes, minimizes, maximizes, goes fullscreen, or the desktop changes. FinnUI apps request layouts from their own maximize button through the `window-layout` state file (compositor resolves the focused/title-matched window); a window whose minimum size exceeds its slot grows from its snapped edge rather than leaving the output.
-- **Backdrop blur & Liquid Glass**: `CompositorServer::sampleBlurredBackdrop()` composites quarter-resolution wallpaper and lower window buffers through a 2-pass CPU separable box blur, and `CompositorBackdropItem` runs CPU SDF refraction (`finn::glass::render_liquid_glass()`) at half resolution. The crop is taken on whole sampled pixels (pure rule in `src/comp/core/backdrop_crop.hpp`) because QPainter snaps a 1:1 image blit to an integer position, the surface's sub-pixel offset from that grid is carried as a residual, and the sample is drawn back at exactly four screen pixels per sampled pixel with the residual applied, so the frost shows the pixels it covers rather than snapping them a few pixels sideways. The wallpaper scrim and all backdrop samples use the same animated opacity. Backdrop refreshes happen on the compositor's frame while window geometry animates, and coalesce by one frame for client content, so glass follows what moves behind it instead of a fixed 30 Hz timer. (`src/comp/shaders/dual_kawase_blur.frag` is compiled via `qt6_add_shaders` when available, but is not yet wired into QML.)
-- **File-based IPC in `/run/finn/state/` (`0775 root:finn`)**:
-  - `windows.tsv`, `window-cmd` (`focus`, `minimize`, `toggle`, `close`), and `window-layout` (`<title>\t<preset>`, written by FinnUI apps' hover snap-layout menu) — live window list and window control
-  - `window-cmd` also accepts `yield-focus <pid>` when the shell closes
-    search or a menu. The compositor checks that the focused fullscreen
-    surface belongs to that process and that the desktop is unlocked.
-    It returns focus to the most recently used visible window on the
-    current desktop. The dismissed overlay stays out of the focus order
-    until it takes focus again, including when the menu action quits its app.
-    A later focus change wins.
-  - `capture-request` — triggers `output_window_->grabWindow()` PNG capture + `<png>.done`
-  - `lock-request` — triggers `finn-shell` Lock Screen on idle or lock requests
-  - `shell-action` (`home`, `search`) & `blur-rects.tsv` — shell triggers and live frosted-glass regions
-- **Display modes**: `src/system/display_modes.{hpp,cpp}` reads the connected DRM connector's kernel-advertised `modes` and EDID (base block, CTA-861 extensions, and the CTA video identification code table). Settings shows modes the display reports, including high-resolution CTA timings, with the preferred timing marked **Native**; the active kernel mode is retained when it is the only source. If no connector reports modes, Settings shows the current session mode and says so.
-- **System scale**: Settings → Display offers 75–300% scaling. `FinnThemeManager::setScale()` persists `scale=` and updates FinnUI tokens live; `finn-comp` reads the same value for compositor chrome; `wl_output.scale` deliberately stays 1 (raising it would double-scale the env-scaled clients below and break live switches), so `finn-session` normally sets `QT_SCALE_FACTOR` for Qt and `GDK_DPI_SCALE` (plus `gtk-xft-dpi`) for GTK/Firefox. The AppKit bridge uses the native Wayland scale. For `finn-darwin`, the broker keeps `QT_SCALE_FACTOR` at 1 from 100% up because Qt multiplies it by that native scale. Below 100% the broker supplies the reduction because the native multiplier bottoms out at 1. Chromium/Electron apps also follow `wp_fractional_scale_v1`. The compositor serves this protocol in 1/120 units through `src/comp/fractional_scale.cpp` when the staging protocol XML is available at build time. Forcing `--force-device-scale-factor` instead makes Chromium lay its frame out at the forced scale into a buffer sized for the output scale, cropping the right/bottom of the window inside its own buffer, so finn-session never passes it. Chromium-family profiles get `browser.custom_chrome_frame=true` merged in, keeping Chromium's native frame and buttons. The shell dock and its input/blur regions follow `FinnTheme.scale` live; the dock keeps its original centred position while scaling and eases scale changes when reduced motion is off. The desktop and SSD title-bar context menus (`FinnContextMenu.scaleFactor`), the lock screen columns, and the notification stack follow the same live scale, clamped so they never overflow the output. Changes to environment multipliers take effect on relaunch. Output resolution remains a separate control.
-- **Mode switching**: `finn-display --set WIDTHxHEIGHT[@HZ]` validates the request against that probe, preserves the user's display scale, and writes `/etc/finn/kms.json` in place with Qt's output name for that connector (`Virtual-1` becomes `Virtual1`). Qt's `eglfs_kms` backend watches that file and applies the new mode without restarting `finn-comp` when the backend can reallocate its framebuffer; the helper waits up to 5 s for live adoption and, if the compositor does not adopt the requested geometry, restores the previous config in place (also reloaded live) and reports failure — it never restarts `finn-comp`, because that would disconnect every Wayland client and close all open apps. On an output resize the compositor reconfigures fullscreen/maximized windows to the new geometry and shrinks or moves normal windows that no longer fit fully inside the output, so titlebars stay reachable. `finn-comp` follows `QScreen` geometry and refresh-rate changes and updates `/run/finn/state/windows.tsv`; Settings re-probes that file after the request and reports whether the compositor actually adopted the mode. `finn-display --custom --set WIDTHxHEIGHT@HZ` can request a modeline the driver does not advertise; the helper restores the previous config if the compositor rejects it. Independent per-monitor layouts and scaling remain unimplemented.
+- **Wayland protocols:** `xdg-shell`, `xdg-decoration-v1`, `text-input-v3`, `viewporter`, `wp_fractional_scale_v1`, `zwp_pointer_gestures_v1`, and `finn_desktop_v1` (`src/protocol/finn-desktop-v1.xml`, used by `finn-mcp`).
+- Runs on `QT_QPA_PLATFORM=eglfs` (`eglfs_kms`) with `LIBSEAT_BACKEND=seatd`; `vm/deploy.sh` configures a `linuxfb` software fallback when a QEMU virtio-gpu lacks virgl.
 
-## The lock screen
+### Session Broker (`src/session` → `finn-session`)
+- Runs as the **signed-in user** (no root privileges) on `$XDG_RUNTIME_DIR/finn/session.sock` (`0600`), authenticates callers with `SO_PEERCRED`, and launches programs via `posix_spawnp`.
+- Aggregates installed applications from `assets/apps.registry` (`/usr/share/finn/apps.registry`), `/var/lib/finn/installed`, `.desktop` files, Flatpak, AppImages (`~/Applications`, `~/.local/share/finn/appimages`, `/opt`), Homebrew (`/home/linuxbrew/.linuxbrew`), Windows/Wine, macOS (`finn-darwin`), OpenHarmony (`finn-ohos`), and Android (`finn-android`), with a 250 ms stat cache.
+- Syncs GTK 3/4 theme settings, dconf window-button layout, Chromium `custom_chrome_frame`, and D-Bus activation environment.
+- **Line-oriented protocol (4096-byte line cap):**
+  - `PING` → `OK pong`
+  - `QUIT` → `OK bye`
+  - `APP.LIST` → `OK count=<N>` followed by `<N>` pipe-delimited lines (`id|installed|name|icon|source|category|note`)
+  - `APP.LAUNCH <id>[\t<arg>]` → `OK launched`
+  - `APP.OPEN <path-or-url>` → `OK opened`
+  - `APP.UNINSTALL <id>` → removes supported app types
+  - `COMPAT.STATUS` / `COMPAT.PROBE <path>` → read-only runtime and ELF diagnostics
+  - `WIN.RUN <exe>[|<prefix>]` → launches Windows executable via Wine
+  - `LOGOUT` → atomically writes `/run/finn/state/logout-request` and exits
+  - `POWER.ACTION <reboot|poweroff|suspend>` → invokes `systemctl --no-ask-password` (fallback `loginctl`)
 
-The compositor checks the login marker before requesting an idle lock. Every unlock notification resets the idle timer, including the one at session start. The shell hides the desktop immediately when locking and fades it back in on unlock unless Reduced Motion is enabled.
+### System UI (`src/shell` → `finn-shell`)
+- Adaptive Qt Quick overlay (`ShellCorona`, `AppCatalogModel`, `NotificationListModel`, search, dock, top bar, lock screen, OOBE flow).
+- Uses `QWindow::setMask()` to pass pointer events through transparent regions to application windows underneath.
+- Polls `/run/finn/state/macos-menu-<pid>.tsv` to display active `finn-darwin` application menus in the top bar.
+- Lock screen verifies passwords via `unix_chkpwd` and coordinates lock/unlock state through `/run/finn/state/{lock-request,session-lock,unlock}`.
 
-When the overlay opens, the shell atomically publishes its PID in the session-lock marker. On systemd boots the compositor gets the shell service’s main PID directly from the service manager. Standalone sessions without systemd use the marker PID. The compositor matches the Wayland peer of a mapped fullscreen surface before delivering keys. A pending lock with no matching surface consumes keyboard events. Setup and wallpaper can both be fullscreen at the same time.
+### System Services, Login & Accounts (`src/system`, `tools/`)
+- `src/system`: `sys_files` (`/proc`, `/sys`, settings), `desktop_services` (D-Bus probes for NetworkManager, BlueZ, PipeWire/WirePlumber, MPRIS, backlight), `accounts`, `login_session`, `display_modes`, `guest_tools`.
+- `finn-login-auth` (`/usr/local/libexec/finn-login-auth`): root PAM daemon on `/run/finn/login.sock` (`LIST`, `AUTH`, `CHPASS`, `POWER`).
+- `finn-accounts` (`/usr/local/libexec/finn-accounts`): root local-account helper (no shell invocation; `list`, `create`, `import`, `set-role`, `set-enabled`, `passwd`, `delete`).
+- `finn-oobe-apply` (`/usr/local/libexec/finn-oobe-apply`): one-shot root provisioning helper that permanently disables itself and removes `/etc/sudoers.d/finn-oobe` after writing `/var/lib/finn/oobe_complete`.
 
-`LockScreenOverlay.qml` in `finn-shell` paints an opaque, cover-fitted lock wallpaper (falling back to the desktop wallpaper, then `/usr/share/finn/wallpaper/default.webp`), shows the account that owns the running session (resolved with `getpwuid(geteuid())`), and verifies that account's password with PAM's setuid `unix_chkpwd`; an empty field is refused before any check runs. No other account is listed or authenticated: the lock screen unlocks the current session only, and logging out through Settings → Users returns to the greeter. Reboot/poweroff go through `finn-session`.
+---
 
-Triggers:
-- **Manual**: Home Menu / Lock action.
-- **Idle / Compositor request**: `finn-comp` writes `/run/finn/state/lock-request`; `finn-shell` watches `/run/finn/state/`, opens the overlay, and consumes the file.
-- **Suspend**: `finn-shell` listens for systemd-logind's `PrepareForSuspend` D-Bus signal and locks before sleep when `lock_on_sleep` is enabled.
-- **Unlock**: after a successful password check `finn-shell` writes `/run/finn/state/unlock`; `finn-comp` consumes it, clears its session-locked state, and restores keyboard focus to the previously focused app. Locks initiated from the shell UI (`/run/finn/state/session-lock`) are signalled back the same way. While locked, the compositor routes keyboard focus to the fullscreen lock overlay surface (identified generically as the mapped fullscreen window), never to apps behind the lock screen.
-- **Login and logout**: the session start plan begins with `finn-login-auth --clear-lock-state` and the session stop plan ends with it; either call removes `lock-request` and `session-lock` and writes `unlock` until `finn-comp` consumes it. The lock screen itself never switches users; logging out through Settings returns to the greeter.
+## 3. Shared Paths & Single Sources of Truth
 
-## Local accounts
+All paths shared by two or more modules live in `src/common/paths.hpp`:
 
-Settings → Users manages local Linux accounts through `/usr/local/libexec/finn-accounts`, never by editing `/etc/passwd` itself. `src/system/accounts.{hpp,cpp}` holds the single copy of the policy: the UID range (`1000`–`1999` for new local accounts, `2000`–`2999` reserved), the shell allowlist, the service-account filter, `/var/lib/finn/primary_user`, `wheel` as the admin group, password generation, and the argv builders for `useradd`, `usermod`, `chage` and `userdel`.
+| Path | Mode / Owner | Purpose |
+| :--- | :--- | :--- |
+| `/run/finn/wayland-0` | `0660 root:finn` | Wayland display socket |
+| `/run/finn/state/` | `0775 root:finn` | Compositor/shell coordination (`lock-request`, `unlock`, `session-lock`, `logout-request`, `windows.tsv`, `dock-targets.tsv`, `capture-request`, `macos-menu-*.tsv`) |
+| `/run/finn/login.sock` | `0660 root:greeter` | PAM login socket (`finn-login-auth`) |
+| `/run/finn/login-user` | tmpfs, root-written | Active logged-in user marker (cleared on reboot) |
+| `$XDG_RUNTIME_DIR/finn/session.sock` | `0600` user | `finn-session` broker socket |
+| `/usr/share/finn/apps.registry` | `0644` | Shipped first-party app catalogue |
+| `/var/lib/finn/{installed,settings,oobe_complete,primary_user}` | system state | Installed app IDs, system defaults, OOBE & primary user markers |
+| `~/.config/finn/{settings,locale.conf,oobe_complete}` | user config | Live-watched user theme/settings and locale |
+| `~/.local/share/finn/{wine,macos,ohos,android,apps,wallpapers}` | user data | Compatibility prefixes and user app data |
 
-The helper is the only path Settings uses to change an account. It needs root; when it runs through `sudo`, the invoking `SUDO_USER` must be an enabled administrator in the same account list, and an unreadable group file makes it refuse rather than guess. It refuses the current account, the primary account and the last enabled administrator for demote, disable and delete, and it refuses a delete while `/run/user/<uid>` exists unless `--force` is passed. Passwords are staged in a `0600` runtime file with a random name, unlinked as the helper reads it, and piped to `chpasswd`; they are never an argument or an environment variable. See [accounts.md](accounts.md).
+Design tokens live in `ui/_tokens.fui` and compile to `src/ui/generated_tokens.hpp` via `tools/tokens.py`.
 
-Accounts are administrable and switchable one at a time. `finn-login-auth` signs an account in, writes the marker and the `10-login-user.conf` drop-in, and restarts `finn-session`, `finn-shell` and `finn-wallpaper` as that account; Settings → Users → Log out ends it and starts the greeter again. A second account cannot be signed in while one is active — there is no fast switching and no concurrent session — and both login and logout clear the compositor's lock state through `--clear-lock-state`.
+---
 
-## Authority
+## 4. Security Boundaries
 
-- **Display socket**: `/run/finn/wayland-0` (`0660 root:finn`). `finn-comp` runs as root so it can access DRM/KMS and input devices; apps run as the signed-in account and connect using an absolute `WAYLAND_DISPLAY=/run/finn/wayland-0`.
-- **[Desktop MCP](desktop-mcp.md)**. The system-installed `finn-mcp` speaks JSON-RPC on stdio locally or through SSH. It keeps a Wayland connection open. On Linux, `finn_desktop_v1` checks the peer UID against the active login and denies locked sessions on every request. It returns workspace state directly, transfers frames in anonymous memory for client-side scaling and JPEG encoding, and dispatches input through the output window. Any process with the active user's display access can use this protocol. App listing and launch stay with the session broker.
-- **State directory**: `/run/finn/state` (`0775 root:finn`) for lock, capture, window-control, and blur-rect IPC.
-- **Session socket**: `$XDG_RUNTIME_DIR/finn/session.sock` (`0600`, inside the logged-in account's runtime directory), enforced via `SO_PEERCRED` (`uid == getuid() || uid == 0`), spawning apps with `posix_spawnp`.
-- **Login socket**: `/run/finn/login.sock` (`0660 root:greeter`), bound in-process by `finn-login-auth`; `SO_PEERCRED` allows root or the `greeter` primary/supplementary group (root is the console/VM client), and it carries `LIST`/`AUTH`/`CHPASS`/`POWER` only.
-- **Login marker**: `/run/finn/login-user` (two lines, `username` and `uid`, written only by `finn-login-auth`) and the `10-login-user.conf` drop-in it writes into `finn-session.service.d`; both are removed on logout, and the marker lives on tmpfs so a reboot returns to the greeter.
-- **Greeter account**: `greeter` (`-r`, group `greeter`, supplementary `finn`, home `/var/lib/finn-greeter`, `/usr/sbin/nologin`). It exists only to draw the login surface and reach the compositor socket.
-- **One-shot OOBE helper**: `tools/finn-oobe-apply` is invoked once by `finn-oobe` via a scoped `/etc/sudoers.d/finn-oobe` rule that retires itself upon writing `/var/lib/finn/oobe_complete`.
-- **Account helper**: `/usr/local/libexec/finn-accounts` is the only account-mutating path (`root`, reached through the canonical `%wheel` sudo rule). It uses argv exec with no shell, checks `SUDO_USER` against the enabled admin list, and has no network listener.
-- There is no TCP listener. The Unix doors are the display socket (`/run/finn/wayland-0`), the per-user session socket, and the root-owned login socket; there is no hidden second door.
+- **No `finnd` daemon and no TCP listeners.** All local IPC uses UNIX domain sockets (`SO_PEERCRED` / `wl_client_get_credentials`) or tmpfs state files.
+- **Root is minimized:** only `finn-comp` (DRM/input), `finn-login-auth` (PAM), `finn-accounts` (user management), `finn-oobe-apply` (one-shot setup), and `finn-update` (block-slot writes) require root.
+- **Live vs. installed separation:** `base/airootfs` is the live medium; `base/installed` carries installed-system branding; OOBE never runs on live or recovery boots.
 
-## Screen Zoom
+---
 
-The compositor can magnify the desktop and its applications without changing output resolution. Enable **Screen Zoom** in the Accessibility step of first-time setup or in **Settings → Display**. Use **Ctrl+Alt+=** or **Ctrl+Alt+-** to zoom from 1× to 4×, and **Ctrl+Alt+0** to reset. The view follows the pointer. Zoom starts at 1× when the compositor restarts.
+## 5. What Is Not Here Yet
 
-## Audio output
+These gaps are intentional, documented truths of the current `0.0.3` codebase:
 
-Settings queries WirePlumber for detected outputs and uses an explicit output when the default is missing. The PulseAudio interface is a fallback. Settings distinguishes an audio service that can be reached from a service with no detected output. VM deployment ensures the active account belongs to the audio group and refreshes the account’s user manager if it started with older group membership.
-
-## The app model & compatibility
-
-An app in FinnOS is any program opening an `xdg_toplevel`. Nothing under `src/comp` knows any app id (`make lint` enforces this).
-
-`finn-session` aggregates seven real sources into one launcher model (`AppRegistry`, cached with filesystem mtime invalidation):
-1. **First-party native apps** from `/usr/share/finn/apps.registry` + `/var/lib/finn/installed`.
-2. **Third-party `FinnSDK` apps** registered in `~/.local/share/finn/apps/` (`.finnapp` bundles installed via `src/compat/finnapp_installer` or `finn-sdk register`).
-3. **Linux applications** discovered recursively from Freedesktop `.desktop` directories (including Wine `winemenubuilder` shortcuts), Flatpak exports (plus `.flatpakref`/`.flatpak`/`.flatpakrepo` via `flatpak --user`), and verified AppImages in `~/Applications`, `~/.local/share/finn/appimages`, and `/opt`. `src/compat/appimage_runner` validates Type 1/2 magic bytes and host CPU architecture, probes FUSE, and falls back to `--appimage-extract-and-run` for Type 2. See [docs/linux-app-coverage.md](linux-app-coverage.md).
-4. **Windows executables** (`.exe`/`.msi`; `.msix`/`.appx` detected and refused) via `finn-win` + Wine/Proton/Hangover ARM64 WoW64 (`scripts/install-hangover-arm64.sh`) and `src/compat/wl_clamp.c`, with MZ/PE inspection, real `RT_GROUP_ICON`/`.ico` extraction (`pe_icon.cpp`), per-app prefixes, and Uninstall-key registry discovery. A local `.exe`/`.msi` file first checks the app-alternatives list: a known installer opens a standalone suggestion dialog (install a Linux alternative or run it in Wine), while an unknown installer opens directly in that runner (Files double-click, `finn-open`/`APP.OPEN`, MIME handler). See [docs/windows-app-coverage.md](windows-app-coverage.md) and [docs/app-alternatives.md](app-alternatives.md).
-5. **macOS applications** (`.app` bundles in `~/.local/share/finn/macos/Applications` or `~/Applications`) launched via **`finn-darwin`** (`src/darwin/`): clean-room 64-bit Mach-O/Universal dynamic loader (`LC_DYLD_CHAINED_FIXUPS`, `LC_DYLD_INFO_ONLY`, `@rpath` dylibs), aarch64/x86_64 `objc_msgSend` assembly trampolines, subset `libSystem`/CoreFoundation/Foundation/CoreGraphics/QuartzCore/Swift/SwiftUI, `AppKit-on-Qt6` bridge with a [compiled main nib and storyboard subset](darwin-framework-coverage.md#compiled-main-nibs) whose main menu renders in the screen-top global menu bar (`finn-shell`, from finn-darwin's per-pid state file), and `.app`/`.pkg`/`.zip`/`.dmg` installer. See [docs/darwin-framework-coverage.md](darwin-framework-coverage.md).
-6. **OpenHarmony 6.1 LTS applications (API Level 23)** installed in `~/.local/share/finn/ohos/` and launched via **`finn-ohos`** (`src/ohos/`): native zlib `.hap`/`.hsp`/`.app` + HTTP/HTTPS installer, `module.json`/`pack.info`/`resources.index` parser, host-ABI NAPI `.so` `dlopen` bridge, subset Panda `modules.abc` VM (`UIAbility` + core `@ohos.*` kits), and `ArkUI-on-Qt6` renderer with static bytecode/manifest UI reconstruction fallback. See [docs/ohos-kit-coverage.md](ohos-kit-coverage.md).
-7. **Android 17 applications (API 37)** installed in `~/.local/share/finn/android/` and executed via **`finn-android`** (`src/android/`): native zlib APK/split-APK (`.apk`/`.xapk`/`.apkm`/`.apks`) installer with v1+v2 signature verification, binary AXML & `resources.arsc` parser, full Dalvik bytecode VM with native framework dispatch, JNI bridge for host-ABI native libraries, pre-installed in-process microG provider packages, and the 14-widget Qt 6 AXML bridge — no container, no system image, no Waydroid. See [docs/android-coverage.md](android-coverage.md).
-
-## Custom Qt 6 stack, tokens & motion
-
-Both `FinnSDK` apps and unpatched third-party Qt 6 apps run with:
-- `QT_QPA_PLATFORMTHEME=finn` (`libfinnplatformtheme.so`): applies the palette generated from `ui/_tokens.fui`, loads `Fixel Display`, maps icons from `/usr/share/finn/icons/`, and watches `/var/lib/finn` + `~/.config/finn` for live theme, accent, and reduced-motion updates without restarting apps.
-- `QT_STYLE_OVERRIDE=finn` (`libfinnstyle.so`): custom `QProxyStyle` painting tokenized radii, 1 px hairlines, pill sliders, capsule scrollbars, and vector indicators.
-- `src/ui/finn/spring.hpp`: analytic damped-harmonic-oscillator spring solver (`SpringAnimator`, `kSnappy`/`kSmooth`/`kBouncy`/`kGentle`/`kOverscroll`, rubber-band overscroll) exposed to both C++ widgets and QML (`FinnSpringValue`), with live reduced-motion fallbacks.
-- `src/compat/finn_qt_theme.hpp`: applies the live FinnOS palette, typography, and `finn` widget style to `finn-darwin` and `finn-ohos` windows.
-
-FinnUI measures the page title and toolbar separately. When horizontal space runs out, the title stays beside the window controls and actions wrap below it. Toasts wrap up to three lines within the window. Settings rows grow for wrapped labels. Monitor fits the CPU chart and process list to the viewport and scrolls on short outputs. Calculator sizes its keypad from the available height. Notes reserves room for the Find and Replace controls above the editor.
-
-Spotlight keeps the selected search result visible in a scrolling list inside its glass panel. Search results share the panel’s input region.
-
-FinnUI sidebars reveal the selected row after layout. Settings expands the sidebar from 204 to 250 logical pixels as the window grows from 744 to 790 pixels. Button hover and page transitions use the hover timing token and respect Reduced Motion. The desktop lock screen uses a 240 × 38 logical pixel password field.
-
-Settings uses the window header for the active page title. Software Update fills the detail pane. It uses the About card’s 24 px mark and 16 px product and version text in a single monochrome row. The wordmark pulses while checking, installing or offering an update unless Reduced Motion is enabled. The information button reveals installed version, channel, last check and system details. The OTA client caches release notes alongside eligible updates. Use Markdown headings such as `## Files` or prefixed bullets such as `- Notes: Improved search` to show 32 px full-color app icons. System and unmatched sections use the Settings icon.
-
-Settings shows [Network Details](network-settings.md) and [Apple Wi-Fi](network-drivers.md) in the Network pane. The window header owns the page title and navigation. Network reads run asynchronously and profile changes use the active UUID.
-
-## Files and Terminal
-
-Files shares one local file or folder through clipboard URLs and the KDE cut marker. Plain text stays text. Paste runs GNU coreutils asynchronously with overwrite protection. The footer tracks destination bytes for regular files and shows activity for directory transfers. Files opens Terminal with an explicit working directory. Terminal binds its canvas, tabs and PTY text to the live palette.
-
-After login the Wayland shell starts udiskie for removable filesystems. It relies on UDisks and a polkit exception scoped to the shell service for ordinary mounts on seatd. Encrypted media are left locked. Files refreshes mounted locations every two seconds, including manually mounted devices.
-
-## Desktop language
-
-FinnOS uses the user’s language preference, the system locale, and `LANG` in that order. The shell and built-in apps using FinnUI watch the preference and refresh their translated text in place. The Turkish catalog includes app names and Spotlight results, shell dates, Settings status text, and built-in app controls. Spotlight accepts both the translated and original app names. Untranslated text uses English. The session broker passes the selected locale to newly launched third-party apps, which provide their own translations.
-
-## What is not here yet
-
-- **Login boundaries (`finn-login-auth`, `finn-greeter`)**: one account signs in at a time. Fast user switching, a concurrent second session, a switch-user menu and a per-user compositor are not implemented; the lock screen unlocks the current session only, and logout returns to the greeter. Login and logout clear the compositor's lock state (`--clear-lock-state` on both plans), so neither boundary leaves a desktop that swallows clicks.
-- **Compositor gaps (`finn-comp`)**:
-  - `startXwaylandIfEnabled()` creates a `QProcess` for `Xwayland -rootless -noreset` but does not yet call `start()` or write `/run/finn/xdisplay`.
-  - `dual_kawase_blur.frag` is compiled when `Qt6ShaderTools` is present, but is not yet wired to a QML `ShaderEffect` — backdrop blur and Liquid Glass run on CPU.
-  - `wlr-layer-shell`, `wlr-screencopy`, `wlr-foreign-toplevel-management`, and `ext-session-lock-v1` are not bound (`src/protocol/*.xml` are unused); file-based IPC under `/run/finn/state/` is used instead.
-  - Global compositor keyboard shortcuts (`handleShortcutKey()`) are not yet connected to QML/event-filter input.
-  - The hover snap-layout menu lives in the QML `FinnWindowControls` pill (FinnUI apps plus compositor-drawn SSD chrome). Native-frame clients (Brave/Firefox/VS Code) draw their own buttons and can use the drag-to-edge preview and split picker. The picker excludes fullscreen and minimized surfaces. It takes the click before windows underneath it can change focus. Qt exposes version 1 of xdg-shell here. For a new split size, the compositor sends a resizing configure and clears that state after the client acknowledges it. The client that initiated a move or resize receives the button release through Qt Quick. The QWidget `FinnWindowControls` in `libfinnui` has no hover menu yet. Snap targets follow the primary output's usable area.
-  - Physical DRM/KMS (`eglfs_kms`) multi-monitor arrangement, mixed per-output HiDPI, and `seatd`-mediated libinput opening (`startLibinputGestures()` currently calls `::open()` directly) remain incomplete. Touchpads and mice are retagged onto an unused seat by the `99-finn-pointer` udev rule (`ID_SEAT=seat99`) so seat-bound contexts skip them — Qt's seat-bound backend registers touchpads as touch devices and claims mice before FinnOS can tune them (`LIBINPUT_IGNORE_DEVICE` cannot be used: path contexts honour it too) — and `finn-comp` instead claims them through a libinput path context (`scanPointerDevices()`), enables tap-to-click/clickfinger on touchpads, applies the saved pointer speed, scroll speed and natural-scrolling direction, and forwards pointer motion/buttons/scroll to the seat. Touchscreens and tablets stay on Qt's seat as absolute devices. Any pointer device that still reaches the seat is skipped by that forwarding so its events are never delivered twice.
-- **Shell gaps (`finn-shell`)**:
-  - `TabletShell.qml`, `MobileShell.qml`, and `TvShell.qml` are currently 6-line empty `Item` stubs; only `DesktopShell.qml` is implemented (while `FinnApplicationWindow`, `finn-oobe`, and `recovery-mode` do adapt across form factors).
-  - There is no `org.freedesktop.Notifications` D-Bus daemon yet; `NotificationListModel` is in-process only.
-- **Android execution (`finn-android`)**: Executes real APK bytecode on the FinnOS DEX VM with a native framework layer, JNI for host-ABI native libraries, and the pre-installed microG provider (see [docs/android-coverage.md](android-coverage.md) for the modelled subset). Remaining gaps: no cross-ABI native translation (non-host `.so` files are reported, not loaded), no SurfaceFlinger (Compose/`SurfaceView`/GL apps are not rendered; classic AXML layouts inflate into the Qt6 bridge), single-activity window (further `startActivity` navigation is logged), unmodelled framework calls are defaulted and counted in run reports rather than implemented, and Binder/Zygote/ART do not exist here by design. No Waydroid fallback.
-- **macOS (`finn-darwin`) & OpenHarmony (`finn-ohos`) coverage**: `finn-darwin` runs simple same-arch 64-bit Mach-O C/ObjC/AppKit (and trivial SwiftUI) binaries, including Objective-C apps with a compiled main nib, a single initial storyboard window or a [programmatic layout](darwin-framework-coverage.md#programmatic-layout). It supports the app's main menu, `NSStatusItem` menus with [button images](darwin-framework-coverage.md#status-images), and manual `popUpMenu*` popups in the screen-top global menu bar. Metal, WebKit, CoreData, Combine, Security/Keychain, and full SwiftUI are unimplemented. `finn-ohos` installs `.hap`/`.hsp`/`.app`, loads host-ABI NAPI `.so`, and runs a subset Panda VM / static UI reconstruction; hardware/distributed kits (`ArkWeb`, Telephony, NFC, Camera, Sensor, MapKit) are unbridged.
-- **No OS-level native app sandbox or enforced `.finnapp` permissions**: Native apps run with user `finn` privileges (`linux_sandbox=env-only`). `linux_sandbox` strips loader/plugin hijack variables and can plan an optional `bwrap` command if `bwrap` is installed, but this is not an enforced permission sandbox. AppImages are not signature-verified. Third-party GTK3/GTK4 and Qt6 apps receive the FinnOS theme (`assets/themes/FinnOS/`, `libfinnplatformtheme`/`libfinnstyle`), unified display scaling, and `:maximize,minimize,close` window button order.
-- **Verified boot, hosted repo & production OTA keys**: `finn-boot`, `finn-update`, and `repo/` scripts are implemented, but Secure Boot / Shim / SBAT, `dm-verity`, TPM2 sealing, and live `repo.finnos.org` hosting (`finnos-keyring` ships an empty placeholder keyring) are not yet implemented. The OTA release key exists: its public half is `ota/finnos-ota-pubkey.pem` in the tree and its private half is only the `FINN_OTA_SIGNING_KEY` repository secret.
-- **Partial accessibility & localization**: High Contrast, Reduced Motion, and `text_scale` (clamped, persisted, applied through `active_text_scale()`) apply live; `color_filter`, `sticky_keys`, `filter_keys`, `orca` screen reader integration, localization catalogs beyond Turkish and partial German and full coverage of first-party apps, and cellular modem/telephony (`ModemManager`) are not yet implemented.
-- **No bespoke `finnd` daemon and no weather backend**: Privileged system-wide `pacman` installs are not driven by `Finn Store` (which supports Curated, Flathub/Flatpak, Android APKs, `winget`, and local sideloading); for CLI and developer packages, **Homebrew** comes preinstalled at `/home/linuxbrew/.linuxbrew` (`scripts/install-homebrew.sh`, `/etc/profile.d/homebrew.sh`, `finn-session.service`) and is handed off to the primary user during OOBE. The clock pill displays real local time without fabricated weather.
-- **No AI in the tree**: FinnAI is reserved, off by default, and not implemented.
-
-
-Viewer handles local PDFs using Qt PDF and its Qt Quick multipage view.
-The session broker routes PDF paths from Files to the same viewer used for
-images. PDF search, selection and rendering run locally. Documents are read-only.
+- **Compositor & display:**
+  - XWayland launcher does not yet start XWayland automatically (`startXwaylandIfEnabled` does not invoke `start()`).
+  - GPU Dual-Kawase backdrop blur (`blur_glass: 35`) is not yet wired to the live compositor pipeline; current glass uses quarter-resolution CPU backdrop sampling / SDF (`backdrop_item.cpp`, `liquid_glass.hpp`).
+  - Native `wlr-layer-shell` / `ext-session-lock-v1` Wayland protocols are not implemented; shell coordination uses `/run/finn/state/` files.
+  - Multi-monitor arrangement, mixed per-output HiDPI, global shortcut routing, and `seatd`-mediated libinput open are incomplete.
+- **Shell & desktop services:**
+  - `TabletShell`, `MobileShell`, and `TvShell` are minimal stubs.
+  - No `org.freedesktop.Notifications` D-Bus notification daemon yet.
+  - Single active graphical user at a time (no fast user switching).
+- **Security & sandboxing:**
+  - User applications currently run unsandboxed as the signed-in user (`linux_sandbox` is environment-only).
+  - No Secure Boot signing, `dm-verity`, or TPM2 measured/verified boot.
+  - No live public `repo.finnos.org` host yet (`finnos-keyring` uses placeholder keys until release hosting is provisioned).
+- **Accessibility, telephony, i18n & AI:**
+  - `color_filter`, `sticky_keys`, `filter_keys`, `orca` screen reader, and `ModemManager`/cellular telephony are not implemented.
+  - Localization covers English, Turkish (`tr.json`), and partial German (`de.json`).
+  - `FinnAI` is unimplemented; no AI models or inference code exist in the OS.
