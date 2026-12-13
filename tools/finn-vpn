@@ -1,0 +1,162 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# finn-vpn — list, start, stop and import VPN profiles for Settings.
+#
+#   sudo finn-vpn list
+#   sudo finn-vpn up NAME
+#   sudo finn-vpn down NAME
+#   sudo finn-vpn import FILE
+#
+# NetworkManager owns the profiles; this helper only calls nmcli, so a VPN
+# created by another tool shows up here too. WireGuard profiles are imported
+# from a .conf file. The helper itself is MIT, like the rest of FinnOS's code.
+set -euo pipefail
+export PATH="/usr/sbin:/usr/bin:/sbin:/bin"
+
+nmcli="${NMCLI:-nmcli}"
+dry=0
+positional=()
+
+die() { printf 'finn-vpn: error: %s\n' "$*" >&2; exit 2; }
+
+usage() {
+    cat <<'EOF'
+Usage: finn-vpn list
+       finn-vpn up NAME
+       finn-vpn down NAME
+       finn-vpn import FILE
+
+List, start, stop or import a VPN profile managed by NetworkManager.
+
+  list           Print one profile per line: NAME<TAB>TYPE<TAB>yes|no.
+  up NAME        Activate the profile.
+  down NAME      Deactivate the profile.
+  import FILE    Import a WireGuard .conf file.
+  --dry-run      Print the nmcli command, change nothing.
+  --help         Show this text.
+EOF
+}
+
+for arg in "$@"; do
+    case "$arg" in
+        --dry-run) dry=1 ;;
+        -h|--help) usage; exit 0 ;;
+        -*) usage >&2; exit 2 ;;
+        *) positional+=("$arg") ;;
+    esac
+done
+
+command="${positional[0]:-}"
+[ -n "$command" ] || { usage >&2; exit 2; }
+
+need_nmcli() {
+    if [ "$dry" = 0 ] && ! command -v "$nmcli" >/dev/null 2>&1; then
+        printf 'finn-vpn: error: nmcli is not installed\n' >&2
+        exit 3
+    fi
+}
+
+print_command() {
+    local first=1 arg
+    for arg in "$@"; do
+        [ "$first" = 1 ] || printf ' '
+        printf '%q' "$arg"
+        first=0
+    done
+    printf '\n'
+}
+
+run() {
+    if [ "$dry" = 1 ]; then
+        print_command "$@"
+    else
+        "$@"
+    fi
+}
+
+valid_name() {
+    local name="$1"
+    [ -n "$name" ] || die "a profile name is required"
+    if [[ "$name" =~ ^[[:space:]]*$ ]]; then
+        die "a profile name is required"
+    fi
+    if [[ "$name" =~ [[:cntrl:]] ]]; then
+        die "the profile name contains control characters"
+    fi
+}
+
+# Split one `nmcli -t` line on unescaped colons and unescape "\:" and "\\".
+# A profile name may contain a colon; printing the fields with tabs keeps the
+# output machine-readable without guessing.
+split_terse() {
+    local line="$1" i c esc=0 cur=""
+    fields=()
+    for ((i = 0; i < ${#line}; i++)); do
+        c="${line:i:1}"
+        if [ "$esc" = 1 ]; then
+            cur+="$c"
+            esc=0
+        elif [ "$c" = "\\" ]; then
+            esc=1
+        elif [ "$c" = ":" ]; then
+            fields+=("$cur")
+            cur=""
+        else
+            cur+="$c"
+        fi
+    done
+    fields+=("$cur")
+}
+
+case "$command" in
+    list)
+        [ "${#positional[@]}" -eq 1 ] || { usage >&2; exit 2; }
+        need_nmcli
+        if [ "$dry" = 1 ]; then
+            print_command "$nmcli" -t -f NAME,TYPE,ACTIVE connection show
+            exit 0
+        fi
+        out="$("$nmcli" -t -f NAME,TYPE,ACTIVE connection show)"
+        while IFS= read -r line; do
+            [ -n "$line" ] || continue
+            [ "$line" = "NAME:TYPE:ACTIVE" ] && continue
+            split_terse "$line"
+            [ "${#fields[@]}" -ge 3 ] || continue
+            name="${fields[0]}"
+            type="${fields[1]}"
+            active="${fields[2]}"
+            case "$type" in
+                vpn|vpn-*|wireguard|wireguard-*) ;;
+                *) continue ;;
+            esac
+            printf '%s\t%s\t%s\n' "$name" "$type" "$active"
+        done <<< "$out" | LC_ALL=C sort
+        ;;
+    up|down)
+        [ "${#positional[@]}" -eq 2 ] || { usage >&2; exit 2; }
+        name="${positional[1]}"
+        valid_name "$name"
+        need_nmcli
+        if [ "$command" = "up" ]; then
+            run "$nmcli" connection up id "$name"
+        else
+            run "$nmcli" connection down id "$name"
+        fi
+        ;;
+    import)
+        [ "${#positional[@]}" -eq 2 ] || { usage >&2; exit 2; }
+        file="${positional[1]}"
+        [ -f "$file" ] || die "file not found: $file"
+        [ -r "$file" ] || die "file is not readable: $file"
+        case "$file" in
+            *.conf) ;;
+            *) die "expected a WireGuard .conf file: $file" ;;
+        esac
+        need_nmcli
+        run "$nmcli" connection import type wireguard file "$file"
+        ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac
