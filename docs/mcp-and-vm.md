@@ -36,7 +36,7 @@ When developing on macOS, Windows, or another Linux distribution, FinnOS runs in
 }
 ```
 
-**Apple Silicon macOS Lima VM (`vm/lima-setup.sh`):**
+**Apple Silicon macOS Lima VM (`vm/dev.sh`):**
 ```json
 {
   "mcpServers": {
@@ -70,11 +70,11 @@ When an AI agent starts on macOS, Windows, or a non-FinnOS host, it must **never
 3. **Check Lima on Apple Silicon macOS:** run `limactl list`.
    - If `finnos` is `Running`, derive `DIR=$(limactl list --format '{{.Dir}}' finnos)` and use `FINN_HOST=lima-finnos` with `FINN_SSH_OPTS="-F $DIR/ssh.config"`.
    - If `finnos` is `Stopped`, start it with `limactl start --tty=false finnos`.
-   - If no Lima instance exists and the user wants one provisioned, run `vm/lima-setup.sh` (requires `brew install lima qemu`).
+   - If no Lima instance exists and the user wants one provisioned, run `vm/dev.sh` (requires `brew install lima qemu`; starts, deploys, and watches source edits).
 4. **If no VM is installed, running, or reachable:**
    - Do **not** fabricate UI verification results.
    - Run all host-compatible checks locally (`make lint`, `make test`, `make test-unit` where supported).
-   - Tell the user clearly that no running FinnOS VM was found, provide the exact setup command (`vm/lima-setup.sh` on Apple Silicon macOS, or `vm/create-dev-vm.sh [name] [finnos.iso]` on x86_64 VMware), or ask for their VM's `FINN_HOST` SSH target.
+   - Tell the user clearly that no running FinnOS VM was found, provide the exact setup command (`vm/dev.sh` on Apple Silicon macOS, or `vm/create-dev-vm.sh [name] [finnos.iso]` on x86_64 VMware), or ask for their VM's `FINN_HOST` SSH target.
 
 ---
 

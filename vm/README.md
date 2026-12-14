@@ -11,9 +11,11 @@ For AI agent and MCP-over-SSH setup, see [docs/mcp-and-vm.md](../docs/mcp-and-vm
 ### Apple Silicon macOS (Lima + QEMU/HVF)
 Requires `brew install lima qemu`:
 ```sh
-vm/lima-setup.sh
+vm/dev.sh
 ```
-Creates (or reuses) the `finnos` Lima instance defined in `vm/lima.yaml` (`aarch64`, 4 vCPUs, 6 GiB RAM, 30 GiB disk, `virtio-gpu` Cocoa display), upgrades the base cloud image in a single transaction, configures `eglfs_kms`, and runs `vm/deploy.sh`.
+Creates (or reuses) the `finnos` Lima instance defined in `vm/lima.yaml` (`aarch64`, 4 vCPUs, 6 GiB RAM, 30 GiB disk, `virtio-gpu` Cocoa display), upgrades the base cloud image in a single transaction, configures `eglfs_kms`, deploys the current tree, then watches for edits and redeploys automatically. Stop the watcher with `Ctrl-C`. The shell watcher uses `find` and `shasum`, with no extra host package. `FINN_WATCH_INTERVAL` and `FINN_WATCH_QUIET` tune its polling and save debounce in seconds.
+
+Run `vm/lima-setup.sh` directly when you only want to start and deploy once.
 
 To deploy or screenshot again:
 ```sh

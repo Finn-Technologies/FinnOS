@@ -39,7 +39,7 @@ The host is an editor; **a FinnOS Linux VM is the build and verification machine
 3. **If no VM is installed, running, or known to you:**
    - **Do not assume a VM is running and do not invent an IP.**
    - Tell the user clearly that no reachable FinnOS VM was detected, and offer the exact setup command:
-     - Apple Silicon macOS: `vm/lima-setup.sh` (requires `brew install lima qemu`).
+     - Apple Silicon macOS: `vm/dev.sh` (requires `brew install lima qemu`; starts, deploys, and watches).
      - x86_64 VMware Workstation/Fusion: `vm/create-dev-vm.sh [vm-name] [finnos.iso]`.
      - Or ask for the VM's SSH `user@host` (`FINN_HOST`).
    - Still run every host-runnable check locally (`make lint`, `make test`, `make test-unit` where supported) and explicitly state in your report that live VM / DRM / UI verification could not run.
@@ -130,7 +130,8 @@ make test-unit       # C++20 unit tests under ASan/UBSan
 make bench           # Host-only shell shadow blur microbenchmark
 
 # VM Dev Loop (from macOS / Windows / Linux host)
-vm/lima-setup.sh     # Apple Silicon macOS: create/upgrade Lima VM and deploy
+vm/dev.sh            # Apple Silicon macOS: start VM, deploy, and watch source edits
+vm/lima-setup.sh     # Create/upgrade Lima VM and deploy once
 vm/deploy.sh         # Sync repo to VM, build, install, restart session
 vm/shot.sh out.png   # Capture VM desktop screenshot (fallback when not using finn-mcp)
 ```

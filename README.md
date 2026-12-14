@@ -43,13 +43,13 @@ FinnOS is built and verified inside a Linux VM (or on native FinnOS hardware). A
 - **Apple Silicon macOS (Lima + QEMU/HVF):**
   ```sh
   brew install lima qemu
-  vm/lima-setup.sh
+  vm/dev.sh
   ```
 - **x86_64 VMware Workstation / Fusion:**
   ```sh
   vm/create-dev-vm.sh FinnOS-dev finnos.iso
   ```
-- **Sync, build, install, and restart session on your VM:**
+- **Deploy to an existing non-Lima VM:**
   ```sh
   FINN_HOST=finn@10.211.55.6 vm/deploy.sh
   ```
