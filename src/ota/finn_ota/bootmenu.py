@@ -191,7 +191,7 @@ def seed_slot_boot_files(boot_dir: str, slot: str, source_slot: Optional[str]) -
         have = [
             n
             for n in ("vmlinuz", "initramfs.img")
-            if os.path.isfile(os.path.join(src_dir, n))
+            if os.path.isfile(os.path.join(src_dir, n)) and os.path.getsize(os.path.join(src_dir, n))
         ]
         if len(have) != 2:
             continue

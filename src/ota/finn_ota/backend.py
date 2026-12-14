@@ -17,7 +17,7 @@ import subprocess
 from dataclasses import asdict, dataclass, field
 from typing import Dict, List, Optional
 
-from .bootmenu import install_menu, seed_slot_boot_files
+from .bootmenu import boot_files_dir, install_menu, seed_slot_boot_files
 
 DEFAULT_SLOT_A = "/dev/disk/by-partlabel/FINNOS_A"
 DEFAULT_SLOT_B = "/dev/disk/by-partlabel/FINNOS_B"
@@ -480,9 +480,24 @@ class SystemdBootBackend(BootBackend):
         if not dev:
             raise BackendError(f"slot {slot!r} block device not found")
         _write_slot_image(dev, image_path)
+        if not seed_slot_boot_files(self.boot_dir, slot, st.booted_slot):
+            raise BackendError(
+                f"cannot stage slot {slot}: no complete vmlinuz/initramfs.img pair "
+                f"on the running slot or at {self.boot_dir}"
+            )
         meta = self._load_meta()
         meta.setdefault("staged_versions", {})[slot] = version
         self._save_meta(meta)
+
+    @staticmethod
+    def _is_finn_boot() -> bool:
+        info = "/sys/firmware/efi/efivars/LoaderInfo-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f"
+        try:
+            with open(info, "rb") as f:
+                # efivarfs prefixes the UTF-16 value with four attribute bytes.
+                return "finn-boot" in f.read()[4:].decode("utf-16-le")
+        except (OSError, UnicodeError):
+            return False
 
     def _run_bootctl(self, *args: str) -> None:
         if not (shutil.which(self.bootctl_bin) or (os.path.isabs(self.bootctl_bin) and os.path.isfile(self.bootctl_bin))):
@@ -506,6 +521,11 @@ class SystemdBootBackend(BootBackend):
         if tries < 1:
             raise BackendError("tries must be >= 1")
 
+        for name in ("vmlinuz", "initramfs.img"):
+            path = os.path.join(boot_files_dir(self.boot_dir, slot), name)
+            if not os.path.isfile(path) or not os.path.getsize(path):
+                raise BackendError(f"cannot arm slot {slot}: missing or empty {path}")
+
         os.makedirs(self.entries_dir, exist_ok=True)
         entries = self._scan_entries()
         target_name = f"finnos-{slot}+{tries}.conf"
@@ -524,7 +544,10 @@ class SystemdBootBackend(BootBackend):
                     f"options root=PARTLABEL={partlabel} rw finn.slot={slot} "
                     f"quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles\n"
                 )
-        self._run_bootctl("set-oneshot", target_name)
+        # systemd-boot strips boot counters from entry IDs. finn-boot
+        # matches LoaderEntryOneShot against the literal filename.
+        entry_id = target_name if self._is_finn_boot() else f"finnos-{slot}.conf"
+        self._run_bootctl("set-oneshot", entry_id)
         meta = self._load_meta()
         if version:
             meta.setdefault("staged_versions", {})[slot] = version

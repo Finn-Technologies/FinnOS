@@ -14,6 +14,8 @@ import sys
 import tempfile
 import threading
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC_OTA = os.path.join(ROOT, "src", "ota")
@@ -25,7 +27,7 @@ if SRC_OTA not in sys.path:
     sys.path.insert(0, SRC_OTA)
 
 from finn_ota import ed25519  # noqa: E402
-from finn_ota.backend import GrubBootBackend, SystemdBootBackend  # noqa: E402
+from finn_ota.backend import BackendError, GrubBootBackend, SystemdBootBackend  # noqa: E402
 from finn_ota.download import sha256_file  # noqa: E402
 from finn_ota.health import run_health_check  # noqa: E402
 from finn_ota.manifest import sign_manifest, verify_manifest  # noqa: E402
@@ -739,8 +741,32 @@ class BootBackendsAndUnitsTest(unittest.TestCase):
             st = sb.get_status()
             self.assertEqual(st.layout, "ab")
             self.assertEqual(st.booted_slot, "a")
+            source = Path(boot_dir, "finnos", "a")
+            target = source.with_name("b")
+            source.mkdir(parents=True)
+            (source / "vmlinuz").write_bytes(b"kernel")
+            with self.assertRaises(BackendError):
+                sb.stage_image("b", img_new, "0.3.0")
+            self.assertFalse(list(Path(entries).iterdir()))
+
+            (source / "initramfs.img").write_bytes(b"initrd")
             sb.stage_image("b", img_new, "0.3.0")
-            sb.mark_bootable_once("b", tries=3, version="0.3.0")
+            for name in ("vmlinuz", "initramfs.img"):
+                self.assertEqual((target / name).read_bytes(), (source / name).read_bytes())
+            with patch.object(sb, "_run_bootctl") as bootctl_call, patch.object(
+                sb, "_is_finn_boot", return_value=False
+            ) as finn_boot:
+                (target / "initramfs.img").unlink()
+                with self.assertRaises(BackendError):
+                    sb.mark_bootable_once("b")
+                bootctl_call.assert_not_called()
+                self.assertFalse(list(Path(entries).iterdir()))
+                sb.stage_image("b", img_new, "0.3.0")
+                sb.mark_bootable_once("b", tries=3, version="0.3.0")
+                bootctl_call.assert_called_once_with("set-oneshot", "finnos-b.conf")
+                finn_boot.return_value = True
+                sb.mark_bootable_once("b")
+                bootctl_call.assert_called_with("set-oneshot", "finnos-b+3.conf")
             self.assertTrue(os.path.isfile(os.path.join(entries, "finnos-b+3.conf")))
 
             # Simulate booted on slot B and commit
