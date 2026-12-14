@@ -140,7 +140,11 @@ Window {
                 borderWidth: 0
                 specularRim: false
                 shadow: true
-                shadowAlpha: focused ? (FinnTheme.dark ? 44 : 26) : (FinnTheme.dark ? 22 : 12)
+                shadowAlpha: focused ? (FinnTheme.dark ? 54 : 30) : (FinnTheme.dark ? 22 : 12)
+                Behavior on shadowAlpha {
+                    enabled: !FinnTheme.reducedMotion
+                    NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+                }
             }
 
             // SSD chrome matching FinnApplicationWindow: subtle 0.75dp hairline border,

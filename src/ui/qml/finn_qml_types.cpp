@@ -617,6 +617,9 @@ SpringParams FinnSpringValue::paramsForPreset(const QString& name) {
     if (p == QLatin1String("bouncy")) return springs::kBouncy;
     if (p == QLatin1String("gentle")) return springs::kGentle;
     if (p == QLatin1String("overscroll")) return springs::kOverscroll;
+    if (p == QLatin1String("popover")) return springs::kPopover;
+    if (p == QLatin1String("window")) return springs::kWindow;
+    if (p == QLatin1String("dock")) return springs::kDock;
     return springs::kSmooth;
 }
 
@@ -628,6 +631,7 @@ void FinnSpringValue::setPreset(const QString& name) {
 }
 
 void FinnSpringValue::setTarget(double target) {
+    if (!std::isfinite(target)) return;
     if (qFuzzyCompare(spring_.target() + 1.0, target + 1.0)) return;
     spring_.retarget(target);
     emit targetChanged();
@@ -657,6 +661,7 @@ void FinnSpringValue::setTarget(double target) {
 }
 
 void FinnSpringValue::snap(double value) {
+    if (!std::isfinite(value)) return;
     const bool was_running = timer_.isActive();
     timer_.stop();
     spring_.set(value, 0.0);
@@ -666,6 +671,7 @@ void FinnSpringValue::snap(double value) {
 }
 
 void FinnSpringValue::impulse(double velocityDelta, double newTarget) {
+    if (!std::isfinite(velocityDelta) || !std::isfinite(newTarget)) return;
     spring_.retarget(newTarget);
     spring_.add_velocity(velocityDelta);
     emit targetChanged();
@@ -852,17 +858,24 @@ void FinnSquircle::paint(QPainter* p) {
     const qreal eff_bl = std::min(bl_radius_ >= 0.0 ? bl_radius_ : radius_, max_r);
 
     if (shadow_) {
-        for (int i = 4; i >= 1; --i) {
-            QColor sc(0, 0, 0, std::max(1, (shadow_alpha_ * (5 - i)) / 10));
-            p->setPen(QPen(sc, i * 1.6));
+        // Two-tier elevation shadow: soft downward key penumbra plus a crisp
+        // contact rim so elevated windows and panels read naturally without mud.
+        for (int i = 5; i >= 1; --i) {
+            const int alpha = std::max(1, (shadow_alpha_ * (6 - i)) / 18);
+            p->setPen(QPen(QColor(0, 0, 0, alpha), i * 1.45));
             p->setBrush(Qt::NoBrush);
             p->drawPath(make_per_corner_path(
-                body.adjusted(-i * 0.3, i * 0.5, i * 0.3, i * 1.1),
-                eff_tl > 0.0 ? eff_tl + i * 0.5 : 0.0,
-                eff_tr > 0.0 ? eff_tr + i * 0.5 : 0.0,
-                eff_br > 0.0 ? eff_br + i * 0.5 : 0.0,
-                eff_bl > 0.0 ? eff_bl + i * 0.5 : 0.0));
+                body.adjusted(-i * 0.25, i * 0.65, i * 0.25, i * 1.25),
+                eff_tl > 0.0 ? eff_tl + i * 0.45 : 0.0,
+                eff_tr > 0.0 ? eff_tr + i * 0.45 : 0.0,
+                eff_br > 0.0 ? eff_br + i * 0.45 : 0.0,
+                eff_bl > 0.0 ? eff_bl + i * 0.45 : 0.0));
         }
+        p->setPen(QPen(QColor(0, 0, 0, std::max(2, shadow_alpha_ / 3)), 0.75));
+        p->setBrush(Qt::NoBrush);
+        p->drawPath(make_per_corner_path(
+            body.adjusted(0.0, 0.5, 0.0, 0.75),
+            eff_tl, eff_tr, eff_br, eff_bl));
     }
 
     const QPainterPath path = make_per_corner_path(body, eff_tl, eff_tr, eff_br, eff_bl);
@@ -987,6 +1000,29 @@ void FinnSquircle::paint(QPainter* p) {
     }
 
     p->restore();
+
+    if (specular_rim_ && body.width() >= 4.0 && body.height() >= 4.0) {
+        const bool is_dark = color_.lightness() < 128;
+        const qreal rim_inset = border_width_ > 0.0 ? (border_width_ + 0.5) : 0.75;
+        QLinearGradient rim_grad(body.left(), body.top(), body.left(), body.bottom());
+        if (is_dark) {
+            rim_grad.setColorAt(0.0, QColor(255, 255, 255, 46));
+            rim_grad.setColorAt(0.28, QColor(255, 255, 255, 16));
+            rim_grad.setColorAt(1.0, QColor(255, 255, 255, 6));
+        } else {
+            rim_grad.setColorAt(0.0, QColor(255, 255, 255, 155));
+            rim_grad.setColorAt(0.32, QColor(255, 255, 255, 52));
+            rim_grad.setColorAt(1.0, QColor(255, 255, 255, 0));
+        }
+        p->setPen(QPen(QBrush(rim_grad), 0.9));
+        p->setBrush(Qt::NoBrush);
+        p->drawPath(make_per_corner_path(
+            body.adjusted(rim_inset, rim_inset, -rim_inset, -rim_inset),
+            eff_tl > 0.0 ? std::max<qreal>(0.0, eff_tl - rim_inset) : 0.0,
+            eff_tr > 0.0 ? std::max<qreal>(0.0, eff_tr - rim_inset) : 0.0,
+            eff_br > 0.0 ? std::max<qreal>(0.0, eff_br - rim_inset) : 0.0,
+            eff_bl > 0.0 ? std::max<qreal>(0.0, eff_bl - rim_inset) : 0.0));
+    }
 
     if (border_width_ > 0.0 && border_color_.alpha() > 0) {
         const qreal inset = border_width_ * 0.5;

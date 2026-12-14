@@ -210,6 +210,7 @@ install -Dm644 "$HERE/finn-update-check.service" /etc/systemd/system/finn-update
 install -Dm644 "$HERE/finn-update-check.timer" /etc/systemd/system/finn-update-check.timer
 install -Dm644 "$HERE/finn-boot-health.service" /etc/systemd/system/finn-boot-health.service
 install -Dm644 "$HERE/finn-growfs.service" /etc/systemd/system/finn-growfs.service
+install -Dm644 "$HERE/finn-macbook-quirks.service" /etc/systemd/system/finn-macbook-quirks.service
 install -Dm644 "$HERE/finn-login-auth.service" /etc/systemd/system/finn-login-auth.service
 install -Dm644 "$HERE/finn-greeter.service" /etc/systemd/system/finn-greeter.service
 install -Dm644 "$HERE/airootfs/etc/pam.d/finn-login-auth" /etc/pam.d/finn-login-auth
@@ -298,6 +299,9 @@ if [ -z "$missing" ]; then
     fi
     if [ -x /usr/local/libexec/finn-growfs ]; then
         systemctl enable finn-growfs.service 2>/dev/null || true
+    fi
+    if [ -x /usr/local/bin/finn-macbook-setup ]; then
+        systemctl enable finn-macbook-quirks.service 2>/dev/null || true
     fi
     systemctl set-default graphical.target
     echo "session enabled: finn-comp on tty1, finn-session and finn-shell behind it"

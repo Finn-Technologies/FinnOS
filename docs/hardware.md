@@ -17,6 +17,7 @@ FinnOS targets 64-bit **`x86_64`** and **`aarch64`** systems. 32-bit architectur
 | **Physical eMMC / SD / USB flash boot** | `x86_64`, `aarch64` | **Not verified** | Storage planner supports it, but hardware boot is untested |
 | **Real-disk A/B power-loss rollback** | `x86_64`, `aarch64` | **Not verified** | Verified on loopback ext4 (`ota/verify-ab-linux.sh`), not physical power-cut |
 | **Physical Apple iMac Broadcom Wi-Fi** | `x86_64` | **Not verified** | Helper and Settings UI are unit-tested; live association on physical iMac hardware is unverified |
+| **Pre-Apple Silicon Intel MacBooks & Touch Bar (2008–2020)** | `x86_64` | **Not verified** | Hardware profile (`macbook_profile.hpp`), `finn-macbook-setup`, Touch Bar (`tiny-dfr`) config, libinput quirks, and ACPI sleep service are unit-tested; physical bare-metal MacBook validation is unverified. See [macbook-support.md](macbook-support.md) |
 
 ---
 

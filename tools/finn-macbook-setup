@@ -1,0 +1,502 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# finn-macbook-setup — Intel MacBook (2008-2020) hardware profile, Touch Bar,
+# keyboard/trackpad, thermal fan, backlight, and ACPI sleep setup helper.
+#
+#   finn-macbook-setup detect [--json] [--model MODEL]
+#   finn-macbook-setup status [--model MODEL]
+#   sudo finn-macbook-setup apply [--dry-run] [--model MODEL] [--root DIR]
+#   sudo finn-macbook-setup apply-runtime [--dry-run] [--model MODEL]
+#   sudo finn-macbook-setup revert [--root DIR]
+#
+# Supports all pre-Apple Silicon Intel MacBooks, including 2016-2019 MacBook
+# Pro models with and without Touch Bar (T1 iBridge & T2 BCE) and 2017
+# MacBook Pro (MacBookPro14,1 / 14,2 / 14,3). Never fakes missing kernel
+# drivers or proprietary firmware; reports clearly when out-of-tree DKMS
+# modules or user-supplied firmware are needed.
+set -euo pipefail
+export PATH="/usr/sbin:/usr/bin:/sbin:/bin"
+
+die() { printf 'finn-macbook-setup: error: %s\n' "$*" >&2; exit 1; }
+note() { printf '==> %s\n' "$*"; }
+
+usage() {
+    cat <<'EOF'
+Usage: finn-macbook-setup detect [--json] [--model MODEL]
+       finn-macbook-setup status [--model MODEL]
+       finn-macbook-setup apply [--dry-run] [--model MODEL] [--root DIR]
+       finn-macbook-setup apply-runtime [--dry-run] [--model MODEL]
+       finn-macbook-setup revert [--root DIR]
+
+Configure Intel MacBook (2008-2020) hardware support on FinnOS, including
+2016-2019 MacBook Pro Touch Bar (T1/T2) and non-Touch Bar (SPI) models.
+
+  detect          Identify the Intel MacBook model and required driver stack.
+  status          Show live status of kernel drivers, Touch Bar, audio, and fans.
+  apply           Write modprobe, modules-load, udev, tiny-dfr, and mbpfan configs.
+  apply-runtime   Apply boot-time ACPI wakeup quirks (called by systemd on Apple HW).
+  revert          Remove FinnOS MacBook override configs.
+EOF
+}
+
+read_dmi_model() {
+    if [ -r /sys/class/dmi/id/product_name ]; then
+        tr -d '\r\n' < /sys/class/dmi/id/product_name
+    else
+        printf ''
+    fi
+}
+
+read_dmi_vendor() {
+    if [ -r /sys/class/dmi/id/sys_vendor ]; then
+        tr -d '\r\n' < /sys/class/dmi/id/sys_vendor
+    else
+        printf ''
+    fi
+}
+
+# Classify Intel MacBook model into shell variables matching src/system/macbook_profile.hpp.
+classify_model() {
+    local model="$1"
+    SUPPORTED=0
+    FAMILY="none"
+    GENERATION="unsupported"
+    HAS_TOUCHBAR=0
+    TOUCHBAR_KIND="none"
+    RETINA=0
+    REC_SCALE="1.0"
+    INPUT_DRIVER=""
+    AUDIO_DRIVER=""
+    WIFI_TIER=""
+    INITRAMFS_MODS=""
+    KERNEL_PARAMS=""
+    ACPI_WAKEUP_FIX=0
+    NEEDS_MBPFAN=0
+    NEEDS_TINY_DFR=0
+
+    local maj="" min=""
+    case "$model" in
+        MacBookPro[0-9]*,[0-9]*)
+            FAMILY="MacBookPro"
+            maj="${model#MacBookPro}"
+            min="${maj#*,}"
+            maj="${maj%%,*}"
+            ;;
+        MacBookAir[0-9]*,[0-9]*)
+            FAMILY="MacBookAir"
+            maj="${model#MacBookAir}"
+            min="${maj#*,}"
+            maj="${maj%%,*}"
+            ;;
+        MacBook[0-9]*,[0-9]*)
+            FAMILY="MacBook"
+            maj="${model#MacBook}"
+            min="${maj#*,}"
+            maj="${maj%%,*}"
+            ;;
+        *)
+            return 0
+            ;;
+    esac
+
+    case "$maj" in ''|*[!0-9]*) return 0 ;; esac
+    case "$min" in ''|*[!0-9]*) return 0 ;; esac
+
+    # Exclude Apple Silicon Macs
+    if [ "$FAMILY" = "MacBookPro" ] && [ "$maj" -ge 17 ]; then return 0; fi
+    if [ "$FAMILY" = "MacBookAir" ] && [ "$maj" -ge 10 ]; then return 0; fi
+    if [ "$FAMILY" = "MacBook" ] && [ "$maj" -ge 11 ]; then return 0; fi
+
+    SUPPORTED=1
+    NEEDS_MBPFAN=1
+
+    if [ "$FAMILY" = "MacBookPro" ]; then
+        if [ "$maj" -eq 15 ] || [ "$maj" -eq 16 ]; then
+            GENERATION="t2-2018-2020"
+            HAS_TOUCHBAR=1
+            TOUCHBAR_KIND="t2-bce"
+            RETINA=1
+            REC_SCALE="2.0"
+            INPUT_DRIVER="apple-bce"
+            AUDIO_DRIVER="apple-t2-audio"
+            WIFI_TIER="brcmfmac-t2"
+            INITRAMFS_MODS="apple-bce hid-appletb-bl hid-appletb-kbd"
+            KERNEL_PARAMS="intel_iommu=on iommu=pt pcie_ports=compat"
+            ACPI_WAKEUP_FIX=1
+            NEEDS_TINY_DFR=1
+        elif [ "$maj" -eq 13 ] || [ "$maj" -eq 14 ]; then
+            RETINA=1
+            REC_SCALE="2.0"
+            AUDIO_DRIVER="snd_hda_cs8409"
+            WIFI_TIER="brcmfmac"
+            ACPI_WAKEUP_FIX=1
+            if [ "$min" -eq 1 ]; then
+                GENERATION="non-touchbar-2016-2017"
+                HAS_TOUCHBAR=0
+                TOUCHBAR_KIND="none"
+                INPUT_DRIVER="applespi"
+                INITRAMFS_MODS="applespi spi_pxa2xx_platform intel_lpss_pci"
+                NEEDS_TINY_DFR=0
+            else
+                GENERATION="touchbar-t1-2016-2017"
+                HAS_TOUCHBAR=1
+                TOUCHBAR_KIND="t1-ibridge"
+                INPUT_DRIVER="bcm5974"
+                INITRAMFS_MODS="hid_apple bcm5974 apple-ibridge apple-ib-tb"
+                NEEDS_TINY_DFR=1
+            fi
+        elif [ "$maj" -ge 10 ] && [ "$maj" -le 12 ]; then
+            GENERATION="retina-2012-2015"
+            RETINA=1
+            REC_SCALE="2.0"
+            INPUT_DRIVER="bcm5974"
+            AUDIO_DRIVER="snd_hda_intel"
+            if [ "$maj" -eq 12 ]; then WIFI_TIER="brcmfmac"; else WIFI_TIER="broadcom-wl"; fi
+            INITRAMFS_MODS="hid_apple bcm5974"
+            ACPI_WAKEUP_FIX=1
+        else
+            GENERATION="legacy-unibody"
+            RETINA=0
+            REC_SCALE="1.0"
+            INPUT_DRIVER="bcm5974"
+            AUDIO_DRIVER="snd_hda_intel"
+            if [ "$maj" -ge 8 ]; then
+                WIFI_TIER="broadcom-wl"
+                ACPI_WAKEUP_FIX=1
+            else
+                WIFI_TIER="b43"
+                ACPI_WAKEUP_FIX=0
+            fi
+            INITRAMFS_MODS="hid_apple bcm5974"
+        fi
+    elif [ "$FAMILY" = "MacBookAir" ]; then
+        if [ "$maj" -eq 8 ] || [ "$maj" -eq 9 ]; then
+            GENERATION="t2-2018-2020"
+            RETINA=1
+            REC_SCALE="2.0"
+            INPUT_DRIVER="apple-bce"
+            AUDIO_DRIVER="apple-t2-audio"
+            WIFI_TIER="brcmfmac-t2"
+            INITRAMFS_MODS="apple-bce"
+            KERNEL_PARAMS="intel_iommu=on iommu=pt pcie_ports=compat"
+            ACPI_WAKEUP_FIX=1
+        elif [ "$maj" -ge 6 ] && [ "$maj" -le 7 ]; then
+            GENERATION="retina-2012-2015"
+            RETINA=0
+            REC_SCALE="1.0"
+            INPUT_DRIVER="bcm5974"
+            AUDIO_DRIVER="snd_hda_intel"
+            WIFI_TIER="broadcom-wl"
+            INITRAMFS_MODS="hid_apple bcm5974"
+            ACPI_WAKEUP_FIX=1
+        else
+            GENERATION="legacy-unibody"
+            RETINA=0
+            REC_SCALE="1.0"
+            INPUT_DRIVER="bcm5974"
+            AUDIO_DRIVER="snd_hda_intel"
+            if [ "$maj" -ge 4 ]; then WIFI_TIER="broadcom-wl"; else WIFI_TIER="b43"; fi
+            INITRAMFS_MODS="hid_apple bcm5974"
+        fi
+    elif [ "$FAMILY" = "MacBook" ]; then
+        if [ "$maj" -ge 8 ] && [ "$maj" -le 10 ]; then
+            GENERATION="macbook12-spi"
+            RETINA=1
+            REC_SCALE="2.0"
+            INPUT_DRIVER="applespi"
+            AUDIO_DRIVER="snd_hda_intel"
+            WIFI_TIER="brcmfmac"
+            INITRAMFS_MODS="applespi spi_pxa2xx_platform intel_lpss_pci"
+            ACPI_WAKEUP_FIX=1
+        else
+            GENERATION="legacy-unibody"
+            RETINA=0
+            REC_SCALE="1.0"
+            INPUT_DRIVER="bcm5974"
+            AUDIO_DRIVER="snd_hda_intel"
+            WIFI_TIER="b43"
+            INITRAMFS_MODS="hid_apple bcm5974"
+        fi
+    fi
+}
+
+cmd_detect() {
+    local json=0 model=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --json) json=1 ;;
+            --model) shift; [ $# -gt 0 ] || die "--model requires an argument"; model="$1" ;;
+            -h|--help) usage; exit 0 ;;
+            *) die "unknown option for detect: $1" ;;
+        esac
+        shift
+    done
+    [ -n "$model" ] || model="$(read_dmi_model)"
+    classify_model "$model"
+
+    if [ "$json" = 1 ]; then
+        local sup_b="false" tb_b="false" ret_b="false" wake_b="false" fan_b="false" dfr_b="false"
+        [ "$SUPPORTED" = 1 ] && sup_b="true"
+        [ "$HAS_TOUCHBAR" = 1 ] && tb_b="true"
+        [ "$RETINA" = 1 ] && ret_b="true"
+        [ "$ACPI_WAKEUP_FIX" = 1 ] && wake_b="true"
+        [ "$NEEDS_MBPFAN" = 1 ] && fan_b="true"
+        [ "$NEEDS_TINY_DFR" = 1 ] && dfr_b="true"
+        printf '{\n'
+        printf '  "model": "%s",\n' "$model"
+        printf '  "supported_intel_macbook": %s,\n' "$sup_b"
+        printf '  "family": "%s",\n' "$FAMILY"
+        printf '  "generation": "%s",\n' "$GENERATION"
+        printf '  "has_touch_bar": %s,\n' "$tb_b"
+        printf '  "touch_bar_kind": "%s",\n' "$TOUCHBAR_KIND"
+        printf '  "retina_display": %s,\n' "$ret_b"
+        printf '  "recommended_scale": %s,\n' "$REC_SCALE"
+        printf '  "input_driver": "%s",\n' "$INPUT_DRIVER"
+        printf '  "audio_driver": "%s",\n' "$AUDIO_DRIVER"
+        printf '  "wifi_tier": "%s",\n' "$WIFI_TIER"
+        printf '  "initramfs_modules": "%s",\n' "$INITRAMFS_MODS"
+        printf '  "kernel_params": "%s",\n' "$KERNEL_PARAMS"
+        printf '  "needs_acpi_wakeup_fix": %s,\n' "$wake_b"
+        printf '  "needs_mbpfan": %s,\n' "$fan_b"
+        printf '  "needs_tiny_dfr": %s\n' "$dfr_b"
+        printf '}\n'
+        return 0
+    fi
+
+    if [ "$SUPPORTED" != 1 ]; then
+        printf 'Model: %s (not a pre-Apple Silicon Intel MacBook)\n' "${model:-unknown}"
+        return 0
+    fi
+    printf 'Model:             %s\n' "$model"
+    printf 'Generation:        %s\n' "$GENERATION"
+    printf 'Touch Bar:         %s (%s)\n' "$([ "$HAS_TOUCHBAR" = 1 ] && echo yes || echo no)" "$TOUCHBAR_KIND"
+    printf 'Retina Display:    %s (recommended scale %sx)\n' "$([ "$RETINA" = 1 ] && echo yes || echo no)" "$REC_SCALE"
+    printf 'Input Driver:      %s\n' "$INPUT_DRIVER"
+    printf 'Audio Stack:       %s\n' "$AUDIO_DRIVER"
+    printf 'Wi-Fi Tier:        %s\n' "$WIFI_TIER"
+    printf 'Initramfs Modules: %s\n' "$INITRAMFS_MODS"
+    [ -n "$KERNEL_PARAMS" ] && printf 'Kernel Params:     %s\n' "$KERNEL_PARAMS"
+    printf 'ACPI Wakeup Fix:   %s\n' "$([ "$ACPI_WAKEUP_FIX" = 1 ] && echo yes || echo no)"
+    printf 'Fan Control:       %s\n' "$([ "$NEEDS_MBPFAN" = 1 ] && echo mbpfan || echo none)"
+    printf 'Touch Bar Daemon:  %s\n' "$([ "$NEEDS_TINY_DFR" = 1 ] && echo tiny-dfr || echo none)"
+}
+
+cmd_apply() {
+    local dry_run=0 model="" root="/"
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --dry-run) dry_run=1 ;;
+            --model) shift; [ $# -gt 0 ] || die "--model requires an argument"; model="$1" ;;
+            --root) shift; [ $# -gt 0 ] || die "--root requires an argument"; root="$1" ;;
+            -h|--help) usage; exit 0 ;;
+            *) die "unknown option for apply: $1" ;;
+        esac
+        shift
+    done
+    [ -n "$model" ] || model="$(read_dmi_model)"
+    classify_model "$model"
+    [ "$SUPPORTED" = 1 ] || die "model '${model:-unknown}' is not a supported Intel MacBook"
+
+    if [ "$root" = "/" ] && [ "$dry_run" != 1 ] && [ "$(id -u)" != 0 ]; then
+        die "run as root: sudo finn-macbook-setup apply"
+    fi
+
+    root="${root%/}"
+    local modprobe_f="${root}/etc/modprobe.d/finn-macbook.conf"
+    local modload_f="${root}/etc/modules-load.d/finn-macbook.conf"
+    local udev_f="${root}/etc/udev/rules.d/90-finn-macbook.rules"
+    local dfr_f="${root}/etc/tiny-dfr/config.toml"
+    local fan_f="${root}/etc/mbpfan.conf"
+
+    if [ "$dry_run" = 1 ]; then
+        note "[dry-run] Detected $model ($GENERATION)"
+        note "[dry-run] Would write $modprobe_f"
+        note "[dry-run] Would write $modload_f (applesmc $INITRAMFS_MODS)"
+        note "[dry-run] Would write $udev_f"
+        [ "$NEEDS_TINY_DFR" = 1 ] && note "[dry-run] Would write $dfr_f"
+        [ "$NEEDS_MBPFAN" = 1 ] && note "[dry-run] Would write $fan_f"
+        return 0
+    fi
+
+    install -d -m755 "${root}/etc/modprobe.d" "${root}/etc/modules-load.d" "${root}/etc/udev/rules.d"
+
+    cat > "$modprobe_f" <<EOF
+# Generated by finn-macbook-setup for ${model} (${GENERATION})
+# Use media keys by default (Fn+F1..F12 for function keys) and standard ANSI layout.
+options hid_apple fnmode=2 iso_layout=0
+EOF
+
+    {
+        printf '# Generated by finn-macbook-setup for %s (%s)\n' "$model" "$GENERATION"
+        printf 'applesmc\n'
+        for mod in $INITRAMFS_MODS; do
+            printf '%s\n' "$mod"
+        done
+    } > "$modload_f"
+
+    cat > "$udev_f" <<'EOF'
+# Generated by finn-macbook-setup: allow video group to control MacBook keyboard
+# backlight, Touch Bar backlight, and gmux display backlight.
+ACTION=="add", SUBSYSTEM=="leds", KERNEL=="*kbd_backlight", RUN+="/bin/chgrp video /sys/class/leds/%k/brightness", RUN+="/bin/chmod g+w /sys/class/leds/%k/brightness"
+ACTION=="add", SUBSYSTEM=="backlight", KERNEL=="*appletb*|gmux_backlight", RUN+="/bin/chgrp video /sys/class/backlight/%k/brightness", RUN+="/bin/chmod g+w /sys/class/backlight/%k/brightness"
+EOF
+
+    if [ "$NEEDS_TINY_DFR" = 1 ]; then
+        install -d -m755 "${root}/etc/tiny-dfr"
+        cat > "$dfr_f" <<EOF
+# Generated by finn-macbook-setup for ${model} (${TOUCHBAR_KIND})
+# FinnOS Touch Bar layout: Escape, Display Brightness, Media, Volume, and Fn layer.
+MediaLayerDefault = true
+ShowButtonOutlines = false
+EnablePixelShift = true
+AdaptiveBrightness = true
+FontTemplate = "Fixel Display:style=Medium"
+PrimaryLayerKeys = [
+  { Icon = "esc", Action = "Esc" },
+  { Icon = "brightness_low", Action = "BrightnessDown" },
+  { Icon = "brightness_high", Action = "BrightnessUp" },
+  { Icon = "rewind", Action = "PreviousSong" },
+  { Icon = "play_pause", Action = "PlayPause" },
+  { Icon = "fast_forward", Action = "NextSong" },
+  { Icon = "volume_off", Action = "Mute" },
+  { Icon = "volume_down", Action = "VolumeDown" },
+  { Icon = "volume_up", Action = "VolumeUp" }
+]
+EOF
+    fi
+
+    if [ "$NEEDS_MBPFAN" = 1 ]; then
+        cat > "$fan_f" <<EOF
+# Generated by finn-macbook-setup for ${model} (${GENERATION})
+[general]
+low_temp = 58
+high_temp = 78
+max_temp = 88
+polling_interval = 1
+EOF
+    fi
+
+    note "Applied Intel MacBook configuration for ${model} (${GENERATION}) under ${root:-/}."
+    if [ "$AUDIO_DRIVER" = "snd_hda_cs8409" ]; then
+        note "Audio note: ${model} uses Cirrus Logic CS8409. Install snd-hda-macbookpro DKMS if speakers are silent."
+    elif [ "$AUDIO_DRIVER" = "apple-t2-audio" ]; then
+        note "Audio note: ${model} uses Apple T2 audio. Install apple-t2-audio-config and linux-t2 for full speaker/mic support."
+    fi
+    if [ "$WIFI_TIER" = "broadcom-wl" ]; then
+        note "Wi-Fi note: run 'sudo finn-apple-wifi install-wl --accept-license' if BCM4360 Wi-Fi is inactive."
+    elif [ "$WIFI_TIER" = "b43" ]; then
+        note "Wi-Fi note: run 'sudo finn-apple-wifi install-b43 --accept-license' if legacy b43 Wi-Fi needs firmware."
+    fi
+}
+
+cmd_apply_runtime() {
+    local dry_run=0 model=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --dry-run) dry_run=1 ;;
+            --model) shift; [ $# -gt 0 ] || die "--model requires an argument"; model="$1" ;;
+            -h|--help) usage; exit 0 ;;
+            *) die "unknown option for apply-runtime: $1" ;;
+        esac
+        shift
+    done
+
+    if [ -z "$model" ]; then
+        local vendor
+        vendor="$(read_dmi_vendor)"
+        case "$vendor" in
+            "Apple Inc."|"Apple Computer, Inc.") ;;
+            *) return 0 ;;
+        esac
+        model="$(read_dmi_model)"
+    fi
+
+    classify_model "$model"
+    [ "$SUPPORTED" = 1 ] || return 0
+    [ "$ACPI_WAKEUP_FIX" = 1 ] || return 0
+
+    if [ ! -r /proc/acpi/wakeup ]; then
+        return 0
+    fi
+
+    # Disable spurious USB/Wi-Fi GPE wakeups (XHC1, ARPT) that immediately wake
+    # 2012-2020 Intel MacBooks after closing the lid.
+    local dev
+    for dev in XHC1 ARPT; do
+        if grep -Eq "^${dev}[[:space:]].*\*enabled" /proc/acpi/wakeup 2>/dev/null; then
+            if [ "$dry_run" = 1 ]; then
+                note "[dry-run] Would disable ACPI wakeup trigger ${dev}"
+            elif [ -w /proc/acpi/wakeup ]; then
+                printf '%s\n' "$dev" > /proc/acpi/wakeup 2>/dev/null || true
+            fi
+        fi
+    done
+}
+
+cmd_status() {
+    local model=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --model) shift; [ $# -gt 0 ] || die "--model requires an argument"; model="$1" ;;
+            -h|--help) usage; exit 0 ;;
+            *) die "unknown option for status: $1" ;;
+        esac
+        shift
+    done
+    [ -n "$model" ] || model="$(read_dmi_model)"
+    classify_model "$model"
+    printf 'Model: %s (%s)\n' "${model:-unknown}" "$GENERATION"
+    if [ "$SUPPORTED" != 1 ]; then
+        printf 'Status: not an Intel MacBook\n'
+        return 0
+    fi
+    local mod_state="absent"
+    if [ -r /proc/modules ] && grep -Eq "^${INPUT_DRIVER//-/_}[[:space:]]" /proc/modules; then
+        mod_state="loaded"
+    fi
+    printf 'Input module (%s): %s\n' "$INPUT_DRIVER" "$mod_state"
+    if [ "$HAS_TOUCHBAR" = 1 ]; then
+        local dfr_state="not installed"
+        command -v tiny-dfr >/dev/null 2>&1 && dfr_state="installed"
+        printf 'Touch Bar (%s): tiny-dfr %s\n' "$TOUCHBAR_KIND" "$dfr_state"
+    fi
+    local fan_state="not installed"
+    command -v mbpfan >/dev/null 2>&1 && fan_state="installed"
+    printf 'Thermal fan control: mbpfan %s\n' "$fan_state"
+}
+
+cmd_revert() {
+    local root="/"
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --root) shift; [ $# -gt 0 ] || die "--root requires an argument"; root="$1" ;;
+            -h|--help) usage; exit 0 ;;
+            *) die "unknown option for revert: $1" ;;
+        esac
+        shift
+    done
+    if [ "$root" = "/" ] && [ "$(id -u)" != 0 ]; then
+        die "run as root: sudo finn-macbook-setup revert"
+    fi
+    root="${root%/}"
+    rm -f \
+        "${root}/etc/modprobe.d/finn-macbook.conf" \
+        "${root}/etc/modules-load.d/finn-macbook.conf" \
+        "${root}/etc/udev/rules.d/90-finn-macbook.rules" \
+        "${root}/etc/tiny-dfr/config.toml" \
+        "${root}/etc/mbpfan.conf"
+    note "Removed FinnOS MacBook override configs under ${root:-/}."
+}
+
+[ $# -gt 0 ] || { usage; exit 2; }
+subcmd="$1"
+shift
+case "$subcmd" in
+    -h|--help) usage; exit 0 ;;
+    detect) cmd_detect "$@" ;;
+    status) cmd_status "$@" ;;
+    apply) cmd_apply "$@" ;;
+    apply-runtime) cmd_apply_runtime "$@" ;;
+    revert) cmd_revert "$@" ;;
+    *) usage; exit 2 ;;
+esac

@@ -1,0 +1,13 @@
+[Unit]
+Description=FinnOS Intel MacBook Runtime Hardware Quirks
+Documentation=man:finn-macbook-setup(1)
+ConditionPathExists=/sys/class/dmi/id/sys_vendor
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/finn-macbook-setup apply-runtime
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

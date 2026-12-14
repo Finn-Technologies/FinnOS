@@ -43,7 +43,7 @@ Row {
 
     Behavior on dockProgress {
         enabled: !FinnTheme.reducedMotion
-        NumberAnimation { duration: 280; easing.type: Easing.InOutCubic }
+        NumberAnimation { duration: 300; easing.type: Easing.OutQuint }
     }
 
     onDockProgressChanged: ShellCorona.setDockProgress(dockProgress)
@@ -86,7 +86,7 @@ Row {
 
         Behavior on width {
             enabled: !FinnTheme.reducedMotion
-            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+            NumberAnimation { duration: 220; easing.type: Easing.OutQuint }
         }
 
         FinnGlassPanel {

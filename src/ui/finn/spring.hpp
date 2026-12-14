@@ -76,6 +76,12 @@ inline constexpr SpringParams kBouncy{360.0, 24.0, 1.0};
 inline constexpr SpringParams kGentle{196.0, 28.0, 1.0};
 // omega0 ~ 16.73 rad/s, zeta ~ 0.956 (taut overscroll snap-back)
 inline constexpr SpringParams kOverscroll{280.0, 32.0, 1.0};
+// omega0 ~ 24.17 rad/s, zeta ~ 0.92 (crisp, lightly damped popover glide)
+inline constexpr SpringParams kPopover{584.0, 44.5, 1.0};
+// omega0 ~ 18.49 rad/s, zeta ~ 0.96 (poised, weighted window choreography)
+inline constexpr SpringParams kWindow{342.0, 35.5, 1.0};
+// omega0 ~ 22.45 rad/s, zeta ~ 0.88 (fluid dock pill & magnification motion)
+inline constexpr SpringParams kDock{504.0, 39.5, 1.0};
 
 }  // namespace springs
 
@@ -88,7 +94,11 @@ struct SpringSolver {
     static SpringState solve_analytic(double displacement0, double velocity0,
                                       double target, const SpringParams& params,
                                       double dt) {
-        if (dt <= 0.0) {
+        if (!std::isfinite(target)) return SpringState{0.0, 0.0};
+        if (!std::isfinite(displacement0) || !std::isfinite(velocity0)) {
+            return SpringState{target, 0.0};
+        }
+        if (!std::isfinite(dt) || dt <= 0.0) {
             return SpringState{target + displacement0, velocity0};
         }
 
@@ -146,12 +156,14 @@ public:
         : value_(initial), target_(initial), params_(params) {}
 
     void set(double value, double velocity = 0.0) {
+        if (!std::isfinite(value)) return;
         value_ = value;
         target_ = value;
-        velocity_ = velocity;
+        velocity_ = std::isfinite(velocity) ? velocity : 0.0;
     }
 
     void retarget(double new_target) {
+        if (!std::isfinite(new_target)) return;
         if (is_reduced_motion()) {
             set(new_target, 0.0);
             return;
@@ -170,11 +182,11 @@ public:
     const SpringParams& params() const { return params_; }
 
     void set_velocity(double v) {
-        velocity_ = is_reduced_motion() ? 0.0 : v;
+        velocity_ = (is_reduced_motion() || !std::isfinite(v)) ? 0.0 : v;
     }
 
     void add_velocity(double dv) {
-        if (!is_reduced_motion()) velocity_ += dv;
+        if (!is_reduced_motion() && std::isfinite(dv)) velocity_ += dv;
     }
 
     void set_thresholds(double value_eps, double velocity_eps) {

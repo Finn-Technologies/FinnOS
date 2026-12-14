@@ -47,16 +47,16 @@ Item {
     Rectangle {
         readonly property real inset: 2.0
         readonly property real thumbSize: root.height - inset * 2.0
-        width: thumbSize
+        readonly property real stretch: ma.containsPress ? 2.5 : 0.0
+        width: thumbSize + stretch
         height: thumbSize
         radius: thumbSize / 2.0
         y: inset
-        x: inset + knobSpring.value * (root.width - thumbSize - inset * 2.0)
+        x: inset + knobSpring.value * (root.width - width - inset * 2.0)
         color: FinnTheme.knob
         border.color: FinnTheme.hairSoft
         border.width: 0.5
-        scale: ma.containsPress ? 0.92 : 1.0
-        Behavior on scale {
+        Behavior on width {
             enabled: !FinnTheme.reducedMotion
             NumberAnimation { duration: FinnTheme.motionPressIn; easing.type: Easing.OutCubic }
         }

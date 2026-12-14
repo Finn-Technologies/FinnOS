@@ -1,0 +1,17 @@
+# FinnOS libinput hardware quirks for Intel MacBook Force Touch and SPI
+# trackpads (2015-2020 MacBook, MacBook Air, and MacBook Pro).
+# Improves palm rejection and touch pressure calibration without affecting
+# non-Apple touchpads.
+
+[Apple SPI Trackpad]
+MatchBus=spi
+MatchName=*Apple SPI Trackpad*
+AttrPalmPressureThreshold=140
+AttrThumbPressureThreshold=110
+
+[Apple Force Touch Trackpad (USB/T1/T2)]
+MatchBus=usb
+MatchVendor=0x05AC
+MatchUdevType=touchpad
+AttrPalmPressureThreshold=145
+AttrThumbPressureThreshold=115

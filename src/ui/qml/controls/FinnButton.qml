@@ -80,7 +80,7 @@ Item {
             return FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.10) : FinnTheme.hair
         }
         borderWidth: root.variant === "monochrome" || root.variant === "primary" || root.variant === "danger" || root.variant === "ghost" ? 0 : 0.5
-        specularRim: false
+        specularRim: root.enabled && (root.variant === "primary" || root.variant === "secondary")
         radius: root.radius
     }
 

@@ -20,15 +20,15 @@ Column {
     enabled: shown
     visible: openSpring.value > 0.01
     opacity: Math.max(0.0, Math.min(1.0, openSpring.value))
-    transform: Translate { y: (1.0 - openSpring.value) * -6 }
-    scale: 0.988 + 0.012 * openSpring.value
+    transform: Translate { y: (1.0 - openSpring.value) * -8 }
+    scale: 0.978 + 0.022 * openSpring.value
 
     Accessible.role: Accessible.Pane
     Accessible.name: qsTranslate("FinnOS", "Search")
 
     FinnSpring {
         id: openSpring
-        preset: "snappy"
+        preset: "popover"
     }
     Timer {
         id: copiedResetTimer

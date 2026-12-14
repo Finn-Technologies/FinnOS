@@ -314,10 +314,35 @@ void test_frame_time_recorder_and_benchmark() {
                 ns_per_step, kSteps);
 }
 
+void test_sequoia_presets_and_nonfinite_stability() {
+    for (const SpringParams& p : {springs::kPopover, springs::kWindow, springs::kDock}) {
+        SpringAnimator anim(p, 0.0);
+        anim.set_reduced_motion_override(false);
+        anim.retarget(1.0);
+        for (int i = 0; i < 240; ++i) {
+            anim.step(1.0 / 120.0);
+        }
+        assert(anim.settled());
+        assert(std::fabs(anim.value() - 1.0) < 1e-2);
+    }
+
+    // NaN / Inf inputs must never corrupt animator state.
+    SpringAnimator guard(springs::kWindow, 10.0);
+    guard.set_reduced_motion_override(false);
+    guard.retarget(std::numeric_limits<double>::quiet_NaN());
+    guard.set(std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN());
+    guard.add_velocity(std::numeric_limits<double>::quiet_NaN());
+    guard.step(std::numeric_limits<double>::quiet_NaN());
+    assert(std::isfinite(guard.value()));
+    assert(std::isfinite(guard.velocity()));
+    assert(guard.value() == 10.0);
+}
+
 }  // namespace
 
 int main() {
     test_spring_convergence();
+    test_sequoia_presets_and_nonfinite_stability();
     test_critical_damping_no_overshoot();
     test_velocity_carried_across_retarget();
     test_rubber_band_monotonic_and_bounded();

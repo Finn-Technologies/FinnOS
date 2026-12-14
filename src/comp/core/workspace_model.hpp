@@ -85,12 +85,12 @@ struct WindowNode {
     SurfaceBackdropMetrics backdrop{};
 
     // Analytic spring state for smooth 60/120Hz compositing
-    finn::ui::SpringAnimator spring_x{finn::ui::springs::kSmooth, 120.0};
-    finn::ui::SpringAnimator spring_y{finn::ui::springs::kSmooth, 80.0};
-    finn::ui::SpringAnimator spring_w{finn::ui::springs::kSmooth, 800.0};
-    finn::ui::SpringAnimator spring_h{finn::ui::springs::kSmooth, 500.0};
+    finn::ui::SpringAnimator spring_x{finn::ui::springs::kWindow, 120.0};
+    finn::ui::SpringAnimator spring_y{finn::ui::springs::kWindow, 80.0};
+    finn::ui::SpringAnimator spring_w{finn::ui::springs::kWindow, 800.0};
+    finn::ui::SpringAnimator spring_h{finn::ui::springs::kWindow, 500.0};
     finn::ui::SpringAnimator spring_opacity{finn::ui::springs::kSnappy, 1.0};
-    finn::ui::SpringAnimator spring_scale{finn::ui::springs::kSmooth, 1.0};
+    finn::ui::SpringAnimator spring_scale{finn::ui::springs::kWindow, 1.0};
 
     static int titlebar_height(double scale) noexcept {
         return static_cast<int>(std::lround(36.0 * scale));

@@ -137,6 +137,7 @@ install: all install-udev-rules
 	install -m755 $(BUILD_DIR)/tools/finn-display $(DESTDIR)$(PREFIX)/bin/finn-display
 	install -m755 tools/finn-guest-tools $(DESTDIR)$(PREFIX)/bin/finn-guest-tools
 	install -m755 tools/finn-apple-wifi $(DESTDIR)$(PREFIX)/bin/finn-apple-wifi
+	install -m755 tools/finn-macbook-setup $(DESTDIR)$(PREFIX)/bin/finn-macbook-setup
 	install -m755 tools/finn-sdk $(DESTDIR)$(PREFIX)/bin/finn-sdk
 	install -m755 tools/finn-win $(DESTDIR)$(PREFIX)/bin/finn-win
 	install -m755 tools/finn-emulator $(DESTDIR)$(PREFIX)/bin/finn-emulator
@@ -188,6 +189,11 @@ install: all install-udev-rules
 		$(DESTDIR)/usr/lib/systemd/system/finn-boot-health.service
 	install -m644 base/finn-growfs.service \
 		$(DESTDIR)/usr/lib/systemd/system/finn-growfs.service
+	install -m644 base/finn-macbook-quirks.service \
+		$(DESTDIR)/usr/lib/systemd/system/finn-macbook-quirks.service
+	install -d $(DESTDIR)/etc/libinput
+	install -m644 base/airootfs/etc/libinput/local-overrides.quirks \
+		$(DESTDIR)/etc/libinput/local-overrides.quirks
 	install -d $(DESTDIR)/usr/bin
 	ln -sf $(PREFIX)/bin/finn-display $(DESTDIR)/usr/bin/finn-display
 	ln -sf $(PREFIX)/bin/finn-guest-tools $(DESTDIR)/usr/bin/finn-guest-tools

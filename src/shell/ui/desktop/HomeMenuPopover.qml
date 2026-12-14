@@ -41,8 +41,8 @@ Item {
     focus: shown
     visible: openSpring.value > 0.01
     opacity: Math.max(0.0, Math.min(1.0, openSpring.value))
-    transform: Translate { y: (1.0 - openSpring.value) * 8 }
-    scale: 0.985 + 0.015 * openSpring.value
+    transform: Translate { y: (1.0 - openSpring.value) * 10 }
+    scale: 0.975 + 0.025 * openSpring.value
 
     function prevFolderPage() {
         if (root.activeCategory.length === 0 || folderPager.count <= 1) return false
@@ -96,11 +96,11 @@ Item {
 
     FinnSpring {
         id: openSpring
-        preset: "snappy"
+        preset: "popover"
     }
     FinnSpring {
         id: folderSpring
-        preset: "snappy"
+        preset: "popover"
     }
     Component.onCompleted: {
         openSpring.snap(shown ? 1.0 : 0.0)
