@@ -761,33 +761,38 @@ tar -C "$WORK_DIR" -cf - "$BUNDLE_DIR_NAME" | zstd -T0 -19 -f -o "$OUT_DIR/$BUND
 # Stage 7: Unmount cleanly, compress rootfs, write SHA256SUMS
 # ---------------------------------------------------------------------------
 note "[7/7] Unmounting ext4 image, compressing with zstd, and writing $CHECKSUM_ARTIFACT"
-# Terminate any stray chroot helper daemons (e.g. gpg-agent from pacstrap -K) holding $MNT open.
-for p in /proc/[0-9]*; do
-    pid="${p#/proc/}"
-    [ "$pid" = "$$" ] && continue
-    root_link="$(readlink -f "$p/root" 2>/dev/null || true)"
-    cwd_link="$(readlink -f "$p/cwd" 2>/dev/null || true)"
-    case "$root_link:$cwd_link" in
-        *"$MNT"*) kill -TERM "$pid" 2>/dev/null || true ;;
-    esac
-done
+# Stop gpg-agent / dirmngr daemons spawned by pacstrap -K holding $MNT/etc/pacman.d/gnupg open.
+if command -v gpgconf >/dev/null 2>&1 && [ -d "$MNT/etc/pacman.d/gnupg" ]; then
+    gpgconf --homedir "$MNT/etc/pacman.d/gnupg" --kill all 2>/dev/null || true
+fi
+# Terminate any remaining processes with root, cwd, or open FDs under $MNT.
+kill_mnt_holders() {
+    local sig="$1" p pid target fd
+    for p in /proc/[0-9]*; do
+        pid="${p#/proc/}"
+        [ "$pid" = "$$" ] && continue
+        for target in "$p/root" "$p/cwd" "$p"/fd/*; do
+            [ -e "$target" ] || [ -L "$target" ] || continue
+            fd="$(readlink -f "$target" 2>/dev/null || true)"
+            case "$fd" in
+                "$MNT"*)
+                    kill "-$sig" "$pid" 2>/dev/null || true
+                    break
+                    ;;
+            esac
+        done
+    done
+}
+kill_mnt_holders TERM
 sleep 1
-for p in /proc/[0-9]*; do
-    pid="${p#/proc/}"
-    [ "$pid" = "$$" ] && continue
-    root_link="$(readlink -f "$p/root" 2>/dev/null || true)"
-    cwd_link="$(readlink -f "$p/cwd" 2>/dev/null || true)"
-    case "$root_link:$cwd_link" in
-        *"$MNT"*) kill -KILL "$pid" 2>/dev/null || true ;;
-    esac
-done
+kill_mnt_holders KILL
 sync
 for sub in dev/pts dev proc sys run; do
     if mountpoint -q "$MNT/$sub" 2>/dev/null; then
         umount -lf "$MNT/$sub" 2>/dev/null || true
     fi
 done
-umount -R "$MNT" || { sleep 2; sync; umount -R "$MNT"; }
+umount -R "$MNT" || { sleep 2; sync; umount -R "$MNT" || umount -lf "$MNT"; }
 MOUNTED=0
 
 if command -v e2fsck >/dev/null 2>&1; then
