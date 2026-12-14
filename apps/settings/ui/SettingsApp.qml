@@ -258,7 +258,7 @@ FinnApplicationWindow {
                     id: aboutCol
                     x: win.pageInset
                     width: parent.width - 2 * win.pageInset
-                    spacing: 12
+                    spacing: 10
                     opacity: win.aboutUpdateOpen ? 0.0 : 1.0
                     visible: opacity > 0.01
                     enabled: !win.aboutUpdateOpen
@@ -279,13 +279,13 @@ FinnApplicationWindow {
                     Grid {
                         width: parent.width
                         columns: (win.isMobile || pageStack.width < 480) ? 1 : 2
-                        columnSpacing: 12
-                        rowSpacing: 12
-                        readonly property real colW: columns === 1 ? width : (width - 12) / 2
+                        columnSpacing: 10
+                        rowSpacing: 10
+                        readonly property real colW: columns === 1 ? width : (width - 10) / 2
 
                         FinnHeroCard {
                             width: parent.colW
-                            height: win.isTv ? 186 : 140
+                            height: win.isTv ? 186 : 150
                             productName: SettingsCtrl.osName
                             editionName: SettingsCtrl.osVersion
                             clickable: true
@@ -302,11 +302,11 @@ FinnApplicationWindow {
 
                         Column {
                             width: parent.colW
-                            spacing: 12
+                            spacing: 10
 
                             FinnStatCard {
                                 width: parent.width
-                                height: win.isTv ? 88 : 72
+                                height: win.isTv ? 88 : 70
                                 label: "RAM"
                                 primaryValue: SettingsCtrl.memoryPrimary
                                 mutedSuffix: SettingsCtrl.memorySuffix
@@ -315,7 +315,7 @@ FinnApplicationWindow {
 
                             FinnStatCard {
                                 width: parent.width
-                                height: win.isTv ? 88 : 72
+                                height: win.isTv ? 88 : 70
                                 label: qsTranslate("FinnOS", "Storage")
                                 primaryValue: SettingsCtrl.storagePrimary
                                 mutedSuffix: SettingsCtrl.storageSuffix
@@ -327,13 +327,13 @@ FinnApplicationWindow {
                     Grid {
                         width: parent.width
                         columns: (win.isMobile || pageStack.width < 480) ? 1 : 2
-                        columnSpacing: 12
-                        rowSpacing: 12
-                        readonly property real cardW: columns === 1 ? width : (width - 12) / 2
+                        columnSpacing: 10
+                        rowSpacing: 10
+                        readonly property real cardW: columns === 1 ? width : (width - 10) / 2
 
                         FinnStatCard {
                             width: parent.cardW
-                            height: win.isTv ? 88 : 72
+                            height: win.isTv ? 88 : 70
                             label: "CPU"
                             primaryValue: SettingsCtrl.processorPrimary
                             mutedSuffix: SettingsCtrl.processorSuffix
@@ -342,7 +342,7 @@ FinnApplicationWindow {
 
                         FinnStatCard {
                             width: parent.cardW
-                            height: win.isTv ? 88 : 72
+                            height: win.isTv ? 88 : 70
                             label: "GPU"
                             primaryValue: SettingsCtrl.graphicsPrimary
                             mutedSuffix: SettingsCtrl.graphicsSuffix

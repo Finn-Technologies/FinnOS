@@ -40,8 +40,8 @@ Item {
             : FinnTheme.tile
         borderColor: (root.clickable && cardMa.containsMouse)
             ? FinnTheme.withAlpha(FinnTheme.accent, 0.45)
-            : FinnTheme.hairSoft
-        borderWidth: (root.clickable && cardMa.containsMouse) ? 1.0 : 0.5
+            : (FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.10) : FinnTheme.hair)
+        borderWidth: (root.clickable && cardMa.containsMouse) ? 1.0 : 0.75
         specularRim: false
     }
 

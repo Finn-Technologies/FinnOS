@@ -1,7 +1,7 @@
 import QtQuick
 import FinnUI 1.0
 
-// Editorial stat card with clear label-to-value hierarchy.
+// Exact Figma Settings - About stat card (25:136..25:170: 258x70, r=6)
 FinnCard {
     id: root
     property string label: ""
@@ -14,18 +14,16 @@ FinnCard {
     readonly property string effectiveSuffix: mutedSuffix.length > 0 ? mutedSuffix : secondaryValue
 
     implicitWidth: 258
-    implicitHeight: tvMode ? 96 : 74
-    radius: FinnTheme.radiusMd
-    borderColor: FinnTheme.hairSoft
-    borderWidth: 0.5
+    implicitHeight: tvMode ? 96 : 70
+    radius: FinnTheme.radiusSm
 
     Column {
         anchors.fill: parent
-        anchors.leftMargin: 14
-        anchors.rightMargin: 14
+        anchors.leftMargin: 12
+        anchors.rightMargin: 12
         anchors.topMargin: root.height < 70 ? 8 : 12
         anchors.bottomMargin: anchors.topMargin
-        spacing: root.tvMode ? 14 : (root.height < 70 ? 4 : 8)
+        spacing: root.tvMode ? 16 : (root.height < 70 ? 6 : 12)
 
         Row {
             width: parent.width
@@ -48,14 +46,14 @@ FinnCard {
                 font.weight: Font.Normal
                 maximumLineCount: 1
                 elide: Text.ElideRight
-                width: parent.width - (root.iconName.length > 0 ? 20 : 0)
+                width: parent.width - (root.iconName.length > 0 ? 22 : 0)
                 anchors.verticalCenter: parent.verticalCenter
             }
         }
 
         Row {
             id: valueRow
-            spacing: 6
+            spacing: 5
             width: parent.width
             clip: true
 
@@ -65,12 +63,11 @@ FinnCard {
                 textFormat: Text.PlainText
                 color: FinnTheme.ink
                 font.family: FinnTheme.fontFamily
-                font.pixelSize: root.tvMode ? 22 : (root.height < 70 ? 15 : 18)
-                font.weight: Font.Medium
-                font.letterSpacing: -0.2
+                font.pixelSize: root.tvMode ? 20 : 14
+                font.weight: Font.Normal
                 maximumLineCount: 1
                 elide: Text.ElideRight
-                width: Math.min(implicitWidth, root.effectiveSuffix.length > 0 ? valueRow.width * 0.72 : valueRow.width)
+                width: Math.min(implicitWidth, root.effectiveSuffix.length > 0 ? valueRow.width * 0.68 : valueRow.width)
             }
 
             Text {
@@ -79,11 +76,11 @@ FinnCard {
                 textFormat: Text.PlainText
                 color: FinnTheme.mute
                 font.family: FinnTheme.fontFamily
-                font.pixelSize: root.tvMode ? 16 : 13
+                font.pixelSize: root.tvMode ? 16 : 14
                 font.weight: Font.Normal
                 maximumLineCount: 1
                 elide: Text.ElideRight
-                width: Math.max(0, valueRow.width - primaryTxt.width - 6)
+                width: Math.max(0, valueRow.width - primaryTxt.width - 5)
                 anchors.baseline: primaryTxt.baseline
             }
         }

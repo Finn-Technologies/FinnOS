@@ -164,11 +164,11 @@ Window {
                 anchors.fill: parent
                 anchors.leftMargin: root.compactSidebar ? 8 : (root.isMobile ? 16 : 12)
                 anchors.rightMargin: anchors.leftMargin
-                anchors.topMargin: root.isTv ? 28 : (root.isMobile ? 16 : 18)
+                anchors.topMargin: root.isTv ? 28 : (root.isMobile ? 14 : 40)
                 anchors.bottomMargin: root.isMobile ? 12 : 14
                 spacing: 0
 
-                // App header title
+                // App header title — vertically aligned with mainPane headerRow pageTitle
                 Text {
                     visible: !root.compactSidebar
                     text: root.appTitle
@@ -183,7 +183,7 @@ Window {
                     font.pixelSize: root.isTv ? 26 : (root.isMobile ? 24 : 15)
                     font.weight: Font.DemiBold
                     font.letterSpacing: root.isMobile ? -0.4 : -0.15
-                    height: root.isTv ? 36 : (root.isMobile ? 34 : 26)
+                    height: root.isTv ? 38 : (root.isMobile ? 34 : 32)
                     verticalAlignment: Text.AlignVCenter
                 }
 
