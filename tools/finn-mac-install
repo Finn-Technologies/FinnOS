@@ -2273,11 +2273,38 @@ def configure_apple_silicon_stub_container(
         sys_restore_link.unlink()
     sys_restore_link.symlink_to(restore_dir)
 
-    # Ensure Recovery/<VGID>/usr/standalone/firmware exists
-    (recovery_mnt / vgid / "usr" / "standalone" / "firmware").mkdir(parents=True, exist_ok=True)
+    # Copy arm64eBaseSystem.dmg into Recovery/<VGID>/usr/standalone/firmware/
+    # from the host macOS Recovery volume (mounted strictly read-only) so Apple's
+    # BootabilityBrain pairs FinnOS Stub with its own Recovery OS for 1TR.
+    rec_fw_dir = recovery_mnt / vgid / "usr" / "standalone" / "firmware"
+    rec_fw_dir.mkdir(parents=True, exist_ok=True)
+    dst_basesys = rec_fw_dir / "arm64eBaseSystem.dmg"
+    if not dst_basesys.is_file() or dst_basesys.stat().st_size < 100 * 1024 * 1024:
+        if host.container_id and host_pb is not None:
+            host_c = _get_apfs_container(host.container_id)
+            host_rec_dev = ""
+            for v in host_c.get("Volumes", []):
+                if v.get("Roles") == ["Recovery"]:
+                    host_rec_dev = v.get("DeviceIdentifier", "")
+                    break
+            if host_rec_dev:
+                was_mounted = bool(_diskutil_info_plist(f"/dev/{host_rec_dev}").get("MountPoint"))
+                if not was_mounted:
+                    subprocess.run(["diskutil", "mount", "readOnly", f"/dev/{host_rec_dev}"], check=True)
+                try:
+                    host_rec_mnt = Path(_diskutil_info_plist(f"/dev/{host_rec_dev}")["MountPoint"])
+                    src_basesys = host_rec_mnt / host_pb.name / "usr" / "standalone" / "firmware" / "arm64eBaseSystem.dmg"
+                    if src_basesys.is_file():
+                        print(f"  Copying paired arm64eBaseSystem.dmg ({src_basesys.stat().st_size // (1024*1024)} MiB) -> {dst_basesys}...")
+                        shutil.copy2(src_basesys, dst_basesys)
+                    else:
+                        print(f"  Warning: {src_basesys} not found on host Recovery volume.")
+                finally:
+                    if not was_mounted:
+                        subprocess.run(["diskutil", "unmount", f"/dev/{host_rec_dev}"], check=False)
 
     # Write a self-contained Recovery OS (1TR) step2.sh helper on FinnOS Stub
-    # matching asahi-installer's exact sequence: bputil -nc -v <VGID> -> kmutil configure-boot
+    # matching asahi-installer's exact sequence: verify Paired -> bputil -nc -v <VGID> -> kmutil configure-boot
     step2_script = sys_mnt / "step2.sh"
     step2_script.write_text(
         "#!/bin/sh\n"
@@ -2288,6 +2315,12 @@ def configure_apple_silicon_stub_container(
         'echo "VGID: $VGID"\n'
         'echo "System volume: $SYS_VOL"\n'
         'echo ""\n'
+        'bputil -d -v "$VGID" >/tmp/finn_bp.txt 2>&1 || true\n'
+        'if ! grep -q ": Paired" /tmp/finn_bp.txt; then\n'
+        '    echo "ERROR: Not booted into FinnOS Stub paired Recovery OS!" >&2\n'
+        '    echo "Make sure you blessed FinnOS Stub in macOS, then shut down and HOLD Power until Loading startup options -> Options." >&2\n'
+        '    exit 1\n'
+        'fi\n'
         'echo "Step 1/2: Setting Reduced Security on FinnOS Stub ONLY ($VGID)..."\n'
         'while ! bputil -nc -v "$VGID"; do\n'
         '    echo "bputil failed (wrong password?). Press Enter to retry or Ctrl+C to abort."\n'
@@ -2313,9 +2346,19 @@ def configure_apple_silicon_stub_container(
     os.chmod(step2_script, 0o755)
     print(f"  Wrote 1TR activation helper -> {step2_script}")
 
-    # Unmount Preboot & Recovery cleanly; leave System mounted for inspection / 1TR
+    # Unmount Preboot & Recovery cleanly before blessing
     subprocess.run(["diskutil", "unmount", f"/dev/{preboot_dev}"], check=False)
     subprocess.run(["diskutil", "unmount", f"/dev/{recovery_dev}"], check=False)
+
+    # Bless FinnOS Stub right here in macOS so Apple's BootabilityBrain pairs
+    # FinnOS Stub's Recovery OS before reboot (prompts for admin password).
+    sudo_user = os.environ.get("SUDO_USER") or ""
+    bless_cmd = ["bless", "--setBoot", "--device", f"/dev/{sys_dev}"]
+    if sudo_user:
+        bless_cmd.extend(["--user", sudo_user])
+    print(f"  Running {' '.join(bless_cmd)} (enter your macOS password if prompted)...")
+    subprocess.run(bless_cmd, check=True)
+    print(f"  Blessed /dev/{sys_dev} ({label}) as paired 1TR boot target!")
     return sys_mnt
 
 
