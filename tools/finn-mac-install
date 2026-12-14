@@ -2657,6 +2657,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         or args.collect_firmware
         or args.prepare_stub
         or args.fetch_release
+        or args.repair_stub
     ):
         args.inspect = True
 
