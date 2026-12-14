@@ -85,8 +85,8 @@ ctest --test-dir build/deepsystem-tests --output-on-failure
 
 The loopback provider tests inspect the exact messages sent after local actions,
 failed requests and model changes. When Qt Quick Test and `qmltestrunner` are
-available, CTest also checks the transcript offscreen with a growing reply and
-a follow-up. To exercise local inference and measure throughput, supply a
+available, CTest also checks streaming, follow-ups, resizing and clearing the
+chat offscreen. To exercise local inference and measure throughput, supply a
 compatible GGUF and put `llama-server` on the PATH.
 
 ```sh

@@ -5,6 +5,7 @@ ListView {
     id: view
     required property var messages
     required property Component messageDelegate
+    required property real minimumBottomMargin
     property Component activity
     property bool following: true
 
@@ -12,8 +13,10 @@ ListView {
     // without moving the text above it or changing the reader's position.
     verticalLayoutDirection: ListView.BottomToTop
     model: Math.max(0, messages.length - 1)
-    width: parent.width
-    height: Math.min(parent.height, contentHeight + topMargin + bottomMargin)
+    anchors.fill: parent
+    // Short chats start at the top. Resizing the viewport to the estimated
+    // content height can trigger another estimate when lines wrap.
+    bottomMargin: Math.max(minimumBottomMargin, height - contentHeight - topMargin)
     clip: true
     boundsBehavior: Flickable.DragOverBounds
 
@@ -34,6 +37,7 @@ ListView {
             readonly property var entry: view.messages[view.messages.length - 1] || ({})
             width: view.width
             active: view.messages.length > 0
+            visible: active
             sourceComponent: view.messageDelegate
         }
         Loader {
@@ -58,6 +62,7 @@ ListView {
     onMessagesChanged: if (!messages.length) following = true
     onCountChanged: Qt.callLater(scrollIfFollowing)
     onHeightChanged: Qt.callLater(scrollIfFollowing)
+    onBottomMarginChanged: Qt.callLater(scrollIfFollowing)
     onMovementStarted: following = false
     onMovementEnded: following = atYEnd
 }

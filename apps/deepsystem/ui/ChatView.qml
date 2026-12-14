@@ -145,7 +145,7 @@ Item {
                 messages: root.messages
                 spacing: root.isTv ? 16 : 12
                 topMargin: root.isTv ? 14 : 8
-                bottomMargin: root.isTv ? 20 : 12
+                minimumBottomMargin: root.isTv ? 20 : 12
 
                 activity: Item {
                     width: messageList.width
