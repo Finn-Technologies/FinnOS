@@ -323,6 +323,7 @@ private:
     PointerShape cursorShapeForEdges(std::uint8_t edges) const;
     void updateResizeHoverCursor(double px, double py);
 #ifdef FINN_HAVE_QT_WAYLAND_COMPOSITOR
+    void forwardHoverMotion(const QPointF& desktop_pos);
     void handleCursorSurfaceRequest(QWaylandSurface* surface, int hotspot_x, int hotspot_y);
     void syncWaylandCursorBuffer();
 #endif
