@@ -1582,7 +1582,8 @@ QString strip_exe_suffix(const QString& s) {
 bool window_matches_app_entry(const TrackedWindowItem& w,
                               const QString& app_id,
                               const QString& app_name,
-                              const QString& app_cmd = QString()) {
+                              const QString& app_cmd = QString(),
+                              bool allow_title = true) {
     const QString id_l = app_id.trimmed().toLower();
     const QString id_bare = strip_exe_suffix(strip_app_id_prefix(id_l));
     const QString name_l = app_name.trimmed().toLower();
@@ -1618,7 +1619,7 @@ bool window_matches_app_entry(const TrackedWindowItem& w,
         }
     }
 
-    if (!wt.isEmpty()) {
+    if (allow_title && !wt.isEmpty()) {
         if (!name_l.isEmpty() && (wt == name_l || wt.startsWith(name_l) ||
                                   wt.endsWith(QLatin1String(" - ") + name_l) ||
                                   wt.endsWith(QLatin1String(" \u2014 ") + name_l))) {
@@ -1629,6 +1630,27 @@ bool window_matches_app_entry(const TrackedWindowItem& w,
         }
     }
     return false;
+}
+
+struct AppMatchKey {
+    QString id;
+    QString name;
+    QString command;
+    QString icon;
+};
+
+// Windows are resolved in two passes. A window's app ID is authoritative, so
+// it wins over any title match. Titles can change mid-session (a browser shows
+// "Settings" on its settings page), so they only decide a window that no app
+// ID claims. Returns the index into `apps`, or -1.
+int resolve_window_app(const TrackedWindowItem& w, const std::vector<AppMatchKey>& apps) {
+    for (int i = 0; i < static_cast<int>(apps.size()); ++i) {
+        if (window_matches_app_entry(w, apps[i].id, apps[i].name, apps[i].command, false)) return i;
+    }
+    for (int i = 0; i < static_cast<int>(apps.size()); ++i) {
+        if (window_matches_app_entry(w, apps[i].id, apps[i].name, apps[i].command, true)) return i;
+    }
+    return -1;
 }
 
 QString probe_fallback_window_icon(const TrackedWindowItem& w) {
@@ -1656,17 +1678,15 @@ QString probe_fallback_window_icon(const TrackedWindowItem& w) {
 QVariantList ShellCorona::openWindows() const {
     QVariantList out;
     const auto& apps = app_model_->apps();
+    std::vector<AppMatchKey> keys;
+    keys.reserve(apps.size());
+    for (const auto& a : apps) {
+        keys.push_back({QString::fromStdString(a.id), QString::fromStdString(a.name),
+                        QString::fromStdString(a.command), QString::fromStdString(a.icon)});
+    }
     for (const auto& w : open_windows_) {
-        QString icon;
-        for (const auto& a : apps) {
-            const QString aid = QString::fromStdString(a.id);
-            const QString aname = QString::fromStdString(a.name);
-            const QString acmd = QString::fromStdString(a.command);
-            if (window_matches_app_entry(w, aid, aname, acmd)) {
-                icon = QString::fromStdString(a.icon);
-                break;
-            }
-        }
+        const int idx = resolve_window_app(w, keys);
+        QString icon = idx >= 0 ? keys[idx].icon : QString();
         if (icon.isEmpty()) {
             icon = probe_fallback_window_icon(w);
         }
@@ -2200,8 +2220,23 @@ QVariantList ShellCorona::dockItems() const {
     };
 
     QVariantList out;
-    QStringList matched_window_ids;
     const QVariantList pinned = app_model_->pinnedApps();
+    const QVariantList all_apps = app_model_->appsInCategory(QString());
+    std::vector<AppMatchKey> keys;
+    keys.reserve(all_apps.size());
+    for (const QVariant& av : all_apps) {
+        const QVariantMap am = av.toMap();
+        keys.push_back({am.value(QStringLiteral("appId")).toString(),
+                        am.value(QStringLiteral("name")).toString(),
+                        am.value(QStringLiteral("command")).toString(),
+                        am.value(QStringLiteral("icon")).toString()});
+    }
+    // Each window resolves to one app, so it joins at most one dock entry.
+    std::vector<int> owner(open_windows_.size(), -1);
+    for (size_t i = 0; i < open_windows_.size(); ++i) {
+        owner[i] = resolve_window_app(open_windows_[i], keys);
+    }
+    std::vector<bool> taken(open_windows_.size(), false);
     for (const QVariant& v : pinned) {
         QVariantMap m = v.toMap();
         const QString app_id = m.value(QStringLiteral("appId")).toString();
@@ -2211,10 +2246,15 @@ QVariantList ShellCorona::dockItems() const {
         m.insert(QStringLiteral("separatorBefore"), false);
 
         std::vector<const TrackedWindowItem*> group;
-        for (const auto& w : open_windows_) {
-            if (!matched_window_ids.contains(w.id) &&
-                window_matches_app_entry(w, app_id, app_name, app_cmd)) {
-                matched_window_ids.append(w.id);
+        for (size_t i = 0; i < open_windows_.size(); ++i) {
+            const auto& w = open_windows_[i];
+            // Unresolved windows keep the old per-entry rules, so nothing that
+            // worked before stops grouping.
+            const bool mine = owner[i] >= 0
+                                  ? keys[owner[i]].id == app_id
+                                  : window_matches_app_entry(w, app_id, app_name, app_cmd);
+            if (mine && !taken[i]) {
+                taken[i] = true;
                 group.push_back(&w);
             }
         }
@@ -2223,7 +2263,6 @@ QVariantList ShellCorona::dockItems() const {
     }
 
     // Group any open windows whose app is NOT pinned on the dock by resolved app ID.
-    const QVariantList all_apps = app_model_->appsInCategory(QString());
     struct UnpinnedGroup {
         QString key;
         QString app_id;
@@ -2232,22 +2271,16 @@ QVariantList ShellCorona::dockItems() const {
         std::vector<const TrackedWindowItem*> wins;
     };
     std::vector<UnpinnedGroup> unpinned_groups;
-    for (const auto& w : open_windows_) {
-        if (matched_window_ids.contains(w.id)) continue;
+    for (size_t i = 0; i < open_windows_.size(); ++i) {
+        if (taken[i]) continue;
+        const auto& w = open_windows_[i];
         QString resolved_id = w.app_id;
         QString resolved_name = w.title.isEmpty() ? w.app_id : w.title;
         QString resolved_icon;
-        for (const QVariant& av : all_apps) {
-            const QVariantMap am = av.toMap();
-            const QString aid = am.value(QStringLiteral("appId")).toString();
-            const QString aname = am.value(QStringLiteral("name")).toString();
-            const QString acmd = am.value(QStringLiteral("command")).toString();
-            if (window_matches_app_entry(w, aid, aname, acmd)) {
-                resolved_id = aid;
-                resolved_name = aname;
-                resolved_icon = am.value(QStringLiteral("icon")).toString();
-                break;
-            }
+        if (owner[i] >= 0) {
+            resolved_id = keys[owner[i]].id;
+            resolved_name = keys[owner[i]].name;
+            resolved_icon = keys[owner[i]].icon;
         }
         if (resolved_icon.isEmpty()) {
             resolved_icon = probe_fallback_window_icon(w);
