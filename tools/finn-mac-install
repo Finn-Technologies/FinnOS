@@ -349,6 +349,15 @@ def probe_live_host() -> HostInfo:
     protected_volumes: List[Dict[str, Any]] = []
     protected_containers: List[Dict[str, Any]] = []
 
+    root_container_ref = ""
+    rc_root, out_root, _ = _run_ro(["diskutil", "info", "-plist", "/"])
+    if rc_root == 0 and out_root:
+        try:
+            rinfo = plistlib.loads(out_root)
+            root_container_ref = rinfo.get("APFSContainerReference") or rinfo.get("ParentWholeDisk") or ""
+        except Exception:
+            pass
+
     rc, out, _ = _run_ro(["diskutil", "apfs", "list", "-plist"])
     if rc == 0 and out:
         try:
@@ -373,12 +382,8 @@ def probe_live_host() -> HostInfo:
                     })
                     continue
 
-                # Select the LIVE booted primary macOS APFS container (mounted at / or /System/Volumes/Data)
-                is_live_macos = any(
-                    v.get("MountPoint") in ("/", "/System/Volumes/Data")
-                    or any(s.get("MountPoint") == "/" for s in v.get("Snapshots", []))
-                    for v in vols
-                )
+                # Select the LIVE booted primary macOS APFS container (matching /'s container)
+                is_live_macos = (cref == root_container_ref) if root_container_ref else ("System" in roles_all or "Data" in roles_all)
                 if (
                     container_id is None
                     and pcontent == "Apple_APFS"
