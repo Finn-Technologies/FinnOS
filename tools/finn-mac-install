@@ -2256,7 +2256,9 @@ def configure_apple_silicon_stub_container(
             print(f"  Copied AdminUserRecoveryInfo.plist -> {admin_dst}")
         host_restore = host_pb / "restore"
         if host_restore.is_dir():
-            shutil.copytree(host_restore, restore_dir, dirs_exist_ok=True, symlinks=True)
+            if restore_dir.exists():
+                shutil.rmtree(restore_dir)
+            shutil.copytree(host_restore, restore_dir, symlinks=True)
             print(f"  Copied signed macOS restore bundle -> {restore_dir}")
 
     if ipsw_stub_dir is not None and ipsw_stub_dir.is_dir():
@@ -2281,15 +2283,29 @@ def configure_apple_silicon_stub_container(
         "#!/bin/sh\n"
         "set -e\n"
         f'VGID="{vgid}"\n'
-        f'SYS_VOL="{sys_mnt}"\n'
+        'SYS_VOL="$(cd "$(dirname "$0")" && pwd)"\n'
         'echo "=== FinnOS Apple Silicon 1TR Activation ==="\n'
+        'echo "VGID: $VGID"\n'
+        'echo "System volume: $SYS_VOL"\n'
+        'echo ""\n'
         'echo "Step 1/2: Setting Reduced Security on FinnOS Stub ONLY ($VGID)..."\n'
-        'bputil -nc -v "$VGID"\n'
-        'echo "Step 2/2: Authorizing m1n1/boot.bin for FinnOS Stub..."\n'
+        'while ! bputil -nc -v "$VGID"; do\n'
+        '    echo "bputil failed (wrong password?). Press Enter to retry or Ctrl+C to abort."\n'
+        '    read _r\n'
+        'done\n'
+        'echo ""\n'
+        'echo "Step 2/2: Mounting FINNOS_ESP and authorizing m1n1/boot.bin..."\n'
         'if [ ! -f /Volumes/FINNOS_ESP/m1n1/boot.bin ]; then\n'
         '    diskutil mount FINNOS_ESP 2>/dev/null || diskutil mount /dev/disk0s4\n'
         'fi\n'
-        'kmutil configure-boot -c /Volumes/FINNOS_ESP/m1n1/boot.bin --raw --entry-point 2048 --lowest-virtual-address 0 -v "$SYS_VOL"\n'
+        'if [ ! -f /Volumes/FINNOS_ESP/m1n1/boot.bin ]; then\n'
+        '    echo "ERROR: /Volumes/FINNOS_ESP/m1n1/boot.bin not found!" >&2\n'
+        '    exit 1\n'
+        'fi\n'
+        'while ! kmutil configure-boot -c /Volumes/FINNOS_ESP/m1n1/boot.bin --raw --entry-point 2048 --lowest-virtual-address 0 -v "$SYS_VOL"; do\n'
+        '    echo "kmutil failed (wrong password?). Press Enter to retry or Ctrl+C to abort."\n'
+        '    read _r\n'
+        'done\n'
         'echo ""\n'
         'echo "SUCCESS! FinnOS Stub is now authorized. Run: reboot"\n',
         encoding="utf-8",
