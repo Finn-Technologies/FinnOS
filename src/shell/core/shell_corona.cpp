@@ -778,7 +778,7 @@ void ShellCorona::publishBlurRects() {
     // Publish exact frosted-glass rects matching DesktopShell.qml / popover QML geometry
     // in compositor output coordinates (logical * sx/sy).
     QByteArray out;
-    auto addRect = [&out, sx, sy](double rx, double ry, double rw, double rh, double rr) {
+    auto addRect = [&out, sx, sy](double rx, double ry, double rw, double rh, double rr, double opacity = 1.0) {
         if (rw <= 0.5 || rh <= 0.5) return;
         const int px = static_cast<int>(std::lround(rx * sx));
         const int py = static_cast<int>(std::lround(ry * sy));
@@ -787,7 +787,7 @@ void ShellCorona::publishBlurRects() {
         const int pr = static_cast<int>(std::lround(rr * sy));
         out += QByteArray::number(px) + '\t' + QByteArray::number(py) + '\t' +
                QByteArray::number(pw) + '\t' + QByteArray::number(ph) + '\t' +
-               QByteArray::number(pr) + '\n';
+               QByteArray::number(pr) + '\t' + QByteArray::number(opacity, 'f', 3) + '\n';
     };
     if (!locked_ && !oobe_active_) {
         // 1. Desktop taskbar: pre-fuse (4 pills stretching across gaps) or
@@ -824,11 +824,24 @@ void ShellCorona::publishBlurRects() {
         const double pop_gap = std::round(15.0 * ui_scale);
         const double bar_top = fused_y;
         const double rest_right = static_cast<double>(dock_x + dock_total_w);
-        if (active_panel_ == QLatin1String("home")) {
+        const QString blur_panel = active_panel_.isEmpty() ? closing_blur_panel_ : active_panel_;
+        const double popover_opacity = closing_blur_opacity_;
+        if (panel_blur_geometry_valid_ && !blur_panel.isEmpty()) {
+            if (blur_panel == QLatin1String("search")) {
+                const double scale = panel_blur_rect_.width() / 350.0;
+                addRect(panel_blur_rect_.x() + 25.0 * scale, panel_blur_rect_.y(),
+                        300.0 * scale, 44.0 * scale, 22.0 * scale, popover_opacity);
+                addRect(panel_blur_rect_.x(), panel_blur_rect_.y() + 58.0 * scale,
+                        350.0 * scale, 228.0 * scale, 12.0 * scale, popover_opacity);
+            } else {
+                addRect(panel_blur_rect_.x(), panel_blur_rect_.y(), panel_blur_rect_.width(),
+                        panel_blur_rect_.height(), panel_blur_radius_, popover_opacity);
+            }
+        } else if (blur_panel == QLatin1String("home")) {
             const double pw = 585.0 * pop_scale;
             const double ph = 460.0 * pop_scale;
-            addRect((w - pw) / 2.0, std::max(0.0, bar_top - pop_gap - ph), pw, ph, 12.0 * pop_scale);
-        } else if (active_panel_ == QLatin1String("search")) {
+            addRect((w - pw) / 2.0, std::max(0.0, bar_top - pop_gap - ph), pw, ph, 12.0 * pop_scale, popover_opacity);
+        } else if (blur_panel == QLatin1String("search")) {
             const double spot_h = (44.0 + 14.0 + 228.0) * pop_scale;
             const double max_spot_y = std::max(24.0, bar_top - pop_gap - spot_h);
             const double spot_y = std::max(24.0, std::min(std::round(h * 0.28), max_spot_y));
@@ -836,23 +849,23 @@ void ShellCorona::publishBlurRects() {
             const double sh1 = 44.0 * pop_scale;
             const double sw2 = 350.0 * pop_scale;
             const double sh2 = 228.0 * pop_scale;
-            addRect((w - sw1) / 2.0, spot_y, sw1, sh1, 22.0 * pop_scale);
-            addRect((w - sw2) / 2.0, spot_y + (44.0 + 14.0) * pop_scale, sw2, sh2, 12.0 * pop_scale);
-        } else if (active_panel_ == QLatin1String("control")) {
+            addRect((w - sw1) / 2.0, spot_y, sw1, sh1, 22.0 * pop_scale, popover_opacity);
+            addRect((w - sw2) / 2.0, spot_y + (44.0 + 14.0) * pop_scale, sw2, sh2, 12.0 * pop_scale, popover_opacity);
+        } else if (blur_panel == QLatin1String("control")) {
             const double pw = 444.0 * pop_scale;
             const double ph = 256.0 * pop_scale;
             const double right_edge = std::min(static_cast<double>(w - 16), std::max(16.0 + pw, rest_right));
-            addRect(right_edge - pw, std::max(0.0, bar_top - pop_gap - ph), pw, ph, 12.0 * pop_scale);
-        } else if (active_panel_ == QLatin1String("notifications")) {
+            addRect(right_edge - pw, std::max(0.0, bar_top - pop_gap - ph), pw, ph, 12.0 * pop_scale, popover_opacity);
+        } else if (blur_panel == QLatin1String("notifications")) {
             const double pw = 380.0 * pop_scale;
             const double ph = 440.0 * pop_scale;
             const double right_edge = std::min(static_cast<double>(w - 16), std::max(16.0 + pw, rest_right));
-            addRect(right_edge - pw, std::max(0.0, bar_top - pop_gap - ph), pw, ph, 12.0 * pop_scale);
-        } else if (active_panel_ == QLatin1String("windows")) {
+            addRect(right_edge - pw, std::max(0.0, bar_top - pop_gap - ph), pw, ph, 12.0 * pop_scale, popover_opacity);
+        } else if (blur_panel == QLatin1String("windows")) {
             const double pw = 520.0 * pop_scale;
             const double ph = 300.0 * pop_scale;
             const double ov_gap = std::round(12.0 * ui_scale) + 6.0 * pop_scale;
-            addRect((w - pw) / 2.0, std::max(0.0, bar_top - ov_gap - ph), pw, ph, 12.0 * pop_scale);
+            addRect((w - pw) / 2.0, std::max(0.0, bar_top - ov_gap - ph), pw, ph, 12.0 * pop_scale, popover_opacity);
         }
 
         // 3. NotificationStack.qml: top-right (18px inset), 340x80 cards with shadow=true
@@ -2419,6 +2432,9 @@ void ShellCorona::togglePanel(const QString& panelName) {
         return;
     }
     active_panel_ = cleaned;
+    closing_blur_panel_.clear();
+    closing_blur_opacity_ = 0.0;
+    panel_blur_geometry_valid_ = false;
     if (active_panel_ == QLatin1String("control")) {
         refreshHardwareStatus();
     }
@@ -2432,16 +2448,43 @@ void ShellCorona::openPanel(const QString& panelName) {
     }
     if (active_panel_ == cleaned) return;
     active_panel_ = cleaned;
+    closing_blur_panel_.clear();
+    closing_blur_opacity_ = 0.0;
+    panel_blur_geometry_valid_ = false;
     emit panelChanged();
 }
 
 void ShellCorona::closePanels() {
     if (active_panel_.isEmpty()) return;
+    closing_blur_panel_ = active_panel_;
+    closing_blur_opacity_ = 1.0;
     active_panel_.clear();
     emit panelChanged();
     // Any interactive shell popover can take Wayland keyboard focus; yield it
     // back to the active app window once no shell overlay remains open.
     yieldOverlayFocus();
+}
+
+void ShellCorona::setPopoverBlurGeometry(const QString& panelName, qreal x, qreal y,
+                                        qreal width, qreal height, qreal radius,
+                                        qreal opacity) {
+    const QString cleaned = panelName.trimmed().toLower();
+    if (cleaned != active_panel_ && cleaned != closing_blur_panel_) return;
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(width) ||
+        !std::isfinite(height) || width <= 0.0 || height <= 0.0) return;
+    panel_blur_rect_ = QRectF(x, y, width, height);
+    panel_blur_radius_ = std::max(0.0, static_cast<double>(radius));
+    panel_blur_geometry_valid_ = true;
+    const double next = std::clamp(static_cast<double>(opacity), 0.0, 1.0);
+    if (active_panel_.isEmpty()) {
+        // Remove the compositor layer just before the QML popover drops below
+        // its visible threshold, avoiding a one-frame blur ghost on close.
+        closing_blur_opacity_ = next <= 0.05 ? 0.0 : next;
+        if (next <= 0.05) closing_blur_panel_.clear();
+    } else {
+        closing_blur_opacity_ = next;
+    }
+    publishBlurRects();
 }
 
 bool ShellCorona::copyToClipboard(const QString& text) {

@@ -19,7 +19,18 @@ Item {
     transform: Translate { y: (1.0 - openSpring.value) * 8 }
     scale: 0.985 + 0.015 * openSpring.value
 
-    FinnSpring { id: openSpring; preset: "snappy" }
+    FinnSpring {
+        id: openSpring
+        preset: "snappy"
+        onValueChanged: {
+            const topLeft = root.mapToItem(null, 0, 0)
+            const bottomRight = root.mapToItem(null, root.width, root.height)
+            const scale = Math.abs(bottomRight.x - topLeft.x) / root.width
+            ShellCorona.setPopoverBlurGeometry("windows", topLeft.x, topLeft.y,
+                Math.abs(bottomRight.x - topLeft.x), Math.abs(bottomRight.y - topLeft.y),
+                12 * scale, value)
+        }
+    }
     Component.onCompleted: openSpring.snap(shown ? 1.0 : 0.0)
     onShownChanged: openSpring.target = shown ? 1.0 : 0.0
 

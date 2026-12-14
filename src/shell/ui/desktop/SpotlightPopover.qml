@@ -29,6 +29,14 @@ Column {
     FinnSpring {
         id: openSpring
         preset: "popover"
+        onValueChanged: {
+            const topLeft = root.mapToItem(null, 0, 0)
+            const bottomRight = root.mapToItem(null, root.width, root.height)
+            const scale = Math.abs(bottomRight.x - topLeft.x) / root.width
+            ShellCorona.setPopoverBlurGeometry("search", topLeft.x, topLeft.y,
+                Math.abs(bottomRight.x - topLeft.x), Math.abs(bottomRight.y - topLeft.y),
+                12 * scale, value)
+        }
     }
     Timer {
         id: copiedResetTimer

@@ -316,6 +316,9 @@ public:
     Q_INVOKABLE void togglePanel(const QString& panelName);
     Q_INVOKABLE void openPanel(const QString& panelName);
     Q_INVOKABLE void closePanels();
+    Q_INVOKABLE void setPopoverBlurGeometry(const QString& panelName, qreal x, qreal y,
+                                            qreal width, qreal height, qreal radius,
+                                            qreal opacity);
     Q_INVOKABLE bool copyToClipboard(const QString& text);
     Q_INVOKABLE void setHoverBlurRect(double x, double y, double w, double h, double radius);
     Q_INVOKABLE void clearHoverBlurRect();
@@ -471,6 +474,11 @@ private:
     bool oobe_active_ = false;
     QRectF hover_blur_rect_;
     double hover_blur_radius_ = 0.0;
+    QString closing_blur_panel_;
+    double closing_blur_opacity_ = 1.0;
+    QRectF panel_blur_rect_;
+    double panel_blur_radius_ = 12.0;
+    bool panel_blur_geometry_valid_ = false;
     double dock_progress_ = 0.0;
     QByteArray dock_targets_raw_;
     QByteArray blur_rects_raw_;
