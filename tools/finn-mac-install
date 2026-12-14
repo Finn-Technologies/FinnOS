@@ -2178,38 +2178,49 @@ def run_real_install(plan: InstallPlan, args: argparse.Namespace, host: Optional
             return 1
 
         live_host = host if host is not None else probe_live_host()
+        if not live_host.physical_store:
+            raise RuntimeError(f"Could not determine physical APFS store slice for {plan.container_id}.")
         new_container_bytes = max(0, live_host.container_total_bytes - gib_to_bytes(plan.requested_finnos_gib))
         stub_bytes = gib_to_bytes(STUB_VOLUME_GIB)
         esp_bytes = plan.esp_mib * 1024 * 1024
 
-        # Step 1: Non-destructively shrink primary macOS APFS container
-        print(f"\n[Step 1/5] Shrinking {plan.container_id} to {new_container_bytes}B...")
-        subprocess.run(
-            ["diskutil", "apfs", "resizeContainer", plan.container_id, f"{new_container_bytes}B"],
-            check=True,
-        )
+        # Step 1: Non-destructively shrink primary macOS APFS container (skipped if --use-free-space)
+        if getattr(args, "use_free_space", False):
+            print(f"\n[Step 1/5] --use-free-space set: keeping {plan.container_id} ({live_host.physical_store}) unchanged and using existing free space after it.")
+        else:
+            print(f"\n[Step 1/5] Shrinking {plan.container_id} to {new_container_bytes}B...")
+            subprocess.run(
+                ["diskutil", "apfs", "resizeContainer", plan.container_id, f"{new_container_bytes}B"],
+                check=True,
+            )
 
-        # Step 2: Create 'FinnOS Stub' APFS volume and stage signed IPSW stub directory
-        print(f"\n[Step 2/5] Creating {STUB_VOLUME_GIB:.1f} GiB 'FinnOS Stub' APFS volume and staging stub...")
+        # Step 2: Create 'FinnOS Stub' APFS volume right after physical_store (e.g. disk0s2) and stage signed IPSW stub
+        print(f"\n[Step 2/5] Creating {STUB_VOLUME_GIB:.1f} GiB 'FinnOS Stub' APFS partition after {live_host.physical_store} and staging stub...")
+        parts_before_stub = _list_disk_partitions(plan.disk_id)
         subprocess.run(
-            ["diskutil", "addPartition", plan.container_id, "APFS", "FinnOS Stub", f"{stub_bytes}B"],
+            ["diskutil", "addPartition", live_host.physical_store, "APFS", "FinnOS Stub", f"{stub_bytes}B"],
             check=True,
         )
+        stub_slice = _find_new_partition(parts_before_stub, _list_disk_partitions(plan.disk_id), "FinnOS Stub")
         stub_mount = _resolve_apfs_volume_mount("FinnOS Stub")
         shutil.copytree(ipsw_stub_dir, stub_mount, dirs_exist_ok=True, symlinks=True)
-        print(f"  Staged signed stub from {ipsw_stub_dir} -> {stub_mount}")
+        print(f"  Staged signed stub from {ipsw_stub_dir} -> {stub_mount} (partition {stub_slice})")
 
-        # Step 3: Create FAT32 ESP (FINNOS_ESP), stage m1n1 + U-Boot + EFI, collect vendor firmware
-        print(f"\n[Step 3/5] Creating {plan.esp_mib} MiB FAT32 ESP ('FINNOS_ESP') and staging boot chain + vendorfw...")
+        # Step 3: Create FAT32 ESP (FINNOS_ESP) right after stub_slice, stage m1n1 + U-Boot + EFI, collect vendor firmware
+        print(f"\n[Step 3/5] Creating {plan.esp_mib} MiB FAT32 ESP ('FINNOS_ESP') after {stub_slice} and staging boot chain + vendorfw...")
         parts_before_esp = _list_disk_partitions(plan.disk_id)
         subprocess.run(
-            ["diskutil", "addPartition", plan.disk_id, "EFI", "FINNOS_ESP", f"{esp_bytes}B"],
+            [
+                "diskutil", "addPartition", stub_slice,
+                "%C12A7328-F81F-11D2-BA4B-00A0C93EC93B%", "%noformat%", f"{esp_bytes}B",
+            ],
             check=True,
         )
         esp_slice = _find_new_partition(parts_before_esp, _list_disk_partitions(plan.disk_id), "FINNOS_ESP")
         esp_dev = f"/dev/{esp_slice}"
+        esp_rdev = f"/dev/r{esp_slice}"
         subprocess.run(["diskutil", "unmount", esp_dev], check=False)
-        subprocess.run(["newfs_msdos", "-F", "32", "-v", "FINNOS_ESP", esp_dev], check=True)
+        subprocess.run(["newfs_msdos", "-F", "32", "-v", "FINNOS_ESP", esp_rdev], check=True)
         subprocess.run(["diskutil", "mount", esp_dev], check=True)
         esp_info = _diskutil_info_plist(esp_dev)
         esp_mount_str = esp_info.get("MountPoint")
@@ -2234,11 +2245,14 @@ def run_real_install(plan: InstallPlan, args: argparse.Namespace, host: Optional
             f"{fw_manifest['icc']['count']} Retina ICC profile(s) -> {esp_mount / 'vendorfw'}"
         )
 
-        # Step 4: Create FinnOS Linux root partition, stream rootfs image, write loader entry
-        print(f"\n[Step 4/5] Creating FinnOS Linux root partition on {plan.disk_id} and writing rootfs...")
+        # Step 4: Create FinnOS Linux root partition right after esp_slice (fit-to-fill before Recovery), stream rootfs, write loader entry
+        print(f"\n[Step 4/5] Creating FinnOS Linux root partition after {esp_slice} and writing rootfs...")
         parts_before_root = _list_disk_partitions(plan.disk_id)
         subprocess.run(
-            ["diskutil", "addPartition", plan.disk_id, "%Linux%", "FinnOS", "0"],
+            [
+                "diskutil", "addPartition", esp_slice,
+                "%0FC63DAF-8483-4772-8E79-3D69D8477DE4%", "%noformat%", "0",
+            ],
             check=True,
         )
         root_slice = _find_new_partition(parts_before_root, _list_disk_partitions(plan.disk_id), "FinnOS")
@@ -2364,6 +2378,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--i-understand-dual-boot-risks",
         action="store_true",
         help="Required acknowledgement flag for --install.",
+    )
+    p.add_argument(
+        "--use-free-space",
+        action="store_true",
+        help="Skip Step 1 APFS container resize and place Stub/ESP/Root in existing free space after the macOS APFS store.",
     )
     p.add_argument(
         "--dry-run",
