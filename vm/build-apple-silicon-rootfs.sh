@@ -760,16 +760,41 @@ tar -C "$WORK_DIR" -cf - "$BUNDLE_DIR_NAME" | zstd -T0 -19 -f -o "$OUT_DIR/$BUND
 # ---------------------------------------------------------------------------
 # Stage 7: Unmount cleanly, compress rootfs, write SHA256SUMS
 # ---------------------------------------------------------------------------
-note "[7/7] Unmounting ext4 image, compressing with zstd -T0 -19, and writing $CHECKSUM_ARTIFACT"
+note "[7/7] Unmounting ext4 image, compressing with zstd, and writing $CHECKSUM_ARTIFACT"
+# Terminate any stray chroot helper daemons (e.g. gpg-agent from pacstrap -K) holding $MNT open.
+for p in /proc/[0-9]*; do
+    pid="${p#/proc/}"
+    [ "$pid" = "$$" ] && continue
+    root_link="$(readlink -f "$p/root" 2>/dev/null || true)"
+    cwd_link="$(readlink -f "$p/cwd" 2>/dev/null || true)"
+    case "$root_link:$cwd_link" in
+        *"$MNT"*) kill -TERM "$pid" 2>/dev/null || true ;;
+    esac
+done
+sleep 1
+for p in /proc/[0-9]*; do
+    pid="${p#/proc/}"
+    [ "$pid" = "$$" ] && continue
+    root_link="$(readlink -f "$p/root" 2>/dev/null || true)"
+    cwd_link="$(readlink -f "$p/cwd" 2>/dev/null || true)"
+    case "$root_link:$cwd_link" in
+        *"$MNT"*) kill -KILL "$pid" 2>/dev/null || true ;;
+    esac
+done
 sync
-umount "$MNT"
+for sub in dev/pts dev proc sys run; do
+    if mountpoint -q "$MNT/$sub" 2>/dev/null; then
+        umount -lf "$MNT/$sub" 2>/dev/null || true
+    fi
+done
+umount -R "$MNT" || { sleep 2; sync; umount -R "$MNT"; }
 MOUNTED=0
 
 if command -v e2fsck >/dev/null 2>&1; then
     e2fsck -fy "$RAW_IMG" || true
 fi
 
-zstd -T0 -19 -f "$RAW_IMG" -o "$OUT_DIR/$ROOTFS_ARTIFACT"
+zstd -T0 -12 -f "$RAW_IMG" -o "$OUT_DIR/$ROOTFS_ARTIFACT"
 rm -f "$RAW_IMG"
 
 (
