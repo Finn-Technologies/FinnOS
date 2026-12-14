@@ -180,9 +180,9 @@ Window {
                     elide: Text.ElideRight
                     color: FinnTheme.ink
                     font.family: FinnTheme.fontFamily
-                    font.pixelSize: root.isTv ? 26 : (root.isMobile ? 24 : 15)
-                    font.weight: Font.DemiBold
-                    font.letterSpacing: root.isMobile ? -0.4 : -0.15
+                    font.pixelSize: root.isTv ? 28 : (root.isMobile ? 20 : 22)
+                    font.weight: Font.Normal
+                    font.letterSpacing: root.isTv ? -0.4 : -0.3
                     height: root.isTv ? 38 : (root.isMobile ? 34 : 32)
                     verticalAlignment: Text.AlignVCenter
                 }
@@ -276,7 +276,7 @@ Window {
                                     color: FinnTheme.mute
                                     font.family: FinnTheme.fontFamily
                                     font.pixelSize: 11
-                                    font.weight: Font.Medium
+                                    font.weight: Font.Normal
                                     font.letterSpacing: 0.2
                                     leftPadding: root.isMobile ? 8 : 10
                                     topPadding: 6
@@ -419,7 +419,7 @@ Window {
                     color: FinnTheme.ink
                     font.family: FinnTheme.fontFamily
                     font.pixelSize: root.isTv ? 28 : (root.isMobile ? 20 : 22)
-                    font.weight: Font.DemiBold
+                    font.weight: Font.Normal
                     font.letterSpacing: root.isTv ? -0.4 : -0.3
                 }
 

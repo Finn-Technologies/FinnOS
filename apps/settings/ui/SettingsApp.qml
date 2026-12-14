@@ -256,8 +256,8 @@ FinnApplicationWindow {
 
                 Column {
                     id: aboutCol
-                    x: win.pageInset
-                    width: parent.width - 2 * win.pageInset
+                    x: 0
+                    width: parent.width
                     spacing: 10
                     opacity: win.aboutUpdateOpen ? 0.0 : 1.0
                     visible: opacity > 0.01

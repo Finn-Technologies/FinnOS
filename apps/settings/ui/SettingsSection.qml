@@ -25,7 +25,7 @@ Column {
             color: FinnTheme.ink
             font.family: FinnTheme.fontFamily
             font.pixelSize: 12
-            font.weight: Font.Medium
+            font.weight: Font.Normal
             lineHeight: 16
             lineHeightMode: Text.FixedHeight
             elide: Text.ElideRight
