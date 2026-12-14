@@ -572,8 +572,13 @@ mount --bind /dev "$MNT/dev"
 mount --bind /dev/pts "$MNT/dev/pts"
 mount -t proc proc "$MNT/proc"
 mount -t sysfs sysfs "$MNT/sys"
+if [ -r /etc/resolv.conf ]; then
+    rm -f "$MNT/etc/resolv.conf"
+    cp -L /etc/resolv.conf "$MNT/etc/resolv.conf"
+fi
 
 chroot "$MNT" /opt/finnos/base/setup.sh apple-silicon
+rm -rf "$MNT/var/cache/pacman/pkg/"*
 
 for sub in dev/pts dev proc sys; do
     if mountpoint -q "$MNT/$sub"; then

@@ -88,6 +88,21 @@ fi
 if [ "$ARCH" = "x86_64" ]; then
     cat "$HERE/pacman.multilib.conf" >> "$PACMAN_CONF_TMP"
 fi
+if [ "$PROFILE" = "apple-silicon" ]; then
+    if [ -f "$HERE/apple-silicon/finn-apple-silicon.pacman.conf" ] && [ ! -f /etc/pacman.d/finn-apple-silicon.conf ]; then
+        install -Dm644 "$HERE/apple-silicon/finn-apple-silicon.pacman.conf" /etc/pacman.d/finn-apple-silicon.conf
+    fi
+    if [ -f /etc/pacman.d/finn-apple-silicon.conf ]; then
+        awk '
+          !inserted && /^\[core\]/ {
+            print "Include = /etc/pacman.d/finn-apple-silicon.conf"
+            print ""
+            inserted=1
+          }
+          { print }
+        ' "$PACMAN_CONF_TMP" > "${PACMAN_CONF_TMP}.new" && mv "${PACMAN_CONF_TMP}.new" "$PACMAN_CONF_TMP"
+    fi
+fi
 install -m644 "$PACMAN_CONF_TMP" /etc/pacman.conf
 rm -f "$PACMAN_CONF_TMP"
 if [ -f "$ROOT/repo/finnos-mirrorlist" ]; then
