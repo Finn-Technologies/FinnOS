@@ -910,7 +910,7 @@ FinnToggle::FinnToggle(bool checked, QWidget* parent)
     }
     setCursor(Qt::PointingHandCursor);
 
-    toggle_spring_.init(this, springs::kSnappy, progress_, [this](double v) {
+    toggle_spring_.init(this, springs::kToggle, progress_, [this](double v) {
         progress_ = std::clamp(v, 0.0, 1.0);
         update();
     });

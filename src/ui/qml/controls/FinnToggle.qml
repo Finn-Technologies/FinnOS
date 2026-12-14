@@ -23,24 +23,28 @@ Item {
 
     FinnSpring {
         id: knobSpring
-        preset: "snappy"
+        preset: "toggle"
     }
     Component.onCompleted: knobSpring.snap(checked ? 1.0 : 0.0)
     onCheckedChanged: knobSpring.target = checked ? 1.0 : 0.0
+
+    // The track colour follows the knob's spring, so both turn on and off
+    // as one motion instead of a knob and a separate fade.
+    readonly property color offColor: FinnTheme.withAlpha(FinnTheme.ink, FinnTheme.dark ? 0.22 : 0.18)
+    function mixColor(a, b, t) {
+        return Qt.rgba(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t,
+                       a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t)
+    }
 
     Rectangle {
         anchors.fill: parent
         radius: height / 2
         color: {
-            var base = root.checked ? FinnTheme.accent : FinnTheme.withAlpha(FinnTheme.ink, FinnTheme.dark ? 0.22 : 0.18)
+            var t = Math.max(0, Math.min(1, knobSpring.value))
+            var base = root.mixColor(root.offColor, FinnTheme.accent, t)
             if (ma.containsPress) return Qt.darker(base, 1.1)
             if (ma.containsMouse) return Qt.lighter(base, 1.08)
             return base
-        }
-
-        Behavior on color {
-            enabled: !FinnTheme.reducedMotion
-            ColorAnimation { duration: FinnTheme.motionHoverIn; easing.type: Easing.OutCubic }
         }
     }
 

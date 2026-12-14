@@ -72,6 +72,8 @@ inline constexpr SpringParams kSnappy{484.0, 44.0, 1.0};
 inline constexpr SpringParams kSmooth{324.0, 36.0, 1.0};
 // omega0 ~ 18.97 rad/s, zeta ~ 0.632 (controlled playful bounce)
 inline constexpr SpringParams kBouncy{360.0, 24.0, 1.0};
+// omega0 = 28 rad/s, zeta = 0.8 (quick switch knob with a hint of overshoot)
+inline constexpr SpringParams kToggle{784.0, 44.8, 1.0};
 // omega0 = 14 rad/s, zeta = 1.0 (calm entrance for larger surfaces)
 inline constexpr SpringParams kGentle{196.0, 28.0, 1.0};
 // omega0 ~ 16.73 rad/s, zeta ~ 0.956 (taut overscroll snap-back)
