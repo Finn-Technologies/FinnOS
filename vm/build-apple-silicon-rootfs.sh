@@ -631,6 +631,7 @@ chroot "$MNT" bash -c '
     systemctl disable getty@tty1.service 2>/dev/null || true
     systemctl mask getty@tty1.service 2>/dev/null || true
     systemctl set-default graphical.target 2>/dev/null || true
+    ldconfig 2>/dev/null || true
 '
 umount "$MNT/sys" "$MNT/proc" "$MNT/dev"
 
