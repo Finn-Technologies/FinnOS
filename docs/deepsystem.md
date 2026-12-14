@@ -41,6 +41,10 @@ Type `/calc 24*7` for arithmetic or `/open notes` for a launch card. Both
 work offline without a model. Local commands and workspace previews stay
 visible in the chat, and you can still ask about an earlier reply.
 
+The chat follows a reply as it arrives. Scroll up to keep your place while
+reading an earlier line. Choose **Latest** or scroll back to the bottom to
+follow the reply again.
+
 CoreAI and API providers receive the current message and the most recent
 complete exchanges that fit within 10,000 characters combined. DeepSystem
 skips local commands, their results, workspace previews and unanswered prompts.
@@ -80,8 +84,10 @@ ctest --test-dir build/deepsystem-tests --output-on-failure
 ```
 
 The loopback provider tests inspect the exact messages sent after local actions,
-failed requests and model changes. To also exercise local inference and measure
-throughput, supply a compatible GGUF and put `llama-server` on the PATH.
+failed requests and model changes. When Qt Quick Test and `qmltestrunner` are
+available, CTest also checks the transcript offscreen with a growing reply and
+a follow-up. To exercise local inference and measure throughput, supply a
+compatible GGUF and put `llama-server` on the PATH.
 
 ```sh
 FINN_TEST_GGUF=/path/to/chat.gguf ctest --test-dir build/deepsystem-tests --output-on-failure

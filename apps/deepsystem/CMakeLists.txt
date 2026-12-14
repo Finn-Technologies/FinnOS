@@ -26,6 +26,7 @@ set(FINN_DEEPSYSTEM_QML_FILES
     ui/AvatarBadge.qml
     ui/SectionCard.qml
     ui/FormField.qml
+    ui/ChatTranscript.qml
     ui/ChatView.qml
     ui/ProfilePage.qml
     ui/ProvidersPage.qml

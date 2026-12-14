@@ -31,8 +31,6 @@ Item {
     readonly property real columnMaxWidth: isTv ? 960 : 760
     readonly property int edgeInset: isTv ? 28 : (isMobile ? 8 : 16)
 
-    property bool _pinnedToBottom: true
-
     function focusComposer() {
         composerInput.forceActiveFocus()
     }
@@ -77,24 +75,9 @@ Item {
         if (root.busy) return
         var trimmed = composerInput.text.trim()
         if (trimmed.length === 0) return
-        _pinnedToBottom = true
         root.sendRequested(trimmed)
         if (root.busy || !root.statusText) composerInput.text = ""
-        Qt.callLater(scrollToBottom)
-    }
-
-    function scrollToBottom() {
-        if (messageList.count > 0 || root.busy) {
-            messageList.positionViewAtEnd()
-        }
-    }
-
-    onBusyChanged: {
-        if (busy && _pinnedToBottom) Qt.callLater(scrollToBottom)
-    }
-
-    onMessagesChanged: {
-        if (_pinnedToBottom) Qt.callLater(scrollToBottom)
+        messageList.showLatest()
     }
 
     // Hidden clipboard helper so message copy requires zero extra C++ hooks
@@ -156,37 +139,15 @@ Item {
             }
 
             // Active conversation stream
-            ListView {
+            ChatTranscript {
                 id: messageList
                 visible: (root.messages && root.messages.length > 0) || root.busy
-                anchors.fill: parent
-                clip: true
+                messages: root.messages
                 spacing: root.isTv ? 16 : 12
                 topMargin: root.isTv ? 14 : 8
                 bottomMargin: root.isTv ? 20 : 12
-                boundsBehavior: Flickable.DragOverBounds
-                model: root.messages
 
-                onCountChanged: {
-                    if (root._pinnedToBottom) Qt.callLater(root.scrollToBottom)
-                }
-
-                onContentHeightChanged: {
-                    if (root._pinnedToBottom) Qt.callLater(root.scrollToBottom)
-                }
-
-                onMovementEnded: {
-                    root._pinnedToBottom = atYEnd || contentHeight <= height
-                }
-
-                onContentYChanged: {
-                    if (moving) {
-                        root._pinnedToBottom = atYEnd || (contentY + height >= contentHeight - 36)
-                    }
-                }
-
-                // Live thinking / CoreAI preparation footer
-                footer: Item {
+                activity: Item {
                     width: messageList.width
                     height: visible ? (busyCol.implicitHeight + (root.isTv ? 22 : 16)) : 0
                     visible: root.busy && (!root.messages.length || root.messages[root.messages.length - 1].role !== "assistant")
@@ -239,17 +200,18 @@ Item {
                     }
                 }
 
-                delegate: Item {
+                messageDelegate: Item {
                     id: msgRow
                     width: messageList.width
                     height: msgContainer.implicitHeight
 
-                    readonly property string role: (modelData && modelData.role) ? String(modelData.role) : "assistant"
-                    readonly property string content: (modelData && modelData.content) ? String(modelData.content) : ""
-                    readonly property string actionId: (modelData && modelData.action) ? String(modelData.action).trim() : ""
-                    readonly property string preference: modelData.preference || ""
-                    readonly property bool hasSnapshot: !!modelData.snapshot
-                    readonly property var windows: modelData.windows || []
+                    readonly property var entry: parent.entry
+                    readonly property string role: entry.role || "assistant"
+                    readonly property string content: entry.content || ""
+                    readonly property string actionId: (entry.action || "").trim()
+                    readonly property string preference: entry.preference || ""
+                    readonly property bool hasSnapshot: !!entry.snapshot
+                    readonly property var windows: entry.windows || []
                     readonly property bool isUser: role === "user"
                     readonly property bool isSystem: role === "system"
                     readonly property var launchInfo: actionId.length > 0 ? root.appMeta(actionId) : null
@@ -423,7 +385,7 @@ Item {
 
             // Floating jump-to-bottom button when scrolled up in a long conversation
             FinnButton {
-                visible: messageList.visible && !root._pinnedToBottom && messageList.contentHeight > messageList.height + 60
+                visible: messageList.visible && !messageList.following && messageList.contentHeight > messageList.height + 60
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: 8
@@ -431,10 +393,7 @@ Item {
                 text: "Latest"
                 variant: "secondary"
                 radius: FinnTheme.radiusPill
-                onClicked: {
-                    root._pinnedToBottom = true
-                    root.scrollToBottom()
-                }
+                onClicked: messageList.showLatest()
             }
         }
 
