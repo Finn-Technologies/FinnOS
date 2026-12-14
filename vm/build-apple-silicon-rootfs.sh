@@ -623,6 +623,7 @@ mount -t proc proc "$MNT/proc"
 mount -t sysfs sysfs "$MNT/sys"
 chroot "$MNT" bash -c '
     for unit in seatd.service finn-login-auth.service finn-comp.service finn-greeter.service \
+                finn-session.service finn-shell.service finn-wallpaper.service \
                 finn-growfs.service finn-apple-silicon-quirks.service NetworkManager.service \
                 bluetooth.service speakersafetyd.service power-profiles-daemon.service; do
         systemctl enable "$unit" 2>/dev/null || true
