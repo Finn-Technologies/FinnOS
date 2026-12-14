@@ -603,6 +603,14 @@ note "[3/7] Building and installing FinnOS + finn-bootaa64.efi"
 note "[4/7] Applying Apple Silicon configuration (board: $BOARD)"
 if [ "$BOARD" != "generic" ]; then
     "$SETUP_TOOL" apply --board "$BOARD" --root "$MNT"
+    install -Dm644 "$REPO_ROOT/base/apple-silicon/mkinitcpio-apple-silicon.conf" \
+        "$MNT/etc/mkinitcpio.conf.d/90-finn-apple-silicon.conf"
+    # Rebuild initramfs with all Apple Silicon M1-M4 early-boot modules (gzip for Aura Stage 2).
+    mount --bind /dev "$MNT/dev"
+    mount -t proc proc "$MNT/proc"
+    mount -t sysfs sysfs "$MNT/sys"
+    chroot "$MNT" mkinitcpio -P
+    umount "$MNT/sys" "$MNT/proc" "$MNT/dev"
 else
     mkdir -p "$MNT/etc/finn"
     printf 'BOARD=generic\nKERNEL_TRACK=%s\n' "$KERNEL_TRACK" > "$MNT/etc/finn/apple-silicon.conf"
