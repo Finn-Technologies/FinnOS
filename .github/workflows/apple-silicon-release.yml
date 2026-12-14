@@ -76,7 +76,7 @@ jobs:
               pacman-key --populate archlinuxarm
               pacman -Syu --noconfirm --needed \
                 arch-install-scripts e2fsprogs zstd tar python \
-                base-devel cmake ninja pkgconf git curl \
+                base-devel cmake ninja pkgconf git curl clang lld \
                 qt6-base qt6-svg qt6-wayland qt6-declarative qt6-shadertools \
                 qt6-tools qt6-webengine layer-shell-qt libinput wayland \
                 wayland-protocols

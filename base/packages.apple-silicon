@@ -28,21 +28,26 @@ plymouth
 # prefer the mainline-tracking Asahi kernel, linux-aurora can be swapped
 # for linux-asahi.
 linux-aurora
-m1n1
-uboot-asahi
-asahi-scripts
-asahi-fwextract
+m1n1-aurora
+uboot-aurora
+aurora-scripts
+aurora-fwextract
+aurora-audio
+alsa-ucm-conf-aurora
 speakersafetyd
+bankstown
+triforce-lv2
+avd-fw
 linux-firmware
 libdrm
 libinput
 seatd
 
-# Mesa provides GBM/EGL/GLES/Vulkan (including Apple AGX OpenGL and Honeykrisp
-# Vulkan via `mesa` / `vulkan-asahi` from the `[aurora]` or `[asahi]` repo in
+# Mesa AGX OpenGL and Honeykrisp Vulkan (`mesa-aurora` / `vulkan-aurora` from
 # base/apple-silicon/finn-apple-silicon.pacman.conf); libglvnd dispatches EGL
 # and GLESv2.
-mesa
+mesa-aurora
+vulkan-aurora
 libglvnd
 wayland
 wayland-protocols
@@ -76,7 +81,6 @@ freetype2
 fontconfig
 libwebp
 alsa-lib
-alsa-ucm-conf
 ttf-dejavu
 noto-fonts
 noto-fonts-cjk

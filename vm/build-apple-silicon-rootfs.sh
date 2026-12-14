@@ -503,16 +503,16 @@ note "[2/7] Provisioning Apple Silicon base system ($KERNEL_PKG via [$KERNEL_REP
     printf 'SigLevel = Optional TrustAll\n\n'
     if [ "$KERNEL_REPO" = "asahi" ]; then
         cat <<'EOF'
-[asahi]
+[asahi-alarm]
 SigLevel = Optional TrustAll
-Server = https://cdn.asahilinux.org/aarch64/$repo
+Server = https://github.com/asahi-alarm/asahi-alarm/releases/download/$arch
 
 EOF
     else
         cat <<'EOF'
-[aurora]
+[omarchy]
 SigLevel = Optional TrustAll
-Server = https://repo.aurorasilicon.org/os/$arch
+Server = https://pkgs.omarchy.org/edge/$arch
 
 EOF
     fi
@@ -524,18 +524,35 @@ EOF
     ' /etc/pacman.conf
 } > "$PACMAN_CONF"
 
-# Parse base/packages.apple-silicon and map kernel package to selected track.
-mapfile -t PKGS < <(
-    sed -e 's/#.*//' -e 's/[[:space:]]//g' "$PKG_LIST" \
-    | grep -v '^$' \
-    | sed -e "s/^linux-aurora\$/$KERNEL_PKG/"
-)
+# Parse base/packages.apple-silicon and map kernel/boot/GPU packages to selected track.
+if [ "$KERNEL_REPO" = "asahi" ]; then
+    mapfile -t PKGS < <(
+        sed -e 's/#.*//' -e 's/[[:space:]]//g' "$PKG_LIST" \
+        | grep -v '^$' \
+        | sed -e "s/^linux-aurora\$/$KERNEL_PKG/" \
+              -e 's/^m1n1-aurora$/m1n1/' \
+              -e 's/^uboot-aurora$/uboot-asahi/' \
+              -e 's/^aurora-scripts$/asahi-scripts/' \
+              -e 's/^aurora-fwextract$/asahi-fwextract/' \
+              -e 's/^aurora-audio$/asahi-audio/' \
+              -e 's/^alsa-ucm-conf-aurora$/alsa-ucm-conf-asahi/' \
+              -e 's/^mesa-aurora$/mesa/' \
+              -e '/^vulkan-aurora$/d'
+    )
+else
+    mapfile -t PKGS < <(
+        sed -e 's/#.*//' -e 's/[[:space:]]//g' "$PKG_LIST" \
+        | grep -v '^$' \
+        | sed -e "s/^linux-aurora\$/$KERNEL_PKG/"
+    )
+fi
 [ "${#PKGS[@]}" -gt 0 ] || die "package list $PKG_LIST produced zero packages"
 
 pacstrap -K -C "$PACMAN_CONF" "$MNT" "${PKGS[@]}"
 
-# Install Apple Silicon pacman drop-in inside target rootfs.
+# Install Apple Silicon pacman drop-in and active pacman.conf inside target rootfs.
 install -Dm644 "$PACMAN_DROPIN" "$MNT/etc/pacman.d/finn-apple-silicon.conf"
+install -Dm644 "$PACMAN_CONF" "$MNT/etc/pacman.conf"
 
 # Copy FinnOS repository into /opt/finnos inside the target rootfs and run base/setup.sh apple-silicon.
 mkdir -p "$MNT/opt/finnos"
@@ -627,12 +644,14 @@ find_boot_file() {
 }
 
 M1N1_BIN="$(find_boot_file m1n1.bin \
+    "$MNT/usr/lib/aurora-boot/m1n1.bin" \
     "$MNT/usr/lib/asahi-boot/m1n1.bin" \
-    "$MNT/boot/m1n1.bin")" || die "m1n1.bin not found in rootfs ($MNT/usr/lib/asahi-boot)"
+    "$MNT/boot/m1n1.bin")" || die "m1n1.bin not found in rootfs ($MNT/usr/lib/{aurora,asahi}-boot)"
 
 UBOOT_BIN="$(find_boot_file u-boot-nodtb.bin.gz \
+    "$MNT/usr/lib/aurora-boot/u-boot-nodtb.bin.gz" \
     "$MNT/usr/lib/asahi-boot/u-boot-nodtb.bin.gz" \
-    "$MNT/boot/u-boot-nodtb.bin.gz")" || die "u-boot-nodtb.bin.gz not found in rootfs ($MNT/usr/lib/asahi-boot)"
+    "$MNT/boot/u-boot-nodtb.bin.gz")" || die "u-boot-nodtb.bin.gz not found in rootfs ($MNT/usr/lib/{aurora,asahi}-boot)"
 
 EFI_BIN="$(find_boot_file finn-bootaa64.efi \
     "$MNT/usr/share/finn/boot/finn-bootaa64.efi" \
@@ -646,8 +665,12 @@ DTB_FOUND=0
 DTB_SEARCH_DIRS=(
     "$MNT/boot/dtbs/apple"
     "$MNT/boot/dtbs"
+    "$MNT/usr/lib/aurora-boot"
     "$MNT/usr/lib/asahi-boot"
 )
+for mod_dtb in "$MNT"/usr/lib/modules/*/dtb/apple "$MNT"/usr/lib/modules/*/dtb; do
+    [ -d "$mod_dtb" ] && DTB_SEARCH_DIRS+=("$mod_dtb")
+done
 
 if [ "$BOARD" = "generic" ]; then
     for d in "${DTB_SEARCH_DIRS[@]}"; do
