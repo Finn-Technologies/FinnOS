@@ -173,6 +173,7 @@ import os
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 root = os.environ["FINN_OTA_ROOT"]
 work = os.environ["FINN_VERIFY_WORK"]
@@ -194,6 +195,23 @@ from finn_ota.backend import GrubBootBackend, SystemdBootBackend  # noqa: E402
 from finn_ota.config import OtaConfig  # noqa: E402
 from finn_ota.download import sha256_file  # noqa: E402
 from finn_ota.health import run_health_check  # noqa: E402
+
+BOOT_FIXTURES = {
+    "vmlinuz": b"fake-vmlinuz-slot-a",
+    "initramfs.img": b"fake-initramfs-slot-a",
+}
+
+def seed_boot_fixture(boot_dir: str) -> None:
+    # The fixture simulates boot selection, so it needs non-empty files, not a bootable kernel.
+    source = Path(boot_dir) / "finnos" / "a"
+    source.mkdir(parents=True, exist_ok=True)
+    for name, data in BOOT_FIXTURES.items():
+        (source / name).write_bytes(data)
+
+def check_boot_fixture(boot_dir: str, slot: str) -> None:
+    target = Path(boot_dir) / "finnos" / slot
+    for name, data in BOOT_FIXTURES.items():
+        assert (target / name).read_bytes() == data, f"incorrect {name} for slot {slot}"
 
 def extract_version_from_ext4(img_file: str) -> str:
     proc = subprocess.run(
@@ -246,6 +264,7 @@ sb_boot = os.path.join(sb_root, "boot")
 sb_entries = os.path.join(sb_boot, "loader", "entries")
 sb_state = os.path.join(sb_root, "state")
 os.makedirs(sb_entries, exist_ok=True)
+seed_boot_fixture(sb_boot)
 os.makedirs(sb_state, exist_ok=True)
 sb_cmdline = os.path.join(sb_root, "cmdline")
 sb_ver = os.path.join(sb_root, "version")
@@ -296,6 +315,7 @@ assert sha256_file(slot_b_dev) == sha256_file(img_030), "slot B mismatch after d
 check_ext4_fsck(slot_b_file)
 assert extract_version_from_ext4(slot_b_file) == "0.3.0"
 assert os.path.isfile(os.path.join(sb_entries, "finnos-b+3.conf"))
+check_boot_fixture(sb_boot, "b")
 
 # Simulate systemd-boot decrementing +3 -> +2-1 and booting slot B
 os.replace(os.path.join(sb_entries, "finnos-b+3.conf"), os.path.join(sb_entries, "finnos-b+2-1.conf"))
@@ -394,12 +414,8 @@ gb_root = os.path.join(work, "gb")
 gb_boot = os.path.join(gb_root, "boot")
 gb_state = os.path.join(gb_root, "state")
 os.makedirs(os.path.join(gb_boot, "grub"), exist_ok=True)
-os.makedirs(os.path.join(gb_boot, "finnos", "a"), exist_ok=True)
 os.makedirs(gb_state, exist_ok=True)
-with open(os.path.join(gb_boot, "finnos", "a", "vmlinuz"), "wb") as f:
-    f.write(b"fake-vmlinuz-slot-a")
-with open(os.path.join(gb_boot, "finnos", "a", "initramfs.img"), "wb") as f:
-    f.write(b"fake-initramfs-slot-a")
+seed_boot_fixture(gb_boot)
 gb_cmdline = os.path.join(gb_root, "cmdline")
 gb_ver = os.path.join(gb_root, "version")
 gb_mid = os.path.join(gb_root, "machine-id")
@@ -434,8 +450,7 @@ cfg_gb = OtaConfig(
 gres_a = cli._do_apply(cfg_gb, gb, make_apply_args())
 assert gres_a["staged_slot"] == "b" and gres_a["used_delta"] is True
 assert sha256_file(slot_b_dev) == sha256_file(img_030)
-assert os.path.isfile(os.path.join(gb_boot, "finnos", "b", "vmlinuz"))
-assert os.path.isfile(os.path.join(gb_boot, "finnos", "b", "initramfs.img"))
+check_boot_fixture(gb_boot, "b")
 env = gb._read_grubenv()
 assert env["finn_pending_slot"] == "b" and env["finn_tries_left"] == "3" and env.get("finn_show_slots") == "1"
 
@@ -523,6 +538,7 @@ if os.environ.get("FINN_VERIFY_HAS_LOSETUP") == "1":
     blk_entries = os.path.join(blk_boot, "loader", "entries")
     blk_state = os.path.join(blk_root, "state")
     os.makedirs(blk_entries, exist_ok=True)
+    seed_boot_fixture(blk_boot)
     os.makedirs(blk_state, exist_ok=True)
     blk_cmdline = os.path.join(blk_root, "cmdline")
     blk_ver = os.path.join(blk_root, "version")
@@ -558,6 +574,7 @@ if os.environ.get("FINN_VERIFY_HAS_LOSETUP") == "1":
     )
     bres = cli._do_apply(cfg_blk, sb_blk, make_apply_args())
     assert bres["staged_slot"] == "b"
+    check_boot_fixture(blk_boot, "b")
     # Note: on Linux block devices os.path.getsize(dev)==0 and `zstd --patch-from`
     # requires a regular file, so cli._can_delta() falls back to full artifact.
     assert bres["used_delta"] is False
