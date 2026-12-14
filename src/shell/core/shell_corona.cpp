@@ -10,6 +10,7 @@
 #include "ui/finn/theme.hpp"
 
 #include <QBuffer>
+#include <QClipboard>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QLocale>
@@ -142,6 +143,48 @@ QString search_key(const QString& value) {
         }
     }
     return result;
+}
+
+bool matches_action_keywords(const QString& query_key, const QStringList& keywords) {
+    if (query_key.size() < 2) return false;
+    const QStringList query_words = query_key.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    if (query_words.isEmpty()) return false;
+    for (const QString& raw : keywords) {
+        const QString term = search_key(raw);
+        if (term.isEmpty()) continue;
+        if (term.startsWith(query_key)) {
+            return true;
+        }
+        const QStringList term_words = term.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        for (const QString& tw : term_words) {
+            if (tw.startsWith(query_key)) return true;
+        }
+    }
+    if (query_words.size() > 1) {
+        bool all_matched = true;
+        bool checked = false;
+        for (const QString& qw : query_words) {
+            if (qw.size() < 2) continue;
+            checked = true;
+            bool word_hit = false;
+            for (const QString& raw : keywords) {
+                const QString term = search_key(raw);
+                for (const QString& tw : term.split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+                    if (tw.startsWith(qw)) {
+                        word_hit = true;
+                        break;
+                    }
+                }
+                if (word_hit) break;
+            }
+            if (!word_hit) {
+                all_matched = false;
+                break;
+            }
+        }
+        if (checked && all_matched) return true;
+    }
+    return false;
 }
 
 }  // namespace
@@ -315,24 +358,21 @@ QVariantList AppCatalogModel::appsInCategory(const QString& category) const {
 
 QVariantList AppCatalogModel::recentApps(int limit) const {
     QVariantList out;
-    const auto recents = finn::sys::load_recent_apps();
-    for (const auto& rid : recents) {
-        for (const auto& a : apps_) {
-            if (a.id == rid) {
-                out.append(toMap(a));
-                break;
-            }
+    if (limit <= 0) return out;
+    for (const auto& rid : finn::sys::load_recent_apps()) {
+        for (const auto& app : apps_) {
+            if (!app.installed || app.id != rid) continue;
+            const auto row = toMap(app);
+            if (!out.contains(row)) out.append(row);
+            break;
         }
+        if (out.size() >= limit) return out;
+    }
+    for (const auto& app : apps_) {
+        if (!app.installed) continue;
+        const auto row = toMap(app);
+        if (!out.contains(row)) out.append(row);
         if (out.size() >= limit) break;
-    }
-    QVariantList installed_list;
-    for (const auto& a : apps_) {
-        if (a.installed) installed_list.append(toMap(a));
-    }
-    int idx = 0;
-    while (out.size() < limit && !installed_list.isEmpty()) {
-        out.append(installed_list[idx % installed_list.size()]);
-        ++idx;
     }
     return out;
 }
@@ -349,8 +389,8 @@ QVariantList AppCatalogModel::searchQuery(const QString& query) const {
         calc.insert(QStringLiteral("kind"), QStringLiteral("math"));
         calc.insert(QStringLiteral("title"), QString::fromStdString(math));
         calc.insert(QStringLiteral("subtitle"), QStringLiteral("= %1").arg(q));
-        calc.insert(QStringLiteral("icon"), QStringLiteral("search-01"));
-        calc.insert(QStringLiteral("action"), QString());
+        calc.insert(QStringLiteral("icon"), QStringLiteral("calculator"));
+        calc.insert(QStringLiteral("action"), QStringLiteral("copy"));
         out.append(calc);
     }
 
@@ -386,16 +426,100 @@ QVariantList AppCatalogModel::searchQuery(const QString& query) const {
         if (out.size() >= 8) break;
     }
 
-    // Quick theme toggle actions
-    const QString theme_terms = search_key(QCoreApplication::translate("FinnOS", "dark light theme"));
-    if (key.contains(QLatin1String("dark")) || key.contains(QLatin1String("light")) ||
-        key.contains(QLatin1String("theme")) || theme_terms.split(QLatin1Char(' ')).contains(key)) {
+    // Built-in quick actions backed by real ShellCorona handlers
+    auto appendAction = [&](const QString& kind, const QString& title,
+                            const QString& subtitle, const QString& icon,
+                            const QString& target = QString()) {
+        if (out.size() >= 8) return;
         QVariantMap act;
-        act.insert(QStringLiteral("kind"), QStringLiteral("toggle_theme"));
-        act.insert(QStringLiteral("title"), QCoreApplication::translate("FinnOS", "Toggle Dark / Light Appearance"));
-        act.insert(QStringLiteral("subtitle"), QCoreApplication::translate("FinnOS", "System Appearance"));
-        act.insert(QStringLiteral("icon"), QStringLiteral("swatch-book"));
+        act.insert(QStringLiteral("kind"), kind);
+        act.insert(QStringLiteral("title"), title);
+        act.insert(QStringLiteral("subtitle"), subtitle);
+        act.insert(QStringLiteral("icon"), icon);
+        if (!target.isEmpty()) act.insert(QStringLiteral("target"), target);
         out.append(act);
+    };
+
+    const bool direct = q.startsWith('?');
+    if (direct) out.clear();
+    if (out.size() == 8) out.removeLast();
+    appendAction(QStringLiteral("ask"), QCoreApplication::translate("FinnOS", "Ask DeepSystem"),
+                 QString(), QStringLiteral("deepsystem"), direct ? q.mid(1).trimmed() : q);
+    if (direct) return out;
+
+    const QStringList theme_keywords = {
+        QStringLiteral("dark"), QStringLiteral("light"), QStringLiteral("theme"),
+        QStringLiteral("appearance"), QStringLiteral("dark mode"), QStringLiteral("light mode"),
+        QCoreApplication::translate("FinnOS", "dark light theme"),
+        QCoreApplication::translate("FinnOS", "Appearance"),
+    };
+    if (matches_action_keywords(key, theme_keywords)) {
+        appendAction(QStringLiteral("toggle_theme"),
+                     QCoreApplication::translate("FinnOS", "Toggle Dark / Light Appearance"),
+                     QCoreApplication::translate("FinnOS", "System Appearance"),
+                     QStringLiteral("swatch-book"));
+    }
+
+    const QStringList quick_settings_keywords = {
+        QStringLiteral("quick settings"), QStringLiteral("control center"),
+        QStringLiteral("controls"), QStringLiteral("brightness"), QStringLiteral("volume"),
+        QCoreApplication::translate("FinnOS", "Quick settings"),
+        QCoreApplication::translate("FinnOS", "Control Center"),
+    };
+    if (matches_action_keywords(key, quick_settings_keywords)) {
+        appendAction(QStringLiteral("open_panel"),
+                     QCoreApplication::translate("FinnOS", "Quick Settings"),
+                     QCoreApplication::translate("FinnOS", "Network, audio, brightness & media"),
+                     QStringLiteral("sliders"),
+                     QStringLiteral("control"));
+    }
+
+    const QStringList lock_keywords = {
+        QStringLiteral("lock"), QStringLiteral("lock screen"),
+        QCoreApplication::translate("FinnOS", "Lock Screen"),
+    };
+    if (matches_action_keywords(key, lock_keywords)) {
+        appendAction(QStringLiteral("lock_screen"),
+                     QCoreApplication::translate("FinnOS", "Lock Screen"),
+                     QCoreApplication::translate("FinnOS", "Session"),
+                     QStringLiteral("lock"));
+    }
+
+    struct SettingsShortcut {
+        const char* page;
+        const char* title;
+        const char* icon;
+        QStringList keywords;
+    };
+    const std::vector<SettingsShortcut> settings_shortcuts = {
+        {"network", "Network Settings", "wifi",
+         {QStringLiteral("wifi"), QStringLiteral("wi-fi"), QStringLiteral("network"),
+          QStringLiteral("ethernet"), QStringLiteral("vpn"), QStringLiteral("proxy"),
+          QCoreApplication::translate("FinnOS", "Wi-Fi"),
+          QCoreApplication::translate("FinnOS", "Network")}},
+        {"sound", "Sound Settings", "volume-02",
+         {QStringLiteral("sound"), QStringLiteral("audio"), QStringLiteral("volume"),
+          QStringLiteral("mute"), QStringLiteral("speaker"),
+          QCoreApplication::translate("FinnOS", "Sound"),
+          QCoreApplication::translate("FinnOS", "Audio")}},
+        {"power", "Power Settings", "battery",
+         {QStringLiteral("power"), QStringLiteral("battery"), QStringLiteral("charging"),
+          QCoreApplication::translate("FinnOS", "Power"),
+          QCoreApplication::translate("FinnOS", "Battery")}},
+        {"displays", "Display Settings", "display",
+         {QStringLiteral("display"), QStringLiteral("resolution"), QStringLiteral("scale"),
+          QStringLiteral("screen"), QStringLiteral("monitor"),
+          QCoreApplication::translate("FinnOS", "Display")}},
+    };
+    for (const auto& entry : settings_shortcuts) {
+        if (out.size() >= 8) break;
+        if (matches_action_keywords(key, entry.keywords)) {
+            appendAction(QStringLiteral("open_settings"),
+                         QCoreApplication::translate("FinnOS", entry.title),
+                         QCoreApplication::translate("FinnOS", "Settings"),
+                         QString::fromLatin1(entry.icon),
+                         QString::fromLatin1(entry.page));
+        }
     }
     return out;
 }
@@ -691,7 +815,9 @@ void ShellCorona::publishBlurRects() {
             const double ph = 460.0 * pop_scale;
             addRect((w - pw) / 2.0, std::max(0.0, bar_top - pop_gap - ph), pw, ph, 12.0 * pop_scale);
         } else if (active_panel_ == QLatin1String("search")) {
-            const double spot_y = std::max(48.0, std::round(h * 0.28));
+            const double spot_h = (44.0 + 14.0 + 228.0) * pop_scale;
+            const double max_spot_y = std::max(24.0, bar_top - pop_gap - spot_h);
+            const double spot_y = std::max(24.0, std::min(std::round(h * 0.28), max_spot_y));
             const double sw1 = 300.0 * pop_scale;
             const double sh1 = 44.0 * pop_scale;
             const double sw2 = 350.0 * pop_scale;
@@ -1244,7 +1370,7 @@ void ShellCorona::syncFromDesktopServices() {
     const QString next_med_title = med.active && !med.title.isEmpty()
         ? med.title : QCoreApplication::translate("FinnOS", "No media playing");
     const QString next_med_artist = med.active ? med.artist : QString();
-    const double next_med_prog = med.active ? med.progress : 0.0;
+    const double next_med_prog = med.active ? std::clamp(med.progress, 0.0, 1.0) : 0.0;
 
     const bool dirty =
         wifi_available_ != next_wifi_avail ||
@@ -2239,20 +2365,38 @@ void ShellCorona::togglePanel(const QString& panelName) {
         return;
     }
     active_panel_ = cleaned;
+    if (active_panel_ == QLatin1String("control")) {
+        refreshHardwareStatus();
+    }
     emit panelChanged();
 }
 
 void ShellCorona::openPanel(const QString& panelName) {
-    active_panel_ = panelName.trimmed().toLower();
+    const QString cleaned = panelName.trimmed().toLower();
+    if (cleaned == QLatin1String("control")) {
+        refreshHardwareStatus();
+    }
+    if (active_panel_ == cleaned) return;
+    active_panel_ = cleaned;
     emit panelChanged();
 }
 
 void ShellCorona::closePanels() {
     if (active_panel_.isEmpty()) return;
-    const bool hadSearch = active_panel_ == QLatin1String("search");
     active_panel_.clear();
     emit panelChanged();
-    if (hadSearch) yieldOverlayFocus();
+    // Any interactive shell popover can take Wayland keyboard focus; yield it
+    // back to the active app window once no shell overlay remains open.
+    yieldOverlayFocus();
+}
+
+bool ShellCorona::copyToClipboard(const QString& text) {
+    if (text.isEmpty()) return false;
+    if (QClipboard* cb = QGuiApplication::clipboard()) {
+        cb->setText(text);
+        return true;
+    }
+    return false;
 }
 
 void ShellCorona::setHoverBlurRect(double x, double y, double w, double h, double radius) {

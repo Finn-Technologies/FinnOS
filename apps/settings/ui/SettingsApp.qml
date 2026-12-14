@@ -121,27 +121,27 @@ FinnApplicationWindow {
     navItems: {
         var items = []
         if (SettingsCtrl.wifiAvailable) {
-            items.push({ id: "wifi", label: qsTranslate("FinnOS", "Wi-Fi"), icon: "wifi", badgeColor: "#007BFF", section: "network" })
+            items.push({ id: "wifi", label: qsTranslate("FinnOS", "Wi-Fi"), icon: "wifi", section: "network" })
         }
         if (SettingsCtrl.bluetoothAvailable) {
-            items.push({ id: "bluetooth", label: qsTranslate("FinnOS", "Bluetooth"), icon: "bluetooth", badgeColor: "#007BFF", section: "network" })
+            items.push({ id: "bluetooth", label: qsTranslate("FinnOS", "Bluetooth"), icon: "bluetooth", section: "network" })
         }
         items.push({
             id: "network",
             label: (SettingsCtrl.wiredConnected && !SettingsCtrl.wifiAvailable && !SettingsCtrl.appleWifiPresent) ? qsTranslate("FinnOS", "Ethernet") : qsTranslate("FinnOS", "Network"),
             icon: (SettingsCtrl.wiredConnected && !SettingsCtrl.wifiAvailable && !SettingsCtrl.appleWifiPresent) ? "ethernet" : "globe",
-            badgeColor: "#007BFF",
             section: "network"
         })
-        items.push({ id: "general", label: qsTranslate("FinnOS", "General"), icon: "cog", badgeColor: "#AEAEAE", section: "system" })
-        items.push({ id: "language", label: qsTranslate("FinnOS", "Language & Keyboard"), icon: "language-skill", badgeColor: "#5856D6", section: "system" })
-        items.push({ id: "mouse", label: qsTranslate("FinnOS", "Mouse & Touchpad"), icon: "mouse", badgeColor: "#8E8E93", section: "system" })
+        items.push({ id: "general", label: qsTranslate("FinnOS", "General"), icon: "cog", section: "system" })
+        items.push({ id: "language", label: qsTranslate("FinnOS", "Language & Keyboard"), icon: "language-skill", section: "system" })
+        items.push({ id: "mouse", label: qsTranslate("FinnOS", "Mouse & Touchpad"), icon: "mouse", section: "system" })
         items.push({ id: "users", label: qsTranslate("FinnOS", "Users"), icon: "user", useAvatar: true, section: "system" })
-        items.push({ id: "appearance", label: qsTranslate("FinnOS", "Appearance"), icon: "swatch-book", badgeColor: "#000000", section: "system" })
-        items.push({ id: "displays", label: qsTranslate("FinnOS", "Display"), icon: "sun-dim", badgeColor: "#007BFF", section: "system" })
-        items.push({ id: "sound", label: qsTranslate("FinnOS", "Sound"), icon: SettingsCtrl.volumeIcon, badgeColor: "#FF0000", section: "system" })
-        items.push({ id: "power", label: qsTranslate("FinnOS", "Power"), icon: SettingsCtrl.batteryIcon, badgeColor: "#22C55E", section: "system" })
-        items.push({ id: "about", label: qsTranslate("FinnOS", "About"), icon: "info", badgeColor: "#007BFF", section: "info" })
+        items.push({ id: "deepsystem", label: "DeepSystem", icon: "deepsystem", section: "system" })
+        items.push({ id: "appearance", label: qsTranslate("FinnOS", "Appearance"), icon: "swatch-book", section: "system" })
+        items.push({ id: "displays", label: qsTranslate("FinnOS", "Display"), icon: "sun-dim", section: "system" })
+        items.push({ id: "sound", label: qsTranslate("FinnOS", "Sound"), icon: SettingsCtrl.volumeIcon, section: "system" })
+        items.push({ id: "power", label: qsTranslate("FinnOS", "Power"), icon: SettingsCtrl.batteryIcon, section: "system" })
+        items.push({ id: "about", label: qsTranslate("FinnOS", "About"), icon: "info", section: "info" })
         return items
     }
 
@@ -175,6 +175,7 @@ FinnApplicationWindow {
             id: pageStack
             width: parent.width
             implicitHeight: {
+                if (win.activeNavId === "deepsystem") return assistantSettings.implicitHeight
                 if (win.activeNavId === "about") return aboutPane.implicitHeight
                 if (win.activeNavId === "sound") return soundCol.implicitHeight
                 if (win.activeNavId === "mouse") return mouseCol.implicitHeight
@@ -199,6 +200,49 @@ FinnApplicationWindow {
                 if (win.activeNavId === "language" || win.activeNavId === "keyboard") return languageCol.implicitHeight
                 if (win.activeNavId === "privacy" || win.activeNavId === "general") return generalCol.implicitHeight
                 return compatCol.implicitHeight
+            }
+
+            Column {
+                id: assistantSettings
+                visible: win.activeNavId === "deepsystem"
+                x: win.pageInset
+                width: parent.width - 2 * win.pageInset
+                spacing: 20
+
+                SettingsSection {
+                    title: "Assistant"
+                    Repeater {
+                        model: [
+                            {label: "Profile", page: "profile", icon: "user"},
+                            {label: "On-device models", page: "models", icon: "cpu"},
+                            {label: "API providers", page: "providers", icon: "globe"}
+                        ]
+                        delegate: SettingsRow {
+                            title: modelData.label
+                            iconName: modelData.icon
+                            showDivider: index < 2
+                            FinnButton {
+                                text: "Open"
+                                onClicked: {
+                                    if (!FinnAssistant.open(modelData.page))
+                                        win.showToast("DeepSystem unavailable", "error")
+                                }
+                            }
+                        }
+                    }
+                }
+                SettingsSection {
+                    title: "Shortcuts"
+                    SettingsRow {
+                        title: "Ask from an app"
+                        subtitle: "Ctrl + Shift + Space"
+                    }
+                    SettingsRow {
+                        title: "Ask from Search"
+                        subtitle: "Start with ?"
+                        showDivider: false
+                    }
+                }
             }
 
             // ================================================================
@@ -860,6 +904,8 @@ FinnApplicationWindow {
             // ================================================================
             Column {
                 id: appearanceCol
+                onVisibleChanged: if (visible) SettingsCtrl.refreshWallpapers()
+                Component.onCompleted: if (visible) SettingsCtrl.refreshWallpapers()
                 visible: win.activeNavId === "appearance"
                 x: win.pageInset
                 width: parent.width - 2 * win.pageInset
@@ -3227,7 +3273,8 @@ FinnApplicationWindow {
                         spacing: 8
 
                         FinnIconButton {
-                            iconName: "arrow-up"
+                            iconName: "arrow-right"
+                            rotation: -90
                             buttonSize: 28
                             iconSize: 14
                             radius: FinnTheme.radiusSm

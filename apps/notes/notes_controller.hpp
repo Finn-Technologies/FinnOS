@@ -3,6 +3,8 @@
 #ifndef FINN_APPS_NOTES_CONTROLLER_HPP
 #define FINN_APPS_NOTES_CONTROLLER_HPP
 
+#include "notes_core.hpp"
+
 #include <QObject>
 #include <QString>
 #include <QVariantList>
@@ -14,6 +16,8 @@ class NotesController : public QObject {
 
     Q_PROPERTY(QVariantList notesList READ notesList NOTIFY listChanged)
     Q_PROPERTY(QString activeId READ activeId NOTIFY activeChanged)
+    Q_PROPERTY(QString activeFilePath READ activeFilePath NOTIFY activeChanged)
+    Q_PROPERTY(bool isExternal READ isExternal NOTIFY activeChanged)
     Q_PROPERTY(QString activeTitle READ activeTitle WRITE setActiveTitle NOTIFY activeChanged)
     Q_PROPERTY(QString activeContent READ activeContent WRITE setActiveContent NOTIFY activeChanged)
     Q_PROPERTY(bool dirty READ dirty NOTIFY activeChanged)
@@ -22,25 +26,31 @@ class NotesController : public QObject {
     Q_PROPERTY(QString storageDir READ storageDir CONSTANT)
 
 public:
-    explicit NotesController(QObject* parent = nullptr);
+    explicit NotesController(QObject* parent = nullptr, const QString& storage_dir = {});
 
     QVariantList notesList() const { return notes_; }
-    QString activeId() const { return active_id_; }
-    QString activeTitle() const { return active_title_; }
+    QString activeId() const;
+    QString activeFilePath() const;
+    bool isExternal() const { return store_.is_external(); }
+    QString activeTitle() const;
     void setActiveTitle(const QString& title);
-    QString activeContent() const { return active_content_; }
+    QString activeContent() const;
     void setActiveContent(const QString& content);
-    bool dirty() const { return dirty_; }
-    int wordCount() const;
-    int lineCount() const;
-    QString storageDir() const { return notes_dir_; }
+    bool dirty() const { return store_.dirty(); }
+    int wordCount() const { return store_.word_count(); }
+    int lineCount() const { return store_.line_count(); }
+    QString storageDir() const;
 
     Q_INVOKABLE void refreshList();
-    Q_INVOKABLE void openNote(const QString& id);
-    Q_INVOKABLE void openExternalFile(const QString& path);
-    Q_INVOKABLE void createNote();
-    Q_INVOKABLE void saveActive();
-    Q_INVOKABLE void deleteActive();
+    Q_INVOKABLE bool openNote(const QString& id);
+    Q_INVOKABLE bool openExternalFile(const QString& path);
+    Q_INVOKABLE bool createNote();
+    Q_INVOKABLE bool saveActive();
+    Q_INVOKABLE bool deleteActive();
+    Q_INVOKABLE int countMatches(const QString& query, bool matchCase = false) const;
+    Q_INVOKABLE int replaceAll(const QString& query,
+                               const QString& replacement,
+                               bool matchCase = false);
 
 signals:
     void listChanged();
@@ -48,15 +58,11 @@ signals:
     void toastRequested(const QString& message, const QString& severity);
 
 private:
-    void ensureDefaultNote();
+    void syncNotesList();
+    void emitResultToast(const NotesResult& res);
 
-    QString notes_dir_;
+    NotesStore store_;
     QVariantList notes_;
-    QString active_id_;
-    QString active_external_path_;
-    QString active_title_;
-    QString active_content_;
-    bool dirty_ = false;
 };
 
 }  // namespace finn::apps

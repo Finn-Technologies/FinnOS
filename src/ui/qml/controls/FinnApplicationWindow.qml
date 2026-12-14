@@ -31,7 +31,9 @@ Window {
     property real customSidebarWidth: 0
     property real sidebarWidthOverride: 0
     property color windowContentColor: FinnTheme.dark ? FinnTheme.bone : "#FFFFFF"
-    property color windowSidebarTint: FinnTheme.dark ? "#850E121B" : "#78FFFFFF"
+    property color windowSidebarTint: FinnTheme.dark
+        ? FinnTheme.withAlpha(FinnTheme.tile, 0.72)
+        : FinnTheme.withAlpha(FinnTheme.surfaceCanvas, 0.90)
 
     default property alias pageContent: contentArea.data
     property alias headerActions: headerActionRow.data
@@ -95,13 +97,15 @@ Window {
         color: root.windowContentColor
         borderColor: root.isEdgeToEdge
             ? "transparent"
-            : (FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.11) : "#16000000")
+            : (FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.10) : FinnTheme.withAlpha("#0F141A", 0.09))
         borderWidth: root.isEdgeToEdge ? 0 : 0.75
         specularRim: false
         shadow: false
         sidebarWidth: (sidebarPane.visible ? sidebarPane.width : root.customSidebarWidth) * root.liveScale
-        sidebarColor: root.windowSidebarTint
-        sidebarBlur: !FinnTheme.waylandSession
+        sidebarColor: root.isMobile
+            ? (FinnTheme.dark ? FinnTheme.bone : FinnTheme.surfaceCanvas)
+            : root.windowSidebarTint
+        sidebarBlur: !FinnTheme.waylandSession && !root.isMobile
         backdropBlur: !FinnTheme.waylandSession && root.windowContentColor.a < 0.99
     }
 
@@ -115,14 +119,14 @@ Window {
         transformOrigin: Item.TopLeft
         clip: true
 
-        // Top 36px interactive drag region for moving frameless CSD windows across the desktop
-        // Sits at z: -1 so interactive top-bar controls (URL bar, tabs, buttons) always receive clicks first!
+        // Top 40px interactive drag region for moving frameless CSD windows across the desktop
+        // Sits at z: -1 so interactive top-bar controls always receive clicks first.
         MouseArea {
             anchors.top: parent.top
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.rightMargin: 100
-            height: 36
+            anchors.rightMargin: 104
+            height: 40
             z: -1
             onPressed: root.startSystemMove()
             onDoubleClicked: {
@@ -149,7 +153,7 @@ Window {
                         ? 300
                         : (root.sidebarWidthOverride > 0
                             ? root.sidebarWidthOverride
-                            : (root.logicalWidth < 820 ? 204 : 250))))
+                            : (root.logicalWidth < 820 ? 204 : 240))))
 
             Behavior on width {
                 enabled: !FinnTheme.reducedMotion
@@ -158,46 +162,51 @@ Window {
 
             Column {
                 anchors.fill: parent
-                anchors.leftMargin: root.compactSidebar ? 8 : 12
-                anchors.rightMargin: root.compactSidebar ? 8 : 12
-                anchors.topMargin: root.isTv ? 28 : (root.compactSidebar ? 20 : 32)
-                anchors.bottomMargin: 12
+                anchors.leftMargin: root.compactSidebar ? 8 : (root.isMobile ? 16 : 12)
+                anchors.rightMargin: anchors.leftMargin
+                anchors.topMargin: root.isTv ? 28 : (root.isMobile ? 16 : 18)
+                anchors.bottomMargin: root.isMobile ? 12 : 14
                 spacing: 0
 
-                // App header title (Figma 71:172: x=12, y=32, 63x22, 16px Regular)
+                // App header title
                 Text {
                     visible: !root.compactSidebar
                     text: root.appTitle
+                    textFormat: Text.PlainText
                     width: parent.width
+                    leftPadding: root.isMobile ? 4 : 8
+                    rightPadding: 8
+                    maximumLineCount: 1
                     elide: Text.ElideRight
                     color: FinnTheme.ink
                     font.family: FinnTheme.fontFamily
-                    font.pixelSize: root.isTv ? 26 : 16
-                    font.weight: Font.Normal
-                    height: root.isTv ? 34 : 22
+                    font.pixelSize: root.isTv ? 26 : (root.isMobile ? 24 : 15)
+                    font.weight: Font.DemiBold
+                    font.letterSpacing: root.isMobile ? -0.4 : -0.15
+                    height: root.isTv ? 36 : (root.isMobile ? 34 : 26)
                     verticalAlignment: Text.AlignVCenter
                 }
 
                 Item {
                     visible: !root.compactSidebar
                     width: 1
-                    height: 10
+                    height: root.isMobile ? 12 : 10
                 }
 
-                // Sidebar search field (Figma 71:167: x=12, y=64, 226x30 pill)
+                // Sidebar search field
                 FinnSearchField {
                     visible: root.showSidebarSearch && !root.compactSidebar
                     width: parent.width
-                    height: root.isTv ? 44 : (root.isMobile ? 40 : 30)
-                    fontSize: root.isTv ? 16 : 12
-                    placeholderText: qsTranslate("FinnOS", "Search anything")
+                    height: root.isTv ? 44 : (root.isMobile ? 36 : 30)
+                    fontSize: root.isTv ? 16 : (root.isMobile ? 14 : 13)
+                    placeholderText: qsTranslate("FinnOS", "Search")
                     onTextEdited: (t) => root.sidebarSearchText = t
                 }
 
                 Item {
                     visible: root.showSidebarSearch && !root.compactSidebar
                     width: 1
-                    height: 20
+                    height: root.isMobile ? 16 : 14
                 }
 
                 Flickable {
@@ -229,7 +238,7 @@ Window {
                         id: navCol
                         onPositioningComplete: Qt.callLater(navScroll.revealSelection)
                         width: parent.width
-                        spacing: root.isTv ? 6 : (root.showSidebarSectionDividers && navScroll.height < 450 ? 2 : 5)
+                        spacing: root.isTv ? 6 : (root.isMobile ? 4 : (root.showSidebarSectionDividers && navScroll.height < 450 ? 2 : 3))
 
                         Repeater {
                             id: navRows
@@ -252,8 +261,8 @@ Window {
                                         visible: root.showSidebarSectionDividers
                                         anchors.left: parent.left
                                         anchors.right: parent.right
-                                        anchors.leftMargin: 8
-                                        anchors.rightMargin: 8
+                                        anchors.leftMargin: 10
+                                        anchors.rightMargin: 10
                                         anchors.verticalCenter: parent.verticalCenter
                                     }
                                 }
@@ -263,11 +272,14 @@ Window {
                                              !root.compactSidebar &&
                                              (index === 0 || root.navItems[index - 1].section !== itemData.section)
                                     text: itemData.sectionLabel || ""
+                                    textFormat: Text.PlainText
                                     color: FinnTheme.mute
                                     font.family: FinnTheme.fontFamily
                                     font.pixelSize: 11
                                     font.weight: Font.Medium
-                                    leftPadding: 8
+                                    font.letterSpacing: 0.2
+                                    leftPadding: root.isMobile ? 8 : 10
+                                    topPadding: 6
                                     bottomPadding: 4
                                 }
 
@@ -283,6 +295,7 @@ Window {
                                     selected: root.activeNavId === itemData.id
                                     compactRail: root.compactSidebar
                                     tvMode: root.isTv
+                                    mobileMode: root.isMobile
                                     onClicked: root.selectNav(itemData.id)
                                 }
                             }
@@ -304,6 +317,10 @@ Window {
         // ---- Main Content Pane ----
         Item {
             id: mainPane
+            readonly property real pageInset: root.isTv
+                ? 32
+                : (root.isMobile ? 16 : (root.logicalWidth < 680 ? 16 : 24))
+
             visible: !root.isMobile || root.mobileDetailOpen || root.navItems.length === 0
             anchors.top: parent.top
             anchors.bottom: mobileBottomBar.visible ? mobileBottomBar.top : parent.bottom
@@ -325,14 +342,14 @@ Window {
                 }
             }
 
-            // Floating Window Controls Pill (Figma 20:106 at top-right: x=w-94, y=6)
+            // Quiet floating Window Controls Pill in the top drag band
             FinnWindowControls {
                 id: winControls
                 visible: root.isDesktop || root.isTablet
                 anchors.top: parent.top
-                anchors.topMargin: 6
+                anchors.topMargin: 8
                 anchors.right: parent.right
-                anchors.rightMargin: 6
+                anchors.rightMargin: 10
                 z: 20
                 maximized: root.visibility === Window.Maximized || root.visibility === Window.FullScreen
                 onMinimizeRequested: root.showMinimized()
@@ -353,68 +370,86 @@ Window {
                 onCloseRequested: root.close()
             }
 
-            // Reserve the controls band when a wide toolbar needs a second line.
-            // Measure the actions before wrapping so resizing cannot oscillate
-            // between stacked and inline layouts.
+            // Editorial page header: sits cleanly below the top controls band so
+            // right-aligned actions never collide with window controls and never
+            // wrap into double-height button stacks.
             Item {
                 id: headerRow
                 visible: !root.fullBleedContent
                 anchors.top: parent.top
-                anchors.topMargin: root.isTv ? 28 : (stacked ? 6 : (hasActions && winControls.visible ? 38 : 32))
+                anchors.topMargin: root.isTv ? 28 : (root.isMobile ? 14 : 40)
                 anchors.left: parent.left
                 anchors.right: parent.right
-                anchors.leftMargin: root.isTv ? 32 : 12
-                anchors.rightMargin: anchors.leftMargin
-                readonly property real naturalActionsWidth: {
-                    let sum = 0
-                    const items = headerActionRow.visibleChildren
-                    for (let i = 0; i < items.length; ++i)
-                        sum += items[i].width + (i ? headerActionRow.spacing : 0)
-                    return sum
-                }
+                anchors.leftMargin: mainPane.pageInset
+                anchors.rightMargin: mainPane.pageInset
+
+                readonly property real naturalActionsWidth: Math.ceil(headerActionRow.implicitWidth)
                 readonly property bool hasActions: naturalActionsWidth > 0
                 readonly property real titleStart: backButton.visible ? backButton.width + 8 : 0
-                readonly property bool stacked: hasActions && width < titleStart + 148 + naturalActionsWidth
-                readonly property real lineHeight: Math.max(root.isTv ? 36 : 22,
+                readonly property bool stacked: hasActions && width < titleStart + 128 + naturalActionsWidth
+                readonly property real actionsHeight: hasActions ? Math.max(28, headerActionRow.implicitHeight) : 0
+                readonly property real titleRowHeight: Math.max(
+                    root.isTv ? 38 : (root.isMobile ? 34 : 32),
                     backButton.visible ? backButton.height : 0,
-                    stacked ? 28 : headerActionRow.implicitHeight)
-                height: stacked ? headerActionRow.y + headerActionRow.implicitHeight : lineHeight
+                    (!stacked && hasActions) ? actionsHeight : 0)
+                height: stacked ? titleRowHeight + 8 + actionsHeight : titleRowHeight
 
                 FinnIconButton {
                     id: backButton
                     visible: root.isMobile && root.mobileDetailOpen && root.navItems.length > 0
                     iconName: "chevron-left"
-                    buttonSize: 32
+                    buttonSize: 34
                     iconSize: 18
+                    radius: FinnTheme.radiusMd
+                    y: Math.round((headerRow.titleRowHeight - height) / 2)
                     onClicked: root.mobileDetailOpen = false
                 }
 
                 Text {
                     x: headerRow.titleStart
-                    height: headerRow.lineHeight
-                    width: Math.max(0, headerRow.width - x - (headerRow.stacked || !headerRow.hasActions
-                        ? (winControls.visible ? winControls.width + 4 : 0)
-                        : headerRow.naturalActionsWidth + 12))
+                    height: headerRow.titleRowHeight
+                    width: Math.max(0, headerRow.width - x - (!headerRow.stacked && headerRow.hasActions
+                        ? headerActionScroll.width + 16
+                        : 0))
                     text: root.pageTitle.length > 0 ? root.pageTitle : root.appTitle
                     textFormat: Text.PlainText
+                    maximumLineCount: 1
                     elide: Text.ElideRight
                     verticalAlignment: Text.AlignVCenter
                     color: FinnTheme.ink
                     font.family: FinnTheme.fontFamily
-                    font.pixelSize: root.isTv ? 28 : 16
-                    font.weight: Font.Medium
+                    font.pixelSize: root.isTv ? 28 : (root.isMobile ? 20 : 22)
+                    font.weight: Font.DemiBold
+                    font.letterSpacing: root.isTv ? -0.4 : -0.3
                 }
 
-                Flow {
-                    id: headerActionRow
-                    spacing: 8
+                Flickable {
+                    id: headerActionScroll
+                    visible: headerRow.hasActions
                     width: Math.max(0, Math.min(headerRow.width, headerRow.naturalActionsWidth))
-                    x: headerRow.stacked ? 0 : headerRow.width - width
-                    y: headerRow.stacked ? headerRow.lineHeight + 6 : (headerRow.lineHeight - implicitHeight) / 2
+                    height: headerRow.actionsHeight
+                    x: headerRow.stacked
+                        ? (headerRow.naturalActionsWidth <= headerRow.width ? headerRow.width - width : 0)
+                        : (headerRow.width - width)
+                    y: headerRow.stacked
+                        ? headerRow.titleRowHeight + 8
+                        : Math.round((headerRow.titleRowHeight - height) / 2)
+                    contentWidth: headerActionRow.implicitWidth
+                    contentHeight: height
+                    clip: contentWidth > width
+                    interactive: contentWidth > width
+                    flickableDirection: Flickable.HorizontalFlick
+                    boundsBehavior: Flickable.StopAtBounds
+
+                    Row {
+                        id: headerActionRow
+                        spacing: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
                 }
             }
 
-            // Application Page Body (Figma 71:88 / 20:102: x=12, y=64, w=526)
+            // Application Page Body
             Item {
                 id: contentArea
                 NumberAnimation on opacity {
@@ -432,25 +467,25 @@ Window {
                     }
                 }
                 anchors.top: root.fullBleedContent ? parent.top : headerRow.bottom
-                anchors.topMargin: root.fullBleedContent ? 0 : (root.isTv ? 18 : 10)
+                anchors.topMargin: root.fullBleedContent ? 0 : (root.isTv ? 20 : (root.isMobile ? 12 : 16))
                 anchors.left: parent.left
-                anchors.leftMargin: root.fullBleedContent ? 0 : (root.isTv ? 32 : 12)
+                anchors.leftMargin: root.fullBleedContent ? 0 : mainPane.pageInset
                 anchors.right: parent.right
-                anchors.rightMargin: root.fullBleedContent ? 0 : (root.isTv ? 32 : 12)
+                anchors.rightMargin: root.fullBleedContent ? 0 : mainPane.pageInset
                 anchors.bottom: parent.bottom
-                anchors.bottomMargin: root.fullBleedContent ? 0 : (root.isTv ? 24 : 12)
+                anchors.bottomMargin: root.fullBleedContent ? 0 : (root.isTv ? 24 : (root.isMobile ? 14 : 20))
             }
         }
 
-        // ---- Mobile 56dp Bottom Navigation Bar ----
+        // ---- Mobile Bottom Navigation Bar ----
         Rectangle {
             id: mobileBottomBar
             visible: root.isMobile && root.navItems.length > 0
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
-            height: 56
-            color: FinnTheme.glassPanel
+            height: 60
+            color: FinnTheme.dark ? FinnTheme.surfaceCanvas : FinnTheme.tile
 
             FinnDivider {
                 anchors.top: parent.top
@@ -460,44 +495,71 @@ Window {
 
             Row {
                 anchors.fill: parent
+                anchors.leftMargin: 4
+                anchors.rightMargin: 4
                 Repeater {
                     model: root.navItems.slice(0, 5)
                     delegate: Item {
-                        width: mobileBottomBar.width / Math.max(1, Math.min(5, root.navItems.length))
+                        width: (mobileBottomBar.width - 8) / Math.max(1, Math.min(5, root.navItems.length))
                         height: mobileBottomBar.height
                         readonly property bool isSel: root.activeNavId === modelData.id
 
                         Column {
                             anchors.centerIn: parent
-                            spacing: 2
+                            width: parent.width - 6
+                            spacing: 3
+                            opacity: tabMa.containsPress ? 0.65 : 1.0
 
-                            FinnIcon {
-                                visible: modelData.useAvatar !== true
+                            Item {
                                 anchors.horizontalCenter: parent.horizontalCenter
-                                name: modelData.icon || "info"
-                                size: 20
-                                tint: isSel ? FinnTheme.accent : FinnTheme.dim
-                            }
+                                width: 44
+                                height: 26
 
-                            FinnAvatar {
-                                visible: modelData.useAvatar === true
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                width: 20
-                                height: 20
-                                colorId: modelData.avatarColorId || ""
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: 13
+                                    color: isSel
+                                        ? FinnTheme.withAlpha(FinnTheme.accent, FinnTheme.dark ? 0.22 : 0.12)
+                                        : "transparent"
+                                    Behavior on color {
+                                        enabled: !FinnTheme.reducedMotion
+                                        ColorAnimation { duration: FinnTheme.motionHoverIn; easing.type: Easing.OutCubic }
+                                    }
+                                }
+
+                                FinnIcon {
+                                    visible: modelData.useAvatar !== true
+                                    anchors.centerIn: parent
+                                    name: modelData.icon || "info"
+                                    size: 19
+                                    tint: isSel ? FinnTheme.on : FinnTheme.mute
+                                }
+
+                                FinnAvatar {
+                                    visible: modelData.useAvatar === true
+                                    anchors.centerIn: parent
+                                    width: 20
+                                    height: 20
+                                    colorId: modelData.avatarColorId || ""
+                                }
                             }
 
                             Text {
-                                anchors.horizontalCenter: parent.horizontalCenter
+                                width: parent.width
+                                horizontalAlignment: Text.AlignHCenter
                                 text: modelData.label
-                                color: isSel ? FinnTheme.accent : FinnTheme.dim
+                                textFormat: Text.PlainText
+                                color: isSel ? FinnTheme.on : FinnTheme.mute
                                 font.family: FinnTheme.fontFamily
                                 font.pixelSize: 10
+                                font.weight: isSel ? Font.Medium : Font.Normal
+                                maximumLineCount: 1
                                 elide: Text.ElideRight
                             }
                         }
 
                         MouseArea {
+                            id: tabMa
                             anchors.fill: parent
                             onClicked: root.selectNav(modelData.id)
                         }

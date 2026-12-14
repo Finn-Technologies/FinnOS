@@ -18,11 +18,38 @@
 #include <QQmlContext>
 #include <QQuickWindow>
 #include <QTimer>
+#include <QProcess>
+#include <QShortcut>
+#include <QTemporaryFile>
+#include <QInputMethod>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
 namespace finn::ui::qml {
+
+bool AssistantBridge::available() const {
+    return QFileInfo(QString::fromLatin1(finn::kDeepSystemBinary)).isExecutable();
+}
+
+bool AssistantBridge::open(const QString& page, const QString& draft) {
+    static const QStringList pages{"chat", "models", "providers", "profile"};
+    if (!pages.contains(page) || !available()) return false;
+    QProcess process;
+    process.setProgram(QString::fromLatin1(finn::kDeepSystemBinary));
+    QStringList args{"--open", page};
+    // Keep selections out of process listings. The detached child inherits
+    // an open read descriptor, so the private temporary name can disappear.
+    QTemporaryFile input;
+    if (!draft.isEmpty()) {
+        auto bytes = draft.left(7600).toUtf8();
+        if (!input.open() || input.write(bytes) != bytes.size() || !input.flush()) return false;
+        process.setStandardInputFile(input.fileName());
+        args << "--draft-stdin";
+    }
+    process.setArguments(args);
+    return process.startDetached();
+}
 
 namespace {
 
@@ -143,6 +170,8 @@ FinnQmlApp::FinnQmlApp(int& argc, char** argv,
     QGuiApplication::setFont(finn::ui::finn_font(12.0));
 
     theme_ = register_finn_qml_engine(&engine_);
+    if (app_id_ != "finn-greeter" && app_id_ != "finn-deepsystem")
+        setContextProperty("FinnAssistant", new AssistantBridge(&engine_));
     if (!options_.form_factor.isEmpty()) {
         theme_->setRuntimeFormFactorOverride(options_.form_factor);
     }
@@ -239,6 +268,24 @@ bool FinnQmlApp::load(const QUrl& qml_url) {
     }
 
     if (auto* win = qobject_cast<QQuickWindow*>(engine_.rootObjects().first())) {
+        if (app_id_ != "finn-greeter" && app_id_ != "finn-shell" && app_id_ != "finn-deepsystem") {
+            auto* shortcut = new QShortcut(QKeySequence("Ctrl+Shift+Space"), win);
+            QObject::connect(shortcut, &QShortcut::activated, win, [this, win] {
+                const auto hints = QInputMethod::queryFocusObject(Qt::ImHints, {}).toUInt();
+                QString draft = app_.applicationDisplayName();
+                const QString page = win->property("activeNavId").toString();
+                if (app_id_ == "finn-settings" && !page.isEmpty()) draft += " · " + page;
+                if ((app_id_ == "finn-notes" || app_id_ == "finn-viewer") &&
+                    !(hints & (Qt::ImhHiddenText | Qt::ImhSensitiveData))) {
+                    const QString selected = QInputMethod::queryFocusObject(Qt::ImCurrentSelection, {}).toString();
+                    if (!selected.isEmpty()) draft += "\n" + selected.left(7200);
+                }
+                AssistantBridge bridge;
+                if (!bridge.open("chat", draft + "\n"))
+                    QMetaObject::invokeMethod(win, "showToast",
+                        Q_ARG(QVariant, QVariant("DeepSystem unavailable")), Q_ARG(QVariant, QVariant("error")));
+            });
+        }
         if (options_.width > 0 && options_.height > 0) {
             win->resize(options_.width, options_.height);
         }

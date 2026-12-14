@@ -5,7 +5,7 @@ import FinnShell 1.0
 // Desktop Form-Factor Containment (Plasma-style + 1:1 Figma FinnOS - Abhi):
 // - Centered 4-pill frosted glass bottom dock (713x44, y=height-59)
 // - Home Menu (585x460), Spotlight Search (300x44 + 350x228),
-//   Control Center (444x300), and Window Overview popovers.
+//   Control Center (444x256), and Window Overview popovers.
 Item {
     id: root
     anchors.fill: parent
@@ -114,14 +114,15 @@ Item {
     SpotlightPopover {
         id: spotlight
         anchors.horizontalCenter: parent.horizontalCenter
-        y: Math.max(48, Math.round(parent.height * 0.28))
+        y: Math.max(24, Math.min(Math.round(parent.height * 0.28),
+            Math.max(24, unifiedTaskbar.y - root.popoverGap - height * root.popoverScale)))
         scale: root.popoverScale
         transformOrigin: Item.Top
         shown: ShellCorona.activePanel === "search"
         z: 20
     }
 
-    // Control Center Popover (Figma 11:19 / 11:216: 444x300 aligned right of dock, scaled)
+    // Control Center Popover (Figma 11:19 / 11:216: 444x256 aligned right of dock, scaled)
     ControlCenterPopover {
         id: controlCenter
         x: Math.min(parent.width - width - 16, Math.max(16, unifiedTaskbar.restRight - width))

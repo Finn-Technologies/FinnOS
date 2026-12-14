@@ -3,6 +3,7 @@
 #include "archive_controller.hpp"
 
 #include <QDir>
+#include <QCoreApplication>
 #include <QFileInfo>
 #include <QProcess>
 #include <QStandardPaths>
@@ -11,7 +12,7 @@
 namespace finn::apps {
 
 ArchiveController::ArchiveController(QObject* parent) : QObject(parent) {
-    scanLocalArchives();
+    if (!QCoreApplication::arguments().contains("--screenshot")) scanLocalArchives();
 }
 
 QString ArchiveController::archiveName() const {

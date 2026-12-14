@@ -9,13 +9,13 @@ import FinnUI 1.0
 
 Window {
     id: win
-    width: 520
-    height: Math.min(cardContent.implicitHeight + 48,
+    width: 480
+    height: Math.min(cardContent.implicitHeight + 52,
                      (screen ? screen.height : 800) - 80)
     visible: false
     color: "transparent"
     flags: Qt.Dialog | Qt.FramelessWindowHint
-    title: qsTranslate("FinnOS", "Windows installer")
+    title: qsTranslate("FinnOS", "Windows Installer")
 
     readonly property var installTask: StoreCtrl.taskStates["__windows_installer__"] || ({})
     readonly property bool installing: (installTask.state || "").length > 0
@@ -88,7 +88,7 @@ Window {
         radius: FinnTheme.radiusLg
         color: FinnTheme.glass
         borderColor: FinnTheme.hair
-        borderWidth: 1
+        borderWidth: 0.75
         specularRim: true
         shadow: true
         shadowAlpha: 28
@@ -102,25 +102,25 @@ Window {
             anchors.right: parent.right
             anchors.top: parent.top
             anchors.margins: 20
-            spacing: 10
+            spacing: 12
 
             Text {
-                text: qsTranslate("FinnOS", "Windows installer")
+                text: qsTranslate("FinnOS", "Windows Installer")
                 color: FinnTheme.ink
                 font.family: FinnTheme.fontFamily
-                font.pixelSize: 17
+                font.pixelSize: 16
                 font.weight: Font.DemiBold
             }
 
             FinnSquircle {
                 Layout.fillWidth: true
-                implicitHeight: bannerContent.implicitHeight + 24
+                implicitHeight: bannerContent.implicitHeight + 22
                 radius: FinnTheme.radiusMd
                 color: StoreCtrl.windowsInstaller["class"] === "skip"
-                           ? FinnTheme.withAlpha(FinnTheme.warning, 0.14)
-                           : FinnTheme.withAlpha(FinnTheme.accent, 0.12)
+                           ? FinnTheme.withAlpha(FinnTheme.warning, 0.10)
+                           : FinnTheme.withAlpha(FinnTheme.accent, 0.08)
                 borderColor: FinnTheme.hairSoft
-                borderWidth: 0.75
+                borderWidth: 0.5
                 specularRim: false
 
                 ColumnLayout {
@@ -129,14 +129,14 @@ Window {
                     anchors.right: parent.right
                     anchors.top: parent.top
                     anchors.margins: 12
-                    spacing: 4
+                    spacing: 3
 
                     Text {
                         Layout.fillWidth: true
                         text: StoreCtrl.windowsInstaller.bannerTitle || ""
                         color: FinnTheme.ink
                         font.family: FinnTheme.fontFamily
-                        font.pixelSize: 14
+                        font.pixelSize: 13
                         font.weight: Font.DemiBold
                         wrapMode: Text.WordWrap
                     }
@@ -147,35 +147,41 @@ Window {
                         color: FinnTheme.dim
                         font.family: FinnTheme.fontFamily
                         font.pixelSize: 12
+                        lineHeight: 1.35
                         wrapMode: Text.WordWrap
                     }
                 }
             }
 
-            Text {
+            ColumnLayout {
                 Layout.fillWidth: true
-                text: {
-                    const name = StoreCtrl.windowsInstaller.windowsName || ""
-                    const repl = StoreCtrl.windowsInstaller.replacementName || ""
-                    const cls = StoreCtrl.windowsInstaller["class"] || ""
-                    const useful = cls !== "skip" && repl.length > 0 &&
-                                   repl.toLowerCase() !== name.toLowerCase()
-                    return useful ? name + "  →  " + repl : name
-                }
-                color: FinnTheme.ink
-                font.family: FinnTheme.fontFamily
-                font.pixelSize: 13
-                font.weight: Font.Medium
-                wrapMode: Text.WordWrap
-            }
+                spacing: 3
 
-            Text {
-                Layout.fillWidth: true
-                text: StoreCtrl.windowsInstaller.filename || ""
-                color: FinnTheme.dim
-                font.family: FinnTheme.fontFamily
-                font.pixelSize: 11
-                elide: Text.ElideMiddle
+                Text {
+                    Layout.fillWidth: true
+                    text: {
+                        const name = StoreCtrl.windowsInstaller.windowsName || ""
+                        const repl = StoreCtrl.windowsInstaller.replacementName || ""
+                        const cls = StoreCtrl.windowsInstaller["class"] || ""
+                        const useful = cls !== "skip" && repl.length > 0 &&
+                                       repl.toLowerCase() !== name.toLowerCase()
+                        return useful ? name + "  →  " + repl : name
+                    }
+                    color: FinnTheme.ink
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 13
+                    font.weight: Font.Medium
+                    wrapMode: Text.WordWrap
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: StoreCtrl.windowsInstaller.filename || ""
+                    color: FinnTheme.mute
+                    font.family: FinnTheme.fontMono
+                    font.pixelSize: 11
+                    elide: Text.ElideMiddle
+                }
             }
 
             Text {
@@ -223,7 +229,8 @@ Window {
 
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 10
+                Layout.topMargin: 4
+                spacing: 8
 
                 Item { Layout.fillWidth: true }
 
@@ -236,7 +243,7 @@ Window {
                 }
 
                 FinnButton {
-                    text: qsTranslate("FinnOS", "Run Windows version anyway")
+                    text: qsTranslate("FinnOS", "Run Windows App")
                     variant: "secondary"
                     enabled: !win.installing && !!StoreCtrl.windowsInstaller.canRunWindows
                     onClicked: StoreCtrl.runWindowsInstaller()

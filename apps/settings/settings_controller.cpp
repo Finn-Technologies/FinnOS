@@ -239,8 +239,7 @@ SettingsController::SettingsController(QObject* parent)
     probeAppleWifi();
     probeNetworkDetails();
     probeDisplayModes();
-    probeWallpapers();
-    setupWallpaperWatchers();
+
     probeCompatRuntimes();
     loadPersistedSettings();
 
@@ -997,6 +996,11 @@ void SettingsController::probeWallpapers() {
 }
 
 void SettingsController::refreshWallpapers() {
+    // Defer indexing personal photos until Appearance is actually opened.
+    if (!watching_wallpapers_) {
+        watching_wallpapers_ = true;
+        setupWallpaperWatchers();
+    }
     probeWallpapers();
     emit wallpapersChanged();
 }

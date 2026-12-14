@@ -112,4 +112,4 @@ These gaps are intentional, documented truths of the current `0.0.3` codebase:
 - **Accessibility, telephony, i18n & AI:**
   - `color_filter`, `sticky_keys`, `filter_keys`, `orca` screen reader, and `ModemManager`/cellular telephony are not implemented.
   - Localization covers English, Turkish (`tr.json`), and partial German (`de.json`).
-  - `FinnAI` is unimplemented; no AI models or inference code exist in the OS.
+  - [DeepSystem](deepsystem.md) starts CoreAI on demand. No model weights are bundled.

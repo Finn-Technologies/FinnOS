@@ -255,7 +255,11 @@ bool test_framing_round_trips() {
 class SocketPair {
 public:
     SocketPair() {
-        if (::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fds_) != 0) {
+        int type = SOCK_STREAM;
+#ifdef SOCK_CLOEXEC
+        type |= SOCK_CLOEXEC;
+#endif
+        if (::socketpair(AF_UNIX, type, 0, fds_) != 0) {
             fds_[0] = -1;
             fds_[1] = -1;
         }

@@ -3,13 +3,17 @@ import FinnUI 1.0
 
 Item {
     id: root
-    property real radius: FinnTheme.radiusSm
+    property real radius: FinnTheme.radiusMd
     property bool clickable: false
     property bool selected: false
     property bool tvFocusMode: false
-    property color fillColor: selected ? FinnTheme.tileOn : FinnTheme.tile
-    property color borderColor: selected ? FinnTheme.accent : FinnTheme.hairSoft
-    property real borderWidth: selected ? 1.4 : 0.5
+    property color fillColor: selected
+        ? FinnTheme.withAlpha(FinnTheme.accent, FinnTheme.dark ? 0.18 : 0.09)
+        : FinnTheme.tile
+    property color borderColor: selected
+        ? FinnTheme.withAlpha(FinnTheme.accent, FinnTheme.dark ? 0.55 : 0.45)
+        : FinnTheme.hairSoft
+    property real borderWidth: selected ? 1.0 : 0.5
     default property alias contentData: body.data
 
     signal clicked()

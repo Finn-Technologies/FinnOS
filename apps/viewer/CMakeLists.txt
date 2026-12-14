@@ -33,7 +33,9 @@ target_include_directories(finn-viewer PRIVATE
 
 target_link_libraries(finn-viewer PRIVATE
     FinnSDK::FinnUIQml
-    Qt6::Svg Qt6::Pdf Qt6::PdfQuick
+    Qt6::Svg
+    $<$<NOT:$<PLATFORM_ID:Darwin>>:Qt6::Pdf>
+    $<$<NOT:$<PLATFORM_ID:Darwin>>:Qt6::PdfQuick>
 )
 
 include(GNUInstallDirs)

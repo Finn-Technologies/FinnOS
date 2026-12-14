@@ -12,6 +12,10 @@ set(CMAKE_AUTOMOC ON)
 
 qt_add_executable(finn-calculator
     main.cpp
+    calc_engine.hpp
+    calc_engine.cpp
+    calc_controller.hpp
+    calc_controller.cpp
 )
 
 set_source_files_properties(ui/CalculatorApp.qml PROPERTIES QT_RESOURCE_ALIAS CalculatorApp.qml)

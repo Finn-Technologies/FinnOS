@@ -1,7 +1,7 @@
 import QtQuick
 import FinnUI 1.0
 
-// Exact Figma Settings Sidebar row (21:131: 226x36, r=5, 26px colored badge circle, 14px Regular)
+// Quiet Apple-inspired sidebar navigation row across Desktop, Tablet rail, Mobile, and TV.
 Item {
     id: root
     property string label: ""
@@ -14,11 +14,12 @@ Item {
     property bool selected: false
     property bool compactRail: false
     property bool tvMode: false
+    property bool mobileMode: false
 
     signal clicked()
 
-    implicitWidth: compactRail ? 52 : 226
-    implicitHeight: tvMode ? 52 : (compactRail ? 48 : 36)
+    implicitWidth: compactRail ? 48 : 216
+    implicitHeight: tvMode ? 52 : (mobileMode ? 46 : (compactRail ? 44 : 34))
     activeFocusOnTab: true
 
     FinnSpring {
@@ -30,12 +31,17 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        radius: FinnTheme.radiusNav
+        radius: root.mobileMode ? 10 : FinnTheme.radiusMd
         border.color: root.activeFocus ? FinnTheme.accent : "transparent"
         border.width: root.activeFocus ? (root.tvMode ? 3.0 : 1.5) : 0
-        color: root.selected
-            ? FinnTheme.navSel
-            : (ma.containsPress ? FinnTheme.surfacePressed : (ma.containsMouse ? FinnTheme.surfaceHover : "transparent"))
+        color: {
+            if (root.selected) {
+                return FinnTheme.withAlpha(FinnTheme.accent, FinnTheme.dark ? 0.22 : 0.11)
+            }
+            if (ma.containsPress) return FinnTheme.surfacePressed
+            if (ma.containsMouse) return FinnTheme.surfaceHover
+            return "transparent"
+        }
 
         Behavior on color {
             enabled: !FinnTheme.reducedMotion
@@ -43,34 +49,33 @@ Item {
         }
     }
 
-    // Left accent bar in compact tablet rail mode
+    // Subtle left accent bar in compact tablet rail mode
     Rectangle {
         visible: root.compactRail && root.selected
         width: 3
-        height: 20
+        height: 18
         radius: 1.5
         color: FinnTheme.accent
         anchors.left: parent.left
         anchors.verticalCenter: parent.verticalCenter
     }
 
-    Row {
-        anchors.verticalCenter: parent.verticalCenter
-        anchors.left: parent.left
-        anchors.leftMargin: root.compactRail ? (parent.width - 26) / 2 : 5
-        anchors.right: parent.right
-        anchors.rightMargin: root.compactRail ? 0 : 8
-        spacing: 10
+    Item {
+        anchors.fill: parent
+        anchors.leftMargin: root.compactRail ? 0 : (root.mobileMode ? 12 : 8)
+        anchors.rightMargin: root.compactRail ? 0 : (root.mobileMode ? 12 : 10)
 
         Item {
-            width: root.tvMode ? 34 : 26
-            height: root.tvMode ? 34 : 26
+            id: iconWell
+            width: root.tvMode ? 32 : (root.mobileMode ? 28 : 22)
+            height: width
             anchors.verticalCenter: parent.verticalCenter
+            x: root.compactRail ? Math.round((parent.width - width) / 2) : 0
 
             Rectangle {
                 visible: !root.useAvatar && root.useBadgeCircle
                 anchors.fill: parent
-                radius: width / 2
+                radius: root.tvMode ? 8 : 6
                 color: root.badgeColor
             }
 
@@ -78,10 +83,14 @@ Item {
                 visible: !root.useAvatar
                 anchors.centerIn: parent
                 name: root.iconName
-                size: root.useBadgeCircle ? (root.tvMode ? 20 : 16) : (root.tvMode ? 22 : 17)
+                size: root.useBadgeCircle
+                    ? (root.tvMode ? 18 : (root.mobileMode ? 16 : 13))
+                    : (root.tvMode ? 22 : (root.mobileMode ? 20 : 16))
                 tint: root.useBadgeCircle
                     ? FinnTheme.fill
-                    : (root.iconTint.a > 0 ? root.iconTint : (root.selected ? FinnTheme.accent : FinnTheme.dim))
+                    : (root.iconTint.a > 0
+                        ? root.iconTint
+                        : (root.selected ? FinnTheme.on : FinnTheme.dim))
             }
 
             FinnAvatar {
@@ -93,14 +102,30 @@ Item {
 
         Text {
             visible: !root.compactRail
-            text: root.label
-            color: FinnTheme.ink
-            font.family: FinnTheme.fontFamily
-            font.pixelSize: root.tvMode ? 20 : 14
-            font.weight: root.selected ? Font.DemiBold : Font.Normal
-            elide: Text.ElideRight
             anchors.verticalCenter: parent.verticalCenter
-            width: Math.max(20, parent.width - (root.tvMode ? 46 : 38))
+            anchors.left: iconWell.right
+            anchors.leftMargin: root.mobileMode ? 12 : 9
+            anchors.right: mobileChevron.visible ? mobileChevron.left : parent.right
+            anchors.rightMargin: mobileChevron.visible ? 8 : 0
+            text: root.label
+            color: root.selected
+                ? (root.useBadgeCircle ? FinnTheme.ink : FinnTheme.on)
+                : FinnTheme.ink
+            font.family: FinnTheme.fontFamily
+            font.pixelSize: root.tvMode ? 20 : (root.mobileMode ? 15 : 13)
+            font.weight: root.selected ? Font.Medium : Font.Normal
+            maximumLineCount: 1
+            elide: Text.ElideRight
+        }
+
+        FinnIcon {
+            id: mobileChevron
+            visible: root.mobileMode && !root.compactRail
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            name: "chevron-right"
+            size: 14
+            tint: FinnTheme.mute
         }
     }
 
@@ -109,7 +134,7 @@ Item {
         anchors.fill: parent
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
-        onPressed: { pressSpring.target = 0.98 }
+        onPressed: { pressSpring.target = 0.985 }
         onReleased: { pressSpring.target = 1.0 }
         onCanceled: { pressSpring.target = 1.0 }
         onClicked: root.clicked()

@@ -12,6 +12,7 @@ Every registry app uses a plain-noun display name (see [NAMING.md](../NAMING.md)
 | `settings` | Settings | `finn-settings` | System, display, network, Wi-Fi, accounts, updates, and Apple Wi-Fi settings |
 | `files` | Files | `finn-files` | File manager with MIME and compatibility launcher integration |
 | `terminal` | Terminal | `finn-terminal` | Terminal emulator |
+| `deepsystem` | DeepSystem | `finn-deepsystem` | [Local and provider chat](deepsystem.md) |
 | `notes` | Notes | `finn-notes` | Notes and text editor |
 | `store` | Store | `finn-store` | Software store (curated catalogue, Flathub, winget, Aurora Play providers) |
 | `viewer` | Viewer | `finn-viewer` | PDF, image, and SVG viewer |

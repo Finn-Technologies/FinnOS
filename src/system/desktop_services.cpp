@@ -108,7 +108,7 @@ void FinnDesktopServices::runProbe(
         on_done(code, out);
     };
     connect(proc, &QProcess::finished, this,
-            [this, proc, finish](int code, QProcess::ExitStatus status) {
+            [proc, finish](int code, QProcess::ExitStatus status) {
                 const QString out =
                     QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
                 finish(status == QProcess::NormalExit ? code : -1, out);

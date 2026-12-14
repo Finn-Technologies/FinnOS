@@ -151,7 +151,7 @@ rsh "$HOST" "cd $REMOTE && $SUDO make install && \
              fi && \
              $SUDO QT_QPA_PLATFORM=offscreen /usr/local/bin/finn-cursors /usr/share/finn/pointers /usr/share/icons && \
              $SUDO install -d /var/lib/finn && \
-             printf 'settings\\nfiles\\nterminal\\nnotes\\nstore\\nviewer\\nmonitor\\ncalculator\\narchive\\ncapture\\nflourish\\n' | $SUDO tee /var/lib/finn/installed >/dev/null && \
+             printf 'settings\\nfiles\\nterminal\\nnotes\\nstore\\nviewer\\nmonitor\\ncalculator\\narchive\\ncapture\\ndeepsystem\\nflourish\\n' | $SUDO tee /var/lib/finn/installed >/dev/null && \
              printf '/usr/local/lib\\n' | $SUDO tee /etc/ld.so.conf.d/finn.conf >/dev/null && \
              $SUDO ldconfig && \
              $SUDO chgrp -R finn /usr/share/finn /var/lib/finn"

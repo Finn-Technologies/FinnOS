@@ -12,6 +12,8 @@ set(CMAKE_AUTOMOC ON)
 
 qt_add_executable(finn-notes
     main.cpp
+    notes_core.hpp
+    notes_core.cpp
     notes_controller.hpp
     notes_controller.cpp
 )

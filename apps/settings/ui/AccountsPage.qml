@@ -1815,7 +1815,7 @@ Column {
 
                             Text {
                                 id: identityName
-                                text: accountsPage.currentAccount.displayName
+                                text: accountsPage.currentAccount?.displayName || ""
                                 color: FinnTheme.ink
                                 font.family: FinnTheme.fontFamily
                                 font.pixelSize: 14
@@ -1829,8 +1829,8 @@ Column {
                             FinnBadge {
                                 id: identityRole
                                 text: accountsPage.roleLabelFor(accountsPage.currentAccount)
-                                tone: (accountsPage.currentAccount.isAdmin
-                                       || accountsPage.currentAccount.customSudo)
+                                tone: (accountsPage.currentAccount?.isAdmin
+                                       || accountsPage.currentAccount?.customSudo)
                                       ? "accent" : "neutral"
                                 anchors.verticalCenter: parent.verticalCenter
                             }
@@ -1914,7 +1914,7 @@ Column {
                         delegate: Item {
                             width: 28
                             height: 28
-                            readonly property bool selected: accountsPage.currentAccount.avatarColor === modelData.id
+                            readonly property bool selected: accountsPage.currentAccount?.avatarColor === modelData.id
 
                             Rectangle {
                                 anchors.centerIn: parent

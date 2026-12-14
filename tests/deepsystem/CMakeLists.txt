@@ -1,0 +1,12 @@
+cmake_minimum_required(VERSION 3.22)
+project(DeepSystemTests LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_AUTOMOC ON)
+find_package(Qt6 REQUIRED COMPONENTS Network Widgets Test)
+set(ai ../../apps/deepsystem)
+add_executable(test-agent test.cpp ${ai}/desktop.hpp ${ai}/agent.cpp ${ai}/coreai.cpp ../../src/session/client.cpp
+    ../../src/system/sys_files.cpp)
+target_include_directories(test-agent PRIVATE ${ai} ../../src)
+target_link_libraries(test-agent PRIVATE Qt6::Network Qt6::Widgets Qt6::Test)
+enable_testing()
+add_test(NAME agent COMMAND test-agent)

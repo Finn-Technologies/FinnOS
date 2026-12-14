@@ -113,6 +113,7 @@ Supported MCP protocol versions: `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024
 
 | Tool | Read-Only | Input | Behavior |
 | :--- | :---: | :--- | :--- |
+| `system_snapshot` | Yes | `{}` | Returns the text JSON workspace and windows from desktop state, installed `apps` and named `actions`. Rechecks the unlocked session after reading the catalogue. No frame capture. |
 | `desktop_state` | Yes | `{}` | Returns `{width, height, desktop, windows: [{id, app, title, x, y, width, height, desktop, focused, minimized, maximized}]}` without capturing pixels. Desktop indices start at `0` (`-1` = pinned). Window IDs are compositor-local. |
 | `screenshot` | Yes | `{maxWidth?: 320..8192}` | Captures a base64 JPEG (quality 82, default `maxWidth: 1280`) plus `{width, height, imageWidth, imageHeight}`. |
 | `list_apps` | Yes | `{}` | Returns installed catalogue apps `[{id, name}]` from `finn-session`. |

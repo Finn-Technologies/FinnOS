@@ -2,9 +2,8 @@ import QtQuick
 import QtQuick.Controls as Controls
 import FinnUI 1.0
 
-// Files — Settings-consistent FinnUI file manager with flat-edge Liquid Glass
-// sidebar, WindowControls-aligned top toolbar (y=6, h=28, r=6), Hugeicons filled
-// folders (empty vs non-empty), custom folder colors & emblems via Properties.
+// Files — Native FinnOS file manager with monochrome sidebar, unified toolbar,
+// icon and list views, drag-and-drop, and collapsible inspector.
 FinnApplicationWindow {
     id: win
     width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 980
@@ -15,6 +14,7 @@ FinnApplicationWindow {
     mobileDetailOpen: true
     fullBleedContent: true
     showSidebarSearch: true
+    sidebarWidthOverride: 212
 
     property bool gridView: true
     property bool showInspector: false
@@ -73,14 +73,14 @@ FinnApplicationWindow {
     function openItemContextMenu(idx, itemIsDir, itemName, sourceItem, localX, localY) {
         FilesCtrl.selectedIndex = idx
         var menuItems = [
-            { id: "open", label: qsTranslate("FinnOS", "Open"), icon: itemIsDir ? "folder" : "external-link" },
-            { id: "rename", label: qsTranslate("FinnOS", "Rename"), icon: "edit", shortcut: "F2" },
+            { id: "open", label: qsTranslate("FinnOS", "Open"), icon: itemIsDir ? "folder" : "arrow-right" },
+            { id: "rename", label: qsTranslate("FinnOS", "Rename"), icon: "edit-01", shortcut: "F2" },
             { separator: true },
             { id: "cut", label: qsTranslate("FinnOS", "Cut"), shortcut: "Ctrl+X" },
             { id: "copy", label: qsTranslate("FinnOS", "Copy"), shortcut: "Ctrl+C" },
             { id: "copy_path", label: qsTranslate("FinnOS", "Copy Path") },
             { separator: true },
-            { id: "properties", label: qsTranslate("FinnOS", "Properties"), icon: "info" },
+            { id: "properties", label: qsTranslate("FinnOS", "Get Info"), icon: "info" },
             { separator: true },
             { id: "delete", label: qsTranslate("FinnOS", "Delete"), icon: "trash", shortcut: "Del", danger: true }
         ]
@@ -112,9 +112,9 @@ FinnApplicationWindow {
             { id: "paste", label: qsTranslate("FinnOS", "Paste"), shortcut: "Ctrl+V", enabled: FilesCtrl.hasClipboard },
             { separator: true },
             { id: "toggle_view", label: win.gridView ? qsTranslate("FinnOS", "List View") : qsTranslate("FinnOS", "Grid View") },
-            { id: "refresh", label: qsTranslate("FinnOS", "Refresh"), icon: "refresh-cw", shortcut: "F5" },
+            { id: "refresh", label: qsTranslate("FinnOS", "Refresh"), icon: "refresh", shortcut: "F5" },
             { separator: true },
-            { id: "terminal", label: qsTranslate("FinnOS", "Open in Terminal"), icon: "terminal" }
+            { id: "terminal", label: qsTranslate("FinnOS", "Open in Terminal"), icon: "terminal-square" }
         ], function(act) {
             if (act === "mkdir") {
                 win.inlinePromptText = qsTranslate("FinnOS", "New Folder")
@@ -134,17 +134,17 @@ FinnApplicationWindow {
     }
 
     Shortcut {
-        sequence: StandardKey.Copy
+        sequences: [StandardKey.Copy]
         enabled: win.inlinePromptMode.length === 0
         onActivated: FilesCtrl.copySelected()
     }
     Shortcut {
-        sequence: StandardKey.Cut
+        sequences: [StandardKey.Cut]
         enabled: win.inlinePromptMode.length === 0
         onActivated: FilesCtrl.cutSelected()
     }
     Shortcut {
-        sequence: StandardKey.Paste
+        sequences: [StandardKey.Paste]
         enabled: win.inlinePromptMode.length === 0
         onActivated: FilesCtrl.pasteHere()
     }
@@ -175,6 +175,16 @@ FinnApplicationWindow {
         sequence: "F5"
         onActivated: FilesCtrl.refresh()
     }
+    Shortcut {
+        sequence: "Escape"
+        enabled: win.inlinePromptMode.length > 0
+        onActivated: win.inlinePromptMode = ""
+    }
+    Shortcut {
+        sequence: "Ctrl+I"
+        enabled: win.inlinePromptMode.length === 0
+        onActivated: win.showInspector = !win.showInspector
+    }
 
     readonly property var folderColors: [
         "#007BFF", "#6366F1", "#8B5CF6", "#EC4899",
@@ -187,16 +197,16 @@ FinnApplicationWindow {
         "globe", "layers", "cog", "compass", "package"
     ]
 
-    // Settings-consistent 26px circular colored badge icons + Hugeicons + 14px Regular labels
+    // Restrained monochrome sidebar items using one system accent on selection
     navItems: [
-        { id: "home",      label: qsTranslate("FinnOS", "Home"),       icon: "home-09",    badgeColor: "#007BFF", section: "favorites" },
-        { id: "desktop",   label: qsTranslate("FinnOS", "Desktop"),    icon: "desktop",    badgeColor: "#007BFF", section: "favorites" },
-        { id: "documents", label: qsTranslate("FinnOS", "Documents"),  icon: "file-text",  badgeColor: "#007BFF", section: "favorites" },
-        { id: "downloads", label: qsTranslate("FinnOS", "Downloads"),  icon: "download",   badgeColor: "#10B981", section: "favorites" },
-        { id: "pictures",  label: qsTranslate("FinnOS", "Pictures"),   icon: "image",      badgeColor: "#EC4899", section: "favorites" },
-        { id: "music",     label: qsTranslate("FinnOS", "Music"),      icon: "volume-02",  badgeColor: "#F59E0B", section: "favorites" },
-        { id: "videos",    label: qsTranslate("FinnOS", "Videos"),     icon: "play",       badgeColor: "#8B5CF6", section: "favorites" },
-        { id: "root",      label: qsTranslate("FinnOS", "Filesystem"), icon: "hard-drive", badgeColor: "#64748B", section: "locations" }
+        { id: "home",      label: qsTranslate("FinnOS", "Home"),       icon: "home-09",    section: "favorites", sectionLabel: qsTranslate("FinnOS", "Favorites") },
+        { id: "desktop",   label: qsTranslate("FinnOS", "Desktop"),    icon: "desktop",    section: "favorites" },
+        { id: "documents", label: qsTranslate("FinnOS", "Documents"),  icon: "file-text",  section: "favorites" },
+        { id: "downloads", label: qsTranslate("FinnOS", "Downloads"),  icon: "download",   section: "favorites" },
+        { id: "pictures",  label: qsTranslate("FinnOS", "Pictures"),   icon: "image",      section: "favorites" },
+        { id: "music",     label: qsTranslate("FinnOS", "Music"),      icon: "volume-02",  section: "favorites" },
+        { id: "videos",    label: qsTranslate("FinnOS", "Videos"),     icon: "play",       section: "favorites" },
+        { id: "root",      label: qsTranslate("FinnOS", "Filesystem"), icon: "hard-drive", section: "locations", sectionLabel: qsTranslate("FinnOS", "Locations") }
     ].concat(Array.from(FilesCtrl.volumes))
 
     onClosing: function(close) {
@@ -217,108 +227,82 @@ FinnApplicationWindow {
         anchors.fill: parent
         spacing: 0
 
-        // ---- Top Toolbar strictly aligned with FinnWindowControls (y=6, h=28, r=6) ----
+        // ---- Top Toolbar aligned with FinnWindowControls ----
         Item {
             id: toolbar
             width: parent.width
             height: 44
 
-            // Left: Back/Forward control (y=6, h=28, r=6) + Folder Name (16px Regular, matching Settings)
+            // Left: Navigation + Current Folder Title
             Row {
+                id: navLeftRow
                 anchors.left: parent.left
                 anchors.leftMargin: 12
-                y: 6
+                anchors.right: toolbarRightRow.left
+                anchors.rightMargin: 12
+                y: 8
                 height: 28
                 spacing: 10
 
-                FinnSquircle {
-                    width: 58
+                // Compact Back/Forward pair
+                Row {
                     height: 28
-                    radius: 6
-                    color: FinnTheme.dark ? FinnTheme.tile : "#FFFFFF"
-                    borderColor: FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.08) : "#0D000000"
-                    borderWidth: 0.5
-                    specularRim: false
+                    spacing: 2
+                    anchors.verticalCenter: parent.verticalCenter
 
-                    Row {
-                        anchors.fill: parent
-                        spacing: 0
+                    FinnIconButton {
+                        iconName: "chevron-left"
+                        buttonSize: 28
+                        iconSize: 15
+                        radius: FinnTheme.radiusSm
+                        enabled: FilesCtrl.canGoBack
+                        opacity: enabled ? 1.0 : 0.32
+                        tooltipText: qsTranslate("FinnOS", "Back")
+                        onClicked: FilesCtrl.goBack()
+                    }
 
-                        Item {
-                            width: 28
-                            height: parent.height
-                            opacity: FilesCtrl.canGoBack ? 1.0 : 0.35
-
-                            FinnIcon {
-                                anchors.centerIn: parent
-                                name: "chevron-left"
-                                size: 14
-                                tint: FinnTheme.ink
-                            }
-                            MouseArea {
-                                anchors.fill: parent
-                                enabled: FilesCtrl.canGoBack
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: FilesCtrl.goBack()
-                            }
-                        }
-
-                        Rectangle {
-                            width: 0.5
-                            height: 16
-                            anchors.verticalCenter: parent.verticalCenter
-                            color: FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.10) : "#12000000"
-                        }
-
-                        Item {
-                            width: 28
-                            height: parent.height
-                            opacity: FilesCtrl.canGoForward ? 1.0 : 0.35
-
-                            FinnIcon {
-                                anchors.centerIn: parent
-                                name: "chevron-right"
-                                size: 14
-                                tint: FinnTheme.ink
-                            }
-                            MouseArea {
-                                anchors.fill: parent
-                                enabled: FilesCtrl.canGoForward
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: FilesCtrl.goForward()
-                            }
-                        }
+                    FinnIconButton {
+                        iconName: "chevron-right"
+                        buttonSize: 28
+                        iconSize: 15
+                        radius: FinnTheme.radiusSm
+                        enabled: FilesCtrl.canGoForward
+                        opacity: enabled ? 1.0 : 0.32
+                        tooltipText: qsTranslate("FinnOS", "Forward")
+                        onClicked: FilesCtrl.goForward()
                     }
                 }
 
                 Text {
                     text: FilesCtrl.currentFolderName
+                    textFormat: Text.PlainText
                     color: FinnTheme.ink
                     font.family: FinnTheme.fontFamily
-                    font.pixelSize: 16
-                    font.weight: Font.Normal
+                    font.pixelSize: 15
+                    font.weight: Font.DemiBold
                     anchors.verticalCenter: parent.verticalCenter
                     elide: Text.ElideRight
-                    width: Math.min(implicitWidth, 200)
+                    width: Math.max(40, navLeftRow.width - 70)
                 }
             }
 
-            // Right: View switcher + Actions aligned at y=6, h=28, r=6 directly left of WindowControls
+            // Right: View Switcher + Quiet Action Icons
             Row {
+                id: toolbarRightRow
                 anchors.right: parent.right
                 anchors.rightMargin: (win.isDesktop || win.isTablet) ? 100 : 12
-                y: 6
+                y: 8
                 height: 28
-                spacing: 6
+                spacing: 8
 
-                // Grid / List segmented pill (h=28, r=6)
+                // Grid / List segmented track
                 FinnSquircle {
-                    width: 60
+                    width: 58
                     height: 28
-                    radius: 6
-                    color: FinnTheme.dark ? FinnTheme.tile : "#FFFFFF"
-                    borderColor: FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.08) : "#0D000000"
-                    borderWidth: 0.5
+                    radius: FinnTheme.radiusSm
+                    color: FinnTheme.surfaceCanvas
+                    borderColor: FinnTheme.hairSoft
+                    borderWidth: 0.6
                     specularRim: false
 
                     Row {
@@ -332,24 +316,27 @@ FinnApplicationWindow {
                                 { icon: "list", isGrid: false }
                             ]
                             delegate: FinnSquircle {
-                                width: 27
+                                width: 26
                                 height: 24
-                                radius: 4
+                                radius: 5
                                 color: win.gridView === modelData.isGrid
-                                    ? FinnTheme.navSel
-                                    : "transparent"
-                                borderWidth: 0
+                                    ? (FinnTheme.dark ? FinnTheme.tileOn : FinnTheme.tile)
+                                    : (segMa.containsMouse ? FinnTheme.surfaceHover : "transparent")
+                                borderColor: win.gridView === modelData.isGrid ? FinnTheme.hairSoft : "transparent"
+                                borderWidth: win.gridView === modelData.isGrid ? 0.5 : 0
                                 specularRim: false
 
                                 FinnIcon {
                                     anchors.centerIn: parent
                                     name: modelData.icon
                                     size: 14
-                                    tint: win.gridView === modelData.isGrid ? FinnTheme.ink : FinnTheme.dim
+                                    tint: win.gridView === modelData.isGrid ? FinnTheme.ink : FinnTheme.mute
                                 }
 
                                 MouseArea {
+                                    id: segMa
                                     anchors.fill: parent
+                                    hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: win.gridView = modelData.isGrid
                                 }
@@ -358,71 +345,73 @@ FinnApplicationWindow {
                     }
                 }
 
-                // Actions pill (h=28, r=6): New Folder, Sort, Hidden, Properties, Terminal
-                FinnSquircle {
-                    width: 144
-                    height: 28
-                    radius: 6
-                    color: FinnTheme.dark ? FinnTheme.tile : "#FFFFFF"
-                    borderColor: FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.08) : "#0D000000"
-                    borderWidth: 0.5
-                    specularRim: false
+                Row {
+                    spacing: 2
+                    anchors.verticalCenter: parent.verticalCenter
 
-                    Row {
-                        anchors.centerIn: parent
-                        spacing: 4
-
-                        FinnIconButton {
-                            iconName: "folder-plus"
-                            buttonSize: 24
-                            iconSize: 14
-                            radius: 4
-                            onClicked: {
-                                win.inlinePromptMode = "mkdir"
-                                win.inlinePromptText = ""
-                                promptField.forceActiveFocus()
-                            }
-                        }
-
-                        FinnIconButton {
-                            iconName: "sliders"
-                            buttonSize: 24
-                            iconSize: 14
-                            radius: 4
-                            onClicked: {
-                                FilesCtrl.sortBy = (FilesCtrl.sortBy === "name") ? "date"
-                                                 : (FilesCtrl.sortBy === "date") ? "size" : "name"
-                                win.showToast("Sorted by " + FilesCtrl.sortBy, "info")
-                            }
-                        }
-
-                        FinnIconButton {
-                            iconName: "eye"
-                            buttonSize: 24
-                            iconSize: 14
-                            radius: 4
-                            iconColor: FilesCtrl.showHidden ? FinnTheme.accent : FinnTheme.ink
-                            onClicked: FilesCtrl.showHidden = !FilesCtrl.showHidden
-                        }
-
-                        FinnIconButton {
-                            iconName: "info"
-                            buttonSize: 24
-                            iconSize: 14
-                            radius: 4
-                            iconColor: win.showInspector ? FinnTheme.accent : FinnTheme.ink
-                            onClicked: win.showInspector = !win.showInspector
-                        }
-
-                        FinnIconButton {
-                            iconName: "terminal-square"
-                            buttonSize: 24
-                            iconSize: 14
-                            radius: 4
-                            onClicked: FilesCtrl.openInTerminal()
+                    FinnIconButton {
+                        iconName: "folder-plus"
+                        buttonSize: 28
+                        iconSize: 15
+                        radius: FinnTheme.radiusSm
+                        tooltipText: qsTranslate("FinnOS", "New Folder")
+                        onClicked: {
+                            win.inlinePromptMode = "mkdir"
+                            win.inlinePromptText = ""
+                            promptField.forceActiveFocus()
                         }
                     }
+
+                    FinnIconButton {
+                        iconName: "sliders"
+                        buttonSize: 28
+                        iconSize: 15
+                        radius: FinnTheme.radiusSm
+                        tooltipText: qsTranslate("FinnOS", "Sort: %1").arg(FilesCtrl.sortBy)
+                        onClicked: {
+                            FilesCtrl.sortBy = (FilesCtrl.sortBy === "name") ? "date"
+                                             : (FilesCtrl.sortBy === "date") ? "size" : "name"
+                            win.showToast(qsTranslate("FinnOS", "Sorted by %1").arg(FilesCtrl.sortBy), "info")
+                        }
+                    }
+
+                    FinnIconButton {
+                        iconName: "eye"
+                        buttonSize: 28
+                        iconSize: 15
+                        radius: FinnTheme.radiusSm
+                        iconColor: FilesCtrl.showHidden ? FinnTheme.accent : FinnTheme.dim
+                        tooltipText: qsTranslate("FinnOS", "Show Hidden")
+                        onClicked: FilesCtrl.showHidden = !FilesCtrl.showHidden
+                    }
+
+                    FinnIconButton {
+                        iconName: "info"
+                        buttonSize: 28
+                        iconSize: 15
+                        radius: FinnTheme.radiusSm
+                        iconColor: win.showInspector ? FinnTheme.accent : FinnTheme.dim
+                        tooltipText: qsTranslate("FinnOS", "Inspector")
+                        onClicked: win.showInspector = !win.showInspector
+                    }
+
+                    FinnIconButton {
+                        visible: toolbar.width >= 460
+                        iconName: "terminal-square"
+                        buttonSize: 28
+                        iconSize: 15
+                        radius: FinnTheme.radiusSm
+                        iconColor: FinnTheme.dim
+                        tooltipText: qsTranslate("FinnOS", "Terminal")
+                        onClicked: FilesCtrl.openInTerminal()
+                    }
                 }
+            }
+
+            FinnDivider {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
             }
         }
 
@@ -432,41 +421,47 @@ FinnApplicationWindow {
             width: parent.width
             height: visible ? 40 : 0
 
-            FinnSquircle {
+            Rectangle {
                 anchors.fill: parent
-                anchors.leftMargin: 12
+                color: FinnTheme.surfaceCanvas
+            }
+
+            Row {
+                anchors.fill: parent
+                anchors.leftMargin: 16
                 anchors.rightMargin: 12
-                anchors.bottomMargin: 6
-                radius: 6
-                color: FinnTheme.dark ? FinnTheme.tile : "#FFFFFF"
-                borderColor: FinnTheme.accent
-                borderWidth: 1
-                specularRim: false
+                spacing: 10
 
-                Row {
-                    anchors.fill: parent
-                    anchors.leftMargin: 12
-                    anchors.rightMargin: 8
-                    spacing: 8
+                Text {
+                    text: win.inlinePromptMode === "mkdir" ? qsTranslate("FinnOS", "New folder") : qsTranslate("FinnOS", "Rename")
+                    color: FinnTheme.mute
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 12
+                    font.weight: Font.Medium
+                    anchors.verticalCenter: parent.verticalCenter
+                }
 
-                    Text {
-                        text: win.inlinePromptMode === "mkdir" ? qsTranslate("FinnOS", "New folder") : qsTranslate("FinnOS", "Rename")
-                        color: FinnTheme.dim
-                        font.family: FinnTheme.fontFamily
-                        font.pixelSize: 12
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
+                FinnSquircle {
+                    width: Math.max(120, parent.width - 224)
+                    height: 26
+                    anchors.verticalCenter: parent.verticalCenter
+                    radius: FinnTheme.radiusSm
+                    color: FinnTheme.surfaceInput
+                    borderColor: promptField.activeFocus ? FinnTheme.accent : FinnTheme.hair
+                    borderWidth: promptField.activeFocus ? 1 : 0.6
+                    specularRim: false
 
                     TextInput {
                         id: promptField
-                        width: Math.max(120, parent.width - 210)
-                        height: 26
-                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.fill: parent
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 8
                         verticalAlignment: TextInput.AlignVCenter
                         color: FinnTheme.ink
                         selectionColor: FinnTheme.accent
                         selectedTextColor: FinnTheme.fill
                         selectByMouse: true
+                        clip: true
                         font.family: FinnTheme.fontFamily
                         font.pixelSize: 12
                         text: win.inlinePromptText
@@ -477,39 +472,47 @@ FinnApplicationWindow {
                             win.inlinePromptMode = ""
                         }
                     }
+                }
 
-                    FinnButton {
-                        text: qsTranslate("FinnOS", "Apply")
-                        variant: "primary"
-                        implicitHeight: 24
-                        anchors.verticalCenter: parent.verticalCenter
-                        onClicked: {
-                            if (win.inlinePromptMode === "mkdir") FilesCtrl.createFolder(win.inlinePromptText)
-                            else FilesCtrl.renameSelected(win.inlinePromptText)
-                            win.inlinePromptMode = ""
-                        }
-                    }
-
-                    FinnButton {
-                        text: qsTranslate("FinnOS", "Cancel")
-                        variant: "ghost"
-                        implicitHeight: 24
-                        anchors.verticalCenter: parent.verticalCenter
-                        onClicked: win.inlinePromptMode = ""
+                FinnButton {
+                    text: win.inlinePromptMode === "mkdir" ? qsTranslate("FinnOS", "Create") : qsTranslate("FinnOS", "Rename")
+                    variant: "primary"
+                    implicitHeight: 26
+                    anchors.verticalCenter: parent.verticalCenter
+                    onClicked: {
+                        if (win.inlinePromptMode === "mkdir") FilesCtrl.createFolder(win.inlinePromptText)
+                        else FilesCtrl.renameSelected(win.inlinePromptText)
+                        win.inlinePromptMode = ""
                     }
                 }
+
+                FinnButton {
+                    text: qsTranslate("FinnOS", "Cancel")
+                    variant: "ghost"
+                    implicitHeight: 26
+                    anchors.verticalCenter: parent.verticalCenter
+                    onClicked: win.inlinePromptMode = ""
+                }
+            }
+
+            FinnDivider {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
             }
         }
 
-        // ---- Main Spacious File Canvas + Collapsible Properties Drawer ----
+        // ---- Main Spacious File Canvas + Collapsible Inspector Drawer ----
         Row {
+            id: bodyRow
+            readonly property bool inspectorVisible: !win.isMobile && win.showInspector && width >= 540
             width: parent.width
             height: parent.height - toolbar.height - (win.inlinePromptMode.length > 0 ? 40 : 0) - pathBar.height
             spacing: 0
 
             Item {
                 id: fileCanvas
-                width: (win.isDesktop && win.showInspector) ? parent.width - 248 : parent.width
+                width: bodyRow.inspectorVisible ? parent.width - 244 : parent.width
                 height: parent.height
 
                 // Empty canvas right-click & click-to-deselect handler
@@ -533,10 +536,10 @@ FinnApplicationWindow {
                     anchors.fill: parent
                     anchors.leftMargin: 16
                     anchors.rightMargin: 16
-                    anchors.topMargin: 10
-                    anchors.bottomMargin: 8
-                    cellWidth: 124
-                    cellHeight: 112
+                    anchors.topMargin: 12
+                    anchors.bottomMargin: 10
+                    cellWidth: 112
+                    cellHeight: 108
                     model: FilesCtrl
                     interactive: !win.isDesktop
                     boundsBehavior: Flickable.StopAtBounds
@@ -662,10 +665,11 @@ FinnApplicationWindow {
                                     width: Math.min(implicitWidth, parent.parent.width - 10)
                                     horizontalAlignment: Text.AlignHCenter
                                     text: name
-                                    color: isSel ? "#FFFFFF" : FinnTheme.ink
+                                    textFormat: Text.PlainText
+                                    color: isSel ? FinnTheme.on : FinnTheme.ink
                                     font.family: FinnTheme.fontFamily
                                     font.pixelSize: 12
-                                    font.weight: Font.Normal
+                                    font.weight: isSel ? Font.Medium : Font.Normal
                                     wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                                     maximumLineCount: 2
                                     elide: Text.ElideMiddle
@@ -737,7 +741,7 @@ FinnApplicationWindow {
                     }
                 }
 
-                // Clean Borderless List View
+                // Clean Borderless List View with clickable sort columns
                 Column {
                     id: fileListCol
                     visible: !win.gridView && FilesCtrl.itemCount > 0
@@ -745,10 +749,11 @@ FinnApplicationWindow {
                     anchors.leftMargin: 12
                     anchors.rightMargin: 12
                     spacing: 0
+                    readonly property bool showModifiedCol: width >= 440
 
                     Item {
                         width: parent.width
-                        height: 28
+                        height: 30
 
                         Row {
                             anchors.fill: parent
@@ -757,30 +762,52 @@ FinnApplicationWindow {
                             spacing: 10
 
                             Text {
-                                text: qsTranslate("FinnOS", "Name")
-                                color: FinnTheme.mute
+                                text: FilesCtrl.sortBy === "name" ? qsTranslate("FinnOS", "Name") + " ▾" : qsTranslate("FinnOS", "Name")
+                                color: FilesCtrl.sortBy === "name" ? FinnTheme.ink : FinnTheme.mute
                                 font.family: FinnTheme.fontFamily
-                                font.pixelSize: 12
-                                width: Math.max(80, parent.width - 216)
+                                font.pixelSize: 11
+                                font.weight: Font.Medium
+                                width: Math.max(80, parent.width - (fileListCol.showModifiedCol ? 206 : 76))
                                 anchors.verticalCenter: parent.verticalCenter
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: FilesCtrl.sortBy = "name"
+                                }
                             }
                             Text {
-                                text: qsTranslate("FinnOS", "Modified")
-                                color: FinnTheme.mute
+                                visible: fileListCol.showModifiedCol
+                                text: FilesCtrl.sortBy === "date" ? qsTranslate("FinnOS", "Modified") + " ▾" : qsTranslate("FinnOS", "Modified")
+                                color: FilesCtrl.sortBy === "date" ? FinnTheme.ink : FinnTheme.mute
                                 font.family: FinnTheme.fontFamily
-                                font.pixelSize: 12
+                                font.pixelSize: 11
+                                font.weight: Font.Medium
                                 width: 120
                                 horizontalAlignment: Text.AlignRight
                                 anchors.verticalCenter: parent.verticalCenter
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: FilesCtrl.sortBy = "date"
+                                }
                             }
                             Text {
-                                text: qsTranslate("FinnOS", "Size")
-                                color: FinnTheme.mute
+                                text: FilesCtrl.sortBy === "size" ? qsTranslate("FinnOS", "Size") + " ▾" : qsTranslate("FinnOS", "Size")
+                                color: FilesCtrl.sortBy === "size" ? FinnTheme.ink : FinnTheme.mute
                                 font.family: FinnTheme.fontFamily
-                                font.pixelSize: 12
+                                font.pixelSize: 11
+                                font.weight: Font.Medium
                                 width: 66
                                 horizontalAlignment: Text.AlignRight
                                 anchors.verticalCenter: parent.verticalCenter
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: FilesCtrl.sortBy = "size"
+                                }
                             }
                         }
 
@@ -794,11 +821,13 @@ FinnApplicationWindow {
                     ListView {
                         id: fileList
                         width: parent.width
-                        height: parent.height - 28
+                        height: parent.height - 30
                         model: FilesCtrl
                         interactive: !win.isDesktop
                         boundsBehavior: Flickable.StopAtBounds
                         clip: true
+                        topMargin: 4
+                        bottomMargin: 4
                         spacing: 1
 
                         WheelHandler {
@@ -811,7 +840,7 @@ FinnApplicationWindow {
 
                         delegate: Item {
                             width: ListView.view.width
-                            height: 34
+                            height: 32
                             readonly property bool isSel: FilesCtrl.selectedIndex === index
                             readonly property string itemPath: path
                             readonly property bool itemIsDir: isDir
@@ -820,7 +849,7 @@ FinnApplicationWindow {
 
                             Rectangle {
                                 anchors.fill: parent
-                                radius: 5
+                                radius: FinnTheme.radiusSm
                                 color: isDropTarget
                                     ? FinnTheme.withAlpha(FinnTheme.accent, 0.24)
                                     : (isSel ? FinnTheme.accent
@@ -837,25 +866,27 @@ FinnApplicationWindow {
 
                                 FinnIcon {
                                     name: isDir ? (hasItems ? "folder-filled-items" : "folder-filled") : iconName
-                                    size: 18
-                                    tint: isSel ? "#FFFFFF" : (isDir ? (folderColor || FinnTheme.accent) : FinnTheme.dim)
+                                    size: 17
+                                    tint: isSel ? FinnTheme.on : (isDir ? (folderColor || FinnTheme.accent) : FinnTheme.dim)
                                     anchors.verticalCenter: parent.verticalCenter
                                 }
 
                                 Text {
                                     text: name
-                                    color: isSel ? "#FFFFFF" : FinnTheme.ink
+                                    textFormat: Text.PlainText
+                                    color: isSel ? FinnTheme.on : FinnTheme.ink
                                     font.family: FinnTheme.fontFamily
                                     font.pixelSize: 13
                                     font.weight: Font.Normal
                                     elide: Text.ElideRight
-                                    width: Math.max(80, parent.width - 234)
+                                    width: Math.max(80, parent.width - (fileListCol.showModifiedCol ? 233 : 103))
                                     anchors.verticalCenter: parent.verticalCenter
                                 }
 
                                 Text {
+                                    visible: fileListCol.showModifiedCol
                                     text: modifiedText
-                                    color: isSel ? FinnTheme.withAlpha("#FFFFFF", 0.85) : FinnTheme.mute
+                                    color: isSel ? FinnTheme.withAlpha(FinnTheme.on, 0.82) : FinnTheme.mute
                                     font.family: FinnTheme.fontFamily
                                     font.pixelSize: 12
                                     width: 120
@@ -865,9 +896,9 @@ FinnApplicationWindow {
 
                                 Text {
                                     text: sizeText
-                                    color: isSel ? FinnTheme.withAlpha("#FFFFFF", 0.85) : FinnTheme.dim
-                                    font.family: FinnTheme.fontFamily
-                                    font.pixelSize: 12
+                                    color: isSel ? FinnTheme.withAlpha(FinnTheme.on, 0.82) : FinnTheme.mute
+                                    font.family: FinnTheme.fontMono
+                                    font.pixelSize: 11
                                     width: 66
                                     horizontalAlignment: Text.AlignRight
                                     anchors.verticalCenter: parent.verticalCenter
@@ -981,17 +1012,26 @@ FinnApplicationWindow {
                 FinnEmptyState {
                     visible: FilesCtrl.itemCount === 0
                     anchors.fill: parent
-                    iconName: "folder"
-                    headline: qsTranslate("FinnOS", "Folder is empty")
-                    description: qsTranslate("FinnOS", "No files match your current view.")
+                    iconName: FilesCtrl.filterText.length > 0 ? "search-01" : "folder"
+                    headline: FilesCtrl.filterText.length > 0
+                        ? qsTranslate("FinnOS", "No matches")
+                        : qsTranslate("FinnOS", "Empty folder")
+                    description: FilesCtrl.filterText.length > 0
+                        ? qsTranslate("FinnOS", "No items match “%1”").arg(FilesCtrl.filterText)
+                        : ""
                 }
             }
 
-            // ---- Collapsible Properties / Inspector Panel (with Folder Color & Icon Customization) ----
+            // ---- Collapsible Inspector Drawer ----
             Item {
-                visible: win.isDesktop && win.showInspector
-                width: visible ? 248 : 0
+                visible: bodyRow.inspectorVisible
+                width: visible ? 244 : 0
                 height: parent.height
+
+                Rectangle {
+                    anchors.fill: parent
+                    color: FinnTheme.surfaceCanvas
+                }
 
                 FinnDivider {
                     vertical: true
@@ -1000,9 +1040,45 @@ FinnApplicationWindow {
                     anchors.left: parent.left
                 }
 
+                Item {
+                    id: inspectorHeader
+                    anchors.top: parent.top
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    height: 36
+
+                    Text {
+                        anchors.left: parent.left
+                        anchors.leftMargin: 16
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTranslate("FinnOS", "Info")
+                        color: FinnTheme.mute
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 11
+                        font.weight: Font.DemiBold
+                    }
+
+                    FinnIconButton {
+                        anchors.right: parent.right
+                        anchors.rightMargin: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        iconName: "x"
+                        buttonSize: 24
+                        iconSize: 13
+                        radius: FinnTheme.radiusSm
+                        iconColor: FinnTheme.mute
+                        onClicked: win.showInspector = false
+                    }
+                }
+
                 Flickable {
-                    anchors.fill: parent
-                    anchors.margins: 16
+                    anchors.top: inspectorHeader.bottom
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    anchors.leftMargin: 16
+                    anchors.rightMargin: 16
+                    anchors.bottomMargin: 14
                     contentWidth: width
                     contentHeight: propsCol.implicitHeight + 12
                     clip: true
@@ -1011,70 +1087,149 @@ FinnApplicationWindow {
                     Column {
                         id: propsCol
                         width: parent.width
-                        spacing: 12
+                        spacing: 14
 
                         // Live Icon / Filled Folder Preview
-                        Item {
-                            width: 68
-                            height: 64
-                            anchors.horizontalCenter: parent.horizontalCenter
+                        Column {
+                            width: parent.width
+                            spacing: 6
 
                             Item {
-                                visible: !!FilesCtrl.selectedItem.isDir
-                                anchors.centerIn: parent
                                 width: 64
-                                height: 64
+                                height: 60
+                                anchors.horizontalCenter: parent.horizontalCenter
 
-                                FinnIcon {
+                                Item {
+                                    visible: !!FilesCtrl.selectedItem.isDir
                                     anchors.centerIn: parent
-                                    name: FilesCtrl.selectedItem.hasItems ? "folder-filled-items" : "folder-filled"
-                                    size: 62
-                                    tint: FilesCtrl.selectedItem.folderColor || FinnTheme.accent
+                                    width: 60
+                                    height: 60
+
+                                    FinnIcon {
+                                        anchors.centerIn: parent
+                                        name: FilesCtrl.selectedItem.hasItems ? "folder-filled-items" : "folder-filled"
+                                        size: 58
+                                        tint: FilesCtrl.selectedItem.folderColor || FinnTheme.accent
+                                    }
+
+                                    FinnIcon {
+                                        visible: (FilesCtrl.selectedItem.folderEmblem || "").length > 0
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.verticalCenterOffset: 5
+                                        name: FilesCtrl.selectedItem.folderEmblem || ""
+                                        size: 18
+                                        tint: "#FFFFFF"
+                                        opacity: 0.90
+                                    }
                                 }
 
-                                FinnIcon {
-                                    visible: (FilesCtrl.selectedItem.folderEmblem || "").length > 0
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    anchors.verticalCenterOffset: 5
-                                    name: FilesCtrl.selectedItem.folderEmblem || ""
-                                    size: 20
-                                    tint: "#FFFFFF"
-                                    opacity: 0.90
+                                FinnSquircle {
+                                    visible: !FilesCtrl.selectedItem.isDir
+                                    anchors.centerIn: parent
+                                    width: 48
+                                    height: 54
+                                    radius: 6
+                                    color: FinnTheme.tile
+                                    borderColor: FinnTheme.hairSoft
+                                    borderWidth: 0.6
+                                    specularRim: false
+
+                                    FinnIcon {
+                                        anchors.centerIn: parent
+                                        name: FilesCtrl.selectedItem.iconName || "file-text"
+                                        size: 24
+                                        tint: FinnTheme.dim
+                                    }
                                 }
                             }
 
-                            FinnSquircle {
-                                visible: !FilesCtrl.selectedItem.isDir
-                                anchors.centerIn: parent
-                                width: 52
-                                height: 58
-                                radius: 6
-                                color: FinnTheme.surfaceCanvas
-                                borderColor: FinnTheme.hairSoft
-                                borderWidth: 0.5
-                                specularRim: false
+                            Text {
+                                width: parent.width
+                                horizontalAlignment: Text.AlignHCenter
+                                text: FilesCtrl.selectedItem.name || ""
+                                textFormat: Text.PlainText
+                                color: FinnTheme.ink
+                                font.family: FinnTheme.fontFamily
+                                font.pixelSize: 13
+                                font.weight: Font.DemiBold
+                                wrapMode: Text.WrapAnywhere
+                                maximumLineCount: 2
+                                elide: Text.ElideMiddle
+                            }
 
-                                FinnIcon {
-                                    anchors.centerIn: parent
-                                    name: FilesCtrl.selectedItem.iconName || "file-text"
-                                    size: 26
-                                    tint: FinnTheme.ink
-                                }
+                            Text {
+                                width: parent.width
+                                horizontalAlignment: Text.AlignHCenter
+                                text: FilesCtrl.selectedItem.isDir
+                                    ? (FilesCtrl.selectedItem.hasItems ? qsTranslate("FinnOS", "Folder") : qsTranslate("FinnOS", "Empty folder"))
+                                    : (FilesCtrl.selectedItem.sizeText || qsTranslate("FinnOS", "Document"))
+                                color: FinnTheme.mute
+                                font.family: FinnTheme.fontFamily
+                                font.pixelSize: 11
                             }
                         }
 
-                        Text {
+                        FinnDivider { width: parent.width }
+
+                        // Metadata
+                        Column {
                             width: parent.width
-                            horizontalAlignment: Text.AlignHCenter
-                            text: FilesCtrl.selectedItem.name || ""
-                            color: FinnTheme.ink
-                            font.family: FinnTheme.fontFamily
-                            font.pixelSize: 14
-                            font.weight: Font.Normal
-                            wrapMode: Text.WrapAnywhere
-                            maximumLineCount: 2
-                            elide: Text.ElideRight
+                            spacing: 7
+
+                            Row {
+                                width: parent.width
+                                Text { text: qsTranslate("FinnOS", "Kind"); color: FinnTheme.mute; font.family: FinnTheme.fontFamily; font.pixelSize: 11; width: 68 }
+                                Text {
+                                    text: FilesCtrl.selectedItem.isDir ? qsTranslate("FinnOS", "Folder") : qsTranslate("FinnOS", "Document")
+                                    color: FinnTheme.ink
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: 11
+                                    width: parent.width - 68
+                                    horizontalAlignment: Text.AlignRight
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            Row {
+                                width: parent.width
+                                Text { text: qsTranslate("FinnOS", "Size"); color: FinnTheme.mute; font.family: FinnTheme.fontFamily; font.pixelSize: 11; width: 68 }
+                                Text {
+                                    text: FilesCtrl.selectedItem.sizeText || "—"
+                                    color: FinnTheme.ink
+                                    font.family: FinnTheme.fontMono
+                                    font.pixelSize: 11
+                                    width: parent.width - 68
+                                    horizontalAlignment: Text.AlignRight
+                                }
+                            }
+
+                            Row {
+                                width: parent.width
+                                Text { text: qsTranslate("FinnOS", "Modified"); color: FinnTheme.mute; font.family: FinnTheme.fontFamily; font.pixelSize: 11; width: 68 }
+                                Text {
+                                    text: FilesCtrl.selectedItem.modifiedText || "—"
+                                    color: FinnTheme.ink
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: 11
+                                    width: parent.width - 68
+                                    horizontalAlignment: Text.AlignRight
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            Row {
+                                width: parent.width
+                                Text { text: qsTranslate("FinnOS", "Access"); color: FinnTheme.mute; font.family: FinnTheme.fontFamily; font.pixelSize: 11; width: 68 }
+                                Text {
+                                    text: FilesCtrl.selectedItem.permissions || "—"
+                                    color: FinnTheme.dim
+                                    font.family: FinnTheme.fontMono
+                                    font.pixelSize: 11
+                                    width: parent.width - 68
+                                    horizontalAlignment: Text.AlignRight
+                                }
+                            }
                         }
 
                         FinnDivider { width: parent.width }
@@ -1086,27 +1241,28 @@ FinnApplicationWindow {
                             spacing: 10
 
                             Text {
-                                text: qsTranslate("FinnOS", "Folder color")
+                                text: qsTranslate("FinnOS", "Color")
                                 color: FinnTheme.mute
                                 font.family: FinnTheme.fontFamily
-                                font.pixelSize: 12
+                                font.pixelSize: 11
+                                font.weight: Font.Medium
                             }
 
                             Flow {
                                 width: parent.width
-                                spacing: 8
+                                spacing: 7
 
                                 Repeater {
                                     model: win.folderColors
                                     delegate: Item {
-                                        width: 22
-                                        height: 22
+                                        width: 20
+                                        height: 20
                                         readonly property bool active: (FilesCtrl.selectedItem.folderColor || "#007BFF").toLowerCase() === modelData.toLowerCase()
 
                                         Rectangle {
                                             anchors.centerIn: parent
-                                            width: active ? 22 : 18
-                                            height: active ? 22 : 18
+                                            width: active ? 20 : 16
+                                            height: active ? 20 : 16
                                             radius: width / 2
                                             color: modelData
                                             border.width: active ? 2 : 0
@@ -1127,10 +1283,11 @@ FinnApplicationWindow {
                             }
 
                             Text {
-                                text: qsTranslate("FinnOS", "Folder icon")
+                                text: qsTranslate("FinnOS", "Icon")
                                 color: FinnTheme.mute
                                 font.family: FinnTheme.fontFamily
-                                font.pixelSize: 12
+                                font.pixelSize: 11
+                                font.weight: Font.Medium
                             }
 
                             Grid {
@@ -1143,11 +1300,11 @@ FinnApplicationWindow {
                                     model: win.folderEmblems
                                     delegate: FinnSquircle {
                                         width: 36
-                                        height: 30
+                                        height: 28
                                         radius: 6
                                         readonly property string curEmblem: FilesCtrl.selectedItem.folderEmblem || ""
                                         readonly property bool active: (modelData === "none" && curEmblem.length === 0) || (curEmblem === modelData)
-                                        color: active ? FinnTheme.withAlpha(FinnTheme.accent, 0.16) : FinnTheme.surfaceCanvas
+                                        color: active ? FinnTheme.withAlpha(FinnTheme.accent, 0.14) : FinnTheme.tile
                                         borderColor: active ? FinnTheme.accent : FinnTheme.hairSoft
                                         borderWidth: active ? 1 : 0.5
                                         specularRim: false
@@ -1156,7 +1313,7 @@ FinnApplicationWindow {
                                             visible: modelData === "none"
                                             anchors.centerIn: parent
                                             text: "—"
-                                            color: active ? FinnTheme.accent : FinnTheme.dim
+                                            color: active ? FinnTheme.accent : FinnTheme.mute
                                             font.family: FinnTheme.fontFamily
                                             font.pixelSize: 12
                                         }
@@ -1165,8 +1322,8 @@ FinnApplicationWindow {
                                             visible: modelData !== "none"
                                             anchors.centerIn: parent
                                             name: modelData === "none" ? "" : modelData
-                                            size: 15
-                                            tint: active ? FinnTheme.accent : FinnTheme.ink
+                                            size: 14
+                                            tint: active ? FinnTheme.accent : FinnTheme.dim
                                         }
 
                                         MouseArea {
@@ -1185,46 +1342,9 @@ FinnApplicationWindow {
                             FinnDivider { width: parent.width }
                         }
 
-                        // Metadata
-                        Column {
-                            width: parent.width
-                            spacing: 8
-
-                            Row {
-                                width: parent.width
-                                Text { text: qsTranslate("FinnOS", "Kind"); color: FinnTheme.mute; font.family: FinnTheme.fontFamily; font.pixelSize: 12; width: 72 }
-                                Text {
-                                    text: FilesCtrl.selectedItem.isDir
-                                        ? (FilesCtrl.selectedItem.hasItems ? "Folder (items)" : "Folder (empty)")
-                                        : "Document"
-                                    color: FinnTheme.ink
-                                    font.family: FinnTheme.fontFamily
-                                    font.pixelSize: 12
-                                }
-                            }
-
-                            Row {
-                                width: parent.width
-                                Text { text: qsTranslate("FinnOS", "Size"); color: FinnTheme.mute; font.family: FinnTheme.fontFamily; font.pixelSize: 12; width: 72 }
-                                Text { text: FilesCtrl.selectedItem.sizeText || "—"; color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12 }
-                            }
-
-                            Row {
-                                width: parent.width
-                                Text { text: qsTranslate("FinnOS", "Modified"); color: FinnTheme.mute; font.family: FinnTheme.fontFamily; font.pixelSize: 12; width: 72 }
-                                Text { text: FilesCtrl.selectedItem.modifiedText || "—"; color: FinnTheme.ink; font.family: FinnTheme.fontFamily; font.pixelSize: 12; width: parent.width - 72; elide: Text.ElideRight }
-                            }
-
-                            Row {
-                                width: parent.width
-                                Text { text: qsTranslate("FinnOS", "Access"); color: FinnTheme.mute; font.family: FinnTheme.fontFamily; font.pixelSize: 12; width: 72 }
-                                Text { text: FilesCtrl.selectedItem.permissions || "—"; color: FinnTheme.dim; font.family: FinnTheme.fontMono; font.pixelSize: 11 }
-                            }
-                        }
-
                         FinnButton {
                             width: parent.width
-                            text: FilesCtrl.selectedItem.isDir ? qsTranslate("FinnOS", "Open Folder") : qsTranslate("FinnOS", "Open")
+                            text: qsTranslate("FinnOS", "Open")
                             variant: "primary"
                             implicitHeight: 28
                             onClicked: FilesCtrl.activateIndex(FilesCtrl.selectedIndex)
@@ -1256,10 +1376,12 @@ FinnApplicationWindow {
 
                 FinnEmptyState {
                     visible: FilesCtrl.selectedIndex < 0
-                    anchors.fill: parent
+                    anchors.top: inspectorHeader.bottom
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
                     iconName: "info"
                     headline: qsTranslate("FinnOS", "No selection")
-                    description: qsTranslate("FinnOS", "Select an item to view properties")
                 }
             }
         }
@@ -1282,29 +1404,30 @@ FinnApplicationWindow {
                 anchors.right: rightPathRow.left
                 anchors.rightMargin: 12
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 5
+                spacing: 4
                 clip: true
 
                 Repeater {
                     model: FilesCtrl.breadcrumbs
                     delegate: Row {
-                        spacing: 5
+                        spacing: 4
                         anchors.verticalCenter: parent.verticalCenter
 
                         FinnIcon {
-                            visible: index > 1
+                            visible: index > 0 && FilesCtrl.breadcrumbs[index - 1].label !== "/"
                             name: "chevron-right"
-                            size: 12
+                            size: 11
                             tint: FinnTheme.mute
                             anchors.verticalCenter: parent.verticalCenter
                         }
 
                         Text {
                             text: modelData.label
+                            textFormat: Text.PlainText
                             color: (index === FilesCtrl.breadcrumbs.length - 1 || crumbMa.containsMouse) ? FinnTheme.ink : FinnTheme.mute
                             font.family: FinnTheme.fontFamily
-                            font.pixelSize: 12
-                            font.weight: Font.Normal
+                            font.pixelSize: 11
+                            font.weight: index === FilesCtrl.breadcrumbs.length - 1 ? Font.Medium : Font.Normal
                             anchors.verticalCenter: parent.verticalCenter
 
                             MouseArea {
@@ -1337,10 +1460,11 @@ FinnApplicationWindow {
 
                 Text {
                     visible: FilesCtrl.hasClipboard
-                    text: FilesCtrl.clipboardIsCut ? qsTranslate("FinnOS", "Move Here") : qsTranslate("FinnOS", "Paste Here")
+                    text: FilesCtrl.clipboardIsCut ? qsTranslate("FinnOS", "Move here") : qsTranslate("FinnOS", "Paste here")
                     color: FinnTheme.accent
                     font.family: FinnTheme.fontFamily
-                    font.pixelSize: 12
+                    font.pixelSize: 11
+                    font.weight: Font.Medium
                     anchors.verticalCenter: parent.verticalCenter
 
                     MouseArea {
@@ -1354,7 +1478,7 @@ FinnApplicationWindow {
                     text: FilesCtrl.itemCount + (FilesCtrl.itemCount === 1 ? " item" : " items")
                     color: FinnTheme.mute
                     font.family: FinnTheme.fontFamily
-                    font.pixelSize: 12
+                    font.pixelSize: 11
                     anchors.verticalCenter: parent.verticalCenter
                 }
             }

@@ -57,12 +57,16 @@ Item {
         onTriggered: root.snapLayoutPopupOpen = false
     }
 
-    // Exact Figma Settings Window Options (71:109: 88x28 at x=456, y=6, r=6, fill #FFFFFF, stroke #0000000D)
+    // Quiet floating window controls pill
     FinnSquircle {
         anchors.fill: parent
-        radius: FinnTheme.radiusSm
-        color: FinnTheme.tile
-        borderColor: FinnTheme.hairSoft
+        radius: FinnTheme.radiusMd
+        color: FinnTheme.dark
+            ? FinnTheme.withAlpha("#FFFFFF", 0.06)
+            : FinnTheme.withAlpha("#0F141A", 0.04)
+        borderColor: FinnTheme.dark
+            ? FinnTheme.withAlpha("#FFFFFF", 0.08)
+            : FinnTheme.hairSoft
         borderWidth: 0.5
         specularRim: false
     }
@@ -74,7 +78,8 @@ Item {
         FinnIconButton {
             iconName: root.maximized ? "collapse" : "expand"
             buttonSize: 20
-            iconSize: 14
+            iconSize: 13
+            iconColor: FinnTheme.dim
             radius: FinnTheme.radiusXs
             activeFocusOnTab: false
             onHoverChanged: function(hovered) {
@@ -95,7 +100,8 @@ Item {
         FinnIconButton {
             iconName: "minimise"
             buttonSize: 20
-            iconSize: 14
+            iconSize: 13
+            iconColor: FinnTheme.dim
             radius: FinnTheme.radiusXs
             activeFocusOnTab: false
             onClicked: root.minimizeRequested()
@@ -104,7 +110,8 @@ Item {
         FinnIconButton {
             iconName: "x"
             buttonSize: 20
-            iconSize: 13
+            iconSize: 12
+            iconColor: FinnTheme.dim
             radius: FinnTheme.radiusXs
             dangerHover: true
             activeFocusOnTab: false

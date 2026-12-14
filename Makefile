@@ -49,7 +49,7 @@ apps: configure
 	cmake --build $(BUILD_DIR) --target \
 		finn-wallpaper finn-files finn-settings finn-terminal \
 		finn-notes finn-store finn-viewer finn-monitor \
-		finn-calculator finn-archive finn-capture \
+		finn-calculator finn-deepsystem finn-archive finn-capture \
 		finn-greeter recovery-mode finn-oobe
 
 tools: configure

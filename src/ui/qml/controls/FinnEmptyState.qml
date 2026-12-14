@@ -16,12 +16,12 @@ Item {
         id: col
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 340)
-        spacing: 12
+        spacing: 10
 
         Rectangle {
-            width: 40
-            height: 40
-            radius: FinnTheme.radiusSm
+            width: 44
+            height: 44
+            radius: FinnTheme.radiusLg
             color: FinnTheme.surfaceInput
             border.color: FinnTheme.hairSoft
             border.width: 0.5
@@ -37,10 +37,11 @@ Item {
 
         Text {
             text: root.headline
+            textFormat: Text.PlainText
             color: FinnTheme.ink
             font.family: FinnTheme.fontFamily
-            font.pixelSize: 14
-            font.weight: Font.Normal
+            font.pixelSize: 15
+            font.weight: Font.Medium
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap
             width: parent.width
@@ -49,9 +50,10 @@ Item {
         Text {
             visible: root.description.length > 0
             text: root.description
+            textFormat: Text.PlainText
             color: FinnTheme.mute
             font.family: FinnTheme.fontFamily
-            font.pixelSize: 12
+            font.pixelSize: 13
             font.weight: Font.Normal
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap

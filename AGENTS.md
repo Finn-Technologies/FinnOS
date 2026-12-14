@@ -71,8 +71,8 @@ For full MCP schemas, coordinate scaling, batch limits, and VM setup details, se
    `finn-session` and `finn-login-auth` use line-oriented text protocols. JSON belongs only at external boundaries (MCP, Flathub, OTA manifests, `finn-emulator report`, `--json` CLI flags). Read-only verbs must never have side effects.
 7. **Live theme updates.**
    `finn-comp`, `libfinnui`, `libfinnui_qml`, and `libfinnplatformtheme` watch `/var/lib/finn/settings` and `~/.config/finn/settings` for live dark/light, accent, and reduced-motion changes. Never require a session restart for theme changes.
-8. **No AI in the OS image.**
-   There are no models, weights, or inference calls in the tree. `FinnAI` is reserved, opt-in, off by default, and unimplemented.
+8. **Keep inference opt-in.**
+   DeepSystem starts CoreAI only on request. No weights ship in the image. See [DeepSystem](docs/deepsystem.md).
 9. **Branding and naming hygiene.**
    Follow [NAMING.md](NAMING.md) (plain-noun app names like `Settings` and `Files`, never `Finn Settings`). Never introduce upstream distribution branding into user-visible strings or docs; `tools/check-branding.sh` (via `make lint`) enforces this.
 10. **Keep docs synchronized with code.**
@@ -99,7 +99,7 @@ For full MCP schemas, coordinate scaling, batch limits, and VM setup details, se
 | `src/android` | `finn-android`: clean-room Android 17 APK/AXML/DEX runtime & microG provider |
 | `src/common` | `paths.hpp` (shared paths/IPC names) and `liquid_glass.hpp` (CPU SDF glass renderer) |
 | `src/protocol` | Custom Wayland protocol XML (`finn-desktop-v1.xml`) |
-| `apps/` | 11 registry apps (`settings`, `files`, `terminal`, `notes`, `store`, `viewer`, `monitor`, `calculator`, `archive`, `capture`, `flourish`) + 4 system apps (`greeter`, `oobe`, `recovery-mode`, `wallpaper`) |
+| `apps/` | 12 registry apps (`deepsystem`, `settings`, `files`, `terminal`, `notes`, `store`, `viewer`, `monitor`, `calculator`, `archive`, `capture`, `flourish`) + 4 system apps (`greeter`, `oobe`, `recovery-mode`, `wallpaper`) |
 | `tools/` | `finn-mcp`, `finn-sdk`, `finn-emulator`, `finn-win`, `finn-display`, `finn-open`, `finn-cursors`, `finn-accounts`, `finn-login-auth`, `finn-guest-tools`, `finn-apple-wifi`, `finn-wifi-join`, `finn-proxy`, `finn-vpn`, `finn-growfs`, `finn-oobe-apply`, `tokens.py`, `check-branding.sh` |
 | `ui/_tokens.fui` | Single source of truth for palette, spacing, radii, typography, and motion tokens |
 | `assets/` | `apps.registry`, `app-alternatives.tsv`, fonts (`Fixel Display`), icons, pointers, 3D models, wallpapers, MIME/GTK themes |

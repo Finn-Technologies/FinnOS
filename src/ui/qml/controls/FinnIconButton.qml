@@ -45,7 +45,7 @@ Item {
                 return ma.containsPress ? Qt.darker(FinnTheme.dangerHover, 1.15) : FinnTheme.dangerHover
             }
             if (ma.containsPress) return FinnTheme.surfacePressed
-            if (root.active) return FinnTheme.tileOn
+            if (root.active) return FinnTheme.withAlpha(FinnTheme.accent, FinnTheme.dark ? 0.22 : 0.12)
             if (ma.containsMouse) return FinnTheme.surfaceHover
             return "transparent"
         }

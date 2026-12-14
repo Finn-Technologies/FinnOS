@@ -1,9 +1,9 @@
 import QtQuick
 import FinnUI 1.0
 
-// Notes — Kate-grade native FinnOS text & Markdown editor:
+// Notes — native FinnOS text & Markdown editor:
 // frosted notes sidebar, line numbers gutter, Find & Replace bar,
-// Monospace Code / Prose toggle, live Markdown preview, and instant local save.
+// Monospace Code / Prose toggle, live Markdown preview, and atomic local save.
 FinnApplicationWindow {
     id: win
     width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 940
@@ -16,142 +16,211 @@ FinnApplicationWindow {
     property bool previewMode: false
     property bool codeMode: false
     property bool showFindBar: false
+    property bool matchCase: false
     property string findQuery: ""
     property string replaceQuery: ""
+    property bool syncingEditor: false
+    property string lastDocumentKey: ""
+    property string pendingAction: ""
+    property string pendingNoteId: ""
+    property bool allowClose: false
+    property bool confirmDelete: false
 
-    onNavSelected: (id) => NotesCtrl.openNote(id)
+    // Read NotesCtrl.activeContent in the binding expression so QML re-evaluates
+    // whenever activeChanged fires, while delegating matching to C++.
+    readonly property int currentMatchCount: (NotesCtrl.activeContent.length >= 0 && win.findQuery.length > 0)
+        ? NotesCtrl.countMatches(win.findQuery, win.matchCase)
+        : 0
+
+    function syncEditorFromController() {
+        win.activeNavId = NotesCtrl.activeId
+        if (!NotesCtrl.dirty && win.pendingAction.length > 0) {
+            win.pendingAction = ""
+            win.pendingNoteId = ""
+        }
+        const docKey = NotesCtrl.activeFilePath
+        const docChanged = win.lastDocumentKey !== docKey
+        if (docChanged) {
+            win.lastDocumentKey = docKey
+            win.confirmDelete = false
+        }
+        if (noteEdit.text !== NotesCtrl.activeContent) {
+            win.syncingEditor = true
+            noteEdit.text = NotesCtrl.activeContent
+            if (docChanged) {
+                noteEdit.cursorPosition = 0
+                noteFlick.contentY = 0
+            }
+            win.syncingEditor = false
+        } else if (docChanged) {
+            noteEdit.cursorPosition = 0
+            noteFlick.contentY = 0
+        }
+    }
+
+    function requestOpenNote(id) {
+        if (!NotesCtrl.isExternal && id === NotesCtrl.activeId) {
+            win.activeNavId = NotesCtrl.activeId
+            return
+        }
+        if (NotesCtrl.dirty) {
+            win.pendingAction = "open"
+            win.pendingNoteId = id
+            win.confirmDelete = false
+            win.activeNavId = NotesCtrl.activeId
+            return
+        }
+        if (!NotesCtrl.openNote(id)) {
+            win.activeNavId = NotesCtrl.activeId
+        }
+    }
+
+    function requestCreateNote() {
+        if (NotesCtrl.dirty) {
+            win.pendingAction = "create"
+            win.pendingNoteId = ""
+            win.confirmDelete = false
+            return
+        }
+        NotesCtrl.createNote()
+    }
+
+    function executeAction(action, targetId) {
+        if (action === "open") {
+            if (!NotesCtrl.openNote(targetId)) {
+                win.activeNavId = NotesCtrl.activeId
+            }
+        } else if (action === "create") {
+            NotesCtrl.createNote()
+        } else if (action === "close") {
+            win.allowClose = true
+            win.close()
+        }
+    }
+
+    function saveAndContinue() {
+        const action = win.pendingAction
+        const targetId = win.pendingNoteId
+        if (NotesCtrl.saveActive()) {
+            win.pendingAction = ""
+            win.pendingNoteId = ""
+            win.executeAction(action, targetId)
+        }
+    }
+
+    function discardAndContinue() {
+        const action = win.pendingAction
+        const targetId = win.pendingNoteId
+        win.pendingAction = ""
+        win.pendingNoteId = ""
+        win.executeAction(action, targetId)
+    }
+
+    function cancelPendingAction() {
+        win.pendingAction = ""
+        win.pendingNoteId = ""
+        win.activeNavId = NotesCtrl.activeId
+    }
+
+    onNavSelected: (id) => win.requestOpenNote(id)
+
+    onClosing: function(close) {
+        if (NotesCtrl.dirty && !win.allowClose) {
+            close.accepted = false
+            win.pendingAction = "close"
+            win.pendingNoteId = ""
+            win.confirmDelete = false
+        }
+    }
 
     Connections {
         target: NotesCtrl
         function onToastRequested(msg, sev) { win.showToast(msg, sev) }
-        function onActiveContentChanged() {
-            if (noteEdit.text !== NotesCtrl.activeContent) {
-                noteEdit.text = NotesCtrl.activeContent
-            }
-        }
+        function onActiveChanged() { win.syncEditorFromController() }
     }
 
     Shortcut {
-        sequence: StandardKey.Save
+        sequences: [StandardKey.Save]
         onActivated: NotesCtrl.saveActive()
     }
     Shortcut {
-        sequence: StandardKey.Find
+        sequences: [StandardKey.Find]
         onActivated: {
             win.showFindBar = !win.showFindBar
             if (win.showFindBar) findInput.forceActiveFocus()
         }
     }
     Shortcut {
-        sequence: StandardKey.New
-        onActivated: NotesCtrl.createNote()
+        sequences: [StandardKey.New]
+        onActivated: win.requestCreateNote()
+    }
+    Shortcut {
+        sequence: "Escape"
+        onActivated: {
+            if (win.pendingAction.length > 0) win.cancelPendingAction()
+            else if (win.confirmDelete) win.confirmDelete = false
+            else if (win.showFindBar) win.showFindBar = false
+        }
     }
 
     function openTextContextMenu(targetInput, sourceItem, localX, localY) {
         targetInput.forceActiveFocus()
         var hasSel = targetInput.selectedText.length > 0
         win.showContextMenuFor(sourceItem, localX, localY, [
+            { id: "ask", label: "Ask DeepSystem", shortcut: "Ctrl+Shift+Space", enabled: hasSel },
+            { separator: true },
             { id: "cut", label: qsTranslate("FinnOS", "Cut"), shortcut: "Ctrl+X", enabled: hasSel },
             { id: "copy", label: qsTranslate("FinnOS", "Copy"), shortcut: "Ctrl+C", enabled: hasSel },
             { id: "paste", label: qsTranslate("FinnOS", "Paste"), shortcut: "Ctrl+V", enabled: targetInput.canPaste },
             { separator: true },
             { id: "select_all", label: qsTranslate("FinnOS", "Select All"), shortcut: "Ctrl+A", enabled: targetInput.text.length > 0 }
         ], function(act) {
-            if (act === "cut") targetInput.cut()
+            if (act === "ask") {
+                if (!FinnAssistant.open("chat", targetInput.selectedText))
+                    win.showToast("DeepSystem unavailable", "error")
+            } else if (act === "cut") targetInput.cut()
             else if (act === "copy") targetInput.copy()
             else if (act === "paste") targetInput.paste()
             else if (act === "select_all") targetInput.selectAll()
         })
     }
 
-    function matchCount() {
-        if (findQuery.length === 0) return 0
-        const src = NotesCtrl.activeContent.toLowerCase()
-        const q = findQuery.toLowerCase()
-        let count = 0, pos = 0
-        while ((pos = src.indexOf(q, pos)) !== -1) {
-            count++
-            pos += q.length
-        }
-        return count
-    }
-
     function replaceAllMatches() {
-        if (findQuery.length === 0) return
-        const parts = NotesCtrl.activeContent.split(findQuery)
-        if (parts.length <= 1) return
-        NotesCtrl.activeContent = parts.join(replaceQuery)
-        win.showToast("Replaced " + (parts.length - 1) + " occurrence(s)", "success")
+        if (win.findQuery.length === 0) return
+        const replaced = NotesCtrl.replaceAll(win.findQuery, win.replaceQuery, win.matchCase)
+        if (replaced <= 0) return
+        win.showToast("Replaced " + replaced + " occurrence(s)", "success")
     }
 
     headerActions: [
-        FinnSquircle {
-            width: 118
-            height: 28
-            radius: 6
-            color: FinnTheme.dark ? FinnTheme.tile : "#FFFFFF"
-            borderColor: FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.08) : "#0D000000"
-            borderWidth: 0.5
-            specularRim: false
-
-            Row {
-                anchors.fill: parent
-                anchors.margins: 2
-                spacing: 2
-
-                Repeater {
-                    model: [
-                        { label: qsTranslate("FinnOS", "Edit"), isPrev: false },
-                        { label: qsTranslate("FinnOS", "Preview"), isPrev: true }
-                    ]
-                    delegate: FinnSquircle {
-                        width: (parent.width - 2) / 2
-                        height: parent.height
-                        radius: 4
-                        color: win.previewMode === modelData.isPrev ? FinnTheme.navSel : "transparent"
-                        borderWidth: 0
-                        specularRim: false
-
-                        Text {
-                            anchors.centerIn: parent
-                            text: modelData.label
-                            color: win.previewMode === modelData.isPrev ? FinnTheme.ink : FinnTheme.dim
-                            font.family: FinnTheme.fontFamily
-                            font.pixelSize: 11
-                            font.weight: win.previewMode === modelData.isPrev ? Font.Medium : Font.Normal
-                        }
-
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: win.previewMode = modelData.isPrev
-                        }
-                    }
-                }
-            }
+        FinnIconButton {
+            iconName: win.previewMode ? "edit-01" : "eye"
+            tooltipText: win.previewMode ? "Edit" : "Preview"
+            onClicked: win.previewMode = !win.previewMode
         },
-        FinnButton {
-            text: win.codeMode ? qsTranslate("FinnOS", "Prose") : qsTranslate("FinnOS", "Code")
-            implicitHeight: 28
+        FinnIconButton {
+            visible: !win.previewMode
+            iconName: "code-01"
+            tooltipText: win.codeMode ? "Prose" : "Code"
             onClicked: win.codeMode = !win.codeMode
         },
-        FinnButton {
-            text: qsTranslate("FinnOS", "Find")
-            implicitHeight: 28
-            variant: win.showFindBar ? "primary" : "secondary"
-            onClicked: win.showFindBar = !win.showFindBar
+        FinnIconButton {
+            iconName: "search-01"
+            tooltipText: "Find"
+            onClicked: {
+                win.showFindBar = !win.showFindBar
+                if (win.showFindBar) findInput.forceActiveFocus()
+            }
         },
-        FinnButton {
-            text: qsTranslate("FinnOS", "New")
+        FinnIconButton {
             iconName: "plus"
-            implicitHeight: 28
-            onClicked: NotesCtrl.createNote()
+            tooltipText: "New note"
+            onClicked: win.requestCreateNote()
         },
-        FinnButton {
-            text: qsTranslate("FinnOS", "Save")
+        FinnIconButton {
             iconName: "save"
-            variant: NotesCtrl.dirty ? "primary" : "secondary"
-            implicitHeight: 28
+            tooltipText: "Save"
+            enabled: NotesCtrl.dirty
             onClicked: NotesCtrl.saveActive()
         }
     ]
@@ -160,7 +229,116 @@ FinnApplicationWindow {
         anchors.fill: parent
         spacing: 8
 
-        // Kate-style Find & Replace Strip
+        // Unsaved Changes Guard Banner
+        FinnSquircle {
+            id: unsavedBar
+            visible: win.pendingAction.length > 0
+            width: parent.width
+            height: 40
+            radius: FinnTheme.radiusMd
+            color: FinnTheme.surfaceCanvas
+            borderColor: FinnTheme.warning
+            borderWidth: 0.9
+
+            Row {
+                anchors.fill: parent
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
+                spacing: 8
+
+                Text {
+                    width: Math.max(0, parent.width - saveContinueBtn.width - discardBtn.width - cancelPendingBtn.width - 24)
+                    anchors.verticalCenter: parent.verticalCenter
+                    elide: Text.ElideRight
+                    textFormat: Text.PlainText
+                    text: qsTranslate("FinnOS", "Unsaved changes in ") + "\"" +
+                          (NotesCtrl.activeTitle.length > 0 ? NotesCtrl.activeTitle : qsTranslate("FinnOS", "Untitled Note")) + "\""
+                    color: FinnTheme.ink
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 12
+                }
+
+                FinnButton {
+                    id: saveContinueBtn
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTranslate("FinnOS", "Save")
+                    variant: "primary"
+                    implicitHeight: 26
+                    onClicked: win.saveAndContinue()
+                }
+
+                FinnButton {
+                    id: discardBtn
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTranslate("FinnOS", "Discard")
+                    variant: "danger"
+                    implicitHeight: 26
+                    onClicked: win.discardAndContinue()
+                }
+
+                FinnButton {
+                    id: cancelPendingBtn
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTranslate("FinnOS", "Cancel")
+                    variant: "secondary"
+                    implicitHeight: 26
+                    onClicked: win.cancelPendingAction()
+                }
+            }
+        }
+
+        // Delete Confirmation Banner
+        FinnSquircle {
+            id: deleteConfirmBar
+            visible: win.confirmDelete
+            width: parent.width
+            height: 40
+            radius: FinnTheme.radiusMd
+            color: FinnTheme.surfaceCanvas
+            borderColor: FinnTheme.danger
+            borderWidth: 0.9
+
+            Row {
+                anchors.fill: parent
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
+                spacing: 8
+
+                Text {
+                    width: Math.max(0, parent.width - confirmDeleteBtn.width - cancelDeleteBtn.width - 16)
+                    anchors.verticalCenter: parent.verticalCenter
+                    elide: Text.ElideRight
+                    textFormat: Text.PlainText
+                    text: qsTranslate("FinnOS", "Delete ") + "\"" + NotesCtrl.activeTitle + "\"" + qsTranslate("FinnOS", " permanently?")
+                    color: FinnTheme.ink
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 12
+                }
+
+                FinnButton {
+                    id: confirmDeleteBtn
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTranslate("FinnOS", "Delete")
+                    variant: "danger"
+                    implicitHeight: 26
+                    onClicked: {
+                        win.confirmDelete = false
+                        NotesCtrl.deleteActive()
+                    }
+                }
+
+                FinnButton {
+                    id: cancelDeleteBtn
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTranslate("FinnOS", "Cancel")
+                    variant: "secondary"
+                    implicitHeight: 26
+                    onClicked: win.confirmDelete = false
+                }
+            }
+        }
+
+        // Find & Replace Strip
         FinnSquircle {
             id: findBar
             visible: win.showFindBar
@@ -178,7 +356,7 @@ FinnApplicationWindow {
                 width: parent.width - 24
                 spacing: 8
                 readonly property real fieldsWidth: width - 1 - 2 * spacing
-                readonly property real toolsWidth: matchBadge.width + replaceButton.width + 2 * spacing
+                readonly property real toolsWidth: caseButton.width + matchBadge.width + replaceButton.width + 3 * spacing
                 readonly property real fieldWidth: Math.max(0, Math.floor(
                     (fieldsWidth - (fieldsWidth >= toolsWidth + 240 ? toolsWidth : 0)) / 2))
 
@@ -250,38 +428,45 @@ FinnApplicationWindow {
                     }
                 }
 
+                FinnButton {
+                    id: caseButton
+                    text: "Aa"
+                    checked: win.matchCase
+                    implicitHeight: 28
+                    onClicked: win.matchCase = !win.matchCase
+                }
+
                 FinnBadge {
                     id: matchBadge
                     height: 28
-                    text: {
-                        var n = win.findQuery.length > 0 ? win.matchCount() : 0
-                        return n === 1 ? "1 match" : (n + " matches")
-                    }
-                    tone: win.matchCount() > 0 ? "accent" : "neutral"
+                    text: win.currentMatchCount === 1 ? "1 match" : (win.currentMatchCount + " matches")
+                    tone: win.currentMatchCount > 0 ? "accent" : "neutral"
                 }
 
                 FinnButton {
                     text: qsTranslate("FinnOS", "Replace All")
                     id: replaceButton
                     implicitHeight: 28
-                    enabled: win.matchCount() > 0
+                    enabled: win.currentMatchCount > 0
                     onClicked: win.replaceAllMatches()
                 }
             }
         }
 
-        // Clean Editor / Markdown Canvas with subtle Line Numbers Gutter
-        FinnCard {
+        Item {
             width: parent.width
-            height: Math.max(0, parent.height - 30 - (findBar.visible ? findBar.height + parent.spacing : 0))
-            radius: FinnTheme.radiusSm
+            height: Math.max(0,
+                parent.height - 30
+                - (unsavedBar.visible ? unsavedBar.height + parent.spacing : 0)
+                - (deleteConfirmBar.visible ? deleteConfirmBar.height + parent.spacing : 0)
+                - (findBar.visible ? findBar.height + parent.spacing : 0))
 
             Flickable {
                 id: noteFlick
                 anchors.fill: parent
-                anchors.leftMargin: 14
-                anchors.rightMargin: 20
-                anchors.topMargin: 14
+                anchors.leftMargin: win.codeMode ? 12 : Math.max(16, (parent.width - 660) / 2)
+                anchors.rightMargin: win.codeMode ? 12 : 20
+                anchors.topMargin: 24
                 anchors.bottomMargin: 14
                 contentWidth: width
                 contentHeight: Math.max(height, editorRow.implicitHeight + 32)
@@ -302,14 +487,14 @@ FinnApplicationWindow {
                     width: parent.width
                     spacing: 12
 
-                    // Kate-style Line Numbers Gutter
+                    // Line Numbers Gutter
                     Column {
-                        visible: !win.previewMode
+                        visible: win.codeMode && !win.previewMode
                         width: 32
                         spacing: 0
 
                         Repeater {
-                            model: Math.max(1, NotesCtrl.lineCount)
+                            model: Math.max(1, Math.min(NotesCtrl.lineCount, 2000))
                             delegate: Text {
                                 width: 32
                                 horizontalAlignment: Text.AlignRight
@@ -324,7 +509,7 @@ FinnApplicationWindow {
                     }
 
                     Rectangle {
-                        visible: !win.previewMode
+                        visible: win.codeMode && !win.previewMode
                         width: 1
                         height: Math.max(noteFlick.height, editorItem.implicitHeight)
                         color: FinnTheme.hairSoft
@@ -332,7 +517,7 @@ FinnApplicationWindow {
 
                     Item {
                         id: editorItem
-                        width: win.previewMode ? parent.width : Math.max(120, parent.width - 57)
+                        width: win.previewMode || !win.codeMode ? parent.width : Math.max(120, parent.width - 57)
                         implicitHeight: win.previewMode ? previewTxt.implicitHeight : Math.max(noteFlick.height, noteEdit.implicitHeight)
 
                         TextEdit {
@@ -346,13 +531,13 @@ FinnApplicationWindow {
                             selectByMouse: true
                             persistentSelection: true
                             font.family: win.codeMode ? FinnTheme.fontMono : FinnTheme.fontFamily
-                            font.pixelSize: win.codeMode ? 13 : 14
+                            font.pixelSize: win.codeMode ? 13 : 17
                             wrapMode: TextEdit.Wrap
                             Component.onCompleted: {
-                                text = NotesCtrl.activeContent
+                                win.syncEditorFromController()
                             }
                             onTextChanged: {
-                                if (text !== NotesCtrl.activeContent) {
+                                if (!win.syncingEditor && text !== NotesCtrl.activeContent) {
                                     NotesCtrl.activeContent = text
                                 }
                             }
@@ -375,7 +560,7 @@ FinnApplicationWindow {
                             text: NotesCtrl.activeContent
                             color: FinnTheme.ink
                             font.family: FinnTheme.fontFamily
-                            font.pixelSize: 14
+                            font.pixelSize: 17
                             lineHeight: 1.45
                             wrapMode: Text.WordWrap
                         }
@@ -395,9 +580,7 @@ FinnApplicationWindow {
                 anchors.right: deleteButton.left
                 anchors.rightMargin: 8
                 elide: Text.ElideRight
-                text: NotesCtrl.wordCount + " words · " + NotesCtrl.lineCount + " lines · " +
-                      (win.codeMode ? "Monospace" : "Prose") + " · " +
-                      (NotesCtrl.dirty ? "Unsaved" : "Saved")
+                text: NotesCtrl.wordCount + (NotesCtrl.wordCount === 1 ? " word" : " words") + (win.codeMode ? " · " + NotesCtrl.lineCount + " lines" : "")
                 color: FinnTheme.mute
                 font.family: FinnTheme.fontFamily
                 font.pixelSize: 11
@@ -410,7 +593,11 @@ FinnApplicationWindow {
                 text: qsTranslate("FinnOS", "Delete")
                 variant: "ghost"
                 implicitHeight: 22
-                onClicked: NotesCtrl.deleteActive()
+                enabled: !NotesCtrl.isExternal && NotesCtrl.activeId.length > 0
+                onClicked: {
+                    win.pendingAction = ""
+                    win.confirmDelete = true
+                }
             }
         }
     }

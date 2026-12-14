@@ -11,6 +11,8 @@
 
 namespace finn {
 
+inline constexpr const char* kDeepSystemBinary = "/usr/local/bin/finn-deepsystem";
+inline constexpr const char* kMcpBinary = "/usr/local/bin/finn-mcp";
 inline constexpr const char* kCataloguePath = "/usr/share/finn/apps.registry";
 inline constexpr const char* kAppAlternativesPath = "/usr/share/finn/app-alternatives.tsv";
 inline constexpr const char* kInstalledPath = "/var/lib/finn/installed";

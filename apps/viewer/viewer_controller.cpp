@@ -48,7 +48,9 @@ void ViewerController::openPath(const QString& path) {
         size_text_ = fi.exists() ? QLocale().formattedDataSize(fi.size()) : QString();
         if (!fi.isFile() || !fi.isReadable()) pdf_error_ = tr("This PDF cannot be opened.");
         else if (fi.size() == 0) pdf_error_ = tr("This PDF is empty.");
-        else current_url_ = QUrl::fromLocalFile(fi.absoluteFilePath()).toString();
+        else {
+            current_url_ = QUrl::fromLocalFile(fi.absoluteFilePath()).toString();
+        }
         emit galleryChanged();
         emit currentChanged();
         return;

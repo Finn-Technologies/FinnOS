@@ -246,13 +246,14 @@ STORE_SRCS = ../../apps/store/providers/protobuf_wire.cpp \
              ../../apps/store/providers/curated_catalog.cpp
 
 # GCC 16/libstdc++ mis-reports maybe-uninitialized inside <regex> internals
-# for the provider sources at -O2; suppress only for this target.
+# at -O2. Probe the positive flag because GCC ignores unknown negative flags.
+REGEX_WARNING := $(shell $(CXX) -Werror -Wmaybe-uninitialized -x c++ -fsyntax-only /dev/null 2>/dev/null && echo -Wno-maybe-uninitialized)
 test_store: test_store.cpp $(STORE_SRCS)
-	$(CXX) $(CXXFLAGS) $(SAN) -Wno-maybe-uninitialized -I../../apps/store -I../../src -o $@ test_store.cpp $(STORE_SRCS)
+	$(CXX) $(CXXFLAGS) $(SAN) $(REGEX_WARNING) -I../../apps/store -I../../src -o $@ test_store.cpp $(STORE_SRCS)
 
 test_app_suggest: test_app_suggest.cpp ../../src/compat/app_suggest.cpp \
 		../../src/compat/app_suggest.hpp ../../src/common/paths.hpp
-	$(CXX) $(CXXFLAGS) $(SAN) -Wno-maybe-uninitialized -I../../src -o $@ test_app_suggest.cpp ../../src/compat/app_suggest.cpp
+	$(CXX) $(CXXFLAGS) $(SAN) $(REGEX_WARNING) -I../../src -o $@ test_app_suggest.cpp ../../src/compat/app_suggest.cpp
 
 run: $(BINS)
 ifneq ($(filter test_files_controller,$(BINS)),)

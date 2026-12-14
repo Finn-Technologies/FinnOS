@@ -28,6 +28,12 @@ void test_empty_query_finds_nothing() {
 }
 
 void test_match_ignores_case_and_outer_spaces() {
+    assert(ids(finn::search_apps(catalogue(), "\tsett\r\n")) ==
+           std::vector<std::string>{"settings"});
+    auto apps = catalogue();
+    apps[0].name = "Afiles";
+    apps[1].name = "Z-Files";
+    assert(ids(finn::search_apps(apps, "files")).front() == "files");
     assert(ids(finn::search_apps(catalogue(), "SETT")) ==
            std::vector<std::string>{"settings"});
     assert(ids(finn::search_apps(catalogue(), "  sett ")) ==

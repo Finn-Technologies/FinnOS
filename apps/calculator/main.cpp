@@ -1,5 +1,6 @@
-// finn-calculator: Native Qt 6 / FinnUI KCalc-grade Scientific & Standard Calculator.
+// finn-calculator: Native Qt 6 / FinnUI Standard & Scientific Calculator.
 
+#include "calc_controller.hpp"
 #include "ui/qml/finn_qml_app.hpp"
 
 #include <QUrl>
@@ -18,6 +19,9 @@ int main(int argc, char** argv) {
                                   QStringLiteral("finn-calculator"),
                                   QStringLiteral("Calculator"),
                                   QStringLiteral("1.0.0"));
+
+    auto* ctrl = new finn::apps::CalcController(&app.engine());
+    app.setContextProperty(QStringLiteral("CalcCtrl"), ctrl);
 
     if (!app.load(QUrl(QStringLiteral("qrc:/qt/qml/FinnCalculator/CalculatorApp.qml")))) {
         std::fprintf(stderr, "finn-calculator: failed to load CalculatorApp.qml\n");

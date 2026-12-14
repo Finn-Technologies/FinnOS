@@ -307,6 +307,7 @@ public:
     Q_INVOKABLE void togglePanel(const QString& panelName);
     Q_INVOKABLE void openPanel(const QString& panelName);
     Q_INVOKABLE void closePanels();
+    Q_INVOKABLE bool copyToClipboard(const QString& text);
     Q_INVOKABLE void setHoverBlurRect(double x, double y, double w, double h, double radius);
     Q_INVOKABLE void clearHoverBlurRect();
     Q_INVOKABLE void setDockProgress(double progress);

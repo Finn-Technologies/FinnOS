@@ -53,8 +53,13 @@ namespace {
 using namespace finn::ui;
 using namespace finn::recovery;
 
-QFont oobe_font(int pixel_size, QFont::Weight weight = QFont::Normal) {
-    return finn_font_px(pixel_size, weight);
+QFont oobe_font(int pixel_size, QFont::Weight weight = QFont::Normal,
+                qreal letter_spacing = 0.0) {
+    QFont f = finn_font_px(pixel_size, weight);
+    if (letter_spacing != 0.0) {
+        f.setLetterSpacing(QFont::AbsoluteSpacing, letter_spacing);
+    }
+    return f;
 }
 
 int display_frame_interval_ms() {
@@ -123,7 +128,7 @@ class OobeBrandingHeader final : public QWidget {
     Q_OBJECT
 public:
     explicit OobeBrandingHeader(QWidget* parent = nullptr) : QWidget(parent) {
-        setFixedSize(112, 24);
+        setFixedSize(116, 26);
         connect(&FinnThemeManager::instance(), &FinnThemeManager::themeChanged,
                 this, qOverload<>(&QWidget::update));
     }
@@ -135,12 +140,12 @@ protected:
         p.setRenderHint(QPainter::Antialiasing, true);
         const QColor ink = t.ink;
         FinnThemeManager::instance().paintIcon(
-            &p, QRectF(0.0, 2.0, 20.0, 20.0),
+            &p, QRectF(0.0, 3.0, 20.0, 20.0),
             t.dark ? QStringLiteral("finn-logo-light") : QStringLiteral("finn-logo-dark"),
             ink);
-        p.setFont(oobe_font(20, QFont::Normal));
+        p.setFont(oobe_font(19, QFont::DemiBold, -0.35));
         p.setPen(ink);
-        p.drawText(QRectF(35.0, 0.0, width() - 35.0, height()),
+        p.drawText(QRectF(29.0, 0.0, width() - 29.0, height()),
                    Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("FinnOS"));
     }
 };
@@ -226,8 +231,12 @@ protected:
         }
 
         if (fill.alpha() > 0) {
-            p.setPen(t.high_contrast ? QPen(t.ink, 2.0) : Qt::NoPen);
+            p.setPen(t.high_contrast ? QPen(t.ink, 2.0) : QPen(t.hair, 1.0));
             p.setBrush(fill);
+            p.drawEllipse(circle_r);
+        } else if (en) {
+            p.setPen(t.high_contrast ? QPen(t.ink, 2.0) : QPen(t.hair, 1.0));
+            p.setBrush(Qt::NoBrush);
             p.drawEllipse(circle_r);
         }
         if (hasFocus()) {
@@ -250,7 +259,7 @@ protected:
         chev.cubicTo(13.0, 29.0, 24.0, 20.8987, 24.0, 18.0);
         chev.cubicTo(24.0, 15.1011, 13.0, 7.0, 13.0, 7.0);
         p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(stroke_col, 2.75, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setPen(QPen(stroke_col, 2.25, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p.drawPath(chev);
         p.restore();
     }
@@ -278,7 +287,7 @@ public:
         setText(label);
         setAccessibleName(label);
         setFocusPolicy(Qt::TabFocus);
-        setFixedSize(164, 48);
+        setFixedSize(176, 46);
         setCursor(Qt::PointingHandCursor);
         setAttribute(Qt::WA_Hover, true);
         connect(&FinnThemeManager::instance(), &FinnThemeManager::themeChanged,
@@ -290,15 +299,15 @@ protected:
         const auto& t = FinnThemeManager::instance().tokens();
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
-        const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-        QColor bg = t.tile;
-        if (isDown()) bg = t.surface_pressed;
-        else if (hovered_) bg = t.surface_hover;
+        const QRectF r = QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0);
+        QColor bg = t.accent;
+        if (isDown()) bg = bg.darker(114);
+        else if (hovered_) bg = t.dark ? bg.lighter(110) : bg.darker(106);
         p.setBrush(bg);
-        p.setPen(QPen(hasFocus() ? t.accent : t.hair, hasFocus() ? 2.0 : 1.0));
-        p.drawRoundedRect(r, 24.0, 24.0);
-        p.setFont(oobe_font(15, QFont::Medium));
-        p.setPen(t.ink);
+        p.setPen(hasFocus() ? QPen(t.ink, 2.0) : Qt::NoPen);
+        p.drawRoundedRect(r, 22.0, 22.0);
+        p.setFont(oobe_font(15, QFont::DemiBold, -0.1));
+        p.setPen(QColor(Qt::white));
         p.drawText(rect(), Qt::AlignCenter, text());
     }
     void enterEvent(QEnterEvent*) override { hovered_ = true; update(); }
@@ -317,7 +326,7 @@ public:
         : QWidget(parent),
           label_(label),
           selected_(selected) {
-        setFixedSize(oobe_content_width(), 37);
+        setFixedSize(oobe_content_width(), 44);
         setFocusPolicy(Qt::TabFocus);
         setAccessibleName(label);
         setCursor(Qt::PointingHandCursor);
@@ -372,7 +381,7 @@ protected:
         p.setRenderHint(QPainter::Antialiasing, true);
 
         const QRectF row(0.5, 0.5, width() - 1.0, height() - 1.0);
-        constexpr qreal radius = finn::ui::radii::r_nav;
+        constexpr qreal radius = 10.0;
         QColor hover = pressed_ ? t.surface_pressed : t.surface_hover;
         if (!pressed_) hover.setAlphaF(hover.alphaF() * hover_t_);
         p.setPen(Qt::NoPen);
@@ -383,32 +392,32 @@ protected:
             p.setOpacity(sel_t_);
             p.setBrush(QColor::fromRgba(t.dark ? finn::ui::colors::oobe_selected_dark
                                               : finn::ui::colors::oobe_selected_light));
-            if (!t.dark || t.high_contrast) p.setPen(QPen(t.hair, 1.0));
+            p.setPen(QPen(t.high_contrast ? t.ink : t.hair, 1.0));
             p.drawRoundedRect(row, radius, radius);
             p.restore();
         }
         if (hasFocus()) {
-            p.setPen(QPen(t.on, 1.5));
+            p.setPen(QPen(t.accent, 2.0));
             p.setBrush(Qt::NoBrush);
-            p.drawRoundedRect(row.adjusted(2.0, 2.0, -2.0, -2.0), radius - 2.0, radius - 2.0);
+            p.drawRoundedRect(row.adjusted(1.5, 1.5, -1.5, -1.5), radius - 1.5, radius - 1.5);
         }
 
-        constexpr int text_left = 8;
-        const int text_right = width() - 34;
+        constexpr int text_left = 14;
+        const int text_right = width() - 38;
         const int label_width = text_right - text_left;
-        p.setFont(oobe_font(18, QFont::Normal));
+        p.setFont(oobe_font(15, selected_ ? QFont::DemiBold : QFont::Medium, -0.1));
         p.setPen(isEnabled() ? t.ink : t.dim);
         p.drawText(QRectF(text_left, 0, label_width, height()),
                    Qt::AlignLeft | Qt::AlignVCenter,
                    p.fontMetrics().elidedText(label_, Qt::ElideRight, label_width));
 
         if (selected_) {
-            const QPointF centre(width() - 17.0, height() / 2.0);
+            const QPointF centre(width() - 19.0, height() / 2.0);
             QPainterPath check;
-            check.moveTo(centre + QPointF(-5.0, 0.0));
-            check.lineTo(centre + QPointF(-1.5, 3.5));
-            check.lineTo(centre + QPointF(5.0, -3.5));
-            p.setPen(QPen(t.ink, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            check.moveTo(centre + QPointF(-4.5, 0.2));
+            check.lineTo(centre + QPointF(-1.2, 3.4));
+            check.lineTo(centre + QPointF(4.8, -3.4));
+            p.setPen(QPen(t.accent, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
             p.drawPath(check);
         }
     }
@@ -470,22 +479,22 @@ private:
     QTimer anim_timer_;
 };
 
-// Exact OOBE 350x42 rounded input field.
+// Exact OOBE 350x44 rounded input field.
 class OobeInputField final : public QWidget {
     Q_OBJECT
 public:
     OobeInputField(const QString& placeholder, bool password = false, QWidget* parent = nullptr)
         : QWidget(parent) {
-        setFixedSize(oobe_content_width(), 42);
+        setFixedSize(oobe_content_width(), 44);
         auto* lay = new QHBoxLayout(this);
-        lay->setContentsMargins(12, 4, 12, 4);
+        lay->setContentsMargins(14, 4, 14, 4);
         lay->setSpacing(8);
 
         edit_ = new QLineEdit(this);
         edit_->setFrame(false);
         edit_->setPlaceholderText(placeholder);
         edit_->setAccessibleName(placeholder);
-        edit_->setFont(oobe_font(16, QFont::Normal));
+        edit_->setFont(oobe_font(15, QFont::Normal));
         if (password) edit_->setEchoMode(QLineEdit::Password);
         edit_->setStyleSheet(QStringLiteral("background: transparent; border: none;"));
         lay->addWidget(edit_, 1);
@@ -505,11 +514,14 @@ protected:
         const auto& t = FinnThemeManager::instance().tokens();
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
-        p.setPen(edit_->hasFocus()
-                     ? QPen(t.accent, t.high_contrast ? 2.5 : 1.5)
+        const bool focused = edit_->hasFocus();
+        const qreal inset = focused ? 1.0 : 0.5;
+        p.setPen(focused
+                     ? QPen(t.accent, t.high_contrast ? 2.5 : 2.0)
                      : QPen(t.hair, t.high_contrast ? 2.0 : 1.0));
         p.setBrush(t.surface_input);
-        p.drawRoundedRect(QRectF(0.5, 0.5, width() - 1.0, height() - 1.0), 10.0, 10.0);
+        p.drawRoundedRect(QRectF(inset, inset, width() - inset * 2.0, height() - inset * 2.0),
+                          10.0, 10.0);
     }
 
 private:
@@ -524,19 +536,19 @@ private:
     QLineEdit* edit_ = nullptr;
 };
 
-// Exact OOBE 350x39 toggle row (Figma 37:98).
+// Exact OOBE 350x44 toggle row (Figma 37:98).
 class OobeToggleRow final : public QWidget {
     Q_OBJECT
 public:
     OobeToggleRow(const QString& label, bool initial_checked, QWidget* parent = nullptr)
         : QWidget(parent) {
-        setFixedSize(oobe_content_width(), 39);
+        setFixedSize(oobe_content_width(), 44);
         auto* lay = new QHBoxLayout(this);
-        lay->setContentsMargins(8, 2, 8, 2);
-        lay->setSpacing(10);
+        lay->setContentsMargins(14, 2, 12, 2);
+        lay->setSpacing(12);
 
         label_ = new QLabel(label, this);
-        label_->setFont(oobe_font(16, QFont::Normal));
+        label_->setFont(oobe_font(15, QFont::Medium, -0.1));
         lay->addWidget(label_, 1);
 
         toggle_ = new FinnToggle(initial_checked, this);
@@ -559,11 +571,17 @@ public:
 signals:
     void toggled(bool checked);
 
+protected:
+    void changeEvent(QEvent* ev) override {
+        QWidget::changeEvent(ev);
+        if (ev && ev->type() == QEvent::EnabledChange) syncColors();
+    }
+
 private:
     void syncColors() {
         const auto& t = FinnThemeManager::instance().tokens();
         QPalette pal = label_->palette();
-        pal.setColor(QPalette::WindowText, t.ink);
+        pal.setColor(QPalette::WindowText, isEnabled() ? t.ink : t.dim);
         label_->setPalette(pal);
         update();
     }
@@ -600,7 +618,7 @@ public:
         host_->setAttribute(Qt::WA_TranslucentBackground, true);
         list_lay_ = new QVBoxLayout(host_);
         list_lay_->setContentsMargins(0, 0, 0, 4);
-        list_lay_->setSpacing(10);
+        list_lay_->setSpacing(6);
         scroll_->setWidget(host_);
 
         connect(&FinnThemeManager::instance(), &FinnThemeManager::themeChanged,
@@ -629,12 +647,12 @@ public:
         : QAbstractButton(parent), text_(std::move(text)), destructive_(destructive) {
         setCursor(Qt::PointingHandCursor);
         setAccessibleName(text_);
-        setFixedHeight(28);
+        setFixedHeight(32);
         setFont(oobe_font(13, QFont::Medium));
         setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     }
     void setLabelText(const QString& t) { setAccessibleName(t); text_ = t; updateGeometry(); update(); }
-    QSize sizeHint() const override { return QSize(fontMetrics().horizontalAdvance(text_) + 14, 28); }
+    QSize sizeHint() const override { return QSize(fontMetrics().horizontalAdvance(text_) + 20, 32); }
 
 protected:
     void enterEvent(QEnterEvent* e) override { hovered_ = true; update(); QAbstractButton::enterEvent(e); }
@@ -644,13 +662,14 @@ protected:
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
         if ((hasFocus() || hovered_ || isDown()) && isEnabled()) {
-            p.setPen(Qt::NoPen);
+            p.setPen(hasFocus() ? QPen(t.accent, 1.5) : Qt::NoPen);
             p.setBrush(isDown() ? t.surface_pressed : t.surface_hover);
-            p.drawRoundedRect(rect(), 8.0, 8.0);
+            p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 8.0, 8.0);
         }
         p.setFont(font());
-        QColor col = destructive_ ? (hovered_ ? t.danger : t.dim) : t.ink;
+        QColor col = destructive_ ? t.danger : t.accent;
         if (!isEnabled()) col = t.dim;
+        else if (destructive_ && !hovered_) col.setAlpha(216);
         p.setPen(col);
         p.drawText(rect(), Qt::AlignCenter, text_);
     }
@@ -667,7 +686,7 @@ class OobeProgressBar final : public QWidget {
     Q_OBJECT
 public:
     explicit OobeProgressBar(QWidget* parent = nullptr) : QWidget(parent) {
-        setFixedSize(oobe_content_width(), 8);
+        setFixedSize(oobe_content_width(), 6);
         const int interval_ms = display_frame_interval_ms();
         const double phase_step = 0.014 * (static_cast<double>(interval_ms) / 16.0);
         sweep_timer_.setTimerType(Qt::PreciseTimer);
@@ -737,7 +756,7 @@ protected:
         p.setBrush(t.track);
         p.drawRoundedRect(track, height() * 0.5, height() * 0.5);
 
-        p.setBrush(t.ink);
+        p.setBrush(t.accent);
         if (has_progress_) {
             const qreal w = std::max<qreal>(height(), track.width() * progress_);
             if (progress_ > 0.0) {
@@ -764,7 +783,7 @@ class SlimPartitionBar final : public QWidget {
     Q_OBJECT
 public:
     explicit SlimPartitionBar(QWidget* parent = nullptr) : QWidget(parent) {
-        setFixedSize(oobe_content_width(), 8);
+        setFixedSize(oobe_content_width(), 10);
     }
     void setDisk(const DiskInfo& d) { disk_ = d; update(); }
 
@@ -775,7 +794,7 @@ protected:
         p.setRenderHint(QPainter::Antialiasing, true);
         const QRectF full = QRectF(rect());
         QPainterPath clip;
-        clip.addRoundedRect(full, 4.0, 4.0);
+        clip.addRoundedRect(full, 5.0, 5.0);
         p.setClipPath(clip);
         p.fillRect(full, t.track);
 
@@ -1168,16 +1187,16 @@ QWidget* create_oobe_split_page(const QString& icon_name,
     if (form != OobeForm::Phone) left->addStretch(49);
 
     auto* icon_lbl = new QLabel(left_host);
-    icon_lbl->setFixedSize(46, 46);
+    icon_lbl->setFixedSize(48, 48);
     icon_lbl->setAlignment(Qt::AlignCenter);
     left->addWidget(icon_lbl, 0, Qt::AlignHCenter);
-    left->addSpacing(form == OobeForm::Phone ? 12 : (form == OobeForm::Tablet ? 24 : 40));
+    left->addSpacing(form == OobeForm::Phone ? 12 : (form == OobeForm::Tablet ? 18 : 24));
 
     auto* title_lbl = new QLabel(left_host);
-    title_lbl->setFont(oobe_font(form == OobeForm::Phone ? 20 : 24, QFont::Normal));
+    title_lbl->setFont(oobe_font(form == OobeForm::Phone ? 24 : 30, QFont::DemiBold, -0.6));
     title_lbl->setAlignment(Qt::AlignCenter);
     title_lbl->setWordWrap(true);
-    title_lbl->setFixedWidth(form == OobeForm::Desktop ? 380 : qMin(300, oobe_content_width()));
+    title_lbl->setFixedWidth(form == OobeForm::Desktop ? 400 : qMin(300, oobe_content_width()));
     title_lbl->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Minimum);
     set_wrapped_label_text(title_lbl, prompt_text);
     if (out_prompt) *out_prompt = title_lbl;
@@ -1185,12 +1204,12 @@ QWidget* create_oobe_split_page(const QString& icon_name,
 
     QLabel* sub_lbl = nullptr;
     if (!sub_caption.isEmpty() || out_sub != nullptr) {
-        left->addSpacing(10);
+        left->addSpacing(12);
         sub_lbl = new QLabel(sub_caption, left_host);
-        sub_lbl->setFont(oobe_font(14, QFont::Normal));
+        sub_lbl->setFont(oobe_font(15, QFont::Normal));
         sub_lbl->setAlignment(Qt::AlignCenter);
         sub_lbl->setWordWrap(true);
-        sub_lbl->setFixedWidth(qMin(300, oobe_content_width()));
+        sub_lbl->setFixedWidth(qMin(340, oobe_content_width()));
         sub_lbl->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Minimum);
         sub_lbl->setVisible(!sub_caption.isEmpty());
         left->addWidget(sub_lbl, 0, Qt::AlignHCenter);
@@ -1201,13 +1220,13 @@ QWidget* create_oobe_split_page(const QString& icon_name,
     auto sync_colors = [icon_lbl, icon_name, title_lbl, sub_lbl]() {
         const auto& t = FinnThemeManager::instance().tokens();
         icon_lbl->setPixmap(FinnThemeManager::instance().iconPixmap(
-            icon_name, QSize(46, 46), t.ink, icon_lbl->devicePixelRatioF()));
+            icon_name, QSize(48, 48), t.ink, icon_lbl->devicePixelRatioF()));
         QPalette p1 = title_lbl->palette();
         p1.setColor(QPalette::WindowText, t.ink);
         title_lbl->setPalette(p1);
         if (sub_lbl) {
             QPalette p2 = sub_lbl->palette();
-            p2.setColor(QPalette::WindowText, t.ink);
+            p2.setColor(QPalette::WindowText, t.dim);
             sub_lbl->setPalette(p2);
         }
     };
@@ -2038,7 +2057,7 @@ private:
         col->setSpacing(12);
 
         install_step_lbl_ = new QLabel(QStringLiteral("Verifying offline OS image..."), host);
-        install_step_lbl_->setFont(oobe_font(16, QFont::Medium));
+        install_step_lbl_->setFont(oobe_font(17, QFont::DemiBold, -0.2));
         install_step_lbl_->setWordWrap(true);
         col->addWidget(install_step_lbl_);
 
@@ -2145,32 +2164,32 @@ private:
 
         col->addStretch(45);
         complete_icon_lbl_ = new QLabel(page);
-        complete_icon_lbl_->setFixedSize(56, 56);
+        complete_icon_lbl_->setFixedSize(64, 64);
         complete_icon_lbl_->setAlignment(Qt::AlignCenter);
         col->addWidget(complete_icon_lbl_, 0, Qt::AlignHCenter);
-        col->addSpacing(28);
+        col->addSpacing(24);
 
         complete_title_ = new QLabel(QStringLiteral("You\u2019re all set"), page);
-        complete_title_->setFont(oobe_font(26, QFont::Medium));
+        complete_title_->setFont(oobe_font(32, QFont::DemiBold, -0.7));
         complete_title_->setAlignment(Qt::AlignCenter);
         col->addWidget(complete_title_, 0, Qt::AlignHCenter);
         col->addSpacing(10);
 
         complete_sub_ = new QLabel(
             QStringLiteral("Remove installation media and restart."), page);
-        complete_sub_->setFont(oobe_font(14, QFont::Normal));
+        complete_sub_->setFont(oobe_font(15, QFont::Normal));
         complete_sub_->setAlignment(Qt::AlignCenter);
         complete_sub_->setWordWrap(true);
         complete_sub_->setFixedWidth(440);
         col->addWidget(complete_sub_, 0, Qt::AlignHCenter);
-        col->addSpacing(32);
+        col->addSpacing(36);
 
         auto* restart_pill = new OobeGetStartedPill(QStringLiteral("Restart now"), page);
         connect(restart_pill, &QAbstractButton::clicked, this, []() {
             QProcess::startDetached(QStringLiteral("systemctl"), {QStringLiteral("reboot")});
         });
         col->addWidget(restart_pill, 0, Qt::AlignHCenter);
-        col->addSpacing(10);
+        col->addSpacing(14);
 
         auto* back_hub = new QuietLink(QStringLiteral("Back to Recovery"), false, page);
         connect(back_hub, &QAbstractButton::clicked, this, [this]() { goTo(PageHub); });
@@ -2181,7 +2200,7 @@ private:
             const auto& t = FinnThemeManager::instance().tokens();
             if (complete_icon_lbl_) {
                 complete_icon_lbl_->setPixmap(FinnThemeManager::instance().iconPixmap(
-                    QStringLiteral("boot-mark"), QSize(56, 56), t.ink,
+                    QStringLiteral("boot-mark"), QSize(64, 64), t.ink,
                     complete_icon_lbl_->devicePixelRatioF()));
             }
             QPalette p1 = complete_title_->palette();
@@ -2853,11 +2872,11 @@ private:
         dlg.setModal(true);
 
         auto* root = new QVBoxLayout(&dlg);
-        root->setContentsMargins(22, 20, 22, 20);
-        root->setSpacing(12);
+        root->setContentsMargins(24, 22, 24, 22);
+        root->setSpacing(14);
 
         auto* title = new QLabel(QStringLiteral("Connect to %1").arg(ssid), &dlg);
-        title->setFont(oobe_font(17, QFont::Medium));
+        title->setFont(oobe_font(17, QFont::DemiBold, -0.2));
         root->addWidget(title);
 
         auto* field = new OobeInputField(QStringLiteral("Wi-Fi Password"), true, &dlg);

@@ -57,24 +57,21 @@ Item {
 
     FinnGlassPanel {
         anchors.fill: parent
-        radius: FinnTheme.radiusMd
+        radius: FinnTheme.radiusLg
         fillColor: FinnTheme.tile
-        borderColor: {
-            if (root.severity === "error") return FinnTheme.danger
-            if (root.severity === "warning") return FinnTheme.warning
-            if (root.severity === "success") return FinnTheme.success
-            return FinnTheme.hair
-        }
+        borderColor: FinnTheme.hair
+        shadow: true
+        shadowAlpha: FinnTheme.dark ? 42 : 18
 
         Row {
             width: Math.max(0, root.width - 32)
             anchors.centerIn: parent
-            spacing: 8
+            spacing: 10
 
             Rectangle {
-                width: 8
-                height: 8
-                radius: 4
+                width: 6
+                height: 6
+                radius: 3
                 anchors.verticalCenter: parent.verticalCenter
                 color: {
                     if (root.severity === "error") return FinnTheme.danger
@@ -95,6 +92,7 @@ Item {
                 color: FinnTheme.ink
                 font.family: FinnTheme.fontFamily
                 font.pixelSize: 13
+                font.weight: Font.Normal
                 anchors.verticalCenter: parent.verticalCenter
             }
         }

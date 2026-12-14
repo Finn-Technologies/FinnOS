@@ -2,173 +2,176 @@
 
 #include "notes_controller.hpp"
 
+#include <QByteArray>
 #include <QDateTime>
 #include <QDir>
-#include <QFile>
-#include <QFileInfo>
-#include <QRegularExpression>
 #include <QStandardPaths>
 #include <QVariantMap>
 
 namespace finn::apps {
 
-NotesController::NotesController(QObject* parent) : QObject(parent) {
+namespace {
+
+std::filesystem::path resolve_storage_dir(const QString& override_dir) {
+    if (!override_dir.isEmpty()) {
+        const QByteArray bytes = override_dir.toUtf8();
+        return std::filesystem::path(std::string(bytes.constData(), static_cast<std::size_t>(bytes.size())));
+    }
     const QString docs = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
-    notes_dir_ = (docs.isEmpty() ? QDir::homePath() : docs) + QStringLiteral("/FinnNotes");
-    QDir().mkpath(notes_dir_);
-    ensureDefaultNote();
-    refreshList();
-    if (!notes_.isEmpty()) {
-        openNote(notes_.first().toMap().value(QStringLiteral("id")).toString());
+    const QString dir = (docs.isEmpty() ? QDir::homePath() : docs) + QStringLiteral("/FinnNotes");
+    const QByteArray bytes = dir.toUtf8();
+    return std::filesystem::path(std::string(bytes.constData(), static_cast<std::size_t>(bytes.size())));
+}
+
+QString to_qstring(std::string_view sv) {
+    return QString::fromUtf8(sv.data(), static_cast<qsizetype>(sv.size()));
+}
+
+}  // namespace
+
+NotesController::NotesController(QObject* parent, const QString& storage_dir)
+    : QObject(parent), store_(resolve_storage_dir(storage_dir)) {
+    syncNotesList();
+}
+
+QString NotesController::activeId() const {
+    return to_qstring(store_.active_id());
+}
+
+QString NotesController::activeFilePath() const {
+    return to_qstring(store_.active_file_path());
+}
+
+QString NotesController::activeTitle() const {
+    return to_qstring(store_.active_title());
+}
+
+QString NotesController::activeContent() const {
+    return to_qstring(store_.active_content());
+}
+
+QString NotesController::storageDir() const {
+    return to_qstring(store_.storage_dir().string());
+}
+
+void NotesController::syncNotesList() {
+    notes_.clear();
+    notes_.reserve(static_cast<qsizetype>(store_.notes().size()));
+    for (const NoteEntry& entry : store_.notes()) {
+        QVariantMap m;
+        m.insert(QStringLiteral("id"), to_qstring(entry.id));
+        m.insert(QStringLiteral("label"), to_qstring(entry.label));
+        m.insert(QStringLiteral("icon"), QStringLiteral("file-text"));
+        m.insert(QStringLiteral("modified"),
+                 QDateTime::fromSecsSinceEpoch(entry.modified_epoch_sec)
+                     .toString(QStringLiteral("dd MMM, HH:mm")));
+        notes_.append(m);
     }
 }
 
-void NotesController::ensureDefaultNote() {
-    QDir dir(notes_dir_);
-    if (!dir.entryList({QStringLiteral("*.md"), QStringLiteral("*.txt")}, QDir::Files).isEmpty()) {
-        return;
-    }
-    QFile f(dir.filePath(QStringLiteral("Welcome.md")));
-    if (f.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        f.write("# Welcome to Notes\n\n"
-                "Notes stores plain UTF-8 Markdown files directly in `~/Documents/FinnNotes`.\n\n"
-                "- Adaptive across Desktop, Tablet, Mobile, and TV\n"
-                "- Instant local save with zero cloud lock-in\n"
-                "- Live word and line counters\n");
+void NotesController::emitResultToast(const NotesResult& res) {
+    if (!res.message.empty()) {
+        emit toastRequested(to_qstring(res.message),
+                            res.severity.empty() ? QStringLiteral("info") : to_qstring(res.severity));
     }
 }
 
 void NotesController::refreshList() {
-    QDir dir(notes_dir_);
-    const QFileInfoList files = dir.entryInfoList(
-        {QStringLiteral("*.md"), QStringLiteral("*.txt")},
-        QDir::Files, QDir::Time);
-
-    notes_.clear();
-    for (const QFileInfo& fi : files) {
-        QVariantMap m;
-        m.insert(QStringLiteral("id"), fi.fileName());
-        m.insert(QStringLiteral("label"), fi.completeBaseName());
-        m.insert(QStringLiteral("icon"), QStringLiteral("file-text"));
-        m.insert(QStringLiteral("modified"), fi.lastModified().toString(QStringLiteral("dd MMM, HH:mm")));
-        notes_.append(m);
-    }
+    store_.refresh_list();
+    syncNotesList();
     emit listChanged();
 }
 
-void NotesController::openNote(const QString& id) {
-    const QString path = QDir(notes_dir_).filePath(id);
-    QFile f(path);
-    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) return;
-    active_external_path_.clear();
-    active_id_ = id;
-    active_title_ = QFileInfo(id).completeBaseName();
-    active_content_ = QString::fromUtf8(f.readAll());
-    dirty_ = false;
-    emit activeChanged();
+bool NotesController::openNote(const QString& id) {
+    const QByteArray utf8 = id.toUtf8();
+    const NotesResult res = store_.open_note(
+        std::string_view(utf8.constData(), static_cast<std::size_t>(utf8.size())));
+    if (res.ok) {
+        emit activeChanged();
+    }
+    emitResultToast(res);
+    return res.ok;
 }
 
-void NotesController::openExternalFile(const QString& path) {
-    QFileInfo fi(path);
-    if (!fi.exists() || !fi.isFile()) return;
-    QFile f(fi.absoluteFilePath());
-    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) return;
-    active_external_path_ = fi.absoluteFilePath();
-    active_id_ = fi.fileName();
-    active_title_ = fi.fileName();
-    active_content_ = QString::fromUtf8(f.readAll());
-    dirty_ = false;
-    emit activeChanged();
+bool NotesController::openExternalFile(const QString& path) {
+    const QByteArray utf8 = path.toUtf8();
+    const NotesResult res = store_.open_external_file(
+        std::filesystem::path(std::string(utf8.constData(), static_cast<std::size_t>(utf8.size()))));
+    if (res.ok) {
+        syncNotesList();
+        emit listChanged();
+        emit activeChanged();
+    }
+    emitResultToast(res);
+    return res.ok;
 }
 
 void NotesController::setActiveTitle(const QString& title) {
-    if (title == active_title_) return;
-    active_title_ = title;
-    dirty_ = true;
-    emit activeChanged();
+    const QByteArray utf8 = title.toUtf8();
+    if (store_.set_active_title(std::string_view(utf8.constData(), static_cast<std::size_t>(utf8.size())))) {
+        emit activeChanged();
+    }
 }
 
 void NotesController::setActiveContent(const QString& content) {
-    if (content == active_content_) return;
-    active_content_ = content;
-    dirty_ = true;
-    emit activeChanged();
-}
-
-int NotesController::wordCount() const {
-    const QString trimmed = active_content_.trimmed();
-    if (trimmed.isEmpty()) return 0;
-    return trimmed.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts).size();
-}
-
-int NotesController::lineCount() const {
-    if (active_content_.isEmpty()) return 1;
-    return active_content_.count(QLatin1Char('\n')) + 1;
-}
-
-void NotesController::createNote() {
-    const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"));
-    const QString fname = QStringLiteral("Note-%1.md").arg(stamp);
-    QFile f(QDir(notes_dir_).filePath(fname));
-    if (f.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        f.write("# New Note\n\n");
-        f.close();
-    }
-    refreshList();
-    openNote(fname);
-    emit toastRequested(QStringLiteral("Created new note"), QStringLiteral("success"));
-}
-
-void NotesController::saveActive() {
-    if (!active_external_path_.isEmpty()) {
-        QFile f(active_external_path_);
-        if (f.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
-            f.write(active_content_.toUtf8());
-            f.close();
-            dirty_ = false;
-            emit activeChanged();
-            emit toastRequested(QStringLiteral("Saved \"%1\"").arg(active_title_), QStringLiteral("success"));
-        }
-        return;
-    }
-    if (active_id_.isEmpty()) return;
-    QString clean_title = active_title_.trimmed();
-    clean_title.remove(QLatin1Char('/'));
-    if (clean_title.isEmpty()) clean_title = QStringLiteral("Untitled");
-    const QString new_id = clean_title + QStringLiteral(".md");
-    QDir dir(notes_dir_);
-
-    if (new_id != active_id_ && QFile::exists(dir.filePath(active_id_))) {
-        QFile::rename(dir.filePath(active_id_), dir.filePath(new_id));
-        active_id_ = new_id;
-    }
-
-    QFile f(dir.filePath(active_id_));
-    if (f.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
-        f.write(active_content_.toUtf8());
-        f.close();
-        dirty_ = false;
-        refreshList();
-        emit activeChanged();
-        emit toastRequested(QStringLiteral("Saved \"%1\"").arg(clean_title), QStringLiteral("success"));
-    }
-}
-
-void NotesController::deleteActive() {
-    if (active_id_.isEmpty()) return;
-    const QString removed = active_title_;
-    QFile::remove(QDir(notes_dir_).filePath(active_id_));
-    active_id_.clear();
-    active_title_.clear();
-    active_content_.clear();
-    dirty_ = false;
-    refreshList();
-    if (!notes_.isEmpty()) {
-        openNote(notes_.first().toMap().value(QStringLiteral("id")).toString());
-    } else {
+    const QByteArray utf8 = content.toUtf8();
+    if (store_.set_active_content(std::string_view(utf8.constData(), static_cast<std::size_t>(utf8.size())))) {
         emit activeChanged();
     }
-    emit toastRequested(QStringLiteral("Deleted \"%1\"").arg(removed), QStringLiteral("info"));
+}
+
+bool NotesController::createNote() {
+    const NotesResult res = store_.create_note();
+    if (res.ok) {
+        syncNotesList();
+        emit listChanged();
+        emit activeChanged();
+    }
+    emitResultToast(res);
+    return res.ok;
+}
+
+bool NotesController::saveActive() {
+    const NotesResult res = store_.save_active();
+    if (res.ok) {
+        syncNotesList();
+        emit listChanged();
+        emit activeChanged();
+    }
+    emitResultToast(res);
+    return res.ok;
+}
+
+bool NotesController::deleteActive() {
+    const NotesResult res = store_.delete_active();
+    if (res.ok) {
+        syncNotesList();
+        emit listChanged();
+        emit activeChanged();
+    }
+    emitResultToast(res);
+    return res.ok;
+}
+
+int NotesController::countMatches(const QString& query, bool matchCase) const {
+    const QByteArray q = query.toUtf8();
+    return store_.count_active_matches(
+        std::string_view(q.constData(), static_cast<std::size_t>(q.size())), matchCase);
+}
+
+int NotesController::replaceAll(const QString& query,
+                                const QString& replacement,
+                                bool matchCase) {
+    const QByteArray q = query.toUtf8();
+    const QByteArray r = replacement.toUtf8();
+    const int count = store_.replace_all_in_active(
+        std::string_view(q.constData(), static_cast<std::size_t>(q.size())),
+        std::string_view(r.constData(), static_cast<std::size_t>(r.size())),
+        matchCase);
+    if (count > 0) {
+        emit activeChanged();
+    }
+    return count;
 }
 
 }  // namespace finn::apps

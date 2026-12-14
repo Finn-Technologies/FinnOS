@@ -1,10 +1,10 @@
 import QtQuick
+import QtQuick.Layouts
 import FinnUI 1.0
 import FinnTerminal 1.0
 
-// Terminal — Full-space KDE Konsole-style tabbed terminal (NO sidebar).
-// Translucent themed glass window over real-time compositor backdrop blur,
-// with multi-tab persistent PTY sessions and integrated top tab strip.
+// Terminal — Quiet, native tabbed terminal with translucent glass surface,
+// multi-tab PTY sessions, optional split pane, and minimal chrome.
 FinnApplicationWindow {
     id: win
     width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 880
@@ -14,7 +14,7 @@ FinnApplicationWindow {
     navItems: []
     showSidebarSearch: false
     fullBleedContent: true
-    windowContentColor: FinnTheme.withAlpha(FinnTheme.bone, FinnTheme.dark ? 0.78 : 0.94)
+    windowContentColor: FinnTheme.withAlpha(FinnTheme.bone, FinnTheme.dark ? 0.80 : 0.95)
 
     property int nextTabId: 2
     property int activeTabIndex: 0
@@ -38,9 +38,9 @@ FinnApplicationWindow {
             { id: "select_all", label: qsTranslate("FinnOS", "Select All") },
             { separator: true },
             { id: "new_tab", label: qsTranslate("FinnOS", "New Tab"), icon: "plus", shortcut: "Ctrl+Shift+T" },
-            { id: "split", label: win.splitView ? qsTranslate("FinnOS", "Unsplit View") : qsTranslate("FinnOS", "Split View") },
+            { id: "split", label: win.splitView ? qsTranslate("FinnOS", "Close Split") : qsTranslate("FinnOS", "Split Pane"), shortcut: "Ctrl+Shift+D" },
             { separator: true },
-            { id: "clear", label: qsTranslate("FinnOS", "Clear Terminal") }
+            { id: "clear", label: qsTranslate("FinnOS", "Clear"), shortcut: "Ctrl+Shift+K" }
         ], function(act) {
             if (act === "copy") termItem.copySelection()
             else if (act === "paste") termItem.pasteClipboard()
@@ -51,14 +51,19 @@ FinnApplicationWindow {
         })
     }
 
+    Shortcut { sequence: "Ctrl+Shift+T"; onActivated: win.addTab() }
+    Shortcut { sequence: "Ctrl+Shift+W"; onActivated: win.closeTab(win.activeTabIndex) }
+    Shortcut { sequence: "Ctrl+Shift+D"; onActivated: win.splitView = !win.splitView }
     Shortcut {
-        sequence: "Ctrl+Shift+T"
-        onActivated: win.addTab()
+        sequence: "Ctrl+Shift+K"
+        onActivated: {
+            const item = termRepeater.itemAt(win.activeTabIndex)
+            if (item) item.clearScreen()
+        }
     }
-    Shortcut {
-        sequence: "Ctrl+Shift+W"
-        onActivated: win.closeTab(win.activeTabIndex)
-    }
+    Shortcut { sequence: "Ctrl+="; onActivated: win.termFontSize = Math.min(24, win.termFontSize + 1) }
+    Shortcut { sequence: "Ctrl+-"; onActivated: win.termFontSize = Math.max(9, win.termFontSize - 1) }
+    Shortcut { sequence: "Ctrl+0"; onActivated: win.termFontSize = 13 }
 
     ListModel {
         id: tabsModel
@@ -86,238 +91,153 @@ FinnApplicationWindow {
         anchors.fill: parent
         spacing: 0
 
-        // Integrated KDE Konsole-style Top Tab Bar (sits cleanly left of floating WindowOptions pill)
+        // Unified Top Tab Strip (clears floating window controls on right)
         Item {
             id: tabBar
             width: parent.width
-            height: 40
+            height: 38
 
             Rectangle {
                 anchors.fill: parent
-                color: FinnTheme.withAlpha(FinnTheme.ink, 0.12)
-                opacity: 0.25
+                color: FinnTheme.withAlpha(FinnTheme.ink, FinnTheme.dark ? 0.04 : 0.03)
             }
 
-            Row {
-                anchors.left: parent.left
+            MouseArea {
+                anchors.fill: parent
+                onPressed: win.startSystemMove()
+                onDoubleClicked: win.toggleMaximize()
+            }
+
+            RowLayout {
+                anchors.fill: parent
                 anchors.leftMargin: 10
-                anchors.right: tabActions.left
-                anchors.rightMargin: 8
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 4
-                clip: true
+                anchors.rightMargin: win.isMobile || win.isTv ? 10 : 102
+                spacing: 6
 
-                Repeater {
-                    model: tabsModel
-                    delegate: Item {
-                        width: Math.min(168, Math.max(96, tabLabel.implicitWidth + 46))
-                        height: 28
-                        readonly property bool isSel: index === win.activeTabIndex
+                // Tab strip
+                Row {
+                    Layout.fillWidth: true
+                    Layout.alignment: Qt.AlignVCenter
+                    spacing: 3
+                    clip: true
 
-                        FinnSquircle {
-                            anchors.fill: parent
-                            radius: 8
-                            color: isSel ? FinnTheme.withAlpha(FinnTheme.ink, 0.14) : (tabMa.containsMouse ? FinnTheme.withAlpha(FinnTheme.ink, 0.08) : "transparent")
-                            borderColor: isSel ? FinnTheme.hair : "transparent"
-                            borderWidth: isSel ? 0.6 : 0
-                        }
+                    Repeater {
+                        model: tabsModel
+                        delegate: Item {
+                            readonly property bool isSel: index === win.activeTabIndex
+                            width: Math.min(184, Math.max(92, tabLabel.implicitWidth + 44))
+                            height: 26
 
-                        MouseArea {
-                            id: tabMa
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: win.activeTabIndex = index
-                        }
-
-                        Row {
-                            anchors.fill: parent
-                            anchors.leftMargin: 10
-                            anchors.rightMargin: 6
-                            spacing: 6
-
-                            Rectangle {
-                                width: 6
-                                height: 6
-                                radius: 3
-                                color: isSel ? FinnTheme.accent : FinnTheme.mute
-                                anchors.verticalCenter: parent.verticalCenter
+                            FinnSquircle {
+                                anchors.fill: parent
+                                radius: 7
+                                color: isSel
+                                    ? FinnTheme.withAlpha(FinnTheme.tile, FinnTheme.dark ? 0.90 : 0.96)
+                                    : (tabMa.containsMouse ? FinnTheme.withAlpha(FinnTheme.ink, 0.06) : "transparent")
+                                borderColor: isSel ? FinnTheme.hairSoft : "transparent"
+                                borderWidth: isSel ? 0.6 : 0
+                                specularRim: false
                             }
 
-                            Text {
-                                id: tabLabel
-                                text: model.label
-                                color: isSel ? FinnTheme.ink : FinnTheme.dim
-                                font.family: FinnTheme.fontFamily
-                                font.pixelSize: 12
-                                font.weight: isSel ? Font.Medium : Font.Normal
-                                elide: Text.ElideRight
-                                width: Math.max(40, parent.width - 30)
-                                anchors.verticalCenter: parent.verticalCenter
+                            MouseArea {
+                                id: tabMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: win.activeTabIndex = index
                             }
 
-                            Item {
-                                width: 18
-                                height: 18
-                                anchors.verticalCenter: parent.verticalCenter
-                                visible: tabsModel.count > 1
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 10
+                                anchors.rightMargin: 6
+                                spacing: 4
 
-                                Rectangle {
-                                    anchors.fill: parent
-                                    radius: 4
-                                    color: closeMa.containsPress ? FinnTheme.withAlpha(FinnTheme.ink, 0.16)
-                                         : (closeMa.containsMouse ? FinnTheme.withAlpha(FinnTheme.ink, 0.10) : "transparent")
+                                Text {
+                                    id: tabLabel
+                                    Layout.fillWidth: true
+                                    text: model.label
+                                    color: isSel ? FinnTheme.ink : FinnTheme.dim
+                                    font.family: FinnTheme.fontFamily
+                                    font.pixelSize: 12
+                                    font.weight: isSel ? Font.Medium : Font.Normal
+                                    elide: Text.ElideRight
                                 }
 
-                                FinnIcon {
-                                    anchors.centerIn: parent
-                                    name: "x"
-                                    size: 11
-                                    tint: closeMa.containsMouse ? FinnTheme.ink : FinnTheme.dim
-                                }
+                                Item {
+                                    Layout.preferredWidth: 16
+                                    Layout.preferredHeight: 16
+                                    visible: tabsModel.count > 1 && (isSel || tabMa.containsMouse || closeMa.containsMouse)
 
-                                MouseArea {
-                                    id: closeMa
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: win.closeTab(index)
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: 4
+                                        color: closeMa.containsPress ? FinnTheme.withAlpha(FinnTheme.ink, 0.16)
+                                             : (closeMa.containsMouse ? FinnTheme.withAlpha(FinnTheme.ink, 0.10) : "transparent")
+                                    }
+
+                                    FinnIcon {
+                                        anchors.centerIn: parent
+                                        name: "x"
+                                        size: 10
+                                        tint: closeMa.containsMouse ? FinnTheme.ink : FinnTheme.mute
+                                    }
+
+                                    MouseArea {
+                                        id: closeMa
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: win.closeTab(index)
+                                    }
                                 }
                             }
                         }
                     }
-                }
 
-                // New Tab (+) button
-                Item {
-                    width: 28
-                    height: 28
-                    anchors.verticalCenter: parent.verticalCenter
-
-                    FinnSquircle {
-                        anchors.fill: parent
-                        radius: FinnTheme.radiusSm
-                        color: addMa.containsPress ? FinnTheme.withAlpha(FinnTheme.ink, 0.20)
-                             : (addMa.containsMouse ? FinnTheme.withAlpha(FinnTheme.ink, 0.12) : "transparent")
-                        borderWidth: 0
-                    }
-
-                    FinnIcon {
-                        anchors.centerIn: parent
-                        name: "plus"
-                        size: 14
-                        tint: addMa.containsMouse ? FinnTheme.ink : FinnTheme.dim
-                    }
-
-                    MouseArea {
-                        id: addMa
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
+                    FinnIconButton {
+                        iconName: "plus"
+                        buttonSize: 26
+                        iconSize: 13
+                        anchors.verticalCenter: parent.verticalCenter
                         onClicked: win.addTab()
                     }
                 }
-            }
 
-            // Compact split, font & clear controls right next to the floating WindowOptions pill
-            Row {
-                id: tabActions
-                anchors.right: parent.right
-                anchors.rightMargin: 104
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 4
+                // Quiet right-side toolbar actions (collapses gracefully on narrow widths)
+                Row {
+                    visible: tabBar.width >= 480
+                    Layout.alignment: Qt.AlignVCenter
+                    spacing: 2
 
-                Rectangle {
-                    width: splitLbl.implicitWidth + 12
-                    height: 24
-                    radius: FinnTheme.radiusSm
-                    color: splitMa.containsPress ? FinnTheme.withAlpha(FinnTheme.ink, 0.16)
-                         : (splitMa.containsMouse ? FinnTheme.withAlpha(FinnTheme.ink, 0.08) : "transparent")
-                    anchors.verticalCenter: parent.verticalCenter
-                    Text {
-                        id: splitLbl
-                        anchors.centerIn: parent
-                        text: win.splitView ? qsTranslate("FinnOS", "Unsplit") : qsTranslate("FinnOS", "Split")
-                        color: win.splitView ? FinnTheme.on : FinnTheme.dim
-                        font.family: FinnTheme.fontFamily
-                        font.pixelSize: 11
-                        font.weight: win.splitView ? Font.Medium : Font.Normal
-                    }
-                    MouseArea {
-                        id: splitMa
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
+                    FinnIconButton {
+                        iconName: "columns"
+                        buttonSize: 26
+                        iconSize: 14
+                        active: win.splitView
                         onClicked: win.splitView = !win.splitView
                     }
-                }
 
-                Rectangle {
-                    width: 26
-                    height: 24
-                    radius: FinnTheme.radiusSm
-                    color: decMa.containsPress ? FinnTheme.withAlpha(FinnTheme.ink, 0.16)
-                         : (decMa.containsMouse ? FinnTheme.withAlpha(FinnTheme.ink, 0.08) : "transparent")
-                    anchors.verticalCenter: parent.verticalCenter
-                    Text {
-                        anchors.centerIn: parent
-                        text: "A-"
-                        color: decMa.containsMouse ? FinnTheme.ink : FinnTheme.dim
-                        font.family: FinnTheme.fontFamily
-                        font.pixelSize: 11
-                    }
-                    MouseArea {
-                        id: decMa
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
+                    FinnIconButton {
+                        visible: tabBar.width >= 560
+                        iconName: "zoom-out"
+                        buttonSize: 26
+                        iconSize: 13
                         onClicked: win.termFontSize = Math.max(9, win.termFontSize - 1)
                     }
-                }
 
-                Rectangle {
-                    width: 26
-                    height: 24
-                    radius: FinnTheme.radiusSm
-                    color: incMa.containsPress ? FinnTheme.withAlpha(FinnTheme.ink, 0.16)
-                         : (incMa.containsMouse ? FinnTheme.withAlpha(FinnTheme.ink, 0.08) : "transparent")
-                    anchors.verticalCenter: parent.verticalCenter
-                    Text {
-                        anchors.centerIn: parent
-                        text: "A+"
-                        color: incMa.containsMouse ? FinnTheme.ink : FinnTheme.dim
-                        font.family: FinnTheme.fontFamily
-                        font.pixelSize: 11
-                    }
-                    MouseArea {
-                        id: incMa
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
+                    FinnIconButton {
+                        visible: tabBar.width >= 560
+                        iconName: "zoom-in"
+                        buttonSize: 26
+                        iconSize: 13
                         onClicked: win.termFontSize = Math.min(24, win.termFontSize + 1)
                     }
-                }
 
-                Rectangle {
-                    width: clearLbl.implicitWidth + 12
-                    height: 24
-                    radius: FinnTheme.radiusSm
-                    color: clearMa.containsPress ? FinnTheme.withAlpha(FinnTheme.ink, 0.16)
-                         : (clearMa.containsMouse ? FinnTheme.withAlpha(FinnTheme.ink, 0.08) : "transparent")
-                    anchors.verticalCenter: parent.verticalCenter
-                    Text {
-                        id: clearLbl
-                        anchors.centerIn: parent
-                        text: qsTranslate("FinnOS", "Clear")
-                        color: clearMa.containsMouse ? FinnTheme.ink : FinnTheme.dim
-                        font.family: FinnTheme.fontFamily
-                        font.pixelSize: 11
-                    }
-                    MouseArea {
-                        id: clearMa
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
+                    FinnIconButton {
+                        iconName: "trash"
+                        buttonSize: 26
+                        iconSize: 13
                         onClicked: {
                             const item = termRepeater.itemAt(win.activeTabIndex)
                             if (item) item.clearScreen()
@@ -331,18 +251,18 @@ FinnApplicationWindow {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 height: 1
-                color: FinnTheme.hair
+                color: FinnTheme.hairSoft
             }
         }
 
-        // Full-space Terminal Viewport (100% of remaining window area, with optional Konsole Split Pane)
+        // Terminal Viewport
         Row {
             width: parent.width
             height: parent.height - tabBar.height
             spacing: 0
 
             Item {
-                width: win.splitView ? parent.width * 0.5 : parent.width
+                width: win.splitView ? Math.floor(parent.width * 0.5) : parent.width
                 height: parent.height
 
                 Repeater {
@@ -350,7 +270,7 @@ FinnApplicationWindow {
                     model: tabsModel
                     delegate: FinnTerminalView {
                         anchors.fill: parent
-                        anchors.margins: 8
+                        anchors.margins: 10
                         visible: index === win.activeTabIndex
                         focus: index === win.activeTabIndex
                         foreground: FinnTheme.ink
@@ -378,13 +298,13 @@ FinnApplicationWindow {
 
             Item {
                 visible: win.splitView
-                width: win.splitView ? (parent.width * 0.5 - 1) : 0
+                width: win.splitView ? (parent.width - Math.floor(parent.width * 0.5) - 1) : 0
                 height: parent.height
 
                 FinnTerminalView {
                     id: splitTermView
                     anchors.fill: parent
-                    anchors.margins: 8
+                    anchors.margins: 10
                     fontSize: win.termFontSize
                     foreground: FinnTheme.ink
                     accent: FinnTheme.accent
@@ -403,7 +323,7 @@ FinnApplicationWindow {
         }
     }
 
-    // Multi-tab close confirmation overlay (in-window modal matching FinnOS design)
+    // Close confirmation sheet
     Item {
         id: confirmCloseOverlay
         anchors.fill: parent
@@ -427,7 +347,7 @@ FinnApplicationWindow {
 
         Rectangle {
             anchors.fill: parent
-            color: "#88000000"
+            color: FinnTheme.withAlpha("#000000", 0.36)
         }
 
         MouseArea {
@@ -438,14 +358,14 @@ FinnApplicationWindow {
 
         FinnSquircle {
             anchors.centerIn: parent
-            width: Math.min(390, parent.width - 40)
+            width: Math.min(340, parent.width - 40)
             height: confirmCol.implicitHeight + 40
             radius: FinnTheme.radiusLg
-            color: FinnTheme.tile
+            color: FinnTheme.bone
             borderColor: FinnTheme.hair
-            borderWidth: 0.7
+            borderWidth: 0.75
             shadow: true
-            shadowAlpha: 44
+            shadowAlpha: 36
 
             MouseArea {
                 anchors.fill: parent
@@ -458,34 +378,21 @@ FinnApplicationWindow {
                 anchors.right: parent.right
                 anchors.top: parent.top
                 anchors.margins: 20
-                spacing: 12
+                spacing: 10
 
-                Row {
-                    spacing: 10
-                    width: parent.width
-
-                    FinnIcon {
-                        name: "terminal"
-                        size: 20
-                        tint: FinnTheme.warning
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-
-                    Text {
-                        text: qsTranslate("FinnOS", "Close Terminal?")
-                        color: FinnTheme.ink
-                        font.family: FinnTheme.fontFamily
-                        font.pixelSize: 15
-                        font.weight: Font.Medium
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
+                Text {
+                    text: qsTranslate("FinnOS", "Close Terminal?")
+                    color: FinnTheme.ink
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 15
+                    font.weight: Font.DemiBold
                 }
 
                 Text {
                     width: parent.width
                     text: {
                         const n = tabsModel.count + (win.splitView ? 1 : 0)
-                        return qsTranslate("FinnOS", "There are %1 active terminal sessions open. Closing this window will end all of them.").arg(n)
+                        return qsTranslate("FinnOS", "%1 active sessions will be closed.").arg(n)
                     }
                     color: FinnTheme.dim
                     font.family: FinnTheme.fontFamily
@@ -494,7 +401,7 @@ FinnApplicationWindow {
                     wrapMode: Text.WordWrap
                 }
 
-                Item { width: 1; height: 4 }
+                Item { width: 1; height: 6 }
 
                 Row {
                     anchors.right: parent.right

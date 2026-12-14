@@ -902,6 +902,14 @@ Row {
                 height: 44
                 readonly property bool isActive: ShellCorona.activePanel === "search"
 
+                Accessible.role: Accessible.Button
+                Accessible.name: qsTranslate("FinnOS", "Search")
+                Accessible.checked: isActive
+                Accessible.onPressAction: {
+                    root.closeContextMenu()
+                    ShellCorona.togglePanel("search")
+                }
+
                 FinnSquircle {
                     anchors.fill: parent
                     topLeftRadius: navPill.outerCornerR
@@ -1024,6 +1032,15 @@ Row {
         height: 44
         anchors.verticalCenter: parent.verticalCenter
         readonly property bool isActive: ShellCorona.activePanel === "control"
+
+        Accessible.role: Accessible.Button
+        Accessible.name: qsTranslate("FinnOS", "Quick Settings")
+        Accessible.description: ShellCorona.networkTitle + ", " + ShellCorona.networkSubtitle + ", " + ShellCorona.batteryText
+        Accessible.checked: isActive
+        Accessible.onPressAction: {
+            root.closeContextMenu()
+            ShellCorona.togglePanel("control")
+        }
 
         FinnGlassPanel {
             anchors.fill: parent

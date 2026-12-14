@@ -597,6 +597,7 @@ private:
     void startNetworkDetailsCommand();
     void handleNetworkDetailsFinished(bool ok, const QString& out, const QString& err);
     void probeDisplayModes();
+    bool watching_wallpapers_ = false;
     void probeWallpapers();
     void probeCompatRuntimes();
     void probeUpdateStatus();

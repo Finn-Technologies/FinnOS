@@ -49,9 +49,9 @@ int main(int argc, char** argv) {
                                   QStringLiteral("Flourish"),
                                   QStringLiteral("1.0.0"));
 
-    finn::apps::FlourishController ctrl;
+    auto* ctrl = new finn::apps::FlourishController(&app.engine());
     app.setContextProperty(QStringLiteral("FlourishInitialUrl"), initial_url);
-    app.setContextProperty(QStringLiteral("FlourishCtrl"), &ctrl);
+    app.setContextProperty(QStringLiteral("FlourishCtrl"), ctrl);
 
     if (!app.load(QUrl(QStringLiteral("qrc:/qt/qml/FinnFlourish/FlourishApp.qml")))) {
         std::fprintf(stderr, "finn-flourish: failed to load FlourishApp.qml\n");

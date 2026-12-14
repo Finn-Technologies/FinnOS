@@ -44,12 +44,13 @@ class DesktopServerTest(unittest.TestCase):
         self.assertEqual(replies[2]["result"]["protocolVersion"], "2025-11-25")
         tools = replies[3]["result"]["tools"]
         self.assertEqual({t["name"] for t in tools}, {
-            "desktop_state", "screenshot", "list_apps", "launch_app", "desktop_actions"})
+            "system_snapshot", "desktop_state", "screenshot", "list_apps", "launch_app", "desktop_actions"})
         self.assertEqual(replies[4]["error"]["code"], -32602)
         self.assertEqual(replies[5]["id"], "last")
 
     def test_reject_before_display_access(self):
         cases = [
+            call("system_snapshot", screenshot=True),
             call("screenshot", maxWidth=12),
             call("launch_app", id="a\nAPP.LIST"),
             call("desktop_actions", steps=[]),

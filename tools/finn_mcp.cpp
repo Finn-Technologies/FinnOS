@@ -178,6 +178,8 @@ Array tools() {
     }
     Object steps{{"type", "array"}, {"minItems", 1}, {"maxItems", 64}, {"items", Object{{"oneOf", choices}}}};
     return {
+        tool("system_snapshot", "Text-only workspace, window state, installed applications and available actions.",
+             schema({})),
         tool("desktop_state", "Output dimensions and non-fullscreen windows with focus and bounds.",
              schema({})),
         tool("screenshot",
@@ -369,6 +371,14 @@ Array call(Desktop& desktop, QString name, Object args) {
         if (app.installed)
             result.append(
                 Object{{"id", QString::fromStdString(app.id)}, {"name", QString::fromStdString(app.name)}});
+    if (name == "system_snapshot") {
+        // Recheck the session after reading the catalogue. Never request a frame.
+        desktop.perform(FINN_DESKTOP_V1_OPERATION_STATE);
+        return {text(compact(Object{{"desktop", desktop.workspace},
+                                    {"width", desktop.size.width()}, {"height", desktop.size.height()},
+                                    {"windows", desktop.windows}, {"apps", result},
+                                    {"actions", Array{"focus", "launch_app"}}}))};
+    }
     return {text(compact(result))};
 }
 

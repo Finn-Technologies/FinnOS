@@ -15,6 +15,14 @@
 
 namespace finn::ui::qml {
 
+class AssistantBridge final : public QObject {
+    Q_OBJECT
+public:
+    using QObject::QObject;
+    Q_INVOKABLE bool open(const QString& page, const QString& draft = {});
+    Q_INVOKABLE bool available() const;
+};
+
 struct LaunchOptions {
     QString form_factor;
     QString screenshot_path;

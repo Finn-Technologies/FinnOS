@@ -1,117 +1,65 @@
 import QtQuick
 import FinnUI 1.0
 
-// Calculator — KCalc-grade Standard & Scientific calculator with frosted
+// Calculator — Standard & Scientific calculator with frosted
 // sidebar mode switcher, memory register, keyboard entry, and expression history.
 FinnApplicationWindow {
     id: win
-    width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 680
+    width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 760
+    sidebarWidthOverride: 186
     height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 540
     appTitle: qsTranslate("FinnOS", "Calculator")
     pageTitle: activeNavId === "scientific" ? qsTranslate("FinnOS", "Scientific") : (activeNavId === "history" ? qsTranslate("FinnOS", "History") : qsTranslate("FinnOS", "Standard"))
     activeNavId: "standard"
     showSidebarSearch: false
+    property string lastKeypadMode: "standard"
 
     navItems: [
-        { id: "standard", label: qsTranslate("FinnOS", "Standard"), icon: "grid", badgeColor: "#007BFF", section: "mode" },
-        { id: "scientific", label: qsTranslate("FinnOS", "Scientific"), icon: "code-01", badgeColor: "#7C3AED", section: "mode" },
-        { id: "history", label: qsTranslate("FinnOS", "History"), icon: "activity", badgeColor: "#F59E0B", section: "tape" }
+        { id: "standard", label: qsTranslate("FinnOS", "Standard"), icon: "grid", section: "mode" },
+        { id: "scientific", label: qsTranslate("FinnOS", "Scientific"), icon: "code-01", section: "mode" },
+        { id: "history", label: qsTranslate("FinnOS", "History"), icon: "activity", section: "tape" }
     ]
 
-    property string display: "0"
-    property string exprText: ""
-    property real accumulator: 0
-    property string pendingOp: ""
-    property bool resetNext: true
-    property real memoryVal: 0
-    property var historyList: []
-
-    function fmtNum(v) {
-        if (!isFinite(v)) return "Error"
-        return Number(v.toPrecision(12)).toString()
-    }
-
-    function pressDigit(d) {
-        if (resetNext || display === "Error") {
-            display = (d === ".") ? "0." : d
-            resetNext = false
-        } else {
-            if (d === "." && display.indexOf(".") >= 0) return
-            display = (display === "0" && d !== ".") ? d : (display + d)
-        }
-    }
-
-    function applyOp(op) {
-        const cur = parseFloat(display)
-        if (!resetNext && pendingOp.length > 0) {
-            evaluate()
-        } else {
-            accumulator = isNaN(cur) ? 0 : cur
-        }
-        pendingOp = op
-        exprText = fmtNum(accumulator) + " " + op
-        resetNext = true
-    }
-
-    function evaluate() {
-        if (pendingOp.length === 0) return
-        const cur = parseFloat(display)
-        let res = accumulator
-        if (pendingOp === "+") res = accumulator + cur
-        else if (pendingOp === "−") res = accumulator - cur
-        else if (pendingOp === "×") res = accumulator * cur
-        else if (pendingOp === "÷") res = (cur === 0) ? NaN : (accumulator / cur)
-        else if (pendingOp === "^") res = Math.pow(accumulator, cur)
-        const line = fmtNum(accumulator) + " " + pendingOp + " " + fmtNum(cur) + " = " + fmtNum(res)
-        historyList = [line].concat(historyList.slice(0, 29))
-        exprText = fmtNum(accumulator) + " " + pendingOp + " " + fmtNum(cur) + " ="
-        display = fmtNum(res)
-        accumulator = res
-        pendingOp = ""
-        resetNext = true
-    }
-
-    function applyUnary(fn) {
-        const cur = parseFloat(display)
-        let res = cur
-        if (fn === "±") res = -cur
-        else if (fn === "%") res = cur / 100.0
-        else if (fn === "√") res = Math.sqrt(cur)
-        else if (fn === "x²") res = cur * cur
-        else if (fn === "1/x") res = (cur === 0) ? NaN : (1.0 / cur)
-        else if (fn === "sin") res = Math.sin(cur * Math.PI / 180.0)
-        else if (fn === "cos") res = Math.cos(cur * Math.PI / 180.0)
-        else if (fn === "tan") res = Math.tan(cur * Math.PI / 180.0)
-        else if (fn === "ln") res = Math.log(cur)
-        else if (fn === "log") res = Math.log10(cur)
-        else if (fn === "π") res = Math.PI
-        else if (fn === "e") res = Math.E
-        display = fmtNum(res)
-        resetNext = true
-    }
-
-    function clearAll() {
-        display = "0"
-        exprText = ""
-        accumulator = 0
-        pendingOp = ""
-        resetNext = true
-    }
-
-    function backspace() {
-        if (resetNext || display.length <= 1) {
-            display = "0"
-            resetNext = true
-        } else {
-            display = display.slice(0, -1)
+    onActiveNavIdChanged: {
+        if (activeNavId === "standard" || activeNavId === "scientific") {
+            lastKeypadMode = activeNavId
+            Qt.callLater(function() { keypad.forceActiveFocus() })
         }
     }
 
     headerActions: [
-        FinnBadge { height: 26; text: "M: " + win.fmtNum(win.memoryVal); tone: win.memoryVal !== 0 ? "accent" : "neutral" },
-        FinnButton { text: "MC"; implicitHeight: 26; onClicked: win.memoryVal = 0 },
-        FinnButton { text: "MR"; implicitHeight: 26; onClicked: { win.display = win.fmtNum(win.memoryVal); win.resetNext = true } },
-        FinnButton { text: "M+"; implicitHeight: 26; onClicked: win.memoryVal += parseFloat(win.display) || 0 }
+        FinnBadge {
+            visible: CalcCtrl.hasMemory
+            height: 26
+            text: "M: " + CalcCtrl.memoryText
+            tone: CalcCtrl.hasMemory ? "accent" : "neutral"
+        },
+        FinnButton {
+            text: "MC"
+            implicitHeight: 26
+            onClicked: {
+                CalcCtrl.memoryClear()
+                if (keypad.visible) keypad.forceActiveFocus()
+            }
+        },
+        FinnButton {
+            text: "MR"
+            implicitHeight: 26
+            onClicked: {
+                CalcCtrl.memoryRecall()
+                if (keypad.visible) keypad.forceActiveFocus()
+            }
+        },
+        FinnButton {
+            text: "M+"
+            implicitHeight: 26
+            onClicked: {
+                if (!CalcCtrl.memoryAdd()) {
+                    win.showToast(qsTranslate("FinnOS", "Cannot store error or overflow in memory"), "warning")
+                }
+                if (keypad.visible) keypad.forceActiveFocus()
+            }
+        }
     ]
 
     // Standard & Scientific Keypad View
@@ -124,23 +72,47 @@ FinnApplicationWindow {
         focus: true
 
         Keys.onPressed: (ev) => {
-            if (ev.text >= "0" && ev.text <= "9") win.pressDigit(ev.text)
-            else if (ev.text === ".") win.pressDigit(".")
-            else if (ev.text === "+") win.applyOp("+")
-            else if (ev.text === "-") win.applyOp("−")
-            else if (ev.text === "*") win.applyOp("×")
-            else if (ev.text === "/") win.applyOp("÷")
-            else if (ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter || ev.text === "=") win.evaluate()
-            else if (ev.key === Qt.Key_Backspace) win.backspace()
-            else if (ev.key === Qt.Key_Escape) win.clearAll()
+            if (ev.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) return
+            if (ev.text.length === 1 && ev.text >= "0" && ev.text <= "9") {
+                CalcCtrl.pressDigit(ev.text)
+                ev.accepted = true
+            } else if (ev.text === ".") {
+                CalcCtrl.pressDigit(".")
+                ev.accepted = true
+            } else if (ev.text === "+") {
+                CalcCtrl.applyOp("+")
+                ev.accepted = true
+            } else if (ev.text === "-") {
+                CalcCtrl.applyOp("−")
+                ev.accepted = true
+            } else if (ev.text === "*") {
+                CalcCtrl.applyOp("×")
+                ev.accepted = true
+            } else if (ev.text === "/") {
+                CalcCtrl.applyOp("÷")
+                ev.accepted = true
+            } else if (ev.text === "^") {
+                CalcCtrl.applyOp("^")
+                ev.accepted = true
+            } else if (ev.text === "%") {
+                CalcCtrl.applyUnary("%")
+                ev.accepted = true
+            } else if (ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter || ev.text === "=") {
+                CalcCtrl.evaluate()
+                ev.accepted = true
+            } else if (ev.key === Qt.Key_Backspace) {
+                CalcCtrl.backspace()
+                ev.accepted = true
+            } else if (ev.key === Qt.Key_Escape || ev.key === Qt.Key_Delete || ev.text === "c" || ev.text === "C") {
+                CalcCtrl.clearAll()
+                ev.accepted = true
+            }
         }
 
-        // Readout Card
-        FinnCard {
+        Item {
             width: parent.width
             id: readout
-            height: keypad.compact ? 70 : 108
-            radius: FinnTheme.radiusLg
+            height: keypad.compact ? 76 : 116
 
             Column {
                 anchors.fill: parent
@@ -150,7 +122,7 @@ FinnApplicationWindow {
                 Text {
                     width: parent.width
                     horizontalAlignment: Text.AlignRight
-                    text: win.exprText
+                    text: CalcCtrl.exprText
                     color: FinnTheme.mute
                     font.family: FinnTheme.fontMono
                     font.pixelSize: 13
@@ -160,10 +132,12 @@ FinnApplicationWindow {
                 Text {
                     width: parent.width
                     horizontalAlignment: Text.AlignRight
-                    text: win.display
-                    color: FinnTheme.ink
+                    text: CalcCtrl.display
+                    color: CalcCtrl.hasError ? FinnTheme.danger : FinnTheme.ink
                     font.family: FinnTheme.fontMono
-                    font.pixelSize: keypad.compact ? 26 : 36
+                    font.pixelSize: keypad.compact ? 34 : 50
+                    minimumPixelSize: 18
+                    fontSizeMode: Text.HorizontalFit
                     font.weight: Font.Medium
                     elide: Text.ElideLeft
                 }
@@ -186,7 +160,10 @@ FinnApplicationWindow {
                     width: parent.bw
                     implicitHeight: keypad.compact ? 26 : 36
                     text: modelData
-                    onClicked: win.applyUnary(modelData)
+                    onClicked: {
+                        CalcCtrl.applyUnary(modelData)
+                        keypad.forceActiveFocus()
+                    }
                 }
             }
         }
@@ -213,15 +190,28 @@ FinnApplicationWindow {
                 delegate: FinnButton {
                     width: parent.bw
                     implicitHeight: parent.bh
-                    text: modelData.t
+                    text: ""
+                    Accessible.name: modelData.t
+                    radius: Math.min(20, height / 3)
+                    Text {
+                        anchors.centerIn: parent
+                        text: modelData.t
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: Math.min(26, Math.max(15, parent.height * 0.46))
+                        font.weight: modelData.kind === "num" ? Font.Normal : Font.Medium
+                        color: modelData.kind === "eq" ? "white"
+                            : modelData.kind === "op" ? FinnTheme.accent
+                            : modelData.kind === "num" ? FinnTheme.ink : FinnTheme.dim
+                    }
                     variant: modelData.kind === "eq" ? "primary" : "secondary"
                     onClicked: {
-                        if (modelData.kind === "num") win.pressDigit(modelData.t)
-                        else if (modelData.kind === "op") win.applyOp(modelData.t)
-                        else if (modelData.kind === "unary") win.applyUnary(modelData.t)
-                        else if (modelData.kind === "clear") win.clearAll()
-                        else if (modelData.kind === "bs") win.backspace()
-                        else if (modelData.kind === "eq") win.evaluate()
+                        if (modelData.kind === "num") CalcCtrl.pressDigit(modelData.t)
+                        else if (modelData.kind === "op") CalcCtrl.applyOp(modelData.t)
+                        else if (modelData.kind === "unary") CalcCtrl.applyUnary(modelData.t)
+                        else if (modelData.kind === "clear") CalcCtrl.clearAll()
+                        else if (modelData.kind === "bs") CalcCtrl.backspace()
+                        else if (modelData.kind === "eq") CalcCtrl.evaluate()
+                        keypad.forceActiveFocus()
                     }
                 }
             }
@@ -235,10 +225,10 @@ FinnApplicationWindow {
         radius: FinnTheme.radiusLg
 
         ListView {
-            visible: win.historyList.length > 0
+            visible: CalcCtrl.historyList.length > 0
             anchors.fill: parent
             anchors.margins: 12
-            model: win.historyList
+            model: CalcCtrl.historyList
             spacing: 4
             clip: true
 
@@ -272,10 +262,11 @@ FinnApplicationWindow {
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     onClicked: {
-                        var parts = modelData.split("=")
-                        if (parts.length > 1) {
-                            win.display = parts[parts.length - 1].trim()
-                            win.activeNavId = "standard"
+                        if (CalcCtrl.recallHistory(index)) {
+                            win.activeNavId = win.lastKeypadMode
+                            Qt.callLater(function() { keypad.forceActiveFocus() })
+                        } else {
+                            win.showToast(qsTranslate("FinnOS", "Cannot recall an error result"), "warning")
                         }
                     }
                 }
@@ -283,11 +274,10 @@ FinnApplicationWindow {
         }
 
         FinnEmptyState {
-            visible: win.historyList.length === 0
+            visible: CalcCtrl.historyList.length === 0
             anchors.fill: parent
             iconName: "activity"
             headline: qsTranslate("FinnOS", "No calculations yet")
-            description: qsTranslate("FinnOS", "Completed expressions will appear here")
         }
     }
 }

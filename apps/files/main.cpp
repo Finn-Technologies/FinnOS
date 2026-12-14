@@ -15,6 +15,12 @@ int main(int argc, char** argv) {
             std::puts("finn-files 1.0.0");
             return 0;
         }
+        const QString flag = QString::fromLocal8Bit(argv[i]);
+        if (QStringList{"--width", "--height", "--screenshot", "--screenshot-delay",
+                        "--open", "--form-factor", "-f"}.contains(flag)) {
+            ++i;
+            continue;
+        }
         if (argv[i][0] != '-' && start_dir.isEmpty()) {
             start_dir = QString::fromLocal8Bit(argv[i]);
         }

@@ -37,7 +37,8 @@ int main(int argc, char** argv) {
     // PrepareForSuspend triggers via ShellCorona. Normal boot uses Plymouth's
     // mark + bar; first-time setup runs finn-oobe.
     auto* corona = new finn::shell::ShellCorona(&app.engine());
-    corona->startSystemIntegration();
+    // A one-shot render must not start desktop services or watch the host filesystem.
+    if (app.options().screenshot_path.isEmpty()) corona->startSystemIntegration();
 
     if (const char* open_env = std::getenv("FINN_SHELL_OPEN");
         open_env && *open_env) {

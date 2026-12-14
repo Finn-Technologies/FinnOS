@@ -254,6 +254,7 @@ Window {
             anchors.leftMargin: 32
             anchors.topMargin: 32
             spacing: 10
+            opacity: 0.94
 
             FinnBootMark {
                 width: 28
@@ -268,6 +269,7 @@ Window {
                 font.family: FinnTheme.fontFamily
                 font.pixelSize: 16
                 font.weight: Font.DemiBold
+                font.letterSpacing: -0.25
                 anchors.verticalCenter: parent.verticalCenter
             }
         }
@@ -278,7 +280,7 @@ Window {
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.top: parent.top
             anchors.topMargin: 48
-            spacing: 2
+            spacing: 4
 
             Text {
                 id: clockTime
@@ -288,6 +290,7 @@ Window {
                 font.family: FinnTheme.fontFamily
                 font.pixelSize: root.clockSize
                 font.weight: Font.Light
+                font.letterSpacing: -2.0
             }
 
             Text {
@@ -298,7 +301,8 @@ Window {
                 color: Qt.rgba(1, 1, 1, 0.9)
                 font.family: FinnTheme.fontFamily
                 font.pixelSize: 18
-                font.weight: Font.Normal
+                font.weight: Font.Medium
+                font.letterSpacing: -0.15
             }
         }
 
@@ -314,7 +318,7 @@ Window {
         Column {
             id: centerColumn
             anchors.centerIn: parent
-            anchors.verticalCenterOffset: 24
+            anchors.verticalCenterOffset: 34
             width: root.contentWidth
 
             // ---- Connecting: no usable answer from the service yet ----
@@ -322,7 +326,7 @@ Window {
                 id: connectingBlock
                 visible: root.stage === "connecting"
                 width: parent.width
-                spacing: 16
+                spacing: 18
 
                 Text {
                     width: parent.width
@@ -330,7 +334,9 @@ Window {
                     color: Qt.rgba(1, 1, 1, 0.92)
                     font.family: FinnTheme.fontFamily
                     font.pixelSize: 16
-                    font.weight: Font.Normal
+                    font.weight: Font.Medium
+                    font.letterSpacing: -0.15
+                    lineHeight: 1.35
                     wrapMode: Text.WordWrap
                     horizontalAlignment: Text.AlignHCenter
                 }
@@ -343,14 +349,15 @@ Window {
                     font.family: FinnTheme.fontFamily
                     font.pixelSize: 13
                     font.weight: Font.Medium
+                    lineHeight: 1.35
                     wrapMode: Text.WordWrap
                     horizontalAlignment: Text.AlignHCenter
                 }
 
                 Item {
                     id: retryButton
-                    width: 96
-                    height: 34
+                    width: 108
+                    height: 36
                     anchors.horizontalCenter: parent.horizontalCenter
                     activeFocusOnTab: true
                     enabled: !GreeterCtrl.busy
@@ -360,11 +367,12 @@ Window {
 
                     Rectangle {
                         anchors.fill: parent
-                        radius: 8
+                        radius: 18
                         color: retryMouse.containsMouse || retryButton.activeFocus
-                            ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.06)
-                        border.color: Qt.rgba(1, 1, 1, 0.35)
-                        border.width: 1
+                            ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(1, 1, 1, 0.12)
+                        border.color: retryButton.activeFocus
+                            ? FinnTheme.accent : Qt.rgba(1, 1, 1, 0.34)
+                        border.width: retryButton.activeFocus ? 2 : 1
                     }
 
                     Text {
@@ -373,7 +381,7 @@ Window {
                         color: "#FFFFFF"
                         font.family: FinnTheme.fontFamily
                         font.pixelSize: 13
-                        font.weight: Font.Medium
+                        font.weight: Font.DemiBold
                     }
 
                     MouseArea {
@@ -394,7 +402,7 @@ Window {
                 id: accountsBlock
                 visible: root.showingAccounts
                 width: parent.width
-                spacing: 14
+                spacing: 18
 
                 // More than one account: a compact row of faces above the
                 // chosen one. A single account has nothing to choose, so it
@@ -402,19 +410,19 @@ Window {
                 Item {
                     visible: root.multiAccount && GreeterCtrl.accounts.length > 0
                     width: parent.width
-                    height: 68
+                    height: 76
 
                     Row {
                         anchors.centerIn: parent
-                        spacing: 12
+                        spacing: 18
 
                         Repeater {
                             model: GreeterCtrl.accounts
 
                             delegate: Item {
                                 id: tile
-                                width: 64
-                                height: 68
+                                width: 72
+                                height: 76
                                 activeFocusOnTab: true
                                 Accessible.role: Accessible.RadioButton
                                 Accessible.name: root.displayNameFor(modelData.username)
@@ -426,29 +434,32 @@ Window {
                                     id: face
                                     width: 48
                                     height: 48
+                                    anchors.top: parent.top
+                                    anchors.topMargin: 3
                                     anchors.horizontalCenter: parent.horizontalCenter
                                     colorId: tile.colour
-                                    opacity: tile.current || tileMouse.containsMouse ? 1.0 : 0.8
+                                    opacity: tile.current ? 1.0 : (tileMouse.containsMouse ? 0.92 : 0.68)
                                 }
 
                                 Rectangle {
                                     anchors.fill: face
+                                    anchors.margins: -3
                                     radius: width / 2
                                     color: "transparent"
-                                    border.color: "#FFFFFF"
+                                    border.color: tile.activeFocus ? FinnTheme.accent : Qt.rgba(1, 1, 1, 0.92)
                                     border.width: 2
                                     visible: tile.current || tile.activeFocus
                                 }
 
                                 Text {
                                     anchors.top: face.bottom
-                                    anchors.topMargin: 6
+                                    anchors.topMargin: 8
                                     width: parent.width
                                     text: root.shortNameFor(modelData.username)
-                                    color: tile.current ? "#FFFFFF" : Qt.rgba(1, 1, 1, 0.8)
+                                    color: tile.current ? "#FFFFFF" : Qt.rgba(1, 1, 1, 0.78)
                                     font.family: FinnTheme.fontFamily
                                     font.pixelSize: 10
-                                    font.weight: Font.Normal
+                                    font.weight: tile.current ? Font.DemiBold : Font.Medium
                                     horizontalAlignment: Text.AlignHCenter
                                     elide: Text.ElideRight
                                 }
@@ -488,20 +499,30 @@ Window {
                 Item {
                     visible: GreeterCtrl.accounts.length > 0 && !root.multiAccount
                     width: parent.width
-                    height: 96
+                    height: 100
 
                     FinnAvatar {
+                        id: singleFace
                         width: 96
                         height: 96
                         anchors.centerIn: parent
                         colorId: root.avatarFor(GreeterCtrl.selectedUser)
+                    }
+
+                    Rectangle {
+                        anchors.fill: singleFace
+                        anchors.margins: -2
+                        radius: width / 2
+                        color: "transparent"
+                        border.color: Qt.rgba(1, 1, 1, 0.24)
+                        border.width: 1
                     }
                 }
 
                 Column {
                     visible: GreeterCtrl.accounts.length > 0 && !root.multiAccount
                     width: parent.width
-                    spacing: 2
+                    spacing: 4
 
                     Text {
                         width: parent.width
@@ -509,7 +530,8 @@ Window {
                         color: "#FFFFFF"
                         font.family: FinnTheme.fontFamily
                         font.pixelSize: 24
-                        font.weight: Font.Medium
+                        font.weight: Font.DemiBold
+                        font.letterSpacing: -0.4
                         horizontalAlignment: Text.AlignHCenter
                         elide: Text.ElideRight
                     }
@@ -521,6 +543,7 @@ Window {
                         font.family: FinnTheme.fontFamily
                         font.pixelSize: 14
                         font.weight: Font.Normal
+                        font.letterSpacing: 0.1
                         horizontalAlignment: Text.AlignHCenter
                         elide: Text.ElideRight
                     }
@@ -548,7 +571,7 @@ Window {
                         anchors.right: submitSlot.left
                         anchors.verticalCenter: parent.verticalCenter
                         anchors.leftMargin: 16
-                        anchors.rightMargin: 4
+                        anchors.rightMargin: 8
                         echoMode: TextInput.Password
                         // A disabled field loses focus, and the caret never
                         // comes back after the answer; read-only keeps the
@@ -571,7 +594,7 @@ Window {
                         anchors.right: submitSlot.left
                         anchors.verticalCenter: parent.verticalCenter
                         anchors.leftMargin: 16
-                        anchors.rightMargin: 4
+                        anchors.rightMargin: 8
                         text: qsTranslate("FinnOS", "Password")
                         color: Qt.rgba(1, 1, 1, 0.75)
                         font: passInput.font
@@ -581,24 +604,28 @@ Window {
 
                     Item {
                         id: submitSlot
-                        width: 40
-                        height: 40
+                        width: 34
+                        height: 34
                         anchors.right: parent.right
-                        anchors.rightMargin: 2
+                        anchors.rightMargin: 5
                         anchors.verticalCenter: parent.verticalCenter
                         activeFocusOnTab: true
                         enabled: !GreeterCtrl.busy && root.stage === "accounts"
                             && GreeterCtrl.selectedUser.length > 0
                             && passInput.text.length > 0
-                        opacity: enabled ? 1.0 : 0.45
+                        opacity: enabled ? 1.0 : 0.38
                         Accessible.role: Accessible.Button
                         Accessible.name: qsTranslate("FinnOS", "Sign in")
 
                         Rectangle {
                             anchors.fill: parent
-                            radius: 6
-                            color: submitMouse.containsMouse || submitSlot.activeFocus
-                                ? Qt.rgba(1, 1, 1, 0.16) : "transparent"
+                            radius: 17
+                            color: submitSlot.enabled
+                                ? (submitMouse.containsMouse || submitSlot.activeFocus
+                                    ? Qt.rgba(1, 1, 1, 0.28) : Qt.rgba(1, 1, 1, 0.16))
+                                : "transparent"
+                            border.color: submitSlot.activeFocus ? FinnTheme.accent : "transparent"
+                            border.width: submitSlot.activeFocus ? 2 : 0
                         }
 
                         FinnIcon {
@@ -630,6 +657,7 @@ Window {
                     font.family: FinnTheme.fontFamily
                     font.pixelSize: 13
                     font.weight: Font.Medium
+                    lineHeight: 1.35
                     wrapMode: Text.WordWrap
                     horizontalAlignment: Text.AlignHCenter
                 }
@@ -640,23 +668,33 @@ Window {
                 id: changingBlock
                 visible: root.stage === "changing"
                 width: parent.width
-                spacing: 14
+                spacing: 16
 
                 Item {
                     width: parent.width
-                    height: 96
+                    height: 100
 
                     FinnAvatar {
+                        id: changingFace
                         width: 96
                         height: 96
                         anchors.centerIn: parent
                         colorId: root.avatarFor(GreeterCtrl.selectedUser)
                     }
+
+                    Rectangle {
+                        anchors.fill: changingFace
+                        anchors.margins: -2
+                        radius: width / 2
+                        color: "transparent"
+                        border.color: Qt.rgba(1, 1, 1, 0.24)
+                        border.width: 1
+                    }
                 }
 
                 Column {
                     width: parent.width
-                    spacing: 2
+                    spacing: 4
 
                     Text {
                         width: parent.width
@@ -664,7 +702,8 @@ Window {
                         color: "#FFFFFF"
                         font.family: FinnTheme.fontFamily
                         font.pixelSize: 24
-                        font.weight: Font.Medium
+                        font.weight: Font.DemiBold
+                        font.letterSpacing: -0.4
                         horizontalAlignment: Text.AlignHCenter
                         elide: Text.ElideRight
                     }
@@ -676,6 +715,7 @@ Window {
                         font.family: FinnTheme.fontFamily
                         font.pixelSize: 14
                         font.weight: Font.Normal
+                        font.letterSpacing: 0.1
                         horizontalAlignment: Text.AlignHCenter
                         elide: Text.ElideRight
                     }
@@ -688,6 +728,7 @@ Window {
                     font.family: FinnTheme.fontFamily
                     font.pixelSize: 14
                     font.weight: Font.Normal
+                    lineHeight: 1.4
                     wrapMode: Text.WordWrap
                     horizontalAlignment: Text.AlignHCenter
                 }
@@ -833,12 +874,12 @@ Window {
 
                 Row {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    spacing: 10
+                    spacing: 12
 
                     Item {
                         id: cancelButton
-                        width: 88
-                        height: 34
+                        width: 104
+                        height: 36
                         activeFocusOnTab: true
                         enabled: !GreeterCtrl.busy
                         opacity: enabled ? 1.0 : 0.45
@@ -847,11 +888,12 @@ Window {
 
                         Rectangle {
                             anchors.fill: parent
-                            radius: 8
+                            radius: 18
                             color: cancelMouse.containsMouse || cancelButton.activeFocus
-                                ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.06)
-                            border.color: Qt.rgba(1, 1, 1, 0.28)
-                            border.width: 1
+                                ? Qt.rgba(1, 1, 1, 0.20) : Qt.rgba(1, 1, 1, 0.10)
+                            border.color: cancelButton.activeFocus
+                                ? FinnTheme.accent : Qt.rgba(1, 1, 1, 0.28)
+                            border.width: cancelButton.activeFocus ? 2 : 1
                         }
 
                         Text {
@@ -878,8 +920,8 @@ Window {
 
                     Item {
                         id: saveButton
-                        width: 88
-                        height: 34
+                        width: 104
+                        height: 36
                         activeFocusOnTab: true
                         enabled: !GreeterCtrl.busy
                             && GreeterCtrl.lockoutSeconds === 0
@@ -891,8 +933,12 @@ Window {
 
                         Rectangle {
                             anchors.fill: parent
-                            radius: 8
-                            color: saveButton.enabled ? Qt.rgba(1, 1, 1, 0.92) : Qt.rgba(1, 1, 1, 0.2)
+                            radius: 18
+                            color: saveButton.enabled
+                                ? (saveMouse.containsMouse ? "#FFFFFF" : Qt.rgba(1, 1, 1, 0.92))
+                                : Qt.rgba(1, 1, 1, 0.2)
+                            border.color: saveButton.activeFocus ? FinnTheme.accent : "transparent"
+                            border.width: saveButton.activeFocus ? 2 : 0
                         }
 
                         Text {
@@ -924,40 +970,56 @@ Window {
                 id: startingBlock
                 visible: root.stage === "starting"
                 width: parent.width
-                spacing: 16
+                spacing: 18
 
                 Item {
                     width: parent.width
-                    height: 96
+                    height: 100
 
                     FinnAvatar {
+                        id: startingFace
                         width: 96
                         height: 96
                         anchors.centerIn: parent
                         colorId: root.avatarFor(GreeterCtrl.selectedUser)
                     }
+
+                    Rectangle {
+                        anchors.fill: startingFace
+                        anchors.margins: -2
+                        radius: width / 2
+                        color: "transparent"
+                        border.color: Qt.rgba(1, 1, 1, 0.24)
+                        border.width: 1
+                    }
                 }
 
-                Text {
+                Column {
                     width: parent.width
-                    text: qsTranslate("FinnOS", "Starting…")
-                    color: "#FFFFFF"
-                    font.family: FinnTheme.fontFamily
-                    font.pixelSize: 16
-                    font.weight: Font.Normal
-                    wrapMode: Text.WordWrap
-                    horizontalAlignment: Text.AlignHCenter
-                }
+                    spacing: 4
 
-                Text {
-                    width: parent.width
-                    text: root.displayNameFor(GreeterCtrl.selectedUser)
-                    color: Qt.rgba(1, 1, 1, 0.75)
-                    font.family: FinnTheme.fontFamily
-                    font.pixelSize: 14
-                    font.weight: Font.Normal
-                    horizontalAlignment: Text.AlignHCenter
-                    elide: Text.ElideRight
+                    Text {
+                        width: parent.width
+                        text: qsTranslate("FinnOS", "Starting…")
+                        color: "#FFFFFF"
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 16
+                        font.weight: Font.Medium
+                        font.letterSpacing: -0.2
+                        wrapMode: Text.WordWrap
+                        horizontalAlignment: Text.AlignHCenter
+                    }
+
+                    Text {
+                        width: parent.width
+                        text: root.displayNameFor(GreeterCtrl.selectedUser)
+                        color: Qt.rgba(1, 1, 1, 0.75)
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 14
+                        font.weight: Font.Normal
+                        horizontalAlignment: Text.AlignHCenter
+                        elide: Text.ElideRight
+                    }
                 }
             }
         }
@@ -971,12 +1033,12 @@ Window {
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 28
-            spacing: 20
+            spacing: 28
 
             Item {
                 id: powerOffAction
-                width: 78
-                height: 58
+                width: 84
+                height: 64
                 activeFocusOnTab: true
                 enabled: root.powerEnabled
                 opacity: enabled ? 1.0 : 0.4
@@ -988,9 +1050,13 @@ Window {
                     width: 40
                     height: 40
                     anchors.horizontalCenter: parent.horizontalCenter
-                    radius: 8
+                    radius: 20
                     color: powerOffMouse.containsMouse || powerOffAction.activeFocus
-                        ? Qt.rgba(1, 1, 1, 0.14) : "transparent"
+                        ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(1, 1, 1, 0.10)
+                    border.color: powerOffAction.activeFocus
+                        ? FinnTheme.accent
+                        : (powerOffMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.36) : Qt.rgba(1, 1, 1, 0.18))
+                    border.width: powerOffAction.activeFocus ? 2 : 1
                 }
 
                 FinnIcon {
@@ -1002,13 +1068,13 @@ Window {
 
                 Text {
                     anchors.top: powerOffBg.bottom
-                    anchors.topMargin: 2
+                    anchors.topMargin: 6
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: qsTranslate("FinnOS", "Power off")
                     color: Qt.rgba(1, 1, 1, 0.88)
                     font.family: FinnTheme.fontFamily
                     font.pixelSize: 12
-                    font.weight: Font.Normal
+                    font.weight: Font.Medium
                 }
 
                 MouseArea {
@@ -1026,8 +1092,8 @@ Window {
 
             Item {
                 id: restartAction
-                width: 78
-                height: 58
+                width: 84
+                height: 64
                 activeFocusOnTab: true
                 enabled: root.powerEnabled
                 opacity: enabled ? 1.0 : 0.4
@@ -1039,9 +1105,13 @@ Window {
                     width: 40
                     height: 40
                     anchors.horizontalCenter: parent.horizontalCenter
-                    radius: 8
+                    radius: 20
                     color: restartMouse.containsMouse || restartAction.activeFocus
-                        ? Qt.rgba(1, 1, 1, 0.14) : "transparent"
+                        ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(1, 1, 1, 0.10)
+                    border.color: restartAction.activeFocus
+                        ? FinnTheme.accent
+                        : (restartMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.36) : Qt.rgba(1, 1, 1, 0.18))
+                    border.width: restartAction.activeFocus ? 2 : 1
                 }
 
                 FinnIcon {
@@ -1053,13 +1123,13 @@ Window {
 
                 Text {
                     anchors.top: restartBg.bottom
-                    anchors.topMargin: 2
+                    anchors.topMargin: 6
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: qsTranslate("FinnOS", "Restart")
                     color: Qt.rgba(1, 1, 1, 0.88)
                     font.family: FinnTheme.fontFamily
                     font.pixelSize: 12
-                    font.weight: Font.Normal
+                    font.weight: Font.Medium
                 }
 
                 MouseArea {
@@ -1077,8 +1147,8 @@ Window {
 
             Item {
                 id: suspendAction
-                width: 78
-                height: 58
+                width: 84
+                height: 64
                 activeFocusOnTab: true
                 enabled: root.powerEnabled
                 opacity: enabled ? 1.0 : 0.4
@@ -1090,9 +1160,13 @@ Window {
                     width: 40
                     height: 40
                     anchors.horizontalCenter: parent.horizontalCenter
-                    radius: 8
+                    radius: 20
                     color: suspendMouse.containsMouse || suspendAction.activeFocus
-                        ? Qt.rgba(1, 1, 1, 0.14) : "transparent"
+                        ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(1, 1, 1, 0.10)
+                    border.color: suspendAction.activeFocus
+                        ? FinnTheme.accent
+                        : (suspendMouse.containsMouse ? Qt.rgba(1, 1, 1, 0.36) : Qt.rgba(1, 1, 1, 0.18))
+                    border.width: suspendAction.activeFocus ? 2 : 1
                 }
 
                 FinnIcon {
@@ -1104,13 +1178,13 @@ Window {
 
                 Text {
                     anchors.top: suspendBg.bottom
-                    anchors.topMargin: 2
+                    anchors.topMargin: 6
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: qsTranslate("FinnOS", "Suspend")
                     color: Qt.rgba(1, 1, 1, 0.88)
                     font.family: FinnTheme.fontFamily
                     font.pixelSize: 12
-                    font.weight: Font.Normal
+                    font.weight: Font.Medium
                 }
 
                 MouseArea {

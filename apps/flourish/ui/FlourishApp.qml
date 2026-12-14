@@ -1,7 +1,6 @@
-// Flourish — Fluid Chromium web browser for FinnOS.
-// Features persistent profile, smooth scroll & spring UI transitions,
-// multi-tab sidebar, split view, built-in Downloads manager, and full
-// Chrome Extension support via Qt WebEngineExtensionManager.
+// Flourish — Quiet, Safari-inspired web browser for FinnOS.
+// Features persistent profile, collapsible vertical tab sidebar, split view,
+// integrated Safari-style address bar, Downloads manager, and Chrome Extensions.
 
 import QtQuick
 import QtQuick.Layouts
@@ -18,7 +17,7 @@ FinnApplicationWindow {
     showSidebarSearch: false
     fullBleedContent: true
 
-    property bool sidebarVisible: true
+    property bool sidebarVisible: width >= 720
     property bool splitView: false
     property bool showFindBar: false
     property bool showCommandBar: false
@@ -31,9 +30,9 @@ FinnApplicationWindow {
     property var currentView: null
 
     readonly property var essentials: [
-        { title: "DuckDuckGo", url: "https://duckduckgo.com",  icon: "search",  accent: "#DE5833" },
-        { title: "GitHub",     url: "https://github.com",      icon: "code",    accent: "#24292F" },
-        { title: qsTranslate("FinnOS", "Web Store"),  url: "https://chromewebstore.google.com", icon: "grid", accent: "#007BFF" }
+        { title: "Search",     url: "https://duckduckgo.com",            icon: "search-01" },
+        { title: "GitHub",     url: "https://github.com",                icon: "code-01" },
+        { title: qsTranslate("FinnOS", "Extensions"), url: "https://chromewebstore.google.com", icon: "grid" }
     ]
 
     WebEngineProfile {
@@ -157,7 +156,6 @@ FinnApplicationWindow {
             height: 44
             z: 20
 
-            // Window drag area behind controls
             MouseArea {
                 anchors.fill: parent
                 onPressed: win.startSystemMove()
@@ -167,13 +165,14 @@ FinnApplicationWindow {
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 10
-                anchors.rightMargin: 102
-                spacing: 6
+                anchors.rightMargin: win.isMobile || win.isTv ? 10 : 102
+                spacing: 4
 
                 FinnIconButton {
-                    iconName: "layers"
+                    iconName: "sidebar-toggle"
                     iconSize: 15
                     buttonSize: 28
+                    active: win.sidebarVisible
                     onClicked: win.sidebarVisible = !win.sidebarVisible
                 }
 
@@ -182,7 +181,7 @@ FinnApplicationWindow {
                     iconSize: 14
                     buttonSize: 28
                     enabled: win.currentView ? win.currentView.canGoBack : false
-                    opacity: enabled ? 1.0 : 0.35
+                    opacity: enabled ? 1.0 : 0.32
                     onClicked: if (win.currentView) win.currentView.goBack()
                 }
 
@@ -191,36 +190,27 @@ FinnApplicationWindow {
                     iconSize: 14
                     buttonSize: 28
                     enabled: win.currentView ? win.currentView.canGoForward : false
-                    opacity: enabled ? 1.0 : 0.35
+                    opacity: enabled ? 1.0 : 0.32
                     onClicked: if (win.currentView) win.currentView.goForward()
                 }
 
-                FinnIconButton {
-                    iconName: (win.currentView && win.currentView.loading) ? "x" : "refresh"
-                    iconSize: 14
-                    buttonSize: 28
-                    onClicked: {
-                        if (!win.currentView) return
-                        if (win.currentView.loading) win.currentView.stop()
-                        else win.currentView.reload()
-                    }
-                }
-
-                // Centered URL Pill
+                // Centered Safari-style Address Pill (with inline reload/stop)
                 Item {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 30
+                    Layout.leftMargin: 8
+                    Layout.rightMargin: 8
 
                     FinnSquircle {
                         id: urlPill
                         anchors.centerIn: parent
                         width: Math.min(540, parent.width)
                         height: 30
-                        radius: FinnTheme.radiusPill
+                        radius: FinnTheme.radiusMd
                         color: urlInput.activeFocus
                             ? (FinnTheme.dark ? FinnTheme.tile : "#FFFFFF")
                             : (FinnTheme.dark ? FinnTheme.surfaceInput : FinnTheme.surfaceCanvas)
-                        borderColor: urlInput.activeFocus ? FinnTheme.accent : FinnTheme.hair
+                        borderColor: urlInput.activeFocus ? FinnTheme.accent : FinnTheme.hairSoft
                         borderWidth: urlInput.activeFocus ? 1.2 : 0.75
                         specularRim: false
 
@@ -231,16 +221,15 @@ FinnApplicationWindow {
 
                         RowLayout {
                             anchors.fill: parent
-                            anchors.leftMargin: 11
-                            anchors.rightMargin: 11
-                            spacing: 7
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 4
+                            spacing: 6
 
                             FinnIcon {
                                 name: (win.currentView && win.currentView.url.toString().indexOf("https://") === 0)
                                     ? "lock" : "globe"
                                 size: 12
-                                tint: (win.currentView && win.currentView.url.toString().indexOf("https://") === 0)
-                                    ? FinnTheme.success : FinnTheme.mute
+                                tint: FinnTheme.mute
                             }
 
                             TextInput {
@@ -263,18 +252,30 @@ FinnApplicationWindow {
                                     focus = false
                                 }
                             }
+
+                            FinnIconButton {
+                                iconName: (win.currentView && win.currentView.loading) ? "x" : "refresh"
+                                iconSize: 12
+                                buttonSize: 22
+                                iconColor: FinnTheme.mute
+                                onClicked: {
+                                    if (!win.currentView) return
+                                    if (win.currentView.loading) win.currentView.stop()
+                                    else win.currentView.reload()
+                                }
+                            }
                         }
 
-                        // Subtle load progress hairline
+                        // Thin load progress hairline
                         Rectangle {
                             visible: win.currentView && win.currentView.loading && win.currentView.loadProgress < 100
                             anchors.left: parent.left
                             anchors.bottom: parent.bottom
-                            anchors.leftMargin: 10
-                            height: 2
+                            anchors.leftMargin: 8
+                            height: 1.5
                             radius: 1
                             color: FinnTheme.accent
-                            width: Math.max(12, (parent.width - 20) * ((win.currentView ? win.currentView.loadProgress : 0) / 100.0))
+                            width: Math.max(12, (parent.width - 16) * ((win.currentView ? win.currentView.loadProgress : 0) / 100.0))
                             Behavior on width {
                                 enabled: !FinnTheme.reducedMotion
                                 NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
@@ -283,16 +284,26 @@ FinnApplicationWindow {
                     }
                 }
 
-                // Downloads toolbar button with active badge
+                FinnIconButton {
+                    visible: win.width >= 600
+                    iconName: "columns"
+                    iconSize: 14
+                    buttonSize: 28
+                    active: win.splitView
+                    onClicked: win.splitView = !win.splitView
+                }
+
+                // Downloads toolbar button (quiet accent count only while actively downloading)
                 Item {
-                    Layout.preferredWidth: 30
-                    Layout.preferredHeight: 30
+                    Layout.preferredWidth: 28
+                    Layout.preferredHeight: 28
 
                     FinnIconButton {
                         anchors.centerIn: parent
                         iconName: "download"
-                        iconSize: 15
+                        iconSize: 14
                         buttonSize: 28
+                        active: win.showDownloads
                         onClicked: {
                             var next = !win.showDownloads
                             win.closeAllPopovers()
@@ -304,14 +315,14 @@ FinnApplicationWindow {
                         visible: FlourishCtrl.activeDownloadCount > 0
                         anchors.right: parent.right
                         anchors.top: parent.top
-                        width: 14
-                        height: 14
-                        radius: 7
+                        width: 13
+                        height: 13
+                        radius: 6.5
                         color: FinnTheme.accent
                         Text {
                             anchors.centerIn: parent
                             text: FlourishCtrl.activeDownloadCount
-                            color: FinnTheme.fill
+                            color: "#FFFFFF"
                             font.family: FinnTheme.fontFamily
                             font.pixelSize: 9
                             font.weight: Font.Medium
@@ -319,40 +330,17 @@ FinnApplicationWindow {
                     }
                 }
 
-                // Chrome Extensions toolbar button
-                Item {
-                    Layout.preferredWidth: 30
-                    Layout.preferredHeight: 30
-
-                    FinnIconButton {
-                        anchors.centerIn: parent
-                        iconName: "package"
-                        iconSize: 15
-                        buttonSize: 28
-                        onClicked: {
-                            var next = !win.showExtensions
-                            win.closeAllPopovers()
-                            win.showExtensions = next
-                            if (next) FlourishCtrl.refreshExtensions()
-                        }
-                    }
-
-                    Rectangle {
-                        visible: FlourishCtrl.extensions.length > 0
-                        anchors.right: parent.right
-                        anchors.top: parent.top
-                        width: 14
-                        height: 14
-                        radius: 7
-                        color: FinnTheme.success
-                        Text {
-                            anchors.centerIn: parent
-                            text: FlourishCtrl.extensions.length
-                            color: FinnTheme.fill
-                            font.family: FinnTheme.fontFamily
-                            font.pixelSize: 9
-                            font.weight: Font.Medium
-                        }
+                // Extensions toolbar button
+                FinnIconButton {
+                    iconName: "package"
+                    iconSize: 14
+                    buttonSize: 28
+                    active: win.showExtensions
+                    onClicked: {
+                        var next = !win.showExtensions
+                        win.closeAllPopovers()
+                        win.showExtensions = next
+                        if (next) FlourishCtrl.refreshExtensions()
                     }
                 }
             }
@@ -371,13 +359,13 @@ FinnApplicationWindow {
             anchors.right: parent.right
             anchors.bottom: parent.bottom
 
-            // Smooth Sidebar container (inner column stays fixed 236px so children never squeeze)
+            // Smooth Sidebar container
             Item {
                 id: sidebarClip
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 anchors.left: parent.left
-                width: win.sidebarVisible ? 236 : 0
+                width: win.sidebarVisible ? 224 : 0
                 clip: true
 
                 Behavior on width {
@@ -386,15 +374,20 @@ FinnApplicationWindow {
                 }
 
                 Item {
-                    width: 236
+                    width: 224
                     height: parent.height
+
+                    Rectangle {
+                        anchors.fill: parent
+                        color: FinnTheme.withAlpha(FinnTheme.ink, FinnTheme.dark ? 0.035 : 0.022)
+                    }
 
                     ColumnLayout {
                         anchors.fill: parent
                         anchors.margins: 10
                         spacing: 10
 
-                        // Essentials quick tiles
+                        // Monochrome Essentials quick tiles
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 6
@@ -403,13 +396,13 @@ FinnApplicationWindow {
                                 model: win.essentials
                                 delegate: FinnSquircle {
                                     Layout.fillWidth: true
-                                    Layout.preferredHeight: 50
-                                    radius: FinnTheme.radiusMd
+                                    Layout.preferredHeight: 44
+                                    radius: FinnTheme.radiusSm
                                     color: essMouse.containsPress
                                         ? FinnTheme.surfacePressed
                                         : (essMouse.containsMouse ? FinnTheme.surfaceHover : FinnTheme.tile)
                                     borderColor: FinnTheme.hairSoft
-                                    borderWidth: 0.75
+                                    borderWidth: 0.5
                                     specularRim: false
                                     scale: essMouse.containsPress ? 0.97 : 1.0
                                     Behavior on scale {
@@ -419,18 +412,18 @@ FinnApplicationWindow {
 
                                     Column {
                                         anchors.centerIn: parent
-                                        spacing: 3
+                                        spacing: 2
 
                                         FinnIcon {
                                             anchors.horizontalCenter: parent.horizontalCenter
                                             name: modelData.icon
-                                            size: 15
-                                            tint: modelData.accent
+                                            size: 14
+                                            tint: essMouse.containsMouse ? FinnTheme.ink : FinnTheme.dim
                                         }
                                         Text {
                                             anchors.horizontalCenter: parent.horizontalCenter
                                             text: modelData.title
-                                            color: FinnTheme.ink
+                                            color: FinnTheme.dim
                                             font.family: FinnTheme.fontFamily
                                             font.pixelSize: 10
                                             font.weight: Font.Medium
@@ -448,18 +441,31 @@ FinnApplicationWindow {
                             }
                         }
 
-                        // New Tab button
-                        FinnButton {
+                        // Tabs header + compact New Tab action
+                        RowLayout {
                             Layout.fillWidth: true
-                            text: qsTranslate("FinnOS", "New Tab")
-                            iconName: "plus"
-                            variant: "secondary"
-                            implicitHeight: 32
-                            onClicked: {
-                                win.closeAllPopovers()
-                                win.showCommandBar = true
-                                cmdInput.text = ""
-                                cmdInput.forceActiveFocus()
+                            Layout.leftMargin: 4
+                            Layout.rightMargin: 2
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: qsTranslate("FinnOS", "Tabs")
+                                color: FinnTheme.mute
+                                font.family: FinnTheme.fontFamily
+                                font.pixelSize: 11
+                                font.weight: Font.Medium
+                            }
+
+                            FinnIconButton {
+                                iconName: "plus"
+                                iconSize: 13
+                                buttonSize: 22
+                                onClicked: {
+                                    win.closeAllPopovers()
+                                    win.showCommandBar = true
+                                    cmdInput.text = ""
+                                    cmdInput.forceActiveFocus()
+                                }
                             }
                         }
 
@@ -469,19 +475,19 @@ FinnApplicationWindow {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             clip: true
-                            spacing: 4
+                            spacing: 2
                             model: tabsModel
 
                             delegate: FinnSquircle {
                                 readonly property bool isActive: index === win.activeTabIdx
                                 width: tabListView.width
-                                height: 34
+                                height: 32
                                 radius: FinnTheme.radiusSm
                                 color: isActive
                                     ? (FinnTheme.dark ? FinnTheme.navSel : FinnTheme.tileOn)
                                     : (tabMouse.containsMouse ? FinnTheme.surfaceHover : "transparent")
                                 borderColor: isActive ? FinnTheme.hairSoft : "transparent"
-                                borderWidth: 0.5
+                                borderWidth: isActive ? 0.5 : 0
                                 specularRim: false
 
                                 MouseArea {
@@ -500,8 +506,8 @@ FinnApplicationWindow {
 
                                     Image {
                                         visible: (model.iconUrl || "").length > 0
-                                        Layout.preferredWidth: 15
-                                        Layout.preferredHeight: 15
+                                        Layout.preferredWidth: 14
+                                        Layout.preferredHeight: 14
                                         source: model.iconUrl || ""
                                         smooth: true
                                     }
@@ -526,7 +532,7 @@ FinnApplicationWindow {
                                     FinnIconButton {
                                         visible: isActive || tabMouse.containsMouse
                                         iconName: "x"
-                                        iconSize: 11
+                                        iconSize: 10
                                         buttonSize: 20
                                         onClicked: win.closeTab(index)
                                     }
@@ -534,54 +540,39 @@ FinnApplicationWindow {
                             }
                         }
 
-                        // Bottom utility pill
-                        FinnSquircle {
+                        FinnDivider { Layout.fillWidth: true }
+
+                        // Minimal footer row (Find + zoom reset when zoomed)
+                        RowLayout {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 34
-                            radius: FinnTheme.radiusMd
-                            color: FinnTheme.dark ? FinnTheme.tile : "#FFFFFF"
-                            borderColor: FinnTheme.hairSoft
-                            borderWidth: 0.5
-                            specularRim: false
+                            spacing: 4
 
-                            RowLayout {
-                                anchors.fill: parent
-                                anchors.leftMargin: 8
-                                anchors.rightMargin: 8
-                                spacing: 4
+                            FinnIconButton {
+                                iconName: "search-01"
+                                iconSize: 13
+                                buttonSize: 26
+                                active: win.showFindBar
+                                onClicked: {
+                                    win.showFindBar = !win.showFindBar
+                                    if (win.showFindBar) findInput.forceActiveFocus()
+                                }
+                            }
 
-                                FinnIconButton {
-                                    iconName: "search"
-                                    iconSize: 14
-                                    buttonSize: 26
-                                    onClicked: { win.showFindBar = !win.showFindBar; if (win.showFindBar) findInput.forceActiveFocus() }
-                                }
-                                FinnIconButton {
-                                    iconName: "columns"
-                                    iconSize: 14
-                                    buttonSize: 26
-                                    onClicked: win.splitView = !win.splitView
-                                }
-                                FinnIconButton {
-                                    iconName: "download"
-                                    iconSize: 14
-                                    buttonSize: 26
-                                    onClicked: { var n = !win.showDownloads; win.closeAllPopovers(); win.showDownloads = n }
-                                }
-                                FinnIconButton {
-                                    iconName: "package"
-                                    iconSize: 14
-                                    buttonSize: 26
-                                    onClicked: { var n = !win.showExtensions; win.closeAllPopovers(); win.showExtensions = n; if (n) FlourishCtrl.refreshExtensions() }
-                                }
-                                Item { Layout.fillWidth: true }
+                            Item { Layout.fillWidth: true }
+
+                            FinnButton {
+                                visible: !!win.currentView && Math.abs(win.currentView.zoomFactor - 1.0) > 0.01
+                                text: win.currentView ? Math.round(win.currentView.zoomFactor * 100) + "%" : "100%"
+                                variant: "ghost"
+                                implicitHeight: 24
+                                onClicked: if (win.currentView) win.currentView.zoomFactor = 1.0
                             }
                         }
                     }
 
                     Rectangle {
                         width: 1
-                        color: FinnTheme.hair
+                        color: FinnTheme.hairSoft
                         anchors.top: parent.top
                         anchors.bottom: parent.bottom
                         anchors.right: parent.right
@@ -657,10 +648,10 @@ FinnApplicationWindow {
                             anchors.centerIn: parent
                             visible: !!win.currentView && win.currentView.loading
                                      && !win.currentView.title && win.currentView.loadProgress < 50
-                            text: qsTranslate("FinnOS", "Loading...")
-                            color: FinnTheme.dim
+                            text: qsTranslate("FinnOS", "Loading…")
+                            color: FinnTheme.mute
                             font.family: FinnTheme.fontFamily
-                            font.pixelSize: 14
+                            font.pixelSize: 13
                         }
                     }
 
@@ -697,13 +688,13 @@ FinnApplicationWindow {
                     anchors.top: parent.top
                     anchors.right: parent.right
                     anchors.margins: 12
-                    width: 290
-                    height: 38
+                    width: Math.min(280, parent.width - 24)
+                    height: 36
                     z: 40
                     radius: FinnTheme.radiusMd
                     color: FinnTheme.bone
                     borderColor: FinnTheme.hair
-                    borderWidth: 1
+                    borderWidth: 0.75
                     shadow: true
 
                     RowLayout {
@@ -712,9 +703,15 @@ FinnApplicationWindow {
                         anchors.rightMargin: 6
                         spacing: 6
 
+                        FinnIcon {
+                            name: "search-01"
+                            size: 13
+                            tint: FinnTheme.mute
+                        }
+
                         TextInput {
-                            selectByMouse: true
                             id: findInput
+                            selectByMouse: true
                             Layout.fillWidth: true
                             color: FinnTheme.ink
                             font.family: FinnTheme.fontFamily
@@ -725,6 +722,15 @@ FinnApplicationWindow {
                             Keys.onEscapePressed: {
                                 win.showFindBar = false
                                 if (win.currentView) win.currentView.findText("")
+                            }
+
+                            Text {
+                                visible: parent.text.length === 0
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: qsTranslate("FinnOS", "Find")
+                                color: FinnTheme.mute
+                                font.family: FinnTheme.fontFamily
+                                font.pixelSize: 12
                             }
                         }
                         FinnIconButton {
@@ -745,13 +751,13 @@ FinnApplicationWindow {
                     anchors.top: parent.top
                     anchors.right: parent.right
                     anchors.margins: 12
-                    width: 360
-                    height: Math.min(440, Math.max(156, dlList.contentHeight + 88))
+                    width: Math.min(344, parent.width - 24)
+                    height: Math.min(420, Math.max(136, dlList.contentHeight + 76))
                     z: 60
                     radius: FinnTheme.radiusLg
                     color: FinnTheme.bone
                     borderColor: FinnTheme.hair
-                    borderWidth: 1
+                    borderWidth: 0.75
                     shadow: true
 
                     ColumnLayout {
@@ -789,16 +795,16 @@ FinnApplicationWindow {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             clip: true
-                            spacing: 8
+                            spacing: 6
                             model: FlourishCtrl.downloads
 
                             delegate: FinnSquircle {
                                 width: dlList.width
-                                height: 64
-                                radius: FinnTheme.radiusMd
-                                color: FinnTheme.dark ? FinnTheme.tile : "#FFFFFF"
+                                height: 60
+                                radius: FinnTheme.radiusSm
+                                color: FinnTheme.tile
                                 borderColor: FinnTheme.hairSoft
-                                borderWidth: 0.75
+                                borderWidth: 0.5
                                 specularRim: false
 
                                 ColumnLayout {
@@ -823,9 +829,8 @@ FinnApplicationWindow {
                                         FinnButton {
                                             visible: modelData.state === "completed"
                                             text: qsTranslate("FinnOS", "Open")
-                                            variant: "primary"
+                                            variant: "secondary"
                                             implicitHeight: 22
-                                            radius: 4
                                             onClicked: FlourishCtrl.openDownload(modelData.id)
                                         }
                                         FinnIconButton {
@@ -846,26 +851,26 @@ FinnApplicationWindow {
 
                                     Text {
                                         Layout.fillWidth: true
-                                        text: (modelData.state === "completed" ? "Completed · " :
-                                               modelData.state === "cancelled" ? "Cancelled · " :
-                                               modelData.state === "interrupted" ? "Failed · " : "") +
+                                        text: (modelData.state === "completed" ? qsTranslate("FinnOS", "Done") + " · " :
+                                               modelData.state === "cancelled" ? qsTranslate("FinnOS", "Cancelled") + " · " :
+                                               modelData.state === "interrupted" ? qsTranslate("FinnOS", "Failed") + " · " : "") +
                                               (modelData.sizeText || "")
-                                        color: modelData.state === "interrupted" ? FinnTheme.danger : FinnTheme.dim
+                                        color: modelData.state === "interrupted" ? FinnTheme.danger : FinnTheme.mute
                                         font.family: FinnTheme.fontFamily
-                                        font.pixelSize: 10
+                                        font.pixelSize: 11
                                         elide: Text.ElideRight
                                     }
 
                                     Rectangle {
                                         visible: modelData.state === "downloading" || modelData.state === "paused"
                                         Layout.fillWidth: true
-                                        height: 4
-                                        radius: 2
+                                        height: 3
+                                        radius: 1.5
                                         color: FinnTheme.track
                                         Rectangle {
                                             width: parent.width * Math.max(0.05, Math.min(1.0, modelData.progress || 0))
                                             height: parent.height
-                                            radius: 2
+                                            radius: 1.5
                                             color: FinnTheme.accent
                                         }
                                     }
@@ -876,27 +881,27 @@ FinnApplicationWindow {
                         Text {
                             visible: FlourishCtrl.downloads.length === 0
                             Layout.alignment: Qt.AlignHCenter
-                            text: qsTranslate("FinnOS", "No downloads yet")
-                            color: FinnTheme.dim
+                            text: qsTranslate("FinnOS", "No downloads")
+                            color: FinnTheme.mute
                             font.family: FinnTheme.fontFamily
                             font.pixelSize: 12
                         }
                     }
                 }
 
-                // ── CHROME EXTENSIONS POPOVER (Ctrl+Shift+E) ────────────────
+                // ── EXTENSIONS POPOVER (Ctrl+Shift+E) ───────────────────────
                 FinnSquircle {
                     visible: win.showExtensions
                     anchors.top: parent.top
                     anchors.right: parent.right
                     anchors.margins: 12
-                    width: 400
-                    height: Math.min(520, Math.max(250, extList.contentHeight + 178))
+                    width: Math.min(380, parent.width - 24)
+                    height: Math.min(500, Math.max(230, extList.contentHeight + 170))
                     z: 60
                     radius: FinnTheme.radiusLg
                     color: FinnTheme.bone
                     borderColor: FinnTheme.hair
-                    borderWidth: 1
+                    borderWidth: 0.75
                     shadow: true
 
                     ColumnLayout {
@@ -908,7 +913,7 @@ FinnApplicationWindow {
                             Layout.fillWidth: true
                             Text {
                                 Layout.fillWidth: true
-                                text: qsTranslate("FinnOS", "Chrome Extensions")
+                                text: qsTranslate("FinnOS", "Extensions")
                                 color: FinnTheme.ink
                                 font.family: FinnTheme.fontFamily
                                 font.pixelSize: 14
@@ -941,7 +946,7 @@ FinnApplicationWindow {
                                 Layout.preferredHeight: 30
                                 radius: FinnTheme.radiusSm
                                 color: FinnTheme.dark ? FinnTheme.surfaceInput : FinnTheme.surfaceCanvas
-                                borderColor: extUrlInput.activeFocus ? FinnTheme.accent : FinnTheme.hair
+                                borderColor: extUrlInput.activeFocus ? FinnTheme.accent : FinnTheme.hairSoft
                                 borderWidth: 0.75
                                 specularRim: false
 
@@ -964,7 +969,7 @@ FinnApplicationWindow {
                                     Text {
                                         visible: parent.text.length === 0
                                         anchors.verticalCenter: parent.verticalCenter
-                                        text: qsTranslate("FinnOS", "Chrome Web Store URL or ID")
+                                        text: qsTranslate("FinnOS", "Web Store URL or ID")
                                         color: FinnTheme.mute
                                         font.family: FinnTheme.fontFamily
                                         font.pixelSize: 11
@@ -990,7 +995,7 @@ FinnApplicationWindow {
 
                             FinnButton {
                                 Layout.fillWidth: true
-                                text: qsTranslate("FinnOS", "Install .crx / .zip")
+                                text: qsTranslate("FinnOS", "Install File")
                                 variant: "secondary"
                                 implicitHeight: 28
                                 onClicked: FlourishCtrl.installExtensionFromFile()
@@ -1017,16 +1022,16 @@ FinnApplicationWindow {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             clip: true
-                            spacing: 8
+                            spacing: 6
                             model: FlourishCtrl.extensions
 
                             delegate: FinnSquircle {
                                 width: extList.width
-                                height: 66
-                                radius: FinnTheme.radiusMd
-                                color: FinnTheme.dark ? FinnTheme.tile : "#FFFFFF"
+                                height: 60
+                                radius: FinnTheme.radiusSm
+                                color: FinnTheme.tile
                                 borderColor: FinnTheme.hairSoft
-                                borderWidth: 0.75
+                                borderWidth: 0.5
                                 specularRim: false
 
                                 RowLayout {
@@ -1051,7 +1056,7 @@ FinnApplicationWindow {
                                             Layout.fillWidth: true
                                             text: (modelData.description || "").length > 0
                                                 ? modelData.description : modelData.id
-                                            color: FinnTheme.dim
+                                            color: FinnTheme.mute
                                             font.family: FinnTheme.fontFamily
                                             font.pixelSize: 10
                                             elide: Text.ElideRight
@@ -1070,17 +1075,16 @@ FinnApplicationWindow {
                                         }
                                     }
 
-                                    FinnButton {
-                                        text: modelData.enabled ? qsTranslate("FinnOS", "On") : qsTranslate("FinnOS", "Off")
-                                        variant: modelData.enabled ? "primary" : "secondary"
-                                        implicitHeight: 24
-                                        onClicked: FlourishCtrl.setExtensionEnabled(modelData.id, !modelData.enabled)
+                                    FinnToggle {
+                                        checked: !!modelData.enabled
+                                        controlled: true
+                                        onToggled: (next) => FlourishCtrl.setExtensionEnabled(modelData.id, next)
                                     }
 
                                     FinnIconButton {
                                         iconName: "x"
-                                        iconSize: 12
-                                        buttonSize: 24
+                                        iconSize: 11
+                                        buttonSize: 22
                                         onClicked: FlourishCtrl.uninstallExtension(modelData.id)
                                     }
                                 }
@@ -1090,8 +1094,8 @@ FinnApplicationWindow {
                         Text {
                             visible: FlourishCtrl.extensions.length === 0
                             Layout.alignment: Qt.AlignHCenter
-                            text: qsTranslate("FinnOS", "No Chrome extensions installed yet")
-                            color: FinnTheme.dim
+                            text: qsTranslate("FinnOS", "No extensions")
+                            color: FinnTheme.mute
                             font.family: FinnTheme.fontFamily
                             font.pixelSize: 12
                         }
@@ -1104,13 +1108,13 @@ FinnApplicationWindow {
                     anchors.top: parent.top
                     anchors.right: parent.right
                     anchors.margins: 12
-                    width: 380
-                    height: 460
+                    width: Math.min(380, parent.width - 24)
+                    height: Math.min(460, parent.height - 24)
                     z: 65
                     radius: FinnTheme.radiusLg
                     color: FinnTheme.bone
                     borderColor: FinnTheme.hair
-                    borderWidth: 1
+                    borderWidth: 0.75
                     shadow: true
                     clip: true
 
@@ -1158,7 +1162,7 @@ FinnApplicationWindow {
             visible: win.showCommandBar
             anchors.fill: parent
             z: 80
-            color: FinnTheme.withAlpha("#000000", 0.34)
+            color: FinnTheme.withAlpha("#000000", 0.30)
 
             MouseArea {
                 anchors.fill: parent
@@ -1167,13 +1171,13 @@ FinnApplicationWindow {
 
             FinnSquircle {
                 anchors.horizontalCenter: parent.horizontalCenter
-                y: 96
-                width: Math.min(540, parent.width - 48)
-                height: 54
+                y: 88
+                width: Math.min(520, parent.width - 48)
+                height: 50
                 radius: FinnTheme.radiusLg
                 color: FinnTheme.bone
-                borderColor: FinnTheme.accent
-                borderWidth: 1.2
+                borderColor: FinnTheme.hair
+                borderWidth: 0.75
                 shadow: true
 
                 RowLayout {
@@ -1183,9 +1187,9 @@ FinnApplicationWindow {
                     spacing: 10
 
                     FinnIcon {
-                        name: "search"
-                        size: 16
-                        tint: FinnTheme.accent
+                        name: "search-01"
+                        size: 15
+                        tint: FinnTheme.mute
                     }
 
                     TextInput {
@@ -1205,7 +1209,7 @@ FinnApplicationWindow {
                         Text {
                             visible: parent.text.length === 0
                             anchors.verticalCenter: parent.verticalCenter
-                            text: qsTranslate("FinnOS", "Search or enter website URL to open in a new tab...")
+                            text: qsTranslate("FinnOS", "Search or enter URL")
                             color: FinnTheme.mute
                             font.family: FinnTheme.fontFamily
                             font.pixelSize: 14

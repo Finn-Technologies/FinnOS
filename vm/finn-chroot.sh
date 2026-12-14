@@ -242,7 +242,7 @@ if [ "$REPAIR_ONLY" != 1 ]; then
     get /usr/share/finn/wallpaper/default.webp assets/wallpaper/default.webp
     rm -f /usr/share/finn/wallpaper/setup.webp
     get /usr/share/finn/apps.registry assets/apps.registry
-    printf 'settings\nfiles\nterminal\nnotes\nstore\nviewer\nmonitor\ncalculator\narchive\ncapture\nflourish\n' > /var/lib/finn/installed
+    printf 'settings\nfiles\nterminal\nnotes\nstore\nviewer\nmonitor\ncalculator\narchive\ncapture\ndeepsystem\nflourish\n' > /var/lib/finn/installed
     printf '/usr/local/lib\n' > /etc/ld.so.conf.d/finn.conf
     ldconfig 2>/dev/null || true
     if compgen -G "$SRC/assets/icons/shell/*.svg" >/dev/null 2>&1; then
