@@ -267,6 +267,7 @@ Column {
         height: 228
         radius: FinnTheme.radiusLg
         shadow: false
+        outerShadow: true
         backdropBlur: !ShellCorona.waylandSession
 
         MouseArea { anchors.fill: parent }

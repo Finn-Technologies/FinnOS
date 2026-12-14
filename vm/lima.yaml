@@ -19,8 +19,7 @@ arch: aarch64
 cpus: 4
 memory: 6GiB
 disk: 30GiB
-mountType: "none"
-packages: []
+mountType: "reverse-sshfs"
 images:
 - location: https://github.com/mcginty/arch-boxes-arm/releases/download/v20220323/Arch-Linux-aarch64-cloudimg-20220323.0.qcow2
   arch: aarch64

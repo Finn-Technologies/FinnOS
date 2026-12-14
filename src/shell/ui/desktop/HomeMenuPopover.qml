@@ -162,6 +162,7 @@ Item {
         anchors.fill: parent
         radius: FinnTheme.radiusLg
         shadow: false
+        outerShadow: true
         backdropBlur: !ShellCorona.waylandSession
 
         // Consume clicks inside popover so backdrop doesn't close it

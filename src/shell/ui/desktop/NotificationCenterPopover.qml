@@ -65,6 +65,7 @@ Item {
         anchors.fill: parent
         radius: FinnTheme.radiusLg
         shadow: false
+        outerShadow: true
         backdropBlur: !ShellCorona.waylandSession
 
         MouseArea { anchors.fill: parent }

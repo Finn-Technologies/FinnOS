@@ -57,9 +57,9 @@ Row {
     readonly property real fuseBlend: smoothstep(0.32, 0.42, dockProgress)
     readonly property real halfGapGrow: 7.5 * mergeT
 
-    readonly property color pillFill: FinnTheme.dark ? "#78101520" : "#78FFFFFF"
+    readonly property color pillFill: FinnTheme.dark ? "#8C111622" : "#8CFFFFFF"
     readonly property color pillBorder: FinnTheme.dark
-        ? FinnTheme.withAlpha("#FFFFFF", 0.14) : "#18000000"
+        ? FinnTheme.withAlpha("#FFFFFF", 0.16) : "#1C000000"
     readonly property real pillGlassOpacity: 1.0 - fuseBlend
     readonly property bool pillBackdropBlur: !ShellCorona.waylandSession && dockProgress < 0.42
 

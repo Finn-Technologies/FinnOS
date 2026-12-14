@@ -108,6 +108,7 @@ Item {
         anchors.fill: parent
         radius: FinnTheme.radiusLg
         shadow: false
+        outerShadow: true
         backdropBlur: !ShellCorona.waylandSession
 
         MouseArea { anchors.fill: parent }
@@ -132,9 +133,10 @@ Item {
                     ? FinnTheme.surfacePressed
                     : ((netCardMa.containsMouse || netCard.activeFocus)
                         ? FinnTheme.withAlpha(FinnTheme.tile, FinnTheme.dark ? 0.90 : 0.92)
-                        : FinnTheme.withAlpha(FinnTheme.tile, 0.72))
-                borderWidth: 0
-                specularRim: false
+                        : FinnTheme.withAlpha(FinnTheme.tile, 0.76))
+                borderColor: FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.10) : FinnTheme.withAlpha("#000000", 0.06)
+                borderWidth: 0.75
+                specularRim: true
 
                 Behavior on color {
                     enabled: !FinnTheme.reducedMotion
@@ -332,9 +334,10 @@ Item {
                 width: 211
                 height: 94
                 radius: FinnTheme.radiusSm
-                color: FinnTheme.withAlpha(FinnTheme.tile, 0.72)
-                borderWidth: 0
-                specularRim: false
+                color: FinnTheme.withAlpha(FinnTheme.tile, 0.76)
+                borderColor: FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.10) : FinnTheme.withAlpha("#000000", 0.06)
+                borderWidth: 0.75
+                specularRim: true
 
                 Accessible.role: Accessible.Grouping
                 Accessible.name: qsTranslate("FinnOS", "Media playback")

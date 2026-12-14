@@ -128,19 +128,19 @@ Window {
                 backdropVersion: FinnComp.backdropVersion
             }
 
-            // Soft elevation shadow behind SSD windows (separate from the flush frame
-            // so CompositorBackdrop and RoundedClip remain aligned pixel-for-pixel).
+            // Soft Sequoia-grade elevation shadow behind windows (separate from the flush
+            // frame so CompositorBackdrop and RoundedClip remain aligned pixel-for-pixel).
             FinnSquircle {
-                visible: serverDecorated && !fullscreen && !maximized
+                visible: !fullscreen && !maximized && (serverDecorated || !winDelegate.hasCsdShadowMargin)
                 anchors.fill: parent
-                anchors.margins: -6
+                anchors.margins: -8
                 z: -3
                 radius: outputWindow.appWindowRadius
                 color: "transparent"
                 borderWidth: 0
                 specularRim: false
                 shadow: true
-                shadowAlpha: focused ? (FinnTheme.dark ? 54 : 30) : (FinnTheme.dark ? 22 : 12)
+                shadowAlpha: focused ? (FinnTheme.dark ? 64 : 38) : (FinnTheme.dark ? 28 : 16)
                 Behavior on shadowAlpha {
                     enabled: !FinnTheme.reducedMotion
                     NumberAnimation { duration: 180; easing.type: Easing.OutCubic }

@@ -12,8 +12,8 @@ Item {
         : FinnTheme.tile
     property color borderColor: selected
         ? FinnTheme.withAlpha(FinnTheme.accent, FinnTheme.dark ? 0.55 : 0.45)
-        : FinnTheme.hairSoft
-    property real borderWidth: selected ? 1.0 : 0.5
+        : (FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.10) : FinnTheme.hair)
+    property real borderWidth: selected ? 1.0 : 0.75
     default property alias contentData: body.data
 
     signal clicked()
