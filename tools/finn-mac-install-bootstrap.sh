@@ -41,8 +41,33 @@ if [ ! -x "$INSTALLER" ]; then
     exit 1
 fi
 
+print_safe_workflow_banner() {
+    cat <<'EOF'
+FinnOS Apple Silicon Dual-Boot Bootstrapper (macOS arm64)
+=========================================================
+Recommended safe workflow (all preview commands below are 100% read-only):
+  1. Inspect hardware & APFS headroom:
+     tools/finn-mac-install-bootstrap.sh --inspect
+  2. Plan partition layout (48 GiB default, >= 40 GiB macOS floor):
+     tools/finn-mac-install-bootstrap.sh --plan --size-gb 48
+  3. Collect Apple Wi-Fi/BT/multitouch firmware & Retina ICC profiles:
+     tools/finn-mac-install-bootstrap.sh --collect-firmware ./finnos-stage
+  4. Preview minimal macOS IPSW stub extraction (for Recovery OS / 1TR):
+     tools/finn-mac-install-bootstrap.sh --prepare-stub ./finnos-stage --dry-run
+  5. Preview FinnOS Apple Silicon release download & SHA-256 verification:
+     tools/finn-mac-install-bootstrap.sh --fetch-release ./finnos-stage --dry-run
+  6. Preview full uninstall & 100% macOS space reclaim steps:
+     tools/finn-mac-install-bootstrap.sh --uninstall-plan
+
+EOF
+}
+
 if [ "$#" -eq 0 ]; then
+    print_safe_workflow_banner
     exec python3 "$INSTALLER" --inspect
+elif [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
+    print_safe_workflow_banner
+    exec python3 "$INSTALLER" --help
 else
     exec python3 "$INSTALLER" "$@"
 fi

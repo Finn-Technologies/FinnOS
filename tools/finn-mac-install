@@ -22,9 +22,17 @@ import os
 import platform
 import plistlib
 import posixpath
+import re
 import shutil
+import struct
 import subprocess
 import sys
+import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+import zlib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -60,6 +68,20 @@ PROTECTED_VOLUME_ROLES = frozenset({
 })
 
 CONFIRMATION_PHRASE = "INSTALL FINNOS"
+
+APPLE_IPSW_CATALOG_URL = (
+    "https://mesu.apple.com/assets/macos/com_apple_macOSIPSW/com_apple_macOSIPSW.xml"
+)
+FINNOS_GITHUB_REPO = "Finn-Technologies/FinnOS"
+FINNOS_GITHUB_API_BASE = f"https://api.github.com/repos/{FINNOS_GITHUB_REPO}/releases"
+FINNOS_GITHUB_DOWNLOAD_BASE = f"https://github.com/{FINNOS_GITHUB_REPO}/releases"
+
+IPSW_STUB_EXACT_FILES = frozenset({
+    "SystemVersion.plist",
+    "Restore.plist",
+    "BuildManifest.plist",
+})
+IPSW_STUB_PREFIX = "Firmware/all_flash/"
 
 # ---------------------------------------------------------------------------
 # Apple Silicon hardware support matrix
@@ -787,6 +809,690 @@ def print_collect_firmware_human(manifest: Dict[str, Any]) -> None:
             print(f"  [!] {w}")
 
 
+# ---------------------------------------------------------------------------
+# Automatic Apple IPSW Stub Preparation (stdlib-only: local ZIP or HTTP Range)
+# ---------------------------------------------------------------------------
+def _validate_zip_member_path(raw_name: str) -> str:
+    """Validate a ZIP archive entry path against path traversal and unsafe characters."""
+    if not raw_name or "\x00" in raw_name or "\\" in raw_name or raw_name.startswith("/"):
+        raise ValueError(f"Unsafe ZIP entry path (absolute, empty, or backslash): {raw_name!r}")
+    is_dir = raw_name.endswith("/")
+    stripped = raw_name.rstrip("/")
+    if not stripped:
+        raise ValueError(f"Unsafe ZIP entry path: {raw_name!r}")
+    parts = stripped.split("/")
+    for part in parts:
+        if part in ("", ".", ".."):
+            raise ValueError(f"ZIP path traversal detected in entry: {raw_name!r}")
+        if ":" in part and parts[0] == part and len(part) == 2 and part[1] == ":":
+            raise ValueError(f"Unsafe drive-prefixed ZIP entry path: {raw_name!r}")
+    norm = posixpath.normpath(stripped)
+    if norm.startswith("/") or norm in (".", "..") or norm.startswith("../"):
+        raise ValueError(f"Unsafe normalized ZIP entry path: {raw_name!r}")
+    return norm + ("/" if is_dir else "")
+
+
+def _is_ipsw_stub_member(safe_name: str) -> bool:
+    """Return True if a validated ZIP entry belongs to the minimal 1TR boot stub."""
+    if safe_name.endswith("/"):
+        return False
+    if safe_name in IPSW_STUB_EXACT_FILES:
+        return True
+    if safe_name.startswith(IPSW_STUB_PREFIX) and len(safe_name) > len(IPSW_STUB_PREFIX):
+        return True
+    return False
+
+
+def _write_stub_file(stub_root: Path, safe_name: str, data: bytes) -> Dict[str, Any]:
+    dest = (stub_root / safe_name).resolve()
+    try:
+        dest.relative_to(stub_root)
+    except ValueError as exc:
+        raise ValueError(f"Refusing to write outside stub directory: {safe_name!r}") from exc
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(data)
+    return {
+        "path": safe_name,
+        "size_bytes": len(data),
+        "sha256": hashlib.sha256(data).hexdigest(),
+    }
+
+
+def _extract_stub_from_local_ipsw(local_ipsw: Path, stub_dir: Path) -> List[Dict[str, Any]]:
+    """Extract only minimal boot-stub files from a local IPSW ZIP with path-traversal protection."""
+    if not local_ipsw.is_file():
+        raise FileNotFoundError(f"Local IPSW file not found: {local_ipsw}")
+
+    with zipfile.ZipFile(local_ipsw, "r") as zf:
+        validated: List[Tuple[zipfile.ZipInfo, str]] = []
+        for info in zf.infolist():
+            safe_name = _validate_zip_member_path(info.filename)
+            if _is_ipsw_stub_member(safe_name):
+                validated.append((info, safe_name))
+
+        if not validated:
+            raise ValueError(
+                f"IPSW archive '{local_ipsw}' contains no recognized macOS stub files "
+                "(expected SystemVersion.plist, Restore.plist, BuildManifest.plist, or Firmware/all_flash/*)."
+            )
+
+        stub_dir.mkdir(parents=True, exist_ok=True)
+        stub_root = stub_dir.resolve()
+        records: List[Dict[str, Any]] = []
+        for info, safe_name in sorted(validated, key=lambda item: item[1]):
+            data = zf.read(info)
+            records.append(_write_stub_file(stub_root, safe_name, data))
+        return records
+
+
+def _validate_http_url(url: str) -> str:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError(f"Unsupported or invalid URL (expected http:// or https://): {url!r}")
+    return url
+
+
+def _http_range_get(url: str, start: int, end: int, timeout: int = 30) -> bytes:
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Range": f"bytes={start}-{end}",
+            "User-Agent": "finn-mac-install/1.0",
+        },
+        method="GET",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        status = getattr(resp, "status", None) or resp.getcode()
+        if status != 206:
+            raise RuntimeError(
+                f"Remote server returned HTTP {status} instead of 206 Partial Content for Range request; "
+                "refusing to download full IPSW."
+            )
+        return resp.read()
+
+
+def _resolve_apple_ipsw_url(model: str, build_version: str, timeout: int = 20) -> str:
+    """Resolve an official Apple IPSW URL from Apple's catalog for model + build_version."""
+    if not build_version or build_version == "MOCK":
+        raise RuntimeError(
+            f"Cannot auto-resolve Apple IPSW for build '{build_version or 'unknown'}'. "
+            "Pass --ipsw-url URL or --local-ipsw FILE."
+        )
+    req = urllib.request.Request(
+        APPLE_IPSW_CATALOG_URL,
+        headers={"User-Agent": "finn-mac-install/1.0"},
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            catalog_raw = resp.read()
+    except (urllib.error.URLError, OSError) as exc:
+        raise RuntimeError(
+            f"Could not reach Apple IPSW catalog ({APPLE_IPSW_CATALOG_URL}): {exc}. "
+            "Pass --ipsw-url URL or --local-ipsw FILE."
+        ) from exc
+
+    try:
+        catalog = plistlib.loads(catalog_raw)
+    except Exception as exc:
+        raise RuntimeError(f"Failed to parse Apple IPSW catalog plist: {exc}") from exc
+
+    by_ver = catalog.get("MobileDeviceSoftwareVersionsByVersion", {})
+    v1 = by_ver.get("1", {}) if isinstance(by_ver, dict) else {}
+    sw_map = v1.get("MobileDeviceSoftwareVersions", {}) if isinstance(v1, dict) else {}
+
+    search_keys: List[str] = []
+    if model:
+        search_keys.append(model)
+    if "UniversalMac" not in search_keys:
+        search_keys.append("UniversalMac")
+
+    for key in search_keys:
+        dev_builds = sw_map.get(key)
+        if not isinstance(dev_builds, dict):
+            continue
+        build_entry = dev_builds.get(build_version)
+        if not isinstance(build_entry, dict):
+            continue
+        restore = build_entry.get("Restore")
+        if isinstance(restore, dict):
+            fw_url = restore.get("FirmwareURL")
+            if isinstance(fw_url, str) and fw_url.startswith(("http://", "https://")):
+                return fw_url
+
+    raise RuntimeError(
+        f"Apple IPSW catalog does not currently serve an IPSW for model '{model or 'unknown'}' "
+        f"build '{build_version}'. Pass --ipsw-url URL or --local-ipsw FILE."
+    )
+
+
+def _extract_stub_from_remote_ipsw(ipsw_url: str, stub_dir: Path, timeout: int = 30) -> List[Dict[str, Any]]:
+    """Fetch only stub entries from a remote IPSW ZIP via HTTP Range requests (ZIP & ZIP64)."""
+    _validate_http_url(ipsw_url)
+
+    head_req = urllib.request.Request(
+        ipsw_url,
+        headers={"User-Agent": "finn-mac-install/1.0"},
+        method="HEAD",
+    )
+    try:
+        with urllib.request.urlopen(head_req, timeout=timeout) as resp:
+            cl_hdr = resp.headers.get("Content-Length")
+            if not cl_hdr or not cl_hdr.isdigit():
+                raise RuntimeError(f"Remote server did not provide a valid Content-Length for {ipsw_url}.")
+            file_size = int(cl_hdr)
+    except (urllib.error.URLError, OSError) as exc:
+        raise RuntimeError(f"Failed to query remote IPSW '{ipsw_url}': {exc}") from exc
+
+    if file_size < 22:
+        raise RuntimeError(f"Remote IPSW '{ipsw_url}' is too small ({file_size} bytes) to be a valid ZIP archive.")
+
+    tail_len = min(file_size, 65557)
+    tail_start = file_size - tail_len
+    tail = _http_range_get(ipsw_url, tail_start, file_size - 1, timeout=timeout)
+
+    eocd_pos = tail.rfind(b"PK\x05\x06")
+    if eocd_pos < 0 or eocd_pos + 22 > len(tail):
+        raise RuntimeError("Could not locate ZIP End-of-Central-Directory record in remote IPSW.")
+
+    _, _, _, _, total_entries, cd_size, cd_offset, _ = struct.unpack_from("<4sHHHHIIH", tail, eocd_pos)
+
+    # Support ZIP64 (real macOS IPSW archives exceed 4 GiB)
+    if cd_offset == 0xFFFFFFFF or cd_size == 0xFFFFFFFF or total_entries == 0xFFFF:
+        loc_pos = eocd_pos - 20
+        if loc_pos < 0 or tail[loc_pos:loc_pos + 4] != b"PK\x06\x07":
+            raise RuntimeError("ZIP64 EOCD locator missing in remote IPSW.")
+        _, _, z64_eocd_offset, _ = struct.unpack_from("<4sIQI", tail, loc_pos)
+        z64_eocd = _http_range_get(ipsw_url, z64_eocd_offset, z64_eocd_offset + 55, timeout=timeout)
+        if len(z64_eocd) < 56 or z64_eocd[:4] != b"PK\x06\x06":
+            raise RuntimeError("Invalid ZIP64 EOCD record in remote IPSW.")
+        _, _, _, _, _, _, _, _, cd_size, cd_offset = struct.unpack_from("<4sQHHIIQQQQ", z64_eocd, 0)
+
+    if cd_size == 0 or cd_offset + cd_size > file_size:
+        raise RuntimeError("Invalid Central Directory bounds in remote IPSW.")
+
+    cd_data = _http_range_get(ipsw_url, cd_offset, cd_offset + cd_size - 1, timeout=timeout)
+
+    entries: List[Tuple[str, int, int, int, int]] = []
+    pos = 0
+    while pos + 46 <= len(cd_data):
+        if cd_data[pos:pos + 4] != b"PK\x01\x02":
+            break
+        (
+            _,
+            _,
+            _,
+            _,
+            compress_method,
+            _,
+            _,
+            crc32_expected,
+            comp_size,
+            uncomp_size,
+            name_len,
+            extra_len,
+            comment_len,
+            _,
+            _,
+            _,
+            local_hdr_offset,
+        ) = struct.unpack_from("<4sHHHHHHIIIHHHHHII", cd_data, pos)
+        name_start = pos + 46
+        extra_start = name_start + name_len
+        next_pos = extra_start + extra_len + comment_len
+        if next_pos > len(cd_data):
+            raise RuntimeError("Truncated Central Directory entry in remote IPSW.")
+
+        raw_name = cd_data[name_start:extra_start].decode("utf-8", errors="replace")
+        extra = cd_data[extra_start:extra_start + extra_len]
+
+        # Parse ZIP64 extra field (tag 0x0001) when 32-bit fields overflow
+        if uncomp_size == 0xFFFFFFFF or comp_size == 0xFFFFFFFF or local_hdr_offset == 0xFFFFFFFF:
+            ep = 0
+            while ep + 4 <= len(extra):
+                hdr_id, field_sz = struct.unpack_from("<HH", extra, ep)
+                ep += 4
+                field_data = extra[ep:ep + field_sz]
+                ep += field_sz
+                if hdr_id == 0x0001:
+                    fp = 0
+                    if uncomp_size == 0xFFFFFFFF and fp + 8 <= len(field_data):
+                        uncomp_size = struct.unpack_from("<Q", field_data, fp)[0]
+                        fp += 8
+                    if comp_size == 0xFFFFFFFF and fp + 8 <= len(field_data):
+                        comp_size = struct.unpack_from("<Q", field_data, fp)[0]
+                        fp += 8
+                    if local_hdr_offset == 0xFFFFFFFF and fp + 8 <= len(field_data):
+                        local_hdr_offset = struct.unpack_from("<Q", field_data, fp)[0]
+                        fp += 8
+                    break
+
+        safe_name = _validate_zip_member_path(raw_name)
+        if _is_ipsw_stub_member(safe_name):
+            entries.append((safe_name, compress_method, crc32_expected, comp_size, local_hdr_offset))
+        pos = next_pos
+
+    if not entries:
+        raise RuntimeError(
+            f"Remote IPSW '{ipsw_url}' contains no recognized macOS stub files "
+            "(SystemVersion.plist, Restore.plist, BuildManifest.plist, Firmware/all_flash/*)."
+        )
+
+    stub_dir.mkdir(parents=True, exist_ok=True)
+    stub_root = stub_dir.resolve()
+    records: List[Dict[str, Any]] = []
+
+    for safe_name, compress_method, crc32_expected, comp_size, lh_offset in sorted(entries, key=lambda e: e[0]):
+        lh = _http_range_get(ipsw_url, lh_offset, lh_offset + 29, timeout=timeout)
+        if len(lh) < 30 or lh[:4] != b"PK\x03\x04":
+            raise RuntimeError(f"Invalid ZIP local file header for '{safe_name}'.")
+        lh_name_len, lh_extra_len = struct.unpack_from("<HH", lh, 26)
+        data_offset = lh_offset + 30 + lh_name_len + lh_extra_len
+        payload = b""
+        if comp_size > 0:
+            payload = _http_range_get(ipsw_url, data_offset, data_offset + comp_size - 1, timeout=timeout)
+        if compress_method == 0:
+            raw = payload
+        elif compress_method == 8:
+            raw = zlib.decompress(payload, -15)
+        else:
+            raise RuntimeError(f"Unsupported ZIP compression method {compress_method} for '{safe_name}'.")
+        actual_crc = zlib.crc32(raw) & 0xFFFFFFFF
+        if actual_crc != crc32_expected:
+            raise RuntimeError(
+                f"CRC-32 mismatch for '{safe_name}' (expected {crc32_expected:#010x}, got {actual_crc:#010x})."
+            )
+        records.append(_write_stub_file(stub_root, safe_name, raw))
+
+    return records
+
+
+def prepare_stub(
+    out_dir: Path,
+    host: HostInfo,
+    ipsw_url: Optional[str] = None,
+    local_ipsw: Optional[str] = None,
+    dry_run: bool = False,
+) -> Dict[str, Any]:
+    """Prepare a minimal macOS boot stub in <out_dir>/ipsw-stub/ for 1TR kmutil approval."""
+    if ipsw_url and local_ipsw:
+        raise ValueError("Cannot specify both --ipsw-url and --local-ipsw.")
+    if ipsw_url:
+        _validate_http_url(ipsw_url)
+
+    out_resolved = Path(out_dir).resolve()
+    stub_dir = out_resolved / "ipsw-stub"
+    manifest_path = stub_dir / "stub-manifest.json"
+    patterns = [
+        "SystemVersion.plist",
+        "Restore.plist",
+        "BuildManifest.plist",
+        "Firmware/all_flash/*",
+    ]
+
+    if dry_run:
+        if local_ipsw:
+            source_type = "local-ipsw"
+            source = str(Path(local_ipsw).resolve())
+            method = "local-zipfile"
+            steps = [
+                f"1. Open local IPSW ZIP archive: {source}",
+                "2. Validate every ZIP entry path against path traversal.",
+                f"3. Extract only stub entries ({', '.join(patterns)}) into {stub_dir}",
+                f"4. Compute SHA-256 hashes and write {manifest_path}",
+            ]
+        else:
+            source_type = "remote-ipsw"
+            source = ipsw_url or APPLE_IPSW_CATALOG_URL
+            method = "http-range-central-directory"
+            steps = [
+                (
+                    f"1. Use explicit IPSW URL: {ipsw_url}"
+                    if ipsw_url
+                    else (
+                        f"1. Query Apple official IPSW catalog ({APPLE_IPSW_CATALOG_URL}) "
+                        f"for model '{host.model or 'unknown'}' + build '{host.build_version or 'unknown'}'"
+                    )
+                ),
+                "2. Send HTTP HEAD to verify Content-Length and byte-range support (avoiding full ~16 GiB download).",
+                "3. Send HTTP Range GET for the ZIP/ZIP64 End-of-Central-Directory tail (last 65,557 bytes).",
+                "4. Send HTTP Range GET for the ZIP Central Directory and validate all paths against path traversal.",
+                f"5. Send HTTP Range GET ONLY for stub entries ({', '.join(patterns)}), verify CRC-32, "
+                f"extract into {stub_dir}, and write {manifest_path} with SHA-256 hashes.",
+            ]
+
+        return {
+            "schema_version": 1,
+            "mode": "prepare-stub",
+            "dry_run": True,
+            "read_only": True,
+            "source_type": source_type,
+            "source": source,
+            "ipsw_url": ipsw_url,
+            "catalog_url": None if (local_ipsw or ipsw_url) else APPLE_IPSW_CATALOG_URL,
+            "board_id": normalize_target(host.targettype),
+            "model": host.model,
+            "macos_version": host.macos_version,
+            "build_version": host.build_version,
+            "out_dir": str(out_resolved),
+            "stub_dir": str(stub_dir),
+            "manifest_path": str(manifest_path),
+            "extraction_method": method,
+            "stub_patterns": patterns,
+            "steps": steps,
+        }
+
+    if local_ipsw:
+        source_type = "local-ipsw"
+        source = str(Path(local_ipsw).resolve())
+        records = _extract_stub_from_local_ipsw(Path(local_ipsw), stub_dir)
+    else:
+        source_type = "remote-ipsw"
+        resolved_url = ipsw_url or _resolve_apple_ipsw_url(host.model, host.build_version)
+        source = resolved_url
+        records = _extract_stub_from_remote_ipsw(resolved_url, stub_dir)
+
+    total_bytes = sum(r["size_bytes"] for r in records)
+    manifest: Dict[str, Any] = {
+        "schema_version": 1,
+        "mode": "prepare-stub",
+        "dry_run": False,
+        "read_only": False,
+        "source_type": source_type,
+        "source": source,
+        "board_id": normalize_target(host.targettype),
+        "model": host.model,
+        "macos_version": host.macos_version,
+        "build_version": host.build_version,
+        "out_dir": str(out_resolved),
+        "stub_dir": str(stub_dir),
+        "manifest_path": str(manifest_path),
+        "file_count": len(records),
+        "total_bytes": total_bytes,
+        "files": records,
+    }
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    return manifest
+
+
+def print_prepare_stub_human(payload: Dict[str, Any]) -> None:
+    dry = payload.get("dry_run", False)
+    heading = (
+        "FinnOS Apple IPSW Stub Preparation (--dry-run, ZERO WRITES)"
+        if dry
+        else "FinnOS Apple IPSW Stub Preparation Complete"
+    )
+    print(heading)
+    print("=" * 60)
+    print(f"Board / Model : {payload.get('board_id') or 'unknown'} / {payload.get('model') or 'unknown'}")
+    print(f"macOS Version : {payload.get('macos_version') or 'unknown'} (Build {payload.get('build_version') or 'unknown'})")
+    print(f"Source Type   : {payload['source_type']}")
+    print(f"Source        : {payload['source']}")
+    print(f"Stub Dir      : {payload['stub_dir']}")
+    print(f"Manifest      : {payload['manifest_path']}")
+    print("-" * 60)
+    if dry:
+        print("Planned Extraction Steps (NO DOWNLOADS OR WRITES PERFORMED):")
+        for step in payload.get("steps", []):
+            print(f"  {step}")
+    else:
+        print(f"Extracted     : {payload['file_count']} file(s), {payload['total_bytes']} bytes")
+        for rec in payload.get("files", []):
+            print(f"  {rec['path']} ({rec['size_bytes']} bytes, sha256={rec['sha256'][:16]}...)")
+
+
+# ---------------------------------------------------------------------------
+# GitHub Release Artifact Fetcher (stdlib-only + strict SHA256SUMS verification)
+# ---------------------------------------------------------------------------
+def _normalize_board_slug(raw_board: str) -> str:
+    slug = raw_board.strip().lower()
+    if slug.endswith("ap") and len(slug) > 2:
+        slug = slug[:-2]
+    if not slug or not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", slug):
+        raise ValueError(f"Invalid board identifier: {raw_board!r}")
+    return slug
+
+
+def _parse_sha256sums(text: str) -> Dict[str, str]:
+    checksums: Dict[str, str] = {}
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        m = re.match(r"^([0-9a-fA-F]{64})\s+\*?(.+)$", stripped)
+        if not m:
+            continue
+        digest = m.group(1).lower()
+        fname = posixpath.basename(m.group(2).strip())
+        if fname:
+            checksums[fname] = digest
+    return checksums
+
+
+def _download_file_sha256(url: str, dest_path: Path, timeout: int = 120) -> Tuple[int, str]:
+    _validate_http_url(url)
+    part_path = dest_path.with_name(dest_path.name + ".part")
+    h = hashlib.sha256()
+    total = 0
+    req = urllib.request.Request(url, headers={"User-Agent": "finn-mac-install/1.0"}, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp, open(part_path, "wb") as out_fh:
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                out_fh.write(chunk)
+                h.update(chunk)
+                total += len(chunk)
+    except Exception:
+        part_path.unlink(missing_ok=True)
+        raise
+    return total, h.hexdigest()
+
+
+def fetch_release(
+    out_dir: Path,
+    host: HostInfo,
+    release_tag: str = "latest",
+    board: Optional[str] = None,
+    dry_run: bool = False,
+) -> Dict[str, Any]:
+    """Resolve (and in live mode, download + SHA-256 verify) FinnOS Apple Silicon release artifacts."""
+    raw_board = board or normalize_target(host.targettype) or BOARD_BY_MODEL.get(host.model, "")
+    if not raw_board:
+        raise ValueError("Could not determine Apple Silicon board ID; pass --board (e.g. --board j713).")
+    board_slug = _normalize_board_slug(raw_board)
+
+    tag = (release_tag or "latest").strip()
+    if not tag:
+        tag = "latest"
+
+    if tag == "latest":
+        api_url = f"{FINNOS_GITHUB_API_BASE}/latest"
+        dl_base = f"{FINNOS_GITHUB_DOWNLOAD_BASE}/latest/download"
+    else:
+        quoted_tag = urllib.parse.quote(tag, safe="")
+        api_url = f"{FINNOS_GITHUB_API_BASE}/tags/{quoted_tag}"
+        dl_base = f"{FINNOS_GITHUB_DOWNLOAD_BASE}/download/{quoted_tag}"
+
+    sums_name = "SHA256SUMS"
+    rootfs_name = f"finnos-apple-silicon-{board_slug}-rootfs.img.zst"
+    m1n1_name = f"m1n1-bundle-{board_slug}.tar.zst"
+
+    out_resolved = Path(out_dir).resolve()
+    artifacts_plan = [
+        {
+            "name": sums_name,
+            "role": "checksums",
+            "url": f"{dl_base}/{sums_name}",
+            "target_path": str(out_resolved / sums_name),
+            "verify_sha256": False,
+        },
+        {
+            "name": rootfs_name,
+            "role": "rootfs",
+            "url": f"{dl_base}/{rootfs_name}",
+            "target_path": str(out_resolved / rootfs_name),
+            "verify_sha256": True,
+        },
+        {
+            "name": m1n1_name,
+            "role": "m1n1-bundle",
+            "url": f"{dl_base}/{m1n1_name}",
+            "target_path": str(out_resolved / m1n1_name),
+            "verify_sha256": True,
+        },
+    ]
+
+    verification_steps = [
+        f"1. Query GitHub Release metadata: {api_url}",
+        f"2. Download {sums_name} -> {out_resolved / sums_name}",
+        f"3. Download {rootfs_name} -> {out_resolved / rootfs_name}",
+        f"4. Download {m1n1_name} -> {out_resolved / m1n1_name}",
+        f"5. Verify SHA-256 of {rootfs_name} and {m1n1_name} strictly against {sums_name}; "
+        "delete unverified files and abort on any mismatch.",
+    ]
+
+    if dry_run:
+        return {
+            "schema_version": 1,
+            "mode": "fetch-release",
+            "dry_run": True,
+            "read_only": True,
+            "repo": FINNOS_GITHUB_REPO,
+            "release_tag": tag,
+            "board": board_slug,
+            "api_url": api_url,
+            "out_dir": str(out_resolved),
+            "artifacts": artifacts_plan,
+            "verification_steps": verification_steps,
+        }
+
+    req = urllib.request.Request(
+        api_url,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "finn-mac-install/1.0",
+        },
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            release_meta = json.loads(resp.read().decode("utf-8"))
+    except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"Failed to query GitHub Release API ({api_url}): {exc}") from exc
+
+    resolved_tag = str(release_meta.get("tag_name") or tag)
+    asset_urls: Dict[str, str] = {}
+    for asset in release_meta.get("assets", []):
+        name = asset.get("name")
+        dl_url = asset.get("browser_download_url")
+        if isinstance(name, str) and isinstance(dl_url, str):
+            asset_urls[name] = dl_url
+
+    required_names = [sums_name, rootfs_name, m1n1_name]
+    missing = [n for n in required_names if n not in asset_urls]
+    if missing:
+        raise RuntimeError(
+            f"GitHub Release '{resolved_tag}' in {FINNOS_GITHUB_REPO} is missing required asset(s): "
+            + ", ".join(missing)
+        )
+
+    out_resolved.mkdir(parents=True, exist_ok=True)
+
+    # Fetch and parse SHA256SUMS first
+    sums_dest = out_resolved / sums_name
+    sums_part = sums_dest.with_name(sums_dest.name + ".part")
+    sums_size, sums_sha = _download_file_sha256(asset_urls[sums_name], sums_dest)
+    sums_text = sums_part.read_text(encoding="utf-8", errors="replace")
+    expected_sums = _parse_sha256sums(sums_text)
+
+    for fname in (rootfs_name, m1n1_name):
+        if fname not in expected_sums:
+            sums_part.unlink(missing_ok=True)
+            raise RuntimeError(f"SHA256SUMS from release '{resolved_tag}' does not contain an entry for '{fname}'.")
+
+    downloaded: List[Dict[str, Any]] = []
+    staged_parts: List[Tuple[Path, Path]] = [(sums_part, sums_dest)]
+    try:
+        for role, fname in (("rootfs", rootfs_name), ("m1n1-bundle", m1n1_name)):
+            dest = out_resolved / fname
+            part = dest.with_name(dest.name + ".part")
+            size_bytes, actual_sha = _download_file_sha256(asset_urls[fname], dest)
+            expected_sha = expected_sums[fname]
+            if actual_sha != expected_sha:
+                part.unlink(missing_ok=True)
+                raise RuntimeError(
+                    f"SHA-256 verification FAILED for '{fname}' "
+                    f"(expected {expected_sha}, got {actual_sha})."
+                )
+            staged_parts.append((part, dest))
+            downloaded.append({
+                "name": fname,
+                "role": role,
+                "url": asset_urls[fname],
+                "target_path": str(dest),
+                "size_bytes": size_bytes,
+                "sha256": actual_sha,
+                "verified": True,
+            })
+        for part, dest in staged_parts:
+            part.replace(dest)
+    except Exception:
+        for part, _ in staged_parts:
+            part.unlink(missing_ok=True)
+        raise
+
+    return {
+        "schema_version": 1,
+        "mode": "fetch-release",
+        "dry_run": False,
+        "read_only": False,
+        "repo": FINNOS_GITHUB_REPO,
+        "release_tag": resolved_tag,
+        "board": board_slug,
+        "api_url": api_url,
+        "out_dir": str(out_resolved),
+        "sha256sums": {
+            "name": sums_name,
+            "url": asset_urls[sums_name],
+            "target_path": str(sums_dest),
+            "size_bytes": sums_size,
+            "sha256": sums_sha,
+        },
+        "artifacts": downloaded,
+        "verified": True,
+    }
+
+
+def print_fetch_release_human(payload: Dict[str, Any]) -> None:
+    dry = payload.get("dry_run", False)
+    heading = (
+        "FinnOS Apple Silicon Release Fetch (--dry-run, ZERO WRITES)"
+        if dry
+        else "FinnOS Apple Silicon Release Fetch Complete (SHA-256 VERIFIED)"
+    )
+    print(heading)
+    print("=" * 60)
+    print(f"Repository    : {payload['repo']}")
+    print(f"Release Tag   : {payload['release_tag']}")
+    print(f"Board         : {payload['board']}")
+    print(f"API URL       : {payload['api_url']}")
+    print(f"Output Dir    : {payload['out_dir']}")
+    print("-" * 60)
+    for art in payload.get("artifacts", []):
+        print(f"  {art['name']}")
+        print(f"    URL    : {art['url']}")
+        print(f"    Target : {art['target_path']}")
+        if not dry and art.get("sha256"):
+            print(f"    SHA256 : {art['sha256']} (VERIFIED)")
+    if dry:
+        print("-" * 60)
+        print("Verification Steps (NO DOWNLOADS OR WRITES PERFORMED):")
+        for step in payload.get("verification_steps", []):
+            print(f"  {step}")
+
+
 def validate_preflight(
     host: HostInfo,
     size_gib: Optional[float],
@@ -795,6 +1501,8 @@ def validate_preflight(
     rootfs_image: Optional[str] = None,
     m1n1_bundle: Optional[str] = None,
     ipsw_stub: Optional[str] = None,
+    auto_stub: bool = False,
+    local_ipsw: Optional[str] = None,
     require_root: bool = False,
 ) -> PreflightResult:
     errors: List[str] = []
@@ -918,8 +1626,15 @@ def validate_preflight(
                     f"m1n1 bundle '{bundle_dir}' is missing matching device tree '{board.device_tree}.dtb'."
                 )
 
-        if not ipsw_stub:
-            errors.append("Missing required --ipsw-stub PATH for real --install (signed 1TR APFS stub pairing).")
+        if auto_stub and ipsw_stub:
+            errors.append("Cannot specify both --ipsw-stub and --auto-stub.")
+        elif auto_stub:
+            if local_ipsw and not Path(local_ipsw).is_file():
+                errors.append(f"Specified --local-ipsw does not exist or is not a file: {local_ipsw}")
+        elif not ipsw_stub:
+            errors.append(
+                "Missing required --ipsw-stub PATH (or --auto-stub) for real --install (signed 1TR APFS stub pairing)."
+            )
         elif not Path(ipsw_stub).exists():
             errors.append(f"Specified --ipsw-stub does not exist: {ipsw_stub}")
 
@@ -936,6 +1651,8 @@ def build_install_plan(
     rootfs_image: Optional[str] = None,
     m1n1_bundle: Optional[str] = None,
     ipsw_stub: Optional[str] = None,
+    auto_stub: bool = False,
+    local_ipsw: Optional[str] = None,
     require_install_artifacts: bool = False,
     require_root: bool = False,
 ) -> InstallPlan:
@@ -957,6 +1674,8 @@ def build_install_plan(
         rootfs_image=rootfs_image,
         m1n1_bundle=m1n1_bundle,
         ipsw_stub=ipsw_stub,
+        auto_stub=auto_stub,
+        local_ipsw=local_ipsw,
         require_root=require_root,
     )
 
@@ -1395,151 +2114,182 @@ def run_real_install(plan: InstallPlan, args: argparse.Namespace, host: Optional
         print(f"ERROR: m1n1 bundle '{m1n1_dir}' is missing matching device tree '{dtb_key}.dtb'. No disk changes were made.", file=sys.stderr)
         return 1
 
-    if not args.ipsw_stub or not Path(args.ipsw_stub).is_dir():
-        print(
-            f"ERROR: Valid --ipsw-stub directory is required for signed 1TR APFS stub pairing "
-            f"(got '{args.ipsw_stub}'). No disk changes were made.",
-            file=sys.stderr,
-        )
-        return 1
-    ipsw_stub_dir = Path(args.ipsw_stub)
-    if not any(ipsw_stub_dir.iterdir()):
-        print(f"ERROR: --ipsw-stub directory '{ipsw_stub_dir}' is empty. No disk changes were made.", file=sys.stderr)
-        return 1
-
-    if not M1N1_STAGE_SCRIPT.is_file():
-        print(f"ERROR: Required staging script not found: {M1N1_STAGE_SCRIPT}. No disk changes were made.", file=sys.stderr)
-        return 1
-
-    if not sys.stdin.isatty():
-        print("ERROR: Real --install requires an interactive terminal for confirmation. No disk changes were made.", file=sys.stderr)
-        return 1
-
-    print_plan_human(plan, "FinnOS Dual-Boot Install — FINAL CONFIRMATION")
-    print("\n" + "!" * 60)
-    print("WARNING: You are about to resize your macOS APFS container and")
-    print("create new partitions on this Mac's internal SSD.")
-    print(f"Type exactly '{CONFIRMATION_PHRASE}' to proceed, or anything else to abort:")
+    auto_stub_tmp: Optional[tempfile.TemporaryDirectory] = None
     try:
-        typed = input("> ").strip()
-    except (EOFError, KeyboardInterrupt):
-        print("\nAborted. No changes were made.")
-        return 1
+        if getattr(args, "auto_stub", False):
+            if args.ipsw_stub:
+                print("ERROR: Cannot specify both --ipsw-stub and --auto-stub. No disk changes were made.", file=sys.stderr)
+                return 1
+            live_host_for_stub = host if host is not None else probe_live_host()
+            auto_stub_tmp = tempfile.TemporaryDirectory(prefix="finn-auto-stub-")
+            print("[Pre-resize] Preparing minimal macOS IPSW stub into temporary staging directory...")
+            try:
+                stub_res = prepare_stub(
+                    out_dir=Path(auto_stub_tmp.name),
+                    host=live_host_for_stub,
+                    ipsw_url=getattr(args, "ipsw_url", None),
+                    local_ipsw=getattr(args, "local_ipsw", None),
+                    dry_run=False,
+                )
+            except Exception as exc:
+                print(
+                    f"ERROR: Automatic IPSW stub preparation failed before any disk resize: {exc}. "
+                    "No disk changes were made.",
+                    file=sys.stderr,
+                )
+                return 1
+            ipsw_stub_dir = Path(stub_res["stub_dir"])
+            print(f"  Prepared {stub_res['file_count']} stub file(s) in {ipsw_stub_dir}")
+        else:
+            if not args.ipsw_stub or not Path(args.ipsw_stub).is_dir():
+                print(
+                    f"ERROR: Valid --ipsw-stub directory (or --auto-stub) is required for signed 1TR APFS stub pairing "
+                    f"(got '{args.ipsw_stub}'). No disk changes were made.",
+                    file=sys.stderr,
+                )
+                return 1
+            ipsw_stub_dir = Path(args.ipsw_stub)
 
-    if typed != CONFIRMATION_PHRASE:
-        print("Confirmation phrase did not match. Aborted — no changes were made.")
-        return 1
+        if not any(ipsw_stub_dir.iterdir()):
+            print(f"ERROR: --ipsw-stub directory '{ipsw_stub_dir}' is empty. No disk changes were made.", file=sys.stderr)
+            return 1
 
-    live_host = host if host is not None else probe_live_host()
-    new_container_bytes = max(0, live_host.container_total_bytes - gib_to_bytes(plan.requested_finnos_gib))
-    stub_bytes = gib_to_bytes(STUB_VOLUME_GIB)
-    esp_bytes = plan.esp_mib * 1024 * 1024
+        if not M1N1_STAGE_SCRIPT.is_file():
+            print(f"ERROR: Required staging script not found: {M1N1_STAGE_SCRIPT}. No disk changes were made.", file=sys.stderr)
+            return 1
 
-    # Step 1: Non-destructively shrink primary macOS APFS container
-    print(f"\n[Step 1/5] Shrinking {plan.container_id} to {new_container_bytes}B...")
-    subprocess.run(
-        ["diskutil", "apfs", "resizeContainer", plan.container_id, f"{new_container_bytes}B"],
-        check=True,
-    )
+        if not sys.stdin.isatty():
+            print("ERROR: Real --install requires an interactive terminal for confirmation. No disk changes were made.", file=sys.stderr)
+            return 1
 
-    # Step 2: Create 'FinnOS Stub' APFS volume and stage signed IPSW stub directory
-    print(f"\n[Step 2/5] Creating {STUB_VOLUME_GIB:.1f} GiB 'FinnOS Stub' APFS volume and staging stub...")
-    subprocess.run(
-        ["diskutil", "addPartition", plan.container_id, "APFS", "FinnOS Stub", f"{stub_bytes}B"],
-        check=True,
-    )
-    stub_mount = _resolve_apfs_volume_mount("FinnOS Stub")
-    shutil.copytree(ipsw_stub_dir, stub_mount, dirs_exist_ok=True, symlinks=True)
-    print(f"  Staged signed stub from {ipsw_stub_dir} -> {stub_mount}")
-
-    # Step 3: Create 512 MiB FAT32 ESP (FINNOS_ESP), stage m1n1 + U-Boot + EFI, collect vendor firmware
-    print(f"\n[Step 3/5] Creating {plan.esp_mib} MiB FAT32 ESP ('FINNOS_ESP') and staging boot chain + vendorfw...")
-    parts_before_esp = _list_disk_partitions(plan.disk_id)
-    subprocess.run(
-        ["diskutil", "addPartition", plan.disk_id, "EFI", "FINNOS_ESP", f"{esp_bytes}B"],
-        check=True,
-    )
-    esp_slice = _find_new_partition(parts_before_esp, _list_disk_partitions(plan.disk_id), "FINNOS_ESP")
-    esp_dev = f"/dev/{esp_slice}"
-    subprocess.run(["diskutil", "unmount", esp_dev], check=False)
-    subprocess.run(["newfs_msdos", "-F", "32", "-v", "FINNOS_ESP", esp_dev], check=True)
-    subprocess.run(["diskutil", "mount", esp_dev], check=True)
-    esp_info = _diskutil_info_plist(esp_dev)
-    esp_mount_str = esp_info.get("MountPoint")
-    if not esp_mount_str or not Path(esp_mount_str).is_dir():
-        raise RuntimeError(f"Failed to mount newly formatted ESP {esp_dev}.")
-    esp_mount = Path(esp_mount_str)
-
-    stage_cmd = [
-        str(M1N1_STAGE_SCRIPT),
-        "--esp", str(esp_mount),
-        "--m1n1", str(m1n1_bin),
-        "--uboot", str(uboot_bin),
-        "--dtb", str(dtb_file),
-    ]
-    if boot_efi is not None:
-        stage_cmd.extend(["--boot-efi", str(boot_efi)])
-    subprocess.run(stage_cmd, check=True)
-
-    fw_manifest = collect_vendor_firmware(esp_mount, live_host)
-    print(
-        f"  Collected {fw_manifest['total_firmware_files']} Apple firmware file(s) and "
-        f"{fw_manifest['icc']['count']} Retina ICC profile(s) -> {esp_mount / 'vendorfw'}"
-    )
-
-    # Step 4: Create FinnOS Linux root partition, stream rootfs image, write loader entry
-    print(f"\n[Step 4/5] Creating FinnOS Linux root partition on {plan.disk_id} and writing rootfs...")
-    parts_before_root = _list_disk_partitions(plan.disk_id)
-    subprocess.run(
-        ["diskutil", "addPartition", plan.disk_id, "%Linux%", "FinnOS", "0"],
-        check=True,
-    )
-    root_slice = _find_new_partition(parts_before_root, _list_disk_partitions(plan.disk_id), "FinnOS")
-    root_dev = f"/dev/{root_slice}"
-    root_rdev = f"/dev/r{root_slice}"
-    subprocess.run(["diskutil", "unmount", root_dev], check=False)
-
-    if is_zstd:
-        zstd_proc = subprocess.Popen(["zstd", "-dc", str(rootfs_path)], stdout=subprocess.PIPE)
+        print_plan_human(plan, "FinnOS Dual-Boot Install — FINAL CONFIRMATION")
+        print("\n" + "!" * 60)
+        print("WARNING: You are about to resize your macOS APFS container and")
+        print("create new partitions on this Mac's internal SSD.")
+        print(f"Type exactly '{CONFIRMATION_PHRASE}' to proceed, or anything else to abort:")
         try:
-            subprocess.run(["dd", f"of={root_rdev}", "bs=4m"], stdin=zstd_proc.stdout, check=True)
-        finally:
-            if zstd_proc.stdout is not None:
-                zstd_proc.stdout.close()
-        if zstd_proc.wait() != 0:
-            raise RuntimeError(f"zstd decompression failed for {rootfs_path}.")
-    else:
-        subprocess.run(["dd", f"if={rootfs_path}", f"of={root_rdev}", "bs=4m"], check=True)
+            typed = input("> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print("\nAborted. No changes were made.")
+            return 1
 
-    root_info = _diskutil_info_plist(root_dev)
-    root_partuuid = root_info.get("DiskUUID") or root_info.get("PartitionUUID") or ""
-    if not root_partuuid:
-        raise RuntimeError(f"Could not determine PARTUUID for newly created root partition {root_dev}.")
+        if typed != CONFIRMATION_PHRASE:
+            print("Confirmation phrase did not match. Aborted — no changes were made.")
+            return 1
 
-    entries_dir = esp_mount / "loader" / "entries"
-    entries_dir.mkdir(parents=True, exist_ok=True)
-    loader_entry = entries_dir / "finnos.conf"
-    loader_entry.write_text(
-        "title   FinnOS (Apple Silicon)\n"
-        "linux   /vmlinuz-linux-aurora\n"
-        "initrd  /initramfs-linux-aurora.img\n"
-        f"options root=PARTUUID={root_partuuid} rw quiet splash\n",
-        encoding="utf-8",
-    )
-    print(f"  Wrote {loader_entry} (root=PARTUUID={root_partuuid})")
+        live_host = host if host is not None else probe_live_host()
+        new_container_bytes = max(0, live_host.container_total_bytes - gib_to_bytes(plan.requested_finnos_gib))
+        stub_bytes = gib_to_bytes(STUB_VOLUME_GIB)
+        esp_bytes = plan.esp_mib * 1024 * 1024
 
-    # Step 5: Unmount ESP cleanly and print Recovery OS (1TR) instructions (NEVER auto-reboot)
-    print(f"\n[Step 5/5] Unmounting {esp_dev}...")
-    subprocess.run(["diskutil", "unmount", esp_dev], check=True)
+        # Step 1: Non-destructively shrink primary macOS APFS container
+        print(f"\n[Step 1/5] Shrinking {plan.container_id} to {new_container_bytes}B...")
+        subprocess.run(
+            ["diskutil", "apfs", "resizeContainer", plan.container_id, f"{new_container_bytes}B"],
+            check=True,
+        )
 
-    print("\n" + "=" * 60)
-    print("FinnOS Dual-Boot Staging Complete!")
-    print("No automatic reboot was performed.")
-    print("-" * 60)
-    print("Next steps — Activate FinnOS Stub in macOS Recovery OS (1TR):")
-    for line in plan.recovery_1tr_instructions:
-        print(f"  {line}")
-    return 0
+        # Step 2: Create 'FinnOS Stub' APFS volume and stage signed IPSW stub directory
+        print(f"\n[Step 2/5] Creating {STUB_VOLUME_GIB:.1f} GiB 'FinnOS Stub' APFS volume and staging stub...")
+        subprocess.run(
+            ["diskutil", "addPartition", plan.container_id, "APFS", "FinnOS Stub", f"{stub_bytes}B"],
+            check=True,
+        )
+        stub_mount = _resolve_apfs_volume_mount("FinnOS Stub")
+        shutil.copytree(ipsw_stub_dir, stub_mount, dirs_exist_ok=True, symlinks=True)
+        print(f"  Staged signed stub from {ipsw_stub_dir} -> {stub_mount}")
+
+        # Step 3: Create FAT32 ESP (FINNOS_ESP), stage m1n1 + U-Boot + EFI, collect vendor firmware
+        print(f"\n[Step 3/5] Creating {plan.esp_mib} MiB FAT32 ESP ('FINNOS_ESP') and staging boot chain + vendorfw...")
+        parts_before_esp = _list_disk_partitions(plan.disk_id)
+        subprocess.run(
+            ["diskutil", "addPartition", plan.disk_id, "EFI", "FINNOS_ESP", f"{esp_bytes}B"],
+            check=True,
+        )
+        esp_slice = _find_new_partition(parts_before_esp, _list_disk_partitions(plan.disk_id), "FINNOS_ESP")
+        esp_dev = f"/dev/{esp_slice}"
+        subprocess.run(["diskutil", "unmount", esp_dev], check=False)
+        subprocess.run(["newfs_msdos", "-F", "32", "-v", "FINNOS_ESP", esp_dev], check=True)
+        subprocess.run(["diskutil", "mount", esp_dev], check=True)
+        esp_info = _diskutil_info_plist(esp_dev)
+        esp_mount_str = esp_info.get("MountPoint")
+        if not esp_mount_str or not Path(esp_mount_str).is_dir():
+            raise RuntimeError(f"Failed to mount newly formatted ESP {esp_dev}.")
+        esp_mount = Path(esp_mount_str)
+
+        stage_cmd = [
+            str(M1N1_STAGE_SCRIPT),
+            "--esp", str(esp_mount),
+            "--m1n1", str(m1n1_bin),
+            "--uboot", str(uboot_bin),
+            "--dtb", str(dtb_file),
+        ]
+        if boot_efi is not None:
+            stage_cmd.extend(["--boot-efi", str(boot_efi)])
+        subprocess.run(stage_cmd, check=True)
+
+        fw_manifest = collect_vendor_firmware(esp_mount, live_host)
+        print(
+            f"  Collected {fw_manifest['total_firmware_files']} Apple firmware file(s) and "
+            f"{fw_manifest['icc']['count']} Retina ICC profile(s) -> {esp_mount / 'vendorfw'}"
+        )
+
+        # Step 4: Create FinnOS Linux root partition, stream rootfs image, write loader entry
+        print(f"\n[Step 4/5] Creating FinnOS Linux root partition on {plan.disk_id} and writing rootfs...")
+        parts_before_root = _list_disk_partitions(plan.disk_id)
+        subprocess.run(
+            ["diskutil", "addPartition", plan.disk_id, "%Linux%", "FinnOS", "0"],
+            check=True,
+        )
+        root_slice = _find_new_partition(parts_before_root, _list_disk_partitions(plan.disk_id), "FinnOS")
+        root_dev = f"/dev/{root_slice}"
+        root_rdev = f"/dev/r{root_slice}"
+        subprocess.run(["diskutil", "unmount", root_dev], check=False)
+
+        if is_zstd:
+            zstd_proc = subprocess.Popen(["zstd", "-dc", str(rootfs_path)], stdout=subprocess.PIPE)
+            try:
+                subprocess.run(["dd", f"of={root_rdev}", "bs=4m"], stdin=zstd_proc.stdout, check=True)
+            finally:
+                if zstd_proc.stdout is not None:
+                    zstd_proc.stdout.close()
+            if zstd_proc.wait() != 0:
+                raise RuntimeError(f"zstd decompression failed for {rootfs_path}.")
+        else:
+            subprocess.run(["dd", f"if={rootfs_path}", f"of={root_rdev}", "bs=4m"], check=True)
+
+        root_info = _diskutil_info_plist(root_dev)
+        root_partuuid = root_info.get("DiskUUID") or root_info.get("PartitionUUID") or ""
+        if not root_partuuid:
+            raise RuntimeError(f"Could not determine PARTUUID for newly created root partition {root_dev}.")
+
+        entries_dir = esp_mount / "loader" / "entries"
+        entries_dir.mkdir(parents=True, exist_ok=True)
+        loader_entry = entries_dir / "finnos.conf"
+        loader_entry.write_text(
+            "title   FinnOS (Apple Silicon)\n"
+            "linux   /vmlinuz-linux-aurora\n"
+            "initrd  /initramfs-linux-aurora.img\n"
+            f"options root=PARTUUID={root_partuuid} rw quiet splash\n",
+            encoding="utf-8",
+        )
+        print(f"  Wrote {loader_entry} (root=PARTUUID={root_partuuid})")
+
+        # Step 5: Unmount ESP cleanly and print Recovery OS (1TR) instructions (NEVER auto-reboot)
+        print(f"\n[Step 5/5] Unmounting {esp_dev}...")
+        subprocess.run(["diskutil", "unmount", esp_dev], check=True)
+
+        print("\n" + "=" * 60)
+        print("FinnOS Dual-Boot Staging Complete!")
+        print("No automatic reboot was performed.")
+        print("-" * 60)
+        print("Next steps — Activate FinnOS Stub in macOS Recovery OS (1TR):")
+        for line in plan.recovery_1tr_instructions:
+            print(f"  {line}")
+        return 0
+    finally:
+        if auto_stub_tmp is not None:
+            auto_stub_tmp.cleanup()
 
 
 # ---------------------------------------------------------------------------
@@ -1581,12 +2331,35 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=None,
         help="100%% read-only on macOS: package local Apple Wi-Fi/BT/multitouch firmware and Retina ICC profiles into OUT_DIR/vendorfw/.",
     )
+    mode.add_argument(
+        "--prepare-stub",
+        metavar="OUT_DIR",
+        type=str,
+        default=None,
+        help="Prepare a minimal macOS IPSW boot stub in OUT_DIR/ipsw-stub/ for Recovery OS (1TR) kmutil approval (supports --local-ipsw, --ipsw-url, --dry-run).",
+    )
+    mode.add_argument(
+        "--fetch-release",
+        metavar="OUT_DIR",
+        type=str,
+        default=None,
+        help="Fetch and SHA-256 verify FinnOS Apple Silicon release artifacts (rootfs, m1n1 bundle, SHA256SUMS) into OUT_DIR (supports --release-tag, --board, --dry-run).",
+    )
 
     p.add_argument("--size-gb", type=float, default=None, help="Total GiB to allocate for FinnOS (minimum 24 GiB, default 48 GiB).")
     p.add_argument("--esp-size-mb", type=int, default=DEFAULT_ESP_MIB, help=f"EFI System Partition size in MiB (default: {DEFAULT_ESP_MIB}).")
     p.add_argument("--rootfs-image", type=str, default=None, help="Path to verified FinnOS ARM64 rootfs image (.img or .img.zst, required for real --install).")
     p.add_argument("--m1n1-bundle", type=str, default=None, help="Path to m1n1 + u-boot + DTB bundle (required for real --install).")
-    p.add_argument("--ipsw-stub", type=str, default=None, help="Path to signed macOS IPSW stub directory (required for real --install).")
+    p.add_argument("--ipsw-stub", type=str, default=None, help="Path to signed macOS IPSW stub directory (required for real --install unless --auto-stub is set).")
+    p.add_argument(
+        "--auto-stub",
+        action="store_true",
+        help="During --install, automatically prepare a minimal macOS IPSW stub into a temporary staging dir before any disk resize.",
+    )
+    p.add_argument("--ipsw-url", type=str, default=None, help="Explicit Apple IPSW HTTPS URL for --prepare-stub or --install --auto-stub.")
+    p.add_argument("--local-ipsw", type=str, default=None, help="Path to a local macOS .ipsw ZIP file for --prepare-stub or --install --auto-stub.")
+    p.add_argument("--release-tag", type=str, default="latest", help="GitHub release tag for --fetch-release (default: latest).")
+    p.add_argument("--board", type=str, default=None, help="Apple Silicon board slug (e.g. j713, j413) for --fetch-release (defaults to detected host board).")
     p.add_argument(
         "--i-understand-dual-boot-risks",
         action="store_true",
@@ -1612,7 +2385,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     # Default mode is --inspect (100% read-only)
-    if not (args.inspect or args.plan or args.install or args.uninstall_plan or args.collect_firmware):
+    if not (
+        args.inspect
+        or args.plan
+        or args.install
+        or args.uninstall_plan
+        or args.collect_firmware
+        or args.prepare_stub
+        or args.fetch_release
+    ):
         args.inspect = True
 
     if args.mock_host:
@@ -1623,6 +2404,48 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 1
     else:
         host = probe_live_host()
+
+    if args.prepare_stub:
+        try:
+            payload = prepare_stub(
+                out_dir=Path(args.prepare_stub),
+                host=host,
+                ipsw_url=args.ipsw_url,
+                local_ipsw=args.local_ipsw,
+                dry_run=args.dry_run,
+            )
+        except Exception as exc:
+            if args.json:
+                print(json.dumps({"mode": "prepare-stub", "ok": False, "error": str(exc)}, indent=2))
+            else:
+                print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            print_prepare_stub_human(payload)
+        return 0
+
+    if args.fetch_release:
+        try:
+            payload = fetch_release(
+                out_dir=Path(args.fetch_release),
+                host=host,
+                release_tag=args.release_tag,
+                board=args.board,
+                dry_run=args.dry_run,
+            )
+        except Exception as exc:
+            if args.json:
+                print(json.dumps({"mode": "fetch-release", "ok": False, "error": str(exc)}, indent=2))
+            else:
+                print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            print_fetch_release_human(payload)
+        return 0
 
     if args.collect_firmware:
         manifest = collect_vendor_firmware(Path(args.collect_firmware), host)
@@ -1693,6 +2516,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                 rootfs_image=args.rootfs_image,
                 m1n1_bundle=args.m1n1_bundle,
                 ipsw_stub=args.ipsw_stub,
+                auto_stub=args.auto_stub,
+                local_ipsw=args.local_ipsw,
                 require_install_artifacts=False,
                 require_root=False,
             )
@@ -1710,6 +2535,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             rootfs_image=args.rootfs_image,
             m1n1_bundle=args.m1n1_bundle,
             ipsw_stub=args.ipsw_stub,
+            auto_stub=args.auto_stub,
+            local_ipsw=args.local_ipsw,
             require_install_artifacts=True,
             require_root=not host.mock,
         )

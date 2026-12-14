@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for Apple Silicon hardware bring-up, boot chain, notch UI, and macOS installer."""
 
+import hashlib
 import json
 import os
 import pathlib
@@ -8,11 +9,13 @@ import struct
 import subprocess
 import tempfile
 import unittest
+import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SETUP_HELPER = ROOT / "tools/finn-apple-silicon-setup"
 MAC_INSTALLER = ROOT / "tools/finn-mac-install"
 MAC_BOOTSTRAP = ROOT / "tools/finn-mac-install-bootstrap.sh"
+ROOTFS_BUILDER = ROOT / "vm/build-apple-silicon-rootfs.sh"
 AUDIT_16K = ROOT / "tools/finn-16k-audit"
 M1N1_STAGE = ROOT / "base/apple-silicon/finn-m1n1-stage.sh"
 FWEXTRACT = ROOT / "base/apple-silicon/finn-apple-fwextract.sh"
@@ -285,6 +288,141 @@ class AppleSiliconSupportTest(unittest.TestCase):
         qml_text = MENUBAR_QML.read_text(encoding="utf-8")
         self.assertIn("ShellCorona.hasNotch", qml_text)
         self.assertIn("ShellCorona.notchHeight", qml_text)
+
+    def test_prepare_stub_local_ipsw_and_path_traversal_rejection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            good_ipsw = tmp_path / "synthetic.ipsw"
+            sysver_bytes = b"<plist>SystemVersion</plist>"
+            restore_bytes = b"<plist>Restore</plist>"
+            manifest_bytes = b"<plist>BuildManifest</plist>"
+            iboot_bytes = b"IBOOT_STUB_PAYLOAD"
+            with zipfile.ZipFile(good_ipsw, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("SystemVersion.plist", sysver_bytes)
+                zf.writestr("Restore.plist", restore_bytes)
+                zf.writestr("BuildManifest.plist", manifest_bytes)
+                zf.writestr("Firmware/all_flash/iBoot.j713.RELEASE.im4p", iboot_bytes)
+                zf.writestr("048-huge-os-image.dmg", b"SHOULD_NOT_BE_EXTRACTED")
+
+            out_dir = tmp_path / "stage"
+            res = subprocess.run(
+                [
+                    str(MAC_INSTALLER),
+                    "--prepare-stub", str(out_dir),
+                    "--local-ipsw", str(good_ipsw),
+                    "--json",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            data = json.loads(res.stdout)
+            self.assertEqual(data["mode"], "prepare-stub")
+            self.assertFalse(data["dry_run"])
+            self.assertEqual(data["source_type"], "local-ipsw")
+            self.assertEqual(data["file_count"], 4)
+
+            stub_dir = out_dir / "ipsw-stub"
+            self.assertTrue((stub_dir / "SystemVersion.plist").is_file())
+            self.assertTrue((stub_dir / "Restore.plist").is_file())
+            self.assertTrue((stub_dir / "BuildManifest.plist").is_file())
+            self.assertTrue((stub_dir / "Firmware/all_flash/iBoot.j713.RELEASE.im4p").is_file())
+            self.assertFalse((stub_dir / "048-huge-os-image.dmg").exists())
+
+            manifest_file = stub_dir / "stub-manifest.json"
+            self.assertTrue(manifest_file.is_file())
+            manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+            by_path = {entry["path"]: entry for entry in manifest["files"]}
+            self.assertEqual(by_path["SystemVersion.plist"]["sha256"], hashlib.sha256(sysver_bytes).hexdigest())
+            self.assertEqual(by_path["Firmware/all_flash/iBoot.j713.RELEASE.im4p"]["sha256"], hashlib.sha256(iboot_bytes).hexdigest())
+
+            # Path traversal MUST be rejected before writing anything outside stub_dir
+            evil_ipsw = tmp_path / "evil.ipsw"
+            with zipfile.ZipFile(evil_ipsw, "w") as zf:
+                zf.writestr("SystemVersion.plist", sysver_bytes)
+                zf.writestr("Firmware/all_flash/../../escaped.txt", b"EVIL")
+
+            evil_out = tmp_path / "evil-stage"
+            refused = subprocess.run(
+                [
+                    str(MAC_INSTALLER),
+                    "--prepare-stub", str(evil_out),
+                    "--local-ipsw", str(evil_ipsw),
+                    "--json",
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertFalse((evil_out / "escaped.txt").exists())
+            self.assertFalse((tmp_path / "escaped.txt").exists())
+
+    def test_prepare_stub_and_fetch_release_dry_run_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            stub_dry_dir = tmp_path / "stub-dry"
+            res = subprocess.run(
+                [str(MAC_INSTALLER), "--prepare-stub", str(stub_dry_dir), "--dry-run", "--json"],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            stub_plan = json.loads(res.stdout)
+            self.assertEqual(stub_plan["mode"], "prepare-stub")
+            self.assertTrue(stub_plan["dry_run"])
+            self.assertTrue(stub_plan["read_only"])
+            self.assertEqual(stub_plan["extraction_method"], "http-range-central-directory")
+            self.assertIn("Firmware/all_flash/*", stub_plan["stub_patterns"])
+            self.assertFalse(stub_dry_dir.exists())
+
+            rel_dry_dir = tmp_path / "rel-dry"
+            res = subprocess.run(
+                [
+                    str(MAC_INSTALLER),
+                    "--fetch-release", str(rel_dry_dir),
+                    "--board", "j713",
+                    "--dry-run", "--json",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            rel_plan = json.loads(res.stdout)
+            self.assertEqual(rel_plan["mode"], "fetch-release")
+            self.assertTrue(rel_plan["dry_run"])
+            self.assertTrue(rel_plan["read_only"])
+            self.assertEqual(rel_plan["board"], "j713")
+            self.assertEqual(rel_plan["release_tag"], "latest")
+            self.assertIn("api.github.com/repos/Finn-Technologies/FinnOS/releases/latest", rel_plan["api_url"])
+            names = [a["name"] for a in rel_plan["artifacts"]]
+            self.assertEqual(
+                names,
+                [
+                    "SHA256SUMS",
+                    "finnos-apple-silicon-j713-rootfs.img.zst",
+                    "m1n1-bundle-j713.tar.zst",
+                ],
+            )
+            self.assertFalse(rel_dry_dir.exists())
+
+    def test_apple_silicon_rootfs_builder_dry_run_json(self):
+        self.assertTrue(ROOTFS_BUILDER.is_file(), f"missing {ROOTFS_BUILDER}")
+        self.assertTrue(os.access(ROOTFS_BUILDER, os.X_OK), f"{ROOTFS_BUILDER} is not executable")
+        res = subprocess.run(
+            [str(ROOTFS_BUILDER), "--board", "j713", "--dry-run", "--json"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        plan = json.loads(res.stdout)
+        self.assertTrue(plan["dry_run"])
+        self.assertEqual(plan["board"], "j713")
+        self.assertEqual(plan["arch"], "aarch64")
+        self.assertEqual(plan["page_size_kb"], 16)
+        self.assertEqual(plan["dtb"], "t8132-j713.dtb")
+        self.assertTrue(plan["artifacts"]["rootfs"].endswith("finnos-apple-silicon-j713-rootfs.img.zst"))
+        self.assertTrue(plan["artifacts"]["m1n1_bundle"].endswith("m1n1-bundle-j713.tar.zst"))
+        self.assertTrue(plan["artifacts"]["checksums"].endswith("SHA256SUMS"))
 
 
 if __name__ == "__main__":

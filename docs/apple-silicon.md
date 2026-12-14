@@ -2,7 +2,7 @@
 
 FinnOS includes an Apple Silicon (`aarch64`, 16 KiB kernel page size) bring-up stack covering hardware classification, display notch safe-area insets in `finn-shell`, an Apple Silicon base image profile, `m1n1` + U-Boot boot-chain staging, firmware extraction wrappers, a 16 KiB ELF/source audit tool, and a safe macOS-side dual-boot inspector and installer.
 
-> **Verification status:** Hardware classification (`src/system/apple_silicon_profile.hpp`), notch safe-area insets (`src/shell/display_insets.hpp`), `tools/finn-apple-silicon-setup`, `tools/finn-mac-install` (read-only `--inspect` on MacBook Air 13" M4 `J713` plus mock-host dual-boot plans), `base/apple-silicon/` boot/firmware helpers, `tools/finn-16k-audit`, and systemd unit parity are unit-tested on host. Live bare-metal boot and peripheral bring-up on physical Apple Silicon hardware is **not yet verified**.
+> **Verification status:** Hardware classification (`src/system/apple_silicon_profile.hpp`), notch safe-area insets (`src/shell/display_insets.hpp`), `tools/finn-apple-silicon-setup`, `tools/finn-mac-install` (read-only `--inspect`, `--plan`, `--collect-firmware` on MacBook Air 13" M4 `J713`, plus `--prepare-stub` / `--fetch-release` dry-run & local-IPSW tests), `vm/build-apple-silicon-rootfs.sh`, `base/apple-silicon/` boot/firmware helpers, `tools/finn-16k-audit`, and systemd unit parity are unit-tested on host. Full Qt6/Wayland `aarch64` builds (`finn-shell` notch UI, `finn-comp`, `finn-bootaa64.efi`, and 30/30 compiled ELF binaries passing 16 KiB `PT_LOAD` alignment) are **verified in the `aarch64` Lima VM**. Live bare-metal boot and peripheral bring-up on physical Apple Silicon hardware is **not yet verified**.
 
 ---
 
@@ -57,11 +57,26 @@ tools/finn-mac-install --plan
 # 3. Collect local Apple Wi-Fi/BT/multitouch firmware + Retina ICC profile (read-only)
 tools/finn-mac-install --collect-firmware /tmp/finn-vendorfw
 
-# 4. Simulate a full dual-boot install without writing anything
+# 4. Preview automatic Apple IPSW stub & FinnOS ARM64 release fetching (read-only)
+tools/finn-mac-install --prepare-stub /tmp/finn-stub --dry-run
+tools/finn-mac-install --fetch-release /tmp/finn-release --board j713 --dry-run
+
+# 5. Simulate a full dual-boot install without writing anything
 tools/finn-mac-install --install --size-gb 48 --i-understand-dual-boot-risks --dry-run
 
-# 5. View clean uninstall & APFS space-reclamation steps
+# 6. View clean uninstall & APFS space-reclamation steps
 tools/finn-mac-install --uninstall-plan
+```
+
+### Building Apple Silicon RootFS & Boot Bundles
+On a Linux `aarch64` machine (or via `.github/workflows/apple-silicon-release.yml` on `ubuntu-24.04-arm`):
+
+```sh
+# Preview the 7-stage rootfs + m1n1 bundle build plan (host-safe)
+vm/build-apple-silicon-rootfs.sh --board j713 --dry-run
+
+# Build finnos-apple-silicon-j713-rootfs.img.zst + m1n1-bundle-j713.tar.zst + SHA256SUMS
+sudo vm/build-apple-silicon-rootfs.sh --board j713 --out-dir out/apple-silicon
 ```
 
 ### Hard Safety Invariants

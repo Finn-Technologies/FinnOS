@@ -1,0 +1,127 @@
+name: Apple Silicon release
+
+on:
+  workflow_dispatch:
+    inputs:
+      board:
+        description: 'Target Apple Silicon board'
+        type: choice
+        default: 'j713'
+        options:
+          - j713
+          - j715
+          - j700
+          - j413
+          - j415
+          - j313
+          - generic
+      kernel_track:
+        description: 'Kernel track (auto selects from board)'
+        type: choice
+        default: 'auto'
+        options:
+          - auto
+          - aurora-edge
+          - aurora-stable
+          - asahi-stable
+      publish_release:
+        description: 'Attach built artifacts to a GitHub Release'
+        type: boolean
+        default: false
+  push:
+    tags:
+      - 'apple-silicon-*'
+
+permissions:
+  contents: write
+
+jobs:
+  apple-silicon:
+    name: build Apple Silicon rootfs & m1n1 bundle (${{ inputs.board || 'j713' }})
+    runs-on: ubuntu-24.04-arm
+    env:
+      TARGET_BOARD: ${{ inputs.board || 'j713' }}
+      TARGET_TRACK: ${{ inputs.kernel_track || 'auto' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: host lint, base checks, and Apple Silicon unit tests
+        run: |
+          bash -n vm/build-apple-silicon-rootfs.sh
+          test -x vm/build-apple-silicon-rootfs.sh
+          vm/build-apple-silicon-rootfs.sh --board "$TARGET_BOARD" --dry-run --json
+          make lint
+          base/mkfinniso --check
+          base/mkfinniso --check --arch=aarch64
+          python3 -m unittest tests/test_apple_silicon.py -v
+
+      - name: bootstrap ARM64 build container
+        run: |
+          curl -fsSL http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz \
+            | docker import - finnos-arm64-builder:latest
+
+      - name: build FinnOS ARM64, audit 16 KiB pages, and package rootfs + m1n1 bundle
+        run: |
+          mkdir -p out/apple-silicon
+          TRACK_ARGS=""
+          if [ "$TARGET_TRACK" != "auto" ] && [ -n "$TARGET_TRACK" ]; then
+            TRACK_ARGS="--kernel-track $TARGET_TRACK"
+          fi
+          docker run --privileged --rm \
+            -e TARGET_BOARD="$TARGET_BOARD" \
+            -e TRACK_ARGS="$TRACK_ARGS" \
+            -v "$PWD:/build" -w /build finnos-arm64-builder:latest \
+            bash -euxo pipefail -c '
+              pacman-key --init
+              pacman-key --populate archlinuxarm
+              pacman -Syu --noconfirm --needed \
+                arch-install-scripts e2fsprogs zstd tar python \
+                base-devel cmake ninja pkgconf git curl \
+                qt6-base qt6-svg qt6-wayland qt6-declarative qt6-shadertools \
+                qt6-tools qt6-webengine layer-shell-qt libinput wayland \
+                wayland-protocols
+
+              # 1. Build FinnOS ARM64 binaries and UEFI bootloader, then verify 16 KiB alignment.
+              make
+              make boot
+              test -s src/boot/finn-bootaa64.efi
+              ./tools/finn-16k-audit --strict --no-source-scan build src/comp src/session
+
+              # 2. Build the Apple Silicon rootfs image and matching m1n1 boot bundle.
+              # shellcheck disable=SC2086
+              ./vm/build-apple-silicon-rootfs.sh \
+                --board "$TARGET_BOARD" \
+                $TRACK_ARGS \
+                --out-dir /build/out/apple-silicon
+            '
+          ls -lh out/apple-silicon/
+
+      - name: verify output artifacts and checksums
+        run: |
+          cd out/apple-silicon
+          test -s "finnos-apple-silicon-${TARGET_BOARD}-rootfs.img.zst"
+          test -s "m1n1-bundle-${TARGET_BOARD}.tar.zst"
+          test -s SHA256SUMS
+          sha256sum -c SHA256SUMS
+
+      - name: upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: finnos-apple-silicon-${{ inputs.board || 'j713' }}
+          path: |
+            out/apple-silicon/finnos-apple-silicon-*.img.zst
+            out/apple-silicon/m1n1-bundle-*.tar.zst
+            out/apple-silicon/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: publish Apple Silicon release assets
+        if: startsWith(github.ref, 'refs/tags/apple-silicon-') || inputs.publish_release == true
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/apple-silicon-') && github.ref_name || format('apple-silicon-{0}-{1}', inputs.board || 'j713', github.run_number) }}
+          files: |
+            out/apple-silicon/finnos-apple-silicon-*.img.zst
+            out/apple-silicon/m1n1-bundle-*.tar.zst
+            out/apple-silicon/SHA256SUMS
+          fail_on_unmatched_files: true
