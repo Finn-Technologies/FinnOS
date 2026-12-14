@@ -1642,12 +1642,14 @@ struct AppMatchKey {
 
 // Windows are resolved in two passes. A window's app ID is authoritative, so
 // it wins over any title match. Titles can change mid-session (a browser shows
-// "Settings" on its settings page), so they only decide a window that no app
-// ID claims. Returns the index into `apps`, or -1.
+// "Settings" on its settings page), so they only decide a window with no app
+// ID. Returns the index into `apps`, or -1.
 int resolve_window_app(const TrackedWindowItem& w, const std::vector<AppMatchKey>& apps) {
     for (int i = 0; i < static_cast<int>(apps.size()); ++i) {
         if (window_matches_app_entry(w, apps[i].id, apps[i].name, apps[i].command, false)) return i;
     }
+    // A window with an app ID is its own app even when no entry claims it.
+    if (!w.app_id.trimmed().isEmpty()) return -1;
     for (int i = 0; i < static_cast<int>(apps.size()); ++i) {
         if (window_matches_app_entry(w, apps[i].id, apps[i].name, apps[i].command, true)) return i;
     }
@@ -2253,7 +2255,8 @@ QVariantList ShellCorona::dockItems() const {
             // worked before stops grouping.
             const bool mine = owner[i] >= 0
                                   ? keys[owner[i]].id == app_id
-                                  : window_matches_app_entry(w, app_id, app_name, app_cmd);
+                                  : window_matches_app_entry(w, app_id, app_name, app_cmd,
+                                                             w.app_id.trimmed().isEmpty());
             if (mine && !taken[i]) {
                 taken[i] = true;
                 group.push_back(&w);
