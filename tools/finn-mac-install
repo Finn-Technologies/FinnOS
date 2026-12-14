@@ -2033,11 +2033,249 @@ def _diskutil_info_plist(dev: str) -> Dict[str, Any]:
 def _find_new_partition(before: List[str], after: List[str], label: str) -> str:
     before_set = set(before)
     added = [p for p in after if p not in before_set]
+    if len(added) > 1:
+        # macOS diskutil addPartition may create an automatic 134 MB Apple_Boot
+        # trailing spacer partition alongside a Linux partition; filter it out.
+        filtered = []
+        for p in added:
+            try:
+                content = _diskutil_info_plist(f"/dev/{p}").get("Content", "")
+            except Exception:
+                content = ""
+            if content != "Apple_Boot":
+                filtered.append(p)
+        if len(filtered) == 1:
+            return filtered[0]
     if len(added) != 1:
         raise RuntimeError(
             f"Expected exactly 1 new partition for {label}, found {added} (before={before}, after={after})."
         )
     return added[0]
+
+
+def _fsctl_set_bootable(mount_point: Path) -> None:
+    """Mark an APFS System volume bootable via APFSIOC_SET_BOOTABLE (matches asahi-installer)."""
+    import ctypes
+    libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+    # APFSIOC_SET_BOOTABLE = _IOW('J', 50, uint8_t) = 0x80014a32
+    APFSIOC_SET_BOOTABLE = 0x80014A32
+    flag = ctypes.c_uint8(1)
+    rc = libc.fsctl(
+        str(mount_point).encode("utf-8"),
+        ctypes.c_ulong(APFSIOC_SET_BOOTABLE),
+        ctypes.byref(flag),
+        ctypes.c_uint(0),
+    )
+    if rc != 0:
+        print(f"  Warning: APFSIOC_SET_BOOTABLE returned {rc} on {mount_point} (non-fatal)")
+
+
+def _find_apfs_container_for_slice(slice_id: str) -> str:
+    rc, out, _ = _run_ro(["diskutil", "apfs", "list", "-plist"])
+    if rc == 0 and out:
+        apfs = plistlib.loads(out)
+        for c in apfs.get("Containers", []):
+            stores = [s.get("DeviceIdentifier") for s in c.get("PhysicalStores", [])]
+            if slice_id in stores or c.get("ContainerReference") == slice_id:
+                return c.get("ContainerReference", "")
+    raise RuntimeError(f"Could not find APFS container for {slice_id}.")
+
+
+def _get_apfs_container(container_id: str) -> Dict[str, Any]:
+    rc, out, err = _run_ro(["diskutil", "apfs", "list", "-plist", container_id])
+    if rc != 0 or not out:
+        raise RuntimeError(f"diskutil apfs list -plist {container_id} failed: {err.decode('utf-8', errors='replace').strip()}")
+    apfs = plistlib.loads(out)
+    containers = apfs.get("Containers", [])
+    if not containers:
+        raise RuntimeError(f"APFS container {container_id} not found.")
+    return containers[0]
+
+
+def _ensure_mounted(dev_id: str) -> Path:
+    info = _diskutil_info_plist(f"/dev/{dev_id}")
+    mp = info.get("MountPoint")
+    if mp and Path(mp).is_dir():
+        return Path(mp)
+    subprocess.run(["diskutil", "mount", f"/dev/{dev_id}"], check=True)
+    info = _diskutil_info_plist(f"/dev/{dev_id}")
+    mp = info.get("MountPoint")
+    if not mp or not Path(mp).is_dir():
+        raise RuntimeError(f"Failed to mount /dev/{dev_id}.")
+    return Path(mp)
+
+
+def _find_host_preboot_vgid_dir() -> Optional[Path]:
+    preboot_root = Path("/System/Volumes/Preboot")
+    if not preboot_root.is_dir():
+        return None
+    for child in sorted(preboot_root.iterdir()):
+        if child.is_dir() and (child / "var" / "db" / "AdminUserRecoveryInfo.plist").is_file():
+            return child
+    return None
+
+
+def configure_apple_silicon_stub_container(
+    stub_container: str,
+    ipsw_stub_dir: Optional[Path],
+    host: HostInfo,
+    label: str = "FinnOS Stub",
+) -> Path:
+    """Configure an APFS container as a proper 4-role Apple Silicon stub Volume Group.
+
+    Creates Data (-role D), System (-role S -groupWith Data), Preboot (-role B),
+    and Recovery (-role R) volumes so kmutil configure-boot and iBoot accept it.
+    Refuses to touch the live macOS container or protected system containers.
+    """
+    if host.container_id and stub_container == host.container_id:
+        raise RuntimeError(f"REFUSED: {stub_container} is your primary macOS container!")
+    for pc in host.protected_containers:
+        if pc.get("container_id") == stub_container:
+            raise RuntimeError(f"REFUSED: {stub_container} is a protected system container ({pc.get('content')})!")
+
+    c = _get_apfs_container(stub_container)
+    if c.get("CapacityCeiling", 0) > 10 * 1024 * 1024 * 1024:
+        raise RuntimeError(
+            f"REFUSED: {stub_container} is larger than 10 GiB ({bytes_to_gib(c.get('CapacityCeiling', 0)):.1f} GiB) — "
+            "refusing to modify a non-stub APFS container."
+        )
+
+    def by_role(container_obj: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+        out_map: Dict[str, Dict[str, Any]] = {}
+        for v in container_obj.get("Volumes", []):
+            roles = v.get("Roles") or []
+            if len(roles) == 1:
+                out_map[roles[0]] = v
+            elif not roles and "None" not in out_map:
+                out_map["None"] = v
+        return out_map
+
+    roles = by_role(c)
+
+    # 1. Data volume (-role D)
+    if "Data" not in roles:
+        if "None" in roles:
+            dev = roles["None"]["DeviceIdentifier"]
+            subprocess.run(["diskutil", "apfs", "changeVolumeRole", dev, "D"], check=True)
+            subprocess.run(["diskutil", "rename", dev, f"{label} - Data"], check=True)
+        else:
+            subprocess.run(["diskutil", "apfs", "addVolume", stub_container, "APFS", f"{label} - Data", "-role", "D"], check=True)
+        c = _get_apfs_container(stub_container)
+        roles = by_role(c)
+
+    data_dev = roles["Data"]["DeviceIdentifier"]
+
+    # 2. System volume (-role S -groupWith Data)
+    if "System" not in roles:
+        subprocess.run(
+            ["diskutil", "apfs", "addVolume", stub_container, "APFS", label, "-role", "S", "-groupWith", data_dev],
+            check=True,
+        )
+
+    # 3. Preboot (-role B) & Recovery (-role R)
+    if "Preboot" not in roles:
+        subprocess.run(["diskutil", "apfs", "addVolume", stub_container, "APFS", "Preboot", "-role", "B"], check=True)
+    if "Recovery" not in roles:
+        subprocess.run(["diskutil", "apfs", "addVolume", stub_container, "APFS", "Recovery", "-role", "R"], check=True)
+
+    c = _get_apfs_container(stub_container)
+    roles = by_role(c)
+
+    sys_dev = roles["System"]["DeviceIdentifier"]
+    preboot_dev = roles["Preboot"]["DeviceIdentifier"]
+    recovery_dev = roles["Recovery"]["DeviceIdentifier"]
+    vgid = roles["Data"].get("APFSVolumeUUID") or roles["System"].get("APFSVolumeUUID") or ""
+    if not vgid:
+        vgid = _diskutil_info_plist(f"/dev/{data_dev}").get("VolumeUUID", "")
+    if not vgid:
+        raise RuntimeError(f"Could not determine APFS Volume Group UUID (VGID) for {stub_container}.")
+
+    sys_mnt = _ensure_mounted(sys_dev)
+    data_mnt = _ensure_mounted(data_dev)
+    preboot_mnt = _ensure_mounted(preboot_dev)
+    recovery_mnt = _ensure_mounted(recovery_dev)
+
+    print(f"  APFS Volume Group ready on {stub_container} (VGID={vgid}):")
+    print(f"    System   : {sys_dev} -> {sys_mnt}")
+    print(f"    Data     : {data_dev} -> {data_mnt}")
+    print(f"    Preboot  : {preboot_dev} -> {preboot_mnt}")
+    print(f"    Recovery : {recovery_dev} -> {recovery_mnt}")
+
+    # Clean up any stray loose IPSW files previously copied to Data root
+    for stray in ("BuildManifest.plist", "Restore.plist", "SystemVersion.plist", "Firmware", "stub-manifest.json"):
+        p = data_mnt / stray
+        if p.is_dir() and not p.is_symlink():
+            shutil.rmtree(p)
+        elif p.exists() or p.is_symlink():
+            p.unlink()
+
+    # Populate Data volume
+    (data_mnt / "private" / "var" / "db" / "dslocal").mkdir(parents=True, exist_ok=True)
+
+    # Populate System volume
+    cs_dir = sys_mnt / "System" / "Library" / "CoreServices"
+    cs_dir.mkdir(parents=True, exist_ok=True)
+    (sys_mnt / "usr" / "standalone").mkdir(parents=True, exist_ok=True)
+
+    sysver_src = (
+        (ipsw_stub_dir / "SystemVersion.plist")
+        if (ipsw_stub_dir and (ipsw_stub_dir / "SystemVersion.plist").is_file())
+        else Path("/System/Library/CoreServices/SystemVersion.plist")
+    )
+    sysver_data = plistlib.loads(sysver_src.read_bytes())
+    uv = str(sysver_data.get("ProductUserVisibleVersion", sysver_data.get("ProductVersion", "")))
+    if "(stub)" not in uv:
+        sysver_data["ProductUserVisibleVersion"] = f"{uv} (stub)"
+    (cs_dir / "SystemVersion.plist").write_bytes(plistlib.dumps(sysver_data))
+
+    for src_path, dst_path in (
+        (Path("/System/Library/CoreServices/PlatformSupport.plist"), cs_dir / "PlatformSupport.plist"),
+        (Path("/usr/standalone/bootcaches.plist"), sys_mnt / "usr" / "standalone" / "bootcaches.plist"),
+    ):
+        if src_path.is_file():
+            shutil.copy2(src_path, dst_path)
+
+    _fsctl_set_bootable(sys_mnt)
+
+    # Populate Preboot/<VGID>/ (AdminUserRecoveryInfo.plist + signed restore bundle)
+    pb_vgid = preboot_mnt / vgid
+    (pb_vgid / "var" / "db").mkdir(parents=True, exist_ok=True)
+    restore_dir = pb_vgid / "restore"
+    restore_dir.mkdir(parents=True, exist_ok=True)
+
+    host_pb = _find_host_preboot_vgid_dir()
+    if host_pb is not None:
+        admin_src = host_pb / "var" / "db" / "AdminUserRecoveryInfo.plist"
+        admin_dst = pb_vgid / "var" / "db" / "AdminUserRecoveryInfo.plist"
+        if admin_src.is_file():
+            if admin_dst.exists():
+                subprocess.run(["chflags", "noschg", str(admin_dst)], check=False)
+            shutil.copy2(admin_src, admin_dst)
+            print(f"  Copied AdminUserRecoveryInfo.plist -> {admin_dst}")
+        host_restore = host_pb / "restore"
+        if host_restore.is_dir():
+            shutil.copytree(host_restore, restore_dir, dirs_exist_ok=True, symlinks=True)
+            print(f"  Copied signed macOS restore bundle -> {restore_dir}")
+
+    if ipsw_stub_dir is not None and ipsw_stub_dir.is_dir():
+        for name in ("BuildManifest.plist", "Restore.plist", "SystemVersion.plist"):
+            s = ipsw_stub_dir / name
+            if s.is_file() and not (restore_dir / name).exists():
+                shutil.copy2(s, restore_dir / name)
+
+    # Symlink System/restore -> Preboot/<VGID>/restore
+    sys_restore_link = sys_mnt / "restore"
+    if sys_restore_link.is_symlink() or sys_restore_link.exists():
+        sys_restore_link.unlink()
+    sys_restore_link.symlink_to(restore_dir)
+
+    # Ensure Recovery/<VGID>/usr/standalone/firmware exists
+    (recovery_mnt / vgid / "usr" / "standalone" / "firmware").mkdir(parents=True, exist_ok=True)
+
+    # Unmount Preboot & Recovery cleanly; leave System mounted for inspection / 1TR
+    subprocess.run(["diskutil", "unmount", f"/dev/{preboot_dev}"], check=False)
+    subprocess.run(["diskutil", "unmount", f"/dev/{recovery_dev}"], check=False)
+    return sys_mnt
 
 
 def _resolve_apfs_volume_mount(volume_name: str) -> Path:
@@ -2202,9 +2440,9 @@ def run_real_install(plan: InstallPlan, args: argparse.Namespace, host: Optional
             check=True,
         )
         stub_slice = _find_new_partition(parts_before_stub, _list_disk_partitions(plan.disk_id), "FinnOS Stub")
-        stub_mount = _resolve_apfs_volume_mount("FinnOS Stub")
-        shutil.copytree(ipsw_stub_dir, stub_mount, dirs_exist_ok=True, symlinks=True)
-        print(f"  Staged signed stub from {ipsw_stub_dir} -> {stub_mount} (partition {stub_slice})")
+        stub_container = _find_apfs_container_for_slice(stub_slice)
+        stub_mount = configure_apple_silicon_stub_container(stub_container, ipsw_stub_dir, live_host)
+        print(f"  Configured 4-role Apple Silicon stub volume group on {stub_container} -> {stub_mount} (partition {stub_slice})")
 
         # Step 3: Create FAT32 ESP (FINNOS_ESP) right after stub_slice, stage m1n1 + U-Boot + EFI, collect vendor firmware
         print(f"\n[Step 3/5] Creating {plan.esp_mib} MiB FAT32 ESP ('FINNOS_ESP') after {stub_slice} and staging boot chain + vendorfw...")
@@ -2359,6 +2597,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=None,
         help="Fetch and SHA-256 verify FinnOS Apple Silicon release artifacts (rootfs, m1n1 bundle, SHA256SUMS) into OUT_DIR (supports --release-tag, --board, --dry-run).",
     )
+    mode.add_argument(
+        "--repair-stub",
+        metavar="APFS_CONTAINER",
+        type=str,
+        default=None,
+        help="Upgrade an existing small FinnOS Stub APFS container (e.g. disk2) into a proper 4-role Apple Silicon APFS Volume Group (System+Data+Preboot+Recovery) for 1TR kmutil.",
+    )
 
     p.add_argument("--size-gb", type=float, default=None, help="Total GiB to allocate for FinnOS (minimum 24 GiB, default 48 GiB).")
     p.add_argument("--esp-size-mb", type=int, default=DEFAULT_ESP_MIB, help=f"EFI System Partition size in MiB (default: {DEFAULT_ESP_MIB}).")
@@ -2488,6 +2733,19 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(json.dumps(payload, indent=2))
         else:
             print_uninstall_human(payload)
+        return 0
+
+    if args.repair_stub:
+        if os.geteuid() != 0:
+            print("ERROR: --repair-stub requires root privileges (re-run with sudo).", file=sys.stderr)
+            return 1
+        ipsw_dir = Path(args.ipsw_stub) if args.ipsw_stub else None
+        sys_mnt = configure_apple_silicon_stub_container(args.repair_stub, ipsw_dir, host)
+        print("\n" + "=" * 60)
+        print(f"FinnOS Stub APFS Volume Group repaired on {args.repair_stub} ({sys_mnt})!")
+        print("Next step in macOS Recovery OS (1TR):")
+        print("  diskutil mount /dev/disk0s4")
+        print(f'  kmutil configure-boot -c /Volumes/FINNOS_ESP/m1n1/boot.bin --raw --entry-point 2048 --lowest-virtual-address 0 -v "{sys_mnt}"')
         return 0
 
     if args.plan:
