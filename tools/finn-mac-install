@@ -2314,7 +2314,10 @@ def configure_apple_silicon_stub_container(
                         subprocess.run(["diskutil", "unmount", f"/dev/{host_rec_dev}"], check=False)
 
     # Write a self-contained Recovery OS (1TR) step2.sh helper on FinnOS Stub
-    # matching asahi-installer's exact sequence: verify Paired -> bputil -nc -v <VGID> -> kmutil configure-boot
+    # matching asahi-installer / aura's exact sequence:
+    # - M4 / A18 Pro execute-window chips (t8132, t604x, t8140) authorize aura's
+    #   Mach-O Stage 1 (`aura-boot.macho`, no --raw) which loads m1n1/boot-ctxr.bin.
+    # - M1-M3 chips authorize raw m1n1/boot.bin (--raw --entry-point 2048).
     step2_script = sys_mnt / "step2.sh"
     step2_script.write_text(
         "#!/bin/sh\n"
@@ -2331,24 +2334,34 @@ def configure_apple_silicon_stub_container(
         '    echo "Make sure you blessed FinnOS Stub in macOS, then shut down and HOLD Power until Loading startup options -> Options." >&2\n'
         '    exit 1\n'
         'fi\n'
-        'echo "Step 1/2: Setting Reduced Security on FinnOS Stub ONLY ($VGID)..."\n'
-        'while ! bputil -nc -v "$VGID"; do\n'
-        '    echo "bputil failed (wrong password?). Press Enter to retry or Ctrl+C to abort."\n'
-        '    read _r\n'
-        'done\n'
+        'echo "Step 1/2: Ensuring Reduced Security on FinnOS Stub ONLY ($VGID)..."\n'
+        'if ! grep -q "Custom Boot Object" /tmp/finn_bp.txt 2>/dev/null; then\n'
+        '    while ! bputil -nc -v "$VGID"; do\n'
+        '        echo "bputil failed (wrong password?). Press Enter to retry or Ctrl+C to abort."\n'
+        '        read _r\n'
+        '    done\n'
+        'fi\n'
         'echo ""\n'
-        'echo "Step 2/2: Mounting FINNOS_ESP and authorizing m1n1/boot.bin..."\n'
-        'if [ ! -f /Volumes/FINNOS_ESP/m1n1/boot.bin ]; then\n'
+        'echo "Step 2/2: Mounting FINNOS_ESP and authorizing Apple Silicon Stage 1..."\n'
+        'if [ ! -d /Volumes/FINNOS_ESP/m1n1 ]; then\n'
         '    diskutil mount FINNOS_ESP 2>/dev/null || diskutil mount /dev/disk0s4\n'
         'fi\n'
-        'if [ ! -f /Volumes/FINNOS_ESP/m1n1/boot.bin ]; then\n'
-        '    echo "ERROR: /Volumes/FINNOS_ESP/m1n1/boot.bin not found!" >&2\n'
+        'if [ -f /Volumes/FINNOS_ESP/m1n1/aura-boot.macho ]; then\n'
+        '    echo "Using Aura Mach-O Stage 1 (M4 / execute-window CTXR boot)..."\n'
+        '    while ! kmutil configure-boot -c /Volumes/FINNOS_ESP/m1n1/aura-boot.macho -v "$SYS_VOL"; do\n'
+        '        echo "kmutil failed (wrong password?). Press Enter to retry or Ctrl+C to abort."\n'
+        '        read _r\n'
+        '    done\n'
+        'elif [ -f /Volumes/FINNOS_ESP/m1n1/boot.bin ]; then\n'
+        '    echo "Using raw m1n1 Stage 1 (M1-M3 boot)..."\n'
+        '    while ! kmutil configure-boot -c /Volumes/FINNOS_ESP/m1n1/boot.bin --raw --entry-point 2048 --lowest-virtual-address 0 -v "$SYS_VOL"; do\n'
+        '        echo "kmutil failed (wrong password?). Press Enter to retry or Ctrl+C to abort."\n'
+        '        read _r\n'
+        '    done\n'
+        'else\n'
+        '    echo "ERROR: Neither aura-boot.macho nor boot.bin found under /Volumes/FINNOS_ESP/m1n1!" >&2\n'
         '    exit 1\n'
         'fi\n'
-        'while ! kmutil configure-boot -c /Volumes/FINNOS_ESP/m1n1/boot.bin --raw --entry-point 2048 --lowest-virtual-address 0 -v "$SYS_VOL"; do\n'
-        '    echo "kmutil failed (wrong password?). Press Enter to retry or Ctrl+C to abort."\n'
-        '    read _r\n'
-        'done\n'
         'echo ""\n'
         'echo "SUCCESS! FinnOS Stub is now authorized. Run: reboot"\n',
         encoding="utf-8",

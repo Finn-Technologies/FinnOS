@@ -679,6 +679,13 @@ install -m644 "$M1N1_BIN" "$BUNDLE_STAGE/m1n1.bin"
 if [ -f "$MNT/usr/share/aura/stage1/aura-boot.macho" ]; then
     install -m644 "$MNT/usr/share/aura/stage1/aura-boot.macho" "$BUNDLE_STAGE/aura-boot.macho"
 fi
+for boot_art in "$MNT"/boot/vmlinuz-* "$MNT"/boot/initramfs-*.img; do
+    [ -f "$boot_art" ] || continue
+    case "$(basename "$boot_art")" in
+        *-fallback.img) continue ;;
+    esac
+    install -m644 "$boot_art" "$BUNDLE_STAGE/$(basename "$boot_art")"
+done
 case "$UBOOT_BIN" in
     *.gz) install -m644 "$UBOOT_BIN" "$BUNDLE_STAGE/u-boot-nodtb.bin.gz" ;;
     *)    gzip -9 -c "$UBOOT_BIN" > "$BUNDLE_STAGE/u-boot-nodtb.bin.gz" ;;
