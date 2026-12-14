@@ -28,7 +28,7 @@ plymouth
 # prefer the mainline-tracking Asahi kernel, linux-aurora can be swapped
 # for linux-asahi.
 linux-aurora
-m1n1-aurora
+aura
 uboot-aurora
 aurora-scripts
 aurora-fwextract

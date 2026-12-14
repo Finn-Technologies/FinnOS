@@ -281,7 +281,7 @@ class AppleSiliconSupportTest(unittest.TestCase):
         self.assertEqual(UNIT_SRC.read_bytes(), UNIT_ISO.read_bytes())
         self.assertTrue(PKG_LIST.is_file())
         pkg_text = PKG_LIST.read_text(encoding="utf-8")
-        for pkg in ("m1n1-aurora", "uboot-aurora", "speakersafetyd", "aurora-fwextract", "linux-aurora", "mesa-aurora", "vulkan-aurora"):
+        for pkg in ("aura", "uboot-aurora", "speakersafetyd", "aurora-fwextract", "linux-aurora", "mesa-aurora", "vulkan-aurora"):
             self.assertIn(pkg, pkg_text)
         self.assertIn("tools/finn-apple-silicon-setup", (ROOT / "Makefile").read_text(encoding="utf-8"))
         self.assertIn("finn-apple-silicon-setup", (ROOT / "tools/CMakeLists.txt").read_text(encoding="utf-8"))

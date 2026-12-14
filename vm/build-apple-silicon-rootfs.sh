@@ -530,7 +530,7 @@ if [ "$KERNEL_REPO" = "asahi" ]; then
         sed -e 's/#.*//' -e 's/[[:space:]]//g' "$PKG_LIST" \
         | grep -v '^$' \
         | sed -e "s/^linux-aurora\$/$KERNEL_PKG/" \
-              -e 's/^m1n1-aurora$/m1n1/' \
+              -e 's/^aura$/m1n1/' \
               -e 's/^uboot-aurora$/uboot-asahi/' \
               -e 's/^aurora-scripts$/asahi-scripts/' \
               -e 's/^aurora-fwextract$/asahi-fwextract/' \
