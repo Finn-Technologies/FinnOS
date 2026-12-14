@@ -27,7 +27,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 BOARD="j713"
 KERNEL_TRACK=""
-SIZE_MB="6144"
+SIZE_MB="10240"
 OUT_DIR="./out/apple-silicon"
 DRY_RUN=0
 CHECK_ONLY=0
@@ -48,7 +48,7 @@ Options:
                          Supported: j713, j715, j700, j413, j415, j313, generic
   --kernel-track TRACK   Kernel track (default: auto from board)
                          Supported: aurora-edge, aurora-stable, asahi-stable
-  --size-mb MB           Raw ext4 image size in MiB (default: 6144)
+  --size-mb MB           Raw ext4 image size in MiB (default: 10240)
                          Auto-expanded to full partition on first boot by finn-growfs.service
   --out-dir DIR          Output directory (default: ./out/apple-silicon)
   --dry-run              Validate arguments and print ordered build stages/artifacts (no root needed)
@@ -548,7 +548,8 @@ else
 fi
 [ "${#PKGS[@]}" -gt 0 ] || die "package list $PKG_LIST produced zero packages"
 
-pacstrap -K -C "$PACMAN_CONF" "$MNT" "${PKGS[@]}"
+pacstrap -K -c -C "$PACMAN_CONF" "$MNT" "${PKGS[@]}"
+rm -rf "$MNT/var/cache/pacman/pkg/"*
 
 # Install Apple Silicon pacman drop-in and active pacman.conf inside target rootfs.
 install -Dm644 "$PACMAN_DROPIN" "$MNT/etc/pacman.d/finn-apple-silicon.conf"
