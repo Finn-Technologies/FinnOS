@@ -654,17 +654,35 @@ M1N1_BIN="$(find_boot_file m1n1.bin \
     "$MNT/usr/lib/asahi-boot/m1n1.bin" \
     "$MNT/boot/m1n1.bin")" || die "m1n1.bin not found in rootfs ($MNT/usr/lib/{aurora,asahi}-boot)"
 
-UBOOT_BIN="$(find_boot_file u-boot-nodtb.bin.gz \
-    "$MNT/usr/lib/aurora-boot/u-boot-nodtb.bin.gz" \
-    "$MNT/usr/lib/asahi-boot/u-boot-nodtb.bin.gz" \
-    "$MNT/boot/u-boot-nodtb.bin.gz")" || die "u-boot-nodtb.bin.gz not found in rootfs ($MNT/usr/lib/{aurora,asahi}-boot)"
+if [ "$BOARD" = "j700" ]; then
+    UBOOT_BIN="$(find_boot_file u-boot-nodtb \
+        "$MNT/usr/lib/asahi-boot-j700/u-boot-nodtb.bin.gz" \
+        "$MNT/usr/lib/asahi-boot-j700/u-boot-nodtb.bin" \
+        "$MNT/usr/lib/asahi-boot/u-boot-nodtb.bin.gz" \
+        "$MNT/usr/lib/asahi-boot/u-boot-nodtb.bin" \
+        "$MNT/boot/u-boot-nodtb.bin.gz")" || die "u-boot-nodtb.bin[.gz] not found in rootfs"
+else
+    UBOOT_BIN="$(find_boot_file u-boot-nodtb \
+        "$MNT/usr/lib/aurora-boot/u-boot-nodtb.bin.gz" \
+        "$MNT/usr/lib/aurora-boot/u-boot-nodtb.bin" \
+        "$MNT/usr/lib/asahi-boot/u-boot-nodtb.bin.gz" \
+        "$MNT/usr/lib/asahi-boot/u-boot-nodtb.bin" \
+        "$MNT/boot/u-boot-nodtb.bin.gz" \
+        "$MNT/boot/u-boot-nodtb.bin")" || die "u-boot-nodtb.bin[.gz] not found in rootfs"
+fi
 
 EFI_BIN="$(find_boot_file finn-bootaa64.efi \
     "$MNT/usr/share/finn/boot/finn-bootaa64.efi" \
     "$REPO_ROOT/src/boot/finn-bootaa64.efi")" || die "finn-bootaa64.efi not found (did 'make boot' succeed?)"
 
 install -m644 "$M1N1_BIN" "$BUNDLE_STAGE/m1n1.bin"
-install -m644 "$UBOOT_BIN" "$BUNDLE_STAGE/u-boot-nodtb.bin.gz"
+if [ -f "$MNT/usr/share/aura/stage1/aura-boot.macho" ]; then
+    install -m644 "$MNT/usr/share/aura/stage1/aura-boot.macho" "$BUNDLE_STAGE/aura-boot.macho"
+fi
+case "$UBOOT_BIN" in
+    *.gz) install -m644 "$UBOOT_BIN" "$BUNDLE_STAGE/u-boot-nodtb.bin.gz" ;;
+    *)    gzip -9 -c "$UBOOT_BIN" > "$BUNDLE_STAGE/u-boot-nodtb.bin.gz" ;;
+esac
 install -m644 "$EFI_BIN" "$BUNDLE_STAGE/finn-bootaa64.efi"
 
 DTB_FOUND=0
@@ -674,7 +692,7 @@ DTB_SEARCH_DIRS=(
     "$MNT/usr/lib/aurora-boot"
     "$MNT/usr/lib/asahi-boot"
 )
-for mod_dtb in "$MNT"/usr/lib/modules/*/dtb/apple "$MNT"/usr/lib/modules/*/dtb; do
+for mod_dtb in "$MNT"/usr/lib/modules/*/dtbs/apple "$MNT"/usr/lib/modules/*/dtbs "$MNT"/usr/lib/modules/*/dtb/apple "$MNT"/usr/lib/modules/*/dtb; do
     [ -d "$mod_dtb" ] && DTB_SEARCH_DIRS+=("$mod_dtb")
 done
 
