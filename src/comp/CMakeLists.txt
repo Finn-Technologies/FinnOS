@@ -50,6 +50,7 @@ endif()
 
 qt_add_executable(finn-comp
     backdrop_item.cpp
+    client_surface_item.hpp
     rounded_clip_item.hpp
     backdrop_item.hpp
     ../common/pointer_painter.cpp
