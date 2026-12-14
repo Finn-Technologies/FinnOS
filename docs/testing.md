@@ -16,6 +16,13 @@ A compositor, shell, or app change that compiles is not proven to work. Run the 
 | `sudo ota/verify-ab-linux.sh` | Loopback ext4 A/B OTA update, zstd delta, Ed25519 tamper rejection, and boot-tries rollback (runs in GitHub CI) | Yes (Linux root) |
 | `vm/test-boot.sh finnos.iso` | Boots an `x86_64` ISO under QEMU and waits for systemd userspace on `ttyS0` | Yes (QEMU) |
 
+On Linux, `make test-unit` also runs the [DeepSystem tests](deepsystem.md#host-verification)
+when CMake and Python 3 are installed and `pkg-config` can find Qt 6 Test,
+Network and Widgets. Qt Quick Test adds an offscreen transcript check.
+Local inference requires an explicit `FINN_TEST_GGUF` path.
+With `build/tools/finn-mcp` present, `make test` also verifies that the
+text-only workspace snapshot rejects a screenshot request.
+
 ---
 
 ## 2. Live Desktop Verification (`finn-mcp`)

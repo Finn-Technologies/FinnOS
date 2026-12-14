@@ -30,12 +30,27 @@ Changing the endpoint clears chat and the in-memory key. Keys and messages
 are never written to preferences. Profile and model preferences are stored
 locally when saved. There is no account sign-in.
 
-Type `/calc 24*7` for arithmetic or `/open notes` for a launch card.
-These commands work offline without weights and are excluded from model context.
 Provider presets include [OpenCode Zen](https://opencode.ai/docs/zen/),
 [OpenCode Go](https://opencode.ai/docs/go/), [NVIDIA NIM](https://docs.api.nvidia.com/nim/reference/llm-apis)
 and [Command Code](https://commandcode.ai/docs/provider). Choose a model that supports
 chat completions and an account with provider API access.
+
+## Chat history
+
+Type `/calc 24*7` for arithmetic or `/open notes` for a launch card. Both
+work offline without a model. Local commands and workspace previews stay
+visible in the chat, and you can still ask about an earlier reply.
+
+The chat follows a reply as it arrives. Scroll up to keep your place while
+reading an earlier line. Choose **Latest** or scroll back to the bottom to
+follow the reply again.
+
+CoreAI and API providers receive the current message and the most recent
+complete exchanges that fit within 10,000 characters combined. DeepSystem
+skips local commands, their results, workspace previews and unanswered prompts.
+To share a preview, add it to your draft and send the message. **Clear**
+starts a new conversation. Switching models starts a new conversation
+when you send your next message.
 
 ## FinnOS integration
 
@@ -65,6 +80,16 @@ With Qt 6 Widgets, Test, Network and CMake installed, run
 ```sh
 cmake -S tests/deepsystem -B build/deepsystem-tests
 cmake --build build/deepsystem-tests
+ctest --test-dir build/deepsystem-tests --output-on-failure
+```
+
+The loopback provider tests inspect the exact messages sent after local actions,
+failed requests and model changes. When Qt Quick Test and `qmltestrunner` are
+available, CTest also checks streaming, follow-ups, resizing and clearing the
+chat offscreen. To exercise local inference and measure throughput, supply a
+compatible GGUF and put `llama-server` on the PATH.
+
+```sh
 FINN_TEST_GGUF=/path/to/chat.gguf ctest --test-dir build/deepsystem-tests --output-on-failure
 python3 bench/coreai.py /path/to/chat.gguf
 ```

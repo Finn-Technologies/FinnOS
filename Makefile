@@ -67,6 +67,16 @@ test:
 
 test-unit:
 	$(MAKE) -C tests/unit run
+ifeq ($(shell uname -s),Linux)
+	@if command -v cmake >/dev/null && command -v python3 >/dev/null && \
+	    pkg-config --exists Qt6Test Qt6Widgets Qt6Network 2>/dev/null; then \
+		cmake -S tests/deepsystem -B $(BUILD_DIR)/deepsystem-tests && \
+		cmake --build $(BUILD_DIR)/deepsystem-tests && \
+		ctest --test-dir $(BUILD_DIR)/deepsystem-tests --output-on-failure; \
+	else \
+		echo "Skipping DeepSystem tests (requires CMake, Python 3 and Qt 6 development packages)"; \
+	fi
+endif
 
 # Host-only microbenchmark of the shell shadow blur. It needs no Qt, so it can
 # run where the compositor/UI cannot be built. See docs/performance.md.

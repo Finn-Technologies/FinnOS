@@ -48,9 +48,15 @@ class DesktopServerTest(unittest.TestCase):
         self.assertEqual(replies[4]["error"]["code"], -32602)
         self.assertEqual(replies[5]["id"], "last")
 
+    def test_workspace_snapshot_rejects_screenshots(self):
+        replies = self.exchange(INIT, call("system_snapshot", screenshot=True))
+        self.assertEqual(len(replies), 2)
+        result = replies[1]["result"]
+        self.assertTrue(result["isError"])
+        self.assertEqual(result["content"][0]["text"], "Unexpected argument screenshot")
+
     def test_reject_before_display_access(self):
         cases = [
-            call("system_snapshot", screenshot=True),
             call("screenshot", maxWidth=12),
             call("launch_app", id="a\nAPP.LIST"),
             call("desktop_actions", steps=[]),
