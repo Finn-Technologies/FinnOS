@@ -2191,6 +2191,8 @@ def configure_apple_silicon_stub_container(
         raise RuntimeError(f"Could not determine APFS Volume Group UUID (VGID) for {stub_container}.")
 
     sys_mnt = _ensure_mounted(sys_dev)
+    # macOS auto-mounts System-role APFS volumes read-only at boot; remount read-write for staging.
+    subprocess.run(["mount", "-u", "-w", str(sys_mnt)], check=False)
     data_mnt = _ensure_mounted(data_dev)
     preboot_mnt = _ensure_mounted(preboot_dev)
     recovery_mnt = _ensure_mounted(recovery_dev)
