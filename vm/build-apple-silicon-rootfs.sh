@@ -616,16 +616,22 @@ else
     printf 'BOARD=generic\nKERNEL_TRACK=%s\n' "$KERNEL_TRACK" > "$MNT/etc/finn/apple-silicon.conf"
 fi
 
-# Ensure first-boot rootfs auto-expansion and Apple Silicon runtime quirks are enabled.
-mkdir -p "$MNT/etc/systemd/system/multi-user.target.wants"
-if [ -f "$MNT/usr/lib/systemd/system/finn-growfs.service" ]; then
-    ln -sf /usr/lib/systemd/system/finn-growfs.service \
-        "$MNT/etc/systemd/system/multi-user.target.wants/finn-growfs.service"
-fi
-if [ -f "$MNT/usr/lib/systemd/system/finn-apple-silicon-quirks.service" ]; then
-    ln -sf /usr/lib/systemd/system/finn-apple-silicon-quirks.service \
-        "$MNT/etc/systemd/system/multi-user.target.wants/finn-apple-silicon-quirks.service"
-fi
+# Ensure first-boot rootfs auto-expansion, FinnOS UI stack, and Apple Silicon services are enabled
+# (base/setup.sh ran before make install, so enable display/compositor units now that binaries exist).
+mount --bind /dev "$MNT/dev"
+mount -t proc proc "$MNT/proc"
+mount -t sysfs sysfs "$MNT/sys"
+chroot "$MNT" bash -c '
+    for unit in seatd.service finn-login-auth.service finn-comp.service finn-greeter.service \
+                finn-growfs.service finn-apple-silicon-quirks.service NetworkManager.service \
+                bluetooth.service speakersafetyd.service power-profiles-daemon.service; do
+        systemctl enable "$unit" 2>/dev/null || true
+    done
+    systemctl disable getty@tty1.service 2>/dev/null || true
+    systemctl mask getty@tty1.service 2>/dev/null || true
+    systemctl set-default graphical.target 2>/dev/null || true
+'
+umount "$MNT/sys" "$MNT/proc" "$MNT/dev"
 
 # ---------------------------------------------------------------------------
 # Stage 5: Audit 16 KiB ELF PT_LOAD alignment on compiled FinnOS binaries
