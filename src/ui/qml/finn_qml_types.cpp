@@ -616,6 +616,7 @@ SpringParams FinnSpringValue::paramsForPreset(const QString& name) {
     if (p == QLatin1String("snappy")) return springs::kSnappy;
     if (p == QLatin1String("bouncy")) return springs::kBouncy;
     if (p == QLatin1String("gentle")) return springs::kGentle;
+    if (p == QLatin1String("toggle")) return springs::kToggle;
     if (p == QLatin1String("overscroll")) return springs::kOverscroll;
     if (p == QLatin1String("popover")) return springs::kPopover;
     if (p == QLatin1String("window")) return springs::kWindow;
