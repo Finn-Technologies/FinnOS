@@ -1562,6 +1562,7 @@ QString strip_app_id_prefix(const QString& id) {
     QString s = id.trimmed().toLower();
     static const QStringList kPrefixes = {
         QStringLiteral("linux:"),   QStringLiteral("flatpak:"),
+        QStringLiteral("appimage:"),
         QStringLiteral("win:"),     QStringLiteral("win11-"),
         QStringLiteral("macos:"),   QStringLiteral("ohos:"),
         QStringLiteral("android:"), QStringLiteral("finn-"),
