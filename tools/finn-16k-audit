@@ -1,0 +1,317 @@
+#!/usr/bin/env python3
+"""Audit ELF64 binaries and source trees for Apple Silicon 16 KiB page compatibility.
+
+Checks:
+  1. ELF64 PT_LOAD program headers have p_align >= 16384 (0x4000).
+     Binaries linked with 4 KiB (0x1000) segment alignment fail to load on
+     16 KiB page-size Linux kernels (Apple Silicon aarch64).
+  2. Source files for hardcoded 4096 / 0x1000 / PAGE_SIZE assumptions that
+     may break on 16 KiB page systems.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import struct
+import sys
+from pathlib import Path
+from typing import Any
+
+ELF_MAGIC = b"\x7fELF"
+ELFCLASS64 = 2
+ELFDATA2LSB = 1
+ELFDATA2MSB = 2
+PT_LOAD = 1
+DEFAULT_MIN_ALIGN = 16384  # 0x4000 (16 KiB)
+
+MACHINE_NAMES = {
+    62: "x86_64",
+    183: "aarch64",
+    40: "arm",
+    243: "riscv",
+}
+
+SOURCE_EXTS = {
+    ".c", ".h", ".cc", ".hh", ".cpp", ".hpp", ".cxx", ".hxx",
+    ".rs", ".py", ".sh", ".s", ".S",
+}
+
+SKIP_DIRS = {
+    ".git", "build", "node_modules", "__pycache__", ".venv", "venv",
+    ".cache", "dist", "target",
+}
+
+# Patterns that commonly indicate hardcoded 4 KiB page assumptions in source code.
+SOURCE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    (
+        "hardcoded_page_size_define",
+        re.compile(r"#\s*define\s+PAGE_SIZE\s+\(?\s*(4096|0x1000)\b"),
+    ),
+    (
+        "hardcoded_page_size_const",
+        re.compile(r"\bPAGE_SIZE\s*=\s*(4096|0x1000)\b"),
+    ),
+    (
+        "page_size_macro_use",
+        re.compile(r"\bPAGE_SIZE\b"),
+    ),
+    (
+        "hardcoded_4k_page_context",
+        re.compile(
+            r"(?i)(page|mmap|align|mprotect|shm|guard).*\b(4096|0x1000)\b"
+            r"|\b(4096|0x1000)\b.*(page|mmap|align|mprotect)"
+        ),
+    ),
+]
+
+
+def inspect_elf(path: Path, min_align: int) -> dict[str, Any] | None:
+    """Parse an ELF64 file's PT_LOAD headers; return None if not an ELF64 file."""
+    try:
+        with path.open("rb") as fh:
+            ident = fh.read(16)
+            if len(ident) < 16 or ident[:4] != ELF_MAGIC:
+                return None
+            ei_class = ident[4]
+            ei_data = ident[5]
+            if ei_class != ELFCLASS64:
+                return {
+                    "path": str(path),
+                    "elf_class": ei_class,
+                    "compatible": False,
+                    "reason": "not ELF64",
+                    "pt_load": [],
+                }
+            if ei_data == ELFDATA2LSB:
+                endian = "<"
+            elif ei_data == ELFDATA2MSB:
+                endian = ">"
+            else:
+                return {
+                    "path": str(path),
+                    "compatible": False,
+                    "reason": f"unknown endianness ({ei_data})",
+                    "pt_load": [],
+                }
+
+            # ELF64 header after e_ident (48 bytes):
+            # H e_type, H e_machine, I e_version, Q e_entry, Q e_phoff,
+            # Q e_shoff, I e_flags, H e_ehsize, H e_phentsize, H e_phnum,
+            # H e_shentsize, H e_shnum, H e_shstrndx
+            hdr_rest = fh.read(48)
+            if len(hdr_rest) < 48:
+                return None
+            (
+                _e_type,
+                e_machine,
+                _e_version,
+                _e_entry,
+                e_phoff,
+                _e_shoff,
+                _e_flags,
+                _e_ehsize,
+                e_phentsize,
+                e_phnum,
+                _e_shentsize,
+                _e_shnum,
+                _e_shstrndx,
+            ) = struct.unpack(endian + "HHIQQQIHHHHHH", hdr_rest)
+
+            pt_loads: list[dict[str, Any]] = []
+            incompatible_segments = 0
+
+            if e_phoff > 0 and e_phnum > 0 and e_phentsize >= 56:
+                fh.seek(e_phoff)
+                for idx in range(e_phnum):
+                    ph_bytes = fh.read(e_phentsize)
+                    if len(ph_bytes) < 56:
+                        break
+                    # Elf64_Phdr: I p_type, I p_flags, Q p_offset, Q p_vaddr,
+                    #             Q p_paddr, Q p_filesz, Q p_memsz, Q p_align
+                    p_type, p_flags, p_offset, p_vaddr, _p_paddr, _p_filesz, _p_memsz, p_align = (
+                        struct.unpack(endian + "IIQQQQQQ", ph_bytes[:56])
+                    )
+                    if p_type == PT_LOAD:
+                        ok = p_align >= min_align
+                        if not ok:
+                            incompatible_segments += 1
+                        pt_loads.append(
+                            {
+                                "index": idx,
+                                "flags": p_flags,
+                                "offset": p_offset,
+                                "vaddr": hex(p_vaddr),
+                                "p_align": p_align,
+                                "p_align_hex": hex(p_align),
+                                "compatible": ok,
+                            }
+                        )
+
+            return {
+                "path": str(path),
+                "machine": MACHINE_NAMES.get(e_machine, f"unknown({e_machine})"),
+                "pt_load_count": len(pt_loads),
+                "min_p_align": min((s["p_align"] for s in pt_loads), default=None),
+                "compatible": incompatible_segments == 0,
+                "pt_load": pt_loads,
+            }
+    except OSError:
+        return None
+
+
+def scan_source_file(path: Path) -> list[dict[str, Any]]:
+    """Scan a single source file for hardcoded 4 KiB / PAGE_SIZE assumptions."""
+    findings: list[dict[str, Any]] = []
+    try:
+        text = path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return findings
+
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        for rule_name, pattern in SOURCE_PATTERNS:
+            if pattern.search(line):
+                findings.append(
+                    {
+                        "path": str(path),
+                        "line": lineno,
+                        "rule": rule_name,
+                        "snippet": line.strip()[:160],
+                    }
+                )
+                break  # Report at most one rule per line to avoid duplicate noise.
+    return findings
+
+
+def iter_files(roots: list[Path]) -> list[Path]:
+    files: list[Path] = []
+    for root in roots:
+        if root.is_file():
+            files.append(root)
+        elif root.is_dir():
+            for dirpath, dirnames, filenames in os.walk(root):
+                dirnames[:] = [d for d in sorted(dirnames) if d not in SKIP_DIRS]
+                for fname in sorted(filenames):
+                    p = Path(dirpath) / fname
+                    if not p.is_symlink():
+                        files.append(p)
+    return files
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        description="Audit ELF64 binaries and source trees for Apple Silicon 16 KiB page compatibility."
+    )
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        help="ELF binaries or directories to audit (defaults to current directory if --source is not set)",
+    )
+    parser.add_argument(
+        "--source",
+        action="append",
+        default=[],
+        metavar="DIR",
+        help="Source directory or file to scan for hardcoded 4096 / PAGE_SIZE assumptions (repeatable)",
+    )
+    parser.add_argument(
+        "--min-align",
+        type=int,
+        default=DEFAULT_MIN_ALIGN,
+        help=f"Minimum required PT_LOAD p_align in bytes (default: {DEFAULT_MIN_ALIGN})",
+    )
+    parser.add_argument(
+        "--no-source-scan",
+        action="store_true",
+        help="Skip source tree scanning on positional paths",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit structured JSON report",
+    )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Exit non-zero if any ELF binary is incompatible with the required page size",
+    )
+    args = parser.parse_args(argv)
+
+    elf_roots = [Path(p) for p in args.paths]
+    source_roots = [Path(p) for p in args.source]
+
+    if not elf_roots and not source_roots:
+        elf_roots = [Path(".")]
+
+    # Validate explicit paths exist
+    for p in elf_roots + source_roots:
+        if not p.exists():
+            print(f"error: path does not exist: {p}", file=sys.stderr)
+            return 2
+
+    elf_results: list[dict[str, Any]] = []
+    source_findings: list[dict[str, Any]] = []
+    scanned_source_files = 0
+
+    for fpath in iter_files(elf_roots):
+        res = inspect_elf(fpath, args.min_align)
+        if res is not None:
+            elf_results.append(res)
+        elif not args.no_source_scan and not source_roots and fpath.suffix in SOURCE_EXTS:
+            scanned_source_files += 1
+            source_findings.extend(scan_source_file(fpath))
+
+    if source_roots:
+        for fpath in iter_files(source_roots):
+            if fpath.suffix in SOURCE_EXTS:
+                scanned_source_files += 1
+                source_findings.extend(scan_source_file(fpath))
+
+    compatible_elfs = [r for r in elf_results if r["compatible"]]
+    incompatible_elfs = [r for r in elf_results if not r["compatible"]]
+
+    report = {
+        "min_align_bytes": args.min_align,
+        "min_align_hex": hex(args.min_align),
+        "summary": {
+            "elf_binaries_scanned": len(elf_results),
+            "elf_compatible": len(compatible_elfs),
+            "elf_incompatible": len(incompatible_elfs),
+            "source_files_scanned": scanned_source_files,
+            "source_findings": len(source_findings),
+        },
+        "elf_binaries": elf_results,
+        "source_findings": source_findings,
+    }
+
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        s = report["summary"]
+        print(f"FinnOS 16 KiB Page Compatibility Audit (min p_align = {args.min_align} / {hex(args.min_align)})")
+        print(
+            f"  ELF64 binaries : {s['elf_binaries_scanned']} scanned "
+            f"({s['elf_compatible']} compatible, {s['elf_incompatible']} incompatible)"
+        )
+        for item in incompatible_elfs:
+            min_a = item.get("min_p_align")
+            min_a_str = hex(min_a) if isinstance(min_a, int) else item.get("reason", "unknown")
+            print(f"    INCOMPATIBLE: {item['path']} (machine={item.get('machine', '?')}, min_p_align={min_a_str})")
+        print(
+            f"  Source files   : {s['source_files_scanned']} scanned "
+            f"({s['source_findings']} potential 4 KiB / PAGE_SIZE assumption(s))"
+        )
+        for finding in source_findings[:25]:
+            print(f"    [{finding['rule']}] {finding['path']}:{finding['line']}: {finding['snippet']}")
+        if len(source_findings) > 25:
+            print(f"    ... and {len(source_findings) - 25} more (use --json for full output)")
+
+    if args.strict and incompatible_elfs:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

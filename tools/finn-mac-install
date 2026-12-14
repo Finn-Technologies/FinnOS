@@ -1,0 +1,1722 @@
+#!/usr/bin/env python3
+"""
+finn-mac-install — macOS-side Apple Silicon dual-boot inspector, planner, and installer for FinnOS.
+
+Safety defaults:
+  - Default mode (no mode flag) is `--inspect`, which is 100% READ-ONLY.
+  - `--plan` and `--uninstall-plan` are 100% READ-ONLY.
+  - `--install` requires `--i-understand-dual-boot-risks` AND interactive
+    confirmation ("INSTALL FINNOS") unless `--dry-run` is passed.
+  - Never touches macOS System, Preboot, Recovery, VM, Apple_APFS_ISC, or
+    Apple_APFS_Recovery containers/volumes.
+  - Enforces >= 40 GiB free space remaining for macOS after resize and
+    >= 24 GiB total FinnOS allocation (2.5 GiB Stub + >= 512 MiB ESP + >= 21 GiB Root).
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+import plistlib
+import posixpath
+import shutil
+import subprocess
+import sys
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+M1N1_STAGE_SCRIPT = REPO_ROOT / "base" / "apple-silicon" / "finn-m1n1-stage.sh"
+
+# ---------------------------------------------------------------------------
+# Hard safety constants (non-negotiable invariants)
+# ---------------------------------------------------------------------------
+MIN_MACOS_VERSION: Tuple[int, int] = (13, 5)
+MIN_MACOS_FREE_AFTER_GIB: float = 40.0
+MIN_FINNOS_TOTAL_GIB: float = 24.5
+STUB_VOLUME_GIB: float = 2.5
+DEFAULT_ESP_MIB: int = 1024
+MIN_ESP_MIB: int = 512
+MIN_ROOT_GIB: float = 21.0
+DEFAULT_RECOMMENDED_FINNOS_GIB: float = 48.0
+
+PROTECTED_PARTITION_CONTENTS = frozenset({
+    "Apple_APFS_ISC",
+    "Apple_APFS_Recovery",
+})
+
+PROTECTED_VOLUME_ROLES = frozenset({
+    "System",
+    "Preboot",
+    "Recovery",
+    "VM",
+    "xART",
+    "Hardware",
+    "Update",
+})
+
+CONFIRMATION_PHRASE = "INSTALL FINNOS"
+
+# ---------------------------------------------------------------------------
+# Apple Silicon hardware support matrix
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class BoardProfile:
+    name: str
+    soc: str
+    device_tree: Optional[str]
+    support_tier: str        # Supported | Beta | Experimental
+    kernel_track: str        # asahi-stable | aurora-stable | aurora-edge
+    has_notch: bool
+    notes: str = ""
+
+
+# Keys are normalized target types (uppercase, trailing "AP" stripped) OR model IDs.
+BOARD_BY_TARGET: Dict[str, BoardProfile] = {
+    # M1 family
+    "J313": BoardProfile("MacBook Air 13\" (M1)", "Apple M1 (t8103)", "t8103-j313", "Supported", "asahi-stable", False),
+    "J293": BoardProfile("MacBook Pro 13\" (M1)", "Apple M1 (t8103)", "t8103-j293", "Supported", "asahi-stable", False),
+    "J274": BoardProfile("Mac mini (M1)", "Apple M1 (t8103)", "t8103-j274", "Supported", "asahi-stable", False),
+    "J456": BoardProfile("iMac 24\" (M1, 4-port)", "Apple M1 (t8103)", "t8103-j456", "Supported", "asahi-stable", False),
+    "J457": BoardProfile("iMac 24\" (M1, 2-port)", "Apple M1 (t8103)", "t8103-j457", "Supported", "asahi-stable", False),
+    "J314S": BoardProfile("MacBook Pro 14\" (M1 Pro)", "Apple M1 Pro (t6000)", "t6000-j314s", "Supported", "asahi-stable", True),
+    "J314C": BoardProfile("MacBook Pro 14\" (M1 Max)", "Apple M1 Max (t6001)", "t6001-j314c", "Supported", "asahi-stable", True),
+    "J316S": BoardProfile("MacBook Pro 16\" (M1 Pro)", "Apple M1 Pro (t6000)", "t6000-j316s", "Supported", "asahi-stable", True),
+    "J316C": BoardProfile("MacBook Pro 16\" (M1 Max)", "Apple M1 Max (t6001)", "t6001-j316c", "Supported", "asahi-stable", True),
+    "J375C": BoardProfile("Mac Studio (M1 Max)", "Apple M1 Max (t6001)", "t6001-j375c", "Supported", "asahi-stable", False),
+    "J375D": BoardProfile("Mac Studio (M1 Ultra)", "Apple M1 Ultra (t6002)", "t6002-j375d", "Supported", "asahi-stable", False),
+    # M2 family
+    "J413": BoardProfile("MacBook Air 13\" (M2)", "Apple M2 (t8112)", "t8112-j413", "Supported", "asahi-stable", True),
+    "J415": BoardProfile("MacBook Air 15\" (M2)", "Apple M2 (t8112)", "t8112-j415", "Supported", "asahi-stable", True),
+    "J493": BoardProfile("MacBook Pro 13\" (M2)", "Apple M2 (t8112)", "t8112-j493", "Supported", "asahi-stable", False),
+    "J473": BoardProfile("Mac mini (M2)", "Apple M2 (t8112)", "t8112-j473", "Supported", "asahi-stable", False),
+    "J474S": BoardProfile("Mac mini (M2 Pro)", "Apple M2 Pro (t6020)", "t6020-j474s", "Supported", "asahi-stable", False),
+    "J414S": BoardProfile("MacBook Pro 14\" (M2 Pro)", "Apple M2 Pro (t6020)", "t6020-j414s", "Supported", "asahi-stable", True),
+    "J414C": BoardProfile("MacBook Pro 14\" (M2 Max)", "Apple M2 Max (t6021)", "t6021-j414c", "Supported", "asahi-stable", True),
+    "J416S": BoardProfile("MacBook Pro 16\" (M2 Pro)", "Apple M2 Pro (t6020)", "t6020-j416s", "Supported", "asahi-stable", True),
+    "J416C": BoardProfile("MacBook Pro 16\" (M2 Max)", "Apple M2 Max (t6021)", "t6021-j416c", "Supported", "asahi-stable", True),
+    "J475C": BoardProfile("Mac Studio (M2 Max)", "Apple M2 Max (t6021)", "t6021-j475c", "Supported", "asahi-stable", False),
+    "J475D": BoardProfile("Mac Studio (M2 Ultra)", "Apple M2 Ultra (t6022)", "t6022-j475d", "Supported", "asahi-stable", False),
+    # M3 family
+    "J613": BoardProfile("MacBook Air 13\" (M3)", "Apple M3 (t8122)", "t8122-j613", "Beta", "aurora-stable", True,
+                         "Display/GPU/audio bring-up active on aurora-stable."),
+    "J615": BoardProfile("MacBook Air 15\" (M3)", "Apple M3 (t8122)", "t8122-j615", "Beta", "aurora-stable", True,
+                         "Display/GPU/audio bring-up active on aurora-stable."),
+    "J504": BoardProfile("MacBook Pro 14\" (M3)", "Apple M3 (t8122)", "t8122-j504", "Beta", "aurora-stable", True),
+    "J514S": BoardProfile("MacBook Pro 14\" (M3 Pro)", "Apple M3 Pro (t6030)", "t6030-j514s", "Beta", "aurora-stable", True),
+    "J514C": BoardProfile("MacBook Pro 14\" (M3 Max)", "Apple M3 Max (t6031)", "t6031-j514c", "Beta", "aurora-stable", True),
+    "J516S": BoardProfile("MacBook Pro 16\" (M3 Pro)", "Apple M3 Pro (t6030)", "t6030-j516s", "Beta", "aurora-stable", True),
+    "J516C": BoardProfile("MacBook Pro 16\" (M3 Max)", "Apple M3 Max (t6031)", "t6031-j516c", "Beta", "aurora-stable", True),
+    "J433": BoardProfile("iMac 24\" (M3)", "Apple M3 (t8122)", "t8122-j433", "Beta", "aurora-stable", False),
+    "J434": BoardProfile("iMac 24\" (M3)", "Apple M3 (t8122)", "t8122-j434", "Beta", "aurora-stable", False),
+    # M4 family
+    "J713": BoardProfile("MacBook Air 13\" (M4)", "Apple M4 (t8132)", "t8132-j713", "Experimental", "aurora-edge", True,
+                         "Early Apple M4 bring-up; some peripherals (GPU accel, speakers, sleep) may be incomplete."),
+    "J715": BoardProfile("MacBook Air 15\" (M4)", "Apple M4 (t8132)", "t8132-j715", "Experimental", "aurora-edge", True,
+                         "Early Apple M4 bring-up; some peripherals (GPU accel, speakers, sleep) may be incomplete."),
+    "J604": BoardProfile("MacBook Pro 14\" (M4)", "Apple M4 (t8132)", "t8132-j604", "Experimental", "aurora-edge", True,
+                         "Early Apple M4 bring-up on aurora-edge."),
+    "J614S": BoardProfile("MacBook Pro 14\" (M4 Pro)", "Apple M4 Pro (t6040)", "t6040-j614s", "Experimental", "aurora-edge", True),
+    "J614C": BoardProfile("MacBook Pro 14\" (M4 Max)", "Apple M4 Max (t6041)", "t6041-j614c", "Experimental", "aurora-edge", True),
+    "J616S": BoardProfile("MacBook Pro 16\" (M4 Pro)", "Apple M4 Pro (t6040)", "t6040-j616s", "Experimental", "aurora-edge", True),
+    "J616C": BoardProfile("MacBook Pro 16\" (M4 Max)", "Apple M4 Max (t6041)", "t6041-j616c", "Experimental", "aurora-edge", True),
+    "J773G": BoardProfile("Mac mini (M4)", "Apple M4 (t8132)", "t8132-j773g", "Experimental", "aurora-edge", False),
+    "J773S": BoardProfile("Mac mini (M4 Pro)", "Apple M4 Pro (t6040)", "t6040-j773s", "Experimental", "aurora-edge", False),
+    "J623": BoardProfile("iMac 24\" (M4)", "Apple M4 (t8132)", "t8132-j623", "Experimental", "aurora-edge", False),
+    "J624": BoardProfile("iMac 24\" (M4)", "Apple M4 (t8132)", "t8132-j624", "Experimental", "aurora-edge", False),
+    # MacBook Neo (A18 Pro / t8140)
+    "J700": BoardProfile("MacBook Neo", "Apple A18 Pro (t8140)", "t8140-j700", "Supported", "aurora-stable", False),
+}
+
+BOARD_BY_MODEL: Dict[str, str] = {
+    "MacBookAir10,1": "J313",
+    "MacBookPro17,1": "J293",
+    "Macmini9,1": "J274",
+    "iMac21,1": "J456",
+    "iMac21,2": "J457",
+    "MacBookPro18,3": "J314S",
+    "MacBookPro18,4": "J314C",
+    "MacBookPro18,1": "J316S",
+    "MacBookPro18,2": "J316C",
+    "Mac13,1": "J375C",
+    "Mac13,2": "J375D",
+    "Mac14,2": "J413",
+    "Mac14,15": "J415",
+    "Mac14,7": "J493",
+    "Mac14,3": "J473",
+    "Mac14,12": "J474S",
+    "Mac14,5": "J414C",
+    "Mac14,9": "J414S",
+    "Mac14,6": "J416C",
+    "Mac14,10": "J416S",
+    "Mac14,13": "J475C",
+    "Mac14,14": "J475D",
+    "Mac15,12": "J613",
+    "Mac15,13": "J615",
+    "Mac15,3": "J504",
+    "Mac15,6": "J514S",
+    "Mac15,8": "J514C",
+    "Mac15,10": "J514S",
+    "Mac15,7": "J516S",
+    "Mac15,9": "J516C",
+    "Mac15,11": "J516S",
+    "Mac15,4": "J433",
+    "Mac15,5": "J434",
+    "Mac16,12": "J713",
+    "Mac16,13": "J715",
+    "Mac16,1": "J604",
+    "Mac16,6": "J614S",
+    "Mac16,8": "J614C",
+    "Mac16,5": "J616C",
+    "Mac16,7": "J616S",
+    "Mac16,10": "J773G",
+    "Mac16,11": "J773S",
+    "Mac16,2": "J623",
+    "Mac16,3": "J624",
+}
+
+
+def normalize_target(targettype: str) -> str:
+    t = targettype.strip().upper()
+    if t.endswith("AP") and len(t) > 2:
+        t = t[:-2]
+    return t
+
+
+def lookup_board(model: str, targettype: str) -> BoardProfile:
+    norm_t = normalize_target(targettype)
+    if norm_t in BOARD_BY_TARGET:
+        return BOARD_BY_TARGET[norm_t]
+    mapped = BOARD_BY_MODEL.get(model.strip())
+    if mapped and mapped in BOARD_BY_TARGET:
+        return BOARD_BY_TARGET[mapped]
+    return BoardProfile(
+        name=f"Unrecognized Apple Silicon Mac ({model or 'unknown'})",
+        soc="Unknown",
+        device_tree=None,
+        support_tier="Experimental",
+        kernel_track="aurora-edge",
+        has_notch=False,
+        notes="Board target not in built-in FinnOS hardware table; verify Device Tree support before installing.",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Host & Storage data structures
+# ---------------------------------------------------------------------------
+@dataclass
+class HostInfo:
+    os_name: str
+    arch: str
+    model: str
+    targettype: str
+    cpu_brand: str
+    mem_bytes: int
+    macos_version: str
+    build_version: str
+    filevault_enabled: Optional[bool]
+    filevault_raw: str
+    container_id: Optional[str]
+    container_content: str
+    physical_store: Optional[str]
+    disk_id: Optional[str]
+    container_total_bytes: int
+    container_free_bytes: int
+    protected_volumes: List[Dict[str, Any]] = field(default_factory=list)
+    protected_containers: List[Dict[str, Any]] = field(default_factory=list)
+    mock: bool = False
+
+
+def parse_version_tuple(version_str: str) -> Tuple[int, ...]:
+    parts: List[int] = []
+    for token in version_str.strip().split("."):
+        num = ""
+        for ch in token:
+            if ch.isdigit():
+                num += ch
+            else:
+                break
+        if num:
+            parts.append(int(num))
+    return tuple(parts)
+
+
+def bytes_to_gib(b: int) -> float:
+    return b / (1024.0 ** 3)
+
+
+def gib_to_bytes(g: float) -> int:
+    return int(round(g * (1024 ** 3)))
+
+
+def _run_ro(cmd: List[str]) -> Tuple[int, bytes, bytes]:
+    """Run a strictly read-only probe command."""
+    try:
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+        return p.returncode, p.stdout, p.stderr
+    except FileNotFoundError:
+        return 127, b"", f"command not found: {cmd[0]}".encode()
+
+
+def _sysctl(key: str) -> str:
+    rc, out, _ = _run_ro(["sysctl", "-n", key])
+    if rc == 0:
+        return out.decode("utf-8", errors="replace").strip()
+    return ""
+
+
+def probe_live_host() -> HostInfo:
+    """100% read-only probe of the local macOS machine."""
+    os_name = platform.system()
+    arch = platform.machine()
+    model = _sysctl("hw.model")
+    targettype = _sysctl("hw.targettype")
+    cpu_brand = _sysctl("machdep.cpu.brand_string")
+    mem_raw = _sysctl("hw.memsize")
+    mem_bytes = int(mem_raw) if mem_raw.isdigit() else 0
+
+    macos_version = ""
+    build_version = ""
+    rc, out, _ = _run_ro(["sw_vers", "-productVersion"])
+    if rc == 0:
+        macos_version = out.decode("utf-8", errors="replace").strip()
+    rc, out, _ = _run_ro(["sw_vers", "-buildVersion"])
+    if rc == 0:
+        build_version = out.decode("utf-8", errors="replace").strip()
+
+    # Non-root-safe FileVault status check
+    fv_enabled: Optional[bool] = None
+    fv_raw = "unknown"
+    rc, out, err = _run_ro(["fdesetup", "status"])
+    text = (out + err).decode("utf-8", errors="replace").strip()
+    if text:
+        fv_raw = text.splitlines()[0].strip()
+        low = text.lower()
+        if "filevault is on" in low:
+            fv_enabled = True
+        elif "filevault is off" in low:
+            fv_enabled = False
+
+    # Read-only diskutil plist inspection
+    part_content_map: Dict[str, str] = {}
+    part_disk_map: Dict[str, str] = {}
+    rc, out, _ = _run_ro(["diskutil", "list", "-plist"])
+    if rc == 0 and out:
+        try:
+            dlist = plistlib.loads(out)
+            for disk in dlist.get("AllDisksAndPartitions", []):
+                did = disk.get("DeviceIdentifier", "")
+                for part in disk.get("Partitions", []):
+                    pid = part.get("DeviceIdentifier", "")
+                    if pid:
+                        part_content_map[pid] = part.get("Content", "")
+                        part_disk_map[pid] = did
+        except Exception:
+            pass
+
+    container_id: Optional[str] = None
+    container_content = ""
+    physical_store: Optional[str] = None
+    disk_id: Optional[str] = None
+    container_total_bytes = 0
+    container_free_bytes = 0
+    protected_volumes: List[Dict[str, Any]] = []
+    protected_containers: List[Dict[str, Any]] = []
+
+    rc, out, _ = _run_ro(["diskutil", "apfs", "list", "-plist"])
+    if rc == 0 and out:
+        try:
+            apfs = plistlib.loads(out)
+            for c in apfs.get("Containers", []):
+                cref = c.get("ContainerReference", "")
+                stores = [s.get("DeviceIdentifier", "") for s in c.get("PhysicalStores", [])]
+                primary_store = stores[0] if stores else ""
+                pcontent = part_content_map.get(primary_store, "")
+                vols = c.get("Volumes", [])
+                roles_all = set()
+                for v in vols:
+                    for r in v.get("Roles", []):
+                        roles_all.add(r)
+
+                if pcontent in PROTECTED_PARTITION_CONTENTS:
+                    protected_containers.append({
+                        "container_id": cref,
+                        "physical_store": primary_store,
+                        "content": pcontent,
+                        "reason": f"Protected {pcontent} container — never modified",
+                    })
+                    continue
+
+                # Select the primary macOS APFS container (contains System & Data roles on Apple_APFS)
+                if (
+                    container_id is None
+                    and pcontent == "Apple_APFS"
+                    and ("System" in roles_all or "Data" in roles_all)
+                ):
+                    container_id = cref
+                    container_content = pcontent
+                    physical_store = primary_store or None
+                    disk_id = part_disk_map.get(primary_store) or None
+                    container_total_bytes = int(c.get("CapacityCeiling", 0))
+                    container_free_bytes = int(c.get("CapacityFree", 0))
+                    for v in vols:
+                        vroles = list(v.get("Roles", []))
+                        if any(r in PROTECTED_VOLUME_ROLES for r in vroles):
+                            protected_volumes.append({
+                                "device": v.get("DeviceIdentifier", ""),
+                                "name": v.get("Name", ""),
+                                "roles": vroles,
+                            })
+                        if fv_enabled is None and v.get("FileVault") is True:
+                            fv_enabled = True
+                            fv_raw = "FileVault is On (detected via APFS metadata)."
+        except Exception:
+            pass
+
+    return HostInfo(
+        os_name=os_name,
+        arch=arch,
+        model=model,
+        targettype=targettype,
+        cpu_brand=cpu_brand,
+        mem_bytes=mem_bytes,
+        macos_version=macos_version,
+        build_version=build_version,
+        filevault_enabled=fv_enabled,
+        filevault_raw=fv_raw,
+        container_id=container_id,
+        container_content=container_content,
+        physical_store=physical_store,
+        disk_id=disk_id,
+        container_total_bytes=container_total_bytes,
+        container_free_bytes=container_free_bytes,
+        protected_volumes=protected_volumes,
+        protected_containers=protected_containers,
+        mock=False,
+    )
+
+
+def load_mock_host(path: str) -> HostInfo:
+    with open(path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+
+    total_gb = float(data.get("total_gb", 0))
+    free_gb = float(data.get("free_gb", 0))
+    fv = data.get("filevault")
+    if isinstance(fv, bool):
+        fv_enabled: Optional[bool] = fv
+        fv_raw = "FileVault is On." if fv else "FileVault is Off."
+    else:
+        fv_enabled = None
+        fv_raw = str(fv) if fv is not None else "unknown"
+
+    container_id = data.get("container_id", "disk3")
+    container_content = data.get("container_content", "Apple_APFS")
+    physical_store = data.get("physical_store", "disk0s2")
+    disk_id = data.get("disk_id", "disk0")
+    protected_volumes = data.get("protected_volumes", [
+        {"device": f"{container_id}s3", "name": "Macintosh HD", "roles": ["System"]},
+        {"device": f"{container_id}s4", "name": "Preboot", "roles": ["Preboot"]},
+        {"device": f"{container_id}s5", "name": "Recovery", "roles": ["Recovery"]},
+        {"device": f"{container_id}s6", "name": "VM", "roles": ["VM"]},
+    ])
+    protected_containers = data.get("protected_containers", [
+        {"container_id": "disk1", "physical_store": "disk0s1", "content": "Apple_APFS_ISC",
+         "reason": "Protected Apple_APFS_ISC container — never modified"},
+        {"container_id": "disk2", "physical_store": "disk0s3", "content": "Apple_APFS_Recovery",
+         "reason": "Protected Apple_APFS_Recovery container — never modified"},
+    ])
+
+    return HostInfo(
+        os_name=data.get("os", "Darwin"),
+        arch=data.get("arch", "arm64"),
+        model=data.get("model", ""),
+        targettype=data.get("targettype", ""),
+        cpu_brand=data.get("cpu_brand", "Apple Silicon (mock)"),
+        mem_bytes=int(float(data.get("mem_gb", 16)) * (1024 ** 3)),
+        macos_version=str(data.get("macos_version", "15.0")),
+        build_version=str(data.get("build_version", "MOCK")),
+        filevault_enabled=fv_enabled,
+        filevault_raw=fv_raw,
+        container_id=container_id,
+        container_content=container_content,
+        physical_store=physical_store,
+        disk_id=disk_id,
+        container_total_bytes=gib_to_bytes(total_gb),
+        container_free_bytes=gib_to_bytes(free_gb),
+        protected_volumes=protected_volumes,
+        protected_containers=protected_containers,
+        mock=True,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Safety validation & layout planner
+# ---------------------------------------------------------------------------
+@dataclass
+class PreflightResult:
+    ok: bool
+    errors: List[str] = field(default_factory=list)
+    warnings: List[str] = field(default_factory=list)
+
+
+@dataclass
+class InstallPlan:
+    valid: bool
+    errors: List[str]
+    warnings: List[str]
+    container_id: Optional[str]
+    disk_id: Optional[str]
+    current_container_gib: float
+    current_free_gib: float
+    requested_finnos_gib: float
+    new_macos_container_gib: float
+    remaining_macos_free_gib: float
+    stub_gib: float
+    esp_mib: int
+    root_gib: float
+    board: Dict[str, Any]
+    steps: List[Dict[str, Any]]
+    recovery_1tr_instructions: List[str]
+
+
+def compute_safe_resize_budget_gib(host: HostInfo) -> float:
+    free_gib = bytes_to_gib(host.container_free_bytes)
+    budget = free_gib - MIN_MACOS_FREE_AFTER_GIB
+    return max(0.0, round(budget, 2))
+
+
+def _find_uboot_in_bundle(bundle_dir: Path) -> Optional[Path]:
+    for candidate in ("u-boot-nodtb.bin.gz", "u-boot-nodtb.bin", "u-boot.bin"):
+        p = bundle_dir / candidate
+        if p.is_file() and p.stat().st_size > 0:
+            return p
+    return None
+
+
+def _find_dtb_in_bundle(bundle_dir: Path, device_tree: str) -> Optional[Path]:
+    dtb_name = f"{device_tree}.dtb"
+    for candidate in (bundle_dir / dtb_name, bundle_dir / "dtbs" / dtb_name, bundle_dir / "dtb" / dtb_name):
+        if candidate.is_file() and candidate.stat().st_size > 0:
+            return candidate
+    return None
+
+
+def _find_boot_efi_in_bundle(bundle_dir: Path) -> Optional[Path]:
+    for candidate in (
+        bundle_dir / "finn-bootaa64.efi",
+        bundle_dir / "BOOTAA64.EFI",
+        bundle_dir / "EFI" / "BOOT" / "BOOTAA64.EFI",
+        REPO_ROOT / "src" / "boot" / "finn-bootaa64.efi",
+    ):
+        if candidate.is_file() and candidate.stat().st_size > 0:
+            return candidate
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Pure Python newc CPIO writer & 100% read-only Apple vendor firmware collector
+# ---------------------------------------------------------------------------
+FIRMWARE_SOURCES: Tuple[Tuple[str, Path, str], ...] = (
+    ("wifi", Path("/usr/share/firmware/wifi"), "vendor/brcm/wifi"),
+    ("bluetooth", Path("/usr/share/firmware/bluetooth"), "vendor/brcm/bluetooth"),
+    ("multitouch", Path("/usr/share/firmware/multitouch"), "vendor/apple/multitouch"),
+)
+ICC_DISPLAY_DIR = Path("/Library/ColorSync/Profiles/Displays")
+
+
+def _validate_cpio_relpath(relpath: str) -> str:
+    """Validate that a CPIO archive entry path is strictly relative and safe."""
+    if not relpath or "\x00" in relpath or relpath.startswith("/"):
+        raise ValueError(f"Unsafe CPIO path (absolute or empty): {relpath!r}")
+    parts = relpath.split("/")
+    for part in parts:
+        if part in ("", ".", ".."):
+            raise ValueError(f"Unsafe CPIO path component in: {relpath!r}")
+    norm = posixpath.normpath(relpath)
+    if norm.startswith("/") or norm == "." or norm == ".." or norm.startswith("../"):
+        raise ValueError(f"Unsafe normalized CPIO path: {relpath!r}")
+    return norm
+
+
+def _cpio_newc_header(
+    ino: int,
+    mode: int,
+    nlink: int,
+    mtime: int,
+    filesize: int,
+    namesize: int,
+) -> bytes:
+    fields = (
+        f"070701"
+        f"{ino & 0xFFFFFFFF:08X}"
+        f"{mode & 0xFFFFFFFF:08X}"
+        f"{0:08X}"
+        f"{0:08X}"
+        f"{nlink & 0xFFFFFFFF:08X}"
+        f"{mtime & 0xFFFFFFFF:08X}"
+        f"{filesize & 0xFFFFFFFF:08X}"
+        f"{0:08X}"
+        f"{0:08X}"
+        f"{0:08X}"
+        f"{0:08X}"
+        f"{namesize & 0xFFFFFFFF:08X}"
+        f"{0:08X}"
+    )
+    return fields.encode("ascii")
+
+
+def write_cpio_newc(entries: List[Tuple[str, bytes, int]], out_path: Path) -> int:
+    """Write a SVR4 newc (070701) CPIO archive from (relpath, data, mtime) entries.
+
+    Zero external binaries required. Validates every path is strictly relative
+    and emits parent directory entries so `cpio -id` extracts cleanly.
+    Returns total bytes written.
+    """
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    emitted_dirs: set = set()
+    ino = 1
+    total_written = 0
+
+    def _write_record(fh: Any, name: str, data: bytes, mode: int, nlink: int, mtime: int, entry_ino: int) -> int:
+        name_bytes = name.encode("utf-8") + b"\x00"
+        hdr = _cpio_newc_header(
+            ino=entry_ino,
+            mode=mode,
+            nlink=nlink,
+            mtime=mtime,
+            filesize=len(data),
+            namesize=len(name_bytes),
+        )
+        name_pad = (4 - ((len(hdr) + len(name_bytes)) % 4)) % 4
+        data_pad = (4 - (len(data) % 4)) % 4
+        fh.write(hdr)
+        fh.write(name_bytes)
+        if name_pad:
+            fh.write(b"\x00" * name_pad)
+        if data:
+            fh.write(data)
+        if data_pad:
+            fh.write(b"\x00" * data_pad)
+        return len(hdr) + len(name_bytes) + name_pad + len(data) + data_pad
+
+    with open(out_path, "wb") as fh:
+        for raw_name, data, mtime in entries:
+            safe_name = _validate_cpio_relpath(raw_name)
+            # Emit parent directories first
+            parts = safe_name.split("/")
+            for depth in range(1, len(parts)):
+                dpath = "/".join(parts[:depth])
+                if dpath not in emitted_dirs:
+                    emitted_dirs.add(dpath)
+                    total_written += _write_record(fh, dpath, b"", 0o040755, 2, 0, ino)
+                    ino += 1
+            total_written += _write_record(fh, safe_name, data, 0o100644, 1, mtime, ino)
+            ino += 1
+
+        # Standard newc TRAILER!!! record
+        total_written += _write_record(fh, "TRAILER!!!", b"", 0, 1, 0, 0)
+
+    return total_written
+
+
+def collect_vendor_firmware(
+    out_dir: Path,
+    host: HostInfo,
+    firmware_sources: Optional[Tuple[Tuple[str, Path, str], ...]] = None,
+    icc_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """100% read-only collector for local macOS Apple vendor firmware & Retina ICC profiles.
+
+    Reads strictly from local macOS firmware/ColorSync paths (never modifies macOS),
+    packages discovered firmware into `<out_dir>/vendorfw/firmware.cpio`, copies `.icc`
+    profiles into `<out_dir>/vendorfw/icc/`, and writes `<out_dir>/vendorfw/manifest.json`.
+    Never fabricates missing firmware; reports exact counts and SHA-256 checksums honestly.
+    """
+    sources = firmware_sources if firmware_sources is not None else FIRMWARE_SOURCES
+    icc_source = icc_dir if icc_dir is not None else ICC_DISPLAY_DIR
+
+    vendorfw_dir = Path(out_dir) / "vendorfw"
+    icc_out_dir = vendorfw_dir / "icc"
+    vendorfw_dir.mkdir(parents=True, exist_ok=True)
+    icc_out_dir.mkdir(parents=True, exist_ok=True)
+
+    cpio_entries: List[Tuple[str, bytes, int]] = []
+    file_records: List[Dict[str, Any]] = []
+    source_summary: Dict[str, Dict[str, Any]] = {}
+    warnings: List[str] = []
+
+    for key, src_root, archive_prefix in sources:
+        if not src_root.is_dir():
+            source_summary[key] = {
+                "source_path": str(src_root),
+                "archive_prefix": archive_prefix,
+                "present": False,
+                "file_count": 0,
+                "total_bytes": 0,
+            }
+            continue
+
+        count = 0
+        total_bytes = 0
+        for dirpath, dirnames, filenames in os.walk(src_root):
+            dirnames.sort()
+            filenames.sort()
+            for fname in filenames:
+                fpath = Path(dirpath) / fname
+                try:
+                    if not fpath.is_file():
+                        continue
+                    rel = fpath.relative_to(src_root).as_posix()
+                    archive_path = f"{archive_prefix}/{rel}"
+                    _validate_cpio_relpath(archive_path)
+                    data = fpath.read_bytes()
+                    st = fpath.stat()
+                except (OSError, ValueError) as exc:
+                    warnings.append(f"Skipped unreadable firmware entry '{fpath}': {exc}")
+                    continue
+
+                sha = hashlib.sha256(data).hexdigest()
+                cpio_entries.append((archive_path, data, int(st.st_mtime)))
+                file_records.append({
+                    "source": key,
+                    "archive_path": archive_path,
+                    "size_bytes": len(data),
+                    "sha256": sha,
+                })
+                count += 1
+                total_bytes += len(data)
+
+        source_summary[key] = {
+            "source_path": str(src_root),
+            "archive_prefix": archive_prefix,
+            "present": True,
+            "file_count": count,
+            "total_bytes": total_bytes,
+        }
+
+    cpio_path = vendorfw_dir / "firmware.cpio"
+    cpio_size = write_cpio_newc(cpio_entries, cpio_path)
+    cpio_sha256 = hashlib.sha256(cpio_path.read_bytes()).hexdigest()
+
+    # Collect factory-calibrated Retina display ICC color profiles (read-only)
+    icc_records: List[Dict[str, Any]] = []
+    icc_present = icc_source.is_dir()
+    if icc_present:
+        try:
+            icc_candidates = sorted(icc_source.iterdir(), key=lambda p: p.name)
+        except OSError as exc:
+            warnings.append(f"Could not list ICC directory '{icc_source}': {exc}")
+            icc_candidates = []
+        for icc_file in icc_candidates:
+            if not icc_file.is_file() or icc_file.suffix.lower() != ".icc":
+                continue
+            try:
+                data = icc_file.read_bytes()
+            except OSError as exc:
+                warnings.append(f"Skipped unreadable ICC profile '{icc_file}': {exc}")
+                continue
+            dst = icc_out_dir / icc_file.name
+            dst.write_bytes(data)
+            icc_records.append({
+                "name": icc_file.name,
+                "path": f"vendorfw/icc/{icc_file.name}",
+                "size_bytes": len(data),
+                "sha256": hashlib.sha256(data).hexdigest(),
+            })
+
+    manifest: Dict[str, Any] = {
+        "schema_version": 1,
+        "mode": "collect-firmware",
+        "read_only_host": True,
+        "board_id": normalize_target(host.targettype),
+        "model": host.model,
+        "macos_version": host.macos_version,
+        "build_version": host.build_version,
+        "out_dir": str(Path(out_dir).resolve()),
+        "archive": {
+            "path": str(cpio_path),
+            "relative_path": "vendorfw/firmware.cpio",
+            "format": "cpio-newc",
+            "size_bytes": cpio_size,
+            "sha256": cpio_sha256,
+        },
+        "sources": source_summary,
+        "total_firmware_files": len(file_records),
+        "icc": {
+            "source_path": str(icc_source),
+            "present": icc_present,
+            "count": len(icc_records),
+            "profiles": icc_records,
+        },
+        "files": file_records,
+        "warnings": warnings,
+    }
+
+    manifest_path = vendorfw_dir / "manifest.json"
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    return manifest
+
+
+def print_collect_firmware_human(manifest: Dict[str, Any]) -> None:
+    print("FinnOS Apple Vendor Firmware & ICC Collector (100% READ-ONLY on macOS)")
+    print("=" * 60)
+    print(f"Board / Model : {manifest['board_id'] or 'unknown'} / {manifest['model'] or 'unknown'}")
+    print(f"macOS Version : {manifest['macos_version'] or 'unknown'} (Build {manifest['build_version'] or 'unknown'})")
+    print(f"Output Dir    : {manifest['out_dir']}")
+    print("-" * 60)
+    for key, info in manifest["sources"].items():
+        status = f"{info['file_count']} file(s), {info['total_bytes']} bytes" if info["present"] else "absent"
+        print(f"  {key:<11} : {status} ({info['source_path']})")
+    icc = manifest["icc"]
+    icc_status = f"{icc['count']} profile(s)" if icc["present"] else "absent"
+    print(f"  {'icc':<11} : {icc_status} ({icc['source_path']})")
+    print("-" * 60)
+    arch = manifest["archive"]
+    print(f"Firmware CPIO : {arch['path']} ({arch['size_bytes']} bytes)")
+    print(f"SHA-256       : {arch['sha256']}")
+    print(f"Manifest      : {Path(manifest['out_dir']) / 'vendorfw' / 'manifest.json'}")
+    if manifest["warnings"]:
+        print("-" * 60)
+        print("Warnings:")
+        for w in manifest["warnings"]:
+            print(f"  [!] {w}")
+
+
+def validate_preflight(
+    host: HostInfo,
+    size_gib: Optional[float],
+    esp_mib: int = DEFAULT_ESP_MIB,
+    require_install_artifacts: bool = False,
+    rootfs_image: Optional[str] = None,
+    m1n1_bundle: Optional[str] = None,
+    ipsw_stub: Optional[str] = None,
+    require_root: bool = False,
+) -> PreflightResult:
+    errors: List[str] = []
+    warnings: List[str] = []
+
+    # 1. OS & Apple Silicon architecture check
+    if host.os_name != "Darwin":
+        errors.append(
+            f"Unsupported host OS '{host.os_name}'. finn-mac-install runs only on macOS (Darwin)."
+        )
+    if host.arch != "arm64":
+        if host.arch in ("x86_64", "i386"):
+            errors.append(
+                f"Intel Mac ({host.arch}) detected. Apple Silicon dual-boot installer is for arm64 Macs only. "
+                "For Intel Macs, use the standard FinnOS USB/ISO installer and see docs/macbook-support.md."
+            )
+        else:
+            errors.append(f"Unsupported architecture '{host.arch}'. Apple Silicon (arm64) is required.")
+
+    # 2. macOS version >= 13.5
+    ver = parse_version_tuple(host.macos_version)
+    if not ver:
+        errors.append(f"Could not determine macOS version (got '{host.macos_version}').")
+    elif ver[:2] < MIN_MACOS_VERSION:
+        errors.append(
+            f"macOS {host.macos_version} is below the minimum required version "
+            f"{MIN_MACOS_VERSION[0]}.{MIN_MACOS_VERSION[1]}."
+        )
+
+    # 3. APFS container & protected-container guard
+    if not host.container_id:
+        errors.append("No primary macOS Apple_APFS container was detected.")
+    elif host.container_content in PROTECTED_PARTITION_CONTENTS:
+        errors.append(
+            f"Refusing to operate on protected container {host.container_id} ({host.container_content})."
+        )
+    elif host.container_content and host.container_content != "Apple_APFS":
+        errors.append(
+            f"Target container {host.container_id} has unexpected partition type '{host.container_content}' "
+            "(expected 'Apple_APFS')."
+        )
+
+    # 4. FileVault status warning (never bypassed)
+    if host.filevault_enabled is True:
+        warnings.append(
+            "FileVault is enabled on macOS. FinnOS leaves FileVault completely intact and never bypasses it; "
+            "you will be prompted for your macOS password when entering Recovery OS (1TR) to approve m1n1."
+        )
+    elif host.filevault_enabled is None:
+        warnings.append(
+            f"Could not conclusively determine FileVault status ({host.filevault_raw})."
+        )
+
+    # 5. Board support tier honesty warning
+    board = lookup_board(host.model, host.targettype)
+    if board.support_tier == "Experimental":
+        warnings.append(
+            f"{board.name} is currently '{board.support_tier}' on kernel track '{board.kernel_track}'. "
+            + (board.notes or "Hardware bring-up is incomplete.")
+        )
+    elif board.support_tier == "Beta":
+        warnings.append(
+            f"{board.name} is '{board.support_tier}' on kernel track '{board.kernel_track}'."
+        )
+
+    # 6. Allocation & headroom invariants
+    if esp_mib < MIN_ESP_MIB:
+        errors.append(f"ESP size {esp_mib} MiB is below the minimum {MIN_ESP_MIB} MiB.")
+
+    if size_gib is not None:
+        if size_gib < MIN_FINNOS_TOTAL_GIB:
+            errors.append(
+                f"Requested FinnOS allocation ({size_gib:.1f} GiB) is below the minimum {MIN_FINNOS_TOTAL_GIB:.0f} GiB "
+                f"({STUB_VOLUME_GIB:.1f} GiB Stub + {esp_mib} MiB ESP + >= {MIN_ROOT_GIB:.0f} GiB Root)."
+            )
+        esp_gib = esp_mib / 1024.0
+        root_gib = size_gib - STUB_VOLUME_GIB - esp_gib
+        if root_gib < MIN_ROOT_GIB:
+            errors.append(
+                f"Resulting FinnOS root partition ({root_gib:.2f} GiB) is below the minimum {MIN_ROOT_GIB:.0f} GiB. "
+                f"Increase --size-gb to at least {STUB_VOLUME_GIB + esp_gib + MIN_ROOT_GIB:.1f} GiB."
+            )
+
+        free_gib = bytes_to_gib(host.container_free_bytes)
+        remaining_free_gib = free_gib - size_gib
+        if remaining_free_gib < MIN_MACOS_FREE_AFTER_GIB:
+            max_safe = compute_safe_resize_budget_gib(host)
+            errors.append(
+                f"Insufficient macOS headroom after resize: resizing by {size_gib:.1f} GiB would leave "
+                f"{remaining_free_gib:.1f} GiB free for macOS, which is below the mandatory "
+                f"{MIN_MACOS_FREE_AFTER_GIB:.0f} GiB safety floor (maximum safe allocation: {max_safe:.1f} GiB)."
+            )
+
+    # 7. Root & artifact checks (real --install only)
+    if require_root and os.geteuid() != 0:
+        errors.append("Real --install requires root privileges (re-run with sudo).")
+
+    if require_install_artifacts:
+        if not rootfs_image:
+            errors.append("Missing required --rootfs-image PATH for real --install.")
+        elif not Path(rootfs_image).is_file():
+            errors.append(f"Specified --rootfs-image does not exist or is not a file: {rootfs_image}")
+        elif Path(rootfs_image).stat().st_size == 0:
+            errors.append(f"Specified --rootfs-image is empty: {rootfs_image}")
+
+        if not m1n1_bundle:
+            errors.append("Missing required --m1n1-bundle PATH for real --install.")
+        elif not Path(m1n1_bundle).exists():
+            errors.append(f"Specified --m1n1-bundle does not exist: {m1n1_bundle}")
+        elif Path(m1n1_bundle).is_dir():
+            bundle_dir = Path(m1n1_bundle)
+            if not (bundle_dir / "m1n1.bin").is_file():
+                errors.append(f"m1n1 bundle '{bundle_dir}' is missing 'm1n1.bin'.")
+            if _find_uboot_in_bundle(bundle_dir) is None:
+                errors.append(
+                    f"m1n1 bundle '{bundle_dir}' is missing U-Boot payload "
+                    "(expected u-boot-nodtb.bin.gz, u-boot-nodtb.bin, or u-boot.bin)."
+                )
+            if board.device_tree and _find_dtb_in_bundle(bundle_dir, board.device_tree) is None:
+                errors.append(
+                    f"m1n1 bundle '{bundle_dir}' is missing matching device tree '{board.device_tree}.dtb'."
+                )
+
+        if not ipsw_stub:
+            errors.append("Missing required --ipsw-stub PATH for real --install (signed 1TR APFS stub pairing).")
+        elif not Path(ipsw_stub).exists():
+            errors.append(f"Specified --ipsw-stub does not exist: {ipsw_stub}")
+
+        if not M1N1_STAGE_SCRIPT.is_file():
+            errors.append(f"Required boot chain staging script not found: {M1N1_STAGE_SCRIPT}")
+
+    return PreflightResult(ok=(len(errors) == 0), errors=errors, warnings=warnings)
+
+
+def build_install_plan(
+    host: HostInfo,
+    size_gib: Optional[float],
+    esp_mib: int = DEFAULT_ESP_MIB,
+    rootfs_image: Optional[str] = None,
+    m1n1_bundle: Optional[str] = None,
+    ipsw_stub: Optional[str] = None,
+    require_install_artifacts: bool = False,
+    require_root: bool = False,
+) -> InstallPlan:
+    total_gib = bytes_to_gib(host.container_total_bytes)
+    free_gib = bytes_to_gib(host.container_free_bytes)
+    safe_budget = compute_safe_resize_budget_gib(host)
+
+    if size_gib is None:
+        if safe_budget >= MIN_FINNOS_TOTAL_GIB:
+            size_gib = float(min(DEFAULT_RECOMMENDED_FINNOS_GIB, float(int(safe_budget))))
+        else:
+            size_gib = MIN_FINNOS_TOTAL_GIB
+
+    pf = validate_preflight(
+        host=host,
+        size_gib=size_gib,
+        esp_mib=esp_mib,
+        require_install_artifacts=require_install_artifacts,
+        rootfs_image=rootfs_image,
+        m1n1_bundle=m1n1_bundle,
+        ipsw_stub=ipsw_stub,
+        require_root=require_root,
+    )
+
+    esp_gib = esp_mib / 1024.0
+    root_gib = max(0.0, round(size_gib - STUB_VOLUME_GIB - esp_gib, 2))
+    new_macos_container_gib = max(0.0, round(total_gib - size_gib, 2))
+    remaining_macos_free_gib = round(free_gib - size_gib, 2)
+
+    container = host.container_id or "<macos-apfs-container>"
+    disk = host.disk_id or "disk0"
+    new_container_bytes = max(0, host.container_total_bytes - gib_to_bytes(size_gib))
+    stub_bytes = gib_to_bytes(STUB_VOLUME_GIB)
+    esp_bytes = esp_mib * 1024 * 1024
+    rootfs_arg = rootfs_image or "<path/to/finnos-arm64-rootfs.img>"
+    m1n1_arg = m1n1_bundle or "<path/to/m1n1-bundle>"
+    board = lookup_board(host.model, host.targettype)
+    dtb_name = f"{board.device_tree}.dtb" if board.device_tree else "<board-device-tree>.dtb"
+
+    steps = [
+        {
+            "step": 1,
+            "title": "Shrink primary macOS APFS container (non-destructive)",
+            "commands": [
+                f"diskutil apfs resizeContainer {container} {new_container_bytes}B",
+            ],
+            "notes": (
+                f"Shrinks {container} from {total_gib:.2f} GiB to {new_macos_container_gib:.2f} GiB, "
+                f"leaving {remaining_macos_free_gib:.2f} GiB free for macOS (>= {MIN_MACOS_FREE_AFTER_GIB:.0f} GiB floor). "
+                "Does not touch System, Preboot, Recovery, VM, Apple_APFS_ISC, or Apple_APFS_Recovery."
+            ),
+        },
+        {
+            "step": 2,
+            "title": "Create FinnOS Stub APFS container & minimal macOS stub pairing",
+            "commands": [
+                f"diskutil addPartition {container} APFS \"FinnOS Stub\" {stub_bytes}B",
+                "# Stage minimal macOS boot stub (SystemVersion.plist + iBoot pairing) inside 'FinnOS Stub'",
+            ],
+            "notes": (
+                f"Allocates {STUB_VOLUME_GIB:.1f} GiB for the Apple Silicon boot-policy stub volume "
+                "required by 1TR (One True Recovery) to authorize custom Mach-O boot objects."
+            ),
+        },
+        {
+            "step": 3,
+            "title": f"Create {esp_mib} MiB FAT32 EFI System Partition & stage m1n1 + u-boot + finn-bootaa64.efi",
+            "commands": [
+                f"diskutil addPartition {disk} EFI \"FINNOS_ESP\" {esp_bytes}B",
+                "newfs_msdos -F 32 -v FINNOS_ESP /dev/<esp-slice>",
+                f"# Copy {m1n1_arg}/m1n1.bin, u-boot.bin, {dtb_name} -> ESP:/m1n1/boot.bin",
+                "# Copy finn-bootaa64.efi -> ESP:/EFI/BOOT/BOOTAA64.EFI",
+                "# Extract Apple Wi-Fi/BT/NVMe firmware from macOS -> ESP:/vendorfw/firmware.cpio",
+            ],
+            "notes": (
+                "Stages the Apple Silicon boot chain (m1n1 -> U-Boot -> finn-bootaa64.efi) "
+                "and vendor firmware archive on the dedicated FinnOS ESP."
+            ),
+        },
+        {
+            "step": 4,
+            "title": f"Create & populate FinnOS root partition ({root_gib:.2f} GiB)",
+            "commands": [
+                f"diskutil addPartition {disk} \"%Linux%\" \"FinnOS\" 0",
+                f"# Write verified FinnOS ARM64 rootfs image ({rootfs_arg}) to the new FinnOS root slice",
+                "# Write /boot/loader/entries/finnos.conf with root=PARTUUID=<finnos-root-partuuid>",
+            ],
+            "notes": (
+                "Uses the remaining freed space for the FinnOS Linux root filesystem. "
+                "macOS APFS volumes are never mounted read-write."
+            ),
+        },
+        {
+            "step": 5,
+            "title": "Activate FinnOS Stub in macOS Recovery OS (1TR)",
+            "commands": [
+                "bless --mount \"/Volumes/FinnOS Stub\" --setBoot --nextonly",
+                "# Reboot into 1TR (hold Power button -> Options -> Utilities -> Terminal) and run kmutil",
+            ],
+            "notes": "See Recovery OS (1TR) activation instructions below.",
+        },
+    ]
+
+    recovery_1tr = [
+        "1. Shut down your Mac completely (Apple menu -> Shut Down).",
+        "2. Press and HOLD the Power / Touch ID button until 'Loading startup options' appears.",
+        "3. Select 'Options' (macOS Recovery / 1TR) and authenticate with your macOS administrator password.",
+        "4. Open Utilities -> Terminal from the menu bar.",
+        "5. Run the following command to authorize m1n1 for ONLY the 'FinnOS Stub' volume "
+        "(macOS Full Security remains untouched):",
+        "   kmutil configure-boot -c /Volumes/FINNOS_ESP/m1n1/boot.bin --raw --entry-point 2048 "
+        "--lowest-virtual-address 0 -v \"/Volumes/FinnOS Stub\"",
+        "6. Reboot. Hold the Power button at startup anytime to switch between 'Macintosh HD' and 'FinnOS Stub'.",
+    ]
+
+    return InstallPlan(
+        valid=pf.ok,
+        errors=pf.errors,
+        warnings=pf.warnings,
+        container_id=host.container_id,
+        disk_id=host.disk_id,
+        current_container_gib=round(total_gib, 2),
+        current_free_gib=round(free_gib, 2),
+        requested_finnos_gib=round(size_gib, 2),
+        new_macos_container_gib=new_macos_container_gib,
+        remaining_macos_free_gib=remaining_macos_free_gib,
+        stub_gib=STUB_VOLUME_GIB,
+        esp_mib=esp_mib,
+        root_gib=root_gib,
+        board=asdict(board),
+        steps=steps,
+        recovery_1tr_instructions=recovery_1tr,
+    )
+
+
+def build_uninstall_plan(host: HostInfo) -> Dict[str, Any]:
+    container = host.container_id or "<macos-apfs-container>"
+    steps = [
+        {
+            "step": 1,
+            "title": "Verify partition identifiers (read-only)",
+            "commands": [
+                "diskutil list",
+                "diskutil apfs list",
+            ],
+            "notes": (
+                "Identify ONLY the three FinnOS slices: 'FinnOS Stub' (APFS), "
+                "'FINNOS_ESP' (EFI/FAT32), and 'FinnOS' (Linux root). "
+                "NEVER touch Macintosh HD, Preboot, Recovery, VM, Apple_APFS_ISC, or Apple_APFS_Recovery."
+            ),
+        },
+        {
+            "step": 2,
+            "title": "Delete the FinnOS Stub APFS volume/container",
+            "commands": [
+                "sudo diskutil apfs deleteVolume \"FinnOS Stub\"",
+                "sudo diskutil apfs deleteContainer <finnos-stub-container>",
+            ],
+            "notes": "Removes the 2.5 GiB macOS boot stub paired with FinnOS.",
+        },
+        {
+            "step": 3,
+            "title": "Erase FinnOS ESP and FinnOS Linux root slices to free space",
+            "commands": [
+                "sudo diskutil eraseVolume free NONE <finnos-esp-slice>",
+                "sudo diskutil eraseVolume free NONE <finnos-root-slice>",
+            ],
+            "notes": "Returns both slices to unallocated free space immediately following the macOS container.",
+        },
+        {
+            "step": 4,
+            "title": "Reclaim 100% of freed space back into the primary macOS APFS container",
+            "commands": [
+                f"sudo diskutil apfs resizeContainer {container} 0",
+            ],
+            "notes": (
+                f"Size '0' expands {container} to reclaim all contiguous free space back into macOS."
+            ),
+        },
+        {
+            "step": 5,
+            "title": "Ensure macOS is the default startup disk",
+            "commands": [
+                "sudo bless --mount / --setBoot",
+            ],
+            "notes": "Confirms Macintosh HD is selected as the default startup volume.",
+        },
+    ]
+    return {
+        "mode": "uninstall-plan",
+        "read_only": True,
+        "target_macos_container": container,
+        "protected_containers": host.protected_containers,
+        "steps": steps,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Output formatters
+# ---------------------------------------------------------------------------
+def build_inspect_payload(host: HostInfo) -> Dict[str, Any]:
+    board = lookup_board(host.model, host.targettype)
+    total_gib = round(bytes_to_gib(host.container_total_bytes), 2)
+    free_gib = round(bytes_to_gib(host.container_free_bytes), 2)
+    safe_budget_gib = compute_safe_resize_budget_gib(host)
+    pf = validate_preflight(host, size_gib=None)
+    can_fit_min = safe_budget_gib >= MIN_FINNOS_TOTAL_GIB
+
+    return {
+        "mode": "inspect",
+        "read_only": True,
+        "mock": host.mock,
+        "host": {
+            "os": host.os_name,
+            "arch": host.arch,
+            "model": host.model,
+            "targettype": host.targettype,
+            "normalized_target": normalize_target(host.targettype),
+            "cpu_brand": host.cpu_brand,
+            "memory_gib": round(bytes_to_gib(host.mem_bytes), 2) if host.mem_bytes else None,
+            "macos_version": host.macos_version,
+            "build_version": host.build_version,
+            "filevault_enabled": host.filevault_enabled,
+            "filevault_status": host.filevault_raw,
+        },
+        "board_support": asdict(board),
+        "storage": {
+            "disk_id": host.disk_id,
+            "container_id": host.container_id,
+            "physical_store": host.physical_store,
+            "container_content": host.container_content,
+            "container_total_gib": total_gib,
+            "container_free_gib": free_gib,
+            "min_macos_free_after_gib": MIN_MACOS_FREE_AFTER_GIB,
+            "min_finnos_total_gib": MIN_FINNOS_TOTAL_GIB,
+            "safe_resize_budget_gib": safe_budget_gib,
+            "can_fit_minimum_install": can_fit_min,
+            "protected_containers": host.protected_containers,
+            "protected_volumes": host.protected_volumes,
+        },
+        "preflight": {
+            "ok": pf.ok and can_fit_min,
+            "errors": pf.errors + (
+                [] if can_fit_min else [
+                    f"Safe resize budget ({safe_budget_gib:.2f} GiB) is below minimum FinnOS allocation ({MIN_FINNOS_TOTAL_GIB:.0f} GiB)."
+                ]
+            ),
+            "warnings": pf.warnings,
+        },
+    }
+
+
+def print_inspect_human(payload: Dict[str, Any]) -> None:
+    h = payload["host"]
+    b = payload["board_support"]
+    s = payload["storage"]
+    pf = payload["preflight"]
+
+    print("FinnOS Apple Silicon Dual-Boot Inspector (100% READ-ONLY)")
+    print("=" * 60)
+    if payload["mock"]:
+        print("Mode          : MOCK HOST FIXTURE (no live hardware probed)")
+    print(f"Hardware      : {b['name']}")
+    print(f"Model / Board : {h['model'] or 'unknown'} / {h['targettype'] or 'unknown'} (SoC: {b['soc']})")
+    print(f"Architecture  : {h['os']} {h['arch']} ({h['cpu_brand'] or 'unknown'})")
+    if h["memory_gib"] is not None:
+        print(f"Memory        : {h['memory_gib']:.1f} GiB")
+    print(f"macOS Version : {h['macos_version'] or 'unknown'} (Build {h['build_version'] or 'unknown'})")
+    print(f"FileVault     : {h['filevault_status']}")
+    print("-" * 60)
+    print(f"Support Tier  : {b['support_tier']}")
+    print(f"Device Tree   : {b['device_tree'] or 'NONE (unverified)'}")
+    print(f"Kernel Track  : {b['kernel_track']}")
+    print(f"Display Notch : {'Yes' if b['has_notch'] else 'No'}")
+    if b.get("notes"):
+        print(f"Board Notes   : {b['notes']}")
+    print("-" * 60)
+    print(f"APFS Container: {s['container_id'] or 'not found'} (store: {s['physical_store'] or 'n/a'}, disk: {s['disk_id'] or 'n/a'})")
+    print(f"Total / Free  : {s['container_total_gib']:.2f} GiB total / {s['container_free_gib']:.2f} GiB free")
+    print(f"macOS Floor   : {s['min_macos_free_after_gib']:.0f} GiB free space preserved after resize")
+    print(f"Safe Budget   : {s['safe_resize_budget_gib']:.2f} GiB available for FinnOS (min required: {s['min_finnos_total_gib']:.0f} GiB)")
+    print(f"Protected     : {len(s['protected_containers'])} system container(s), {len(s['protected_volumes'])} protected volume(s) — untouched")
+
+    if pf["warnings"]:
+        print("-" * 60)
+        print("Warnings:")
+        for w in pf["warnings"]:
+            print(f"  [!] {w}")
+
+    if pf["errors"]:
+        print("-" * 60)
+        print("Blocking Issues:")
+        for e in pf["errors"]:
+            print(f"  [X] {e}")
+    else:
+        print("-" * 60)
+        print("Status        : READY for planning (no changes were made to this Mac).")
+        print("Next step     : tools/finn-mac-install --plan --size-gb 48")
+
+
+def print_plan_human(plan: InstallPlan, heading: str) -> None:
+    print(heading)
+    print("=" * 60)
+    print(f"Hardware      : {plan.board['name']} ({plan.board['support_tier']} / {plan.board['kernel_track']})")
+    print(f"Device Tree   : {plan.board['device_tree'] or 'NONE (unverified)'}")
+    print(f"Container     : {plan.container_id or 'not found'} (disk: {plan.disk_id or 'n/a'})")
+    print(f"Current APFS  : {plan.current_container_gib:.2f} GiB total, {plan.current_free_gib:.2f} GiB free")
+    print(f"Target Resize : {plan.new_macos_container_gib:.2f} GiB macOS ({plan.remaining_macos_free_gib:.2f} GiB free remaining)")
+    print(
+        f"FinnOS Layout : {plan.requested_finnos_gib:.2f} GiB total = "
+        f"{plan.stub_gib:.1f} GiB Stub + {plan.esp_mib} MiB ESP + {plan.root_gib:.2f} GiB Root"
+    )
+
+    if plan.warnings:
+        print("-" * 60)
+        print("Warnings:")
+        for w in plan.warnings:
+            print(f"  [!] {w}")
+
+    if plan.errors:
+        print("-" * 60)
+        print("Preflight FAILED (would refuse to run):")
+        for e in plan.errors:
+            print(f"  [X] {e}")
+        return
+
+    print("-" * 60)
+    print("Ordered Execution Plan (NO COMMANDS EXECUTED):")
+    for s in plan.steps:
+        print(f"\nStep {s['step']}: {s['title']}")
+        for cmd in s["commands"]:
+            print(f"  $ {cmd}")
+        print(f"  Note: {s['notes']}")
+
+    print("\n" + "-" * 60)
+    print("Recovery OS (1TR) Activation Instructions:")
+    for line in plan.recovery_1tr_instructions:
+        print(f"  {line}")
+
+
+def print_uninstall_human(payload: Dict[str, Any]) -> None:
+    print("FinnOS Apple Silicon Uninstall & Space Reclaim Plan (100% READ-ONLY)")
+    print("=" * 60)
+    print(f"Target macOS APFS Container: {payload['target_macos_container']}")
+    for s in payload["steps"]:
+        print(f"\nStep {s['step']}: {s['title']}")
+        for cmd in s["commands"]:
+            print(f"  $ {cmd}")
+        print(f"  Note: {s['notes']}")
+
+
+# ---------------------------------------------------------------------------
+# Diskutil helpers for real --install (only invoked after final confirmation)
+# ---------------------------------------------------------------------------
+def _list_disk_partitions(disk_id: str) -> List[str]:
+    rc, out, err = _run_ro(["diskutil", "list", "-plist", disk_id])
+    if rc != 0 or not out:
+        raise RuntimeError(f"diskutil list -plist {disk_id} failed: {err.decode('utf-8', errors='replace').strip()}")
+    data = plistlib.loads(out)
+    ids: List[str] = []
+    for disk in data.get("AllDisksAndPartitions", []):
+        for part in disk.get("Partitions", []):
+            pid = part.get("DeviceIdentifier")
+            if pid:
+                ids.append(pid)
+    return ids
+
+
+def _diskutil_info_plist(dev: str) -> Dict[str, Any]:
+    rc, out, err = _run_ro(["diskutil", "info", "-plist", dev])
+    if rc != 0 or not out:
+        raise RuntimeError(f"diskutil info -plist {dev} failed: {err.decode('utf-8', errors='replace').strip()}")
+    return plistlib.loads(out)
+
+
+def _find_new_partition(before: List[str], after: List[str], label: str) -> str:
+    before_set = set(before)
+    added = [p for p in after if p not in before_set]
+    if len(added) != 1:
+        raise RuntimeError(
+            f"Expected exactly 1 new partition for {label}, found {added} (before={before}, after={after})."
+        )
+    return added[0]
+
+
+def _resolve_apfs_volume_mount(volume_name: str) -> Path:
+    """Locate (and mount if needed) a newly created APFS volume by name."""
+    rc, out, _ = _run_ro(["diskutil", "apfs", "list", "-plist"])
+    if rc == 0 and out:
+        apfs = plistlib.loads(out)
+        for container in apfs.get("Containers", []):
+            for vol in container.get("Volumes", []):
+                if vol.get("Name") == volume_name:
+                    dev = vol.get("DeviceIdentifier", "")
+                    mp = vol.get("MountPoint")
+                    if mp and Path(mp).is_dir():
+                        return Path(mp)
+                    if dev:
+                        subprocess.run(["diskutil", "mount", f"/dev/{dev}"], check=True)
+                        info = _diskutil_info_plist(f"/dev/{dev}")
+                        mp2 = info.get("MountPoint")
+                        if mp2 and Path(mp2).is_dir():
+                            return Path(mp2)
+    fallback = Path("/Volumes") / volume_name
+    if fallback.is_dir():
+        return fallback
+    raise RuntimeError(f"Could not locate mount point for APFS volume '{volume_name}'.")
+
+
+# ---------------------------------------------------------------------------
+# Real --install engine (requires explicit risk flag, artifacts, root, & TTY phrase)
+# ---------------------------------------------------------------------------
+def run_real_install(plan: InstallPlan, args: argparse.Namespace, host: Optional[HostInfo] = None) -> int:
+    if not plan.valid:
+        print_plan_human(plan, "FinnOS Dual-Boot Install — PREFLIGHT BLOCKED")
+        return 1
+
+    if host is not None and host.mock:
+        print("ERROR: Refusing to run real --install against a --mock-host fixture.", file=sys.stderr)
+        return 1
+
+    if os.geteuid() != 0:
+        print("ERROR: Real --install requires root privileges (re-run with sudo). No disk changes were made.", file=sys.stderr)
+        return 1
+
+    # Validate ALL required inputs BEFORE running a single mutating command
+    if not plan.container_id or not plan.disk_id:
+        print("ERROR: Missing target APFS container or disk identifier. No disk changes were made.", file=sys.stderr)
+        return 1
+
+    if not args.rootfs_image or not Path(args.rootfs_image).is_file() or Path(args.rootfs_image).stat().st_size == 0:
+        print(f"ERROR: Valid --rootfs-image file is required (got '{args.rootfs_image}'). No disk changes were made.", file=sys.stderr)
+        return 1
+    rootfs_path = Path(args.rootfs_image)
+    is_zstd = rootfs_path.name.endswith(".zst")
+    if is_zstd and shutil.which("zstd") is None:
+        print("ERROR: --rootfs-image is zstd-compressed (.zst) but 'zstd' is not in PATH. No disk changes were made.", file=sys.stderr)
+        return 1
+
+    if not args.m1n1_bundle or not Path(args.m1n1_bundle).is_dir():
+        print(f"ERROR: Valid --m1n1-bundle directory is required (got '{args.m1n1_bundle}'). No disk changes were made.", file=sys.stderr)
+        return 1
+    m1n1_dir = Path(args.m1n1_bundle)
+    m1n1_bin = m1n1_dir / "m1n1.bin"
+    uboot_bin = _find_uboot_in_bundle(m1n1_dir)
+    dtb_key = plan.board.get("device_tree")
+    dtb_file = _find_dtb_in_bundle(m1n1_dir, dtb_key) if dtb_key else None
+    boot_efi = _find_boot_efi_in_bundle(m1n1_dir)
+
+    if not m1n1_bin.is_file() or m1n1_bin.stat().st_size == 0:
+        print(f"ERROR: m1n1 bundle '{m1n1_dir}' is missing 'm1n1.bin'. No disk changes were made.", file=sys.stderr)
+        return 1
+    if uboot_bin is None:
+        print(f"ERROR: m1n1 bundle '{m1n1_dir}' is missing U-Boot binary. No disk changes were made.", file=sys.stderr)
+        return 1
+    if not dtb_key or dtb_file is None:
+        print(f"ERROR: m1n1 bundle '{m1n1_dir}' is missing matching device tree '{dtb_key}.dtb'. No disk changes were made.", file=sys.stderr)
+        return 1
+
+    if not args.ipsw_stub or not Path(args.ipsw_stub).is_dir():
+        print(
+            f"ERROR: Valid --ipsw-stub directory is required for signed 1TR APFS stub pairing "
+            f"(got '{args.ipsw_stub}'). No disk changes were made.",
+            file=sys.stderr,
+        )
+        return 1
+    ipsw_stub_dir = Path(args.ipsw_stub)
+    if not any(ipsw_stub_dir.iterdir()):
+        print(f"ERROR: --ipsw-stub directory '{ipsw_stub_dir}' is empty. No disk changes were made.", file=sys.stderr)
+        return 1
+
+    if not M1N1_STAGE_SCRIPT.is_file():
+        print(f"ERROR: Required staging script not found: {M1N1_STAGE_SCRIPT}. No disk changes were made.", file=sys.stderr)
+        return 1
+
+    if not sys.stdin.isatty():
+        print("ERROR: Real --install requires an interactive terminal for confirmation. No disk changes were made.", file=sys.stderr)
+        return 1
+
+    print_plan_human(plan, "FinnOS Dual-Boot Install — FINAL CONFIRMATION")
+    print("\n" + "!" * 60)
+    print("WARNING: You are about to resize your macOS APFS container and")
+    print("create new partitions on this Mac's internal SSD.")
+    print(f"Type exactly '{CONFIRMATION_PHRASE}' to proceed, or anything else to abort:")
+    try:
+        typed = input("> ").strip()
+    except (EOFError, KeyboardInterrupt):
+        print("\nAborted. No changes were made.")
+        return 1
+
+    if typed != CONFIRMATION_PHRASE:
+        print("Confirmation phrase did not match. Aborted — no changes were made.")
+        return 1
+
+    live_host = host if host is not None else probe_live_host()
+    new_container_bytes = max(0, live_host.container_total_bytes - gib_to_bytes(plan.requested_finnos_gib))
+    stub_bytes = gib_to_bytes(STUB_VOLUME_GIB)
+    esp_bytes = plan.esp_mib * 1024 * 1024
+
+    # Step 1: Non-destructively shrink primary macOS APFS container
+    print(f"\n[Step 1/5] Shrinking {plan.container_id} to {new_container_bytes}B...")
+    subprocess.run(
+        ["diskutil", "apfs", "resizeContainer", plan.container_id, f"{new_container_bytes}B"],
+        check=True,
+    )
+
+    # Step 2: Create 'FinnOS Stub' APFS volume and stage signed IPSW stub directory
+    print(f"\n[Step 2/5] Creating {STUB_VOLUME_GIB:.1f} GiB 'FinnOS Stub' APFS volume and staging stub...")
+    subprocess.run(
+        ["diskutil", "addPartition", plan.container_id, "APFS", "FinnOS Stub", f"{stub_bytes}B"],
+        check=True,
+    )
+    stub_mount = _resolve_apfs_volume_mount("FinnOS Stub")
+    shutil.copytree(ipsw_stub_dir, stub_mount, dirs_exist_ok=True, symlinks=True)
+    print(f"  Staged signed stub from {ipsw_stub_dir} -> {stub_mount}")
+
+    # Step 3: Create 512 MiB FAT32 ESP (FINNOS_ESP), stage m1n1 + U-Boot + EFI, collect vendor firmware
+    print(f"\n[Step 3/5] Creating {plan.esp_mib} MiB FAT32 ESP ('FINNOS_ESP') and staging boot chain + vendorfw...")
+    parts_before_esp = _list_disk_partitions(plan.disk_id)
+    subprocess.run(
+        ["diskutil", "addPartition", plan.disk_id, "EFI", "FINNOS_ESP", f"{esp_bytes}B"],
+        check=True,
+    )
+    esp_slice = _find_new_partition(parts_before_esp, _list_disk_partitions(plan.disk_id), "FINNOS_ESP")
+    esp_dev = f"/dev/{esp_slice}"
+    subprocess.run(["diskutil", "unmount", esp_dev], check=False)
+    subprocess.run(["newfs_msdos", "-F", "32", "-v", "FINNOS_ESP", esp_dev], check=True)
+    subprocess.run(["diskutil", "mount", esp_dev], check=True)
+    esp_info = _diskutil_info_plist(esp_dev)
+    esp_mount_str = esp_info.get("MountPoint")
+    if not esp_mount_str or not Path(esp_mount_str).is_dir():
+        raise RuntimeError(f"Failed to mount newly formatted ESP {esp_dev}.")
+    esp_mount = Path(esp_mount_str)
+
+    stage_cmd = [
+        str(M1N1_STAGE_SCRIPT),
+        "--esp", str(esp_mount),
+        "--m1n1", str(m1n1_bin),
+        "--uboot", str(uboot_bin),
+        "--dtb", str(dtb_file),
+    ]
+    if boot_efi is not None:
+        stage_cmd.extend(["--boot-efi", str(boot_efi)])
+    subprocess.run(stage_cmd, check=True)
+
+    fw_manifest = collect_vendor_firmware(esp_mount, live_host)
+    print(
+        f"  Collected {fw_manifest['total_firmware_files']} Apple firmware file(s) and "
+        f"{fw_manifest['icc']['count']} Retina ICC profile(s) -> {esp_mount / 'vendorfw'}"
+    )
+
+    # Step 4: Create FinnOS Linux root partition, stream rootfs image, write loader entry
+    print(f"\n[Step 4/5] Creating FinnOS Linux root partition on {plan.disk_id} and writing rootfs...")
+    parts_before_root = _list_disk_partitions(plan.disk_id)
+    subprocess.run(
+        ["diskutil", "addPartition", plan.disk_id, "%Linux%", "FinnOS", "0"],
+        check=True,
+    )
+    root_slice = _find_new_partition(parts_before_root, _list_disk_partitions(plan.disk_id), "FinnOS")
+    root_dev = f"/dev/{root_slice}"
+    root_rdev = f"/dev/r{root_slice}"
+    subprocess.run(["diskutil", "unmount", root_dev], check=False)
+
+    if is_zstd:
+        zstd_proc = subprocess.Popen(["zstd", "-dc", str(rootfs_path)], stdout=subprocess.PIPE)
+        try:
+            subprocess.run(["dd", f"of={root_rdev}", "bs=4m"], stdin=zstd_proc.stdout, check=True)
+        finally:
+            if zstd_proc.stdout is not None:
+                zstd_proc.stdout.close()
+        if zstd_proc.wait() != 0:
+            raise RuntimeError(f"zstd decompression failed for {rootfs_path}.")
+    else:
+        subprocess.run(["dd", f"if={rootfs_path}", f"of={root_rdev}", "bs=4m"], check=True)
+
+    root_info = _diskutil_info_plist(root_dev)
+    root_partuuid = root_info.get("DiskUUID") or root_info.get("PartitionUUID") or ""
+    if not root_partuuid:
+        raise RuntimeError(f"Could not determine PARTUUID for newly created root partition {root_dev}.")
+
+    entries_dir = esp_mount / "loader" / "entries"
+    entries_dir.mkdir(parents=True, exist_ok=True)
+    loader_entry = entries_dir / "finnos.conf"
+    loader_entry.write_text(
+        "title   FinnOS (Apple Silicon)\n"
+        "linux   /vmlinuz-linux-aurora\n"
+        "initrd  /initramfs-linux-aurora.img\n"
+        f"options root=PARTUUID={root_partuuid} rw quiet splash\n",
+        encoding="utf-8",
+    )
+    print(f"  Wrote {loader_entry} (root=PARTUUID={root_partuuid})")
+
+    # Step 5: Unmount ESP cleanly and print Recovery OS (1TR) instructions (NEVER auto-reboot)
+    print(f"\n[Step 5/5] Unmounting {esp_dev}...")
+    subprocess.run(["diskutil", "unmount", esp_dev], check=True)
+
+    print("\n" + "=" * 60)
+    print("FinnOS Dual-Boot Staging Complete!")
+    print("No automatic reboot was performed.")
+    print("-" * 60)
+    print("Next steps — Activate FinnOS Stub in macOS Recovery OS (1TR):")
+    for line in plan.recovery_1tr_instructions:
+        print(f"  {line}")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# CLI entrypoint
+# ---------------------------------------------------------------------------
+def build_arg_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="finn-mac-install",
+        description=(
+            "FinnOS Apple Silicon dual-boot inspector, planner, and installer. "
+            "Defaults to --inspect (100% read-only)."
+        ),
+    )
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--inspect",
+        action="store_true",
+        help="100%% read-only hardware, macOS, FileVault, and APFS space inspection (DEFAULT).",
+    )
+    mode.add_argument(
+        "--plan",
+        action="store_true",
+        help="100%% read-only partition layout & command planner (zero disk writes).",
+    )
+    mode.add_argument(
+        "--install",
+        action="store_true",
+        help="Run dual-boot installation (requires --i-understand-dual-boot-risks; use --dry-run to preview).",
+    )
+    mode.add_argument(
+        "--uninstall-plan",
+        action="store_true",
+        help="Print exact non-destructive steps to remove FinnOS and reclaim 100%% of space into macOS.",
+    )
+    mode.add_argument(
+        "--collect-firmware",
+        metavar="OUT_DIR",
+        type=str,
+        default=None,
+        help="100%% read-only on macOS: package local Apple Wi-Fi/BT/multitouch firmware and Retina ICC profiles into OUT_DIR/vendorfw/.",
+    )
+
+    p.add_argument("--size-gb", type=float, default=None, help="Total GiB to allocate for FinnOS (minimum 24 GiB, default 48 GiB).")
+    p.add_argument("--esp-size-mb", type=int, default=DEFAULT_ESP_MIB, help=f"EFI System Partition size in MiB (default: {DEFAULT_ESP_MIB}).")
+    p.add_argument("--rootfs-image", type=str, default=None, help="Path to verified FinnOS ARM64 rootfs image (.img or .img.zst, required for real --install).")
+    p.add_argument("--m1n1-bundle", type=str, default=None, help="Path to m1n1 + u-boot + DTB bundle (required for real --install).")
+    p.add_argument("--ipsw-stub", type=str, default=None, help="Path to signed macOS IPSW stub directory (required for real --install).")
+    p.add_argument(
+        "--i-understand-dual-boot-risks",
+        action="store_true",
+        help="Required acknowledgement flag for --install.",
+    )
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print the complete execution plan without executing any mutating command.",
+    )
+    p.add_argument("--json", action="store_true", help="Emit machine-readable JSON output.")
+    p.add_argument(
+        "--mock-host",
+        type=str,
+        default=None,
+        help="Load a synthetic macOS host fixture JSON instead of probing local hardware.",
+    )
+    return p
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = build_arg_parser()
+    args = parser.parse_args(argv)
+
+    # Default mode is --inspect (100% read-only)
+    if not (args.inspect or args.plan or args.install or args.uninstall_plan or args.collect_firmware):
+        args.inspect = True
+
+    if args.mock_host:
+        try:
+            host = load_mock_host(args.mock_host)
+        except Exception as exc:
+            print(f"ERROR: Failed to load mock host fixture '{args.mock_host}': {exc}", file=sys.stderr)
+            return 1
+    else:
+        host = probe_live_host()
+
+    if args.collect_firmware:
+        manifest = collect_vendor_firmware(Path(args.collect_firmware), host)
+        if args.json:
+            print(json.dumps(manifest, indent=2))
+        else:
+            print_collect_firmware_human(manifest)
+        return 0
+
+    if args.inspect:
+        payload = build_inspect_payload(host)
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            print_inspect_human(payload)
+        return 0 if payload["preflight"]["ok"] else 1
+
+    if args.uninstall_plan:
+        payload = build_uninstall_plan(host)
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            print_uninstall_human(payload)
+        return 0
+
+    if args.plan:
+        plan = build_install_plan(
+            host=host,
+            size_gib=args.size_gb,
+            esp_mib=args.esp_size_mb,
+            rootfs_image=args.rootfs_image,
+            m1n1_bundle=args.m1n1_bundle,
+            ipsw_stub=args.ipsw_stub,
+            require_install_artifacts=False,
+            require_root=False,
+        )
+        if args.json:
+            print(json.dumps({"mode": "plan", "read_only": True, **asdict(plan)}, indent=2))
+        else:
+            print_plan_human(plan, "FinnOS Apple Silicon Dual-Boot Plan (100% READ-ONLY)")
+        return 0 if plan.valid else 1
+
+    if args.install:
+        if not args.i_understand_dual_boot_risks:
+            msg = (
+                "REFUSED: --install requires --i-understand-dual-boot-risks. "
+                "Run with --inspect or --plan first (zero disk changes)."
+            )
+            if args.json:
+                print(json.dumps({"mode": "install", "valid": False, "errors": [msg]}, indent=2))
+            else:
+                print(msg, file=sys.stderr)
+            return 1
+
+        if args.size_gb is None:
+            msg = "REFUSED: --install requires an explicit --size-gb N (minimum 24 GiB)."
+            if args.json:
+                print(json.dumps({"mode": "install", "valid": False, "errors": [msg]}, indent=2))
+            else:
+                print(msg, file=sys.stderr)
+            return 1
+
+        if args.dry_run:
+            plan = build_install_plan(
+                host=host,
+                size_gib=args.size_gb,
+                esp_mib=args.esp_size_mb,
+                rootfs_image=args.rootfs_image,
+                m1n1_bundle=args.m1n1_bundle,
+                ipsw_stub=args.ipsw_stub,
+                require_install_artifacts=False,
+                require_root=False,
+            )
+            if args.json:
+                print(json.dumps({"mode": "install-dry-run", "read_only": True, **asdict(plan)}, indent=2))
+            else:
+                print_plan_human(plan, "FinnOS Apple Silicon Dual-Boot Install (--dry-run, ZERO WRITES)")
+            return 0 if plan.valid else 1
+
+        # Real (mutating) install path: enforce root + artifacts + interactive confirmation
+        plan = build_install_plan(
+            host=host,
+            size_gib=args.size_gb,
+            esp_mib=args.esp_size_mb,
+            rootfs_image=args.rootfs_image,
+            m1n1_bundle=args.m1n1_bundle,
+            ipsw_stub=args.ipsw_stub,
+            require_install_artifacts=True,
+            require_root=not host.mock,
+        )
+        return run_real_install(plan, args, host=host)
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

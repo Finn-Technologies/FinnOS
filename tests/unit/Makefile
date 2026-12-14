@@ -71,7 +71,8 @@ BINS          = test_app_registry test_animation test_spring test_compositor \
                 test_display_modes test_session_client test_search test_compat test_windows_modules \
                 test_darwin test_ohos test_android test_sys_files test_oobe \
                 test_recovery test_bootloader test_store test_app_suggest test_shell_dock test_catalog_watch test_macos_menu_bar \
-                test_accounts test_unlock_command test_login_session test_macbook_profile
+                test_accounts test_unlock_command test_login_session test_macbook_profile \
+                test_apple_silicon_profile test_display_insets
 
 # The host-only suite also runs on machines without Qt. Native build jobs
 # provide Qt and exercise the same PDF and gallery controller used by Viewer.
@@ -116,6 +117,12 @@ test_macos_menu_bar: test_macos_menu_bar.cpp ../../src/common/macos_menu_bar.hpp
 
 test_macbook_profile: test_macbook_profile.cpp ../../src/system/macbook_profile.hpp
 	$(CXX) $(CXXFLAGS) $(SAN) -I../../src -o $@ test_macbook_profile.cpp
+
+test_apple_silicon_profile: test_apple_silicon_profile.cpp ../../src/system/apple_silicon_profile.hpp
+	$(CXX) $(CXXFLAGS) $(SAN) -I../../src -o $@ test_apple_silicon_profile.cpp
+
+test_display_insets: test_display_insets.cpp ../../src/shell/display_insets.hpp
+	$(CXX) $(CXXFLAGS) $(SAN) -I../../src -o $@ test_display_insets.cpp
 
 test_compositor: test_compositor.cpp ../../src/common/pointer_tuning.hpp ../../src/comp/core/backdrop_crop.hpp ../../src/comp/core/finger_scroll.hpp \
 		../../src/comp/core/surface_geometry.hpp \
@@ -290,6 +297,8 @@ endif
 	./test_catalog_watch
 	./test_macos_menu_bar
 	./test_macbook_profile
+	./test_apple_silicon_profile
+	./test_display_insets
 	python3 test_tokens.py
 
 clean:

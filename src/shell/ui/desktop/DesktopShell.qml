@@ -114,8 +114,9 @@ Item {
     SpotlightPopover {
         id: spotlight
         anchors.horizontalCenter: parent.horizontalCenter
-        y: Math.max(24, Math.min(Math.round(parent.height * 0.28),
-            Math.max(24, unifiedTaskbar.y - root.popoverGap - height * root.popoverScale)))
+        readonly property int topClearance: ShellCorona.hasNotch ? Math.max(24, ShellCorona.notchHeight + 8) : 24
+        y: Math.max(topClearance, Math.min(Math.round(parent.height * 0.28),
+            Math.max(topClearance, unifiedTaskbar.y - root.popoverGap - height * root.popoverScale)))
         scale: root.popoverScale
         transformOrigin: Item.Top
         shown: ShellCorona.activePanel === "search"

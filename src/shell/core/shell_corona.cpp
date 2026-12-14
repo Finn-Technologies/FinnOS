@@ -24,6 +24,7 @@
 #include <QJsonObject>
 #include <QQuickWindow>
 #include <QRegion>
+#include <QScreen>
 #include <QStandardPaths>
 #include <QUrl>
 #include <algorithm>
@@ -626,6 +627,9 @@ ShellCorona::ShellCorona(QObject* parent)
       app_model_(new AppCatalogModel(this)),
       notif_model_(new NotificationListModel(this)),
       services_(this) {
+    const double initial_dpr =
+        QGuiApplication::primaryScreen() ? QGuiApplication::primaryScreen()->devicePixelRatio() : 1.0;
+    display_insets_ = detect_live_display_insets(initial_dpr);
     loadUsers();
     updateClock();
     connect(&services_, &finn::sys::FinnDesktopServices::stateUpdated, this,
@@ -676,6 +680,16 @@ bool ShellCorona::waylandSession() const {
 void ShellCorona::attachWindow(QQuickWindow* window) {
     shell_window_ = window;
     if (!shell_window_) return;
+    const double win_dpr = shell_window_->effectiveDevicePixelRatio();
+    if (win_dpr > 0.0) {
+        const DisplayInsets updated = detect_live_display_insets(win_dpr);
+        if (updated.has_notch != display_insets_.has_notch ||
+            updated.logical_top_inset() != display_insets_.logical_top_inset() ||
+            updated.logical_notch_width() != display_insets_.logical_notch_width()) {
+            display_insets_ = updated;
+            emit displayInsetsChanged();
+        }
+    }
     // outputScaleRatio NOTIFY is windowsChanged; a bare resize changed
     // only dockDockedChanged, leaving the ratio stale until the next poll.
     connect(shell_window_, &QWindow::widthChanged, this,
@@ -891,8 +905,11 @@ void ShellCorona::publishBlurRects() {
 
     // Menu dropdowns float over windows. Only their persistent bar needs
     // space in the desktop work area, in the same units as the dock targets.
-    const int top = (macos_menu_visible_ || macos_status_visible_) && !locked_
-        ? static_cast<int>(std::lround(std::max(22, scaled(30)) * sy)) : 0;
+    const int menu_bar_h = (macos_menu_visible_ || macos_status_visible_) && !locked_
+        ? std::max(std::max(22, scaled(30)), notchHeight()) : 0;
+    const int top_logical = !locked_ ? std::max(menu_bar_h, notchHeight()) : 0;
+    const int top = top_logical > 0
+        ? static_cast<int>(std::lround(top_logical * sy)) : 0;
     QByteArray targets = "#TOP\t" + QByteArray::number(top) + '\n';
     for (const QVariant& iv : items) {
         const QVariantMap im = iv.toMap();
@@ -1015,7 +1032,7 @@ void ShellCorona::updateInputRegion() {
     // macOS global menu bar strip (and its open dropdown band): without
     // these rects the mask would pass every top-bar click to the app.
     if (macos_menu_visible_ || macos_status_visible_) {
-        const int bar_h = std::max(22, scaled(30));
+        const int bar_h = std::max(std::max(22, scaled(30)), notchHeight());
         reg |= QRect(0, 0, w, bar_h);
         if (macos_menu_dropdown_open_) {
             reg |= QRect(0, bar_h, w, scaled(340));

@@ -1,0 +1,13 @@
+[Unit]
+Description=FinnOS Apple Silicon Runtime Hardware Quirks
+Documentation=man:finn-apple-silicon-setup(1)
+ConditionPathExists=/proc/device-tree/compatible
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/finn-apple-silicon-setup apply-runtime
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

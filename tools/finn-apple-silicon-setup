@@ -1,0 +1,866 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# finn-apple-silicon-setup — Apple Silicon (M1/M2/M3/M4 & A18 Pro MacBook Neo)
+# hardware profile, display notch geometry, input, speaker safety, and runtime
+# setup helper for FinnOS.
+#
+#   finn-apple-silicon-setup detect [--json] [--compatible STR] [--board ID]
+#   finn-apple-silicon-setup status [--compatible STR] [--board ID]
+#   finn-apple-silicon-setup battery-limit [60..100] [--dry-run]
+#   sudo finn-apple-silicon-setup apply [--dry-run] [--compatible STR] [--board ID] [--root DIR]
+#   sudo finn-apple-silicon-setup apply-runtime [--dry-run] [--compatible STR] [--board ID]
+#   sudo finn-apple-silicon-setup revert [--root DIR]
+#
+# Never fakes missing drivers, firmware, 16 KiB kernel support, or speaker
+# safety daemons; reports live system state honestly.
+set -euo pipefail
+export PATH="/usr/sbin:/usr/bin:/sbin:/bin"
+
+die() { printf 'finn-apple-silicon-setup: error: %s\n' "$*" >&2; exit 1; }
+note() { printf '==> %s\n' "$*"; }
+
+usage() {
+    cat <<'EOF'
+Usage: finn-apple-silicon-setup detect [--json] [--compatible STR] [--board ID]
+       finn-apple-silicon-setup status [--compatible STR] [--board ID]
+       finn-apple-silicon-setup battery-limit [60..100] [--dry-run]
+       finn-apple-silicon-setup apply [--dry-run] [--compatible STR] [--board ID] [--root DIR]
+       finn-apple-silicon-setup apply-runtime [--dry-run] [--compatible STR] [--board ID]
+       finn-apple-silicon-setup revert [--root DIR]
+
+Configure Apple Silicon (M1/M2/M3/M4 and MacBook Neo) hardware support on FinnOS.
+
+  detect          Identify Apple Silicon board, SoC, notch geometry, and support tier.
+  status          Report live kernel, page size, DRM/AGX, audio, Wi-Fi, BT, input, battery, camera, backlight, and Touch ID.
+  battery-limit   Inspect or set macsmc-battery charge_control_end_threshold (60..100%).
+  apply           Write modprobe, modules-load, mkinitcpio, udev, libinput, PipeWire, logind, profile.d, and hardware configs.
+  apply-runtime   Write runtime display hints (/run/finn/hardware-display.env) and check speakersafetyd.
+  revert          Remove all FinnOS Apple Silicon override configs.
+EOF
+}
+
+read_dt_compatible() {
+    if [ -r /proc/device-tree/compatible ]; then
+        tr '\0' ' ' < /proc/device-tree/compatible | sed 's/[[:space:]]*$//'
+    else
+        printf ''
+    fi
+}
+
+to_lower() {
+    printf '%s' "$1" | tr '[:upper:]' '[:lower:]'
+}
+
+# Set subsystem status and support tier from SOC, matching src/system/apple_silicon_profile.hpp.
+apply_tier_subsystems() {
+    TOUCH_ID_STATUS="unsupported"
+    case "$SOC" in
+        t8103|t6000|t6001|t6002|t8112|t6020|t6021|t6022)
+            SUPPORT_TIER="supported"
+            KERNEL_TRACK="asahi-stable"
+            GPU_STATUS="working"
+            AUDIO_STATUS="working"
+            WIFI_STATUS="working"
+            BT_STATUS="working"
+            SLEEP_STATUS="working"
+            CAMERA_STATUS="working"
+            ;;
+        t8140)
+            SUPPORT_TIER="supported"
+            KERNEL_TRACK="aurora-stable"
+            GPU_STATUS="working"
+            AUDIO_STATUS="working"
+            WIFI_STATUS="working"
+            BT_STATUS="working"
+            SLEEP_STATUS="working"
+            CAMERA_STATUS="experimental"
+            ;;
+        t8122|t6030|t6031)
+            SUPPORT_TIER="beta"
+            KERNEL_TRACK="aurora-stable"
+            GPU_STATUS="experimental"
+            AUDIO_STATUS="working"
+            WIFI_STATUS="working"
+            BT_STATUS="working"
+            SLEEP_STATUS="experimental"
+            CAMERA_STATUS="experimental"
+            ;;
+        t8132|t6040|t6041)
+            SUPPORT_TIER="experimental"
+            KERNEL_TRACK="aurora-edge"
+            GPU_STATUS="experimental"
+            AUDIO_STATUS="experimental"
+            WIFI_STATUS="experimental"
+            BT_STATUS="experimental"
+            SLEEP_STATUS="experimental"
+            CAMERA_STATUS="unsupported"
+            ;;
+        *)
+            SUPPORT_TIER="unsupported"
+            KERNEL_TRACK=""
+            GPU_STATUS="unsupported"
+            AUDIO_STATUS="unsupported"
+            WIFI_STATUS="unsupported"
+            BT_STATUS="unsupported"
+            SLEEP_STATUS="unsupported"
+            CAMERA_STATUS="unsupported"
+            ;;
+    esac
+}
+
+map_macos_model() {
+    case "$1" in
+        mac16,12) printf 'j713' ;;
+        mac16,13) printf 'j715' ;;
+        mac16,1)  printf 'j604' ;;
+        mac16,6)  printf 'j614s' ;;
+        mac16,8)  printf 'j614c' ;;
+        mac16,7)  printf 'j616s' ;;
+        mac16,5)  printf 'j616c' ;;
+        mac16,10) printf 'j773g' ;;
+        mac16,11) printf 'j773s' ;;
+        mac15,12) printf 'j613' ;;
+        mac15,13) printf 'j615' ;;
+        mac15,3)  printf 'j504' ;;
+        mac15,6)  printf 'j514s' ;;
+        mac15,8|mac15,10) printf 'j514c' ;;
+        mac15,7)  printf 'j516s' ;;
+        mac15,9|mac15,11) printf 'j516c' ;;
+        mac14,2)  printf 'j413' ;;
+        mac14,15) printf 'j415' ;;
+        mac14,7)  printf 'j493' ;;
+        mac14,9)  printf 'j414s' ;;
+        mac14,5)  printf 'j414c' ;;
+        mac14,10) printf 'j416s' ;;
+        mac14,6)  printf 'j416c' ;;
+        macbookair10,1) printf 'j313' ;;
+        macbookpro17,1) printf 'j293' ;;
+        macbookpro18,3) printf 'j314s' ;;
+        macbookpro18,4) printf 'j314c' ;;
+        macbookpro18,1) printf 'j316s' ;;
+        macbookpro18,2) printf 'j316c' ;;
+        *) printf '' ;;
+    esac
+}
+
+set_board_profile() {
+    IS_APPLE_SILICON=1
+    SOC="$1"
+    BOARD_ID="$2"
+    MARKETING_NAME="$3"
+    DTB_NAME="$4"
+    IS_LAPTOP="$5"
+    HAS_NOTCH="$6"
+    NOTCH_HEIGHT_PX="$7"
+    NOTCH_WIDTH_PX="$8"
+    HAS_FAN="$9"
+    REC_SCALE="2.0"
+    PAGE_SIZE_KB=16
+    NEEDS_SPEAKER_SAFETY="$IS_LAPTOP"
+    NEEDS_APPLE_FIRMWARE=1
+    apply_tier_subsystems
+}
+
+classify_board_token() {
+    local raw="$1"
+    local lower
+    lower="$(to_lower "$raw")"
+    [ -n "$lower" ] || return 1
+
+    local mapped
+    mapped="$(map_macos_model "$lower")"
+    if [ -n "$mapped" ]; then
+        lower="$mapped"
+    else
+        case "$lower" in
+            apple,*) lower="${lower#apple,}" ;;
+            *,*) return 1 ;;
+        esac
+        case "$lower" in
+            ??*ap) lower="${lower%ap}" ;;
+        esac
+    fi
+
+    case "$lower" in
+        j713)  set_board_profile t8132 j713 "MacBook Air (13-inch, M4)"     t8132-j713.dtb  1 1 64 400 0 ;;
+        j715)  set_board_profile t8132 j715 "MacBook Air (15-inch, M4)"     t8132-j715.dtb  1 1 64 400 0 ;;
+        j604)  set_board_profile t8132 j604 "MacBook Pro (14-inch, M4)"     t8132-j604.dtb  1 1 74 400 1 ;;
+        j614|j614s) set_board_profile t6040 j614 "MacBook Pro (14-inch, M4 Pro)" t6040-j614s.dtb 1 1 74 400 1 ;;
+        j614c) set_board_profile t6041 j614 "MacBook Pro (14-inch, M4 Max)" t6041-j614c.dtb 1 1 74 400 1 ;;
+        j616|j616s) set_board_profile t6040 j616 "MacBook Pro (16-inch, M4 Pro)" t6040-j616s.dtb 1 1 74 400 1 ;;
+        j616c) set_board_profile t6041 j616 "MacBook Pro (16-inch, M4 Max)" t6041-j616c.dtb 1 1 74 400 1 ;;
+        j773|j773g) set_board_profile t8132 j773 "Mac mini (M4)"            t8132-j773g.dtb 0 0 0  0   1 ;;
+        j773s) set_board_profile t6040 j773 "Mac mini (M4 Pro)"             t6040-j773s.dtb 0 0 0  0   1 ;;
+        j700)  set_board_profile t8140 j700 "MacBook Neo"                   t8140-j700.dtb  1 0 0  0   0 ;;
+        j613)  set_board_profile t8122 j613 "MacBook Air (13-inch, M3)"     t8122-j613.dtb  1 1 64 400 0 ;;
+        j615)  set_board_profile t8122 j615 "MacBook Air (15-inch, M3)"     t8122-j615.dtb  1 1 64 400 0 ;;
+        j504)  set_board_profile t8122 j504 "MacBook Pro (14-inch, M3)"     t8122-j504.dtb  1 1 74 400 1 ;;
+        j514|j514s) set_board_profile t6030 j514 "MacBook Pro (14-inch, M3 Pro)" t6030-j514s.dtb 1 1 74 400 1 ;;
+        j514c) set_board_profile t6031 j514 "MacBook Pro (14-inch, M3 Max)" t6031-j514c.dtb 1 1 74 400 1 ;;
+        j516|j516s) set_board_profile t6030 j516 "MacBook Pro (16-inch, M3 Pro)" t6030-j516s.dtb 1 1 74 400 1 ;;
+        j516c) set_board_profile t6031 j516 "MacBook Pro (16-inch, M3 Max)" t6031-j516c.dtb 1 1 74 400 1 ;;
+        j413)  set_board_profile t8112 j413 "MacBook Air (13-inch, M2)"     t8112-j413.dtb  1 1 64 400 0 ;;
+        j415)  set_board_profile t8112 j415 "MacBook Air (15-inch, M2)"     t8112-j415.dtb  1 1 64 400 0 ;;
+        j493)  set_board_profile t8112 j493 "MacBook Pro (13-inch, M2)"     t8112-j493.dtb  1 0 0  0   1 ;;
+        j414|j414s) set_board_profile t6020 j414 "MacBook Pro (14-inch, M2 Pro)" t6020-j414s.dtb 1 1 74 400 1 ;;
+        j414c) set_board_profile t6021 j414 "MacBook Pro (14-inch, M2 Max)" t6021-j414c.dtb 1 1 74 400 1 ;;
+        j416|j416s) set_board_profile t6020 j416 "MacBook Pro (16-inch, M2 Pro)" t6020-j416s.dtb 1 1 74 400 1 ;;
+        j416c) set_board_profile t6021 j416 "MacBook Pro (16-inch, M2 Max)" t6021-j416c.dtb 1 1 74 400 1 ;;
+        j313)  set_board_profile t8103 j313 "MacBook Air (13-inch, M1)"     t8103-j313.dtb  1 0 0  0   0 ;;
+        j293)  set_board_profile t8103 j293 "MacBook Pro (13-inch, M1)"     t8103-j293.dtb  1 0 0  0   1 ;;
+        j314|j314s) set_board_profile t6000 j314 "MacBook Pro (14-inch, M1 Pro)" t6000-j314s.dtb 1 1 74 400 1 ;;
+        j314c) set_board_profile t6001 j314 "MacBook Pro (14-inch, M1 Max)" t6001-j314c.dtb 1 1 74 400 1 ;;
+        j316|j316s) set_board_profile t6000 j316 "MacBook Pro (16-inch, M1 Pro)" t6000-j316s.dtb 1 1 74 400 1 ;;
+        j316c) set_board_profile t6001 j316 "MacBook Pro (16-inch, M1 Max)" t6001-j316c.dtb 1 1 74 400 1 ;;
+        *) return 1 ;;
+    esac
+    return 0
+}
+
+parse_soc_token() {
+    local tok="$1"
+    case "$tok" in
+        apple,*) tok="${tok#apple,}" ;;
+        *,*) printf ''; return 0 ;;
+    esac
+    case "$tok" in
+        t8103|t6000|t6001|t6002|t8112|t6020|t6021|t6022|t8122|t6030|t6031|t8132|t6040|t6041|t8140)
+            printf '%s' "$tok"
+            ;;
+        *) printf '' ;;
+    esac
+}
+
+reset_profile() {
+    IS_APPLE_SILICON=0
+    SOC="unknown"
+    SUPPORT_TIER="unsupported"
+    BOARD_ID=""
+    MARKETING_NAME=""
+    DTB_NAME=""
+    KERNEL_TRACK=""
+    IS_LAPTOP=0
+    HAS_NOTCH=0
+    NOTCH_HEIGHT_PX=0
+    NOTCH_WIDTH_PX=0
+    REC_SCALE="2.0"
+    PAGE_SIZE_KB=16
+    HAS_FAN=0
+    NEEDS_SPEAKER_SAFETY=0
+    NEEDS_APPLE_FIRMWARE=1
+    GPU_STATUS="unsupported"
+    AUDIO_STATUS="unsupported"
+    WIFI_STATUS="unsupported"
+    BT_STATUS="unsupported"
+    SLEEP_STATUS="unsupported"
+    TOUCH_ID_STATUS="unsupported"
+    CAMERA_STATUS="unsupported"
+}
+
+classify_inputs() {
+    local compat="$1"
+    local board="$2"
+    reset_profile
+
+    if [ -n "$board" ]; then
+        classify_board_token "$board" || true
+        return 0
+    fi
+
+    [ -n "$compat" ] || compat="$(read_dt_compatible)"
+    [ -n "$compat" ] || return 0
+
+    local norm_compat
+    norm_compat="$(printf '%s' "$compat" | sed 's/,apple,/ apple,/g' | tr '; \t\r\n' '     ')"
+    local tok detected_soc="" found_board=0
+    for tok in $norm_compat; do
+        local ltok
+        ltok="$(to_lower "$tok")"
+        if [ "$found_board" = 0 ] && classify_board_token "$ltok"; then
+            found_board=1
+        fi
+        local s
+        s="$(parse_soc_token "$ltok")"
+        if [ -n "$s" ] && [ -z "$detected_soc" ]; then
+            detected_soc="$s"
+        fi
+    done
+
+    if [ "$found_board" = 1 ]; then
+        if [ -n "$detected_soc" ] && [ "$detected_soc" != "$SOC" ]; then
+            SOC="$detected_soc"
+            apply_tier_subsystems
+        fi
+        return 0
+    fi
+
+    if [ -n "$detected_soc" ]; then
+        IS_APPLE_SILICON=1
+        SOC="$detected_soc"
+        MARKETING_NAME="Apple Silicon (${detected_soc})"
+        REC_SCALE="2.0"
+        PAGE_SIZE_KB=16
+        NEEDS_APPLE_FIRMWARE=1
+        apply_tier_subsystems
+        if [ "$SUPPORT_TIER" = "supported" ]; then
+            SUPPORT_TIER="experimental"
+        fi
+    fi
+}
+
+bool_json() {
+    if [ "$1" = 1 ]; then printf 'true'; else printf 'false'; fi
+}
+
+cmd_detect() {
+    local json=0 compat="" board=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --json) json=1 ;;
+            --compatible) shift; [ $# -gt 0 ] || die "--compatible requires an argument"; compat="$1" ;;
+            --board) shift; [ $# -gt 0 ] || die "--board requires an argument"; board="$1" ;;
+            -h|--help) usage; exit 0 ;;
+            *) die "unknown option for detect: $1" ;;
+        esac
+        shift
+    done
+
+    classify_inputs "$compat" "$board"
+
+    if [ "$json" = 1 ]; then
+        printf '{\n'
+        printf '  "is_apple_silicon": %s,\n' "$(bool_json "$IS_APPLE_SILICON")"
+        printf '  "soc": "%s",\n' "$SOC"
+        printf '  "support_tier": "%s",\n' "$SUPPORT_TIER"
+        printf '  "board_id": "%s",\n' "$BOARD_ID"
+        printf '  "marketing_name": "%s",\n' "$MARKETING_NAME"
+        printf '  "dtb_name": "%s",\n' "$DTB_NAME"
+        printf '  "kernel_track": "%s",\n' "$KERNEL_TRACK"
+        printf '  "is_laptop": %s,\n' "$(bool_json "$IS_LAPTOP")"
+        printf '  "has_notch": %s,\n' "$(bool_json "$HAS_NOTCH")"
+        printf '  "notch_height_px": %s,\n' "$NOTCH_HEIGHT_PX"
+        printf '  "notch_width_px": %s,\n' "$NOTCH_WIDTH_PX"
+        printf '  "recommended_scale": %s,\n' "$REC_SCALE"
+        printf '  "page_size_kb": %s,\n' "$PAGE_SIZE_KB"
+        printf '  "has_fan": %s,\n' "$(bool_json "$HAS_FAN")"
+        printf '  "needs_speaker_safety": %s,\n' "$(bool_json "$NEEDS_SPEAKER_SAFETY")"
+        printf '  "needs_apple_firmware": %s,\n' "$(bool_json "$NEEDS_APPLE_FIRMWARE")"
+        printf '  "subsystems": {\n'
+        printf '    "gpu": "%s",\n' "$GPU_STATUS"
+        printf '    "audio": "%s",\n' "$AUDIO_STATUS"
+        printf '    "wifi": "%s",\n' "$WIFI_STATUS"
+        printf '    "bluetooth": "%s",\n' "$BT_STATUS"
+        printf '    "sleep": "%s",\n' "$SLEEP_STATUS"
+        printf '    "touch_id": "%s",\n' "$TOUCH_ID_STATUS"
+        printf '    "camera": "%s"\n' "$CAMERA_STATUS"
+        printf '  }\n'
+        printf '}\n'
+        return 0
+    fi
+
+    if [ "$IS_APPLE_SILICON" != 1 ]; then
+        printf 'Hardware: not an Apple Silicon Mac\n'
+        return 0
+    fi
+    printf 'Marketing Name:    %s\n' "$MARKETING_NAME"
+    printf 'Board ID:          %s\n' "${BOARD_ID:-unknown}"
+    printf 'SoC:               %s\n' "$SOC"
+    printf 'Support Tier:      %s\n' "$SUPPORT_TIER"
+    printf 'Kernel Track:      %s\n' "$KERNEL_TRACK"
+    [ -n "$DTB_NAME" ] && printf 'Device Tree Blob:  %s\n' "$DTB_NAME"
+    printf 'Form Factor:       %s (fan: %s)\n' \
+        "$([ "$IS_LAPTOP" = 1 ] && echo laptop || echo desktop)" \
+        "$([ "$HAS_FAN" = 1 ] && echo yes || echo no)"
+    printf 'Display Notch:     %s (%sx%s px, recommended scale %sx)\n' \
+        "$([ "$HAS_NOTCH" = 1 ] && echo yes || echo no)" \
+        "$NOTCH_HEIGHT_PX" "$NOTCH_WIDTH_PX" "$REC_SCALE"
+    printf 'Page Size:         %s KiB\n' "$PAGE_SIZE_KB"
+    printf 'Speaker Safety:    %s\n' "$([ "$NEEDS_SPEAKER_SAFETY" = 1 ] && echo speakersafetyd || echo none)"
+    printf 'Subsystems:        gpu=%s audio=%s wifi=%s bt=%s sleep=%s touch_id=%s camera=%s\n' \
+        "$GPU_STATUS" "$AUDIO_STATUS" "$WIFI_STATUS" "$BT_STATUS" "$SLEEP_STATUS" "$TOUCH_ID_STATUS" "$CAMERA_STATUS"
+}
+
+module_loaded() {
+    local mod="$1"
+    local us="${mod//-/_}"
+    if [ -d "/sys/module/${us}" ] || [ -d "/sys/module/${mod}" ]; then
+        return 0
+    fi
+    if [ -r /proc/modules ] && grep -qE "^(${us}|${mod})[[:space:]]" /proc/modules 2>/dev/null; then
+        return 0
+    fi
+    return 1
+}
+
+cmd_status() {
+    local compat="" board=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --compatible) shift; [ $# -gt 0 ] || die "--compatible requires an argument"; compat="$1" ;;
+            --board) shift; [ $# -gt 0 ] || die "--board requires an argument"; board="$1" ;;
+            -h|--help) usage; exit 0 ;;
+            *) die "unknown option for status: $1" ;;
+        esac
+        shift
+    done
+
+    classify_inputs "$compat" "$board"
+
+    local kver page_bytes page_kb dt_live
+    kver="$(uname -r 2>/dev/null || echo unknown)"
+    page_bytes="$(getconf PAGESIZE 2>/dev/null || echo unknown)"
+    if [ "$page_bytes" != "unknown" ] && [ "$page_bytes" -gt 0 ] 2>/dev/null; then
+        page_kb="$((page_bytes / 1024))"
+    else
+        page_kb="unknown"
+    fi
+    dt_live="$(read_dt_compatible)"
+
+    printf 'Kernel:            %s\n' "$kver"
+    printf 'Page Size:         %s bytes (%s KiB)\n' "$page_bytes" "$page_kb"
+    printf 'DT Compatible:     %s\n' "${dt_live:-absent}"
+
+    if [ "$IS_APPLE_SILICON" != 1 ]; then
+        printf 'Apple Silicon:     not detected\n'
+        return 0
+    fi
+
+    printf 'Detected Hardware: %s (board=%s, soc=%s, tier=%s, track=%s)\n' \
+        "$MARKETING_NAME" "${BOARD_ID:-unknown}" "$SOC" "$SUPPORT_TIER" "$KERNEL_TRACK"
+
+    # DRM / GPU: distinguish active Apple AGX/Asahi DRM from simpledrm or absent.
+    local drm_state="absent" uev
+    for uev in /sys/class/drm/card*/device/uevent; do
+        [ -r "$uev" ] || continue
+        if grep -qiE 'simple-framebuffer|simpledrm' "$uev" 2>/dev/null; then
+            if [ "$drm_state" = "absent" ]; then
+                drm_state="simpledrm (software framebuffer, no AGX acceleration)"
+            fi
+        elif grep -qiE '^(DRIVER|OF_COMPATIBLE)=.*(apple|asahi)' "$uev" 2>/dev/null; then
+            drm_state="apple/asahi DRM active"
+            break
+        elif [ "$drm_state" = "absent" ]; then
+            drm_state="other DRM device present"
+        fi
+    done
+    local mesa_gl="missing" mesa_vk="missing"
+    if [ -f /usr/lib/dri/asahi_dri.so ] || [ -f /usr/lib64/dri/asahi_dri.so ]; then
+        mesa_gl="present"
+    fi
+    if [ -f /usr/lib/libvulkan_asahi.so ] || [ -f /usr/lib64/libvulkan_asahi.so ] || \
+       compgen -G '/usr/share/vulkan/icd.d/asahi_icd*.json' >/dev/null 2>&1; then
+        mesa_vk="present"
+    fi
+    printf 'DRM / AGX GPU:     %s (Mesa GL=%s, Honeykrisp Vulkan=%s; profile=%s)\n' \
+        "$drm_state" "$mesa_gl" "$mesa_vk" "$GPU_STATUS"
+
+    # Audio: snd_soc_macaudio + speakersafetyd.
+    local macaudio_state="not loaded"
+    if module_loaded snd_soc_macaudio; then
+        macaudio_state="loaded"
+    fi
+    local spk_state="not installed"
+    if command -v speakersafetyd >/dev/null 2>&1; then
+        spk_state="installed"
+        if command -v systemctl >/dev/null 2>&1; then
+            if systemctl is-active --quiet speakersafetyd.service 2>/dev/null; then
+                spk_state="active (systemd)"
+            else
+                spk_state="installed (inactive)"
+            fi
+        fi
+    fi
+    printf 'Audio:             snd_soc_macaudio=%s, speakersafetyd=%s (profile=%s)\n' \
+        "$macaudio_state" "$spk_state" "$AUDIO_STATUS"
+
+    # Wi-Fi: brcmfmac + Apple vendor firmware.
+    local wifi_mod="not loaded"
+    if module_loaded brcmfmac; then
+        wifi_mod="loaded"
+    fi
+    local fw_state="missing"
+    if [ -d /lib/firmware/vendor ] && [ -n "$(ls -A /lib/firmware/vendor 2>/dev/null || true)" ]; then
+        fw_state="present (/lib/firmware/vendor)"
+    elif compgen -G '/lib/firmware/brcm/brcmfmac*apple*' >/dev/null 2>&1; then
+        fw_state="present (/lib/firmware/brcm)"
+    fi
+    printf 'Wi-Fi:             brcmfmac=%s, firmware=%s (profile=%s)\n' \
+        "$wifi_mod" "$fw_state" "$WIFI_STATUS"
+
+    # Bluetooth: hci_bcm4377.
+    local bt_mod="not loaded"
+    if module_loaded hci_bcm4377; then
+        bt_mod="loaded"
+    fi
+    printf 'Bluetooth:         hci_bcm4377=%s (profile=%s)\n' "$bt_mod" "$BT_STATUS"
+
+    # Keyboard / Trackpad: spi_hid_apple_of + hid_apple.
+    local spi_hid="not loaded" hid_app="not loaded"
+    if module_loaded spi_hid_apple_of || module_loaded spi_hid_apple; then
+        spi_hid="loaded"
+    fi
+    if module_loaded hid_apple; then
+        hid_app="loaded"
+    fi
+    printf 'Keyboard/Trackpad: spi_hid_apple_of=%s, hid_apple=%s\n' "$spi_hid" "$hid_app"
+
+    # SMC Battery: /sys/class/power_supply/macsmc-battery.
+    local bat_dir="/sys/class/power_supply/macsmc-battery"
+    if [ -d "$bat_dir" ]; then
+        local cap stat lim
+        cap="$(cat "${bat_dir}/capacity" 2>/dev/null || echo unknown)"
+        stat="$(cat "${bat_dir}/status" 2>/dev/null || echo unknown)"
+        if [ -r "${bat_dir}/charge_control_end_threshold" ]; then
+            lim="$(cat "${bat_dir}/charge_control_end_threshold" 2>/dev/null || echo unknown)%"
+        else
+            lim="unavailable"
+        fi
+        printf 'SMC Battery:       present (capacity=%s%%, status=%s, charge_limit=%s)\n' "$cap" "$stat" "$lim"
+    else
+        printf 'SMC Battery:       absent (/sys/class/power_supply/macsmc-battery not found)\n'
+    fi
+
+    # Camera: apple_isp / libcamera.
+    local isp_mod="not loaded" libcam_state="not installed"
+    if module_loaded apple_isp || module_loaded apple-isp; then
+        isp_mod="loaded"
+    fi
+    if command -v cam >/dev/null 2>&1 || [ -f /usr/lib/libcamera.so ] || [ -f /usr/lib64/libcamera.so ]; then
+        libcam_state="installed"
+    fi
+    printf 'Camera:            apple_isp=%s, libcamera=%s (profile=%s)\n' \
+        "$isp_mod" "$libcam_state" "$CAMERA_STATUS"
+
+    # Display Backlight: apple-panel-bl.
+    local bl_dir="/sys/class/backlight/apple-panel-bl"
+    if [ -d "$bl_dir" ]; then
+        local bl_cur bl_max
+        bl_cur="$(cat "${bl_dir}/brightness" 2>/dev/null || echo unknown)"
+        bl_max="$(cat "${bl_dir}/max_brightness" 2>/dev/null || echo unknown)"
+        printf 'Display Backlight: apple-panel-bl (%s/%s)\n' "$bl_cur" "$bl_max"
+    else
+        printf 'Display Backlight: absent (/sys/class/backlight/apple-panel-bl not found)\n'
+    fi
+
+    # Touch ID: explicitly unsupported on Apple Silicon (including M4) until an upstream driver exists.
+    printf 'Touch ID:          %s (no upstream Linux driver for Apple Silicon Secure Enclave sensor)\n' "$TOUCH_ID_STATUS"
+}
+
+cmd_battery_limit() {
+    local dry_run=0 limit=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --dry-run) dry_run=1 ;;
+            -h|--help) usage; exit 0 ;;
+            -*) die "unknown option for battery-limit: $1" ;;
+            *)
+                [ -z "$limit" ] || die "unexpected extra argument for battery-limit: $1"
+                limit="$1"
+                ;;
+        esac
+        shift
+    done
+
+    local node="/sys/class/power_supply/macsmc-battery/charge_control_end_threshold"
+    if [ ! -e "$node" ]; then
+        die "macsmc-battery charge limit sysfs node not found ($node); requires Apple Silicon Linux kernel with macsmc_power driver"
+    fi
+
+    if [ -z "$limit" ]; then
+        local current
+        current="$(cat "$node" 2>/dev/null)" || die "unable to read $node"
+        printf 'macsmc-battery charge_control_end_threshold: %s%%\n' "$current"
+        return 0
+    fi
+
+    case "$limit" in
+        ''|*[!0-9]*) die "battery charge limit must be an integer between 60 and 100 (got: $limit)" ;;
+    esac
+    if [ "$limit" -lt 60 ] || [ "$limit" -gt 100 ]; then
+        die "battery charge limit must be between 60 and 100 (got: $limit)"
+    fi
+
+    if [ "$dry_run" = 1 ]; then
+        local current
+        current="$(cat "$node" 2>/dev/null || echo unknown)"
+        note "[dry-run] Current macsmc-battery charge limit: ${current}%"
+        note "[dry-run] Would write ${limit} to ${node}"
+        return 0
+    fi
+
+    if [ ! -w "$node" ]; then
+        die "permission denied writing $node (run as root or ensure wheel/video udev rule is applied)"
+    fi
+
+    printf '%s\n' "$limit" > "$node"
+    note "Set macsmc-battery charge_control_end_threshold to ${limit}%."
+}
+
+cmd_apply() {
+    local dry_run=0 compat="" board="" root="/"
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --dry-run) dry_run=1 ;;
+            --compatible) shift; [ $# -gt 0 ] || die "--compatible requires an argument"; compat="$1" ;;
+            --board) shift; [ $# -gt 0 ] || die "--board requires an argument"; board="$1" ;;
+            --root) shift; [ $# -gt 0 ] || die "--root requires an argument"; root="$1" ;;
+            -h|--help) usage; exit 0 ;;
+            *) die "unknown option for apply: $1" ;;
+        esac
+        shift
+    done
+
+    classify_inputs "$compat" "$board"
+    [ "$IS_APPLE_SILICON" = 1 ] || die "hardware is not a recognized Apple Silicon Mac"
+
+    if [ "$root" = "/" ] && [ "$dry_run" != 1 ] && [ "$(id -u)" != 0 ]; then
+        die "run as root: sudo finn-apple-silicon-setup apply"
+    fi
+
+    root="${root%/}"
+    local modprobe_f="${root}/etc/modprobe.d/finn-apple-silicon.conf"
+    local modload_f="${root}/etc/modules-load.d/finn-apple-silicon.conf"
+    local mkinitcpio_f="${root}/etc/mkinitcpio.conf.d/90-finn-apple-silicon.conf"
+    local udev_f="${root}/etc/udev/rules.d/90-finn-apple-silicon.rules"
+    local libinput_f="${root}/etc/libinput/90-finn-apple-silicon.quirks"
+    local pipewire_f="${root}/etc/pipewire/pipewire.conf.d/90-finn-apple-silicon-dsp.conf"
+    local logind_f="${root}/etc/systemd/logind.conf.d/90-finn-apple-silicon.conf"
+    local profile_f="${root}/etc/profile.d/finn-apple-silicon.sh"
+    local hw_f="${root}/etc/finn/hardware/apple-silicon.conf"
+
+    if [ "$dry_run" = 1 ]; then
+        note "[dry-run] Detected ${MARKETING_NAME} (board=${BOARD_ID:-unknown}, soc=${SOC}, tier=${SUPPORT_TIER})"
+        note "[dry-run] Would write $modprobe_f"
+        note "[dry-run] Would write $modload_f"
+        note "[dry-run] Would write $mkinitcpio_f"
+        note "[dry-run] Would write $udev_f"
+        note "[dry-run] Would write $libinput_f"
+        [ "$NEEDS_SPEAKER_SAFETY" = 1 ] && note "[dry-run] Would write $pipewire_f"
+        [ "$IS_LAPTOP" = 1 ] && note "[dry-run] Would write $logind_f"
+        note "[dry-run] Would write $profile_f"
+        note "[dry-run] Would write $hw_f"
+        return 0
+    fi
+
+    install -d -m755 \
+        "${root}/etc/modprobe.d" \
+        "${root}/etc/modules-load.d" \
+        "${root}/etc/mkinitcpio.conf.d" \
+        "${root}/etc/udev/rules.d" \
+        "${root}/etc/libinput" \
+        "${root}/etc/profile.d" \
+        "${root}/etc/finn/hardware"
+
+    cat > "$modprobe_f" <<EOF
+# Generated by finn-apple-silicon-setup for ${MARKETING_NAME} (${BOARD_ID:-unknown} / ${SOC})
+# Use media keys by default (Fn+F1..F12 for function keys) and ANSI layout.
+options hid_apple fnmode=2 iso_layout=0
+EOF
+
+    cat > "$modload_f" <<EOF
+# Generated by finn-apple-silicon-setup for ${MARKETING_NAME} (${BOARD_ID:-unknown} / ${SOC})
+apple_dcp
+macsmc_rtkit
+macsmc_power
+macsmc_hid
+spi_hid_apple_of
+hid_apple
+brcmfmac
+hci_bcm4377
+apple_isp
+snd_soc_macaudio
+EOF
+
+    cat > "$mkinitcpio_f" <<EOF
+# Generated by finn-apple-silicon-setup for ${MARKETING_NAME} (${BOARD_ID:-unknown} / ${SOC})
+# Early-boot Apple Silicon M1-M4 modules and asahi vendor firmware hook.
+MODULES=(apple_dcp apple_rtkit apple_mailbox apple_sart nvme_apple apple_dart spi_apple spi_hid_apple_of hid_apple macsmc macsmc_rtkit macsmc_hid macsmc_power macsmc_reboot i2c_apple pinctrl_apple_gpio tps6598x dwc3 xhci_plat_hcd phy_apple_atc)
+HOOKS=(base udev asahi autodetect microcode modconf kms keyboard keymap consolefont block filesystems fsck)
+EOF
+
+    cat > "$udev_f" <<'EOF'
+# Generated by finn-apple-silicon-setup: allow video/wheel groups to adjust
+# Apple Silicon keyboard backlight, display backlight, and battery charge limit.
+ACTION=="add", SUBSYSTEM=="leds", KERNEL=="*kbd_backlight*", RUN+="/bin/chgrp video /sys/class/leds/%k/brightness", RUN+="/bin/chmod g+w /sys/class/leds/%k/brightness"
+ACTION=="add", SUBSYSTEM=="backlight", KERNEL=="apple-panel-bl", RUN+="/bin/chgrp video /sys/class/backlight/%k/brightness", RUN+="/bin/chmod g+w /sys/class/backlight/%k/brightness"
+ACTION=="add|change", SUBSYSTEM=="power_supply", KERNEL=="macsmc-battery", TEST=="charge_control_end_threshold", RUN+="/bin/chgrp wheel /sys/class/power_supply/%k/charge_control_end_threshold", RUN+="/bin/chmod g+w /sys/class/power_supply/%k/charge_control_end_threshold"
+ACTION=="add|change", SUBSYSTEM=="power_supply", KERNEL=="macsmc-battery", TEST=="charge_control_end_threshold", GROUP="video", MODE="0664"
+EOF
+
+    cat > "$libinput_f" <<EOF
+# Generated by finn-apple-silicon-setup for ${MARKETING_NAME} (${BOARD_ID:-unknown} / ${SOC})
+[Apple Silicon Internal Trackpad]
+MatchBus=spi
+MatchName=*Apple*Trackpad*
+AttrPalmPressureThreshold=130
+AttrThumbPressureThreshold=150
+EOF
+
+    if [ "$NEEDS_SPEAKER_SAFETY" = 1 ]; then
+        install -d -m755 "${root}/etc/pipewire/pipewire.conf.d"
+        cat > "$pipewire_f" <<EOF
+# Generated by finn-apple-silicon-setup for ${MARKETING_NAME} (${BOARD_ID:-unknown} / ${SOC})
+# Safe PipeWire clock/quantum floor for speakersafetyd and Bankstown DSP guard.
+# speakersafetyd.service must be active before raising internal speaker volume.
+context.properties = {
+    default.clock.rate          = 48000
+    default.clock.allowed-rates = [ 48000 96000 ]
+    default.clock.quantum       = 1024
+    default.clock.min-quantum   = 256
+    default.clock.max-quantum   = 2048
+}
+stream.properties = {
+    channelmix.normalize = false
+    resample.quality     = 4
+}
+EOF
+    fi
+
+    if [ "$IS_LAPTOP" = 1 ]; then
+        install -d -m755 "${root}/etc/systemd/logind.conf.d"
+        cat > "$logind_f" <<EOF
+# Generated by finn-apple-silicon-setup for ${MARKETING_NAME} (${BOARD_ID:-unknown} / ${SOC})
+# Suspend-to-idle (s2idle) lid handling for Apple Silicon laptops.
+[Login]
+HandleLidSwitch=suspend
+HandleLidSwitchExternalPower=suspend
+IdleAction=ignore
+EOF
+    fi
+
+    cat > "$profile_f" <<'EOF'
+# Generated by finn-apple-silicon-setup: Retina Wayland defaults and safe AGX probe.
+# Never forces Mesa AGX when running on simpledrm / software rendering.
+export QT_QPA_PLATFORM=wayland
+export QT_ENABLE_HIGHDPI_SCALING=1
+
+_finn_agx_active=0
+for _finn_drm_uevent in /sys/class/drm/card*/device/uevent; do
+    [ -r "$_finn_drm_uevent" ] || continue
+    if grep -qiE 'simple-framebuffer|simpledrm' "$_finn_drm_uevent" 2>/dev/null; then
+        continue
+    fi
+    if grep -qiE '^(DRIVER|OF_COMPATIBLE)=.*(apple|asahi)' "$_finn_drm_uevent" 2>/dev/null; then
+        _finn_agx_active=1
+        break
+    fi
+done
+if [ "$_finn_agx_active" = 1 ]; then
+    export FINN_APPLE_AGX_ACTIVE=1
+fi
+unset _finn_agx_active _finn_drm_uevent
+EOF
+    chmod 644 "$profile_f"
+
+    cat > "$hw_f" <<EOF
+# Generated by finn-apple-silicon-setup for ${MARKETING_NAME}
+FINN_APPLE_SILICON=1
+FINN_BOARD_ID=${BOARD_ID}
+FINN_SOC=${SOC}
+FINN_MARKETING_NAME="${MARKETING_NAME}"
+FINN_KERNEL_TRACK=${KERNEL_TRACK}
+FINN_HAS_NOTCH=${HAS_NOTCH}
+FINN_NOTCH_HEIGHT_PX=${NOTCH_HEIGHT_PX}
+FINN_NOTCH_WIDTH_PX=${NOTCH_WIDTH_PX}
+FINN_RECOMMENDED_SCALE=${REC_SCALE}
+FINN_PAGE_SIZE_KB=${PAGE_SIZE_KB}
+FINN_SUPPORT_TIER=${SUPPORT_TIER}
+FINN_SPEAKER_SAFETY=${NEEDS_SPEAKER_SAFETY}
+EOF
+
+    note "Applied Apple Silicon configuration for ${MARKETING_NAME} (${BOARD_ID:-unknown} / ${SOC}) under ${root:-/}."
+    if [ "$SUPPORT_TIER" = "experimental" ]; then
+        note "Notice: ${MARKETING_NAME} is Experimental (track: ${KERNEL_TRACK}). GPU, audio, Wi-Fi, Bluetooth, and sleep are under active bring-up."
+    fi
+    if [ "$NEEDS_SPEAKER_SAFETY" = 1 ]; then
+        note "Audio safety: ensure speakersafetyd is installed and enabled before raising speaker volume."
+    fi
+}
+
+cmd_apply_runtime() {
+    local dry_run=0 compat="" board=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --dry-run) dry_run=1 ;;
+            --compatible) shift; [ $# -gt 0 ] || die "--compatible requires an argument"; compat="$1" ;;
+            --board) shift; [ $# -gt 0 ] || die "--board requires an argument"; board="$1" ;;
+            -h|--help) usage; exit 0 ;;
+            *) die "unknown option for apply-runtime: $1" ;;
+        esac
+        shift
+    done
+
+    classify_inputs "$compat" "$board"
+    [ "$IS_APPLE_SILICON" = 1 ] || return 0
+
+    local env_f="/run/finn/hardware-display.env"
+    local env_body
+    env_body=$(cat <<EOF
+# Generated at boot by finn-apple-silicon-setup for ${MARKETING_NAME}
+FINN_APPLE_SILICON=1
+FINN_BOARD_ID=${BOARD_ID}
+FINN_HAS_NOTCH=${HAS_NOTCH}
+FINN_NOTCH_HEIGHT_PX=${NOTCH_HEIGHT_PX}
+FINN_NOTCH_WIDTH_PX=${NOTCH_WIDTH_PX}
+FINN_RECOMMENDED_SCALE=${REC_SCALE}
+FINN_SUPPORT_TIER=${SUPPORT_TIER}
+EOF
+)
+
+    if [ "$dry_run" = 1 ]; then
+        note "[dry-run] Would write ${env_f}:"
+        printf '%s\n' "$env_body"
+    else
+        install -d -m755 /run/finn
+        printf '%s\n' "$env_body" > "$env_f"
+    fi
+
+    if [ "$NEEDS_SPEAKER_SAFETY" = 1 ]; then
+        if ! command -v speakersafetyd >/dev/null 2>&1; then
+            note "Warning: speakersafetyd is not installed; internal laptop speakers should remain muted until it is active."
+        elif command -v systemctl >/dev/null 2>&1 && ! systemctl is-active --quiet speakersafetyd.service 2>/dev/null; then
+            note "Warning: speakersafetyd.service is not active."
+        fi
+    fi
+}
+
+cmd_revert() {
+    local root="/"
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --root) shift; [ $# -gt 0 ] || die "--root requires an argument"; root="$1" ;;
+            -h|--help) usage; exit 0 ;;
+            *) die "unknown option for revert: $1" ;;
+        esac
+        shift
+    done
+    if [ "$root" = "/" ] && [ "$(id -u)" != 0 ]; then
+        die "run as root: sudo finn-apple-silicon-setup revert"
+    fi
+    root="${root%/}"
+    rm -f \
+        "${root}/etc/modprobe.d/finn-apple-silicon.conf" \
+        "${root}/etc/modules-load.d/finn-apple-silicon.conf" \
+        "${root}/etc/mkinitcpio.conf.d/90-finn-apple-silicon.conf" \
+        "${root}/etc/udev/rules.d/90-finn-apple-silicon.rules" \
+        "${root}/etc/libinput/90-finn-apple-silicon.quirks" \
+        "${root}/etc/pipewire/pipewire.conf.d/90-finn-apple-silicon-dsp.conf" \
+        "${root}/etc/systemd/logind.conf.d/90-finn-apple-silicon.conf" \
+        "${root}/etc/profile.d/finn-apple-silicon.sh" \
+        "${root}/etc/finn/hardware/apple-silicon.conf"
+    note "Removed FinnOS Apple Silicon override configs under ${root:-/}."
+}
+
+[ $# -gt 0 ] || { usage; exit 2; }
+subcmd="$1"
+shift
+case "$subcmd" in
+    -h|--help) usage; exit 0 ;;
+    detect) cmd_detect "$@" ;;
+    status) cmd_status "$@" ;;
+    battery-limit) cmd_battery_limit "$@" ;;
+    apply) cmd_apply "$@" ;;
+    apply-runtime) cmd_apply_runtime "$@" ;;
+    revert) cmd_revert "$@" ;;
+    *) usage; exit 2 ;;
+esac

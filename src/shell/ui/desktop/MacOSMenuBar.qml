@@ -22,7 +22,10 @@ Item {
     z: 40
 
     property real scaleFactor: 1.0
-    readonly property int barHeight: Math.max(22, Math.round(30 * scaleFactor))
+    readonly property int defaultBarHeight: Math.max(22, Math.round(30 * scaleFactor))
+    readonly property int barHeight: ShellCorona.hasNotch
+        ? Math.max(defaultBarHeight, ShellCorona.notchHeight)
+        : defaultBarHeight
     readonly property int maxDropHeight: Math.round(340 * scaleFactor)
     property int openTop: -1
     property int statusOpenIndex: -1
@@ -92,12 +95,27 @@ Item {
             color: FinnTheme.hair
         }
 
+        // Centered camera-notch clearance on notched displays; collapses to zero
+        // width on non-notched displays so layout is unchanged.
+        Item {
+            id: notchClearance
+            visible: ShellCorona.hasNotch && ShellCorona.notchWidth > 0
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: visible ? ShellCorona.notchWidth : 0
+        }
+
         Row {
             id: topRow
             anchors.left: parent.left
             anchors.leftMargin: Math.round(8 * root.scaleFactor)
             anchors.top: parent.top
             anchors.bottom: parent.bottom
+            width: notchClearance.visible
+                ? Math.max(0, Math.min(implicitWidth, notchClearance.x - x - Math.round(8 * root.scaleFactor)))
+                : implicitWidth
+            clip: notchClearance.visible
             spacing: Math.round(2 * root.scaleFactor)
 
             Repeater {
@@ -182,6 +200,12 @@ Item {
             anchors.rightMargin: Math.round(10 * root.scaleFactor)
             anchors.top: parent.top
             anchors.bottom: parent.bottom
+            width: notchClearance.visible
+                ? Math.max(0, Math.min(implicitWidth,
+                      clockText.x - Math.round(10 * root.scaleFactor)
+                      - (notchClearance.x + notchClearance.width + Math.round(8 * root.scaleFactor))))
+                : implicitWidth
+            clip: notchClearance.visible
             spacing: Math.round(2 * root.scaleFactor)
 
             Repeater {

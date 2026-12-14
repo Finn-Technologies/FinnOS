@@ -1,6 +1,6 @@
 # Intel MacBook & Touch Bar Support (Pre-Apple Silicon)
 
-FinnOS includes hardware profiles, udev rules, libinput Force Touch / SPI trackpad quirks, ACPI sleep wakeup mitigation, and the `finn-macbook-setup` helper for **pre-Apple Silicon Intel MacBooks (2008–2020)**.
+FinnOS includes hardware profiles, udev rules, libinput Force Touch / SPI trackpad quirks, ACPI sleep wakeup mitigation, and the `finn-macbook-setup` helper for **pre-Apple Silicon Intel MacBooks (2008–2020)**. For **Apple Silicon Macs (M1–M4, MacBook Air M4, MacBook Neo)**, see [apple-silicon.md](apple-silicon.md).
 
 > **Verification status:** Hardware classification (`src/system/macbook_profile.hpp`), `tools/finn-macbook-setup`, udev rules, libinput quirks, and systemd unit wiring are unit-tested on host. Live bare-metal validation on physical Intel MacBook hardware is **not yet verified**.
 

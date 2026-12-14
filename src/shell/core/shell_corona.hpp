@@ -7,6 +7,7 @@
 #define FINN_SHELL_CORE_SHELL_CORONA_HPP
 
 #include "session/app_registry.hpp"
+#include "shell/display_insets.hpp"
 #include "shell/dock_rule.hpp"
 #include "shell/search.hpp"
 #include "system/desktop_services.hpp"
@@ -222,11 +223,19 @@ class ShellCorona final : public QObject {
     Q_PROPERTY(bool dockDocked READ dockDocked NOTIFY dockDockedChanged)
     Q_PROPERTY(bool oobeActive READ oobeActive NOTIFY oobeActiveChanged)
 
+    // Display notch / safe-area insets (false/0 on non-notched displays)
+    Q_PROPERTY(bool hasNotch READ hasNotch NOTIFY displayInsetsChanged)
+    Q_PROPERTY(int notchHeight READ notchHeight NOTIFY displayInsetsChanged)
+    Q_PROPERTY(int notchWidth READ notchWidth NOTIFY displayInsetsChanged)
+
 public:
     explicit ShellCorona(QObject* parent = nullptr);
     ~ShellCorona() override;
 
     bool oobeActive() const { return oobe_active_; }
+    bool hasNotch() const { return display_insets_.has_notch; }
+    int notchHeight() const { return display_insets_.logical_top_inset(); }
+    int notchWidth() const { return display_insets_.logical_notch_width(); }
 
     void refreshLanguage();
     AppCatalogModel* appModel() const { return app_model_; }
@@ -356,6 +365,7 @@ signals:
     void macosStatusChanged();
     void macosPopupChanged();
     void oobeActiveChanged();
+    void displayInsetsChanged();
     void desktopContextMenuRequested(int x, int y);
 
 private:
@@ -465,6 +475,7 @@ private:
     QByteArray dock_targets_raw_;
     QByteArray blur_rects_raw_;
     QPointer<QQuickWindow> shell_window_;
+    DisplayInsets display_insets_;
 };
 
 }  // namespace finn::shell

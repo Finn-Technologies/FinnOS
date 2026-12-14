@@ -1,0 +1,139 @@
+# FinnOS base image — Apple Silicon (aarch64) bare-metal profile.
+#
+# One package per line, as mkarchiso reads it; base/setup.sh reads the same
+# file when invoked as `base/setup.sh apple-silicon`.
+#
+# Apple Silicon boots through m1n1 -> U-Boot -> UEFI (finn-bootaa64.efi / GRUB)
+# on a 16 KiB kernel page size. Proprietary Apple vendor firmware is never
+# shipped in the image; it is extracted locally from the machine's macOS/ESP
+# partition using base/apple-silicon/finn-apple-fwextract.sh (asahi-fwextract).
+
+# The init system, PAM stack, and base system utilities.
+base
+systemd
+systemd-sysvcompat
+pam
+sudo
+util-linux
+udisks2
+udiskie
+kbd
+
+# Plymouth draws the Finn boot mark from inside the initramfs.
+plymouth
+
+# Apple Silicon kernel and bare-metal boot/hardware stack.
+# linux-aurora provides M1-M4 and MacBook Neo (j700) support including
+# experimental M4 (t8132) j713/j715 device trees. On M1/M2 systems that
+# prefer the mainline-tracking Asahi kernel, linux-aurora can be swapped
+# for linux-asahi.
+linux-aurora
+m1n1
+uboot-asahi
+asahi-scripts
+asahi-fwextract
+speakersafetyd
+linux-firmware
+libdrm
+libinput
+seatd
+
+# Mesa provides GBM/EGL/GLES/Vulkan (including Apple AGX OpenGL and Honeykrisp
+# Vulkan via `mesa` / `vulkan-asahi` from the `[aurora]` or `[asahi]` repo in
+# base/apple-silicon/finn-apple-silicon.pacman.conf); libglvnd dispatches EGL
+# and GLESv2.
+mesa
+libglvnd
+wayland
+wayland-protocols
+libxkbcommon
+
+# FinnOS Qt6 UI framework, LayerShell desktop, and Xwayland compatibility.
+cmake
+ninja
+qt6-base
+qt6-wayland
+qt6-svg
+qt6-imageformats
+qt6-tools
+qt6-declarative
+qt6-shadertools
+qt6-webengine
+layer-shell-qt
+xorg-xwayland
+xdg-desktop-portal
+xdg-desktop-portal-gtk
+xdg-desktop-portal-wlr
+xdg-user-dirs
+desktop-file-utils
+shared-mime-info
+xdg-utils
+upower
+power-profiles-daemon
+
+# What finn-comp links against and system fonts.
+freetype2
+fontconfig
+libwebp
+alsa-lib
+alsa-ucm-conf
+ttf-dejavu
+noto-fonts
+noto-fonts-cjk
+noto-fonts-emoji
+
+# Audio, camera (libcamera / apple-isp), brightness, and Bluetooth.
+pipewire
+pipewire-pulse
+pipewire-alsa
+pipewire-libcamera
+libcamera
+wireplumber
+brightnessctl
+bluez
+bluez-utils
+
+# Networking: NetworkManager with iwd and wpa_supplicant Wi-Fi backends.
+networkmanager
+iwd
+wpa_supplicant
+openssh
+curl
+aria2
+7zip
+
+# Linux desktop apps use Flatpak; setup.sh initializes the system Flathub.
+flatpak
+# fuse3 gives AppImages a real FUSE runtime.
+fuse3
+
+# JSON and zstd compression tooling.
+jq
+zstd
+
+# Installer and filesystem tools.
+arch-install-scripts
+dosfstools
+e2fsprogs
+btrfs-progs
+ntfs-3g
+ntfsprogs
+parted
+gptfdisk
+squashfs-tools
+
+# UEFI bootloader tooling (chained after m1n1 -> U-Boot).
+grub
+os-prober
+efibootmgr
+
+# Python for FinnSDK and system tooling; git and build tools for local builds.
+python
+python-fonttools
+git
+procps-ng
+file
+nano
+vim
+base-devel
+pkgconf

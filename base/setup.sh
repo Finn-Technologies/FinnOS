@@ -5,6 +5,7 @@
 #   base/setup.sh                the architecture it is run on
 #   base/setup.sh x86_64         the release target
 #   base/setup.sh aarch64        the ARM dev machine
+#   base/setup.sh apple-silicon  the Apple Silicon bare-metal target
 #
 # It makes the machine FinnOS's rather than the distribution's it was
 # installed from, and it takes everything from this directory: the package
@@ -20,18 +21,20 @@ set -euo pipefail
 set -x
 
 case "${1:-}" in
-    x86_64|aarch64) ARCH="$1" ;;
+    x86_64|aarch64) ARCH="$1"; PROFILE="$1" ;;
+    apple-silicon) ARCH="aarch64"; PROFILE="apple-silicon" ;;
     "")
         ARCH="$(uname -m)"
         if [ "$ARCH" = "arm64" ]; then ARCH=aarch64; fi
+        PROFILE="$ARCH"
         ;;
-    *) echo "usage: setup.sh [x86_64|aarch64]" >&2; exit 2 ;;
+    *) echo "usage: setup.sh [x86_64|aarch64|apple-silicon]" >&2; exit 2 ;;
 esac
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(dirname "$HERE")"
-PKGS="$HERE/packages.$ARCH"
-[ -f "$PKGS" ] || { echo "no package list for $ARCH: $PKGS" >&2; exit 1; }
+PKGS="$HERE/packages.$PROFILE"
+[ -f "$PKGS" ] || { echo "no package list for $PROFILE: $PKGS" >&2; exit 1; }
 
 # The package lists are mkarchiso's format: one name per line, comments
 # only at the start of a line. Read them the same way the disc does, so a
@@ -211,6 +214,7 @@ install -Dm644 "$HERE/finn-update-check.timer" /etc/systemd/system/finn-update-c
 install -Dm644 "$HERE/finn-boot-health.service" /etc/systemd/system/finn-boot-health.service
 install -Dm644 "$HERE/finn-growfs.service" /etc/systemd/system/finn-growfs.service
 install -Dm644 "$HERE/finn-macbook-quirks.service" /etc/systemd/system/finn-macbook-quirks.service
+install -Dm644 "$HERE/finn-apple-silicon-quirks.service" /etc/systemd/system/finn-apple-silicon-quirks.service
 install -Dm644 "$HERE/finn-login-auth.service" /etc/systemd/system/finn-login-auth.service
 install -Dm644 "$HERE/finn-greeter.service" /etc/systemd/system/finn-greeter.service
 install -Dm644 "$HERE/airootfs/etc/pam.d/finn-login-auth" /etc/pam.d/finn-login-auth
@@ -302,6 +306,9 @@ if [ -z "$missing" ]; then
     fi
     if [ -x /usr/local/bin/finn-macbook-setup ]; then
         systemctl enable finn-macbook-quirks.service 2>/dev/null || true
+    fi
+    if [ -x /usr/local/bin/finn-apple-silicon-setup ]; then
+        systemctl enable finn-apple-silicon-quirks.service 2>/dev/null || true
     fi
     systemctl set-default graphical.target
     echo "session enabled: finn-comp on tty1, finn-session and finn-shell behind it"
