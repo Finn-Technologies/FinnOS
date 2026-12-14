@@ -2054,20 +2054,20 @@ def _find_new_partition(before: List[str], after: List[str], label: str) -> str:
 
 
 def _fsctl_set_bootable(mount_point: Path) -> None:
-    """Mark an APFS System volume bootable via APFSIOC_SET_BOOTABLE (matches asahi-installer)."""
+    """Mark an APFS System volume bootable via APFSIOC_VOL_BOOTABLE (matches asahi-installer)."""
     import ctypes
-    libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
-    # APFSIOC_SET_BOOTABLE = _IOW('J', 50, uint8_t) = 0x80014a32
-    APFSIOC_SET_BOOTABLE = 0x80014A32
-    flag = ctypes.c_uint8(1)
-    rc = libc.fsctl(
-        str(mount_point).encode("utf-8"),
-        ctypes.c_ulong(APFSIOC_SET_BOOTABLE),
-        ctypes.byref(flag),
-        ctypes.c_uint(0),
-    )
-    if rc != 0:
-        print(f"  Warning: APFSIOC_SET_BOOTABLE returned {rc} on {mount_point} (non-fatal)")
+    libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+    func = libc.fsctl
+    func.restype = ctypes.c_int
+    func.argtypes = (ctypes.c_char_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_int), ctypes.c_uint)
+    # APFSIOC_VOL_BOOTABLE = _IOWR('J', 'W', int32_t) = 0xc0044a57
+    APFSIOC_VOL_BOOTABLE = 0xC0044A57
+    cmd = ctypes.c_int(1)
+    rc = func(str(mount_point).encode("utf-8"), APFSIOC_VOL_BOOTABLE, ctypes.byref(cmd), 0)
+    if rc == -1:
+        err = ctypes.get_errno()
+        raise RuntimeError(f"APFSIOC_VOL_BOOTABLE failed on {mount_point} (errno={err}).")
+    print(f"  Marked {mount_point} bootable via APFSIOC_VOL_BOOTABLE (rc={rc})")
 
 
 def _find_apfs_container_for_slice(slice_id: str) -> str:
@@ -2271,6 +2271,29 @@ def configure_apple_silicon_stub_container(
 
     # Ensure Recovery/<VGID>/usr/standalone/firmware exists
     (recovery_mnt / vgid / "usr" / "standalone" / "firmware").mkdir(parents=True, exist_ok=True)
+
+    # Write a self-contained Recovery OS (1TR) step2.sh helper on FinnOS Stub
+    # matching asahi-installer's exact sequence: bputil -nc -v <VGID> -> kmutil configure-boot
+    step2_script = sys_mnt / "step2.sh"
+    step2_script.write_text(
+        "#!/bin/sh\n"
+        "set -e\n"
+        f'VGID="{vgid}"\n'
+        f'SYS_VOL="{sys_mnt}"\n'
+        'echo "=== FinnOS Apple Silicon 1TR Activation ==="\n'
+        'echo "Step 1/2: Setting Reduced Security on FinnOS Stub ONLY ($VGID)..."\n'
+        'bputil -nc -v "$VGID"\n'
+        'echo "Step 2/2: Authorizing m1n1/boot.bin for FinnOS Stub..."\n'
+        'if [ ! -f /Volumes/FINNOS_ESP/m1n1/boot.bin ]; then\n'
+        '    diskutil mount FINNOS_ESP 2>/dev/null || diskutil mount /dev/disk0s4\n'
+        'fi\n'
+        'kmutil configure-boot -c /Volumes/FINNOS_ESP/m1n1/boot.bin --raw --entry-point 2048 --lowest-virtual-address 0 -v "$SYS_VOL"\n'
+        'echo ""\n'
+        'echo "SUCCESS! FinnOS Stub is now authorized. Run: reboot"\n',
+        encoding="utf-8",
+    )
+    os.chmod(step2_script, 0o755)
+    print(f"  Wrote 1TR activation helper -> {step2_script}")
 
     # Unmount Preboot & Recovery cleanly; leave System mounted for inspection / 1TR
     subprocess.run(["diskutil", "unmount", f"/dev/{preboot_dev}"], check=False)
