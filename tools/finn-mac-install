@@ -373,11 +373,16 @@ def probe_live_host() -> HostInfo:
                     })
                     continue
 
-                # Select the primary macOS APFS container (contains System & Data roles on Apple_APFS)
+                # Select the LIVE booted primary macOS APFS container (mounted at / or /System/Volumes/Data)
+                is_live_macos = any(
+                    v.get("MountPoint") in ("/", "/System/Volumes/Data")
+                    or any(s.get("MountPoint") == "/" for s in v.get("Snapshots", []))
+                    for v in vols
+                )
                 if (
                     container_id is None
                     and pcontent == "Apple_APFS"
-                    and ("System" in roles_all or "Data" in roles_all)
+                    and is_live_macos
                 ):
                     container_id = cref
                     container_content = pcontent
