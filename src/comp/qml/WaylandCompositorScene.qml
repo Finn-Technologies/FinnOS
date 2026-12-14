@@ -273,7 +273,7 @@ Window {
                     ? outputWindow.appWindowRadius : 0
 
                 // Live Wayland client surface buffer rendered directly via WaylandQuickItem
-                WaylandQuickItem {
+                ClientSurfaceItem {
                     id: surfaceItem
                     readonly property real topMargin: serverDecorated && !fullscreen
                         ? outputWindow.ssdBarHeight : 0
@@ -388,7 +388,7 @@ Window {
     Repeater {
         parent: zoomedScene
         model: FinnComp.activePopups
-        delegate: WaylandQuickItem {
+        delegate: ClientSurfaceItem {
             x: modelData.x
             y: modelData.y
             z: modelData.z

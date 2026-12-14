@@ -23,6 +23,7 @@
 #include "comp/core/backdrop_crop.hpp"
 #include "comp/core/screen_zoom.hpp"
 #include "comp/core/surface_geometry.hpp"
+#include "comp/client_surface_item.hpp"
 #include "comp/cursor_item.hpp"
 #include "comp/rounded_clip_item.hpp"
 #include "system/sys_files.hpp"
@@ -996,6 +997,7 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
         qmlRegisterType<CompositorBackdropItem>("FinnComp", 1, 0, "CompositorBackdrop");
         qmlRegisterType<CompositorCursorItem>("FinnComp", 1, 0, "CompositorCursor");
         qmlRegisterType<RoundedClipItem>("FinnComp", 1, 0, "RoundedClip");
+        qmlRegisterType<ClientSurfaceItem>("FinnComp", 1, 0, "ClientSurfaceItem");
         engine->rootContext()->setContextProperty(QStringLiteral("FinnComp"), this);
         engine->rootContext()->setContextProperty(QStringLiteral("FinnCompWindows"), window_model_);
     }
@@ -1710,42 +1712,6 @@ void CompositorServer::syncKeyboardFocus() {
     }
 #endif
 }
-
-#ifdef FINN_HAVE_QT_WAYLAND_COMPOSITOR
-// The fullscreen shell overlay is the topmost scene item, so Qt Quick hover
-// delivery stops there and never reaches clients beneath its input-region
-// holes (wheel events need the same routing). Plain motion is therefore sent
-// to the seat directly: popups first (they extend beyond their window), then
-// the input-region-aware window hit test.
-void CompositorServer::forwardHoverMotion(const QPointF& pos) {
-    if (!wayland_compositor_) return;
-    auto* seat = wayland_compositor_->defaultSeat();
-    if (!seat) return;
-
-    for (auto it = popup_entries_.crbegin(); it != popup_entries_.crend(); ++it) {
-        if (!it->surface || !it->xdg_surface) continue;
-        const auto t = popupTransform(*it);
-        if (t.scale_x <= 0 || t.scale_y <= 0) continue;
-        const QPoint origin = it->xdg_surface->windowGeometry().topLeft();
-        const QPointF local((pos.x() - t.x) / t.scale_x + origin.x(),
-                            (pos.y() - t.y) / t.scale_y + origin.y());
-        if (!it->surface->inputRegionContains(local)) continue;
-        if (auto* view = it->surface->primaryView()) seat->sendMouseMoveEvent(view, local, pos);
-        return;
-    }
-
-    const std::uint64_t wid = hitTestWindowAt(static_cast<int>(std::lround(pos.x())),
-                                              static_cast<int>(std::lround(pos.y())));
-    const auto* w = workspace_.find_window(wid);
-    auto* top = toplevel_map_.value(wid, nullptr);
-    if (!w || !top || !top->xdgSurface() || !top->xdgSurface()->surface()) return;
-    auto* view = top->xdgSurface()->surface()->primaryView();
-    if (!view) return;
-    const RectI g = w->fullscreen ? workspace_.primary_output().geometry : w->target_geometry;
-    seat->sendMouseMoveEvent(
-        view, surface_point(top->xdgSurface(), g, w->content_inset(ui_scale_), pos), pos);
-}
-#endif
 
 std::uint64_t CompositorServer::hitTestWindowAt(int x, int y) const {
     const auto& wins = workspace_.windows();
@@ -2715,9 +2681,6 @@ bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
 
             if (event->type() == QEvent::MouseMove) {
                 updateResizeHoverCursor(pos.x(), pos.y());
-#ifdef FINN_HAVE_QT_WAYLAND_COMPOSITOR
-                if (me->buttons() == Qt::NoButton && !session_locked_) forwardHoverMotion(pos);
-#endif
             }
 
             // Interacting with a window puts it above every other window. The
