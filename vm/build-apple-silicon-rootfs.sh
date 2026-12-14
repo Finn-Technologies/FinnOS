@@ -578,7 +578,7 @@ if [ -r /etc/resolv.conf ]; then
 fi
 
 chroot "$MNT" /opt/finnos/base/setup.sh apple-silicon
-rm -rf "$MNT/var/cache/pacman/pkg/"*
+rm -rf "$MNT/var/cache/pacman/pkg/"* "$MNT/opt/finnos"
 
 for sub in dev/pts dev proc sys; do
     if mountpoint -q "$MNT/$sub"; then
@@ -786,6 +786,9 @@ kill_mnt_holders() {
 kill_mnt_holders TERM
 sleep 1
 kill_mnt_holders KILL
+# Zero free space in ext4 so zstd achieves maximum compression (< 2 GiB for GitHub Releases).
+dd if=/dev/zero of="$MNT/.finnos-zero-fill" bs=16M 2>/dev/null || true
+rm -f "$MNT/.finnos-zero-fill"
 sync
 for sub in dev/pts dev proc sys run; do
     if mountpoint -q "$MNT/$sub" 2>/dev/null; then
@@ -799,7 +802,7 @@ if command -v e2fsck >/dev/null 2>&1; then
     e2fsck -fy "$RAW_IMG" || true
 fi
 
-zstd -T0 -12 -f "$RAW_IMG" -o "$OUT_DIR/$ROOTFS_ARTIFACT"
+zstd -T0 -15 --long=27 -f "$RAW_IMG" -o "$OUT_DIR/$ROOTFS_ARTIFACT"
 rm -f "$RAW_IMG"
 
 (
