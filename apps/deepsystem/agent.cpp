@@ -145,6 +145,26 @@ void Agent::clear() {
     finish({});
 }
 
+static QJsonArray recentHistory(const QVariantList& messages, qsizetype remaining) {
+    QJsonArray history;
+    // The transcript also contains standalone snapshots, local command pairs
+    // and unanswered prompts. Only completed chat pairs belong in a request.
+    for (qsizetype i = messages.size() - 1; i > 0; --i) {
+        const auto reply = messages.at(i).toMap();
+        if (reply.value("role") != "assistant" || reply.value("offline").toBool()) continue;
+        const auto prompt = messages.at(i - 1).toMap();
+        if (prompt.value("role") != "user") continue;
+        const auto question = prompt.value("content").toString();
+        const auto answer = reply.value("content").toString();
+        remaining -= question.size() + answer.size();
+        if (remaining < 0) break;
+        history.prepend(QJsonObject{{"role", "assistant"}, {"content", answer}});
+        history.prepend(QJsonObject{{"role", "user"}, {"content", question}});
+        --i;
+    }
+    return history;
+}
+
 void Agent::send(QString text) {
     text = text.trimmed();
     if (busy || text.isEmpty()) return;
@@ -160,15 +180,7 @@ void Agent::send(QString text) {
     if (text.startsWith("/open ") || text.startsWith("/calc ")) {
         const auto argument = text.mid(6).trimmed();
         QVariantMap row{{"role", "assistant"}, {"offline", true}};
-        if (text == "/snapshot") return snapshot();
-    if (text.startsWith("/theme ") || text.startsWith("/motion ")) {
-        const auto choice = text.mid(1).toLower();
-        if (!preferences.contains(choice)) return finish(tr("Use /theme dark, /theme light, /motion reduced or /motion full"));
-        messages.append(QVariantMap{{"role", "user"}, {"content", text}});
-        messages.append(QVariantMap{{"role","assistant"}, {"offline",true}, {"preference",choice}});
-        return finish({});
-    }
-    if (text.startsWith("/open ")) {
+        if (text.startsWith("/open ")) {
             if (!apps.contains(argument.toLower())) return finish(tr("Available apps: ") + apps.join(", "));
             row["action"] = argument.toLower();
             row["content"] = QString{};
@@ -193,30 +205,16 @@ void Agent::send(QString text) {
         url = url.adjusted(QUrl::StripTrailingSlash);
         url.setPath(url.path() + "/chat/completions");
     }
-    QString source = base.isEmpty() ? modelPath : base + "\n" + model;
-    if (source != conversationSource) messages.clear();
+    const QString source = base.isEmpty() ? modelPath : base + "\n" + model;
+    if (!conversationSource.isEmpty() && source != conversationSource) clear();
     conversationSource = source;
-    QJsonArray history;
-    history.append(QJsonObject{{"role", "system"}, {"content", "You are " + name + ". " + personality +
+    auto history = recentHistory(messages, 10000 - text.size());
+    history.prepend(QJsonObject{{"role", "system"}, {"content", "You are " + name + ". " + personality +
         "\nYou can suggest opening one FinnOS app by ending with a separate line OPEN:ID. "
         "Available IDs: " + apps.join(", ") + ". You can also propose one preference with SET: followed by one of "
         + preferences.join(", ") + ". Never claim it happened. The user must confirm."}});
-    int remaining = 10000 - text.size();
-    qsizetype start = messages.size();
-    while (start >= 2 && !messages[start-1].toMap().contains("offline") && messages[start-1].toMap()["role"] == "assistant" &&
-           messages[start-2].toMap()["role"] == "user") {
-        remaining -= messages[start-1].toMap()["content"].toString().size() +
-                     messages[start-2].toMap()["content"].toString().size();
-        if (remaining < 0) break;
-        start -= 2;
-    }
+    history.append(QJsonObject{{"role", "user"}, {"content", text}});
     messages.append(QVariantMap{{"role", "user"}, {"content", text}});
-    for (; start < messages.size(); ++start) {
-        auto row = messages[start].toMap();
-        row.remove("action");
-        row.remove("preference");
-        history.append(QJsonObject::fromVariantMap(row));
-    }
     payload = QJsonDocument(QJsonObject{{"messages", history}, {"model", base.isEmpty() ? "local" : model},
                                         {"max_tokens", 512}, {"stream", true}}).toJson(QJsonDocument::Compact);
     status = base.isEmpty() ? tr("Preparing CoreAI…") : tr("Contacting %1…").arg(url.host());
