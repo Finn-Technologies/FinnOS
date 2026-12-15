@@ -4,6 +4,7 @@ import json
 import os
 import pathlib
 import subprocess
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -619,6 +620,22 @@ class WifiJoinTest(unittest.TestCase):
             text=True, capture_output=True, check=False, env=env)
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn("connection add", run.stdout)
+
+    def test_installed_but_stopped_networkmanager(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            nmcli = pathlib.Path(tmp) / "nmcli"
+            calls = pathlib.Path(tmp) / "calls"
+            nmcli.write_text('#!/bin/sh\necho "$*" >> "$CALLS"\nexit 8\n')
+            nmcli.chmod(0o755)
+            env = dict(os.environ, NMCLI=str(nmcli), CALLS=str(calls))
+            cmd = [str(JOIN_HELPER), "--ssid", "Fixture", "--security", "wpa3"]
+            preview = subprocess.run(cmd + ["--dry-run"], env=env, text=True, capture_output=True)
+            self.assertEqual(preview.returncode, 0, preview.stderr)
+            self.assertIn("ifname wlan0", preview.stdout)
+            real = subprocess.run(cmd, env=env, text=True, capture_output=True)
+            self.assertNotEqual(real.returncode, 0)
+            self.assertIn("NetworkManager is unavailable", real.stderr)
+            self.assertEqual(calls.read_text().splitlines(), ["-t -f DEVICE,TYPE device status"] * 2)
 
     def test_legacy_security_name_still_joins(self):
         run = self.run_join("--ssid", "Old", "--security", "wpa", "--dry-run")

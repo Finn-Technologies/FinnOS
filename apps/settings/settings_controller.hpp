@@ -124,6 +124,8 @@ class SettingsController : public QObject {
     Q_PROPERTY(QString audioDeviceName READ audioDeviceName NOTIFY hardwareChanged)
     Q_PROPERTY(QVariantList audioSinks READ audioSinks NOTIFY hardwareChanged)
 
+    Q_PROPERTY(bool keyboardLightAvailable READ keyboardLightAvailable NOTIFY hardwareChanged)
+    Q_PROPERTY(double keyboardLight READ keyboardLight NOTIFY hardwareChanged)
     Q_PROPERTY(bool brightnessAvailable READ brightnessAvailable NOTIFY hardwareChanged)
     Q_PROPERTY(double brightness READ brightness NOTIFY hardwareChanged)
     Q_PROPERTY(QString brightnessDevice READ brightnessDevice NOTIFY hardwareChanged)
@@ -327,6 +329,9 @@ public:
     QString audioDeviceName() const;
     QVariantList audioSinks() const;
 
+    bool keyboardLightAvailable() const { return services_.keyboardLight().available; }
+    double keyboardLight() const { return services_.keyboardLight().percent / 100.0; }
+    Q_INVOKABLE void setKeyboardLight(double v) { services_.setKeyboardLight(qRound(v * 100)); }
     bool brightnessAvailable() const { return services_.backlight().available; }
     double brightness() const { return services_.backlight().percent / 100.0; }
     QString brightnessDevice() const {

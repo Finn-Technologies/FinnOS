@@ -28,7 +28,7 @@ namespace {
 namespace fs = std::filesystem;
 using finn::sys::DisplayMode;
 
-constexpr const char* kConfigPath = "/etc/finn/kms.json";
+using finn::kDisplayConfigPath;
 
 std::string settings_path() {
     const char* config_home = std::getenv("XDG_CONFIG_HOME");
@@ -187,7 +187,7 @@ bool persist_settings(const std::string& path, const DisplayMode& mode) {
 bool install_kms_config(const std::string& json) {
     // tee truncates kms.json in place; Qt's eglfs_kms backend watches that
     // file and applies the new mode without restarting the compositor.
-    return write_privileged(kConfigPath, json + "\n");
+    return write_privileged(kDisplayConfigPath, json + "\n");
 }
 
 int list_modes() {
@@ -255,16 +255,16 @@ int set_mode(const std::string& requested, bool custom) {
                              "\", \"mode\": \"" + json_escape(kms_mode) +
                              "\" }\n  ]\n}\n";
     std::error_code ec;
-    const bool first_config = !fs::exists(kConfigPath, ec);
+    const bool first_config = !fs::exists(kDisplayConfigPath, ec);
     const std::string settings = settings_path();
-    const std::string previous_config = read_text_file(kConfigPath);
+    const std::string previous_config = read_text_file(kDisplayConfigPath);
     const std::string previous_settings = read_text_file(settings);
     const std::string previous_hz = read_setting(settings, "refresh_rate");
     const std::string previous_mode = read_setting(settings, "resolution") +
                                       (previous_hz.empty() ? "" : "@" + previous_hz);
     const auto before_state = compositor_resolution();
     if (!install_kms_config(json)) {
-        std::cerr << "Could not write " << kConfigPath
+        std::cerr << "Could not write " << kDisplayConfigPath
                   << " (passwordless sudo is required for a user session).\n";
         return 3;
     }
@@ -298,9 +298,9 @@ int set_mode(const std::string& requested, bool custom) {
     // reported as rejected; the user keeps the working display and all apps.
     (void)first_config;
     if (!previous_config.empty()) {
-        write_privileged(kConfigPath, previous_config);
+        write_privileged(kDisplayConfigPath, previous_config);
     } else {
-        privileged({"rm", "-f", kConfigPath});
+        privileged({"rm", "-f", kDisplayConfigPath});
     }
     {
         std::ofstream restore(settings, std::ios::trunc);

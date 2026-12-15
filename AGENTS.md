@@ -151,7 +151,7 @@ vm/shot.sh out.png   # Capture VM desktop screenshot (fallback when not using fi
 | Networking, Wi-Fi, proxy & VPN | [docs/networking.md](docs/networking.md) |
 | Apple iMac Broadcom Wi-Fi (opt-in) | [docs/apple-wifi-broadcom-wl.md](docs/apple-wifi-broadcom-wl.md) |
 | Intel MacBook & Touch Bar support | [docs/macbook-support.md](docs/macbook-support.md) |
-| Apple Silicon (M1–M4 & MacBook Neo) | [docs/apple-silicon.md](docs/apple-silicon.md) |
+| Apple Silicon (M1–M6 & MacBook Neo) | [docs/apple-silicon.md](docs/apple-silicon.md) |
 | A/B OTA updates & publishing | [docs/ota.md](docs/ota.md) |
 | Package repository (`[finnos]`) | [docs/repo.md](docs/repo.md) |
 | Testing & verification matrix | [docs/testing.md](docs/testing.md) |

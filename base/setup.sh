@@ -89,10 +89,18 @@ if [ "$ARCH" = "x86_64" ]; then
     cat "$HERE/pacman.multilib.conf" >> "$PACMAN_CONF_TMP"
 fi
 if [ "$PROFILE" = "apple-silicon" ]; then
+    install -Dm644 "$HERE/finn-apple-touch-id.service" /etc/systemd/system/finn-apple-touch-id.service
+    install -Dm644 "$HERE/apple-silicon/50-finn-touch-id.rules" /etc/polkit-1/rules.d/50-finn-touch-id.rules
     if [ -f "$HERE/apple-silicon/finn-apple-silicon.pacman.conf" ] && [ ! -f /etc/pacman.d/finn-apple-silicon.conf ]; then
         install -Dm644 "$HERE/apple-silicon/finn-apple-silicon.pacman.conf" /etc/pacman.d/finn-apple-silicon.conf
     fi
     if [ -f /etc/pacman.d/finn-apple-silicon.conf ]; then
+        if grep -qx '\[asahi-alarm\]' /etc/pacman.d/finn-apple-silicon.conf; then
+            apple_repo=asahi
+        else
+            apple_repo=omarchy
+        fi
+        "$HERE/apple-silicon/bootstrap-keyring.sh" "$apple_repo" /etc/pacman.d/gnupg
         awk '
           !inserted && /^\[core\]/ {
             print "Include = /etc/pacman.d/finn-apple-silicon.conf"

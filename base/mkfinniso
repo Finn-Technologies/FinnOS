@@ -360,6 +360,8 @@ EOF
               "finn-growfs.service:etc/systemd/system/finn-growfs.service" \
               "finn-macbook-quirks.service:etc/systemd/system/finn-macbook-quirks.service" \
               "finn-apple-silicon-quirks.service:etc/systemd/system/finn-apple-silicon-quirks.service" \
+              "finn-apple-keyring.service:etc/systemd/system/finn-apple-keyring.service" \
+              "finn-apple-touch-id.service:etc/systemd/system/finn-apple-touch-id.service" \
               "finn-login-auth.service:etc/systemd/system/finn-login-auth.service" \
               "finn-greeter.service:etc/systemd/system/finn-greeter.service" \
               "finn-tmpfiles.conf:usr/lib/tmpfiles.d/finn.conf"; do

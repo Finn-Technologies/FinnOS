@@ -238,13 +238,18 @@ def link_coff_to_efi(obj_path, out_path, entry_name="efi_main"):
                         insn = (insn & 0xFC000000) | (delta & 0x03FFFFFF)
                         struct.pack_into("<I", buf, buf_off, insn)
                     elif rtype == REL_ARM64_PAGEBASE_REL21:
-                        page_delta = (target_rva >> 12) - (place_rva >> 12)
+                        # COFF encodes a signed byte addend in the input ADRP.
+                        # Apply it before rounding to the instruction's page.
+                        addend = ((insn >> 29) & 3) | (((insn >> 5) & 0x7ffff) << 2)
+                        if addend & (1 << 20):
+                            addend -= 1 << 21
+                        page_delta = ((target_rva + addend) >> 12) - (place_rva >> 12)
                         immlo = page_delta & 0x3
                         immhi = (page_delta >> 2) & 0x7FFFF
                         insn = (insn & 0x9F00001F) | (immlo << 29) | (immhi << 5)
                         struct.pack_into("<I", buf, buf_off, insn)
                     elif rtype == REL_ARM64_PAGEOFFSET_12A:
-                        imm12 = target_rva & 0xFFF
+                        imm12 = (target_rva + ((insn >> 10) & 0xFFF)) & 0xFFF
                         insn = (insn & 0xFFC003FF) | (imm12 << 10)
                         struct.pack_into("<I", buf, buf_off, insn)
                     elif rtype == REL_ARM64_PAGEOFFSET_12L:
@@ -252,7 +257,10 @@ def link_coff_to_efi(obj_path, out_path, entry_name="efi_main"):
                         opc = (insn >> 22) & 0x3
                         is_vec128 = ((insn >> 26) & 1) == 1 and size == 0 and opc >= 2
                         shift = 4 if is_vec128 else size
-                        imm12 = (target_rva & 0xFFF) >> shift
+                        if target_rva & ((1 << shift) - 1):
+                            raise SystemExit("coff2efi: unaligned ARM64 page offset")
+                        # COFF LDR/STR immediates are already in units of the access size.
+                        imm12 = ((target_rva >> shift) + ((insn >> 10) & 0xFFF)) & (0xFFF >> shift)
                         insn = (insn & 0xFFC003FF) | (imm12 << 10)
                         struct.pack_into("<I", buf, buf_off, insn)
                     else:

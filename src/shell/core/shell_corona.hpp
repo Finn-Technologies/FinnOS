@@ -153,6 +153,8 @@ class ShellCorona final : public QObject {
     Q_PROPERTY(double outputScaleRatio READ outputScaleRatio NOTIFY windowsChanged)
     Q_PROPERTY(QString activePanel READ activePanel NOTIFY panelChanged)
     Q_PROPERTY(bool locked READ locked NOTIFY lockStateChanged)
+    Q_PROPERTY(bool touchIdAvailable READ touchIdAvailable NOTIFY lockStateChanged)
+    Q_PROPERTY(bool scanningTouchId READ scanningTouchId NOTIFY lockStateChanged)
     Q_PROPERTY(bool verifyingUnlock READ verifyingUnlock NOTIFY lockStateChanged)
     Q_PROPERTY(QString unlockError READ unlockError NOTIFY lockStateChanged)
     Q_PROPERTY(QString currentUser READ currentUser NOTIFY userChanged)
@@ -224,6 +226,8 @@ class ShellCorona final : public QObject {
     Q_PROPERTY(bool oobeActive READ oobeActive NOTIFY oobeActiveChanged)
 
     // Display notch / safe-area insets (false/0 on non-notched displays)
+    Q_PROPERTY(int topLeftInset READ topLeftInset NOTIFY displayInsetsChanged)
+    Q_PROPERTY(int topRightInset READ topRightInset NOTIFY displayInsetsChanged)
     Q_PROPERTY(bool hasNotch READ hasNotch NOTIFY displayInsetsChanged)
     Q_PROPERTY(int notchHeight READ notchHeight NOTIFY displayInsetsChanged)
     Q_PROPERTY(int notchWidth READ notchWidth NOTIFY displayInsetsChanged)
@@ -233,6 +237,8 @@ public:
     ~ShellCorona() override;
 
     bool oobeActive() const { return oobe_active_; }
+    int topLeftInset() const { return display_insets_.left_margin; }
+    int topRightInset() const { return display_insets_.right_margin; }
     bool hasNotch() const { return display_insets_.has_notch; }
     int notchHeight() const { return display_insets_.logical_top_inset(); }
     int notchWidth() const { return display_insets_.logical_notch_width(); }
@@ -249,6 +255,8 @@ public:
 
     QString activePanel() const { return active_panel_; }
     bool locked() const { return locked_; }
+    bool touchIdAvailable() const { return touch_id_available_; }
+    bool scanningTouchId() const { return touch_id_available_ && touch_id_proc_; }
     bool verifyingUnlock() const { return verifying_unlock_; }
     QString unlockError() const { return unlock_error_; }
     QString currentUser() const { return selected_user_; }
@@ -346,6 +354,7 @@ public:
     Q_INVOKABLE void mediaNext();
 
     Q_INVOKABLE void lockNow();
+    Q_INVOKABLE void attemptTouchId();
     Q_INVOKABLE void attemptUnlock(const QString& password);
     Q_INVOKABLE void reboot();
     Q_INVOKABLE void powerOff();
@@ -384,6 +393,10 @@ private:
     void maybeLaunchFirstBootOobe();
     void consumeLockRequest();
     void pollOtaStatus();
+    void runTouchId(bool probe);
+    void cancelTouchId();
+    bool touch_id_available_ = false;
+    QPointer<QProcess> touch_id_proc_;
     void finishUnlockSuccess();
     void finishUnlockFailure(const QString& reason);
 
@@ -467,7 +480,6 @@ private:
     QStringList catalog_watch_targets_;
     QPointer<QProcess> auth_proc_;
     QPointer<QProcess> oobe_proc_;
-    QTimer unlock_watchdog_;
     bool oobe_active_ = false;
     QRectF hover_blur_rect_;
     double hover_blur_radius_ = 0.0;
@@ -475,6 +487,7 @@ private:
     QByteArray dock_targets_raw_;
     QByteArray blur_rects_raw_;
     QPointer<QQuickWindow> shell_window_;
+    void refreshDisplayInsets();
     DisplayInsets display_insets_;
 };
 

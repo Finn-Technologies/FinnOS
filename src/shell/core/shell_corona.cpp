@@ -641,6 +641,7 @@ ShellCorona::ShellCorona(QObject* parent)
     clock_timer_.start();
 
     status_timer_.setInterval(12000);
+    connect(&status_timer_, &QTimer::timeout, this, &ShellCorona::refreshDisplayInsets);
     connect(&status_timer_, &QTimer::timeout, this, &ShellCorona::refreshHardwareStatus);
     status_timer_.start();
 
@@ -677,19 +678,26 @@ bool ShellCorona::waylandSession() const {
                                                     Qt::CaseInsensitive);
 }
 
+void ShellCorona::refreshDisplayInsets() {
+    if (!shell_window_) return;
+    const double dpr = shell_window_->effectiveDevicePixelRatio();
+    if (dpr <= 0.0) return;
+    const auto updated = detect_live_display_insets(dpr, shell_window_->width(), shell_window_->height());
+    if (updated.has_notch != hasNotch() || updated.logical_top_inset() != notchHeight() ||
+        updated.logical_notch_width() != notchWidth() || updated.left_margin != topLeftInset() ||
+        updated.right_margin != topRightInset()) {
+        display_insets_ = updated;
+        emit displayInsetsChanged();
+        updateInputRegion();
+    }
+}
+
 void ShellCorona::attachWindow(QQuickWindow* window) {
     shell_window_ = window;
     if (!shell_window_) return;
-    const double win_dpr = shell_window_->effectiveDevicePixelRatio();
-    if (win_dpr > 0.0) {
-        const DisplayInsets updated = detect_live_display_insets(win_dpr);
-        if (updated.has_notch != display_insets_.has_notch ||
-            updated.logical_top_inset() != display_insets_.logical_top_inset() ||
-            updated.logical_notch_width() != display_insets_.logical_notch_width()) {
-            display_insets_ = updated;
-            emit displayInsetsChanged();
-        }
-    }
+    refreshDisplayInsets();
+    connect(shell_window_, &QWindow::widthChanged, this, &ShellCorona::refreshDisplayInsets);
+    connect(shell_window_, &QWindow::heightChanged, this, &ShellCorona::refreshDisplayInsets);
     // outputScaleRatio NOTIFY is windowsChanged; a bare resize changed
     // only dockDockedChanged, leaving the ratio stale until the next poll.
     connect(shell_window_, &QWindow::widthChanged, this,
@@ -1042,6 +1050,7 @@ void ShellCorona::updateInputRegion() {
 }
 
 ShellCorona::~ShellCorona() {
+    cancelTouchId();
     if (auth_proc_ && auth_proc_->state() != QProcess::NotRunning) {
         auth_proc_->kill();
         auth_proc_->waitForFinished(500);
@@ -2603,9 +2612,23 @@ void ShellCorona::mediaNext() {
 }
 
 void ShellCorona::lockNow() {
+    // A new lock invalidates the previous attempt, including a delayed PAM reply.
+    if (auth_proc_) {
+        auto* old = auth_proc_.data();
+        auth_proc_ = nullptr;
+        old->kill();
+        old->deleteLater();
+    }
+    verifying_unlock_ = false;
+    cancelTouchId();
+    touch_id_available_ = false;
     loadUsers();
     closePanels();
     locked_ = true;
+    if (QFileInfo::exists(QString::fromLatin1(finn::kSepBioPath)) &&
+        QFileInfo(QString::fromLatin1(finn::kTouchIdHelper)).isExecutable()) {
+        runTouchId(true);
+    }
     unlock_error_.clear();
     emit lockStateChanged();
     // Tell finn-comp the session locked through the shell UI so it routes
@@ -2619,9 +2642,62 @@ void ShellCorona::lockNow() {
     }
 }
 
-void ShellCorona::attemptUnlock(const QString& password) {
-    if (verifying_unlock_) return;
+void ShellCorona::cancelTouchId() {
+    if (!touch_id_proc_) return;
+    auto* old = touch_id_proc_.data();
+    touch_id_proc_ = nullptr;
+    old->kill();
+    old->deleteLater();
+}
 
+void ShellCorona::attemptTouchId() {
+    if (!locked_ || verifying_unlock_ || !touch_id_available_ || touch_id_proc_) return;
+    unlock_error_.clear();
+    runTouchId(false);
+    emit lockStateChanged();
+}
+
+void ShellCorona::runTouchId(bool probe) {
+    auto* p = new QProcess(this);
+    touch_id_proc_ = p;
+    // Password submission, a new lock or a timeout invalidates delayed results.
+    auto complete = [this, p, probe](bool ok) {
+        if (touch_id_proc_ != p) return;
+        touch_id_proc_ = nullptr;
+        p->deleteLater();
+        if (!locked_) return;
+        if (probe) {
+            touch_id_available_ = ok;
+            emit lockStateChanged();
+        } else if (ok && !verifying_unlock_) {
+            finishUnlockSuccess();
+        } else {
+            finishUnlockFailure(QCoreApplication::translate("FinnOS", "Touch ID failed. Use your password."));
+        }
+    };
+    connect(p, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
+            [p, complete, probe](int code, QProcess::ExitStatus st) {
+                complete(st == QProcess::NormalExit && code == 0 &&
+                         p->readAllStandardOutput() == (probe ? "enrolled\n" : "verified\n"));
+            });
+    connect(p, &QProcess::errorOccurred, this, [complete](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) complete(false);
+    });
+    QTimer::singleShot(probe ? 5000 : 14000, p, [this, p, complete] {
+        if (touch_id_proc_ != p) return;
+        p->kill();
+        complete(false);
+    });
+    p->setProcessEnvironment(QProcessEnvironment{});
+    p->start(QString::fromLatin1(finn::kTouchIdHelper),
+             {probe ? QStringLiteral("probe") : QStringLiteral("verify")});
+}
+
+void ShellCorona::attemptUnlock(const QString& password) {
+    if (!locked_ || verifying_unlock_) return;
+
+    // A password submission takes priority over an outstanding scan.
+    cancelTouchId();
     // An empty field is not a credential. Nothing is verified here that could
     // succeed for a passwordless account, so say what is missing and stop.
     if (password.isEmpty()) {
@@ -2659,9 +2735,9 @@ void ShellCorona::attemptUnlock(const QString& password) {
     auth_proc_ = p;
     connect(p, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
             [this, p](int code, QProcess::ExitStatus st) {
-                unlock_watchdog_.stop();
                 p->deleteLater();
-                if (auth_proc_ == p) auth_proc_ = nullptr;
+                if (auth_proc_ != p) return;
+                auth_proc_ = nullptr;
                 if (st == QProcess::NormalExit && code == 0) {
                     finishUnlockSuccess();
                 } else {
@@ -2673,18 +2749,16 @@ void ShellCorona::attemptUnlock(const QString& password) {
     connect(p, &QProcess::errorOccurred, this,
             [this, p](QProcess::ProcessError error) {
                 if (error != QProcess::FailedToStart) return;
-                unlock_watchdog_.stop();
                 p->deleteLater();
-                if (auth_proc_ == p) auth_proc_ = nullptr;
+                if (auth_proc_ != p) return;
+                auth_proc_ = nullptr;
                 finishUnlockFailure(
                     QCoreApplication::translate("FinnOS", "Authentication service unavailable"));
             });
     // A stalled PAM stack (unreachable NIS/LDAP is the classic case) never
     // finishes either; without a watchdog the lock screen stays in its
     // verifying state forever and only a shell restart frees the session.
-    unlock_watchdog_.setSingleShot(true);
-    unlock_watchdog_.setInterval(15000);
-    connect(&unlock_watchdog_, &QTimer::timeout, this, [this, p]() {
+    QTimer::singleShot(15000, p, [this, p]() {
         if (auth_proc_ != p) return;
         p->kill();
         auth_proc_ = nullptr;
@@ -2694,12 +2768,13 @@ void ShellCorona::attemptUnlock(const QString& password) {
     p->start(QString::fromStdString(command.argv[0]),
              {QString::fromStdString(command.argv[1]),
               QString::fromStdString(command.argv[2])});
-    unlock_watchdog_.start();
     p->write(QByteArray::fromStdString(command.payload));
     p->closeWriteChannel();
 }
 
 void ShellCorona::finishUnlockSuccess() {
+    cancelTouchId();
+    touch_id_available_ = false;
     verifying_unlock_ = false;
     locked_ = false;
     unlock_error_.clear();

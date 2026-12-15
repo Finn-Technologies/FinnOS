@@ -5,12 +5,16 @@
 #ifndef FINN_SHELL_DISPLAY_INSETS_HPP
 #define FINN_SHELL_DISPLAY_INSETS_HPP
 
+#include "common/paths.hpp"
+#include "system/apple_silicon_profile.hpp"
+
 #include <algorithm>
-#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -22,6 +26,8 @@ struct DisplayInsets {
     int notch_height_px = 0;        // physical pixels
     int notch_width_px = 0;         // physical pixels
     double device_pixel_ratio = 1.0;
+    int left_margin = 0;   // logical clearance for the top display corners
+    int right_margin = 0;
 
     int logical_top_inset() const {
         return has_notch
@@ -41,7 +47,6 @@ struct DisplayInsets {
 namespace detail {
 
 inline constexpr int kDefaultAirNotchHeightPx = 64;
-inline constexpr int kDefaultProNotchHeightPx = 74;
 inline constexpr int kDefaultNotchWidthPx = 360;
 
 inline std::string_view trim_ws(std::string_view sv) {
@@ -91,46 +96,7 @@ inline bool parse_bool_flag(std::string_view sv, bool& out) {
     return false;
 }
 
-struct NotchedModelSpec {
-    std::string_view compatible;
-    int height_px;
-    int width_px;
-};
-
-// Known notched Apple Silicon MacBook Device Tree compatibles.
-// Non-notched models (e.g. apple,j313 M1 Air, apple,j700) are intentionally omitted.
-inline constexpr std::array<NotchedModelSpec, 15> kNotchedAppleCompatibles = {{
-    // MacBook Air 13" / 15" (M2, M3, M4)
-    {"apple,j413", kDefaultAirNotchHeightPx, kDefaultNotchWidthPx},
-    {"apple,j415", kDefaultAirNotchHeightPx, kDefaultNotchWidthPx},
-    {"apple,j613", kDefaultAirNotchHeightPx, kDefaultNotchWidthPx},
-    {"apple,j615", kDefaultAirNotchHeightPx, kDefaultNotchWidthPx},
-    {"apple,j713", kDefaultAirNotchHeightPx, kDefaultNotchWidthPx},
-    {"apple,j715", kDefaultAirNotchHeightPx, kDefaultNotchWidthPx},
-    // MacBook Pro 14" / 16" (M1, M2, M3, M4)
-    {"apple,j314", kDefaultProNotchHeightPx, kDefaultNotchWidthPx},
-    {"apple,j316", kDefaultProNotchHeightPx, kDefaultNotchWidthPx},
-    {"apple,j414", kDefaultProNotchHeightPx, kDefaultNotchWidthPx},
-    {"apple,j416", kDefaultProNotchHeightPx, kDefaultNotchWidthPx},
-    {"apple,j514", kDefaultProNotchHeightPx, kDefaultNotchWidthPx},
-    {"apple,j516", kDefaultProNotchHeightPx, kDefaultNotchWidthPx},
-    {"apple,j604", kDefaultProNotchHeightPx, kDefaultNotchWidthPx},
-    {"apple,j614", kDefaultProNotchHeightPx, kDefaultNotchWidthPx},
-    {"apple,j616", kDefaultProNotchHeightPx, kDefaultNotchWidthPx},
-}};
-
-inline bool matches_notched_compatible(std::string_view token, const NotchedModelSpec& spec) {
-    if (token == spec.compatible) return true;
-    // Some Device Trees use a trailing Pro/Max silicon suffix (e.g. apple,j314s / apple,j314c).
-    if (token.size() == spec.compatible.size() + 1 &&
-        token.starts_with(spec.compatible) &&
-        (token.back() == 's' || token.back() == 'c')) {
-        return true;
-    }
-    return false;
-}
-
-inline std::string read_file_bytes(const char* path) {
+inline std::string read_file_bytes(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::in | std::ios::binary);
     if (!in.is_open()) return {};
     std::ostringstream ss;
@@ -212,38 +178,85 @@ inline DisplayInsets detect_display_insets_from_env_and_dt(std::string_view dt_c
         }
     }
 
-    // Priority 3: Known notched Apple Silicon Device Tree compatibles.
-    // /proc/device-tree/compatible is NUL-delimited; also accept newline/space separation.
-    if (!dt_compatible.empty()) {
-        std::size_t pos = 0;
-        while (pos < dt_compatible.size()) {
-            while (pos < dt_compatible.size() &&
-                   (dt_compatible[pos] == '\0' ||
-                    std::isspace(static_cast<unsigned char>(dt_compatible[pos])))) {
-                ++pos;
-            }
-            if (pos >= dt_compatible.size()) break;
-            std::size_t end = pos;
-            while (end < dt_compatible.size() &&
-                   dt_compatible[end] != '\0' &&
-                   !std::isspace(static_cast<unsigned char>(dt_compatible[end]))) {
-                ++end;
-            }
-            const std::string_view token = dt_compatible.substr(pos, end - pos);
-            pos = end;
-
-            for (const auto& spec : detail::kNotchedAppleCompatibles) {
-                if (detail::matches_notched_compatible(token, spec)) {
-                    return DisplayInsets{true, spec.height_px, spec.width_px, safe_dpr};
-                }
-            }
-        }
+    // Use the same board and suffix resolution as the runtime setup.
+    const auto profile = finn::hw::classify_apple_silicon_compatible(dt_compatible);
+    if (profile.has_notch) {
+        return DisplayInsets{true, profile.notch_height_px, detail::kDefaultNotchWidthPx, safe_dpr};
     }
-
     return DisplayInsets{false, 0, 0, safe_dpr};
 }
 
-inline DisplayInsets detect_live_display_insets(double dpr = 1.0) {
+// Aurora sysfs-class-drm-apple-cutout. Coordinates describe the full panel,
+// including any rows the current display timing already omits.
+inline std::optional<DisplayInsets> panel_insets(const std::string& geometry, double dpr,
+                                                 int logical_width = 0, int logical_height = 0) {
+    int width = -1, height = -1, offset = -1, rows = -1, left = 0, right = 0;
+    int x = 0, y = 0, w = 0, h = 0, join_left = 0, join_right = 0;
+    std::istringstream source(geometry);
+    for (std::string line; std::getline(source, line);) {
+        std::istringstream parts(line);
+        std::string key;
+        parts >> key;
+        if (key == "panel_width") parts >> width;
+        else if (key == "panel_height") parts >> height;
+        else if (key == "scanout_offset_y") parts >> offset;
+        else if (key == "notch_rows") parts >> rows;
+        else if (key == "safe_area_top_insets") parts >> left >> right;
+        else if (key == "cutout") {
+            int top_radius, bottom_radius;
+            parts >> x >> y >> w >> h >> top_radius >> bottom_radius >> join_left >> join_right;
+        } else continue;
+        if (!parts) return std::nullopt;
+    }
+    if (width < 640 || height < 480 || width > 32768 || height > 32768 ||
+        rows < 0 || rows >= height / 3 || (offset != 0 && offset != rows) ||
+        left < 0 || right < 0 || left > width / 4 || right > width / 4 ||
+        w < 0 || w > width / 2 || h < 0 || h > height / 3 || (w == 0) != (h == 0) ||
+        x < 0 || x > width - w || y < 0 || y > height / 3 - h ||
+        join_left < 0 || join_left > x || join_right < 0 || join_right > width - x - w)
+        return std::nullopt;
+
+    const double scale = dpr > 0.0 ? dpr : 1.0;
+    const double sx = logical_width >= 640 ? double(logical_width) / width : 1.0 / scale;
+    const double sy = logical_height >= 400 ? double(logical_height) / (height - offset) : 1.0 / scale;
+    const int top = std::max(rows, y + h) - offset;
+    // The menu bar reserves a centered band. Include both curved joins and
+    // cover a camera pill even on a panel with no reserved notch rows.
+    const int gap = w ? std::max(width - 2 * (x - join_left), 2 * (x + w + join_right) - width)
+                      : detail::kDefaultNotchWidthPx;
+    if (w && gap > width / 2) return std::nullopt;
+    return DisplayInsets{top > 0, int(std::ceil(top * sy * scale)),
+                         top > 0 ? int(std::ceil(gap * sx * scale)) : 0, scale,
+                         int(std::ceil(left * sx)), int(std::ceil(right * sx))};
+}
+
+inline DisplayInsets active_panel_insets(const std::filesystem::path& drm, DisplayInsets fallback,
+                                         int logical_width = 0, int logical_height = 0) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    bool external = false;
+    for (fs::directory_iterator it(drm, ec), end; !ec && it != end; it.increment(ec)) {
+        const auto path = it->path();
+        const auto name = path.filename().string();
+        if (!name.starts_with("card") || name.find('-') == std::string::npos) continue;
+        if (detail::trim_ws(detail::read_file_bytes(path / "status")) != "connected" ||
+            detail::trim_ws(detail::read_file_bytes(path / "enabled")) != "enabled") continue;
+        if (name.find("-eDP-") == std::string::npos) {
+            external |= name.find("-HDMI-") != std::string::npos || name.find("-DP-") != std::string::npos;
+            continue;
+        }
+        auto live = panel_insets(detail::read_file_bytes(path / "panel_geometry"),
+                                 fallback.device_pixel_ratio, logical_width, logical_height);
+        if (live) return *live;
+        if (detail::trim_ws(detail::read_file_bytes(path / "notch")) == "hidden")
+            return DisplayInsets{false, 0, 0, fallback.device_pixel_ratio};
+        return fallback;
+    }
+    return external ? DisplayInsets{false, 0, 0, fallback.device_pixel_ratio} : fallback;
+}
+
+inline DisplayInsets detect_live_display_insets(double dpr = 1.0, int logical_width = 0,
+                                                int logical_height = 0) {
     // Load static hardware config first, then runtime display env so runtime
     // overrides static when both exist.
     std::string combined_conf = detail::read_file_bytes("/etc/finn/hardware/apple-silicon.conf");
@@ -255,11 +268,13 @@ inline DisplayInsets detect_live_display_insets(double dpr = 1.0) {
         combined_conf += runtime_env;
     }
 
-    const std::string dt_compatible = detail::read_file_bytes("/proc/device-tree/compatible");
+    const std::string dt_compatible = detail::read_file_bytes(finn::kDeviceTreeCompatible);
     const char* env_h = std::getenv("FINN_NOTCH_HEIGHT_PX");
     const char* env_w = std::getenv("FINN_NOTCH_WIDTH_PX");
 
-    return detect_display_insets_from_env_and_dt(dt_compatible, combined_conf, env_h, env_w, dpr);
+    const auto fallback = detect_display_insets_from_env_and_dt(dt_compatible, combined_conf, env_h, env_w, dpr);
+    if ((env_h && *env_h) || (!dt_compatible.starts_with("apple,") && combined_conf.empty())) return fallback;
+    return active_panel_insets(finn::kDrmClassPath, fallback, logical_width, logical_height);
 }
 
 }  // namespace finn::shell

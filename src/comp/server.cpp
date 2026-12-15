@@ -449,6 +449,9 @@ CompositorServer::CompositorServer(QObject* parent)
 }
 
 CompositorServer::~CompositorServer() {
+#if defined(FINN_HAVE_WAYLAND_SERVER) && defined(FINN_HAVE_QT_WAYLAND_COMPOSITOR)
+    if (modifier_observer_) wl_protocol_logger_destroy(modifier_observer_);
+#endif
     stopLibinputGestures();
     if (xwayland_proc_ && xwayland_proc_->state() != QProcess::NotRunning) {
         xwayland_proc_->terminate();
@@ -853,6 +856,27 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                 });
 
         wayland_compositor_->create();
+#ifdef FINN_HAVE_WAYLAND_SERVER
+        // Qt owns the XKB state. Observe its outgoing modifier mask so remaps,
+        // repeated keys and focus changes cannot invert a local toggle counter.
+        modifier_observer_ = wl_display_add_protocol_logger(
+            wayland_compositor_->display(),
+            [](void* data, wl_protocol_logger_type direction, const wl_protocol_logger_message* msg) {
+                if (direction != WL_PROTOCOL_LOGGER_EVENT ||
+                    msg->message_opcode != WL_KEYBOARD_MODIFIERS || msg->arguments_count != 5 ||
+                    std::strcmp(wl_resource_get_class(msg->resource), "wl_keyboard") != 0) return;
+                auto* self = static_cast<CompositorServer*>(data);
+                const auto locked = msg->arguments[3].u;
+                constexpr auto lock_mask = 1u << 1;  // XKB core Lock modifier
+                const bool changed = ((locked ^ self->locked_modifiers_) & lock_mask) != 0;
+                self->locked_modifiers_ = locked;
+                if (!changed && self->caps_initialized_) return;
+                self->caps_initialized_ = true;
+                QTimer::singleShot(0, self, [self] {
+                    finn::sys::sync_caps_lock((self->locked_modifiers_ & lock_mask) != 0);
+                });
+            }, this);
+#endif
         if (xdg_decoration_) {
             xdg_decoration_->initialize();
         }
@@ -923,7 +947,7 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
                                 if (qmods & Qt::AltModifier) depressed |= (1u << 3);
                                 if (qmods & Qt::MetaModifier) depressed |= (1u << 6);
                                 for (wl_resource* kbd : sibs) {
-                                    wl_keyboard_send_modifiers(kbd, serial, depressed, 0, 0, 0);
+                                    wl_keyboard_send_modifiers(kbd, serial, depressed, 0, locked_modifiers_, 0);
                                     wl_keyboard_send_enter(kbd, serial, new_resource, &empty_keys);
                                 }
                                 wl_array_release(&empty_keys);
@@ -2368,9 +2392,69 @@ bool CompositorServer::handleScreenZoomKey(QEvent* event) {
     return true;
 }
 
+bool CompositorServer::handleSystemKey(QEvent* event) {
+    if (event->type() != QEvent::KeyPress && event->type() != QEvent::KeyRelease) return false;
+    auto* key = static_cast<QKeyEvent*>(event);
+    const int code = key->key();
+    if (event->type() == QEvent::KeyRelease) {
+        return key->isAutoRepeat() ? system_keys_.contains(code)
+                                   : system_keys_.remove(code);
+    }
+    // The seat forwards keys directly to the focused application. Handle
+    // screen lock here as well, including with a non-shell surface focused.
+    if (code == Qt::Key_L || code == Qt::Key_Q) {
+        if (key->isAutoRepeat()) return system_keys_.contains(code);
+        const auto mods = key->modifiers();
+        std::uint32_t bits = ModNone;
+        if (mods & Qt::MetaModifier) bits |= ModSuper;
+        if (mods & Qt::AltModifier) bits |= ModAlt;
+        if (mods & Qt::ControlModifier) bits |= ModCtrl;
+        if (mods & Qt::ShiftModifier) bits |= ModShift;
+        const auto sym = code == Qt::Key_L ? keys::kKey_l : keys::kKey_q;
+        if (input_router_.match_key(bits, sym, session_locked_) != ShortcutAction::RequestLock ||
+            !QFileInfo::exists(QString::fromLatin1(finn::kLoginMarkerPath))) return false;
+        system_keys_.insert(code);
+        key->accept();
+        request_lock();
+        return true;
+    }
+    // Modern Apple keyboards have display brightness keys but no dedicated
+    // keyboard brightness keys. Keep unmodified brightness for the display.
+    if (key->modifiers() == Qt::NoModifier &&
+        (code == Qt::Key_MonBrightnessDown || code == Qt::Key_MonBrightnessUp)) {
+        const auto panel = finn::sys::read_backlight();
+        if (panel.device != "apple-panel-bl") return false;
+        const int target = panel.percent + (code == Qt::Key_MonBrightnessUp ? 5 : -5);
+        if (!finn::sys::write_backlight_percent(target)) return false;
+        system_keys_.insert(code);
+        key->accept();
+        noteUserActivity();
+        return true;
+    }
+    const bool shifted = key->modifiers() == Qt::ShiftModifier;
+    const bool up = code == Qt::Key_KeyboardBrightnessUp || (shifted && code == Qt::Key_MonBrightnessUp);
+    const bool down = code == Qt::Key_KeyboardBrightnessDown || (shifted && code == Qt::Key_MonBrightnessDown);
+    const bool toggle = code == Qt::Key_KeyboardLightOnOff;
+    if (!up && !down && !toggle) return false;
+    if (toggle && key->isAutoRepeat()) return system_keys_.contains(code);
+
+    const auto light = finn::sys::read_keyboard_light();
+    if (!light.available) return false;
+    int target = light.percent + (up ? 10 : -10);
+    if (toggle) {
+        if (light.brightness > 0) last_keyboard_light_ = std::max(light.percent, 1);
+        target = light.brightness > 0 ? 0 : last_keyboard_light_;
+    }
+    if (!finn::sys::write_keyboard_light(target)) return false;
+    noteUserActivity();
+    system_keys_.insert(code);
+    key->accept();
+    return true;
+}
+
 bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
     if (watched == output_window_ && event) {
-        if (handleScreenZoomKey(event)) return true;
+        if (handleSystemKey(event) || handleScreenZoomKey(event)) return true;
         if (event->type() == QEvent::KeyPress && workspace_.snap_assist_active()) {
             auto* ke = static_cast<QKeyEvent*>(event);
             if (ke->key() == Qt::Key_Escape && !ke->isAutoRepeat()) {
@@ -2440,7 +2524,7 @@ bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
                                     if (!ke->isAutoRepeat()) {
                                         wl_keyboard_send_key(kbd, serial, time_ms, evdev_key, state);
                                     }
-                                    wl_keyboard_send_modifiers(kbd, serial, depressed, 0, 0, 0);
+                                    wl_keyboard_send_modifiers(kbd, serial, depressed, 0, locked_modifiers_, 0);
                                 }
                             }
                         }
@@ -3063,6 +3147,11 @@ void CompositorServer::handleLibinputEvents() {
             // disabled, so without this taps never become button events.
             auto* dev = libinput_event_get_device(ev);
             if (dev) {
+#ifdef FINN_HAVE_QT_WAYLAND_COMPOSITOR
+                if (caps_initialized_ && libinput_device_has_capability(dev, LIBINPUT_DEVICE_CAP_KEYBOARD)) {
+                    finn::sys::sync_caps_lock((locked_modifiers_ & (1u << 1)) != 0);
+                }
+#endif
                 // A device that still reaches the seat's libinput context is
                 // already delivering events through Qt. Forwarding it again
                 // would double every press/release, so remember it and skip

@@ -11,6 +11,14 @@
 
 namespace finn {
 
+inline constexpr const char* kDrmClassPath = "/sys/class/drm";
+inline constexpr const char* kDeviceTreeCompatible = "/proc/device-tree/compatible";
+inline constexpr const char* kDisplayConfigPath = "/etc/finn/kms.json";
+inline constexpr const char* kBacklightClassPath = "/sys/class/backlight";
+inline constexpr const char* kLedClassPath = "/sys/class/leds";
+inline constexpr const char* kTouchIdHelper = "/usr/local/libexec/finn-touch-id";
+inline constexpr const char* kSepBioPath = "/dev/sep-bio";
+
 inline constexpr const char* kDeepSystemBinary = "/usr/local/bin/finn-deepsystem";
 inline constexpr const char* kMcpBinary = "/usr/local/bin/finn-mcp";
 inline constexpr const char* kCataloguePath = "/usr/share/finn/apps.registry";

@@ -1,0 +1,33 @@
+[Unit]
+Description=FinnOS experimental Apple Touch ID driver
+Documentation=https://github.com/aurora-silicon/linux/blob/a4aa1bbabc84e3e8bc52431a7eebb85a5fe470d6/tools/aurora-sep/XART-SAFETY.md
+# Never pulled in by fprintd. The owner must opt in on the target Mac.
+# Loading this driver can write to the machine's shared xART storage.
+ConditionArchitecture=arm64
+ConditionVirtualization=no
+ConditionKernelVersion=|7.3.0-14-1-ARCH
+ConditionKernelVersion=|7.3.0-finn-aurora-a4aa1bba
+ConditionFileIsExecutable=/usr/local/libexec/finn-aurora-sep-load
+ConditionPathExists=/dev/disk/by-partlabel/iBootSystemContainer
+ConditionPathExists=/proc/device-tree/chosen/asahi,efi-system-partition
+DefaultDependencies=no
+After=basic.target local-fs.target
+Before=shutdown.target fprintd.service
+Conflicts=shutdown.target
+RequiresMountsFor=/var/lib
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+RuntimeDirectory=finn-touch-id
+RuntimeDirectoryMode=0755
+StateDirectory=aurora-sep
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/local/libexec/finn-aurora-sep-load
+ExecStartPost=/usr/bin/udevadm wait --timeout=60 /dev/sep-bio
+ExecStartPost=/usr/local/libexec/finn-touch-id-ready
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

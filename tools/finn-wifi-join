@@ -106,8 +106,13 @@ fi
 
 iface=""
 if command -v "$nmcli" >/dev/null 2>&1; then
-    iface="$("$nmcli" -t -f DEVICE,TYPE device status 2>/dev/null \
-        | awk -F: '$2 == "wifi" { print $1; exit }')"
+    # NetworkManager can be installed but inactive on a builder or early
+    # in boot. Keep a dry run useful and fail before changing real profiles.
+    if ! iface="$("$nmcli" -t -f DEVICE,TYPE device status 2>/dev/null \
+        | awk -F: '$2 == "wifi" && !found { print $1; found=1 }')"; then
+        [ "$dry" = 1 ] || die "NetworkManager is unavailable"
+        iface=""
+    fi
 fi
 if [ -z "$iface" ]; then
     # A dry run stays useful on a machine without a Wi-Fi card.
