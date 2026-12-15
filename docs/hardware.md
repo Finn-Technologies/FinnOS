@@ -8,7 +8,7 @@ FinnOS targets 64-bit **`x86_64`** and **`aarch64`** systems. 32-bit architectur
 
 | Target | Architecture | Status | Notes |
 | :--- | :--- | :--- | :--- |
-| **QEMU / KVM + Lima (`aarch64 development VM`)** | `aarch64` | **Verified** | Primary Apple Silicon dev VM (`vm/lima-setup.sh`, `virtio-gpu` DRM / `eglfs_kms`) |
+| **QEMU / KVM + Lima (`aarch64 development VM`)** | `aarch64` | **Verified** | Primary Apple Silicon dev VM (`vm/dev.sh`, `virtio-gpu` DRM / `eglfs_kms`) |
 | **VMware Workstation / Fusion** | `x86_64`, `aarch64` | **Verified** | `vm/create-dev-vm.sh` (BIOS on `x86_64`, SVGA3D/pixman); ARM64 ISO uses a 16 MiB FAT16 El Torito helper (32,768 sectors) to avoid Fusion 26.0.1 "No Media" on oversized EFI images |
 | **UTM / QEMU** | `aarch64`, `x86_64` | **Verified** | Boots ISO and installed disks (`vm/test-boot.sh` tests `x86_64` boot) |
 | **VirtualBox** | `x86_64` | **Verified** | Supported via `finn-guest-tools` |

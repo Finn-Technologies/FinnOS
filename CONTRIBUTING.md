@@ -16,7 +16,7 @@ Welcome to FinnOS. This guide summarizes the workflow for human contributors. AI
 ## Development Loop
 
 - **On native FinnOS:** build with `make`, install with `sudo make install`, and verify live UI with `/usr/local/bin/finn-mcp` or on screen.
-- **On macOS / Windows / non-FinnOS Linux:** deploy to a FinnOS dev VM via `vm/deploy.sh` and verify via `finn-mcp` over SSH or `vm/shot.sh`. See [docs/mcp-and-vm.md](docs/mcp-and-vm.md).
+- **On Apple Silicon macOS:** run `vm/dev.sh` to start the Lima VM, deploy the current tree, and keep it updated as files change. On other hosts, deploy to a FinnOS dev VM via `vm/deploy.sh`. Verify via `finn-mcp` over SSH or `vm/shot.sh`. See [docs/mcp-and-vm.md](docs/mcp-and-vm.md).
 
 Always run the static checks before opening a pull request:
 

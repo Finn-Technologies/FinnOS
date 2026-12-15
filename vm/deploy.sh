@@ -84,7 +84,7 @@ rsh "$HOST" "
         pipewire pipewire-pulse wireplumber \
         xdg-desktop-portal xdg-desktop-portal-gtk xdg-user-dirs xdg-utils \
         desktop-file-utils shared-mime-info \
-        flatpak fuse3 aria2 curl procps-ng file
+        flatpak fuse3 aria2 curl git procps-ng file
     $SUDO pacman -S --needed --noconfirm pipewire-alsa brightnessctl 2>/dev/null || true
     if [ \"\$(uname -m)\" = \"x86_64\" ]; then
         $SUDO pacman -S --needed --noconfirm wine winetricks wine-mono wine-gecko 2>/dev/null || true

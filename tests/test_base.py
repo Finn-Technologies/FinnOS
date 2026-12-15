@@ -468,6 +468,7 @@ class BaseImageTest(unittest.TestCase):
     def test_homebrew_prerequisites_profile_and_session_env_are_wired(self):
         """Homebrew is preinstalled at /home/linuxbrew/.linuxbrew on both x86_64
         and aarch64, exposed to shells and desktop apps, and kept out of root's PATH."""
+        prerequisites = {"base-devel", "curl", "git", "procps-ng", "file"}
         for architecture in ("x86_64", "aarch64"):
             manifest = os.path.join(ROOT, "base", "packages." + architecture)
             with open(manifest, "r", encoding="utf-8") as handle:
@@ -477,9 +478,11 @@ class BaseImageTest(unittest.TestCase):
                     if line.strip() and not line.lstrip().startswith("#")
                 }
             with self.subTest(architecture=architecture):
-                self.assertTrue(
-                    {"base-devel", "curl", "git", "procps-ng", "file"}.issubset(packages)
-                )
+                self.assertFalse(prerequisites - packages)
+
+        deploy = (Path(ROOT) / "vm/deploy.sh").read_text().replace("\\\n", " ")
+        install = next(line for line in deploy.splitlines() if "pacman -S " in line)
+        self.assertFalse(prerequisites - set(install.split()), "Missing VM build dependencies")
 
         profile = os.path.join(ROOT, "base", "airootfs", "etc", "profile.d", "homebrew.sh")
         self.assertTrue(os.path.isfile(profile))

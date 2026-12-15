@@ -1,6 +1,7 @@
 # The FinnOS dev VM on an Apple Silicon Mac, as a Lima instance.
 #
-#   vm/lima-setup.sh        creates it from this file and deploys into it
+#   vm/dev.sh               starts it, deploys into it, and watches source edits
+#   vm/lima-setup.sh        provisions or starts it and deploys once
 #
 # QEMU, not Apple's Virtualization.framework: the only published Arch Linux
 # ARM cloud image (2022) stops within a second of starting under vz, with or
