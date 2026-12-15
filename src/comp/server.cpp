@@ -4017,9 +4017,11 @@ QImage CompositorServer::sampleBlurredBackdrop(quint64 excludeWindowId,
     }
     cp.end();
 
-    // Crisp 2-pass separable box blur (radius=2 at 1/4 res == ~9-10px spatial optical blur)
-    fast_box_blur_pass(crop, 2);
-    fast_box_blur_pass(crop, 2);
+    // Three quarter-resolution passes with a modest radius give frosted
+    // overlays a broader backdrop while keeping each pass cheap.
+    fast_box_blur_pass(crop, 3);
+    fast_box_blur_pass(crop, 3);
+    fast_box_blur_pass(crop, 3);
     QImage result = crop.copy(kBackdropMarginPx, kBackdropMarginPx, geom.width, geom.height);
     if (backdrop_cache_.size() > 64) backdrop_cache_.clear();
     backdrop_cache_.insert(cache_key, result);

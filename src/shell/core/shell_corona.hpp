@@ -153,6 +153,7 @@ class ShellCorona final : public QObject {
     Q_PROPERTY(bool waylandSession READ waylandSession CONSTANT)
     Q_PROPERTY(double outputScaleRatio READ outputScaleRatio NOTIFY windowsChanged)
     Q_PROPERTY(QString activePanel READ activePanel NOTIFY panelChanged)
+    Q_PROPERTY(double notificationStackExpandProgress READ notificationStackExpandProgress NOTIFY notificationStackExpandProgressChanged)
     Q_PROPERTY(bool locked READ locked NOTIFY lockStateChanged)
     Q_PROPERTY(bool touchIdAvailable READ touchIdAvailable NOTIFY lockStateChanged)
     Q_PROPERTY(bool scanningTouchId READ scanningTouchId NOTIFY lockStateChanged)
@@ -255,6 +256,7 @@ public:
     void publishBlurRects();
 
     QString activePanel() const { return active_panel_; }
+    double notificationStackExpandProgress() const { return notification_stack_expand_progress_; }
     bool locked() const { return locked_; }
     bool touchIdAvailable() const { return touch_id_available_; }
     bool scanningTouchId() const { return touch_id_available_ && touch_id_proc_; }
@@ -330,6 +332,7 @@ public:
     Q_INVOKABLE void setHoverBlurRect(double x, double y, double w, double h, double radius);
     Q_INVOKABLE void clearHoverBlurRect();
     Q_INVOKABLE void setDockProgress(double progress);
+    Q_INVOKABLE void setNotificationStackExpandProgress(double progress);
 
     Q_INVOKABLE void launchApp(const QString& appId);
     Q_INVOKABLE void handleDockAppClick(const QString& appId, const QString& windowId);
@@ -372,6 +375,7 @@ signals:
     void statusChanged();
     void windowsChanged();
     void dockDockedChanged();
+    void notificationStackExpandProgressChanged();
     void macosMenuChanged();
     void macosStatusChanged();
     void macosPopupChanged();
@@ -406,6 +410,7 @@ private:
     NotificationListModel* notif_model_ = nullptr;
 
     QString active_panel_;
+    double notification_stack_expand_progress_ = 0.0;
     bool locked_ = false;
     bool verifying_unlock_ = false;
     QString unlock_error_;
