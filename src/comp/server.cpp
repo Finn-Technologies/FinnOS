@@ -38,9 +38,11 @@
 #include <QFileInfo>
 #include <QHoverEvent>
 #include <QKeyEvent>
+#include <QMetaObject>
 #include <QMouseEvent>
 #include <QNativeGestureEvent>
 #include <QPainter>
+#include <QPointer>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -48,6 +50,7 @@
 #include <QScreen>
 #include <QSignalBlocker>
 #include <QStandardPaths>
+#include <QThreadPool>
 #include <QTouchEvent>
 #include <QWheelEvent>
 #include <QGuiApplication>
@@ -1502,6 +1505,8 @@ void CompositorServer::syncSettings() {
     }
     auto_lock_minutes_ = s.auto_lock_minutes;
     pointer_speed_ = finn::input::clamp_pointer_speed(s.pointer_speed);
+    finger_speed_ = finn::input::clamp_pointer_speed(s.finger_speed);
+    trackpad_speed_ = finn::input::clamp_pointer_speed(s.trackpad_speed);
     scroll_speed_ = finn::input::clamp_scroll_speed(s.scroll_speed);
     natural_scroll_ = s.natural_scroll;
     const auto prev_ff = workspace_.form_factor();
@@ -1569,6 +1574,7 @@ void CompositorServer::stepFrame() {
     const bool cursor_anim = pointer_morph_.step(dt);
 
     if (win_anim) {
+        window_anim_dirty_ = true;
         window_model_->syncGeometryFrames();
         // Bump backdropVersion directly without blocking the frame loop on
         // GPU-to-CPU surface readbacks or PNG thumbnail encoding; cached
@@ -1587,8 +1593,13 @@ void CompositorServer::stepFrame() {
 
     if (!win_anim && !cursor_anim) {
         frame_timer_.stop();
-        writeWindowStateFile();
-        scheduleBackdropRefresh();
+        // Cursor-only morph animations must not trigger window-state disk I/O
+        // or backdrop readbacks when they settle.
+        if (window_anim_dirty_) {
+            window_anim_dirty_ = false;
+            writeWindowStateFile();
+            scheduleBackdropRefresh();
+        }
     }
 }
 
@@ -1654,7 +1665,9 @@ void CompositorServer::removeDetachedWindows() {
             clearSnapPreview();
         }
         surface_thumbs_.remove(wid);
+        backdrop_analyzed_sizes_.remove(wid);
         preview_thumb_saved_ms_.remove(wid);
+        preview_thumb_in_flight_.remove(wid);
         dirty_thumbs_.remove(wid);
         QFile::remove(QString::fromLatin1(finn::kCompositorStateDir) +
                       QStringLiteral("/thumbs/%1.png").arg(wid));
@@ -3123,6 +3136,7 @@ void CompositorServer::handleLibinputEvents() {
     if (!li) return;
     libinput_dispatch(li);
     bool path_device_removed = false;
+    QPointF motion;
     while (struct libinput_event* ev = libinput_get_event(li)) {
         const enum libinput_event_type type = libinput_event_get_type(ev);
         if (type == LIBINPUT_EVENT_DEVICE_REMOVED) {
@@ -3180,9 +3194,6 @@ void CompositorServer::handleLibinputEvents() {
                 // support (finger count / method mask), so this is safe
                 // for every pointer device.
                 if (libinput_device_config_tap_get_finger_count(dev) > 0) {
-                    // Accelerate longer swipes while retaining libinput's fine motion curve.
-                    if (libinput_device_config_accel_is_available(dev))
-                        libinput_device_config_accel_set_speed(dev, 0.35);
                     libinput_device_config_tap_set_enabled(
                         dev, LIBINPUT_CONFIG_TAP_ENABLED);
                     libinput_device_config_tap_set_button_map(
@@ -3234,10 +3245,18 @@ void CompositorServer::handleLibinputEvents() {
                 const QPointF at(cursor_x_, cursor_y_);
                 if (type == LIBINPUT_EVENT_POINTER_MOTION) {
                     auto* p = libinput_event_get_pointer_event(ev);
-                    const double dx = finn::input::apply_pointer_speed(
-                        libinput_event_pointer_get_dx(p), pointer_speed_);
-                    const double dy = finn::input::apply_pointer_speed(
-                        libinput_event_pointer_get_dy(p), pointer_speed_);
+                    const bool pad = libinput_device_config_tap_get_finger_count(
+                        libinput_event_get_device(ev)) > 0;
+                    const double speed = pad ? trackpad_speed_ : pointer_speed_;
+                    motion += QPointF(libinput_event_pointer_get_dx(p),
+                                      libinput_event_pointer_get_dy(p)) * speed;
+                    // Drain adjacent motion as one update, stopping before clicks or scrolls.
+                    if (from_path && libinput_next_event_type(li) == LIBINPUT_EVENT_POINTER_MOTION) {
+                        libinput_event_destroy(ev);
+                        continue;
+                    }
+                    const double dx = motion.x(), dy = motion.y();
+                    motion = {};
                     const double nx = std::clamp(
                         cursor_x_ + dx, 0.0,
                         static_cast<double>(
@@ -3287,7 +3306,8 @@ void CompositorServer::handleLibinputEvents() {
                         }
                         return finger.take(
                             libinput_event_pointer_get_scroll_value(p, axis),
-                            scroll_speed_, natural_scroll_);
+                            type == LIBINPUT_EVENT_POINTER_SCROLL_FINGER ? finger_speed_ : scroll_speed_,
+                            natural_scroll_);
                     };
                     const QPoint angle_delta(
                         angle(LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL, finger_scroll_x_),
@@ -3580,9 +3600,57 @@ void CompositorServer::flushBackdropRefresh() {
     if (!dirty_thumbs_.isEmpty()) {
         const QSet<std::uint64_t> pending = dirty_thumbs_;
         dirty_thumbs_.clear();
+        const std::uint64_t now = monotonic_now_ms();
+        const auto& wins = workspace_.windows();
+        const int cur_desktop = workspace_.current_desktop();
+        const auto needs_backdrop_sample = [&](const WindowNode* w) -> bool {
+            if (!w || w->fullscreen || w->minimized) return false;
+            if (!w->backdrop.analyzed || !surface_thumbs_.contains(w->id)) return true;
+            if (w->desktop_index >= 0 && w->desktop_index != cur_desktop) return false;
+            const QRectF wr(w->spring_x.value(), w->spring_y.value(),
+                            w->spring_w.value(), w->spring_h.value());
+            const QRectF expanded = wr.adjusted(-24.0, -24.0, 24.0, 24.0);
+            for (const QVariant& item : overlay_blur_rects_) {
+                const QVariantMap m = item.toMap();
+                if (m.value(QStringLiteral("opacity"), 1.0).toDouble() <= 0.01) continue;
+                const QRectF br(m.value(QStringLiteral("x")).toDouble(),
+                                m.value(QStringLiteral("y")).toDouble(),
+                                m.value(QStringLiteral("w")).toDouble(),
+                                m.value(QStringLiteral("h")).toDouble());
+                if (br.intersects(expanded)) return true;
+            }
+            int wz = std::numeric_limits<int>::min();
+            for (std::size_t i = 0; i < wins.size(); ++i) {
+                if (wins[i].id == w->id) {
+                    wz = wins[i].z_index(static_cast<int>(i) + (wins[i].focused ? 500 : 0));
+                    break;
+                }
+            }
+            for (std::size_t i = 0; i < wins.size(); ++i) {
+                const auto& other = wins[i];
+                if (other.id == w->id || other.fullscreen || other.minimized) continue;
+                if (!other.backdrop.wants_blur && !other.server_decorated) continue;
+                if (other.desktop_index >= 0 && other.desktop_index != cur_desktop) continue;
+                const int oz = other.z_index(static_cast<int>(i) + (other.focused ? 500 : 0));
+                if (oz <= wz) continue;
+                const QRectF orr(other.spring_x.value(), other.spring_y.value(),
+                                 other.spring_w.value(), other.spring_h.value());
+                if (orr.intersects(expanded)) return true;
+            }
+            return false;
+        };
         for (std::uint64_t wid : pending) {
             auto* top = toplevel_map_.value(wid, nullptr);
             if (!top || !top->xdgSurface() || !top->xdgSurface()->surface()) continue;
+            auto* w = workspace_.find_window(wid);
+            const bool need_backdrop = needs_backdrop_sample(w);
+            const auto saved_it = preview_thumb_saved_ms_.constFind(wid);
+            const bool need_preview =
+                grab_.mode == GrabMode::None && !frame_timer_.isActive() &&
+                !preview_thumb_in_flight_.contains(wid) &&
+                (saved_it == preview_thumb_saved_ms_.constEnd() ||
+                 (now - saved_it.value()) >= 1500);
+            if (!need_backdrop && !need_preview) continue;
             auto* surf = top->xdgSurface()->surface();
             if (auto* view = surf->primaryView()) {
                 QWaylandBufferRef buf = view->currentBuffer();
@@ -3599,7 +3667,9 @@ void CompositorServer::flushBackdropRefresh() {
                             if (region.isEmpty()) continue;
                             img = img.copy(region);
                         }
-                        if (auto* w = workspace_.find_window(wid); w && !w->fullscreen) {
+                        if (w && !w->fullscreen &&
+                            (!w->backdrop.analyzed ||
+                             backdrop_analyzed_sizes_.value(wid) != img.size())) {
                             SurfaceBackdropMetrics m;
                             if (!img.hasAlphaChannel()) {
                                 m.analyzed = true;
@@ -3626,6 +3696,7 @@ void CompositorServer::flushBackdropRefresh() {
                                     m.corner_radius *= std::min(sx, sy);
                                 }
                             }
+                            backdrop_analyzed_sizes_.insert(wid, img.size());
                             if (w->backdrop.wants_blur != m.wants_blur ||
                                 w->backdrop.inset_left != m.inset_left ||
                                 w->backdrop.inset_right != m.inset_right ||
@@ -3636,23 +3707,25 @@ void CompositorServer::flushBackdropRefresh() {
                                 backdrop_meta_changed = true;
                             }
                         }
-                        const int qw = std::max(8, img.width() / 4);
-                        const int qh = std::max(8, img.height() / 4);
-                        QImage scaled = img.scaled(qw, qh, Qt::IgnoreAspectRatio, Qt::FastTransformation);
-                        if (scaled.format() != QImage::Format_ARGB32_Premultiplied) {
-                            scaled = scaled.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+                        if (need_backdrop) {
+                            const int qw = std::max(8, img.width() / 4);
+                            const int qh = std::max(8, img.height() / 4);
+                            QImage scaled = img.scaled(qw, qh, Qt::IgnoreAspectRatio, Qt::FastTransformation);
+                            if (scaled.format() != QImage::Format_ARGB32_Premultiplied) {
+                                scaled = scaled.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+                            }
+                            const auto existing = surface_thumbs_.constFind(wid);
+                            const bool same_thumb =
+                                existing != surface_thumbs_.constEnd() &&
+                                existing.value().size() == scaled.size() &&
+                                thumb_checksum(existing.value()) ==
+                                    thumb_checksum(scaled);
+                            if (!same_thumb) {
+                                surface_thumbs_.insert(wid, std::move(scaled));
+                                thumb_changed = true;
+                            }
                         }
-                        const auto existing = surface_thumbs_.constFind(wid);
-                        const bool same_thumb =
-                            existing != surface_thumbs_.constEnd() &&
-                            existing.value().size() == scaled.size() &&
-                            thumb_checksum(existing.value()) ==
-                                thumb_checksum(scaled);
-                        if (!same_thumb) {
-                            surface_thumbs_.insert(wid, std::move(scaled));
-                            thumb_changed = true;
-                        }
-                        if (grab_.mode == GrabMode::None && !frame_timer_.isActive()) {
+                        if (need_preview) {
                             writePreviewThumbnail(wid, img, false);
                         }
                     }
@@ -3678,6 +3751,7 @@ void CompositorServer::writePreviewThumbnail(std::uint64_t wid, const QImage& im
 
     const std::uint64_t now = monotonic_now_ms();
     if (!force) {
+        if (preview_thumb_in_flight_.contains(wid)) return;
         const auto it = preview_thumb_saved_ms_.constFind(wid);
         if (it != preview_thumb_saved_ms_.constEnd() && (now - it.value()) < 1500) {
             return;
@@ -3687,17 +3761,41 @@ void CompositorServer::writePreviewThumbnail(std::uint64_t wid, const QImage& im
 
     const QString thumbs_dir =
         QString::fromLatin1(finn::kCompositorStateDir) + QStringLiteral("/thumbs");
-    QDir().mkpath(thumbs_dir);
-    ::chmod(thumbs_dir.toUtf8().constData(), 0755);
-
-    const QImage preview =
-        img.scaled(360, 240, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     const QString tmp = thumbs_dir + QStringLiteral("/%1.png.tmp").arg(wid);
     const QString dst = thumbs_dir + QStringLiteral("/%1.png").arg(wid);
-    if (preview.save(tmp, "PNG")) {
-        ::chmod(tmp.toUtf8().constData(), 0644);
-        ::rename(tmp.toUtf8().constData(), dst.toUtf8().constData());
+
+    if (force) {
+        QDir().mkpath(thumbs_dir);
+        ::chmod(thumbs_dir.toUtf8().constData(), 0755);
+        const QImage preview =
+            img.scaled(360, 240, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        if (preview.save(tmp, "PNG")) {
+            ::chmod(tmp.toUtf8().constData(), 0644);
+            ::rename(tmp.toUtf8().constData(), dst.toUtf8().constData());
+        }
+        return;
     }
+
+    // Offload high-quality downscaling and PNG encoding so periodic hover
+    // redraws never stall pointer motion on the compositor main thread.
+    preview_thumb_in_flight_.insert(wid);
+    QImage snapshot = img.copy();
+    QPointer<CompositorServer> self(this);
+    QThreadPool::globalInstance()->start([self, wid, thumbs_dir, tmp, dst, snapshot = std::move(snapshot)]() {
+        QDir().mkpath(thumbs_dir);
+        ::chmod(thumbs_dir.toUtf8().constData(), 0755);
+        const QImage preview =
+            snapshot.scaled(360, 240, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        if (preview.save(tmp, "PNG")) {
+            ::chmod(tmp.toUtf8().constData(), 0644);
+            ::rename(tmp.toUtf8().constData(), dst.toUtf8().constData());
+        }
+        if (self) {
+            QMetaObject::invokeMethod(self, [self, wid]() {
+                if (self) self->preview_thumb_in_flight_.remove(wid);
+            }, Qt::QueuedConnection);
+        }
+    });
 }
 
 void CompositorServer::captureWindowPreviewNow(std::uint64_t wid) {
@@ -3954,6 +4052,11 @@ void CompositorServer::ensureFrameTimerRunning() {
 }
 
 void CompositorServer::applyCursorShape(PointerShape shape) {
+    if (pointer_morph_.custom_blend() <= 0.001 &&
+        !pointer_morph_.is_animating() &&
+        pointer_morph_.target_shape() == shape && cursor_visible_) {
+        return;
+    }
     pointer_morph_.set_custom_active(false);
     pointer_morph_.set_target(shape);
     if (!cursor_visible_) {

@@ -181,8 +181,9 @@ class AppleSiliconSupportTest(unittest.TestCase):
                          "apple-drm", "virtio_gpu"):
                 render.write_text(f"DRIVER={name}\n")
                 self.assertEqual(probe(), "1" if name.startswith(("asahi", "aurora")) else "none")
-        for board, guard in (("j700", "speakerguardd"), ("j713", "speakersafetyd"),
-                             ("j704", "speakersafetyd"), ("j804", "speakersafetyd")):
+        for board, guard in (("j700", "speakerguardd"), ("j713", "speakerguardd"),
+                             ("j813", "speakerguardd"), ("j704", "speakersafetyd"),
+                             ("j804", "speakersafetyd")):
             output = subprocess.check_output([SETUP_HELPER, "detect", "--board", board], text=True)
             self.assertRegex(output, r"Speaker Safety:\s+" + guard + r"\n")
 

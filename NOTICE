@@ -222,6 +222,31 @@ iMacs. FinnOS does not ship or redistribute that driver.
   Apple/Broadcom files from macOS retain their own terms. The image build
   neither requests nor bundles that archive.
 
+### Apple Silicon Platform Stack (Aurora Silicon & Asahi Linux)
+
+FinnOS's Apple Silicon (`aarch64`, 16 KiB page) support builds directly on the
+open-source platform stack maintained by **Aurora Silicon**
+(`https://aurorasilicon.org`, `https://github.com/aurora-silicon`) and
+foundational upstream work from **Asahi Linux** (`https://asahilinux.org`):
+
+- **`linux-aurora`** (`https://github.com/aurora-silicon/linux`) — GPL-2.0-only
+  Linux kernel with Apple Silicon M1–M6 / MacBook Neo device trees and drivers
+  (including `aurora-sep` Touch ID / Secure Enclave tools and `XART-SAFETY.md`).
+- **`aura`** (`https://github.com/aurora-silicon/aura`) — MIT-licensed Stage 1/2
+  bootloader derived from Asahi Linux `m1n1`.
+- **`uboot-aurora`** (`https://github.com/aurora-silicon/u-boot`) — GPL-2.0-or-later
+  Das U-Boot fork for Apple Silicon boot workflows.
+- **`speakerguardd`** (`https://github.com/aurora-silicon/speakerguardd`) &
+  **`speakersafetyd`** (Asahi Linux) — Rust speaker thermal/excursion protection
+  daemons (`MIT` / `Apache-2.0`; verify exact SPDX in `/usr/share/licenses/` on target).
+- **`aurora-audio`**, **`alsa-ucm-conf-aurora`**, **`aurora-scripts`**,
+  **`aurora-fwextract`**, **`mesa-aurora`**, **`vulkan-aurora`** — Aurora Silicon
+  userspace audio, firmware extraction, and graphics packages (`UNVERIFIED`
+  per-package SPDX until inspected in `/usr/share/licenses/` on target).
+- Local Apple vendor firmware and speaker tuning bundles extracted from the
+  host Mac's macOS restore image are never shipped in FinnOS images and retain
+  their original vendor terms.
+
 ### Graphics, Input, Seat, Audio, and Desktop Plumbing
 | Package / Component | Role in FinnOS | License |
 |---|---|---|

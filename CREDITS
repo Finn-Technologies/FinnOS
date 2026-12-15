@@ -28,5 +28,9 @@ notices, see [NOTICE](NOTICE).
 - **Flatpak**, **xdg-desktop-portal**, **xdg-desktop-portal-wlr** — Linux app compatibility
 - **Wine**, **Winetricks**, **Wine Mono**, **Wine Gecko** — Windows app compatibility (`x86_64`)
 
+## Apple Silicon Hardware Support
+- **Aurora Silicon** (`https://aurorasilicon.org`, `https://github.com/aurora-silicon`) — Apple Silicon M1–M6 and MacBook Neo Linux platform stack: `linux` (`linux-aurora` 16 KiB kernel, device trees, Apple DCP/NVMe/DockChannel/AOP/SEP drivers), `aura` (Stage 1/2 bootloader), `u-boot` (`uboot-aurora`), `speakerguardd` (speaker protection daemon), `aurora-audio`, `aurora-installer`, `aurora-sep` (Secure Enclave / Touch ID), and `mesa-aurora` / `vulkan-aurora`
+- **Asahi Linux** (`https://asahilinux.org`) — foundational Apple Silicon Linux bring-up, `m1n1`, `asahi-scripts`, `asahi-fwextract`, `speakersafetyd`, and Mesa AGX / Honeykrisp
+
 ## Development & VM Tooling
 - **Lima** & **QEMU** — Apple Silicon `aarch64` development VM environment

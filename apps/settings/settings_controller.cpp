@@ -1049,6 +1049,8 @@ void SettingsController::loadPersistedSettings() {
 
     const auto merged = finn::sys::load_merged_settings();
     pointer_speed_ = finn::input::clamp_pointer_speed(merged.pointer_speed);
+    finger_speed_ = finn::input::clamp_pointer_speed(merged.finger_speed);
+    trackpad_speed_ = finn::input::clamp_pointer_speed(merged.trackpad_speed);
     scroll_speed_ = finn::input::clamp_scroll_speed(merged.scroll_speed);
     natural_scroll_ = merged.natural_scroll;
     auto_lock_minutes_ = merged.auto_lock_minutes;
@@ -1423,9 +1425,17 @@ QString SettingsController::volumeIcon() const {
     return QStringLiteral("volume-max");
 }
 
+bool SettingsController::speakerProfileMissing() const {
+    QFile model(QStringLiteral("/proc/device-tree/compatible"));
+    return model.open(QIODevice::ReadOnly) && model.readAll().split('\0').contains("apple,j713")
+        && !QFileInfo::exists(QStringLiteral("/usr/share/speakerguardd/apple/j713.conf"))
+        && !QFileInfo::exists(QStringLiteral("/usr/share/speakersafetyd/apple/j713.conf"));
+}
+
 QString SettingsController::audioDeviceName() const {
     const auto& a = services_.audio();
     if (!a.available) {
+        if (!a.sinks.isEmpty()) return tr("Select an output");
         return a.backend == finn::sys::AudioBackend::None
             ? QCoreApplication::translate("FinnOS", "Audio service unavailable")
             : QCoreApplication::translate("FinnOS", "No audio output detected");
@@ -1520,6 +1530,22 @@ void SettingsController::setPointerSpeed(double v) {
     emit pointerSettingsChanged();
 }
 
+void SettingsController::setFingerSpeed(double v) {
+    const double clamped = finn::input::clamp_pointer_speed(v);
+    if (std::abs(clamped - finger_speed_) < 0.005) return;
+    finger_speed_ = clamped;
+    schedulePointerPersist();
+    emit pointerSettingsChanged();
+}
+
+void SettingsController::setTrackpadSpeed(double v) {
+    const double clamped = finn::input::clamp_pointer_speed(v);
+    if (std::abs(clamped - trackpad_speed_) < 0.005) return;
+    trackpad_speed_ = clamped;
+    schedulePointerPersist();
+    emit pointerSettingsChanged();
+}
+
 void SettingsController::setScrollSpeed(double v) {
     const double clamped = finn::input::clamp_scroll_speed(v);
     if (std::abs(clamped - scroll_speed_) < 0.005) return;
@@ -1535,8 +1561,14 @@ void SettingsController::schedulePointerPersist() {
     if (!pointer_persist_connected_) {
         pointer_persist_connected_ = true;
         connect(&pointer_persist_timer_, &QTimer::timeout, this, [this]() {
-            finn::ui::FinnThemeManager::instance().setPointerSpeed(pointer_speed_);
-            finn::ui::FinnThemeManager::instance().setScrollSpeed(scroll_speed_);
+            auto& theme = finn::ui::FinnThemeManager::instance();
+            // Saving emits themeChanged synchronously. Snapshot the whole drag first.
+            const double mouse = pointer_speed_, pad = trackpad_speed_;
+            const double wheel = scroll_speed_, fingers = finger_speed_;
+            if (mouse != theme.pointerSpeed()) theme.setPointerSpeed(mouse);
+            if (pad != theme.trackpadSpeed()) theme.setTrackpadSpeed(pad);
+            if (wheel != theme.scrollSpeed()) theme.setScrollSpeed(wheel);
+            if (fingers != theme.fingerSpeed()) theme.setFingerSpeed(fingers);
         });
     }
     pointer_persist_timer_.setSingleShot(true);
@@ -3193,7 +3225,6 @@ void SettingsController::setAudioMuted(bool m) {
 }
 
 void SettingsController::setDefaultAudioSink(int sinkId) {
-    if (!services_.audio().available) return;
     services_.setDefaultAudioSink(sinkId);
 }
 

@@ -1,6 +1,11 @@
 # Apple Silicon Macs
 
-FinnOS builds a native AArch64 filesystem and a matching boot bundle for Apple Silicon. The kernel uses 16 KiB pages. These are development images. A successful build or QEMU boot leaves physical boot, display, input, radio, sleep, audio and biometric behavior to be checked on each model.
+FinnOS builds a native AArch64 filesystem and a matching boot bundle for Apple Silicon. The kernel uses 16 KiB pages.
+
+> [!NOTE]
+> FinnOS's Apple Silicon M1–M6 and MacBook Neo hardware support is built directly on **[Aurora Silicon](https://aurorasilicon.org)** ([`github.com/aurora-silicon`](https://github.com/aurora-silicon))—including `linux-aurora`, `aura`, `uboot-aurora`, `aurora-audio`, `speakerguardd`, `aurora-sep`, `aurora-installer` board metadata, and `mesa-aurora` / `vulkan-aurora`—building on foundational upstream work from **[Asahi Linux](https://asahilinux.org)**.
+
+These are development images. A successful build or QEMU boot leaves physical boot, display, input, radio, sleep, audio and biometric behavior to be checked on each model.
 
 ## Board coverage
 
@@ -128,7 +133,7 @@ The session tests create a disposable user and send three-finger swipes through 
 
 QEMU supplies its own virtual device tree. The board argument selects boot assets to validate. QEMU cannot exercise iBoot, the Apple boot stages, panel, actual keyboard controller, radio, speaker protection, battery or Secure Enclave.
 
-On a separately authorized hardware test machine, record `finn-apple-silicon-setup detect --json` and `finn-apple-silicon-setup status`. Check the internal screen, keys, LEDs, trackpad, Wi-Fi, Bluetooth, camera, external display, power, lid and resume individually. Keep internal speakers muted until the machine has the correct audio profile and the card's protection service is active. J700 uses `speakerguardd`. Other supported profiles use `speakersafetyd`. Several M5 and M6 audio profiles are still missing. Record untested devices separately from those that failed. Do not publish firmware, serial numbers, keys, fingerprint identifiers or raw boot logs containing private data.
+On a separately authorized hardware test machine, record `finn-apple-silicon-setup detect --json` and `finn-apple-silicon-setup status`. Check the internal screen, keys, LEDs, trackpad, Wi-Fi, Bluetooth, camera, external display, power, lid and resume individually. Keep internal speakers muted until the machine has the correct audio profile and the card's protection service is active. J700 (MacBook Neo) and 13-inch M4/M5 MacBook Air (`j713`, `j813`) use Aurora Silicon's [`speakerguardd`](https://github.com/aurora-silicon/speakerguardd) (`lsm2` protection path) with the host Mac's extracted macOS speaker tuning bundle. Other supported profiles use `speakersafetyd`. Several M5 and M6 audio profiles are still missing. Record untested devices separately from those that failed. Do not publish firmware, serial numbers, keys, fingerprint identifiers or raw boot logs containing private data.
 
 ### J713 input recovery for direct Aura boots
 
@@ -192,8 +197,22 @@ firmware local. The emergency hook lists partition links and selected kernel
 messages if root fails to mount. The J713 owner confirmed keyboard and trackpad input.
 The owner also confirmed keyboard illumination and Caps Lock indication.
 The compositor now delivers relative motion synchronously so consecutive
-samples accumulate. Supported touchpads start with libinput acceleration
-at +0.35. The pointer speed slider still scales the result.
+samples accumulate. Adjacent motion events are combined before rendering. Trackpads use default
+libinput acceleration and start at 85% tracking speed. Mouse tracking,
+trackpad tracking, wheel speed and two-finger scrolling have separate sliders.
+
+On the tested J713, legacy `speakersafetyd` cannot start because
+`/usr/share/speakersafetyd/apple/j713.conf` does not exist; upstream Aurora
+Silicon supports J713 internal speakers via [`speakerguardd`](https://github.com/aurora-silicon/speakerguardd)
+(`lsm2` path) using the host Mac's factory tuning bundle extracted from its
+macOS restore image. Until `speakerguardd` and that tuning bundle are installed
+on the target, internal speakers remain safely disabled, Sound settings report
+the missing speaker profile, and external outputs (3.5mm headphones, USB-C,
+HDMI/DP, Bluetooth) remain selectable. Do not substitute another model's profile.
+Built-in microphone support (`aurora-audio` / AOP) is packaged in the Apple
+Silicon image but not yet verified on physical FinnOS J713 hardware, and Touch ID
+(`aurora-sep` via `finn-apple-touch-id.service`) remains opt-in per
+`XART-SAFETY.md`.
 
 `tools/finn-j713-input rollback` restores direct boot and restores the EFI
 loader and entry when the installed and backup hashes match the trial record.

@@ -193,8 +193,11 @@ set_board_profile() {
     PAGE_SIZE_KB=16
     NEEDS_SPEAKER_SAFETY="$IS_LAPTOP"
     SPEAKER_GUARD=speakersafetyd
-    # The Neo uses its own feed-forward guard, started by the audio card's udev rule.
-    if [ "$BOARD_ID" = j700 ]; then SPEAKER_GUARD=speakerguardd; fi
+    # MacBook Neo (j700) and 13-inch M4/M5 MacBook Air (j713, j813) use
+    # Aurora Silicon's speakerguardd (lsm2 protection path).
+    case "$BOARD_ID" in
+        j700|j713|j813) SPEAKER_GUARD=speakerguardd ;;
+    esac
     NEEDS_APPLE_FIRMWARE=1
     apply_tier_subsystems
     if [ "$IS_LAPTOP" = 1 ] && [[ "$KERNEL_TRACK" == aurora-* ]]; then

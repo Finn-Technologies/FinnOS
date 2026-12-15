@@ -380,6 +380,8 @@ private:
     QElapsedTimer lock_owner_retry_;
     int auto_lock_minutes_ = 5;
     double pointer_speed_ = 1.0;
+    double finger_speed_ = 1.0;
+    double trackpad_speed_ = 0.85;
     double scroll_speed_ = 1.0;
     bool natural_scroll_ = false;
     std::string kb_layout_ = "us";
@@ -388,6 +390,7 @@ private:
 
     QTimer frame_timer_;
     QElapsedTimer frame_clock_;
+    bool window_anim_dirty_ = false;
     QTimer settings_timer_;
     QTimer capture_timer_;
     QTimer watchdog_timer_;
@@ -405,7 +408,9 @@ private:
     qint64 wallpaper_mtime_cache_ = 0;
     bool wallpaper_dark_cache_ = false;
     QHash<std::uint64_t, QImage> surface_thumbs_;
+    QHash<std::uint64_t, QSize> backdrop_analyzed_sizes_;
     QHash<std::uint64_t, std::uint64_t> preview_thumb_saved_ms_;
+    QSet<std::uint64_t> preview_thumb_in_flight_;
     QSet<std::uint64_t> dirty_thumbs_;
     int backdrop_version_ = 0;
     // Memoised backdrop samples. Every input that changes a sample already

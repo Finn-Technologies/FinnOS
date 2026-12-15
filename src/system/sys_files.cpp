@@ -261,6 +261,18 @@ SettingsData parse_settings(std::string_view text) {
                 ps <= finn::input::kPointerSpeedMax) {
                 d.pointer_speed = ps;
             }
+        } else if (key == "finger_speed" && !val.empty()) {
+            const double ps = std::strtod(val.c_str(), nullptr);
+            if (ps >= finn::input::kPointerSpeedMin &&
+                ps <= finn::input::kPointerSpeedMax) {
+                d.finger_speed = ps;
+            }
+        } else if (key == "trackpad_speed" && !val.empty()) {
+            const double ps = std::strtod(val.c_str(), nullptr);
+            if (ps >= finn::input::kPointerSpeedMin &&
+                ps <= finn::input::kPointerSpeedMax) {
+                d.trackpad_speed = ps;
+            }
         } else if (key == "scroll_speed" && !val.empty()) {
             const double ss = std::strtod(val.c_str(), nullptr);
             if (ss >= finn::input::kScrollSpeedMin &&
@@ -331,6 +343,8 @@ std::string serialize_settings(const SettingsData& data) {
     out << "cursor_size=" << data.cursor_size << '\n';
     out << "text_scale=" << data.text_scale << '\n';
     out << "pointer_speed=" << data.pointer_speed << '\n';
+    out << "finger_speed=" << data.finger_speed << '\n';
+    out << "trackpad_speed=" << data.trackpad_speed << '\n';
     out << "scroll_speed=" << data.scroll_speed << '\n';
     out << "natural_scroll=" << (data.natural_scroll ? "1" : "0") << '\n';
     out << "auto_lock_minutes=" << data.auto_lock_minutes << '\n';

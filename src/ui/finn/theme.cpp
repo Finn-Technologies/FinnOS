@@ -213,6 +213,8 @@ void FinnThemeManager::reload() {
         next_settings.cursor_size == settings_.cursor_size &&
         std::abs(next_settings.text_scale - settings_.text_scale) < 1e-3 &&
         std::abs(next_settings.pointer_speed - settings_.pointer_speed) < 1e-3 &&
+        std::abs(next_settings.finger_speed - settings_.finger_speed) < 1e-3 &&
+        std::abs(next_settings.trackpad_speed - settings_.trackpad_speed) < 1e-3 &&
         std::abs(next_settings.scroll_speed - settings_.scroll_speed) < 1e-3 &&
         next_settings.natural_scroll == settings_.natural_scroll &&
         next_settings.auto_lock_minutes == settings_.auto_lock_minutes &&
@@ -333,6 +335,18 @@ bool FinnThemeManager::setTextScale(double text_scale) {
 bool FinnThemeManager::setPointerSpeed(double speed) {
     auto next = settings_;
     next.pointer_speed = finn::input::clamp_pointer_speed(speed);
+    return saveUpdated(next);
+}
+
+bool FinnThemeManager::setFingerSpeed(double speed) {
+    auto next = settings_;
+    next.finger_speed = finn::input::clamp_pointer_speed(speed);
+    return saveUpdated(next);
+}
+
+bool FinnThemeManager::setTrackpadSpeed(double speed) {
+    auto next = settings_;
+    next.trackpad_speed = finn::input::clamp_pointer_speed(speed);
     return saveUpdated(next);
 }
 

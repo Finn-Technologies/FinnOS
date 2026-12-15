@@ -79,6 +79,12 @@ See [base/README.md](base/README.md) for `x86_64` and `aarch64` ISO build modes.
 
 ---
 
+## Apple Silicon Support
+
+FinnOS Apple Silicon (M1–M6 and MacBook Neo) hardware support is built on **[Aurora Silicon](https://aurorasilicon.org)** ([`github.com/aurora-silicon`](https://github.com/aurora-silicon))—including `linux-aurora`, `aura`, `uboot-aurora`, `aurora-audio`, `speakerguardd`, `aurora-sep` (opt-in Touch ID), and `mesa-aurora` / `vulkan-aurora`—alongside foundational upstream work from **[Asahi Linux](https://asahilinux.org)**. See [docs/apple-silicon.md](docs/apple-silicon.md) for board coverage, speaker protection, Touch ID safety notes, and installation details.
+
+---
+
 ## Documentation
 
 Start at [docs/README.md](docs/README.md) for the full documentation index, or [AGENTS.md](AGENTS.md) if you are an AI agent.

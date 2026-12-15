@@ -121,6 +121,7 @@ class SettingsController : public QObject {
     Q_PROPERTY(double outputVolume READ outputVolume NOTIFY hardwareChanged)
     Q_PROPERTY(bool audioMuted READ audioMuted NOTIFY hardwareChanged)
     Q_PROPERTY(QString volumeIcon READ volumeIcon NOTIFY hardwareChanged)
+    Q_PROPERTY(bool speakerProfileMissing READ speakerProfileMissing CONSTANT)
     Q_PROPERTY(QString audioDeviceName READ audioDeviceName NOTIFY hardwareChanged)
     Q_PROPERTY(QVariantList audioSinks READ audioSinks NOTIFY hardwareChanged)
 
@@ -178,6 +179,8 @@ class SettingsController : public QObject {
 
     // Pointer & Scrolling
     Q_PROPERTY(double pointerSpeed READ pointerSpeed WRITE setPointerSpeed NOTIFY pointerSettingsChanged)
+    Q_PROPERTY(double fingerSpeed READ fingerSpeed WRITE setFingerSpeed NOTIFY pointerSettingsChanged)
+    Q_PROPERTY(double trackpadSpeed READ trackpadSpeed WRITE setTrackpadSpeed NOTIFY pointerSettingsChanged)
     Q_PROPERTY(double scrollSpeed READ scrollSpeed WRITE setScrollSpeed NOTIFY pointerSettingsChanged)
     Q_PROPERTY(bool naturalScroll READ naturalScroll WRITE setNaturalScroll NOTIFY pointerSettingsChanged)
 
@@ -326,6 +329,7 @@ public:
     double outputVolume() const { return services_.audio().volume_percent / 100.0; }
     bool audioMuted() const { return services_.audio().muted; }
     QString volumeIcon() const;
+    bool speakerProfileMissing() const;
     QString audioDeviceName() const;
     QVariantList audioSinks() const;
 
@@ -391,7 +395,11 @@ public:
     bool systemSoundsAvailable() const { return false; }
 
     double pointerSpeed() const { return pointer_speed_; }
+    double fingerSpeed() const { return finger_speed_; }
+    double trackpadSpeed() const { return trackpad_speed_; }
     void setPointerSpeed(double v);
+    void setFingerSpeed(double v);
+    void setTrackpadSpeed(double v);
     double scrollSpeed() const { return scroll_speed_; }
     void setScrollSpeed(double v);
     bool naturalScroll() const { return natural_scroll_; }
@@ -770,6 +778,8 @@ private:
     bool ui_sounds_ = true;
     bool volume_feedback_ = true;
     double pointer_speed_ = 1.0;
+    double finger_speed_ = 1.0;
+    double trackpad_speed_ = 0.85;
     double scroll_speed_ = 1.0;
     bool natural_scroll_ = false;
     // Trailing-edge debounce for slider drags: the setters update the

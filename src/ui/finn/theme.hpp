@@ -52,6 +52,8 @@ public:
     bool uiSounds() const { return settings_.ui_sounds; }
     bool volumeFeedback() const { return settings_.volume_feedback; }
     double pointerSpeed() const { return settings_.pointer_speed; }
+    double fingerSpeed() const { return settings_.finger_speed; }
+    double trackpadSpeed() const { return settings_.trackpad_speed; }
     double scrollSpeed() const { return settings_.scroll_speed; }
     bool naturalScroll() const { return settings_.natural_scroll; }
     static const QVector<AvatarPreset>& avatarPresets();
@@ -92,6 +94,8 @@ public:
     bool setUiSounds(bool enabled);
     bool setVolumeFeedback(bool enabled);
     bool setPointerSpeed(double speed);
+    bool setFingerSpeed(double speed);
+    bool setTrackpadSpeed(double speed);
     bool setScrollSpeed(double speed);
     bool setNaturalScroll(bool enabled);
     bool setDockPins(const QStringList& pins);

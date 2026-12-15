@@ -469,7 +469,7 @@ FinnApplicationWindow {
 
                     SettingsRow {
                         title: qsTranslate("FinnOS", "Output device")
-                        showDivider: SettingsCtrl.audioSinks.length > 1
+                        showDivider: SettingsCtrl.audioSinks.length > 0
 
                         Text {
                             width: Math.min(260, soundCol.width * 0.55)
@@ -483,9 +483,13 @@ FinnApplicationWindow {
                         }
                     }
 
-                    // Additional PipeWire sinks when more than one output exists.
+                    SettingsRow {
+                        visible: SettingsCtrl.speakerProfileMissing
+                        title: qsTranslate("FinnOS", "Internal speakers unavailable")
+                        subtitle: qsTranslate("FinnOS", "Speaker protection profile missing. Try headphones or USB audio.")
+                    }
                     Repeater {
-                        model: SettingsCtrl.audioSinks.length > 1 ? SettingsCtrl.audioSinks : []
+                        model: SettingsCtrl.audioSinks
                         delegate: Item {
                             readonly property bool isLast: index === SettingsCtrl.audioSinks.length - 1
                             width: parent.width
@@ -743,7 +747,7 @@ FinnApplicationWindow {
                 SettingsSection {
                     title: qsTranslate("FinnOS", "Pointer")
                     SettingsRow {
-                        title: qsTranslate("FinnOS", "Pointer speed")
+                        title: qsTranslate("FinnOS", "Mouse speed")
                         showDivider: false
                         Row {
                             spacing: 10
@@ -755,7 +759,7 @@ FinnApplicationWindow {
                                 value: mouseCol.speedToSlider(SettingsCtrl.pointerSpeed)
                                 onMoved: (v) => SettingsCtrl.pointerSpeed = mouseCol.sliderToSpeed(v)
                                 Accessible.role: Accessible.Slider
-                                Accessible.name: qsTranslate("FinnOS", "Pointer speed")
+                                Accessible.name: qsTranslate("FinnOS", "Mouse speed")
                             }
                             Text {
                                 width: 38
@@ -768,12 +772,38 @@ FinnApplicationWindow {
                             }
                         }
                     }
+                    SettingsRow {
+                        title: qsTranslate("FinnOS", "Trackpad speed")
+                        showDivider: false
+                        Row {
+                            spacing: 10
+                            anchors.verticalCenter: parent.verticalCenter
+                            FinnSlider {
+                                width: 150
+                                height: 18
+                                mode: "compact"
+                                value: mouseCol.speedToSlider(SettingsCtrl.trackpadSpeed)
+                                onMoved: (v) => SettingsCtrl.trackpadSpeed = mouseCol.sliderToSpeed(v)
+                                Accessible.role: Accessible.Slider
+                                Accessible.name: qsTranslate("FinnOS", "Trackpad speed")
+                            }
+                            Text {
+                                width: 38
+                                horizontalAlignment: Text.AlignRight
+                                text: Math.round(SettingsCtrl.trackpadSpeed * 100) + "%"
+                                color: FinnTheme.dim
+                                font.family: FinnTheme.fontFamily
+                                font.pixelSize: 11
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                        }
+                    }
                 }
 
                 SettingsSection {
                     title: qsTranslate("FinnOS", "Scrolling")
                     SettingsRow {
-                        title: qsTranslate("FinnOS", "Scroll speed")
+                        title: qsTranslate("FinnOS", "Wheel scroll speed")
                         Row {
                             spacing: 10
                             anchors.verticalCenter: parent.verticalCenter
@@ -784,12 +814,37 @@ FinnApplicationWindow {
                                 value: mouseCol.speedToSlider(SettingsCtrl.scrollSpeed)
                                 onMoved: (v) => SettingsCtrl.scrollSpeed = mouseCol.sliderToSpeed(v)
                                 Accessible.role: Accessible.Slider
-                                Accessible.name: qsTranslate("FinnOS", "Scroll speed")
+                                Accessible.name: qsTranslate("FinnOS", "Wheel scroll speed")
                             }
                             Text {
                                 width: 38
                                 horizontalAlignment: Text.AlignRight
                                 text: Math.round(SettingsCtrl.scrollSpeed * 100) + "%"
+                                color: FinnTheme.dim
+                                font.family: FinnTheme.fontFamily
+                                font.pixelSize: 11
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                        }
+                    }
+                    SettingsRow {
+                        title: qsTranslate("FinnOS", "Two-finger scroll speed")
+                        Row {
+                            spacing: 10
+                            anchors.verticalCenter: parent.verticalCenter
+                            FinnSlider {
+                                width: 150
+                                height: 18
+                                mode: "compact"
+                                value: mouseCol.speedToSlider(SettingsCtrl.fingerSpeed)
+                                onMoved: (v) => SettingsCtrl.fingerSpeed = mouseCol.sliderToSpeed(v)
+                                Accessible.role: Accessible.Slider
+                                Accessible.name: qsTranslate("FinnOS", "Two-finger scroll speed")
+                            }
+                            Text {
+                                width: 38
+                                horizontalAlignment: Text.AlignRight
+                                text: Math.round(SettingsCtrl.fingerSpeed * 100) + "%"
                                 color: FinnTheme.dim
                                 font.family: FinnTheme.fontFamily
                                 font.pixelSize: 11

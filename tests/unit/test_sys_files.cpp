@@ -64,7 +64,7 @@ bool test_settings_roundtrip() {
         "startup_sound=0\n"
         "ui_sounds=1\n"
         "volume_feedback=0\n"
-        "pointer_speed=1.6\n"
+        "pointer_speed=1.6\ntrackpad_speed=0.65\nfinger_speed=1.4\n"
         "scroll_speed=0.75\n"
         "natural_scroll=1\n"
         "dock_pins=settings,files,terminal\n"
@@ -101,6 +101,9 @@ bool test_settings_roundtrip() {
     CHECK(s2.alert_volume == 60);
     CHECK(!s2.startup_sound);
     CHECK(s2.pointer_speed == 1.6);
+    CHECK(s2.trackpad_speed == 0.65);
+    CHECK(s2.finger_speed == 1.4);
+    CHECK(finn::sys::parse_settings("trackpad_speed=0\nfinger_speed=nan\n").trackpad_speed == 0.85);
     CHECK(s2.scroll_speed == 0.75);
     CHECK(s2.natural_scroll);
     CHECK(s2.reduced_motion);

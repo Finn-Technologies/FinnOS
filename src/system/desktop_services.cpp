@@ -205,19 +205,21 @@ void FinnDesktopServices::refreshAudio() {
             sink.is_default = match.captured(1) == QLatin1String("*");
             sink.id = match.captured(2).toInt();
             sink.name = match.captured(3).trimmed();
+            if (sink.name == QLatin1String("Dummy Output") ||
+                sink.name == QLatin1String("auto_null")) continue;
             if (sink.is_default) {
                 next.default_sink_id = sink.id;
                 next.sink_name = sink.name;
             }
             next.sinks.push_back(std::move(sink));
         }
-        // A usable ALSA sink can appear before WirePlumber picks a default.
-        if (next.default_sink_id < 0 && !next.sinks.isEmpty()) {
-            next.default_sink_id = next.sinks.first().id;
-            next.sink_name = next.sinks.first().name;
+        // A visible output is not necessarily the route used by applications.
+        if (next.default_sink_id < 0) {
+            audio_ = next;
+            emit stateUpdated();
+            return;
         }
-        const QString target = next.default_sink_id >= 0 ? QString::number(next.default_sink_id)
-                                                         : QStringLiteral("@DEFAULT_AUDIO_SINK@");
+        const QString target = QString::number(next.default_sink_id);
         runProbe(QStringLiteral("wpctl_vol"), QStringLiteral("wpctl"),
                  {QStringLiteral("get-volume"), target},
                  [this, next = std::move(next)](int volume_code, const QString& volume) mutable {
@@ -555,16 +557,12 @@ void FinnDesktopServices::toggleMute() {
 
 void FinnDesktopServices::setDefaultAudioSink(int sinkId) {
     if (sinkId < 0 || !has_binary(QStringLiteral("wpctl"))) return;
-    QProcess::startDetached(
-        QStringLiteral("wpctl"),
-        {QStringLiteral("set-default"), QString::number(sinkId)});
-    audio_.default_sink_id = sinkId;
-    for (auto& s : audio_.sinks) {
-        s.is_default = (s.id == sinkId);
-        if (s.is_default) audio_.sink_name = s.name;
-    }
-    emit stateUpdated();
-    QTimer::singleShot(150, this, &FinnDesktopServices::refreshAudio);
+    runProbe(QStringLiteral("wpctl_default"), QStringLiteral("wpctl"),
+             {QStringLiteral("set-default"), QString::number(sinkId)},
+             [this](int code, const QString&) {
+        if (code != 0) emit commandError(tr("Could not switch audio output."));
+        QTimer::singleShot(150, this, &FinnDesktopServices::refreshAudio);
+    });
 }
 
 void FinnDesktopServices::setKeyboardLight(int percent) {
