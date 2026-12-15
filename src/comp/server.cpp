@@ -3768,7 +3768,8 @@ void CompositorServer::pollDockTargets() {
 
 void CompositorServer::pollOverlayBlurRects() {
     const QString path =
-        QString::fromLatin1(finn::kCompositorStateDir) + QStringLiteral("/blur-rects.tsv");
+        QString::fromLatin1(finn::kCompositorStateDir) + QLatin1Char('/') +
+        QString::fromLatin1(finn::kBlurRectsFile);
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) return;
     const QByteArray raw = f.readAll();
@@ -3783,6 +3784,7 @@ void CompositorServer::pollOverlayBlurRects() {
         const QStringList p = line.split(QLatin1Char('\t'));
         if (p.size() < 5) continue;
         bool ok_all = true;
+        // Five-column records from an older shell are fully opaque.
         double vals[6] = {0, 0, 0, 0, 0, 1};
         for (int i = 0; i < std::min(6, static_cast<int>(p.size())); ++i) {
             bool ok = false;

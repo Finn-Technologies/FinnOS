@@ -29,14 +29,6 @@ Column {
     FinnSpring {
         id: openSpring
         preset: "popover"
-        onValueChanged: {
-            const topLeft = root.mapToItem(null, 0, 0)
-            const bottomRight = root.mapToItem(null, root.width, root.height)
-            const scale = Math.abs(bottomRight.x - topLeft.x) / root.width
-            ShellCorona.setPopoverBlurGeometry("search", topLeft.x, topLeft.y,
-                Math.abs(bottomRight.x - topLeft.x), Math.abs(bottomRight.y - topLeft.y),
-                12 * scale, value)
-        }
     }
     Timer {
         id: copiedResetTimer
@@ -227,6 +219,7 @@ Column {
     // Search Pill (Figma 5:16: 300x44)
     FinnSearchField {
         id: searchInput
+        Component.onCompleted: ShellCorona.registerPopoverBlur(root, searchInput, searchInput.fieldRadius)
         anchors.horizontalCenter: parent.horizontalCenter
         width: 300
         height: 44
@@ -270,6 +263,7 @@ Column {
     // Recommendations / Live Results Card (Figma 5:2: 350x228, r=12, zero drop shadow)
     FinnGlassPanel {
         id: resultsCard
+        Component.onCompleted: ShellCorona.registerPopoverBlur(root, resultsCard, resultsCard.radius)
         anchors.horizontalCenter: parent.horizontalCenter
         width: 350
         height: 228

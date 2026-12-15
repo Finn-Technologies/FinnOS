@@ -19,14 +19,6 @@ Item {
     FinnSpring {
         id: openSpring
         preset: "popover"
-        onValueChanged: {
-            const topLeft = root.mapToItem(null, 0, 0)
-            const bottomRight = root.mapToItem(null, root.width, root.height)
-            const scale = Math.abs(bottomRight.x - topLeft.x) / root.width
-            ShellCorona.setPopoverBlurGeometry("notifications", topLeft.x, topLeft.y,
-                Math.abs(bottomRight.x - topLeft.x), Math.abs(bottomRight.y - topLeft.y),
-                12 * scale, value)
-        }
     }
     Component.onCompleted: {
         openSpring.snap(shown ? 1.0 : 0.0)
@@ -70,6 +62,8 @@ Item {
     }
 
     FinnGlassPanel {
+        id: panelGlass
+        Component.onCompleted: ShellCorona.registerPopoverBlur(root, panelGlass, panelGlass.radius)
         anchors.fill: parent
         radius: FinnTheme.radiusLg
         shadow: false
