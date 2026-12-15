@@ -10,7 +10,7 @@ snapshot() {
     find "$ROOT" \
         \( -name .git -o -name build -o -name .commandcode -o -name __pycache__ \
            -o -name .venv -o -name '*.dSYM' -o -name '*.iso' -o -name '*.o' -o -name '*.a' \) -prune -o \
-        -type f -exec shasum {} + | shasum | awk '{print $1}'
+        -type f -exec cksum {} + | cksum
 }
 
 # Take each baseline before deploying so edits during a build stay pending.
@@ -19,7 +19,7 @@ previous="$(snapshot)"
 echo 'Watching FinnOS sources. Press Ctrl-C to stop.'
 while true; do
     sleep "$INTERVAL"
-    # An editor can replace a file between find and shasum.
+    # An editor can replace a file between find and cksum.
     current="$(snapshot)" || continue
     [ "$current" = "$previous" ] && continue
     while true; do
