@@ -7,6 +7,7 @@
 #define FINN_SHELL_CORE_SHELL_CORONA_HPP
 
 #include "session/app_registry.hpp"
+#include "shell/core/notification_model.hpp"
 #include "shell/display_insets.hpp"
 #include "shell/dock_rule.hpp"
 #include "shell/popover_blur.hpp"
@@ -33,16 +34,6 @@
 class QQuickWindow;
 
 namespace finn::shell {
-
-struct NotificationItem {
-    std::uint32_t id = 0;
-    QString app_name;
-    QString icon_name;
-    QString summary;
-    QString body;
-    QString time_label;
-    int timeout_ms = 5000;
-};
 
 struct TrackedWindowItem {
     QString id;
@@ -109,42 +100,6 @@ private:
     int catalog_version_ = 0;
     QStringList pinned_ids_;
     QStringList running_ids_;
-};
-
-class NotificationListModel final : public QAbstractListModel {
-    Q_OBJECT
-    Q_PROPERTY(int count READ count NOTIFY countChanged)
-
-public:
-    enum Role {
-        IdRole = Qt::UserRole + 1,
-        AppNameRole,
-        IconRole,
-        SummaryRole,
-        BodyRole,
-        TimeRole,
-    };
-
-    explicit NotificationListModel(QObject* parent = nullptr);
-
-    int rowCount(const QModelIndex& parent = QModelIndex()) const override;
-    QVariant data(const QModelIndex& index, int role) const override;
-    QHash<int, QByteArray> roleNames() const override;
-
-    int count() const { return static_cast<int>(items_.size()); }
-
-    Q_INVOKABLE quint32 push(const QString& appName, quint32 replacesId,
-                             const QString& iconName, const QString& summary,
-                             const QString& body, int timeoutMs = 5000);
-    Q_INVOKABLE void dismiss(quint32 id);
-    Q_INVOKABLE void clearAll();
-
-signals:
-    void countChanged();
-
-private:
-    std::vector<NotificationItem> items_;
-    std::uint32_t next_id_ = 1;
 };
 
 class ShellCorona final : public QObject {

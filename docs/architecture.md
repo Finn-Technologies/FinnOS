@@ -56,6 +56,21 @@ FinnOS is a modular Qt 6 / Wayland desktop operating system designed around stri
 - Polls `/run/finn/state/macos-menu-<pid>.tsv` to display active `finn-darwin` application menus in the top bar.
 - Lock screen verifies passwords via `unix_chkpwd` and coordinates lock/unlock state through `/run/finn/state/{lock-request,session-lock,unlock}`.
 
+### Notifications (`src/shell/core/notification_*`)
+`finn-shell` serves `org.freedesktop.Notifications` (spec 1.2) on the **session bus** only. It already runs as the signed-in user and owns the notification model, so there is no new daemon, socket, or privilege: the session bus admits only that UID, and nothing is exported on the system bus. If another daemon owns the name, `finn-shell` logs a warning and keeps serving its own notifications.
+
+| Piece | Role |
+| :--- | :--- |
+| `NotificationListModel` | Single model for the top-right stack and the Notification Center. Owns ids, replacement, expiry, the 6-item cap, and `closed(id, reason)`. |
+| `NotificationService` | Maps the D-Bus methods onto the model and sanitises untrusted input. |
+| `NotificationsAdaptor` | Thin `QDBusAbstractAdaptor` exporting `/org/freedesktop/Notifications`. |
+
+- **Notify:** `replaces_id` replaces a live notification in place (same id and position, age and expiry restart); an unknown id gets a fresh one, so a client never picks an id. `expire_timeout` `0` never expires, `-1` is the 5 s default, and a `critical` urgency with `-1` never expires.
+- **Close reasons** reported through `NotificationClosed`: `1` expired, `2` dismissed in the shell UI (including Clear all), `3` `CloseNotification`, `4` evicted by the cap. `CloseNotification` for an unknown id is a no-op.
+- **Capabilities:** only `body`. Actions are accepted and ignored, `ActionInvoked` is never emitted, and markup is reduced to text (`<b> <i> <u> <a> <img> <br>` stripped, entities decoded).
+- **Bounds:** app name 64, summary 160, body 600 characters. Icons must be plain theme names; paths, URLs, and `..` fall back to the `desktop-entry` hint and then `info`, so a client cannot make the shell load a file or a remote image.
+- The age label (`now`, `5m`, `3h`, `2d`) refreshes every 30 s while notifications are shown.
+
 ### System Services, Login & Accounts (`src/system`, `tools/`)
 - `src/system`: `sys_files` (`/proc`, `/sys`, settings), `desktop_services` (D-Bus probes for NetworkManager, BlueZ, PipeWire/WirePlumber, MPRIS, backlight), `accounts`, `login_session`, `display_modes`, `guest_tools`.
 - `finn-login-auth` (`/usr/local/libexec/finn-login-auth`): root PAM daemon on `/run/finn/login.sock` (`LIST`, `AUTH`, `CHPASS`, `POWER`).
@@ -103,7 +118,7 @@ These gaps are intentional, documented truths of the current `0.0.3` codebase:
   - Multi-monitor arrangement, mixed per-output HiDPI, global shortcut routing, and `seatd`-mediated libinput open are incomplete.
 - **Shell & desktop services:**
   - `TabletShell`, `MobileShell`, and `TvShell` are minimal stubs.
-  - No `org.freedesktop.Notifications` D-Bus notification daemon yet.
+  - The notification service is plain-text only: no actions, no inline images, no sounds, and no history once a notification closes (see [Notifications](#notifications)).
   - Single active graphical user at a time (no fast user switching).
 - **Security & sandboxing:**
   - User applications currently run unsandboxed as the signed-in user (`linux_sandbox` is environment-only).

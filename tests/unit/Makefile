@@ -85,6 +85,18 @@ test_files_controller: test_files_controller.cpp ../../apps/files/files_controll
 		test_files_controller.cpp ../../apps/files/files_controller.cpp moc_files_controller.cpp ../../src/session/client.cpp $(shell pkg-config --libs Qt6Gui)
 endif
 BINS += test_viewer_controller
+ifneq ($(shell pkg-config --exists Qt6DBus 2>/dev/null && echo yes),)
+BINS += test_notifications
+NOTIF_SRCS = ../../src/shell/core/notification_model.cpp ../../src/shell/core/notification_service.cpp
+NOTIF_HDRS = ../../src/shell/core/notification_model.hpp ../../src/shell/core/notification_service.hpp
+test_notifications: test_notifications.cpp $(NOTIF_SRCS) $(NOTIF_HDRS)
+	$(shell pkg-config --variable=libexecdir Qt6Core)/moc test_notifications.cpp -o test_notifications.moc
+	$(shell pkg-config --variable=libexecdir Qt6Core)/moc ../../src/shell/core/notification_model.hpp -o moc_notification_model.cpp
+	$(shell pkg-config --variable=libexecdir Qt6Core)/moc ../../src/shell/core/notification_service.hpp -o moc_notification_service.cpp
+	$(CXX) $(CXXFLAGS) $(SAN) -fPIC -I. -I../../src $(shell pkg-config --cflags Qt6DBus) -o $@ \
+		test_notifications.cpp $(NOTIF_SRCS) moc_notification_model.cpp moc_notification_service.cpp \
+		$(shell pkg-config --libs Qt6DBus)
+endif
 test_viewer_controller: test_viewer_controller.cpp ../../apps/viewer/viewer_controller.cpp ../../apps/viewer/viewer_controller.hpp
 	$(shell pkg-config --variable=libexecdir Qt6Core)/moc ../../apps/viewer/viewer_controller.hpp -o moc_viewer_controller.cpp
 	$(CXX) $(CXXFLAGS) $(SAN) -fPIC -I../../src $(shell pkg-config --cflags Qt6Gui) -o $@ \
@@ -284,6 +296,9 @@ ifneq ($(filter test_files_controller,$(BINS)),)
 endif
 ifneq ($(filter test_viewer_controller,$(BINS)),)
 	./test_viewer_controller
+endif
+ifneq ($(filter test_notifications,$(BINS)),)
+	./test_notifications
 endif
 	./test_app_registry
 	./test_animation

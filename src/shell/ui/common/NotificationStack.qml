@@ -88,6 +88,7 @@ Item {
 
                         Text {
                             text: summary
+                            textFormat: Text.PlainText
                             color: FinnTheme.ink
                             font.family: FinnTheme.fontFamily
                             font.pixelSize: 15
@@ -98,6 +99,7 @@ Item {
 
                         Text {
                             text: body
+                            textFormat: Text.PlainText
                             color: FinnTheme.dim
                             font.family: FinnTheme.fontFamily
                             font.pixelSize: 13

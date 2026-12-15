@@ -37,6 +37,8 @@ endforeach()
 
 qt_add_executable(finn-shell
     main.cpp
+    core/notification_model.cpp
+    core/notification_model.hpp
     core/shell_corona.cpp
     core/shell_corona.hpp
     catalog_watch.hpp
@@ -86,6 +88,10 @@ target_link_libraries(finn-shell PRIVATE
 if(Qt6DBus_FOUND)
     target_compile_definitions(finn-shell PRIVATE FINN_HAVE_QT_DBUS=1)
     target_link_libraries(finn-shell PRIVATE Qt6::DBus)
+    target_sources(finn-shell PRIVATE
+        core/notification_service.cpp
+        core/notification_service.hpp
+    )
 endif()
 if(Qt6Network_FOUND)
     target_link_libraries(finn-shell PRIVATE Qt6::Network)
