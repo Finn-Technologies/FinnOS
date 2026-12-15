@@ -17,6 +17,8 @@ Creates (or reuses) the `finnos` Lima instance defined in `vm/lima.yaml` (`aarch
 
 Use `FINN_LIMA_NAME=preview vm/dev.sh` to select a different instance for the entire session. Edits saved during a build trigger another deploy after the files settle. Run `vm/lima-setup.sh` directly to deploy once.
 
+The first deployment installs Git in the guest so the Homebrew installer can fetch its files. An existing Homebrew installation is reused.
+
 To deploy or screenshot again:
 ```sh
 DIR="$(limactl list --format '{{.Dir}}' finnos)"
