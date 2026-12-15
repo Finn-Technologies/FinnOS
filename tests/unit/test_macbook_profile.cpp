@@ -41,7 +41,7 @@ int main() {
         assert(p.needs_acpi_wakeup_fix);
     }
 
-    // 2018-2020 Intel MacBook Pro (Apple T2 + Touch Bar + apple-bce + tiny-dfr)
+    // 2018-2020 Intel MacBook Pro (Apple T2 + Touch Bar + t2bce_vhci + tiny-dfr)
     for (const char* model : {"MacBookPro15,1", "MacBookPro15,2", "MacBookPro15,3",
                               "MacBookPro15,4", "MacBookPro16,1", "MacBookPro16,2",
                               "MacBookPro16,3", "MacBookPro16,4"}) {
@@ -50,21 +50,31 @@ int main() {
         assert(p.generation == MacBookGeneration::T2_2018_2020);
         assert(p.has_touch_bar);
         assert(p.touch_bar_kind == TouchBarKind::T2_BCE);
-        assert(p.input_driver == "apple-bce");
-        assert(p.audio_driver == "apple-t2-audio");
+        assert(p.input_driver == "t2bce_vhci");
+        assert(p.audio_driver == "t2bce_audio");
         assert(p.wifi_tier == "brcmfmac-t2");
+        const auto id = std::string_view(model);
+        assert(p.bluetooth_driver == (id == "MacBookPro15,4" || id == "MacBookPro16,3" ? "hci_bcm4377" : ""));
         assert(p.needs_tiny_dfr);
-        assert(!p.kernel_params.empty());
+        assert(p.initramfs_modules == "t2bce_dma t2bce_core t2bce_vhci hid-apple hid-magicmouse hid-appletb-bl hid-appletb-kbd");
+        assert(p.kernel_params.find("pm_async=off") != std::string::npos);
     }
 
     // 2018-2020 Intel MacBook Air (Apple T2, no Touch Bar)
+    assert(classify_intel_macbook(" MacBookAir9,1\n").bluetooth_driver == "hci_bcm4377");
     for (const char* model : {"MacBookAir8,1", "MacBookAir8,2", "MacBookAir9,1"}) {
         const auto p = classify_intel_macbook(model);
         assert(p.supported_intel_macbook);
         assert(p.generation == MacBookGeneration::T2_2018_2020);
         assert(!p.has_touch_bar);
         assert(p.retina_display && p.recommended_scale == 2.0);
-        assert(p.input_driver == "apple-bce");
+        assert(p.input_driver == "t2bce_vhci");
+        assert(p.audio_driver == "t2bce_audio");
+        assert(p.wifi_tier == "brcmfmac-t2");
+        assert(p.bluetooth_driver == (std::string_view(model) == "MacBookAir9,1" ? "hci_bcm4377" : ""));
+        assert(p.initramfs_modules == "t2bce_dma t2bce_core t2bce_vhci hid-apple hid-magicmouse");
+        assert(p.kernel_params == "intel_iommu=on iommu=pt pm_async=off brcmfmac.feature_disable=0x82000");
+        assert(!p.needs_mbpfan);
         assert(!p.needs_tiny_dfr);
     }
 
@@ -103,6 +113,7 @@ int main() {
 
     // Apple Silicon & non-Apple machines must NOT be classified as Intel MacBooks
     for (const char* model : {"MacBookPro17,1", "MacBookPro18,3", "MacBookAir10,1",
+                              "MacBookAir9,2", "MacBookAir8,0", "MacBookPro16,5",
                               "Mac14,5", "iMac14,2", "ThinkPad X1 Carbon", ""}) {
         const auto p = classify_intel_macbook(model);
         assert(!p.supported_intel_macbook);

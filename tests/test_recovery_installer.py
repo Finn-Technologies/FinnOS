@@ -22,6 +22,7 @@ import re
 import os
 import stat
 import subprocess
+import tarfile
 import tempfile
 import unittest
 
@@ -352,6 +353,10 @@ echo "FINN_CHROOT_COMPLETE"
             if simple == "unsquashfs":
                 self._write_tool(simple, f"""
 echo "unsquashfs $*" >> "{st}/calls.log"
+if [ "$1" = -cat ]; then
+    test "$3" = usr/share/finn/t2/linux-t2.preset && test -f "{st}/t2" || exit 2
+    exit 0
+fi
 dst=""
 prev=""
 for a in "$@"; do
@@ -400,6 +405,39 @@ printf 'FAKE_KERNEL' > "$dst/boot/vmlinuz-linux"
 
 
 class RecoveryInstallerEndToEndTest(unittest.TestCase):
+
+    def test_t2_media_refuses_generic_slots_and_bios_before_partitioning(self):
+        for options, message in ((["--ab-slots"], "single system slot"),
+                                 (["--firmware", "bios"], "UEFI mode")):
+            with self.subTest(options=options), tempfile.TemporaryDirectory() as tmp:
+                h = _InstallerHarness(tmp)
+                marker = os.path.join(h.airootfs, "usr/share/finn/t2/linux-t2.preset")
+                os.makedirs(os.path.dirname(marker))
+                with open(marker, "w", encoding="utf-8") as preset:
+                    preset.write("PRESETS=('default')\n")
+                res = h.run(["--disk", h.disk, "--mode", "clean", "--offline-only", "--yes", *options])
+                self.assertNotEqual(res.returncode, 0)
+                self.assertIn(message, res.stdout + res.stderr)
+                self.assertFalse(h.sfdisk_spec())
+                self.assertNotIn("wipefs", h.calls())
+
+    def test_recovery_checks_t2_archives_before_erasing(self):
+        for kind in ("sfs", "tar"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                h = _InstallerHarness(tmp, use_sfs_only=True)
+                image = os.path.join(tmp, "test." + kind)
+                if kind == "tar":
+                    with tarfile.open(image, "w") as archive:
+                        archive.addfile(tarfile.TarInfo("./usr/share/finn/t2/linux-t2.preset"))
+                else:
+                    open(image, "wb").close()
+                    open(os.path.join(h.state_dir, "t2"), "wb").close()
+                res = h.run(["--disk", h.disk, "--image", image, "--mode", "clean",
+                             "--offline-only", "--ab-slots", "--yes"])
+                self.assertNotEqual(res.returncode, 0)
+                self.assertIn("single system slot", res.stdout + res.stderr)
+                self.assertFalse(h.sfdisk_spec())
+                self.assertNotIn("wipefs", h.calls())
 
     def test_clean_erase_gpt_uefi_offline_with_recovery_partition(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -138,6 +138,7 @@ install: all install-udev-rules
 	install -m755 tools/finn-guest-tools $(DESTDIR)$(PREFIX)/bin/finn-guest-tools
 	install -m755 tools/finn-apple-wifi $(DESTDIR)$(PREFIX)/bin/finn-apple-wifi
 	install -m755 tools/finn-macbook-setup $(DESTDIR)$(PREFIX)/bin/finn-macbook-setup
+	install -m755 tools/finn-t2-firmware $(DESTDIR)$(PREFIX)/bin/finn-t2-firmware
 	install -d $(DESTDIR)$(PREFIX)/share/finn
 	install -m644 base/apple-silicon/mkinitcpio-apple-silicon.conf base/apple-silicon/mesa-agx-env.sh $(DESTDIR)$(PREFIX)/share/finn/
 	install -m755 tools/finn-apple-silicon-setup $(DESTDIR)$(PREFIX)/bin/finn-apple-silicon-setup

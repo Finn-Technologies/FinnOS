@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: MIT
+pkgname=apple-t2-audio-config
+pkgver=1.e46839a
+pkgrel=1
+pkgdesc='Apple T2 speaker layouts, headphone and microphone paths for PipeWire'
+arch=('any')
+url='https://github.com/kekrby/t2-better-audio'
+license=('MIT')
+depends=('alsa-card-profiles')
+_commit=e46839a28963e2f7d364020518b9dac98236bcae
+source=("$pkgname-$_commit.tar.gz::https://codeload.github.com/kekrby/t2-better-audio/tar.gz/$_commit")
+sha256sums=('0f40d60c7116748cdc93784545b866dec9422afb2db2b337c7ede00b735a80ea')
+
+package() {
+    cd "t2-better-audio-$_commit"
+    # The interactive upstream installer also edits user preferences.
+    for dir in paths profile-sets; do
+        install -Dm644 -t "$pkgdir/usr/share/alsa-card-profile/mixer/$dir" "files/$dir/"*.conf
+    done
+    install -Dm644 files/91-audio-custom.rules "$pkgdir/usr/lib/udev/rules.d/91-audio-custom.rules"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

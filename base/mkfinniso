@@ -45,6 +45,7 @@ OUT=''
 KERNEL=''
 INITRAMFS=''
 CHECK_ONLY=0
+T2=0
 # What the finished disc boots from, filled in by whichever build ran, so
 # the last line of the output is a report rather than a promise.
 BOOTS=''
@@ -58,6 +59,7 @@ usage: mkfinniso [options] [out.iso]
                       which way to write the disc (default: auto)
   --arch=x86_64|aarch64
                       the profile to build (default: this machine)
+  --t2                experimental Intel Mac image (native x86_64, signed FINN_REPO_URL)
   --kernel=<file>     the kernel to put on the disc (assemble only)
   --initramfs=<file>  the initramfs to put on the disc (assemble only)
   -h, --help          this
@@ -67,6 +69,7 @@ EOF
 while [ $# -gt 0 ]; do
   case "$1" in
     --check) CHECK_ONLY=1 ;;
+    --t2) T2=1 ;;
     --mode=*) MODE="${1#*=}" ;;
     --arch=*) ARCH="${1#*=}" ;;
     --kernel=*) KERNEL="${1#*=}" ;;
@@ -89,6 +92,15 @@ if [ -z "$ARCH" ]; then
   esac
 fi
 [ "$ARCH" = 'x86_64' ] || [ "$ARCH" = 'aarch64' ] || die "no profile for $ARCH"
+if [ "$T2" = 1 ]; then
+  [ "$ARCH" = x86_64 ] && { [ "$MODE" = native ] || [ "$MODE" = auto ]; } ||
+    die "--t2 requires native x86_64 media"
+  [ -z "$KERNEL$INITRAMFS" ] || die "--t2 uses the signed linux-t2 package"
+  MODE=native
+  OUT="${OUT:-$ROOT/finnos-x86_64-t2.iso}"
+  [ "$CHECK_ONLY" = 1 ] || [ -n "${FINN_REPO_URL:-}" ] ||
+    die "--t2 needs FINN_REPO_URL with signed linux-t2 and apple-t2-audio-config packages"
+fi
 
 PKGS="$HERE/packages.$ARCH"
 [ -f "$PKGS" ] || die "no package list: $PKGS"
@@ -415,6 +427,16 @@ EOF
   say "checking the held-out files"
   [ -x "$HERE/../vm/finn-install.sh" ] || problem "vm/finn-install.sh is not executable"
   [ -f "$HERE/../vm/finn-chroot.sh" ] || problem "vm/finn-chroot.sh is missing"
+  if [ "$T2" = 1 ]; then
+    say "checking the Intel T2 profile"
+    [ -x "$ROOT/tools/finn-macbook-setup" ] && bash -n "$ROOT/tools/finn-macbook-setup" ||
+      problem "the Intel MacBook setup helper is missing or invalid"
+    [ -x "$ROOT/tools/finn-t2-firmware" ] || problem "the local T2 firmware importer is missing"
+    [ -f "$HERE/pkgbuilds/apple-t2-audio-config/PKGBUILD" ] || problem "the T2 audio recipe is missing"
+    grep -qx 'ALL_config="/etc/mkinitcpio.conf"' "$HERE/airootfs/etc/mkinitcpio.d/linux.preset" ||
+      problem "the T2 profile cannot wrap the live initramfs configuration"
+    grep -qx linux "$PKGS" || problem "the T2 profile cannot substitute the stock kernel"
+  fi
   [ -x "$ROOT/scripts/install-homebrew.sh" ] || problem "scripts/install-homebrew.sh is missing or not executable"
   [ -f "$HERE/airootfs/etc/profile.d/homebrew.sh" ] || problem "base/airootfs/etc/profile.d/homebrew.sh is missing"
   [ -x "$ROOT/src/ota/finn-update" ] || problem "src/ota/finn-update is missing or not executable"
@@ -456,6 +478,10 @@ stage_sources() {
       --exclude='*.o' \
       --exclude='*.a' \
       --exclude='*.iso' \
+      --exclude='firmware.tar' \
+      --exclude='firmware-raw.tar*' \
+      --exclude='firmware-renamed.tar' \
+      --exclude='apple-firmware-*.pkg.tar.*' \
       --exclude='*.ppm' \
       . | tar -C "$dest" -xf -
   # A checkout on a machine that does not keep the executable bit (Windows,
@@ -798,6 +824,36 @@ EOF
   BOOTS="UEFI (GRUB optical, systemd-boot disk)"
 }
 
+stage_t2() {
+  local profile="$1" live="$1/airootfs" helper="$ROOT/tools/finn-macbook-setup"
+  local params modules
+  params="$(bash "$helper" t2-boot --params)"
+  modules="$(bash "$helper" t2-boot --modules)"
+  # Keeping the FinnOS boot filenames lets the offline installer and recovery
+  # use the same paths. Only linux-t2 may own them in this profile.
+  sed -i.bak -e 's/^linux$/linux-t2/' "$profile/packages.x86_64"
+  rm "$profile/packages.x86_64.bak"
+  echo apple-t2-audio-config >> "$profile/packages.x86_64"
+  bash "$helper" t2-boot --check-packages < "$profile/packages.x86_64"
+  mkdir -p "$live/usr/share/finn/t2" "$live/usr/lib/modules-load.d" "$live/usr/local/bin"
+  install -m755 "$helper" "$ROOT/tools/finn-t2-firmware" "$live/usr/local/bin/"
+  printf 't2bce_vhci\nt2bce_audio\n' > "$live/usr/lib/modules-load.d/finn-t2.conf"
+  # The installer replaces /etc/mkinitcpio.conf. Wrap it so both initramfs
+  # builds retain their own hooks and the early keyboard dependencies.
+  printf 'source /etc/mkinitcpio.conf\nMODULES+=(%s)\n' "$modules" \
+    > "$live/usr/share/finn/t2/mkinitcpio.conf"
+  sed 's|/etc/mkinitcpio.conf|/usr/share/finn/t2/mkinitcpio.conf|' \
+    "$live/etc/mkinitcpio.d/linux.preset" > "$live/usr/share/finn/t2/linux-t2.preset"
+  rm "$live/etc/mkinitcpio.d/linux.preset"
+  cp "$live/usr/share/finn/t2/linux-t2.preset" "$live/etc/mkinitcpio.d/"
+  local menu
+  for menu in "$profile"/efiboot/loader/entries/*.conf "$profile/syslinux/syslinux.cfg" "$profile/grub/grub.cfg"; do
+    sed -i.bak "s/archisolabel=FINNOS /archisolabel=FINNOS $params /" "$menu"
+    rm "$menu.bak"
+    grep -Fq "$params" "$menu" || die "missing T2 options in $menu"
+  done
+}
+
 build_native() {
   if [ "$ARCH" = 'aarch64' ] && ! command -v mkarchiso >/dev/null 2>&1; then
     build_native_aarch64
@@ -850,6 +906,9 @@ build_native() {
   stage_sources "$profile/airootfs/opt/finnos"
   stage_ota_trust_key "$profile/airootfs"
   stage_live_recovery "$profile/airootfs"
+  if [ "$T2" = 1 ]; then
+    stage_t2 "$profile"
+  fi
   stage_homebrew "$profile/airootfs"
   # mkarchiso copies profile/airootfs with --no-preserve=mode, resetting
   # permissions to 0644 unless listed in profiledef.sh's file_permissions.
@@ -884,6 +943,11 @@ build_native() {
   local built
   built="$(find "$WORK/out" -name '*.iso' -print -quit)"
   [ -n "$built" ] || die "mkarchiso wrote no ISO into $WORK/out"
+  if [ "$T2" = 1 ]; then
+    # A failed package hook can still leave a boot image without input.
+    lsinitcpio "$WORK/archiso/x86_64/boot/initramfs-linux.img" |
+      bash "$ROOT/tools/finn-macbook-setup" t2-boot --check
+  fi
   install -m644 "$built" "$OUT"
   if [ "$ARCH" = 'x86_64' ]; then
     BOOTS="BIOS (syslinux) and UEFI (systemd-boot)"

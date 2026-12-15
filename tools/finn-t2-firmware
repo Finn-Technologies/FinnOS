@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Check a local t2linux Method 2 firmware.tar. Only --install writes files."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tarfile
+import tempfile
+
+
+WIFI = re.compile(r"brcmfmac(4355c1|4364b[23]|4377b3)-pcie\.apple(?:,[A-Za-z0-9_-]+)?\.(bin|txt|clm_blob|txcap_blob)")
+BLUETOOTH = re.compile(r"brcmbt43[0-9]{2}[a-z][0-9]-apple,[a-z0-9_-]+\.(bin|ptb)")
+MAX_BYTES = 128 << 20
+
+
+def select_files(archive, profile):
+    """Resolve deduplicated files inside the archive without unpacking paths."""
+    if archive.is_symlink() or not archive.is_file() or archive.stat().st_size > MAX_BYTES:
+        raise ValueError("Expected a local, uncompressed firmware.tar up to 128 MiB")
+    data = {}
+    total = 0
+    with tarfile.open(archive, "r:") as tar:
+        for member in tar:
+            name = member.name
+            if (len(data) >= 4096 or len(name) > 200 or name in data
+                    or not (WIFI.fullmatch(name) or BLUETOOTH.fullmatch(name))):
+                raise ValueError(f"Unexpected or duplicate firmware entry {name!r}")
+            if member.islnk() and member.linkname in data and not member.size:
+                # Method 2 represents identical payloads as earlier tar members.
+                payload = data[member.linkname]
+            elif member.isfile() and not member.issparse() and 0 < member.size <= 16 << 20:
+                payload = tar.extractfile(member).read()
+            else:
+                raise ValueError(f"Invalid firmware file or link {name!r}")
+            total += len(payload)
+            if total > MAX_BYTES:
+                raise ValueError("Expanded firmware exceeds 128 MiB")
+            data[name] = payload
+
+    # The export contains files for several radios. Leave board and antenna
+    # suffix selection within the right family to the kernel's OTP lookup.
+    if profile["bluetooth_driver"] == "hci_bcm4377":
+        prefixes = ("brcmfmac4377b3-", "brcmbt4377b3-")
+    else:
+        prefixes = ("brcmfmac4355c1-", "brcmfmac4364b2-", "brcmfmac4364b3-")
+    selected = {k: v for k, v in data.items() if k.startswith(prefixes)}
+    if not any(k.startswith("brcmfmac") and k.endswith(".bin") for k in selected):
+        raise ValueError(f"No matching Wi-Fi binary for {profile['model']}")
+    return selected
+
+
+def install(files, directory):
+    if directory.resolve() != directory:
+        raise ValueError("Refusing a redirected firmware directory")
+    directory.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=directory) as tmp:
+        pending = []
+        for name, payload in files.items():
+            dest = directory / name
+            if dest.is_symlink() or dest.exists():
+                if (dest.is_symlink() or not dest.is_file() or dest.stat().st_size != len(payload)
+                        or dest.read_bytes() != payload):
+                    raise ValueError(f"Refusing to replace {dest}")
+                continue
+            staged = Path(tmp) / name
+            staged.write_bytes(payload)
+            staged.chmod(0o644)
+            pending.append(staged)
+        created = []
+        try:
+            for staged in pending:
+                dest = directory / staged.name
+                os.link(staged, dest)
+                created.append(dest)
+        except OSError:
+            for path in created:
+                path.unlink()
+            raise
+    return len(created)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", type=Path, help="firmware.tar exported on your own Intel Mac")
+    parser.add_argument("--model", help="preview a specific Intel T2 MacBook, e.g. MacBookAir9,1")
+    parser.add_argument("--install", action="store_true", help="install on the detected MacBook")
+    parser.add_argument("--accept-license", action="store_true",
+                        help="confirm you have permission to use these Apple/Broadcom files locally")
+    args = parser.parse_args()
+    if args.install and (args.model is not None or not args.accept_license or os.geteuid() != 0):
+        parser.error("install as root with --accept-license on the target Mac, without --model")
+    try:
+        if args.install:
+            vendor = Path("/sys/class/dmi/id/sys_vendor").read_text().strip()
+            if vendor != "Apple Inc." or os.uname().machine != "x86_64":
+                raise ValueError("Installation requires an Intel Apple computer")
+        cmd = [Path(__file__).resolve().with_name("finn-macbook-setup"), "detect", "--json"]
+        if args.model is not None:
+            cmd.extend(["--model", args.model])
+        profile = json.loads(subprocess.check_output(cmd))
+        if profile["generation"] != "t2-2018-2020":
+            raise ValueError("Expected an Intel T2 MacBook. Use --model for a preview")
+        model = profile["model"]
+        files = select_files(args.archive, profile)
+        print(f"{model} • {len(files)} radio files selected")
+        if profile["bluetooth_driver"] == "hci_bcm4377":
+            bluetooth = {Path(name).suffix for name in files if name.startswith("brcmbt")}
+            if not {".bin", ".ptb"} <= bluetooth:
+                print("BCM4377 Bluetooth needs both .bin and .ptb files. Export from macOS Monterey or later.")
+        if args.install:
+            count = install(files, Path("/usr/lib/firmware/brcm"))
+            print(f"Installed {count} new files. Restart before testing Wi-Fi and Bluetooth.")
+        else:
+            print("Preview only. No files written.")
+    except (OSError, ValueError, tarfile.TarError, subprocess.CalledProcessError) as exc:
+        parser.error(str(exc))
+
+
+if __name__ == "__main__":
+    main()

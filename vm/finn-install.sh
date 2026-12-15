@@ -435,6 +435,27 @@ if [ -z "$OFFLINE_IMAGE_KIND" ] && command -v blkid >/dev/null 2>&1; then
     done
 fi
 
+# Recovery can select a different image from the one it booted. Inspect the
+# selected payload before making any partition changes for incompatible modes.
+t2_payload() {
+    local preset=usr/share/finn/t2/linux-t2.preset
+    case "$OFFLINE_IMAGE_KIND" in
+        dir) [ -f "$OFFLINE_ROOT/$preset" ] ;;
+        sfs) command -v unsquashfs >/dev/null 2>&1 &&
+                 unsquashfs -cat "$OFFLINE_IMAGE_FILE" "$preset" >/dev/null 2>&1 ;;
+        tar) tar -tf "$OFFLINE_IMAGE_FILE" | sed 's|^\./||' | grep -Fx "$preset" >/dev/null ;;
+        *) return 1 ;;
+    esac
+}
+if [ -f /usr/share/finn/t2/linux-t2.preset ] &&
+   [ "$INSTALL_MODE" != repair-boot ] && ! t2_payload; then
+    die "The Intel T2 installer requires the offline T2 image."
+fi
+if { [ "$AB_SLOTS" = 1 ] || [ "$FIRMWARE_ARG" != uefi ]; } &&
+   { [ -f /usr/share/finn/t2/linux-t2.preset ] || t2_payload; }; then
+    [ "$AB_SLOTS" = 0 ] || die "Intel T2 installation requires a single system slot. Generic A/B updates omit T2 drivers."
+    die "Boot the Intel T2 installer in UEFI mode."
+fi
 if [ -n "$OFFLINE_IMAGE_KIND" ]; then
     echo "offline OS image ready ($OFFLINE_IMAGE_KIND): ${OFFLINE_ROOT:-$OFFLINE_IMAGE_FILE} (kernel: ${OFFLINE_KERNEL:-in-root})"
 elif [ "$OFFLINE_ONLY" = 1 ] && [ "$INSTALL_MODE" != "repair-boot" ]; then
@@ -1568,7 +1589,11 @@ if [ "${FINN_SKIP_PKG_VERIFY:-0}" != 1 ]; then
         installed_pkg "$pkg" || die "$pkg is not installed on $DISK"
     done
     if [ "$ARCH_NOW" = 'x86_64' ]; then
-        installed_pkg linux || die "the linux kernel is not installed on $DISK"
+        if [ -f "$MNT/usr/share/finn/t2/linux-t2.preset" ]; then
+            installed_pkg linux-t2 || die "the linux-t2 kernel is not installed on $DISK"
+        else
+            installed_pkg linux || die "the linux kernel is not installed on $DISK"
+        fi
         for pkg in intel-ucode amd-ucode linux-firmware-broadcom b43-fwcutter \
                    vulkan-intel lib32-mesa lib32-vulkan-icd-loader lib32-vulkan-intel \
                    wine winetricks wine-mono wine-gecko open-vm-tools \

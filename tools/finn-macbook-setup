@@ -17,6 +17,11 @@
 set -euo pipefail
 export PATH="/usr/sbin:/usr/bin:/sbin:/bin"
 
+# The live ISO and installed system need the same virtual USB controller
+# before userspace can see the built-in keyboard.
+T2_MODULES="t2bce_dma t2bce_core t2bce_vhci hid-apple hid-magicmouse"
+T2_PARAMS="intel_iommu=on iommu=pt pm_async=off brcmfmac.feature_disable=0x82000"
+
 die() { printf 'finn-macbook-setup: error: %s\n' "$*" >&2; exit 1; }
 note() { printf '==> %s\n' "$*"; }
 
@@ -24,6 +29,7 @@ usage() {
     cat <<'EOF'
 Usage: finn-macbook-setup detect [--json] [--model MODEL]
        finn-macbook-setup status [--model MODEL]
+       finn-macbook-setup t2-boot --modules|--params|--check|--check-packages
        finn-macbook-setup apply [--dry-run] [--model MODEL] [--root DIR]
        finn-macbook-setup apply-runtime [--dry-run] [--model MODEL]
        finn-macbook-setup revert [--root DIR]
@@ -33,6 +39,7 @@ Configure Intel MacBook (2008-2020) hardware support on FinnOS, including
 
   detect          Identify the Intel MacBook model and required driver stack.
   status          Show live status of kernel drivers, Touch Bar, audio, and fans.
+  t2-boot         Print early modules or command line, or check lsinitcpio or pacman -Qq output.
   apply           Write modprobe, modules-load, udev, tiny-dfr, and mbpfan configs.
   apply-runtime   Apply boot-time ACPI wakeup quirks (called by systemd on Apple HW).
   revert          Remove FinnOS MacBook override configs.
@@ -68,6 +75,7 @@ classify_model() {
     INPUT_DRIVER=""
     AUDIO_DRIVER=""
     WIFI_TIER=""
+    BLUETOOTH_DRIVER=""
     INITRAMFS_MODS=""
     KERNEL_PARAMS=""
     ACPI_WAKEUP_FIX=0
@@ -106,25 +114,36 @@ classify_model() {
     if [ "$FAMILY" = "MacBookPro" ] && [ "$maj" -ge 17 ]; then return 0; fi
     if [ "$FAMILY" = "MacBookAir" ] && [ "$maj" -ge 10 ]; then return 0; fi
     if [ "$FAMILY" = "MacBook" ] && [ "$maj" -ge 11 ]; then return 0; fi
+    case "$model" in
+        MacBookAir8,[12]|MacBookAir9,1|MacBookPro1[56],[1-4])
+            SUPPORTED=1
+            GENERATION="t2-2018-2020"
+            RETINA=1
+            REC_SCALE="2.0"
+            INPUT_DRIVER="t2bce_vhci"
+            AUDIO_DRIVER="t2bce_audio"
+            WIFI_TIER="brcmfmac-t2"
+            case "$model" in
+                MacBookAir9,1|MacBookPro15,4|MacBookPro16,3) BLUETOOTH_DRIVER="hci_bcm4377" ;;
+            esac
+            INITRAMFS_MODS="$T2_MODULES"
+            KERNEL_PARAMS="$T2_PARAMS"
+            ACPI_WAKEUP_FIX=1
+            if [ "$FAMILY" = MacBookPro ]; then
+                HAS_TOUCHBAR=1
+                TOUCHBAR_KIND="t2-bce"
+                NEEDS_TINY_DFR=1
+                INITRAMFS_MODS+=" hid-appletb-bl hid-appletb-kbd"
+            fi
+            return 0 ;;
+        MacBookAir[89],*|MacBookPro1[56],*) return 0 ;;
+    esac
 
     SUPPORTED=1
     NEEDS_MBPFAN=1
 
     if [ "$FAMILY" = "MacBookPro" ]; then
-        if [ "$maj" -eq 15 ] || [ "$maj" -eq 16 ]; then
-            GENERATION="t2-2018-2020"
-            HAS_TOUCHBAR=1
-            TOUCHBAR_KIND="t2-bce"
-            RETINA=1
-            REC_SCALE="2.0"
-            INPUT_DRIVER="apple-bce"
-            AUDIO_DRIVER="apple-t2-audio"
-            WIFI_TIER="brcmfmac-t2"
-            INITRAMFS_MODS="apple-bce hid-appletb-bl hid-appletb-kbd"
-            KERNEL_PARAMS="intel_iommu=on iommu=pt pcie_ports=compat"
-            ACPI_WAKEUP_FIX=1
-            NEEDS_TINY_DFR=1
-        elif [ "$maj" -eq 13 ] || [ "$maj" -eq 14 ]; then
+        if [ "$maj" -eq 13 ] || [ "$maj" -eq 14 ]; then
             RETINA=1
             REC_SCALE="2.0"
             AUDIO_DRIVER="snd_hda_cs8409"
@@ -170,17 +189,7 @@ classify_model() {
             INITRAMFS_MODS="hid_apple bcm5974"
         fi
     elif [ "$FAMILY" = "MacBookAir" ]; then
-        if [ "$maj" -eq 8 ] || [ "$maj" -eq 9 ]; then
-            GENERATION="t2-2018-2020"
-            RETINA=1
-            REC_SCALE="2.0"
-            INPUT_DRIVER="apple-bce"
-            AUDIO_DRIVER="apple-t2-audio"
-            WIFI_TIER="brcmfmac-t2"
-            INITRAMFS_MODS="apple-bce"
-            KERNEL_PARAMS="intel_iommu=on iommu=pt pcie_ports=compat"
-            ACPI_WAKEUP_FIX=1
-        elif [ "$maj" -ge 6 ] && [ "$maj" -le 7 ]; then
+        if [ "$maj" -ge 6 ] && [ "$maj" -le 7 ]; then
             GENERATION="retina-2012-2015"
             RETINA=0
             REC_SCALE="1.0"
@@ -254,6 +263,7 @@ cmd_detect() {
         printf '  "input_driver": "%s",\n' "$INPUT_DRIVER"
         printf '  "audio_driver": "%s",\n' "$AUDIO_DRIVER"
         printf '  "wifi_tier": "%s",\n' "$WIFI_TIER"
+        printf '  "bluetooth_driver": "%s",\n' "$BLUETOOTH_DRIVER"
         printf '  "initramfs_modules": "%s",\n' "$INITRAMFS_MODS"
         printf '  "kernel_params": "%s",\n' "$KERNEL_PARAMS"
         printf '  "needs_acpi_wakeup_fix": %s,\n' "$wake_b"
@@ -274,6 +284,7 @@ cmd_detect() {
     printf 'Input Driver:      %s\n' "$INPUT_DRIVER"
     printf 'Audio Stack:       %s\n' "$AUDIO_DRIVER"
     printf 'Wi-Fi Tier:        %s\n' "$WIFI_TIER"
+    [ -z "$BLUETOOTH_DRIVER" ] || printf 'Bluetooth Driver:  %s\n' "$BLUETOOTH_DRIVER"
     printf 'Initramfs Modules: %s\n' "$INITRAMFS_MODS"
     [ -n "$KERNEL_PARAMS" ] && printf 'Kernel Params:     %s\n' "$KERNEL_PARAMS"
     printf 'ACPI Wakeup Fix:   %s\n' "$([ "$ACPI_WAKEUP_FIX" = 1 ] && echo yes || echo no)"
@@ -307,11 +318,15 @@ cmd_apply() {
     local udev_f="${root}/etc/udev/rules.d/90-finn-macbook.rules"
     local dfr_f="${root}/etc/tiny-dfr/config.toml"
     local fan_f="${root}/etc/mbpfan.conf"
+    local modules="applesmc $INITRAMFS_MODS"
+    if [ "$GENERATION" = t2-2018-2020 ]; then
+        modules="$INITRAMFS_MODS $AUDIO_DRIVER"
+    fi
 
     if [ "$dry_run" = 1 ]; then
         note "[dry-run] Detected $model ($GENERATION)"
         note "[dry-run] Would write $modprobe_f"
-        note "[dry-run] Would write $modload_f (applesmc $INITRAMFS_MODS)"
+        note "[dry-run] Would write $modload_f ($modules)"
         note "[dry-run] Would write $udev_f"
         [ "$NEEDS_TINY_DFR" = 1 ] && note "[dry-run] Would write $dfr_f"
         [ "$NEEDS_MBPFAN" = 1 ] && note "[dry-run] Would write $fan_f"
@@ -328,8 +343,7 @@ EOF
 
     {
         printf '# Generated by finn-macbook-setup for %s (%s)\n' "$model" "$GENERATION"
-        printf 'applesmc\n'
-        for mod in $INITRAMFS_MODS; do
+        for mod in $modules; do
             printf '%s\n' "$mod"
         done
     } > "$modload_f"
@@ -379,13 +393,15 @@ EOF
     note "Applied Intel MacBook configuration for ${model} (${GENERATION}) under ${root:-/}."
     if [ "$AUDIO_DRIVER" = "snd_hda_cs8409" ]; then
         note "Audio note: ${model} uses Cirrus Logic CS8409. Install snd-hda-macbookpro DKMS if speakers are silent."
-    elif [ "$AUDIO_DRIVER" = "apple-t2-audio" ]; then
-        note "Audio note: ${model} uses Apple T2 audio. Install apple-t2-audio-config and linux-t2 for full speaker/mic support."
+    elif [ "$AUDIO_DRIVER" = "t2bce_audio" ]; then
+        note "Use the Intel T2 image for linux-t2 and the matching audio profiles. Check 'finn-macbook-setup status' after boot."
     fi
     if [ "$WIFI_TIER" = "broadcom-wl" ]; then
         note "Wi-Fi note: run 'sudo finn-apple-wifi install-wl --accept-license' if BCM4360 Wi-Fi is inactive."
     elif [ "$WIFI_TIER" = "b43" ]; then
         note "Wi-Fi note: run 'sudo finn-apple-wifi install-b43 --accept-license' if legacy b43 Wi-Fi needs firmware."
+    elif [ "$WIFI_TIER" = "brcmfmac-t2" ]; then
+        note "For Wi-Fi and Bluetooth, use finn-t2-firmware with this Mac's local firmware.tar."
     fi
 }
 
@@ -433,6 +449,16 @@ cmd_apply_runtime() {
     done
 }
 
+module_state() {
+    if [ -d "/sys/module/$1" ]; then
+        printf 'loaded'
+    elif command -v modinfo >/dev/null && modinfo "$1" >/dev/null 2>&1; then
+        printf 'available, not loaded'
+    else
+        printf 'not found for the running kernel'
+    fi
+}
+
 cmd_status() {
     local model=""
     while [ $# -gt 0 ]; do
@@ -450,16 +476,45 @@ cmd_status() {
         printf 'Status: not an Intel MacBook\n'
         return 0
     fi
-    local mod_state="absent"
-    if [ -r /proc/modules ] && grep -Eq "^${INPUT_DRIVER//-/_}[[:space:]]" /proc/modules; then
-        mod_state="loaded"
+    printf 'Input module (%s): %s\n' "$INPUT_DRIVER" "$(module_state "${INPUT_DRIVER//-/_}")"
+    if [ "$GENERATION" = t2-2018-2020 ]; then
+        local mod param cmdline="" radio='43[56]*'
+        printf 'Running kernel: %s\n' "$(uname -r)"
+        for mod in t2bce_dma t2bce_core hid_apple hid_magicmouse t2bce_audio brcmfmac; do
+            printf '%s: %s\n' "$mod" "$(module_state "$mod")"
+        done
+        if [ -r /proc/cmdline ]; then
+            cmdline="$(cat /proc/cmdline)"
+            for param in $KERNEL_PARAMS; do
+                case " $cmdline " in
+                    *" $param "*) ;;
+                    *) printf 'Missing boot option: %s\n' "$param" ;;
+                esac
+            done
+        fi
+        if ! grep -E 'AppleT2x[0-9]+' /proc/asound/cards 2>/dev/null; then
+            printf 'No model-specific Apple T2 audio card detected.\n'
+        fi
+        if [ "$BLUETOOTH_DRIVER" = hci_bcm4377 ]; then
+            radio=4377b3
+            printf '%s: %s\n' "$BLUETOOTH_DRIVER" "$(module_state "$BLUETOOTH_DRIVER")"
+            local ext
+            for ext in bin ptb; do
+                if ! compgen -G "/usr/lib/firmware/brcm/brcmbt4377b3-apple,*.$ext*" >/dev/null; then
+                    printf 'BCM4377 Bluetooth .%s file missing. See finn-t2-firmware --help.\n' "$ext"
+                fi
+            done
+        fi
+        if ! compgen -G "/usr/lib/firmware/brcm/brcmfmac${radio}-pcie.apple*.bin*" >/dev/null; then
+            printf 'Apple Wi-Fi firmware missing. See finn-t2-firmware --help.\n'
+        fi
     fi
-    printf 'Input module (%s): %s\n' "$INPUT_DRIVER" "$mod_state"
     if [ "$HAS_TOUCHBAR" = 1 ]; then
         local dfr_state="not installed"
         command -v tiny-dfr >/dev/null 2>&1 && dfr_state="installed"
         printf 'Touch Bar (%s): tiny-dfr %s\n' "$TOUCHBAR_KIND" "$dfr_state"
     fi
+    [ "$NEEDS_MBPFAN" = 1 ] || return 0
     local fan_state="not installed"
     command -v mbpfan >/dev/null 2>&1 && fan_state="installed"
     printf 'Thermal fan control: mbpfan %s\n' "$fan_state"
@@ -482,9 +537,14 @@ cmd_revert() {
     rm -f \
         "${root}/etc/modprobe.d/finn-macbook.conf" \
         "${root}/etc/modules-load.d/finn-macbook.conf" \
-        "${root}/etc/udev/rules.d/90-finn-macbook.rules" \
-        "${root}/etc/tiny-dfr/config.toml" \
-        "${root}/etc/mbpfan.conf"
+        "${root}/etc/udev/rules.d/90-finn-macbook.rules"
+    # A T2 Air never writes fan or Touch Bar settings. Preserve local overrides.
+    local config
+    for config in "${root}/etc/tiny-dfr/config.toml" "${root}/etc/mbpfan.conf"; do
+        if [ -f "$config" ] && [ ! -L "$config" ] && grep -q '^# Generated by finn-macbook-setup for ' "$config"; then
+            rm -f "$config"
+        fi
+    done
     note "Removed FinnOS MacBook override configs under ${root:-/}."
 }
 
@@ -494,6 +554,26 @@ shift
 case "$subcmd" in
     -h|--help) usage; exit 0 ;;
     detect) cmd_detect "$@" ;;
+    t2-boot)
+        case "$*" in
+            --modules) echo "$T2_MODULES" ;;
+            --params) echo "$T2_PARAMS" ;;
+            --check-packages)
+                packages="$(cat)"
+                for package in linux-t2 apple-t2-audio-config; do
+                    grep -Fxq "$package" <<< "$packages" || die "missing T2 package $package"
+                done
+                if grep -Fxq linux <<< "$packages"; then
+                    die "linux and linux-t2 cannot share the same boot files"
+                fi ;;
+            --check)
+                files="$(cat)"
+                for module in $T2_MODULES; do
+                    grep -Eq "/$module\.ko(\.(zst|xz|gz))?$" <<< "$files" ||
+                        die "initramfs is missing $module"
+                done ;;
+            *) die "t2-boot expects --modules, --params, --check or --check-packages" ;;
+        esac ;;
     status) cmd_status "$@" ;;
     apply) cmd_apply "$@" ;;
     apply-runtime) cmd_apply_runtime "$@" ;;

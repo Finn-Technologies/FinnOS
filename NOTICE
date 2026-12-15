@@ -206,6 +206,22 @@ The same helper can install Broadcom's proprietary `broadcom-wl` driver through
 pacman (`install-wl --accept-license`) for the BCM4360 in late-2013 to mid-2015
 iMacs. FinnOS does not ship or redistribute that driver.
 
+### Optional Intel T2 image
+
+- `linux-t2` uses the GPL-2.0-only kernel and the t2linux driver patches
+  (https://github.com/t2linux/linux-t2-patches). Keep the corresponding
+  sources, patches, kernel configuration and build scripts for each distributed
+  binary as described in section 5. The upstream packaging repository
+  (https://github.com/NoaHimesaka1873/linux-t2-arch) carries a separate
+  GPLv3 license. Preserve its notices and license when sharing the recipe.
+- `apple-t2-audio-config` packages the MIT-licensed profiles and rules from
+  https://github.com/kekrby/t2-better-audio (Copyright 2022 kekrby).
+  The package includes the upstream notice and license in
+  `/usr/share/licenses/apple-t2-audio-config/LICENSE`.
+- `finn-t2-firmware` reads a local firmware archive supplied by the owner.
+  Apple/Broadcom files from macOS retain their own terms. The image build
+  neither requests nor bundles that archive.
+
 ### Graphics, Input, Seat, Audio, and Desktop Plumbing
 | Package / Component | Role in FinnOS | License |
 |---|---|---|

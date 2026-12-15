@@ -28,7 +28,7 @@ enum class MacBookGeneration {
     MacBook12_SPI,        // 2015-2017 MacBook 12" (MacBook8,1 / 9,1 / 10,1: applespi)
     NonTouchBar_2016_2017,// 2016-2017 MacBook Pro 13" non-Touch Bar (MacBookPro13,1 / 14,1: applespi + CS8409)
     TouchBarT1_2016_2017, // 2016-2017 MacBook Pro 13"/15" Touch Bar (MacBookPro13,2-3 / 14,2-3: T1 iBridge + CS8409)
-    T2_2018_2020,         // 2018-2020 Intel MacBook Pro / Air with Apple T2 (apple-bce + tiny-dfr on TB models)
+    T2_2018_2020,         // 2018-2020 Intel MacBook Pro / Air with Apple T2 (t2bce_vhci + tiny-dfr on TB models)
 };
 
 enum class TouchBarKind {
@@ -49,9 +49,10 @@ struct MacBookProfile {
     bool retina_display = false;
     double recommended_scale = 1.0;
 
-    std::string input_driver;       // bcm5974 | applespi | apple-bce
-    std::string audio_driver;       // snd_hda_intel | snd_hda_cs8409 | apple-t2-audio
+    std::string input_driver;       // bcm5974 | applespi | t2bce_vhci
+    std::string audio_driver;       // snd_hda_intel | snd_hda_cs8409 | t2bce_audio
     std::string wifi_tier;          // b43 | broadcom-wl | brcmfmac | brcmfmac-t2
+    std::string bluetooth_driver;   // PCIe Bluetooth models need local firmware.
     std::string initramfs_modules;  // Space-separated modules for early keyboard/trackpad
     std::string kernel_params;      // Recommended kernel cmdline additions
 
@@ -121,28 +122,44 @@ inline MacBookProfile classify_intel_macbook(std::string_view product_name) {
         return p;
     }
 
+    if ((fam == MacBookFamily::MacBookPro && (maj == 15 || maj == 16) && (min < 1 || min > 4)) ||
+        (fam == MacBookFamily::MacBookAir && ((maj == 8 && (min < 1 || min > 2)) ||
+                                              (maj == 9 && min != 1)))) {
+        return p;
+    }
+
     p.supported_intel_macbook = true;
     p.family = fam;
     p.major = maj;
     p.minor = min;
     p.needs_mbpfan = true;
 
-    if (fam == MacBookFamily::MacBookPro) {
-        if (maj == 15 || maj == 16) {
-            // 2018-2020 Intel MacBook Pro (13"/15"/16") with Apple T2 + Touch Bar
-            p.generation = MacBookGeneration::T2_2018_2020;
+    if ((fam == MacBookFamily::MacBookPro && (maj == 15 || maj == 16)) ||
+        (fam == MacBookFamily::MacBookAir && (maj == 8 || maj == 9))) {
+        p.generation = MacBookGeneration::T2_2018_2020;
+        p.retina_display = true;
+        p.recommended_scale = 2.0;
+        p.input_driver = "t2bce_vhci";
+        p.audio_driver = "t2bce_audio";
+        p.wifi_tier = "brcmfmac-t2";
+        if ((maj == 9 && min == 1) || (maj == 15 && min == 4) || (maj == 16 && min == 3)) {
+            p.bluetooth_driver = "hci_bcm4377";
+        }
+        p.initramfs_modules = "t2bce_dma t2bce_core t2bce_vhci hid-apple hid-magicmouse";
+        p.kernel_params = "intel_iommu=on iommu=pt pm_async=off brcmfmac.feature_disable=0x82000";
+        p.needs_acpi_wakeup_fix = true;
+        p.needs_mbpfan = false;
+        if (fam == MacBookFamily::MacBookPro) {
             p.has_touch_bar = true;
             p.touch_bar_kind = TouchBarKind::T2_BCE;
-            p.retina_display = true;
-            p.recommended_scale = 2.0;
-            p.input_driver = "apple-bce";
-            p.audio_driver = "apple-t2-audio";
-            p.wifi_tier = "brcmfmac-t2";
-            p.initramfs_modules = "apple-bce hid-appletb-bl hid-appletb-kbd";
-            p.kernel_params = "intel_iommu=on iommu=pt pcie_ports=compat";
-            p.needs_acpi_wakeup_fix = true;
             p.needs_tiny_dfr = true;
-        } else if (maj == 13 || maj == 14) {
+            p.initramfs_modules += " hid-appletb-bl hid-appletb-kbd";
+        }
+        return p;
+    }
+
+    if (fam == MacBookFamily::MacBookPro) {
+        if (maj == 13 || maj == 14) {
             // 2016 (13,x) and 2017 (14,x) MacBook Pro:
             //   13,1 and 14,1 = 13" non-Touch Bar (SPI keyboard/trackpad + CS8409 audio)
             //   13,2 / 13,3 / 14,2 / 14,3 = 13"/15" Touch Bar (T1 iBridge + CS8409 audio)
@@ -188,20 +205,7 @@ inline MacBookProfile classify_intel_macbook(std::string_view product_name) {
             p.needs_acpi_wakeup_fix = (maj >= 8);
         }
     } else if (fam == MacBookFamily::MacBookAir) {
-        if (maj == 8 || maj == 9) {
-            // 2018-2020 Retina Intel MacBook Air (Apple T2, no Touch Bar)
-            p.generation = MacBookGeneration::T2_2018_2020;
-            p.has_touch_bar = false;
-            p.touch_bar_kind = TouchBarKind::None;
-            p.retina_display = true;
-            p.recommended_scale = 2.0;
-            p.input_driver = "apple-bce";
-            p.audio_driver = "apple-t2-audio";
-            p.wifi_tier = "brcmfmac-t2";
-            p.initramfs_modules = "apple-bce";
-            p.kernel_params = "intel_iommu=on iommu=pt pcie_ports=compat";
-            p.needs_acpi_wakeup_fix = true;
-        } else if (maj >= 6 && maj <= 7) {
+        if (maj >= 6 && maj <= 7) {
             // 2013-2017 MacBook Air
             p.generation = MacBookGeneration::Retina2012_2015;
             p.retina_display = false;

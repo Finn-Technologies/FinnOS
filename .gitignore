@@ -82,6 +82,10 @@ build/
 # ISO and archive artifacts
 *.iso
 *.zip
+firmware.tar
+firmware-raw.tar*
+firmware-renamed.tar
+apple-firmware-*.pkg.tar.*
 
 # The agent's local state (taste files and scratch data), not the tree.
 .commandcode/

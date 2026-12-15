@@ -15,6 +15,8 @@
 
 ## 2. Rules & Checks
 
+For Intel MacBooks with a T2 chip, see the [signed T2 build instructions](../docs/apple-t2.md#build-the-image). The optional `--t2` profile requires a native x86_64 builder and a signed package repository.
+
 - **Unit parity:** Every systemd unit in `base/` must match its copy in `base/airootfs/etc/systemd/system/` byte-for-byte. Run `base/mkfinniso --check` after editing any unit.
 - **Boot splash:** Standard kernel entries pass `quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles` (72×72 white Finn mark on `#0B0E14`). Passing `finn.recovery` starts `finn-recovery.service` (`recovery-mode`) instead of `finn-comp.service`.
 - **Build an ISO:**

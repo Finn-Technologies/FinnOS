@@ -429,12 +429,36 @@ fi
 
 # ── Initramfs + Universal Dual-Boot Bootloader Setup ─────────────────────────
 step "initramfs + bootloader"
+t2_args=""
+if [ -f /usr/share/finn/t2/linux-t2.preset ]; then
+    # Reinstall preserves /etc, but the kernel and its preset must come
+    # from the same offline image. Refuse competing owners of /boot.
+    if [ "$(uname -m)" != x86_64 ] || [ "${FINN_AB_SLOTS:-0}" = 1 ]; then
+        echo "error: the Intel T2 profile requires a single x86_64 system slot" >&2
+        exit 1
+    fi
+    # A query for "linux" also succeeds for linux-t2 via its provides field.
+    pacman -Qq | /usr/local/bin/finn-macbook-setup t2-boot --check-packages
+    if [ -e /etc/mkinitcpio.d/linux.preset ]; then
+        echo "error: a stock linux preset also targets the T2 boot files" >&2
+        exit 1
+    fi
+    install -Dm644 /usr/share/finn/t2/linux-t2.preset /etc/mkinitcpio.d/linux-t2.preset
+    # A separate recovery drive may have supplied its own generic kernel.
+    t2_kernel="$(pacman -Qlq linux-t2 | awk '/^\/usr\/lib\/modules\/[^/]+\/vmlinuz$/')"
+    [ -f "$t2_kernel" ] || { echo "error: missing or ambiguous T2 kernel" >&2; exit 1; }
+    install -m644 "$t2_kernel" /boot/vmlinuz-linux
+    t2_args=" $(/usr/local/bin/finn-macbook-setup t2-boot --params)"
+fi
 mkinitcpio -P 2>&1 | tail -5
 if [ ! -f /boot/vmlinuz-linux ] && [ -f /boot/Image ]; then
     install -m 644 /boot/Image /boot/vmlinuz-linux
 fi
 [ -f /boot/vmlinuz-linux ] || { echo "error: no kernel in /boot" >&2; exit 1; }
 [ -f /boot/initramfs-linux.img ] || { echo "error: no initramfs in /boot" >&2; exit 1; }
+if [ -n "$t2_args" ]; then
+    lsinitcpio /boot/initramfs-linux.img | /usr/local/bin/finn-macbook-setup t2-boot --check
+fi
 ls -la /boot/
 
 serial_args=""
@@ -466,7 +490,7 @@ GRUB_DEFAULT=0
 GRUB_TIMEOUT=1
 GRUB_TIMEOUT_STYLE=hidden
 GRUB_DISTRIBUTOR="FinnOS"
-GRUB_CMDLINE_LINUX_DEFAULT="quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles loglevel=3$serial_args"
+GRUB_CMDLINE_LINUX_DEFAULT="quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles loglevel=3$serial_args$t2_args"
 GRUB_DISABLE_OS_PROBER=false
 EOF
 
@@ -516,7 +540,7 @@ chmod 755 /etc/grub.d/40_finnos_dualboot
 cat >> /etc/grub.d/40_finnos_dualboot <<EOF
 menuentry "Recovery" {
     search --no-floppy --fs-uuid --set=root $ROOTUUID
-    linux /boot/vmlinuz-linux root=UUID=$ROOTUUID rw finn.recovery quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles loglevel=3$serial_args
+    linux /boot/vmlinuz-linux root=UUID=$ROOTUUID rw finn.recovery quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles loglevel=3$serial_args$t2_args
     initrd /boot/initramfs-linux.img
 }
 EOF
@@ -569,10 +593,10 @@ if [ "$ESP_MOUNT" = "/boot" ] && [ "$PT_TYPE" != "dos" ] &&
     else
         printf 'default finnos.conf\ntimeout 3\nconsole-mode max\neditor no\nauto-entries yes\nauto-firmware yes\n' > /boot/loader/loader.conf
         printf 'title FinnOS\nlinux /vmlinuz-linux\ninitrd /initramfs-linux.img\noptions root=UUID=%s rw quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles loglevel=3%s\n' \
-            "$ROOTUUID" "$serial_args" > /boot/loader/entries/finnos.conf
+            "$ROOTUUID" "$serial_args$t2_args" > /boot/loader/entries/finnos.conf
     fi
     printf 'title Recovery\nlinux /vmlinuz-linux\ninitrd /initramfs-linux.img\noptions root=UUID=%s rw finn.recovery quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles loglevel=3%s\n' \
-        "$ROOTUUID" "$serial_args" > /boot/loader/entries/finnos-recovery.conf
+        "$ROOTUUID" "$serial_args$t2_args" > /boot/loader/entries/finnos-recovery.conf
     efi=1
     echo "BOOTLOADER=systemd-boot"
 elif [ -n "$ESP_MOUNT" ] && command -v grub-install >/dev/null 2>&1; then
@@ -592,7 +616,7 @@ fi
 
 # Legacy BIOS bootloader (MBR gap on dos disks, or 1 MiB BIOS Boot ef02 on GPT disks).
 bios=0
-if [ "$(uname -m)" = 'x86_64' ] && command -v grub-install >/dev/null 2>&1 &&
+if [ -z "$t2_args" ] && [ "$(uname -m)" = 'x86_64' ] && command -v grub-install >/dev/null 2>&1 &&
    grub-install --target=i386-pc --recheck "$FINN_DISK" 2>&1 | tail -5; then
     mkdir -p /boot/grub
     grub-mkconfig -o /boot/grub/grub.cfg 2>&1 | tail -5 || true

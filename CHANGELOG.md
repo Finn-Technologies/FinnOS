@@ -7,6 +7,7 @@ All notable user-visible changes to FinnOS are recorded here. For granular commi
 ## [0.0.3] — Current
 
 ### Highlights
+- **[Intel T2 MacBooks](docs/apple-t2.md)** have an experimental x86_64 installer profile with early keyboard and trackpad drivers, model-specific audio profiles and a local Wi-Fi and Bluetooth firmware importer. Physical testing is pending.
 - **MCP Desktop Automation (`finn-mcp`):** Native JSON-RPC 2.0 stdio MCP server backed by the `finn_desktop_v1` Wayland extension (`desktop_state`, `screenshot`, `list_apps`, `launch_app`, `desktop_actions`) for both native FinnOS and remote SSH VM workflows.
 - **Stage 2 Login & Local Accounts:** `finn-greeter` + `finn-login-auth` (PAM over `/run/finn/login.sock`), `finn-accounts` root helper, and per-user `finn-session` isolation.
 - **Unified Qt 6 Stack:** `finn-comp` (`QWaylandQuickCompositor`, 8-layer `SceneLayer`, workspaces, snap layouts, fractional scaling), `finn-shell` (adaptive Qt Quick System UI), `libfinnui` / `FinnUI 1.0` QML controls, and `libfinnplatformtheme` / `libfinnstyle`.
