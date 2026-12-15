@@ -5,6 +5,7 @@
 #define FINN_SYSTEM_DESKTOP_SERVICES_HPP
 
 #include <QObject>
+#include <QTimer>
 #include <QString>
 #include <algorithm>
 #include <cmath>
@@ -15,7 +16,6 @@
 #include "system/sys_files.hpp"
 
 class QProcess;
-class QTimer;
 
 namespace finn::sys {
 
@@ -135,6 +135,7 @@ public:
     static FinnDesktopServices& instance();
 
     const AudioState& audio() const { return audio_; }
+    const BacklightInfo& keyboardLight() const { return keyboard_light_; }
     const BacklightInfo& backlight() const { return backlight_; }
     const BatteryInfo& battery() const { return battery_; }
     const NetworkState& network() const { return network_; }
@@ -152,6 +153,7 @@ public slots:
     void setMuted(bool muted);
     void toggleMute();
     void setDefaultAudioSink(int sinkId);
+    void setKeyboardLight(int percent);
     void setBrightnessPercent(int percent);
     void setWifiEnabled(bool enabled);
     void connectWifi(const QString& ssid, const QString& password = {});
@@ -179,6 +181,9 @@ private:
 
     AudioState audio_;
     BacklightInfo backlight_;
+    BacklightInfo keyboard_light_;
+    QTimer keyboard_debounce_;
+    int pending_keyboard_ = 0;
     BatteryInfo battery_;
     NetworkState network_;
     BluetoothState bluetooth_;

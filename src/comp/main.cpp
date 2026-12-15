@@ -1,11 +1,16 @@
 // finn-comp entry point: FinnOS Qt 6 + Wayland Compositor.
 
 #include "comp/server.hpp"
+#include "system/display_modes.hpp"
 #include "ui/qml/finn_qml_app.hpp"
 
 #include <QCursor>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QTemporaryFile>
 #include <QQuickWindow>
 #include <QString>
 #include <QUrl>
@@ -13,14 +18,35 @@
 #include <cstring>
 
 int main(int argc, char** argv) {
+    // Let explicit or persisted choices win. With no choice, bind EGLFS
+    // to a connected Apple display controller, independent of card order.
+    QTemporaryFile apple_config(QStringLiteral("/run/finn-apple-kms.XXXXXX"));
+    if (qEnvironmentVariable("QT_QPA_PLATFORM") == QStringLiteral("eglfs") &&
+        qEnvironmentVariableIsEmpty("QT_QPA_EGLFS_KMS_CONFIG") &&
+        qEnvironmentVariableIsEmpty("QT_QPA_KMS_CONFIG") &&
+        QFileInfo::exists(QString::fromLatin1(finn::kDeviceTreeCompatible)) &&
+        !QFileInfo::exists(QString::fromLatin1(finn::kDisplayConfigPath))) {
+        const auto display = finn::sys::probe_display_modes();
+        if (display.apple_display && apple_config.open()) {
+            const QJsonObject output{
+                {"name", QString::fromStdString(finn::sys::qt_connector_name(display.connector))},
+                {"primary", true}, {"mode", "preferred"}};
+            const QJsonObject config{{"device", QString::fromStdString(display.device)},
+                                     {"hwcursor", false}, {"outputs", QJsonArray{output}}};
+            const auto json = QJsonDocument(config).toJson();
+            if (apple_config.write(json) == json.size() && apple_config.flush()) {
+                qputenv("QT_QPA_EGLFS_KMS_CONFIG", apple_config.fileName().toUtf8());
+            }
+        }
+    }
     // Wire persisted KMS display mode (resolution + refresh rate) written by
     // finn-display into Qt's eglfs_kms backend before QGuiApplication starts.
-    if (QFileInfo::exists(QStringLiteral("/etc/finn/kms.json"))) {
+    if (QFileInfo::exists(QString::fromLatin1(finn::kDisplayConfigPath))) {
         if (qEnvironmentVariableIsEmpty("QT_QPA_EGLFS_KMS_CONFIG")) {
-            qputenv("QT_QPA_EGLFS_KMS_CONFIG", "/etc/finn/kms.json");
+            qputenv("QT_QPA_EGLFS_KMS_CONFIG", finn::kDisplayConfigPath);
         }
         if (qEnvironmentVariableIsEmpty("QT_QPA_KMS_CONFIG")) {
-            qputenv("QT_QPA_KMS_CONFIG", "/etc/finn/kms.json");
+            qputenv("QT_QPA_KMS_CONFIG", finn::kDisplayConfigPath);
         }
         if (qEnvironmentVariableIsEmpty("QT_QPA_EGLFS_ALWAYS_SET_MODE")) {
             qputenv("QT_QPA_EGLFS_ALWAYS_SET_MODE", "1");

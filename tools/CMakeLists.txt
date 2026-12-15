@@ -69,5 +69,7 @@ endif()
 
 install(TARGETS finn-open finn-cursors finn-display RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 install(TARGETS finn-accounts RUNTIME DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
+install(FILES ../base/apple-silicon/mkinitcpio-apple-silicon.conf ../base/apple-silicon/mesa-agx-env.sh
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/finn")
 install(PROGRAMS finn-guest-tools finn-sdk finn-apple-wifi finn-macbook-setup finn-apple-silicon-setup finn-16k-audit finn-wifi-join finn-vpn finn-proxy DESTINATION "${CMAKE_INSTALL_BINDIR}")
-install(PROGRAMS finn-oobe-apply DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
+install(PROGRAMS finn-oobe-apply finn-touch-id finn-touch-id-ready DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")

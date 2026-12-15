@@ -135,6 +135,47 @@ bool test_honest_sysfs_readers() {
     CHECK(empty_bat.status_text == "Plugged in");
 
     const TempDir real_sys;
+    const auto leds = real_sys.dir_str() + "/leds";
+    CHECK(!finn::sys::write_keyboard_light(20, leds));
+    CHECK(!finn::sys::sync_caps_lock(true, leds));
+    real_sys.write("leds/input3::numlock/brightness", "1");
+    real_sys.write("leds/input3::capslock/brightness", "0");
+    real_sys.write("leds/input6::capslock/brightness", "0");
+    real_sys.write("leds/input6::capslock/max_brightness", "1");
+    CHECK(!finn::sys::read_keyboard_light(leds).available);
+    real_sys.write("leds/spi:white:kbd_backlight/max_brightness", "255\n");
+    real_sys.write("leds/spi:white:kbd_backlight/brightness", "999");
+    CHECK(!finn::sys::read_keyboard_light(leds).available);
+    real_sys.write("leds/spi:white:kbd_backlight/brightness", "0\n");
+    CHECK(finn::sys::write_keyboard_light(50, leds));
+    CHECK(finn::sys::read_keyboard_light(leds).brightness == 128);
+    CHECK(finn::sys::sync_caps_lock(true, leds));
+    CHECK(std::ifstream(leds + "/input3::capslock/brightness").get() == '1');
+    CHECK(std::ifstream(leds + "/input6::capslock/brightness").get() == '1');
+    CHECK(finn::sys::sync_caps_lock(false, leds));
+    CHECK(std::ifstream(leds + "/input3::capslock/brightness").get() == '0');
+    CHECK(std::ifstream(leds + "/input3::numlock/brightness").get() == '1');
+    CHECK(finn::sys::read_keyboard_light(leds).brightness == 128);
+    CHECK(finn::sys::write_keyboard_light(0, leds));
+    CHECK(finn::sys::read_keyboard_light(leds).brightness == 0);
+    CHECK(finn::sys::write_keyboard_light(125, leds));
+    CHECK(finn::sys::read_keyboard_light(leds).brightness == 255);
+    for (const auto* name : {"white:kbd_backlight", "apple::kbd_backlight"}) {
+        const auto path = std::string("leds/") + name;
+        real_sys.write(path + "/max_brightness", "127");
+        real_sys.write(path + "/brightness", "32");
+        CHECK(finn::sys::read_keyboard_light(leds).device == name);
+        real_sys.write(path + "/brightness", "invalid");
+    }
+    real_sys.write("leds/kbd_backlight/max_brightness", "127");
+    real_sys.write("leds/kbd_backlight/brightness", "0");
+    CHECK(finn::sys::read_keyboard_light(leds).device == "kbd_backlight");
+    CHECK(finn::sys::write_keyboard_light(50, leds));
+    CHECK(finn::sys::read_keyboard_light(leds).brightness == 64);
+    std::string external;
+    std::ifstream(leds + "/spi:white:kbd_backlight/brightness") >> external;
+    CHECK(external == "255");
+
     // Firmware backlight vs raw GPU backlight: read_backlight must prefer raw.
     real_sys.write("acpi_video0/brightness", "5\n");
     real_sys.write("acpi_video0/max_brightness", "10\n");
@@ -147,6 +188,11 @@ bool test_honest_sysfs_readers() {
     CHECK(bl.available);
     CHECK(bl.device == "intel_backlight");
     CHECK(bl.percent == 50);
+    real_sys.write("apple-panel-bl/brightness", "50");
+    real_sys.write("apple-panel-bl/max_brightness", "100");
+    CHECK(finn::sys::read_backlight(real_sys.dir_str()).device == "apple-panel-bl");
+    CHECK(finn::sys::write_backlight_percent(0, real_sys.dir_str()));
+    CHECK(finn::sys::read_backlight(real_sys.dir_str()).brightness == 1);
 
     real_sys.write("BAT0/type", "Battery\n");
     real_sys.write("BAT0/capacity", "84\n");

@@ -47,7 +47,7 @@ Item {
         running: root.locked
         repeat: true
         onTriggered: {
-            if (!passInput.activeFocus) passInput.forceActiveFocus()
+            if (!passInput.activeFocus && !touchId.activeFocus) passInput.forceActiveFocus()
         }
     }
 
@@ -176,6 +176,7 @@ Item {
 
             TextInput {
                 id: passInput
+                KeyNavigation.tab: touchId.visible && touchId.enabled ? touchId : null
                 anchors.left: parent.left
                 anchors.leftMargin: 12
                 anchors.right: submitBtn.left
@@ -204,6 +205,25 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 enabled: !ShellCorona.verifyingUnlock
                 onClicked: ShellCorona.attemptUnlock(passInput.text)
+            }
+        }
+
+        FinnButton {
+            id: touchId
+            width: Math.max(152, implicitWidth)
+            radius: height / 2
+            variant: "monochrome"
+            opacity: enabled || ShellCorona.scanningTouchId ? 1.0 : 0.42
+            visible: ShellCorona.touchIdAvailable
+            KeyNavigation.tab: passInput
+            KeyNavigation.backtab: passInput
+            anchors.horizontalCenter: parent.horizontalCenter
+            enabled: !ShellCorona.verifyingUnlock && !ShellCorona.scanningTouchId
+            text: ShellCorona.scanningTouchId ? qsTranslate("FinnOS", "Touch the sensor")
+                                             : qsTranslate("FinnOS", "Use Touch ID")
+            onClicked: {
+                passInput.forceActiveFocus()
+                ShellCorona.attemptTouchId()
             }
         }
 

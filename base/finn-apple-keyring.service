@@ -1,0 +1,16 @@
+[Unit]
+Description=Create the local package signing key for this FinnOS image
+ConditionPathExists=/var/lib/finn/initialize-keyring
+After=local-fs.target systemd-random-seed.service
+
+[Service]
+Type=oneshot
+PrivateNetwork=yes
+UMask=0077
+ExecStart=/usr/bin/pacman-key --init
+ExecStart=/usr/bin/pacman-key --populate
+ExecStartPost=/usr/bin/rm -f /var/lib/finn/initialize-keyring
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target

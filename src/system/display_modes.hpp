@@ -5,6 +5,8 @@
 #ifndef FINN_SYSTEM_DISPLAY_MODES_HPP
 #define FINN_SYSTEM_DISPLAY_MODES_HPP
 
+#include "common/paths.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -26,12 +28,13 @@ struct DisplayModeProbe {
     std::vector<DisplayMode> modes;
     bool hardware_detected = false;
     bool edid_present = false;
+    bool apple_display = false;
 };
 
 std::vector<DisplayMode> parse_edid(const std::uint8_t* bytes, std::size_t size);
 std::vector<DisplayMode> intersect_modes(const std::vector<std::string>& drm_modes,
                                          const std::vector<DisplayMode>& edid_modes);
-DisplayModeProbe probe_display_modes(const std::string& drm_root = "/sys/class/drm");
+DisplayModeProbe probe_display_modes(const std::string& drm_root = finn::kDrmClassPath);
 std::string qt_connector_name(const std::string& connector);
 std::string format_mode(const DisplayMode& mode);
 bool parse_mode_string(const std::string& text, DisplayMode& out);

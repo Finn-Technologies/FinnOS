@@ -10,20 +10,25 @@ Safety defaults:
   - Never touches macOS System, Preboot, Recovery, VM, Apple_APFS_ISC, or
     Apple_APFS_Recovery containers/volumes.
   - Enforces >= 40 GiB free space remaining for macOS after resize and
-    >= 24 GiB total FinnOS allocation (2.5 GiB Stub + >= 512 MiB ESP + >= 21 GiB Root).
+    Version-specific boot stub + >= 512 MiB ESP + >= 21 GiB Root.
 """
 
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
+import uuid
 import json
 import os
+import math
 import platform
 import plistlib
 import posixpath
 import re
+import runpy
 import shutil
+import stat
 import struct
 import subprocess
 import sys
@@ -35,7 +40,7 @@ import zipfile
 import zlib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, BinaryIO, Dict, List, Optional, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 M1N1_STAGE_SCRIPT = REPO_ROOT / "base" / "apple-silicon" / "finn-m1n1-stage.sh"
@@ -45,11 +50,14 @@ M1N1_STAGE_SCRIPT = REPO_ROOT / "base" / "apple-silicon" / "finn-m1n1-stage.sh"
 # ---------------------------------------------------------------------------
 MIN_MACOS_VERSION: Tuple[int, int] = (13, 5)
 MIN_MACOS_FREE_AFTER_GIB: float = 40.0
-MIN_FINNOS_TOTAL_GIB: float = 24.5
-STUB_VOLUME_GIB: float = 2.5
+LEGACY_STUB_MIB = 2560
+MODERN_STUB_MIB = 5722
 DEFAULT_ESP_MIB: int = 1024
 MIN_ESP_MIB: int = 512
 MIN_ROOT_GIB: float = 21.0
+# Keep the EFI reader's per-kernel and combined LoadFile2 bounds in sync.
+MAX_KERNEL_BYTES = 128 << 20
+MAX_INITRD_BYTES = 512 << 20
 DEFAULT_RECOMMENDED_FINNOS_GIB: float = 48.0
 
 PROTECTED_PARTITION_CONTENTS = frozenset({
@@ -150,6 +158,32 @@ BOARD_BY_TARGET: Dict[str, BoardProfile] = {
     "J773S": BoardProfile("Mac mini (M4 Pro)", "Apple M4 Pro (t6040)", "t6040-j773s", "Experimental", "aurora-edge", False),
     "J623": BoardProfile("iMac 24\" (M4)", "Apple M4 (t8132)", "t8132-j623", "Experimental", "aurora-edge", False),
     "J624": BoardProfile("iMac 24\" (M4)", "Apple M4 (t8132)", "t8132-j624", "Experimental", "aurora-edge", False),
+    # Additional Aurora device trees. T6050 is the kernel compatible for the entire family.
+    "J180D": BoardProfile("Mac Pro (M2 Ultra)", "Apple M2 Ultra (t6022)", "t6022-j180d", "Supported", "asahi-stable", False),
+    "J575D": BoardProfile("Mac Studio (M3 Ultra)", "Apple M3 Ultra (t6032)", "t6032-j575d", "Beta", "aurora-stable", False),
+    "J514M": BoardProfile("MacBook Pro (14-inch, M3 Max, 14 CPU cores)", "Apple M3 Max (t6034)", "t6034-j514m", "Beta", "aurora-stable", True),
+    "J516M": BoardProfile("MacBook Pro (16-inch, M3 Max, 14 CPU cores)", "Apple M3 Max (t6034)", "t6034-j516m", "Beta", "aurora-stable", True),
+    "J575C": BoardProfile("Mac Studio (M4 Max)", "Apple M4 Max (t6041)", "t6041-j575c", "Experimental", "aurora-edge", False),
+    "J714C": BoardProfile("MacBook Pro (14-inch, M5 Max)", "Apple M5 Max (t6050)", "t6050-j714c", "Experimental", "aurora-edge", True),
+    "J714S": BoardProfile("MacBook Pro (14-inch, M5 Pro)", "Apple M5 Pro (t6050)", "t6050-j714s", "Experimental", "aurora-edge", True),
+    "J716C": BoardProfile("MacBook Pro (16-inch, M5 Max)", "Apple M5 Max (t6050)", "t6050-j716c", "Experimental", "aurora-edge", True),
+    "J716S": BoardProfile("MacBook Pro (16-inch, M5 Pro)", "Apple M5 Pro (t6050)", "t6050-j716s", "Experimental", "aurora-edge", True),
+    "J775C": BoardProfile("Mac Studio (M5 Max)", "Apple M5 Max (t6050)", "t6050-j775c", "Experimental", "aurora-edge", False),
+    "J775D": BoardProfile("Mac Studio (M5 Ultra)", "Apple M5 Ultra (t6050)", "t6050-j775d", "Experimental", "aurora-edge", False),
+    "J873S": BoardProfile("Mac mini (M5 Pro)", "Apple M5 Pro (t6050)", "t6050-j873s", "Experimental", "aurora-edge", False),
+    "K114C": BoardProfile("MacBook Pro (14-inch PROLED XDR, M5 Max)", "Apple M5 Max (t6050)", "t6050-k114c", "Experimental", "aurora-edge", False),
+    "K114S": BoardProfile("MacBook Pro (14-inch PROLED XDR, M5 Pro)", "Apple M5 Pro (t6050)", "t6050-k114s", "Experimental", "aurora-edge", False),
+    "K116C": BoardProfile("MacBook Pro (16-inch PROLED XDR, M5 Max)", "Apple M5 Max (t6050)", "t6050-k116c", "Experimental", "aurora-edge", False),
+    "K116S": BoardProfile("MacBook Pro (16-inch PROLED XDR, M5 Pro)", "Apple M5 Pro (t6050)", "t6050-k116s", "Experimental", "aurora-edge", False),
+    "J704": BoardProfile("MacBook Pro (14-inch, M5)", "Apple M5 (t8142)", "t8142-j704", "Experimental", "aurora-edge", True,
+        "The built-in panel and GPU depend on matched Aura, kernel and firmware support. The panel may stay dark."),
+    "J813": BoardProfile("MacBook Air (13-inch, M5)", "Apple M5 (t8142)", "t8142-j813", "Experimental", "aurora-edge", True),
+    "J815": BoardProfile("MacBook Air (15-inch, M5)", "Apple M5 (t8142)", "t8142-j815", "Experimental", "aurora-edge", True),
+    "J804": BoardProfile("MacBook Pro (14-inch, M6)", "Apple M6 (t8152)", "t8152-j804", "Experimental", "aurora-edge", True,
+        "The internal display and Touch ID require recent T8152 support in both Aura and the kernel. Physical FinnOS testing is pending."),
+    "J833CT": BoardProfile("iMac (24-inch, M6)", "Apple M6 (t8152)", "t8152-j833ct", "Experimental", "aurora-edge", False,
+        "Experimental T8152 iMac. Do not infer display, network or USB support from a Mac mini or MacBook."),
+    "J873G": BoardProfile("Mac mini (M6)", "Apple M6 (t8152)", "t8152-j873g", "Experimental", "aurora-edge", False),
     # MacBook Neo (A18 Pro / t8140)
     "J700": BoardProfile("MacBook Neo", "Apple A18 Pro (t8140)", "t8140-j700", "Supported", "aurora-stable", False),
 }
@@ -182,23 +216,43 @@ BOARD_BY_MODEL: Dict[str, str] = {
     "Mac15,3": "J504",
     "Mac15,6": "J514S",
     "Mac15,8": "J514C",
-    "Mac15,10": "J514S",
     "Mac15,7": "J516S",
     "Mac15,9": "J516C",
-    "Mac15,11": "J516S",
     "Mac15,4": "J433",
     "Mac15,5": "J434",
     "Mac16,12": "J713",
     "Mac16,13": "J715",
     "Mac16,1": "J604",
-    "Mac16,6": "J614S",
-    "Mac16,8": "J614C",
+    "Mac16,8": "J614S",
+    "Mac16,6": "J614C",
     "Mac16,5": "J616C",
     "Mac16,7": "J616S",
     "Mac16,10": "J773G",
     "Mac16,11": "J773S",
     "Mac16,2": "J623",
     "Mac16,3": "J624",
+    "Mac17,2": "J704",
+    "Mac17,3": "J813",
+    "Mac16,4": "J815",
+    "Mac17,9": "J714S",
+    "Mac17,8": "J716S",
+    "Mac17,7": "J714C",
+    "Mac17,6": "J716C",
+    "Mac17,13": "K114S",
+    "Mac17,12": "K116S",
+    "Mac17,11": "K114C",
+    "Mac17,10": "K116C",
+    "Mac17,16": "J873S",
+    "Mac17,14": "J775C",
+    "Mac17,15": "J775D",
+    "Mac18,1": "J804",
+    "Mac18,5": "J873G",
+    "Mac17,5": "J700",
+    "Mac16,9": "J575C",
+    "Mac15,14": "J575D",
+    "Mac14,8": "J180D",
+    "Mac15,10": "J514M",
+    "Mac15,11": "J516M",
 }
 
 
@@ -211,10 +265,10 @@ def normalize_target(targettype: str) -> str:
 
 def lookup_board(model: str, targettype: str) -> BoardProfile:
     norm_t = normalize_target(targettype)
-    if norm_t in BOARD_BY_TARGET:
-        return BOARD_BY_TARGET[norm_t]
     mapped = BOARD_BY_MODEL.get(model.strip())
-    if mapped and mapped in BOARD_BY_TARGET:
+    if norm_t in BOARD_BY_TARGET and (not mapped or mapped == norm_t):
+        return BOARD_BY_TARGET[norm_t]
+    if not norm_t and mapped in BOARD_BY_TARGET:
         return BOARD_BY_TARGET[mapped]
     return BoardProfile(
         name=f"Unrecognized Apple Silicon Mac ({model or 'unknown'})",
@@ -251,6 +305,7 @@ class HostInfo:
     protected_volumes: List[Dict[str, Any]] = field(default_factory=list)
     protected_containers: List[Dict[str, Any]] = field(default_factory=list)
     mock: bool = False
+    adjacent_free_bytes: Optional[int] = None
 
 
 def parse_version_tuple(version_str: str) -> Tuple[int, ...]:
@@ -326,7 +381,7 @@ def probe_live_host() -> HostInfo:
     # Read-only diskutil plist inspection
     part_content_map: Dict[str, str] = {}
     part_disk_map: Dict[str, str] = {}
-    rc, out, _ = _run_ro(["diskutil", "list", "-plist"])
+    rc, out, _ = _run_ro(["diskutil", "list", "-plist", "internal", "physical"])
     if rc == 0 and out:
         try:
             dlist = plistlib.loads(out)
@@ -368,11 +423,6 @@ def probe_live_host() -> HostInfo:
                 primary_store = stores[0] if stores else ""
                 pcontent = part_content_map.get(primary_store, "")
                 vols = c.get("Volumes", [])
-                roles_all = set()
-                for v in vols:
-                    for r in v.get("Roles", []):
-                        roles_all.add(r)
-
                 if pcontent in PROTECTED_PARTITION_CONTENTS:
                     protected_containers.append({
                         "container_id": cref,
@@ -382,8 +432,8 @@ def probe_live_host() -> HostInfo:
                     })
                     continue
 
-                # Select the LIVE booted primary macOS APFS container (matching /'s container)
-                is_live_macos = (cref == root_container_ref) if root_container_ref else ("System" in roles_all or "Data" in roles_all)
+                # Refuse an ambiguous root, an external drive or a multi-store container.
+                is_live_macos = bool(root_container_ref and cref == root_container_ref and len(stores) == 1)
                 if (
                     container_id is None
                     and pcontent == "Apple_APFS"
@@ -483,6 +533,7 @@ def load_mock_host(path: str) -> HostInfo:
         protected_volumes=protected_volumes,
         protected_containers=protected_containers,
         mock=True,
+        adjacent_free_bytes=gib_to_bytes(float(data.get("adjacent_free_gb", 0))),
     )
 
 
@@ -514,12 +565,25 @@ class InstallPlan:
     board: Dict[str, Any]
     steps: List[Dict[str, Any]]
     recovery_1tr_instructions: List[str]
+    use_free_space: bool
+    root_bytes: int
 
 
 def compute_safe_resize_budget_gib(host: HostInfo) -> float:
     free_gib = bytes_to_gib(host.container_free_bytes)
     budget = free_gib - MIN_MACOS_FREE_AFTER_GIB
-    return max(0.0, round(budget, 2))
+    return max(0.0, math.floor(budget * 1024) / 1024)
+
+
+def stub_gib_for(host: HostInfo) -> float:
+    # The paired restore always matches the running build. Aurora's
+    # NativeFirmwareSelection reserves 5,999,951,872 bytes from macOS 26
+    # onwards for the larger Recovery payload and padded boot object.
+    return (MODERN_STUB_MIB if parse_version_tuple(host.macos_version) >= (26,) else LEGACY_STUB_MIB) / 1024
+
+
+def minimum_allocation_gib(host: HostInfo, esp_mib: int = DEFAULT_ESP_MIB) -> float:
+    return stub_gib_for(host) + max(esp_mib, MIN_ESP_MIB) / 1024 + MIN_ROOT_GIB
 
 
 def _find_uboot_in_bundle(bundle_dir: Path) -> Optional[Path]:
@@ -543,7 +607,6 @@ def _find_boot_efi_in_bundle(bundle_dir: Path) -> Optional[Path]:
         bundle_dir / "finn-bootaa64.efi",
         bundle_dir / "BOOTAA64.EFI",
         bundle_dir / "EFI" / "BOOT" / "BOOTAA64.EFI",
-        REPO_ROOT / "src" / "boot" / "finn-bootaa64.efi",
     ):
         if candidate.is_file() and candidate.stat().st_size > 0:
             return candidate
@@ -551,6 +614,311 @@ def _find_boot_efi_in_bundle(bundle_dir: Path) -> Optional[Path]:
 
 
 # ---------------------------------------------------------------------------
+# See Aurora's src/stage1_config.c and docs/macho-boot-object.md.
+EXEC_WINDOW_SOCS = {"t8132", "t6040", "t6041", "t8140", "t8142", "t6050", "t8152"}
+STAGE1_MAGIC = b"AURORA-S1-CFG01\0"
+STAGE2_PATH = "m1n1/boot-ctxr.bin"
+
+
+def stage1_offset(image: bytes, padded: bool = True) -> int:
+    """Validate the generation-specific unpersonalized Aura template."""
+    if len(image) < 32 or image[:4] != b"\xcf\xfa\xed\xfe" or image.count(STAGE1_MAGIC) != 1:
+        raise ValueError("Expected an Aura Mach-O with one Stage 1 configuration block")
+    offset = image.index(STAGE1_MAGIC)
+    if image[offset + 16:offset + 260] != struct.pack("<I", 1) + bytes(240):
+        raise ValueError("Invalid or already configured Stage 1 template")
+    commands, size = struct.unpack_from("<II", image, 16)
+    pos = 32
+    for _ in range(commands):
+        if pos + 8 > min(len(image), 32 + size):
+            break
+        cmd, length = struct.unpack_from("<II", image, pos)
+        if length < 8 or pos + length > min(len(image), 32 + size):
+            break
+        if cmd == 0x19 and length >= 72 and image[pos+8:pos+24].rstrip(b"\0") == b"__TEXT_EXEC":
+            vm_size, start, file_size = struct.unpack_from("<QQQ", image, pos + 32)
+            padded_size = (146 << 20) - 16384
+            size_ok = file_size == padded_size if padded else 0 < file_size < 16 << 20
+            if (vm_size == file_size and size_ok and start + file_size <= len(image)
+                    and start <= offset and offset + 260 <= start + min(file_size, 16 << 20)):
+                return offset
+        pos += length
+    raise ValueError("Aura Stage 1 has the wrong execute window for this board")
+
+
+def personalize_stage1(template: Path, destination: Path, partuuid: str) -> None:
+    identifier = uuid.UUID(partuuid)
+    if not identifier.int:
+        raise ValueError("Missing EFI partition UUID")
+    padded = template.name == "aura-boot.macho"
+    offset = stage1_offset(template.read_bytes(), padded)
+    stage2 = STAGE2_PATH if padded else "m1n1/boot.bin"
+    body = struct.pack("<II40s192s", 1, 0, str(identifier).encode("ascii"),
+                       b";" + stage2.encode("ascii"))
+    shutil.copyfile(template, destination)
+    with destination.open("r+b") as output:
+        output.seek(offset + len(STAGE1_MAGIC))
+        output.write(body + struct.pack("<I", zlib.crc32(body)))
+
+
+def validate_tree(tree: bytes, dtb_key: str, radio_boards=None, compatible_ids=None) -> List[bytes]:
+    """Check the root identity and read storage and radio IDs from their typed properties."""
+    if len(tree) < 40:
+        raise ValueError("Truncated device tree")
+    magic, total, pos, strings, _, version, _, _, names_len, struct_len = struct.unpack_from(">10I", tree)
+    end = pos + struct_len
+    if (magic != 0xd00dfeed or version < 17 or total > len(tree) or pos < 40
+            or end > strings or strings + names_len > total or pos + 8 > end
+            or tree[pos:pos+8] != struct.pack(">II", 1, 0)):
+        raise ValueError("Invalid flattened device tree header")
+    pos += 8
+    soc, board = dtb_key.split("-", 1)
+    expected = f"apple,{board}\0apple,{soc}\0".encode("ascii")
+    root_match = False
+    storage = []
+    depth = 1
+    while pos + 4 <= end:
+        token, = struct.unpack_from(">I", tree, pos)
+        pos += 4
+        if token == 4:  # FDT_NOP
+            continue
+        if token == 9 and depth == 0 and root_match:  # FDT_END
+            return storage
+        if not depth:
+            break
+        if token == 1:  # FDT_BEGIN_NODE
+            stop = tree.find(b"\0", pos, end)
+            if stop == -1:
+                break
+            pos = (stop + 4) & ~3
+            depth += 1
+            continue
+        if token == 2:  # FDT_END_NODE
+            depth -= 1
+            continue
+        if token != 3 or pos + 8 > end:  # FDT_PROP
+            break
+        size, offset = struct.unpack_from(">II", tree, pos)
+        pos += 8
+        if pos + size > end or offset >= names_len:
+            raise ValueError("Malformed device tree property")
+        if (radio_boards is not None and depth > 1 and
+                tree.startswith(b"brcm,board-type\0", strings + offset, strings + names_len)):
+            match = re.fullmatch(rb"apple,([A-Za-z0-9_-]+)\0", tree[pos:pos+size])
+            if match:
+                radio_boards.add(match[1].decode("ascii"))
+        if tree.startswith(b"compatible\0", strings + offset, strings + names_len):
+            value = tree[pos:pos+size]
+            if depth == 1:
+                if root_match or not value.startswith(expected):
+                    break
+                root_match = True
+            elif value.endswith(b"\0"):
+                if compatible_ids is not None:
+                    compatible_ids.update(item for item in value.split(b"\0") if item)
+                storage.extend(item for item in value.split(b"\0")
+                               if re.fullmatch(rb"apple,(?:t[0-9]+-)?nvme-ans2", item))
+        pos = (pos + size + 3) & ~3
+    raise ValueError(f"Invalid or mismatched device tree for {dtb_key}")
+
+
+def _read_uboot(path: Path) -> bytes:
+    with (gzip.open if path.suffix == ".gz" else open)(path, "rb") as stream:
+        data = stream.read((16 << 20) + 1)
+    if not 0 < len(data) <= 16 << 20:
+        raise ValueError("Invalid U-Boot binary size")
+    return data
+
+
+def check_storage(tree: bytes, dtb_key: str, uboot: Path) -> str:
+    """Rule out known internal-drive mismatches before any installation."""
+    types = validate_tree(tree, dtb_key)
+    if not types:
+        raise ValueError(f"{dtb_key} has no internal NVMe controller in its device tree")
+    binary = _read_uboot(uboot)
+    for identifier in types:
+        if identifier + b"\0" in binary:
+            return identifier.decode("ascii")
+    raise ValueError(f"U-Boot lacks the NVMe driver identifier for {dtb_key}. Rebuild with the matching platform")
+
+
+def verify_bundle_files(bundle: Path, dtb_key: str, paths: list) -> None:
+    manifest = json.loads((bundle / "manifest.json").read_text(encoding="utf-8"))
+    board = dtb_key.split("-", 1)[1]
+    if (not isinstance(manifest, dict) or manifest.get("schema") != "finnos-m1n1-bundle-v1"
+            or manifest.get("board") not in (board, "generic") or manifest.get("arch") != "aarch64"
+            or manifest.get("page_size_kb") != 16 or not isinstance(manifest.get("files"), list)):
+        raise ValueError("Incompatible boot bundle manifest")
+    records = {}
+    for entry in manifest["files"]:
+        if (not isinstance(entry, dict) or not isinstance(entry.get("name"), str)
+                or entry["name"] in records):
+            raise ValueError("Invalid or duplicate bundle record")
+        records[entry["name"]] = entry
+    for path in paths:
+        if path is None:
+            continue
+        record = records.get(path.name)
+        if (not record or path.is_symlink() or not path.is_file()
+                or path.stat().st_size != record.get("size")
+                or hashlib.sha256(path.read_bytes()).hexdigest() != record.get("sha256")):
+            raise ValueError(f"Missing file or checksum mismatch for {path.name}")
+
+
+def boot_assets(bundle: Path, dtb_key: str) -> Tuple[Path, Path, Path]:
+    """Select a complete kernel pair and check the board-specific boot inputs."""
+    dtb = _find_dtb_in_bundle(bundle, dtb_key)
+    uboot = _find_uboot_in_bundle(bundle)
+    if not dtb or not uboot or not _find_boot_efi_in_bundle(bundle):
+        raise ValueError("Missing matching device tree, U-Boot or ARM64 EFI loader")
+    soc = dtb_key.split("-", 1)[0]
+    validate_tree(dtb.read_bytes(), dtb_key)
+    padded = soc in EXEC_WINDOW_SOCS
+    if padded:
+        stage1 = bundle / "aura-boot.macho"
+        stage1_offset(stage1.read_bytes())
+        if uboot.suffix != ".gz" or b"aurora,ctxr-exec-window" not in _read_uboot(uboot):
+            raise ValueError("Missing execute-window capable compressed U-Boot")
+        stage2 = bundle / "m1n1.bin"
+        if b"##aura_ver##" not in stage2.read_bytes():
+            raise ValueError("Expected Aura stage 2")
+        if sum(p.stat().st_size for p in (stage2, dtb, uboot)) > 16 << 20:
+            raise ValueError("Stage 2 exceeds its 16 MiB slot")
+    elif (bundle / "vmlinuz-linux-aurora").is_file():
+        stage1 = bundle / "aura-standard.macho"
+        stage1_offset(stage1.read_bytes(), padded=False)
+    else:
+        stage1 = bundle / "m1n1-stage1.bin"
+        legacy = stage1.read_bytes()
+        if not legacy.endswith(b"STACKBOT") or len(legacy) > (4 << 20) - 1024 or STAGE1_MAGIC in legacy:
+            raise ValueError("Expected an unconfigured raw m1n1 image")
+    pairs = [(bundle / f"vmlinuz-linux-{track}", bundle / f"initramfs-linux-{track}.img")
+             for track in ("aurora", "asahi")]
+    pairs = [pair for pair in pairs if all(p.is_file() and p.stat().st_size for p in pair)]
+    if len(pairs) != 1:
+        raise ValueError("Expected one matching kernel and initramfs pair")
+    kernel, initrd = pairs[0]
+    # Mirror the bounded file sizes in src/boot/efi_main.c.
+    if kernel.stat().st_size > MAX_KERNEL_BYTES or initrd.stat().st_size > MAX_INITRD_BYTES:
+        raise ValueError("Kernel or initramfs exceeds the FinnOS EFI loader limit")
+    if kernel.name.endswith("-aurora") != (stage1.suffix == ".macho"):
+        raise ValueError("Kernel and Stage 1 require different boot tracks")
+    verify_bundle_files(bundle, dtb_key, [bundle / "m1n1.bin", dtb, uboot, _find_boot_efi_in_bundle(bundle),
+                                            kernel, initrd, stage1])
+    with kernel.open("rb") as source:
+        header = source.read(64)
+    if header[56:60] != b"ARM\x64" or (header[24] & 6) != 4:
+        raise ValueError("Expected an ARM64 Linux Image with 16 KiB pages")
+    return kernel, initrd, stage1
+
+
+def _stream_rootfs(image: Path, size: int, checksum: str, destination: Optional[BinaryIO] = None) -> None:
+    """Check a complete ext4 stream, optionally copying whole 4 KiB sectors.
+
+    A short pipe read is not necessarily aligned for a Mac raw device. Use
+    buffered reads, enforce the manifest's upper bound before every write
+    and check the expanded data both during preflight and staging.
+    """
+    if (size <= 0 or size % 4096 or not isinstance(checksum, str) or
+            not re.fullmatch(r"[0-9a-f]{64}", checksum)):
+        raise ValueError("Invalid raw rootfs digest or unaligned image")
+
+    def transfer(source: BinaryIO) -> None:
+        digest = hashlib.sha256()
+        remaining = size
+        while remaining:
+            count = min(4 << 20, remaining)
+            block = source.read(count)
+            if len(block) != count:
+                raise ValueError("Incomplete expanded rootfs image")
+            if remaining == size and block[1080:1082] != b"\x53\xef":
+                raise ValueError("Expected an ext4 root filesystem")
+            # Detect extra input before sending even the final block.
+            if remaining == count and source.read(1):
+                raise ValueError("Expanded rootfs is larger than its manifest")
+            digest.update(block)
+            if remaining == count and digest.hexdigest() != checksum:
+                raise ValueError("The rootfs image checksum does not match this bundle")
+            if destination is not None and destination.write(block) != count:
+                raise OSError("Short write to the root partition")
+            remaining -= count
+
+    if image.suffix != ".zst":
+        with image.open("rb") as raw:
+            transfer(raw)
+        return
+    with subprocess.Popen(["zstd", "-qdc", "--", str(image)], stdout=subprocess.PIPE) as proc:
+        with proc.stdout as expanded:
+            transfer(expanded)
+        if proc.wait():
+            raise ValueError("Could not decompress the complete rootfs image")
+
+
+def verify_rootfs(bundle: Path, image: Path, capacity: Optional[int] = None) -> int:
+    """Match a raw or compressed filesystem to the kernel before touching storage."""
+    manifest = json.loads((bundle / "manifest.json").read_text(encoding="utf-8"))
+    roots = manifest.get("rootfs") if isinstance(manifest, dict) else None
+    if not isinstance(roots, dict) or not isinstance(roots.get("raw"), dict):
+        raise ValueError("The bundle has no rootfs digest. Rebuild the filesystem and bundle together")
+    raw_size = roots["raw"].get("size")
+    if type(raw_size) is not int or raw_size <= 0 or (capacity is not None and raw_size > capacity):
+        raise ValueError("Invalid rootfs size or insufficient space for the uncompressed image")
+    record = roots.get("zstd" if image.suffix == ".zst" else "raw")
+    if (not isinstance(record, dict) or not image.is_file() or image.stat().st_size == 0
+            or image.stat().st_size != record.get("size")):
+        raise ValueError("The rootfs image size does not match this bundle")
+    if image.suffix == ".zst":
+        sha = hashlib.sha256()
+        with image.open("rb") as source:
+            for block in iter(lambda: source.read(4 << 20), b""):
+                sha.update(block)
+        if sha.hexdigest() != record.get("sha256"):
+            raise ValueError("The rootfs image checksum does not match this bundle")
+    _stream_rootfs(image, raw_size, roots["raw"].get("sha256"))
+    return raw_size
+
+
+def check_initrd_size(initrd: Path, firmware_size: int) -> None:
+    if firmware_size <= 0 or firmware_size % 4:
+        raise ValueError("Missing or unaligned newc firmware archive")
+    if initrd.stat().st_size + firmware_size > MAX_INITRD_BYTES:
+        raise ValueError("Firmware and initramfs exceed the FinnOS EFI loader limit")
+
+
+def boot_entry(kernel: Path, initrd: Path, options: str) -> str:
+    # The asahi hook consumes /vendorfw before the input drivers probe.
+    # A separate leading newc archive keeps machine data off the public image.
+    return ("title   FinnOS (Apple Silicon)\n"
+            f"linux   /{kernel.name}\n"
+            "initrd  /vendorfw/firmware.cpio\n"
+            f"initrd  /{initrd.name}\n"
+            f"options {options}\n")
+
+
+def firmware_inputs(folder: Path, dtb: Path):
+    validator = runpy.run_path(str(REPO_ROOT / "base/apple-silicon/vendorfw.py"))
+    return validator["load"](folder, dtb.read_bytes())
+
+
+def stage_boot_assets(esp: Path, assets: Tuple[Path, Path, Path], partuuid: str) -> None:
+    kernel, initrd, stage1 = assets
+    for asset in (kernel, initrd):
+        shutil.copyfile(asset, esp / asset.name)
+    if stage1.suffix == ".macho":
+        if stage1.name == "aura-boot.macho":
+            shutil.copyfile(esp / "m1n1/boot.bin", esp / STAGE2_PATH)
+        personalize_stage1(stage1, esp / "m1n1" / stage1.name, partuuid)
+    else:
+        identifier = uuid.UUID(partuuid)
+        if not identifier.int:
+            raise ValueError("Missing EFI partition UUID")
+        # Legacy Asahi m1n1 reads a text target after STACKBOT.
+        config = (f"chosen.asahi,efi-system-partition={identifier}\n"
+                  f"chainload={identifier};m1n1/boot.bin\n").encode("ascii") + bytes(4)
+        raw = stage1.read_bytes()
+        (esp / "m1n1/stage1.bin").write_bytes(raw + config)
+
+
 # Pure Python newc CPIO writer & 100% read-only Apple vendor firmware collector
 # ---------------------------------------------------------------------------
 FIRMWARE_SOURCES: Tuple[Tuple[str, Path, str], ...] = (
@@ -1503,6 +1871,46 @@ def print_fetch_release_human(payload: Dict[str, Any]) -> None:
             print(f"  {step}")
 
 
+def minimum_os_for_tree(dtb_key: str) -> Tuple[int, int]:
+    # Both the host and the restore image must be new enough. On T8142
+    # and T8152 the supported Aurora stub baseline is later than some Macs'
+    # original shipping OS. K114/K116 first shipped with the 27.2 build.
+    if dtb_key.startswith(("t8142-", "t8152-", "t6050-k")):
+        return (27, 2)
+    if dtb_key.startswith(("t6050-j775", "t6050-j873")):
+        return (27, 0)
+    if dtb_key.startswith("t6050-"):
+        return (26, 3)
+    return MIN_MACOS_VERSION
+
+
+def check_stub(directory: Path, dtb_key: str, expected_build: Optional[str] = None) -> str:
+    """Check the restore metadata for the selected hardware without invoking diskutil."""
+    source = directory / "BuildManifest.plist"
+    if source.is_symlink() or not source.is_file() or not 0 < source.stat().st_size <= 64 << 20:
+        raise ValueError("Missing or invalid IPSW BuildManifest.plist")
+    try:
+        data = plistlib.loads(source.read_bytes())
+    except Exception as exc:
+        raise ValueError("Invalid IPSW BuildManifest.plist") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("BuildIdentities"), list):
+        raise ValueError("Missing IPSW build identities")
+    if expected_build is not None and (not expected_build or data.get("ProductBuildVersion") != expected_build):
+        raise ValueError("Restore build differs from the running macOS system")
+    board = dtb_key.split("-", 1)[1].upper()
+    for identity in data["BuildIdentities"]:
+        info = identity.get("Info") if isinstance(identity, dict) else None
+        name = info.get("DeviceClass") if isinstance(info, dict) else None
+        if isinstance(name, str) and normalize_target(name) == board:
+            break
+    else:
+        raise ValueError(f"IPSW has no build identity for {board}")
+    version = data.get("ProductVersion")
+    if not isinstance(version, str) or parse_version_tuple(version)[:2] < minimum_os_for_tree(dtb_key):
+        raise ValueError(f"IPSW version is missing or too old for {board}")
+    return version
+
+
 def validate_preflight(
     host: HostInfo,
     size_gib: Optional[float],
@@ -1514,6 +1922,7 @@ def validate_preflight(
     auto_stub: bool = False,
     local_ipsw: Optional[str] = None,
     require_root: bool = False,
+    use_free_space: bool = False,
 ) -> PreflightResult:
     errors: List[str] = []
     warnings: List[str] = []
@@ -1566,8 +1975,15 @@ def validate_preflight(
             f"Could not conclusively determine FileVault status ({host.filevault_raw})."
         )
 
-    # 5. Board support tier honesty warning
+    # 5. The installer must have an exact target before it chooses a boot payload.
     board = lookup_board(host.model, host.targettype)
+    if not board.device_tree:
+        errors.append("Missing, unrecognized or conflicting Mac model and board ID. Cannot select a device tree.")
+    elif board.device_tree == "t8152-j833ct":
+        errors.append("M6 iMac J833ct is a development target. Its device tree lacks internal NVMe support.")
+    elif ver[:2] >= MIN_MACOS_VERSION and ver[:2] < minimum_os_for_tree(board.device_tree):
+        major, minor = minimum_os_for_tree(board.device_tree)
+        errors.append(f"This board requires macOS {major}.{minor} or later and a compatible restore build.")
     if board.support_tier == "Experimental":
         warnings.append(
             f"{board.name} is currently '{board.support_tier}' on kernel track '{board.kernel_track}'. "
@@ -1583,22 +1999,22 @@ def validate_preflight(
         errors.append(f"ESP size {esp_mib} MiB is below the minimum {MIN_ESP_MIB} MiB.")
 
     if size_gib is not None:
-        if size_gib < MIN_FINNOS_TOTAL_GIB:
+        minimum = minimum_allocation_gib(host, esp_mib)
+        if size_gib < minimum:
             errors.append(
-                f"Requested FinnOS allocation ({size_gib:.1f} GiB) is below the minimum {MIN_FINNOS_TOTAL_GIB:.0f} GiB "
-                f"({STUB_VOLUME_GIB:.1f} GiB Stub + {esp_mib} MiB ESP + >= {MIN_ROOT_GIB:.0f} GiB Root)."
-            )
-        esp_gib = esp_mib / 1024.0
-        root_gib = size_gib - STUB_VOLUME_GIB - esp_gib
-        if root_gib < MIN_ROOT_GIB:
-            errors.append(
-                f"Resulting FinnOS root partition ({root_gib:.2f} GiB) is below the minimum {MIN_ROOT_GIB:.0f} GiB. "
-                f"Increase --size-gb to at least {STUB_VOLUME_GIB + esp_gib + MIN_ROOT_GIB:.1f} GiB."
+                f"Requested FinnOS allocation ({size_gib:.2f} GiB) is below the minimum "
+                f"{math.ceil(minimum * 100) / 100:.2f} GiB "
+                f"({stub_gib_for(host) * 1024:.0f} MiB Stub + {esp_mib} MiB ESP + >= {MIN_ROOT_GIB:.0f} GiB Root)."
             )
 
         free_gib = bytes_to_gib(host.container_free_bytes)
         remaining_free_gib = free_gib - size_gib
-        if remaining_free_gib < MIN_MACOS_FREE_AFTER_GIB:
+        if use_free_space:
+            if host.adjacent_free_bytes is None or host.adjacent_free_bytes < gib_to_bytes(size_gib):
+                errors.append("Insufficient verified contiguous space immediately after the macOS physical store.")
+            if free_gib < MIN_MACOS_FREE_AFTER_GIB:
+                errors.append(f"macOS requires at least {MIN_MACOS_FREE_AFTER_GIB:.0f} GiB free inside APFS.")
+        elif remaining_free_gib < MIN_MACOS_FREE_AFTER_GIB:
             max_safe = compute_safe_resize_budget_gib(host)
             errors.append(
                 f"Insufficient macOS headroom after resize: resizing by {size_gib:.1f} GiB would leave "
@@ -1665,16 +2081,24 @@ def build_install_plan(
     local_ipsw: Optional[str] = None,
     require_install_artifacts: bool = False,
     require_root: bool = False,
+    use_free_space: bool = False,
 ) -> InstallPlan:
     total_gib = bytes_to_gib(host.container_total_bytes)
     free_gib = bytes_to_gib(host.container_free_bytes)
     safe_budget = compute_safe_resize_budget_gib(host)
+    if use_free_space:
+        if not host.mock and host.physical_store and host.disk_id:
+            host.adjacent_free_bytes = _adjacent_free_bytes(host.disk_id, host.physical_store)
+        safe_budget = bytes_to_gib(host.adjacent_free_bytes or 0)
 
     if size_gib is None:
-        if safe_budget >= MIN_FINNOS_TOTAL_GIB:
-            size_gib = float(min(DEFAULT_RECOMMENDED_FINNOS_GIB, float(int(safe_budget))))
-        else:
-            size_gib = MIN_FINNOS_TOTAL_GIB
+        size_gib = max(minimum_allocation_gib(host, esp_mib), min(DEFAULT_RECOMMENDED_FINNOS_GIB, safe_budget))
+    # Calculate the layout once in whole MiB. Rounding the displayed GiB
+    # before execution would change the requested size on fractional inputs.
+    if not math.isfinite(size_gib) or size_gib > (1 << 32):
+        size_gib = 0
+    size_gib = math.floor(max(0, size_gib) * 1024) / 1024
+    shrink = 0 if use_free_space else size_gib
 
     pf = validate_preflight(
         host=host,
@@ -1687,18 +2111,20 @@ def build_install_plan(
         auto_stub=auto_stub,
         local_ipsw=local_ipsw,
         require_root=require_root,
+        use_free_space=use_free_space,
     )
 
-    esp_gib = esp_mib / 1024.0
-    root_gib = max(0.0, round(size_gib - STUB_VOLUME_GIB - esp_gib, 2))
-    new_macos_container_gib = max(0.0, round(total_gib - size_gib, 2))
-    remaining_macos_free_gib = round(free_gib - size_gib, 2)
+    new_macos_container_gib = max(0.0, round(total_gib - shrink, 2))
+    remaining_macos_free_gib = round(free_gib - shrink, 2)
 
     container = host.container_id or "<macos-apfs-container>"
-    disk = host.disk_id or "disk0"
-    new_container_bytes = max(0, host.container_total_bytes - gib_to_bytes(size_gib))
-    stub_bytes = gib_to_bytes(STUB_VOLUME_GIB)
+    store = host.physical_store or "<macos-physical-store>"
+    new_container_bytes = max(0, host.container_total_bytes - gib_to_bytes(shrink))
+    stub_gib = stub_gib_for(host)
+    stub_bytes = gib_to_bytes(stub_gib)
     esp_bytes = esp_mib * 1024 * 1024
+    root_bytes = max(0, gib_to_bytes(size_gib) - stub_bytes - esp_bytes)
+    root_gib = bytes_to_gib(root_bytes)
     rootfs_arg = rootfs_image or "<path/to/finnos-arm64-rootfs.img>"
     m1n1_arg = m1n1_bundle or "<path/to/m1n1-bundle>"
     board = lookup_board(host.model, host.targettype)
@@ -1707,7 +2133,7 @@ def build_install_plan(
     steps = [
         {
             "step": 1,
-            "title": "Shrink primary macOS APFS container (non-destructive)",
+            "title": "Resize the running macOS APFS container",
             "commands": [
                 f"diskutil apfs resizeContainer {container} {new_container_bytes}B",
             ],
@@ -1721,11 +2147,11 @@ def build_install_plan(
             "step": 2,
             "title": "Create FinnOS Stub APFS container & minimal macOS stub pairing",
             "commands": [
-                f"diskutil addPartition {container} APFS \"FinnOS Stub\" {stub_bytes}B",
+                f"diskutil addPartition {store} APFS \"FinnOS Stub\" {stub_bytes}B",
                 "# Stage minimal macOS boot stub (SystemVersion.plist + iBoot pairing) inside 'FinnOS Stub'",
             ],
             "notes": (
-                f"Allocates {STUB_VOLUME_GIB:.1f} GiB for the Apple Silicon boot-policy stub volume "
+                f"Allocates {stub_gib * 1024:.0f} MiB for the Apple Silicon boot-policy stub volume "
                 "required by 1TR (One True Recovery) to authorize custom Mach-O boot objects."
             ),
         },
@@ -1733,14 +2159,14 @@ def build_install_plan(
             "step": 3,
             "title": f"Create {esp_mib} MiB FAT32 EFI System Partition & stage m1n1 + u-boot + finn-bootaa64.efi",
             "commands": [
-                f"diskutil addPartition {disk} EFI \"FINNOS_ESP\" {esp_bytes}B",
-                "newfs_msdos -F 32 -v FINNOS_ESP /dev/<esp-slice>",
-                f"# Copy {m1n1_arg}/m1n1.bin, u-boot.bin, {dtb_name} -> ESP:/m1n1/boot.bin",
+                f"diskutil addPartition <stub-slice> %C12A7328-F81F-11D2-BA4B-00A0C93EC93B% %noformat% {esp_bytes}B",
+                "newfs_msdos -F 32 -v FINNOS_ESP /dev/r<esp-slice>",
+                f"# Combine {m1n1_arg}/m1n1.bin + {dtb_name} + U-Boot for Stage 2",
                 "# Copy finn-bootaa64.efi -> ESP:/EFI/BOOT/BOOTAA64.EFI",
-                "# Extract Apple Wi-Fi/BT/NVMe firmware from macOS -> ESP:/vendorfw/firmware.cpio",
+                "# Stage verified converted firmware, kernel, initramfs and ESP-specific Stage 1",
             ],
             "notes": (
-                "Stages the Apple Silicon boot chain (m1n1 -> U-Boot -> finn-bootaa64.efi) "
+                "Stages the Apple Silicon boot chain (Aura or m1n1, U-Boot and finn-bootaa64.efi) "
                 "and vendor firmware archive on the dedicated FinnOS ESP."
             ),
         },
@@ -1748,12 +2174,12 @@ def build_install_plan(
             "step": 4,
             "title": f"Create & populate FinnOS root partition ({root_gib:.2f} GiB)",
             "commands": [
-                f"diskutil addPartition {disk} \"%Linux%\" \"FinnOS\" 0",
+                f"diskutil addPartition <esp-slice> %0FC63DAF-8483-4772-8E79-3D69D8477DE4% %noformat% {root_bytes}B",
                 f"# Write verified FinnOS ARM64 rootfs image ({rootfs_arg}) to the new FinnOS root slice",
                 "# Write /boot/loader/entries/finnos.conf with root=PARTUUID=<finnos-root-partuuid>",
             ],
             "notes": (
-                "Uses the remaining freed space for the FinnOS Linux root filesystem. "
+                "Uses the requested capacity for the FinnOS Linux root filesystem. "
                 "macOS APFS volumes are never mounted read-write."
             ),
         },
@@ -1761,22 +2187,28 @@ def build_install_plan(
             "step": 5,
             "title": "Activate FinnOS Stub in macOS Recovery OS (1TR)",
             "commands": [
-                "bless --mount \"/Volumes/FinnOS Stub\" --setBoot --nextonly",
-                "# Reboot into 1TR (hold Power button -> Options -> Utilities -> Terminal) and run kmutil",
+                "# Select the verified FinnOS stub system volume as the startup target",
+                "# In paired Recovery, review the stub's step2.sh before authorizing the boot object",
             ],
             "notes": "See Recovery OS (1TR) activation instructions below.",
         },
     ]
+
+    if use_free_space:
+        steps[0] = {
+            "step": 1,
+            "title": "Keep the macOS APFS container unchanged",
+            "commands": [],
+            "notes": f"Use {size_gib:.2f} GiB of verified unallocated space immediately after {store}.",
+        }
 
     recovery_1tr = [
         "1. Shut down your Mac completely (Apple menu -> Shut Down).",
         "2. Press and HOLD the Power / Touch ID button until 'Loading startup options' appears.",
         "3. Select 'Options' (macOS Recovery / 1TR) and authenticate with your macOS administrator password.",
         "4. Open Utilities -> Terminal from the menu bar.",
-        "5. Run the following command to authorize m1n1 for ONLY the 'FinnOS Stub' volume "
-        "(macOS Full Security remains untouched):",
-        "   kmutil configure-boot -c /Volumes/FINNOS_ESP/m1n1/boot.bin --raw --entry-point 2048 "
-        "--lowest-virtual-address 0 -v \"/Volumes/FinnOS Stub\"",
+        "5. Review the staged helper and authorize only the FinnOS Stub volume with its matching Stage 1:",
+        "   sh \"/Volumes/FinnOS Stub/step2.sh\"",
         "6. Reboot. Hold the Power button at startup anytime to switch between 'Macintosh HD' and 'FinnOS Stub'.",
     ]
 
@@ -1788,10 +2220,12 @@ def build_install_plan(
         disk_id=host.disk_id,
         current_container_gib=round(total_gib, 2),
         current_free_gib=round(free_gib, 2),
-        requested_finnos_gib=round(size_gib, 2),
+        requested_finnos_gib=size_gib,
+        use_free_space=use_free_space,
+        root_bytes=root_bytes,
         new_macos_container_gib=new_macos_container_gib,
         remaining_macos_free_gib=remaining_macos_free_gib,
-        stub_gib=STUB_VOLUME_GIB,
+        stub_gib=stub_gib,
         esp_mib=esp_mib,
         root_gib=root_gib,
         board=asdict(board),
@@ -1823,7 +2257,7 @@ def build_uninstall_plan(host: HostInfo) -> Dict[str, Any]:
                 "sudo diskutil apfs deleteVolume \"FinnOS Stub\"",
                 "sudo diskutil apfs deleteContainer <finnos-stub-container>",
             ],
-            "notes": "Removes the 2.5 GiB macOS boot stub paired with FinnOS.",
+            "notes": "Removes the macOS boot stub paired with FinnOS.",
         },
         {
             "step": 3,
@@ -1871,7 +2305,8 @@ def build_inspect_payload(host: HostInfo) -> Dict[str, Any]:
     free_gib = round(bytes_to_gib(host.container_free_bytes), 2)
     safe_budget_gib = compute_safe_resize_budget_gib(host)
     pf = validate_preflight(host, size_gib=None)
-    can_fit_min = safe_budget_gib >= MIN_FINNOS_TOTAL_GIB
+    minimum = minimum_allocation_gib(host)
+    can_fit_min = safe_budget_gib >= minimum
 
     return {
         "mode": "inspect",
@@ -1899,7 +2334,8 @@ def build_inspect_payload(host: HostInfo) -> Dict[str, Any]:
             "container_total_gib": total_gib,
             "container_free_gib": free_gib,
             "min_macos_free_after_gib": MIN_MACOS_FREE_AFTER_GIB,
-            "min_finnos_total_gib": MIN_FINNOS_TOTAL_GIB,
+            "min_finnos_total_gib": minimum,
+            "stub_gib": stub_gib_for(host),
             "safe_resize_budget_gib": safe_budget_gib,
             "can_fit_minimum_install": can_fit_min,
             "protected_containers": host.protected_containers,
@@ -1909,7 +2345,7 @@ def build_inspect_payload(host: HostInfo) -> Dict[str, Any]:
             "ok": pf.ok and can_fit_min,
             "errors": pf.errors + (
                 [] if can_fit_min else [
-                    f"Safe resize budget ({safe_budget_gib:.2f} GiB) is below minimum FinnOS allocation ({MIN_FINNOS_TOTAL_GIB:.0f} GiB)."
+                    f"Safe resize budget ({safe_budget_gib:.2f} GiB) is below minimum FinnOS allocation ({math.ceil(minimum * 100) / 100:.2f} GiB)."
                 ]
             ),
             "warnings": pf.warnings,
@@ -1945,7 +2381,7 @@ def print_inspect_human(payload: Dict[str, Any]) -> None:
     print(f"APFS Container: {s['container_id'] or 'not found'} (store: {s['physical_store'] or 'n/a'}, disk: {s['disk_id'] or 'n/a'})")
     print(f"Total / Free  : {s['container_total_gib']:.2f} GiB total / {s['container_free_gib']:.2f} GiB free")
     print(f"macOS Floor   : {s['min_macos_free_after_gib']:.0f} GiB free space preserved after resize")
-    print(f"Safe Budget   : {s['safe_resize_budget_gib']:.2f} GiB available for FinnOS (min required: {s['min_finnos_total_gib']:.0f} GiB)")
+    print(f"Safe Budget   : {s['safe_resize_budget_gib']:.2f} GiB available for FinnOS (min required: {math.ceil(s['min_finnos_total_gib'] * 100) / 100:.2f} GiB)")
     print(f"Protected     : {len(s['protected_containers'])} system container(s), {len(s['protected_volumes'])} protected volume(s) — untouched")
 
     if pf["warnings"]:
@@ -1972,7 +2408,7 @@ def print_plan_human(plan: InstallPlan, heading: str) -> None:
     print(f"Device Tree   : {plan.board['device_tree'] or 'NONE (unverified)'}")
     print(f"Container     : {plan.container_id or 'not found'} (disk: {plan.disk_id or 'n/a'})")
     print(f"Current APFS  : {plan.current_container_gib:.2f} GiB total, {plan.current_free_gib:.2f} GiB free")
-    print(f"Target Resize : {plan.new_macos_container_gib:.2f} GiB macOS ({plan.remaining_macos_free_gib:.2f} GiB free remaining)")
+    print(f"Planned APFS  : {plan.new_macos_container_gib:.2f} GiB macOS ({plan.remaining_macos_free_gib:.2f} GiB free remaining)")
     print(
         f"FinnOS Layout : {plan.requested_finnos_gib:.2f} GiB total = "
         f"{plan.stub_gib:.1f} GiB Stub + {plan.esp_mib} MiB ESP + {plan.root_gib:.2f} GiB Root"
@@ -2040,8 +2476,37 @@ def _diskutil_info_plist(dev: str) -> Dict[str, Any]:
     return plistlib.loads(out)
 
 
+def _adjacent_free_bytes(disk: str, store: str) -> Optional[int]:
+    """Measure only the hole between the live store and the following GPT partition."""
+    try:
+        intervals = []
+        for part in _list_disk_partitions(disk):
+            if not re.fullmatch(re.escape(disk) + r"s[0-9]+", part):
+                return None
+            info = _diskutil_info_plist(part)
+            start = info.get("PartitionMapPartitionOffset")
+            size = info.get("TotalSize")
+            if (info.get("ParentWholeDisk") != disk or info.get("DeviceIdentifier") != part
+                    or info.get("Internal") is not True or info.get("PartitionMapPartition") is not True
+                    or type(start) is not int or start < 0 or type(size) is not int or size <= 0):
+                return None
+            intervals.append((start, start + size, part))
+        intervals.sort()
+        gap = None
+        for (_, end, name), (start, _, _) in zip(intervals, intervals[1:]):
+            if start < end:
+                return None
+            if name == store:
+                gap = start - end
+        return gap
+    except (OSError, ValueError, RuntimeError, plistlib.InvalidFileException):
+        return None
+
+
 def _find_new_partition(before: List[str], after: List[str], label: str) -> str:
     before_set = set(before)
+    if not before_set or not before_set.issubset(after):
+        raise RuntimeError("Disk layout changed while adding a partition")
     added = [p for p in after if p not in before_set]
     if len(added) > 1:
         # macOS diskutil addPartition may create an automatic 134 MB Apple_Boot
@@ -2061,6 +2526,52 @@ def _find_new_partition(before: List[str], after: List[str], label: str) -> str:
             f"Expected exactly 1 new partition for {label}, found {added} (before={before}, after={after})."
         )
     return added[0]
+
+
+_SLICE_TYPES = {
+    "apfs": {"apple_apfs", "7c3457ef-0000-11aa-aa11-00306543ecac"},
+    "esp": {"efi", "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"},
+    "linux": {"linux filesystem", "linux", "0fc63daf-8483-4772-8e79-3d69d8477de4"},
+}
+
+
+def _checked_slice(disk: str, part: str, kind: str, minimum: int,
+                   expected_uuid: Optional[str] = None) -> str:
+    """An added device name alone cannot identify a safe write target."""
+    if (not re.fullmatch(r"disk[0-9]+", disk) or not re.fullmatch(re.escape(disk) + r"s[0-9]+", part)
+            or kind not in _SLICE_TYPES or minimum <= 0):
+        raise RuntimeError("Invalid internal partition request")
+    info = _diskutil_info_plist("/dev/" + part)
+    content = str(info.get("Content", "")).lower()
+    size = info.get("TotalSize") or info.get("Size")
+    if (info.get("Internal") is not True or info.get("WholeDisk") is not False
+            or info.get("WritableMedia") is not True or info.get("ParentWholeDisk") != disk
+            or info.get("DeviceIdentifier") != part or content not in _SLICE_TYPES[kind]
+            or type(size) is not int or size < minimum):
+        raise RuntimeError(f"Unexpected parent disk, type or capacity for {part}. Refusing to write")
+    try:
+        ident = uuid.UUID(str(info.get("DiskUUID") or info.get("PartitionUUID") or ""))
+    except ValueError as exc:
+        raise RuntimeError(f"Missing GPT identifier for {part}") from exc
+    if not ident.int or (expected_uuid and str(ident) != expected_uuid):
+        raise RuntimeError(f"Partition identity changed for {part}")
+    return str(ident)
+
+
+def _verify_written_root(source: Path, size: int, expected: str) -> None:
+    """Read back exactly the image extent, before selecting the new startup target."""
+    if size <= 0 or not re.fullmatch(r"[0-9a-f]{64}", expected):
+        raise ValueError("Invalid raw filesystem digest")
+    sha = hashlib.sha256()
+    with source.open("rb", buffering=0) as disk:
+        while size:
+            data = disk.read(min(size, 4 << 20))
+            if not data:
+                raise RuntimeError("Incomplete root filesystem. Startup disk remains unchanged")
+            size -= len(data)
+            sha.update(data)
+    if sha.hexdigest() != expected:
+        raise RuntimeError("Root filesystem readback failed. Startup disk remains unchanged")
 
 
 def _fsctl_set_bootable(mount_point: Path) -> None:
@@ -2099,6 +2610,8 @@ def _get_apfs_container(container_id: str) -> Dict[str, Any]:
     containers = apfs.get("Containers", [])
     if not containers:
         raise RuntimeError(f"APFS container {container_id} not found.")
+    if len(containers) != 1 or containers[0].get("ContainerReference") != container_id:
+        raise RuntimeError(f"Ambiguous or mismatched APFS container for {container_id}")
     return containers[0]
 
 
@@ -2115,14 +2628,34 @@ def _ensure_mounted(dev_id: str) -> Path:
     return Path(mp)
 
 
-def _find_host_preboot_vgid_dir() -> Optional[Path]:
-    preboot_root = Path("/System/Volumes/Preboot")
-    if not preboot_root.is_dir():
-        return None
-    for child in sorted(preboot_root.iterdir()):
-        if child.is_dir() and (child / "var" / "db" / "AdminUserRecoveryInfo.plist").is_file():
-            return child
-    return None
+def _preboot_group(volume: Dict[str, Any], root: Path = Path("/System/Volumes/Preboot")) -> Path:
+    """Use only the running volume group, even with multiple systems on this Mac."""
+    try:
+        identifier = uuid.UUID(str(volume.get("APFSVolumeGroupID", "")))
+    except ValueError as exc:
+        raise ValueError("Missing or invalid APFS volume group UUID") from exc
+    directory = root / str(identifier).upper()
+    restore = directory / "restore"
+    if (not identifier.int or not restore.is_dir() or restore.resolve() != restore
+            or not (restore / "BuildManifest.plist").is_file()):
+        raise ValueError("No local restore bundle for the running volume group")
+    return directory
+
+
+def current_preboot() -> Path:
+    return _preboot_group(_diskutil_info_plist("/"))
+
+
+def _pairing_source(host: HostInfo) -> Path:
+    key = lookup_board(host.model, host.targettype).device_tree
+    if host.mock or not key:
+        raise ValueError("No verified live Mac for recovery pairing")
+    source = current_preboot()
+    admin = source / "var/db/AdminUserRecoveryInfo.plist"
+    if not admin.is_file() or admin.resolve() != admin:
+        raise ValueError("Missing recovery pairing information for the running volume group")
+    check_stub(source / "restore", key, host.build_version)
+    return source
 
 
 def configure_apple_silicon_stub_container(
@@ -2130,6 +2663,7 @@ def configure_apple_silicon_stub_container(
     ipsw_stub_dir: Optional[Path],
     host: HostInfo,
     label: str = "FinnOS Stub",
+    *, repair: bool = False,
 ) -> Path:
     """Configure an APFS container as a proper 4-role Apple Silicon stub Volume Group.
 
@@ -2137,6 +2671,7 @@ def configure_apple_silicon_stub_container(
     and Recovery (-role R) volumes so kmutil configure-boot and iBoot accept it.
     Refuses to touch the live macOS container or protected system containers.
     """
+    host_pb = _pairing_source(host)
     if host.container_id and stub_container == host.container_id:
         raise RuntimeError(f"REFUSED: {stub_container} is your primary macOS container!")
     for pc in host.protected_containers:
@@ -2144,11 +2679,10 @@ def configure_apple_silicon_stub_container(
             raise RuntimeError(f"REFUSED: {stub_container} is a protected system container ({pc.get('content')})!")
 
     c = _get_apfs_container(stub_container)
-    if c.get("CapacityCeiling", 0) > 10 * 1024 * 1024 * 1024:
-        raise RuntimeError(
-            f"REFUSED: {stub_container} is larger than 10 GiB ({bytes_to_gib(c.get('CapacityCeiling', 0)):.1f} GiB) — "
-            "refusing to modify a non-stub APFS container."
-        )
+    if not any(v.get("Name") in (label, label + " - Data") for v in c.get("Volumes", [])):
+        raise RuntimeError(f"Missing FinnOS stub volume on {stub_container}")
+    if not 0 < c.get("CapacityCeiling", 0) <= 10 * 1024 * 1024 * 1024:
+        raise RuntimeError(f"Refusing to modify {stub_container} with unknown or excessive capacity")
 
     def by_role(container_obj: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
         out_map: Dict[str, Dict[str, Any]] = {}
@@ -2194,11 +2728,13 @@ def configure_apple_silicon_stub_container(
     sys_dev = roles["System"]["DeviceIdentifier"]
     preboot_dev = roles["Preboot"]["DeviceIdentifier"]
     recovery_dev = roles["Recovery"]["DeviceIdentifier"]
-    vgid = roles["Data"].get("APFSVolumeUUID") or roles["System"].get("APFSVolumeUUID") or ""
-    if not vgid:
-        vgid = _diskutil_info_plist(f"/dev/{data_dev}").get("VolumeUUID", "")
-    if not vgid:
-        raise RuntimeError(f"Could not determine APFS Volume Group UUID (VGID) for {stub_container}.")
+    data_group = _diskutil_info_plist(f"/dev/{data_dev}").get("APFSVolumeGroupID")
+    sys_group = _diskutil_info_plist(f"/dev/{sys_dev}").get("APFSVolumeGroupID")
+    if not data_group or data_group != sys_group:
+        raise RuntimeError(f"Missing or inconsistent volume group on {stub_container}")
+    vgid = str(uuid.UUID(data_group)).upper()
+    if vgid == host_pb.name or not uuid.UUID(vgid).int:
+        raise RuntimeError("The stub requires a distinct volume group")
 
     sys_mnt = _ensure_mounted(sys_dev)
     # macOS auto-mounts System-role APFS volumes read-only at boot; remount read-write for staging.
@@ -2255,21 +2791,16 @@ def configure_apple_silicon_stub_container(
     restore_dir = pb_vgid / "restore"
     restore_dir.mkdir(parents=True, exist_ok=True)
 
-    host_pb = _find_host_preboot_vgid_dir()
-    if host_pb is not None:
-        admin_src = host_pb / "var" / "db" / "AdminUserRecoveryInfo.plist"
-        admin_dst = pb_vgid / "var" / "db" / "AdminUserRecoveryInfo.plist"
-        if admin_src.is_file():
-            if admin_dst.exists():
-                subprocess.run(["chflags", "noschg", str(admin_dst)], check=False)
-            shutil.copy2(admin_src, admin_dst)
-            print(f"  Copied AdminUserRecoveryInfo.plist -> {admin_dst}")
-        host_restore = host_pb / "restore"
-        if host_restore.is_dir():
-            if restore_dir.exists():
-                shutil.rmtree(restore_dir)
-            shutil.copytree(host_restore, restore_dir, symlinks=True)
-            print(f"  Copied signed macOS restore bundle -> {restore_dir}")
+    admin_src = host_pb / "var" / "db" / "AdminUserRecoveryInfo.plist"
+    admin_dst = pb_vgid / "var" / "db" / "AdminUserRecoveryInfo.plist"
+    if admin_dst.is_file():
+        subprocess.run(["chflags", "noschg", str(admin_dst)], check=False)
+    shutil.copy2(admin_src, admin_dst)
+    host_restore = host_pb / "restore"
+    if restore_dir.exists():
+        shutil.rmtree(restore_dir)
+    shutil.copytree(host_restore, restore_dir, symlinks=True)
+    print(f"  Copied signed macOS restore bundle -> {restore_dir}")
 
     if ipsw_stub_dir is not None and ipsw_stub_dir.is_dir():
         for name in ("BuildManifest.plist", "Restore.plist", "SystemVersion.plist"):
@@ -2290,7 +2821,7 @@ def configure_apple_silicon_stub_container(
     rec_fw_dir.mkdir(parents=True, exist_ok=True)
     dst_basesys = rec_fw_dir / "arm64eBaseSystem.dmg"
     if not dst_basesys.is_file() or dst_basesys.stat().st_size < 100 * 1024 * 1024:
-        if host.container_id and host_pb is not None:
+        if host.container_id:
             host_c = _get_apfs_container(host.container_id)
             host_rec_dev = ""
             for v in host_c.get("Volumes", []):
@@ -2313,12 +2844,29 @@ def configure_apple_silicon_stub_container(
                     if not was_mounted:
                         subprocess.run(["diskutil", "unmount", f"/dev/{host_rec_dev}"], check=False)
 
+    if not dst_basesys.is_file() or dst_basesys.stat().st_size < 100 * 1024 * 1024:
+        raise RuntimeError("Paired recovery image unavailable. Startup disk remains unchanged.")
+
+    _write_recovery_helper(sys_mnt, vgid, repair=repair)
+
+    # Unmount Preboot & Recovery cleanly before blessing
+    subprocess.run(["diskutil", "unmount", f"/dev/{preboot_dev}"], check=False)
+    subprocess.run(["diskutil", "unmount", f"/dev/{recovery_dev}"], check=False)
+
+    return sys_mnt
+
+
+def _write_recovery_helper(sys_mnt: Path, vgid: str, *, repair: bool = False) -> None:
+    vgid = str(uuid.UUID(vgid)).upper()
+    # New installs stay inactive until the exact ESP and root image have
+    # both been verified. Older stubs may predate the stored ESP binding.
+    binding_required = not repair or (sys_mnt / "finn-esp.uuid").exists()
     # Write a self-contained Recovery OS (1TR) step2.sh helper on FinnOS Stub
-    # matching asahi-installer / aura's exact sequence:
-    # - M4 / A18 Pro execute-window chips (t8132, t604x, t8140) authorize aura's
-    #   Mach-O Stage 1 (`aura-boot.macho`, no --raw) which loads m1n1/boot-ctxr.bin.
-    # - M1-M3 chips authorize raw m1n1/boot.bin (--raw --entry-point 2048).
+    # Aurora uses a padded Mach-O on execute-window chips and a standard
+    # Mach-O on older chips. Legacy Asahi enrolls its own first-stage binary.
     step2_script = sys_mnt / "step2.sh"
+    if step2_script.is_symlink() or (sys_mnt / "finn-esp.uuid").is_symlink():
+        raise RuntimeError("Unexpected symlink in the FinnOS stub")
     step2_script.write_text(
         "#!/bin/sh\n"
         "set -e\n"
@@ -2328,38 +2876,61 @@ def configure_apple_silicon_stub_container(
         'echo "VGID: $VGID"\n'
         'echo "System volume: $SYS_VOL"\n'
         'echo ""\n'
-        'bputil -d -v "$VGID" >/tmp/finn_bp.txt 2>&1 || true\n'
-        'if ! grep -q ": Paired" /tmp/finn_bp.txt; then\n'
+        'read_id() {\n'
+        '    diskutil info -plist "$1" | plutil -extract "$2" raw -o - - | tr "a-f" "A-F"\n'
+        '}\n'
+        'if [ "$(read_id "$SYS_VOL" APFSVolumeGroupID)" != "$VGID" ]; then\n'
+        '    echo "The mounted system is not the paired FinnOS stub." >&2\n'
+        '    exit 1\n'
+        'fi\n'
+        'ESP=/Volumes/FINNOS_ESP\n'
+        'if [ ! -d "$ESP/m1n1" ]; then diskutil mount readOnly FINNOS_ESP; fi\n'
+        f'if [ "{int(binding_required)}" = 1 ]; then\n'
+        '    expected="$(cat "$SYS_VOL/finn-esp.uuid")"\n'
+        '    if [ -z "$expected" ] || [ "$(read_id "$ESP" DiskUUID)" != "$expected" ]; then\n'
+        '        echo "The EFI partition does not match this FinnOS installation." >&2\n'
+        '        exit 1\n'
+        '    fi\n'
+        'fi\n'
+        'if [ ! -s "$ESP/loader/entries/finnos.conf" ] || [ ! -s "$ESP/EFI/BOOT/BOOTAA64.EFI" ]; then\n'
+        '    echo "The FinnOS EFI partition is incomplete." >&2\n'
+        '    exit 1\n'
+        'fi\n'
+        'if [ ! -s "$ESP/m1n1/aura-boot.macho" ] && [ ! -s "$ESP/m1n1/aura-standard.macho" ] && [ ! -s "$ESP/m1n1/stage1.bin" ]; then\n'
+        '    echo "The first-stage boot file is missing." >&2\n'
+        '    exit 1\n'
+        'fi\n'
+        'policy="$(bputil -d -v "$VGID" 2>&1)"\n'
+        'if ! echo "$policy" | grep -q ": Paired"; then\n'
         '    echo "ERROR: Not booted into FinnOS Stub paired Recovery OS!" >&2\n'
         '    echo "Make sure you blessed FinnOS Stub in macOS, then shut down and HOLD Power until Loading startup options -> Options." >&2\n'
         '    exit 1\n'
         'fi\n'
         'echo "Step 1/2: Ensuring Reduced Security & Kernel CTRR disabled on FinnOS Stub ONLY ($VGID)..."\n'
-        'if grep -q "Kernel CTRR Status: Enabled" /tmp/finn_bp.txt 2>/dev/null || ! grep -q "Custom Boot Object" /tmp/finn_bp.txt 2>/dev/null; then\n'
+        'if echo "$policy" | grep -q "Kernel CTRR Status: Enabled" || ! echo "$policy" | grep -q "Custom Boot Object"; then\n'
         '    while ! bputil -nc -v "$VGID"; do\n'
         '        echo "bputil failed (wrong password?). Press Enter to retry or Ctrl+C to abort."\n'
         '        read _r\n'
         '    done\n'
         'fi\n'
         'echo ""\n'
-        'echo "Step 2/2: Mounting FINNOS_ESP and authorizing Apple Silicon Stage 1..."\n'
-        'if [ ! -d /Volumes/FINNOS_ESP/m1n1 ]; then\n'
-        '    diskutil mount FINNOS_ESP 2>/dev/null || diskutil mount /dev/disk0s4\n'
-        'fi\n'
-        'if [ -f /Volumes/FINNOS_ESP/m1n1/aura-boot.macho ]; then\n'
-        '    echo "Using Aura Mach-O Stage 1 with --compress (M4 / execute-window CTXR boot)..."\n'
-        '    while ! kmutil configure-boot -c /Volumes/FINNOS_ESP/m1n1/aura-boot.macho --compress -v "$SYS_VOL"; do\n'
+        'echo "Step 2/2: Authorizing Apple Silicon Stage 1..."\n'
+        'if [ -s "$ESP/m1n1/aura-boot.macho" ]; then\n'
+        '    echo "Using Aura Mach-O Stage 1 with --compress (execute-window CTXR boot)..."\n'
+        '    while ! kmutil configure-boot -c "$ESP/m1n1/aura-boot.macho" --compress -v "$SYS_VOL"; do\n'
         '        echo "kmutil failed (wrong password?). Press Enter to retry or Ctrl+C to abort."\n'
         '        read _r\n'
         '    done\n'
-        'elif [ -f /Volumes/FINNOS_ESP/m1n1/boot.bin ]; then\n'
+        'elif [ -s "$ESP/m1n1/aura-standard.macho" ]; then\n'
+        '    kmutil configure-boot -c "$ESP/m1n1/aura-standard.macho" -v "$SYS_VOL"\n'
+        'elif [ -s "$ESP/m1n1/stage1.bin" ]; then\n'
         '    echo "Using raw m1n1 Stage 1 (M1-M3 boot)..."\n'
-        '    while ! kmutil configure-boot -c /Volumes/FINNOS_ESP/m1n1/boot.bin --raw --entry-point 2048 --lowest-virtual-address 0 -v "$SYS_VOL"; do\n'
+        '    while ! kmutil configure-boot -c "$ESP/m1n1/stage1.bin" --raw --entry-point 2048 --lowest-virtual-address 0 -v "$SYS_VOL"; do\n'
         '        echo "kmutil failed (wrong password?). Press Enter to retry or Ctrl+C to abort."\n'
         '        read _r\n'
         '    done\n'
         'else\n'
-        '    echo "ERROR: Neither aura-boot.macho nor boot.bin found under /Volumes/FINNOS_ESP/m1n1!" >&2\n'
+        '    echo "ERROR: No configured first stage found under /Volumes/FINNOS_ESP/m1n1!" >&2\n'
         '    exit 1\n'
         'fi\n'
         'echo ""\n'
@@ -2369,20 +2940,22 @@ def configure_apple_silicon_stub_container(
     os.chmod(step2_script, 0o755)
     print(f"  Wrote 1TR activation helper -> {step2_script}")
 
-    # Unmount Preboot & Recovery cleanly before blessing
-    subprocess.run(["diskutil", "unmount", f"/dev/{preboot_dev}"], check=False)
-    subprocess.run(["diskutil", "unmount", f"/dev/{recovery_dev}"], check=False)
 
-    # Bless FinnOS Stub right here in macOS so Apple's BootabilityBrain pairs
-    # FinnOS Stub's Recovery OS before reboot (prompts for admin password).
+def _select_staged_stub(stub_container: str, sys_mnt: Path) -> None:
+    # Select the stub only after the ESP and root filesystem are complete.
+    info = _diskutil_info_plist(str(sys_mnt))
+    sys_dev = info.get("DeviceIdentifier")
+    container = _get_apfs_container(stub_container)
+    if not sys_dev or not any(v.get("DeviceIdentifier") == sys_dev and v.get("Roles") == ["System"]
+                              and v.get("Name") == "FinnOS Stub" for v in container.get("Volumes", [])):
+        raise RuntimeError("The staged system volume changed. Startup disk remains unchanged.")
     sudo_user = os.environ.get("SUDO_USER") or ""
     bless_cmd = ["bless", "--setBoot", "--device", f"/dev/{sys_dev}"]
     if sudo_user:
         bless_cmd.extend(["--user", sudo_user])
     print(f"  Running {' '.join(bless_cmd)} (enter your macOS password if prompted)...")
     subprocess.run(bless_cmd, check=True)
-    print(f"  Blessed /dev/{sys_dev} ({label}) as paired 1TR boot target!")
-    return sys_mnt
+    print(f"  Blessed /dev/{sys_dev} (FinnOS Stub) as paired 1TR boot target.")
 
 
 def _resolve_apfs_volume_mount(volume_name: str) -> Path:
@@ -2459,6 +3032,18 @@ def run_real_install(plan: InstallPlan, args: argparse.Namespace, host: Optional
         print(f"ERROR: m1n1 bundle '{m1n1_dir}' is missing matching device tree '{dtb_key}.dtb'. No disk changes were made.", file=sys.stderr)
         return 1
 
+    try:
+        assets = boot_assets(m1n1_dir, dtb_key)
+        check_storage(dtb_file.read_bytes(), dtb_key, uboot_bin)
+        raw_size = verify_rootfs(m1n1_dir, rootfs_path, plan.root_bytes)
+        manifest = json.loads((m1n1_dir / "manifest.json").read_text(encoding="utf-8"))
+        raw_hash = manifest["rootfs"]["raw"].get("sha256")
+        if not isinstance(raw_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", raw_hash):
+            raise ValueError("Missing raw rootfs digest for readback")
+    except (OSError, ValueError, EOFError, zlib.error) as exc:
+        print(f"ERROR: {exc}. No disk changes were made.", file=sys.stderr)
+        return 1
+
     auto_stub_tmp: Optional[tempfile.TemporaryDirectory] = None
     try:
         if getattr(args, "auto_stub", False):
@@ -2495,12 +3080,32 @@ def run_real_install(plan: InstallPlan, args: argparse.Namespace, host: Optional
                 return 1
             ipsw_stub_dir = Path(args.ipsw_stub)
 
-        if not any(ipsw_stub_dir.iterdir()):
-            print(f"ERROR: --ipsw-stub directory '{ipsw_stub_dir}' is empty. No disk changes were made.", file=sys.stderr)
+        try:
+            live_host = host if host is not None else probe_live_host()
+            check_stub(ipsw_stub_dir, dtb_key, live_host.build_version)
+            _pairing_source(live_host)
+        except (ValueError, OSError, RuntimeError) as exc:
+            print(f"ERROR: {exc}. No disk changes were made.", file=sys.stderr)
             return 1
 
         if not M1N1_STAGE_SCRIPT.is_file():
             print(f"ERROR: Required staging script not found: {M1N1_STAGE_SCRIPT}. No disk changes were made.", file=sys.stderr)
+            return 1
+
+        firmware_dir = Path(args.vendor_firmware) if args.vendor_firmware else ipsw_stub_dir / "vendorfw"
+        try:
+            boot_files, fw_report = firmware_inputs(firmware_dir, dtb_file)
+            check_initrd_size(assets[1], len(boot_files["firmware.cpio"]))
+            # Allow FAT metadata, stage 2 plus its fallback copy, and EFI files.
+            used = sum(p.stat().st_size for p in assets if p is not None)
+            used += sum(map(len, boot_files.values())) + 2 * sum(
+                p.stat().st_size for p in (dtb_file, uboot_bin, m1n1_bin, boot_efi))
+            if used + (32 << 20) > plan.esp_mib << 20:
+                raise ValueError("Insufficient ESP capacity for this boot bundle and firmware")
+            if fw_report["missing_optional"]:
+                print("Optional firmware missing:", ", ".join(fw_report["missing_optional"]))
+        except (ValueError, OSError) as exc:
+            print(f"ERROR: {exc}. Supply converted --vendor-firmware. No disk changes were made.", file=sys.stderr)
             return 1
 
         if not sys.stdin.isatty():
@@ -2509,8 +3114,9 @@ def run_real_install(plan: InstallPlan, args: argparse.Namespace, host: Optional
 
         print_plan_human(plan, "FinnOS Dual-Boot Install — FINAL CONFIRMATION")
         print("\n" + "!" * 60)
-        print("WARNING: You are about to resize your macOS APFS container and")
-        print("create new partitions on this Mac's internal SSD.")
+        print("WARNING: You are about to create new partitions on this Mac's internal SSD.")
+        if not plan.use_free_space:
+            print("The macOS APFS container will also be resized.")
         print(f"Type exactly '{CONFIRMATION_PHRASE}' to proceed, or anything else to abort:")
         try:
             typed = input("> ").strip()
@@ -2522,15 +3128,27 @@ def run_real_install(plan: InstallPlan, args: argparse.Namespace, host: Optional
             print("Confirmation phrase did not match. Aborted — no changes were made.")
             return 1
 
-        live_host = host if host is not None else probe_live_host()
+        current = probe_live_host()
+        if (current.build_version != live_host.build_version or current.disk_id != plan.disk_id
+                or current.container_id != plan.container_id
+                or current.physical_store != live_host.physical_store
+                or current.container_total_bytes != live_host.container_total_bytes
+                or current.container_free_bytes < gib_to_bytes(
+                    MIN_MACOS_FREE_AFTER_GIB + (0 if plan.use_free_space else plan.requested_finnos_gib))):
+            raise RuntimeError("The active macOS layout or free space changed. No disk changes were made")
         if not live_host.physical_store:
             raise RuntimeError(f"Could not determine physical APFS store slice for {plan.container_id}.")
+        if (live_host.disk_id != plan.disk_id or live_host.container_id != plan.container_id
+                or _find_apfs_container_for_slice(live_host.physical_store) != plan.container_id
+                or _diskutil_info_plist("/").get("APFSContainerReference") != plan.container_id):
+            raise RuntimeError("The active macOS container changed. No disk changes were made")
+        _checked_slice(plan.disk_id, live_host.physical_store, "apfs", live_host.container_total_bytes)
         new_container_bytes = max(0, live_host.container_total_bytes - gib_to_bytes(plan.requested_finnos_gib))
-        stub_bytes = gib_to_bytes(STUB_VOLUME_GIB)
+        stub_bytes = gib_to_bytes(plan.stub_gib)
         esp_bytes = plan.esp_mib * 1024 * 1024
 
         # Step 1: Non-destructively shrink primary macOS APFS container (skipped if --use-free-space)
-        if getattr(args, "use_free_space", False):
+        if plan.use_free_space:
             print(f"\n[Step 1/5] --use-free-space set: keeping {plan.container_id} ({live_host.physical_store}) unchanged and using existing free space after it.")
         else:
             print(f"\n[Step 1/5] Shrinking {plan.container_id} to {new_container_bytes}B...")
@@ -2539,14 +3157,21 @@ def run_real_install(plan: InstallPlan, args: argparse.Namespace, host: Optional
                 check=True,
             )
 
+        # Recheck the actual gap even after a successful resize. Never
+        # create just part of the layout when the allocation no longer fits.
+        available = _adjacent_free_bytes(plan.disk_id, live_host.physical_store)
+        if available is None or available < stub_bytes + esp_bytes + plan.root_bytes:
+            raise RuntimeError("Verified contiguous space after the macOS store is too small for the planned layout")
+
         # Step 2: Create 'FinnOS Stub' APFS volume right after physical_store (e.g. disk0s2) and stage signed IPSW stub
-        print(f"\n[Step 2/5] Creating {STUB_VOLUME_GIB:.1f} GiB 'FinnOS Stub' APFS partition after {live_host.physical_store} and staging stub...")
+        print(f"\n[Step 2/5] Creating {plan.stub_gib * 1024:.0f} MiB 'FinnOS Stub' APFS partition after {live_host.physical_store} and staging stub...")
         parts_before_stub = _list_disk_partitions(plan.disk_id)
         subprocess.run(
             ["diskutil", "addPartition", live_host.physical_store, "APFS", "FinnOS Stub", f"{stub_bytes}B"],
             check=True,
         )
         stub_slice = _find_new_partition(parts_before_stub, _list_disk_partitions(plan.disk_id), "FinnOS Stub")
+        _checked_slice(plan.disk_id, stub_slice, "apfs", stub_bytes)
         stub_container = _find_apfs_container_for_slice(stub_slice)
         stub_mount = configure_apple_silicon_stub_container(stub_container, ipsw_stub_dir, live_host)
         print(f"  Configured 4-role Apple Silicon stub volume group on {stub_container} -> {stub_mount} (partition {stub_slice})")
@@ -2562,12 +3187,14 @@ def run_real_install(plan: InstallPlan, args: argparse.Namespace, host: Optional
             check=True,
         )
         esp_slice = _find_new_partition(parts_before_esp, _list_disk_partitions(plan.disk_id), "FINNOS_ESP")
+        esp_uuid = _checked_slice(plan.disk_id, esp_slice, "esp", esp_bytes)
         esp_dev = f"/dev/{esp_slice}"
         esp_rdev = f"/dev/r{esp_slice}"
         subprocess.run(["diskutil", "unmount", esp_dev], check=False)
         subprocess.run(["newfs_msdos", "-F", "32", "-v", "FINNOS_ESP", esp_rdev], check=True)
         subprocess.run(["diskutil", "mount", esp_dev], check=True)
         esp_info = _diskutil_info_plist(esp_dev)
+        _checked_slice(plan.disk_id, esp_slice, "esp", esp_bytes, esp_uuid)
         esp_mount_str = esp_info.get("MountPoint")
         if not esp_mount_str or not Path(esp_mount_str).is_dir():
             raise RuntimeError(f"Failed to mount newly formatted ESP {esp_dev}.")
@@ -2583,53 +3210,51 @@ def run_real_install(plan: InstallPlan, args: argparse.Namespace, host: Optional
         if boot_efi is not None:
             stage_cmd.extend(["--boot-efi", str(boot_efi)])
         subprocess.run(stage_cmd, check=True)
+        stage_boot_assets(esp_mount, assets, esp_uuid)
 
-        fw_manifest = collect_vendor_firmware(esp_mount, live_host)
-        print(
-            f"  Collected {fw_manifest['total_firmware_files']} Apple firmware file(s) and "
-            f"{fw_manifest['icc']['count']} Retina ICC profile(s) -> {esp_mount / 'vendorfw'}"
-        )
+        # Stage exactly the bytes checked before confirmation. Raw macOS
+        # collection is diagnostic input and cannot replace converted firmware.
+        vendorfw = esp_mount / "vendorfw"
+        for name, data in boot_files.items():
+            path = vendorfw / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        print(f"  Staged {fw_report['file_count']} local firmware entries")
 
-        # Step 4: Create FinnOS Linux root partition right after esp_slice (fit-to-fill before Recovery), stream rootfs, write loader entry
+        # Step 4: Create FinnOS Linux root partition right after esp_slice (bounded by the confirmed layout), stream rootfs, write loader entry
         print(f"\n[Step 4/5] Creating FinnOS Linux root partition after {esp_slice} and writing rootfs...")
         parts_before_root = _list_disk_partitions(plan.disk_id)
         subprocess.run(
             [
                 "diskutil", "addPartition", esp_slice,
-                "%0FC63DAF-8483-4772-8E79-3D69D8477DE4%", "%noformat%", "0",
+                "%0FC63DAF-8483-4772-8E79-3D69D8477DE4%", "%noformat%", f"{plan.root_bytes}B",
             ],
             check=True,
         )
         root_slice = _find_new_partition(parts_before_root, _list_disk_partitions(plan.disk_id), "FinnOS")
+        root_partuuid = _checked_slice(plan.disk_id, root_slice, "linux", plan.root_bytes)
         root_dev = f"/dev/{root_slice}"
         root_rdev = f"/dev/r{root_slice}"
         subprocess.run(["diskutil", "unmount", root_dev], check=False)
 
-        if is_zstd:
-            zstd_proc = subprocess.Popen(["zstd", "-dc", str(rootfs_path)], stdout=subprocess.PIPE)
-            try:
-                subprocess.run(["dd", f"of={root_rdev}", "bs=4m"], stdin=zstd_proc.stdout, check=True)
-            finally:
-                if zstd_proc.stdout is not None:
-                    zstd_proc.stdout.close()
-            if zstd_proc.wait() != 0:
-                raise RuntimeError(f"zstd decompression failed for {rootfs_path}.")
-        else:
-            subprocess.run(["dd", f"if={rootfs_path}", f"of={root_rdev}", "bs=4m"], check=True)
+        _checked_slice(plan.disk_id, root_slice, "linux", plan.root_bytes, root_partuuid)
+        if _diskutil_info_plist(root_dev).get("MountPoint"):
+            raise RuntimeError("The new Linux partition is still mounted")
+        # Open only the existing raw slice. Never create or truncate a path.
+        with os.fdopen(os.open(root_rdev, os.O_WRONLY | os.O_NOFOLLOW), "wb", buffering=0) as device:
+            if not stat.S_ISCHR(os.fstat(device.fileno()).st_mode):
+                raise RuntimeError("Expected a raw partition device")
+            _stream_rootfs(rootfs_path, raw_size, raw_hash, device)
 
-        root_info = _diskutil_info_plist(root_dev)
-        root_partuuid = root_info.get("DiskUUID") or root_info.get("PartitionUUID") or ""
-        if not root_partuuid:
-            raise RuntimeError(f"Could not determine PARTUUID for newly created root partition {root_dev}.")
+        _checked_slice(plan.disk_id, root_slice, "linux", plan.root_bytes, root_partuuid)
+        _verify_written_root(Path(root_rdev), raw_size, raw_hash)
+        _checked_slice(plan.disk_id, esp_slice, "esp", esp_bytes, esp_uuid)
 
         entries_dir = esp_mount / "loader" / "entries"
         entries_dir.mkdir(parents=True, exist_ok=True)
         loader_entry = entries_dir / "finnos.conf"
         loader_entry.write_text(
-            "title   FinnOS (Apple Silicon)\n"
-            "linux   /vmlinuz-linux-aurora\n"
-            "initrd  /initramfs-linux-aurora.img\n"
-            f"options root=PARTUUID={root_partuuid} rw quiet splash\n",
+            boot_entry(*assets[:2], f"root=PARTUUID={root_partuuid} rw quiet splash"),
             encoding="utf-8",
         )
         print(f"  Wrote {loader_entry} (root=PARTUUID={root_partuuid})")
@@ -2637,6 +3262,9 @@ def run_real_install(plan: InstallPlan, args: argparse.Namespace, host: Optional
         # Step 5: Unmount ESP cleanly and print Recovery OS (1TR) instructions (NEVER auto-reboot)
         print(f"\n[Step 5/5] Unmounting {esp_dev}...")
         subprocess.run(["diskutil", "unmount", esp_dev], check=True)
+        _checked_slice(plan.disk_id, root_slice, "linux", plan.root_bytes, root_partuuid)
+        (stub_mount / "finn-esp.uuid").write_text(esp_uuid.upper() + "\n", encoding="ascii")
+        _select_staged_stub(stub_container, stub_mount)
 
         print("\n" + "=" * 60)
         print("FinnOS Dual-Boot Staging Complete!")
@@ -2684,11 +3312,17 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Print exact non-destructive steps to remove FinnOS and reclaim 100%% of space into macOS.",
     )
     mode.add_argument(
+        "--check-bundle", metavar="DIR",
+        help="Read-only validation of an extracted boot bundle, optionally with --rootfs-image, --vendor-firmware or --ipsw-stub.",
+    )
+    p.add_argument("--vendor-firmware", metavar="DIR",
+                   help="Local converted vendorfw directory with firmware.cpio and manifest.txt.")
+    mode.add_argument(
         "--collect-firmware",
         metavar="OUT_DIR",
         type=str,
         default=None,
-        help="100%% read-only on macOS: package local Apple Wi-Fi/BT/multitouch firmware and Retina ICC profiles into OUT_DIR/vendorfw/.",
+        help="Collect raw diagnostic files into OUT_DIR/vendorfw/. Installation requires converted firmware.",
     )
     mode.add_argument(
         "--prepare-stub",
@@ -2712,7 +3346,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Upgrade an existing small FinnOS Stub APFS container (e.g. disk2) into a proper 4-role Apple Silicon APFS Volume Group (System+Data+Preboot+Recovery) for 1TR kmutil.",
     )
 
-    p.add_argument("--size-gb", type=float, default=None, help="Total GiB to allocate for FinnOS (minimum 24 GiB, default 48 GiB).")
+    p.add_argument("--size-gb", type=float, default=None, help="Total GiB to allocate for FinnOS (default 48 GiB, minimum varies by restore build and ESP size).")
     p.add_argument("--esp-size-mb", type=int, default=DEFAULT_ESP_MIB, help=f"EFI System Partition size in MiB (default: {DEFAULT_ESP_MIB}).")
     p.add_argument("--rootfs-image", type=str, default=None, help="Path to verified FinnOS ARM64 rootfs image (.img or .img.zst, required for real --install).")
     p.add_argument("--m1n1-bundle", type=str, default=None, help="Path to m1n1 + u-boot + DTB bundle (required for real --install).")
@@ -2725,7 +3359,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--ipsw-url", type=str, default=None, help="Explicit Apple IPSW HTTPS URL for --prepare-stub or --install --auto-stub.")
     p.add_argument("--local-ipsw", type=str, default=None, help="Path to a local macOS .ipsw ZIP file for --prepare-stub or --install --auto-stub.")
     p.add_argument("--release-tag", type=str, default="latest", help="GitHub release tag for --fetch-release (default: latest).")
-    p.add_argument("--board", type=str, default=None, help="Apple Silicon board slug (e.g. j713, j413) for --fetch-release (defaults to detected host board).")
+    p.add_argument("--board", type=str, default=None, help="Apple Silicon board slug (e.g. j704, j804) for --fetch-release or --check-bundle (defaults to detected host board).")
     p.add_argument(
         "--i-understand-dual-boot-risks",
         action="store_true",
@@ -2754,6 +3388,38 @@ def build_arg_parser() -> argparse.ArgumentParser:
 def main(argv: Optional[List[str]] = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
+    if args.size_gb is not None and (not math.isfinite(args.size_gb) or args.size_gb <= 0):
+        parser.error("--size-gb requires a positive finite number")
+
+    # Explicit targets permit offline bundle QA without probing any disks.
+    if args.check_bundle:
+        try:
+            if args.board:
+                profile = lookup_board("", args.board)
+            else:
+                info = load_mock_host(args.mock_host) if args.mock_host else probe_live_host()
+                profile = lookup_board(info.model, info.targettype)
+            key = profile.device_tree
+            if not key:
+                raise ValueError("Missing or unknown board ID")
+            directory = Path(args.check_bundle)
+            kernel, initrd, stage1 = boot_assets(directory, key)
+            report = {"ok": True, "device_tree": key, "kernel": kernel.name,
+                      "initramfs": initrd.name, "stage1": stage1.name,
+                      "firmware": "unchecked"}
+            dtb = _find_dtb_in_bundle(directory, key)
+            report["nvme_compatible"] = check_storage(dtb.read_bytes(), key, _find_uboot_in_bundle(directory))
+            if args.rootfs_image:
+                report["rootfs_bytes"] = verify_rootfs(directory, Path(args.rootfs_image))
+            if args.ipsw_stub:
+                report["stub_os"] = check_stub(Path(args.ipsw_stub), key)
+            if args.vendor_firmware:
+                files, report["firmware"] = firmware_inputs(Path(args.vendor_firmware), dtb)
+                check_initrd_size(initrd, len(files["firmware.cpio"]))
+        except (OSError, ValueError, EOFError, zlib.error) as exc:
+            report = {"ok": False, "error": str(exc)}
+        print(json.dumps(report, indent=2))
+        return 0 if report["ok"] else 1
 
     # Default mode is --inspect (100% read-only)
     if not (
@@ -2848,12 +3514,13 @@ def main(argv: Optional[List[str]] = None) -> int:
             print("ERROR: --repair-stub requires root privileges (re-run with sudo).", file=sys.stderr)
             return 1
         ipsw_dir = Path(args.ipsw_stub) if args.ipsw_stub else None
-        sys_mnt = configure_apple_silicon_stub_container(args.repair_stub, ipsw_dir, host)
+        sys_mnt = configure_apple_silicon_stub_container(args.repair_stub, ipsw_dir, host, repair=True)
+        _select_staged_stub(args.repair_stub, sys_mnt)
         print("\n" + "=" * 60)
         print(f"FinnOS Stub APFS Volume Group repaired on {args.repair_stub} ({sys_mnt})!")
         print("Next step in macOS Recovery OS (1TR):")
-        print("  diskutil mount /dev/disk0s4")
-        print(f'  kmutil configure-boot -c /Volumes/FINNOS_ESP/m1n1/boot.bin --raw --entry-point 2048 --lowest-virtual-address 0 -v "{sys_mnt}"')
+        print("  diskutil mount FINNOS_ESP")
+        print(f'  sh "{sys_mnt}/step2.sh"')
         return 0
 
     if args.plan:
@@ -2861,6 +3528,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             host=host,
             size_gib=args.size_gb,
             esp_mib=args.esp_size_mb,
+            use_free_space=args.use_free_space,
             rootfs_image=args.rootfs_image,
             m1n1_bundle=args.m1n1_bundle,
             ipsw_stub=args.ipsw_stub,
@@ -2886,7 +3554,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 1
 
         if args.size_gb is None:
-            msg = "REFUSED: --install requires an explicit --size-gb N (minimum 24 GiB)."
+            msg = "REFUSED: --install requires an explicit --size-gb N. Use --plan to check the layout."
             if args.json:
                 print(json.dumps({"mode": "install", "valid": False, "errors": [msg]}, indent=2))
             else:
@@ -2898,6 +3566,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 host=host,
                 size_gib=args.size_gb,
                 esp_mib=args.esp_size_mb,
+                use_free_space=args.use_free_space,
                 rootfs_image=args.rootfs_image,
                 m1n1_bundle=args.m1n1_bundle,
                 ipsw_stub=args.ipsw_stub,
@@ -2917,6 +3586,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             host=host,
             size_gib=args.size_gb,
             esp_mib=args.esp_size_mb,
+            use_free_space=args.use_free_space,
             rootfs_image=args.rootfs_image,
             m1n1_bundle=args.m1n1_bundle,
             ipsw_stub=args.ipsw_stub,
@@ -2925,7 +3595,11 @@ def main(argv: Optional[List[str]] = None) -> int:
             require_install_artifacts=True,
             require_root=not host.mock,
         )
-        return run_real_install(plan, args, host=host)
+        try:
+            return run_real_install(plan, args, host=host)
+        except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as exc:
+            print(f"Install stopped: {exc}. Check the current disk layout before retrying.", file=sys.stderr)
+            return 1
 
     return 0
 

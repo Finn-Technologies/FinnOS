@@ -12,6 +12,7 @@
 #include <QFile>
 #include <QHostAddress>
 #include <QNetworkInterface>
+#include <QCoreApplication>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
@@ -72,6 +73,14 @@ FinnDesktopServices::FinnDesktopServices(QObject* parent) : QObject(parent) {
     connect(volume_debounce_, &QTimer::timeout, this,
             &FinnDesktopServices::flushPendingVolume);
 
+    keyboard_debounce_.setSingleShot(true);
+    keyboard_debounce_.setInterval(35);
+    connect(&keyboard_debounce_, &QTimer::timeout, this, [this] {
+        if (!write_keyboard_light(pending_keyboard_))
+            emit commandError(QCoreApplication::translate("FinnOS", "Could not change keyboard brightness"));
+        keyboard_light_ = read_keyboard_light();
+        emit stateUpdated();
+    });
     brightness_debounce_ = new QTimer(this);
     brightness_debounce_->setSingleShot(true);
     brightness_debounce_->setInterval(20);
@@ -129,6 +138,8 @@ void FinnDesktopServices::runProbe(
 
 void FinnDesktopServices::refreshAll() {
     const AudioState prev_audio = audio_;
+    const auto prev_keyboard = keyboard_light_;
+    if (!keyboard_debounce_.isActive()) keyboard_light_ = read_keyboard_light();
     const BacklightInfo prev_backlight = backlight_;
     const BatteryInfo prev_battery = battery_;
     const NetworkState prev_network = network_;
@@ -143,7 +154,7 @@ void FinnDesktopServices::refreshAll() {
     // The 3 s poll used to emit unconditionally, forcing every bound
     // Settings/shell property to re-evaluate over identical values.
     // Signal only real changes; explicit actions emit directly.
-    if (audio_ == prev_audio && backlight_ == prev_backlight &&
+    if (audio_ == prev_audio && keyboard_light_ == prev_keyboard && backlight_ == prev_backlight &&
         battery_ == prev_battery && network_ == prev_network &&
         bluetooth_ == prev_bluetooth && media_ == prev_media) {
         return;
@@ -555,6 +566,14 @@ void FinnDesktopServices::setDefaultAudioSink(int sinkId) {
     QTimer::singleShot(150, this, &FinnDesktopServices::refreshAudio);
 }
 
+void FinnDesktopServices::setKeyboardLight(int percent) {
+    if (!keyboard_light_.available) return;
+    pending_keyboard_ = std::clamp(percent, 0, 100);
+    keyboard_light_.percent = pending_keyboard_;
+    if (!keyboard_debounce_.isActive()) keyboard_debounce_.start();
+    emit stateUpdated();
+}
+
 void FinnDesktopServices::setBrightnessPercent(int percent) {
     if (!backlight_.available) return;
     const int p = std::clamp(percent, 1, 100);
@@ -572,7 +591,7 @@ void FinnDesktopServices::flushPendingBrightness() {
     pending_brightness_ = -1;
 
     std::string err;
-    if (write_backlight_percent(p, "/sys/class/backlight", &err)) {
+    if (write_backlight_percent(p, finn::kBacklightClassPath, &err)) {
         backlight_ = read_backlight();
         emit stateUpdated();
         return;

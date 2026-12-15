@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: MIT
+# Two native stages from the same commit, including the T8152 DCP handoff.
+pkgname=aura
+pkgver=1.0.0b21.finn20261215
+pkgrel=1
+_commit=1844d21440192aa9d0e2b8a5f1908867cef8b685
+arch=(aarch64)
+pkgdesc="Aura Stage 1 and Stage 2 for FinnOS Apple Silicon development images"
+url=https://github.com/aurora-silicon/aura
+license=(MIT GPL-2.0-only)
+depends=(aurora-scripts uboot-aurora)
+makedepends=(clang lld llvm make python rust rust-src git)
+conflicts=(m1n1 m1n1-neo m1n1-aurora)
+provides=(m1n1=1.6.1.aurora23 m1n1-neo=1.6.1.aurora23 m1n1-aurora=1.6.1.aurora23)
+options=(!debug !strip !buildflags !lto)
+source=("aura-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/aura/tar.gz/$_commit")
+sha256sums=(6a89343c567add94c359f2983d8ff378aeb8418d69543c70b177047d6b52454f)
+
+build() {
+    cd "$srcdir/aura-$_commit"
+    local opts=(USE_CLANG=1 BUILDSTD=1 RELEASE=1 CHAINLOADING=1)
+    make clean
+    make "${opts[@]}" ESP_STAGE2=0
+    install -Dm644 build/aura.bin "$srcdir/stage1/aura-raw.bin"
+    install -m644 build/aura-boot.macho build/aura.macho "$srcdir/stage1/"
+    make clean
+    make "${opts[@]}" ESP_STAGE2=1
+    grep -aq '##aura_ver##1.0.0b21-g1844d214' build/aura.bin
+}
+
+package() {
+    cd "$srcdir/aura-$_commit"
+    install -Dm644 build/aura.bin "$pkgdir/usr/lib/asahi-boot/m1n1.bin"
+    install -d "$pkgdir/usr/lib/m1n1-neo"
+    ln -s ../asahi-boot/m1n1.bin "$pkgdir/usr/lib/m1n1-neo/m1n1.bin"
+    install -Dm644 -t "$pkgdir/usr/share/aura/stage1" "$srcdir"/stage1/*
+    install -Dm644 -t "$pkgdir/usr/share/licenses/aura" LICENSE 3rdparty_licenses/LICENSE.*
+}

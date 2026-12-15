@@ -109,7 +109,7 @@ Item {
         Row {
             id: topRow
             anchors.left: parent.left
-            anchors.leftMargin: Math.round(8 * root.scaleFactor)
+            anchors.leftMargin: Math.max(ShellCorona.topLeftInset, Math.round(8 * root.scaleFactor))
             anchors.top: parent.top
             anchors.bottom: parent.bottom
             width: notchClearance.visible
@@ -184,7 +184,7 @@ Item {
         Text {
             id: clockText
             anchors.right: parent.right
-            anchors.rightMargin: Math.round(14 * root.scaleFactor)
+            anchors.rightMargin: Math.max(ShellCorona.topRightInset, Math.round(14 * root.scaleFactor))
             anchors.verticalCenter: parent.verticalCenter
             text: (ShellCorona.dockDateText.length > 0 ? ShellCorona.dockDateText + "  " : "") + ShellCorona.dockTimeText
             color: FinnTheme.ink

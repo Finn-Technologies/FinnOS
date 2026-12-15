@@ -8,12 +8,71 @@ on:
         type: choice
         default: 'j713'
         options:
-          - j713
-          - j715
-          - j700
-          - j413
-          - j415
+          - j180d
+          - j274
+          - j293
           - j313
+          - j314c
+          - j314s
+          - j316c
+          - j316s
+          - j375c
+          - j375d
+          - j413
+          - j414c
+          - j414s
+          - j415
+          - j416c
+          - j416s
+          - j433
+          - j434
+          - j456
+          - j457
+          - j473
+          - j474s
+          - j475c
+          - j475d
+          - j493
+          - j504
+          - j514c
+          - j514m
+          - j514s
+          - j516c
+          - j516m
+          - j516s
+          - j575c
+          - j575d
+          - j604
+          - j613
+          - j614c
+          - j614s
+          - j615
+          - j616c
+          - j616s
+          - j623
+          - j624
+          - j700
+          - j704
+          - j713
+          - j714c
+          - j714s
+          - j715
+          - j716c
+          - j716s
+          - j773g
+          - j773s
+          - j775c
+          - j775d
+          - j804
+          - j813
+          - j815
+          - j833ct
+          - j873g
+          - j873s
+          - k114c
+          - k114s
+          - k116c
+          - k116s
           - generic
       kernel_track:
         description: 'Kernel track (auto selects from board)'
@@ -48,38 +107,52 @@ jobs:
       - name: host lint, base checks, and Apple Silicon unit tests
         run: |
           bash -n vm/build-apple-silicon-rootfs.sh
-          test -x vm/build-apple-silicon-rootfs.sh
-          vm/build-apple-silicon-rootfs.sh --board "$TARGET_BOARD" --dry-run --json
+          vm/build-apple-silicon-platform.sh --dry-run
+          if [ "$TARGET_BOARD" = j833ct ]; then
+            echo "::error::The J833CT device tree lacks internal NVMe. Only local development builds are available."
+            exit 1
+          fi
+          ARGS=(--board "$TARGET_BOARD")
+          if [ "$TARGET_TRACK" != auto ]; then ARGS+=(--kernel-track "$TARGET_TRACK"); fi
+          vm/build-apple-silicon-rootfs.sh "${ARGS[@]}" --dry-run --json | tee /tmp/build-plan.json
+          echo "KERNEL_PACKAGE=$(jq -r .kernel_package /tmp/build-plan.json)" >> "$GITHUB_ENV"
           make lint
           base/mkfinniso --check
           base/mkfinniso --check --arch=aarch64
-          python3 -m unittest tests/test_apple_silicon.py -v
+          python3 tests/test_apple_silicon.py -v
 
       - name: bootstrap ARM64 build container
         run: |
-          curl -fsSL http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz \
+          curl -fsSL https://de3.mirror.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz \
             | docker import - finnos-arm64-builder:latest
 
       - name: build FinnOS ARM64, audit 16 KiB pages, and package rootfs + m1n1 bundle
         run: |
           mkdir -p out/apple-silicon
-          TRACK_ARGS=""
-          if [ "$TARGET_TRACK" != "auto" ] && [ -n "$TARGET_TRACK" ]; then
-            TRACK_ARGS="--kernel-track $TARGET_TRACK"
-          fi
           docker run --privileged --rm \
-            -e TARGET_BOARD="$TARGET_BOARD" \
-            -e TRACK_ARGS="$TRACK_ARGS" \
+            -e TARGET_BOARD -e TARGET_TRACK -e KERNEL_PACKAGE \
             -v "$PWD:/build" -w /build finnos-arm64-builder:latest \
             bash -euxo pipefail -c '
               pacman-key --init
               pacman-key --populate archlinuxarm
               pacman -Syu --noconfirm --needed \
                 arch-install-scripts e2fsprogs zstd tar python \
-                base-devel cmake ninja pkgconf git curl clang lld \
+                base-devel cmake ninja pkgconf git curl clang lld llvm \
+                bc bison cpio dtc flex gnutls libelf openssl-3 pahole perl python-gobject \
+                python-pyelftools python-setuptools rust rust-src swig xz \
                 qt6-base qt6-svg qt6-wayland qt6-declarative qt6-shadertools \
                 qt6-tools qt6-webengine layer-shell-qt libinput wayland \
                 wayland-protocols
+
+              # Keep source builds outside the image and run makepkg without root.
+              args=(--board "$TARGET_BOARD" --out-dir /build/out/apple-silicon)
+              if [ "$TARGET_TRACK" != auto ]; then args+=(--kernel-track "$TARGET_TRACK"); fi
+              if [ "$KERNEL_PACKAGE" = linux-aurora ]; then
+                useradd -m builder
+                runuser -u builder -- ./vm/build-apple-silicon-platform.sh --out-dir /home/builder/platform
+                args+=(--platform-dir /home/builder/platform)
+              fi
+              runuser -u nobody -- python3 tests/test_touch_id.py -v
 
               # 1. Build FinnOS ARM64 binaries and UEFI bootloader, then verify 16 KiB alignment.
               make
@@ -88,11 +161,7 @@ jobs:
               ./tools/finn-16k-audit --strict --no-source-scan build src/comp src/session
 
               # 2. Build the Apple Silicon rootfs image and matching m1n1 boot bundle.
-              # shellcheck disable=SC2086
-              ./vm/build-apple-silicon-rootfs.sh \
-                --board "$TARGET_BOARD" \
-                $TRACK_ARGS \
-                --out-dir /build/out/apple-silicon
+              ./vm/build-apple-silicon-rootfs.sh "${args[@]}"
             '
           ls -lh out/apple-silicon/
 
@@ -103,6 +172,16 @@ jobs:
           test -s "m1n1-bundle-${TARGET_BOARD}.tar.zst"
           test -s SHA256SUMS
           sha256sum -c SHA256SUMS
+          tar -xf "m1n1-bundle-${TARGET_BOARD}.tar.zst"
+          boards=("$TARGET_BOARD")
+          if [ "$TARGET_BOARD" = generic ]; then
+            boards=(j704 j804 j873g j714s k114c j813 j815 j713 j700 j313 j413 j613)
+          fi
+          image=(--rootfs-image "finnos-apple-silicon-${TARGET_BOARD}-rootfs.img.zst")
+          for tag in "${boards[@]}"; do
+            ../../tools/finn-mac-install --check-bundle "m1n1-bundle-$TARGET_BOARD" --board "$tag" "${image[@]}"
+            image=()
+          done
 
       - name: upload workflow artifacts
         uses: actions/upload-artifact@v4

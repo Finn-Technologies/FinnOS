@@ -158,8 +158,8 @@ static int extract_esp_partuuid(EFI_HANDLE dev_handle, char out[37]) {
     return 0;
 }
 
-static int read_entire_file(EFI_FILE_PROTOCOL *root, const CHAR16 *path,
-                            uint8_t **out_buf, UINTN *out_size) {
+static int read_file_bounded(EFI_FILE_PROTOCOL *root, const CHAR16 *path, UINTN limit,
+                             uint8_t **out_buf, UINTN *out_size) {
     EFI_FILE_PROTOCOL *f = NULL;
     if (EFI_ERROR(root->Open(root, &f, path, EFI_FILE_MODE_READ, 0)) || !f) return 0;
 
@@ -170,7 +170,7 @@ static int read_entire_file(EFI_FILE_PROTOCOL *root, const CHAR16 *path,
         return 0;
     }
     UINTN fsz = (UINTN)((const EFI_FILE_INFO *)info_buf)->FileSize;
-    if (fsz == 0 || fsz > 128U * 1024U * 1024U) {
+    if (fsz == 0 || fsz > limit) {
         f->Close(f);
         return 0;
     }
@@ -179,17 +179,29 @@ static int read_entire_file(EFI_FILE_PROTOCOL *root, const CHAR16 *path,
         f->Close(f);
         return 0;
     }
-    UINTN rd = fsz;
-    EFI_STATUS st = f->Read(f, &rd, buf);
-    f->Close(f);
-    if (EFI_ERROR(st)) {
-        gBS->FreePool(buf);
-        return 0;
+    // Some firmware filesystems satisfy large reads in smaller pieces.
+    UINTN offset = 0;
+    while (offset < fsz) {
+        UINTN rd = fsz - offset;
+        if (rd > 8U * 1024U * 1024U) rd = 8U * 1024U * 1024U;
+        EFI_STATUS st = f->Read(f, &rd, (uint8_t *)buf + offset);
+        if (EFI_ERROR(st) || rd == 0 || rd > fsz - offset) {
+            f->Close(f);
+            gBS->FreePool(buf);
+            return 0;
+        }
+        offset += rd;
     }
-    ((uint8_t *)buf)[rd] = 0;
+    f->Close(f);
+    ((uint8_t *)buf)[fsz] = 0;
     *out_buf = (uint8_t *)buf;
-    *out_size = rd;
+    *out_size = fsz;
     return 1;
+}
+
+static int read_entire_file(EFI_FILE_PROTOCOL *root, const CHAR16 *path,
+                            uint8_t **out_buf, UINTN *out_size) {
+    return read_file_bounded(root, path, 128U * 1024U * 1024U, out_buf, out_size);
 }
 
 static int file_exists(EFI_FILE_PROTOCOL *root, const CHAR16 *path) {
@@ -298,9 +310,21 @@ static void scan_uki_entries(EFI_FILE_PROTOCOL *root, BootEntry *entries, int *c
 /* Linux EFI stub LoadFile2 initrd provider */
 typedef struct {
     EFI_LOAD_FILE2_PROTOCOL proto;
-    uint8_t *data;
-    UINTN    size;
+    uint8_t *parts[FINN_BOOT_MAX_INITRDS];
+    UINTN lengths[FINN_BOOT_MAX_INITRDS];
+    UINTN size;
 } LinuxInitrdProvider;
+
+/* Universal ARM64 images can exceed 128 MiB. Bound the sum, and copy each
+   archive straight into the Linux buffer instead of holding a second copy. */
+#define FINN_BOOT_INITRD_LIMIT (512U * 1024U * 1024U)
+
+static void free_initrds(LinuxInitrdProvider *prov) {
+    for (int i = 0; i < FINN_BOOT_MAX_INITRDS; ++i) {
+        if (prov->parts[i]) gBS->FreePool(prov->parts[i]);
+        prov->parts[i] = NULL;
+    }
+}
 
 static EFI_STATUS EFIAPI initrd_load_file(EFI_LOAD_FILE2_PROTOCOL *This,
                                           EFI_DEVICE_PATH_PROTOCOL *FilePath,
@@ -315,7 +339,11 @@ static EFI_STATUS EFIAPI initrd_load_file(EFI_LOAD_FILE2_PROTOCOL *This,
         *BufferSize = prov->size;
         return EFI_BUFFER_TOO_SMALL;
     }
-    memcpy(Buffer, prov->data, prov->size);
+    UINTN offset = 0;
+    for (int i = 0; i < FINN_BOOT_MAX_INITRDS && prov->parts[i]; ++i) {
+        memcpy((uint8_t *)Buffer + offset, prov->parts[i], prov->lengths[i]);
+        offset += prov->lengths[i];
+    }
     *BufferSize = prov->size;
     return EFI_SUCCESS;
 }
@@ -377,48 +405,41 @@ static EFI_STATUS boot_selected_entry(EFI_HANDLE image_handle,
         return EFI_NOT_FOUND;
     }
 
-    /* Optional Linux EFI stub multi-initrd LoadFile2 registration */
+    /* An explicitly requested initrd is required for kernel handoff. */
     EFI_HANDLE initrd_handle = NULL;
-    LinuxInitrdProvider initrd_prov;
+    LinuxInitrdProvider initrd_prov = {0};
     InitrdDevicePath initrd_dp;
-    uint8_t *combined_initrd = NULL;
     if (entry->kind == ENTRY_KIND_BLS_LINUX && entry->initrd_count > 0) {
-        UINTN total_rd = 0;
-        uint8_t *parts[FINN_BOOT_MAX_INITRDS] = {0};
-        UINTN part_sz[FINN_BOOT_MAX_INITRDS] = {0};
         for (int i = 0; i < entry->initrd_count; ++i) {
             CHAR16 wrd[FINN_BOOT_MAX_STR];
             normalize_efi_path(entry->initrd_paths[i], wrd, FINN_BOOT_MAX_STR);
-            if (read_entire_file(esp_root, wrd, &parts[i], &part_sz[i])) {
-                total_rd += part_sz[i];
+            if (!read_file_bounded(esp_root, wrd, FINN_BOOT_INITRD_LIMIT - initrd_prov.size,
+                                   &initrd_prov.parts[i], &initrd_prov.lengths[i])) {
+                con_puts("FinnOS could not load the required initramfs.\n");
+                free_initrds(&initrd_prov);
+                gBS->FreePool(img_buf);
+                return EFI_LOAD_ERROR;
             }
+            initrd_prov.size += initrd_prov.lengths[i];
         }
-        if (total_rd > 0 && !EFI_ERROR(gBS->AllocatePool(EFI_LOADER_DATA, total_rd, (void **)&combined_initrd))) {
-            UINTN off = 0;
-            for (int i = 0; i < entry->initrd_count; ++i) {
-                if (parts[i]) {
-                    memcpy(combined_initrd + off, parts[i], part_sz[i]);
-                    off += part_sz[i];
-                    gBS->FreePool(parts[i]);
-                }
-            }
-            initrd_prov.proto.LoadFile = initrd_load_file;
-            initrd_prov.data = combined_initrd;
-            initrd_prov.size = total_rd;
-
-            initrd_dp.vendor.Header.Type = 0x04;     /* MEDIA_DEVICE_PATH */
-            initrd_dp.vendor.Header.SubType = 0x03;  /* MEDIA_VENDOR_DP */
-            initrd_dp.vendor.Header.Length = (UINT16)sizeof(VENDOR_DEVICE_PATH);
-            initrd_dp.vendor.VendorGuid = gLinuxInitrdMediaGuid;
-            initrd_dp.end.Type = 0x7F;
-            initrd_dp.end.SubType = 0xFF;
-            initrd_dp.end.Length = (UINT16)sizeof(EFI_DEVICE_PATH_PROTOCOL);
-
-            gBS->InstallMultipleProtocolInterfaces(
-                &initrd_handle,
-                &gEfiDevicePathProtocolGuid, &initrd_dp,
-                &gEfiLoadFile2ProtocolGuid, &initrd_prov,
-                NULL);
+        initrd_prov.proto.LoadFile = initrd_load_file;
+        initrd_dp.vendor.Header.Type = 0x04;     /* MEDIA_DEVICE_PATH */
+        initrd_dp.vendor.Header.SubType = 0x03;  /* MEDIA_VENDOR_DP */
+        initrd_dp.vendor.Header.Length = (UINT16)sizeof(VENDOR_DEVICE_PATH);
+        initrd_dp.vendor.VendorGuid = gLinuxInitrdMediaGuid;
+        initrd_dp.end.Type = 0x7F;
+        initrd_dp.end.SubType = 0xFF;
+        initrd_dp.end.Length = (UINT16)sizeof(EFI_DEVICE_PATH_PROTOCOL);
+        EFI_STATUS installed = gBS->InstallMultipleProtocolInterfaces(
+            &initrd_handle,
+            &gEfiDevicePathProtocolGuid, &initrd_dp,
+            &gEfiLoadFile2ProtocolGuid, &initrd_prov,
+            NULL);
+        if (EFI_ERROR(installed) || !initrd_handle) {
+            con_puts("FinnOS could not register the initramfs.\n");
+            free_initrds(&initrd_prov);
+            gBS->FreePool(img_buf);
+            return EFI_LOAD_ERROR;
         }
     }
 
@@ -447,7 +468,7 @@ static EFI_STATUS boot_selected_entry(EFI_HANDLE image_handle,
             &gEfiLoadFile2ProtocolGuid, &initrd_prov,
             NULL);
     }
-    if (combined_initrd) gBS->FreePool(combined_initrd);
+    free_initrds(&initrd_prov);
     gBS->FreePool(img_buf);
     return st;
 }

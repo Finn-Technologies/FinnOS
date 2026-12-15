@@ -4,6 +4,8 @@
 #ifndef FINN_SYSTEM_SYS_FILES_HPP
 #define FINN_SYSTEM_SYS_FILES_HPP
 
+#include "common/paths.hpp"
+
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -104,9 +106,12 @@ bool record_recent_app(std::string_view id, const std::string& path = {},
                        std::size_t max_entries = 16);
 
 // Honest sysfs hardware readers (take optional root dir for unit testing)
-BacklightInfo read_backlight(const std::string& sysfs_base = "/sys/class/backlight");
+BacklightInfo read_keyboard_light(const std::string& leds = kLedClassPath);
+bool write_keyboard_light(int percent, const std::string& leds = kLedClassPath);
+bool sync_caps_lock(bool locked, const std::string& leds = kLedClassPath);
+BacklightInfo read_backlight(const std::string& sysfs_base = finn::kBacklightClassPath);
 bool write_backlight_percent(int percent,
-                             const std::string& sysfs_base = "/sys/class/backlight",
+                             const std::string& sysfs_base = finn::kBacklightClassPath,
                              std::string* error = nullptr);
 BatteryInfo read_battery(const std::string& sysfs_base = "/sys/class/power_supply");
 

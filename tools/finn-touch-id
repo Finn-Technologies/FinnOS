@@ -1,0 +1,102 @@
+#!/usr/bin/python3 -I
+"""Verify only the invoking account on an enrolled Apple SEP reader."""
+import os
+import signal
+import stat
+import sys
+
+from gi.repository import Gio, GLib
+
+SERVICE = "net.reactivated.Fprint"
+MANAGER = SERVICE + ".Manager"
+DEVICE = SERVICE + ".Device"
+ROOT = "/net/reactivated/Fprint/Manager"
+DBUS = "org.freedesktop.DBus"
+BUS_PATH = "/org/freedesktop/DBus"
+
+
+def request(bus, peer, path, interface, method, args, result):
+    return bus.call_sync(peer, path, interface, method, args, GLib.VariantType.new(result),
+                         Gio.DBusCallFlags.NONE, 3000, None).unpack()
+
+
+def check(bus, probe=False):
+    # Activate the service, then bind all operations and signals to that
+    # particular bus owner. A replacement daemon must begin a new attempt.
+    request(bus, SERVICE, ROOT, MANAGER, "GetDevices", None, "(ao)")
+    owner, = request(bus, DBUS, BUS_PATH, DBUS, "GetNameOwner",
+                     GLib.Variant("(s)", (SERVICE,)), "(s)")
+    paths, = request(bus, owner, ROOT, MANAGER, "GetDevices", None, "(ao)")
+    for path in paths:
+        if not path.startswith("/net/reactivated/Fprint/Device/"):
+            continue
+        name, = request(bus, owner, path, DBUS + ".Properties", "Get",
+                        GLib.Variant("(ss)", (DEVICE, "name")), "(v)")
+        if name != "Apple secure enclave fingerprint sensor":
+            continue
+        # fprintd resolves an empty username from the system bus credentials.
+        caller = GLib.Variant("(s)", ("",))
+        fingers, = request(bus, owner, path, DEVICE, "ListEnrolledFingers", caller, "(as)")
+        if not fingers:
+            return False
+        if probe:
+            return True
+        request(bus, owner, path, DEVICE, "Claim", caller, "()")
+        try:
+            return verify(bus, owner, path)
+        finally:
+            request(bus, owner, path, DEVICE, "Release", None, "()")
+    return False
+
+
+def verify(bus, owner, path):
+    loop = GLib.MainLoop()
+    matched = False
+    finished = False
+
+    def status(_bus, sender, obj, iface, member, parameters):
+        nonlocal matched, finished
+        if finished or sender != owner or obj != path or parameters.get_type_string() != "(sb)":
+            return
+        result, done = parameters.unpack()
+        if done:
+            finished = True
+            matched = result == "verify-match"
+            loop.quit()
+
+    subscription = bus.signal_subscribe(owner, DEVICE, "VerifyStatus", path, None,
+                                        Gio.DBusSignalFlags.NONE, status)
+    try:
+        request(bus, owner, path, DEVICE, "VerifyStart", GLib.Variant("(s)", ("any",)), "()")
+        try:
+            GLib.timeout_add(8000, loop.quit)
+            loop.run()
+        finally:
+            request(bus, owner, path, DEVICE, "VerifyStop", None, "()")
+    finally:
+        bus.signal_unsubscribe(subscription)
+    return matched
+
+
+def main():
+    if os.geteuid() == 0 or sys.argv[1:] not in (["probe"], ["verify"]):
+        return 1
+    signal.alarm(13)
+    try:
+        if (not os.path.isfile("/run/finn-touch-id/attached")
+                or not stat.S_ISCHR(os.stat("/dev/sep-bio").st_mode)):
+            return 1
+        flags = (Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT |
+                 Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION)
+        bus = Gio.DBusConnection.new_for_address_sync(
+            "unix:path=/run/dbus/system_bus_socket", flags, None, None)
+        if check(bus, probe=sys.argv[1] == "probe"):
+            print("enrolled" if sys.argv[1] == "probe" else "verified")
+            return 0
+    except (GLib.Error, OSError):
+        pass
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

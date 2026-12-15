@@ -1,111 +1,129 @@
-# Apple Silicon Support (M1–M4 & MacBook Neo)
+# Apple Silicon Macs
 
-FinnOS includes an Apple Silicon (`aarch64`, 16 KiB kernel page size) bring-up stack covering hardware classification, display notch safe-area insets in `finn-shell`, an Apple Silicon base image profile, `m1n1` + U-Boot boot-chain staging, firmware extraction wrappers, a 16 KiB ELF/source audit tool, and a safe macOS-side dual-boot inspector and installer.
+FinnOS builds a native AArch64 filesystem and a matching boot bundle for Apple Silicon. The kernel uses 16 KiB pages. These are development images. A successful build or QEMU boot leaves physical boot, display, input, radio, sleep, audio and biometric behavior to be checked on each model.
 
-> **Verification status:** Hardware classification (`src/system/apple_silicon_profile.hpp`), notch safe-area insets (`src/shell/display_insets.hpp`), `tools/finn-apple-silicon-setup`, `tools/finn-mac-install` (read-only `--inspect`, `--plan`, `--collect-firmware` on MacBook Air 13" M4 `J713`, plus `--prepare-stub` / `--fetch-release` dry-run & local-IPSW tests), `vm/build-apple-silicon-rootfs.sh`, `base/apple-silicon/` boot/firmware helpers, `tools/finn-16k-audit`, and systemd unit parity are unit-tested on host. Full Qt6/Wayland `aarch64` builds (`finn-shell` notch UI, `finn-comp`, `finn-bootaa64.efi`, and 30/30 compiled ELF binaries passing 16 KiB `PT_LOAD` alignment) are **verified in the `aarch64` Lima VM**. Live bare-metal boot and peripheral bring-up on physical Apple Silicon hardware is **not yet verified**.
+## Board coverage
 
----
+The generic image uses Aurora. It includes 65 Mac device trees matching the [upstream board list](https://github.com/aurora-silicon/aurora-installer/blob/b66f90d6fb32f4956eff341505799f727dfe1ecc/macOS/scripts/supported-models.json). A machine uses only its own tree. The C++ classifier, Linux setup tool, macOS inspector, builder and release workflow are checked together by [the profile tests](../tests/test_apple_silicon.py).
 
-## 1. Supported Apple Silicon Models & Honest Status
+| Family | Board profiles | Selection and limitations |
+| --- | ---: | --- |
+| M1 | 11 | Individual builds default to the separate Asahi track. |
+| M2 | 12 | Includes Pro, Max, Ultra and the Mac Pro. Individual builds default to Asahi. |
+| M3 | 12 | Includes both Max variants and the Ultra. The Aurora track is in beta. |
+| M4 | 12 | Includes J713 and J715 Air, Pro, mini, Studio and iMac. T8132 needs runtime NVMe resource setup by Aura. |
+| M5 | 14 | T8142 covers J704, J813 and J815. The T6050 family covers J714, J716, K114, K116, J775 and J873s variants. Experimental. |
+| M6 | 3 | T8152 covers J804, J873g and J833ct. The iMac J833ct has no internal NVMe node in this kernel. Installation and publishing a dedicated image are blocked. |
+| A18 Pro | 1 | MacBook Neo J700. No keyboard backlight is described in its device tree. |
 
-| Model | Board / Model ID | SoC | Device Tree | Display Notch | Kernel Track | Status |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **MacBook Air 13" (M4)** | `j713` / `Mac16,12` | `t8132` (M4) | `t8132-j713.dtb` | Yes (`64×360` px @ 2x) | `aurora-edge` | **Experimental** |
-| **MacBook Air 15" (M4)** | `j715` / `Mac16,13` | `t8132` (M4) | `t8132-j715.dtb` | Yes (`64×360` px @ 2x) | `aurora-edge` | **Experimental** |
-| **MacBook Pro 14"/16" (M4/Pro/Max)** | `j604`, `j614*`, `j616*` | `t8132` / `t6040` / `t6041` | `t8132-j604.dtb` / `t604*-j61*.dtb` | Yes (`74×360` px @ 2x) | `aurora-edge` | **Experimental** |
-| **Mac mini (M4/Pro)** | `j773*` | `t8132` / `t6040` | `t8132-j773.dtb` | No | `aurora-edge` | **Experimental** |
-| **MacBook Neo** | `j700` | `t8140` (A18 Pro) | `t8140-j700.dtb` | No | `aurora-stable` | **Supported** (unverified on bare metal in FinnOS) |
-| **MacBook Air / Pro (M3)** | `j613`, `j615`, `j504`, `j514*`, `j516*` | `t8122` / `t6030` / `t6031` | `t8122-j61*.dtb` / `t603*-j51*.dtb` | Yes | `aurora-stable` | **Beta** |
-| **MacBook Air / Pro (M1 / M2)** | `j313`, `j413`, `j415`, `j293`, `j493`, `j314*`, `j316*`, `j414*`, `j416*` | `t8103` / `t8112` / `t600*` / `t602*` | `t8103-*.dtb` / `t8112-*.dtb` | M2 Air & 14"/16" Pro | `asahi-stable` | **Supported** (unverified on bare metal in FinnOS) |
+The kernel's compatible string can describe a family of chips. Keep the full board suffix. An exact board ID takes precedence over a missing model number. A conflict between known model and board IDs stops the installer. The labels `Supported`, `Beta` and `Experimental` describe the selected platform track. Physical FinnOS results require independent verification.
 
-> **M4 (`t8132`, `j713`/`j715`) caveats:** Upstream kernel device trees currently cover foundational boot, console, and basic framebuffer. Full GPU acceleration, built-in speaker/mic DSP, Wi-Fi/BT firmware, Touch ID, and deep sleep are active work on the `aurora-edge` / Asahi bring-up tracks. FinnOS never fabricates missing drivers or reports them as working.
+[Reports for the M5](https://github.com/aurora-silicon/linux/discussions/142) and [J804 display work](https://github.com/aurora-silicon/linux/pull/4574) describe particular upstream configurations. A matching device tree alone cannot establish working panel output, GPU acceleration, USB, camera, sound or sleep. Do not use a neighboring model's device tree as a substitute.
 
----
+## Read-only checks on macOS
 
-## 2. Boot Chain Architecture
-
-Apple Silicon Macs do not boot generic UEFI ISOs from USB. FinnOS uses the standard Apple Silicon chain:
-
-```text
-iBoot (Stub macOS APFS volume, approved once in Recovery OS / 1TR via kmutil)
-  -> m1n1 (stage 1 + stage 2 payload with Device Tree + U-Boot)
-    -> U-Boot (UEFI runtime on dedicated 512 MiB ESP)
-      -> EFI/BOOT/BOOTAA64.EFI (finn-bootaa64.efi or GRUB)
-        -> FinnOS Linux kernel (16 KiB pages, linux-aurora or linux-asahi)
-```
-
-Key components in this repository:
-- **Base package profile & repos:** `base/packages.apple-silicon` (used via `base/setup.sh apple-silicon`) and `base/apple-silicon/finn-apple-silicon.pacman.conf` (`[aurora]` / `[asahi]` ARM64 repositories for `linux-aurora`, `linux-asahi`, `m1n1`, `uboot-asahi`, `mesa`, `vulkan-asahi`, `speakersafetyd`).
-- **Early-boot initramfs:** `base/apple-silicon/mkinitcpio-apple-silicon.conf` (Apple Silicon M1–M4 early-boot modules including `apple_dcp`, `nvme_apple`, `spi_hid_apple_of`, `hid_apple`, `macsmc*`, `apple_dart`, and the `asahi` firmware hook).
-- **Stage-2 boot payload builder:** `base/apple-silicon/finn-m1n1-stage.sh` concatenates `m1n1.bin` + one or more `.dtb` files + U-Boot into `$ESP/m1n1/boot.bin` and stages `EFI/BOOT/BOOTAA64.EFI`.
-- **Vendor firmware & ICC collector/extractor:** `tools/finn-mac-install --collect-firmware DIR` collects local macOS Wi-Fi/BT/multitouch firmware into `vendorfw/firmware.cpio` plus factory Retina `.icc` profiles (read-only on macOS); `base/apple-silicon/finn-apple-fwextract.sh` stages it into `/usr/lib/firmware` inside FinnOS. FinnOS never redistributes proprietary Apple firmware.
-- **Audio, power & display stack:** `base/apple-silicon/pipewire-j713-j715-dsp.conf` (`speakersafetyd` + 4/6-speaker MacBook Air M4 DSP guard + 3-mic array + high-impedance 3.5mm jack), `base/apple-silicon/logind-apple-silicon.conf` (`s2idle` lid-switch policy), and `base/apple-silicon/mesa-agx-env.sh` (Retina Wayland scaling + safe AGX DRM probe).
-
----
-
-## 3. macOS-Side Dual-Boot Inspector & Installer (`finn-mac-install`)
-
-`tools/finn-mac-install` runs on macOS and defaults to **100% read-only inspection**:
+Run from the FinnOS checkout as a regular user. The inspection and plan commands do not change partitions, select a startup disk or enroll a boot object. The offline bundle check with an explicit board needs no Mac hardware.
 
 ```sh
-# 1. Inspect this Mac (100% read-only, never modifies disks)
-tools/finn-mac-install
-
-# 2. Preview the default 48 GiB non-destructive dual-boot plan (still read-only)
-tools/finn-mac-install --plan
-
-# 3. Collect local Apple Wi-Fi/BT/multitouch firmware + Retina ICC profile (read-only)
-tools/finn-mac-install --collect-firmware /tmp/finn-vendorfw
-
-# 4. Preview automatic Apple IPSW stub & FinnOS ARM64 release fetching (read-only)
-tools/finn-mac-install --prepare-stub /tmp/finn-stub --dry-run
-tools/finn-mac-install --fetch-release /tmp/finn-release --board j713 --dry-run
-
-# 5. Simulate a full dual-boot install without writing anything
-tools/finn-mac-install --install --size-gb 48 --i-understand-dual-boot-risks --dry-run
-
-# 6. View clean uninstall & APFS space-reclamation steps
-tools/finn-mac-install --uninstall-plan
+tools/finn-mac-install --inspect --json
+tools/finn-mac-install --plan --json
+tools/finn-mac-install --check-bundle out/apple-silicon/m1n1-bundle-generic \
+  --board j704 --rootfs-image out/apple-silicon/finnos-apple-silicon-generic-rootfs.img.zst
 ```
 
-### Building Apple Silicon RootFS & Boot Bundles
-On a Linux `aarch64` machine (or via `.github/workflows/apple-silicon-release.yml` on `ubuntu-24.04-arm`):
+Use `--board j804` for the 14-inch M6 MacBook Pro or `--board j713` for the 13-inch M4 Air. `--check-bundle` checks the selected boot files, their manifest digests, the 16 KiB ARM64 image header and the DT's storage identifier in U-Boot. The optional `--rootfs-image` checks the raw ext4 size, signature and digest. A compressed image requires `zstd` and checks both the archive and the expanded data. The check streams the contents in memory. Add `--ipsw-stub DIR` or `--vendor-firmware DIR` to validate local inputs without writing to a disk device. A report of `unchecked` means that input was omitted. Checksums confirm consistency with the supplied manifest. Use a trusted source for the manifest itself.
+
+A real deployment changes internal storage and needs Recovery authorization. Keep a separate backup and use dedicated test hardware. The installer checks the machine and restore build, the active APFS volume group, free space, boot files and converted local firmware before requesting confirmation. It checks the new partitions, reads back the expanded root image and pairs the stub with the EFI partition UUID before selecting it. A failed deployment can still leave a changed partition layout.
+
+The default layout reserves 40 GiB of free space inside macOS, a 1 GiB ESP (minimum 512 MiB) and at least 21 GiB for the Linux root. The paired restore uses a 5,722 MiB boot stub for macOS 26 and later, following [Aurora's size selection](https://github.com/aurora-silicon/aurora-installer/blob/b66f90d6fb32f4956eff341505799f727dfe1ecc/macOS/Sources/AuroraAppleInstaller/NativeFirmwareSelection.swift). Older restores keep the 2.5 GiB stub. The total includes the stub and ESP. The optional `--use-free-space` plan keeps the macOS container unchanged and counts only the contiguous gap after its physical store. Both layouts limit the Linux partition to the confirmed size. T8142, T8152 and K114/K116 require at least macOS 27.2 for this path. Always match the local restore build.
+
+## Boot chain and builds
+
+The native path starts with the Mac's authorized Stage 1. It loads a board-specific Stage 2 from the EFI System Partition (ESP), then U-Boot starts `EFI/BOOT/BOOTAA64.EFI`. The FinnOS EFI loader reads the kernel, the target's firmware archive and the initramfs from the ESP. The kernel finds the filesystem by partition UUID. The loader supports kernels up to 128 MiB and a combined firmware and initramfs payload up to 512 MiB. A generic ARM64 ISO does not contain this chain.
+
+* On T8132, T6040, T6041, T8140, T8142, T6050 and T8152 the [Aura boot object](https://github.com/aurora-silicon/aurora-installer/blob/b66f90d6fb32f4956eff341505799f727dfe1ecc/macOS/Recovery/Sources/Account/AuraStage1.swift) uses an execute window and `m1n1/boot-ctxr.bin`. The payload must fit in 16 MiB. Other Aurora boards use the standard Mach-O and `m1n1/boot.bin`. Stage 1 is personalized with the ESP UUID and a checksum.
+* The dedicated Asahi track for earlier hardware uses its own raw chainloading Stage 1. `vm/build-apple-silicon-rootfs.sh --board j313 --dry-run` previews an M1 build. Use `--kernel-track aurora-edge` with the pinned platform packages to build an individual M1/M2 Aurora image.
+* The development packages pin [Aura](https://github.com/aurora-silicon/aura/tree/1844d21440192aa9d0e2b8a5f1908867cef8b685), [U-Boot](https://github.com/aurora-silicon/u-boot/tree/cc63a5f1e1826c34a043ee2c8f6a251d927e03c9) and [Linux](https://github.com/aurora-silicon/linux/tree/a4aa1bbabc84e3e8bc52431a7eebb85a5fe470d6). Source hashes and build options live in [the recipes](../base/apple-silicon/platform/). They include the T8152 display, G18 graphics, Apple NVMe, DockChannel HID, MTP, PWM LED and Centauri radio drivers. Use the three packages together for M5, M6 and generic builds.
+
+Use a disposable AArch64 Linux builder with a package manager providing `makepkg` and `pacstrap`, loop devices and mount privileges. The [workflow](../.github/workflows/apple-silicon-release.yml) lists build dependencies. Allow at least 12 GiB RAM with swap and about 80 GiB of free disk for a clean build. Run the first command as a regular user. The second creates a loop-mounted image inside the builder.
 
 ```sh
-# Preview the 7-stage rootfs + m1n1 bundle build plan (host-safe)
-vm/build-apple-silicon-rootfs.sh --board j713 --dry-run
-
-# Build finnos-apple-silicon-j713-rootfs.img.zst + m1n1-bundle-j713.tar.zst + SHA256SUMS
-sudo vm/build-apple-silicon-rootfs.sh --board j713 --out-dir out/apple-silicon
+vm/build-apple-silicon-platform.sh --out-dir out/apple-silicon-platform
+sudo vm/build-apple-silicon-rootfs.sh --board generic \
+  --platform-dir out/apple-silicon-platform --size-mb 14336 --out-dir out/apple-silicon
+cd out/apple-silicon
+sha256sum -c SHA256SUMS
+tar -xf m1n1-bundle-generic.tar.zst
+zstd -d --sparse finnos-apple-silicon-generic-rootfs.img.zst -o generic.img
 ```
 
-### Hard Safety Invariants
-- **Read-only by default:** Running `tools/finn-mac-install` (or `tools/finn-mac-install-bootstrap.sh`) with no flags only inspects hardware, APFS free space, and FileVault status.
-- **macOS headroom floor:** Enforces at least **40 GiB** of free space remaining on macOS *after* APFS container resize, and defaults to **48 GiB** for FinnOS (`2.5 GiB` Stub APFS volume + `1024 MiB` ESP so the ~705 MiB Apple Wi-Fi/BT firmware archive + `m1n1` fit comfortably + `44.5 GiB` root partition).
-- **Protected containers untouched:** Never modifies macOS System, Preboot, Recovery, VM, `Apple_APFS_ISC`, or `Apple_APFS_Recovery` volumes.
-- **FileVault respected & no auto-reboot:** Leaves FileVault intact, never attempts to bypass it, and never automatically reboots your Mac.
-- **Explicit confirmation:** Real `--install` requires `--i-understand-dual-boot-risks`, root privileges, existing `--rootfs-image`, `--m1n1-bundle`, and `--ipsw-stub` artifacts, and interactive confirmation (`INSTALL FINNOS`).
+Each builder has a `--dry-run` option. The filesystem builder checks the installed FinnOS binaries with `tools/finn-16k-audit --strict`. It records boot package versions and raw and compressed filesystem digests in `manifest.json`. On both tracks, the kernel, Stage 2 loader and U-Boot are held back from routine upgrades. The booted kernel lives on the ESP while its modules live on the root filesystem. A new kernel, including a security update, requires a new matching image and boot bundle. These development builds have no automatic ESP updater.
 
----
+The image builder checks repository package signatures using the distribution’s ARM64 keyring and the selected vendor's pinned [Omarchy](https://github.com/omacom/omarchy/tree/quattro/default/pacman) or [Asahi Alarm](https://github.com/asahi-alarm/asahi-alarm-keyring/blob/main/asahi-alarm-trusted) public key. Package database signatures remain optional. Local platform packages use the matching SHA-256 list supplied by the trusted builder. First boot creates a fresh package keyring from the installed public keys. NetworkManager supplies DNS. The growth service expands only the mounted ext4 filesystem to its partition boundary and leaves the GPT alone.
 
-## 4. Runtime Setup, Display Notch & 16 KiB Page Audit
+## Local firmware
 
-Inside FinnOS on Apple Silicon:
+Use the Mac that will run the image. With Python 3, the macOS developer tools and [the pinned Aurora installer checkout](https://github.com/aurora-silicon/aurora-installer/tree/b66f90d6fb32f4956eff341505799f727dfe1ecc) available locally, run from the FinnOS checkout.
 
 ```sh
-# Detect board from /proc/device-tree/compatible
-finn-apple-silicon-setup detect --json
-
-# Check live kernel, page size, firmware, speakersafetyd, and Mesa AGX
-finn-apple-silicon-setup status
-
-# Write modprobe, modules-load, udev, libinput quirks, and shell notch metadata
-sudo finn-apple-silicon-setup apply
-
-# Revert all overrides cleanly
-sudo finn-apple-silicon-setup revert
+tools/finn-apple-firmware --bundle out/apple-silicon/m1n1-bundle-generic \
+  --aurora-source /path/to/aurora-installer
 ```
 
-- **Boot-time service:** `finn-apple-silicon-quirks.service` (`ConditionPathExists=/proc/device-tree/compatible`) runs `finn-apple-silicon-setup apply-runtime` on Apple Silicon hardware only and is a silent no-op elsewhere.
-- **Display notch safe area:** `src/shell/display_insets.hpp` exposes `hasNotch`, `notchHeight`, and `notchWidth` on `ShellCorona`, raising `MacOSMenuBar.qml` to cover the notch band and reserving a centered cutout clearance on notched MacBooks while staying a zero-change no-op on non-notched displays.
-- **16 KiB page audit:** Run `tools/finn-16k-audit [PATH...]` to verify ELF64 `PT_LOAD` `p_align >= 16384` and flag hardcoded `4096` / `PAGE_SIZE` assumptions in source trees.
+The tool hashes the selected Swift converters before compiling them in a temporary directory. It matches the running system's restore identity and component digests. It converts available controller, ProRes, multitouch and radio files, checks the newc archive and prints a summary. The default keeps the package in memory. It does not access fingerprints, start a sensor, collect biometric calibration or run the upstream installer.
+
+An explicit `--out-dir` writes `firmware.cpio` and `manifest.txt` inside a new private directory on the target. Keep these files private and machine-local. The N1 image uses the target's ticket. J873g receives both its device-tree filename and the driver's legacy filename. A missing required trackpad image, invalid HIDF header, corrupt archive, unsafe path or mismatched manifest stops validation. A missing optional file can leave its device unavailable. A diagnostic archive from `--collect-firmware` contains raw inputs and cannot substitute for the converted package.
+
+The EFI entry passes `/vendorfw/firmware.cpio` first and the compressed initramfs second. The early Asahi hook then copies the unpacked files into a temporary filesystem under `/usr/lib/firmware/vendor` before the desktop starts. The ASMedia controller file is also made available to U-Boot when present. The public image excludes this Mac-specific package. Build-time warnings about `apple/tpmtfw-*.bin` are expected until the target provides its local firmware.
+
+## Keyboard, trackpad and screen
+
+* **Settings → Language & Keyboard → Keyboard brightness** appears when a writable keyboard light is present. Shift with the display brightness keys moves it by ten percentage points. Dedicated keyboard brightness and toggle keys also work. On the Apple panel, unmodified display keys move screen brightness five points.
+* The compositor follows the Wayland keyboard's locked modifiers. It updates Caps Lock LEDs on attached and newly connected keyboards and leaves Num Lock and Scroll Lock alone.
+* The early image carries SPI HID, DockChannel, Apple keyboard, multitouch and supported MTP haptic drivers. A usable trackpad depends on the board-specific transport and local firmware. An internal keyboard and an external one can have different light devices.
+* With no saved display selection, the compositor prefers an attached Apple DCP panel over a boot framebuffer. The shell reads [the active panel geometry](https://github.com/aurora-silicon/linux/blob/a4aa1bbabc84e3e8bc52431a7eebb85a5fe470d6/Documentation/ABI/testing/sysfs-class-drm-apple-cutout) for camera clearance, scanout cropping and rounded corners. An external-only display needs no camera gap. Older kernels use the board profile when no live geometry is available.
+
+## Touch ID
+
+**The Secure Enclave driver is disabled by default on the Aurora image.** Loading it can write shared xART storage and provision a Linux identity keybag. Read [the maintainer's safety notes](https://github.com/aurora-silicon/linux/blob/a4aa1bbabc84e3e8bc52431a7eebb85a5fe470d6/tools/aurora-sep/XART-SAFETY.md) before any physical testing. Use a spare test machine with a verified backup and the owner's explicit consent. The VM test needs neither SEP access nor enrollment.
+
+On compatible hardware, `finn-apple-touch-id.service` is the explicit opt-in for the matching loader. It requires a physical Apple boot, the supported kernel and the documented device paths. Fingerprint discovery never starts that unit. When the owner explicitly enables it, the service allows up to 50 seconds for the driver to attach the sensor and restore its state before exposing the reader to the shell. This moves the first activation out of the lock screen, where [a delay has been reported on J704](https://github.com/aurora-silicon/linux/issues/4706). The helper leaves the upstream storage safeguards in place. A blocked or failed restore leaves password access available. Keep the service disabled on an unqualified machine. The [driver documentation](https://github.com/aurora-silicon/linux/blob/a4aa1bbabc84e3e8bc52431a7eebb85a5fe470d6/tools/aurora-sep/README.md) covers device calibration and Linux enrollment. Some models may obtain calibration directly from the machine. Presence of a driver or a calibration file alone does not mean the sensor can match a finger.
+
+FinnOS uses `libfprint` and `fprintd`. It requires a separate Linux enrollment for the signed-in user. Once a compatible reader is present, `fprintd-list "$USER"` can check the account. Lock with Command-L or Control-Command-Q. **Use Touch ID** appears only for an enrolled Apple sensor. A rejected scan, unavailable reader, cancellation or timeout leaves password entry available. Submitting a password cancels a pending scan. The initial login and administrative prompts retain their password policy.
+
+## Verification
+
+From the repository root, these checks run without deploying an operating system.
+
+```sh
+make lint
+make test
+make test-unit
+base/mkfinniso --check
+base/mkfinniso --check --arch=aarch64
+python3 tests/test_apple_silicon.py -v
+python3 tests/test_touch_id.py -v
+```
+
+The fingerprint integration test requires Linux, Python GObject and `dbus-run-session`. Its fake device runs on a private bus. The production helper connects only to the system bus.
+
+For the pinned development kernel, supply QEMU's AArch64 EDK2 firmware file and extracted artifacts. Omit `--kernel-tests` on the separate Asahi track. On that track the session checks exercise password access without a simulated fingerprint reader.
+
+```sh
+vm/test-apple-silicon-boot.py --board j704 --kernel-tests --session-tests --gpt \
+  --rootfs out/apple-silicon/generic.img \
+  --bundle out/apple-silicon/m1n1-bundle-generic \
+  --firmware /path/to/edk2-aarch64-code.fd
+```
+
+The test uses a temporary ESP and a writable overlay with 256 MiB of room for expansion. With `--gpt`, it also makes a sparse temporary disk with 4 KiB sectors and boots the fifth partition by PARTUUID. Allow about 8 GiB of extra scratch space for a typical build. The guest checks both copies of the partition table and the neighboring test partitions against their original hash after the filesystem grows.
+
+For a full disk test, replace `--gpt` with `--fat-esp`. This requires the mtools utilities `mformat` and `mcopy`. The test includes a 512 MiB FAT32 EFI partition on the same virtual disk, exercises the default boot picker and verifies a 64 MiB synthetic firmware file after handoff. For a U-Boot test, supply the QEMU ARM64 port of U-Boot as the firmware and use `--accel tcg --timeout 480`. The Apple-specific U-Boot binary in the bundle requires a Mac.
+
+All modes check first-boot expansion, package trust, DNS, a synthetic firmware archive in RAM, the compositor, virtual keyboard lights, Caps Lock on two keyboards and panel brightness controls. The driver tests compare the bundled device trees with the installed trees, verify storage, keyboard and PWM module aliases, and check KUnit results and kernel warnings. Alias matching includes nodes that the boot stages may enable later. It cannot determine whether a device actually started. The J713/J715 legacy-loader fixture requires an actual hardware handoff and is reported separately when skipped.
+
+The session tests create a disposable user and send three-finger swipes through virtual MTP and SPI trackpads. On Aurora they also simulate a fingerprint reader in the guest, check the service permissions, and exercise rejection, matching, cancellation, a late match and password fallback. The sensor and simulated user are confined to that test. No firmware, private data, host disk devices or network adapters are passed through.
+
+QEMU supplies its own virtual device tree. The board argument selects boot assets to validate. QEMU cannot exercise iBoot, the Apple boot stages, panel, actual keyboard controller, radio, speaker protection, battery or Secure Enclave.
+
+On a separately authorized hardware test machine, record `finn-apple-silicon-setup detect --json` and `finn-apple-silicon-setup status`. Check the internal screen, keys, LEDs, trackpad, Wi-Fi, Bluetooth, camera, external display, power, lid and resume individually. Keep internal speakers muted until the machine has the correct audio profile and the card's protection service is active. J700 uses `speakerguardd`. Other supported profiles use `speakersafetyd`. Several M5 and M6 audio profiles are still missing. Record untested devices separately from those that failed. Do not publish firmware, serial numbers, keys, fingerprint identifiers or raw boot logs containing private data.

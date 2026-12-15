@@ -2933,6 +2933,31 @@ FinnApplicationWindow {
                 SettingsSection {
                     title: qsTranslate("FinnOS", "Keyboard")
 
+                    SettingsRow {
+                        id: keyboardLightRow
+                        visible: SettingsCtrl.keyboardLightAvailable
+                        title: qsTranslate("FinnOS", "Keyboard brightness")
+                        FinnSlider {
+                            width: Math.max(84, Math.min(150, keyboardLightRow.width / 2 - 46))
+                            height: 18
+                            mode: "compact"
+                            enabled: SettingsCtrl.keyboardLightAvailable
+                            value: SettingsCtrl.keyboardLight
+                            onMoved: (v) => SettingsCtrl.setKeyboardLight(v)
+                            Accessible.role: Accessible.Slider
+                            Accessible.name: qsTranslate("FinnOS", "Keyboard brightness")
+                        }
+                        Text {
+                            width: 38
+                            horizontalAlignment: Text.AlignRight
+                            text: Math.round(SettingsCtrl.keyboardLight * 100) + "%"
+                            color: FinnTheme.dim
+                            font.family: FinnTheme.fontFamily
+                            font.pixelSize: 11
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                    }
+
                     Item {
                         width: parent.width
                         height: 44

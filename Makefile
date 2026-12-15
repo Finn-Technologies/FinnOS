@@ -138,6 +138,8 @@ install: all install-udev-rules
 	install -m755 tools/finn-guest-tools $(DESTDIR)$(PREFIX)/bin/finn-guest-tools
 	install -m755 tools/finn-apple-wifi $(DESTDIR)$(PREFIX)/bin/finn-apple-wifi
 	install -m755 tools/finn-macbook-setup $(DESTDIR)$(PREFIX)/bin/finn-macbook-setup
+	install -d $(DESTDIR)$(PREFIX)/share/finn
+	install -m644 base/apple-silicon/mkinitcpio-apple-silicon.conf base/apple-silicon/mesa-agx-env.sh $(DESTDIR)$(PREFIX)/share/finn/
 	install -m755 tools/finn-apple-silicon-setup $(DESTDIR)$(PREFIX)/bin/finn-apple-silicon-setup
 	install -m755 tools/finn-16k-audit $(DESTDIR)$(PREFIX)/bin/finn-16k-audit
 	install -m755 tools/finn-sdk $(DESTDIR)$(PREFIX)/bin/finn-sdk
@@ -181,6 +183,7 @@ install: all install-udev-rules
 		[ -f src/boot/finn-bootaa64.efi ] && install -m644 src/boot/finn-bootaa64.efi $(DESTDIR)/usr/share/finn/boot/finn-bootaa64.efi || true; \
 	fi
 	install -d $(DESTDIR)$(PREFIX)/libexec
+	install -m755 tools/finn-touch-id tools/finn-touch-id-ready $(DESTDIR)$(PREFIX)/libexec/
 	install -m755 tools/finn-growfs $(DESTDIR)$(PREFIX)/libexec/finn-growfs
 	install -d $(DESTDIR)/usr/lib/systemd/system
 	install -m644 base/finn-update-check.service \

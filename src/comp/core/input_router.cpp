@@ -21,6 +21,8 @@ ShortcutAction InputRouter::match_key(std::uint32_t mods, std::uint32_t keysym,
     const bool has_ctrl  = (mods & ModCtrl) != 0;
     const bool has_shift = (mods & ModShift) != 0;
 
+    if (mods == (ModSuper | ModCtrl) && keysym == keys::kKey_q)
+        return ShortcutAction::RequestLock;
     if (has_super && !has_alt && !has_ctrl) {
         if (keysym == keys::kKey_l || keysym == keys::kKey_L) return ShortcutAction::RequestLock;
         if (keysym == keys::kKey_q) return ShortcutAction::CloseFocused;

@@ -70,7 +70,7 @@ ANDROID_SRCS  = ../../src/android/zip_reader.cpp ../../src/android/android_forma
 BINS          = test_app_registry test_animation test_spring test_compositor \
                 test_display_modes test_session_client test_search test_compat test_windows_modules \
                 test_darwin test_ohos test_android test_sys_files test_oobe \
-                test_recovery test_bootloader test_store test_app_suggest test_shell_dock test_catalog_watch test_macos_menu_bar \
+                test_recovery test_bootloader test_efi_initrd test_store test_app_suggest test_shell_dock test_catalog_watch test_macos_menu_bar \
                 test_accounts test_unlock_command test_login_session test_macbook_profile \
                 test_apple_silicon_profile test_display_insets
 
@@ -121,7 +121,7 @@ test_macbook_profile: test_macbook_profile.cpp ../../src/system/macbook_profile.
 test_apple_silicon_profile: test_apple_silicon_profile.cpp ../../src/system/apple_silicon_profile.hpp
 	$(CXX) $(CXXFLAGS) $(SAN) -I../../src -o $@ test_apple_silicon_profile.cpp
 
-test_display_insets: test_display_insets.cpp ../../src/shell/display_insets.hpp
+test_display_insets: test_display_insets.cpp ../../src/shell/display_insets.hpp ../../src/system/apple_silicon_profile.hpp
 	$(CXX) $(CXXFLAGS) $(SAN) -I../../src -o $@ test_display_insets.cpp
 
 test_compositor: test_compositor.cpp ../../src/common/pointer_tuning.hpp ../../src/comp/core/backdrop_crop.hpp ../../src/comp/core/finger_scroll.hpp \
@@ -243,6 +243,9 @@ test_recovery: test_recovery.cpp ../../src/recovery/recovery_engine.cpp \
 	$(CXX) $(CXXFLAGS) $(SAN) -I../../src -o $@ test_recovery.cpp \
 		../../src/recovery/recovery_engine.cpp
 
+test_efi_initrd: test_efi_initrd.c $(wildcard ../../src/boot/*.[ch])
+	$(CC) -std=c11 -O2 -g -Wall -Wextra -Werror -fshort-wchar -fno-builtin $(SAN) -o $@ $<
+
 test_bootloader: test_bootloader.cpp ../../src/boot/bls_parser.c \
 		../../src/boot/boot_ui.c ../../src/boot/bls_parser.h ../../src/boot/boot_ui.h
 	$(CC) -std=c11 -O2 -g -Wall -Wextra -Werror $(SAN) -c -o bls_parser.o ../../src/boot/bls_parser.c
@@ -291,6 +294,7 @@ endif
 	./test_oobe
 	./test_recovery
 	./test_bootloader
+	./test_efi_initrd
 	./test_store
 	./test_app_suggest
 	./test_shell_dock
