@@ -96,6 +96,11 @@ DIR="$(limactl list --format '{{.Dir}}' "$NAME")"
 export FINN_HOST="lima-$NAME"
 export FINN_SSH_OPTS="-F $DIR/ssh.config"
 
+# The watcher must inherit the same SSH target as the initial deployment.
+if [ "${1:-}" = "--watch" ]; then
+    exec "$ROOT/vm/dev-watch.sh"
+fi
+
 "$ROOT/vm/deploy.sh"
 
 echo

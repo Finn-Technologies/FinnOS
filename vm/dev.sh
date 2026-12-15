@@ -3,5 +3,4 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
-"$ROOT/vm/lima-setup.sh"
-exec "$ROOT/vm/dev-watch.sh"
+exec "$ROOT/vm/lima-setup.sh" --watch
