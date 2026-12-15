@@ -11,7 +11,7 @@ EFI_COMMON_CFLAGS = -ffreestanding -fno-stack-protector -mno-stack-arg-probe -fs
 EFI_X64_CFLAGS    = --target=x86_64-unknown-windows -mno-red-zone $(EFI_COMMON_CFLAGS)
 EFI_AA64_CFLAGS   = --target=aarch64-unknown-windows $(EFI_COMMON_CFLAGS)
 
-DEPS = uefi_abi.h bls_parser.h bls_parser.c boot_ui.h boot_ui.c efi_main.c
+DEPS = $(COFF2EFI) uefi_abi.h bls_parser.h bls_parser.c boot_ui.h fixel_medium.h boot_ui.c efi_main.c
 
 .PHONY: all clean
 

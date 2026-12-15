@@ -25,3 +25,16 @@ class WifiUiTest(unittest.TestCase):
         overlay = text.split("class WifiPassphraseOverlay", 1)[1].split("class WifiPassphraseCard", 1)[0]
         self.assertIn("Qt::Key_Return", overlay)
         self.assertIn("Qt::Key_Enter", overlay)
+
+    def test_desktop_permission_is_limited_to_personal_profiles(self):
+        name = "50-finn-network.rules"
+        for file in ("Makefile", "base/setup.sh", "vm/deploy.sh", "vm/finn-chroot.sh",
+                     "scripts/build-runtime-pkg.sh"):
+            self.assertIn(name, (ROOT / file).read_text(), file)
+        rule = (ROOT / "base/airootfs/etc/polkit-1/rules.d" / name).read_text()
+        self.assertIn("NetworkManager.network-control", rule)
+        self.assertIn("NetworkManager.settings.modify.own", rule)
+        self.assertNotIn("modify.system", rule)
+        self.assertNotIn("isInGroup", rule)
+        source = (ROOT / "src/system/desktop_services.cpp").read_text()
+        self.assertIn('QStringLiteral("private") << QStringLiteral("yes")', source)

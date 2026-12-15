@@ -1,0 +1,25 @@
+/* seatd desktops do not necessarily have an active logind seat. Restrict
+ * the exception to the desktop services and user-owned profiles. */
+polkit.addRule(function(action, subject) {
+    if (action.id !== "org.freedesktop.NetworkManager.network-control" &&
+        action.id !== "org.freedesktop.NetworkManager.settings.modify.own" &&
+        action.id !== "org.freedesktop.NetworkManager.enable-disable-wifi" &&
+        action.id !== "org.freedesktop.NetworkManager.wifi.scan")
+        return;
+
+    if (subject.system_unit === "finn-session.service" ||
+        subject.system_unit === "finn-shell.service")
+        return polkit.Result.YES;
+
+    // Some polkit builds omit system_unit for unprivileged services.
+    if (!subject.system_unit && subject.pid > 0) {
+        try {
+            var group = polkit.spawn(["/usr/bin/cat", "/proc/" + subject.pid + "/cgroup"]).trim();
+            if (group === "0::/system.slice/finn-session.service" ||
+                group === "0::/system.slice/finn-shell.service")
+                return polkit.Result.YES;
+        } catch (e) {
+            // A vanished requester gets no exception.
+        }
+    }
+});

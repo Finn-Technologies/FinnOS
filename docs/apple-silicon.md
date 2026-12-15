@@ -127,3 +127,104 @@ The session tests create a disposable user and send three-finger swipes through 
 QEMU supplies its own virtual device tree. The board argument selects boot assets to validate. QEMU cannot exercise iBoot, the Apple boot stages, panel, actual keyboard controller, radio, speaker protection, battery or Secure Enclave.
 
 On a separately authorized hardware test machine, record `finn-apple-silicon-setup detect --json` and `finn-apple-silicon-setup status`. Check the internal screen, keys, LEDs, trackpad, Wi-Fi, Bluetooth, camera, external display, power, lid and resume individually. Keep internal speakers muted until the machine has the correct audio profile and the card's protection service is active. J700 uses `speakerguardd`. Other supported profiles use `speakersafetyd`. Several M5 and M6 audio profiles are still missing. Record untested devices separately from those that failed. Do not publish firmware, serial numbers, keys, fingerprint identifiers or raw boot logs containing private data.
+
+### J713 input recovery for direct Aura boots
+
+On macOS, run `tools/finn-j713-input build` with the original J713 release
+bundle in `~/finnos-apple-silicon-staging/release/m1n1-bundle-j713` (or use
+`--bundle PATH`). This targets a direct `stage2.bin` with a PARTUUID root.
+It embeds the manifest-matched DTB and compressed Aurora U-Boot before
+the ESP option. The bundled EFI bootflow uses FinnOS's EFI application
+and its boot entry for the kernel command line.
+U-Boot must start MTP and publish the live RTKit state before Linux can
+adopt it. Never add a live handoff marker to a static tree.
+
+With the ESP unmounted, `tools/finn-j713-input install` requests administrator
+access to switch stage two using a private FSKit FAT mount. It requires a unique byte-matched
+stage2.bin or boot.bin and saves a sibling .direct-backup before switching.
+The installer keeps the manifest-matched `EFI/BOOT/BOOTAA64.EFI` in place.
+It checks the ARM64 EFI stub header, initramfs presence and the paths and
+root PARTUUID in `loader/entries/finnos.conf`. If no entries exist, it creates
+that entry with console logging. Rollback leaves this entry in place, restores
+direct boot and handles the renamed EFI loader from the first trial.
+Keep the original bundle.
+To revert from macOS, run `tools/finn-j713-input rollback`.
+
+Hardware verification is pending. Check the kernel log for MTP retention,
+RTKit timeouts and DART faults, then check actual keyboard, trackpad motion,
+clicks and keyboard lighting separately.
+
+If the U-Boot trial stalls, return to macOS and run the rollback command
+before another trial. Rollback also prints selected Aura log lines if present.
+Gravity's [J713 U-Boot patch](https://github.com/GravityLinux/packages/blob/HEAD/uboot-tools/gravity-t8132-mtp-handoff.patch)
+uses `apple,rtkit-live-handoff`. The Aurora bundle uses `apple,rtkit-handoff`
+with `mtp-live-v1`. The two protocols require matching kernel support.
+
+For offline diagnostics, `tools/finn-j713-logs` requires a local
+`finnos` Lima VM (started automatically if stopped) and a Python environment with `dissect.extfs` installed
+at `~/finnos-apple-silicon-staging/log-tools`. It opens the unmounted ext4
+partition read-only and sends up to two recent system journals per machine
+to temporary storage in the local VM for journalctl. It prints selected
+diagnostics. Check timestamps because a stalled boot may have no journal.
+
+### Updating the J713 EFI trial
+
+For a J713 already running the EFI trial, use `make boot` followed by
+`tools/finn-j713-input update-picker` from macOS. This requires the original
+stage-two backup and a matching input supplement in the release bundle.
+The command checks the EFI loader, kernel, original initramfs and root
+partition. It leaves stage two and the original initramfs intact. It backs up
+the loader and entry as sibling `.before-picker` files, installs the ARM64
+picker and adds a second initrd. The entry uses lowercase GPT UUID digits
+because mkinitcpio preserves the case of the by-partuuid lookup. The trial
+uses rootwait and removes quiet and splash to expose Linux boot failures.
+The picker itself shows only boot entries and the selected arrow.
+
+To regenerate the local supplement, use Python with `dissect.extfs` installed
+and run `python3 tools/finn-j713-initrd ROOTFS.img BUNDLE_DIR` on macOS with
+the uncompressed ext4 root image and its matching staged bundle. The helper
+checks kernel identity and module versions. It packages the local J713
+trackpad firmware and DockChannel, RTKit and HID modules in a separate gzip
+cpio archive with a hook for the staged mkinitcpio configuration. Keep the
+firmware local. The emergency hook lists partition links and selected kernel
+messages if root fails to mount. The J713 owner confirmed keyboard and trackpad input.
+The owner also confirmed keyboard illumination and Caps Lock indication.
+The compositor now delivers relative motion synchronously so consecutive
+samples accumulate. Supported touchpads start with libinput acceleration
+at +0.35. The pointer speed slider still scales the result.
+
+`tools/finn-j713-input rollback` restores direct boot and restores the EFI
+loader and entry when the installed and backup hashes match the trial record.
+It retains the unused supplemental archive and backups on the ESP.
+
+
+To replace an earlier picker after rebuilding, rerun
+`tools/finn-j713-input update-picker`. The update checks both current files
+and their original backups against the previous installation record, then
+replaces only changed files and refreshes the record. A mismatched record
+stops the update. Keep the original bundle and backups for rollback.
+
+
+### Updating keyboard lighting on an existing J713
+
+After building the ARM64 desktop and passing the strict 16 KiB audit, stage
+the matching binaries and libraries on the build guest.
+
+```sh
+DESTDIR="$PWD/led-stage" cmake --install build
+tools/finn-j713-lights "$PWD/led-stage/usr/local" > FinnLights.run
+```
+
+Copy your trusted local build to the Air. From its directory in FinnOS,
+run `sudo bash FinnLights.run` and reboot after success. The updater checks
+the board, payload digest and dynamic linking, then backs up six desktop
+files under `/var/backups/finn-j713-lights`. It sets the built-in keyboard
+light to half brightness once if it was off. An existing backup blocks a
+second install. To restore those six files, run
+`sudo bash FinnLights.run rollback` and reboot. Adjust brightness separately
+in Settings. Neither operation changes boot files or firmware.
+
+Check the slider at 0, 50 and 100 percent, then return to 50. Type
+`a`, toggle Caps Lock, type `a`, toggle again and type `a`. Expect `aAa`
+and an off, on, off LED sequence. If either light fails, capture
+`finn-apple-silicon-setup status` as the desktop user.

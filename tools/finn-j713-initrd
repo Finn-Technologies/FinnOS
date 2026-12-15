@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Build a supplemental input archive from a local, matching J713 ext4 image."""
+import argparse
+import gzip
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+
+from dissect.extfs import ExtFS
+
+MODULES = ("apple-dockchannel", "apple-rtkit-helper", "hid-apple-mtp-haptic",
+           "hid-apple-mtp-kiwi", "hid-apple", "hid-magicmouse", "hid-multitouch",
+           "dockchannel-hid")
+
+HOOK = """#!/usr/bin/ash
+run_hook() {
+    for name in @MODULES@; do
+        [ -d "/sys/module/${name//-/_}" ] && continue
+        insmod "/finn-input/$name.ko" || echo "Input module failed: $name" >&2
+    done
+}
+
+run_emergencyhook() {
+    ls /dev/disk/by-partuuid/
+    dmesg | grep -Ei 'nvme|394800000|394600000|394b28000|dockchannel|mtp|tpmtfw' | tail -20
+}
+"""
+
+
+def build(fs, bundle, work):
+    kernel = (bundle / "vmlinuz-linux-aurora").read_bytes()
+    if fs.get("/boot/vmlinuz-linux-aurora").open().read() != kernel:
+        raise ValueError("Root image and staged kernel differ")
+    initrd = (bundle / "initramfs-linux-aurora.img").read_bytes()
+    compressed = initrd.index(b"\x1f\x8b\x08", initrd.index(b"TRAILER!!!"))
+    archive = gzip.decompress(initrd[compressed:])
+    config = subprocess.check_output(["tar", "-xOf", "-", "config"], input=archive)
+    if b'\nHOOKS="udev"\n' not in config or b'EMERGENCYHOOKS=""' not in config:
+        raise ValueError("Unsupported mkinitcpio hooks")
+    config = config.replace(b'\nHOOKS="udev"', b'\nHOOKS="finn-input udev"')
+    config = config.replace(b'EMERGENCYHOOKS=""', b'EMERGENCYHOOKS="finn-input"')
+    (work / "config").write_bytes(config)
+    (work / "hooks").mkdir()
+    hook = work / "hooks/finn-input"
+    hook.write_text(HOOK.replace("@MODULES@", " ".join(MODULES)))
+    hook.chmod(0o755)
+    fw = "usr/lib/firmware/apple/tpmtfw-j713.bin"
+    data = fs.get("/" + fw).open().read()
+    if not data.startswith(b"HIDF"):
+        raise ValueError("Missing HIDF header")
+    (work / fw).parent.mkdir(parents=True)
+    (work / fw).write_bytes(data)
+    version = kernel.split(b"Linux version ", 1)[1].split(b" ", 1)[0].decode()
+    base = f"/usr/lib/modules/{version}/"
+    paths = fs.get(base + "modules.dep").open().read().decode().splitlines()
+    (work / "finn-input").mkdir()
+    for name in MODULES:
+        path, = [line.split(":")[0] for line in paths if line.split(":")[0].endswith("/" + name + ".ko")]
+        module = fs.get(base + path).open().read()
+        if b"vermagic=" + version.encode() + b" " not in module:
+            raise ValueError("Module version mismatch: " + name)
+        (work / "finn-input" / (name + ".ko")).write_bytes(module)
+    paths = sorted(str(p.relative_to(work)) for p in work.rglob("*")
+                   if not p.is_dir() or p.name in ("finn-input", "apple"))
+    raw = subprocess.check_output(["cpio", "-o", "-H", "newc", "-R", "0:0"], cwd=work,
+                                  input=("\n".join(paths) + "\n").encode())
+    data = gzip.compress(raw, mtime=0)
+    (bundle / "finn-j713-input.img").write_bytes(data)
+    files = ("vmlinuz-linux-aurora", "initramfs-linux-aurora.img", "finn-j713-input.img")
+    sums = {name: hashlib.sha256(blob).hexdigest()
+            for name, blob in zip(files, (kernel, initrd, data))}
+    (bundle / "finn-j713-input.json").write_text(json.dumps(sums, indent=2))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("image", type=Path)
+    parser.add_argument("bundle", type=Path)
+    args = parser.parse_args()
+    with args.image.open("rb") as image, tempfile.TemporaryDirectory() as work:
+        build(ExtFS(image), args.bundle, Path(work))

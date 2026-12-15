@@ -7,7 +7,7 @@ FinnOS is a modular Qt 6 / Wayland desktop operating system designed around stri
 ## 1. Boot Chain
 
 1. **Firmware & Bootloader (`src/boot`):**
-   - `finn-boot` (`finn-bootx64.efi`, `finn-bootaa64.efi`) is a freestanding C UEFI GOP bootloader with a BLS/UKI parser (`/usr/share/finn/boot/`).
+   - `finn-boot` (`finn-bootx64.efi`, `finn-bootaa64.efi`) is a freestanding C UEFI GOP bootloader with a BLS/UKI parser (`/usr/share/finn/boot/`). The black startup picker draws volume icons and Fixel Display Medium entry names with a selection arrow. The automatic boot timer runs without a visible countdown. To regenerate the printable ASCII glyph atlas from the bundled OTF, run `python3 tools/boot-font.py` with Pillow installed. Firmware text mode uses the firmware font.
    - BIOS systems and 100 MiB Windows-shared ESPs use GRUB (`ota/grub-ab.cfg` for A/B slot switching).
 2. **Kernel & Plymouth Splash:**
    - Standard boot entries pass `quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles`.

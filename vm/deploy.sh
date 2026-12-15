@@ -173,6 +173,7 @@ rsh "$HOST" "cd $REMOTE && \
              $SUDO install -Dm644 base/finn-greeter.service /etc/systemd/system/finn-greeter.service && \
              $SUDO install -Dm644 base/airootfs/etc/pam.d/finn-login-auth /etc/pam.d/finn-login-auth && \
              $SUDO install -Dm644 base/finn-tmpfiles.conf /usr/lib/tmpfiles.d/finn.conf && \
+             $SUDO install -Dm644 base/airootfs/etc/polkit-1/rules.d/50-finn-network.rules /etc/polkit-1/rules.d/50-finn-network.rules && \
              $SUDO install -Dm644 base/airootfs/etc/polkit-1/rules.d/50-finn-power.rules /etc/polkit-1/rules.d/50-finn-power.rules && \
              $SUDO udevadm control --reload-rules && \
              $SUDO udevadm trigger --action=add --subsystem-match=backlight && \

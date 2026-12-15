@@ -473,31 +473,13 @@ static EFI_STATUS boot_selected_entry(EFI_HANDLE image_handle,
     return st;
 }
 
-static void render_text_fallback(const BootEntry *entries, int count, int selected, int countdown_sec) {
+static void render_text_fallback(const BootEntry *entries, int count, int selected) {
     if (!gST || !gST->ConOut) return;
     gST->ConOut->ClearScreen(gST->ConOut);
-    con_puts("FinnOS Bootloader (systemd-boot compatible - Text/Debug Mode)\n");
-    con_puts("-------------------------------------------------------------\n\n");
     for (int i = 0; i < count; ++i) {
-        con_puts(i == selected ? "  > " : "    ");
+        con_puts(i == selected ? "> " : "  ");
         con_puts(entries[i].title);
-        if (entries[i].version[0]) {
-            con_puts("  (");
-            con_puts(entries[i].version);
-            con_puts(")");
-        }
-        con_puts("  [");
-        con_puts(entries[i].id);
-        con_puts("]\n");
-    }
-    con_puts("\nUp/Down or Left/Right: Select | Enter: Boot | T: Graphical Mode\n");
-    if (countdown_sec > 0) {
-        char num[4];
-        num[0] = (char)('0' + (countdown_sec % 10));
-        num[1] = '\0';
-        con_puts("Auto-boot in ");
-        con_puts(num);
-        con_puts("s...\n");
+        con_puts("\n");
     }
 }
 
@@ -681,8 +663,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     for (;;) {
         if (dirty) {
             if (text_mode) {
-                render_text_fallback(entries, entry_count, ui.selected_index,
-                                     (ui.countdown_ms + 999) / 1000);
+                render_text_fallback(entries, entry_count, ui.selected_index);
             } else {
                 ui.status_banner = status_buf[0] ? status_buf : NULL;
                 boot_ui_render(backbuf, fb_w, fb_h, entries, entry_count, &ui);
@@ -696,6 +677,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
         EFI_INPUT_KEY key;
         if (gST->ConIn && !EFI_ERROR(gST->ConIn->ReadKeyStroke(gST->ConIn, &key))) {
             ui.countdown_ms = 0;
+            status_buf[0] = '\0';
             dirty = 1;
             if (key.ScanCode == 0x03 || key.ScanCode == 0x01 || key.UnicodeChar == '\t') {
                 /* Right / Up / Tab */
@@ -766,7 +748,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
                 if (backbuf) gBS->FreePool(backbuf);
                 return boot_selected_entry(ImageHandle, esp_root, &entries[ui.selected_index]);
             }
-            if ((ui.countdown_ms % 80) < 16) dirty = 1;
+
         }
     }
 }

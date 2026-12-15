@@ -3929,11 +3929,9 @@ void SettingsController::checkForUpdates() {
 
 void SettingsController::applyUpdate(const QString& adminPassword) {
     if (update_applying_ || update_checking_) return;
-    QString updater = QStandardPaths::findExecutable(QStringLiteral("finn-update"));
-    if (updater.isEmpty() && QFileInfo::exists(QStringLiteral("/usr/local/bin/finn-update"))) {
-        updater = QStringLiteral("/usr/local/bin/finn-update");
-    }
-    if (updater.isEmpty()) {
+    const QString updater = QString::fromLatin1(finn::kFinnUpdateBin);
+    const QFileInfo tool(updater);
+    if (!tool.isExecutable() || tool.ownerId() != 0) {
         emit toastRequested(QStringLiteral("finn-update is not installed"), QStringLiteral("warning"));
         return;
     }
@@ -3946,14 +3944,14 @@ void SettingsController::applyUpdate(const QString& adminPassword) {
     QStringList full_args = {QStringLiteral("--json"), QStringLiteral("apply")};
     bool write_sudo_pw = false;
     if (::geteuid() != 0) {
-        const QString sudo_bin = QStandardPaths::findExecutable(QStringLiteral("sudo"));
-        if (sudo_bin.isEmpty()) {
+        const QString sudo_bin = QStringLiteral("/usr/bin/sudo");
+        if (!QFileInfo(sudo_bin).isExecutable()) {
             emit toastRequested(QStringLiteral("sudo is not available on this system"), QStringLiteral("error"));
             return;
         }
         program = sudo_bin;
         QStringList sudo_args;
-        if (!sudo_password_required_) {
+        if (adminPassword.isEmpty() && !sudo_password_required_) {
             sudo_args << QStringLiteral("-n");
         } else if (!adminPassword.isEmpty()) {
             sudo_args << QStringLiteral("-S") << QStringLiteral("-p") << QString();
@@ -3992,6 +3990,11 @@ void SettingsController::applyUpdate(const QString& adminPassword) {
                                     ? json_err
                                     : (err.isEmpty() ? QStringLiteral("Update failed (exit %1)").arg(code)
                                                      : err.section(QLatin1Char('\n'), -1));
+            // A cached sudo ticket may have expired since Settings opened.
+            if (!sudo_password_required_ && json_err.isEmpty() && ::geteuid() != 0) {
+                sudo_password_required_ = true;
+                emit usersChanged();
+            }
             update_status_ = msg;
             emit toastRequested(msg, QStringLiteral("error"));
         }

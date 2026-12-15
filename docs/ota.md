@@ -22,6 +22,12 @@ FinnOS ships an Ed25519-signed A/B slot updater (`finn-update` in `src/ota/finn-
 
 ## 2. CLI Reference (`finn-update`)
 
+Settings runs the installed system updater and offers the password prompt
+again after a failed noninteractive elevation. On 0.0.1A, the desktop session
+blocked privilege changes. For that build, sign in on the second console
+(Ctrl+Alt+F2) and check `finn-update status` and `sudo -v` there. Confirm
+an A/B layout and a verified update before applying it.
+
 ```sh
 finn-update status [--json]            # Show active slot, version, channel, and pending state
 finn-update check [--json]             # Query ota-<channel>/latest-<arch>.json and verify Ed25519 signature

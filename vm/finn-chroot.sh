@@ -186,6 +186,8 @@ if [ "$REPAIR_ONLY" != 1 ]; then
 
     step "services"
     mkdir -p /etc/polkit-1/rules.d
+    get /etc/polkit-1/rules.d/50-finn-network.rules base/airootfs/etc/polkit-1/rules.d/50-finn-network.rules
+    chmod 0644 /etc/polkit-1/rules.d/50-finn-network.rules 2>/dev/null || true
     get /etc/polkit-1/rules.d/50-finn-media.rules base/airootfs/etc/polkit-1/rules.d/50-finn-media.rules
     chmod 0644 /etc/polkit-1/rules.d/50-finn-media.rules 2>/dev/null || true
     get /etc/polkit-1/rules.d/50-finn-power.rules base/airootfs/etc/polkit-1/rules.d/50-finn-power.rules

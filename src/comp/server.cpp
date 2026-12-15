@@ -3180,6 +3180,9 @@ void CompositorServer::handleLibinputEvents() {
                 // support (finger count / method mask), so this is safe
                 // for every pointer device.
                 if (libinput_device_config_tap_get_finger_count(dev) > 0) {
+                    // Accelerate longer swipes while retaining libinput's fine motion curve.
+                    if (libinput_device_config_accel_is_available(dev))
+                        libinput_device_config_accel_set_speed(dev, 0.35);
                     libinput_device_config_tap_set_enabled(
                         dev, LIBINPUT_CONFIG_TAP_ENABLED);
                     libinput_device_config_tap_set_button_map(
@@ -3218,15 +3221,14 @@ void CompositorServer::handleLibinputEvents() {
                                         Qt::MouseButton btn) {
                     const QPointF global = output_window_->position() + local;
 #ifdef FINN_HAVE_GUI_PRIVATE
-                    QWindowSystemInterface::handleMouseEvent(
+                    // Each relative sample uses the cursor updated by the previous one.
+                    QWindowSystemInterface::handleMouseEvent<QWindowSystemInterface::SynchronousDelivery>(
                         output_window_, local, global, libinput_buttons_, btn,
                         etype, QGuiApplication::queryKeyboardModifiers());
 #else
-                    QCoreApplication::postEvent(
-                        output_window_,
-                        new QMouseEvent(etype, local, global,
-                                        libinput_buttons_, btn,
-                                        QGuiApplication::queryKeyboardModifiers()));
+                    QMouseEvent mouse(etype, local, global, libinput_buttons_, btn,
+                                      QGuiApplication::queryKeyboardModifiers());
+                    QCoreApplication::sendEvent(output_window_, &mouse);
 #endif
                 };
                 const QPointF at(cursor_x_, cursor_y_);

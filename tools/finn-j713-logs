@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Read boot diagnostics from an offline FinnOS ext4 partition on macOS."""
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import subprocess
+import sys
+import tempfile
+
+# journalctl needs seekable input. Keep the system journal private to the local VM.
+READER = r"""
+set -eu
+d=$(mktemp -d)
+trap 'rm -f "$d/system.journal"; rmdir "$d"' EXIT
+cat > "$d/system.journal"
+journalctl --no-pager --file="$d/system.journal" --list-boots | tail -3
+journalctl --no-pager --file="$d/system.journal" -o json \
+    --output-fields=MESSAGE,_BOOT_ID,_SYSTEMD_UNIT,_TRANSPORT,PRIORITY
+"""
+FILTER = re.compile(r'Linux version |Kernel command line|DART.*fault|394800000|394600000|'
+                    r'394b28000|\bmtp\b|dockchannel|apple.*(keyboard|trackpad)|'
+                    r'libinput|failed to start|kernel panic|drm.*(error|failed)|'
+                    r'tpmtfw|magicmouse|haptic|hid.apple|kiwi|input: Apple|'
+                    r'trackpad|touchpad|input module failed|nvme.*(error|timeout)', re.I)
+
+
+def inspect(fh):
+    from dissect.extfs import ExtFS
+    fs = ExtFS(fh)
+    found = False
+    for name, folder in fs.get("/var/log/journal").listdir().items():
+        if not re.fullmatch("[a-f0-9]{32}", name):
+            continue
+        files = folder.listdir()
+        journals = sorted((f for f in files if f.startswith("system") and
+                           f.endswith((".journal", ".journal~"))),
+                          key=lambda f: files[f].mtime, reverse=True)
+        for filename in journals[:2]:
+            node = files[filename]
+            if not 0 < node.size <= 256 * 1024 * 1024:
+                continue
+            with tempfile.TemporaryFile() as tmp:
+                tmp.write(node.open().read())
+                tmp.seek(0)
+                with subprocess.Popen(["/opt/homebrew/bin/limactl", "shell", "finnos", "sh", "-c", READER],
+                                      stdin=tmp, stdout=subprocess.PIPE) as proc:
+                    boots = {}
+                    for raw in proc.stdout:
+                        if not raw.startswith(b"{"):
+                            print(raw.decode(errors="replace").strip())
+                            continue
+                        entry = json.loads(raw)
+                        lines = boots.setdefault(entry.get("_BOOT_ID", "?"), [])
+                        msg = entry.get("MESSAGE", "")
+                        if isinstance(msg, str) and (FILTER.search(msg) or
+                                str(entry.get("_SYSTEMD_UNIT", "")).startswith("finn-")
+                                and entry.get("PRIORITY") in ("0", "1", "2", "3", "4")):
+                            lines.append(''.join(c for c in msg if c.isprintable())[:500])
+                    for boot, lines in list(boots.items())[-2:]:
+                        print("Boot", boot)
+                        print(*lines[-60:], sep="\n")
+                    found |= bool(boots)
+            if found and len(boots) >= 2:
+                break
+    if not found:
+        print("No readable persistent system journal.")
+
+
+if __name__ == "__main__":
+    stage = Path.home() / "finnos-apple-silicon-staging"
+    python = stage / "log-tools/bin/python"
+    if sys.argv[1:] == ["--stdin"]:
+        with os.fdopen(0, "rb") as fh:
+            try:
+                inspect(fh)
+            except FileNotFoundError:
+                print("No persistent journal directory found.")
+    else:
+        helper = runpy.run_path(str(Path(__file__).with_name("finn-j713-input")))
+        root = helper["build"](stage / "release/m1n1-bundle-j713")[1]
+        disk = helper["info"](str(root))
+        if (disk.get("MountPoint") or not disk["Internal"] or
+                disk["DiskUUID"].lower() != str(root)):
+            sys.exit("Expected the offline internal FinnOS partition")
+        # Rebooting into macOS also stops the local journal reader VM.
+        lima = "/opt/homebrew/bin/limactl"
+        state = subprocess.check_output([lima, "list", "--format", "{{.Status}}", "finnos"],
+                                        text=True).strip()
+        if state == "Stopped":
+            subprocess.run([lima, "start", "--tty=false", "finnos"], check=True)
+        elif state != "Running":
+            sys.exit("Local finnos VM is unavailable")
+        # Only opening the validated partition requires administrative privileges.
+        subprocess.run(["sudo", "/bin/sh", "-c",
+                        'exec /usr/bin/sudo -H -u "$SUDO_USER" -- "$2" -I "$3" --stdin < "$1"',
+                        "read-journal", "/dev/" + disk["DeviceIdentifier"],
+                        str(python), str(Path(__file__).resolve())], check=True)

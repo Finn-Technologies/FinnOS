@@ -254,7 +254,7 @@ test_efi_initrd: test_efi_initrd.c $(wildcard ../../src/boot/*.[ch])
 	$(CC) -std=c11 -O2 -g -Wall -Wextra -Werror -fshort-wchar -fno-builtin $(SAN) -o $@ $<
 
 test_bootloader: test_bootloader.cpp ../../src/boot/bls_parser.c \
-		../../src/boot/boot_ui.c ../../src/boot/bls_parser.h ../../src/boot/boot_ui.h
+		../../src/boot/boot_ui.c ../../src/boot/fixel_medium.h ../../src/boot/bls_parser.h ../../src/boot/boot_ui.h
 	$(CC) -std=c11 -O2 -g -Wall -Wextra -Werror $(SAN) -c -o bls_parser.o ../../src/boot/bls_parser.c
 	$(CC) -std=c11 -O2 -g -Wall -Wextra -Werror $(SAN) -c -o boot_ui.o ../../src/boot/boot_ui.c
 	$(CXX) $(CXXFLAGS) $(SAN) -I../../src -o $@ test_bootloader.cpp bls_parser.o boot_ui.o

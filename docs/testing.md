@@ -14,6 +14,7 @@ A compositor, shell, or app change that compiles is not proven to work. Run the 
 | `make bench` | Host-only CPU shell shadow blur microbenchmark (`bench/blur_bench.cpp`, no Qt required) | Yes |
 | `base/mkfinniso --check` | Verifies systemd unit parity between `base/` and `base/airootfs/etc/systemd/system/` plus image wiring | Yes (Linux) |
 | `sudo ota/verify-ab-linux.sh` | Loopback ext4 A/B OTA update, zstd delta, Ed25519 tamper rejection, and boot-tries rollback (runs in GitHub CI) | Yes (Linux root) |
+| `python3 -m unittest discover -s tests -p test_arm64_picker.py` | Forces the fallback COFF linker and checks the ARM64 EFI picker framebuffer before the kernel starts. This cannot verify physical input devices. | Yes (AArch64 QEMU and EDK2) |
 | `vm/test-boot.sh finnos.iso` | Boots an `x86_64` ISO under QEMU and waits for systemd userspace on `ttyS0` | Yes (QEMU) |
 
 On Linux, `make test-unit` also runs the [DeepSystem tests](deepsystem.md#host-verification)

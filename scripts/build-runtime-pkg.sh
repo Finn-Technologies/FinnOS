@@ -117,6 +117,8 @@ package() {
         "\$pkgdir/usr/lib/sysusers.d/finn.conf"
     install -Dm644 base/airootfs/usr/lib/tmpfiles.d/finn.conf \\
         "\$pkgdir/usr/lib/tmpfiles.d/finn.conf"
+    install -Dm644 base/airootfs/etc/polkit-1/rules.d/50-finn-network.rules \\
+        "\$pkgdir/etc/polkit-1/rules.d/50-finn-network.rules"
     install -Dm644 base/airootfs/etc/polkit-1/rules.d/50-finn-power.rules \\
         "\$pkgdir/etc/polkit-1/rules.d/50-finn-power.rules"
     install -Dm644 base/airootfs/etc/profile.d/homebrew.sh \\

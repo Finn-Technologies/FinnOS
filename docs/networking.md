@@ -6,6 +6,11 @@ FinnOS manages all wired, wireless, and VPN connections through **NetworkManager
 
 ## 1. Wi-Fi & Hidden / Enterprise Networks (`tools/finn-wifi-join`)
 
+The visible network list creates private profiles for desktop users. On seatd,
+`50-finn-network.rules` allows the session and shell services to scan, toggle
+Wi-Fi, control connections and edit the user's own profiles. System-wide
+profile changes still require separate authorization.
+
 **Settings → Network** lists visible Wi-Fi networks, saved profiles (autoconnect, priority, metered status, random/stable MAC address), IPv4/IPv6/DNS/MTU details (keyed by connection UUID), and an **Other network** flow backed by `finn-wifi-join`.
 
 `finn-wifi-join` supports open, Enhanced Open (`owe`), `wpa2-wpa3`, `wpa3` (SAE + required PMF), `wpa-eap` / `wpa2-eap` (PEAP/MSCHAPv2 or EAP-TLS), and `wpa3-eap` networks, including hidden SSIDs:

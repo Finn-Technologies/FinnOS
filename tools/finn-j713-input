@@ -1,0 +1,298 @@
+#!/usr/bin/env python3
+"""Build a J713 Aura payload and optionally switch a matching macOS ESP."""
+import argparse
+import gzip
+import hashlib
+import json
+import os
+import sys
+from pathlib import Path
+import plistlib
+import re
+import subprocess
+import tempfile
+from uuid import UUID
+
+
+def require(condition, reason):
+    if not condition:
+        raise SystemExit(reason)
+
+
+def build(bundle, legacy=False):
+    manifest = json.loads((bundle / "manifest.json").read_text())
+    require(manifest["board"] == "j713", "Expected a J713 bundle")
+    hashes = {item["name"]: item["sha256"] for item in manifest["files"]}
+
+    def original(name):
+        for path in (bundle / name, bundle / (name + ".orig")):
+            if path.is_file():
+                data = path.read_bytes()
+                if hashlib.sha256(data).hexdigest() == hashes[name]:
+                    return data
+        raise SystemExit(f"No manifest-matched copy of {name}")
+
+    aura = original("m1n1.bin")
+    dtb = original("t8132-j713.dtb")
+    packed = original("u-boot-nodtb.bin.gz")
+    uboot = gzip.decompress(packed)
+    require(uboot[56:60] == b"ARM\x64" and all(marker in uboot for marker in
+            (b"mtp-live-v1", b"J713: input startup", b"aurora,fallback-image",
+             b"aurora,fallback-initrd")), "Expected Aurora J713 U-Boot")
+    direct = (bundle / "stage2.bin").read_bytes()
+    require(direct.startswith(aura), "Stage two differs from bundle Aura")
+    config = re.fullmatch(
+        rb"boot=([\da-fA-F-]{36});vmlinuz-linux-aurora;m1n1/t8132-j713\.dtb;"
+        rb"initramfs-linux-aurora\.img\n(chosen\.bootargs=root=PARTUUID="
+        rb"([\da-fA-F-]{36}) [^\n\x00]+\n)", direct[len(aura):])
+    require(config, "Unrecognized direct boot configuration")
+    esp = UUID(config[1].decode())
+    root = UUID(config[3].decode())
+    # Aurora's EFI bootflow consumes its DTB and gzip payload before chosen options.
+    esp_key = f"chosen.asahi,efi-system-partition={esp}\n".encode()
+    if not legacy:
+        require(b"bootcmd=bootflow scan -b\0" in uboot, "Expected EFI bootflow")
+        return esp, root, direct, aura + dtb + packed + esp_key
+
+    # Reconstruct the first trial only to recognize it during rollback.
+    options = (config[2] + f"chosen.asahi,efi-system-partition={esp}\n".encode()
+               + b"chosen.aurora,fallback-image=vmlinuz-linux-aurora\n"
+               + b"chosen.aurora,fallback-initrd=initramfs-linux-aurora.img\n")
+    return esp, root, direct, aura + options + dtb + packed
+
+
+def info(device):
+    return plistlib.loads(subprocess.check_output(["diskutil", "info", "-plist", device]))
+
+
+def check_entry(volume, root, allow_input=False):
+    kernel = volume / "vmlinuz-linux-aurora"
+    with kernel.open("rb") as stream:
+        header = stream.read(64)
+        require(header[:2] == b"MZ" and header[56:60] == b"ARM\x64",
+                "Expected an ARM64 EFI stub kernel")
+        stream.seek(int.from_bytes(header[60:64], "little"))
+        require(stream.read(6) == b"PE\0\0\x64\xaa", "Invalid ARM64 PE header")
+    require((volume / "initramfs-linux-aurora.img").stat().st_size > 0, "Empty initramfs")
+    entry = volume / "loader/entries/finnos.conf"
+    if not entry.exists():
+        require(not list(entry.parent.glob("*.conf")), "Other boot entries found, leaving ESP unchanged")
+        entry.parent.mkdir(parents=True, exist_ok=True)
+        with entry.open("x") as out:
+            out.write("title FinnOS\nlinux /vmlinuz-linux-aurora\n"
+                      "initrd /initramfs-linux-aurora.img\n"
+                      f"options root=PARTUUID={root} rw rootwait console=tty0 loglevel=7\n")
+        print("Created", entry.name)
+    fields = {}
+    for line in entry.read_text().splitlines():
+        parts = line.split(None, 1)
+        if len(parts) == 2:
+            fields.setdefault(parts[0], []).append(parts[1].strip())
+    initrds = [["/initramfs-linux-aurora.img"]]
+    if allow_input:
+        initrds.append(initrds[0] + ["/finn-j713-input.img"])
+    require(fields.get("linux") == ["/vmlinuz-linux-aurora"] and
+            fields.get("initrd") in initrds and
+            [x.lower() for line in fields.get("options", []) for x in line.split()
+             if x.startswith("root=")] == [f"root=partuuid={root}"],
+            "Unexpected finnos.conf, stage two unchanged")
+    print("Verified FinnOS EFI kernel, initramfs path and root partition")
+
+
+def switch(volume, old, new, rollback, efi_hash, root, legacy=None):
+    matches = [p for p in volume.rglob("*.bin")
+               if p.name.lower() in ("stage2.bin", "boot.bin") and p.is_file()
+               and p.read_bytes() in (old, legacy)]
+    require(len(matches) == 1, "Expected exactly one matching active stage two")
+    target = matches[0]
+    backup = target.with_name(target.name + ".direct-backup")
+    efi = volume / "EFI/BOOT/BOOTAA64.EFI"
+    saved = efi.with_name("BOOTAA64.EFI.finn-j713-backup")
+    move = rollback and target.read_bytes() == legacy and saved.exists()
+    source, dest = saved, efi
+    if move:
+        require(not efi.exists() and hashlib.sha256(saved.read_bytes()).hexdigest() == efi_hash,
+                "Unexpected EFI backup or conflict")
+    if not rollback:
+        require(efi.is_file() and hashlib.sha256(efi.read_bytes()).hexdigest() == efi_hash,
+                "Expected the original FinnOS EFI loader")
+        check_entry(volume, root)
+        if not backup.exists():
+            with backup.open("xb") as out:
+                out.write(old)
+    require(backup.read_bytes() == (new if rollback else old), "Backup mismatch")
+    with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as out:
+        out.write(new)
+    temp = Path(out.name)
+    try:
+        require(temp.read_bytes() == new, "Staging failed")
+        subprocess.run(["sync"], check=True)
+        if move:
+            source.rename(dest)
+        try:
+            temp.replace(target)
+        except BaseException:
+            if move:
+                dest.rename(source)
+            raise
+        if move:
+            print("Renamed", source.name, "to", dest.name)
+        subprocess.run(["sync"], check=True)
+        require(target.read_bytes() == new, "Readback failed")
+    finally:
+        temp.unlink(missing_ok=True)
+    print("Updated", target)
+    if rollback:
+        receipt = volume / "m1n1/picker-hashes.json"
+        if receipt.is_file():
+            entry = volume / "loader/entries/finnos.conf"
+            expected = json.loads(receipt.read_text())
+            for path in (entry, efi):
+                saved = path.with_name(path.name + ".before-picker")
+                if (saved.is_file() and path.is_file() and
+                        hashlib.sha256(path.read_bytes()).hexdigest() == expected.get(path.name) and
+                        hashlib.sha256(saved.read_bytes()).hexdigest() == expected.get(saved.name)):
+                    replace_verified(path, saved.read_bytes())
+                    print("Restored", path.name)
+                else:
+                    print("Direct boot restored. Leaving changed file alone", path.name)
+        for log in volume.rglob("*stage2.log"):
+            try:
+                with log.open("rb") as stream:
+                    lines = stream.read(2**20).decode(errors="replace").splitlines()
+                for line in lines:
+                    if re.search(r"mtp|handoff failed|boot failed|no valid payload", line, re.I):
+                        print("Aura", "".join(c for c in line if c.isprintable())[:300])
+            except OSError as error:
+                print("Stage two restored, log unavailable", error)
+
+
+def replace_verified(path, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+        out.write(data)
+    temp = Path(out.name)
+    try:
+        require(temp.read_bytes() == data, f"Could not stage {path.name}")
+        temp.replace(path)
+        require(path.read_bytes() == data, f"Readback failed for {path.name}")
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def update_picker(volume, live, direct, root, efi_hash, picker, bundle):
+    stage = volume / "m1n1/stage2.bin"
+    require(stage.read_bytes() == live and
+            stage.with_name("stage2.bin.direct-backup").read_bytes() == direct,
+            "Expected the EFI trial and its original direct boot backup")
+    efi = volume / "EFI/BOOT/BOOTAA64.EFI"
+    entry = volume / "loader/entries/finnos.conf"
+    require(entry.is_file(), "Missing FinnOS entry")
+    check_entry(volume, root, allow_input=True)
+    sums = json.loads((bundle / "finn-j713-input.json").read_text())
+    extra = volume / "finn-j713-input.img"
+    supplement = (bundle / extra.name).read_bytes()
+    for name in ("vmlinuz-linux-aurora", "initramfs-linux-aurora.img", extra.name):
+        data = supplement if name == extra.name else (volume / name).read_bytes()
+        require(hashlib.sha256(data).hexdigest() == sums[name], f"Image mismatch: {name}")
+    require(not extra.exists() or extra.read_bytes() == supplement, "Conflicting input archive")
+    current = efi.read_bytes()
+    record = stage.with_name("picker-hashes.json")
+    previous = json.loads(record.read_text()) if record.exists() else {}
+    upgrading = hashlib.sha256(current).hexdigest() != efi_hash
+    if upgrading:
+        # A rebuild may change the picker, but must never replace unrelated boot files.
+        for path in (efi, entry):
+            for item in (path, path.with_name(path.name + ".before-picker")):
+                require(item.is_file() and previous.get(item.name) ==
+                        hashlib.sha256(item.read_bytes()).hexdigest(),
+                        f"Unexpected changes to {item.name}, leaving boot files alone")
+        require(previous["BOOTAA64.EFI.before-picker"] == efi_hash,
+                "Original EFI loader backup mismatch")
+    offset = int.from_bytes(picker[60:64], "little")
+    require(picker[:2] == b"MZ" and picker[offset:offset+6] == b"PE\0\0\x64\xaa"
+            and picker[offset+92:offset+94] == b"\x0a\0", "Expected an ARM64 EFI application")
+    old = entry.read_bytes()
+    # mkinitcpio preserves the case of the value in /dev/disk/by-partuuid.
+    config = re.sub(rb"(?im)^(options[ \t]+[^\r\n]*?\broot=)partuuid=" +
+                    str(root).encode() + rb"(?=\s|$)",
+                    lambda m: m[1] + f"PARTUUID={root}".encode(), old)
+    require(f"root=PARTUUID={root}".encode() in config, "Root normalization failed")
+    config = re.sub(rb"(?m)^title[ \t]+FinnOS \(Apple Silicon\)(?=\r?$)",
+                    b"title FinnOS", config)
+    config = re.sub(rb"(?m)^options[ \t]+([^\r\n]+)", lambda m:
+                    b"options " + b" ".join([arg for arg in m[1].split()
+                                             if arg not in (b"quiet", b"splash", b"rootwait")]
+                                            + [b"rootwait"]), config)
+    if not re.search(rb"(?m)^initrd[ \t]+/finn-j713-input\.img\s*$", config):
+        config = config.rstrip() + b"\ninitrd /finn-j713-input.img\n"
+    receipt = {}
+    for path, data in ((efi, current), (entry, old)):
+        backup = path.with_name(path.name + ".before-picker")
+        if not backup.exists():
+            with backup.open("xb") as out:
+                out.write(data)
+        require(upgrading or backup.read_bytes() == data, "Backup conflict")
+        receipt[backup.name] = hashlib.sha256(backup.read_bytes()).hexdigest()
+        receipt[path.name] = hashlib.sha256(picker if path == efi else config).hexdigest()
+    subprocess.run(["sync"], check=True)
+    if not extra.exists():
+        replace_verified(extra, supplement)
+    try:
+        if config != old:
+            replace_verified(entry, config)
+        if current != picker:
+            replace_verified(efi, picker)
+        replace_verified(record, json.dumps(receipt).encode())
+    except BaseException:
+        replace_verified(efi, current)
+        replace_verified(entry, old)
+        if previous:
+            replace_verified(record, json.dumps(previous).encode())
+        raise
+    print("Updated FinnOS picker and root=PARTUUID=" + str(root))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["build", "install", "rollback", "update-picker"])
+    parser.add_argument("--bundle", type=Path, default=Path.home() /
+                        "finnos-apple-silicon-staging/release/m1n1-bundle-j713")
+    args = parser.parse_args()
+    esp, root, direct, live = build(args.bundle)
+    if args.action == "build":
+        output = args.bundle / "stage2-uboot.bin"
+        output.write_bytes(live)
+        print(output, hashlib.sha256(live).hexdigest())
+    else:
+        device = info(str(esp))
+        require(device["Internal"] and UUID(device["DiskUUID"]) == esp and
+                UUID(info(str(root))["DiskUUID"]) == root, "Partition mismatch")
+        disk = device["DeviceIdentifier"]
+        require(not device.get("MountPoint"), "Unmount the ESP first")
+        # FSKit gives the mounting user exclusive access to the FAT volume.
+        if os.geteuid() != 0:
+            sys.exit(subprocess.call(["sudo", sys.executable, "-I", str(Path(__file__).resolve()),
+                                      args.action, "--bundle", str(args.bundle.resolve())]))
+        volume = Path(tempfile.mkdtemp(prefix="finn-esp-"))
+        try:
+            result = subprocess.run(["/sbin/mount", "-F", "-t", "msdos", "-o",
+                                     "nobrowse", "/dev/" + disk, str(volume)])
+            require(result.returncode == 0, "FSKit mount failed. Stage two unchanged.")
+            try:
+                rollback = args.action == "rollback"
+                manifest = json.loads((args.bundle / "manifest.json").read_text())
+                efi_hash = next((f["sha256"] for f in manifest["files"]
+                                 if f["name"] == "finn-bootaa64.efi"), None)
+                if args.action == "update-picker":
+                    picker = Path(__file__).resolve().parents[1] / "src/boot/finn-bootaa64.efi"
+                    update_picker(volume, live, direct, root, efi_hash, picker.read_bytes(), args.bundle)
+                else:
+                    switch(volume, live if rollback else direct,
+                           direct if rollback else live, rollback, efi_hash, root,
+                           build(args.bundle, legacy=True)[3] if rollback else None)
+            finally:
+                subprocess.run(["/usr/sbin/diskutil", "unmount", disk], check=True)
+        finally:
+            if not os.path.ismount(volume):
+                volume.rmdir()
+        print("ESP unmounted. Ready to reboot.")

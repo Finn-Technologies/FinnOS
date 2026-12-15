@@ -888,7 +888,7 @@ def check_initrd_size(initrd: Path, firmware_size: int) -> None:
 def boot_entry(kernel: Path, initrd: Path, options: str) -> str:
     # The asahi hook consumes /vendorfw before the input drivers probe.
     # A separate leading newc archive keeps machine data off the public image.
-    return ("title   FinnOS (Apple Silicon)\n"
+    return ("title   FinnOS\n"
             f"linux   /{kernel.name}\n"
             "initrd  /vendorfw/firmware.cpio\n"
             f"initrd  /{initrd.name}\n"
@@ -3254,7 +3254,7 @@ def run_real_install(plan: InstallPlan, args: argparse.Namespace, host: Optional
         entries_dir.mkdir(parents=True, exist_ok=True)
         loader_entry = entries_dir / "finnos.conf"
         loader_entry.write_text(
-            boot_entry(*assets[:2], f"root=PARTUUID={root_partuuid} rw quiet splash"),
+            boot_entry(*assets[:2], f"root=PARTUUID={root_partuuid.lower()} rw rootwait quiet splash"),
             encoding="utf-8",
         )
         print(f"  Wrote {loader_entry} (root=PARTUUID={root_partuuid})")

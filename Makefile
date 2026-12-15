@@ -97,6 +97,8 @@ install-udev-rules:
 	install -m644 base/airootfs/etc/udev/rules.d/*.rules "$(DESTDIR)/etc/udev/rules.d/"
 
 install: all install-udev-rules
+	install -Dm644 base/airootfs/etc/polkit-1/rules.d/50-finn-network.rules \
+		$(DESTDIR)/etc/polkit-1/rules.d/50-finn-network.rules
 	install -Dm644 base/airootfs/etc/polkit-1/rules.d/50-finn-media.rules \
 		$(DESTDIR)/etc/polkit-1/rules.d/50-finn-media.rules
 	$(MAKE) -C src/session install PREFIX=$(PREFIX) DESTDIR=$(DESTDIR)

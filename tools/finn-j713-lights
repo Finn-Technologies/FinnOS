@@ -1,0 +1,71 @@
+#!/bin/bash
+# Build from a staged cmake install on the ARM64 build guest.
+set -euo pipefail
+stage=${1:?pass the staged usr/local directory}
+files=(lib/libfinnui{,_qml}.so.1.0.0 bin/finn-{comp,shell,settings,apple-silicon-setup})
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+tar -C "$stage" -czf "$tmp/data" "${files[@]}"
+cat <<'HEADER'
+#!/bin/bash
+set -euo pipefail
+export PATH=/usr/bin:/bin
+[[ $EUID == 0 && $(uname -m) == aarch64 ]] && grep -qx ID=finnos /etc/os-release &&
+    grep -zqx apple,j713 /proc/device-tree/compatible || { echo "Requires root on FinnOS J713"; exit 1; }
+HEADER
+declare -p files
+echo "digest=$(sha256sum "$tmp/data" | cut -d' ' -f1)"
+cat <<'BODY'
+base=/usr/local
+backup=/var/backups/finn-j713-lights
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+replace() {
+    local f next
+    for f in "${files[@]}"; do
+        next=$(mktemp "$base/$f.XXXXXX") || return 1
+        install -m755 "$1/$f" "$next" && mv -fT "$next" "$base/$f" || return 1
+    done
+}
+if [[ ${1:-} == rollback ]]; then
+    (cd "$backup" && sha256sum -c checksums)
+    replace "$backup"
+    echo "Desktop restored. Reboot FinnOS."
+    exit
+fi
+[[ $# == 0 && ! -e $backup ]] || { echo "Check arguments or existing backup at $backup"; exit 1; }
+sed '1,/^__DATA__$/d' "$0" >"$tmp/data"
+echo "$digest  $tmp/data" | sha256sum -c -
+tar --no-same-owner -xzf "$tmp/data" -C "$tmp"
+for name in libfinnui libfinnui_qml; do
+    ln -s "$name.so.1.0.0" "$tmp/lib/$name.so.1"
+done
+for f in "$tmp"/bin/finn-{comp,shell,settings} "$base"/bin/finn-{session,greeter,oobe}; do
+    LD_LIBRARY_PATH="$tmp/lib" ldd -r "$f" >"$tmp/report" 2>&1
+    if grep -E 'not found|undefined symbol' "$tmp/report"; then exit 1; fi
+done
+mkdir -p /var/backups
+saved=$(mktemp -d /var/backups/finn-lights.XXXXXX)
+(cd "$base" && cp --parents "${files[@]}" "$saved" && sha256sum "${files[@]}" >"$saved/checksums")
+mv -T "$saved" "$backup"
+if ! replace "$tmp"; then
+    echo "Update failed. Restoring desktop."
+    replace "$backup"
+    exit 1
+fi
+led=/sys/class/leds/kbd_backlight
+if [[ -r $led/brightness && -r $led/max_brightness ]]; then
+    if [[ $(<"$led/brightness") == 0 ]]; then
+        max=$(<"$led/max_brightness")
+        echo $(((max+1)/2)) >"$led/brightness" || echo "Keyboard brightness write failed"
+    fi
+    echo "Keyboard brightness $(<"$led/brightness") of $(<"$led/max_brightness")"
+else
+    echo "No kbd_backlight detected. Check finn-apple-silicon-setup status."
+fi
+compgen -G '/sys/class/leds/input*::capslock' || echo "No Caps Lock LED detected"
+echo "Desktop updated. Reboot FinnOS."
+exit 0
+__DATA__
+BODY
+cat "$tmp/data"

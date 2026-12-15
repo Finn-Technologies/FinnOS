@@ -142,7 +142,16 @@ void test_gop_render_and_hit_test() {
     st.pointer_y = H / 2;
     boot_ui_render(fb.data(), W, H, entries, 5, &st);
 
-    // Verify non-uniform rendered pixels across cards and header.
+    // A hidden countdown must never paint headers, hints or progress bars.
+    assert(fb[0] == 0xff000000U);
+    for (int i = 0; i < W * 100; ++i) {
+        assert(fb[i] == fb[0]);
+        assert(fb[fb.size() - i - 1] == fb[0]);
+    }
+    const auto original = fb;
+    st.countdown_ms = 0;
+    boot_ui_render(fb.data(), W, H, entries, 5, &st);
+    assert(fb == original);
     size_t non_bg = 0;
     for (uint32_t px : fb) {
         if (px != fb[0]) ++non_bg;

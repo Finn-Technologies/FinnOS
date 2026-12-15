@@ -24,6 +24,7 @@
 
 #include "session/client.hpp"
 #include "system/nmcli_security.hpp"
+#include <unistd.h>
 
 namespace finn::sys {
 namespace {
@@ -674,6 +675,9 @@ void FinnDesktopServices::connectWifi(const QString& ssid,
     }
     args << QStringLiteral("dev") << QStringLiteral("wifi")
          << QStringLiteral("connect") << ssid;
+    // Keep saved credentials scoped to the logged-in user.
+    if (::geteuid() != 0)
+        args << QStringLiteral("private") << QStringLiteral("yes");
 
     auto* proc = new QProcess(this);
     wifi_connect_proc_ = proc;
