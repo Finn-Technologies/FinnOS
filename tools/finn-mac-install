@@ -33,6 +33,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from contextlib import ExitStack
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -2558,6 +2559,28 @@ def _checked_slice(disk: str, part: str, kind: str, minimum: int,
     return str(ident)
 
 
+def _mount_new_esp(disk: str, part: str, size: int, identifier: str, mounts: ExitStack) -> Path:
+    """The normal FAT driver can be unavailable on Macs using FSKit."""
+    dev = "/dev/" + part
+    _checked_slice(disk, part, "esp", size, identifier)
+    subprocess.run(["diskutil", "mount", dev], check=False)
+    mounted = _diskutil_info_plist(dev).get("MountPoint")
+    if mounted:
+        path = Path(mounted)
+    else:
+        _checked_slice(disk, part, "esp", size, identifier)
+        path = Path(tempfile.mkdtemp(prefix="finn-esp-")).resolve()
+        # Never recursively clean up a directory that might still be mounted.
+        mounts.callback(lambda: None if path.is_mount() else path.rmdir())
+        subprocess.run(["/sbin/mount", "-F", "-t", "msdos", "-o", "nobrowse",
+                        dev, str(path)], check=True)
+    mounts.callback(subprocess.run, ["diskutil", "unmount", dev], check=True)
+    _checked_slice(disk, part, "esp", size, identifier)
+    if not path.is_mount() or not path.is_dir():
+        raise RuntimeError(f"Failed to mount newly formatted ESP {dev}")
+    return path
+
+
 def _verify_written_root(source: Path, size: int, expected: str) -> None:
     """Read back exactly the image extent, before selecting the new startup target."""
     if size <= 0 or not re.fullmatch(r"[0-9a-f]{64}", expected):
@@ -3044,6 +3067,7 @@ def run_real_install(plan: InstallPlan, args: argparse.Namespace, host: Optional
         print(f"ERROR: {exc}. No disk changes were made.", file=sys.stderr)
         return 1
 
+    esp_mounts = ExitStack()
     auto_stub_tmp: Optional[tempfile.TemporaryDirectory] = None
     try:
         if getattr(args, "auto_stub", False):
@@ -3192,13 +3216,7 @@ def run_real_install(plan: InstallPlan, args: argparse.Namespace, host: Optional
         esp_rdev = f"/dev/r{esp_slice}"
         subprocess.run(["diskutil", "unmount", esp_dev], check=False)
         subprocess.run(["newfs_msdos", "-F", "32", "-v", "FINNOS_ESP", esp_rdev], check=True)
-        subprocess.run(["diskutil", "mount", esp_dev], check=True)
-        esp_info = _diskutil_info_plist(esp_dev)
-        _checked_slice(plan.disk_id, esp_slice, "esp", esp_bytes, esp_uuid)
-        esp_mount_str = esp_info.get("MountPoint")
-        if not esp_mount_str or not Path(esp_mount_str).is_dir():
-            raise RuntimeError(f"Failed to mount newly formatted ESP {esp_dev}.")
-        esp_mount = Path(esp_mount_str)
+        esp_mount = _mount_new_esp(plan.disk_id, esp_slice, esp_bytes, esp_uuid, esp_mounts)
 
         stage_cmd = [
             str(M1N1_STAGE_SCRIPT),
@@ -3261,7 +3279,7 @@ def run_real_install(plan: InstallPlan, args: argparse.Namespace, host: Optional
 
         # Step 5: Unmount ESP cleanly and print Recovery OS (1TR) instructions (NEVER auto-reboot)
         print(f"\n[Step 5/5] Unmounting {esp_dev}...")
-        subprocess.run(["diskutil", "unmount", esp_dev], check=True)
+        esp_mounts.close()
         _checked_slice(plan.disk_id, root_slice, "linux", plan.root_bytes, root_partuuid)
         (stub_mount / "finn-esp.uuid").write_text(esp_uuid.upper() + "\n", encoding="ascii")
         _select_staged_stub(stub_container, stub_mount)
@@ -3275,6 +3293,7 @@ def run_real_install(plan: InstallPlan, args: argparse.Namespace, host: Optional
             print(f"  {line}")
         return 0
     finally:
+        esp_mounts.close()
         if auto_stub_tmp is not None:
             auto_stub_tmp.cleanup()
 

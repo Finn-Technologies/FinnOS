@@ -74,6 +74,8 @@ The tool hashes the selected Swift converters before compiling them in a tempora
 
 An explicit `--out-dir` writes `firmware.cpio` and `manifest.txt` inside a new private directory on the target. Keep these files private and machine-local. The N1 image uses the target's ticket. J873g receives both its device-tree filename and the driver's legacy filename. A missing required trackpad image, invalid HIDF header, corrupt archive, unsafe path or mismatched manifest stops validation. A missing optional file can leave its device unavailable. A diagnostic archive from `--collect-firmware` contains raw inputs and cannot substitute for the converted package.
 
+On a fresh install, if diskutil cannot mount the new EFI partition, the installer retries with a private FSKit FAT mount. It checks the partition identity before staging files and unmounts on failure.
+
 The EFI entry passes `/vendorfw/firmware.cpio` first and the compressed initramfs second. The early Asahi hook then copies the unpacked files into a temporary filesystem under `/usr/lib/firmware/vendor` before the desktop starts. The ASMedia controller file is also made available to U-Boot when present. The public image excludes this Mac-specific package. Build-time warnings about `apple/tpmtfw-*.bin` are expected until the target provides its local firmware.
 
 ## Keyboard, trackpad and screen
@@ -150,7 +152,7 @@ direct boot and handles the renamed EFI loader from the first trial.
 Keep the original bundle.
 To revert from macOS, run `tools/finn-j713-input rollback`.
 
-Hardware verification is pending. Check the kernel log for MTP retention,
+The J713 owner verified input and lighting with the supplement below. Check the kernel log for MTP retention,
 RTKit timeouts and DART faults, then check actual keyboard, trackpad motion,
 clicks and keyboard lighting separately.
 

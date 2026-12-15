@@ -2,6 +2,7 @@
 """Tests for Apple Silicon hardware bring-up, boot chain, notch UI, and macOS installer."""
 
 import gzip
+from contextlib import ExitStack
 import hashlib
 import io
 import json
@@ -184,6 +185,25 @@ class AppleSiliconSupportTest(unittest.TestCase):
                              ("j704", "speakersafetyd"), ("j804", "speakersafetyd")):
             output = subprocess.check_output([SETUP_HELPER, "detect", "--board", board], text=True)
             self.assertRegex(output, r"Speaker Safety:\s+" + guard + r"\n")
+
+    def test_new_esp_fskit_fallback_and_cleanup(self):
+        mount = runpy.run_path(str(MAC_INSTALLER))["_mount_new_esp"]
+        for native in (True, False):
+            with self.subTest(native=native), tempfile.TemporaryDirectory() as tmp:
+                info = mock.Mock(return_value={"MountPoint": tmp if native else ""})
+                verify = mock.Mock()
+                with mock.patch.dict(mount.__globals__, _diskutil_info_plist=info, _checked_slice=verify), \
+                        mock.patch.object(subprocess, "run") as run, \
+                        mock.patch.object(pathlib.Path, "is_mount", side_effect=[True, False]):
+                    with self.assertRaisesRegex(RuntimeError, "stage failed"), ExitStack() as mounts:
+                        path = mount("disk0", "disk0s4", 100, "id", mounts)
+                        self.assertTrue(path.is_dir())
+                        raise RuntimeError("stage failed")
+                    verify.assert_called_with("disk0", "disk0s4", "esp", 100, "id")
+                    self.assertEqual(path.exists(), native)
+                    self.assertEqual(run.call_args_list[-1].args[0], ["diskutil", "unmount", "/dev/disk0s4"])
+                    self.assertEqual(any(c.args[0][:2] == ["/sbin/mount", "-F"]
+                                         for c in run.call_args_list), not native)
 
     def test_early_firmware_and_loader_budget(self):
         api = runpy.run_path(str(MAC_INSTALLER))
