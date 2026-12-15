@@ -252,15 +252,32 @@ DisplayModeProbe probe_display_modes(const std::string& drm_root) {
     std::error_code ec;
     if (!fs::is_directory(drm_root, ec)) return probe;
 
-    std::vector<std::string> entries;
+    struct Connector {
+        std::string name;
+        bool apple;
+        int priority;
+    };
+    // Apple silicon exposes the GPU and display controller separately.
+    // On first boot, choose DCP over the boot framebuffer and prefer eDP.
+    // A disconnected port or one without modes still falls through.
+    std::vector<Connector> entries;
     for (const auto& entry : fs::directory_iterator(drm_root, ec)) {
-        if (entry.is_directory(ec)) entries.push_back(entry.path().filename().string());
-    }
-    std::sort(entries.begin(), entries.end());
-
-    for (const std::string& name : entries) {
+        if (!entry.is_directory(ec)) continue;
+        auto name = entry.path().filename().string();
         const auto dash = name.find('-');
-        if (name.rfind("card", 0) != 0 || dash == std::string::npos) continue;
+        if (!name.starts_with("card") || dash == std::string::npos) continue;
+        const auto card = fs::path(drm_root) / name.substr(0, dash);
+        const bool apple = read_text(card / "device/uevent").find("DRIVER=apple-drm\n") != std::string::npos;
+        const int priority = !apple ? 2 : (name.find("-eDP-") == dash ? 0 : 1);
+        entries.push_back({std::move(name), apple, priority});
+    }
+    std::sort(entries.begin(), entries.end(), [](const Connector& a, const Connector& b) {
+        return a.priority == b.priority ? a.name < b.name : a.priority < b.priority;
+    });
+
+    for (const auto& entry : entries) {
+        const auto& name = entry.name;
+        const auto dash = name.find('-');
         const fs::path connector_dir = fs::path(drm_root) / name;
         if (trim(read_text(connector_dir / "status")) != "connected") continue;
 
@@ -291,6 +308,7 @@ DisplayModeProbe probe_display_modes(const std::string& drm_root) {
         probe.connector = name.substr(dash + 1);
         probe.device = "/dev/dri/" + name.substr(0, dash);
         probe.hardware_detected = true;
+        probe.apple_display = entry.apple;
         break;  // finn-comp currently composites a single output
     }
     return probe;

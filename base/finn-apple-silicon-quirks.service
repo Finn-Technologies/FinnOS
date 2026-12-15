@@ -3,6 +3,7 @@ Description=FinnOS Apple Silicon Runtime Hardware Quirks
 Documentation=man:finn-apple-silicon-setup(1)
 ConditionPathExists=/proc/device-tree/compatible
 After=local-fs.target
+Before=finn-comp.service finn-shell.service
 
 [Service]
 Type=oneshot

@@ -6,10 +6,12 @@
 # Apple Silicon boots through m1n1 -> U-Boot -> UEFI (finn-bootaa64.efi / GRUB)
 # on a 16 KiB kernel page size. Proprietary Apple vendor firmware is never
 # shipped in the image; it is extracted locally from the machine's macOS/ESP
-# partition using base/apple-silicon/finn-apple-fwextract.sh (asahi-fwextract).
+# partition via the asahi initramfs hook using a converted vendorfw package.
 
 # The init system, PAM stack, and base system utilities.
 base
+archlinuxarm-keyring
+omarchy-keyring
 systemd
 systemd-sysvcompat
 pam
@@ -23,11 +25,17 @@ kbd
 plymouth
 
 # Apple Silicon kernel and bare-metal boot/hardware stack.
-# linux-aurora provides M1-M4 and MacBook Neo (j700) support including
-# experimental M4 (t8132) j713/j715 device trees. On M1/M2 systems that
+# The Aurora track covers M1 through M6 and MacBook Neo (j700).
+# Hardware validation varies by board. On M1/M2 systems that
 # prefer the mainline-tracking Asahi kernel, linux-aurora can be swapped
 # for linux-asahi.
 linux-aurora
+# SEP-aware provider must precede the daemon dependency.
+libfprint-git
+keyutils
+fprintd
+python-gobject
+polkit
 aura
 uboot-aurora
 aurora-scripts
@@ -38,7 +46,16 @@ speakersafetyd
 bankstown
 triforce-lv2
 avd-fw
-linux-firmware
+# Select the applicable firmware packages. The generic metapackage also
+# installs hundreds of MiB for PC graphics cards and x86 processors.
+linux-firmware-atheros
+linux-firmware-broadcom
+linux-firmware-cirrus
+linux-firmware-mediatek
+linux-firmware-other
+linux-firmware-realtek
+linux-firmware-ti
+wireless-regdb
 libdrm
 libinput
 seatd

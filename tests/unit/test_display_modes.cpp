@@ -144,6 +144,26 @@ bool test_probe_and_intersection() {
     CHECK(has_mode(probe.modes, 800, 600, 0));  // no invented refresh rate
     CHECK(!has_mode(probe.modes, 2560, 1440, 144));  // EDID-only mode is not kernel-advertised
     CHECK(probe.modes.front().width == 1920 && probe.modes.front().native);
+    CHECK(!probe.apple_display);
+
+    const auto panel = dir.path() / "card2-eDP-1";
+    const auto external = dir.path() / "card2-DP-1";
+    for (const auto& port : {panel, external}) {
+        fs::create_directories(port);
+        std::ofstream(port / "status") << "connected\n";
+        std::ofstream(port / "modes") << "3024x1964\n";
+    }
+    // A different driver keeps its existing output selection.
+    CHECK(finn::sys::probe_display_modes(dir.path().string()).device == "/dev/dri/card0");
+    fs::create_directories(dir.path() / "card2/device");
+    std::ofstream(dir.path() / "card2/device/uevent") << "DRIVER=apple-drm\n";
+    const auto dcp = finn::sys::probe_display_modes(dir.path().string());
+    CHECK(dcp.apple_display && dcp.device == "/dev/dri/card2" && dcp.connector == "eDP-1");
+    CHECK(finn::sys::qt_connector_name(dcp.connector) == "eDP1");
+    std::ofstream(panel / "status") << "disconnected\n";
+    CHECK(finn::sys::probe_display_modes(dir.path().string()).connector == "DP-1");
+    std::ofstream(external / "modes") << "";
+    CHECK(!finn::sys::probe_display_modes(dir.path().string()).apple_display);
     return true;
 }
 

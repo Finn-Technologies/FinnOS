@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: MIT
+# Pin the complete upstream tree. J804 needs coordinated changes to DART,
+# DCP, SEP, input and the device tree plus the matching Aura handoff.
+pkgname=linux-aurora
+# Between the packaged aurora14 and its next update in the package manager.
+pkgver=7.3.0.aurora14.finn20261215
+pkgrel=1
+_commit=a4aa1bbabc84e3e8bc52431a7eebb85a5fe470d6
+_local=-finn-aurora-a4aa1bba
+arch=(aarch64)
+pkgdesc="16 KiB kernel for FinnOS Apple Silicon development images"
+url=https://github.com/aurora-silicon/linux
+license=(GPL-2.0-only)
+depends=(coreutils kmod initramfs 'aura>=1.0.0b21.finn20261215')
+makedepends=(bc bison clang cpio dtc flex git libelf lld llvm openssl pahole
+             perl python rust rust-src tar xz)
+provides=("linux-asahi=$pkgver" WIREGUARD-MODULE)
+conflicts=(linux-asahi)
+options=(!debug !strip !buildflags !lto)
+source=("linux-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/linux/tar.gz/$_commit")
+sha256sums=(853cac860bf9e6f3be9913ccb462b8fc294a174d46002f5593004a31df8dfcf2)
+
+_kernel_make() {
+    make -C "$srcdir/linux-$_commit" ARCH=arm64 LLVM=1 O="$srcdir/kbuild" \
+        LOCALVERSION="$_local" KBUILD_BUILD_USER=finn KBUILD_BUILD_HOST=builder \
+        KBUILD_BUILD_TIMESTAMP="2026-12-15 08:15:00 UTC" KBUILD_BUILD_VERSION=1 "$@"
+}
+
+prepare() {
+    cd "$srcdir/linux-$_commit"
+    # Keep two upstream KUnit fixtures consistent with the objects they
+    # exercise. Normal boots do not run these test-only paths.
+    local drm=drivers/gpu/drm/apple
+    # av_life_setup() allocates a mock DCP that reaches dcp_indicator_release().
+    sed -i '/^\tt->dcp->dev = t->dev;$/a\\tdcp_indicator_init(t->dcp);' "$drm/av-lifetime-test.c"
+    # The synthetic CRTC assignment did not take a connector reference.
+    # Undo it before DRM destroys the original connector state.
+    sed -i '/^static void iboot_test_hdcp_atomic_check(/,/^}/ {
+        /^\tdrm_atomic_commit_put(state);$/i\\tib->connector.state->crtc = NULL;
+    }' "$drm/iboot_drm.c"
+    grep -q 'dcp_indicator_init(t->dcp);' "$drm/av-lifetime-test.c" || return 1
+    grep -q 'ib->connector.state->crtc = NULL;' "$drm/iboot_drm.c" || return 1
+    # Includes upstream's alignment checks and locked Rust dependencies.
+    python3 tools/aurora-bindgen/build.py
+    _kernel_make rustavailable
+    _kernel_make aurora_defconfig asahi.config
+    # Avoid multi-gigabyte debug information in the Rust graphics driver.
+    scripts/config --file "$srcdir/kbuild/.config" -d DEBUG_INFO -d DEBUG_INFO_BTF \
+        -d DEBUG_INFO_BTF_MODULES -d DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT \
+        -d DEBUG_INFO_DWARF4 -d DEBUG_INFO_DWARF5 -e DEBUG_INFO_NONE -d LOCALVERSION_AUTO
+    _kernel_make olddefconfig
+}
+
+build() {
+    local config
+    for config in RUST=y ARM64_16K_PAGES=y EFI_STUB=y DRM_ASAHI=m DRM_ASAHI_M5=y \
+                  DRM_ASAHI_G18=y DRM_APPLE=m DRM_APPLE_DCP_T8152=y NVME_APPLE=m \
+                  APPLE_SEP=m HID_DOCKCHANNEL=m HID_APPLE=m INPUT_UINPUT=m LEDS_USER=m \
+                  INPUT_LEDS=y LEDS_PWM=m PWM_APPLE=m HID_MAGICMOUSE=m HID_APPLE_MTP_HAPTIC=m \
+                  HID_APPLE_MTP_KIWI=m APPLE_CENTAURI=m APPLE_CENTAURI_T6050=m \
+                  APPLE_CENTAURI_T6050_WIFI=y BT_CENTAURI=m BT_HCICENTAURI=m; do
+        grep -qx "CONFIG_$config" "$srcdir/kbuild/.config" || {
+            echo "Missing required kernel setting CONFIG_$config" >&2
+            return 1
+        }
+    done
+    _kernel_make Image modules dtbs
+}
+
+package() {
+    local out="$srcdir/kbuild" tree="$srcdir/linux-$_commit"
+    local release modules
+    release=$(cat "$out/include/config/kernel.release")
+    [[ "$release" == "7.3.0$_local" ]] || return 1
+    modules="$pkgdir/usr/lib/modules/$release"
+    _kernel_make INSTALL_MOD_PATH="$pkgdir/usr" INSTALL_MOD_STRIP=1 DEPMOD=true modules_install
+    rm -f "$modules/build" "$modules/source"
+    install -Dm644 "$out/arch/arm64/boot/Image" "$modules/vmlinuz"
+    install -Dm644 -t "$modules/dtbs/apple" "$out"/arch/arm64/boot/dts/apple/*.dtb
+    printf '%s\n' "$pkgname" > "$modules/pkgbase"
+    install -Dm755 "$tree/tools/aurora-sep/extract-mesa-calibration.py" \
+        "$pkgdir/usr/lib/linux-aurora/extract-mesa-calibration"
+    install -Dm755 "$tree/tools/aurora-sep/load-driver" \
+        "$pkgdir/usr/local/libexec/finn-aurora-sep-load"
+    install -Dm644 -t "$pkgdir/usr/share/doc/linux-aurora" "$tree/tools/aurora-sep/XART-SAFETY.md"
+    install -Dm644 "$out/.config" "$pkgdir/usr/share/doc/linux-aurora/config"
+    # Signing material stays on the private builder.
+    rm -f "$out/certs/signing_key.pem"
+}

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Unit tests for Apple Silicon (M1/M2/M3/M4 & MacBook Neo) hardware classification.
+// Unit tests for Apple Silicon (M1 through M6 & MacBook Neo) hardware classification.
 
 #include "system/apple_silicon_profile.hpp"
 
@@ -10,6 +10,22 @@
 using namespace finn::hw;
 
 int main() {
+    for (const auto& entry : detail::kAppleBoards) {
+        auto id = std::string(entry.tag);
+        const auto p = classify_apple_silicon_board(id + "AP");
+        assert(p.board_id == id && p.soc == entry.soc);
+        if (!entry.model.empty())
+            assert(classify_apple_silicon_board(entry.model).board_id == id);
+        const auto soc = std::string(to_string(entry.soc));
+        const auto blob = "apple," + id + '\0' + "apple," + soc + '\0' + "apple,arm-platform";
+        assert(classify_apple_silicon_compatible(blob).dtb_name == soc + "-" + id + ".dtb");
+    }
+    assert(classify_apple_silicon_board("Mac17,2").dtb_name == "t8142-j704.dtb");
+    assert(classify_apple_silicon_board("Mac18,1").dtb_name == "t8152-j804.dtb");
+    assert(classify_apple_silicon_board("Mac17,7").dtb_name == "t6050-j714c.dtb");
+    assert(!classify_apple_silicon_compatible("apple,j704 apple,t8152").is_apple_silicon);
+    assert(!classify_apple_silicon_board("apple,j833ct").is_laptop);
+
     // M4 MacBook Air 13" (j713, J713AP, apple,j713, Mac16,12, null-separated DT)
     for (std::string_view id : {"j713", "J713AP", "apple,j713", "Mac16,12"}) {
         const auto p = classify_apple_silicon_board(id);
@@ -32,7 +48,7 @@ int main() {
         assert(p.wifi_status == SubsystemStatus::Experimental);
         assert(p.bluetooth_status == SubsystemStatus::Experimental);
         assert(p.sleep_status == SubsystemStatus::Experimental);
-        assert(p.touch_id_status == SubsystemStatus::Unsupported);
+        assert(p.touch_id_status == SubsystemStatus::Experimental);
         assert(p.camera_status == SubsystemStatus::Unsupported);
     }
 
@@ -82,7 +98,7 @@ int main() {
 
         using namespace std::string_view_literals;
         const auto p616_max = classify_apple_silicon_compatible("apple,j616\0apple,t6041\0apple,arm-platform\0"sv);
-        assert(p616_max.is_apple_silicon && p616_max.board_id == "j616");
+        assert(p616_max.is_apple_silicon && p616_max.board_id == "j616c");
         assert(p616_max.soc == AppleSiliconSoC::M4Max_T6041);
         assert(p616_max.has_notch && p616_max.has_fan);
 
@@ -108,7 +124,7 @@ int main() {
         assert(p.gpu_status == SubsystemStatus::Working);
         assert(p.audio_status == SubsystemStatus::Working);
         assert(p.wifi_status == SubsystemStatus::Working);
-        assert(p.touch_id_status == SubsystemStatus::Unsupported);
+        assert(p.touch_id_status == SubsystemStatus::Experimental);
     }
     {
         using namespace std::string_view_literals;

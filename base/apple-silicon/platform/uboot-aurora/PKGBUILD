@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: MIT
+pkgname=uboot-aurora
+pkgver=2026.07.aurora12.finn20261215
+pkgrel=1
+_commit=cc63a5f1e1826c34a043ee2c8f6a251d927e03c9
+arch=(aarch64)
+pkgdesc="Apple Silicon U-Boot with T8152 internal NVMe and EFI support"
+url=https://github.com/aurora-silicon/u-boot
+license=(GPL-2.0-or-later)
+makedepends=(bc bison dtc flex gnutls openssl-3 python python-pyelftools swig)
+conflicts=(uboot-asahi uboot-asahi-j700)
+provides=("uboot-asahi=$pkgver")
+options=(!debug !strip !buildflags !lto)
+source=("u-boot-$_commit.tar.gz::https://codeload.github.com/aurora-silicon/u-boot/tar.gz/$_commit")
+sha256sums=(06f372be3f669e799fb8d52d0e19766a99553e0d13a13d94fbb0fae41e8100dc)
+
+build() {
+    cd "$srcdir/u-boot-$_commit"
+    # apple_j873_defconfig is for RAM boot. The common configuration
+    # contains the M6 storage path and supports the EFI system partition.
+    # Host-side FIT signing tools still need OpenSSL 3 ENGINE support.
+    export PKG_CONFIG_PATH=/usr/lib/openssl-3/pkgconfig
+    make ARCH=arm apple_m1_defconfig
+    make ARCH=arm
+    python3 tools/aurora_uefi_seed.py u-boot-nodtb.bin
+    grep -aq 'apple,t8152-nvme-ans2' u-boot-nodtb.bin
+    grep -aq 'aurora,ctxr-exec-window' u-boot-nodtb.bin
+}
+
+package() {
+    cd "$srcdir/u-boot-$_commit"
+    install -Dm644 u-boot-nodtb.bin "$pkgdir/usr/lib/asahi-boot/u-boot-nodtb.bin"
+    install -d "$pkgdir/usr/lib/asahi-boot-j700"
+    ln -s ../asahi-boot/u-boot-nodtb.bin "$pkgdir/usr/lib/asahi-boot-j700/u-boot-nodtb.bin"
+    install -Dm644 COPYING "$pkgdir/usr/share/licenses/uboot-aurora/LICENSE"
+}

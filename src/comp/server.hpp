@@ -49,6 +49,8 @@
 class QQmlApplicationEngine;
 class QQuickWindow;
 
+struct wl_protocol_logger;
+
 namespace finn::comp {
 
 #ifdef FINN_HAVE_FRACTIONAL_SCALE
@@ -284,6 +286,7 @@ private:
     void updateWallpaperDimming(bool dim, bool reduced_motion);
     void setWallpaperDimAlpha(int alpha);
     QPointF desktopPoint(const QPointF& position) const;
+    bool handleSystemKey(QEvent* event);
     bool handleScreenZoomKey(QEvent* event);
     void pollCaptureRequests();
     void pollWindowCommands();
@@ -364,6 +367,8 @@ private:
     bool screen_zoom_enabled_ = false;
     int screen_zoom_level_ = 0;
     QSet<int> screen_zoom_keys_;
+    QSet<int> system_keys_;
+    int last_keyboard_light_ = 50;
 
     QString socket_path_;
     bool dark_theme_ = false;
@@ -480,6 +485,9 @@ private:
     std::vector<CursorTemplate> cursor_templates_;
 
 #ifdef FINN_HAVE_QT_WAYLAND_COMPOSITOR
+    wl_protocol_logger* modifier_observer_ = nullptr;
+    std::uint32_t locked_modifiers_ = 0;
+    bool caps_initialized_ = false;
     QWaylandQuickCompositor* wayland_compositor_ = nullptr;
     QWaylandQuickOutput* wayland_output_ = nullptr;
     QWaylandXdgShell* xdg_shell_ = nullptr;

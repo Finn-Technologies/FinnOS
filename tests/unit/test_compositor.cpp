@@ -297,6 +297,10 @@ bool test_input_router_and_lock_security() {
 
     // Unlocked shortcuts
     CHECK(router.match_key(ModSuper, keys::kKey_l, false) == ShortcutAction::RequestLock);
+    CHECK(router.match_key(ModSuper | ModCtrl, keys::kKey_q, false) == ShortcutAction::RequestLock);
+    CHECK(router.match_key(ModSuper | ModCtrl, keys::kKey_q, true) == ShortcutAction::None);
+    CHECK(router.match_key(ModSuper, keys::kKey_q, false) == ShortcutAction::CloseFocused);
+    CHECK(router.match_key(ModCtrl, keys::kKey_l, false) == ShortcutAction::None);
     CHECK(router.match_key(ModAlt, keys::kKey_space, false) == ShortcutAction::ToggleSearch);
     CHECK(router.match_key(ModSuper, keys::kKey_Tab, false) == ShortcutAction::ToggleOverview);
     CHECK(router.match_key(ModAlt, keys::kKey_Tab, false) == ShortcutAction::CycleFocusForward);

@@ -32,11 +32,15 @@
 /tests/unit/test_darwin
 /tests/unit/test_ohos
 /tests/unit/test_sys_files
+/tests/unit/test_apple_silicon_profile
+/tests/unit/test_display_insets
+/tests/unit/test_macbook_profile
 /tests/unit/test_spring
 /tests/unit/test_ota
 /tests/unit/test_oobe
 /tests/unit/test_recovery
 /tests/unit/test_bootloader
+/tests/unit/test_efi_initrd
 /tests/unit/test_store
 *.efi
 *.obj

@@ -1,0 +1,79 @@
+#!/usr/bin/python3 -I
+"""Wait for an explicitly enabled Aurora reader before starting fprintd.
+
+The driver activates and restores its state on first open. This operation
+belongs to the opt-in system service. A screen lock must never initiate it.
+"""
+
+import errno
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import time
+
+RUNTIME = Path("/run/finn-touch-id")
+READER = Path("/dev/sep-bio")
+
+
+def readiness(root):
+    """Only inspect the driver's public status words. Never read identities."""
+    paths = list(root.glob("*.sep/diag/touchid"))
+    if len(paths) != 1:
+        return "waiting"
+
+    def status(name):
+        try:
+            return (paths[0].parent / name).read_text(encoding="ascii").strip()
+        except FileNotFoundError:
+            return ""
+
+    touch = status("touchid")
+    attach = status("sensor_attach")
+    restore = status("restore")
+    if touch == "failed" or restore in ("unproven", "refused") or status("matching") == "blocked":
+        return "unavailable"
+    if touch == "ready" and attach == "attached" and restore in ("restored", "empty"):
+        # Attachment alone cannot prove a match. libfprint and the driver
+        # still decide whether verification is possible on each attempt.
+        return "attached"
+    return "waiting"
+
+
+def main():
+    if (os.geteuid() != 0 or os.environ.get("RUNTIME_DIRECTORY") != str(RUNTIME)
+            or not Path("/proc/device-tree/chosen/asahi,efi-system-partition").exists()
+            or not Path("/sys/module/apple_sep").is_dir()
+            or subprocess.getoutput("/usr/bin/systemd-detect-virt") != "none"):
+        return 1
+    marker = RUNTIME / "attached"
+    marker.unlink(missing_ok=True)
+    end = time.monotonic() + 50
+    opened = False
+    while time.monotonic() < end:
+        if not opened:
+            try:
+                if not stat.S_ISCHR(READER.lstat().st_mode):
+                    return 1
+                # The upstream driver performs attachment during open.
+                # Do not issue capture commands, read samples or change policy.
+                os.close(os.open(READER, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW))
+                opened = True
+            except OSError as exc:
+                if exc.errno not in (errno.EBUSY, errno.EAGAIN, errno.ENOENT):
+                    raise
+        if opened:
+            state = readiness(Path("/sys/bus/platform/devices"))
+            if state == "attached":
+                marker.touch()
+                return 0
+            if state == "unavailable":
+                break
+        time.sleep(0.25)
+    print("Touch ID could not attach or restore its state. Use your password.", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

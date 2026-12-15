@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Pure C++20 Apple Silicon (M1/M2/M3/M4 & A18 Pro MacBook Neo) hardware classifier.
+// Pure C++20 Apple Silicon (M1 through M6 & A18 Pro MacBook Neo) hardware classifier.
 // Maps Device Tree compatible blobs (e.g. "apple,j713\0apple,t8132\0apple,arm-platform\0"),
 // Apple board IDs (e.g. j713, J715AP, j700), and macOS model IDs (e.g. Mac16,12)
 // to honest support tiers, display notch geometry, kernel tracks, and subsystem status.
@@ -30,6 +30,11 @@ enum class AppleSiliconSoC {
     M4_T8132,
     M4Pro_T6040,
     M4Max_T6041,
+    M3Ultra_T6032,
+    M3Max_T6034,
+    M5_T8142,
+    M5Family_T6050,
+    M6_T8152,
     A18Pro_T8140,
 };
 
@@ -64,7 +69,7 @@ struct AppleSiliconProfile {
     int page_size_kb = 16;
 
     bool has_fan = false;
-    bool needs_speaker_safety = false;  // Required on Apple Silicon laptops for speakersafetyd
+    bool needs_speaker_safety = false;  // Internal laptop speakers require the board's protection service
     bool needs_apple_firmware = true;
 
     SubsystemStatus gpu_status = SubsystemStatus::Unsupported;
@@ -92,6 +97,11 @@ inline constexpr std::string_view to_string(AppleSiliconSoC soc) {
         case AppleSiliconSoC::M4_T8132:     return "t8132";
         case AppleSiliconSoC::M4Pro_T6040:  return "t6040";
         case AppleSiliconSoC::M4Max_T6041:  return "t6041";
+        case AppleSiliconSoC::M3Ultra_T6032: return "t6032";
+        case AppleSiliconSoC::M3Max_T6034: return "t6034";
+        case AppleSiliconSoC::M5_T8142: return "t8142";
+        case AppleSiliconSoC::M5Family_T6050: return "t6050";
+        case AppleSiliconSoC::M6_T8152: return "t8152";
         case AppleSiliconSoC::A18Pro_T8140: return "t8140";
         case AppleSiliconSoC::Unknown:      return "unknown";
     }
@@ -151,12 +161,18 @@ inline AppleSiliconSoC parse_soc_token(std::string_view tok) {
     if (tok == "t8132") return AppleSiliconSoC::M4_T8132;
     if (tok == "t6040") return AppleSiliconSoC::M4Pro_T6040;
     if (tok == "t6041") return AppleSiliconSoC::M4Max_T6041;
+    if (tok == "t6032") return AppleSiliconSoC::M3Ultra_T6032;
+    if (tok == "t6034") return AppleSiliconSoC::M3Max_T6034;
+    if (tok == "t8142") return AppleSiliconSoC::M5_T8142;
+    if (tok == "t6050") return AppleSiliconSoC::M5Family_T6050;
+    if (tok == "t8152") return AppleSiliconSoC::M6_T8152;
     if (tok == "t8140") return AppleSiliconSoC::A18Pro_T8140;
     return AppleSiliconSoC::Unknown;
 }
 
 inline void apply_tier_subsystems(AppleSiliconProfile& p) {
-    // Touch ID relies on the Apple Secure Enclave and is unsupported on Linux.
+    // An Aurora laptop still needs SEP, fprintd and an enrolled user.
+    // A board match alone can never establish working biometrics.
     p.touch_id_status = SubsystemStatus::Unsupported;
 
     switch (p.soc) {
@@ -189,6 +205,8 @@ inline void apply_tier_subsystems(AppleSiliconProfile& p) {
             p.camera_status = SubsystemStatus::Experimental;
             break;
 
+        case AppleSiliconSoC::M3Ultra_T6032:
+        case AppleSiliconSoC::M3Max_T6034:
         case AppleSiliconSoC::M3_T8122:
         case AppleSiliconSoC::M3Pro_T6030:
         case AppleSiliconSoC::M3Max_T6031:
@@ -202,6 +220,9 @@ inline void apply_tier_subsystems(AppleSiliconProfile& p) {
             p.camera_status = SubsystemStatus::Experimental;
             break;
 
+        case AppleSiliconSoC::M5_T8142:
+        case AppleSiliconSoC::M5Family_T6050:
+        case AppleSiliconSoC::M6_T8152:
         case AppleSiliconSoC::M4_T8132:
         case AppleSiliconSoC::M4Pro_T6040:
         case AppleSiliconSoC::M4Max_T6041:
@@ -220,246 +241,122 @@ inline void apply_tier_subsystems(AppleSiliconProfile& p) {
         case AppleSiliconSoC::Unknown:
             break;
     }
+    if (p.is_laptop && p.kernel_track.starts_with("aurora-"))
+        p.touch_id_status = SubsystemStatus::Experimental;
 }
 
-inline std::string map_macos_model_to_board(std::string_view lower_model) {
-    // M4 family
-    if (lower_model == "mac16,12") return "j713";
-    if (lower_model == "mac16,13") return "j715";
-    if (lower_model == "mac16,1")  return "j604";
-    if (lower_model == "mac16,6")  return "j614s";
-    if (lower_model == "mac16,8")  return "j614c";
-    if (lower_model == "mac16,7")  return "j616s";
-    if (lower_model == "mac16,5")  return "j616c";
-    if (lower_model == "mac16,10") return "j773g";
-    if (lower_model == "mac16,11") return "j773s";
+// Match the kernel's root compatible. Aurora uses t6050 across M5 Pro,
+// Max and Ultra, including boards with distinct physical chip IDs.
+struct AppleBoard {
+    std::string_view tag;
+    std::string_view model;
+    AppleSiliconSoC soc;
+    std::string_view name;
+    bool laptop;
+    int notch_height;
+    bool fan;
+};
 
-    // M3 family
-    if (lower_model == "mac15,12") return "j613";
-    if (lower_model == "mac15,13") return "j615";
-    if (lower_model == "mac15,3")  return "j504";
-    if (lower_model == "mac15,6")  return "j514s";
-    if (lower_model == "mac15,8" || lower_model == "mac15,10") return "j514c";
-    if (lower_model == "mac15,7")  return "j516s";
-    if (lower_model == "mac15,9" || lower_model == "mac15,11") return "j516c";
+inline constexpr AppleBoard kAppleBoards[] = {
+    {"j313", "macbookair10,1", AppleSiliconSoC::M1_T8103, "MacBook Air (13-inch, M1)", true, 0, false},
+    {"j293", "macbookpro17,1", AppleSiliconSoC::M1_T8103, "MacBook Pro (13-inch, M1)", true, 0, true},
+    {"j274", "macmini9,1", AppleSiliconSoC::M1_T8103, "Mac mini (M1)", false, 0, true},
+    {"j456", "imac21,1", AppleSiliconSoC::M1_T8103, "iMac (24-inch, M1, 4-port)", false, 0, true},
+    {"j457", "imac21,2", AppleSiliconSoC::M1_T8103, "iMac (24-inch, M1, 2-port)", false, 0, true},
+    {"j314s", "macbookpro18,3", AppleSiliconSoC::M1Pro_T6000, "MacBook Pro (14-inch, M1 Pro)", true, 74, true},
+    {"j314c", "macbookpro18,4", AppleSiliconSoC::M1Max_T6001, "MacBook Pro (14-inch, M1 Max)", true, 74, true},
+    {"j316s", "macbookpro18,1", AppleSiliconSoC::M1Pro_T6000, "MacBook Pro (16-inch, M1 Pro)", true, 74, true},
+    {"j316c", "macbookpro18,2", AppleSiliconSoC::M1Max_T6001, "MacBook Pro (16-inch, M1 Max)", true, 74, true},
+    {"j375c", "mac13,1", AppleSiliconSoC::M1Max_T6001, "Mac Studio (M1 Max)", false, 0, true},
+    {"j375d", "mac13,2", AppleSiliconSoC::M1Ultra_T6002, "Mac Studio (M1 Ultra)", false, 0, true},
+    {"j413", "mac14,2", AppleSiliconSoC::M2_T8112, "MacBook Air (13-inch, M2)", true, 64, false},
+    {"j415", "mac14,15", AppleSiliconSoC::M2_T8112, "MacBook Air (15-inch, M2)", true, 64, false},
+    {"j493", "mac14,7", AppleSiliconSoC::M2_T8112, "MacBook Pro (13-inch, M2)", true, 0, true},
+    {"j473", "mac14,3", AppleSiliconSoC::M2_T8112, "Mac mini (M2)", false, 0, true},
+    {"j474s", "mac14,12", AppleSiliconSoC::M2Pro_T6020, "Mac mini (M2 Pro)", false, 0, true},
+    {"j414s", "mac14,9", AppleSiliconSoC::M2Pro_T6020, "MacBook Pro (14-inch, M2 Pro)", true, 74, true},
+    {"j414c", "mac14,5", AppleSiliconSoC::M2Max_T6021, "MacBook Pro (14-inch, M2 Max)", true, 74, true},
+    {"j416s", "mac14,10", AppleSiliconSoC::M2Pro_T6020, "MacBook Pro (16-inch, M2 Pro)", true, 74, true},
+    {"j416c", "mac14,6", AppleSiliconSoC::M2Max_T6021, "MacBook Pro (16-inch, M2 Max)", true, 74, true},
+    {"j475c", "mac14,13", AppleSiliconSoC::M2Max_T6021, "Mac Studio (M2 Max)", false, 0, true},
+    {"j475d", "mac14,14", AppleSiliconSoC::M2Ultra_T6022, "Mac Studio (M2 Ultra)", false, 0, true},
+    {"j613", "mac15,12", AppleSiliconSoC::M3_T8122, "MacBook Air (13-inch, M3)", true, 64, false},
+    {"j615", "mac15,13", AppleSiliconSoC::M3_T8122, "MacBook Air (15-inch, M3)", true, 64, false},
+    {"j504", "mac15,3", AppleSiliconSoC::M3_T8122, "MacBook Pro (14-inch, M3)", true, 74, true},
+    {"j514s", "mac15,6", AppleSiliconSoC::M3Pro_T6030, "MacBook Pro (14-inch, M3 Pro)", true, 74, true},
+    {"j514c", "mac15,8", AppleSiliconSoC::M3Max_T6031, "MacBook Pro (14-inch, M3 Max)", true, 74, true},
+    {"j516s", "mac15,7", AppleSiliconSoC::M3Pro_T6030, "MacBook Pro (16-inch, M3 Pro)", true, 74, true},
+    {"j516c", "mac15,9", AppleSiliconSoC::M3Max_T6031, "MacBook Pro (16-inch, M3 Max)", true, 74, true},
+    {"j433", "mac15,4", AppleSiliconSoC::M3_T8122, "iMac (24-inch, M3)", false, 0, true},
+    {"j434", "mac15,5", AppleSiliconSoC::M3_T8122, "iMac (24-inch, M3)", false, 0, true},
+    {"j713", "mac16,12", AppleSiliconSoC::M4_T8132, "MacBook Air (13-inch, M4)", true, 64, false},
+    {"j715", "mac16,13", AppleSiliconSoC::M4_T8132, "MacBook Air (15-inch, M4)", true, 64, false},
+    {"j604", "mac16,1", AppleSiliconSoC::M4_T8132, "MacBook Pro (14-inch, M4)", true, 74, true},
+    {"j614s", "mac16,8", AppleSiliconSoC::M4Pro_T6040, "MacBook Pro (14-inch, M4 Pro)", true, 74, true},
+    {"j614c", "mac16,6", AppleSiliconSoC::M4Max_T6041, "MacBook Pro (14-inch, M4 Max)", true, 74, true},
+    {"j616s", "mac16,7", AppleSiliconSoC::M4Pro_T6040, "MacBook Pro (16-inch, M4 Pro)", true, 74, true},
+    {"j616c", "mac16,5", AppleSiliconSoC::M4Max_T6041, "MacBook Pro (16-inch, M4 Max)", true, 74, true},
+    {"j773g", "mac16,10", AppleSiliconSoC::M4_T8132, "Mac mini (M4)", false, 0, true},
+    {"j773s", "mac16,11", AppleSiliconSoC::M4Pro_T6040, "Mac mini (M4 Pro)", false, 0, true},
+    {"j623", "mac16,2", AppleSiliconSoC::M4_T8132, "iMac (24-inch, M4)", false, 0, true},
+    {"j624", "mac16,3", AppleSiliconSoC::M4_T8132, "iMac (24-inch, M4)", false, 0, true},
+    {"j180d", "mac14,8", AppleSiliconSoC::M2Ultra_T6022, "Mac Pro (M2 Ultra)", false, 0, true},
+    {"j575d", "mac15,14", AppleSiliconSoC::M3Ultra_T6032, "Mac Studio (M3 Ultra)", false, 0, true},
+    {"j514m", "mac15,10", AppleSiliconSoC::M3Max_T6034, "MacBook Pro (14-inch, M3 Max, 14 CPU cores)", true, 74, true},
+    {"j516m", "mac15,11", AppleSiliconSoC::M3Max_T6034, "MacBook Pro (16-inch, M3 Max, 14 CPU cores)", true, 74, true},
+    {"j575c", "mac16,9", AppleSiliconSoC::M4Max_T6041, "Mac Studio (M4 Max)", false, 0, true},
+    {"j714c", "mac17,7", AppleSiliconSoC::M5Family_T6050, "MacBook Pro (14-inch, M5 Max)", true, 74, true},
+    {"j714s", "mac17,9", AppleSiliconSoC::M5Family_T6050, "MacBook Pro (14-inch, M5 Pro)", true, 74, true},
+    {"j716c", "mac17,6", AppleSiliconSoC::M5Family_T6050, "MacBook Pro (16-inch, M5 Max)", true, 74, true},
+    {"j716s", "mac17,8", AppleSiliconSoC::M5Family_T6050, "MacBook Pro (16-inch, M5 Pro)", true, 74, true},
+    {"j775c", "mac17,14", AppleSiliconSoC::M5Family_T6050, "Mac Studio (M5 Max)", false, 0, true},
+    {"j775d", "mac17,15", AppleSiliconSoC::M5Family_T6050, "Mac Studio (M5 Ultra)", false, 0, true},
+    {"j873s", "mac17,16", AppleSiliconSoC::M5Family_T6050, "Mac mini (M5 Pro)", false, 0, true},
+    {"k114c", "mac17,11", AppleSiliconSoC::M5Family_T6050, "MacBook Pro (14-inch PROLED XDR, M5 Max)", true, 0, true},
+    {"k114s", "mac17,13", AppleSiliconSoC::M5Family_T6050, "MacBook Pro (14-inch PROLED XDR, M5 Pro)", true, 0, true},
+    {"k116c", "mac17,10", AppleSiliconSoC::M5Family_T6050, "MacBook Pro (16-inch PROLED XDR, M5 Max)", true, 0, true},
+    {"k116s", "mac17,12", AppleSiliconSoC::M5Family_T6050, "MacBook Pro (16-inch PROLED XDR, M5 Pro)", true, 0, true},
+    {"j704", "mac17,2", AppleSiliconSoC::M5_T8142, "MacBook Pro (14-inch, M5)", true, 74, true},
+    {"j813", "mac17,3", AppleSiliconSoC::M5_T8142, "MacBook Air (13-inch, M5)", true, 64, false},
+    {"j815", "mac16,4", AppleSiliconSoC::M5_T8142, "MacBook Air (15-inch, M5)", true, 64, false},
+    {"j804", "mac18,1", AppleSiliconSoC::M6_T8152, "MacBook Pro (14-inch, M6)", true, 74, true},
+    {"j833ct", "", AppleSiliconSoC::M6_T8152, "iMac (24-inch, M6)", false, 0, true},
+    {"j873g", "mac18,5", AppleSiliconSoC::M6_T8152, "Mac mini (M6)", false, 0, true},
+    {"j700", "mac17,5", AppleSiliconSoC::A18Pro_T8140, "MacBook Neo", true, 0, false},
+};
 
-    // M2 family
-    if (lower_model == "mac14,2")  return "j413";
-    if (lower_model == "mac14,15") return "j415";
-    if (lower_model == "mac14,7")  return "j493";
-    if (lower_model == "mac14,9")  return "j414s";
-    if (lower_model == "mac14,5")  return "j414c";
-    if (lower_model == "mac14,10") return "j416s";
-    if (lower_model == "mac14,6")  return "j416c";
-
-    // M1 family
-    if (lower_model == "macbookair10,1") return "j313";
-    if (lower_model == "macbookpro17,1") return "j293";
-    if (lower_model == "macbookpro18,3") return "j314s";
-    if (lower_model == "macbookpro18,4") return "j314c";
-    if (lower_model == "macbookpro18,1") return "j316s";
-    if (lower_model == "macbookpro18,2") return "j316c";
-
+inline std::string_view map_macos_model_to_board(std::string_view model) {
+    if (!model.empty()) {
+        for (const auto& entry : kAppleBoards)
+            if (entry.model == model) return entry.tag;
+    }
     return {};
 }
 
 inline bool populate_known_board(std::string_view board, AppleSiliconProfile& p) {
-    auto set_board = [&](AppleSiliconSoC soc,
-                         const char* canonical_id,
-                         const char* name,
-                         const char* dtb,
-                         bool laptop,
-                         bool notch,
-                         int notch_h,
-                         int notch_w,
-                         bool fan) {
-        p.is_apple_silicon = true;
-        p.soc = soc;
-        p.board_id = canonical_id;
-        p.marketing_name = name;
-        p.dtb_name = dtb;
-        p.is_laptop = laptop;
-        p.has_notch = notch;
-        p.notch_height_px = notch ? notch_h : 0;
-        p.notch_width_px = notch ? notch_w : 0;
-        p.recommended_scale = 2.0;
-        p.page_size_kb = 16;
-        p.has_fan = fan;
-        p.needs_speaker_safety = laptop;
-        p.needs_apple_firmware = true;
-        apply_tier_subsystems(p);
+    // Retain legacy shorthand only for the original ambiguous targets.
+    constexpr std::string_view aliases[] = {
+        "j314s", "j316s", "j414s", "j416s", "j514s", "j516s", "j614s", "j616s", "j773g"
     };
+    for (const auto tag : aliases)
+        if (tag.substr(0, 4) == board) board = tag;
 
-    // M4 MacBook Air 13" / 15"
-    if (board == "j713") {
-        set_board(AppleSiliconSoC::M4_T8132, "j713", "MacBook Air (13-inch, M4)",
-                  "t8132-j713.dtb", true, true, 64, 400, false);
+    for (const auto& entry : kAppleBoards) {
+        if (entry.tag != board) continue;
+        p.is_apple_silicon = true;
+        p.soc = entry.soc;
+        p.board_id = entry.tag;
+        p.marketing_name = entry.name;
+        p.dtb_name = std::string(to_string(p.soc)) + "-" + p.board_id + ".dtb";
+        p.is_laptop = entry.laptop;
+        p.has_notch = entry.notch_height > 0;
+        p.notch_height_px = entry.notch_height;
+        p.notch_width_px = p.has_notch ? 400 : 0;
+        p.has_fan = entry.fan;
+        p.needs_speaker_safety = entry.laptop;
+        apply_tier_subsystems(p);
         return true;
     }
-    if (board == "j715") {
-        set_board(AppleSiliconSoC::M4_T8132, "j715", "MacBook Air (15-inch, M4)",
-                  "t8132-j715.dtb", true, true, 64, 400, false);
-        return true;
-    }
-
-    // M4 MacBook Pro 14" / 16"
-    if (board == "j604") {
-        set_board(AppleSiliconSoC::M4_T8132, "j604", "MacBook Pro (14-inch, M4)",
-                  "t8132-j604.dtb", true, true, 74, 400, true);
-        return true;
-    }
-    if (board == "j614" || board == "j614s") {
-        set_board(AppleSiliconSoC::M4Pro_T6040, "j614", "MacBook Pro (14-inch, M4 Pro)",
-                  "t6040-j614s.dtb", true, true, 74, 400, true);
-        return true;
-    }
-    if (board == "j614c") {
-        set_board(AppleSiliconSoC::M4Max_T6041, "j614", "MacBook Pro (14-inch, M4 Max)",
-                  "t6041-j614c.dtb", true, true, 74, 400, true);
-        return true;
-    }
-    if (board == "j616" || board == "j616s") {
-        set_board(AppleSiliconSoC::M4Pro_T6040, "j616", "MacBook Pro (16-inch, M4 Pro)",
-                  "t6040-j616s.dtb", true, true, 74, 400, true);
-        return true;
-    }
-    if (board == "j616c") {
-        set_board(AppleSiliconSoC::M4Max_T6041, "j616", "MacBook Pro (16-inch, M4 Max)",
-                  "t6041-j616c.dtb", true, true, 74, 400, true);
-        return true;
-    }
-
-    // M4 Mac mini
-    if (board == "j773" || board == "j773g") {
-        set_board(AppleSiliconSoC::M4_T8132, "j773", "Mac mini (M4)",
-                  "t8132-j773g.dtb", false, false, 0, 0, true);
-        return true;
-    }
-    if (board == "j773s") {
-        set_board(AppleSiliconSoC::M4Pro_T6040, "j773", "Mac mini (M4 Pro)",
-                  "t6040-j773s.dtb", false, false, 0, 0, true);
-        return true;
-    }
-
-    // MacBook Neo (A18 Pro, t8140)
-    if (board == "j700") {
-        set_board(AppleSiliconSoC::A18Pro_T8140, "j700", "MacBook Neo",
-                  "t8140-j700.dtb", true, false, 0, 0, false);
-        return true;
-    }
-
-    // M3 MacBook Air 13" / 15"
-    if (board == "j613") {
-        set_board(AppleSiliconSoC::M3_T8122, "j613", "MacBook Air (13-inch, M3)",
-                  "t8122-j613.dtb", true, true, 64, 400, false);
-        return true;
-    }
-    if (board == "j615") {
-        set_board(AppleSiliconSoC::M3_T8122, "j615", "MacBook Air (15-inch, M3)",
-                  "t8122-j615.dtb", true, true, 64, 400, false);
-        return true;
-    }
-
-    // M3 MacBook Pro 14" / 16"
-    if (board == "j504") {
-        set_board(AppleSiliconSoC::M3_T8122, "j504", "MacBook Pro (14-inch, M3)",
-                  "t8122-j504.dtb", true, true, 74, 400, true);
-        return true;
-    }
-    if (board == "j514" || board == "j514s") {
-        set_board(AppleSiliconSoC::M3Pro_T6030, "j514", "MacBook Pro (14-inch, M3 Pro)",
-                  "t6030-j514s.dtb", true, true, 74, 400, true);
-        return true;
-    }
-    if (board == "j514c") {
-        set_board(AppleSiliconSoC::M3Max_T6031, "j514", "MacBook Pro (14-inch, M3 Max)",
-                  "t6031-j514c.dtb", true, true, 74, 400, true);
-        return true;
-    }
-    if (board == "j516" || board == "j516s") {
-        set_board(AppleSiliconSoC::M3Pro_T6030, "j516", "MacBook Pro (16-inch, M3 Pro)",
-                  "t6030-j516s.dtb", true, true, 74, 400, true);
-        return true;
-    }
-    if (board == "j516c") {
-        set_board(AppleSiliconSoC::M3Max_T6031, "j516", "MacBook Pro (16-inch, M3 Max)",
-                  "t6031-j516c.dtb", true, true, 74, 400, true);
-        return true;
-    }
-
-    // M2 MacBook Air 13" / 15"
-    if (board == "j413") {
-        set_board(AppleSiliconSoC::M2_T8112, "j413", "MacBook Air (13-inch, M2)",
-                  "t8112-j413.dtb", true, true, 64, 400, false);
-        return true;
-    }
-    if (board == "j415") {
-        set_board(AppleSiliconSoC::M2_T8112, "j415", "MacBook Air (15-inch, M2)",
-                  "t8112-j415.dtb", true, true, 64, 400, false);
-        return true;
-    }
-
-    // M2 MacBook Pro 13" / 14" / 16"
-    if (board == "j493") {
-        set_board(AppleSiliconSoC::M2_T8112, "j493", "MacBook Pro (13-inch, M2)",
-                  "t8112-j493.dtb", true, false, 0, 0, true);
-        return true;
-    }
-    if (board == "j414" || board == "j414s") {
-        set_board(AppleSiliconSoC::M2Pro_T6020, "j414", "MacBook Pro (14-inch, M2 Pro)",
-                  "t6020-j414s.dtb", true, true, 74, 400, true);
-        return true;
-    }
-    if (board == "j414c") {
-        set_board(AppleSiliconSoC::M2Max_T6021, "j414", "MacBook Pro (14-inch, M2 Max)",
-                  "t6021-j414c.dtb", true, true, 74, 400, true);
-        return true;
-    }
-    if (board == "j416" || board == "j416s") {
-        set_board(AppleSiliconSoC::M2Pro_T6020, "j416", "MacBook Pro (16-inch, M2 Pro)",
-                  "t6020-j416s.dtb", true, true, 74, 400, true);
-        return true;
-    }
-    if (board == "j416c") {
-        set_board(AppleSiliconSoC::M2Max_T6021, "j416", "MacBook Pro (16-inch, M2 Max)",
-                  "t6021-j416c.dtb", true, true, 74, 400, true);
-        return true;
-    }
-
-    // M1 MacBook Air 13"
-    if (board == "j313") {
-        set_board(AppleSiliconSoC::M1_T8103, "j313", "MacBook Air (13-inch, M1)",
-                  "t8103-j313.dtb", true, false, 0, 0, false);
-        return true;
-    }
-
-    // M1 MacBook Pro 13" / 14" / 16"
-    if (board == "j293") {
-        set_board(AppleSiliconSoC::M1_T8103, "j293", "MacBook Pro (13-inch, M1)",
-                  "t8103-j293.dtb", true, false, 0, 0, true);
-        return true;
-    }
-    if (board == "j314" || board == "j314s") {
-        set_board(AppleSiliconSoC::M1Pro_T6000, "j314", "MacBook Pro (14-inch, M1 Pro)",
-                  "t6000-j314s.dtb", true, true, 74, 400, true);
-        return true;
-    }
-    if (board == "j314c") {
-        set_board(AppleSiliconSoC::M1Max_T6001, "j314", "MacBook Pro (14-inch, M1 Max)",
-                  "t6001-j314c.dtb", true, true, 74, 400, true);
-        return true;
-    }
-    if (board == "j316" || board == "j316s") {
-        set_board(AppleSiliconSoC::M1Pro_T6000, "j316", "MacBook Pro (16-inch, M1 Pro)",
-                  "t6000-j316s.dtb", true, true, 74, 400, true);
-        return true;
-    }
-    if (board == "j316c") {
-        set_board(AppleSiliconSoC::M1Max_T6001, "j316", "MacBook Pro (16-inch, M1 Max)",
-                  "t6001-j316c.dtb", true, true, 74, 400, true);
-        return true;
-    }
-
     return false;
 }
 
@@ -485,7 +382,7 @@ inline AppleSiliconProfile classify_apple_silicon_board(std::string_view board_o
     }
 
     // 1. Try macOS model identifier (e.g. "Mac16,12", "MacBookAir10,1").
-    const std::string mapped = detail::map_macos_model_to_board(lower);
+    const auto mapped = detail::map_macos_model_to_board(lower);
     if (!mapped.empty()) {
         detail::populate_known_board(mapped, p);
         return p;
@@ -612,8 +509,16 @@ inline AppleSiliconProfile classify_apple_silicon_compatible(std::string_view co
     if (found_board) {
         // If DT also provided an explicit SoC (e.g. t6041 with bare j614), refine SoC/DTB.
         if (detected_soc != AppleSiliconSoC::Unknown && detected_soc != p.soc) {
-            p.soc = detected_soc;
-            detail::apply_tier_subsystems(p);
+            // Only legacy unsuffixed aliases may be refined by a second token.
+            for (const auto& token : tokens) {
+                const auto base = detail::normalize_board_token(token);
+                if (base.size() != 4 || !p.board_id.starts_with(base)) continue;
+                for (const char suffix : {'s', 'c', 'm'}) {
+                    auto refined = classify_apple_silicon_board(base + suffix);
+                    if (refined.soc == detected_soc) return refined;
+                }
+            }
+            return {};
         }
         return p;
     }

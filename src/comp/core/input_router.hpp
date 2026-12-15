@@ -18,7 +18,7 @@ enum ModBits : std::uint32_t {
 
 enum class ShortcutAction {
     None,
-    RequestLock,          // Super+L (or idle timeout)
+    RequestLock,          // Super+L or Control+Command+Q
     ToggleLauncher,       // Super tap
     ToggleSearch,         // Alt+Space
     ToggleOverview,       // Super+Tab or Super+W

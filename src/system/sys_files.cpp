@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <climits>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -41,7 +42,7 @@ bool parse_int(std::string_view s, int* out) {
     if (t.empty()) return false;
     char* end = nullptr;
     const long v = std::strtol(t.c_str(), &end, 10);
-    if (end == t.c_str() || *end != '\0') return false;
+    if (end != t.c_str() + t.size() || v < INT_MIN || v > INT_MAX) return false;
     *out = static_cast<int>(v);
     return true;
 }
@@ -428,7 +429,7 @@ bool record_recent_app(std::string_view id, const std::string& path,
     return write_atomic(target, out.str(), &err);
 }
 
-BacklightInfo read_backlight(const std::string& sysfs_base) {
+static BacklightInfo find_light(const std::string& sysfs_base, bool keyboard) {
     BacklightInfo best;
     int best_rank = -1;
     std::error_code ec;
@@ -440,6 +441,13 @@ BacklightInfo read_backlight(const std::string& sysfs_base) {
     // Prefer native GPU raw backlight drivers (intel_backlight, amdgpu_bl*, apple-panel-bl)
     // over platform/firmware ACPI fallbacks, breaking ties by higher granularity.
     for (const fs::path& dir : entries) {
+        const auto name = dir.filename().string();
+        // Apple PWM LEDs use the bare Device Tree label. A HID keyboard can
+        // also register a separate, prefixed light with a larger raw range.
+        const bool onboard = keyboard && (name == "kbd_backlight" ||
+            name == "apple::kbd_backlight" || name == "white:kbd_backlight");
+        if (keyboard && !onboard && !name.ends_with(":kbd_backlight")) continue;
+        if (keyboard && ::access((dir / "brightness").c_str(), W_OK) != 0) continue;
         std::string cur_s, max_s;
         if (!read_file_text(dir / "actual_brightness", &cur_s) &&
             !read_file_text(dir / "brightness", &cur_s)) {
@@ -449,11 +457,13 @@ BacklightInfo read_backlight(const std::string& sysfs_base) {
         int cur = 0, max_v = 0;
         if (!parse_int(cur_s, &cur) || !parse_int(max_s, &max_v) || max_v <= 0) continue;
 
+        if (keyboard && (cur < 0 || cur > max_v)) continue;
         std::string type_s;
         (void)read_file_text(dir / "type", &type_s);
         type_s = trim(type_s);
         int rank = 1;
-        if (type_s == "raw") rank = 3;
+        if (onboard || (!keyboard && name == "apple-panel-bl")) rank = 4;
+        else if (type_s == "raw") rank = 3;
         else if (type_s == "platform") rank = 2;
 
         if (!best.available || rank > best_rank ||
@@ -470,16 +480,22 @@ BacklightInfo read_backlight(const std::string& sysfs_base) {
     return best;
 }
 
-bool write_backlight_percent(int percent, const std::string& sysfs_base,
-                             std::string* error) {
-    const BacklightInfo info = read_backlight(sysfs_base);
+BacklightInfo read_backlight(const std::string& sysfs_base) {
+    return find_light(sysfs_base, false);
+}
+
+BacklightInfo read_keyboard_light(const std::string& leds) {
+    return find_light(leds, true);
+}
+
+static bool set_light(const BacklightInfo& info, int percent, int minimum, std::string* error) {
     if (!info.available) {
         if (error) *error = "no backlight hardware available";
         return false;
     }
-    const int clamped = std::clamp(percent, 1, 100);
+    const int clamped = std::clamp(percent, minimum, 100);
     const int raw = std::clamp(
-        static_cast<int>(std::lround(clamped * info.max_brightness / 100.0)), 1,
+        static_cast<int>(std::lround(clamped / 100.0 * info.max_brightness)), minimum,
         info.max_brightness);
     std::ofstream out(fs::path(info.sysfs_path) / "brightness");
     if (!out) {
@@ -487,11 +503,37 @@ bool write_backlight_percent(int percent, const std::string& sysfs_base,
         return false;
     }
     out << raw;
+    out.close();
     if (!out.good()) {
         if (error) *error = "failed writing backlight value";
         return false;
     }
     return true;
+}
+
+bool write_backlight_percent(int percent, const std::string& sysfs_base, std::string* error) {
+    return set_light(read_backlight(sysfs_base), percent, 1, error);
+}
+
+bool write_keyboard_light(int percent, const std::string& leds) {
+    return set_light(read_keyboard_light(leds), percent, 0, nullptr);
+}
+
+bool sync_caps_lock(bool locked, const std::string& leds) {
+    // A keyboard may expose several independent LEDs. Leave Num and Scroll alone.
+    bool updated = false;
+    std::error_code ec;
+    for (fs::directory_iterator it(leds, ec), end; !ec && it != end; it.increment(ec)) {
+        const auto name = it->path().filename().string();
+        if (!name.starts_with("input") || !name.ends_with("::capslock")) continue;
+        const auto path = it->path() / "brightness";
+        if (!fs::exists(path, ec)) continue;
+        std::ofstream out(path);
+        out << (locked ? 1 : 0);
+        out.close();
+        if (out.good()) updated = true;
+    }
+    return updated;
 }
 
 BatteryInfo read_battery(const std::string& sysfs_base) {

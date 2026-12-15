@@ -90,6 +90,9 @@ command -v cpio >/dev/null 2>&1 && HAS_CPIO=1
 
 has_installed_firmware() {
     local root="$1"
+    if [ -s "$root/vendor/.vendorfw.manifest" ]; then
+        return 0
+    fi
     if [ -d "$root/vendor/brcm" ] || [ -d "$root/vendor/apple" ] ||
        [ -d "$root/brcm" ] || [ -d "$root/apple" ]; then
         if find "$root" -maxdepth 3 -type f \( -path '*/brcm/*' -o -path '*/apple/*' \) 2>/dev/null | grep -q .; then
@@ -128,6 +131,13 @@ if [ ! -f "$ARCHIVE" ] || [ ! -s "$ARCHIVE" ]; then
     echo "note: FinnOS never ships proprietary Apple firmware. Boot macOS or run the" >&2
     echo "      Asahi installer/asahi-fwextract against your local macOS partition to" >&2
     echo "      populate vendorfw/firmware.cpio on the ESP." >&2
+    exit 1
+fi
+
+# A converted package may contain per-device sensor material. Only the
+# early boot hook should unpack it, in RAM at /vendorfw.
+if [ -f "$ESP/vendorfw/manifest.txt" ] && [ "$DRY_RUN" -eq 0 ]; then
+    echo "Converted firmware is loaded from the ESP into RAM by the asahi initramfs hook." >&2
     exit 1
 fi
 

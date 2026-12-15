@@ -54,6 +54,7 @@ qt_add_executable(finn-comp
     rounded_clip_item.hpp
     backdrop_item.hpp
     ../common/pointer_painter.cpp
+    ../system/display_modes.cpp
     cursor_item.cpp
     cursor_item.hpp
     main.cpp

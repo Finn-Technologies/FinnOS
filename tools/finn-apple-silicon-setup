@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# finn-apple-silicon-setup — Apple Silicon (M1/M2/M3/M4 & A18 Pro MacBook Neo)
+# finn-apple-silicon-setup — Apple Silicon (M1 through M6 & A18 Pro MacBook Neo)
 # hardware profile, display notch geometry, input, speaker safety, and runtime
 # setup helper for FinnOS.
 #
@@ -28,13 +28,13 @@ Usage: finn-apple-silicon-setup detect [--json] [--compatible STR] [--board ID]
        finn-apple-silicon-setup apply-runtime [--dry-run] [--compatible STR] [--board ID]
        finn-apple-silicon-setup revert [--root DIR]
 
-Configure Apple Silicon (M1/M2/M3/M4 and MacBook Neo) hardware support on FinnOS.
+Configure Apple Silicon (M1 through M6 and MacBook Neo) hardware support on FinnOS.
 
   detect          Identify Apple Silicon board, SoC, notch geometry, and support tier.
   status          Report live kernel, page size, DRM/AGX, audio, Wi-Fi, BT, input, battery, camera, backlight, and Touch ID.
   battery-limit   Inspect or set macsmc-battery charge_control_end_threshold (60..100%).
   apply           Write modprobe, modules-load, mkinitcpio, udev, libinput, PipeWire, logind, profile.d, and hardware configs.
-  apply-runtime   Write runtime display hints (/run/finn/hardware-display.env) and check speakersafetyd.
+  apply-runtime   Write runtime display hints (/run/finn/hardware-display.env) and check speaker protection.
   revert          Remove all FinnOS Apple Silicon override configs.
 EOF
 }
@@ -75,7 +75,7 @@ apply_tier_subsystems() {
             SLEEP_STATUS="working"
             CAMERA_STATUS="experimental"
             ;;
-        t8122|t6030|t6031)
+        t8122|t6030|t6031|t6032|t6034)
             SUPPORT_TIER="beta"
             KERNEL_TRACK="aurora-stable"
             GPU_STATUS="experimental"
@@ -85,7 +85,7 @@ apply_tier_subsystems() {
             SLEEP_STATUS="experimental"
             CAMERA_STATUS="experimental"
             ;;
-        t8132|t6040|t6041)
+        t8132|t6040|t6041|t8142|t6050|t8152)
             SUPPORT_TIER="experimental"
             KERNEL_TRACK="aurora-edge"
             GPU_STATUS="experimental"
@@ -110,35 +110,70 @@ apply_tier_subsystems() {
 
 map_macos_model() {
     case "$1" in
-        mac16,12) printf 'j713' ;;
-        mac16,13) printf 'j715' ;;
-        mac16,1)  printf 'j604' ;;
-        mac16,6)  printf 'j614s' ;;
-        mac16,8)  printf 'j614c' ;;
-        mac16,7)  printf 'j616s' ;;
-        mac16,5)  printf 'j616c' ;;
-        mac16,10) printf 'j773g' ;;
-        mac16,11) printf 'j773s' ;;
-        mac15,12) printf 'j613' ;;
-        mac15,13) printf 'j615' ;;
-        mac15,3)  printf 'j504' ;;
-        mac15,6)  printf 'j514s' ;;
-        mac15,8|mac15,10) printf 'j514c' ;;
-        mac15,7)  printf 'j516s' ;;
-        mac15,9|mac15,11) printf 'j516c' ;;
-        mac14,2)  printf 'j413' ;;
-        mac14,15) printf 'j415' ;;
-        mac14,7)  printf 'j493' ;;
-        mac14,9)  printf 'j414s' ;;
-        mac14,5)  printf 'j414c' ;;
-        mac14,10) printf 'j416s' ;;
-        mac14,6)  printf 'j416c' ;;
         macbookair10,1) printf 'j313' ;;
         macbookpro17,1) printf 'j293' ;;
+        macmini9,1) printf 'j274' ;;
+        imac21,1) printf 'j456' ;;
+        imac21,2) printf 'j457' ;;
         macbookpro18,3) printf 'j314s' ;;
         macbookpro18,4) printf 'j314c' ;;
         macbookpro18,1) printf 'j316s' ;;
         macbookpro18,2) printf 'j316c' ;;
+        mac13,1) printf 'j375c' ;;
+        mac13,2) printf 'j375d' ;;
+        mac14,2) printf 'j413' ;;
+        mac14,15) printf 'j415' ;;
+        mac14,7) printf 'j493' ;;
+        mac14,3) printf 'j473' ;;
+        mac14,12) printf 'j474s' ;;
+        mac14,5) printf 'j414c' ;;
+        mac14,9) printf 'j414s' ;;
+        mac14,6) printf 'j416c' ;;
+        mac14,10) printf 'j416s' ;;
+        mac14,13) printf 'j475c' ;;
+        mac14,14) printf 'j475d' ;;
+        mac15,12) printf 'j613' ;;
+        mac15,13) printf 'j615' ;;
+        mac15,3) printf 'j504' ;;
+        mac15,6) printf 'j514s' ;;
+        mac15,8) printf 'j514c' ;;
+        mac15,7) printf 'j516s' ;;
+        mac15,9) printf 'j516c' ;;
+        mac15,4) printf 'j433' ;;
+        mac15,5) printf 'j434' ;;
+        mac16,12) printf 'j713' ;;
+        mac16,13) printf 'j715' ;;
+        mac16,1) printf 'j604' ;;
+        mac16,8) printf 'j614s' ;;
+        mac16,6) printf 'j614c' ;;
+        mac16,5) printf 'j616c' ;;
+        mac16,7) printf 'j616s' ;;
+        mac16,10) printf 'j773g' ;;
+        mac16,11) printf 'j773s' ;;
+        mac16,2) printf 'j623' ;;
+        mac16,3) printf 'j624' ;;
+        mac17,2) printf 'j704' ;;
+        mac17,3) printf 'j813' ;;
+        mac16,4) printf 'j815' ;;
+        mac17,9) printf 'j714s' ;;
+        mac17,8) printf 'j716s' ;;
+        mac17,7) printf 'j714c' ;;
+        mac17,6) printf 'j716c' ;;
+        mac17,13) printf 'k114s' ;;
+        mac17,12) printf 'k116s' ;;
+        mac17,11) printf 'k114c' ;;
+        mac17,10) printf 'k116c' ;;
+        mac17,16) printf 'j873s' ;;
+        mac17,14) printf 'j775c' ;;
+        mac17,15) printf 'j775d' ;;
+        mac18,1) printf 'j804' ;;
+        mac18,5) printf 'j873g' ;;
+        mac17,5) printf 'j700' ;;
+        mac16,9) printf 'j575c' ;;
+        mac15,14) printf 'j575d' ;;
+        mac14,8) printf 'j180d' ;;
+        mac15,10) printf 'j514m' ;;
+        mac15,11) printf 'j516m' ;;
         *) printf '' ;;
     esac
 }
@@ -157,8 +192,14 @@ set_board_profile() {
     REC_SCALE="2.0"
     PAGE_SIZE_KB=16
     NEEDS_SPEAKER_SAFETY="$IS_LAPTOP"
+    SPEAKER_GUARD=speakersafetyd
+    # The Neo uses its own feed-forward guard, started by the audio card's udev rule.
+    if [ "$BOARD_ID" = j700 ]; then SPEAKER_GUARD=speakerguardd; fi
     NEEDS_APPLE_FIRMWARE=1
     apply_tier_subsystems
+    if [ "$IS_LAPTOP" = 1 ] && [[ "$KERNEL_TRACK" == aurora-* ]]; then
+        TOUCH_ID_STATUS="experimental"
+    fi
 }
 
 classify_board_token() {
@@ -182,36 +223,71 @@ classify_board_token() {
     fi
 
     case "$lower" in
-        j713)  set_board_profile t8132 j713 "MacBook Air (13-inch, M4)"     t8132-j713.dtb  1 1 64 400 0 ;;
-        j715)  set_board_profile t8132 j715 "MacBook Air (15-inch, M4)"     t8132-j715.dtb  1 1 64 400 0 ;;
-        j604)  set_board_profile t8132 j604 "MacBook Pro (14-inch, M4)"     t8132-j604.dtb  1 1 74 400 1 ;;
-        j614|j614s) set_board_profile t6040 j614 "MacBook Pro (14-inch, M4 Pro)" t6040-j614s.dtb 1 1 74 400 1 ;;
-        j614c) set_board_profile t6041 j614 "MacBook Pro (14-inch, M4 Max)" t6041-j614c.dtb 1 1 74 400 1 ;;
-        j616|j616s) set_board_profile t6040 j616 "MacBook Pro (16-inch, M4 Pro)" t6040-j616s.dtb 1 1 74 400 1 ;;
-        j616c) set_board_profile t6041 j616 "MacBook Pro (16-inch, M4 Max)" t6041-j616c.dtb 1 1 74 400 1 ;;
-        j773|j773g) set_board_profile t8132 j773 "Mac mini (M4)"            t8132-j773g.dtb 0 0 0  0   1 ;;
-        j773s) set_board_profile t6040 j773 "Mac mini (M4 Pro)"             t6040-j773s.dtb 0 0 0  0   1 ;;
-        j700)  set_board_profile t8140 j700 "MacBook Neo"                   t8140-j700.dtb  1 0 0  0   0 ;;
-        j613)  set_board_profile t8122 j613 "MacBook Air (13-inch, M3)"     t8122-j613.dtb  1 1 64 400 0 ;;
-        j615)  set_board_profile t8122 j615 "MacBook Air (15-inch, M3)"     t8122-j615.dtb  1 1 64 400 0 ;;
-        j504)  set_board_profile t8122 j504 "MacBook Pro (14-inch, M3)"     t8122-j504.dtb  1 1 74 400 1 ;;
-        j514|j514s) set_board_profile t6030 j514 "MacBook Pro (14-inch, M3 Pro)" t6030-j514s.dtb 1 1 74 400 1 ;;
-        j514c) set_board_profile t6031 j514 "MacBook Pro (14-inch, M3 Max)" t6031-j514c.dtb 1 1 74 400 1 ;;
-        j516|j516s) set_board_profile t6030 j516 "MacBook Pro (16-inch, M3 Pro)" t6030-j516s.dtb 1 1 74 400 1 ;;
-        j516c) set_board_profile t6031 j516 "MacBook Pro (16-inch, M3 Max)" t6031-j516c.dtb 1 1 74 400 1 ;;
-        j413)  set_board_profile t8112 j413 "MacBook Air (13-inch, M2)"     t8112-j413.dtb  1 1 64 400 0 ;;
-        j415)  set_board_profile t8112 j415 "MacBook Air (15-inch, M2)"     t8112-j415.dtb  1 1 64 400 0 ;;
-        j493)  set_board_profile t8112 j493 "MacBook Pro (13-inch, M2)"     t8112-j493.dtb  1 0 0  0   1 ;;
-        j414|j414s) set_board_profile t6020 j414 "MacBook Pro (14-inch, M2 Pro)" t6020-j414s.dtb 1 1 74 400 1 ;;
-        j414c) set_board_profile t6021 j414 "MacBook Pro (14-inch, M2 Max)" t6021-j414c.dtb 1 1 74 400 1 ;;
-        j416|j416s) set_board_profile t6020 j416 "MacBook Pro (16-inch, M2 Pro)" t6020-j416s.dtb 1 1 74 400 1 ;;
-        j416c) set_board_profile t6021 j416 "MacBook Pro (16-inch, M2 Max)" t6021-j416c.dtb 1 1 74 400 1 ;;
-        j313)  set_board_profile t8103 j313 "MacBook Air (13-inch, M1)"     t8103-j313.dtb  1 0 0  0   0 ;;
-        j293)  set_board_profile t8103 j293 "MacBook Pro (13-inch, M1)"     t8103-j293.dtb  1 0 0  0   1 ;;
-        j314|j314s) set_board_profile t6000 j314 "MacBook Pro (14-inch, M1 Pro)" t6000-j314s.dtb 1 1 74 400 1 ;;
-        j314c) set_board_profile t6001 j314 "MacBook Pro (14-inch, M1 Max)" t6001-j314c.dtb 1 1 74 400 1 ;;
-        j316|j316s) set_board_profile t6000 j316 "MacBook Pro (16-inch, M1 Pro)" t6000-j316s.dtb 1 1 74 400 1 ;;
-        j316c) set_board_profile t6001 j316 "MacBook Pro (16-inch, M1 Max)" t6001-j316c.dtb 1 1 74 400 1 ;;
+        j313) set_board_profile t8103 j313 "MacBook Air (13-inch, M1)" t8103-j313.dtb 1 0 0 0 0 ;;
+        j293) set_board_profile t8103 j293 "MacBook Pro (13-inch, M1)" t8103-j293.dtb 1 0 0 0 1 ;;
+        j274) set_board_profile t8103 j274 "Mac mini (M1)" t8103-j274.dtb 0 0 0 0 1 ;;
+        j456) set_board_profile t8103 j456 "iMac (24-inch, M1, 4-port)" t8103-j456.dtb 0 0 0 0 1 ;;
+        j457) set_board_profile t8103 j457 "iMac (24-inch, M1, 2-port)" t8103-j457.dtb 0 0 0 0 1 ;;
+        j314|j314s) set_board_profile t6000 j314s "MacBook Pro (14-inch, M1 Pro)" t6000-j314s.dtb 1 1 74 400 1 ;;
+        j314c) set_board_profile t6001 j314c "MacBook Pro (14-inch, M1 Max)" t6001-j314c.dtb 1 1 74 400 1 ;;
+        j316|j316s) set_board_profile t6000 j316s "MacBook Pro (16-inch, M1 Pro)" t6000-j316s.dtb 1 1 74 400 1 ;;
+        j316c) set_board_profile t6001 j316c "MacBook Pro (16-inch, M1 Max)" t6001-j316c.dtb 1 1 74 400 1 ;;
+        j375c) set_board_profile t6001 j375c "Mac Studio (M1 Max)" t6001-j375c.dtb 0 0 0 0 1 ;;
+        j375d) set_board_profile t6002 j375d "Mac Studio (M1 Ultra)" t6002-j375d.dtb 0 0 0 0 1 ;;
+        j413) set_board_profile t8112 j413 "MacBook Air (13-inch, M2)" t8112-j413.dtb 1 1 64 400 0 ;;
+        j415) set_board_profile t8112 j415 "MacBook Air (15-inch, M2)" t8112-j415.dtb 1 1 64 400 0 ;;
+        j493) set_board_profile t8112 j493 "MacBook Pro (13-inch, M2)" t8112-j493.dtb 1 0 0 0 1 ;;
+        j473) set_board_profile t8112 j473 "Mac mini (M2)" t8112-j473.dtb 0 0 0 0 1 ;;
+        j474s) set_board_profile t6020 j474s "Mac mini (M2 Pro)" t6020-j474s.dtb 0 0 0 0 1 ;;
+        j414|j414s) set_board_profile t6020 j414s "MacBook Pro (14-inch, M2 Pro)" t6020-j414s.dtb 1 1 74 400 1 ;;
+        j414c) set_board_profile t6021 j414c "MacBook Pro (14-inch, M2 Max)" t6021-j414c.dtb 1 1 74 400 1 ;;
+        j416|j416s) set_board_profile t6020 j416s "MacBook Pro (16-inch, M2 Pro)" t6020-j416s.dtb 1 1 74 400 1 ;;
+        j416c) set_board_profile t6021 j416c "MacBook Pro (16-inch, M2 Max)" t6021-j416c.dtb 1 1 74 400 1 ;;
+        j475c) set_board_profile t6021 j475c "Mac Studio (M2 Max)" t6021-j475c.dtb 0 0 0 0 1 ;;
+        j475d) set_board_profile t6022 j475d "Mac Studio (M2 Ultra)" t6022-j475d.dtb 0 0 0 0 1 ;;
+        j613) set_board_profile t8122 j613 "MacBook Air (13-inch, M3)" t8122-j613.dtb 1 1 64 400 0 ;;
+        j615) set_board_profile t8122 j615 "MacBook Air (15-inch, M3)" t8122-j615.dtb 1 1 64 400 0 ;;
+        j504) set_board_profile t8122 j504 "MacBook Pro (14-inch, M3)" t8122-j504.dtb 1 1 74 400 1 ;;
+        j514|j514s) set_board_profile t6030 j514s "MacBook Pro (14-inch, M3 Pro)" t6030-j514s.dtb 1 1 74 400 1 ;;
+        j514c) set_board_profile t6031 j514c "MacBook Pro (14-inch, M3 Max)" t6031-j514c.dtb 1 1 74 400 1 ;;
+        j516|j516s) set_board_profile t6030 j516s "MacBook Pro (16-inch, M3 Pro)" t6030-j516s.dtb 1 1 74 400 1 ;;
+        j516c) set_board_profile t6031 j516c "MacBook Pro (16-inch, M3 Max)" t6031-j516c.dtb 1 1 74 400 1 ;;
+        j433) set_board_profile t8122 j433 "iMac (24-inch, M3)" t8122-j433.dtb 0 0 0 0 1 ;;
+        j434) set_board_profile t8122 j434 "iMac (24-inch, M3)" t8122-j434.dtb 0 0 0 0 1 ;;
+        j713) set_board_profile t8132 j713 "MacBook Air (13-inch, M4)" t8132-j713.dtb 1 1 64 400 0 ;;
+        j715) set_board_profile t8132 j715 "MacBook Air (15-inch, M4)" t8132-j715.dtb 1 1 64 400 0 ;;
+        j604) set_board_profile t8132 j604 "MacBook Pro (14-inch, M4)" t8132-j604.dtb 1 1 74 400 1 ;;
+        j614|j614s) set_board_profile t6040 j614s "MacBook Pro (14-inch, M4 Pro)" t6040-j614s.dtb 1 1 74 400 1 ;;
+        j614c) set_board_profile t6041 j614c "MacBook Pro (14-inch, M4 Max)" t6041-j614c.dtb 1 1 74 400 1 ;;
+        j616|j616s) set_board_profile t6040 j616s "MacBook Pro (16-inch, M4 Pro)" t6040-j616s.dtb 1 1 74 400 1 ;;
+        j616c) set_board_profile t6041 j616c "MacBook Pro (16-inch, M4 Max)" t6041-j616c.dtb 1 1 74 400 1 ;;
+        j773|j773g) set_board_profile t8132 j773g "Mac mini (M4)" t8132-j773g.dtb 0 0 0 0 1 ;;
+        j773s) set_board_profile t6040 j773s "Mac mini (M4 Pro)" t6040-j773s.dtb 0 0 0 0 1 ;;
+        j623) set_board_profile t8132 j623 "iMac (24-inch, M4)" t8132-j623.dtb 0 0 0 0 1 ;;
+        j624) set_board_profile t8132 j624 "iMac (24-inch, M4)" t8132-j624.dtb 0 0 0 0 1 ;;
+        j180d) set_board_profile t6022 j180d "Mac Pro (M2 Ultra)" t6022-j180d.dtb 0 0 0 0 1 ;;
+        j575d) set_board_profile t6032 j575d "Mac Studio (M3 Ultra)" t6032-j575d.dtb 0 0 0 0 1 ;;
+        j514m) set_board_profile t6034 j514m "MacBook Pro (14-inch, M3 Max, 14 CPU cores)" t6034-j514m.dtb 1 1 74 400 1 ;;
+        j516m) set_board_profile t6034 j516m "MacBook Pro (16-inch, M3 Max, 14 CPU cores)" t6034-j516m.dtb 1 1 74 400 1 ;;
+        j575c) set_board_profile t6041 j575c "Mac Studio (M4 Max)" t6041-j575c.dtb 0 0 0 0 1 ;;
+        j714c) set_board_profile t6050 j714c "MacBook Pro (14-inch, M5 Max)" t6050-j714c.dtb 1 1 74 400 1 ;;
+        j714s) set_board_profile t6050 j714s "MacBook Pro (14-inch, M5 Pro)" t6050-j714s.dtb 1 1 74 400 1 ;;
+        j716c) set_board_profile t6050 j716c "MacBook Pro (16-inch, M5 Max)" t6050-j716c.dtb 1 1 74 400 1 ;;
+        j716s) set_board_profile t6050 j716s "MacBook Pro (16-inch, M5 Pro)" t6050-j716s.dtb 1 1 74 400 1 ;;
+        j775c) set_board_profile t6050 j775c "Mac Studio (M5 Max)" t6050-j775c.dtb 0 0 0 0 1 ;;
+        j775d) set_board_profile t6050 j775d "Mac Studio (M5 Ultra)" t6050-j775d.dtb 0 0 0 0 1 ;;
+        j873s) set_board_profile t6050 j873s "Mac mini (M5 Pro)" t6050-j873s.dtb 0 0 0 0 1 ;;
+        k114c) set_board_profile t6050 k114c "MacBook Pro (14-inch PROLED XDR, M5 Max)" t6050-k114c.dtb 1 0 0 0 1 ;;
+        k114s) set_board_profile t6050 k114s "MacBook Pro (14-inch PROLED XDR, M5 Pro)" t6050-k114s.dtb 1 0 0 0 1 ;;
+        k116c) set_board_profile t6050 k116c "MacBook Pro (16-inch PROLED XDR, M5 Max)" t6050-k116c.dtb 1 0 0 0 1 ;;
+        k116s) set_board_profile t6050 k116s "MacBook Pro (16-inch PROLED XDR, M5 Pro)" t6050-k116s.dtb 1 0 0 0 1 ;;
+        j704) set_board_profile t8142 j704 "MacBook Pro (14-inch, M5)" t8142-j704.dtb 1 1 74 400 1 ;;
+        j813) set_board_profile t8142 j813 "MacBook Air (13-inch, M5)" t8142-j813.dtb 1 1 64 400 0 ;;
+        j815) set_board_profile t8142 j815 "MacBook Air (15-inch, M5)" t8142-j815.dtb 1 1 64 400 0 ;;
+        j804) set_board_profile t8152 j804 "MacBook Pro (14-inch, M6)" t8152-j804.dtb 1 1 74 400 1 ;;
+        j833ct) set_board_profile t8152 j833ct "iMac (24-inch, M6)" t8152-j833ct.dtb 0 0 0 0 1 ;;
+        j873g) set_board_profile t8152 j873g "Mac mini (M6)" t8152-j873g.dtb 0 0 0 0 1 ;;
+        j700) set_board_profile t8140 j700 "MacBook Neo" t8140-j700.dtb 1 0 0 0 0 ;;
         *) return 1 ;;
     esac
     return 0
@@ -224,7 +300,7 @@ parse_soc_token() {
         *,*) printf ''; return 0 ;;
     esac
     case "$tok" in
-        t8103|t6000|t6001|t6002|t8112|t6020|t6021|t6022|t8122|t6030|t6031|t8132|t6040|t6041|t8140)
+        t8103|t6000|t6001|t6002|t8112|t6020|t6021|t6022|t8122|t6030|t6031|t8132|t6040|t6041|t6032|t6034|t8142|t6050|t8152|t8140)
             printf '%s' "$tok"
             ;;
         *) printf '' ;;
@@ -247,6 +323,7 @@ reset_profile() {
     PAGE_SIZE_KB=16
     HAS_FAN=0
     NEEDS_SPEAKER_SAFETY=0
+    SPEAKER_GUARD=speakersafetyd
     NEEDS_APPLE_FIRMWARE=1
     GPU_STATUS="unsupported"
     AUDIO_STATUS="unsupported"
@@ -288,8 +365,17 @@ classify_inputs() {
 
     if [ "$found_board" = 1 ]; then
         if [ -n "$detected_soc" ] && [ "$detected_soc" != "$SOC" ]; then
-            SOC="$detected_soc"
-            apply_tier_subsystems
+            local base suffix
+            for base in $norm_compat; do
+                base="${base#apple,}"
+                [ "${#base}" = 4 ] && [[ "$BOARD_ID" == "$base"* ]] || continue
+                for suffix in s c m; do
+                    if classify_board_token "$base$suffix" && [ "$SOC" = "$detected_soc" ]; then
+                        return 0
+                    fi
+                done
+            done
+            reset_profile
         fi
         return 0
     fi
@@ -375,7 +461,7 @@ cmd_detect() {
         "$([ "$HAS_NOTCH" = 1 ] && echo yes || echo no)" \
         "$NOTCH_HEIGHT_PX" "$NOTCH_WIDTH_PX" "$REC_SCALE"
     printf 'Page Size:         %s KiB\n' "$PAGE_SIZE_KB"
-    printf 'Speaker Safety:    %s\n' "$([ "$NEEDS_SPEAKER_SAFETY" = 1 ] && echo speakersafetyd || echo none)"
+    printf 'Speaker Safety:    %s\n' "$([ "$NEEDS_SPEAKER_SAFETY" = 1 ] && echo "$SPEAKER_GUARD" || echo none)"
     printf 'Subsystems:        gpu=%s audio=%s wifi=%s bt=%s sleep=%s touch_id=%s camera=%s\n' \
         "$GPU_STATUS" "$AUDIO_STATUS" "$WIFI_STATUS" "$BT_STATUS" "$SLEEP_STATUS" "$TOUCH_ID_STATUS" "$CAMERA_STATUS"
 }
@@ -390,6 +476,43 @@ module_loaded() {
         return 0
     fi
     return 1
+}
+
+# Count registered Linux input nodes without reading input events or
+# printing identifiers. The same transport also carries unrelated devices.
+report_apple_inputs() {
+    local root="$1" node bus vendor name keys=0 pads=0
+    for node in "$root"/event*/device; do
+        [ -r "$node/id/bustype" ] && [ -r "$node/id/vendor" ] && [ -r "$node/name" ] || continue
+        read -r bus < "$node/id/bustype" || continue
+        read -r vendor < "$node/id/vendor" || continue
+        read -r name < "$node/name" || continue
+        [ "$vendor" = 05ac ] || continue
+        case "$bus:$name" in
+            '0019:Apple MTP keyboard'*|'001c:Apple SPI Keyboard'*) keys=$((keys + 1)) ;;
+            '0019:Apple MTP multi-touch'*|'001c:Apple SPI Trackpad'*) pads=$((pads + 1)) ;;
+        esac
+    done
+    printf 'Internal HID:      keyboard nodes=%s, trackpad nodes=%s\n' "$keys" "$pads"
+}
+
+report_speaker_profile() {
+    local root="$1" guard="$2" file card name found=0
+    for file in "$root"/proc/asound/card*/id; do
+        [ -r "$file" ] || continue
+        read -r card < "$file" || continue
+        [[ "$card" =~ ^Apple([JK][0-9]+)$ ]] || continue
+        name="$(to_lower "${BASH_REMATCH[1]}")"
+        if [ -s "$root/usr/share/$guard/apple/$name.conf" ]; then
+            printf 'Speaker profile:   installed for %s, check %s before playback\n' "$card" "$guard"
+        else
+            printf 'Speaker profile:   missing for %s, keep internal speakers muted\n' "$card"
+        fi
+        found=1
+    done
+    if [ "$found" = 0 ]; then
+        printf 'Speaker profile:   no matching Apple audio card detected\n'
+    fi
 }
 
 cmd_status() {
@@ -428,19 +551,21 @@ cmd_status() {
     printf 'Detected Hardware: %s (board=%s, soc=%s, tier=%s, track=%s)\n' \
         "$MARKETING_NAME" "${BOARD_ID:-unknown}" "$SOC" "$SUPPORT_TIER" "$KERNEL_TRACK"
 
-    # DRM / GPU: distinguish active Apple AGX/Asahi DRM from simpledrm or absent.
-    local drm_state="absent" uev
+    local drm_state="no Apple render node" uev
     for uev in /sys/class/drm/card*/device/uevent; do
         [ -r "$uev" ] || continue
-        if grep -qiE 'simple-framebuffer|simpledrm' "$uev" 2>/dev/null; then
-            if [ "$drm_state" = "absent" ]; then
-                drm_state="simpledrm (software framebuffer, no AGX acceleration)"
-            fi
-        elif grep -qiE '^(DRIVER|OF_COMPATIBLE)=.*(apple|asahi)' "$uev" 2>/dev/null; then
-            drm_state="apple/asahi DRM active"
+        if grep -qE '^DRIVER=apple-drm$' "$uev"; then
+            drm_state="DCP display, no Apple render node"
             break
-        elif [ "$drm_state" = "absent" ]; then
-            drm_state="other DRM device present"
+        elif grep -qiE 'simple-framebuffer|simpledrm' "$uev"; then
+            drm_state="simpledrm, no Apple render node"
+        fi
+    done
+    for uev in /sys/class/drm/renderD*/device/uevent; do
+        [ -r "$uev" ] || continue
+        if grep -qE '^DRIVER=(asahi|aurora|apple-agx)(-g[0-9]+)?$' "$uev"; then
+            drm_state="Apple render node present"
+            break
         fi
     done
     local mesa_gl="missing" mesa_vk="missing"
@@ -454,55 +579,64 @@ cmd_status() {
     printf 'DRM / AGX GPU:     %s (Mesa GL=%s, Honeykrisp Vulkan=%s; profile=%s)\n' \
         "$drm_state" "$mesa_gl" "$mesa_vk" "$GPU_STATUS"
 
-    # Audio: snd_soc_macaudio + speakersafetyd.
+    # The active board determines which speaker guard must be running.
     local macaudio_state="not loaded"
     if module_loaded snd_soc_macaudio; then
         macaudio_state="loaded"
     fi
     local spk_state="not installed"
-    if command -v speakersafetyd >/dev/null 2>&1; then
+    if command -v "$SPEAKER_GUARD" >/dev/null 2>&1; then
         spk_state="installed"
         if command -v systemctl >/dev/null 2>&1; then
-            if systemctl is-active --quiet speakersafetyd.service 2>/dev/null; then
+            if systemctl is-active --quiet "$SPEAKER_GUARD.service" 2>/dev/null; then
                 spk_state="active (systemd)"
             else
                 spk_state="installed (inactive)"
             fi
         fi
     fi
-    printf 'Audio:             snd_soc_macaudio=%s, speakersafetyd=%s (profile=%s)\n' \
-        "$macaudio_state" "$spk_state" "$AUDIO_STATUS"
+    printf 'Audio:             snd_soc_macaudio=%s, %s=%s (profile=%s)\n' \
+        "$macaudio_state" "$SPEAKER_GUARD" "$spk_state" "$AUDIO_STATUS"
 
-    # Wi-Fi: brcmfmac + Apple vendor firmware.
-    local wifi_mod="not loaded"
-    if module_loaded brcmfmac; then
-        wifi_mod="loaded"
-    fi
-    local fw_state="missing"
-    if [ -d /lib/firmware/vendor ] && [ -n "$(ls -A /lib/firmware/vendor 2>/dev/null || true)" ]; then
-        fw_state="present (/lib/firmware/vendor)"
-    elif compgen -G '/lib/firmware/brcm/brcmfmac*apple*' >/dev/null 2>&1; then
-        fw_state="present (/lib/firmware/brcm)"
-    fi
-    printf 'Wi-Fi:             brcmfmac=%s, firmware=%s (profile=%s)\n' \
-        "$wifi_mod" "$fw_state" "$WIFI_STATUS"
+    report_speaker_profile "" "$SPEAKER_GUARD"
 
-    # Bluetooth: hci_bcm4377.
-    local bt_mod="not loaded"
-    if module_loaded hci_bcm4377; then
-        bt_mod="loaded"
+    # A loaded driver by itself does not establish usable wireless or input.
+    local mod wifi_modules="" bt_modules="" input_modules="" wlan=0 hci=0
+    for mod in brcmfmac apple_centauri apple_centauri_t6050; do
+        if module_loaded "$mod"; then wifi_modules="$wifi_modules $mod"; fi
+    done
+    for mod in hci_bcm4377 btcentauri btcentauri_t6050; do
+        if module_loaded "$mod"; then bt_modules="$bt_modules $mod"; fi
+    done
+    for mod in spi_hid_apple_of dockchannel_hid hid_apple hid_magicmouse hid_apple_mtp_haptic hid_apple_mtp_kiwi; do
+        if module_loaded "$mod"; then input_modules="$input_modules $mod"; fi
+    done
+    local node
+    for node in /sys/class/ieee80211/phy*; do
+        if [ -d "$node" ]; then wlan=$((wlan + 1)); fi
+    done
+    for node in /sys/class/bluetooth/hci*; do
+        if [ -d "$node" ]; then hci=$((hci + 1)); fi
+    done
+    printf 'Wi-Fi:             radios=%s, modules=%s (profile=%s)\n' \
+        "$wlan" "${wifi_modules:-none}" "$WIFI_STATUS"
+    printf 'Bluetooth:         controllers=%s, modules=%s (profile=%s)\n' \
+        "$hci" "${bt_modules:-none}" "$BT_STATUS"
+    printf 'Keyboard/Trackpad: modules=%s\n' "${input_modules:-none}"
+    report_apple_inputs /sys/class/input
+    if [ -s /lib/firmware/vendor/.vendorfw.manifest ]; then
+        printf 'Vendor firmware:   manifest present\n'
+    else
+        printf 'Vendor firmware:   manifest missing\n'
     fi
-    printf 'Bluetooth:         hci_bcm4377=%s (profile=%s)\n' "$bt_mod" "$BT_STATUS"
-
-    # Keyboard / Trackpad: spi_hid_apple_of + hid_apple.
-    local spi_hid="not loaded" hid_app="not loaded"
-    if module_loaded spi_hid_apple_of || module_loaded spi_hid_apple; then
-        spi_hid="loaded"
+    if [ -n "$BOARD_ID" ]; then
+        local firmware="/lib/firmware/vendor/apple/tpmtfw-$BOARD_ID.bin"
+        if [ -s "$firmware" ]; then
+            printf 'Trackpad firmware: present for %s\n' "$BOARD_ID"
+        elif [ "$IS_LAPTOP" = 1 ] && [[ "$SOC" != t8103 && "$SOC" != t600* ]]; then
+            printf 'Trackpad firmware: check apple/tpmtfw-%s.bin\n' "$BOARD_ID"
+        fi
     fi
-    if module_loaded hid_apple; then
-        hid_app="loaded"
-    fi
-    printf 'Keyboard/Trackpad: spi_hid_apple_of=%s, hid_apple=%s\n' "$spi_hid" "$hid_app"
 
     # SMC Battery: /sys/class/power_supply/macsmc-battery.
     local bat_dir="/sys/class/power_supply/macsmc-battery"
@@ -542,8 +676,28 @@ cmd_status() {
         printf 'Display Backlight: absent (/sys/class/backlight/apple-panel-bl not found)\n'
     fi
 
-    # Touch ID: explicitly unsupported on Apple Silicon (including M4) until an upstream driver exists.
-    printf 'Touch ID:          %s (no upstream Linux driver for Apple Silicon Secure Enclave sensor)\n' "$TOUCH_ID_STATUS"
+    local led found_led=0
+    for led in /sys/class/leds/kbd_backlight /sys/class/leds/*:kbd_backlight /sys/class/leds/input*::capslock; do
+        [ -r "$led/brightness" ] || continue
+        found_led=1
+        printf 'Keyboard LED:      %s (%s/%s)\n' "$(basename "$led")" "$(cat "$led/brightness")" "$(cat "$led/max_brightness")"
+    done
+    if [ "$found_led" = 0 ]; then
+        printf 'Keyboard LEDs:     no keyboard light or Caps Lock LED exported\n'
+    fi
+    if [ ! -c /dev/sep-bio ]; then
+        if [ -x /usr/local/libexec/finn-aurora-sep-load ] && [ ! -d /sys/module/apple_sep ]; then
+            printf 'Touch ID:          SEP driver inactive (opt-in, see docs/apple-silicon.md)\n'
+        else
+            printf 'Touch ID:          unavailable (no SEP reader)\n'
+        fi
+    elif [ ! -f /run/finn-touch-id/attached ]; then
+        printf 'Touch ID:          driver present, reader attachment unconfirmed\n'
+    elif [ ! -x /usr/local/libexec/finn-touch-id ]; then
+        printf 'Touch ID:          SEP present, verification helper missing\n'
+    else
+        printf 'Touch ID:          SEP present, enrollment checked at screen lock\n'
+    fi
 }
 
 cmd_battery_limit() {
@@ -610,14 +764,33 @@ cmd_apply() {
         shift
     done
 
-    classify_inputs "$compat" "$board"
-    [ "$IS_APPLE_SILICON" = 1 ] || die "hardware is not a recognized Apple Silicon Mac"
+    if [ "$board" = "generic" ] && [ -n "$root" ] && [ "$root" != "/" ]; then
+        # Install common input rules and conservative audio settings in the
+        # image. Runtime detection supplies the actual board and display data.
+        set_board_profile multi generic "Apple Silicon" "" 0 0 0 0 0
+        SUPPORT_TIER=experimental
+        KERNEL_TRACK=aurora-edge
+        NEEDS_SPEAKER_SAFETY=1
+    else
+        classify_inputs "$compat" "$board"
+        [ "$IS_APPLE_SILICON" = 1 ] && [ -n "$DTB_NAME" ] || die "hardware is not a recognized Apple Silicon Mac"
+    fi
 
     if [ "$root" = "/" ] && [ "$dry_run" != 1 ] && [ "$(id -u)" != 0 ]; then
         die "run as root: sudo finn-apple-silicon-setup apply"
     fi
 
     root="${root%/}"
+    local here initcpio_source
+    here="$(cd "$(dirname "$0")" && pwd)"
+    initcpio_source="$here/../base/apple-silicon/mkinitcpio-apple-silicon.conf"
+    if [ ! -r "$initcpio_source" ]; then
+        initcpio_source="$here/../share/finn/mkinitcpio-apple-silicon.conf"
+    fi
+    [ -r "$initcpio_source" ] || die "missing mkinitcpio-apple-silicon.conf"
+    local session_source
+    session_source="$(dirname "$initcpio_source")/mesa-agx-env.sh"
+    [ -r "$session_source" ] || die "missing mesa-agx-env.sh"
     local modprobe_f="${root}/etc/modprobe.d/finn-apple-silicon.conf"
     local modload_f="${root}/etc/modules-load.d/finn-apple-silicon.conf"
     local mkinitcpio_f="${root}/etc/mkinitcpio.conf.d/90-finn-apple-silicon.conf"
@@ -653,30 +826,33 @@ cmd_apply() {
 
     cat > "$modprobe_f" <<EOF
 # Generated by finn-apple-silicon-setup for ${MARKETING_NAME} (${BOARD_ID:-unknown} / ${SOC})
-# Use media keys by default (Fn+F1..F12 for function keys) and ANSI layout.
-options hid_apple fnmode=2 iso_layout=0
+# Use media keys by default (Fn+F1..F12 for function keys). Let HID detect ISO keyboards.
+options hid_apple fnmode=1
 EOF
 
+    local mtp_modules=""
+    if [[ "$KERNEL_TRACK" == aurora-* ]]; then
+        mtp_modules=$'hid_apple_mtp_haptic\nhid_apple_mtp_kiwi'
+    fi
     cat > "$modload_f" <<EOF
 # Generated by finn-apple-silicon-setup for ${MARKETING_NAME} (${BOARD_ID:-unknown} / ${SOC})
-apple_dcp
-macsmc_rtkit
+appledrm
+pwm_apple
+leds_pwm
 macsmc_power
-macsmc_hid
+macsmc_input
+dockchannel_hid
 spi_hid_apple_of
 hid_apple
+$mtp_modules
+hid_magicmouse
 brcmfmac
 hci_bcm4377
 apple_isp
 snd_soc_macaudio
 EOF
 
-    cat > "$mkinitcpio_f" <<EOF
-# Generated by finn-apple-silicon-setup for ${MARKETING_NAME} (${BOARD_ID:-unknown} / ${SOC})
-# Early-boot Apple Silicon M1-M4 modules and asahi vendor firmware hook.
-MODULES=(apple_dcp apple_rtkit apple_mailbox apple_sart nvme_apple apple_dart spi_apple spi_hid_apple_of hid_apple macsmc macsmc_rtkit macsmc_hid macsmc_power macsmc_reboot i2c_apple pinctrl_apple_gpio tps6598x dwc3 xhci_plat_hcd phy_apple_atc)
-HOOKS=(base udev asahi autodetect microcode modconf kms keyboard keymap consolefont block filesystems fsck)
-EOF
+    install -m644 "$initcpio_source" "$mkinitcpio_f"
 
     cat > "$udev_f" <<'EOF'
 # Generated by finn-apple-silicon-setup: allow video/wheel groups to adjust
@@ -700,8 +876,8 @@ EOF
         install -d -m755 "${root}/etc/pipewire/pipewire.conf.d"
         cat > "$pipewire_f" <<EOF
 # Generated by finn-apple-silicon-setup for ${MARKETING_NAME} (${BOARD_ID:-unknown} / ${SOC})
-# Safe PipeWire clock/quantum floor for speakersafetyd and Bankstown DSP guard.
-# speakersafetyd.service must be active before raising internal speaker volume.
+# PipeWire clock and quantum floor for the audio filters.
+# Keep internal speakers muted without the correct profile and an active protection service.
 context.properties = {
     default.clock.rate          = 48000
     default.clock.allowed-rates = [ 48000 96000 ]
@@ -728,30 +904,12 @@ IdleAction=ignore
 EOF
     fi
 
-    cat > "$profile_f" <<'EOF'
-# Generated by finn-apple-silicon-setup: Retina Wayland defaults and safe AGX probe.
-# Never forces Mesa AGX when running on simpledrm / software rendering.
-export QT_QPA_PLATFORM=wayland
-export QT_ENABLE_HIGHDPI_SCALING=1
+    install -m644 "$session_source" "$profile_f"
 
-_finn_agx_active=0
-for _finn_drm_uevent in /sys/class/drm/card*/device/uevent; do
-    [ -r "$_finn_drm_uevent" ] || continue
-    if grep -qiE 'simple-framebuffer|simpledrm' "$_finn_drm_uevent" 2>/dev/null; then
-        continue
+    if [ "$board" = generic ]; then
+        note "Applied common Apple Silicon configuration under $root. Board detection runs at boot."
+        return
     fi
-    if grep -qiE '^(DRIVER|OF_COMPATIBLE)=.*(apple|asahi)' "$_finn_drm_uevent" 2>/dev/null; then
-        _finn_agx_active=1
-        break
-    fi
-done
-if [ "$_finn_agx_active" = 1 ]; then
-    export FINN_APPLE_AGX_ACTIVE=1
-fi
-unset _finn_agx_active _finn_drm_uevent
-EOF
-    chmod 644 "$profile_f"
-
     cat > "$hw_f" <<EOF
 # Generated by finn-apple-silicon-setup for ${MARKETING_NAME}
 FINN_APPLE_SILICON=1
@@ -773,7 +931,7 @@ EOF
         note "Notice: ${MARKETING_NAME} is Experimental (track: ${KERNEL_TRACK}). GPU, audio, Wi-Fi, Bluetooth, and sleep are under active bring-up."
     fi
     if [ "$NEEDS_SPEAKER_SAFETY" = 1 ]; then
-        note "Audio safety: ensure speakersafetyd is installed and enabled before raising speaker volume."
+        note "Keep internal speakers muted until the correct audio profile is installed and $SPEAKER_GUARD is active."
     fi
 }
 
@@ -816,10 +974,10 @@ EOF
     fi
 
     if [ "$NEEDS_SPEAKER_SAFETY" = 1 ]; then
-        if ! command -v speakersafetyd >/dev/null 2>&1; then
-            note "Warning: speakersafetyd is not installed; internal laptop speakers should remain muted until it is active."
-        elif command -v systemctl >/dev/null 2>&1 && ! systemctl is-active --quiet speakersafetyd.service 2>/dev/null; then
-            note "Warning: speakersafetyd.service is not active."
+        if ! command -v "$SPEAKER_GUARD" >/dev/null 2>&1; then
+            note "$SPEAKER_GUARD is missing. Keep the internal speakers muted."
+        elif command -v systemctl >/dev/null 2>&1 && ! systemctl is-active --quiet "$SPEAKER_GUARD.service" 2>/dev/null; then
+            note "$SPEAKER_GUARD.service is inactive. Keep the internal speakers muted."
         fi
     fi
 }

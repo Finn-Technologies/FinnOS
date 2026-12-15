@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""Convert this Mac's public restore components for a matching FinnOS boot bundle.
+
+Runs without root. By default the package stays in memory and only a summary
+is printed. An explicit --out-dir writes private files for this Mac alone.
+No installer, mounting, enrollment, xART, or network operations are involved.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import plistlib
+import runpy
+import subprocess
+import sys
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+BASE = HERE.parent / "base/apple-silicon"
+CONVERSION = "b66f90d6fb32f4956eff341505799f727dfe1ecc"
+MODULES = ("BroadcomFirmware", "CentauriFirmware", "Compression", "FirmwareDER",
+           "FirmwareImage", "FirmwarePackage", "MultitouchFirmware",
+           "OrderedFirmwarePlist", "ProResInitFirmware", "Support")
+SOURCE_SHA256 = "ad3d851efc6ab5017b266270b192cd7cd57ec57a3e5bcedbf7234bc85f557db2"
+
+
+def read(path, limit):
+    if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= limit:
+        raise ValueError("Missing or invalid input " + path.name)
+    with path.open("rb") as f:
+        data = f.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("Oversized firmware input")
+    return data
+
+
+def build_converter(checkout, scratch):
+    # Compile only these fixed, verified, pure conversion files. Never run
+    # checkout scripts, package manifests, installers or build plugins.
+    source = checkout / "macOS/Sources/AuroraFirmware"
+    digest = hashlib.sha256()
+    paths = []
+    for module in MODULES:
+        target = scratch / (module + ".swift")
+        data = read(source / target.name, 1 << 20)
+        digest.update(hashlib.sha256(data).digest())
+        target.write_bytes(data)
+        paths.append(target)
+    if digest.hexdigest() != SOURCE_SHA256:
+        raise ValueError("Use the Aurora installer sources at " + CONVERSION)
+    binary = scratch / "convert"
+    subprocess.run(["xcrun", "swiftc", "-parse-as-library", "-O", "-whole-module-optimization",
+                    *paths, BASE / "ConvertFirmware.swift", "-o", binary], check=True)
+    return binary
+
+
+def component(restore, entry, limit):
+    relative = entry["Info"]["Path"]
+    if (not isinstance(relative, str) or not relative.isascii() or "\\" in relative
+            or any(p in ("", ".", "..") for p in relative.split("/"))):
+        raise ValueError("Invalid restore component path")
+    path = restore / relative
+    if path.resolve() != path:
+        raise ValueError("Unexpected link in restore component path")
+    data = read(path, limit)
+    digest = entry.get("Digest")
+    if not isinstance(digest, bytes) or len(digest) not in (32, 48):
+        raise ValueError("No strong digest for " + path.name)
+    if (hashlib.sha384 if len(digest) == 48 else hashlib.sha256)(data).digest() != digest:
+        raise ValueError("Component digest mismatch for " + path.name)
+    return data
+
+
+def radio_inputs(root):
+    files, links = {}, {}
+    total = 0
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError("Missing public radio firmware directory")
+    root = root.resolve()
+    for index, path in enumerate(sorted(root.rglob("*"))):
+        if index >= 20000:
+            raise ValueError("Too many radio firmware inputs")
+        if path.is_symlink():
+            # Apple radio aliases can form chains. The final regular file
+            # must live in the same directory as the original alias.
+            end = path.resolve(strict=True)
+            if end.parent != path.parent or not end.is_file():
+                raise ValueError("Invalid radio firmware alias")
+            links[str(path.relative_to(root))] = str(end.relative_to(root))
+        elif not path.is_dir():
+            data = read(path, 64 << 20)
+            total += len(data)
+            if total > 128 << 20:
+                raise ValueError("Radio firmware inputs too large")
+            files[str(path.relative_to(root))] = data
+    return files, links
+
+
+def request_for(restore, manifest, board, radios):
+    # A running system has one selected restore identity. Never guess an
+    # identity or reuse a neighbouring model's firmware.
+    entries = [identity for identity in manifest["BuildIdentities"]
+               if identity["Info"]["DeviceClass"].lower() == board + "ap"]
+    if len(entries) != 1:
+        raise ValueError("Expected exactly one restore identity for " + board)
+    identity = entries[0]
+    parts = identity["Manifest"]
+    payload = dict(machine=board, chip=int(identity["ApChipID"], 16),
+                   kernel=component(restore, parts["KernelCache"], 256 << 20),
+                   wifi={}, bluetooth={}, wifiLinks={}, bluetoothLinks={})
+    if "Multitouch" in parts:
+        payload["trackpad"] = component(restore, parts["Multitouch"], 16 << 20)
+    wireless = [v for k, v in parts.items() if k.startswith("Wireless1,")]
+    if wireless:
+        if len({v["Info"]["Path"] for v in wireless}) != 1:
+            raise ValueError("Ambiguous N1 radio components")
+        payload["centauri"] = component(restore, wireless[0], 64 << 20)
+        ticket = restore / "centauri" / ("centauri." + board + "ap.im4m")
+        if ticket.resolve() != ticket:
+            raise ValueError("Invalid N1 ticket path")
+        payload["ticket"] = read(ticket, 1 << 20)
+    elif board != "j700":
+        for kind in ("wifi", "bluetooth"):
+            payload[kind], payload[kind + "Links"] = radio_inputs(radios / kind)
+    return payload
+
+
+def current_sources(api, bundle):
+    profile = api["lookup_board"](api["_sysctl"]("hw.model"), api["_sysctl"]("hw.targettype"))
+    if not profile.device_tree:
+        raise ValueError("Unknown or conflicting Mac identifiers")
+    key = profile.device_tree
+    _, initrd, _ = api["boot_assets"](bundle, key)
+    dtb = api["_find_dtb_in_bundle"](bundle, key).read_bytes()
+    api["check_storage"](dtb, key, api["_find_uboot_in_bundle"](bundle))
+    restore = api["current_preboot"]() / "restore"
+    build = subprocess.check_output(["sw_vers", "-buildVersion"], text=True).strip()
+    api["check_stub"](restore, key, build)
+    manifest = plistlib.loads(read(restore / "BuildManifest.plist", 64 << 20))
+    board = key.split("-")[1]
+    inputs = request_for(restore, manifest, board, Path("/usr/share/firmware"))
+    boards = set()
+    api["validate_tree"](dtb, key, boards)
+    inputs["radioBoards"] = sorted(boards)
+    return key, dtb, inputs, initrd
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bundle", type=Path, required=True, help="extracted matching boot bundle")
+    parser.add_argument("--aurora-source", type=Path, required=True,
+                        help="local aurora-installer checkout at " + CONVERSION)
+    parser.add_argument("--out-dir", type=Path, help="save firmware in a new private directory")
+    args = parser.parse_args()
+    if platform.system() != "Darwin" or platform.machine() != "arm64" or os.geteuid() == 0:
+        parser.error("Use a regular user account on an Apple Silicon Mac")
+    if args.out_dir and (args.out_dir.exists() or args.out_dir.is_symlink()):
+        parser.error("Choose a new directory")
+    api = runpy.run_path(str(HERE / "finn-mac-install"))
+    validate = runpy.run_path(str(BASE / "vendorfw.py"))["validate"]
+    key, dtb, inputs, initrd = current_sources(api, args.bundle)
+    with tempfile.TemporaryDirectory(prefix="finn-convert-") as tmp:
+        program = build_converter(args.aurora_source, Path(tmp))
+        output = subprocess.check_output([program], input=plistlib.dumps(inputs, fmt=plistlib.FMT_BINARY))
+    package = plistlib.loads(output)
+    assets, report = validate(package["firmware.cpio"], package["manifest.txt"], dtb)
+    api["check_initrd_size"](initrd, len(assets["firmware.cpio"]))
+    names = [line.split()[1] for line in package["manifest.txt"].decode("ascii").splitlines()]
+    report.update(device_tree=key, saved=False, firmware_bytes=len(assets["firmware.cpio"]),
+                  trackpad=any(name.startswith("apple/tpmtfw-") for name in names),
+                  controller="asmedia/asm2214a-apple.bin" in names,
+                  broadcom_boards=inputs["radioBoards"],
+                  radio_files=sum(name.startswith(("brcm/", "apple/centauri/")) for name in names),
+                  prores_files=sum(name.startswith("apple/prores-") for name in names))
+    if args.out_dir:
+        args.out_dir.mkdir(mode=0o700)
+        for name in ("firmware.cpio", "manifest.txt"):
+            fd = os.open(args.out_dir / name, os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(assets[name])
+        report["saved"] = True
+    print(json.dumps(report, indent=2))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, RuntimeError, TypeError, plistlib.InvalidFileException,
+            subprocess.CalledProcessError) as exc:
+        sys.exit(f"Firmware check failed. {exc}")
