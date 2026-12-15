@@ -218,6 +218,21 @@ def make_apply_args() -> argparse.Namespace:
         tries=3,
     )
 
+# Both boot managers start with a complete bootable slot A. The update
+# must copy its kernel and initramfs before it can arm the trial slot.
+def seed_boot_files(boot_dir: str) -> None:
+    source = os.path.join(boot_dir, "finnos", "a")
+    os.makedirs(source, exist_ok=True)
+    for name in ("vmlinuz", "initramfs.img"):
+        with open(os.path.join(source, name), "wb") as f:
+            f.write(f"slot-a-{name}".encode())
+
+def check_staged_boot_files(boot_dir: str) -> None:
+    for name in ("vmlinuz", "initramfs.img"):
+        source = os.path.join(boot_dir, "finnos", "a", name)
+        staged = os.path.join(boot_dir, "finnos", "b", name)
+        assert sha256_file(staged) == sha256_file(source), f"slot B has the wrong {name}"
+
 def reset_slot_images() -> None:
     with open(img_020, "rb") as src, open(slot_a_dev, "r+b" if os.path.exists(slot_a_dev) and not os.path.isfile(slot_a_dev) else "wb") as dst:
         shutil.copyfileobj(src, dst)
@@ -247,6 +262,7 @@ sb_entries = os.path.join(sb_boot, "loader", "entries")
 sb_state = os.path.join(sb_root, "state")
 os.makedirs(sb_entries, exist_ok=True)
 os.makedirs(sb_state, exist_ok=True)
+seed_boot_files(sb_boot)
 sb_cmdline = os.path.join(sb_root, "cmdline")
 sb_ver = os.path.join(sb_root, "version")
 sb_mid = os.path.join(sb_root, "machine-id")
@@ -291,6 +307,7 @@ res_a = cli._do_apply(cfg_sb, sb, make_apply_args())
 assert res_a["status"] == "reboot_required"
 assert res_a["staged_slot"] == "b"
 assert res_a["used_delta"] is True
+check_staged_boot_files(sb_boot)
 assert not res_a["delta_fallback_to_full"]
 assert sha256_file(slot_b_dev) == sha256_file(img_030), "slot B mismatch after delta apply"
 check_ext4_fsck(slot_b_file)
@@ -394,12 +411,8 @@ gb_root = os.path.join(work, "gb")
 gb_boot = os.path.join(gb_root, "boot")
 gb_state = os.path.join(gb_root, "state")
 os.makedirs(os.path.join(gb_boot, "grub"), exist_ok=True)
-os.makedirs(os.path.join(gb_boot, "finnos", "a"), exist_ok=True)
 os.makedirs(gb_state, exist_ok=True)
-with open(os.path.join(gb_boot, "finnos", "a", "vmlinuz"), "wb") as f:
-    f.write(b"fake-vmlinuz-slot-a")
-with open(os.path.join(gb_boot, "finnos", "a", "initramfs.img"), "wb") as f:
-    f.write(b"fake-initramfs-slot-a")
+seed_boot_files(gb_boot)
 gb_cmdline = os.path.join(gb_root, "cmdline")
 gb_ver = os.path.join(gb_root, "version")
 gb_mid = os.path.join(gb_root, "machine-id")
@@ -434,8 +447,7 @@ cfg_gb = OtaConfig(
 gres_a = cli._do_apply(cfg_gb, gb, make_apply_args())
 assert gres_a["staged_slot"] == "b" and gres_a["used_delta"] is True
 assert sha256_file(slot_b_dev) == sha256_file(img_030)
-assert os.path.isfile(os.path.join(gb_boot, "finnos", "b", "vmlinuz"))
-assert os.path.isfile(os.path.join(gb_boot, "finnos", "b", "initramfs.img"))
+check_staged_boot_files(gb_boot)
 env = gb._read_grubenv()
 assert env["finn_pending_slot"] == "b" and env["finn_tries_left"] == "3" and env.get("finn_show_slots") == "1"
 
@@ -524,6 +536,7 @@ if os.environ.get("FINN_VERIFY_HAS_LOSETUP") == "1":
     blk_state = os.path.join(blk_root, "state")
     os.makedirs(blk_entries, exist_ok=True)
     os.makedirs(blk_state, exist_ok=True)
+    seed_boot_files(blk_boot)
     blk_cmdline = os.path.join(blk_root, "cmdline")
     blk_ver = os.path.join(blk_root, "version")
     blk_mid = os.path.join(blk_root, "machine-id")
@@ -558,6 +571,7 @@ if os.environ.get("FINN_VERIFY_HAS_LOSETUP") == "1":
     )
     bres = cli._do_apply(cfg_blk, sb_blk, make_apply_args())
     assert bres["staged_slot"] == "b"
+    check_staged_boot_files(blk_boot)
     # Note: on Linux block devices os.path.getsize(dev)==0 and `zstd --patch-from`
     # requires a regular file, so cli._can_delta() falls back to full artifact.
     assert bres["used_delta"] is False
