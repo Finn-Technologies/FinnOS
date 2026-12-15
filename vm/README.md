@@ -15,7 +15,7 @@ vm/dev.sh
 ```
 Creates (or reuses) the `finnos` Lima instance defined in `vm/lima.yaml` (`aarch64`, 4 vCPUs, 6 GiB RAM, 30 GiB disk, `virtio-gpu` Cocoa display), upgrades the base cloud image in a single transaction, configures `eglfs_kms`, deploys the current tree, then watches for edits and redeploys automatically. Stop the watcher with `Ctrl-C`. The shell watcher uses `find` and `cksum`, with no extra host package. `FINN_WATCH_INTERVAL` and `FINN_WATCH_QUIET` tune its polling and save debounce in seconds.
 
-Use `FINN_LIMA_NAME=preview vm/dev.sh` to select a different instance for the entire session. Edits saved during a build trigger another deploy after the files settle. Run `vm/lima-setup.sh` directly to deploy once.
+Use `FINN_LIMA_NAME=preview vm/dev.sh` to select a different instance for the entire session. Edits saved during a build trigger another deploy after the files settle. If a build fails, the watcher stays active and retries on the next edit, including after a failed first build. Run `vm/lima-setup.sh` directly to deploy once.
 
 The first deployment installs Git in the guest so the Homebrew installer can fetch its files. An existing Homebrew installation is reused.
 

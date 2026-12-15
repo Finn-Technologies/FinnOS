@@ -13,9 +13,17 @@ snapshot() {
         -type f -exec cksum {} + | cksum
 }
 
+deploy() {
+    # Bash normally reads scripts incrementally. Source a complete copy in a
+    # child shell so saving deploy.sh in place cannot shift its read position.
+    if ! /bin/bash -c 'source "$0"' "$ROOT/vm/deploy.sh"; then
+        echo 'Deploy failed; watching for the next change.' >&2
+    fi
+}
+
 # Take each baseline before deploying so edits during a build stay pending.
 previous="$(snapshot)"
-"$ROOT/vm/deploy.sh"
+deploy
 echo 'Watching FinnOS sources. Press Ctrl-C to stop.'
 while true; do
     sleep "$INTERVAL"
@@ -32,7 +40,5 @@ while true; do
     previous="$current"
     echo
     echo '==> source change detected; deploying'
-    if ! "$ROOT/vm/deploy.sh"; then
-        echo 'Deploy failed; watching for the next change.' >&2
-    fi
+    deploy
 done

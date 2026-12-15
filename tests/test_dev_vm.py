@@ -54,14 +54,21 @@ esac
 """)
         (self.root / "source").write_text("first\n")
 
-    def test_watch_keeps_target_and_edits_during_success_and_failure(self):
+    def assert_deployments(self, *edits):
         result = subprocess.run(["vm/dev.sh"], cwd=self.root, env=self.env,
                                 capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 77, result.stderr)
         self.assertEqual(self.log.read_text().splitlines(), [
             f"lima-preview -F /test/preview/ssh.config {edit}"
-            for edit in ("first", "second", "third")
+            for edit in edits
         ])
+
+    def test_watch_keeps_target_and_edits_during_success_and_failure(self):
+        self.assert_deployments("first", "second", "third")
+
+    def test_failed_first_build_still_picks_up_the_fix(self):
+        (self.root / "source").write_text("second\n")
+        self.assert_deployments("second", "third")
 
     def test_one_shot_still_exits_after_one_deploy(self):
         subprocess.run(["vm/lima-setup.sh"], cwd=self.root, env=self.env,
