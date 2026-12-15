@@ -24,6 +24,8 @@ Item {
     onShownChanged: openSpring.target = shown ? 1.0 : 0.0
 
     FinnGlassPanel {
+        id: panelGlass
+        Component.onCompleted: ShellCorona.registerPopoverBlur(root, panelGlass, panelGlass.radius)
         anchors.fill: parent
         radius: FinnTheme.radiusLg
         shadow: false

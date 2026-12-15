@@ -692,10 +692,26 @@ void ShellCorona::refreshDisplayInsets() {
     }
 }
 
+void ShellCorona::registerPopoverBlur(QQuickItem* panel, QQuickItem* surface, qreal radius) {
+    if (!panel || !surface || !waylandSession()) return;
+    popover_blurs_.push_back({panel, surface, radius, {}});
+}
+
 void ShellCorona::attachWindow(QQuickWindow* window) {
     shell_window_ = window;
     if (!shell_window_) return;
     refreshDisplayInsets();
+    // Spring signals can precede the corresponding QML transforms. Sample once
+    // per frame after bindings settle, including resizes with a stationary spring.
+    connect(window, &QQuickWindow::afterAnimating, this, [this]() {
+        bool changed = std::erase_if(popover_blurs_, [](const auto& blur) {
+            return !blur.panel || !blur.surface;
+        }) != 0;
+        for (auto& blur : popover_blurs_) {
+            if (blur.refresh()) changed = true;
+        }
+        if (changed) publishBlurRects();
+    });
     connect(shell_window_, &QWindow::widthChanged, this, &ShellCorona::refreshDisplayInsets);
     connect(shell_window_, &QWindow::heightChanged, this, &ShellCorona::refreshDisplayInsets);
     // outputScaleRatio NOTIFY is windowsChanged; a bare resize changed
@@ -786,7 +802,7 @@ void ShellCorona::publishBlurRects() {
     // Publish exact frosted-glass rects matching DesktopShell.qml / popover QML geometry
     // in compositor output coordinates (logical * sx/sy).
     QByteArray out;
-    auto addRect = [&out, sx, sy](double rx, double ry, double rw, double rh, double rr) {
+    auto addRect = [&out, sx, sy](double rx, double ry, double rw, double rh, double rr, double opacity = 1.0) {
         if (rw <= 0.5 || rh <= 0.5) return;
         const int px = static_cast<int>(std::lround(rx * sx));
         const int py = static_cast<int>(std::lround(ry * sy));
@@ -795,7 +811,7 @@ void ShellCorona::publishBlurRects() {
         const int pr = static_cast<int>(std::lround(rr * sy));
         out += QByteArray::number(px) + '\t' + QByteArray::number(py) + '\t' +
                QByteArray::number(pw) + '\t' + QByteArray::number(ph) + '\t' +
-               QByteArray::number(pr) + '\n';
+               QByteArray::number(pr) + '\t' + QByteArray::number(opacity, 'f', 3) + '\n';
     };
     if (!locked_ && !oobe_active_) {
         // 1. Desktop taskbar: pre-fuse (4 pills stretching across gaps) or
@@ -823,44 +839,11 @@ void ShellCorona::publishBlurRects() {
             }
         }
 
-        // 2. Active desktop popover (exact scaled QML positions, sizes, and radii)
-        const qreal pop_scale = std::min({
-            raw_scale,
-            std::max<qreal>(0.5, static_cast<qreal>(w - 32) / 600.0),
-            std::max<qreal>(0.5, (static_cast<qreal>(h) - fused_h - 48.0) / 480.0),
-        });
-        const double pop_gap = std::round(15.0 * ui_scale);
-        const double bar_top = fused_y;
-        const double rest_right = static_cast<double>(dock_x + dock_total_w);
-        if (active_panel_ == QLatin1String("home")) {
-            const double pw = 585.0 * pop_scale;
-            const double ph = 460.0 * pop_scale;
-            addRect((w - pw) / 2.0, std::max(0.0, bar_top - pop_gap - ph), pw, ph, 12.0 * pop_scale);
-        } else if (active_panel_ == QLatin1String("search")) {
-            const double spot_h = (44.0 + 14.0 + 228.0) * pop_scale;
-            const double max_spot_y = std::max(24.0, bar_top - pop_gap - spot_h);
-            const double spot_y = std::max(24.0, std::min(std::round(h * 0.28), max_spot_y));
-            const double sw1 = 300.0 * pop_scale;
-            const double sh1 = 44.0 * pop_scale;
-            const double sw2 = 350.0 * pop_scale;
-            const double sh2 = 228.0 * pop_scale;
-            addRect((w - sw1) / 2.0, spot_y, sw1, sh1, 22.0 * pop_scale);
-            addRect((w - sw2) / 2.0, spot_y + (44.0 + 14.0) * pop_scale, sw2, sh2, 12.0 * pop_scale);
-        } else if (active_panel_ == QLatin1String("control")) {
-            const double pw = 444.0 * pop_scale;
-            const double ph = 256.0 * pop_scale;
-            const double right_edge = std::min(static_cast<double>(w - 16), std::max(16.0 + pw, rest_right));
-            addRect(right_edge - pw, std::max(0.0, bar_top - pop_gap - ph), pw, ph, 12.0 * pop_scale);
-        } else if (active_panel_ == QLatin1String("notifications")) {
-            const double pw = 380.0 * pop_scale;
-            const double ph = 440.0 * pop_scale;
-            const double right_edge = std::min(static_cast<double>(w - 16), std::max(16.0 + pw, rest_right));
-            addRect(right_edge - pw, std::max(0.0, bar_top - pop_gap - ph), pw, ph, 12.0 * pop_scale);
-        } else if (active_panel_ == QLatin1String("windows")) {
-            const double pw = 520.0 * pop_scale;
-            const double ph = 300.0 * pop_scale;
-            const double ov_gap = std::round(12.0 * ui_scale) + 6.0 * pop_scale;
-            addRect((w - pw) / 2.0, std::max(0.0, bar_top - ov_gap - ph), pw, ph, 12.0 * pop_scale);
+        // During a direct switch the closing and opening surfaces can overlap.
+        for (const auto& blur : popover_blurs_) {
+            if (blur.opacity <= 0) continue;
+            addRect(blur.bounds.x(), blur.bounds.y(), blur.bounds.width(), blur.bounds.height(),
+                    blur.scaled_radius, blur.opacity);
         }
 
         // 3. NotificationStack.qml: top-right (18px inset), 340x80 cards with shadow=true
@@ -890,8 +873,8 @@ void ShellCorona::publishBlurRects() {
     // even when the rects had not changed by a single pixel.
     if (out != blur_rects_raw_) {
         blur_rects_raw_ = out;
-        const QString tmp = dir + QStringLiteral("/blur-rects.tsv.tmp");
-        const QString dst = dir + QStringLiteral("/blur-rects.tsv");
+        const QString dst = dir + QLatin1Char('/') + QString::fromLatin1(finn::kBlurRectsFile);
+        const QString tmp = dst + QStringLiteral(".tmp");
         QFile f(tmp);
         if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
             f.write(out);

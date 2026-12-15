@@ -105,6 +105,8 @@ Item {
     }
 
     FinnGlassPanel {
+        id: panelGlass
+        Component.onCompleted: ShellCorona.registerPopoverBlur(root, panelGlass, panelGlass.radius)
         anchors.fill: parent
         radius: FinnTheme.radiusLg
         shadow: false

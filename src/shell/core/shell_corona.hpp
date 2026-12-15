@@ -9,6 +9,7 @@
 #include "session/app_registry.hpp"
 #include "shell/display_insets.hpp"
 #include "shell/dock_rule.hpp"
+#include "shell/popover_blur.hpp"
 #include "shell/search.hpp"
 #include "system/desktop_services.hpp"
 #include "system/sys_files.hpp"
@@ -324,6 +325,7 @@ public:
     Q_INVOKABLE void togglePanel(const QString& panelName);
     Q_INVOKABLE void openPanel(const QString& panelName);
     Q_INVOKABLE void closePanels();
+    Q_INVOKABLE void registerPopoverBlur(QQuickItem* panel, QQuickItem* surface, qreal radius);
     Q_INVOKABLE bool copyToClipboard(const QString& text);
     Q_INVOKABLE void setHoverBlurRect(double x, double y, double w, double h, double radius);
     Q_INVOKABLE void clearHoverBlurRect();
@@ -483,6 +485,7 @@ private:
     bool oobe_active_ = false;
     QRectF hover_blur_rect_;
     double hover_blur_radius_ = 0.0;
+    std::vector<PopoverBlur> popover_blurs_;
     double dock_progress_ = 0.0;
     QByteArray dock_targets_raw_;
     QByteArray blur_rects_raw_;

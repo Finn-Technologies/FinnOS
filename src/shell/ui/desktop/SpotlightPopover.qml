@@ -219,6 +219,7 @@ Column {
     // Search Pill (Figma 5:16: 300x44)
     FinnSearchField {
         id: searchInput
+        Component.onCompleted: ShellCorona.registerPopoverBlur(root, searchInput, searchInput.fieldRadius)
         anchors.horizontalCenter: parent.horizontalCenter
         width: 300
         height: 44
@@ -262,6 +263,7 @@ Column {
     // Recommendations / Live Results Card (Figma 5:2: 350x228, r=12, zero drop shadow)
     FinnGlassPanel {
         id: resultsCard
+        Component.onCompleted: ShellCorona.registerPopoverBlur(root, resultsCard, resultsCard.radius)
         anchors.horizontalCenter: parent.horizontalCenter
         width: 350
         height: 228

@@ -415,6 +415,7 @@ Window {
             readonly property var rectData: (index < FinnComp.overlayBlurRects.length)
                 ? FinnComp.overlayBlurRects[index] : null
             visible: rectData !== null && width > 0 && height > 0
+            opacity: rectData ? rectData.opacity : 0
             x: rectData ? rectData.x : 0
             y: rectData ? rectData.y : 0
             width: rectData ? rectData.w : 0

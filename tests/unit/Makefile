@@ -91,6 +91,13 @@ test_viewer_controller: test_viewer_controller.cpp ../../apps/viewer/viewer_cont
 		test_viewer_controller.cpp ../../apps/viewer/viewer_controller.cpp moc_viewer_controller.cpp $(shell pkg-config --libs Qt6Gui)
 endif
 
+ifneq ($(shell pkg-config --exists Qt6Quick 2>/dev/null && echo yes),)
+BINS += test_popover_blur
+test_popover_blur: test_popover_blur.cpp ../../src/shell/popover_blur.hpp
+	$(CXX) $(CXXFLAGS) $(SAN) -fPIC -I../../src $(shell pkg-config --cflags Qt6Quick) -o $@ \
+		test_popover_blur.cpp $(shell pkg-config --libs Qt6Quick)
+endif
+
 all: $(BINS)
 
 test_app_registry: test_app_registry.cpp $(REGISTRY_SRCS) \
@@ -269,6 +276,9 @@ test_app_suggest: test_app_suggest.cpp ../../src/compat/app_suggest.cpp \
 	$(CXX) $(CXXFLAGS) $(SAN) $(REGEX_WARNING) -I../../src -o $@ test_app_suggest.cpp ../../src/compat/app_suggest.cpp
 
 run: $(BINS)
+ifneq ($(filter test_popover_blur,$(BINS)),)
+	./test_popover_blur
+endif
 ifneq ($(filter test_files_controller,$(BINS)),)
 	./test_files_controller
 endif

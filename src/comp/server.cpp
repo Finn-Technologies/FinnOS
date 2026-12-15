@@ -3768,7 +3768,8 @@ void CompositorServer::pollDockTargets() {
 
 void CompositorServer::pollOverlayBlurRects() {
     const QString path =
-        QString::fromLatin1(finn::kCompositorStateDir) + QStringLiteral("/blur-rects.tsv");
+        QString::fromLatin1(finn::kCompositorStateDir) + QLatin1Char('/') +
+        QString::fromLatin1(finn::kBlurRectsFile);
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) return;
     const QByteArray raw = f.readAll();
@@ -3783,8 +3784,9 @@ void CompositorServer::pollOverlayBlurRects() {
         const QStringList p = line.split(QLatin1Char('\t'));
         if (p.size() < 5) continue;
         bool ok_all = true;
-        double vals[5] = {0, 0, 0, 0, 0};
-        for (int i = 0; i < 5; ++i) {
+        // Five-column records from an older shell are fully opaque.
+        double vals[6] = {0, 0, 0, 0, 0, 1};
+        for (int i = 0; i < std::min(6, static_cast<int>(p.size())); ++i) {
             bool ok = false;
             vals[i] = p[i].toDouble(&ok);
             if (!ok || !std::isfinite(vals[i])) ok_all = false;
@@ -3796,6 +3798,7 @@ void CompositorServer::pollOverlayBlurRects() {
         m.insert(QStringLiteral("w"), std::clamp(vals[2], 0.0, 100000.0));
         m.insert(QStringLiteral("h"), std::clamp(vals[3], 0.0, 100000.0));
         m.insert(QStringLiteral("r"), std::clamp(vals[4], 0.0, 1000.0));
+        m.insert(QStringLiteral("opacity"), std::clamp(vals[5], 0.0, 1.0));
         next.append(m);
     }
     overlay_blur_rects_ = std::move(next);
