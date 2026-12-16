@@ -94,3 +94,6 @@ apple-firmware-*.pkg.tar.*
 /tests/unit/moc_files_controller.cpp
 /tests/unit/test_viewer_controller
 /tests/unit/moc_viewer_controller.cpp
+/tests/unit/test_notifications
+/tests/unit/test_notifications.moc
+/tests/unit/moc_notification_*.cpp

@@ -7,6 +7,11 @@
 #include "shell/core/shell_corona.hpp"
 #include "ui/qml/finn_qml_app.hpp"
 
+#ifdef FINN_HAVE_QT_DBUS
+#include "shell/core/notification_service.hpp"
+
+#include <QDBusConnection>
+#endif
 #include <QDir>
 #include <QFileInfo>
 #include <QProcess>
@@ -66,6 +71,15 @@ int main(int argc, char** argv) {
             QStringLiteral("Saved workspace"),
             QStringLiteral("Design notes synced locally."), 0);
     }
+
+#ifdef FINN_HAVE_QT_DBUS
+    // Applications reach the notification stack through the session bus only;
+    // a one-shot render must not claim the user's notification service.
+    if (app.options().screenshot_path.isEmpty()) {
+        auto* notifications = new finn::shell::NotificationService(corona->notificationModel(), corona);
+        notifications->registerOn(QDBusConnection::sessionBus());
+    }
+#endif
 
     QObject::connect(&app.engine(), &QQmlEngine::uiLanguageChanged, corona,
                      [corona] { corona->refreshLanguage(); });
