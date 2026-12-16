@@ -159,6 +159,24 @@ class AppleSiliconSupportTest(unittest.TestCase):
             self.assertIn("missing for AppleJ704", result)
             self.assertNotIn("Other", result)
 
+    def test_j713_guard_requires_provisioning(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            card = root / "proc/asound/card4/id"
+            card.parent.mkdir(parents=True)
+            card.write_text("AppleJ713\n")
+            gate = root / "usr/libexec/speakerguardd/speakerguardd-gate"
+            gate.parent.mkdir(parents=True)
+            gate.touch(mode=0o755)
+            code = ('source "$1" detect --board j713 >/dev/null\n'
+                    'report_speaker_profile "$2" "$SPEAKER_GUARD"')
+            cmd = ["bash", "-c", code, "check", SETUP_HELPER, tmp]
+            self.assertIn("provisioning incomplete", subprocess.check_output(cmd, text=True))
+            config = root / "etc/speakerguardd/speakerguardd.conf"
+            config.parent.mkdir(parents=True)
+            config.write_text("SGV2_MACHINE=j713\n")
+            self.assertIn("provisioned for AppleJ713", subprocess.check_output(cmd, text=True))
+
     def test_render_node_and_speaker_guard_selection(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)

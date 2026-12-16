@@ -51,6 +51,8 @@ class QQuickWindow;
 
 struct wl_protocol_logger;
 
+struct libinput_device;
+
 namespace finn::comp {
 
 #ifdef FINN_HAVE_FRACTIONAL_SCALE
@@ -116,6 +118,7 @@ private:
 class CompositorServer final : public QObject {
     Q_OBJECT
 
+    Q_PROPERTY(bool eyeCare READ eyeCare NOTIFY stateChanged)
     Q_PROPERTY(bool darkTheme READ darkTheme NOTIFY stateChanged)
     Q_PROPERTY(double wallpaperDimOpacity READ wallpaperDimOpacity NOTIFY wallpaperDimChanged)
     Q_PROPERTY(double screenZoom READ screenZoom NOTIFY screenZoomChanged)
@@ -176,6 +179,7 @@ public:
 
     Q_INVOKABLE void setOutputSize(int width, int height);
 
+    bool eyeCare() const { return eye_care_; }
     bool darkTheme() const { return dark_theme_; }
     double wallpaperDimOpacity() const { return wallpaper_dim_alpha_ / 255.0; }
     double screenZoom() const;
@@ -383,6 +387,9 @@ private:
     double finger_speed_ = 1.0;
     double trackpad_speed_ = 0.85;
     double scroll_speed_ = 1.0;
+    bool eye_care_ = false;
+    bool tap_to_click_ = true;
+    QSet<libinput_device*> touchpads_;
     bool natural_scroll_ = false;
     std::string kb_layout_ = "us";
     std::string kb_variant_;

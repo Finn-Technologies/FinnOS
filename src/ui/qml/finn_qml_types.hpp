@@ -76,6 +76,7 @@ class FinnThemeBridge final : public QObject {
     Q_PROPERTY(QColor danger READ danger NOTIFY changed)
     Q_PROPERTY(QColor dangerHover READ dangerHover NOTIFY changed)
     Q_PROPERTY(QColor success READ success NOTIFY changed)
+    Q_PROPERTY(QColor eyeTint READ eyeTint NOTIFY changed)
     Q_PROPERTY(QColor warning READ warning NOTIFY changed)
 
     // Radii, spacing, blur, elevation, motion tokens from generated_tokens.hpp
@@ -174,6 +175,7 @@ public:
     QColor danger() const { return tokens_.danger; }
     QColor dangerHover() const { return tokens_.danger_hover; }
     QColor success() const { return tokens_.success; }
+    QColor eyeTint() const { return tokens_.eye_tint; }
     QColor warning() const { return tokens_.warning; }
 
     double radiusXs() const { return finn::ui::radii::r_xs; }

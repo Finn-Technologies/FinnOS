@@ -102,6 +102,9 @@ public:
 private:
     void setup() {
         auto* watcher = new QFileSystemWatcher(this);
+        auto* clock = new QTimer(this);
+        connect(clock, &QTimer::timeout, this, [this]() { theme_->reload_settings(); });
+        clock->start(10000);
         auto* debounce = new QTimer(this);
         debounce->setSingleShot(true);
         debounce->setInterval(80);
@@ -206,10 +209,12 @@ Qt::ColorScheme FinnPlatformTheme::colorScheme() const {
     return tokens_.dark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light;
 }
 
+#ifdef FINN_QPA_MOTION_PREFERENCE
 Qt::MotionPreference FinnPlatformTheme::motionPreference() const {
     return tokens_.reduced_motion ? Qt::MotionPreference::ReducedMotion
                                   : Qt::MotionPreference::NoPreference;
 }
+#endif
 
 const QPalette* FinnPlatformTheme::palette(Palette type) const {
     switch (type) {

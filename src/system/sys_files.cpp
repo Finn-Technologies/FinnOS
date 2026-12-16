@@ -279,6 +279,26 @@ SettingsData parse_settings(std::string_view text) {
                 ss <= finn::input::kScrollSpeedMax) {
                 d.scroll_speed = ss;
             }
+        } else if (key == "tap_to_click") {
+            d.tap_to_click = parse_bool(val);
+        } else if (key == "eye_care") {
+            d.eye_care = parse_bool(val);
+        } else if (key == "eye_schedule") {
+            d.eye_schedule = parse_bool(val);
+        } else if (key == "eye_start") {
+            int minute;
+            if (parse_int(val, &minute) && minute >= 0 && minute < 1440) d.eye_start = minute;
+        } else if (key == "eye_end") {
+            int minute;
+            if (parse_int(val, &minute) && minute >= 0 && minute < 1440) d.eye_end = minute;
+        } else if (key == "dark_schedule") {
+            d.dark_schedule = parse_bool(val);
+        } else if (key == "dark_start") {
+            int minute;
+            if (parse_int(val, &minute) && minute >= 0 && minute < 1440) d.dark_start = minute;
+        } else if (key == "dark_end") {
+            int minute;
+            if (parse_int(val, &minute) && minute >= 0 && minute < 1440) d.dark_end = minute;
         } else if (key == "natural_scroll") {
             d.natural_scroll = parse_bool(val);
         } else if (key == "auto_lock_minutes") {
@@ -346,6 +366,14 @@ std::string serialize_settings(const SettingsData& data) {
     out << "finger_speed=" << data.finger_speed << '\n';
     out << "trackpad_speed=" << data.trackpad_speed << '\n';
     out << "scroll_speed=" << data.scroll_speed << '\n';
+    out << "tap_to_click=" << (data.tap_to_click ? "1" : "0") << '\n';
+    out << "eye_care=" << (data.eye_care ? "1" : "0") << '\n';
+    out << "eye_schedule=" << (data.eye_schedule ? "1" : "0") << '\n';
+    out << "eye_start=" << data.eye_start << '\n';
+    out << "eye_end=" << data.eye_end << '\n';
+    out << "dark_schedule=" << (data.dark_schedule ? "1" : "0") << '\n';
+    out << "dark_start=" << data.dark_start << '\n';
+    out << "dark_end=" << data.dark_end << '\n';
     out << "natural_scroll=" << (data.natural_scroll ? "1" : "0") << '\n';
     out << "auto_lock_minutes=" << data.auto_lock_minutes << '\n';
     out << "lock_on_sleep=" << (data.lock_on_sleep ? "1" : "0") << '\n';

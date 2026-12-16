@@ -330,6 +330,7 @@ FinnThemeBridge::FinnThemeBridge(QObject* parent) : QObject(parent) {
 
 void FinnThemeBridge::syncFromManager() {
     auto s = FinnThemeManager::instance().settings();
+    s.dark = FinnThemeManager::instance().isDark();
     if (has_dark_override_) {
         s.dark = dark_override_;
     }

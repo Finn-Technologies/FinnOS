@@ -55,6 +55,7 @@ theme FinnTokens {
   color: danger_light #DC2626, danger_dark #E03E42
   color: danger_hover_light #B91C1C, danger_hover_dark #C8282C
   color: success_light #15803D, success_dark #22C55E
+  color: eye_tint_light #2BFF8514, eye_tint_dark #2BFF8514
   color: warning_light #B45309, warning_dark #F59E0B
 
   // ---- the spacing scale (4px / 4dp base) ----------------------------

@@ -97,6 +97,9 @@ public:
     bool setFingerSpeed(double speed);
     bool setTrackpadSpeed(double speed);
     bool setScrollSpeed(double speed);
+    bool eyeCareActive() const { return eye_active_; }
+    bool setTapToClick(bool enabled);
+    bool setDisplaySchedule(bool eye, bool manual, bool scheduled, int start, int end);
     bool setNaturalScroll(bool enabled);
     bool setDockPins(const QStringList& pins);
     bool setScale(double scale);
@@ -113,6 +116,8 @@ private:
 
     finn::sys::SettingsData settings_;
     FinnTokens tokens_;
+    bool eye_active_ = false;
+    void refreshSchedule(bool force);
     QString primary_settings_path_;
     QFileSystemWatcher* watcher_ = nullptr;
     QTimer* reload_timer_ = nullptr;

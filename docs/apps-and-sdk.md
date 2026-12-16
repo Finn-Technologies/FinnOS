@@ -70,3 +70,18 @@ finn-sdk simulate            # Launch form-factor preview (note: responsive FINN
 ```
 
 For Linux/macOS/Windows host validation of the SDK tooling itself, run `python3 -m unittest discover -s sdk/tests`.
+
+### Display schedules and trackpad clicks
+
+In Settings → Appearance, Eye Care adds a warm, input-transparent tint across
+the desktop. Eye Care and Dark Mode have separate daily start and end times in
+local 24-hour time. Both schedules start disabled, with editable defaults of
+20:00–07:00. The end time is exclusive. A manual selection turns off that
+mode's schedule. FinnUI checks the clock every ten seconds while running.
+
+In Settings → Mouse & Touchpad, turn off Tap to click to require a physical press.
+Supported libinput devices pick up the choice immediately and on reconnect.
+Physical clicks remain available in both modes. This setting does not change
+the hardware force threshold. Pointer motion requests an output update even
+when desktop animations are idle. Visible frame rate depends on display
+refresh and render load.

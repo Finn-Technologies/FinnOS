@@ -693,6 +693,14 @@ Window {
         }
     }
 
+    Rectangle {
+        anchors.fill: parent
+        z: 8999
+        enabled: false
+        visible: FinnComp.eyeCare
+        color: FinnTheme.eyeTint
+    }
+
     // Topmost compositor-rendered Figma morphing pointer (above SessionLock at 7000).
     // enabled:false is load-bearing: the cursor always sits exactly at the
     // pointer position, so as the topmost item it would otherwise swallow

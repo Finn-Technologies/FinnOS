@@ -20,6 +20,7 @@
 #include <QStandardPaths>
 #include <QSvgRenderer>
 #include <QTimer>
+#include <QTime>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -130,9 +131,7 @@ FinnThemeManager& FinnThemeManager::instance() {
 FinnThemeManager::FinnThemeManager(QObject* parent) : QObject(parent) {
     QPixmapCache::setCacheLimit(32 * 1024);
     settings_ = finn::sys::load_merged_settings();
-    tokens_ = tokens_from_settings(settings_);
-    set_active_text_scale(tokens_.text_scale);
-    set_reduced_motion_override(tokens_.reduced_motion);
+    refreshSchedule(true);
     if (QCoreApplication::instance()) {
         setupWatcher();
     }
@@ -140,6 +139,9 @@ FinnThemeManager::FinnThemeManager(QObject* parent) : QObject(parent) {
 
 void FinnThemeManager::setupWatcher() {
     if (watcher_) return;
+    auto* clock = new QTimer(this);
+    connect(clock, &QTimer::timeout, this, [this] { refreshSchedule(false); });
+    clock->start(10000);
     watcher_ = new QFileSystemWatcher(this);
     reload_timer_ = new QTimer(this);
     reload_timer_->setSingleShot(true);
@@ -216,6 +218,14 @@ void FinnThemeManager::reload() {
         std::abs(next_settings.finger_speed - settings_.finger_speed) < 1e-3 &&
         std::abs(next_settings.trackpad_speed - settings_.trackpad_speed) < 1e-3 &&
         std::abs(next_settings.scroll_speed - settings_.scroll_speed) < 1e-3 &&
+        next_settings.tap_to_click == settings_.tap_to_click &&
+        next_settings.eye_care == settings_.eye_care &&
+        next_settings.eye_schedule == settings_.eye_schedule &&
+        next_settings.eye_start == settings_.eye_start &&
+        next_settings.eye_end == settings_.eye_end &&
+        next_settings.dark_schedule == settings_.dark_schedule &&
+        next_settings.dark_start == settings_.dark_start &&
+        next_settings.dark_end == settings_.dark_end &&
         next_settings.natural_scroll == settings_.natural_scroll &&
         next_settings.auto_lock_minutes == settings_.auto_lock_minutes &&
         next_settings.lock_on_sleep == settings_.lock_on_sleep &&
@@ -231,19 +241,8 @@ void FinnThemeManager::reload() {
         next_settings.dock_pins == settings_.dock_pins;
     if (same) return;
 
-    const bool palette_changed =
-        next_settings.dark != settings_.dark ||
-        next_settings.high_contrast != settings_.high_contrast ||
-        next_settings.accent != settings_.accent;
-
     settings_ = next_settings;
-    tokens_ = tokens_from_settings(settings_);
-    set_active_text_scale(tokens_.text_scale);
-    set_reduced_motion_override(tokens_.reduced_motion);
-    if (palette_changed) {
-        QPixmapCache::clear();
-    }
-    emit themeChanged(tokens_);
+    refreshSchedule(true);
 }
 
 QStringList FinnThemeManager::dockPins() const {
@@ -256,23 +255,58 @@ QStringList FinnThemeManager::dockPins() const {
 
 bool FinnThemeManager::saveUpdated(const finn::sys::SettingsData& next) {
     if (!finn::sys::save_settings(next)) return false;
-    const bool palette_changed =
-        next.dark != settings_.dark ||
-        next.high_contrast != settings_.high_contrast ||
-        next.accent != settings_.accent;
     settings_ = next;
-    tokens_ = tokens_from_settings(settings_);
+    refreshSchedule(true);
+    return true;
+}
+
+void FinnThemeManager::refreshSchedule(bool force) {
+    const auto now = QTime::currentTime();
+    const int minute = now.hour() * 60 + now.minute();
+    const auto& s = settings_;
+    const bool dark = s.dark_schedule ? sys::in_daily_window(minute, s.dark_start, s.dark_end) : s.dark;
+    const bool eye = s.eye_schedule ? sys::in_daily_window(minute, s.eye_start, s.eye_end) : s.eye_care;
+    if (!force && dark == tokens_.dark && eye == eye_active_) return;
+    auto effective = s;
+    effective.dark = dark;
+    eye_active_ = eye;
+    const auto previous = tokens_;
+    tokens_ = tokens_from_settings(effective);
     set_active_text_scale(tokens_.text_scale);
     set_reduced_motion_override(tokens_.reduced_motion);
-    if (palette_changed) {
+    if (previous.dark != tokens_.dark || previous.high_contrast != tokens_.high_contrast ||
+        previous.accent != tokens_.accent)
         QPixmapCache::clear();
-    }
     emit themeChanged(tokens_);
-    return true;
+}
+
+bool FinnThemeManager::setTapToClick(bool enabled) {
+    auto next = settings_;
+    next.tap_to_click = enabled;
+    return saveUpdated(next);
+}
+
+bool FinnThemeManager::setDisplaySchedule(bool eye, bool manual, bool scheduled, int start, int end) {
+    if (start < 0 || start >= 1440 || end < 0 || end >= 1440 || (scheduled && start == end))
+        return false;
+    auto next = settings_;
+    if (eye) {
+        next.eye_care = manual;
+        next.eye_schedule = scheduled;
+        next.eye_start = start;
+        next.eye_end = end;
+    } else {
+        next.dark = manual;
+        next.dark_schedule = scheduled;
+        next.dark_start = start;
+        next.dark_end = end;
+    }
+    return saveUpdated(next);
 }
 
 bool FinnThemeManager::setDark(bool dark) {
     auto next = settings_;
+    next.dark_schedule = false;
     next.dark = dark;
     return saveUpdated(next);
 }

@@ -15,6 +15,7 @@
 #include <QString>
 #include <QStringList>
 #include <QVector>
+#include <QTime>
 
 #include <algorithm>
 #include <atomic>
@@ -66,6 +67,7 @@ struct FinnTokens {
     QColor danger;
     QColor danger_hover;
     QColor success;
+    QColor eye_tint;
     QColor warning;
 };
 
@@ -120,6 +122,7 @@ inline FinnTokens tokens_from_settings(const finn::sys::SettingsData& s) {
         t.danger = QColor::fromRgba(colors::danger_dark);
         t.danger_hover = QColor::fromRgba(colors::danger_hover_dark);
         t.success = QColor::fromRgba(colors::success_dark);
+        t.eye_tint = QColor::fromRgba(colors::eye_tint_dark);
         t.warning = QColor::fromRgba(colors::warning_dark);
     } else {
         t.bone = QColor::fromRgba(colors::bone_light);
@@ -149,6 +152,7 @@ inline FinnTokens tokens_from_settings(const finn::sys::SettingsData& s) {
         t.danger = QColor::fromRgba(colors::danger_light);
         t.danger_hover = QColor::fromRgba(colors::danger_hover_light);
         t.success = QColor::fromRgba(colors::success_light);
+        t.eye_tint = QColor::fromRgba(colors::eye_tint_light);
         t.warning = QColor::fromRgba(colors::warning_light);
     }
 
@@ -166,7 +170,11 @@ inline FinnTokens tokens_from_settings(const finn::sys::SettingsData& s) {
 }
 
 inline FinnTokens load_tokens() {
-    return tokens_from_settings(finn::sys::load_merged_settings());
+    auto s = finn::sys::load_merged_settings();
+    const auto now = QTime::currentTime();
+    if (s.dark_schedule)
+        s.dark = sys::in_daily_window(now.hour() * 60 + now.minute(), s.dark_start, s.dark_end);
+    return tokens_from_settings(s);
 }
 
 inline QPalette build_finn_palette(const FinnTokens& t) {

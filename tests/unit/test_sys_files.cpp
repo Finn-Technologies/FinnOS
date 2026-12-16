@@ -66,6 +66,8 @@ bool test_settings_roundtrip() {
         "volume_feedback=0\n"
         "pointer_speed=1.6\ntrackpad_speed=0.65\nfinger_speed=1.4\n"
         "scroll_speed=0.75\n"
+        "tap_to_click=0\neye_care=1\neye_schedule=1\neye_start=1280\neye_end=360\n"
+        "dark_schedule=1\ndark_start=1300\ndark_end=400\n"
         "natural_scroll=1\n"
         "dock_pins=settings,files,terminal\n"
         "reduced_motion=1\n"
@@ -106,6 +108,16 @@ bool test_settings_roundtrip() {
     CHECK(finn::sys::parse_settings("trackpad_speed=0\nfinger_speed=nan\n").trackpad_speed == 0.85);
     CHECK(s2.scroll_speed == 0.75);
     CHECK(s2.natural_scroll);
+    CHECK(!s2.tap_to_click && s2.eye_care && s2.eye_schedule);
+    CHECK(s2.eye_start == 1280 && s2.eye_end == 360);
+    CHECK(s2.dark_schedule && s2.dark_start == 1300 && s2.dark_end == 400);
+    CHECK(finn::sys::parse_settings("eye_start=1440\n").eye_start == 1200);
+    using finn::sys::in_daily_window;
+    CHECK(in_daily_window(1280, 1280, 360));
+    CHECK(in_daily_window(0, 1280, 360));
+    CHECK(!in_daily_window(360, 1280, 360));
+    CHECK(in_daily_window(400, 360, 480));
+    CHECK(!in_daily_window(400, 400, 400));
     CHECK(s2.reduced_motion);
     CHECK(s2.scale == 1.25);
     CHECK(s2.resolution == "1920x1080");

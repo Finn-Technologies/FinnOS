@@ -13,7 +13,21 @@
 
 namespace finn::sys {
 
+constexpr bool in_daily_window(int minute, int start, int end) {
+    return start <= end ? minute >= start && minute < end
+                        : minute >= start || minute < end;
+}
+
 struct SettingsData {
+    bool tap_to_click = true;
+    bool eye_care = false;
+    bool eye_schedule = false;
+    int eye_start = 1200;
+    int eye_end = 420;
+    bool dark_schedule = false;
+    int dark_start = 1200;
+    int dark_end = 420;
+
     bool dark = false;
     bool reduced_motion = false;
     bool high_contrast = false;

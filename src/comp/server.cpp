@@ -1461,12 +1461,26 @@ void CompositorServer::pollSettingsAndIdle() {
     }
 }
 
+#ifdef FINN_HAVE_LIBINPUT
+static void configureTap(libinput_device* device, bool enabled) {
+    if (libinput_device_config_tap_set_enabled(device, enabled ? LIBINPUT_CONFIG_TAP_ENABLED
+                                                             : LIBINPUT_CONFIG_TAP_DISABLED)
+        != LIBINPUT_CONFIG_STATUS_SUCCESS)
+        qWarning("Cannot change tap-to-click on %s", libinput_device_get_name(device));
+}
+#endif
+
 void CompositorServer::syncSettings() {
     const auto& s = finn::ui::FinnThemeManager::instance().settings();
     bool dirty = false;
     bool backdrop_dirty = false;
-    if (dark_theme_ != s.dark) {
-        dark_theme_ = s.dark;
+    const auto& theme = finn::ui::FinnThemeManager::instance();
+    if (eye_care_ != theme.eyeCareActive()) {
+        eye_care_ = theme.eyeCareActive();
+        dirty = true;
+    }
+    if (dark_theme_ != theme.isDark()) {
+        dark_theme_ = theme.isDark();
         dirty = true;
         backdrop_dirty = true;
     }
@@ -1509,6 +1523,12 @@ void CompositorServer::syncSettings() {
     trackpad_speed_ = finn::input::clamp_pointer_speed(s.trackpad_speed);
     scroll_speed_ = finn::input::clamp_scroll_speed(s.scroll_speed);
     natural_scroll_ = s.natural_scroll;
+    if (tap_to_click_ != s.tap_to_click) {
+        tap_to_click_ = s.tap_to_click;
+#ifdef FINN_HAVE_LIBINPUT
+        for (auto* device : std::as_const(touchpads_)) configureTap(device, tap_to_click_);
+#endif
+    }
     const auto prev_ff = workspace_.form_factor();
     workspace_.set_form_factor_override(s.form_factor);
     if (workspace_.form_factor() != prev_ff) {
@@ -2609,6 +2629,8 @@ bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
                 cursor_x_ = pointer.x();
                 cursor_y_ = pointer.y();
                 emit cursorPositionChanged();
+                // Request presentation immediately, even when workspace animations are idle.
+                if (output_window_) output_window_->requestUpdate();
                 if (screen_zoom_level_ != 0) emit screenZoomChanged();
             }
             const QPointF pos = desktopPoint(pointer);
@@ -3118,6 +3140,7 @@ void CompositorServer::stopLibinputGestures() {
         udev_monitor_unref(static_cast<struct udev_monitor*>(udev_monitor_));
         udev_monitor_ = nullptr;
     }
+    touchpads_.clear();
     if (libinput_path_ctx_) {
         libinput_unref(static_cast<struct libinput*>(libinput_path_ctx_));
         libinput_path_ctx_ = nullptr;
@@ -3144,6 +3167,7 @@ void CompositorServer::handleLibinputEvents() {
     while (struct libinput_event* ev = libinput_get_event(li)) {
         const enum libinput_event_type type = libinput_event_get_type(ev);
         if (type == LIBINPUT_EVENT_DEVICE_REMOVED) {
+            touchpads_.remove(libinput_event_get_device(ev));
             // A replugged touchpad typically reuses the same /dev/input
             // path; forget it here so the rescan below can claim the new
             // device instance at that path.
@@ -3198,8 +3222,8 @@ void CompositorServer::handleLibinputEvents() {
                 // support (finger count / method mask), so this is safe
                 // for every pointer device.
                 if (libinput_device_config_tap_get_finger_count(dev) > 0) {
-                    libinput_device_config_tap_set_enabled(
-                        dev, LIBINPUT_CONFIG_TAP_ENABLED);
+                    touchpads_.insert(dev);
+                    configureTap(dev, tap_to_click_);
                     libinput_device_config_tap_set_button_map(
                         dev, LIBINPUT_CONFIG_TAP_MAP_LRM);
                 }
@@ -3235,14 +3259,16 @@ void CompositorServer::handleLibinputEvents() {
                 auto sendMouse = [this](QEvent::Type etype, const QPointF& local,
                                         Qt::MouseButton btn) {
                     const QPointF global = output_window_->position() + local;
+                    // Motion can arrive at hundreds of Hz. Qt already tracks delivered key changes.
+                    const auto modifiers = etype == QEvent::MouseMove
+                        ? QGuiApplication::keyboardModifiers() : QGuiApplication::queryKeyboardModifiers();
 #ifdef FINN_HAVE_GUI_PRIVATE
                     // Each relative sample uses the cursor updated by the previous one.
                     QWindowSystemInterface::handleMouseEvent<QWindowSystemInterface::SynchronousDelivery>(
                         output_window_, local, global, libinput_buttons_, btn,
-                        etype, QGuiApplication::queryKeyboardModifiers());
+                        etype, modifiers);
 #else
-                    QMouseEvent mouse(etype, local, global, libinput_buttons_, btn,
-                                      QGuiApplication::queryKeyboardModifiers());
+                    QMouseEvent mouse(etype, local, global, btn, libinput_buttons_, modifiers);
                     QCoreApplication::sendEvent(output_window_, &mouse);
 #endif
                 };

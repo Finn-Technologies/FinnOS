@@ -456,6 +456,14 @@ Window {
         }
     }
 
+    Rectangle {
+        anchors.fill: parent
+        z: 8999
+        enabled: false
+        visible: FinnComp.eyeCare
+        color: FinnTheme.eyeTint
+    }
+
     // Topmost compositor-rendered Figma morphing pointer (above SessionLock at 7000).
     // enabled:false: purely visual; must never intercept wheel/input events.
     CompositorCursor {

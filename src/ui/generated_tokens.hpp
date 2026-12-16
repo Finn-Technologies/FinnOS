@@ -60,6 +60,8 @@ inline constexpr std::uint32_t danger_hover_light = 0xFFB91C1Cu;
 inline constexpr std::uint32_t danger_hover_dark = 0xFFC8282Cu;
 inline constexpr std::uint32_t success_light = 0xFF15803Du;
 inline constexpr std::uint32_t success_dark = 0xFF22C55Eu;
+inline constexpr std::uint32_t eye_tint_light = 0x2BFF8514u;
+inline constexpr std::uint32_t eye_tint_dark = 0x2BFF8514u;
 inline constexpr std::uint32_t warning_light = 0xFFB45309u;
 inline constexpr std::uint32_t warning_dark = 0xFFF59E0Bu;
 

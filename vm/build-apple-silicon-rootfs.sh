@@ -560,6 +560,10 @@ else
 fi
 [ "${#PKGS[@]}" -gt 0 ] || die "package list $PKG_LIST produced zero packages"
 
+if [[ "$BOARD" == j713 && "$KERNEL_REPO" == aurora ]]; then
+    PKGS+=(alsa-utils lilv rust)
+fi
+
 # This is an offline filesystem. Only an installed system has an ESP.
 # Stage 6 constructs the matched boot payload in a separate directory.
 mkdir -p "$MNT/etc/default"
@@ -608,6 +612,9 @@ fi
 # Preserve the selected track when setup reads the package list again.
 printf '%s\n' "${PKGS[@]}" > "$MNT/opt/finnos/base/packages.apple-silicon"
 chroot "$MNT" /opt/finnos/base/setup.sh apple-silicon
+if [[ "$BOARD" == j713 && "$KERNEL_REPO" == aurora ]]; then
+    chroot "$MNT" /opt/finnos/base/apple-silicon/install-j713-audio.sh
+fi
 if [ -n "$PLATFORM_DIR" ]; then
     mkdir "$MNT/opt/finn-platform"
     cp "$WORK_DIR"/platform/*.pkg.tar.zst "$MNT/opt/finn-platform/"
@@ -724,7 +731,10 @@ chroot "$MNT" bash -c '
         seatd.service finn-login-auth.service finn-comp.service finn-greeter.service \
         finn-session.service finn-shell.service finn-wallpaper.service \
         finn-apple-silicon-quirks.service || exit 1
-    for unit in bluetooth.service speakersafetyd.service power-profiles-daemon.service; do
+    if [ ! -x /usr/libexec/speakerguardd/speakerguardd-gate ]; then
+        systemctl enable speakersafetyd.service 2>/dev/null || true
+    fi
+    for unit in bluetooth.service power-profiles-daemon.service; do
         systemctl enable "$unit" 2>/dev/null || true
     done
     systemctl disable getty@tty1.service 2>/dev/null || true
@@ -739,6 +749,10 @@ umount "$MNT/sys" "$MNT/proc" "$MNT/dev"
 # ---------------------------------------------------------------------------
 note "[5/7] Auditing 16 KiB ELF PT_LOAD alignment"
 AUDIT_PATHS=()
+if [[ "$BOARD" == j713 && "$KERNEL_REPO" == aurora ]]; then
+    AUDIT_PATHS+=("$MNT/usr/bin/speakerguardd" "$MNT/usr/bin/aurora-speaker-tuning"
+                  "$MNT/usr/lib/lv2/sgv2.lv2/libsgv2_lv2.so")
+fi
 [ -d "$MNT/usr/local/bin" ] && AUDIT_PATHS+=("$MNT/usr/local/bin")
 [ -d "$MNT/usr/local/lib" ] && AUDIT_PATHS+=("$MNT/usr/local/lib")
 [ "${#AUDIT_PATHS[@]}" -gt 0 ] || die "no installed FinnOS binaries found under $MNT/usr/local/{bin,lib}"

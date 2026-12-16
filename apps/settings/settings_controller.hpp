@@ -121,7 +121,7 @@ class SettingsController : public QObject {
     Q_PROPERTY(double outputVolume READ outputVolume NOTIFY hardwareChanged)
     Q_PROPERTY(bool audioMuted READ audioMuted NOTIFY hardwareChanged)
     Q_PROPERTY(QString volumeIcon READ volumeIcon NOTIFY hardwareChanged)
-    Q_PROPERTY(bool speakerProfileMissing READ speakerProfileMissing CONSTANT)
+    Q_PROPERTY(bool speakerProfileMissing READ speakerProfileMissing NOTIFY hardwareChanged)
     Q_PROPERTY(QString audioDeviceName READ audioDeviceName NOTIFY hardwareChanged)
     Q_PROPERTY(QVariantList audioSinks READ audioSinks NOTIFY hardwareChanged)
 
@@ -182,6 +182,8 @@ class SettingsController : public QObject {
     Q_PROPERTY(double fingerSpeed READ fingerSpeed WRITE setFingerSpeed NOTIFY pointerSettingsChanged)
     Q_PROPERTY(double trackpadSpeed READ trackpadSpeed WRITE setTrackpadSpeed NOTIFY pointerSettingsChanged)
     Q_PROPERTY(double scrollSpeed READ scrollSpeed WRITE setScrollSpeed NOTIFY pointerSettingsChanged)
+    Q_PROPERTY(bool tapToClick READ tapToClick WRITE setTapToClick NOTIFY pointerSettingsChanged)
+    Q_PROPERTY(QVariantMap displaySchedule READ displaySchedule NOTIFY appearanceChanged)
     Q_PROPERTY(bool naturalScroll READ naturalScroll WRITE setNaturalScroll NOTIFY pointerSettingsChanged)
 
     // Security & Lock
@@ -329,7 +331,7 @@ public:
     double outputVolume() const { return services_.audio().volume_percent / 100.0; }
     bool audioMuted() const { return services_.audio().muted; }
     QString volumeIcon() const;
-    bool speakerProfileMissing() const;
+    bool speakerProfileMissing() const { return speaker_guard_unverified_; }
     QString audioDeviceName() const;
     QVariantList audioSinks() const;
 
@@ -402,6 +404,10 @@ public:
     void setTrackpadSpeed(double v);
     double scrollSpeed() const { return scroll_speed_; }
     void setScrollSpeed(double v);
+    bool tapToClick() const;
+    void setTapToClick(bool enabled);
+    QVariantMap displaySchedule() const;
+    Q_INVOKABLE bool setSchedule(bool eye, bool manual, bool scheduled, int start, int end);
     bool naturalScroll() const { return natural_scroll_; }
     void setNaturalScroll(bool on);
 
@@ -781,6 +787,8 @@ private:
     double finger_speed_ = 1.0;
     double trackpad_speed_ = 0.85;
     double scroll_speed_ = 1.0;
+    bool speaker_guard_unverified_ = false;
+    void checkSpeakerGuard();
     bool natural_scroll_ = false;
     // Trailing-edge debounce for slider drags: the setters update the
     // in-memory values (and the UI) on every move, but the settings file

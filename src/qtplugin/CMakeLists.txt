@@ -39,6 +39,23 @@ target_link_libraries(finnplatformtheme PRIVATE
     Qt6::GuiPrivate
     Qt6::Svg
 )
+# QPA is private and the reduced-motion hook varies between Qt builds.
+include(CheckCXXSourceCompiles)
+include(CMakePushCheckState)
+cmake_push_check_state(RESET)
+set(CMAKE_REQUIRED_LIBRARIES Qt6::GuiPrivate)
+check_cxx_source_compiles("
+    #include <qpa/qplatformtheme.h>
+    struct Probe : QPlatformTheme {
+        Qt::MotionPreference motionPreference() const override;
+    };
+    int main() { return 0; }
+" FINN_QPA_MOTION_PREFERENCE)
+cmake_pop_check_state()
+if(FINN_QPA_MOTION_PREFERENCE)
+    target_compile_definitions(finnplatformtheme PRIVATE FINN_QPA_MOTION_PREFERENCE)
+endif()
+
 set_target_properties(finnplatformtheme PROPERTIES
     PREFIX "lib"
     OUTPUT_NAME "finnplatformtheme"

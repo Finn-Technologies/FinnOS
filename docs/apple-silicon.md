@@ -201,14 +201,22 @@ samples accumulate. Adjacent motion events are combined before rendering. Trackp
 libinput acceleration and start at 85% tracking speed. Mouse tracking,
 trackpad tracking, wheel speed and two-finger scrolling have separate sliders.
 
-On the tested J713, legacy `speakersafetyd` cannot start because
-`/usr/share/speakersafetyd/apple/j713.conf` does not exist; upstream Aurora
-Silicon supports J713 internal speakers via [`speakerguardd`](https://github.com/aurora-silicon/speakerguardd)
-(`lsm2` path) using the host Mac's factory tuning bundle extracted from its
-macOS restore image. Until `speakerguardd` and that tuning bundle are installed
-on the target, internal speakers remain safely disabled, Sound settings report
-the missing speaker profile, and external outputs (3.5mm headphones, USB-C,
-HDMI/DP, Bluetooth) remain selectable. Do not substitute another model's profile.
+On J713 (13-inch M4 MacBook Air), the Aurora image builder compiles a pinned
+[speakerguardd v2](https://github.com/aurora-silicon/speakerguardd/tree/2285f4a4ed1c79ec7755bdec553300640e7fd0a7)
+from source because the repository package only contains a J700 profile.
+It enables the system supervisor, seat and sleep handling, and per-user
+PipeWire graph and session services. The legacy guard is masked on this image.
+The build needs network access to the pinned source and locked Rust dependencies.
+
+Protected playback requires a compatible kernel and this Mac's own converted
+tuning under `/lib/firmware/vendor/apple/audio-tuning`. Check the local firmware
+manifest for `apple/audio-tuning/` before installing. The image contains no tuning.
+Provisioning, silent hardware checks and the upstream qualification gate must
+pass. Inspect `finn-apple-silicon-setup status` and the journal for
+`speakerguardd-provision`, `speakerguardd-selfcheck` and `speakerguardd`.
+Sound settings warn when the supervisor cannot be verified. Leave the speakers
+muted if any check fails. Playback is unverified on FinnOS.
+
 Built-in microphone support (`aurora-audio` / AOP) is packaged in the Apple
 Silicon image but not yet verified on physical FinnOS J713 hardware, and Touch ID
 (`aurora-sep` via `finn-apple-touch-id.service`) remains opt-in per

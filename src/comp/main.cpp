@@ -18,6 +18,9 @@
 #include <cstring>
 
 int main(int argc, char** argv) {
+    // Avoid the fallback QPA idle delay on software outputs. KMS still paces swaps.
+    if (qEnvironmentVariableIsEmpty("QT_QPA_UPDATE_IDLE_TIME"))
+        qputenv("QT_QPA_UPDATE_IDLE_TIME", "1");
     // Let explicit or persisted choices win. With no choice, bind EGLFS
     // to a connected Apple display controller, independent of card order.
     QTemporaryFile apple_config(QStringLiteral("/run/finn-apple-kms.XXXXXX"));

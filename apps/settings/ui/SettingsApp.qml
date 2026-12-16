@@ -9,6 +9,64 @@ import FinnUI 1.0
 // Users page (AccountsPage.qml), so every page reads at the 800 x 540 window.
 FinnApplicationWindow {
     id: win
+
+    component ClockField: Rectangle {
+        id: field
+        required property var scheduleRow
+        required property bool from
+        readonly property int minute: from ? field.scheduleRow.startMinute : field.scheduleRow.endMinute
+        readonly property string formatted: Qt.formatTime(new Date(2000, 0, 1, Math.floor(minute / 60), minute % 60), "hh:mm")
+        width: 58
+        height: 30
+        radius: FinnTheme.radiusSm
+        color: FinnTheme.tile
+        border.color: input.activeFocus ? FinnTheme.accent : FinnTheme.hair
+        TextInput {
+            id: input
+            anchors.centerIn: parent
+            text: field.formatted
+            inputMask: "99:99"
+            color: FinnTheme.ink
+            font.family: FinnTheme.fontFamily
+            font.pixelSize: 14
+            selectByMouse: true
+            Accessible.name: field.from ? qsTranslate("FinnOS", "Start time") : qsTranslate("FinnOS", "End time")
+            onEditingFinished: {
+                const value = Number(text.slice(0, 2)) * 60 + Number(text.slice(3))
+                if (/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(text))
+                    field.scheduleRow.save(field.scheduleRow.scheduled, field.from ? value : field.scheduleRow.startMinute,
+                                  field.from ? field.scheduleRow.endMinute : value)
+                else field.scheduleRow.failed = true
+                text = Qt.binding(() => field.formatted)
+            }
+        }
+    }
+
+    component ScheduleRow: SettingsRow {
+        id: schedule
+        required property bool eye
+        readonly property var prefs: SettingsCtrl.displaySchedule
+        readonly property bool scheduled: eye ? prefs.eyeSchedule : prefs.darkSchedule
+        readonly property int startMinute: eye ? prefs.eyeStart : prefs.darkStart
+        readonly property int endMinute: eye ? prefs.eyeEnd : prefs.darkEnd
+        property bool failed: false
+        title: eye ? qsTranslate("FinnOS", "Schedule Eye Care") : qsTranslate("FinnOS", "Schedule Dark Mode")
+        subtitle: failed ? qsTranslate("FinnOS", "Could not save. Enter two different times in 24-hour format.")
+                         : qsTranslate("FinnOS", "Daily, local time (24-hour)")
+        function save(active, start, end) {
+            failed = !SettingsCtrl.setSchedule(eye, eye ? prefs.eye : FinnTheme.dark, active, start, end)
+        }
+        ClockField { scheduleRow: schedule; from: true }
+        Text { text: "–"; color: FinnTheme.dim; anchors.verticalCenter: parent.verticalCenter }
+        ClockField { scheduleRow: schedule; from: false }
+        FinnToggle {
+            controlled: true
+            checked: schedule.scheduled
+            onToggled: (v) => schedule.save(v, schedule.startMinute, schedule.endMinute)
+            Accessible.name: schedule.title
+        }
+    }
+
     width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 800
     height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 540
     appTitle: qsTranslate("FinnOS", "Settings")
@@ -486,7 +544,7 @@ FinnApplicationWindow {
                     SettingsRow {
                         visible: SettingsCtrl.speakerProfileMissing
                         title: qsTranslate("FinnOS", "Internal speakers unavailable")
-                        subtitle: qsTranslate("FinnOS", "Speaker protection profile missing. Try headphones or USB audio.")
+                        subtitle: qsTranslate("FinnOS", "Speaker protection could not be verified. Try headphones or USB audio.")
                     }
                     Repeater {
                         model: SettingsCtrl.audioSinks
@@ -739,7 +797,7 @@ FinnApplicationWindow {
                 // apply, and the page cannot detect device presence, so it
                 // says what it controls instead of implying it controls all.
                 SettingsRow {
-                    title: qsTranslate("FinnOS", "Applies to mice and touchpads. Tap to click is always on.")
+                    title: qsTranslate("FinnOS", "Applies to mice and touchpads.")
                     showDivider: false
                     visible: true
                 }
@@ -850,6 +908,16 @@ FinnApplicationWindow {
                                 font.pixelSize: 11
                                 anchors.verticalCenter: parent.verticalCenter
                             }
+                        }
+                    }
+                    SettingsRow {
+                        title: qsTranslate("FinnOS", "Tap to click")
+                        subtitle: qsTranslate("FinnOS", "Turn off to require a physical press on the trackpad.")
+                        FinnToggle {
+                            controlled: true
+                            checked: SettingsCtrl.tapToClick
+                            onToggled: (v) => SettingsCtrl.tapToClick = v
+                            Accessible.name: qsTranslate("FinnOS", "Tap to click")
                         }
                     }
                     SettingsRow {
@@ -1239,6 +1307,24 @@ FinnApplicationWindow {
                             }
                         }
                     }
+                }
+
+                SettingsSection {
+                    title: qsTranslate("FinnOS", "Eye Care and Dark Mode")
+                    description: qsTranslate("FinnOS", "Choosing a mode manually turns off its schedule.")
+                    SettingsRow {
+                        title: qsTranslate("FinnOS", "Eye Care")
+                        subtitle: qsTranslate("FinnOS", "Give the screen a warmer tint.")
+                        FinnToggle {
+                            controlled: true
+                            checked: SettingsCtrl.displaySchedule.eye
+                            onToggled: (v) => SettingsCtrl.setSchedule(true, v, false,
+                                SettingsCtrl.displaySchedule.eyeStart, SettingsCtrl.displaySchedule.eyeEnd)
+                            Accessible.name: qsTranslate("FinnOS", "Eye Care")
+                        }
+                    }
+                    ScheduleRow { eye: true }
+                    ScheduleRow { eye: false; showDivider: false }
                 }
 
                 SettingsSection {

@@ -25,7 +25,9 @@ public:
     ~FinnPlatformTheme() override;
 
     Qt::ColorScheme colorScheme() const override;
+#ifdef FINN_QPA_MOTION_PREFERENCE
     Qt::MotionPreference motionPreference() const override;
+#endif
     const QPalette* palette(Palette type = SystemPalette) const override;
     const QFont* font(Font type = SystemFont) const override;
     QVariant themeHint(ThemeHint hint) const override;

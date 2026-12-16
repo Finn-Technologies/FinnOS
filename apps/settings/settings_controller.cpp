@@ -36,6 +36,10 @@
 #include <QTemporaryFile>
 #include <QThread>
 #include <QTimer>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusVariant>
+#include <QDBusPendingCallWatcher>
 #include <QUuid>
 #include <QProcessEnvironment>
 #include <QUrl>
@@ -708,6 +712,14 @@ SettingsController::SettingsController(QObject* parent)
                 emit pointerSettingsChanged();
             });
 
+    QFile model(QString::fromLatin1(finn::kDeviceTreeCompatible));
+    if (model.open(QIODevice::ReadOnly) && model.readAll().split('\0').contains("apple,j713")) {
+        speaker_guard_unverified_ = true;
+        auto* guardTimer = new QTimer(this);
+        connect(guardTimer, &QTimer::timeout, this, &SettingsController::checkSpeakerGuard);
+        guardTimer->start(10000);
+        checkSpeakerGuard();
+    }
     services_.refreshAll();
     update_key_provisioned_ = QFileInfo::exists(QStringLiteral("/etc/finn/ota/pubkey.pem"));
     update_status_ = QCoreApplication::translate("FinnOS", "Not checked yet");
@@ -1425,11 +1437,21 @@ QString SettingsController::volumeIcon() const {
     return QStringLiteral("volume-max");
 }
 
-bool SettingsController::speakerProfileMissing() const {
-    QFile model(QStringLiteral("/proc/device-tree/compatible"));
-    return model.open(QIODevice::ReadOnly) && model.readAll().split('\0').contains("apple,j713")
-        && !QFileInfo::exists(QStringLiteral("/usr/share/speakerguardd/apple/j713.conf"))
-        && !QFileInfo::exists(QStringLiteral("/usr/share/speakersafetyd/apple/j713.conf"));
+void SettingsController::checkSpeakerGuard() {
+    auto query = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.systemd1"),
+        QStringLiteral("/org/freedesktop/systemd1/unit/speakerguardd_2eservice"),
+        QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("Get"));
+    query << QStringLiteral("org.freedesktop.systemd1.Unit") << QStringLiteral("ActiveState");
+    auto* watcher = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(query, 2000), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher] {
+        const auto reply = watcher->reply();
+        watcher->deleteLater();
+        const bool unverified = reply.type() != QDBusMessage::ReplyMessage ||
+            reply.arguments().value(0).value<QDBusVariant>().variant().toString() != QStringLiteral("active");
+        if (unverified == speaker_guard_unverified_) return;
+        speaker_guard_unverified_ = unverified;
+        emit hardwareChanged();
+    });
 }
 
 QString SettingsController::audioDeviceName() const {
@@ -1574,6 +1596,28 @@ void SettingsController::schedulePointerPersist() {
     pointer_persist_timer_.setSingleShot(true);
     pointer_persist_timer_.setInterval(120);
     pointer_persist_timer_.start();
+}
+
+bool SettingsController::tapToClick() const {
+    return finn::ui::FinnThemeManager::instance().settings().tap_to_click;
+}
+
+void SettingsController::setTapToClick(bool enabled) {
+    if (!finn::ui::FinnThemeManager::instance().setTapToClick(enabled)) emit pointerSettingsChanged();
+}
+
+QVariantMap SettingsController::displaySchedule() const {
+    const auto& theme = finn::ui::FinnThemeManager::instance();
+    const auto& s = theme.settings();
+    return {{QStringLiteral("eye"), theme.eyeCareActive()},
+            {QStringLiteral("eyeSchedule"), s.eye_schedule},
+            {QStringLiteral("eyeStart"), s.eye_start}, {QStringLiteral("eyeEnd"), s.eye_end},
+            {QStringLiteral("darkSchedule"), s.dark_schedule},
+            {QStringLiteral("darkStart"), s.dark_start}, {QStringLiteral("darkEnd"), s.dark_end}};
+}
+
+bool SettingsController::setSchedule(bool eye, bool manual, bool scheduled, int start, int end) {
+    return finn::ui::FinnThemeManager::instance().setDisplaySchedule(eye, manual, scheduled, start, end);
 }
 
 void SettingsController::setNaturalScroll(bool on) {

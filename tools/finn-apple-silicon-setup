@@ -506,7 +506,13 @@ report_speaker_profile() {
         read -r card < "$file" || continue
         [[ "$card" =~ ^Apple([JK][0-9]+)$ ]] || continue
         name="$(to_lower "${BASH_REMATCH[1]}")"
-        if [ -s "$root/usr/share/$guard/apple/$name.conf" ]; then
+        if [ "$guard" = speakerguardd ] && [ -x "$root/usr/libexec/speakerguardd/speakerguardd-gate" ]; then
+            if [ -s "$root/etc/speakerguardd/speakerguardd.conf" ]; then
+                printf 'Speaker profile:   provisioned for %s, verify self-check and active guard before playback\n' "$card"
+            else
+                printf 'Speaker profile:   %s provisioning incomplete, check local tuning and kernel support, keep muted\n' "$card"
+            fi
+        elif [ -s "$root/usr/share/$guard/apple/$name.conf" ]; then
             printf 'Speaker profile:   installed for %s, check %s before playback\n' "$card" "$guard"
         else
             printf 'Speaker profile:   missing for %s, keep internal speakers muted\n' "$card"
