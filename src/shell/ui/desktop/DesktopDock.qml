@@ -58,8 +58,6 @@ Row {
     readonly property real halfGapGrow: 7.5 * mergeT
 
     readonly property color pillFill: FinnTheme.dark ? "#8C111622" : "#8CFFFFFF"
-    readonly property color pillBorder: FinnTheme.dark
-        ? FinnTheme.withAlpha("#FFFFFF", 0.16) : "#1C000000"
     readonly property real pillGlassOpacity: 1.0 - fuseBlend
     readonly property bool pillBackdropBlur: !ShellCorona.waylandSession && dockProgress < 0.42
 
@@ -73,9 +71,6 @@ Row {
     readonly property color segmentActiveFill: FinnTheme.dark
         ? FinnTheme.withAlpha("#FFFFFF", 0.25)
         : "#FFFFFF"
-    readonly property color segmentActiveBorder: FinnTheme.dark
-        ? FinnTheme.withAlpha("#FFFFFF", 0.12)
-        : "#0D000000"
 
     // 1. Pinned & Live Open/Minimized Apps Taskbar Pill (254x44 base, expands strictly left)
     Item {
@@ -95,8 +90,8 @@ Row {
             radius: FinnTheme.radiusLg
             shadow: false
             fillColor: root.pillFill
-            borderColor: root.pillBorder
-            borderWidth: 0.75
+            borderWidth: 0
+            specularRim: false
             backdropBlur: root.pillBackdropBlur
             opacity: root.pillGlassOpacity
             visible: opacity > 0.01
@@ -592,12 +587,10 @@ Row {
                                                 : (cardMa.containsMouse
                                                     ? (FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.12) : FinnTheme.withAlpha("#FFFFFF", 0.85))
                                                     : (FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.05) : FinnTheme.withAlpha("#FFFFFF", 0.45)))
-                                            border.color: winCard.isAct
-                                                ? FinnTheme.accent
-                                                : (cardMa.containsMouse
-                                                    ? (FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.22) : "#28000000")
-                                                    : (FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.10) : "#12000000"))
-                                            border.width: winCard.isAct ? 1.25 : 0.6
+                                            border.color: cardMa.containsMouse
+                                                ? (FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.22) : "#28000000")
+                                                : (FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.10) : "#12000000")
+                                            border.width: 0.6
 
                                             Behavior on color {
                                                 enabled: !FinnTheme.reducedMotion
@@ -884,8 +877,8 @@ Row {
             radius: FinnTheme.radiusLg
             shadow: false
             fillColor: root.pillFill
-            borderColor: root.pillBorder
-            borderWidth: 0.75
+            borderWidth: 0
+            specularRim: false
             backdropBlur: root.pillBackdropBlur
             opacity: root.pillGlassOpacity
             visible: opacity > 0.01
@@ -920,8 +913,6 @@ Row {
                         ? root.segmentActiveFill
                         : (searchMa.containsPress ? root.segmentPressFill
                             : (searchMa.containsMouse ? root.segmentHoverFill : "transparent"))
-                    borderColor: searchSeg.isActive ? root.segmentActiveBorder : "transparent"
-                    borderWidth: searchSeg.isActive ? 0.5 : 0
                     specularRim: false
                 }
 
@@ -958,8 +949,6 @@ Row {
                         ? root.segmentActiveFill
                         : (homeMa.containsPress ? root.segmentPressFill
                             : (homeMa.containsMouse ? root.segmentHoverFill : "transparent"))
-                    borderColor: homeSeg.isActive ? root.segmentActiveBorder : "transparent"
-                    borderWidth: homeSeg.isActive ? 0.5 : 0
                     specularRim: false
                 }
 
@@ -999,8 +988,6 @@ Row {
                         ? root.segmentActiveFill
                         : (overviewMa.containsPress ? root.segmentPressFill
                             : (overviewMa.containsMouse ? root.segmentHoverFill : "transparent"))
-                    borderColor: overviewSeg.isActive ? root.segmentActiveBorder : "transparent"
-                    borderWidth: overviewSeg.isActive ? 0.5 : 0
                     specularRim: false
                 }
 
@@ -1049,8 +1036,8 @@ Row {
             radius: FinnTheme.radiusLg
             shadow: false
             fillColor: root.pillFill
-            borderColor: root.pillBorder
-            borderWidth: 0.75
+            borderWidth: 0
+            specularRim: false
             backdropBlur: root.pillBackdropBlur
             opacity: root.pillGlassOpacity
             visible: opacity > 0.01
@@ -1064,8 +1051,6 @@ Row {
                 ? root.segmentActiveFill
                 : (hwMa.containsPress ? root.segmentPressFill
                     : (hwMa.containsMouse ? root.segmentHoverFill : "transparent"))
-            borderColor: hwPill.isActive ? root.segmentActiveBorder : "transparent"
-            borderWidth: hwPill.isActive ? 0.5 : 0
             specularRim: false
         }
 
@@ -1140,8 +1125,8 @@ Row {
             radius: FinnTheme.radiusLg
             shadow: false
             fillColor: root.pillFill
-            borderColor: root.pillBorder
-            borderWidth: 0.75
+            borderWidth: 0
+            specularRim: false
             backdropBlur: root.pillBackdropBlur
             opacity: root.pillGlassOpacity
             visible: opacity > 0.01
@@ -1155,8 +1140,6 @@ Row {
                 ? root.segmentActiveFill
                 : (timeMa.containsPress ? root.segmentPressFill
                     : (timeMa.containsMouse ? root.segmentHoverFill : "transparent"))
-            borderColor: timePill.isActive ? root.segmentActiveBorder : "transparent"
-            borderWidth: timePill.isActive ? 0.5 : 0
             specularRim: false
         }
 

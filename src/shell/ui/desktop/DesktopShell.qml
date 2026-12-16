@@ -184,7 +184,8 @@ Item {
         y: Math.max(0, barBottom - barHeight)
         radius: FinnTheme.radiusLg * root.uiScale * (1.0 - dock.expandT)
         shadow: false
-        borderWidth: 0.75 - 0.25 * dock.expandT
+        borderWidth: 0
+        specularRim: false
         backdropBlur: !ShellCorona.waylandSession
         z: 29
         visible: opacity > 0.01

@@ -719,7 +719,8 @@ FinnApplicationWindow {
             Column {
                 id: mouseCol
                 visible: win.activeNavId === "mouse"
-                width: parent.width
+                x: win.pageInset
+                width: parent.width - 2 * win.pageInset
                 spacing: 12
 
                 function speedToSlider(speed) {

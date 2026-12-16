@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Layouts
 import FinnUI 1.0
 
 // Agent Profile settings: live identity preview, name, avatar presets/custom
@@ -19,18 +18,18 @@ Flickable {
     signal saveRequested()
 
     readonly property real pageMaxWidth: isTv ? 880 : 680
-    readonly property int pageInset: isTv ? 24 : (isMobile ? 8 : 16)
 
     contentWidth: width
-    contentHeight: contentCol.implicitHeight + pageInset * 2
+    contentHeight: contentCol.implicitHeight + 24
     clip: true
     boundsBehavior: Flickable.DragOverBounds
 
     Column {
         id: contentCol
-        width: Math.min(root.width - root.pageInset * 2, root.pageMaxWidth)
-        anchors.horizontalCenter: parent.horizontalCenter
-        y: root.pageInset
+        // Align with the page title: the window's content area is the inset.
+        width: Math.min(root.width, root.pageMaxWidth)
+        x: 0
+        y: 0
         spacing: root.isTv ? 22 : 16
 
         AvatarBadge {

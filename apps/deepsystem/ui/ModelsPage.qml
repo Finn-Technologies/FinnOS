@@ -16,7 +16,6 @@ Flickable {
     signal copyToastRequested(string text)
 
     readonly property real pageMaxWidth: isTv ? 880 : 680
-    readonly property int pageInset: isTv ? 24 : (isMobile ? 8 : 16)
 
     function fileBaseName(path) {
         var s = (path || "").trim()
@@ -46,7 +45,7 @@ Flickable {
     }
 
     contentWidth: width
-    contentHeight: contentCol.implicitHeight + pageInset * 2
+    contentHeight: contentCol.implicitHeight + 24
     clip: true
     boundsBehavior: Flickable.DragOverBounds
 
@@ -59,9 +58,10 @@ Flickable {
 
     Column {
         id: contentCol
-        width: Math.min(root.width - root.pageInset * 2, root.pageMaxWidth)
-        anchors.horizontalCenter: parent.horizontalCenter
-        y: root.pageInset
+        // Align with the page title: the window's content area is the inset.
+        width: Math.min(root.width, root.pageMaxWidth)
+        x: 0
+        y: 0
         spacing: root.isTv ? 22 : 16
 
         SectionCard {

@@ -29,7 +29,9 @@ Item {
     readonly property bool isLocalMode: (endpoint || "").trim().length === 0
     readonly property bool localModelMissing: isLocalMode && (modelPath || "").trim().length === 0
     readonly property real columnMaxWidth: isTv ? 960 : 760
-    readonly property int edgeInset: isTv ? 28 : (isMobile ? 8 : 16)
+    // The window's content area already holds the page inset; extra padding
+    // here would push chat away from the page title's left edge.
+    readonly property int edgeInset: 0
 
     function focusComposer() {
         composerInput.forceActiveFocus()
@@ -493,9 +495,11 @@ Item {
                                 textFormat: TextEdit.PlainText
                                 Component.onCompleted: cursorPosition = length
                                 width: composerFlick.width
-                                height: Math.max(composerFlick.height, contentHeight)
+                                height: contentHeight
+                                // Single-line text sits centred in the composer;
+                                // taller text grows down from the top and scrolls.
+                                y: Math.max(0, Math.round((composerFlick.height - height) / 2))
                                 wrapMode: TextEdit.Wrap
-                                verticalAlignment: TextEdit.AlignVCenter
                                 color: FinnTheme.ink
                                 selectionColor: FinnTheme.withAlpha(FinnTheme.accent, 0.30)
                                 selectedTextColor: FinnTheme.ink
@@ -504,10 +508,11 @@ Item {
                                 selectByMouse: true
                                 activeFocusOnTab: true
                                 onCursorRectangleChanged: {
-                                    if (cursorRectangle.y < composerFlick.contentY) {
-                                        composerFlick.contentY = cursorRectangle.y
-                                    } else if (cursorRectangle.y + cursorRectangle.height > composerFlick.contentY + composerFlick.height) {
-                                        composerFlick.contentY = Math.max(0, cursorRectangle.y + cursorRectangle.height - composerFlick.height)
+                                    const top = composerInput.y + cursorRectangle.y
+                                    if (top < composerFlick.contentY) {
+                                        composerFlick.contentY = Math.max(0, top)
+                                    } else if (top + cursorRectangle.height > composerFlick.contentY + composerFlick.height) {
+                                        composerFlick.contentY = Math.max(0, top + cursorRectangle.height - composerFlick.height)
                                     }
                                 }
 

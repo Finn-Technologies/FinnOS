@@ -37,6 +37,14 @@ class RuntimeReleaseTest(unittest.TestCase):
         self.assertIn("sha256sum", body)
         self.assertIn("makepkg", body)
 
+    def test_runtime_upgrade_registers_new_native_apps(self):
+        body = self.read("scripts", "build-runtime-pkg.sh")
+        self.assertIn("install=finnos-runtime.install", body)
+        self.assertIn("post_upgrade()", body)
+        self.assertIn("post_install()", body)
+        self.assertIn("/var/lib/finn/installed", body)
+        self.assertIn("/usr/share/finn/apps.registry", body)
+
     def test_package_carries_the_runtime_not_just_the_binaries(self):
         body = self.read("scripts", "build-runtime-pkg.sh")
         for path in (

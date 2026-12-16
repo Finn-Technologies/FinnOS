@@ -128,10 +128,7 @@ FinnApplicationWindow {
             iconName: "trash"
             variant: "secondary"
             tvMode: win.isTv
-            onClicked: {
-                agent.clear()
-
-            }
+            onClicked: agent.clear()
         },
         FinnButton {
             visible: win.activeNavId !== "chat" && win.hasUnsavedChanges

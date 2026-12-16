@@ -143,6 +143,9 @@ install: all install-udev-rules
 	install -m755 tools/finn-t2-firmware $(DESTDIR)$(PREFIX)/bin/finn-t2-firmware
 	install -d $(DESTDIR)$(PREFIX)/share/finn
 	install -m644 base/apple-silicon/mkinitcpio-apple-silicon.conf base/apple-silicon/mesa-agx-env.sh $(DESTDIR)$(PREFIX)/share/finn/
+	install -Dm644 base/apple-silicon/speakersafetyd-j713.conf $(DESTDIR)/usr/share/speakersafetyd/apple/j713.conf
+	install -Dm644 base/apple-silicon/speakersafetyd-j713.rules $(DESTDIR)/etc/udev/rules.d/96-finn-j713-speakers.rules
+	install -Dm644 base/apple-silicon/wireplumber-j713-speakers.conf $(DESTDIR)/etc/wireplumber/wireplumber.conf.d/99-z-finn-j713-speakers.conf
 	install -m755 tools/finn-apple-silicon-setup $(DESTDIR)$(PREFIX)/bin/finn-apple-silicon-setup
 	install -m755 tools/finn-16k-audit $(DESTDIR)$(PREFIX)/bin/finn-16k-audit
 	install -m755 tools/finn-sdk $(DESTDIR)$(PREFIX)/bin/finn-sdk

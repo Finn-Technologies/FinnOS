@@ -193,10 +193,12 @@ set_board_profile() {
     PAGE_SIZE_KB=16
     NEEDS_SPEAKER_SAFETY="$IS_LAPTOP"
     SPEAKER_GUARD=speakersafetyd
-    # MacBook Neo (j700) and 13-inch M4/M5 MacBook Air (j713, j813) use
-    # Aurora Silicon's speakerguardd (lsm2 protection path).
+    # MacBook Air 13-inch M4 (j713) uses speakersafetyd with the shipped
+    # /usr/share/speakersafetyd/apple/j713.conf profile and the WirePlumber
+    # J713 speaker override. MacBook Neo (j700) and 13-inch M5 Air (j813)
+    # use Aurora Silicon's speakerguardd (lsm2 protection path).
     case "$BOARD_ID" in
-        j700|j713|j813) SPEAKER_GUARD=speakerguardd ;;
+        j700|j813) SPEAKER_GUARD=speakerguardd ;;
     esac
     NEEDS_APPLE_FIRMWARE=1
     apply_tier_subsystems

@@ -74,6 +74,40 @@ tar -C "$ROOT" -cf - \
 tar -C "$WORK" -czf "$WORK/finnos-runtime.tar.gz" finnos-runtime
 mv "$WORK/finnos-runtime.tar.gz" "$BUILD/finnos-runtime.tar.gz"
 
+# A runtime update installs new first-party apps. Their launchers are visible
+# only when /var/lib/finn/installed lists them, so register missing native
+# launchers after an install or upgrade. Existing lines stay untouched.
+cat > "$BUILD/finnos-runtime.install" <<'INSTALL'
+update_finn_installed_apps() {
+    local installed="/var/lib/finn/installed"
+    local registry="/usr/share/finn/apps.registry"
+    [ -f "$installed" ] && [ -f "$registry" ] || return 0
+    local id name icon command note source
+    while IFS='|' read -r id name icon command note source; do
+        id="$(printf '%s' "$id" | tr -d '[:space:]')"
+        case "$id" in
+            ""|\#*) continue ;;
+        esac
+        command="$(printf '%s' "$command" | tr -d '[:space:]')"
+        case "$command" in
+            /usr/local/bin/finn-*) ;;
+            *) continue ;;
+        esac
+        [ -x "$command" ] || continue
+        grep -qxF "$id" "$installed" && continue
+        printf '%s\n' "$id" >> "$installed"
+    done < "$registry"
+}
+
+post_install() {
+    update_finn_installed_apps
+}
+
+post_upgrade() {
+    update_finn_installed_apps
+}
+INSTALL
+
 cat > "$BUILD/PKGBUILD" <<EOF
 pkgname=finnos-runtime
 pkgver=$VERSION
@@ -82,6 +116,7 @@ pkgdesc="The FinnOS compositor, app runtime, session and shell"
 arch=('$ARCH')
 url="https://github.com/Finn-Technologies/FinnOS"
 license=('MIT')
+install=finnos-runtime.install
 source=('finnos-runtime.tar.gz')
 sha256sums=('SKIP')
 depends=('glibc' 'systemd-libs' 'freetype2' 'fontconfig' 'libwebp'

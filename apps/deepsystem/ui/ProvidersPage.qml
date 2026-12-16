@@ -24,9 +24,22 @@ Flickable {
 
     readonly property bool isLocalMode: (draftEndpoint || "").trim().length === 0
     readonly property real pageMaxWidth: isTv ? 880 : 680
-    readonly property int pageInset: isTv ? 24 : (isMobile ? 8 : 16)
 
     property bool custom: false
+    readonly property var presets: [
+        { label: "On Device",  url: "" },
+        { label: "OpenAI",      url: "https://api.openai.com/v1" },
+        { label: "Ollama",      url: "http://127.0.0.1:11434/v1" },
+        { label: "LM Studio",   url: "http://127.0.0.1:1234/v1" },
+        { label: "OpenRouter",  url: "https://openrouter.ai/api/v1" },
+        { label: "OpenCode Zen", url: "https://opencode.ai/zen/v1" },
+        { label: "OpenCode Go", url: "https://opencode.ai/zen/go/v1" },
+        { label: "NVIDIA NIM", url: "https://integrate.api.nvidia.com/v1" },
+        { label: "Command Code (MOAT/GOAT+)", url: "https://api.commandcode.ai/provider/v1" },
+        { label: "Groq",        url: "https://api.groq.com/openai/v1" },
+        { label: "Together",    url: "https://api.together.xyz/v1" },
+        { label: "Custom", url: null }
+    ]
 
     function fileBaseName(path) {
         var s = (path || "").trim()
@@ -36,15 +49,17 @@ Flickable {
     }
 
     contentWidth: width
-    contentHeight: contentCol.implicitHeight + pageInset * 2
+    contentHeight: contentCol.implicitHeight + 24
     clip: true
     boundsBehavior: Flickable.DragOverBounds
 
     Column {
         id: contentCol
-        width: Math.min(root.width - root.pageInset * 2, root.pageMaxWidth)
-        anchors.horizontalCenter: parent.horizontalCenter
-        y: root.pageInset
+        // The window's content area already supplies the page inset, so the
+        // form aligns with the page title instead of adding a second margin.
+        width: Math.min(root.width, root.pageMaxWidth)
+        x: 0
+        y: 0
         spacing: root.isTv ? 22 : 16
 
         SectionCard {
@@ -58,18 +73,18 @@ Flickable {
                     width: parent.width
                     Accessible.name: "Provider"
                     textRole: "label"
-                    model: presets
+                    model: root.presets
                     currentIndex: {
-                        const index = presets.findIndex(p => p.url === root.draftEndpoint.trim())
-                        return index < 0 ? presets.length - 1 : index
+                        const index = root.presets.findIndex(p => p.url === root.draftEndpoint.trim())
+                        return index < 0 ? root.presets.length - 1 : index
                     }
                     onActivated: function(index) {
-                        if (index === presets.length - 1) {
+                        if (index === root.presets.length - 1) {
                             root.custom = true
                             endpointField.focusField()
                         } else {
                             root.custom = false
-                            root.endpointEdited(presets[index].url)
+                            root.endpointEdited(root.presets[index].url)
                         }
                     }
                     displayText: root.custom ? "Custom" : currentText
@@ -80,21 +95,6 @@ Flickable {
                     palette.base: FinnTheme.tile
                     palette.highlight: FinnTheme.accent
                     palette.highlightedText: "white"
-                        readonly property var presets: [
-                            { label: "On Device",  url: "" },
-                            { label: "OpenAI",      url: "https://api.openai.com/v1" },
-                            { label: "Ollama",      url: "http://127.0.0.1:11434/v1" },
-                            { label: "LM Studio",   url: "http://127.0.0.1:1234/v1" },
-                            { label: "OpenRouter",  url: "https://openrouter.ai/api/v1" },
-                            { label: "OpenCode Zen", url: "https://opencode.ai/zen/v1" },
-                            { label: "OpenCode Go", url: "https://opencode.ai/zen/go/v1" },
-                            { label: "NVIDIA NIM", url: "https://integrate.api.nvidia.com/v1" },
-                            { label: "Command Code (MOAT/GOAT+)", url: "https://api.commandcode.ai/provider/v1" },
-                            { label: "Groq",        url: "https://api.groq.com/openai/v1" },
-                            { label: "Together",    url: "https://api.together.xyz/v1" },
-                            { label: "Custom", url: null }
-                        ]
-
                 }
                 RowLayout {
                     width: parent.width

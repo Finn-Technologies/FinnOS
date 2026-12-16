@@ -133,7 +133,7 @@ The session tests create a disposable user and send three-finger swipes through 
 
 QEMU supplies its own virtual device tree. The board argument selects boot assets to validate. QEMU cannot exercise iBoot, the Apple boot stages, panel, actual keyboard controller, radio, speaker protection, battery or Secure Enclave.
 
-On a separately authorized hardware test machine, record `finn-apple-silicon-setup detect --json` and `finn-apple-silicon-setup status`. Check the internal screen, keys, LEDs, trackpad, Wi-Fi, Bluetooth, camera, external display, power, lid and resume individually. Keep internal speakers muted until the machine has the correct audio profile and the card's protection service is active. J700 (MacBook Neo) and 13-inch M4/M5 MacBook Air (`j713`, `j813`) use Aurora Silicon's [`speakerguardd`](https://github.com/aurora-silicon/speakerguardd) (`lsm2` protection path) with the host Mac's extracted macOS speaker tuning bundle. Other supported profiles use `speakersafetyd`. Several M5 and M6 audio profiles are still missing. Record untested devices separately from those that failed. Do not publish firmware, serial numbers, keys, fingerprint identifiers or raw boot logs containing private data.
+On a separately authorized hardware test machine, record `finn-apple-silicon-setup detect --json` and `finn-apple-silicon-setup status`. Check the internal screen, keys, LEDs, trackpad, Wi-Fi, Bluetooth, camera, external display, power, lid and resume individually. Keep internal speakers muted until the machine has the correct audio profile and the card's protection service is active. J713 (13-inch M4 MacBook Air) uses `speakersafetyd` with the shipped `j713.conf` profile and a WirePlumber override that enables Aurora's `j413/graph-j713.json` speaker route. J700 (MacBook Neo) and 13-inch M5 MacBook Air (`j813`) use Aurora Silicon's [`speakerguardd`](https://github.com/aurora-silicon/speakerguardd) (`lsm2` protection path) with the host Mac's extracted macOS speaker tuning bundle. Other supported profiles use `speakersafetyd`. Several M5 and M6 audio profiles are still missing. Record untested devices separately from those that failed. Do not publish firmware, serial numbers, keys, fingerprint identifiers or raw boot logs containing private data.
 
 ### J713 input recovery for direct Aura boots
 
@@ -201,14 +201,36 @@ samples accumulate. Adjacent motion events are combined before rendering. Trackp
 libinput acceleration and start at 85% tracking speed. Mouse tracking,
 trackpad tracking, wheel speed and two-finger scrolling have separate sliders.
 
-On the tested J713, legacy `speakersafetyd` cannot start because
-`/usr/share/speakersafetyd/apple/j713.conf` does not exist; upstream Aurora
-Silicon supports J713 internal speakers via [`speakerguardd`](https://github.com/aurora-silicon/speakerguardd)
-(`lsm2` path) using the host Mac's factory tuning bundle extracted from its
-macOS restore image. Until `speakerguardd` and that tuning bundle are installed
-on the target, internal speakers remain safely disabled, Sound settings report
-the missing speaker profile, and external outputs (3.5mm headphones, USB-C,
-HDMI/DP, Bluetooth) remain selectable. Do not substitute another model's profile.
+### Internal speakers (J713)
+
+FinnOS ships a J713 speaker profile and speaker route:
+
+- `/usr/share/speakersafetyd/apple/j713.conf` models the two woofers and two
+  tweeters and limits coil and magnet temperature.
+- `/etc/udev/rules.d/96-finn-j713-speakers.rules` starts `speakersafetyd.service`
+  when the `AppleJ713` sound card appears. The stock upstream rule does not list
+  this card.
+- `/etc/wireplumber/wireplumber.conf.d/99-z-finn-j713-speakers.conf` turns off
+  Pro Audio for this card, re-enables only the HiFi speaker PCM at 48 kHz and
+  attaches Aurora's `/usr/share/asahi-audio/j413/graph-j713.json` filter. The
+  stock aurora-audio rules keep both raw speaker PCMs muted.
+
+These files come from the hardware-tested upstream J713 configuration in
+[omarchy-pkgs#4599](https://github.com/omacom/omarchy-pkgs/issues/4599). The
+profile uses the J413/J613 speaker models with the measured J713 tweeter magnet
+constant (`tau_magnet = 25.0`). Upstream reviewers note that it is less
+conservative than Apple's own tuning in some ranges. They were not re-tested on
+this FinnOS image. The planned replacement is Aurora Silicon's
+[`speakerguardd`](https://github.com/aurora-silicon/speakerguardd) v2 with the
+Mac's own extracted macOS speaker tuning; it is not in the package repository
+used by FinnOS yet. Do not raise the limits in `j713.conf` by hand.
+
+After an update, reboot, or run `sudo udevadm control --reload-rules`,
+`sudo udevadm trigger --subsystem-match=sound` and
+`systemctl --user restart wireplumber` once. Then check with
+`systemctl status speakersafetyd` and `finn-apple-silicon-setup status`. The
+Sound page shows a warning while the profile is missing. External outputs
+(3.5mm headphones, USB-C, HDMI/DP, Bluetooth) stay selectable in all cases.
 Built-in microphone support (`aurora-audio` / AOP) is packaged in the Apple
 Silicon image but not yet verified on physical FinnOS J713 hardware, and Touch ID
 (`aurora-sep` via `finn-apple-touch-id.service`) remains opt-in per

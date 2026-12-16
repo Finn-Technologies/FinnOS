@@ -1,0 +1,4 @@
+# FinnOS: start speakersafetyd for the MacBook Air 13" M4 (J713).
+# The stock 95-speakersafetyd.rules lists the other Apple audio cards only,
+# so without this rule the J713 speaker card never pulls the daemon.
+SUBSYSTEM=="sound", DRIVERS=="snd-soc-macaudio", KERNEL=="pcmC*D2c", ATTRS{id}=="AppleJ713", TAG+="systemd", ENV{SYSTEMD_WANTS}="speakersafetyd.service"

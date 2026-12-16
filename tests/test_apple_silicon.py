@@ -181,11 +181,62 @@ class AppleSiliconSupportTest(unittest.TestCase):
                          "apple-drm", "virtio_gpu"):
                 render.write_text(f"DRIVER={name}\n")
                 self.assertEqual(probe(), "1" if name.startswith(("asahi", "aurora")) else "none")
-        for board, guard in (("j700", "speakerguardd"), ("j713", "speakerguardd"),
+        for board, guard in (("j700", "speakerguardd"), ("j713", "speakersafetyd"),
                              ("j813", "speakerguardd"), ("j704", "speakersafetyd"),
                              ("j804", "speakersafetyd")):
             output = subprocess.check_output([SETUP_HELPER, "detect", "--board", board], text=True)
             self.assertRegex(output, r"Speaker Safety:\s+" + guard + r"\n")
+
+    def test_j713_speaker_profile_and_route_are_shipped(self):
+        base = ROOT / "base/apple-silicon"
+        profile = (base / "speakersafetyd-j713.conf").read_text()
+        self.assertIn("[Globals]", profile)
+        self.assertIn("channels = 12", profile)
+        self.assertIn("visense_pcm = 2", profile)
+        for speaker in ("[Speaker/Left Woofer]", "[Speaker/Right Woofer]",
+                        "[Speaker/Left Tweeter]", "[Speaker/Right Tweeter]"):
+            with self.subTest(speaker=speaker):
+                self.assertIn(speaker, profile)
+        self.assertEqual(profile.count("tau_magnet = 25.0"), 2)
+        self.assertIn("t_limit = 140.0", profile)
+        rules = (base / "speakersafetyd-j713.rules").read_text()
+        self.assertIn('ATTRS{id}=="AppleJ713"', rules)
+        self.assertIn('KERNEL=="pcmC*D2c"', rules)
+        self.assertIn('ENV{SYSTEMD_WANTS}="speakersafetyd.service"', rules)
+        route = (base / "wireplumber-j713-speakers.conf").read_text()
+        self.assertIn('api.alsa.card.name = "MacBook Air J713"', route)
+        self.assertIn("api.acp.disable-pro-audio = true", route)
+        self.assertIn('api.alsa.path = "hw:AppleJ713,1"', route)
+        self.assertIn("node.disabled = false", route)
+        self.assertIn("audio.allowed-rates = [48000]", route)
+        self.assertIn("audio.channels = 6", route)
+        self.assertIn("/usr/share/asahi-audio/j413/graph-j713.json", route)
+        makefile = (ROOT / "Makefile").read_text()
+        for source, target in (
+            ("base/apple-silicon/speakersafetyd-j713.conf",
+             "$(DESTDIR)/usr/share/speakersafetyd/apple/j713.conf"),
+            ("base/apple-silicon/speakersafetyd-j713.rules",
+             "$(DESTDIR)/etc/udev/rules.d/96-finn-j713-speakers.rules"),
+            ("base/apple-silicon/wireplumber-j713-speakers.conf",
+             "$(DESTDIR)/etc/wireplumber/wireplumber.conf.d/99-z-finn-j713-speakers.conf"),
+        ):
+            with self.subTest(target=target):
+                self.assertIn(source, makefile)
+                self.assertIn(target, makefile)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            card = root / "proc/asound/card0/id"
+            card.parent.mkdir(parents=True)
+            card.write_text("AppleJ713\n")
+            installed = root / "usr/share/speakersafetyd/apple/j713.conf"
+            installed.parent.mkdir(parents=True)
+            installed.write_text(profile)
+            code = ('source "$1" detect --board j713 >/dev/null\n'
+                    'report_speaker_profile "$2" speakersafetyd')
+            output = subprocess.check_output(["bash", "-c", code, "check", SETUP_HELPER, str(root)],
+                                             text=True)
+            self.assertIn("installed for AppleJ713", output)
+            self.assertNotIn("missing for AppleJ713", output)
 
     def test_new_esp_fskit_fallback_and_cleanup(self):
         mount = runpy.run_path(str(MAC_INSTALLER))["_mount_new_esp"]

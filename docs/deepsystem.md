@@ -1,9 +1,12 @@
 # DeepSystem and CoreAI
 
-Open **DeepSystem** from the app launcher. On an existing installation, install
-the new binary and add `deepsystem` on its own line in
-`/var/lib/finn/installed` if missing. Fresh installations include the launcher.
-No weights ship in the image. Nothing starts at login.
+Open **DeepSystem** from the app launcher. Fresh installations include the
+launcher. A `finnos-runtime` package update adds newly installed first-party
+apps to `/var/lib/finn/installed` after the upgrade. On a manual installation,
+install the binary and add `deepsystem` on its own line in
+`/var/lib/finn/installed` if missing. If the launcher still does not open, run
+`finn-deepsystem --version` to check the binary and `journalctl --user -b` to
+see the error. No weights ship in the image. Nothing starts at login.
 
 ## Choose a model
 
