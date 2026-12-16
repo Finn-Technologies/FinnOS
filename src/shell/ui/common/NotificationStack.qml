@@ -7,10 +7,22 @@ import FinnUI 1.0
 Item {
     id: root
     property string formFactor: "desktop"
-    property bool expanded: false
+    property real expandedProgress: 0.0
+    readonly property bool expanded: expandedProgress > 0.5
 
     readonly property int cardCount: Math.min(3, ShellNotifications.count)
     implicitHeight: expanded ? (cardCount * 88) : (cardCount <= 1 ? 84 : (cardCount === 2 ? 96 : 108))
+    height: implicitHeight
+
+    Behavior on expandedProgress {
+        enabled: !FinnTheme.reducedMotion
+        NumberAnimation { duration: FinnTheme.motionNote; easing.type: Easing.OutCubic }
+    }
+    onExpandedProgressChanged: ShellCorona.setNotificationStackExpandProgress(expandedProgress)
+
+    HoverHandler {
+        onHoveredChanged: root.expandedProgress = hovered ? 1.0 : 0.0
+    }
 
     Repeater {
         model: ShellNotifications
@@ -18,37 +30,24 @@ Item {
             id: cardWrap
             visible: index < 3
             readonly property int depthIdx: index
-            readonly property real targetScale: root.expanded ? 1.0 : (depthIdx === 0 ? 1.0 : (depthIdx === 1 ? 0.90 : 0.81))
-            readonly property real targetY: root.expanded ? (depthIdx * 88) : (depthIdx === 0 ? 0 : (depthIdx === 1 ? 15 : 29))
+            readonly property real collapsedScale: depthIdx === 0 ? 1.0 : (depthIdx === 1 ? 0.90 : 0.81)
+            readonly property real targetScale: collapsedScale + (1.0 - collapsedScale) * root.expandedProgress
+            readonly property real collapsedY: depthIdx === 0 ? 0 : (depthIdx === 1 ? 15 : 29)
+            readonly property real targetY: collapsedY + (depthIdx * 88 - collapsedY) * root.expandedProgress
 
             width: root.width
             height: 80
             y: targetY
             scale: targetScale
             z: 10 - depthIdx
-            opacity: depthIdx === 0 ? 1.0 : (root.expanded ? 1.0 : (depthIdx === 1 ? 0.92 : 0.82))
+            opacity: depthIdx === 0 ? 1.0 : (depthIdx === 1 ? 0.92 : 0.82) + (1.0 - (depthIdx === 1 ? 0.92 : 0.82)) * root.expandedProgress
             transformOrigin: Item.Top
-
-            Behavior on y {
-                enabled: !FinnTheme.reducedMotion
-                NumberAnimation { duration: FinnTheme.motionNote; easing.type: Easing.OutCubic }
-            }
-            Behavior on scale {
-                enabled: !FinnTheme.reducedMotion
-                NumberAnimation { duration: FinnTheme.motionNote; easing.type: Easing.OutCubic }
-            }
-            Behavior on opacity {
-                enabled: !FinnTheme.reducedMotion
-                NumberAnimation { duration: FinnTheme.motionNote; easing.type: Easing.OutCubic }
-            }
 
             FinnGlassPanel {
                 anchors.fill: parent
                 radius: FinnTheme.radiusXl
                 backdropBlur: !ShellCorona.waylandSession
-                fillColor: depthIdx === 0 || root.expanded
-                    ? FinnTheme.withAlpha(FinnTheme.dark ? "#161B26" : "#FFFFFF", FinnTheme.dark ? 0.68 : 0.64)
-                    : FinnTheme.notifGlass
+                fillColor: FinnTheme.withAlpha(FinnTheme.dark ? "#161B26" : "#FFFFFF", FinnTheme.dark ? 0.64 : 0.60)
                 borderColor: FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.14) : FinnTheme.withAlpha("#000000", 0.08)
                 shadow: true
                 shadowAlpha: 14
@@ -58,11 +57,7 @@ Item {
                     anchors.leftMargin: 12
                     anchors.rightMargin: 12
                     spacing: 12
-                    opacity: (depthIdx === 0 || root.expanded) ? 1.0 : 0.0
-                    Behavior on opacity {
-                        enabled: !FinnTheme.reducedMotion
-                        NumberAnimation { duration: FinnTheme.motionHoverIn }
-                    }
+                    opacity: depthIdx === 0 ? 1.0 : root.expandedProgress
 
                     // Left 40x40 app icon tile (Figma 2:177, r=10)
                     Rectangle {
@@ -132,14 +127,6 @@ Item {
                             onClicked: ShellNotifications.dismiss(notifId)
                         }
                     }
-                }
-            }
-
-            MouseArea {
-                anchors.fill: parent
-                z: -1
-                onClicked: {
-                    if (root.cardCount > 1) root.expanded = !root.expanded
                 }
             }
         }

@@ -113,7 +113,7 @@ These gaps are intentional, documented truths of the current `0.0.3` codebase:
 
 - **Compositor & display:**
   - XWayland launcher does not yet start XWayland automatically (`startXwaylandIfEnabled` does not invoke `start()`).
-  - GPU Dual-Kawase backdrop blur (`blur_glass: 35`) is not yet wired to the live compositor pipeline; current glass uses quarter-resolution CPU backdrop sampling / SDF (`backdrop_item.cpp`, `liquid_glass.hpp`).
+  - GPU Dual-Kawase backdrop blur (`blur_glass: 35`) is not yet wired to the live compositor pipeline; current glass uses three quarter-resolution CPU blur passes with SDF rendering (`backdrop_item.cpp`, `liquid_glass.hpp`).
   - Native `wlr-layer-shell` / `ext-session-lock-v1` Wayland protocols are not implemented; shell coordination uses `/run/finn/state/` files.
   - Multi-monitor arrangement, mixed per-output HiDPI, global shortcut routing, and `seatd`-mediated libinput open are incomplete.
 - **Shell & desktop services:**

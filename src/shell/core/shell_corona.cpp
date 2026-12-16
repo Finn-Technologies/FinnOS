@@ -635,6 +635,14 @@ void ShellCorona::setDockProgress(double progress) {
     publishBlurRects();
 }
 
+void ShellCorona::setNotificationStackExpandProgress(double progress) {
+    const double clamped = std::clamp(progress, 0.0, 1.0);
+    if (std::abs(notification_stack_expand_progress_ - clamped) < 0.005) return;
+    notification_stack_expand_progress_ = clamped;
+    emit notificationStackExpandProgressChanged();
+    publishBlurRects();
+}
+
 double ShellCorona::outputScaleRatio() const {
     if (compositor_out_h_ > 0 && shell_window_ && shell_window_->height() > 0) {
         return std::clamp(
@@ -751,16 +759,24 @@ void ShellCorona::publishBlurRects() {
                     blur.scaled_radius, blur.opacity);
         }
 
-        // 3. NotificationStack.qml: top-right (18px inset), 340x80 cards with shadow=true
-        // (6px inset -> 328x68 glass body), r=20, receding 3-card stack
+        // 3. NotificationStack.qml: top-right glass cards. Keep the compositor
+        // blur mask aligned as the stack opens on hover.
         if (notif_model_ && notif_model_->count() > 0) {
             const int count = notif_model_->count();
-            addRect(std::max(0, w - 18 - 340 + 6), 18 + 6, 328, 68, 20);
-            if (count >= 2) {
-                addRect(std::max(0, w - 18 - 170 - 148), 18 + 15 + 6, 295, 61, 18);
-            }
-            if (count >= 3) {
-                addRect(std::max(0, w - 18 - 170 - 133), 18 + 29 + 6, 266, 55, 16);
+            const int shown = std::min(3, count);
+            const double collapsed_x[] = {w - 352.0, w - 336.0, w - 321.0};
+            const double collapsed_y[] = {24.0, 39.0, 53.0};
+            const double collapsed_w[] = {328.0, 295.0, 266.0};
+            const double collapsed_h[] = {68.0, 61.0, 55.0};
+            const double collapsed_r[] = {20.0, 18.0, 16.0};
+            for (int i = 0; i < shown; ++i) {
+                const double t = notification_stack_expand_progress_;
+                const double x = collapsed_x[i] + (w - 352.0 - collapsed_x[i]) * t;
+                const double y = collapsed_y[i] + (24.0 + i * 88.0 - collapsed_y[i]) * t;
+                const double rw = collapsed_w[i] + (328.0 - collapsed_w[i]) * t;
+                const double rh = collapsed_h[i] + (68.0 - collapsed_h[i]) * t;
+                const double radius = collapsed_r[i] + (20.0 - collapsed_r[i]) * t;
+                addRect(std::max(0.0, x), y, rw, rh, radius);
             }
         }
 
