@@ -1637,6 +1637,10 @@ void CompositorServer::focusWindow(quint64 id) {
     workspace_.cancel_snap_assist();
     workspace_.focus_window(id);
     syncKeyboardFocus();
+    // Restoring a minimized window retargets its opacity and scale springs.
+    // If the minimize animation already stopped the frame timer, nothing
+    // ticks those springs and the window stays invisible at opacity 0.
+    ensureFrameTimerRunning();
     window_model_->syncGeometryFrames();
     writeWindowStateFile();
     scheduleBackdropRefresh();
