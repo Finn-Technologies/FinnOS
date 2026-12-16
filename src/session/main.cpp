@@ -21,6 +21,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <pwd.h>
 #include <signal.h>
 #include <spawn.h>
@@ -1841,6 +1842,19 @@ int main(int argc, char** argv) {
 
     while (!g_quit) {
         reap_children();
+        // Blocking accept() only reaped children when the next client
+        // connected, so an exited app stayed a zombie until another launch.
+        // Poll with a short timeout instead; a SIGCHLD handler would also
+        // interrupt socket I/O inside handle_client().
+        struct pollfd pfd{};
+        pfd.fd = server_fd;
+        pfd.events = POLLIN;
+        const int ready = ::poll(&pfd, 1, 500);
+        if (ready < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (ready == 0) continue;
         const int client_fd = ::accept(server_fd, nullptr, nullptr);
         if (client_fd < 0) {
             if (errno == EINTR) continue;
