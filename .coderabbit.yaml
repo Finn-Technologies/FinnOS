@@ -1,0 +1,196 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# CodeRabbit configuration for Finn-Technologies/FinnOS.
+# Org-wide defaults live in the CodeRabbit web UI; this file is the
+# version-controlled source of truth for this repository.
+language: "en-US"
+early_access: false
+inheritance: false
+
+reviews:
+  profile: "chill"
+  request_changes_workflow: false
+  high_level_summary: true
+  high_level_summary_placeholder: "@coderabbitai summary"
+  review_status: true
+  collapse_walkthrough: true
+  changed_files_summary: true
+  sequence_diagrams: true
+  estimate_code_review_effort: true
+  slop_detection:
+    enabled: true
+  poem: false
+  suggested_reviewers: false
+  fail_commit_status: false
+
+  auto_review:
+    enabled: true
+    auto_incremental_review: true
+    drafts: false
+    ignore_title_keywords:
+      - "WIP"
+      - "DO NOT MERGE"
+      - "DRAFT"
+    base_branches:
+      - "main"
+
+  path_filters:
+    # Build output and generated trees
+    - "!out/**"
+    - "!dist/**"
+    - "!build/**"
+    - "!**/build/**"
+    - "!artifacts/**"
+    - "!shots/**"
+    - "!**/node_modules/**"
+    # Binary assets (fonts, images, models) and generated fixtures
+    - "!*.png"
+    - "!*.webp"
+    - "!*.jpg"
+    - "!*.otf"
+    - "!*.ttf"
+    - "!*.woff2"
+    - "!**/fixtures/**"
+    # Large rolling session logs and handoff notes
+    - "!changelog-round*.md"
+    - "!handoff-*.md"
+    - "!HANDOFF-*.md"
+
+  path_instructions:
+    - path: "src/comp/**"
+      instructions: |
+        Compositor code. Enforce the app rule from AGENTS.md: the compositor
+        must never learn app ids or special-case a known app; `make lint`
+        fails if one appears under src/comp. Enforce the authority rule: the
+        display socket is /run/finn/wayland-0 (0660 root:finn), the session
+        socket is 0600 and checked with SO_PEERCRED, and there is no TCP
+        listener.
+    - path: "src/{session,shell,ui,qtplugin}/**"
+      instructions: |
+        Session, shell, FinnSDK and Qt plugin code. App launch belongs in
+        finn-session, not in a root process. Check QObject/QWidget parent-child
+        ownership, no unowned raw pointers, no exceptions across module
+        boundaries, and no template metaprogramming (docs/design/cpp-guide.md).
+        Comments explain *why*, never *what*.
+    - path: "src/{boot,recovery,ota,common}/**"
+      instructions: |
+        Bootloader, recovery and OTA code. Never fake a capability: a missing
+        device, key or runtime must be reported as missing, not defaulted to a
+        plausible value. Check that boot/OTA changes state honestly when
+        hardware or verification is unavailable, and that verification
+        (SHA-512, Ed25519 signatures) is never skipped silently.
+    - path: "src/{compat,darwin,ohos,android}/**"
+      instructions: |
+        Clean-room compatibility runtimes. Check that behaviour is implemented
+        cleanly rather than stubbed to look working, that unsupported files
+        are reported as unsupported, and that no sample or proprietary code is
+        copied in.
+    - path: "apps/**"
+      instructions: |
+        First-party apps. Follow the app contract in docs/design/contract.md:
+        an app is a program opening an xdg_toplevel, wired in
+        apps/CMakeLists.txt, Makefile, assets/apps.registry and the image's
+        /var/lib/finn/installed list. Buttons or fields that cannot act must
+        be drawn disabled and refuse presses. Use tokens from ui/_tokens.fui
+        rather than hard-coded colours.
+    - path: "**/*.{cpp,hpp,h}"
+      instructions: |
+        C++20 house style from CONTRIBUTING.md and docs/design/cpp-guide.md:
+        four spaces, braces on the same line, snake_case names, PascalCase
+        types, namespace finn, value types and standard Qt 6 ownership.
+        Comments explain *why*, never *what*. Flag dead code and any behaviour
+        that claims to work without being implemented. The build uses
+        -Wall -Wextra -Werror on C++20 targets.
+    - path: "**/*.qml"
+      instructions: |
+        FinnUI 1.0 QML. Use FinnApplicationWindow and design tokens from
+        ui/_tokens.fui; no hard-coded palette values where a token exists.
+    - path: "**/*.py"
+      instructions: |
+        Host Python tooling. Python 3 with standard library where possible;
+        scripts must fail loudly rather than fall back to fake results.
+    - path: "**/*.sh"
+      instructions: |
+        Shell scripts start with #!/bin/bash and `set -euo pipefail`.
+        Flag unquoted variables, unchecked cd, and anything that hides errors.
+    - path: "**/*.md"
+      instructions: |
+        Documentation. When a change alters behaviour, the page that describes
+        that behaviour must change in the same commit; a wrong page is a bug.
+        Prose uses British spelling (colour, behaviour, licence, centre).
+        State honestly what exists and what does not (docs/architecture.md).
+    - path: "base/**"
+      instructions: |
+        ISO builder, systemd units, packages and PKGBUILDs. Check systemd unit
+        hardening, packaging correctness and that no secret or signing key is
+        committed.
+    - path: "vm/**"
+      instructions: |
+        Dev VM deploy and offline installer scripts. These run as root in a
+        guest: check for unsafe rm, unquoted variables, and steps that claim
+        to install something they skip silently.
+    - path: "tests/**"
+      instructions: |
+        Host Python suite and C++20 unit tests (ASan/UBSan). New behaviour
+        needs a test, and tests must assert real behaviour rather than pass
+        trivially.
+
+  tools:
+    # C++20 / QML tree
+    clang:
+      enabled: true
+    cppcheck:
+      enabled: true
+    # Host tooling, scripts and docs
+    ruff:
+      enabled: true
+    shellcheck:
+      enabled: true
+    markdownlint:
+      enabled: true
+    yamllint:
+      enabled: true
+    actionlint:
+      enabled: true
+    gitleaks:
+      enabled: true
+    hadolint:
+      enabled: true
+    # Not used in this tree
+    eslint:
+      enabled: false
+    biome:
+      enabled: false
+    rubocop:
+      enabled: false
+    golangci-lint:
+      enabled: false
+    swiftlint:
+      enabled: false
+    detekt:
+      enabled: false
+    stylelint:
+      enabled: false
+    phpcs:
+      enabled: false
+
+chat:
+  auto_reply: true
+  art: false
+
+knowledge_base:
+  opt_out: false
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - "AGENTS.md"
+      - "CONTRIBUTING.md"
+      - "NAMING.md"
+      - "docs/design/contract.md"
+      - "docs/design/cpp-guide.md"
+      - "docs/architecture.md"
+  learnings:
+    scope: "auto"
+  issues:
+    scope: "auto"
+  pull_requests:
+    scope: "auto"
