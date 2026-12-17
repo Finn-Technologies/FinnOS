@@ -20,18 +20,41 @@ reviews:
     enabled: true
   poem: false
   suggested_reviewers: false
-  fail_commit_status: false
 
+  # Every PR and every push is reviewed, on every branch:
+  # - enabled: review each opened PR automatically (no draft or title skip)
+  # - drafts: true — draft/WIP PRs are checked too
+  # - auto_incremental_review: re-review on each push to the PR
+  # - auto_pause_after_reviewed_commits: 0 — never pause auto reviews, so
+  #   long-running PRs keep getting every commit reviewed
+  # - base_branches: [".*"] — review PRs targeting any base branch, not
+  #   only the default branch
   auto_review:
     enabled: true
+    drafts: true
     auto_incremental_review: true
-    drafts: false
-    ignore_title_keywords:
-      - "WIP"
-      - "DO NOT MERGE"
-      - "DRAFT"
+    auto_pause_after_reviewed_commits: 0
     base_branches:
-      - "main"
+      - ".*"
+    ignore_usernames: []
+    ignore_title_keywords: []
+    labels: []
+
+  # Status/check visibility on the PR's latest commit.
+  review_progress: true
+  commit_status: true
+  # A review that stops on an internal error must not fail the required check.
+  fail_commit_status: false
+  review_details: true
+  review_info: true
+
+  pre_merge_checks:
+    title:
+      mode: "warning"
+    description:
+      mode: "warning"
+    issue_assessment:
+      mode: "warning"
 
   path_filters:
     # Build output and generated trees
