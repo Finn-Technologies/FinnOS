@@ -1,4 +1,4 @@
-# FinnUI for Rust
+# FinnOS SDK for Rust
 
 Install Rust, pkg-config, GTK 3 development files and the GdkPixbuf SVG loader.
 Run `cargo run --locked -p finn-ui --example hello` on a graphical desktop.
@@ -8,7 +8,7 @@ sidebar, cards, rows, text entry, switch and button components.
 Add the following under `[dependencies]` in your Cargo.toml and commit Cargo.lock.
 
 ```toml
-finn-ui = { git = "https://github.com/Finn-Technologies/FinnUI" }
+finn-ui = { git = "https://github.com/Finn-Technologies/FinnOS-SDK" }
 ```
 
 Import `finn_ui::gtk` and `finn_ui::components::*`. Use `cargo doc --workspace --no-deps`

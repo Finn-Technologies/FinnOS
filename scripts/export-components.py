@@ -8,7 +8,7 @@ import subprocess
 
 os.chdir(Path(__file__).resolve().parents[1])
 sources = {
-    "FinnUI": "rust/ui rust/session ui/_tokens.fui src/common/paths.hpp assets/apps.registry assets/icons/apps assets/icons/shell/info.svg assets/icons/LICENSE-hugeicons.md",
+    "FinnOS-SDK": "rust/ui rust/session ui/_tokens.fui src/common/paths.hpp assets/apps.registry assets/icons/apps assets/icons/shell/info.svg assets/icons/LICENSE-hugeicons.md",
     "Finn-System-UI": "rust/desktop rust/settings rust/preview-registry.py VERSION assets/apps.registry src/shell rust/ui/icons",
     "Finn-Hardware": """base/apple-silicon base/finn-apple* base/finn-macbook* base/packages.apple-silicon
         base/pkgbuilds/apple-t2-audio-config tools/finn-apple* tools/finn-macbook* tools/finn-t2*
@@ -23,7 +23,7 @@ parser.add_argument("--sdk-rev")
 args = parser.parse_args()
 name, out = args.component, args.destination
 if name == "Finn-System-UI" and not re.fullmatch("[0-9a-f]{40}", args.sdk_rev or ""):
-    parser.error("System UI requires --sdk-rev with the complete FinnUI commit hash")
+    parser.error("System UI requires --sdk-rev with the complete FinnOS SDK commit hash")
 out.mkdir(parents=True)
 files = subprocess.check_output(["git", "ls-files", "-z", "--", "LICENSE", "NOTICE", "CREDITS",
                                  *sources[name].split()]).decode().split("\0")
@@ -40,7 +40,7 @@ else:
         members = ["rust/desktop", "rust/settings"]
         for member in members:
             manifest = out / member / "Cargo.toml"
-            dep = '{ git = "https://github.com/Finn-Technologies/FinnUI", rev = "' + args.sdk_rev + '" }'
+            dep = '{ git = "https://github.com/Finn-Technologies/FinnOS-SDK", rev = "' + args.sdk_rev + '" }'
             manifest.write_text(re.sub(r"^(finn-ui|finn-session-client)\s*=.*$",
                                        lambda m: m[1] + " = " + dep, manifest.read_text(), flags=re.M))
     profile = Path("rust/Cargo.toml").read_text().split("[profile.release]")[1]

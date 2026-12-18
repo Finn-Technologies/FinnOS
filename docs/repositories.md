@@ -7,8 +7,8 @@ There is no automatic synchronization.
 
 | Repository | Scope | Check |
 | --- | --- | --- |
-| [FinnUI](https://github.com/Finn-Technologies/FinnUI) | Rust controls, Figma assets, tokens and session client | `cargo run --locked -p finn-ui --example hello` |
-| [Finn-System-UI](https://github.com/Finn-Technologies/Finn-System-UI) | Rust desktop and apps pinned to FinnUI, plus Qt shell sources | `cargo test --workspace --locked` |
+| [FinnOS SDK](https://github.com/Finn-Technologies/FinnOS-SDK) | Rust controls, Figma assets, tokens and session client | `cargo run --locked -p finn-ui --example hello` |
+| [Finn-System-UI](https://github.com/Finn-Technologies/Finn-System-UI) | Rust desktop and apps pinned to FinnOS SDK, plus Qt shell sources | `cargo test --workspace --locked` |
 | [Finn-Hardware](https://github.com/Finn-Technologies/Finn-Hardware) | Guest helpers, Apple profiles, services and image recipes | `make test` |
 
 ## Desktop
@@ -28,10 +28,10 @@ the published SDK commit to be accessible to Git.
 
 ```sh
 out=$(mktemp -d)
-python3 scripts/export-components.py FinnUI "$out/FinnUI"
+python3 scripts/export-components.py FinnOS-SDK "$out/FinnOS-SDK"
 python3 scripts/export-components.py Finn-Hardware "$out/Finn-Hardware"
 python3 scripts/export-components.py Finn-System-UI "$out/Finn-System-UI" \
-    --sdk-rev "$(awk '$1 == "FinnUI" { print $2 }' components.lock)"
+    --sdk-rev "$(awk '$1 == "FinnOS-SDK" { print $2 }' components.lock)"
 ```
 
 Compare each export against its component checkout before committing there.

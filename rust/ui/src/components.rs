@@ -1,4 +1,4 @@
-//! Native FinnUI components for GTK 3 applications.
+//! Native FinnOS SDK components for GTK 3 applications.
 //!
 //! Initialize GTK and call [crate::theme] once on the main thread. Each
 //! constructor returns a GTK widget, so applications can connect signals,

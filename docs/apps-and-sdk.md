@@ -1,4 +1,4 @@
-# Applications, FinnUI & FinnSDK
+# Applications and the FinnOS SDK
 
 ---
 
@@ -142,7 +142,7 @@ refresh and render load.
 
 ## Rust SDK preview
 
-See [component repositories](repositories.md) for the standalone FinnUI package.
+See [component repositories](repositories.md) for the standalone FinnOS SDK for Rust.
 Run `cargo run --manifest-path rust/Cargo.toml -p finn-ui --example hello` to try
 the [sample application](../rust/ui/examples/hello.rs). The
 [component API](../rust/ui/src/components.rs) provides windows, headers, stack
