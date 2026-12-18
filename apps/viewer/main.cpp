@@ -2,6 +2,7 @@
 
 #include "viewer_controller.hpp"
 #include "ui/qml/finn_qml_app.hpp"
+#include "printing/print_controller.hpp"
 
 #include <QUrl>
 #include <cstdio>
@@ -34,6 +35,7 @@ int main(int argc, char** argv) {
     if (!open_target.isEmpty()) ctrl->openPath(open_target);
     app.setContextProperty(QStringLiteral("ViewerCtrl"), ctrl);
 
+    finn::printing::install(app.engine());
     if (!app.load(QUrl(QStringLiteral("qrc:/qt/qml/FinnViewer/ViewerApp.qml")))) {
         std::fprintf(stderr, "finn-viewer: failed to load ViewerApp.qml\n");
         return 1;

@@ -2,6 +2,7 @@
 
 #include "files_controller.hpp"
 #include "ui/qml/finn_qml_app.hpp"
+#include "printing/print_controller.hpp"
 
 #include <QDir>
 #include <QUrl>
@@ -38,6 +39,7 @@ int main(int argc, char** argv) {
 
     app.setContextProperty(QStringLiteral("FilesCtrl"), ctrl);
 
+    finn::printing::install(app.engine());
     if (!app.load(QUrl(QStringLiteral("qrc:/qt/qml/FinnFiles/FilesApp.qml")))) {
         std::fprintf(stderr, "finn-files: failed to load FilesApp.qml\n");
         return 1;

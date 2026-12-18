@@ -13,6 +13,8 @@ Item {
     property bool wasMaximized: false
     property string fitMode: "width"
     readonly property bool ready: pdf.status === PdfDocument.Ready && pdf.pageCount > 0
+    readonly property int currentPageNumber: pages.currentPage + 1
+    property bool printSheetOpen: false
     readonly property bool fullscreen: Window.window.visibility === Window.FullScreen
 
     function toggleFullscreen() {
@@ -46,7 +48,7 @@ Item {
         id: pdf
         source: root.consent && ViewerCtrl.pdfError.length === 0 ? ViewerCtrl.currentUrl : ""
         onPasswordRequired: root.locked = true
-        onStatusChanged: if (status === PdfDocument.Ready) {
+        onStatusChanged: if (pdf.status === PdfDocument.Ready) {
             root.locked = false
             Qt.callLater(root.applyFit)
         }
@@ -54,16 +56,17 @@ Item {
 
     Shortcut {
         sequences: [StandardKey.Copy]
-        enabled: root.ready && pages.selectedText.length > 0
+        enabled: !root.printSheetOpen && root.ready && pages.selectedText.length > 0
         onActivated: ViewerCtrl.copyPdfSelection(pages.selectedText)
     }
     Shortcut {
         sequence: "F11"
+        enabled: !root.printSheetOpen
         onActivated: root.toggleFullscreen()
     }
     Shortcut {
         sequence: "Escape"
-        enabled: root.showSearch || root.fullscreen
+        enabled: !root.printSheetOpen && (root.showSearch || root.fullscreen)
         onActivated: {
             if (root.showSearch) {
                 search.text = ""
@@ -75,7 +78,7 @@ Item {
     }
     Shortcut {
         sequences: [StandardKey.Find]
-        enabled: root.ready
+        enabled: !root.printSheetOpen && root.ready
         onActivated: {
             root.showSearch = true
             Qt.callLater(function() { search.focusInput() })

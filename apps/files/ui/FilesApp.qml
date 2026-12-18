@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls as Controls
 import FinnUI 1.0
+import FinnPrinting 1.0
 
 // Files — Native FinnOS file manager with monochrome sidebar, unified toolbar,
 // icon and list views, drag-and-drop, and collapsible inspector.
@@ -70,6 +71,15 @@ FinnApplicationWindow {
         }
     }
 
+    readonly property bool canPrintSelection: !!FilesCtrl.selectedItem.path && !FilesCtrl.selectedItem.isDir
+                                               && PrintCtrl.supports(FilesCtrl.selectedItem.path)
+    PrintSheet { id: printSheet; host: win }
+    Shortcut {
+        sequences: [StandardKey.Print]
+        enabled: !printSheet.visible && win.canPrintSelection && !win.inlinePromptMode
+        onActivated: printSheet.showFile(FilesCtrl.selectedItem.path)
+    }
+
     function openItemContextMenu(idx, itemIsDir, itemName, sourceItem, localX, localY) {
         FilesCtrl.selectedIndex = idx
         var menuItems = [
@@ -84,9 +94,14 @@ FinnApplicationWindow {
             { separator: true },
             { id: "delete", label: qsTranslate("FinnOS", "Delete"), icon: "trash", shortcut: "Del", danger: true }
         ]
+        const path = FilesCtrl.selectedItem.path
+        if (win.canPrintSelection)
+            menuItems.splice(1, 0, { id: "print", label: qsTranslate("FinnOS", "Print…"), icon: "printer", shortcut: "Ctrl+P" })
         win.showContextMenuFor(sourceItem, localX, localY, menuItems, function(act) {
             if (act === "open") {
                 FilesCtrl.activateIndex(idx)
+            } else if (act === "print") {
+                printSheet.showFile(path)
             } else if (act === "rename") {
                 win.inlinePromptText = itemName
                 win.inlinePromptMode = "rename"
@@ -135,22 +150,22 @@ FinnApplicationWindow {
 
     Shortcut {
         sequences: [StandardKey.Copy]
-        enabled: win.inlinePromptMode.length === 0
+        enabled: !printSheet.visible && win.inlinePromptMode.length === 0
         onActivated: FilesCtrl.copySelected()
     }
     Shortcut {
         sequences: [StandardKey.Cut]
-        enabled: win.inlinePromptMode.length === 0
+        enabled: !printSheet.visible && win.inlinePromptMode.length === 0
         onActivated: FilesCtrl.cutSelected()
     }
     Shortcut {
         sequences: [StandardKey.Paste]
-        enabled: win.inlinePromptMode.length === 0
+        enabled: !printSheet.visible && win.inlinePromptMode.length === 0
         onActivated: FilesCtrl.pasteHere()
     }
     Shortcut {
         sequence: "F2"
-        enabled: win.inlinePromptMode.length === 0 && FilesCtrl.selectedIndex >= 0
+        enabled: !printSheet.visible && win.inlinePromptMode.length === 0 && FilesCtrl.selectedIndex >= 0
         onActivated: {
             var sel = FilesCtrl.selectedItem
             if (sel && sel.name) {
@@ -163,7 +178,7 @@ FinnApplicationWindow {
     }
     Shortcut {
         sequence: "Ctrl+Shift+N"
-        enabled: win.inlinePromptMode.length === 0
+        enabled: !printSheet.visible && win.inlinePromptMode.length === 0
         onActivated: {
             win.inlinePromptText = qsTranslate("FinnOS", "New Folder")
             win.inlinePromptMode = "mkdir"
@@ -173,16 +188,17 @@ FinnApplicationWindow {
     }
     Shortcut {
         sequence: "F5"
+        enabled: !printSheet.visible
         onActivated: FilesCtrl.refresh()
     }
     Shortcut {
         sequence: "Escape"
-        enabled: win.inlinePromptMode.length > 0
+        enabled: !printSheet.visible && win.inlinePromptMode.length > 0
         onActivated: win.inlinePromptMode = ""
     }
     Shortcut {
         sequence: "Ctrl+I"
-        enabled: win.inlinePromptMode.length === 0
+        enabled: !printSheet.visible && win.inlinePromptMode.length === 0
         onActivated: win.showInspector = !win.showInspector
     }
 

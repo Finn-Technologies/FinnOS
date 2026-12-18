@@ -94,6 +94,12 @@ FinnApplicationWindow {
     }
     headerActions: [
         FinnButton {
+            visible: win.activeNavId === "printers"
+            text: qsTranslate("FinnOS", "Refresh")
+            enabled: !PrintCtrl.refreshing
+            onClicked: PrintCtrl.refresh(true)
+        },
+        FinnButton {
             visible: win.activeNavId === "wifi" && !win.wifiShowJoin
                      && !win.wifiShowSaved && !win.wifiShowSavedList
             text: qsTranslate("FinnOS", "Scan")
@@ -193,6 +199,7 @@ FinnApplicationWindow {
         items.push({ id: "general", label: qsTranslate("FinnOS", "General"), icon: "cog", section: "system" })
         items.push({ id: "language", label: qsTranslate("FinnOS", "Language & Keyboard"), icon: "language-skill", section: "system" })
         items.push({ id: "mouse", label: qsTranslate("FinnOS", "Mouse & Touchpad"), icon: "mouse", section: "system" })
+        items.push({ id: "printers", label: qsTranslate("FinnOS", "Printers"), icon: "printer", section: "system" })
         items.push({ id: "users", label: qsTranslate("FinnOS", "Users"), icon: "user", useAvatar: true, section: "system" })
         items.push({ id: "deepsystem", label: "DeepSystem", icon: "deepsystem", section: "system" })
         items.push({ id: "appearance", label: qsTranslate("FinnOS", "Appearance"), icon: "swatch-book", section: "system" })
@@ -254,6 +261,7 @@ FinnApplicationWindow {
                     return networkCol.implicitHeight
                 }
                 if (win.activeNavId === "bluetooth") return btCol.implicitHeight
+                if (win.activeNavId === "printers") return printersPage.implicitHeight
                 if (win.activeNavId === "users") return accountsPage.implicitHeight
                 if (win.activeNavId === "language" || win.activeNavId === "keyboard") return languageCol.implicitHeight
                 if (win.activeNavId === "privacy" || win.activeNavId === "general") return generalCol.implicitHeight
@@ -2679,6 +2687,13 @@ FinnApplicationWindow {
                         }
                     }
                 }
+            }
+
+            PrintersPage {
+                id: printersPage
+                visible: win.activeNavId === "printers"
+                x: win.pageInset
+                width: parent.width - 2 * win.pageInset
             }
 
             // ================================================================

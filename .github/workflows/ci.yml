@@ -44,12 +44,14 @@ jobs:
         run: |
           pacman -S --noconfirm --needed cmake ninja wlroots0.20 wayland \
             wayland-protocols libxkbcommon freetype2 fontconfig libdrm \
-            libinput mesa seatd grim qt6-base qt6-wayland qt6-svg qt6-tools qt6-webengine \
-            qt6-declarative layer-shell-qt xorg-xwayland
+            libinput mesa seatd grim qt6-base qt6-wayland qt6-svg qt6-tools qt6-webengine libcups qpdf \
+            qt6-declarative layer-shell-qt xorg-xwayland ttf-dejavu ghostscript python
       - name: build
         run: make -j"$(nproc)"
       - name: the runtime tests
-        run: make test-unit
+        run: |
+          make test-unit
+          python3 -m unittest discover -s tests -p test_printing.py -v
       - name: the tree is clean
         # The checkout belongs to the runner's user and the container runs
         # as root, so git refuses the directory until it is marked safe.
@@ -74,10 +76,11 @@ jobs:
             pacman-key --populate archlinuxarm
             pacman -Syu --noconfirm --needed base-devel git cmake ninja pkgconf \
               wayland wayland-protocols libxkbcommon freetype2 fontconfig libdrm \
-              libinput mesa seatd qt6-base qt6-wayland qt6-svg qt6-tools qt6-webengine \
-              qt6-declarative layer-shell-qt xorg-xwayland
+              libinput mesa seatd qt6-base qt6-wayland qt6-svg qt6-tools qt6-webengine libcups qpdf \
+              qt6-declarative layer-shell-qt xorg-xwayland ttf-dejavu ghostscript python
             make -j"$(nproc)"
             make test-unit
+            python3 -m unittest discover -s tests -p test_printing.py -v
             git config --global --add safe.directory /build
             git diff --exit-code
           '

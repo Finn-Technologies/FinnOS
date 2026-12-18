@@ -5,6 +5,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     set(CMAKE_CXX_STANDARD 20)
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
     find_package(FinnSDK REQUIRED)
+    add_subdirectory(../../src/printing printing)
 endif()
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 Svg Pdf PdfQuick)
@@ -33,6 +34,7 @@ target_include_directories(finn-viewer PRIVATE
 
 target_link_libraries(finn-viewer PRIVATE
     FinnSDK::FinnUIQml
+    finnprinting
     Qt6::Svg
     $<$<NOT:$<PLATFORM_ID:Darwin>>:Qt6::Pdf>
     $<$<NOT:$<PLATFORM_ID:Darwin>>:Qt6::PdfQuick>

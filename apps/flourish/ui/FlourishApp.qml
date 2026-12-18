@@ -6,6 +6,7 @@ import QtQuick
 import QtQuick.Layouts
 import QtWebEngine
 import FinnUI 1.0
+import FinnPrinting 1.0
 
 FinnApplicationWindow {
     id: win
@@ -127,21 +128,33 @@ FinnApplicationWindow {
         activePopupUrl = ""
     }
 
+    PrintSheet { id: printSheet; host: win }
+    function printPage(view) {
+        if (!view || printSheet.visible) return
+        win.closeAllPopovers()
+        printSheet.showWeb(view)
+    }
+    Shortcut {
+        sequences: [StandardKey.Print]
+        enabled: !printSheet.visible && !!win.currentView
+        onActivated: win.printPage(win.currentView)
+    }
+
     // Keyboard shortcuts
-    Shortcut { sequence: "Ctrl+T"; onActivated: { closeAllPopovers(); showCommandBar = true; cmdInput.text = ""; cmdInput.forceActiveFocus() } }
-    Shortcut { sequence: "Ctrl+K"; onActivated: { closeAllPopovers(); showCommandBar = true; cmdInput.text = ""; cmdInput.forceActiveFocus() } }
-    Shortcut { sequence: "Ctrl+L"; onActivated: { urlInput.forceActiveFocus(); urlInput.selectAll() } }
-    Shortcut { sequence: "Ctrl+S"; onActivated: sidebarVisible = !sidebarVisible }
-    Shortcut { sequence: "Ctrl+W"; onActivated: closeTab(activeTabIdx) }
-    Shortcut { sequence: "Ctrl+F"; onActivated: { showFindBar = !showFindBar; if (showFindBar) findInput.forceActiveFocus() } }
-    Shortcut { sequence: "Ctrl+R"; onActivated: if (currentView) currentView.reload() }
-    Shortcut { sequence: "Ctrl+J"; onActivated: { var next = !showDownloads; closeAllPopovers(); showDownloads = next } }
-    Shortcut { sequence: "Ctrl+Shift+E"; onActivated: { var next = !showExtensions; closeAllPopovers(); showExtensions = next; if (next) FlourishCtrl.refreshExtensions() } }
-    Shortcut { sequence: "Ctrl+Tab"; onActivated: if (tabsModel.count > 1) activeTabIdx = (activeTabIdx + 1) % tabsModel.count }
-    Shortcut { sequence: "Ctrl+="; onActivated: if (currentView) currentView.zoomFactor = Math.min(3.0, currentView.zoomFactor + 0.1) }
-    Shortcut { sequence: "Ctrl+-"; onActivated: if (currentView) currentView.zoomFactor = Math.max(0.5, currentView.zoomFactor - 0.1) }
-    Shortcut { sequence: "Ctrl+0"; onActivated: if (currentView) currentView.zoomFactor = 1.0 }
-    Shortcut { sequence: "Escape"; onActivated: closeAllPopovers() }
+    Shortcut { enabled: !printSheet.visible; sequence: "Ctrl+T"; onActivated: { closeAllPopovers(); showCommandBar = true; cmdInput.text = ""; cmdInput.forceActiveFocus() } }
+    Shortcut { enabled: !printSheet.visible; sequence: "Ctrl+K"; onActivated: { closeAllPopovers(); showCommandBar = true; cmdInput.text = ""; cmdInput.forceActiveFocus() } }
+    Shortcut { enabled: !printSheet.visible; sequence: "Ctrl+L"; onActivated: { urlInput.forceActiveFocus(); urlInput.selectAll() } }
+    Shortcut { enabled: !printSheet.visible; sequence: "Ctrl+S"; onActivated: sidebarVisible = !sidebarVisible }
+    Shortcut { enabled: !printSheet.visible; sequence: "Ctrl+W"; onActivated: closeTab(activeTabIdx) }
+    Shortcut { enabled: !printSheet.visible; sequence: "Ctrl+F"; onActivated: { showFindBar = !showFindBar; if (showFindBar) findInput.forceActiveFocus() } }
+    Shortcut { enabled: !printSheet.visible; sequence: "Ctrl+R"; onActivated: if (currentView) currentView.reload() }
+    Shortcut { enabled: !printSheet.visible; sequence: "Ctrl+J"; onActivated: { var next = !showDownloads; closeAllPopovers(); showDownloads = next } }
+    Shortcut { enabled: !printSheet.visible; sequence: "Ctrl+Shift+E"; onActivated: { var next = !showExtensions; closeAllPopovers(); showExtensions = next; if (next) FlourishCtrl.refreshExtensions() } }
+    Shortcut { enabled: !printSheet.visible; sequence: "Ctrl+Tab"; onActivated: if (tabsModel.count > 1) activeTabIdx = (activeTabIdx + 1) % tabsModel.count }
+    Shortcut { enabled: !printSheet.visible; sequence: "Ctrl+="; onActivated: if (currentView) currentView.zoomFactor = Math.min(3.0, currentView.zoomFactor + 0.1) }
+    Shortcut { enabled: !printSheet.visible; sequence: "Ctrl+-"; onActivated: if (currentView) currentView.zoomFactor = Math.max(0.5, currentView.zoomFactor - 0.1) }
+    Shortcut { enabled: !printSheet.visible; sequence: "Ctrl+0"; onActivated: if (currentView) currentView.zoomFactor = 1.0 }
+    Shortcut { enabled: !printSheet.visible; sequence: "Escape"; onActivated: closeAllPopovers() }
 
     Item {
         id: browserRoot
@@ -291,6 +304,16 @@ FinnApplicationWindow {
                     buttonSize: 28
                     active: win.splitView
                     onClicked: win.splitView = !win.splitView
+                }
+
+                FinnIconButton {
+                    iconName: "printer"
+                    iconSize: 16
+                    buttonSize: 28
+                    tooltipText: qsTranslate("FinnOS", "Print…")
+                    Accessible.name: tooltipText
+                    enabled: !!win.currentView
+                    onClicked: win.printPage(win.currentView)
                 }
 
                 // Downloads toolbar button (quiet accent count only while actively downloading)
@@ -601,6 +624,7 @@ FinnApplicationWindow {
                             model: tabsModel
                             delegate: WebEngineView {
                                 id: tabWebView
+                                onPrintRequested: if (visible) win.printPage(tabWebView)
                                 anchors.fill: parent
                                 visible: index === win.activeTabIdx
                                 profile: browserProfile
@@ -671,6 +695,8 @@ FinnApplicationWindow {
                                 z: 5
                             }
                             WebEngineView {
+                                id: splitWebView
+                                onPrintRequested: if (visible) win.printPage(splitWebView)
                                 anchors.fill: parent
                                 anchors.leftMargin: 1
                                 profile: browserProfile

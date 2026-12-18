@@ -3,6 +3,7 @@ if(FINN_RECOVERY_ONLY)
     return()
 endif()
 
+add_subdirectory(../src/printing printing)
 add_subdirectory(wallpaper)
 add_subdirectory(files)
 add_subdirectory(settings)

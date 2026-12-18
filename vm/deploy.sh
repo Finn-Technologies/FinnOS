@@ -81,6 +81,7 @@ rsh "$HOST" "
         libxkbcommon freetype2 fontconfig libwebp libdrm libinput mesa seatd \
         grim qt6-base qt6-wayland qt6-svg qt6-imageformats qt6-tools qt6-declarative \
         qt6-shadertools qt6-webengine layer-shell-qt xorg-xwayland ttf-dejavu \
+        libcups cups cups-filters ghostscript avahi ipp-usb qpdf \
         pipewire pipewire-pulse wireplumber \
         xdg-desktop-portal xdg-desktop-portal-gtk xdg-user-dirs xdg-utils \
         desktop-file-utils shared-mime-info \
@@ -192,6 +193,7 @@ rsh "$HOST" "cd $REMOTE && \
              ( $SUDO getent group greeter >/dev/null 2>&1 || $SUDO groupadd -r greeter ) && \
              ( $SUDO id greeter >/dev/null 2>&1 || $SUDO useradd -r -g greeter -G finn -d /var/lib/finn-greeter -s /usr/sbin/nologin greeter ) && \
              $SUDO systemctl daemon-reload && \
+             $SUDO systemctl enable --now cups.socket cups.path avahi-daemon.service && \
              $SUDO systemctl enable seatd finn-comp finn-session finn-shell finn-wallpaper getty@tty2.service && \
              if [ -x /usr/local/libexec/finn-login-auth ]; then \
                  $SUDO systemctl enable finn-login-auth || echo 'WARN: could not enable finn-login-auth'; \

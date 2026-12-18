@@ -3,6 +3,7 @@
 #include "notes_controller.hpp"
 #include "notes_core.hpp"
 #include "ui/qml/finn_qml_app.hpp"
+#include "printing/print_controller.hpp"
 
 #include <QUrl>
 #include <QTemporaryDir>
@@ -40,6 +41,7 @@ int main(int argc, char** argv) {
     }
     app.setContextProperty(QStringLiteral("NotesCtrl"), ctrl);
 
+    finn::printing::install(app.engine());
     if (!app.load(QUrl(QStringLiteral("qrc:/qt/qml/FinnNotes/NotesApp.qml")))) {
         std::fprintf(stderr, "finn-notes: failed to load NotesApp.qml\n");
         return 1;

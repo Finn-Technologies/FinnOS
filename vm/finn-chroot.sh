@@ -193,6 +193,7 @@ if [ "$REPAIR_ONLY" != 1 ]; then
     get /etc/polkit-1/rules.d/50-finn-power.rules base/airootfs/etc/polkit-1/rules.d/50-finn-power.rules
     chmod 0644 /etc/polkit-1/rules.d/50-finn-power.rules 2>/dev/null || true
     systemctl enable NetworkManager 2>/dev/null || true
+    systemctl enable cups.socket cups.path avahi-daemon.service
     systemctl enable seatd 2>/dev/null || true
     systemctl enable systemd-timesyncd 2>/dev/null || true
     systemctl enable bluetooth 2>/dev/null ||

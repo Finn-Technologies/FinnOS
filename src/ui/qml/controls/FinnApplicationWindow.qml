@@ -425,7 +425,8 @@ Window {
 
                 Flickable {
                     id: headerActionScroll
-                    visible: headerRow.hasActions
+                    // Row needs to measure children as pages change. Hiding
+                    // its parent when empty can keep later actions at zero width.
                     width: Math.max(0, Math.min(headerRow.width, headerRow.naturalActionsWidth))
                     height: headerRow.actionsHeight
                     x: headerRow.stacked

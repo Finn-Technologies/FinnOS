@@ -16,6 +16,9 @@
 #include <QFontDatabase>
 #include <QImage>
 #include <QQmlContext>
+#ifdef QT_QUICKCONTROLS2_LIB
+#include <QQuickStyle>
+#endif
 #include <QQuickWindow>
 #include <QTimer>
 #include <QProcess>
@@ -143,6 +146,12 @@ FinnQmlApp::FinnQmlApp(int& argc, char** argv,
       options_(parseArgs(argc, argv)),
       app_id_(app_id),
       version_(version) {
+#ifdef QT_QUICKCONTROLS2_LIB
+    // The session's QWidget style is a native plugin. Qt can also try to
+    // import it as a QML module unless the Quick style is set explicitly.
+    if (qgetenv("QT_STYLE_OVERRIDE") == "finn")
+        QQuickStyle::setStyle(qEnvironmentVariable("QT_QUICK_CONTROLS_STYLE"));
+#endif
     QGuiApplication::setApplicationName(app_id);
     watchDesktopLocale(display_name);
     QGuiApplication::setApplicationVersion(version);

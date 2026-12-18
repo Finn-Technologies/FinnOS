@@ -24,6 +24,14 @@ Local inference requires an explicit `FINN_TEST_GGUF` path.
 With `build/tools/finn-mcp` present, `make test` also verifies that the
 text-only workspace snapshot rejects a screenshot request.
 
+The Linux `make test-unit` target also runs `tests/printing` with Qt Quick,
+Qt PDF, Qt SVG, Qt Test, libcups and qpdf installed. Ghostscript enables the
+grayscale export test. The tests use an unavailable CUPS socket. They cover
+page selection, vector text, crop and trim boxes, orientation, image edits,
+invalid input, saved addresses, asynchronous preview changes and PDF export.
+`make test` also launches Viewer with the matching Qt style and platform
+theme when the application and both plugins have been built.
+
 ---
 
 ## 2. Live Desktop Verification (`finn-mcp`)
@@ -35,6 +43,29 @@ For compositor, shell, Qt plugin, or app UI changes:
 
 If no running FinnOS VM or display is available, run `make lint`, `make test`, and `make test-unit`, and state explicitly in your commit or reply that live desktop verification was not run.
 
+### Print to a local IPP test device
+
+In a disposable VM with CUPS and Avahi running, start a loopback printer
+in a private temporary directory. The following command keeps the received
+files for inspection and disables DNS-SD advertising.
+
+```sh
+spool=$(mktemp -d)
+echo "$spool"
+ippeveprinter -n localhost -r off -p 18863 -d "$spool" -k -2 -s 40,30 \
+    -f application/pdf,image/pwg-raster "Newsroom Proof"
+```
+
+Use **Settings → Printers → Connect by address** to add
+`ipp://127.0.0.1:18863/ipp/print` under a unique name. Select that printer
+explicitly in the sheet. Print pages 1 and 3 of a test PDF with two copies,
+A4 and long-edge binding. Check the two-page PDF under `$spool` and inspect
+the job ID from the toast with
+`ipptool -tv ipp://localhost/jobs/ID /usr/share/cups/ipptool/get-job-attributes.test`.
+Check **Settings → Printers** for the active job. Verify cancellation with a
+held test job created by `lp -H hold -d QUEUE issue.pdf`. Forget the test
+address, stop the test device and remove the temporary files after testing.
+
 ---
 
 ## 3. Known Verification Gaps
@@ -42,6 +73,7 @@ If no running FinnOS VM or display is available, run `make lint`, `make test`, a
 The following paths are **not** covered by automated CI and remain unverified unless manually tested on target hardware:
 - Bare-metal DRM/KMS rendering, monitor hot-plug, and discrete GPU drivers (Intel/AMD/NVIDIA).
 - Physical touchscreens, styluses, and S0ix/S3 suspend-resume.
+- Physical printer output, USB passthrough, printer-specific drivers and network discovery on a real LAN.
 - Physical eMMC/SD boot and real-disk power-loss A/B OTA rollback.
 - Physical Apple iMac Broadcom Wi-Fi association (`b43` / `broadcom-wl`).
 - Mutating `finn-accounts` operations and interactive `aarch64` VM graphical login flows.

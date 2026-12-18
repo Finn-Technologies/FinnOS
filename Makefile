@@ -76,6 +76,14 @@ ifeq ($(shell uname -s),Linux)
 	else \
 		echo "Skipping DeepSystem tests (requires CMake, Python 3 and Qt 6 development packages)"; \
 	fi
+	@if command -v cmake >/dev/null && command -v cups-config >/dev/null && \
+	    pkg-config --exists Qt6Test Qt6Quick Qt6Pdf Qt6Svg Qt6Widgets libqpdf 2>/dev/null; then \
+		cmake -S tests/printing -B $(BUILD_DIR)/printing-tests && \
+		cmake --build $(BUILD_DIR)/printing-tests && \
+		ctest --test-dir $(BUILD_DIR)/printing-tests --output-on-failure; \
+	else \
+		echo "Skipping printing tests (requires CMake, Qt 6, CUPS and qpdf development packages)"; \
+	fi
 endif
 
 # Host-only microbenchmark of the shell shadow blur. It needs no Qt, so it can

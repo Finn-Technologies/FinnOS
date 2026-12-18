@@ -1,5 +1,6 @@
 import QtQuick
 import FinnUI 1.0
+import FinnPrinting 1.0
 
 // Viewer — Native image and PDF viewer with unobstructed canvas,
 // floating glass zoom controls, filmstrip navigation, and toggleable inspector.
@@ -21,48 +22,74 @@ FinnApplicationWindow {
 
     Timer {
         interval: 3000
-        running: win.slideshowActive && win.hasGallery
+        running: !printSheet.visible && win.slideshowActive && win.hasGallery
         repeat: true
         onTriggered: ViewerCtrl.nextImage()
     }
 
     Shortcut {
         sequence: "Left"
-        enabled: win.hasGallery
+        enabled: !printSheet.visible && win.hasGallery
         onActivated: ViewerCtrl.prevImage()
     }
     Shortcut {
         sequence: "Right"
-        enabled: win.hasGallery
+        enabled: !printSheet.visible && win.hasGallery
         onActivated: ViewerCtrl.nextImage()
     }
     Shortcut {
         sequence: "+"
-        enabled: win.hasImage
+        enabled: !printSheet.visible && win.hasImage
         onActivated: ViewerCtrl.zoomIn()
     }
     Shortcut {
         sequence: "-"
-        enabled: win.hasImage
+        enabled: !printSheet.visible && win.hasImage
         onActivated: ViewerCtrl.zoomOut()
     }
     Shortcut {
         sequence: "0"
-        enabled: win.hasImage
+        enabled: !printSheet.visible && win.hasImage
         onActivated: ViewerCtrl.resetView()
     }
     Shortcut {
         sequence: "R"
-        enabled: win.hasImage
+        enabled: !printSheet.visible && win.hasImage
         onActivated: ViewerCtrl.rotateRight()
     }
     Shortcut {
         sequence: "I"
-        enabled: !ViewerCtrl.isPdf
+        enabled: !printSheet.visible && !ViewerCtrl.isPdf
         onActivated: win.showInspector = !win.showInspector
     }
 
+    readonly property bool printable: ViewerCtrl.isPdf
+        ? !!pdfLoader.item && pdfLoader.item.ready : hasImage && mainImg.status === Image.Ready
+    property bool openPrint: FinnLaunchOpenPanel === "print"
+    function printDocument() {
+        if (!printable) return
+        printSheet.showFile(ViewerCtrl.currentUrl, ViewerCtrl.isPdf ? pdfLoader.item.currentPageNumber : 1,
+                            ViewerCtrl.rotation, ViewerCtrl.flipH, ViewerCtrl.flipV)
+    }
+    onPrintableChanged: if (printable && openPrint) {
+        openPrint = false
+        Qt.callLater(win.printDocument)
+    }
+    PrintSheet { id: printSheet; host: win }
+    Shortcut {
+        sequences: [StandardKey.Print]
+        enabled: win.printable && !printSheet.visible
+        onActivated: win.printDocument()
+    }
+
     headerActions: [
+        FinnButton {
+            text: qsTranslate("FinnOS", "Print…")
+            iconName: "printer"
+            enabled: win.printable
+            Accessible.name: text
+            onClicked: win.printDocument()
+        },
         FinnIconButton {
             visible: win.hasGallery
             iconName: "chevron-left"
@@ -120,9 +147,11 @@ FinnApplicationWindow {
     ]
 
     Loader {
+        id: pdfLoader
         anchors.fill: parent
         active: ViewerCtrl.isPdf
         source: "PdfPane.qml"
+        onLoaded: item.printSheetOpen = Qt.binding(() => printSheet.visible)
         onStatusChanged: if (status === Loader.Error) win.showToast("PDF viewer unavailable", "error")
     }
 

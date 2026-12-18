@@ -5,6 +5,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     set(CMAKE_CXX_STANDARD 20)
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
     find_package(FinnSDK REQUIRED)
+    add_subdirectory(../../src/printing printing)
 endif()
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2)
@@ -31,7 +32,7 @@ target_include_directories(finn-notes PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../../src
 )
 
-target_link_libraries(finn-notes PRIVATE FinnSDK::FinnUIQml)
+target_link_libraries(finn-notes PRIVATE FinnSDK::FinnUIQml finnprinting)
 
 include(GNUInstallDirs)
 install(TARGETS finn-notes RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")

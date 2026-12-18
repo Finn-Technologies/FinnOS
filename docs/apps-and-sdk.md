@@ -9,7 +9,7 @@ Every registry app uses its registered display name (see [NAMING.md](../NAMING.m
 
 | ID | Display Name | Binary | Purpose |
 | :--- | :--- | :--- | :--- |
-| `settings` | Settings | `finn-settings` | System, display, network, Wi-Fi, accounts, updates, and Apple Wi-Fi settings |
+| `settings` | Settings | `finn-settings` | System, display, network, printers, accounts, updates, and Apple Wi-Fi settings |
 | `files` | Files | `finn-files` | File manager with MIME and compatibility launcher integration |
 | `terminal` | Terminal | `finn-terminal` | Terminal emulator |
 | `deepsystem` | DeepSystem | `finn-deepsystem` | [Local and provider chat](deepsystem.md) |
@@ -27,6 +27,55 @@ Every registry app uses its registered display name (see [NAMING.md](../NAMING.m
 - **`finn-oobe`** (`apps/oobe`) — first-boot setup wizard; runs once on installed systems via `finn-oobe-apply`.
 - **`recovery-mode`** (`apps/recovery-mode`) — offline OS installer, dual-boot/A-B planner, and disk utility backed by zero-Qt `src/recovery`.
 - **`finn-wallpaper`** (`apps/wallpaper`) — desktop wallpaper surface on `LayerBackground`.
+
+### Printing
+
+Use **Ctrl+P** or the printer button in Viewer, Notes and Flourish. In Files,
+select a PDF, image, plain text or Markdown file and press **Ctrl+P** or
+right-click and choose **Print…**. Viewer also accepts `finn-viewer --open print issue.pdf`.
+Opening the sheet never submits a job.
+
+- Viewer uses the current PDF page or the image with its rotation and flips.
+  Files and Viewer support JPEG, PNG, WebP, GIF (first frame), BMP and SVG.
+  Protected PDFs cannot be printed. Files accepts UTF-8 text up to 8 MiB.
+- Notes includes unsaved edits. Switch to Markdown preview to print formatted
+  text. Printing skips remote and local Markdown image links.
+- Flourish uses the active page’s print stylesheet. A page calling
+  `window.print()` opens the same confirmation sheet.
+
+Choose all pages, the current page or an ascending range such as `1–3, 5, 8`.
+Use the arrows to proof the selected pages. The preview sits beside the
+controls on wide displays. On a narrow screen tap **Preview** to enlarge it.
+**Fit to page** scales the artwork to the printable area. **Actual size**
+keeps its physical size and clips anything outside that area. The selected
+paper and orientation apply to every page. Color, copies and edge binding
+depend on what the queue reports. **Save as PDF…** writes one copy of the
+selected pages, including the chosen color mode, even without a printer.
+Choose **PDF only** in the printer menu to use standard paper sizes and
+color options independently of a connected printer.
+
+Open **Settings → Printers**, search for **Printers** on the desktop or
+select the gear beside the printer menu to see CUPS queues and discovered
+printers. Returning from Settings refreshes the printer list.
+Use **Connect by address** for a driverless printer that does not appear
+automatically. Enter a unique queue name and the printer’s full `ipp://` or
+`ipps://` URI without credentials. The address is saved for your account.
+Selecting it again can recreate an expired temporary queue. **Forget**
+removes the saved address. CUPS may continue to show a temporary queue
+until it expires. **Set as default** changes your own default for installed
+queues. **Your print jobs** shows active jobs for your account. You can
+cancel an unfinished job there. A queued job ID confirms acceptance by CUPS.
+
+The private `finnprinting` library in `src/printing` uses Qt PDF, qpdf and
+libcups. Preview and submission share a page layout and a private document
+snapshot. The user session needs no printer administration rights.
+The images include the CUPS socket and filters, Ghostscript, Avahi and
+on-demand IPP over USB. Existing source builds need those packages plus qpdf
+and libcups before rebuilding. Enable the services with
+`sudo systemctl enable --now cups.socket cups.path avahi-daemon.service`.
+Older printers may need an administrator to install a model-specific driver
+and queue. The sheet does not collect printer passwords. Third-party apps
+use their own print dialogs or the GTK Print portal.
 
 ---
 

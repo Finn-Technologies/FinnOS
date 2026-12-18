@@ -1,5 +1,6 @@
 import QtQuick
 import FinnUI 1.0
+import FinnPrinting 1.0
 
 // Notes — native FinnOS text & Markdown editor:
 // frosted notes sidebar, line numbers gutter, Find & Replace bar,
@@ -125,6 +126,7 @@ FinnApplicationWindow {
     onNavSelected: (id) => win.requestOpenNote(id)
 
     onClosing: function(close) {
+        if (printSheet.visible) return
         if (NotesCtrl.dirty && !win.allowClose) {
             close.accepted = false
             win.pendingAction = "close"
@@ -140,10 +142,12 @@ FinnApplicationWindow {
     }
 
     Shortcut {
+        enabled: !printSheet.visible
         sequences: [StandardKey.Save]
         onActivated: NotesCtrl.saveActive()
     }
     Shortcut {
+        enabled: !printSheet.visible
         sequences: [StandardKey.Find]
         onActivated: {
             win.showFindBar = !win.showFindBar
@@ -151,10 +155,12 @@ FinnApplicationWindow {
         }
     }
     Shortcut {
+        enabled: !printSheet.visible
         sequences: [StandardKey.New]
         onActivated: win.requestCreateNote()
     }
     Shortcut {
+        enabled: !printSheet.visible
         sequence: "Escape"
         onActivated: {
             if (win.pendingAction.length > 0) win.cancelPendingAction()
@@ -192,7 +198,25 @@ FinnApplicationWindow {
         win.showToast("Replaced " + replaced + " occurrence(s)", "success")
     }
 
+    function printNote() {
+        printSheet.showNote(NotesCtrl.activeTitle, NotesCtrl.activeContent, win.previewMode, win.codeMode && !win.previewMode)
+    }
+    PrintSheet { id: printSheet; host: win }
+    Shortcut {
+        sequences: [StandardKey.Print]
+        enabled: !printSheet.visible && printButton.enabled
+        onActivated: win.printNote()
+    }
+
     headerActions: [
+        FinnIconButton {
+            id: printButton
+            iconName: "printer"
+            tooltipText: qsTranslate("FinnOS", "Print…")
+            Accessible.name: tooltipText
+            enabled: NotesCtrl.activeContent.trim().length > 0 && !win.pendingAction && !win.confirmDelete
+            onClicked: win.printNote()
+        },
         FinnIconButton {
             iconName: win.previewMode ? "edit-01" : "eye"
             tooltipText: win.previewMode ? "Edit" : "Preview"

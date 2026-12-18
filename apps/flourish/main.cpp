@@ -2,6 +2,7 @@
 
 #include "flourish_controller.hpp"
 #include "ui/qml/finn_qml_app.hpp"
+#include "printing/print_controller.hpp"
 
 #include <QString>
 #include <QUrl>
@@ -53,6 +54,7 @@ int main(int argc, char** argv) {
     app.setContextProperty(QStringLiteral("FlourishInitialUrl"), initial_url);
     app.setContextProperty(QStringLiteral("FlourishCtrl"), ctrl);
 
+    finn::printing::install(app.engine());
     if (!app.load(QUrl(QStringLiteral("qrc:/qt/qml/FinnFlourish/FlourishApp.qml")))) {
         std::fprintf(stderr, "finn-flourish: failed to load FlourishApp.qml\n");
         return 1;

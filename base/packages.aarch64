@@ -69,6 +69,15 @@ shared-mime-info
 xdg-utils
 upower
 
+# CUPS queues, driverless discovery, USB transport and PDF page layout.
+libcups
+cups
+cups-filters
+ghostscript
+avahi
+ipp-usb
+qpdf
+
 # What finn-comp links against.
 freetype2
 fontconfig

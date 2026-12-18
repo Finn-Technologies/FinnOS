@@ -87,6 +87,7 @@ sha256sums=('SKIP')
 depends=('glibc' 'systemd-libs' 'freetype2' 'fontconfig' 'libwebp'
          'libdrm' 'libinput' 'libxkbcommon' 'wayland' 'mesa' 'libglvnd' 'seatd'
          'pipewire' 'pipewire-pulse' 'wireplumber' 'udiskie'
+         'libcups' 'cups' 'cups-filters' 'ghostscript' 'avahi' 'ipp-usb' 'qpdf'
          'qt6-base' 'qt6-wayland' 'qt6-svg' 'qt6-webengine' 'layer-shell-qt' 'xorg-xwayland')
 makedepends=('base-devel' 'cmake' 'ninja' 'pkgconf' 'wayland' 'wayland-protocols'
              'qt6-tools' 'qt6-declarative')
@@ -107,6 +108,13 @@ package() {
         "\$pkgdir/usr/lib/systemd/system/finn-comp.service"
     install -Dm644 base/airootfs/etc/systemd/system/finn-session.service \\
         "\$pkgdir/usr/lib/systemd/system/finn-session.service"
+    # On upgrades the base installer does not run. Start the socket and
+    # discovery with the desktop without making login depend on a printer.
+    local wants="\$pkgdir/usr/lib/systemd/system/finn-session.service.wants"
+    install -d "\$wants"
+    for unit in cups.socket cups.path avahi-daemon.service; do
+        ln -s "../\$unit" "\$wants/\$unit"
+    done
     install -Dm644 base/airootfs/etc/systemd/system/finn-shell.service \\
         "\$pkgdir/usr/lib/systemd/system/finn-shell.service"
     install -Dm644 base/airootfs/etc/systemd/system/finn-wallpaper.service \\

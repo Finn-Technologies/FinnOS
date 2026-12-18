@@ -205,6 +205,7 @@ id greeter >/dev/null 2>&1 ||
 #    in the Control Center more than an rfkill switch.
 systemctl enable seatd
 systemctl enable NetworkManager
+systemctl enable cups.socket cups.path avahi-daemon.service
 systemctl enable bluetooth 2>/dev/null || echo "WARN: bluetooth.service is not on this image"
 systemctl enable systemd-timesyncd 2>/dev/null || true
 # Guest integration daemons: each unit is gated by systemd

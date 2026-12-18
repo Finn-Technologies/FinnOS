@@ -93,6 +93,15 @@ xdg-utils
 upower
 power-profiles-daemon
 
+# CUPS queues, driverless discovery, USB transport and PDF page layout.
+libcups
+cups
+cups-filters
+ghostscript
+avahi
+ipp-usb
+qpdf
+
 # What finn-comp links against and system fonts.
 freetype2
 fontconfig

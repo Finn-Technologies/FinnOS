@@ -113,7 +113,7 @@ jobs:
               pacman -Sy --noconfirm archiso base-devel cmake ninja pkgconf \
                 git curl \
                 qt6-base qt6-svg qt6-wayland qt6-declarative qt6-shadertools \
-                qt6-tools qt6-webengine layer-shell-qt libinput wayland \
+                qt6-tools qt6-webengine libcups qpdf layer-shell-qt libinput wayland \
                 wayland-protocols && \
               ./base/mkfinniso /build/out/finnos.iso'
           mv out/finnos.iso finnos.iso
@@ -382,7 +382,7 @@ jobs:
                 arch-install-scripts squashfs-tools libisoburn dosfstools mtools grub \
                 base-devel cmake ninja pkgconf git curl \
                 qt6-base qt6-svg qt6-wayland qt6-declarative qt6-shadertools \
-                qt6-tools qt6-webengine layer-shell-qt libinput wayland \
+                qt6-tools qt6-webengine libcups qpdf layer-shell-qt libinput wayland \
                 wayland-protocols
               ./base/mkfinniso --arch=aarch64 /build/out/finnos-aarch64.iso
             '

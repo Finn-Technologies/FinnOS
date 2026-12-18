@@ -254,6 +254,11 @@ foundational upstream work from **Asahi Linux** (`https://asahilinux.org`):
 | `libdrm`, `libinput`, `seatd`, `xorg-xwayland` | DRM/KMS, input handling, seat management, X11 bridge | `MIT` |
 | `freetype2`, `fontconfig` | Font rasterization and discovery | `FTL` OR `GPL-2.0-or-later` (`freetype2`); `MIT-Modern-Variant` (`fontconfig`) |
 | `libwebp` | WebP decoding (wallpaper) | `BSD-3-Clause` |
+| `cups`, `libcups` | Print scheduler and client API | `Apache-2.0 WITH LLVM-exception`, `BSD-3-Clause`, `BSD-2-Clause`, `Zlib` |
+| `cups-filters` | Print job filters | `Apache-2.0 WITH LLVM-exception` |
+| `qpdf` | PDF page selection and layout | `Apache-2.0`, `Artistic-2.0` |
+| `ghostscript` | Print filters and grayscale PDF output | `AGPL-3.0-or-later` |
+| `avahi`, `ipp-usb` | Printer discovery and IPP over USB | `LGPL-2.1-or-later` (Avahi), `BSD-2-Clause` (ipp-usb) |
 | **PipeWire** (`pipewire`, `pipewire-pulse`), **WirePlumber** (`wireplumber`) | Audio server, PulseAudio shim, session manager | `MIT` |
 | `alsa-lib`, `alsa-ucm-conf` | ALSA userspace & UCM profiles | `LGPL-2.1-or-later` (`alsa-lib`); `BSD-3-Clause` (`alsa-ucm-conf`) |
 | `networkmanager`, `wpa_supplicant`, `bluez`, `bluez-utils`, `upower` | Networking, Wi-Fi, Bluetooth, power state | `UNVERIFIED` exact SPDX from host (upstream: GPL-2.0 / BSD-3-Clause) |
