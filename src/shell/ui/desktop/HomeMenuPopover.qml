@@ -176,7 +176,7 @@ FocusScope {
             }
         }
         Text {
-            anchors.centerIn: parent; visible: grid.count === 0
+            anchors.centerIn: grid; visible: grid.count === 0
             text: qsTranslate("FinnOS","No matching installed apps")
             font.family: FinnTheme.fontFamily; font.pixelSize: 16; color: "white"
         }
