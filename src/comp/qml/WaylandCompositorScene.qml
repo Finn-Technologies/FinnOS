@@ -128,19 +128,21 @@ Window {
                 backdropVersion: FinnComp.backdropVersion
             }
 
-            // Soft Sequoia-grade elevation shadow behind windows (separate from the flush
-            // frame so CompositorBackdrop and RoundedClip remain aligned pixel-for-pixel).
+            // Soft Sequoia-grade elevation shadow behind windows. The 14px shadow
+            // padding is cancelled by a -14px margin so the cutout body matches the
+            // window rect exactly; otherwise the halo sits detached from the edge.
             FinnSquircle {
                 visible: !fullscreen && !maximized && (serverDecorated || !winDelegate.hasCsdShadowMargin)
                 anchors.fill: parent
-                anchors.margins: -8
+                anchors.margins: -14
                 z: -3
                 radius: outputWindow.appWindowRadius
                 color: "transparent"
                 borderWidth: 0
                 specularRim: false
                 shadow: true
-                shadowAlpha: focused ? (FinnTheme.dark ? 64 : 38) : (FinnTheme.dark ? 28 : 16)
+                shadowPadding: 14
+                shadowAlpha: focused ? (FinnTheme.dark ? 58 : 34) : (FinnTheme.dark ? 24 : 14)
                 Behavior on shadowAlpha {
                     enabled: !FinnTheme.reducedMotion
                     NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
