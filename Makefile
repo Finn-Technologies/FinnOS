@@ -245,9 +245,24 @@ clean:
 help:
 	@echo "targets: all ui qtplugin compositor session darwin ohos android shell apps tools test test-unit lint install deploy clean rust-test rust-settings rust-preview"
 
-.PHONY: rust-test rust-settings
+.PHONY: rust-test rust-settings rust-build rust-shell rust-apps rust-tools
 rust-test:
-	cargo test --manifest-path rust/Cargo.toml --locked --workspace
+	cargo test --manifest-path rust/Cargo.toml --workspace
+
+rust-build:
+	cargo build --manifest-path rust/Cargo.toml --release --workspace
+
+rust-shell:
+	cargo build --manifest-path rust/Cargo.toml --release -p finn-shell-rs
+
+rust-apps:
+	cargo build --manifest-path rust/Cargo.toml --release \
+		-p finn-settings -p finn-files -p finn-terminal -p finn-monitor \
+		-p finn-notes -p finn-calculator -p finn-viewer -p finn-archive \
+		-p finn-store -p finn-capture -p finn-deepsystem -p finn-flourish
+
+rust-tools:
+	cargo build --manifest-path rust/Cargo.toml --release -p finn-tools-rs -p finn-session-client -p finn-comp-rs
 
 rust-settings:
 	cargo run --manifest-path rust/Cargo.toml --locked -p finn-settings-rs
