@@ -35,7 +35,9 @@ class PrintController final : public QObject {
     Q_PROPERTY(bool canPrint READ canPrint NOTIFY deviceChanged)
     Q_PROPERTY(QVariantList printers READ printers NOTIFY printersChanged)
     Q_PROPERTY(QVariantList jobs READ jobs NOTIFY jobsChanged)
-    Q_PROPERTY(bool queueAvailable READ queueAvailable NOTIFY jobsChanged)
+    Q_PROPERTY(QString queueStatus READ queueStatus NOTIFY jobsChanged)
+    Q_PROPERTY(bool managing READ managing NOTIFY managementChanged)
+    Q_PROPERTY(QString managementError READ managementError NOTIFY managementChanged)
     Q_PROPERTY(int printerIndex READ printerIndex NOTIFY deviceChanged)
     Q_PROPERTY(QString printerError READ printerError NOTIFY deviceChanged)
     Q_PROPERTY(QString error READ error NOTIFY stateChanged)
@@ -60,8 +62,10 @@ public:
     int maxCopies() const { return caps_.maxCopies; }
     bool canPrint() const;
     QVariantList printers() const;
-    QVariantList jobs() const { return directory_.jobs; }
-    bool queueAvailable() const { return directory_.error.isEmpty(); }
+    QVariantList jobs() const { return jobs_; }
+    QString queueStatus() const { return queueStatus_; }
+    bool managing() const { return managing_; }
+    QString managementError() const { return managementError_; }
     int printerIndex() const { return printer_; }
     QString printerError() const { return deviceError_; }
     QString error() const { return error_; }
@@ -76,14 +80,16 @@ public:
     Q_INVOKABLE void openWeb(const QString& title, const QByteArray& data);
     Q_INVOKABLE void clear();
     Q_INVOKABLE void setRange(const QString& range);
-    Q_INVOKABLE void refresh(bool includeJobs, bool keepPdfOnly = false);
+    Q_INVOKABLE void refresh(bool keepPdfOnly = false);
+    Q_INVOKABLE void scanNearby();
+    Q_INVOKABLE void stopScan();
     Q_INVOKABLE void refreshJobs();
+    Q_INVOKABLE void clearManagementError();
     Q_INVOKABLE void selectPrinter(int index);
-    Q_INVOKABLE void setDefaultPrinter(int index);
-    Q_INVOKABLE void forget(int index);
+    Q_INVOKABLE void setDefaultPrinter();
+    Q_INVOKABLE void forget();
     Q_INVOKABLE void cancel(int id);
     Q_INVOKABLE void connectByAddress(const QString& name, const QString& address);
-    Q_INVOKABLE bool openPrinterSettings();
     Q_INVOKABLE void print(int copies, int sidesIndex);
     Q_INVOKABLE void choosePdf(QWindow* parent);
     void save(const QUrl& file);
@@ -92,6 +98,8 @@ signals:
     void documentChanged();
     void printersChanged();
     void jobsChanged();
+    void managementChanged();
+    void printerConnected();
     void deviceChanged();
     void stateChanged();
     void layoutChanged();
@@ -102,7 +110,8 @@ private:
     void start(Source source, int current);
     void updatePreview();
     void send(const QString& target, int copies, int sidesIndex);
-    void manage(std::function<QString()> operation);
+    void findPrinters(const QString& preferred, bool keepPdfOnly);
+    void manage(std::function<QString()> operation, std::function<void()> success);
     Layout layout() const;
 
     PreviewProvider* provider_;
@@ -119,13 +128,19 @@ private:
     Directory directory_;
     Capabilities caps_;
     int printer_ = -1;
+    QVariantList jobs_;
+    QString queueStatus_;
+    QString managementError_;
     QString deviceError_;
     QString error_;
     bool preparing_ = false;
     bool refreshing_ = false;
+    bool scanning_ = false;
+    bool managing_ = false;
     bool checkingJobs_ = false;
     bool submitting_ = false;
     int generation_ = 0;
+    int discovery_ = 0;
 };
 
 }  // namespace finn::printing

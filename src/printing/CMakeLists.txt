@@ -6,7 +6,7 @@ find_package(Cups 2.3 REQUIRED)
 find_package(qpdf CONFIG REQUIRED)
 set(CMAKE_AUTOMOC ON)
 
-# Only document apps and Settings need the print stack. Keep it out of the
+# Only document apps need the print stack. Keep it out of the
 # compositor, greeter, recovery image and the general FinnSDK dependency set.
 qt_add_library(finnprinting SHARED
     document.cpp document.hpp

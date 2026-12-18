@@ -44,14 +44,23 @@ class PrintingTest(unittest.TestCase):
             self.assertIn("StandardKey.Print", qml, app)
             self.assertIn('qsTranslate("FinnOS", "Print…")', qml, app)
         self.assertIn("onPrintRequested:", (ROOT / "apps/flourish/ui/FlourishApp.qml").read_text())
-        self.assertIn("PrintCtrl.cancel", (ROOT / "apps/settings/ui/PrintersPage.qml").read_text())
-        self.assertIn('{"printers", "Printers", "printer"', (ROOT / "src/shell/core/shell_corona.cpp").read_text())
-        self.assertIn('id: "printers"', (ROOT / "apps/settings/ui/SettingsApp.qml").read_text())
+        files = (ROOT / "apps/files/ui/FilesApp.qml").read_text()
+        self.assertIn('id: "print", label: qsTranslate("FinnOS", "Print…")', files)
+        self.assertIn('act === "print"', files)
+        self.assertIn("printSheet.showFile(path)", files)
+
+    def test_discovery_and_jobs_stay_in_the_sheet(self):
+        sheet = (PRINTER / "PrintSheet.qml").read_text()
+        for action in ("selectPrinter", "scanNearby", "connectByAddress", "forget",
+                       "setDefaultPrinter", "refreshJobs", "cancel"):
+            self.assertIn(f"PrintCtrl.{action}(", sheet)
+        self.assertNotIn("finn-settings", (PRINTER / "print_controller.cpp").read_text())
+        self.assertNotIn("finnprinting", (ROOT / "apps/settings/CMakeLists.txt").read_text())
+        self.assertNotIn('id: "printers"', (ROOT / "apps/settings/ui/SettingsApp.qml").read_text())
 
     def test_catalogs_cover_print_messages_and_placeholders(self):
-        files = [*PRINTER.glob("*.cpp"), PRINTER / "PrintSheet.qml",
-                 ROOT / "apps/settings/ui/PrintersPage.qml"]
-        keys = {"Printers", "Print…"}
+        files = [*PRINTER.glob("*.cpp"), *PRINTER.glob("*.qml")]
+        keys = {"Print…"}
         for path in files:
             keys.update(re.findall(r'(?:qsTranslate\("FinnOS",\s*|tr\(|message\()"([^"]+)"',
                                    path.read_text()))

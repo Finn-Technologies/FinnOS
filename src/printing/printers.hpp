@@ -16,10 +16,16 @@ struct Printer {
     bool isDefault = false;
     bool configured = false;
     bool accepting = false;
+
+    bool operator==(const Printer&) const = default;
 };
 
 struct Directory {
     QList<Printer> printers;
+    QString error;
+};
+
+struct JobList {
     QVariantList jobs;
     QString error;
 };
@@ -47,8 +53,8 @@ struct Receipt {
     QString error;
 };
 
-Directory discover(bool includeJobs);
-Directory currentJobs();
+Directory discover();
+JobList currentJobs();
 Capabilities inspect(const Printer& printer);
 Receipt submit(const Ticket& ticket, const QString& path);
 QString setDefault(const QString& name);

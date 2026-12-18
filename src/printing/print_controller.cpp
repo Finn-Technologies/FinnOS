@@ -5,7 +5,6 @@
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QMutex>
-#include <QProcess>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickImageProvider>
@@ -117,7 +116,11 @@ void PrintController::openWeb(const QString& title, const QByteArray& data) {
 void PrintController::clear() {
     if (submitting_) return;
     ++generation_;
-    preparing_ = refreshing_ = false;
+    stopScan();
+    preparing_ = refreshing_ = managing_ = checkingJobs_ = false;
+    jobs_.clear();
+    queueStatus_.clear();
+    managementError_.clear();
     doc_.reset();
     title_.clear();
     error_.clear();
@@ -134,6 +137,7 @@ void PrintController::clear() {
     directory_ = {};
     emit printersChanged();
     emit jobsChanged();
+    emit managementChanged();
     emit deviceChanged();
     emit documentChanged();
     emit layoutChanged();
@@ -160,7 +164,7 @@ void PrintController::start(Source source, int current) {
             setRange({});
             emit stateChanged();
         });
-    refresh(false);
+    refresh();
 }
 
 QUrl PrintController::suggestedFile() const {
@@ -226,49 +230,77 @@ bool PrintController::canPrint() const {
            !caps_.papers.isEmpty() && deviceError_.isEmpty();
 }
 
-void PrintController::refresh(bool includeJobs, bool keepPdfOnly) {
-    if (refreshing_ || submitting_) return;
+void PrintController::refresh(bool keepPdfOnly) {
+    findPrinters(directory_.printers.value(printer_).name, keepPdfOnly);
+}
+
+void PrintController::findPrinters(const QString& preferred, bool keepPdfOnly) {
+    if (refreshing_ || submitting_ || managing_) return;
+    stopScan();
     refreshing_ = true;
     deviceError_.clear();
     emit deviceChanged();
-    run(this, [includeJobs] { return discover(includeJobs); },
-        [this, includeJobs, keepPdfOnly, generation = generation_](Directory data) {
-            if (generation != generation_) return;
-            const auto previous = directory_.printers.value(printer_).name;
-            directory_ = std::move(data);
-            refreshing_ = false;
+    run(this, discover, [this, preferred, keepPdfOnly, generation = generation_](Directory data) {
+        if (generation != generation_) return;
+        int selected = -1;
+        for (int i = 0; !keepPdfOnly && i < data.printers.size(); ++i) {
+            const auto& p = data.printers.at(i);
+            if (p.name == preferred || (preferred.isEmpty() && (p.isDefault ||
+                    (p.configured && data.printers.size() == 1)))) {
+                selected = i;
+                break;
+            }
+        }
+        directory_ = std::move(data);
+        refreshing_ = false;
+        emit printersChanged();
+        selectPrinter(selected);
+    });
+}
+
+void PrintController::scanNearby() {
+    if (scanning_ || refreshing_ || submitting_ || managing_ || printer_ >= 0) return;
+    scanning_ = true;
+    // Late announcements must never change the user's destination or page layout.
+    run(this, discover, [this, request = discovery_](Directory data) {
+        if (request != discovery_) return;
+        scanning_ = false;
+        if (submitting_ || managing_ || printer_ >= 0) return;
+        const bool changed = directory_.printers != data.printers;
+        directory_ = std::move(data);
+        if (changed) emit printersChanged();
+        if (deviceError_ != directory_.error) {
             deviceError_ = directory_.error;
-            emit printersChanged();
-            emit jobsChanged();
-            if (!includeJobs) {
-                int selected = -1;
-                for (int i = 0; !keepPdfOnly && i < directory_.printers.size(); ++i) {
-                    const auto& p = directory_.printers.at(i);
-                    if (p.name == previous || (previous.isEmpty() && (p.isDefault ||
-                            (p.configured && directory_.printers.size() == 1)))) selected = i;
-                }
-                selectPrinter(selected);
-            } else emit deviceChanged();
-        });
+            emit deviceChanged();
+        }
+    });
+}
+
+void PrintController::stopScan() {
+    if (!scanning_) return;
+    ++discovery_;
+    scanning_ = false;
 }
 
 void PrintController::refreshJobs() {
-    if (refreshing_ || checkingJobs_ || !deviceError_.isEmpty()) return;
+    if (checkingJobs_ || managing_) return;
     checkingJobs_ = true;
-    run(this, currentJobs, [this, generation = generation_](Directory state) {
+    run(this, currentJobs, [this, generation = generation_](JobList state) {
+        if (generation != generation_) return;
         checkingJobs_ = false;
-        if (generation != generation_ || refreshing_) return;
-        if (!state.error.isEmpty()) {
-            deviceError_ = directory_.error = state.error;
-            emit deviceChanged();
-        } else if (directory_.jobs == state.jobs) return;
-        directory_.jobs = std::move(state.jobs);
+        const auto status = !state.error.isEmpty() ? state.error
+            : state.jobs.isEmpty() ? message("No active jobs") : QString();
+        if (jobs_ == state.jobs && queueStatus_ == status) return;
+        jobs_ = std::move(state.jobs);
+        queueStatus_ = status;
         emit jobsChanged();
     });
 }
 
 void PrintController::selectPrinter(int index) {
-    if (refreshing_ || submitting_) return;
+    if (refreshing_ || submitting_ || managing_) return;
+    stopScan();
+    clearManagementError();
     printer_ = index >= 0 && index < directory_.printers.size() ? index : -1;
     deviceError_ = directory_.error;
     caps_ = {};
@@ -292,46 +324,56 @@ void PrintController::selectPrinter(int index) {
         });
 }
 
-void PrintController::manage(std::function<QString()> operation) {
-    if (refreshing_ || submitting_) return;
-    refreshing_ = true;
-    deviceError_.clear();
-    emit deviceChanged();
-    run(this, std::move(operation), [this](const QString& error) {
-        refreshing_ = false;
-        deviceError_ = error;
-        if (error.isEmpty()) refresh(true);
-        else emit deviceChanged();
+void PrintController::clearManagementError() {
+    if (managementError_.isEmpty()) return;
+    managementError_.clear();
+    emit managementChanged();
+}
+
+void PrintController::manage(std::function<QString()> operation, std::function<void()> success) {
+    if (refreshing_ || submitting_ || managing_) return;
+    managing_ = true;
+    managementError_.clear();
+    emit managementChanged();
+    run(this, std::move(operation), [this, success, generation = generation_](const QString& error) {
+        if (generation != generation_) return;
+        managing_ = false;
+        managementError_ = error;
+        emit managementChanged();
+        if (error.isEmpty()) success();
     });
 }
 
-void PrintController::setDefaultPrinter(int index) {
-    const auto printer = directory_.printers.value(index);
-    if (printer.configured && !printer.isDefault)
-        manage([printer] { return setDefault(printer.name); });
+void PrintController::setDefaultPrinter() {
+    const auto printer = directory_.printers.value(printer_);
+    if (!printer.configured || printer.isDefault || !printer.address.isEmpty()) return;
+    manage([printer] { return setDefault(printer.name); }, [this, printer] {
+        for (auto& p : directory_.printers) p.isDefault = p.name == printer.name;
+        emit printersChanged();
+    });
 }
 
-void PrintController::forget(int index) {
-    const auto printer = directory_.printers.value(index);
-    if (!printer.address.isEmpty()) manage([printer] { return forgetPrinter(printer.name); });
+void PrintController::forget() {
+    const auto printer = directory_.printers.value(printer_);
+    if (!printer.address.isEmpty())
+        manage([printer] { return forgetPrinter(printer.name); }, [this] { refresh(true); });
 }
 
 void PrintController::cancel(int id) {
-    for (const auto& job : directory_.jobs) {
+    for (const auto& job : jobs_) {
         if (job.toMap().value("id").toInt() == id) {
-            manage([id] { return cancelJob(id); });
+            manage([id] { return cancelJob(id); }, [this] { refreshJobs(); });
             return;
         }
     }
 }
 
 void PrintController::connectByAddress(const QString& name, const QString& address) {
-    manage([name, address] { return connectPrinter(name.trimmed(), address.trimmed()); });
-}
-
-bool PrintController::openPrinterSettings() {
-    const auto binary = QStandardPaths::findExecutable(QStringLiteral("finn-settings"));
-    return !binary.isEmpty() && QProcess::startDetached(binary, {"--page", "printers"});
+    const auto key = name.trimmed();
+    manage([key, address] { return connectPrinter(key, address.trimmed()); }, [this, key] {
+        findPrinters(key, false);
+        emit printerConnected();
+    });
 }
 
 void PrintController::print(int copies, int sidesIndex) {
@@ -383,7 +425,8 @@ void PrintController::save(const QUrl& file) {
 }
 
 void PrintController::send(const QString& target, int copies, int sidesIndex) {
-    if (submitting_ || !doc_ || pages_.isEmpty() || layout().printable().isEmpty()) return;
+    if (submitting_ || managing_ || refreshing_ || !doc_ || pages_.isEmpty() ||
+        layout().printable().isEmpty()) return;
     submitting_ = true;
     error_.clear();
     emit stateChanged();

@@ -6,7 +6,6 @@ Popup {
     id: sheet
     required property var host
     property bool waitingForWeb: false
-    property bool refreshOnReturn: false
     property int webRequest: 0
     readonly property real contentScale: Math.max(0.5, Math.min(host.liveScale, host.width / 356, host.height / 270))
     readonly property real logicalWidth: host.width / contentScale
@@ -15,7 +14,8 @@ Popup {
     readonly property int fieldHeight: touch ? 38 : 30
     readonly property int rowHeight: fieldHeight + 12
     readonly property bool hasPreview: proof.status === Image.Ready && PrintCtrl.selectedCount > 0
-    readonly property bool canSubmit: hasPreview && !PrintCtrl.submitting && !PrintCtrl.refreshing && !waitingForWeb
+    readonly property bool canSubmit: hasPreview && !PrintCtrl.submitting && !PrintCtrl.refreshing
+                                      && !PrintCtrl.managing && !waitingForWeb
     readonly property bool badRange: !PrintCtrl.preparing && PrintCtrl.pageCount > 0 && !PrintCtrl.selectedCount
     readonly property string problem: PrintCtrl.error || (badRange
         ? qsTranslate("FinnOS", "Enter pages from 1 to %1 in ascending order.").arg(PrintCtrl.pageCount)
@@ -67,7 +67,6 @@ Popup {
     onAboutToShow: {
         settings.contentY = 0
         devices.pdfOnly = false
-        refreshOnReturn = false
         copies.text = "1"
         pageMode.currentIndex = 0
         range.text = ""
@@ -75,17 +74,23 @@ Popup {
     }
     onClosed: {
         largePreview.close()
+        options.expanded = false
         ++webRequest
         waitingForWeb = false
         PrintCtrl.clear()
     }
+    Timer {
+        interval: 5000
+        repeat: true
+        running: sheet.visible && !sheet.waitingForWeb && !PrintCtrl.refreshing && !PrintCtrl.managing
+                 && !PrintCtrl.submitting && PrintCtrl.printerIndex < 0 && !devices.pdfOnly
+                 && !devices.popup.visible && !options.connecting
+        // Keep the rows under the pointer stable until the picker closes.
+        onRunningChanged: if (!running) PrintCtrl.stopScan()
+        onTriggered: PrintCtrl.scanNearby()
+    }
     Connections {
         target: sheet.host
-        function onActiveChanged() {
-            if (!sheet.visible || !sheet.refreshOnReturn || !sheet.host.active) return
-            sheet.refreshOnReturn = false
-            PrintCtrl.refresh(false, devices.pdfOnly)
-        }
         function onClosing(event) {
             if (!sheet.visible) return
             event.accepted = false
@@ -102,6 +107,10 @@ Popup {
         function onDeviceChanged() {
             duplex.currentIndex = 0
             if (Number(copies.text) > PrintCtrl.maxCopies) copies.text = "1"
+        }
+        function onPrinterConnected() {
+            devices.pdfOnly = false
+            options.expanded = false
         }
     }
 
@@ -141,13 +150,12 @@ Popup {
             id: fieldLabel
             text: setting.label
             anchors.left: parent.left
-            anchors.right: field.left
-            anchors.rightMargin: 6
+            width: setting.fitLabel ? implicitWidth : parent.width * 0.35 - 6
             anchors.verticalCenter: parent.verticalCenter
         }
         Item {
             id: field
-            width: setting.fitLabel ? parent.width - fieldLabel.implicitWidth - 14 : parent.width * 0.65
+            width: setting.fitLabel ? parent.width - fieldLabel.width - 14 : parent.width * 0.65
             height: sheet.fieldHeight
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
@@ -276,6 +284,182 @@ Popup {
         TextMetrics { id: labelMeasure; text: action.text; font.family: FinnTheme.fontFamily; font.pixelSize: 13 }
     }
 
+    component PrinterOptions: Column {
+        id: panel
+        property bool expanded: false
+        property bool connecting: false
+        property bool forgetting: false
+        property int cancelId: -1
+        readonly property var device: PrintCtrl.printers[PrintCtrl.printerIndex]
+        visible: expanded
+        width: parent.width
+        spacing: 8
+        bottomPadding: 10
+        enabled: !PrintCtrl.managing && !PrintCtrl.refreshing
+
+        onExpandedChanged: {
+            if (expanded) PrintCtrl.refreshJobs()
+            else {
+                connecting = forgetting = false
+                cancelId = -1
+                queue.clear()
+                uri.clear()
+                PrintCtrl.clearManagementError()
+            }
+        }
+        onDeviceChanged: forgetting = false
+        onConnectingChanged: {
+            PrintCtrl.clearManagementError()
+            if (connecting) queue.forceActiveFocus()
+        }
+        Timer {
+            interval: 5000
+            repeat: true
+            running: panel.visible && panel.enabled && !panel.connecting
+            onTriggered: PrintCtrl.refreshJobs()
+        }
+        FinnDivider { width: parent.width }
+        LabelText {
+            visible: text.length > 0
+            width: parent.width
+            text: panel.device ? [panel.device.isDefault ? qsTranslate("FinnOS", "Default") : "",
+                panel.device.state, panel.device.location].filter(Boolean).join("  ·  ") : ""
+            color: FinnTheme.dim
+        }
+        Flow {
+            visible: !panel.connecting
+            width: parent.width
+            spacing: 6
+            Action {
+                visible: !!panel.device && panel.device.configured && !panel.device.saved && !panel.device.isDefault
+                text: qsTranslate("FinnOS", "Set as default")
+                onClicked: PrintCtrl.setDefaultPrinter()
+            }
+            Action {
+                visible: !!panel.device && panel.device.saved
+                text: panel.forgetting ? qsTranslate("FinnOS", "Keep") : qsTranslate("FinnOS", "Forget…")
+                onClicked: panel.forgetting = !panel.forgetting
+            }
+            Action {
+                visible: panel.forgetting
+                text: qsTranslate("FinnOS", "Forget")
+                variant: "danger"
+                onClicked: {
+                    panel.forgetting = false
+                    PrintCtrl.forget()
+                }
+            }
+            Action {
+                visible: !panel.forgetting
+                text: qsTranslate("FinnOS", "Connect by address…")
+                onClicked: panel.connecting = true
+            }
+        }
+        Column {
+            visible: panel.connecting
+            width: parent.width
+            spacing: 6
+            LabelText {
+                width: parent.width
+                text: qsTranslate("FinnOS", "Remember an IPP printer for your account.")
+                wrapMode: Text.Wrap
+            }
+            Entry {
+                id: queue
+                width: parent.width
+                maximumLength: 63
+                placeholderText: qsTranslate("FinnOS", "Printer name")
+                Accessible.name: placeholderText
+                onAccepted: uri.forceActiveFocus()
+            }
+            Entry {
+                id: uri
+                width: parent.width
+                placeholderText: "ipps://printer.local/ipp/print"
+                Accessible.name: qsTranslate("FinnOS", "Printer address")
+                inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoPredictiveText
+                onAccepted: if (connectAction.enabled) connectAction.clicked()
+            }
+            Row {
+                anchors.right: parent.right
+                spacing: 6
+                Action {
+                    text: qsTranslate("FinnOS", "Cancel")
+                    onClicked: panel.connecting = false
+                }
+                Action {
+                    id: connectAction
+                    text: PrintCtrl.managing ? qsTranslate("FinnOS", "Connecting…") : qsTranslate("FinnOS", "Connect")
+                    variant: "primary"
+                    enabled: queue.text.trim().length > 0 && uri.text.trim().length > 0
+                    onClicked: PrintCtrl.connectByAddress(queue.text, uri.text)
+                }
+            }
+        }
+        LabelText {
+            visible: text.length > 0
+            width: parent.width
+            text: PrintCtrl.managementError
+            color: FinnTheme.danger
+            wrapMode: Text.Wrap
+        }
+        FinnDivider { width: parent.width }
+        LabelText {
+            text: qsTranslate("FinnOS", "Your print jobs")
+            font.weight: Font.DemiBold
+        }
+        LabelText {
+            width: parent.width
+            visible: !PrintCtrl.jobs.length
+            text: PrintCtrl.queueStatus || qsTranslate("FinnOS", "Checking jobs…")
+            color: FinnTheme.dim
+            wrapMode: Text.Wrap
+        }
+        Repeater {
+            model: PrintCtrl.jobs
+            delegate: Item {
+                id: job
+                required property var modelData
+                readonly property bool confirming: panel.cancelId === modelData.id
+                width: panel.width
+                height: jobInfo.height + (confirming ? jobActions.height + 6 : 0)
+                Column {
+                    id: jobInfo
+                    width: job.confirming ? parent.width : parent.width - jobActions.width - 8
+                    LabelText {
+                        width: parent.width
+                        text: job.modelData.title || qsTranslate("FinnOS", "Job %1").arg(job.modelData.id)
+                    }
+                    LabelText {
+                        width: parent.width
+                        font.pixelSize: 12
+                        color: FinnTheme.dim
+                        text: [job.modelData.printer, job.modelData.state].filter(Boolean).join("  ·  ")
+                    }
+                }
+                Row {
+                    id: jobActions
+                    anchors.right: parent.right
+                    y: job.confirming ? jobInfo.height + 6 : (jobInfo.height - height) / 2
+                    spacing: 6
+                    Action {
+                        text: job.confirming ? qsTranslate("FinnOS", "Keep") : qsTranslate("FinnOS", "Cancel…")
+                        onClicked: panel.cancelId = job.confirming ? -1 : job.modelData.id
+                    }
+                    Action {
+                        visible: job.confirming
+                        variant: "danger"
+                        text: qsTranslate("FinnOS", "Cancel job")
+                        onClicked: {
+                            panel.cancelId = -1
+                            PrintCtrl.cancel(job.modelData.id)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     component Pager: Row {
         spacing: 8
         visible: PrintCtrl.selectedCount > 0
@@ -308,7 +492,7 @@ Popup {
     component Submit: Action {
         text: PrintCtrl.submitting ? qsTranslate("FinnOS", "Sending…") : qsTranslate("FinnOS", "Print")
         variant: "primary"
-        enabled: sheet.canSubmit && PrintCtrl.canPrint && copies.acceptableInput
+        enabled: sheet.canSubmit && !options.connecting && PrintCtrl.canPrint && copies.acceptableInput
         onClicked: PrintCtrl.print(Number(copies.text), duplex.currentIndex)
     }
     component Dismiss: Action {
@@ -406,18 +590,24 @@ Popup {
                                 Picker {
                                     id: devices
                                     property bool pdfOnly: false
+                                    readonly property int selection: PrintCtrl.printerIndex >= 0
+                                        ? PrintCtrl.printerIndex : pdfOnly ? count - 1 : -1
                                     deviceList: true
-                                    width: parent.width - refresh.width - printerSettings.width - 4
+                                    width: parent.width - refresh.width - disclosure.width - 4
                                     model: PrintCtrl.printers.length
                                         ? Array.from(PrintCtrl.printers).concat([{ label: qsTranslate("FinnOS", "PDF only") }]) : []
                                     textRole: "label"
-                                    currentIndex: PrintCtrl.printerIndex >= 0 ? PrintCtrl.printerIndex : pdfOnly ? count - 1 : -1
-                                    displayText: currentIndex >= 0 ? currentText
+                                    // ComboBox picks row zero when its model goes from empty to populated.
+                                    function syncSelection() { currentIndex = selection }
+                                    onSelectionChanged: syncSelection()
+                                    onModelChanged: Qt.callLater(syncSelection)
+                                    displayText: selection >= 0 && selection < count ? model[selection].label
                                         : PrintCtrl.refreshing ? qsTranslate("FinnOS", "Searching…")
                                         : count ? qsTranslate("FinnOS", "Select printer") : qsTranslate("FinnOS", "PDF only")
-                                    enabled: count > 0 && !PrintCtrl.refreshing
+                                    enabled: count > 0 && !PrintCtrl.refreshing && !PrintCtrl.managing
                                     Accessible.name: qsTranslate("FinnOS", "Printer")
                                     onActivated: (i) => {
+                                        options.connecting = false
                                         pdfOnly = i === count - 1
                                         PrintCtrl.selectPrinter(pdfOnly ? -1 : i)
                                     }
@@ -427,38 +617,54 @@ Popup {
                                     iconName: "refresh"
                                     buttonSize: sheet.fieldHeight
                                     iconSize: 16
-                                    anchors.right: printerSettings.left
-                                    enabled: !PrintCtrl.refreshing
+                                    anchors.right: disclosure.left
+                                    enabled: !PrintCtrl.refreshing && !PrintCtrl.managing
                                     tooltipText: qsTranslate("FinnOS", "Refresh printers")
                                     Accessible.name: tooltipText
-                                    onClicked: PrintCtrl.refresh(false, devices.pdfOnly)
+                                    Accessible.role: Accessible.Button
+                                    Accessible.onPressAction: if (enabled) clicked()
+                                    onClicked: PrintCtrl.refresh(devices.pdfOnly)
                                 }
                                 FinnIconButton {
-                                    id: printerSettings
-                                    iconName: "cog"
+                                    id: disclosure
+                                    iconName: "sliders"
                                     buttonSize: sheet.fieldHeight
                                     iconSize: 16
                                     anchors.right: parent.right
-                                    enabled: !PrintCtrl.refreshing
-                                    tooltipText: qsTranslate("FinnOS", "Printer settings")
+                                    active: options.expanded
+                                    enabled: !PrintCtrl.managing
+                                    tooltipText: qsTranslate("FinnOS", "Printer options")
                                     Accessible.name: tooltipText
-                                    onClicked: {
-                                        sheet.refreshOnReturn = PrintCtrl.openPrinterSettings()
-                                        if (!sheet.refreshOnReturn)
-                                            sheet.host.showToast(qsTranslate("FinnOS", "Could not open Settings."), "error")
-                                    }
+                                    Accessible.role: Accessible.Button
+                                    Accessible.checkable: true
+                                    Accessible.checked: active
+                                    Accessible.onPressAction: if (enabled) clicked()
+                                    onClicked: options.expanded = !options.expanded
                                 }
                             }
                             LabelText {
+                                id: printerHint
                                 visible: text.length > 0
                                 width: parent.width
                                 bottomPadding: 10
                                 text: PrintCtrl.printerError || (!PrintCtrl.refreshing && !devices.count
-                                    ? qsTranslate("FinnOS", "Connect a printer in Settings or save a PDF.") : "")
+                                    ? qsTranslate("FinnOS", "No printers found. Check the printer’s Wi-Fi or USB connection.") : "")
                                 color: PrintCtrl.printerError ? FinnTheme.danger : FinnTheme.dim
                                 wrapMode: Text.Wrap
                                 font.pixelSize: 12
                             }
+                            Column {
+                                visible: printerHint.visible && !options.expanded && !PrintCtrl.printerError
+                                bottomPadding: 10
+                                Action {
+                                    text: qsTranslate("FinnOS", "Connect by address…")
+                                    onClicked: {
+                                        options.expanded = true
+                                        options.connecting = true
+                                    }
+                                }
+                            }
+                            PrinterOptions { id: options }
                         }
 
                         Group {

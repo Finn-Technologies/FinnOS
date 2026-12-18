@@ -28,7 +28,8 @@ The Linux `make test-unit` target also runs `tests/printing` with Qt Quick,
 Qt PDF, Qt SVG, Qt Test, libcups and qpdf installed. Ghostscript enables the
 grayscale export test. The tests use an unavailable CUPS socket. They cover
 page selection, vector text, crop and trim boxes, orientation, image edits,
-invalid input, saved addresses, asynchronous preview changes and PDF export.
+invalid input, saved addresses, discovery during preview, queue errors,
+closing the sheet during a request and PDF export.
 `make test` also launches Viewer with the matching Qt style and platform
 theme when the application and both plugins have been built.
 
@@ -56,15 +57,22 @@ ippeveprinter -n localhost -r off -p 18863 -d "$spool" -k -2 -s 40,30 \
     -f application/pdf,image/pwg-raster "Newsroom Proof"
 ```
 
-Use **Settings → Printers → Connect by address** to add
-`ipp://127.0.0.1:18863/ipp/print` under a unique name. Select that printer
-explicitly in the sheet. Print pages 1 and 3 of a test PDF with two copies,
+In Files, right-click a test PDF and choose **Print…**. Use **Printer
+options → Connect by address…** beside the printer menu to add
+`ipp://127.0.0.1:18863/ipp/print` under a unique name. Verify that the sheet
+selects it. Print pages 1 and 3 of a test PDF with two copies,
 A4 and long-edge binding. Check the two-page PDF under `$spool` and inspect
 the job ID from the toast with
 `ipptool -tv ipp://localhost/jobs/ID /usr/share/cups/ipptool/get-job-attributes.test`.
-Check **Settings → Printers** for the active job. Verify cancellation with a
-held test job created by `lp -H hold -d QUEUE issue.pdf`. Forget the test
+Reopen the sheet and check **Printer options → Your print jobs**. Verify
+cancellation with a held job created by `lp -H hold -d QUEUE issue.pdf`. Forget the test
 address, stop the test device and remove the temporary files after testing.
+
+For discovery, open **Print…** with no printer selected, set a page range,
+then start advertising an IPP Everywhere test printer on an isolated network.
+Verify that **Select printer** appears without refreshing or reopening the
+sheet, the range stays intact and **Print** remains disabled until selection.
+Select the printer and check the received PDF and job attributes as above.
 
 ---
 

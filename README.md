@@ -36,7 +36,7 @@ Twelve registry applications ship in `assets/apps.registry`:
 `Settings`, `Files`, `Terminal`, `DeepSystem`, `Notes`, `Store`, `Viewer`, `Monitor`, `Calculator`, `Archive`, `Capture`, and `Flourish` (Chromium/QtWebEngine browser).
 
 Press **Ctrl+P** in Viewer, Files, Notes or Flourish to [preview, print or save a PDF](docs/apps-and-sdk.md#printing).
-Open **Settings → Printers** to connect an IPP printer or manage your print jobs.
+In Files, right-click a document, choose **Print…** and select a nearby printer.
 
 Four non-registry system applications support the OS lifecycle:
 `finn-greeter` (login), `finn-oobe` (first-boot setup), `recovery-mode` (offline installer and disk utility), and `finn-wallpaper`.

@@ -3,7 +3,6 @@
 
 #include "settings_controller.hpp"
 #include "ui/qml/finn_qml_app.hpp"
-#include "printing/print_controller.hpp"
 #include <FinnSDK/FinnSDK.hpp>
 
 #include <QUrl>
@@ -35,7 +34,6 @@ int main(int argc, char** argv) {
     app.setContextProperty(QStringLiteral("SettingsCtrl"), controller);
     app.setContextProperty(QStringLiteral("InitialPage"), initial_page);
 
-    finn::printing::install(app.engine());
     if (!app.load(QUrl(QStringLiteral("qrc:/qt/qml/FinnSettings/SettingsApp.qml")))) {
         std::fprintf(stderr, "finn-settings: failed to load SettingsApp.qml\n");
         return 1;

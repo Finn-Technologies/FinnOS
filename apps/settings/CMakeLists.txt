@@ -5,7 +5,6 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     set(CMAKE_CXX_STANDARD 20)
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
     find_package(FinnSDK REQUIRED)
-    add_subdirectory(../../src/printing printing)
 endif()
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 DBus Network)
@@ -38,7 +37,6 @@ set_source_files_properties(ui/VpnPage.qml PROPERTIES QT_RESOURCE_ALIAS VpnPage.
 set_source_files_properties(ui/ProxyPage.qml PROPERTIES QT_RESOURCE_ALIAS ProxyPage.qml)
 set_source_files_properties(ui/SettingsTextField.qml PROPERTIES QT_RESOURCE_ALIAS SettingsTextField.qml)
 set_source_files_properties(ui/UpdatePage.qml PROPERTIES QT_RESOURCE_ALIAS UpdatePage.qml)
-set_source_files_properties(ui/PrintersPage.qml PROPERTIES QT_RESOURCE_ALIAS PrintersPage.qml)
 set_source_files_properties(ui/AccountsPage.qml PROPERTIES QT_RESOURCE_ALIAS AccountsPage.qml)
 set_source_files_properties(ui/SettingsSection.qml PROPERTIES QT_RESOURCE_ALIAS SettingsSection.qml)
 set_source_files_properties(ui/SettingsRow.qml PROPERTIES QT_RESOURCE_ALIAS SettingsRow.qml)
@@ -58,7 +56,6 @@ qt_add_qml_module(finn-settings
         ui/SettingsTextField.qml
         ui/UpdatePage.qml
         ui/AccountsPage.qml
-        ui/PrintersPage.qml
         ui/SettingsSection.qml
         ui/SettingsRow.qml
 )
@@ -69,7 +66,6 @@ target_include_directories(finn-settings PRIVATE
 
 target_link_libraries(finn-settings PRIVATE
     FinnSDK::FinnUIQml
-    finnprinting
     Qt6::DBus
     Qt6::Network
 )

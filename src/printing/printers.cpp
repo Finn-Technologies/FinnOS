@@ -221,7 +221,7 @@ void includeSaved(QList<Printer>& list) {
 
 }  // namespace
 
-Directory discover(bool includeJobs) {
+Directory discover() {
     noPrompt();
     Directory directory;
     Http server(httpConnect2(cupsServer(), ippPort(), nullptr, AF_UNSPEC, cupsEncryption(),
@@ -232,25 +232,20 @@ Directory discover(bool includeJobs) {
         directory.error = tr("The print service is unavailable.");
     }
     includeSaved(directory.printers);
-    if (includeJobs && directory.error.isEmpty()) {
-        auto jobs = currentJobs();
-        directory.jobs = std::move(jobs.jobs);
-        directory.error = jobs.error;
-    }
     return directory;
 }
 
-Directory currentJobs() {
+JobList currentJobs() {
     noPrompt();
-    Directory directory;
+    JobList result;
     Jobs jobs;
-    if (jobs.count < 0) directory.error = tr("Could not read the print queue.");
+    if (jobs.count < 0) result.error = tr("Could not read the print queue.");
     for (int i = 0; i < jobs.count; ++i) {
         const auto& job = jobs.list[i];
-        directory.jobs.append(QVariantMap{{"id", job.id}, {"title", QString::fromUtf8(job.title)},
+        result.jobs.append(QVariantMap{{"id", job.id}, {"title", QString::fromUtf8(job.title)},
             {"printer", QString::fromUtf8(job.dest)}, {"state", jobState(job.state)}});
     }
-    return directory;
+    return result;
 }
 
 Capabilities inspect(const Printer& printer) {

@@ -9,7 +9,7 @@ Every registry app uses its registered display name (see [NAMING.md](../NAMING.m
 
 | ID | Display Name | Binary | Purpose |
 | :--- | :--- | :--- | :--- |
-| `settings` | Settings | `finn-settings` | System, display, network, printers, accounts, updates, and Apple Wi-Fi settings |
+| `settings` | Settings | `finn-settings` | System, display, network, Wi-Fi, accounts, updates, and Apple Wi-Fi settings |
 | `files` | Files | `finn-files` | File manager with MIME and compatibility launcher integration |
 | `terminal` | Terminal | `finn-terminal` | Terminal emulator |
 | `deepsystem` | DeepSystem | `finn-deepsystem` | [Local and provider chat](deepsystem.md) |
@@ -54,17 +54,22 @@ selected pages, including the chosen color mode, even without a printer.
 Choose **PDF only** in the printer menu to use standard paper sizes and
 color options independently of a connected printer.
 
-Open **Settings → Printers**, search for **Printers** on the desktop or
-select the gear beside the printer menu to see CUPS queues and discovered
-printers. Returning from Settings refreshes the printer list.
-Use **Connect by address** for a driverless printer that does not appear
-automatically. Enter a unique queue name and the printer’s full `ipp://` or
-`ipps://` URI without credentials. The address is saved for your account.
+The **Printer** menu lists installed queues and compatible printers that
+advertise on your local network, including over Wi-Fi. The sheet keeps
+looking while you have no selection. Choose a printer to load its paper
+sizes, color modes and two-sided options. **Refresh printers** checks again
+on demand. A printer that appears later never takes over your selection.
+
+Open **Printer options** with the sliders beside the printer menu. Use
+**Connect by address…** if a driverless printer does not appear automatically.
+Enter a unique queue name and the printer’s full `ipp://` or `ipps://` URI
+without credentials. The sheet selects it and saves the address for your account.
 Selecting it again can recreate an expired temporary queue. **Forget**
 removes the saved address. CUPS may continue to show a temporary queue
 until it expires. **Set as default** changes your own default for installed
-queues. **Your print jobs** shows active jobs for your account. You can
-cancel an unfinished job there. A queued job ID confirms acceptance by CUPS.
+queues. To check or cancel an unfinished job, open the sheet again and
+look under **Printer options → Your print jobs**. Only your account’s active
+jobs appear. A queued job ID confirms acceptance by CUPS.
 
 The private `finnprinting` library in `src/printing` uses Qt PDF, qpdf and
 libcups. Preview and submission share a page layout and a private document

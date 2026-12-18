@@ -9,6 +9,7 @@
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTest>
+#include <QThreadPool>
 #include <qpdf/QPDF.hh>
 #include <qpdf/QPDFWriter.hh>
 
@@ -257,7 +258,7 @@ private slots:
         saved.setValue("School", QByteArray("ipp://127.0.0.1:18863/ipp/print"));
         saved.setValue("Invalid", QByteArray("file:///tmp/invalid"));
         saved.sync();
-        const auto dir = discover(false);
+        const auto dir = discover();
         QVERIFY(!dir.error.isEmpty());
         QCOMPARE(dir.printers.size(), 1);
         const auto& p = dir.printers.constFirst();
@@ -267,8 +268,67 @@ private slots:
         QVERIFY(!p.configured);
         QVERIFY(!forgetPrinter({}).isEmpty());
         QVERIFY(forgetPrinter(p.name).isEmpty());
-        QVERIFY(discover(false).printers.isEmpty());
+        QVERIFY(discover().printers.isEmpty());
         QVERIFY(saved.contains("Invalid"));
+    }
+
+    void nearbyUpdatesPreserveTheProof() {
+        QQmlEngine engine;
+        PrintController c(engine);
+        c.openNote("Newspaper", "School news", false, false);
+        QTRY_VERIFY_WITH_TIMEOUT(!c.preparing() && !c.refreshing(), 10000);
+        QVERIFY(c.printers().isEmpty());
+        c.setRange("1");
+        QVERIFY(c.setProperty("landscape", true));
+        const auto preview = c.previewUrl();
+        QVERIFY(!preview.isEmpty());
+
+        QSettings saved("FinnOS", "Printers");
+        saved.setValue("Office", QByteArray("ipp://127.0.0.1:18863/ipp/print"));
+        saved.sync();
+        c.scanNearby();
+        c.stopScan();
+        QVERIFY(QThreadPool::globalInstance()->waitForDone(10000));
+        QCoreApplication::processEvents();
+        QVERIFY(c.printers().isEmpty());
+        c.scanNearby();
+        QVERIFY(!c.refreshing());
+        QTRY_COMPARE_WITH_TIMEOUT(c.printers().size(), 1, 10000);
+        QCOMPARE(c.printerIndex(), -1);
+        QCOMPARE(c.previewUrl(), preview);
+        QCOMPARE(c.selectedCount(), 1);
+        QVERIFY(forgetPrinter("Office").isEmpty());
+        c.scanNearby();
+        QTRY_VERIFY_WITH_TIMEOUT(c.printers().isEmpty(), 10000);
+        QCOMPARE(c.previewUrl(), preview);
+    }
+
+    void optionsAreScopedToTheOpenSheet() {
+        QQmlEngine engine;
+        PrintController c(engine);
+        c.connectByAddress("Bad name", "invalid");
+        QVERIFY(c.managing());
+        c.refreshJobs();
+        c.clear();
+        QVERIFY(!c.managing());
+        c.openNote("Next document", "Test", false, false);
+        QTRY_VERIFY_WITH_TIMEOUT(!c.preparing() && !c.refreshing(), 10000);
+        QVERIFY(c.managementError().isEmpty());
+        const auto preview = c.previewUrl();
+        const auto deviceError = c.printerError();
+        c.refreshJobs();
+        QTRY_VERIFY_WITH_TIMEOUT(!c.queueStatus().isEmpty(), 10000);
+        QCOMPARE(c.queueStatus(), QStringLiteral("Could not read the print queue."));
+        c.connectByAddress("Bad name", "invalid");
+        QTRY_VERIFY(!c.managing());
+        QVERIFY(!c.managementError().isEmpty());
+        QCOMPARE(c.printerError(), deviceError);
+        QCOMPARE(c.previewUrl(), preview);
+        QVERIFY(c.error().isEmpty());
+        c.clear();
+        QVERIFY(c.managementError().isEmpty());
+        QVERIFY(c.queueStatus().isEmpty());
+        QVERIFY(c.jobs().isEmpty());
     }
 
     void controllerWithoutService() {
