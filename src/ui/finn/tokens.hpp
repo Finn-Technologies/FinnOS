@@ -369,7 +369,10 @@ inline QFont finn_mono_font(double point_size = 10.0, QFont::Weight weight = QFo
 
 inline QString resolve_icon_path(const QString& name_or_path) {
     if (name_or_path.isEmpty()) return {};
-    if (QFileInfo::exists(name_or_path)) return name_or_path;
+    const QFileInfo direct(name_or_path);
+    if (name_or_path.contains(QLatin1Char('/')) && direct.isFile()) {
+        return direct.absoluteFilePath();
+    }
 
     QString normalized = name_or_path;
     if (normalized.endsWith(QStringLiteral(".svg"))) {
