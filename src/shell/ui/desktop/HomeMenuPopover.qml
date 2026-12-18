@@ -9,10 +9,6 @@ FocusScope {
     property real dockTop: height - 59
     property string powerRequest: ""
     readonly property real unit: Math.min(outputScale, width / 600, height / 420)
-    readonly property var icons: ({
-        "viewer": "photos", "notes": "notes", "calculator": "calculator",
-        "settings": "settings", "store": "finn-store", "files": "files", "terminal": "console"
-    })
     readonly property var apps: {
         ShellApps.catalogVersion
         Qt.uiLanguage
@@ -89,11 +85,13 @@ FocusScope {
         }
         Rectangle {
             anchors.right: field.left; anchors.rightMargin: 25
-            y: field.y; width: 92; height: 44; radius: 22
+            y: field.y; height: 44; radius: 22
+            width: Math.min(field.x - 41, Math.max(92, Math.ceil(profileName.implicitWidth) + 59))
             color: field.color
             Image { x: 7; y: 7; width: 30; height: 30; source: "qrc:/launcher/start-pfp.svg" }
             Text {
-                x: 47; width: 39; height: 44; verticalAlignment: Text.AlignVCenter
+                id: profileName
+                x: 47; width: parent.width - 57; height: 44; verticalAlignment: Text.AlignVCenter
                 text: ShellCorona.currentDisplayName; color: "white"
                 font.family: FinnTheme.fontFamily; font.pixelSize: 16
                 elide: Text.ElideRight
@@ -113,6 +111,7 @@ FocusScope {
                         source: "qrc:/launcher/start-" + modelData + ".svg"
                         Accessible.role: Accessible.Button
                         Accessible.name: [qsTranslate("FinnOS","Sleep"),qsTranslate("FinnOS","Restart"),qsTranslate("FinnOS","Shut down")][index]
+                        Accessible.onPressAction: root.powerRequest = modelData
                         TapHandler { onTapped: root.powerRequest = parent.modelData }
                     }
                 }
@@ -138,18 +137,10 @@ FocusScope {
                 required property var modelData
                 width: 99; height: 94; radius: 14
                 color: hover.hovered || (grid.activeFocus && GridView.isCurrentItem) ? "#22FFFFFF" : "transparent"
-                readonly property string asset: root.icons[modelData.appId] || ""
                 Accessible.name: modelData.name
                 Accessible.role: Accessible.Button
                 Accessible.onPressAction: root.launch(modelData.appId)
-                Image {
-                    visible: tile.asset !== ""
-                    source: visible ? "qrc:/launcher/" + tile.asset + ".svg" : ""
-                    width: 64; height: 64
-                    anchors.horizontalCenter: parent.horizontalCenter
-                }
                 FinnIcon {
-                    visible: !tile.asset
                     name: tile.modelData.icon; size: 64; monochrome: false
                     anchors.horizontalCenter: parent.horizontalCenter
                 }
@@ -168,7 +159,7 @@ FocusScope {
                         const pinned = ShellCorona.isAppPinned(tile.modelData.appId)
                         context.targetId = tile.modelData.appId
                         context.openAt(pt.x,pt.y,[
-                            {id:"open",label:qsTranslate("FinnOS","Open"),icon:"folder"},
+                            {id:"open",label:qsTranslate("FinnOS","Open"),icon:"play"},
                             {id:"pin",label:pinned ? qsTranslate("FinnOS","Unpin from Dock") : qsTranslate("FinnOS","Pin to Dock")}
                         ])
                     }

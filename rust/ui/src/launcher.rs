@@ -47,6 +47,9 @@ fn tile(app: &App, status: &Label) -> Button {
             }
         }
     };
+    image.set_size_request(64, 64);
+    image.set_halign(gtk::Align::Center);
+    column.set_valign(gtk::Align::Center);
     let title = Label::new(Some(&app.name));
     title.set_max_width_chars(9);
     crate::style(&button, "launch-tile");

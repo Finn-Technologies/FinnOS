@@ -16,3 +16,8 @@ to browse the API. Run `cargo test --locked --workspace` for headless tests.
 The session client needs a running FinnOS session for app launch and power requests.
 This SDK is a development preview. The [OS](https://github.com/Finn-Technologies/FinnOS)
 provides the integrated Qt SDK and app packaging tools.
+
+Use `finn_ui::app_icon_at("files.svg", 32)` for a dock icon. Supported sizes
+are 24, 32, 40, 42 and 64 pixels. The helper returns `None` if the size or
+registry filename is unknown. To check all registry icons on a graphical
+desktop run `cargo test -p finn-ui --example hello -- --ignored`.

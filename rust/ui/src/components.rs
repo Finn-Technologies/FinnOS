@@ -89,6 +89,7 @@ pub fn card() -> Box {
 pub fn row(title: &str, description: Option<&str>, control: &impl IsA<Widget>) -> Box {
     let line = Box::new(Horizontal, gap("sp_3"));
     let text = Box::new(Vertical, gap("sp_half"));
+    text.set_valign(gtk::Align::Center);
     let caption = label(title);
     caption.set_mnemonic_widget(Some(control));
     caption.set_line_wrap(true);

@@ -144,3 +144,11 @@ the [sample application](../rust/ui/examples/hello.rs). The
 navigation, sidebar, search, cards, rows, buttons, fields, switches, empty states
 and errors. Use the GTK re-export through `finn_ui::gtk` to extend these controls.
 The existing Qt SDK and manifest tooling remain available.
+
+Use the SVG filename from `assets/apps.registry` with `finn_ui::app_icon_at`.
+The SDK renders the shared `assets/icons/apps` artwork directly at 24 pixels
+for headers, 32 for the dock, 40 for Store rows and 64 for the launcher.
+The existing 42-pixel helper remains available. Missing names and unsupported
+sizes return `None`. Reserve the icon slot while displaying a missing asset
+diagnostic so neighboring labels stay aligned. Run the graphical icon and
+window checks using `cargo test --manifest-path rust/Cargo.toml -p finn-ui --example hello -- --ignored`.

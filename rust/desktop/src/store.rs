@@ -151,11 +151,14 @@ fn row(item: Item) -> Box {
     if let Some(image) = item
         .icon
         .as_deref()
-        .and_then(finn_ui::app_icon)
-        .and_then(|i| i.pixbuf())
-        .and_then(|p| p.scale_simple(40, 40, gtk::gdk_pixbuf::InterpType::Bilinear))
+        .and_then(|name| finn_ui::app_icon_at(name, 40))
     {
-        row.add(&gtk::Image::from_pixbuf(Some(&image)));
+        row.add(&image);
+    } else {
+        // Keep catalogue text aligned even when a package has no artwork.
+        let space = gtk::Image::new();
+        space.set_size_request(40, 40);
+        row.add(&space);
     }
     let info = Box::new(Vertical, 2);
     let name = finn_ui::label(&item.name);

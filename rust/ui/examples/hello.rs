@@ -63,6 +63,25 @@ fn main() {
 fn builds_native_window() {
     gtk::init().unwrap();
     finn_ui::theme();
+    for entry in include_str!("../../../assets/apps.registry")
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+    {
+        let icon = entry.split('|').nth(2).unwrap().trim();
+        for size in [24, 32, 40, 42, 64] {
+            let image = finn_ui::app_icon_at(icon, size)
+                .expect(icon)
+                .pixbuf()
+                .unwrap();
+            assert_eq!((image.width(), image.height()), (size, size), "{icon}");
+            assert!(
+                image.read_pixel_bytes().chunks_exact(4).any(|p| p[3] != 0),
+                "{icon}"
+            );
+        }
+    }
+    assert!(finn_ui::app_icon_at("missing.svg", 32).is_none());
     let win = demo();
     assert!(win.titlebar().is_some());
     win.set_title("Changed");

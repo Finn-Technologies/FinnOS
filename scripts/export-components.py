@@ -8,7 +8,7 @@ import subprocess
 
 os.chdir(Path(__file__).resolve().parents[1])
 sources = {
-    "FinnUI": "rust/ui rust/session ui/_tokens.fui src/common/paths.hpp assets/apps.registry assets/icons/apps assets/icons/LICENSE-hugeicons.md",
+    "FinnUI": "rust/ui rust/session ui/_tokens.fui src/common/paths.hpp assets/apps.registry assets/icons/apps assets/icons/shell/info.svg assets/icons/LICENSE-hugeicons.md",
     "Finn-System-UI": "rust/desktop rust/settings rust/preview-registry.py VERSION assets/apps.registry src/shell rust/ui/icons",
     "Finn-Hardware": """base/apple-silicon base/finn-apple* base/finn-macbook* base/packages.apple-silicon
         base/pkgbuilds/apple-t2-audio-config tools/finn-apple* tools/finn-macbook* tools/finn-t2*

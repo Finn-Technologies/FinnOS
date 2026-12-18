@@ -157,7 +157,7 @@ fn main() {
     item!("Appearance", "SwatchBook", "black", 5);
     item!("Display", "SunDim", "blue", 5);
     item!("Sound", "Volume3", "red", 5);
-    item!("About", "Wifi1", "blue", 20);
+    item!("About", "Info", "blue", 20);
     for (name, button) in &buttons {
         let pages = stack.clone();
         let heading = title.clone();

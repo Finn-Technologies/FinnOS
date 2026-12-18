@@ -109,19 +109,34 @@ fn tokens() {
 }
 
 pub fn symbol(name: &str) -> Image {
+    // Preserve the original SDK symbol names after moving app artwork into the registry.
+    let app = match name {
+        "console" => Some("terminal.svg"),
+        "photos" => Some("viewer.svg"),
+        "settings" => Some("settings-app.svg"),
+        "finn-store" => Some("store.svg"),
+        "files" => Some("files.svg"),
+        "notes" => Some("notes.svg"),
+        "calculator" => Some("calculator.svg"),
+        _ => None,
+    };
+    if let Some(image) = app.and_then(large_app_icon) {
+        return image;
+    }
     include!(concat!(env!("OUT_DIR"), "/symbols.rs"))
 }
 pub const SYSTEM_SETTINGS: &str = env!("kSettingsPath");
 pub const STATE_DIR: &str = env!("kCompositorStateDir");
 pub fn app_icon(name: &str) -> Option<Image> {
-    let pix = large_app_icon(name)?.pixbuf()?.scale_simple(
-        42,
-        42,
-        gtk::gdk_pixbuf::InterpType::Bilinear,
-    )?;
-    Some(Image::from_pixbuf(Some(&pix)))
+    app_icon_at(name, 42)
 }
 pub fn large_app_icon(name: &str) -> Option<Image> {
+    app_icon_at(name, 64)
+}
+/// Render a registry SVG at its native UI size. Supported pixel sizes are
+/// 24 (header), 32 (dock), 40 (catalogue), 42 (legacy) and 64 (launcher).
+/// Unknown names and unsupported sizes return None.
+pub fn app_icon_at(name: &str, size: i32) -> Option<Image> {
     include!(concat!(env!("OUT_DIR"), "/icons.rs"))
 }
 pub fn window_bar(win: &gtk::Window) -> gtk::EventBox {
@@ -131,6 +146,9 @@ pub fn window_bar(win: &gtk::Window) -> gtk::EventBox {
     header.add(&bar);
     let window = win.downgrade();
     header.connect_button_press_event(move |_, e| {
+        if e.button() != 1 {
+            return gtk::glib::Propagation::Proceed;
+        }
         if let Some(w) = window.upgrade() {
             let (x, y) = e.root();
             w.begin_move_drag(1, x as i32, y as i32, e.time());
@@ -151,6 +169,8 @@ pub fn window_bar(win: &gtk::Window) -> gtk::EventBox {
         ("Close", include_bytes!(concat!(env!("OUT_DIR"), "/X"))),
     ] {
         let button = Button::new();
+        button.set_size_request(28, 28);
+        button.set_valign(gtk::Align::Center);
         button.add(&icon(svg));
         button.set_tooltip_text(Some(name));
         let window = win.downgrade();

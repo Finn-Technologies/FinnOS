@@ -1,7 +1,4 @@
-use std::{
-    env, fs,
-    path::{Path, PathBuf},
-};
+use std::{env, fs, path::PathBuf};
 fn pack(image: gdk_pixbuf::Pixbuf, path: PathBuf) {
     assert!(image.has_alpha());
     let mut bytes = Vec::new();
@@ -26,10 +23,17 @@ fn main() {
     }
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let mut lookup = String::from("match name {");
+    let info = "../../assets/icons/shell/info.svg";
+    println!("cargo:rerun-if-changed={info}");
+    pack(
+        gdk_pixbuf::Pixbuf::from_file_at_scale(info, 18, 18, true).unwrap(),
+        out.join("Info"),
+    );
+    lookup.push_str(r#""Info"=>icon(include_bytes!(concat!(env!("OUT_DIR"),"/Info"))),"#);
     // Minimal guests may have no runtime SVG decoder.
     for dir in ["assets", "icons", "../../assets/icons/apps"] {
         println!("cargo:rerun-if-changed={dir}");
-        let mut icons = String::from("match name {");
+        let mut icons = String::from("match (name, size) {");
         for entry in fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
             if path.extension().is_none_or(|s| s != "svg") {
@@ -45,23 +49,26 @@ fn main() {
                 pack(image, out.join(key));
             } else {
                 let name = path.file_name().unwrap().to_str().unwrap();
-                let replacement = match name {
-                    "settings-app.svg" => "settings.svg",
-                    "store.svg" => "finn-store.svg",
-                    "terminal.svg" => "console.svg",
-                    "viewer.svg" => "photos.svg",
-                    _ => name,
-                };
-                let figma = Path::new("icons").join(replacement);
-                let image = gdk_pixbuf::Pixbuf::from_file_at_scale(
-                    if figma.exists() { figma } else { path.clone() },
-                    64,
-                    64,
-                    true,
-                )
-                .unwrap();
-                pack(image, out.join(Path::new(name)));
-                icons.push_str(&format!(r#"{name:?}=>Some(crate::icon(include_bytes!(concat!(env!("OUT_DIR"),"/",{name:?})))), "#));
+                for size in [24, 32, 40, 42, 64] {
+                    let source = gdk_pixbuf::Pixbuf::from_file_at_scale(&path, size, size, true)
+                        .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                    let square =
+                        gdk_pixbuf::Pixbuf::new(gdk_pixbuf::Colorspace::Rgb, true, 8, size, size)
+                            .unwrap();
+                    square.fill(0);
+                    source.copy_area(
+                        0,
+                        0,
+                        source.width(),
+                        source.height(),
+                        &square,
+                        (size - source.width()) / 2,
+                        (size - source.height()) / 2,
+                    );
+                    let key = format!("{size}-{name}");
+                    pack(square, out.join(&key));
+                    icons.push_str(&format!(r#"({name:?},{size})=>Some(crate::icon(include_bytes!(concat!(env!("OUT_DIR"),"/",{key:?})))), "#));
+                }
             }
         }
         icons.push_str("_=>None}");

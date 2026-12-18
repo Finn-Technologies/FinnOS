@@ -48,11 +48,7 @@ fn main() {
         let row = bar.child().unwrap().downcast::<Box>().unwrap();
         style(&row, "app-header");
         let icon = if id == "recovery" { "installer" } else { &id };
-        if let Some(pix) = finn_ui::app_icon(&format!("{icon}.svg"))
-            .and_then(|i| i.pixbuf())
-            .and_then(|p| p.scale_simple(24, 24, gtk::gdk_pixbuf::InterpType::Bilinear))
-        {
-            let image = gtk::Image::from_pixbuf(Some(&pix));
+        if let Some(image) = finn_ui::app_icon_at(&format!("{icon}.svg"), 24) {
             image.set_margin_end(9);
             row.pack_start(&image, false, false, 0);
         }

@@ -475,6 +475,7 @@ fn desktop(stage: &Overlay) {
     status.set_valign(Align::End);
     status.set_margin_bottom(77);
     stage.add_overlay(&status);
+    let flyout = gtk::Revealer::new();
     for (id, file) in [
         ("files", "files.svg"),
         ("notes", "notes.svg"),
@@ -483,13 +484,14 @@ fn desktop(stage: &Overlay) {
         ("archive", "archive.svg"),
         ("terminal", "terminal.svg"),
     ] {
-        let image = finn_ui::app_icon(file).unwrap().pixbuf().unwrap();
-        let small = image
-            .scale_simple(32, 32, gtk::gdk_pixbuf::InterpType::Bilinear)
-            .unwrap();
-        let b = dock_button(Image::from_pixbuf(Some(&small)), id);
+        let image = finn_ui::app_icon_at(file, 32).expect("missing dock icon");
+        let b = dock_button(image, id);
         let message = status.clone();
+        let panel = flyout.downgrade();
         b.connect_clicked(move |b| {
+            if let Some(panel) = panel.upgrade() {
+                panel.set_reveal_child(false);
+            }
             let b = b.clone();
             b.set_sensitive(false);
             let message = message.clone();
@@ -506,7 +508,6 @@ fn desktop(stage: &Overlay) {
         });
         apps.pack_start(&b, true, true, 0);
     }
-    let flyout = gtk::Revealer::new();
     flyout.set_halign(Align::Fill);
     flyout.set_valign(Align::Fill);
     flyout.set_transition_type(gtk::RevealerTransitionType::Crossfade);

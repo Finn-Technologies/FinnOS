@@ -23,7 +23,7 @@ The optional browser feature requires WebKitGTK 4.1. The default release build e
 
 ## Desktop and system screens
 
-The [design file](https://www.figma.com/design/mcYHWcWRQEKwbXC7H6wFhb/FinnOS---Abhi?node-id=20-63) includes Settings, desktop, lock, boot, setup and icon references. The implementation uses the original image with the rotation and crop from desktop frame 2:285. The icon exports are in ui/icons and ui/assets. The SDK reads the shared palette and motion tokens at build time. Running clients reload dark appearance, accent and reduced motion preferences. The full-screen launcher follows Apps - New (144:169). Other New frames remain excluded. The wallpaper source is desktop/wallpaper.jpg.
+The [design file](https://www.figma.com/design/mcYHWcWRQEKwbXC7H6wFhb/FinnOS---Abhi?node-id=20-63) includes Settings, desktop, lock, boot, setup and icon references. The implementation uses the original image with the rotation and crop from desktop frame 2:285. Registry app artwork lives in assets/icons/apps at the repository root. Qt and Rust use the same SVG files. The Rust SDK also bundles interface symbols from ui/icons and ui/assets. The SDK reads the shared palette and motion tokens at build time. Running clients reload dark appearance, accent and reduced motion preferences. The full-screen launcher follows Apps - New (144:169). Other New frames remain excluded. The wallpaper source is desktop/wallpaper.jpg.
 
 Use the following IDs with the rust-preview target. Escape closes a system screen.
 

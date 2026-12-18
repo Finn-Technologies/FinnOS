@@ -58,3 +58,9 @@ button.suggested-action {color:white;}
 .sidebar entry image {margin-right:6px;}
 .sidebar button.nav label {font-size:14px;}
 .sidebar .nav image {min-width:21px;min-height:21px;}
+stacksidebar.sidebar list {background:transparent;}
+stacksidebar.sidebar row {padding:6px 10px;border-radius:@r_navpx;}
+stacksidebar.sidebar row:hover {background:alpha(@ink_light,.06);}
+stacksidebar.sidebar row:selected {background:alpha(@accent_light,.16);}
+.app-body entry image.left {margin-right:6px;}
+.app-body entry image.right {margin-left:6px;}
