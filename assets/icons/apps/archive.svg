@@ -1,48 +1,25 @@
-<svg width="256" height="256" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <g clip-path="url(#clip_archive)">
-    <path d="M0 25.6C0 16.64 0 12.16 1.744 8.736C3.278 5.725 5.725 3.278 8.736 1.744C12.16 0 16.64 0 25.6 0H38.4C47.36 0 51.84 0 55.264 1.744C58.275 3.278 60.722 5.725 62.256 8.736C64 12.16 64 16.64 64 25.6V38.4C64 47.36 64 51.84 62.256 55.264C60.722 58.275 58.275 60.722 55.264 62.256C51.84 64 47.36 64 38.4 64H25.6C16.64 64 12.16 64 8.736 62.256C5.725 60.722 3.278 58.275 1.744 55.264C0 51.84 0 47.36 0 38.4V25.6Z" fill="url(#bg_archive)"/>
-    <path d="M0 25.6C0 16.64 0 12.16 1.744 8.736C3.278 5.725 5.725 3.278 8.736 1.744C12.16 0 16.64 0 25.6 0H38.4C47.36 0 51.84 0 55.264 1.744C58.275 3.278 60.722 5.725 62.256 8.736C64 12.16 64 16.64 64 25.6V38.4C64 47.36 64 51.84 62.256 55.264C60.722 58.275 58.275 60.722 55.264 62.256C51.84 64 47.36 64 38.4 64H25.6C16.64 64 12.16 64 8.736 62.256C5.725 60.722 3.278 58.275 1.744 55.264C0 51.84 0 47.36 0 38.4V25.6Z" fill="url(#sheen_archive)" fill-opacity="0.14"/>
-    <rect x="26.5" y="0" width="11" height="64" fill="#6E4E2E" fill-opacity="0.22"/>
-    <rect x="29.5" y="0" width="5" height="64" fill="#4A321C" fill-opacity="0.32"/>
-    <rect x="27" y="4" width="4.5" height="3" rx="1" fill="#F8FAFC" fill-opacity="0.82"/>
-    <rect x="32.5" y="8" width="4.5" height="3" rx="1" fill="#F8FAFC" fill-opacity="0.82"/>
-    <rect x="27" y="12" width="4.5" height="3" rx="1" fill="#F8FAFC" fill-opacity="0.82"/>
-    <rect x="32.5" y="16" width="4.5" height="3" rx="1" fill="#F8FAFC" fill-opacity="0.82"/>
-    <rect x="27" y="20" width="4.5" height="3" rx="1" fill="#F8FAFC" fill-opacity="0.82"/>
-    <rect x="32.5" y="46" width="4.5" height="3" rx="1" fill="#F8FAFC" fill-opacity="0.82"/>
-    <rect x="27" y="50" width="4.5" height="3" rx="1" fill="#F8FAFC" fill-opacity="0.82"/>
-    <rect x="32.5" y="54" width="4.5" height="3" rx="1" fill="#F8FAFC" fill-opacity="0.82"/>
-    <rect x="27" y="58" width="4.5" height="3" rx="1" fill="#F8FAFC" fill-opacity="0.82"/>
-    <g filter="url(#sh_archive)" opacity="0.34">
-      <rect x="23" y="24" width="18" height="22" rx="6" fill="#3B230E"/>
-    </g>
-    <rect x="24" y="22" width="16" height="21" rx="5.5" fill="url(#zip_pull)"/>
-    <rect x="28.5" y="31.5" width="7" height="7" rx="3.5" fill="#7D5C3B" fill-opacity="0.72"/>
-    <rect x="28" y="25" width="8" height="3.2" rx="1.6" fill="#94A3B8"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72" viewBox="0 0 72 72" fill="none">
   <defs>
-    <clipPath id="clip_archive">
-      <path d="M0 25.6C0 16.64 0 12.16 1.744 8.736C3.278 5.725 5.725 3.278 8.736 1.744C12.16 0 16.64 0 25.6 0H38.4C47.36 0 51.84 0 55.264 1.744C58.275 3.278 60.722 5.725 62.256 8.736C64 12.16 64 16.64 64 25.6V38.4C64 47.36 64 51.84 62.256 55.264C60.722 58.275 58.275 60.722 55.264 62.256C51.84 64 47.36 64 38.4 64H25.6C16.64 64 12.16 64 8.736 62.256C5.725 60.722 3.278 58.275 1.744 55.264C0 51.84 0 47.36 0 38.4V25.6Z"/>
-    </clipPath>
-    <linearGradient id="sheen_archive" x1="32" y1="0" x2="32" y2="26" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.9"/>
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    <linearGradient id="tile" x2="0" y2="1">
+      <stop stop-color="#ffda8b"/>
+      <stop offset=".48" stop-color="#ff992b"/>
+      <stop offset="1" stop-color="#ee6217"/>
     </linearGradient>
-    <filter id="sh_archive" x="-10" y="-6" width="84" height="84" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
-      <feGaussianBlur stdDeviation="3.2"/>
-    </filter>
-    <filter id="shs_archive" x="-8" y="-4" width="80" height="80" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
-      <feGaussianBlur stdDeviation="1.8"/>
-    </filter>
-    <linearGradient id="bg_archive" x1="32" y1="0" x2="32" y2="64" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#F6E5CC"/>
-      <stop offset="55%" stop-color="#E3C69E"/>
-      <stop offset="100%" stop-color="#C79E6B"/>
+    <linearGradient id="porcelain" x2="0" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#e4edfa"/>
     </linearGradient>
-    <linearGradient id="zip_pull" x1="32" y1="22" x2="32" y2="44" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="60%" stop-color="#DCE2EC"/>
-      <stop offset="100%" stop-color="#9CA6B8"/>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="white" stop-opacity=".7"/>
+      <stop offset=".5" stop-color="white" stop-opacity=".18"/>
+      <stop offset="1" stop-color="#000" stop-opacity=".14"/>
     </linearGradient>
   </defs>
+  <path d="M3.99976 29.5982C3.99976 20.6379 3.99976 16.1577 5.74354 12.7354C7.27742 9.72495 9.72496 7.27741 12.7354 5.74354C16.1577 3.99975 20.6379 3.99975 29.5982 3.99975H42.3974C51.3576 3.99975 55.8378 3.99975 59.2602 5.74354C62.2706 7.27741 64.7181 9.72495 66.252 12.7354C67.9958 16.1577 67.9958 20.6379 67.9958 29.5982V42.3973C67.9958 51.3576 67.9958 55.8378 66.252 59.2602C64.7181 62.2706 62.2706 64.7181 59.2602 66.252C55.8378 67.9958 51.3577 67.9958 42.3974 67.9958H29.5982C20.6379 67.9958 16.1577 67.9958 12.7354 66.252C9.72496 64.7181 7.27742 62.2706 5.74354 59.2602C3.99976 55.8378 3.99976 51.3576 3.99976 42.3974V29.5982Z" fill="url(#tile)"/>
+  <path d="M3.99976 29.5982C3.99976 20.6379 3.99976 16.1577 5.74354 12.7354C7.27742 9.72495 9.72496 7.27741 12.7354 5.74354C16.1577 3.99975 20.6379 3.99975 29.5982 3.99975H42.3974C51.3576 3.99975 55.8378 3.99975 59.2602 5.74354C62.2706 7.27741 64.7181 9.72495 66.252 12.7354C67.9958 16.1577 67.9958 20.6379 67.9958 29.5982V42.3973C67.9958 51.3576 67.9958 55.8378 66.252 59.2602C64.7181 62.2706 62.2706 64.7181 59.2602 66.252C55.8378 67.9958 51.3577 67.9958 42.3974 67.9958H29.5982C20.6379 67.9958 16.1577 67.9958 12.7354 66.252C9.72496 64.7181 7.27742 62.2706 5.74354 59.2602C3.99976 55.8378 3.99976 51.3576 3.99976 42.3974V29.5982Z" transform="translate(.56 .56) scale(.984375)" stroke="url(#rim)"/>
+  <rect x="17" y="29" width="38" height="26" rx="6" fill="#9e3900" opacity=".23"/>
+  <rect x="17" y="27" width="38" height="26" rx="6" fill="url(#porcelain)"/>
+  <path d="M17 29H55V33H17Z" fill="#c76918" opacity=".24"/>
+  <rect x="14" y="19" width="44" height="11" rx="4" fill="url(#porcelain)"/>
+  <rect x="27" y="36" width="18" height="5" rx="2.5" fill="#ed7919"/>
 </svg>

@@ -1,46 +1,29 @@
-<svg width="256" height="256" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <g clip-path="url(#clip_capture)">
-    <path d="M0 25.6C0 16.64 0 12.16 1.744 8.736C3.278 5.725 5.725 3.278 8.736 1.744C12.16 0 16.64 0 25.6 0H38.4C47.36 0 51.84 0 55.264 1.744C58.275 3.278 60.722 5.725 62.256 8.736C64 12.16 64 16.64 64 25.6V38.4C64 47.36 64 51.84 62.256 55.264C60.722 58.275 58.275 60.722 55.264 62.256C51.84 64 47.36 64 38.4 64H25.6C16.64 64 12.16 64 8.736 62.256C5.725 60.722 3.278 58.275 1.744 55.264C0 51.84 0 47.36 0 38.4V25.6Z" fill="url(#bg_capture)"/>
-    <path d="M0 25.6C0 16.64 0 12.16 1.744 8.736C3.278 5.725 5.725 3.278 8.736 1.744C12.16 0 16.64 0 25.6 0H38.4C47.36 0 51.84 0 55.264 1.744C58.275 3.278 60.722 5.725 62.256 8.736C64 12.16 64 16.64 64 25.6V38.4C64 47.36 64 51.84 62.256 55.264C60.722 58.275 58.275 60.722 55.264 62.256C51.84 64 47.36 64 38.4 64H25.6C16.64 64 12.16 64 8.736 62.256C5.725 60.722 3.278 58.275 1.744 55.264C0 51.84 0 47.36 0 38.4V25.6Z" fill="url(#sheen_capture)" fill-opacity="0.18"/>
-    <circle cx="51" cy="13" r="3" fill="#FF453A"/>
-    <g filter="url(#sh_capture)" opacity="0.45">
-      <circle cx="32" cy="35" r="19.5" fill="#000000"/>
-    </g>
-    <circle cx="32" cy="33.5" r="19.5" fill="url(#lens_ring)"/>
-    <circle cx="32" cy="33.5" r="16.2" fill="#181C24"/>
-    <circle cx="32" cy="33.5" r="13" fill="url(#lens_glass)"/>
-    <circle cx="32" cy="33.5" r="6.8" fill="#090D18"/>
-    <ellipse cx="27.2" cy="28.2" rx="4.2" ry="2.6" transform="rotate(-35 27.2 28.2)" fill="#FFFFFF" fill-opacity="0.72"/>
-    <circle cx="36.2" cy="37.8" r="1.8" fill="#38BDF8" fill-opacity="0.65"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72" viewBox="0 0 72 72" fill="none">
   <defs>
-    <clipPath id="clip_capture">
-      <path d="M0 25.6C0 16.64 0 12.16 1.744 8.736C3.278 5.725 5.725 3.278 8.736 1.744C12.16 0 16.64 0 25.6 0H38.4C47.36 0 51.84 0 55.264 1.744C58.275 3.278 60.722 5.725 62.256 8.736C64 12.16 64 16.64 64 25.6V38.4C64 47.36 64 51.84 62.256 55.264C60.722 58.275 58.275 60.722 55.264 62.256C51.84 64 47.36 64 38.4 64H25.6C16.64 64 12.16 64 8.736 62.256C5.725 60.722 3.278 58.275 1.744 55.264C0 51.84 0 47.36 0 38.4V25.6Z"/>
-    </clipPath>
-    <linearGradient id="sheen_capture" x1="32" y1="0" x2="32" y2="26" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.9"/>
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    <linearGradient id="tile" x2="0" y2="1">
+      <stop stop-color="#a09bff"/>
+      <stop offset=".48" stop-color="#6354ea"/>
+      <stop offset="1" stop-color="#3433b9"/>
     </linearGradient>
-    <filter id="sh_capture" x="-10" y="-6" width="84" height="84" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
-      <feGaussianBlur stdDeviation="3.2"/>
-    </filter>
-    <filter id="shs_capture" x="-8" y="-4" width="80" height="80" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
-      <feGaussianBlur stdDeviation="1.8"/>
-    </filter>
-    <linearGradient id="bg_capture" x1="32" y1="0" x2="32" y2="64" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#5B6270"/>
-      <stop offset="50%" stop-color="#383D47"/>
-      <stop offset="100%" stop-color="#1E2129"/>
+    <linearGradient id="porcelain" x2="0" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#e4edfa"/>
     </linearGradient>
-    <linearGradient id="lens_ring" x1="32" y1="12" x2="32" y2="52" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#E2E8F0"/>
-      <stop offset="50%" stop-color="#94A3B8"/>
-      <stop offset="100%" stop-color="#475569"/>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="white" stop-opacity=".7"/>
+      <stop offset=".5" stop-color="white" stop-opacity=".18"/>
+      <stop offset="1" stop-color="#000" stop-opacity=".14"/>
     </linearGradient>
-    <linearGradient id="lens_glass" x1="20" y1="20" x2="44" y2="46" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#38BDF8"/>
-      <stop offset="45%" stop-color="#3B389B"/>
-      <stop offset="100%" stop-color="#0B0E1A"/>
+    <linearGradient id="lens" x2=".8" y2="1">
+      <stop stop-color="#9f88ff"/><stop offset=".52" stop-color="#4234cb"/><stop offset="1" stop-color="#61d6ff"/>
     </linearGradient>
   </defs>
+  <path d="M3.99976 29.5982C3.99976 20.6379 3.99976 16.1577 5.74354 12.7354C7.27742 9.72495 9.72496 7.27741 12.7354 5.74354C16.1577 3.99975 20.6379 3.99975 29.5982 3.99975H42.3974C51.3576 3.99975 55.8378 3.99975 59.2602 5.74354C62.2706 7.27741 64.7181 9.72495 66.252 12.7354C67.9958 16.1577 67.9958 20.6379 67.9958 29.5982V42.3973C67.9958 51.3576 67.9958 55.8378 66.252 59.2602C64.7181 62.2706 62.2706 64.7181 59.2602 66.252C55.8378 67.9958 51.3577 67.9958 42.3974 67.9958H29.5982C20.6379 67.9958 16.1577 67.9958 12.7354 66.252C9.72496 64.7181 7.27742 62.2706 5.74354 59.2602C3.99976 55.8378 3.99976 51.3576 3.99976 42.3974V29.5982Z" fill="url(#tile)"/>
+  <path d="M3.99976 29.5982C3.99976 20.6379 3.99976 16.1577 5.74354 12.7354C7.27742 9.72495 9.72496 7.27741 12.7354 5.74354C16.1577 3.99975 20.6379 3.99975 29.5982 3.99975H42.3974C51.3576 3.99975 55.8378 3.99975 59.2602 5.74354C62.2706 7.27741 64.7181 9.72495 66.252 12.7354C67.9958 16.1577 67.9958 20.6379 67.9958 29.5982V42.3973C67.9958 51.3576 67.9958 55.8378 66.252 59.2602C64.7181 62.2706 62.2706 64.7181 59.2602 66.252C55.8378 67.9958 51.3577 67.9958 42.3974 67.9958H29.5982C20.6379 67.9958 16.1577 67.9958 12.7354 66.252C9.72496 64.7181 7.27742 62.2706 5.74354 59.2602C3.99976 55.8378 3.99976 51.3576 3.99976 42.3974V29.5982Z" transform="translate(.56 .56) scale(.984375)" stroke="url(#rim)"/>
+  <path d="M27 21Q28 18 32 18H40Q44 18 45 21L47 24H52Q58 24 58 30V47Q58 53 52 53H20Q14 53 14 47V30Q14 24 20 24H25Z" fill="url(#porcelain)"/>
+  <circle cx="36" cy="37" r="13" fill="#c6cef2"/>
+  <circle cx="36" cy="37" r="11" fill="url(#lens)"/>
+  <circle cx="36" cy="37" r="6.5" fill="#201e62"/>
+  <circle cx="32.5" cy="33" r="2.7" fill="#fff" opacity=".88"/>
+  <circle cx="51" cy="30" r="2" fill="#796cf3"/>
 </svg>

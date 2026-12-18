@@ -109,5 +109,4 @@ qt_add_resources(finn-shell launcher_icons
         "${start_icons}/start-restart.svg"
         "${start_icons}/start-power.svg"
         "${start_icons}/start-search-01.svg"
-        "${start_icons}/start-pfp.svg"
 )

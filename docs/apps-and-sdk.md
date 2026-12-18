@@ -157,3 +157,9 @@ The existing 42-pixel helper remains available. Missing names and unsupported
 sizes return `None`. Reserve the icon slot while displaying a missing asset
 diagnostic so neighboring labels stay aligned. Run the graphical icon and
 window checks using `cargo test --manifest-path rust/Cargo.toml -p finn-ui --example hello -- --ignored`.
+
+Use the Files tile as the outline reference for registry icons. Keep the
+64-unit rounded body centered on a 72-unit square canvas, including its
+four-unit transparent margin. The graphical SDK test compares the rendered
+silhouettes at every supported size. Use `FinnAvatar` in Qt to keep profile
+artwork inside its circular mask even on SVG backends without clip paths.

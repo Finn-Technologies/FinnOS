@@ -74,11 +74,44 @@ fn builds_native_window() {
                 .expect(icon)
                 .pixbuf()
                 .unwrap();
+            // Compare visible artwork, since the canvas alone cannot detect padding changes.
+            let reference = finn_ui::app_icon_at("files.svg", size)
+                .unwrap()
+                .pixbuf()
+                .unwrap();
+            let different = image
+                .read_pixel_bytes()
+                .chunks_exact(4)
+                .zip(reference.read_pixel_bytes().chunks_exact(4))
+                .filter(|(a, b)| (a[3] >= 128) != (b[3] >= 128))
+                .count();
+            // Antialiasing and edge highlights can shift the contour by a fraction of a pixel.
+            assert!(
+                different * 100 <= (size * size * 3) as usize,
+                "{icon} at {size}px differs at {different} pixels"
+            );
             assert_eq!((image.width(), image.height()), (size, size), "{icon}");
             assert!(
                 image.read_pixel_bytes().chunks_exact(4).any(|p| p[3] != 0),
                 "{icon}"
             );
+        }
+    }
+    for name in ["start-pfp", "pfp"] {
+        let photo = finn_ui::symbol(name).pixbuf().unwrap();
+        let radius = f64::from(photo.width()) / 2.0;
+        let pixels = photo.read_pixel_bytes();
+        for y in 0..photo.height() {
+            for x in 0..photo.width() {
+                let d = (f64::from(x) + 0.5 - radius).hypot(f64::from(y) + 0.5 - radius);
+                if d > radius + 1.0 {
+                    assert_eq!(
+                        pixels[(y * photo.rowstride() + x * 4 + 3) as usize],
+                        0,
+                        "{name} at {x},{y}"
+                    );
+                }
+            }
         }
     }
     assert!(finn_ui::app_icon_at("missing.svg", 32).is_none());

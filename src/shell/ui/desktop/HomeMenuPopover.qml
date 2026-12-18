@@ -88,7 +88,7 @@ FocusScope {
             y: field.y; height: 44; radius: 22
             width: Math.min(field.x - 41, Math.max(92, Math.ceil(profileName.implicitWidth) + 59))
             color: field.color
-            Image { x: 7; y: 7; width: 30; height: 30; source: "qrc:/launcher/start-pfp.svg" }
+            FinnAvatar { x: 7; y: 7; width: 30; height: 30 }
             Text {
                 id: profileName
                 x: 47; width: parent.width - 57; height: 44; verticalAlignment: Text.AlignVCenter
