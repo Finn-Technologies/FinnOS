@@ -47,6 +47,8 @@ inline constexpr const char* kWaylandPath = "/run/finn/wayland-0";
 inline constexpr const char* kXwaylandDisplayFile = "/run/finn/xdisplay";
 inline constexpr const char* kCompositorStateDir = "/run/finn/state";
 inline constexpr const char* kDockTargetsFile = "dock-targets.tsv";
+inline constexpr const char* kWindowListFile = "windows.tsv";
+inline constexpr const char* kWindowCommandFile = "window-cmd";
 inline constexpr const char* kBlurRectsFile = "blur-rects.tsv";
 // finn-comp writes this when Super+L or the idle timer asks for a lock;
 // finn-shell watches the state directory, opens the lock overlay and removes

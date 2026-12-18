@@ -47,7 +47,7 @@ pub fn motion() -> u32 {
         .unwrap()
 }
 fn stylesheet(pref: &Preferences) -> String {
-    let mut css = include_str!("style.css").to_owned();
+    let mut css = concat!(include_str!("style.css"), "\n", include_str!("apps.css")).to_owned();
     for key in [
         "tile_light",
         "bone_light",
@@ -71,7 +71,6 @@ fn stylesheet(pref: &Preferences) -> String {
         };
         css = css.replace(&format!("@{key}"), value);
     }
-    css.push_str(include_str!("apps.css"));
     css
 }
 pub fn theme() {
@@ -126,6 +125,9 @@ pub fn symbol(name: &str) -> Image {
     include!(concat!(env!("OUT_DIR"), "/symbols.rs"))
 }
 pub const SYSTEM_SETTINGS: &str = env!("kSettingsPath");
+pub const WINDOWS: &str = env!("kWindowListFile");
+pub const WINDOW_COMMAND: &str = env!("kWindowCommandFile");
+pub const BLUR_RECTS: &str = env!("kBlurRectsFile");
 pub const STATE_DIR: &str = env!("kCompositorStateDir");
 pub fn app_icon(name: &str) -> Option<Image> {
     app_icon_at(name, 42)
@@ -138,6 +140,10 @@ pub fn large_app_icon(name: &str) -> Option<Image> {
 /// Unknown names and unsupported sizes return None.
 pub fn app_icon_at(name: &str, size: i32) -> Option<Image> {
     include!(concat!(env!("OUT_DIR"), "/icons.rs"))
+}
+/// Use the actual tile footprint for dock and launcher slots, excluding export gutters.
+pub fn tile_icon(name: &str, size: i32) -> Option<Image> {
+    include!(concat!(env!("OUT_DIR"), "/tiles.rs"))
 }
 pub fn window_bar(win: &gtk::Window) -> gtk::EventBox {
     use gtk::{Box, Button, Orientation::Horizontal};

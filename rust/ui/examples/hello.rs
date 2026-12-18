@@ -69,6 +69,16 @@ fn builds_native_window() {
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
     {
         let icon = entry.split('|').nth(2).unwrap().trim();
+        for size in [32, 64] {
+            let tile = finn_ui::tile_icon(icon, size)
+                .expect(icon)
+                .pixbuf()
+                .unwrap();
+            assert_eq!((tile.width(), tile.height()), (size, size));
+            let rgba = tile.read_pixel_bytes();
+            assert!(rgba[3] < 32, "corner of {icon}");
+            assert!(rgba[(size * 2 + 3) as usize] > 127, "top edge of {icon}");
+        }
         for size in [24, 32, 40, 42, 64] {
             let image = finn_ui::app_icon_at(icon, size)
                 .expect(icon)

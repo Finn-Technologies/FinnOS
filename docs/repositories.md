@@ -16,8 +16,7 @@ There is no automatic synchronization.
 The [Qt launcher](rust-preview/qt-launcher.jpg) replaces the desktop folder and recent-app
 popover with a full-screen searchable grid. Open Home, type an installed app name and
 press Enter. Empty results appear centered in the grid. Escape dismisses the menu. Right-click a tile for pinning options.
-The [Rust launcher](rust-preview/apps.jpg) shares the icon assets. Its desktop remains
-an opt-in Wayland client. See the [preview guide](../rust/README.md) for limitations.
+The [Rust launcher](rust-preview/apps.jpg) shares the icon assets. In a development guest, the Rust shell runs as a transparent Wayland overlay with a dock, app search and window switcher. See the [preview guide](../rust/README.md) for limitations.
 
 ## Export a snapshot
 

@@ -23,13 +23,32 @@ The optional browser feature requires WebKitGTK 4.1. The default release build e
 
 ## Desktop and system screens
 
-The [design file](https://www.figma.com/design/mcYHWcWRQEKwbXC7H6wFhb/FinnOS---Abhi?node-id=20-63) includes Settings, desktop, lock, boot, setup and icon references. The implementation uses the original image with the rotation and crop from desktop frame 2:285. Registry app artwork lives in assets/icons/apps at the repository root. Qt and Rust use the same SVG files. The Rust SDK also bundles interface symbols from ui/icons and ui/assets. The SDK reads the shared palette and motion tokens at build time. Running clients reload dark appearance, accent and reduced motion preferences. The full-screen launcher follows Apps - New (144:169). Other New frames remain excluded. The wallpaper source is desktop/wallpaper.jpg.
+The [design file](https://www.figma.com/design/mcYHWcWRQEKwbXC7H6wFhb/FinnOS---Abhi?node-id=20-63) includes Settings, desktop, lock, boot, setup and icon references. The implementation uses the original image with the rotation and crop from desktop frame 2:285. Registry app artwork lives in assets/icons/apps at the repository root. Qt and Rust use the same SVG files. The Rust SDK also bundles interface symbols from ui/icons and ui/assets. The SDK reads the shared palette and motion tokens at build time. Running clients reload dark appearance, accent and reduced motion preferences. The full-screen launcher follows Apps - New (144:169). Other New frames remain excluded. The desktop wallpaper source is desktop/wallpaper.jpg. The separate Apps image fill in desktop/apps-background.jpg is cropped, rotated and blurred at build time. The gradient and glyph layers remain separate widgets.
 
-Use the following IDs with the rust-preview target. Escape closes a system screen.
+Use the following IDs with the rust-preview target. In shell mode Escape dismisses the launcher.
+
+### Rust shell in a development VM
+
+In a disposable signed-in guest running finn-comp and finn-session, run
+`make rust-preview APP=shell` as the session user with the normal shell absent.
+Use a writable compositor state directory and a registry pointing to the staged
+apps. Leave the production shell service intact on real systems. The preview
+does not implement session locking, authentication or idle protection.
+
+The compositor supplies the desktop background. For the Figma crop, set the
+guest user's wallpaper to the desktop.png generated in the desktop crate's
+Cargo build output. The shell publishes the four dock blur rectangles and
+limits its pointer region to the dock until Home opens. Click the clock for
+a calendar or the stacked windows glyph to focus a window. The launcher
+keeps cached tiles while refreshing the installed catalogue. Filtering checks
+installed names and IDs. The guest account, local time, app list and device
+availability are live. Notes and Calculator occupy the last two dock slots
+because the reference Calendar and Messages apps are absent from this registry.
 
 | ID | Scope |
 | --- | --- |
-| [desktop](../docs/rust-preview/desktop.jpg) | Maximized Wayland client with [launcher](../docs/rust-preview/apps.jpg), search, clock and [device readings](../docs/rust-preview/devices.jpg). Uses the existing session broker. Window overview is disabled. The compositor reserves the strip at the bottom of the guest display. |
+| [shell](../docs/rust-preview/desktop.jpg) | Transparent full-screen Rust overlay with [launcher](../docs/rust-preview/apps.jpg), task switcher, [calendar](../docs/rust-preview/calendar.jpg) and [device readings](../docs/rust-preview/devices.jpg). |
+| desktop | Standalone maximized wallpaper and dock demo. The compositor reserves a strip at the bottom. |
 | wallpaper | Displays the configured background and follows changes. An unset image uses the Figma wallpaper. Missing configured files report an error. |
 | [boot-preview](../docs/rust-preview/boot-preview.jpg) | Timed animation for visual review. The progress bar is independent of firmware and system startup. |
 | [lock-preview](../docs/rust-preview/lock-preview.jpg) | Clock, user and visual layout only. It cannot secure a session or accept credentials. |
@@ -61,4 +80,4 @@ The linked JPEGs are finn-mcp captures from an ARM64 QEMU/KVM snapshot with virt
 
 The guest needed temporary GTK loaders, MIME data, icons, VTE, WebKit and a Fontconfig directory for the bundled font. The Rust desktop launched Settings and Calculator through the existing broker. Pointer and keyboard input evaluated (42+6)/3 to 16. The appearance switch updated the desktop and Settings, Capture saved a PNG, and setup navigation moved from welcome through language to country. The guest reported missing D-Bus machine ID and IBus warnings. It had no usable audio sink. Browser navigation, live inference, full app workflows, scaling and physical devices were not verified.
 
-The reference frames are 1280 × 832 and the guest display was 1280 × 800. The file has no standalone window designs for the other eleven registry apps. They share GTK controls and the Settings window style. Exact visual parity, Rust backdrop blur, full accessibility, localization, complete app parity and production integration remain outstanding. The Rust boot inspector and scene policy have host tests only. The existing firmware loader, compositor, greeter, security boundary and installer remain authoritative.
+The shell was checked at the reference size of 1280 × 832. Earlier preview captures used 1280 × 800. The file has no standalone window designs for the other eleven registry apps. They share GTK controls and the Settings window style. Exact visual parity, full session management, full accessibility, localization, complete app parity and production integration remain outstanding. The Rust boot inspector and scene policy have host tests only. The existing firmware loader, compositor, greeter, security boundary and installer remain authoritative.

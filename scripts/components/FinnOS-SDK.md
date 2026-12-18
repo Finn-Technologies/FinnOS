@@ -21,3 +21,7 @@ Use `finn_ui::app_icon_at("files.svg", 32)` for a dock icon. Supported sizes
 are 24, 32, 40, 42 and 64 pixels. The helper returns `None` if the size or
 registry filename is unknown. To check all registry icons on a graphical
 desktop run `cargo test -p finn-ui --example hello -- --ignored`.
+
+For launcher and dock layouts that specify the visible tile size, use
+`finn_ui::tile_icon("files.svg", 64)` or the 32-pixel variant. These omit
+the export gutter around registry artwork. Use `app_icon_at` for padded icons.

@@ -1,33 +1,28 @@
 use finn_session_client::{launch, list, App, ICON_DIR};
 use gtk::{glib, prelude::*, Box, Button, Entry, Grid, Image, Label, Orientation, ScrolledWindow};
-use std::{io, path::Path, sync::mpsc, time::Duration};
+use std::{io, path::Path};
 
 fn background<T: Send + 'static>(
     task: impl FnOnce() -> io::Result<T> + Send + 'static,
     done: impl FnOnce(io::Result<T>) + 'static,
 ) {
-    let (sender, receiver) = mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = sender.send(task());
-    });
-    let mut done = Some(done);
-    glib::timeout_add_local(Duration::from_millis(32), move || {
-        let result = match receiver.try_recv() {
-            Ok(result) => result,
-            Err(mpsc::TryRecvError::Empty) => return glib::ControlFlow::Continue,
-            Err(_) => Err(io::Error::other("Session request interrupted")),
-        };
-        if let Some(callback) = done.take() {
-            callback(result);
-        }
-        glib::ControlFlow::Break
+    glib::MainContext::default().spawn_local(async move {
+        done(
+            gtk::gio::spawn_blocking(task)
+                .await
+                .unwrap_or_else(|_| Err(io::Error::other("Session request interrupted"))),
+        );
     });
 }
-
 fn bundled(name: &str) -> Option<Image> {
-    crate::large_app_icon(name)
+    crate::tile_icon(name, 64)
 }
-fn tile(app: &App, status: &Label) -> Button {
+#[derive(Default)]
+struct LaunchState {
+    generation: std::cell::Cell<u64>,
+    pending: std::cell::Cell<bool>,
+}
+fn tile(app: &App, status: &Label, state: std::rc::Rc<LaunchState>) -> Button {
     let button = Button::new();
     button.set_relief(gtk::ReliefStyle::None);
     let column = Box::new(Orientation::Vertical, 5);
@@ -60,6 +55,11 @@ fn tile(app: &App, status: &Label) -> Button {
     let id = app.id.clone();
     let status = status.clone();
     button.connect_clicked(move |button| {
+        if state.pending.replace(true) {
+            return;
+        }
+        let state = state.clone();
+        let ticket = state.generation.get();
         button.set_sensitive(false);
         status.set_text("Opening…");
         let (button, status, id) = (button.clone(), status.clone(), id.clone());
@@ -67,15 +67,19 @@ fn tile(app: &App, status: &Label) -> Button {
             move || launch(&id, None),
             move |result| {
                 button.set_sensitive(true);
+                if state.generation.get() != ticket {
+                    return;
+                }
+                state.pending.set(false);
                 match result {
                     Ok(()) => {
                         status.set_text("");
-                        if let Some(reveal) = button
+                        if let Some(reveal) = status
                             .ancestor(gtk::Revealer::static_type())
                             .and_downcast::<gtk::Revealer>()
                         {
                             reveal.set_reveal_child(false);
-                        } else if let Some(window) = button.toplevel().and_downcast::<gtk::Window>()
+                        } else if let Some(window) = status.toplevel().and_downcast::<gtk::Window>()
                         {
                             window.close();
                         }
@@ -92,17 +96,17 @@ fn columns(width: i32) -> i32 {
     (width / 99).clamp(1, 9)
 }
 
-fn populate(grid: &Grid, status: &Label, apps: &[App], query: &str, cols: i32) {
+fn populate(grid: &Grid, status: &Label, apps: &[(App, Button)], query: &str, cols: i32) {
     for child in grid.children() {
         grid.remove(&child);
     }
     let q = query.trim().to_lowercase();
     let mut n = 0;
-    for app in apps
+    for (_, button) in apps
         .iter()
-        .filter(|a| a.name.to_lowercase().contains(&q) || a.id.to_lowercase().contains(&q))
+        .filter(|(a, _)| a.name.to_lowercase().contains(&q) || a.id.to_lowercase().contains(&q))
     {
-        grid.attach(&tile(app, status), n % cols, n / cols, 1, 1);
+        grid.attach(button, n % cols, n / cols, 1, 1);
         n += 1;
     }
     // Complete the last row so filtering leaves the first column anchored.
@@ -203,7 +207,7 @@ pub fn start_menu() -> (Box, Entry) {
     bar.add(&field);
     let status = Label::new(Some("Loading apps…"));
     status.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    status.set_height_request(52);
+    status.set_height_request(58);
     bar.add(&power_bar(&status));
     page.pack_start(&bar, false, false, 0);
     page.pack_start(&status, false, false, 0);
@@ -211,13 +215,36 @@ pub fn start_menu() -> (Box, Entry) {
     scroll.set_policy(gtk::PolicyType::External, gtk::PolicyType::Automatic);
     scroll.set_margin_bottom(85);
     let grid = Grid::new();
+    let state = Rc::new(LaunchState::default());
+    let click = state.clone();
+    let weak_page = page.downgrade();
+    scroll.add_events(gtk::gdk::EventMask::BUTTON_PRESS_MASK);
+    scroll.connect_button_press_event(move |_, event| {
+        if !click.pending.get()
+            && event.button() == 1
+            && !gtk::event_widget(&mut (**event).clone()).is_some_and(|widget| {
+                widget.is::<Button>()
+                    || widget.ancestor(Button::static_type()).is_some()
+                    || widget.is::<gtk::Scrollbar>()
+            })
+        {
+            if let Some(panel) = weak_page
+                .upgrade()
+                .and_then(|p| p.ancestor(gtk::Revealer::static_type()))
+                .and_downcast::<gtk::Revealer>()
+            {
+                panel.set_reveal_child(false);
+            }
+        }
+        glib::Propagation::Proceed
+    });
     grid.set_valign(Align::Start);
     grid.set_halign(Align::Center);
     grid.set_column_homogeneous(true);
     grid.set_row_spacing(10);
     scroll.add(&grid);
     page.pack_start(&scroll, true, true, 0);
-    let apps = Rc::new(RefCell::new(Vec::<App>::new()));
+    let apps = Rc::new(RefCell::new(Vec::<(App, Button)>::new()));
     let cols = Rc::new(Cell::new(9));
     let redraw = {
         let (grid, status, apps, cols, search) = (
@@ -253,17 +280,29 @@ pub fn start_menu() -> (Box, Entry) {
             }
         }
     });
+
     page.connect_map({
         let search = search.clone();
         move |_| {
             search.set_text("");
             search.grab_focus();
-            apps.borrow_mut().clear();
-            redraw();
-            status.set_text("Loading apps…");
+            let ticket = state.generation.get().wrapping_add(1);
+            state.generation.set(ticket);
+            state.pending.set(false);
+            let latest = state.clone();
+            if apps.borrow().is_empty() {
+                status.set_text("Loading apps…");
+            } else {
+                status.set_text("");
+            }
             let (apps, status, draw) = (apps.clone(), status.clone(), redraw.clone());
             background(list, move |result| match result {
-                Err(e) => status.set_text(&format!("Cannot load apps — {e}")),
+                _ if latest.generation.get() != ticket => (),
+                Err(e) => {
+                    apps.borrow_mut().clear();
+                    draw();
+                    status.set_text(&format!("Cannot load apps — {e}"));
+                }
                 Ok(mut data) => {
                     data.retain(|a| a.installed);
                     let order = [
@@ -287,7 +326,16 @@ pub fn start_menu() -> (Box, Entry) {
                             a.name.to_lowercase(),
                         )
                     });
-                    *apps.borrow_mut() = data;
+                    if !data.is_empty() && apps.borrow().iter().map(|(a, _)| a).eq(data.iter()) {
+                        return;
+                    }
+                    *apps.borrow_mut() = data
+                        .into_iter()
+                        .map(|a| {
+                            let button = tile(&a, &status, latest.clone());
+                            (a, button)
+                        })
+                        .collect();
                     draw();
                 }
             });
