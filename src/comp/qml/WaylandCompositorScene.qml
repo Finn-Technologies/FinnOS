@@ -124,7 +124,11 @@ Window {
                 windowId: model.windowId
                 screenX: winDelegate.x + x
                 screenY: winDelegate.y + y
-                radius: maximized ? 0 : outputWindow.appWindowRadius
+                radius: maximized ? 0 : (serverDecorated
+                    ? outputWindow.appWindowRadius
+                    : (winDelegate.hasCsdShadowMargin
+                        ? (backdropRadius > 0.5 ? backdropRadius : outputWindow.appWindowRadius)
+                        : Math.max(outputWindow.appWindowRadius, backdropRadius)))
                 backdropVersion: FinnComp.backdropVersion
             }
 

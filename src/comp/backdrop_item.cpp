@@ -172,10 +172,20 @@ void CompositorBackdropItem::paint(QPainter* p) {
     if (use_liquid_glass) {
         const int rw = std::max(2, static_cast<int>(std::lround(w * 0.35)));
         const int rh = std::max(2, static_cast<int>(std::lround(h * 0.35)));
+        // Slice out the exact surface-aligned sub-rect of `blur` so compact
+        // pills whose dimensions are not multiples of 4 do not drift or stretch.
+        const qreal sx = std::clamp(geom.residual_x * kBackdropScale, 0.0,
+                                    static_cast<qreal>(std::max(0, blur.width() - 1)));
+        const qreal sy = std::clamp(geom.residual_y * kBackdropScale, 0.0,
+                                    static_cast<qreal>(std::max(0, blur.height() - 1)));
+        const qreal sw = std::clamp(w * kBackdropScale, 1.0,
+                                    static_cast<qreal>(blur.width()) - sx);
+        const qreal sh = std::clamp(h * kBackdropScale, 1.0,
+                                    static_cast<qreal>(blur.height()) - sy);
         if (finn::glass::render_liquid_glass_into(
-                refracted_buf_, blur, QRectF(0.0, 0.0, blur.width(), blur.height()),
+                refracted_buf_, blur, QRectF(sx, sy, sw, sh),
                 rw, rh, radius_ * 0.35, srv->darkTheme())) {
-            p->drawImage(sampled, refracted_buf_);
+            p->drawImage(body, refracted_buf_);
         } else {
             p->drawImage(sampled, blur, blur_src);
         }

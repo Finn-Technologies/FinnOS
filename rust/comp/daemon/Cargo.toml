@@ -1,0 +1,17 @@
+[package]
+name = "finn-comp-rs"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+default = []
+# Hardware KMS/DRM/GBM/seatd/libinput integration is gated behind this feature
+# because host builds may lack libdrm/libgbm/libseat/libinput development headers.
+drm-backend = []
+
+[dependencies]
+finn-comp-core = { path = ".." }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"

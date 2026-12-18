@@ -1,6 +1,10 @@
+use crate::spring::{Spring, SpringController, GRID_DELAY_MS, GRID_STAGGER_MS};
 use finn_session_client::{launch, list, App, ICON_DIR};
-use gtk::{glib, prelude::*, Box, Button, Entry, Grid, Image, Label, Orientation, ScrolledWindow};
-use std::{io, path::Path};
+use gtk::{
+    gdk, gdk_pixbuf::Pixbuf, glib, prelude::*, Box, Button, DrawingArea, Entry, Grid, Label,
+    Orientation, ScrolledWindow,
+};
+use std::{cell::Cell, io, path::Path, rc::Rc};
 
 fn background<T: Send + 'static>(
     task: impl FnOnce() -> io::Result<T> + Send + 'static,
@@ -14,42 +18,138 @@ fn background<T: Send + 'static>(
         );
     });
 }
-fn bundled(name: &str) -> Option<Image> {
-    crate::tile_icon(name, 64)
+fn bundled_pixbuf(name: &str) -> Option<Pixbuf> {
+    crate::tile_icon(name, 64).and_then(|img| img.pixbuf())
 }
 #[derive(Default)]
 struct LaunchState {
-    generation: std::cell::Cell<u64>,
-    pending: std::cell::Cell<bool>,
+    generation: Cell<u64>,
+    pending: Cell<bool>,
 }
-fn tile(app: &App, status: &Label, state: std::rc::Rc<LaunchState>) -> Button {
+struct TileEntry {
+    app: App,
+    button: Button,
+    entrance: SpringController,
+}
+fn tile(app: &App, status: &Label, state: Rc<LaunchState>) -> TileEntry {
     let button = Button::new();
     button.set_relief(gtk::ReliefStyle::None);
+    button.add_events(
+        gdk::EventMask::ENTER_NOTIFY_MASK
+            | gdk::EventMask::LEAVE_NOTIFY_MASK
+            | gdk::EventMask::BUTTON_PRESS_MASK
+            | gdk::EventMask::BUTTON_RELEASE_MASK,
+    );
     let column = Box::new(Orientation::Vertical, 5);
     let path = Path::new(ICON_DIR).join(&app.icon);
     button.set_tooltip_text(Some(&app.name));
-    let image = if let Some(icon) = bundled(&app.icon) {
-        icon
+    let pixbuf = if let Some(icon) = bundled_pixbuf(&app.icon) {
+        Some(icon)
     } else {
-        match gtk::gdk_pixbuf::Pixbuf::from_file_at_scale(path, 64, 64, true) {
-            Ok(icon) => {
-                button.set_tooltip_text(Some(&app.name));
-                Image::from_pixbuf(Some(&icon))
-            }
+        match crate::media::load_image_file_at_scale(&path, 64, 64, true) {
+            Ok(icon) => Some(icon),
             Err(error) => {
                 button.set_tooltip_text(Some(&format!("{} — {}", app.name, error)));
-                Image::new()
+                None
             }
         }
     };
-    image.set_size_request(64, 64);
-    image.set_halign(gtk::Align::Center);
+
+    // Fixed 72x72 canvas lets the 64x64 icon scale smoothly on hover/press without shifting tiles.
+    let icon_area = DrawingArea::new();
+    icon_area.set_size_request(72, 72);
+    icon_area.set_halign(gtk::Align::Center);
+    let hover_scale = Rc::new(Cell::new(1.0f64));
+    let enter_prog = Rc::new(Cell::new(1.0f64));
+    let hs_draw = hover_scale.clone();
+    let ep_draw = enter_prog.clone();
+    icon_area.connect_draw(move |w, cr| {
+        let Some(ref pb) = pixbuf else {
+            return glib::Propagation::Proceed;
+        };
+        let cw = f64::from(w.allocated_width()).max(72.0);
+        let ch = f64::from(w.allocated_height()).max(72.0);
+        let ep = ep_draw.get().clamp(0.0, 1.15);
+        let enter_scale = 0.86 + 0.14 * ep;
+        let alpha = ep.clamp(0.0, 1.0);
+        let s = hs_draw.get() * enter_scale;
+        let iw = f64::from(pb.width());
+        let ih = f64::from(pb.height());
+        let fit = (64.0 / iw.max(ih).max(1.0)).min(1.0);
+
+        cr.save().ok();
+        cr.translate(cw * 0.5, ch * 0.5);
+        cr.scale(s * fit, s * fit);
+        cr.translate(-iw * 0.5, -ih * 0.5);
+        cr.set_source_pixbuf(pb, 0.0, 0.0);
+        let _ = cr.paint_with_alpha(alpha);
+        cr.restore().ok();
+        glib::Propagation::Proceed
+    });
+
+    let hs_anim = hover_scale.clone();
+    let weak_icon = icon_area.downgrade();
+    let hover_spring = SpringController::new(&icon_area, Spring::hover(1.0), move |v| {
+        hs_anim.set(v);
+        if let Some(a) = weak_icon.upgrade() {
+            a.queue_draw();
+        }
+    });
+
+    let hovered = Rc::new(Cell::new(false));
+    let hs_e = hover_spring.clone();
+    let h_e = hovered.clone();
+    button.connect_enter_notify_event(move |_, _| {
+        h_e.set(true);
+        hs_e.set_spring_params(650.0, 42.0, 1.0);
+        hs_e.set_target(1.07);
+        glib::Propagation::Proceed
+    });
+    let hs_l = hover_spring.clone();
+    let h_l = hovered.clone();
+    button.connect_leave_notify_event(move |_, _| {
+        h_l.set(false);
+        hs_l.set_spring_params(420.0, 34.0, 1.0);
+        hs_l.set_target(1.0);
+        glib::Propagation::Proceed
+    });
+    let hs_p = hover_spring.clone();
+    button.connect_button_press_event(move |_, ev| {
+        if ev.button() == 1 {
+            hs_p.set_spring_params(900.0, 48.0, 1.0);
+            hs_p.set_target(0.94);
+        }
+        glib::Propagation::Proceed
+    });
+    let hs_r = hover_spring;
+    let h_r = hovered;
+    button.connect_button_release_event(move |_, ev| {
+        if ev.button() == 1 {
+            hs_r.set_spring_params(520.0, 36.0, 1.0);
+            hs_r.set_target(if h_r.get() { 1.07 } else { 1.0 });
+        }
+        glib::Propagation::Proceed
+    });
+
+    let ep_anim = enter_prog.clone();
+    let weak_icon_ent = icon_area.downgrade();
+    let weak_btn_ent = button.downgrade();
+    let entrance = SpringController::new(&icon_area, Spring::grid_tile(1.0), move |v| {
+        ep_anim.set(v);
+        if let Some(a) = weak_icon_ent.upgrade() {
+            a.queue_draw();
+        }
+        if let Some(b) = weak_btn_ent.upgrade() {
+            b.set_opacity(v.clamp(0.0, 1.0));
+        }
+    });
+
     column.set_valign(gtk::Align::Center);
     let title = Label::new(Some(&app.name));
     title.set_max_width_chars(9);
     crate::style(&button, "launch-tile");
     title.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    column.add(&image);
+    column.add(&icon_area);
     column.add(&title);
     button.add(&column);
     let id = app.id.clone();
@@ -89,24 +189,42 @@ fn tile(app: &App, status: &Label, state: std::rc::Rc<LaunchState>) -> Button {
             },
         );
     });
-    button
+    TileEntry {
+        app: app.clone(),
+        button,
+        entrance,
+    }
 }
 
 fn columns(width: i32) -> i32 {
     (width / 99).clamp(1, 9)
 }
 
-fn populate(grid: &Grid, status: &Label, apps: &[(App, Button)], query: &str, cols: i32) {
+fn populate(
+    grid: &Grid,
+    status: &Label,
+    apps: &[TileEntry],
+    query: &str,
+    cols: i32,
+    animate_entrance: bool,
+) {
     for child in grid.children() {
         grid.remove(&child);
     }
     let q = query.trim().to_lowercase();
     let mut n = 0;
-    for (_, button) in apps
+    for entry in apps
         .iter()
-        .filter(|(a, _)| a.name.to_lowercase().contains(&q) || a.id.to_lowercase().contains(&q))
+        .filter(|e| e.app.name.to_lowercase().contains(&q) || e.app.id.to_lowercase().contains(&q))
     {
-        grid.attach(button, n % cols, n / cols, 1, 1);
+        grid.attach(&entry.button, n % cols, n / cols, 1, 1);
+        if animate_entrance && !crate::preferences::reduced_motion() {
+            let delay = GRID_DELAY_MS + (n.min(16) as u64) * GRID_STAGGER_MS;
+            entry.entrance.snap_to(0.0);
+            entry.entrance.set_target_after(1.0, delay);
+        } else {
+            entry.entrance.snap_to(1.0);
+        }
         n += 1;
     }
     // Complete the last row so filtering leaves the first column anchored.
@@ -244,7 +362,7 @@ pub fn start_menu() -> (Box, Entry) {
     grid.set_row_spacing(10);
     scroll.add(&grid);
     page.pack_start(&scroll, true, true, 0);
-    let apps = Rc::new(RefCell::new(Vec::<(App, Button)>::new()));
+    let apps = Rc::new(RefCell::new(Vec::<TileEntry>::new()));
     let cols = Rc::new(Cell::new(9));
     let redraw = {
         let (grid, status, apps, cols, search) = (
@@ -254,9 +372,16 @@ pub fn start_menu() -> (Box, Entry) {
             cols.clone(),
             search.downgrade(),
         );
-        Rc::new(move || {
+        Rc::new(move |animate: bool| {
             if let Some(field) = search.upgrade() {
-                populate(&grid, &status, &apps.borrow(), &field.text(), cols.get());
+                populate(
+                    &grid,
+                    &status,
+                    &apps.borrow(),
+                    &field.text(),
+                    cols.get(),
+                    animate,
+                );
             }
         })
     };
@@ -265,13 +390,13 @@ pub fn start_menu() -> (Box, Entry) {
         move |_, rect| {
             let next = columns(rect.width());
             if cols.replace(next) != next {
-                draw()
+                draw(false)
             }
         }
     });
     search.connect_changed({
         let draw = redraw.clone();
-        move |_| draw()
+        move |_| draw(false)
     });
     search.connect_activate(move |_| {
         if let Some(b) = grid.child_at(0, 0).and_downcast::<Button>() {
@@ -300,7 +425,7 @@ pub fn start_menu() -> (Box, Entry) {
                 _ if latest.generation.get() != ticket => (),
                 Err(e) => {
                     apps.borrow_mut().clear();
-                    draw();
+                    draw(false);
                     status.set_text(&format!("Cannot load apps — {e}"));
                 }
                 Ok(mut data) => {
@@ -326,17 +451,24 @@ pub fn start_menu() -> (Box, Entry) {
                             a.name.to_lowercase(),
                         )
                     });
-                    if !data.is_empty() && apps.borrow().iter().map(|(a, _)| a).eq(data.iter()) {
+                    if !data.is_empty() && apps.borrow().iter().map(|e| &e.app).eq(data.iter()) {
+                        for (idx, entry) in apps.borrow().iter().enumerate() {
+                            if !crate::preferences::reduced_motion() {
+                                let delay =
+                                    GRID_DELAY_MS + (idx.min(16) as u64) * GRID_STAGGER_MS;
+                                entry.entrance.snap_to(0.0);
+                                entry.entrance.set_target_after(1.0, delay);
+                            } else {
+                                entry.entrance.snap_to(1.0);
+                            }
+                        }
                         return;
                     }
                     *apps.borrow_mut() = data
                         .into_iter()
-                        .map(|a| {
-                            let button = tile(&a, &status, latest.clone());
-                            (a, button)
-                        })
+                        .map(|a| tile(&a, &status, latest.clone()))
                         .collect();
-                    draw();
+                    draw(true);
                 }
             });
         }

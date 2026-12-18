@@ -55,3 +55,5 @@
 .app-body.notes textview text {font-size:16px;background:@tile_light;color:@ink_light;}
 .app-body.notes textview {padding:8px;}
 .app-body .media-stage {background:@tile_light;}
+.glass-window .app-header {padding:10px 14px 8px;border-bottom:none;}
+.glass-window .glass-row-group label {font-size:12px;}

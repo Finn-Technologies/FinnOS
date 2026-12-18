@@ -1,9 +1,53 @@
-# Rust scene policy
+# Rust compositor (`finn-comp-core` + `finn-comp-rs`)
 
-Run `cargo test --offline --manifest-path rust/comp/Cargo.toml` from the repository root.
-This library ports the eight layers in `src/comp/core/scene_stack.hpp` and the
-window selection logic in `CompositorServer::hitTestWindowAt`. The running
-compositor still uses C++.
+This directory contains two Rust crates with zero app IDs:
+
+1. **`finn-comp-core`** (`rust/comp/`): `#![no_std]`, `#![forbid(unsafe_code)]`
+   policy and rendering-math crate with zero external dependencies:
+   - Eight-layer `SceneLayer` stack and `hit_test` matching
+     `src/comp/core/scene_stack.hpp` and `CompositorServer::hitTestWindowAt`.
+   - `spring`: substepped semi-implicit Euler damped harmonic oscillator springs
+     (`SpringConfig::WINDOW`, `SNAPPY`, `WORKSPACE`) and `WindowMotion` for
+     open/close/move/resize/workspace-slide animations.
+   - `blur`: slice-based quarter-res 3-pass radius-4 box blur (matching Figma
+     `blur_glass = 35`, `sigma ~= 4.47` sampled px / `17.9` screen px),
+     fixed-point premultiplied saturation boost (`312 / 256 ~= 1.22x`), 4x4
+     downsampler, and antialiased rounded-rect frosted glass compositing.
+2. **`finn-comp-rs`** (`rust/comp/daemon/`): pure-Rust headless / UNIX-socket
+   Wayland compositor daemon:
+   - Uses `finn-comp-core::SceneLayer` as the single Z-order and hit-test stack.
+   - Implements pure-Rust Wayland wire framing (including `SCM_RIGHTS` fd passing
+     and `SO_PEERCRED` peer checks) with zero C-header dependencies.
+   - Advertises `wl_compositor`, `wl_shm`, `wl_seat`, `wl_output`,
+     `xdg_wm_base`, `zwlr_layer_shell_v1`, and `finn_desktop_v1` (matching
+     `src/protocol/finn-desktop-v1.xml`, including `memfd_create` RGB32
+     frame capture and `/run/finn/login-user` authorization checks).
+   - Reads `/run/finn/state/blur-rects.tsv` and `/run/finn/state/window-cmd`
+     (plus `session-lock`/`unlock`), writes `/run/finn/state/windows.tsv`
+     atomically.
+   - Wraps `finn_comp_core::blur` in `BlurCache` keyed by scene version and
+     crop bounds so static frames hit cache with ~0% extra CPU.
+
+## Running tests
+
+From the repository root:
+
+```sh
+cargo test --offline --manifest-path rust/Cargo.toml -p finn-comp-core -p finn-comp-rs
+```
+
+## Backend status (honest host vs target hardware matrix)
+
+| Capability | Status |
+| :--- | :--- |
+| `finn-comp-core` (`SceneLayer`, `hit_test`, `spring`, `blur`) | Compiled & unit-tested on host (`#![no_std]`) |
+| `finn-comp-rs` headless / UNIX-socket Wayland wire server | Compiled & integration-tested on host |
+| `finn_desktop_v1` (`check`, `state`, `capture`, `focus`, `pointer`, `key`) | Compiled & integration-tested over `UnixStream` + `SCM_RIGHTS` |
+| `blur-rects.tsv`, `window-cmd`, `windows.tsv`, `session-lock`/`unlock` | Compiled & unit-tested on host |
+| Bare-metal DRM/KMS/GBM presentation, `libseat`, `libinput` hardware input | **Not yet implemented / gated behind `drm-backend`**: host lacks `libdrm-devel`, `libgbm-devel`, `libseat-devel`, and `libinput-devel` headers; passing `--drm` returns an explicit `Unsupported` error |
+| EGL/GLESv2 hardware shader blur, `xdg_popup`, `wl_subcompositor`, XWayland, `ext-session-lock-v1` wire interface | **Not yet implemented** (C++ `finn-comp` remains the active graphical compositor) |
+
+## Scene invariants
 
 Supply a bottom-to-top snapshot in logical output coordinates. Resolve the
 fullscreen frame from the actual output, and supply the resolved xdg window
@@ -15,5 +59,4 @@ Only the compositor may assign a verified session lock surface or set lock
 state. While locked, a miss must discard the event. Remove lock surfaces on
 unlock. Within each layer, focus adds 500 positions as in the original model.
 Priority compares layers first so even a large stack cannot cross a layer
-boundary. Rendering and input must share this order when the library is wired
-into the compositor.
+boundary.

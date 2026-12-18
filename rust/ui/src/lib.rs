@@ -1,8 +1,11 @@
 //! Native FinnOS windows, controls, live theme preferences and session-backed launcher.
 pub use gtk;
 pub mod components;
+pub mod glass;
 pub mod launcher;
+pub mod media;
 pub mod preferences;
+pub mod spring;
 use gtk::{
     gdk_pixbuf::{Colorspace, Pixbuf},
     prelude::*,
@@ -53,12 +56,17 @@ fn stylesheet(pref: &Preferences) -> String {
         "bone_light",
         "ink_light",
         "mute_light",
+        "hair_light",
+        "hair_soft_light",
+        "glass_light",
+        "nav_sel_light",
         "hero_tint_light",
         "sound_badge_light",
         "accent_light",
         "wp_blue",
         "r_lg",
         "r_sm",
+        "r_xl",
         "r_nav",
         "hover_in",
     ] {
@@ -85,6 +93,7 @@ pub fn theme() {
             .expect("Invalid FinnUI style");
     }
     let mut current = Preferences::load();
+    preferences::set_snapshot(&current);
     apply(&provider, &current);
     gtk::StyleContext::add_provider_for_screen(
         &gtk::gdk::Screen::default().unwrap(),
@@ -96,6 +105,7 @@ pub fn theme() {
         let next = Preferences::load();
         if current != next {
             apply(&apply_provider, &next);
+            preferences::notify_changed(&next);
             current = next;
         }
         gtk::glib::ControlFlow::Continue

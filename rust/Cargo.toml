@@ -1,7 +1,20 @@
 [workspace]
 resolver = "2"
-members = ["boot","comp","session","settings","ui","desktop"]
-default-members = ["boot","comp","session"]
+members = [
+    "boot",
+    "comp",
+    "comp/daemon",
+    "compat",
+    "desktop",
+    "printing",
+    "recovery",
+    "session",
+    "settings",
+    "system",
+    "tools",
+    "ui",
+]
+default-members = ["boot", "comp", "session"]
 
 [profile.release]
 opt-level = "s"
