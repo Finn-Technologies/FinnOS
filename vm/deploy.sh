@@ -34,7 +34,7 @@ fi
 
 echo "==> syncing $ROOT -> $HOST:$REMOTE"
 tar --no-mac-metadata -C "$ROOT" -cf - \
-    --exclude='.git' \
+    --exclude='.git' --exclude='./rust/target' --exclude='./rust/*/target' \
     --exclude='.commandcode' \
     --exclude='*.o' \
     --exclude='*.a' \

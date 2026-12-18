@@ -1,0 +1,12 @@
+[package]
+name = "finn-ui"
+version = "0.0.4-dev"
+edition = "2021"
+publish = false
+
+[dependencies]
+gtk = "0.18"
+finn-session-client = { path = "../session" }
+
+[build-dependencies]
+gdk-pixbuf="0.18"

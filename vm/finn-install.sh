@@ -1535,7 +1535,7 @@ mkdir -p "$MNT/root"
 if [ -n "$SRC" ]; then
     cp "$SRC/vm/finn-chroot.sh" "$MNT/root/finn-chroot.sh"
     mkdir -p "$MNT/root/finnos-src"
-    tar -C "$SRC" -cf - --exclude='.git' --exclude='*.o' --exclude='*.a' . |
+    tar -C "$SRC" -cf - --exclude='.git' --exclude='./rust/target' --exclude='./rust/*/target' --exclude='*.o' --exclude='*.a' . |
         tar -C "$MNT/root/finnos-src" -xf -
     echo "payload taken from local tree ($SRC)"
 elif [ -f "$MNT/opt/finnos/vm/finn-chroot.sh" ]; then

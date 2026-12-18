@@ -1,0 +1,72 @@
+//! Run with `cargo run --manifest-path rust/ui/Cargo.toml --example hello`.
+use finn_ui::components::*;
+use gtk::{prelude::*, Box, Orientation::*};
+
+fn demo() -> gtk::Window {
+    let root = Box::new(Horizontal, 0);
+    let stack = pages();
+    root.add(&sidebar(&stack));
+    root.pack_start(&stack, true, true, 0);
+
+    let form = Box::new(Vertical, 8);
+    let controls = card();
+    let name = field("", "Your name");
+    let excited = toggle(false);
+    let greet = button("Say hello", Emphasis::Primary);
+    controls.add(&row("Name", None, &name));
+    controls.add(&row(
+        "Exclamation mark",
+        Some("Add emphasis to the greeting"),
+        &excited,
+    ));
+    controls.add(&greet);
+    form.add(&controls);
+    let output = gtk::Label::new(None);
+    output.set_line_wrap(true);
+    form.add(&output);
+    greet.connect_clicked(move |_| {
+        let input = name.text();
+        let who = input.trim();
+        if who.is_empty() {
+            output.set_text("Enter a name to continue.");
+            name.grab_focus();
+        } else {
+            output.set_text(&format!(
+                "Hello, {who}{}",
+                if excited.is_active() { "!" } else { "." }
+            ));
+        }
+    });
+    stack.add_titled(&form, "hello", "Greeting");
+    stack.add_titled(
+        &empty_state(
+            "No history",
+            "This example keeps greetings private and does not save them.",
+        ),
+        "history",
+        "History",
+    );
+    window("Hello", 600, 320, &root)
+}
+
+fn main() {
+    gtk::init().expect("A graphical session is required");
+    finn_ui::theme();
+    let win = demo();
+    win.connect_destroy(|_| gtk::main_quit());
+    win.show_all();
+    gtk::main();
+}
+
+#[test]
+#[ignore = "requires a graphical session"]
+fn builds_native_window() {
+    gtk::init().unwrap();
+    finn_ui::theme();
+    let win = demo();
+    assert!(win.titlebar().is_some());
+    win.set_title("Changed");
+    win.show_all();
+    assert!(win.is_visible());
+    win.close();
+}

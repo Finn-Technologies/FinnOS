@@ -10,6 +10,8 @@ FinnOS is a desktop Linux operating system built around a custom Qt 6 Wayland co
 
 ## Core Architecture at a Glance
 
+[Component repositories](docs/repositories.md) · [Rust preview and VM screenshots](rust/README.md) · [Native Rust SDK](https://github.com/Finn-Technologies/FinnUI)
+
 [Architecture diagram](docs/system-map.svg) · [Searchable source index](docs/system-map.html) (open locally)
 
 

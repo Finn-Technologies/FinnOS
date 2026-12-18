@@ -85,3 +85,13 @@ Physical clicks remain available in both modes. This setting does not change
 the hardware force threshold. Pointer motion requests an output update even
 when desktop animations are idle. Visible frame rate depends on display
 refresh and render load.
+
+## Rust SDK preview
+
+See [component repositories](repositories.md) for the standalone FinnUI package.
+Run `cargo run --manifest-path rust/Cargo.toml -p finn-ui --example hello` to try
+the [sample application](../rust/ui/examples/hello.rs). The
+[component API](../rust/ui/src/components.rs) provides windows, headers, stack
+navigation, sidebar, search, cards, rows, buttons, fields, switches, empty states
+and errors. Use the GTK re-export through `finn_ui::gtk` to extend these controls.
+The existing Qt SDK and manifest tooling remain available.

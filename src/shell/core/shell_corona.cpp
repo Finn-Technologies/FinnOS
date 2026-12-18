@@ -2725,6 +2725,17 @@ bool request_logind_power_action(const QString& method_name) {
 
 }  // namespace
 
+void ShellCorona::suspendSystem() {
+    if (request_logind_power_action(QStringLiteral("Suspend"))) return;
+    finn::SessionClient client;
+    std::string err;
+    if (!client.power_action("suspend", &err)) {
+        qWarning("finn-shell: suspend failed: %s", err.c_str());
+        unlock_error_ = QCoreApplication::translate("FinnOS", "Power action unavailable");
+        emit lockStateChanged();
+    }
+}
+
 void ShellCorona::reboot() {
     if (request_logind_power_action(QStringLiteral("Reboot"))) return;
     finn::SessionClient client;

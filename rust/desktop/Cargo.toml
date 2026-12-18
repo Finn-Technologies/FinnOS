@@ -1,0 +1,19 @@
+[package]
+name = "finn-desktop-rs"
+version = "0.0.4-dev"
+edition = "2021"
+publish = false
+
+[dependencies]
+gtk = "0.18"
+finn-ui = {path="../ui"}
+finn-session-client = {path="../session"}
+libloading="0.9"
+serde_json="1"
+webkit2gtk={version="2.0.1",optional=true}
+
+[features]
+browser=["dep:webkit2gtk"]
+
+[build-dependencies]
+gdk-pixbuf="0.18"

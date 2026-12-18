@@ -99,3 +99,22 @@ endif()
 
 include(GNUInstallDirs)
 install(TARGETS finn-shell RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+
+set(start_icons "${CMAKE_CURRENT_SOURCE_DIR}/../../rust/ui/icons")
+qt_add_resources(finn-shell launcher_icons
+    PREFIX "/launcher"
+    BASE "${start_icons}"
+    FILES
+        "${start_icons}/start-moon-02.svg"
+        "${start_icons}/start-restart.svg"
+        "${start_icons}/start-power.svg"
+        "${start_icons}/start-search-01.svg"
+        "${start_icons}/start-pfp.svg"
+        "${start_icons}/calculator.svg"
+        "${start_icons}/console.svg"
+        "${start_icons}/files.svg"
+        "${start_icons}/finn-store.svg"
+        "${start_icons}/notes.svg"
+        "${start_icons}/photos.svg"
+        "${start_icons}/settings.svg"
+)

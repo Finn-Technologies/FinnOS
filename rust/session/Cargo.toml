@@ -1,0 +1,5 @@
+[package]
+name = "finn-session-client"
+version = "0.0.4"
+edition = "2021"
+publish = false

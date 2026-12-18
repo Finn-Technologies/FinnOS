@@ -235,4 +235,17 @@ clean:
 	rm -rf tests/__pycache__ tools/__pycache__
 
 help:
-	@echo "targets: all ui qtplugin compositor session darwin ohos android shell apps tools test test-unit lint install deploy clean"
+	@echo "targets: all ui qtplugin compositor session darwin ohos android shell apps tools test test-unit lint install deploy clean rust-test rust-settings rust-preview"
+
+.PHONY: rust-test rust-settings
+rust-test:
+	cargo test --manifest-path rust/Cargo.toml --locked --workspace
+
+rust-settings:
+	cargo run --manifest-path rust/Cargo.toml --locked -p finn-settings-rs
+
+APP ?= desktop
+.PHONY: rust-preview
+rust-preview:
+	cargo build --manifest-path rust/Cargo.toml --locked --workspace
+	rust/target/debug/finn-desktop-rs "$(APP)"

@@ -4,7 +4,7 @@ import FinnShell 1.0
 
 // Desktop Form-Factor Containment (Plasma-style + 1:1 Figma FinnOS - Abhi):
 // - Centered 4-pill frosted glass bottom dock (713x44, y=height-59)
-// - Home Menu (585x460), Spotlight Search (300x44 + 350x228),
+// - Full-screen Home, Spotlight Search (300x44 + 350x228),
 //   Control Center (444x256), and Window Overview popovers.
 Item {
     id: root
@@ -98,14 +98,12 @@ Item {
         scaleFactor: root.uiScale
     }
 
-    // Home Menu Popover (Figma 4:24 / 4:60: 585x460, scaled above taskbar)
+    // Keep the taskbar above Home so its button also dismisses the grid.
     HomeMenuPopover {
         id: homeMenu
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: unifiedTaskbar.top
-        anchors.bottomMargin: root.popoverGap
-        scale: root.popoverScale
-        transformOrigin: Item.Bottom
+        anchors.fill: parent
+        outputScale: root.effectiveScale
+        dockTop: unifiedTaskbar.y
         shown: ShellCorona.activePanel === "home"
         z: 20
     }

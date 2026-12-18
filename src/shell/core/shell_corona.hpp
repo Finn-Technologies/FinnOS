@@ -316,6 +316,7 @@ public:
     Q_INVOKABLE void lockNow();
     Q_INVOKABLE void attemptTouchId();
     Q_INVOKABLE void attemptUnlock(const QString& password);
+    Q_INVOKABLE void suspendSystem();
     Q_INVOKABLE void reboot();
     Q_INVOKABLE void powerOff();
 

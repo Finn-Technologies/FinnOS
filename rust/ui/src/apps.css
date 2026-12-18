@@ -1,0 +1,41 @@
+.panel.application {
+  padding: 10px 18px 18px;
+  border: none;
+}
+.application .app-header {
+  padding-bottom: 8px;
+  border-bottom: 1px solid alpha(@theme_fg_color, .10);
+}
+.application .app-header .heading { font-weight: 600; }
+.application .app-header .tools { margin-right: 0; }
+.app-body button {
+  min-height: 30px;
+  padding: 1px 12px;
+  border: 1px solid alpha(@theme_fg_color, .10);
+  border-radius: 10px;
+  box-shadow: none;
+  text-shadow: none;
+}
+.app-body button:not(.suggested-action) { background: alpha(@theme_fg_color, .045); }
+.app-body button:not(.suggested-action):hover { background: alpha(@theme_fg_color, .09); }
+.app-body button:not(.suggested-action):active { background: alpha(@theme_fg_color, .16); }
+.app-body button:disabled { opacity: .48; }
+.app-body entry { min-height: 32px; border-radius: 10px; padding: 0 10px; }
+.app-body entry:focus { border-color: @theme_selected_bg_color; }
+.app-body > scrolledwindow, .app-body .media-stage {
+  border-radius: 12px;
+  border: 1px solid alpha(@theme_fg_color, .11);
+  background: alpha(@theme_fg_color, .025);
+}
+.app-body > progressbar text { color: @theme_fg_color; font-weight: 500; }
+.app-body > progressbar trough, .app-body > progressbar progress { min-height: 6px; border-radius: 5px; }
+.app-body .processes { -GtkTreeView-vertical-separator: 10; }
+.app-body .processes header button { border-radius: 0; }
+.app-body textview.monospace text { font-family: monospace; }
+.app-body .catalogue-row { padding: 8px 12px; border-bottom: 1px solid alpha(@theme_fg_color,.07); }
+.app-body .catalogue-row button { min-width: 62px; }
+.app-body.calculator entry { min-height: 52px; font-size: 26px; padding: 0 14px; }
+.app-body.calculator button { padding: 0; border-radius: 12px; }
+.app-body.calculator button label { font-size: 17px; }
+.app-body.calculator button.function label { font-size: 14px; font-weight: 600; }
+.app-body.calculator button.operator { background: alpha(@theme_selected_bg_color, .13); }

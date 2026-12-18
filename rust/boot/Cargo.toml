@@ -1,0 +1,8 @@
+[package]
+name = "finn-boot-inspect"
+version = "0.0.4-dev"
+edition = "2021"
+publish = false
+
+[lib]
+name = "finn_boot"

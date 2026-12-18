@@ -1,0 +1,60 @@
+window {background:@bone_light;color:@ink_light;border-radius:@r_lgpx;}
+* {font:14px "Fixel Display", sans-serif;}
+.sidebar {background:@bone_light;color:@ink_light;padding:0 12px;}
+.panel {background:alpha(@tile_light,0.75);border-left:1px solid alpha(@ink_light,.1);padding:6px 12px 12px 11px;}
+.heading {font-size:16px;min-height:30px;}
+.caption {color:@mute_light;font-size:12px;}
+.card {background:@tile_light;border:1px solid alpha(@ink_light,.05);border-radius:@r_smpx;padding:9px;min-height:50px;}
+.hero {background:linear-gradient(to bottom,@tile_light 50%,@hero_tint_light); }
+.hero image {background:white;border-radius:4px;}
+.sidebar label, .panel label, .flyout label {color:@ink_light;}
+.panel .caption {color:@mute_light;}
+.panel button.suggested-action label {color:white;}
+entry {color:@ink_light;background:@tile_light;border-radius:20px;min-height:28px;padding:0 6px;border:1px solid alpha(@ink_light,.1);box-shadow:none;}
+button.nav, .tools button, button.home {background:none;border:none;box-shadow:none;min-height:0;min-width:0;padding:4px;transition:background @hover_in ease-out;}
+button.nav {padding:5px;border-radius:@r_navpx;}
+button.nav:hover, button.active,.tools button:hover,button.home:hover {background:alpha(@ink_light,.09);}
+button.nav:disabled label {color:@mute_light;}
+.tools {margin-right: -6px;background:white;border-radius:@r_smpx;}
+.blue,.red,.grey,.black {border-radius:50%;}
+.blue {background:@wp_blue;}
+.red {background:@sound_badge_light;}
+.grey {background:alpha(@ink_light,.35);}
+.black {background:black;}
+.boot {background:black;}
+.date {font-size:24px;}
+.time {font-size:64px;}
+.username {font-size:20px;}
+.pill {border-radius:100px;background:alpha(@tile_light,.65);}
+.island {border-radius:@r_lgpx;background:alpha(@tile_light,.70);}
+.island button:hover {background:alpha(@ink_light,.08);}
+.setup {background:@bone_light;}
+button.round {border-radius:100px;border:none;box-shadow:none;background:@tile_light;padding:0;}
+.choices, .choices row {background:transparent;}
+.choices row {border-radius:@r_smpx;margin-bottom:10px;}
+.choices row:selected, .choices row:hover {background:@tile_light;color:@ink_light;}
+button.suggested-action, scale highlight, progressbar progress, switch:checked {background:@accent_light;}
+button.suggested-action {color:white;}
+.flyout {padding:16px;background:alpha(@tile_light,.92);border-radius:@r_lgpx;}
+.alerts {background:@tile_light;border-radius:@r_smpx;padding:0 10px;}
+.alerts label {font-size:12px;}
+.start-menu {background:rgba(0,0,0,.4);}
+.start-menu label,.start-menu entry {font-size:16px;color:white;}
+.start-menu entry,.start-profile,.start-power,.launcher-open .island {background:rgba(104,104,104,.35);border:none;box-shadow:none;}
+.start-menu entry {border-radius:100px;padding:0 12px 0 8px;caret-color:white;}
+.start-menu entry image {margin-right:10px;}
+.start-profile,.start-power {border-radius:100px;}
+.start-profile {padding:7px 10px 7px 7px;}
+.start-power {padding:11px;}
+.start-menu button {border:none;box-shadow:none;background:none;min-height:0;min-width:0;padding:0;}
+.start-menu button.launch-tile {min-width:99px;min-height:90px;border-radius:14px;}
+.start-menu button:hover,.start-menu button:focus {background:rgba(255,255,255,.13);}
+.start-menu button:active {background:rgba(255,255,255,.23);}
+.start-menu scrolledwindow,.start-menu viewport {background:transparent;}
+.start-menu label {text-shadow:0 1px 3px rgba(0,0,0,.3);}
+.launcher-open .island label {color:white;}
+.sidebar .heading,.panel .heading {padding:0;}
+.sidebar entry {padding:0 6px;}
+.sidebar entry image {margin-right:6px;}
+.sidebar button.nav label {font-size:14px;}
+.sidebar .nav image {min-width:21px;min-height:21px;}

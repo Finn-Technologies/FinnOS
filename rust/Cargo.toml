@@ -1,0 +1,9 @@
+[workspace]
+resolver = "2"
+members = ["boot","comp","session","settings","ui","desktop"]
+default-members = ["boot","comp","session"]
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+strip = "symbols"
