@@ -74,6 +74,10 @@ Verify that **Select printer** appears without refreshing or reopening the
 sheet, the range stays intact and **Print** remains disabled until selection.
 Select the printer and check the received PDF and job attributes as above.
 
+With **Printer options** expanded, change the display scale until the sheet
+switches between side-by-side and compact layouts. Check that the printer
+label fits, the selection stays in place and the app logs no QML binding loops.
+
 ---
 
 ## 3. Known Verification Gaps

@@ -146,11 +146,17 @@ Popup {
         default property alias controls: field.data
         width: parent.width
         height: sheet.rowHeight
+        // Elision makes a Text item's implicit width depend on its available space.
+        TextMetrics {
+            id: labelMetrics
+            font: fieldLabel.font
+            text: setting.label
+        }
         LabelText {
             id: fieldLabel
             text: setting.label
             anchors.left: parent.left
-            width: setting.fitLabel ? implicitWidth : parent.width * 0.35 - 6
+            width: setting.fitLabel ? Math.ceil(labelMetrics.advanceWidth) : parent.width * 0.35 - 6
             anchors.verticalCenter: parent.verticalCenter
         }
         Item {
