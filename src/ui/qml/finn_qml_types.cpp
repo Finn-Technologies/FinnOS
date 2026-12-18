@@ -1,6 +1,7 @@
 #include "ui/qml/finn_qml_types.hpp"
 
 #include "common/liquid_glass.hpp"
+#include "ui/soft_shadow.hpp"
 #include "common/paths.hpp"
 #include "ui/finn/components.hpp"
 
@@ -799,6 +800,14 @@ void FinnSquircle::setShadowAlpha(int a) {
     emit visualChanged();
 }
 
+void FinnSquircle::setShadowPadding(qreal p) {
+    const qreal clamped = std::max<qreal>(0.0, p);
+    if (qFuzzyCompare(shadow_padding_ + 1.0, clamped + 1.0)) return;
+    shadow_padding_ = clamped;
+    update();
+    emit visualChanged();
+}
+
 void FinnSquircle::setBackdropBlur(bool on) {
     if (backdrop_blur_ == on) return;
     backdrop_blur_ = on;
@@ -847,7 +856,7 @@ void FinnSquircle::paint(QPainter* p) {
 
     p->setRenderHint(QPainter::Antialiasing, true);
     p->setRenderHint(QPainter::SmoothPixmapTransform, true);
-    const qreal pad = shadow_ ? 6.0 : 0.0;
+    const qreal pad = shadow_ ? std::max<qreal>(0.0, shadow_padding_) : 0.0;
     const QRectF body(pad, pad, std::max<qreal>(0.0, w - 2.0 * pad),
                       std::max<qreal>(0.0, h - 2.0 * pad));
     if (body.width() <= 0.0 || body.height() <= 0.0) return;
@@ -859,28 +868,42 @@ void FinnSquircle::paint(QPainter* p) {
     const qreal eff_br = std::min(br_radius_ >= 0.0 ? br_radius_ : radius_, max_r);
     const qreal eff_bl = std::min(bl_radius_ >= 0.0 ? bl_radius_ : radius_, max_r);
 
-    if (shadow_) {
-        // Two-tier elevation shadow: soft downward key penumbra plus a crisp
-        // contact rim so elevated windows and panels read naturally without mud.
-        for (int i = 5; i >= 1; --i) {
-            const int alpha = std::max(1, (shadow_alpha_ * (6 - i)) / 18);
-            p->setPen(QPen(QColor(0, 0, 0, alpha), i * 1.45));
-            p->setBrush(Qt::NoBrush);
-            p->drawPath(make_per_corner_path(
-                body.adjusted(-i * 0.25, i * 0.65, i * 0.25, i * 1.25),
-                eff_tl > 0.0 ? eff_tl + i * 0.45 : 0.0,
-                eff_tr > 0.0 ? eff_tr + i * 0.45 : 0.0,
-                eff_br > 0.0 ? eff_br + i * 0.45 : 0.0,
-                eff_bl > 0.0 ? eff_bl + i * 0.45 : 0.0));
-        }
-        p->setPen(QPen(QColor(0, 0, 0, std::max(2, shadow_alpha_ / 3)), 0.75));
-        p->setBrush(Qt::NoBrush);
-        p->drawPath(make_per_corner_path(
-            body.adjusted(0.0, 0.5, 0.0, 0.75),
-            eff_tl, eff_tr, eff_br, eff_bl));
-    }
-
     const QPainterPath path = make_per_corner_path(body, eff_tl, eff_tr, eff_br, eff_bl);
+
+    if (shadow_) {
+        const qreal dpr = window() ? window()->devicePixelRatio() : 1.0;
+        const bool cache_hit =
+            !shadow_cache_.isNull() &&
+            qFuzzyCompare(shadow_cache_canvas_.width() + 1.0, w + 1.0) &&
+            qFuzzyCompare(shadow_cache_canvas_.height() + 1.0, h + 1.0) &&
+            qFuzzyCompare(shadow_cache_dpr_ + 1.0, dpr + 1.0) &&
+            qFuzzyCompare(shadow_cache_padding_ + 1.0, pad + 1.0) &&
+            shadow_cache_alpha_ == shadow_alpha_ &&
+            qFuzzyCompare(shadow_cache_tl_ + 1.0, eff_tl + 1.0) &&
+            qFuzzyCompare(shadow_cache_tr_ + 1.0, eff_tr + 1.0) &&
+            qFuzzyCompare(shadow_cache_br_ + 1.0, eff_br + 1.0) &&
+            qFuzzyCompare(shadow_cache_bl_ + 1.0, eff_bl + 1.0);
+        if (!cache_hit) {
+            const qreal sigma = std::clamp<qreal>(pad * 0.30, 1.8, 4.2);
+            const qreal lift = std::min<qreal>(2.0, pad * 0.16);
+            const int alpha = std::clamp(
+                static_cast<int>(std::lround(shadow_alpha_ * 2.4)), 0, 255);
+            shadow_cache_ = finn::ui::render_soft_shadow(
+                QSizeF(w, h), path, path, dpr, sigma, QPointF(0.0, lift),
+                QColor(0, 0, 0, alpha));
+            shadow_cache_canvas_ = QSizeF(w, h);
+            shadow_cache_dpr_ = dpr;
+            shadow_cache_padding_ = pad;
+            shadow_cache_alpha_ = shadow_alpha_;
+            shadow_cache_tl_ = eff_tl;
+            shadow_cache_tr_ = eff_tr;
+            shadow_cache_br_ = eff_br;
+            shadow_cache_bl_ = eff_bl;
+        }
+        if (!shadow_cache_.isNull()) {
+            p->drawImage(QRectF(0.0, 0.0, w, h), shadow_cache_);
+        }
+    }
 
     // Clip all interior fills (main body + optional frosted sidebar) to the exact
     // 4-corner rounded squircle so no sidebar rectangle ever squares off left corners.

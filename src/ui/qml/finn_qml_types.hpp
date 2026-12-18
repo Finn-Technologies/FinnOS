@@ -8,9 +8,11 @@
 
 #include <QColor>
 #include <QElapsedTimer>
+#include <QImage>
 #include <QObject>
 #include <QQuickImageProvider>
 #include <QQuickPaintedItem>
+#include <QSizeF>
 #include <QString>
 #include <QTimer>
 #include <QUrl>
@@ -296,6 +298,7 @@ class FinnSquircle : public QQuickPaintedItem {
     Q_PROPERTY(bool specularRim READ specularRim WRITE setSpecularRim NOTIFY visualChanged)
     Q_PROPERTY(bool shadow READ shadow WRITE setShadow NOTIFY visualChanged)
     Q_PROPERTY(int shadowAlpha READ shadowAlpha WRITE setShadowAlpha NOTIFY visualChanged)
+    Q_PROPERTY(qreal shadowPadding READ shadowPadding WRITE setShadowPadding NOTIFY visualChanged)
     Q_PROPERTY(bool backdropBlur READ backdropBlur WRITE setBackdropBlur NOTIFY visualChanged)
     Q_PROPERTY(qreal sidebarWidth READ sidebarWidth WRITE setSidebarWidth NOTIFY visualChanged)
     Q_PROPERTY(QColor sidebarColor READ sidebarColor WRITE setSidebarColor NOTIFY visualChanged)
@@ -326,6 +329,8 @@ public:
     void setShadow(bool on);
     int shadowAlpha() const { return shadow_alpha_; }
     void setShadowAlpha(int a);
+    qreal shadowPadding() const { return shadow_padding_; }
+    void setShadowPadding(qreal p);
     bool backdropBlur() const { return backdrop_blur_; }
     void setBackdropBlur(bool on);
     qreal sidebarWidth() const { return sidebar_width_; }
@@ -355,10 +360,21 @@ private:
     bool specular_rim_ = false;
     bool shadow_ = false;
     int shadow_alpha_ = 16;
+    qreal shadow_padding_ = 6.0;
     bool backdrop_blur_ = false;
     qreal sidebar_width_ = 0.0;
     QColor sidebar_color_{243, 245, 248, 220};
     bool sidebar_blur_ = false;
+
+    QImage shadow_cache_;
+    QSizeF shadow_cache_canvas_;
+    qreal shadow_cache_dpr_ = 0.0;
+    qreal shadow_cache_padding_ = -1.0;
+    int shadow_cache_alpha_ = -1;
+    qreal shadow_cache_tl_ = -1.0;
+    qreal shadow_cache_tr_ = -1.0;
+    qreal shadow_cache_br_ = -1.0;
+    qreal shadow_cache_bl_ = -1.0;
 
     // Cached Liquid Glass backdrop buffer to avoid recomputing refraction on
     // static repaints (hover/focus/tint changes).

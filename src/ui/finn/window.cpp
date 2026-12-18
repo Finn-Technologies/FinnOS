@@ -21,6 +21,7 @@
 #include <cstdlib>
 
 #include "ui/finn/theme.hpp"
+#include "ui/soft_shadow.hpp"
 
 namespace finn::ui {
 namespace {
@@ -594,15 +595,29 @@ void FinnWindow::paintEvent(QPaintEvent*) {
     const qreal rad = edge_to_edge ? 0.0 : kRadiusLg;
 
     if (!edge_to_edge) {
-        // Soft multi-stop ambient shadow with gentle downward lift so windows float.
-        for (int i = 6; i >= 1; --i) {
-            const int alpha = t.dark ? (10 + i * 3) : (3 + i * 2);
+        const qreal dpr = devicePixelRatioF();
+        const QSize sz = size();
+        const bool cache_hit =
+            !window_shadow_cache_.isNull() &&
+            window_shadow_size_ == sz &&
+            qFuzzyCompare(window_shadow_dpr_ + 1.0, dpr + 1.0) &&
+            qFuzzyCompare(window_shadow_radius_ + 1.0, rad + 1.0) &&
+            window_shadow_dark_ == t.dark;
+        if (!cache_hit) {
             QColor sc = QColor::fromRgba(colors::ink_light);
-            sc.setAlpha(alpha);
-            p.setBrush(Qt::NoBrush);
-            p.setPen(QPen(sc, i * 1.8));
-            p.drawRoundedRect(fr.adjusted(-i * 0.4, i * 0.6, i * 0.4, i * 1.4),
-                               rad + i * 0.8, rad + i * 0.8);
+            sc.setAlpha(t.dark ? 175 : 100);
+            const QPainterPath body = finn_rounded_path(fr, rad);
+            window_shadow_cache_ = render_soft_shadow(
+                QSizeF(sz.width(), sz.height()), body, body, dpr, 3.4,
+                QPointF(0.0, 1.5), sc);
+            window_shadow_size_ = sz;
+            window_shadow_dpr_ = dpr;
+            window_shadow_radius_ = rad;
+            window_shadow_dark_ = t.dark;
+        }
+        if (!window_shadow_cache_.isNull()) {
+            p.drawImage(QRectF(0.0, 0.0, sz.width(), sz.height()),
+                        window_shadow_cache_);
         }
     }
 

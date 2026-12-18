@@ -9,6 +9,8 @@
 #include <QRect>
 #include <QString>
 #include <QVector>
+#include <QImage>
+#include <QSize>
 #include <QWidget>
 
 #include "ui/finn/components.hpp"
@@ -124,6 +126,11 @@ private:
     QPoint drag_start_pos_;
     FinnSpringDriver sidebar_spring_;
     FinnSpringDriver entrance_spring_;
+    QImage window_shadow_cache_;
+    QSize window_shadow_size_;
+    qreal window_shadow_dpr_ = 0.0;
+    qreal window_shadow_radius_ = -1.0;
+    bool window_shadow_dark_ = false;
 };
 
 class FinnLayerWindow : public QWidget {

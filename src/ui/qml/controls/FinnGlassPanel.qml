@@ -18,13 +18,14 @@ Item {
     FinnSquircle {
         visible: root.outerShadow
         anchors.fill: parent
-        anchors.margins: -8
+        anchors.margins: -14
         z: -1
         color: "transparent"
         borderWidth: 0
         radius: root.radius
         specularRim: false
         shadow: true
+        shadowPadding: 14
         shadowAlpha: root.outerShadowAlpha
     }
 
