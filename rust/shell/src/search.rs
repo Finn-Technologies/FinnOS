@@ -41,7 +41,8 @@ impl SearchSurface {
     pub fn set_open(&self, show: bool) {
         self.open.set(show);
         if show {
-            self.root.set_visible(true);
+            self.root.foreach(|c| c.show_all());
+            self.root.show();
             self.entry.set_text("");
             self.entry.grab_focus();
             (self.refresh_cb)();
@@ -87,7 +88,7 @@ fn app_chip(app: &App, on_launch: Rc<dyn Fn(String, Option<String>)>) -> EventBo
         glib::Propagation::Proceed
     });
     let lbl = Label::new(Some(&app.name));
-    lbl.set_max_width_chars(7);
+    lbl.set_max_width_chars(10);
     lbl.set_ellipsize(gtk::pango::EllipsizeMode::End);
     lbl.style_context().add_class("shell-search-app");
     if assets::is_dark() {

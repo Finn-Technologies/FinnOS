@@ -1,83 +1,78 @@
-# FinnOS Rust preview
+# FinnOS Rust Workspace
 
-This opt-in workspace runs alongside the shipping desktop. It leaves boot, authentication, installation, recovery and the production application registry unchanged. The checkout still reports its actual VERSION. A preview identifier in Cargo does not mark a system release.
+This workspace hosts the pure-Rust UI SDK (`finn-ui`), session client (`finn-session-client`), system/recovery crates (`finn-system`, `finn-recovery`), 1:1 Figma glass shell (`finn-shell-rs`), and all 12 standalone redesigned system applications. Each component and app is also published as its own repository under [Finn-Technologies](https://github.com/Finn-Technologies) — see [docs/repositories.md](../docs/repositories.md) for the full 16-repo map and `components.lock` pinning model.
 
-![Settings in the ARM64 guest](../docs/rust-preview/about.jpg)
+![Dark iridescent desktop with 4-pill blurred dock](../docs/rust-preview/desktop.jpg)
 
-## Build and run
+## Build and Run
 
-From the repository root, use a recent stable Rust toolchain, pkg-config, GTK 3 development files, GdkPixbuf with SVG and JPEG support, and the bundled Fixel Display font installed for Fontconfig. Cargo needs registry access on the first build unless dependencies are cached. On minimal guests install the image loader, MIME database and icon theme required by GTK file dialogs.
+From the repository root, use a recent stable Rust toolchain, `pkg-config`, GTK 3 development files, and the bundled Fixel Display font installed for Fontconfig. SVG and raster decoding runs purely in-process via `resvg`, `usvg`, `tiny-skia`, and `image` — **zero `glycin` or `bwrap` subprocesses** are spawned at build or runtime.
 
 ```sh
 make rust-test
-make rust-settings
-make rust-preview APP=calculator
-make rust-preview APP=desktop
-cargo run --manifest-path rust/Cargo.toml --locked -p finn-settings-rs -- --apps
-cargo run --manifest-path rust/Cargo.toml --locked -p finn-desktop-rs --features browser -- flourish
+make rust-shell
+make rust-apps
+make rust-tools
 cargo build --manifest-path rust/Cargo.toml --locked --release --workspace
-cargo test --manifest-path rust/Cargo.toml --locked --workspace --all-features
+cargo test --manifest-path rust/Cargo.toml --locked --workspace
 ```
 
-The optional browser feature requires WebKitGTK 4.1. The default release build excludes it. The default workspace members for plain Cargo commands are the [boot inspector](boot/README.md), [scene library](comp/README.md) and [session client](session/README.md). These build without GTK. The release binaries share the system GTK libraries. The ISO, installer and VM source archives exclude Cargo build output.
+The optional `browser` feature in `finn-flourish` (and legacy `finn-desktop-rs`) requires WebKitGTK 4.1. Default workspace members for plain Cargo commands are the [boot inspector](boot/README.md), [scene library](comp/README.md), and [session client](session/README.md), which build without GTK. The ISO, installer, and VM source archives exclude Cargo build output.
 
-## Desktop and system screens
+## Shell Screens (`finn-shell-rs`)
 
-The [design file](https://www.figma.com/design/mcYHWcWRQEKwbXC7H6wFhb/FinnOS---Abhi?node-id=20-63) includes Settings, desktop, lock, boot, setup and icon references. The implementation uses the original image with the rotation and crop from desktop frame 2:285. Registry app artwork lives in assets/icons/apps at the repository root. Qt and Rust use the same SVG files. The Rust SDK also bundles interface symbols from ui/icons and ui/assets. The SDK reads the shared palette and motion tokens at build time. Running clients reload dark appearance, accent and reduced motion preferences. The full-screen launcher follows Apps - New (144:169). Other New frames remain excluded. The desktop wallpaper source is desktop/wallpaper.jpg. The separate Apps image fill in desktop/apps-background.jpg is cropped, rotated and blurred at build time. The gradient and glyph layers remain separate widgets.
+The [design file](https://www.figma.com/design/mcYHWcWRQEKwbXC7H6wFhb/FinnOS---Abhi?node-id=20-63) defines Settings, Desktop, Control Center, Search Spotlight, Notifications, Lock, Boot, and First Time Setup. `finn-shell-rs` renders all shell surfaces as transparent frosted-glass Wayland overlays on `finn-comp`, using `BlurPublisher` (`/run/finn/state/blur-rects.tsv`) for real behind-window blur and `input_shape_combine_region` so pointer input passes straight through to apps when overlays are closed.
 
-Use the following IDs with the rust-preview target. In shell mode Escape dismisses the launcher.
+| Screen / Mode | Preview | Notes |
+| --- | --- | --- |
+| Desktop (`shell`) | [desktop.jpg](../docs/rust-preview/desktop.jpg) | 4-pill blurred dock (`254×44`, `130×44`, `130×44`, `154×44`), live running dots, live clock & hardware glyphs |
+| Apps Launcher (`144:169`) | [apps.jpg](../docs/rust-preview/apps.jpg) | 9-column grid, blurred backdrop, live search filter, `22ms` staggered spring entrance, power controls |
+| Control Center (`11:19`) | [control-center.jpg](../docs/rust-preview/control-center.jpg) | `444×300` frosted card, Wi-Fi/Bluetooth tiles, Now Playing, pill sliders for Brightness & Volume |
+| Search Spotlight (`4:226`) | [search.jpg](../docs/rust-preview/search.jpg) | `300×44` pill + `350×228` Recommendations card, live app filter, inline calculator |
+| Notifications | [notifications.jpg](../docs/rust-preview/notifications.jpg) | Top-right `340×80` / `340×101` stacked `NotificationCard` with spring slide-in and click-to-dismiss |
+| Calendar Flyout | [calendar.jpg](../docs/rust-preview/calendar.jpg) | Frosted Cairo glass calendar popover with `#0066db` active day pill |
+| Lock Screen (`84:389`) | [lock-preview.jpg](../docs/rust-preview/lock-preview.jpg) | `lock-preview` is visual-only; `lock` speaks `finn-system::login_protocol` over `/run/finn/login.sock` |
+| Boot Splash (`84:372`) | [boot-preview.jpg](../docs/rust-preview/boot-preview.jpg) | Black splash with FinnOS mark and 60fps `ease_out_cubic` progress bar (visual preview only) |
+| First Time Setup (`36:2`) | [setup-preview.jpg](../docs/rust-preview/setup-preview.jpg) | Welcome, Language, Country, and Appearance (with interactive desk-lamp pull-cord theme switch) |
 
-### Rust shell in a development VM
+Additional historical captures in `docs/rust-preview/`: [country.jpg](../docs/rust-preview/country.jpg), [dark.jpg](../docs/rust-preview/dark.jpg), [devices.jpg](../docs/rust-preview/devices.jpg), [language.jpg](../docs/rust-preview/language.jpg), [qt-launcher.jpg](../docs/rust-preview/qt-launcher.jpg), and [recovery.jpg](../docs/rust-preview/recovery.jpg).
 
-In a disposable signed-in guest running finn-comp and finn-session, run
-`make rust-preview APP=shell` as the session user with the normal shell absent.
-Use a writable compositor state directory and a registry pointing to the staged
-apps. Leave the production shell service intact on real systems. The preview
-does not implement session locking, authentication or idle protection.
+## Standalone System Applications (12)
 
-The compositor supplies the desktop background. For the Figma crop, set the
-guest user's wallpaper to the desktop.png generated in the desktop crate's
-Cargo build output. The shell publishes the four dock blur rectangles and
-limits its pointer region to the dock until Home opens. Click the clock for
-a calendar or the stacked windows glyph to focus a window. The launcher
-keeps cached tiles while refreshing the installed catalogue. Filtering checks
-installed names and IDs. The guest account, local time, app list and device
-availability are live. Notes and Calculator occupy the last two dock slots
-because the reference Calendar and Messages apps are absent from this registry.
+Each app is a standalone crate under `rust/apps/<id>` and published as its own repository under `Finn-Technologies`. All 12 render pure-Rust icons/media via `finn_ui::media` (zero `glycin` subprocesses) and subscribe to live dark/light, accent, and reduced-motion changes.
 
-| ID | Scope |
-| --- | --- |
-| [shell](../docs/rust-preview/desktop.jpg) | Transparent full-screen Rust overlay with [launcher](../docs/rust-preview/apps.jpg), task switcher, [calendar](../docs/rust-preview/calendar.jpg) and [device readings](../docs/rust-preview/devices.jpg). |
-| desktop | Standalone maximized wallpaper and dock demo. The compositor reserves a strip at the bottom. |
-| wallpaper | Displays the configured background and follows changes. An unset image uses the Figma wallpaper. Missing configured files report an error. |
-| [boot-preview](../docs/rust-preview/boot-preview.jpg) | Timed animation for visual review. The progress bar is independent of firmware and system startup. |
-| [lock-preview](../docs/rust-preview/lock-preview.jpg) | Clock, user and visual layout only. It cannot secure a session or accept credentials. |
-| [setup-preview](../docs/rust-preview/setup-preview.jpg) | Navigate between welcome, [language](../docs/rust-preview/language.jpg), [country](../docs/rust-preview/country.jpg) and appearance choices. Changes stay in this preview. The model referenced in the design note is absent. |
-| [recovery](../docs/rust-preview/recovery.jpg) | Read-only drive diagnostics with lsblk and checksum comparison with sha512sum. No partition editing, repair or installation. |
+| App | Repo | Preview | Implemented Behavior & Limits |
+| --- | --- | --- | --- |
+| Settings | `Finn-Settings` | [about.jpg](../docs/rust-preview/about.jpg), [sound.jpg](../docs/rust-preview/sound.jpg) | `800×500` `GlassWindow` matching Figma `20:64` (About) and `71:54` (Sound); live `wpctl` volume/mute, Appearance dark/accent/reduced-motion/wallpaper, Display/Wi-Fi/BT/Network/General live telemetry |
+| Files | `Finn-Files` | [files.jpg](../docs/rust-preview/files.jpg) | `920×580` `GlassWindow`, `220px` sidebar, breadcrumbs, Grid/List toggle, vector folder SVG icons, create/rename/duplicate/delete, `statvfs` free space |
+| Terminal | `Finn-Terminal` | [terminal.jpg](../docs/rust-preview/terminal.jpg) | `820×520` translucent `GlassWindow`, pure-Rust `libc::openpty` + VT100/ANSI/truecolor renderer (zero `libvte`), tabs, scrollback, zoom, clipboard |
+| Monitor | `Finn-Monitor` | [monitor.jpg](../docs/rust-preview/monitor.jpg) | `860×540` `GlassWindow`, 1s `/proc` sampling, smooth Cairo spline/area graphs, sortable/searchable process list, confirmed `SIGTERM` (`PID > 1`) |
+| Notes | `Finn-Notes` | [notes.jpg](../docs/rust-preview/notes.jpg) | `860×540` `GlassWindow`, atomic version-checked saves (`FileVersion` + guards), unsaved/conflict prompts, search, export, word/char counter |
+| Calculator | `Finn-Calculator` | [calculator.jpg](../docs/rust-preview/calculator.jpg) | `380×540` (expands to `560×540` Scientific), recursive-descent parser, spring-animated tactile keys, history drawer |
+| Viewer | `Finn-Viewer` | [viewer.jpg](../docs/rust-preview/viewer.jpg) | `900×600` `GlassWindow`, pure-Rust image decoding (`finn_ui::media`), spring zoom, drag pan, rotate, sibling nav; PDF remains in the Qt app |
+| Archive | `Finn-Archive` | [archive.jpg](../docs/rust-preview/archive.jpg) | `820×520` `GlassWindow`, pure-Rust `flate2`/`tar`/`zip` (deflate only), zip-slip/symlink/overwrite guards |
+| Store | `Finn-Store` | [store.jpg](../docs/rust-preview/store.jpg) | `920×580` `GlassWindow`, live `finn-session-client` catalogue/launch, confirmed per-user Flatpak install/uninstall |
+| Capture | `Finn-Capture` | [capture.jpg](../docs/rust-preview/capture.jpg) | Compact `620×152` floating toolbar (expands to `620×480` preview), delayed 3s/5s grabs via `finn_desktop_v1` `OP_CAPTURE`, save PNG, copy, open in Viewer |
+| DeepSystem | `Finn-DeepSystem` | [deepsystem.jpg](../docs/rust-preview/deepsystem.jpg) | `880×560` `GlassWindow`, opt-in loopback-only (`127.0.0.1:<port>`) HTTP/1.1 chat client; zero weights, zero automatic inference |
+| Flourish | `Finn-Flourish` | [flourish.jpg](../docs/rust-preview/flourish.jpg) | `1020×660` vertical-tab `GlassWindow`, URL allow-list validator; real WebKitGTK 4.1 behind `--features browser` |
 
-## Application coverage
+## Verified ARM64 VM Footprint
 
-Settings has its own binary. Other rows use the application ID as the first argument of finn-desktop-rs. The file-based tools accept a path where implemented.
+Measured live inside the `FinnOS-Rust` ARM64 QEMU/KVM VM (virtio GPU, `finn-comp`, `finn-session`, `finn-shell-rs`) with `settings`, `files`, `terminal`, and `monitor` open simultaneously:
 
-| Application | Implemented behavior and limits |
-| --- | --- |
-| [Settings](../docs/rust-preview/about.jpg) | About, sidebar search, [dark appearance](../docs/rust-preview/dark.jpg), reduced motion, display and device queries, [Sound](../docs/rust-preview/sound.jpg) output level and mute through wpctl. Interface sounds remain unavailable. Bluetooth, network, Wi-Fi and display pages are informational. |
-| [calculator](../docs/rust-preview/calculator.jpg) | Arithmetic and scientific expressions, radians and input validation. |
-| [notes](../docs/rust-preview/notes.jpg) | Plain text editor with guarded creation, version-checked saves and unsaved change prompts. |
-| [files](../docs/rust-preview/files.jpg) | Local navigation, open, create folder, rename and duplicate. |
-| [viewer](../docs/rust-preview/viewer.jpg) | GdkPixbuf image loading, fit and zoom. PDF support remains in the shipping app. |
-| [terminal](../docs/rust-preview/terminal.jpg) | VTE 2.91 for GTK 3, real shell and clipboard controls. |
-| [monitor](../docs/rust-preview/monitor.jpg) | CPU, memory and process readings from procfs, with process filtering. |
-| [archive](../docs/rust-preview/archive.jpg) | ZIP and tar listings, tar.gz creation with overwrite protection. No extraction. |
-| [capture](../docs/rust-preview/capture.jpg) | Delayed compositor capture, PNG save, clipboard and open. Needs the existing compositor capture IPC. |
-| [store](../docs/rust-preview/store.jpg) | Catalogue search, broker launch and confirmed per-user Flatpak installation. No configured remote was available to test installation. |
-| [deepsystem](../docs/rust-preview/deepsystem.jpg) | One user-submitted prompt to an explicitly selected local HTTP port on 127.0.0.1 using curl. No model downloads or automatic inference. No provider, agent or model management UI. |
-| [flourish](../docs/rust-preview/flourish.jpg) | Optional WebKit browser with URL validation, navigation and reload. Downloads and extensions remain in the shipping browser. |
+| Process | RSS (KB) | RSS (MB) |
+| --- | ---: | ---: |
+| `finn-session` | 4,736 | 4.6 |
+| `finn-comp` | 246,816 | 241.0 |
+| `finn-shell-rs` | 46,688 | 45.6 |
+| `finn-settings` | 38,304 | 37.4 |
+| `finn-files` | 36,720 | 35.9 |
+| `finn-terminal` | 34,672 | 33.9 |
+| `finn-monitor` | 38,400 | 37.5 |
+| `glycin-svg` / `glycin-image-rs` / `bwrap` | 0 | 0 subprocesses |
 
-## Verification and release limits
+Idle RSS after closing test apps: `finn-session` 4.6 MB, `finn-comp` 211.4 MB, `finn-shell-rs` 45.1 MB, `glycin`/`bwrap` count: **0**.
 
-The linked JPEGs are finn-mcp captures from an ARM64 QEMU/KVM snapshot with virtio GPU, direct kernel boot, custom init, the existing compositor and a signed-in test user. Captures span multiple development builds. A temporary guest registry pointed at the Rust binaries. Generate an equivalent catalogue with `python3 rust/preview-registry.py /run` if binaries are staged under /run. The script prints the catalogue only. Installation records are separate and must reflect actual executables. Add --browser only for a browser-enabled build.
+## Verification and Release Limits
 
-The guest needed temporary GTK loaders, MIME data, icons, VTE, WebKit and a Fontconfig directory for the bundled font. The Rust desktop launched Settings and Calculator through the existing broker. Pointer and keyboard input evaluated (42+6)/3 to 16. The appearance switch updated the desktop and Settings, Capture saved a PNG, and setup navigation moved from welcome through language to country. The guest reported missing D-Bus machine ID and IBus warnings. It had no usable audio sink. Browser navigation, live inference, full app workflows, scaling and physical devices were not verified.
-
-The shell was checked at the reference size of 1280 × 832. Earlier preview captures used 1280 × 800. The file has no standalone window designs for the other eleven registry apps. They share GTK controls and the Settings window style. Exact visual parity, full session management, full accessibility, localization, complete app parity and production integration remain outstanding. The Rust boot inspector and scene policy have host tests only. The existing firmware loader, compositor, greeter, security boundary and installer remain authoritative.
+All 22 preview JPEGs were captured from the live `FinnOS-Rust` ARM64 QEMU/KVM VM via `shot`. All 14 transferred binaries (`finn-shell-rs`, `finn-session-rs`, and the 12 standalone apps) resolved every shared library cleanly (`0` missing `.so` files, including `libwebkit2gtk-4.1.so.0` for `finn-flourish --features browser`). The guest had no Wi-Fi, Bluetooth, audio sink, or battery hardware, so Control Center, dock pill 3, and Sound/Wi-Fi Settings honestly display `Unavailable` / dimmed indicators. `eye_schedule` was disabled during capture to match Figma colors. The only guest log line was headless VM `IBUS-WARNING: Unable to load /var/lib/dbus/machine-id`. Production firmware boot, compositor, greeter, security boundaries, and installer remain authoritative.

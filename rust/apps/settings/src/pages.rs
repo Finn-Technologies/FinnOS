@@ -27,6 +27,7 @@ fn value_label(text: &str) -> Label {
     let l = Label::new(Some(text));
     l.set_xalign(0.0);
     l.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    l.set_max_width_chars(38);
     l.set_selectable(true);
     l
 }
@@ -233,9 +234,9 @@ pub fn sound_page() -> gtk::Widget {
 
     // Rows 3-5: Persisted preference switches in ~/.config/finn/settings.
     for (title, key) in [
-        ("Play sound on startup", "sound_startup"),
-        ("Play UI sound effects", "sound_ui_effects"),
-        ("Play feedback when volume is changed", "sound_volume_feedback"),
+        ("Play sound on startup", "startup_sound"),
+        ("Play UI sound effects", "ui_sounds"),
+        ("Play feedback when volume is changed", "volume_feedback"),
     ] {
         let row = Box::new(Orientation::Horizontal, 10);
         row.set_height_request(24);
@@ -258,6 +259,10 @@ pub fn sound_page() -> gtk::Widget {
     let status_row = Box::new(Orientation::Horizontal, 12);
     status_row.set_height_request(28);
     let status_lbl = caption("Checking default audio output…");
+    status_lbl.set_line_wrap(true);
+    status_lbl.set_max_width_chars(46);
+    status_lbl.set_lines(2);
+    status_lbl.set_ellipsize(gtk::pango::EllipsizeMode::End);
     let mute_btn = Button::with_label("Mute");
     mute_btn.set_sensitive(false);
     status_row.pack_start(&status_lbl, true, true, 0);

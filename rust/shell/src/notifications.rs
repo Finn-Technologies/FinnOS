@@ -70,6 +70,7 @@ impl NotificationsSurface {
         }).or_else(|| {
             if !front.app_id.is_empty() {
                 assets::app_icon_pixbuf(&format!("{}.svg", front.app_id), 40)
+                    .or_else(|| assets::app_icon_pixbuf(&format!("{}-app.svg", front.app_id), 40))
             } else {
                 None
             }
@@ -95,7 +96,7 @@ impl NotificationsSurface {
                 let c = v.clamp(0.0, 1.0);
                 if let Some(w) = weak_w.upgrade() {
                     w.set_opacity(c);
-                    w.set_margin_top(((1.0 - c) * -14.0).round() as i32);
+                    w.set_margin_top(((1.0 - c) * 10.0).round() as i32);
                 }
             }
         });
@@ -133,8 +134,8 @@ impl NotificationsSurface {
 
         self.root.pack_start(&wrapper, false, false, 0);
         self.card_widgets.borrow_mut().push(wrapper.upcast());
-        self.root.set_visible(true);
-        self.root.show_all();
+        self.root.foreach(|c| c.show_all());
+        self.root.show();
         (self.on_change)();
     }
 }

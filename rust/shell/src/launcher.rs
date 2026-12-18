@@ -49,7 +49,8 @@ impl LauncherSurface {
     pub fn set_open(&self, show: bool) {
         let was_open = self.open.replace(show);
         if show {
-            self.root.set_visible(true);
+            self.root.foreach(|c| c.show_all());
+            self.root.show();
             self.entry.set_text("");
             self.entry.grab_focus();
             if !was_open {

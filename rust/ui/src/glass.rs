@@ -1665,9 +1665,10 @@ impl NotificationCard {
         });
         overlay.add(&bg);
 
-        // Foreground layout anchored inside the top 340x80 card.
+        // Foreground layout anchored inside the top 340x80 card (margins sit inside 340px).
         let row = Box::new(Orientation::Horizontal, 12);
-        row.set_size_request(340, 80);
+        row.set_size_request(-1, 52);
+        row.set_halign(Align::Fill);
         row.set_valign(Align::Start);
         row.set_margin_start(16);
         row.set_margin_end(16);
@@ -1689,11 +1690,13 @@ impl NotificationCard {
         text_col.set_valign(Align::Center);
         let title_lbl = Label::new(Some(title));
         title_lbl.set_xalign(0.0);
+        title_lbl.set_max_width_chars(22);
         title_lbl.set_ellipsize(gtk::pango::EllipsizeMode::End);
         crate::style(&title_lbl, "notif-title");
 
         let body_lbl = Label::new(Some(body));
         body_lbl.set_xalign(0.0);
+        body_lbl.set_max_width_chars(28);
         body_lbl.set_line_wrap(true);
         body_lbl.set_lines(2);
         body_lbl.set_ellipsize(gtk::pango::EllipsizeMode::End);

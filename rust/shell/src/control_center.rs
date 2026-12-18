@@ -32,7 +32,10 @@ impl ControlCenterSurface {
     pub fn set_open(&self, show: bool) {
         self.open.set(show);
         if show {
-            self.card.set_visible(true);
+            if let Some(ch) = self.card.child() {
+                ch.show_all();
+            }
+            self.card.show();
             (self.refresh_cb)();
             self.spring.set_target(1.0);
         } else {

@@ -22,7 +22,10 @@ impl FlyoutCard {
     pub fn set_open(&self, show: bool) {
         self.open.set(show);
         if show {
-            self.card.set_visible(true);
+            if let Some(ch) = self.card.child() {
+                ch.show_all();
+            }
+            self.card.show();
             (self.on_open)();
             self.spring.set_target(1.0);
         } else {
@@ -47,13 +50,17 @@ fn wrap_frosted_flyout(width: i32, height: i32, margin_start: i32) -> (EventBox,
     card.set_halign(Align::Center);
     card.set_valign(Align::End);
     card.set_margin_bottom(74);
-    card.set_margin_start(margin_start);
+    if margin_start >= 0 {
+        card.set_margin_start(margin_start);
+    } else {
+        card.set_margin_end(-margin_start);
+    }
     card.add_events(gdk::EventMask::BUTTON_PRESS_MASK);
     card.connect_button_press_event(|_, _| glib::Propagation::Stop);
 
     let open = Rc::new(Cell::new(false));
     let progress = Rc::new(Cell::new(0.0_f64));
-    let inner = Box::new(Orientation::Vertical, 10);
+    let inner = Box::new(Orientation::Vertical, 0);
     inner.set_size_request(width, height);
     inner.set_app_paintable(true);
     let p_draw = progress.clone();
@@ -64,6 +71,14 @@ fn wrap_frosted_flyout(width: i32, height: i32, margin_start: i32) -> (EventBox,
         glib::Propagation::Proceed
     });
     preferences::repaint_on_change(&inner);
+
+    // Keep padding on a child container so the glass surface spans the full flyout card.
+    let content = Box::new(Orientation::Vertical, 10);
+    content.set_margin_start(14);
+    content.set_margin_end(14);
+    content.set_margin_top(14);
+    content.set_margin_bottom(14);
+    inner.pack_start(&content, true, true, 0);
     card.add(&inner);
 
     let p_anim = progress.clone();
@@ -86,16 +101,12 @@ fn wrap_frosted_flyout(width: i32, height: i32, margin_start: i32) -> (EventBox,
         }
     });
 
-    (card, inner, open, progress, spring)
+    (card, content, open, progress, spring)
 }
 
 /// Custom frosted glass Calendar card anchored above the Time dock pill.
 pub fn build_calendar() -> FlyoutCard {
     let (card, inner, open, _progress, spring) = wrap_frosted_flyout(280, 260, 420);
-    inner.set_margin_start(14);
-    inner.set_margin_end(14);
-    inner.set_margin_top(14);
-    inner.set_margin_bottom(14);
 
     let heading = Label::new(None);
     heading.set_xalign(0.0);
@@ -160,10 +171,6 @@ pub fn build_window_switcher(
     on_status: impl Fn(String) + 'static,
 ) -> FlyoutCard {
     let (card, inner, open, _progress, spring) = wrap_frosted_flyout(320, 260, -40);
-    inner.set_margin_start(12);
-    inner.set_margin_end(12);
-    inner.set_margin_top(12);
-    inner.set_margin_bottom(12);
 
     let title = Label::new(Some("Open windows"));
     title.set_xalign(0.0);

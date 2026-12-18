@@ -207,6 +207,7 @@ fn build_ui(app: &gtk::Application, initial_page: &str) {
     let selected = Rc::new(RefCell::new(default_id));
 
     let stack = Stack::new();
+    stack.set_hhomogeneous(false);
     stack.set_transition_type(gtk::StackTransitionType::Crossfade);
     stack.set_transition_duration(finn_ui::motion());
 
@@ -326,6 +327,12 @@ fn build_ui(app: &gtk::Application, initial_page: &str) {
     shell.pack_start(&content, true, true, 0);
     glass_win.set_child(&shell);
     glass_win.show_all();
+    // Apply initial page after show_all so GtkStack does not fall back to child 0 (Wi-Fi).
+    let prev_tr = stack.transition_type();
+    stack.set_transition_type(gtk::StackTransitionType::None);
+    stack.set_visible_child_name(default_id);
+    stack.set_transition_type(prev_tr);
+    glass_win.window().resize(800, 500);
 }
 
 fn main() {

@@ -102,6 +102,11 @@ window.shell-transparent, .shell-transparent {
 .shell-oobe-list row:selected { background: #ffffff; color: #000000; }
 .shell-scroll, .shell-scroll viewport { background: transparent; border: none; }
 .shell-calendar { background: transparent; border: none; }
+.shell-calendar:selected {
+    background-color: #0066db;
+    color: #ffffff;
+    border-radius: 6px;
+}
 .shell-status-toast {
     font-family: "Fixel Display", sans-serif;
     font-size: 13px;
