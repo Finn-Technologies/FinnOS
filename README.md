@@ -10,6 +10,9 @@ FinnOS is a desktop Linux operating system built around a custom Qt 6 Wayland co
 
 ## Core Architecture at a Glance
 
+[Architecture diagram](docs/system-map.svg) · [Searchable source index](docs/system-map.html) (open locally)
+
+
 ```
 UEFI / BIOS (finn-boot / GRUB)
   └─ Plymouth boot splash (72×72 Finn mark on #0B0E14)
@@ -20,15 +23,15 @@ UEFI / BIOS (finn-boot / GRUB)
                  ├─ finn-shell (Qt Quick adaptive System UI overlay)
                  ├─ finn-wallpaper (LayerBackground surface)
                  ├─ finn-mcp (stdio MCP server for local & SSH AI agents)
-                 └─ Apps (11 first-party + Linux / Windows / macOS / OHOS / Android)
+                 └─ Apps (12 registry + Linux / Windows / macOS / OHOS / Android)
 ```
 
 ---
 
 ## First-Party Applications
 
-Eleven registry applications ship in `assets/apps.registry`:
-`Settings`, `Files`, `Terminal`, `Notes`, `Store`, `Viewer`, `Monitor`, `Calculator`, `Archive`, `Capture`, and `Flourish` (Chromium/QtWebEngine browser).
+Twelve registry applications ship in `assets/apps.registry`:
+`Settings`, `Files`, `Terminal`, `DeepSystem`, `Notes`, `Store`, `Viewer`, `Monitor`, `Calculator`, `Archive`, `Capture`, and `Flourish` (Chromium/QtWebEngine browser).
 
 Four non-registry system applications support the OS lifecycle:
 `finn-greeter` (login), `finn-oobe` (first-boot setup), `recovery-mode` (offline installer and disk utility), and `finn-wallpaper`.

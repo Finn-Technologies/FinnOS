@@ -1,12 +1,16 @@
 # FinnOS Documentation
 
 Every document in this directory is the single source of truth for its topic. Start with [AGENTS.md](../AGENTS.md) if you are an AI coding agent, or [README.md](../README.md) for a top-level project overview.
+[Explore the searchable system map](system-map.html) · [View the architecture diagram](system-map.svg)
+
+Open the HTML file locally from a checkout. Rebuild its index with `python3 scripts/system-map.py`.
+
 
 | Document | Covers |
 | :--- | :--- |
 | [mcp-and-vm.md](mcp-and-vm.md) | **`finn-mcp` MCP server**, SSH-to-VM agent workflow, VM discovery/provisioning, native FinnOS verification |
 | [architecture.md](architecture.md) | Boot chain, `finn-comp` (`SceneLayer`), `finn-session` protocol, `finn-shell`, login/accounts/security, shared paths, and **what is not here yet** |
-| [apps-and-sdk.md](apps-and-sdk.md) | 11 first-party apps + 4 system apps, `FinnUI 1.0` controls, `ui/_tokens.fui` design tokens, `finn-sdk` CLI |
+| [apps-and-sdk.md](apps-and-sdk.md) | 12 registry apps + 4 system apps, `FinnUI 1.0` controls, `ui/_tokens.fui` design tokens, `finn-sdk` CLI |
 | [compatibility.md](compatibility.md) | Linux, Windows (`finn-win`), macOS (`finn-darwin`), OpenHarmony (`finn-ohos`), and Android (`finn-android`) runtimes |
 | [hardware.md](hardware.md) | Supported architectures, verified VMs, storage floors, Apple Wi-Fi licensing, and unverified hardware |
 | [networking.md](networking.md) | NetworkManager, Wi-Fi (`finn-wifi-join`), saved networks, proxy (`finn-proxy`), VPN (`finn-vpn`), drivers |

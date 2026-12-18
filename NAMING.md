@@ -22,11 +22,11 @@ Platform names are single CamelCase words without spaces:
 
 ## 2. First-Party Applications
 
-First-party apps use **plain nouns** in user-facing UI and documentation — **never** prefix them with `Finn` (write `Settings`, `Files`, `Store`, not `Finn Settings` or `Finn Files`):
+First-party apps use **standalone names** (usually plain nouns) in user-facing UI and documentation — **never** prefix them with `Finn` (write `Settings`, `Files`, `Store`, not `Finn Settings` or `Finn Files`):
 
-`Settings`, `Files`, `Terminal`, `Notes`, `Store`, `Viewer`, `Monitor`, `Calculator`, `Archive`, `Capture`, `Flourish`.
+`Settings`, `Files`, `Terminal`, `DeepSystem`, `Notes`, `Store`, `Viewer`, `Monitor`, `Calculator`, `Archive`, `Capture`, `Flourish`.
 
-Their corresponding app IDs in `assets/apps.registry` are lowercase single words (`settings`, `files`, `terminal`, `notes`, `store`, `viewer`, `monitor`, `calculator`, `archive`, `capture`, `flourish`).
+Their corresponding app IDs in `assets/apps.registry` are lowercase single words (`settings`, `files`, `terminal`, `deepsystem`, `notes`, `store`, `viewer`, `monitor`, `calculator`, `archive`, `capture`, `flourish`).
 
 ---
 

@@ -5,7 +5,7 @@
 ## 1. First-Party Applications
 
 ### Registry Applications (`assets/apps.registry`)
-Every registry app uses a plain-noun display name (see [NAMING.md](../NAMING.md)) and installs under `/usr/local/bin/finn-<id>`:
+Every registry app uses its registered display name (see [NAMING.md](../NAMING.md)) and installs under `/usr/local/bin/finn-<id>`:
 
 | ID | Display Name | Binary | Purpose |
 | :--- | :--- | :--- | :--- |

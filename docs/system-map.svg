@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="944" viewBox="0 0 1200 944" role="img" aria-labelledby="title"><title id="title">FinnOS boot flow, desktop processes and supporting components</title><rect width="1200" height="944" fill="#0B0E14"/>
+<text x="40" y="57" fill="white" font-family="DejaVu Sans,sans-serif" font-size="38" font-weight="700">FinnOS</text>
+<text x="210" y="55" fill="#b6c5dc" font-family="DejaVu Sans,sans-serif" font-size="25" font-weight="400">System architecture</text>
+<text x="964" y="52" fill="#7ab8ff" font-family="DejaVu Sans,sans-serif" font-size="17" font-weight="700">SOURCE  /  0.0.3</text>
+<text x="40" y="104" fill="#7ab8ff" font-family="DejaVu Sans,sans-serif" font-size="16" font-weight="700">01    STARTUP    /    NORMAL LOGIN PATH</text>
+<rect x="40" y="124" width="250" height="117" rx="14" fill="#141d2b" stroke="#304058"/>
+<text x="58" y="156" fill="#7ab8ff" font-family="DejaVu Sans,sans-serif" font-size="18" font-weight="700">Boot selection</text>
+<text x="58" y="181" fill="#d3deef" font-family="DejaVu Sans,sans-serif" font-size="16" font-weight="400">finn-boot or GRUB</text>
+<text x="58" y="206" fill="#d3deef" font-family="DejaVu Sans,sans-serif" font-size="16" font-weight="400">Kernel + Plymouth</text>
+<text x="298" y="186" fill="#7ab8ff" font-family="DejaVu Sans,sans-serif" font-size="26" font-weight="400">→</text>
+<rect x="330" y="124" width="250" height="117" rx="14" fill="#141d2b" stroke="#304058"/>
+<text x="348" y="156" fill="#7ab8ff" font-family="DejaVu Sans,sans-serif" font-size="18" font-weight="700">Display</text>
+<text x="348" y="181" fill="#d3deef" font-family="DejaVu Sans,sans-serif" font-size="16" font-weight="400">seatd + finn-comp</text>
+<text x="348" y="206" fill="#d3deef" font-family="DejaVu Sans,sans-serif" font-size="16" font-weight="400">Wayland on tty1</text>
+<text x="588" y="186" fill="#7ab8ff" font-family="DejaVu Sans,sans-serif" font-size="26" font-weight="400">→</text>
+<rect x="620" y="124" width="250" height="117" rx="14" fill="#141d2b" stroke="#304058"/>
+<text x="638" y="156" fill="#7ab8ff" font-family="DejaVu Sans,sans-serif" font-size="18" font-weight="700">Sign-in</text>
+<text x="638" y="181" fill="#d3deef" font-family="DejaVu Sans,sans-serif" font-size="16" font-weight="400">finn-greeter</text>
+<text x="638" y="206" fill="#d3deef" font-family="DejaVu Sans,sans-serif" font-size="16" font-weight="400">finn-login-auth · PAM</text>
+<text x="878" y="186" fill="#7ab8ff" font-family="DejaVu Sans,sans-serif" font-size="26" font-weight="400">→</text>
+<rect x="910" y="124" width="250" height="117" rx="14" fill="#141d2b" stroke="#304058"/>
+<text x="928" y="156" fill="#7ab8ff" font-family="DejaVu Sans,sans-serif" font-size="18" font-weight="700">User session</text>
+<text x="928" y="181" fill="#d3deef" font-family="DejaVu Sans,sans-serif" font-size="16" font-weight="400">finn-session</text>
+<text x="928" y="206" fill="#d3deef" font-family="DejaVu Sans,sans-serif" font-size="16" font-weight="400">finn-shell + wallpaper</text>
+<text x="42" y="276" fill="#ffca81" font-family="DejaVu Sans,sans-serif" font-size="17" font-weight="400">First setup   →   finn-oobe on installed systems</text>
+<text x="613" y="276" fill="#ffca81" font-family="DejaVu Sans,sans-serif" font-size="17" font-weight="400">Recovery boot   →   recovery-mode instead of finn-comp</text>
+<text x="40" y="329" fill="#67dec9" font-family="DejaVu Sans,sans-serif" font-size="16" font-weight="700">02    DESKTOP    /    WHO TALKS TO WHOM</text>
+<rect x="40" y="349" width="360" height="142" rx="14" fill="#141d2b" stroke="#304058"/>
+<text x="58" y="381" fill="#67dec9" font-family="DejaVu Sans,sans-serif" font-size="18" font-weight="700">finn-shell</text>
+<text x="58" y="406" fill="#d3deef" font-family="DejaVu Sans,sans-serif" font-size="16" font-weight="400">Desktop · tablet · mobile · TV</text>
+<text x="58" y="431" fill="#d3deef" font-family="DejaVu Sans,sans-serif" font-size="16" font-weight="400">Dock, search and lock screen</text>
+<text x="58" y="456" fill="#d3deef" font-family="DejaVu Sans,sans-serif" font-size="16" font-weight="400">Overlay passes clicks through</text>
+<rect x="420" y="349" width="360" height="142" rx="14" fill="#141d2b" stroke="#304058"/>
+<text x="438" y="381" fill="#67dec9" font-family="DejaVu Sans,sans-serif" font-size="18" font-weight="700">finn-session</text>
+<text x="438" y="406" fill="#d3deef" font-family="DejaVu Sans,sans-serif" font-size="16" font-weight="400">Checks the caller’s user ID</text>
+<text x="438" y="431" fill="#d3deef" font-family="DejaVu Sans,sans-serif" font-size="16" font-weight="400">Resolves app IDs in the registry</text>
+<text x="438" y="456" fill="#d3deef" font-family="DejaVu Sans,sans-serif" font-size="16" font-weight="400">Launches apps as the user</text>
+<rect x="800" y="349" width="360" height="142" rx="14" fill="#141d2b" stroke="#304058"/>
+<text x="818" y="381" fill="#67dec9" font-family="DejaVu Sans,sans-serif" font-size="18" font-weight="700">finn-comp</text>
+<text x="818" y="406" fill="#d3deef" font-family="DejaVu Sans,sans-serif" font-size="16" font-weight="400">Manages windows and input</text>
+<text x="818" y="431" fill="#d3deef" font-family="DejaVu Sans,sans-serif" font-size="16" font-weight="400">Stacks eight Wayland layers</text>
+<text x="818" y="456" fill="#d3deef" font-family="DejaVu Sans,sans-serif" font-size="16" font-weight="400">Keeps app IDs out of display logic</text>
+<text x="42" y="525" fill="#b6c5dc" font-family="DejaVu Sans,sans-serif" font-size="17" font-weight="400">Launch     Shell  →  session socket  →  broker  →  app process</text>
+<text x="42" y="556" fill="#b6c5dc" font-family="DejaVu Sans,sans-serif" font-size="17" font-weight="400">Display     App  →  Wayland surface  →  compositor  →  screen</text>
+<text x="42" y="587" fill="#b6c5dc" font-family="DejaVu Sans,sans-serif" font-size="17" font-weight="400">Control     finn-mcp  →  finn_desktop_v1 for desktop actions  ·  session socket for app requests</text>
+<text x="40" y="641" fill="#ffca81" font-family="DejaVu Sans,sans-serif" font-size="16" font-weight="700">03    SHARED COMPONENTS    /    PLATFORM AND DELIVERY</text>
+<rect x="40" y="661" width="360" height="117" rx="14" fill="#141d2b" stroke="#304058"/>
+<text x="58" y="693" fill="#ffca81" font-family="DejaVu Sans,sans-serif" font-size="18" font-weight="700">FinnUX · FinnUI · FinnSDK</text>
+<text x="58" y="718" fill="#d3deef" font-family="DejaVu Sans,sans-serif" font-size="16" font-weight="400">Design tokens and live themes</text>
+<text x="58" y="743" fill="#d3deef" font-family="DejaVu Sans,sans-serif" font-size="16" font-weight="400">Qt 6 widgets and QML controls</text>
+<rect x="420" y="661" width="360" height="117" rx="14" fill="#141d2b" stroke="#304058"/>
+<text x="438" y="693" fill="#ffca81" font-family="DejaVu Sans,sans-serif" font-size="18" font-weight="700">Applications</text>
+<text x="438" y="718" fill="#d3deef" font-family="DejaVu Sans,sans-serif" font-size="16" font-weight="400">12 registry apps + 4 system apps</text>
+<text x="438" y="743" fill="#d3deef" font-family="DejaVu Sans,sans-serif" font-size="16" font-weight="400">DeepSystem starts CoreAI on request</text>
+<rect x="800" y="661" width="360" height="117" rx="14" fill="#141d2b" stroke="#304058"/>
+<text x="818" y="693" fill="#ffca81" font-family="DejaVu Sans,sans-serif" font-size="18" font-weight="700">Compatibility</text>
+<text x="818" y="718" fill="#d3deef" font-family="DejaVu Sans,sans-serif" font-size="16" font-weight="400">Linux · Windows · macOS</text>
+<text x="818" y="743" fill="#d3deef" font-family="DejaVu Sans,sans-serif" font-size="16" font-weight="400">OpenHarmony · Android</text>
+<rect x="40" y="798" width="360" height="117" rx="14" fill="#141d2b" stroke="#304058"/>
+<text x="58" y="830" fill="#ffca81" font-family="DejaVu Sans,sans-serif" font-size="18" font-weight="700">System services</text>
+<text x="58" y="855" fill="#d3deef" font-family="DejaVu Sans,sans-serif" font-size="16" font-weight="400">Accounts, storage and displays</text>
+<text x="58" y="880" fill="#d3deef" font-family="DejaVu Sans,sans-serif" font-size="16" font-weight="400">NetworkManager · BlueZ · PipeWire</text>
+<rect x="420" y="798" width="360" height="117" rx="14" fill="#141d2b" stroke="#304058"/>
+<text x="438" y="830" fill="#ffca81" font-family="DejaVu Sans,sans-serif" font-size="18" font-weight="700">Installation and updates</text>
+<text x="438" y="855" fill="#d3deef" font-family="DejaVu Sans,sans-serif" font-size="16" font-weight="400">ISO builder and recovery planner</text>
+<text x="438" y="880" fill="#d3deef" font-family="DejaVu Sans,sans-serif" font-size="16" font-weight="400">Signed A/B updates · boot health</text>
+<rect x="800" y="798" width="360" height="117" rx="14" fill="#141d2b" stroke="#304058"/>
+<text x="818" y="830" fill="#ffca81" font-family="DejaVu Sans,sans-serif" font-size="18" font-weight="700">Development</text>
+<text x="818" y="855" fill="#d3deef" font-family="DejaVu Sans,sans-serif" font-size="16" font-weight="400">SDK templates and VM scripts</text>
+<text x="818" y="880" fill="#d3deef" font-family="DejaVu Sans,sans-serif" font-size="16" font-weight="400">Host tests · CI · package repository</text></svg>
