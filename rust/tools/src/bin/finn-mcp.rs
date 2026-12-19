@@ -191,7 +191,49 @@ fn tool_catalogue() -> Value {
                             "hackerGlitch": { "type": "boolean" },
                             "hackerCursorGlow": { "type": "boolean" },
                             "searchCaseSensitive": { "type": "boolean" },
-                            "broadcast": { "type": "boolean" }
+                            "broadcast": { "type": "boolean" },
+                            "paddingX": { "type": "number", "minimum": 0, "maximum": 80 },
+                            "lineHeight": { "type": "number", "minimum": 1, "maximum": 2.4 },
+                            "dimOpacity": { "type": "number", "minimum": 0.2, "maximum": 1 },
+                            "cursorStyle": { "enum": ["block", "underline", "bar"] },
+                            "cursorColor": { "type": "string", "maxLength": 32 },
+                            "cursorOpacity": { "type": "number", "minimum": 0.1, "maximum": 1 },
+                            "selectionColor": { "type": "string", "maxLength": 32 },
+                            "selectionOpacity": { "type": "number", "minimum": 0.05, "maximum": 1 },
+                            "showScrollbar": { "type": "boolean" },
+                            "scrollSpeed": { "type": "number", "minimum": 0.2, "maximum": 4 },
+                            "splitRatio": { "type": "number", "minimum": 0.15, "maximum": 0.85 },
+                            "fetchSysinfoAlways": { "type": "boolean" },
+                            "contrastGuard": { "type": "boolean" },
+                            "rainAllThemes": { "type": "boolean" },
+                            "rainFont": { "type": "string", "maxLength": 80 },
+                            "rainFontSize": { "type": "number", "minimum": 6, "maximum": 32 },
+                            "rainSpeed": { "type": "number", "minimum": 0.1, "maximum": 6 },
+                            "rainDensity": { "type": "integer", "minimum": 1, "maximum": 12 },
+                            "rainOpacity": { "type": "number", "minimum": 0.05, "maximum": 1 },
+                            "rainGlyphs": { "type": "string", "maxLength": 256 },
+                            "rainColor": { "type": "string", "maxLength": 32 },
+                            "rainHeadColor": { "type": "string", "maxLength": 32 },
+                            "effectsAllThemes": { "type": "boolean" },
+                            "scanlineSpacing": { "type": "number", "minimum": 2, "maximum": 24 },
+                            "scanlineOpacity": { "type": "number", "minimum": 0, "maximum": 0.4 },
+                            "vignetteStrength": { "type": "number", "minimum": 0, "maximum": 1 },
+                            "wanderbandSpeed": { "type": "number", "minimum": 0.1, "maximum": 4 },
+                            "wanderbandOpacity": { "type": "number", "minimum": 0, "maximum": 0.35 },
+                            "glitchInterval": { "type": "integer", "minimum": 5, "maximum": 200 },
+                            "cursorGlowRadius": { "type": "number", "minimum": 4, "maximum": 60 },
+                            "cursorGlowOpacity": { "type": "number", "minimum": 0, "maximum": 1 },
+                            "customTheme": { "type": "boolean" },
+                            "customBg": { "type": "string", "maxLength": 32 },
+                            "customPanel": { "type": "string", "maxLength": 32 },
+                            "customLine": { "type": "string", "maxLength": 32 },
+                            "customInk": { "type": "string", "maxLength": 32 },
+                            "customDim": { "type": "string", "maxLength": 32 },
+                            "customAccent": { "type": "string", "maxLength": 32 },
+                            "customNormal": { "type": "string", "maxLength": 160 },
+                            "customBright": { "type": "string", "maxLength": 160 },
+                            "customPalette": { "type": "string", "maxLength": 160 },
+                            "customSwatch": { "type": "string", "maxLength": 100 }
                         }
                     }
                 },
@@ -208,7 +250,8 @@ const TERMINAL_BOOL_KEYS: &[&str] = &[
     "tabShowIcons", "showStatusBar", "statusCpu", "statusRam", "statusDisk", "statusGpu",
     "statusClock", "statusLoad", "statusCmd", "closeConfirm", "fetchBanner", "fetchExtended",
     "hackerRain", "hackerScanlines", "hackerVignette", "hackerWanderband", "hackerGlitch",
-    "hackerCursorGlow", "searchCaseSensitive", "broadcast",
+    "hackerCursorGlow", "searchCaseSensitive", "broadcast", "showScrollbar",
+    "fetchSysinfoAlways", "contrastGuard", "rainAllThemes", "effectsAllThemes", "customTheme",
 ];
 const TERMINAL_ICONS: &[&str] = &[
     "terminal", "code", "rocket", "server", "database", "globe", "folder", "git-branch",
@@ -298,6 +341,17 @@ fn json_f64(v: &Value) -> Option<f64> {
     }
 }
 
+fn valid_hex(s: &str) -> bool {
+    s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit())
+}
+fn valid_hex_or_empty(s: &str) -> bool { s.is_empty() || valid_hex(s) }
+fn float_range(value: &Value, key: &str, lo: f64, hi: f64, decimals: usize) -> Result<String, String> {
+    let n = json_f64(value).ok_or_else(|| format!("'{key}' expects a number"))?;
+    if !n.is_finite() || n < lo || n > hi {
+        return Err(format!("'{key}' must be between {lo} and {hi}"));
+    }
+    Ok(format!("{n:.decimals$}"))
+}
 fn validate_terminal_change(key: &str, value: &Value) -> Result<String, String> {
     if TERMINAL_BOOL_KEYS.contains(&key) {
         return json_bool(value).map(|b| b.to_string()).ok_or_else(|| format!("'{key}' expects true or false"));
@@ -350,6 +404,63 @@ fn validate_terminal_change(key: &str, value: &Value) -> Result<String, String> 
             let n = json_int(value).ok_or("'fetchRain' expects 0, 1 or 2")?;
             if !(0..=2).contains(&n) { return Err("'fetchRain' must be 0, 1 or 2".into()); }
             Ok(n.to_string())
+        }
+        "rainDensity" => {
+            let n = json_int(value).ok_or("'rainDensity' expects an integer 1-12")?;
+            if !(1..=12).contains(&n) { return Err("'rainDensity' must be between 1 and 12".into()); }
+            Ok(n.to_string())
+        }
+        "glitchInterval" => {
+            let n = json_int(value).ok_or("'glitchInterval' expects an integer 5-200")?;
+            if !(5..=200).contains(&n) { return Err("'glitchInterval' must be between 5 and 200".into()); }
+            Ok(n.to_string())
+        }
+        "paddingX" => float_range(value, "paddingX", 0.0, 80.0, 0),
+        "lineHeight" => float_range(value, "lineHeight", 1.0, 2.4, 2),
+        "dimOpacity" => float_range(value, "dimOpacity", 0.2, 1.0, 2),
+        "cursorOpacity" => float_range(value, "cursorOpacity", 0.1, 1.0, 2),
+        "selectionOpacity" => float_range(value, "selectionOpacity", 0.05, 1.0, 2),
+        "scrollSpeed" => float_range(value, "scrollSpeed", 0.2, 4.0, 2),
+        "splitRatio" => float_range(value, "splitRatio", 0.15, 0.85, 2),
+        "rainFontSize" => float_range(value, "rainFontSize", 6.0, 32.0, 1),
+        "rainSpeed" => float_range(value, "rainSpeed", 0.1, 6.0, 2),
+        "rainOpacity" => float_range(value, "rainOpacity", 0.05, 1.0, 2),
+        "scanlineSpacing" => float_range(value, "scanlineSpacing", 2.0, 24.0, 1),
+        "scanlineOpacity" => float_range(value, "scanlineOpacity", 0.0, 0.4, 3),
+        "vignetteStrength" => float_range(value, "vignetteStrength", 0.0, 1.0, 2),
+        "wanderbandSpeed" => float_range(value, "wanderbandSpeed", 0.1, 4.0, 2),
+        "wanderbandOpacity" => float_range(value, "wanderbandOpacity", 0.0, 0.35, 3),
+        "cursorGlowRadius" => float_range(value, "cursorGlowRadius", 4.0, 60.0, 1),
+        "cursorGlowOpacity" => float_range(value, "cursorGlowOpacity", 0.0, 1.0, 2),
+        "cursorStyle" => {
+            let v = value.as_str().ok_or("'cursorStyle' expects block, underline or bar")?.to_ascii_lowercase();
+            if !matches!(v.as_str(), "block" | "underline" | "bar") { return Err("'cursorStyle' must be block, underline or bar".into()); }
+            Ok(v)
+        }
+        "rainFont" => {
+            let v = value.as_str().ok_or("'rainFont' expects a string")?.trim();
+            if v.chars().count() > 80 || v.chars().any(char::is_control) || v.contains('\n') { return Err("Invalid rainFont".into()); }
+            Ok(v.to_owned())
+        }
+        "rainGlyphs" => {
+            let v = value.as_str().ok_or("'rainGlyphs' expects a string")?;
+            if v.chars().count() > 256 || v.chars().any(|c| c == '\n' || c == '\r' || c == '\0') { return Err("Invalid rainGlyphs".into()); }
+            Ok(v.to_owned())
+        }
+        "cursorColor" | "selectionColor" | "rainColor" | "rainHeadColor" | "customBg" | "customPanel" | "customLine" | "customInk" | "customDim" | "customAccent" => {
+            let v = value.as_str().ok_or_else(|| format!("'{key}' expects a hex colour or empty string"))?.trim();
+            if !valid_hex_or_empty(v) { return Err(format!("'{key}' must be #rrggbb or empty")); }
+            Ok(v.to_owned())
+        }
+        "customNormal" | "customBright" | "customPalette" | "customSwatch" => {
+            let v = value.as_str().ok_or_else(|| format!("'{key}' expects comma-separated #rrggbb colours"))?.trim();
+            if v.is_empty() { return Ok(String::new()); }
+            let n = if key == "customSwatch" { 4 } else { 8 };
+            let parts: Vec<&str> = v.split(',').collect();
+            if parts.len() != n || !parts.iter().all(|p| valid_hex(p.trim())) {
+                return Err(format!("'{key}' must contain {n} comma-separated #rrggbb colours"));
+            }
+            Ok(parts.iter().map(|p| p.trim()).collect::<Vec<_>>().join(","))
         }
         other => Err(format!("Unknown terminal config key '{other}'")),
     }
@@ -959,5 +1070,21 @@ mod tests {
         assert_eq!(validate_terminal_change("tabIcon", &json!("rocket")).unwrap(), "rocket");
         assert!(validate_terminal_change("tabIcon", &json!("bogus")).is_err());
         assert!(validate_terminal_change("unknownKey", &json!(1)).is_err());
+    }
+
+    #[test]
+    fn terminal_config_custom_theme_and_rain_validation() {
+        assert_eq!(validate_terminal_change("rainSpeed", &json!(2.5)).unwrap(), "2.50");
+        assert_eq!(validate_terminal_change("rainDensity", &json!(9)).unwrap(), "9");
+        assert!(validate_terminal_change("rainDensity", &json!(99)).is_err());
+        assert_eq!(validate_terminal_change("rainAllThemes", &json!(true)).unwrap(), "true");
+        assert_eq!(validate_terminal_change("rainGlyphs", &json!("01<>")).unwrap(), "01<>");
+        assert_eq!(validate_terminal_change("customTheme", &json!(true)).unwrap(), "true");
+        assert_eq!(validate_terminal_change("customBg", &json!("#112233")).unwrap(), "#112233");
+        assert!(validate_terminal_change("customBg", &json!("blue")).is_err());
+        assert_eq!(validate_terminal_change("customNormal", &json!("#111111,#222222,#333333,#444444,#555555,#666666,#777777,#888888")).unwrap(), "#111111,#222222,#333333,#444444,#555555,#666666,#777777,#888888");
+        assert!(validate_terminal_change("customNormal", &json!("#111111")).is_err());
+        assert_eq!(validate_terminal_change("cursorStyle", &json!("underline")).unwrap(), "underline");
+        assert!(validate_terminal_change("cursorStyle", &json!("dot")).is_err());
     }
 }
