@@ -362,6 +362,7 @@ EOF
   local pair
   for pair in "finn-comp.service:etc/systemd/system/finn-comp.service" \
               "finn-session.service:etc/systemd/system/finn-session.service" \
+              "finn-user-runtime.service:etc/systemd/system/finn-user-runtime.service" \
               "finn-shell.service:etc/systemd/system/finn-shell.service" \
               "finn-wallpaper.service:etc/systemd/system/finn-wallpaper.service" \
               "finn-failure.service:etc/systemd/system/finn-failure.service" \

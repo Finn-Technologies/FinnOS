@@ -229,6 +229,7 @@ rm -f /etc/systemd/system/getty@tty1.service.d/autologin.conf
 rmdir /etc/systemd/system/getty@tty1.service.d 2>/dev/null || true
 install -Dm644 "$HERE/finn-comp.service"    /etc/systemd/system/finn-comp.service
 install -Dm644 "$HERE/finn-session.service" /etc/systemd/system/finn-session.service
+install -Dm644 "$HERE/finn-user-runtime.service" /etc/systemd/system/finn-user-runtime.service
 install -Dm644 "$HERE/finn-shell.service"   /etc/systemd/system/finn-shell.service
 install -Dm644 "$HERE/finn-wallpaper.service" /etc/systemd/system/finn-wallpaper.service
 install -Dm644 "$HERE/finn-failure.service" /etc/systemd/system/finn-failure.service

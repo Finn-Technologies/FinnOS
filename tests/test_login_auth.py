@@ -48,6 +48,36 @@ class LoginUnitTest(unittest.TestCase):
         # only keep the runtime-dir unit that creates the pre-OOBE directory.
         self.assertNotIn("user-runtime-dir@1000.service", self.unit("finn-shell.service"))
 
+    def test_logind_session_tracks_the_broker_without_adopting_apps(self):
+        broker = self.unit("finn-session.service").splitlines()
+        self.assertIn("Wants=finn-user-runtime.service", broker)
+        self.assertFalse(any(line.startswith("PAMName=") for line in broker))
+        runtime = self.unit("finn-user-runtime.service").splitlines()
+        for line in ("BindsTo=finn-session.service", "After=finn-session.service",
+                     "PartOf=finn-session.service", "ConditionPathExists=/run/finn/login-user",
+                     "ConditionPathExists=/etc/systemd/system/finn-user-runtime.service.d/10-login-user.conf",
+                     "PAMName=system-login", "Environment=XDG_SESSION_CLASS=background",
+                     "NoNewPrivileges=yes", "ExecStart=/usr/bin/sleep infinity"):
+            self.assertIn(line, runtime)
+        self.assertNotIn("[Install]", runtime)
+        self.assertNotIn("User=root", runtime)
+
+    def test_login_writes_and_removes_the_runtime_account_with_the_broker(self):
+        source = (ROOT / "tools/finn-login-auth.cpp").read_text()
+        self.assertIn('kUserRuntimeBaseUnit = "finn-user-runtime"', source)
+        units = source.split("kDropinServices[]", 1)[1].split("};", 1)[0]
+        for name in ("kSessionBaseUnit", "kUserRuntimeBaseUnit", "kShellBaseUnit", "kWallpaperBaseUnit"):
+            self.assertIn(name, units)
+        for function in ("bool write_login_files(", "void remove_login_files("):
+            body = source.split(function, 1)[1].split("\n}", 1)[0]
+            self.assertIn(" : kDropinServices)", body)
+
+    def test_runtime_is_shipped_on_every_install_path(self):
+        name = "finn-user-runtime.service"
+        for script in ("base/setup.sh", "vm/deploy.sh", "vm/finn-chroot.sh"):
+            self.assertIn(f"/etc/systemd/system/{name}", (ROOT / script).read_text(), script)
+        self.assertIn(f'"{name}:etc/systemd/system/{name}"', (ROOT / "base/mkfinniso").read_text())
+
     def test_pam_stack_refuses_empty_passwords(self):
         pam = (ROOT / "base/airootfs/etc/pam.d/finn-login-auth").read_text()
         for line in ("auth      required  pam_unix.so",

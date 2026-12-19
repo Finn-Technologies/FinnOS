@@ -40,13 +40,23 @@ on the serial port. This exercises the generic bootloader. Test the
 On a fresh installed disk, choose a username other than `finn` during
 first-boot setup. Before rebooting, open Terminal and compare `id -un`,
 `cat /var/lib/finn/primary_user`, and the first line of `/run/finn/login-user`.
-All three must name the new account. Check `systemctl show -p User -p NeedDaemonReload finn-session finn-shell finn-wallpaper`
+All three must name the new account. Check `systemctl show -p User -p NeedDaemonReload finn-session finn-user-runtime finn-shell finn-wallpaper`
 for the same user and `NeedDaemonReload=no` on each service. Check that
 `systemctl is-active "user@$(id -u).service"` prints `active`, the session
 bus exists in `$XDG_RUNTIME_DIR`, and `wpctl status` can reach PipeWire.
 The temporary account should have no entry in `/var/lib/systemd/linger`. Verify that
 the new account can lock, unlock and sign in after a restart. The handoff
 tests use service doubles to check reload order and setup retry on failure.
+
+On a disposable VM with the default logind timeout, open an app and check
+`/proc/<app-pid>/cgroup` for `finn-session.service`. Run
+`sudo systemd-run --wait --pipe /usr/bin/runuser -u "$(id -un)" -- /usr/bin/id`
+from Terminal to open and close a separate PAM session. Wait 20 seconds.
+Check the bus, `wpctl status` and a new app launch again. Confirm
+`loginctl show-user "$(id -un)" -p Linger` returns `Linger=no`. Sign out.
+From a separate administrative account, verify the app exited, the old
+runtime directory disappeared and `finn-user-runtime.service` is inactive
+at the greeter.
 
 For Turkish Q, select Turkish again during setup if the region suggests a
 different layout. Confirm `kb_layout=tr` in `/var/lib/finn/settings` and

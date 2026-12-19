@@ -166,6 +166,7 @@ rsh "$HOST" "cd $REMOTE && \
              $SUDO hostnamectl set-hostname finnos 2>/dev/null || printf 'finnos\n' | $SUDO tee /etc/hostname >/dev/null && \
              $SUDO install -Dm644 base/finn-comp.service /etc/systemd/system/finn-comp.service && \
              $SUDO install -Dm644 base/finn-session.service /etc/systemd/system/finn-session.service && \
+             $SUDO install -Dm644 base/finn-user-runtime.service /etc/systemd/system/finn-user-runtime.service && \
              $SUDO install -Dm644 base/finn-shell.service /etc/systemd/system/finn-shell.service && \
              $SUDO install -Dm644 base/finn-wallpaper.service /etc/systemd/system/finn-wallpaper.service && \
              $SUDO install -Dm644 base/finn-failure.service /etc/systemd/system/finn-failure.service && \

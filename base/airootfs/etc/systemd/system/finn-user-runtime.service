@@ -1,0 +1,20 @@
+[Unit]
+Description=Keep the signed-in user's runtime available to the desktop
+# Setup uses the provisioning account until login writes both files.
+ConditionPathExists=/run/finn/login-user
+ConditionPathExists=/etc/systemd/system/finn-user-runtime.service.d/10-login-user.conf
+BindsTo=finn-session.service
+After=finn-session.service
+PartOf=finn-session.service
+
+[Service]
+Type=exec
+# Only this process enters the logind scope. Putting PAMName on the
+# broker would move apps out of the cgroup that stops them on logout.
+User=finn
+PAMName=system-login
+Environment=XDG_SESSION_CLASS=background
+NoNewPrivileges=yes
+ExecStart=/usr/bin/sleep infinity
+Restart=on-failure
+RestartSec=2

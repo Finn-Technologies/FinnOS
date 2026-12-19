@@ -3,6 +3,7 @@ Description=FinnOS session broker (finn-session)
 Documentation=man:finn-session(1)
 After=finn-comp.service user-runtime-dir@1000.service
 Wants=finn-comp.service user-runtime-dir@1000.service
+Wants=finn-user-runtime.service
 OnFailure=finn-failure.service
 
 [Service]

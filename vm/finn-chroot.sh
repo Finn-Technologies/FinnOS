@@ -292,6 +292,7 @@ if [ "$REPAIR_ONLY" != 1 ]; then
     step "the system units"
     get /etc/systemd/system/finn-comp.service base/finn-comp.service
     get /etc/systemd/system/finn-session.service base/finn-session.service
+    get /etc/systemd/system/finn-user-runtime.service base/finn-user-runtime.service
     get /etc/systemd/system/finn-shell.service base/finn-shell.service
     get /etc/systemd/system/finn-wallpaper.service base/finn-wallpaper.service
     get /etc/systemd/system/finn-failure.service base/finn-failure.service

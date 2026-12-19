@@ -2,7 +2,7 @@
 //
 // It is the only program in the tree with PAM authority. The greeter runs as
 // its own user and speaks a line-oriented socket; root owns the password, the
-// account state and the three session drop-ins. The greeter never sees a
+// account state and the session drop-ins. The greeter never sees a
 // password beyond the one the user typed, and this program never prints one.
 //
 // Layout:
@@ -100,6 +100,7 @@ constexpr const char* kLoginServiceName = "finn-login-auth";
 constexpr const char* kSessionUnit = "finn-session.service";
 constexpr const char* kGreeterUnit = "finn-greeter.service";
 constexpr const char* kSessionBaseUnit = "finn-session";
+constexpr const char* kUserRuntimeBaseUnit = "finn-user-runtime";
 constexpr const char* kShellBaseUnit = "finn-shell";
 constexpr const char* kWallpaperBaseUnit = "finn-wallpaper";
 constexpr const char* kGreeterGroup = "greeter";
@@ -424,7 +425,8 @@ bool write_atomic(const std::string& path, std::string_view content, mode_t mode
 
 // ------------------------------------------------------------ login files ---
 
-const char* const kDropinServices[] = {kSessionBaseUnit, kShellBaseUnit, kWallpaperBaseUnit};
+const char* const kDropinServices[] = {
+    kSessionBaseUnit, kUserRuntimeBaseUnit, kShellBaseUnit, kWallpaperBaseUnit};
 
 std::string login_dropin_path(const LoginPaths& paths, std::string_view service) {
     return paths.systemd_dir + "/" + std::string(service) + ".service.d/" +
