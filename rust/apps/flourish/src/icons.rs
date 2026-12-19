@@ -30,7 +30,9 @@ pub fn theme_icon(id: &'static str, svg: &'static [u8], size: i32) -> DrawingAre
         } else {
             (24, 28, 36, 210)
         };
-        if let Some(pb) = media::render_svg_bytes_tinted_cached(id, svg, size as u32, size as u32, scale, tint) {
+        if let Some(pb) =
+            media::render_svg_bytes_tinted_cached(id, svg, size as u32, size as u32, scale, tint)
+        {
             let ox = (f64::from(w.allocated_width()) - f64::from(size)) * 0.5;
             let oy = (f64::from(w.allocated_height()) - f64::from(size)) * 0.5;
             cr.save().ok();
@@ -46,14 +48,23 @@ pub fn theme_icon(id: &'static str, svg: &'static [u8], size: i32) -> DrawingAre
     area
 }
 
-pub fn tinted_icon(id: &'static str, svg: &'static [u8], size: i32, rgba: (u8, u8, u8, u8)) -> DrawingArea {
+#[cfg(feature = "browser")]
+pub fn tinted_icon(
+    id: &'static str,
+    svg: &'static [u8],
+    size: i32,
+    rgba: (u8, u8, u8, u8),
+) -> DrawingArea {
     let area = DrawingArea::new();
+    area.set_has_window(false);
     area.set_size_request(size, size);
     area.set_halign(gtk::Align::Center);
     area.set_valign(gtk::Align::Center);
     area.connect_draw(move |w, cr| {
         let scale = w.scale_factor().max(1);
-        if let Some(pb) = media::render_svg_bytes_tinted_cached(id, svg, size as u32, size as u32, scale, rgba) {
+        if let Some(pb) =
+            media::render_svg_bytes_tinted_cached(id, svg, size as u32, size as u32, scale, rgba)
+        {
             let ox = (f64::from(w.allocated_width()) - f64::from(size)) * 0.5;
             let oy = (f64::from(w.allocated_height()) - f64::from(size)) * 0.5;
             cr.save().ok();

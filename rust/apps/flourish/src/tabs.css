@@ -1,0 +1,109 @@
+/* Scoped to Flourish so the SDK continues to own the window and theme. */
+.flourish .flourish-tabs,
+.flourish .flourish-tabs > stack {
+  border: none;
+  background: none;
+  color: $ink;
+}
+.flourish .flourish-tabs > header.top {
+  padding: 6px 9px 4px;
+  border: none;
+  box-shadow: none;
+  background: alpha($ink, .053);
+  color: $ink;
+  border-radius: 12px 12px 0 0;
+}
+.flourish .flourish-tabs > header.top > tabs > tab {
+  min-height: 32px;
+  min-width: 0;
+  padding: 0 3px 0 10px;
+  margin: 0 2px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  color: alpha($ink, .82);
+  background: none;
+  box-shadow: none;
+}
+.flourish .flourish-tabs > header.top > tabs > tab:hover {
+  background-color: alpha(currentColor, .07);
+}
+.flourish .flourish-tabs > header.top > tabs > tab:checked {
+  background-color: $raised;
+  color: $ink;
+  border-color: alpha(currentColor, .07);
+  box-shadow: 0 1px 2px alpha(black, .11);
+}
+.flourish .flourish-tabs > header arrow { color: $ink; }
+.flourish .flourish-tabs > header tab label { color: inherit; font-size: 13px; }
+.flourish .flourish-tabs > header tab:checked label { font-weight: 600; }
+.flourish button.fl-tool {
+  color: $ink;
+  min-width: 30px;
+  min-height: 30px;
+  border-radius: 9px;
+  padding: 0;
+  background: none;
+  border: none;
+  box-shadow: none;
+}
+.flourish button.fl-tool:disabled { opacity: .38; }
+.flourish button.fl-tool:hover { background-color: alpha(currentColor, .09); }
+.flourish button.fl-tool:active { background-color: alpha(currentColor, .16); }
+.flourish button.fl-close {
+  min-width: 22px;
+  min-height: 22px;
+  border-radius: 8px;
+}
+.flourish .flourish-tabs > header tab:not(:checked) button.fl-close { opacity: .66; }
+.flourish .flourish-tabs > header tab:hover button.fl-close { opacity: 1; }
+.flourish .fl-toolbar {
+  padding: 6px 10px;
+  border-bottom: 1px solid alpha(currentColor, .08);
+}
+.flourish .fl-field {
+  background-color: alpha(currentColor, .055);
+  border-radius: 18px;
+  padding: 0 11px;
+  border: 1px solid transparent;
+}
+.flourish .fl-field.focused {
+  background-color: $raised;
+  border-color: $accent;
+  box-shadow: 0 0 0 2px alpha($accent, .15);
+}
+.flourish .fl-field entry, .flourish .fl-field entry:focus {
+  color: $ink;
+  caret-color: $ink;
+  min-height: 30px;
+  border: none;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  outline: none;
+  font-size: 13px;
+}
+.flourish .fl-status {
+  color: $ink;
+  background: alpha($accent, .10);
+  padding: 8px 16px;
+}
+.flourish .fl-load trough, .flourish .fl-load progress {
+  min-height: 2px;
+  border: none;
+  background: none;
+}
+.flourish .fl-load progress { background-color: $accent; }
+.flourish .fl-brand { color: $ink; font-size: 26px; font-weight: 600; }
+.flourish .fl-links button, .flourish .fl-links button label,
+.flourish-pins button, .flourish-pins label { color: $ink; }
+.flourish-pins.background { background-color: $paper; color: $ink; }
+.flourish .fl-links button, .flourish-pins button.nav {
+  background: alpha($ink, .06);
+  border: 1px solid alpha($ink, .06);
+  border-radius: 9px;
+  box-shadow: none;
+}
+.flourish .fl-links button:hover, .flourish-pins button.nav:hover {
+  background: alpha($ink, .11);
+}
+.flourish-pins button.nav:disabled { opacity: .54; }

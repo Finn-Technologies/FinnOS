@@ -19,11 +19,14 @@ impl fmt::Display for UrlError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             UrlError::Empty => f.write_str("Enter a web address."),
-            UrlError::InvalidCharacters => {
-                f.write_str("Address cannot contain whitespace, backslashes, or control characters.")
-            }
+            UrlError::InvalidCharacters => f.write_str(
+                "Address cannot contain whitespace, backslashes, or control characters.",
+            ),
             UrlError::UnsafeScheme(scheme) => {
-                write!(f, "Scheme '{scheme}' is blocked. Only http, https, and about:blank are allowed.")
+                write!(
+                    f,
+                    "Scheme '{scheme}' is blocked. Only http, https, and about:blank are allowed."
+                )
             }
             UrlError::CredentialsNotAllowed => {
                 f.write_str("Embedded user credentials in URLs are not allowed.")
@@ -204,7 +207,7 @@ pub fn load_pins() -> Vec<Option<PinnedLink>> {
 
 pub fn save_pins(slots: &[Option<PinnedLink>]) -> std::io::Result<()> {
     let Some(path) = pins_path() else {
-        return Ok(());
+        return Err(std::io::Error::other("Home directory unavailable"));
     };
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -212,7 +215,11 @@ pub fn save_pins(slots: &[Option<PinnedLink>]) -> std::io::Result<()> {
     let mut body = String::new();
     for slot in slots.iter().take(MAX_PIN_SLOTS) {
         if let Some(pin) = slot {
-            body.push_str(&format!("{}\t{}\n", pin.label.replace(['\t', '\n'], " "), pin.url));
+            body.push_str(&format!(
+                "{}\t{}\n",
+                pin.label.replace(['\t', '\n'], " "),
+                pin.url
+            ));
         } else {
             body.push('\n');
         }
