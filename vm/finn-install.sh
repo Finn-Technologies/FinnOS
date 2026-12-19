@@ -1472,6 +1472,15 @@ if [ -n "$OFFLINE_IMAGE_KIND" ]; then
     if [ "$INSTALL_MODE" != "reinstall" ]; then
         # Guarantee first-boot OOBE triggers on fresh/dual-boot installs.
         rm -f "$MNT/var/lib/finn/oobe_complete" "$MNT/home/finn/.config/finn/oobe_complete"
+        # A missing machine ID makes systemd apply vendor presets at first boot.
+        # networkd's online check would wait for links managed by NetworkManager.
+        if [ -f "$MNT/usr/lib/systemd/system/NetworkManager.service" ]; then
+            mkdir -p "$MNT/usr/lib/systemd/system-preset"
+            printf '%s\n' 'enable NetworkManager.service' \
+                'disable systemd-networkd.service' \
+                'disable systemd-networkd-wait-online.service' \
+                > "$MNT/usr/lib/systemd/system-preset/50-finnos-network.preset"
+        fi
     fi
 
     # Populate dedicated FINNOS_RECOVERY partition with verified offline image if allocated.

@@ -53,6 +53,11 @@ different layout. Confirm `kb_layout=tr` in `/var/lib/finn/settings` and
 `KEYMAP=trq` in `/etc/vconsole.conf` after the first boot. The console
 name should appear in `localectl list-keymaps`.
 
+On a fresh offline installation with NetworkManager, check `systemctl is-enabled NetworkManager systemd-networkd systemd-networkd-wait-online`
+after first boot. Only NetworkManager should be enabled. Check `nmcli device`
+for the actual link state. The installer writes a first-boot preset on new
+targets with NetworkManager and leaves the live image and reinstalls alone.
+
 On Linux, `make test-unit` also runs the [DeepSystem tests](deepsystem.md#host-verification)
 when CMake and Python 3 are installed and `pkg-config` can find Qt 6 Test,
 Network and Widgets. Qt Quick Test adds an offscreen transcript check.

@@ -545,6 +545,9 @@ exec /usr/bin/install "$@"
     def test_clean_erase_gpt_uefi_offline_with_recovery_partition(self):
         with tempfile.TemporaryDirectory() as tmp:
             h = _InstallerHarness(tmp, pttype="gpt", disk_bytes=64 * 1024**3)
+            nm = Path(h.airootfs) / "usr/lib/systemd/system/NetworkManager.service"
+            nm.parent.mkdir(parents=True)
+            nm.touch()
             res = h.run([
                 "--disk", h.disk, "--mode", "clean", "--table", "gpt",
                 "--create-recovery-part", "--offline-only", "--firmware", "uefi", "--yes",
@@ -560,6 +563,13 @@ exec /usr/bin/install "$@"
             self.assertIn("FINNOS_RECOVERY", spec)
             # First-boot OOBE marker MUST be absent on fresh install.
             self.assertFalse(os.path.exists(os.path.join(h.mnt_dir, "var/lib/finn/oobe_complete")))
+            preset = Path("usr/lib/systemd/system-preset/50-finnos-network.preset")
+            self.assertFalse((Path(h.airootfs) / preset).exists())
+            self.assertEqual((Path(h.mnt_dir) / preset).read_text().splitlines(), [
+                "enable NetworkManager.service",
+                "disable systemd-networkd.service",
+                "disable systemd-networkd-wait-online.service",
+            ])
             # Live hooks MUST be stripped.
             self.assertFalse(os.path.exists(os.path.join(h.mnt_dir, "root/.zprofile")))
             for port in ("ttyS0", "ttyAMA0"):
@@ -625,6 +635,7 @@ exec /usr/bin/install "$@"
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
             self.assertIn("FINN_INSTALL_COMPLETE", res.stdout)
             self.assertIn("label: dos", h.sfdisk_spec())
+            self.assertFalse((Path(h.mnt_dir) / "usr/lib/systemd/system-preset/50-finnos-network.preset").exists())
             self.assertNotIn("NETWORK_CALL_FORBIDDEN", h.calls())
 
     def test_40_gib_ab_slot_scales_with_disk(self):
@@ -790,6 +801,9 @@ exec /usr/bin/install "$@"
                 {"name": "nvme0n1p2", "fstype": "ext4", "size": 60 * 1024**3, "partn": 2},
             ]
             h = _InstallerHarness(tmp, pttype="gpt", existing_parts=parts)
+            nm = Path(h.airootfs) / "usr/lib/systemd/system/NetworkManager.service"
+            nm.parent.mkdir(parents=True)
+            nm.touch()
             # Pre-populate existing user data on target /mnt.
             os.makedirs(os.path.join(h.mnt_dir, "home", "ada"), exist_ok=True)
             os.makedirs(os.path.join(h.mnt_dir, "etc"), exist_ok=True)
@@ -815,6 +829,7 @@ exec /usr/bin/install "$@"
             with open(os.path.join(h.mnt_dir, "etc", "hostname"), "r", encoding="utf-8") as f:
                 self.assertEqual(f.read().strip(), "ada-workstation")
             self.assertTrue(os.path.isfile(os.path.join(h.mnt_dir, "var", "lib", "finn", "oobe_complete")))
+            self.assertFalse((Path(h.mnt_dir) / "usr/lib/systemd/system-preset/50-finnos-network.preset").exists())
 
     def test_bootloader_repair_auto_formats_broken_esp(self):
         with tempfile.TemporaryDirectory() as tmp:
