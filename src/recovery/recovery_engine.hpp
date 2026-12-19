@@ -65,6 +65,7 @@ enum class BootloaderStrategy {
     GrubUefi,                // GRUB UEFI with ESP at /boot/efi (handles 100M Windows ESP & MBR UEFI)
     GrubBios,                // GRUB BIOS (i386-pc) on MBR or GPT-with-BIOS-Boot
     HybridUefiAndBios,       // Clean GPT disk: finn-boot/systemd-boot UEFI + GRUB BIOS fallback
+    ShimUki,                 // Owner-signed UEFI media carry a pre-signed installed UKI
 };
 
 std::string_view bootloader_strategy_id(BootloaderStrategy strat) noexcept;
@@ -161,6 +162,7 @@ struct DetectedOs {
 struct HostEnvironment {
     FirmwareMode firmware = FirmwareMode::UEFI;
     OfflineImageInfo image;
+    bool owner_signed_live = false;
 };
 
 enum class InstallMode {

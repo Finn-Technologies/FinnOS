@@ -126,7 +126,7 @@ if [ "$(command uname -s)" = Darwin ]; then
     install() { mkdir -p "$(dirname "$3")"; cp "$2" "$3"; }
 fi
 SYS_EFI="$PWD/efi" LIVE_AIROOTFS="$PWD/root" LIVE_BOOTMNT="$PWD/usb"
-TABLE_KIND=gpt FIRMWARE_ARG=uefi INSTALL_MODE=clean AB_SLOTS=0 IMAGE_ARG=""
+TABLE_KIND=gpt FIRMWARE_ARG=uefi INSTALL_MODE=clean AB_SLOTS=0 CREATE_RECOVERY_PART=0 IMAGE_ARG=""
 """
         return subprocess.run(["bash", "-c", setup + commands, "_", str(BACKEND)],
                               cwd=self.work, text=True, capture_output=True)
@@ -146,7 +146,7 @@ secure_verify metadata/manifest "$PWD/esp"
         self.assertNotEqual(result.returncode, 0)
 
     def test_unsupported_layout_and_payload_fail_before_installation(self):
-        for flag in ("AB_SLOTS=1", "INSTALL_MODE=repair-boot", "TABLE_KIND=mbr",
+        for flag in ("AB_SLOTS=1", "CREATE_RECOVERY_PART=1", "INSTALL_MODE=repair-boot", "TABLE_KIND=mbr",
                      "FIRMWARE_ARG=bios", "IMAGE_ARG=another.sfs"):
             with self.subTest(flag=flag):
                 result = self.backend(flag + '; secure_preflight "$PWD/metadata"')

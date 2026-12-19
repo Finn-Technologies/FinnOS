@@ -1089,6 +1089,18 @@ private:
     QPoint pos_;
 };
 
+bool signed_install_cmdline(const QByteArray& cmdline) {
+    return cmdline.simplified().split(' ').contains("finn.secure=live");
+}
+
+bool owner_signed_live() {
+    // These hints only restrict the choices. The backend independently verifies
+    // the firmware state and signed payload before touching a disk.
+    if (QFileInfo::exists(QString::fromLatin1(finn::kSecureLiveManifest))) return true;
+    QFile cmdline(QStringLiteral("/proc/cmdline"));
+    return cmdline.open(QIODevice::ReadOnly) && signed_install_cmdline(cmdline.readAll());
+}
+
 // Detect the live USB / ISO / Recovery partition backing disk so we NEVER wipe it.
 std::string detect_live_backing_disk() {
     static bool cached = false;
@@ -1274,7 +1286,7 @@ public:
         PageNetwork = 10,
     };
 
-    RecoveryWindow()
+    explicit RecoveryWindow(bool signed_live = owner_signed_live())
         : FinnLayerWindow(Layer::Overlay, QStringLiteral("recovery-mode")) {
         setAnchors(AnchorTop | AnchorBottom | AnchorLeft | AnchorRight);
         setExclusiveZone(-1);
@@ -1289,6 +1301,7 @@ public:
                     if (net_status_lbl_) net_status_lbl_->setText(message);
                 });
 
+        host_env_.owner_signed_live = signed_live;
         host_env_.firmware = detect_firmware_mode();
         host_env_.image = discover_offline_image();
         disks_ = probe_system_disks();
@@ -1314,9 +1327,10 @@ public:
         // eMMC, SD, and USB flash default to one system copy. A/B on those
         // drives spends the space on a second copy of the system.
         selected_mode_ = InstallMode::CleanEraseAB;
-        if (selected_disk_idx_ >= 0 &&
-            selected_disk_idx_ < static_cast<int>(disks_.size()) &&
-            is_low_storage_tier(disks_[static_cast<std::size_t>(selected_disk_idx_)])) {
+        create_recovery_part_ = !signed_live;
+        if (signed_live || (selected_disk_idx_ >= 0 &&
+                            selected_disk_idx_ < static_cast<int>(disks_.size()) &&
+                            is_low_storage_tier(disks_[static_cast<std::size_t>(selected_disk_idx_)]))) {
             selected_mode_ = InstallMode::CleanErase;
         }
         // Legacy BIOS machines boot from an MBR table; UEFI machines use GPT.
@@ -1384,7 +1398,7 @@ public:
         } else if (p == QLatin1String("complete")) {
             showInstallResult();
             goTo(PageComplete, false);
-        } else if (p == QLatin1String("reinstall")) {
+        } else if (!host_env_.owner_signed_live && p == QLatin1String("reinstall")) {
             selected_mode_ = InstallMode::ReinstallPreserveData;
             refreshTargets();
             goTo(PageInstallTarget, false);
@@ -1392,7 +1406,8 @@ public:
             du_return_to_target_ = false;
             refreshDiskUtility();
             goTo(PageDiskUtility, false);
-        } else if (p == QLatin1String("boot") || p == QLatin1String("bootloader")) {
+        } else if (!host_env_.owner_signed_live &&
+                   (p == QLatin1String("boot") || p == QLatin1String("bootloader"))) {
             goTo(PageBootRepair, false);
         } else if (p == QLatin1String("logs") || p == QLatin1String("info")) {
             refreshLogs();
@@ -1629,27 +1644,33 @@ private:
             connect(row, &OobeOptionRow::clicked, this, select);
             if (first) select();
         };
-        add("Install FinnOS", "Install on a drive or alongside another system.", [this] {
+        add("Install FinnOS", host_env_.owner_signed_live
+                ? "Erase a drive and install one owner-signed system."
+                : "Install on a drive or alongside another system.", [this] {
             if (selected_mode_ == InstallMode::ReinstallPreserveData) {
                 selected_mode_ = InstallMode::CleanEraseAB;
                 refreshModeRows();
             }
             goTo(PageInstallMode);
         });
-        add("Reinstall FinnOS", "Replace the system and keep your data.", [this] {
-            selected_mode_ = InstallMode::ReinstallPreserveData;
-            ensureDisksFresh();
-            refreshTargets();
-            goTo(PageInstallTarget);
-        });
+        if (!host_env_.owner_signed_live) {
+            add("Reinstall FinnOS", "Replace the system and keep your data.", [this] {
+                selected_mode_ = InstallMode::ReinstallPreserveData;
+                ensureDisksFresh();
+                refreshTargets();
+                goTo(PageInstallTarget);
+            });
+        }
         add("Disk Utility", "Inspect drives and manage partitions.", [this] {
             du_return_to_target_ = false;
             ensureDisksFresh();
             refreshDiskUtility();
             goTo(PageDiskUtility);
         });
-        add("Repair Startup", "Repair the bootloader on an installed system.",
-            [this] { goTo(PageBootRepair); });
+        if (!host_env_.owner_signed_live) {
+            add("Repair Startup", "Repair the bootloader on an installed system.",
+                [this] { goTo(PageBootRepair); });
+        }
         add("System Logs", "Read diagnostics or verify the installation image.", [this] {
             goTo(PageLogs);
             refreshLogs();
@@ -1676,6 +1697,15 @@ private:
     QWidget* buildInstallModePage() {
         auto* prog_list = new OobeProgressiveList();
         const char* opts[] = { "Erase disk · A/B rollback", "Multi boot", "Erase disk · Single system" };
+        if (host_env_.owner_signed_live) {
+            prog_list->listLayout()->addWidget(
+                new OobeOptionRow(QString::fromUtf8(opts[2]), true, prog_list->hostWidget()));
+            prog_list->listLayout()->addStretch(1);
+            return create_oobe_split_page(QStringLiteral("download"),
+                QStringLiteral("Secure Boot installation"),
+                QStringLiteral("This USB supports one system on a GPT disk. Installation erases the entire drive, including Windows. Keep the USB for Recovery."),
+                prog_list);
+        }
         for (int i = 0; i < 3; ++i) {
             const bool selected = modeSelected(i);
             auto* row = new OobeOptionRow(QString::fromUtf8(opts[i]),
@@ -1719,7 +1749,8 @@ private:
         auto* cl = new QVBoxLayout(clean_opts_host_);
         cl->setContentsMargins(0, 4, 0, 0);
         cl->setSpacing(6);
-        recovery_part_toggle_row_ = new OobeToggleRow(QStringLiteral("Save offline Recovery partition"), true, clean_opts_host_);
+        recovery_part_toggle_row_ = new OobeToggleRow(QStringLiteral("Save offline Recovery partition"),
+                                                       create_recovery_part_, clean_opts_host_);
         connect(recovery_part_toggle_row_, &OobeToggleRow::toggled, this, [this](bool on) {
             create_recovery_part_ = on;
         });
@@ -1878,9 +1909,10 @@ private:
         const bool is_dual_resize = (selected_mode_ == InstallMode::DualBootResize);
         const bool is_dual_free = (selected_mode_ == InstallMode::DualBootFreeSpace);
 
-        clean_opts_host_->setVisible(is_clean);
+        clean_opts_host_->setVisible(is_clean && !host_env_.owner_signed_live);
         if (recovery_part_toggle_row_) {
-            const bool can_rec = (d.size_bytes == 0 || d.size_bytes >= 24ULL * 1024ULL * 1024ULL * 1024ULL);
+            const bool can_rec = !host_env_.owner_signed_live &&
+                (d.size_bytes == 0 || d.size_bytes >= 24ULL * 1024ULL * 1024ULL * 1024ULL);
             recovery_part_toggle_row_->setEnabled(can_rec);
             if (!can_rec) {
                 recovery_part_toggle_row_->toggle()->setChecked(false);
@@ -1924,7 +1956,9 @@ private:
                     : QStringLiteral("No unallocated space >= 12 GiB on %1.").arg(QString::fromStdString(d.path)));
             }
         }
-        if (is_low_storage_tier(d) && is_clean) {
+        if (host_env_.owner_signed_live) {
+            notes << QStringLiteral("The signed installer uses a 1 GiB EFI partition and a single system.");
+        } else if (is_low_storage_tier(d) && is_clean) {
             notes << (selected_mode_ == InstallMode::CleanEraseAB
                 ? QStringLiteral("This drive is eMMC, SD, or USB flash. A/B rollback keeps two system copies.")
                 : QStringLiteral("This drive is eMMC, SD, or USB flash. FinnOS uses a 256 MB EFI partition and one system copy."));

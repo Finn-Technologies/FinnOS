@@ -73,14 +73,19 @@ a filesystem will leave the old bootloader in place.
    `bootctl status --no-pager` to check Secure Boot, then
    `lsblk -o NAME,SIZE,MODEL,TRAN,MOUNTPOINTS` to confirm disk identity.
    You can shut down here without installing.
-6. After verifying backups, choose **Install FinnOS** → **Erase disk · Single
-   system**. Recovery can default to A/B rollback on hard drives. Select only
-   the intended internal disk, use GPT, and turn off **Save offline Recovery
-   partition** to match the tested layout. Confirm the disk model and size
-   before erasing it. This profile uses a 1 GiB EFI partition and the signed
-   UEFI loader even if an older Recovery preview describes ordinary bootloaders.
+6. **Only for a planned clean install after verifying backups**, choose
+   **Install FinnOS** → **Erase disk · Single system**. On a current signed
+   USB this is the only install mode. Confirm the exact internal disk and
+   size. Proceeding erases the entire drive, including Windows. Recovery
+   uses GPT with a 1 GiB EFI partition, a 1 MiB reservation and one ext4
+   root. Only the signed UEFI path boots this system. Older base ISOs may
+   still show A/B or offer an offline Recovery partition. Choose a single
+   system and clear **Save offline Recovery partition** on those builds.
 7. After the installer finishes, shut down and remove the USB. Test a cold
-   start from the internal drive before relying on the system.
+   start from the internal drive before relying on the system. Keep the
+   signed USB for diagnostics. This profile has no signed on-disk Recovery
+   entry, reinstall or startup repair. The installer rejects these modes
+   before partitioning, even when invoked from Terminal.
 
 To retire this key, first arrange another trusted boot path. On a system
 with [mokutil](https://manpages.debian.org/trixie/mokutil/mokutil.1.en.html),

@@ -633,6 +633,7 @@ std::string_view bootloader_strategy_id(BootloaderStrategy strat) noexcept {
         case BootloaderStrategy::GrubUefi:          return "grub-efi";
         case BootloaderStrategy::GrubBios:          return "grub-bios";
         case BootloaderStrategy::HybridUefiAndBios: return "hybrid";
+        case BootloaderStrategy::ShimUki:            return "shim-uki";
         default:                                    return "systemd-boot";
     }
 }
@@ -1232,6 +1233,14 @@ InstallPlan plan_install(const InstallRequest& req,
         return plan;
     }
 
+    if (env.owner_signed_live &&
+        (env.firmware != FirmwareMode::UEFI || req.mode != InstallMode::CleanErase ||
+         req.preferred_table != PartitionTableKind::GPT || req.create_recovery_partition ||
+         !req.offline_only)) {
+        plan.error = "This Secure Boot image requires a single-system, clean GPT installation in UEFI mode.";
+        return plan;
+    }
+
     // If caller explicitly verified an offline image and it failed integrity, refuse immediately.
     if (req.mode != InstallMode::RepairBootloader &&
         env.image.integrity_checked && !env.image.integrity_ok) {
@@ -1274,7 +1283,7 @@ InstallPlan plan_install(const InstallRequest& req,
                 return plan;
             }
             const bool low = is_low_storage_tier(*disk);
-            const char* esp_label = low ? "256 MiB" : "512 MiB";
+            const char* esp_label = env.owner_signed_live ? "1024 MiB" : low ? "256 MiB" : "512 MiB";
             const std::uint64_t min_disk = low ? kMinLowTierDiskBytes : kMinFinnRootBytes;
             if (disk->size_bytes > 0 && disk->size_bytes < min_disk) {
                 plan.error = low
@@ -1311,12 +1320,16 @@ InstallPlan plan_install(const InstallRequest& req,
                 : (env.firmware == FirmwareMode::UEFI
                        ? BootloaderStrategy::GrubUefi
                        : BootloaderStrategy::GrubBios);
-            plan.need_bios_boot = (table == PartitionTableKind::GPT);
+            if (env.owner_signed_live) plan.bootloader = BootloaderStrategy::ShimUki;
+            plan.need_bios_boot = (table == PartitionTableKind::GPT && !env.owner_signed_live);
             plan.create_recovery_partition = make_recovery;
 
             if (req.mode == InstallMode::CleanEraseAB) {
                 plan.summary = "Erase " + disk->path +
                                " and install FinnOS offline with GPT A/B OTA slots (FINNOS_A / FINNOS_B / FINNOS_DATA).";
+            } else if (env.owner_signed_live) {
+                plan.summary = "Erase " + disk->path +
+                               " and install one GPT system with a 1024 MiB EFI partition and an owner-signed UKI.";
             } else if (table == PartitionTableKind::MBR) {
                 plan.summary = "Erase " + disk->path +
                                " and install FinnOS offline with MBR partition table (" +
@@ -1330,7 +1343,10 @@ InstallPlan plan_install(const InstallRequest& req,
             plan.warnings.push_back("All existing partitions and data on " + disk->path + " will be permanently erased.");
             plan.warnings.push_back("Language, Wi-Fi, user account, hostname, and appearance will be configured on first boot in OOBE.");
 
-            if (table == PartitionTableKind::GPT) {
+            if (env.owner_signed_live) {
+                plan.steps.push_back("Verify the signed USB payload before erasing " + disk->path);
+                plan.steps.push_back("Create GPT with a 1024 MiB FAT32 EFI partition, 1 MiB reserved and an ext4 root");
+            } else if (table == PartitionTableKind::GPT) {
                 plan.steps.push_back("Create clean GPT partition table on " + disk->path);
                 plan.steps.push_back(req.mode == InstallMode::CleanEraseAB
                     ? "Format 1024 MiB FAT32 ESP + 1 MiB BIOS Boot + FINNOS_A, FINNOS_B, FINNOS_DATA ext4 volumes"
@@ -1345,11 +1361,15 @@ InstallPlan plan_install(const InstallRequest& req,
                 plan.steps.push_back("Create FINNOS_RECOVERY partition and copy verified offline OS image");
             }
             plan.steps.push_back("Deploy FinnOS directly from local offline image (zero internet required)");
-            plan.steps.push_back(table == PartitionTableKind::GPT
-                ? "Install FinnOS UEFI (finn-boot / systemd-boot) + BIOS (GRUB) bootloaders and mark first-boot OOBE pending"
-                : (env.firmware == FirmwareMode::UEFI
-                       ? "Install GRUB UEFI bootloader on MBR ESP and mark first-boot OOBE pending"
-                       : "Install GRUB BIOS bootloader on MBR and mark first-boot OOBE pending"));
+            if (env.owner_signed_live) {
+                plan.steps.push_back("Install and verify shim, MokManager and the owner-signed UEFI system image");
+            } else {
+                plan.steps.push_back(table == PartitionTableKind::GPT
+                    ? "Install FinnOS UEFI (finn-boot / systemd-boot) + BIOS (GRUB) bootloaders and mark first-boot OOBE pending"
+                    : (env.firmware == FirmwareMode::UEFI
+                           ? "Install GRUB UEFI bootloader on MBR ESP and mark first-boot OOBE pending"
+                           : "Install GRUB BIOS bootloader on MBR and mark first-boot OOBE pending"));
+            }
 
             plan.finn_install_args = {
                 "--disk", disk->path,
@@ -1363,7 +1383,9 @@ InstallPlan plan_install(const InstallRequest& req,
                 plan.finn_install_args.push_back("--create-recovery-part");
             }
             attach_offline_image_args(plan, req, env);
-            apply_low_tier_install(plan, *disk, req.mode == InstallMode::CleanEraseAB);
+            if (!env.owner_signed_live) {
+                apply_low_tier_install(plan, *disk, req.mode == InstallMode::CleanEraseAB);
+            }
             plan.finn_install_args.push_back("--yes");
             return plan;
         }

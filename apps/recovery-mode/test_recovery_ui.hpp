@@ -43,7 +43,35 @@ int main(int argc, char** argv) {
         if (edit.text() != QStringLiteral("ıiğ/|ız")) return 26;
     }
 #endif
-    RecoveryWindow window;
+    if (signed_install_cmdline("finn.install") ||
+        signed_install_cmdline("finn.secure=live-old") ||
+        !signed_install_cmdline("quiet finn.secure=live finn.install")) return 40;
+    {
+        RecoveryWindow signed_window(true);
+        signed_window.resize(1366, 768);
+        signed_window.show();
+        QTest::qWait(100);
+        auto* pages = signed_window.findChild<FinnPageStack*>();
+        if (!pages || pages->currentIndex() != RecoveryWindow::PageHub) return 41;
+        for (auto* row : pages->currentWidget()->findChildren<OobeOptionRow*>()) {
+            if (row->accessibleName() == "Repair Startup" || row->accessibleName() == "Reinstall FinnOS")
+                return 42;
+        }
+        signed_window.openPage("reinstall");
+        signed_window.openPage("bootloader");
+        if (pages->currentIndex() != RecoveryWindow::PageHub) return 43;
+        QTest::keyClick(&signed_window, Qt::Key_Return);
+        if (pages->currentIndex() != RecoveryWindow::PageInstallMode) return 44;
+        const auto rows = pages->currentWidget()->findChildren<OobeOptionRow*>();
+        if (rows.size() != 1 || !rows.first()->isSelected() ||
+            rows.first()->accessibleName() != QStringLiteral("Erase disk · Single system")) return 45;
+        QTest::keyClick(&signed_window, Qt::Key_Return);
+        if (pages->currentIndex() != RecoveryWindow::PageInstallTarget) return 46;
+        for (auto* row : pages->currentWidget()->findChildren<OobeToggleRow*>()) {
+            if (row->isVisible() || row->toggle()->isChecked()) return 47;
+        }
+    }
+    RecoveryWindow window(false);
     window.resize(1280, 832);
     window.show();
     FinnPointerOverlay pointer(&window);

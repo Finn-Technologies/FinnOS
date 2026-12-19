@@ -446,6 +446,21 @@ exec /usr/bin/install "$@"
             blocked = h.run(args + ["--ab-slots"], installer=installer)
             self.assertNotEqual(blocked.returncode, 0)
             self.assertIn("single-system", blocked.stdout + blocked.stderr)
+            for extra in (["--create-recovery-part"], ["--firmware", "bios"],
+                          ["--table", "mbr"], ["--mode", "repair-boot"]):
+                blocked = h.run(args + extra, installer=installer)
+                self.assertNotEqual(blocked.returncode, 0, extra)
+                self.assertNotIn("wipefs", h.calls())
+                self.assertFalse(h.sfdisk_spec())
+            sb = variables / "SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
+            enabled = sb.read_bytes()
+            sb.write_bytes(enabled[:4] + bytes(1))
+            blocked = h.run(args, installer=installer)
+            self.assertNotEqual(blocked.returncode, 0)
+            self.assertIn("Secure Boot must be active", blocked.stdout + blocked.stderr)
+            self.assertNotIn("wipefs", h.calls())
+            self.assertFalse(h.sfdisk_spec())
+            sb.write_bytes(enabled)
             payload = Path(h.bootmnt) / "finn/installed.efi"
             original = payload.read_bytes()
             payload.write_bytes(b"changed")

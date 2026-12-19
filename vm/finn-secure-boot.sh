@@ -5,6 +5,8 @@ secure_preflight() {
     [ "$FIRMWARE_ARG" = uefi ] && [ "$TABLE_KIND" = gpt ] && [ "$INSTALL_MODE" = clean ] &&
         [ "$AB_SLOTS" = 0 ] && [ "$(uname -m)" = x86_64 ] ||
         die "This Secure Boot image supports a single-system, clean GPT installation in UEFI mode only."
+    [ "$CREATE_RECOVERY_PART" = 0 ] ||
+        die "This signed image has no signed offline Recovery entry. Keep the USB for Recovery."
     sb="$SYS_EFI/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
     [ "$(od -An -tu1 -j4 -N1 "$sb" | tr -d ' ')" = 1 ] ||
         die "Secure Boot must be active to test this image before installing."

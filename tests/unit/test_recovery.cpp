@@ -202,6 +202,52 @@ void test_sha512_and_offline_image_integrity() {
     fs::remove_all(tmp, ec);
 }
 
+void test_owner_signed_install_profile() {
+    const auto disks = parse_lsblk_json(kFixtureLsblk);
+    HostEnvironment env;
+    env.owner_signed_live = true;
+    env.image.found = true;
+    env.image.kind = OfflineImageKind::LiveSquashfsRoot;
+    env.image.source_path = "/run/archiso/airootfs";
+    InstallRequest req;
+    req.target_disk = "/dev/nvme0n1";
+    assert(!plan_install(req, disks, env).valid);
+    req.confirmed = true;
+    const auto plan = plan_install(req, disks, env);
+    assert(plan.valid);
+    assert(plan.bootloader == BootloaderStrategy::ShimUki);
+    assert(bootloader_strategy_id(plan.bootloader) == "shim-uki");
+    assert(plan.target_table == PartitionTableKind::GPT);
+    assert(plan.summary.find("1024 MiB") != std::string::npos);
+    assert(!plan.need_bios_boot && !plan.create_recovery_partition);
+    assert(has_arg(plan.finn_install_args, "--offline-only"));
+    assert(has_arg(plan.finn_install_args, "uefi"));
+    assert(!has_arg(plan.finn_install_args, "--ab-slots"));
+    for (const auto& step : plan.steps) {
+        assert(step.find("GRUB") == std::string::npos);
+        assert(step.find("systemd-boot") == std::string::npos);
+    }
+    for (const auto mode : {InstallMode::CleanEraseAB, InstallMode::DualBootFreeSpace,
+                            InstallMode::DualBootResize, InstallMode::TargetPartition,
+                            InstallMode::ReinstallPreserveData, InstallMode::RepairBootloader}) {
+        auto other = req;
+        other.mode = mode;
+        const auto rejected = plan_install(other, disks, env);
+        assert(!rejected.valid && rejected.finn_install_args.empty());
+    }
+    req.create_recovery_partition = true;
+    assert(!plan_install(req, disks, env).valid);
+    req.create_recovery_partition = false;
+    req.preferred_table = PartitionTableKind::MBR;
+    assert(!plan_install(req, disks, env).valid);
+    req.preferred_table = PartitionTableKind::GPT;
+    env.firmware = FirmwareMode::LegacyBios;
+    assert(!plan_install(req, disks, env).valid);
+    env.firmware = FirmwareMode::UEFI;
+    req.target_disk = "/dev/sda";
+    assert(!plan_install(req, disks, env).valid);
+}
+
 void test_clean_erase_gpt_mbr_ab_and_offline_only() {
     const auto disks = parse_lsblk_json(kFixtureLsblk);
 
@@ -715,6 +761,7 @@ int main() {
     test_probe_os_directory();
     test_sha512_and_offline_image_integrity();
     test_clean_erase_gpt_mbr_ab_and_offline_only();
+    test_owner_signed_install_profile();
     test_windows11_100m_esp_and_missing_efi_auto_remediation();
     test_dualboot_free_space_and_parted_free_parser();
     test_mbr_esp_four_primary_limit_and_disk_ops();
