@@ -840,10 +840,24 @@ exec /usr/bin/install "$@"
                             "99-finn-pointer.rules")
         with open(path, encoding="utf-8") as f:
             rules = f.read()
-        guard = rules.index('IMPORT{cmdline}="finn.recovery", GOTO="finn_pointer_end"')
+        first = rules.index('ENV{ID_SEAT}="seat99"')
         end = rules.index('LABEL="finn_pointer_end"')
-        self.assertLess(guard, rules.index('ENV{ID_SEAT}="seat99"'))
+        for flag in ("finn.recovery", "finn.install"):
+            with self.subTest(flag=flag):
+                guard = f'SUBSYSTEM=="input", IMPORT{{cmdline}}="{flag}", GOTO="finn_pointer_end"'
+                self.assertIn(guard, rules.splitlines())
+                self.assertLess(rules.index(guard), first)
         self.assertGreater(end, rules.rindex('ENV{ID_SEAT}="seat99"'))
+        for kind in ("TOUCHPAD", "MOUSE", "POINTINGSTICK"):
+            self.assertRegex(rules, rf'ENV{{ID_INPUT_{kind}}}=="1".*ENV{{ID_SEAT}}="seat99"')
+
+    def test_graphical_install_entries_use_the_pointer_guard(self):
+        base = Path(ROOT, "base")
+        for entry in ("boot/loader/entries/01-finnos-install.conf",
+                      "boot/grub/grub.cfg", "boot/syslinux/syslinux.cfg"):
+            with self.subTest(entry=entry):
+                self.assertIn("finn.install", (base / entry).read_text().split())
+        self.assertIn("finn.secure=live finn.install", (base / "mkfinnsecure").read_text())
 
     def test_chroot_offline_dualboot_and_reinstall_contracts(self):
         chroot = os.path.join(ROOT, "vm", "finn-chroot.sh")

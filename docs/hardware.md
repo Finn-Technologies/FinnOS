@@ -23,6 +23,21 @@ FinnOS targets 64-bit **`x86_64`** and **`aarch64`** systems. 32-bit architectur
 
 ---
 
+### Pointer input in Recovery
+
+Both `finn.install` (standard and owner-signed USB) and `finn.recovery` use Qt
+directly. Touchpads, mice and pointing sticks keep their default seat there.
+On the installed desktop, `finn-comp` opens those devices by path while
+`seat99` keeps Qt from processing them a second time. Touchscreens and tablets
+stay with Qt. When installing rules over an older build, `make install-udev-rules`
+disables the unmodified legacy `99-finn-touchpad.rules`. Check local edits to
+that rule separately if a touchpad still shows `ID_SEAT=seat99` in Recovery.
+
+In a Linux development VM, run
+`python3 tests/verify_pointer_seats.py /sys/class/input/eventN` with an existing
+input event and a recent `udevadm`. This tests the rules with synthetic device
+classifications and boot flags. Also test motion and clicking on the live image.
+
 ## 2. Storage Requirements (`src/recovery`)
 
 - **Standard desktop install:** `12 GiB` minimum disk (`512 MiB` EFI System Partition).

@@ -52,6 +52,16 @@ class BaseImageTest(unittest.TestCase):
                 self.assertIn("get /etc/udev/rules.d/" + name +
                               " base/airootfs/etc/udev/rules.d/" + name, chroot)
 
+    def test_pointer_upgrade_preserves_local_rules(self):
+        with tempfile.TemporaryDirectory() as stage:
+            legacy = Path(stage, "etc/udev/rules.d/99-finn-touchpad.rules")
+            legacy.parent.mkdir(parents=True)
+            original = '# site-specific input rules\n'
+            legacy.write_text(original)
+            subprocess.run(["make", "-s", "install-udev-rules", "DESTDIR=" + stage],
+                           cwd=ROOT, check=True)
+            self.assertEqual(legacy.read_text(), original)
+
     def test_x86_64_release_manifest_includes_flatpak(self):
         manifest = os.path.join(ROOT, "base", "packages.x86_64")
         with open(manifest, "r", encoding="utf-8") as handle:

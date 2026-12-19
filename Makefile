@@ -103,6 +103,12 @@ lint:
 install-udev-rules:
 	install -d -m755 "$(DESTDIR)/etc/udev/rules.d"
 	install -m644 base/airootfs/etc/udev/rules.d/*.rules "$(DESTDIR)/etc/udev/rules.d/"
+	# The former rule runs last and would reclaim touchpads even in Recovery.
+	@legacy="$(DESTDIR)/etc/udev/rules.d/99-finn-touchpad.rules"; \
+	if [ -f "$$legacy" ] && [ ! -L "$$legacy" ] && \
+	   [ "$$(sha256sum < "$$legacy" | cut -d' ' -f1)" = 5f57bbe7adec712e30f58aa2f24972e8d40de1782ccfef0fcdf9ad4ef5cab438 ]; then \
+		mv -n "$$legacy" "$$legacy.disabled"; \
+	fi
 
 install: all install-udev-rules
 	install -Dm644 base/airootfs/etc/polkit-1/rules.d/50-finn-network.rules \
