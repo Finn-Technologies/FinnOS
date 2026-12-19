@@ -1,3 +1,4 @@
+#![recursion_limit = "512"]
 //! Pure-Rust JSON-RPC 2.0 stdio MCP server exposing:
 //! - `system_snapshot`
 //! - `desktop_state`
@@ -18,8 +19,10 @@ use finn_tools_rs::wayland_desktop::{
 use image::codecs::jpeg::JpegEncoder;
 use image::{ColorType, ImageEncoder};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::fs;
 use std::io::{self, BufRead, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
@@ -137,8 +140,299 @@ fn tool_catalogue() -> Value {
                 "additionalProperties": false
             },
             "annotations": { "readOnlyHint": false }
+        },
+        {
+            "name": "terminal_config_read",
+            "description": "Read the user's FinnOS Terminal config (~/.config/finn/finn-terminal.conf): path, typed config values and raw commented text.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "annotations": { "readOnlyHint": true }
+        },
+        {
+            "name": "terminal_config_update",
+            "description": "Update keys in ~/.config/finn/finn-terminal.conf in place, preserving comments. The running FinnOS Terminal reloads automatically.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "changes": {
+                        "type": "object",
+                        "minProperties": 1,
+                        "additionalProperties": false,
+                        "properties": {
+                            "colorScheme": { "type": "integer", "minimum": 0, "maximum": 255 },
+                            "fontFamily": { "type": "string", "minLength": 1, "maxLength": 80 },
+                            "fontSize": { "type": "integer", "minimum": 10, "maximum": 28 },
+                            "cursorBlink": { "type": "boolean" },
+                            "copyOnSelect": { "type": "boolean" },
+                            "scrollbackLimit": { "type": "integer", "minimum": 500, "maximum": 50000 },
+                            "pasteGuard": { "type": "boolean" },
+                            "smartPredictions": { "type": "boolean" },
+                            "background": { "enum": ["blurred", "black"] },
+                            "blurBackground": { "type": "boolean" },
+                            "transparency": { "type": "number", "minimum": 0, "maximum": 100 },
+                            "tabPosition": { "enum": ["horizontal", "vertical"] },
+                            "tabShowIcons": { "type": "boolean" },
+                            "tabIcon": { "enum": ["terminal", "code", "rocket", "server", "database", "globe", "folder", "git-branch", "package", "settings", "star", "sparkles", "shield", "cloud", "cpu", "activity", "wrench", "play", "layers", "zap", "bookmark", "search", "key-round", "file-text", "none"] },
+                            "showStatusBar": { "type": "boolean" },
+                            "statusCpu": { "type": "boolean" },
+                            "statusRam": { "type": "boolean" },
+                            "statusDisk": { "type": "boolean" },
+                            "statusGpu": { "type": "boolean" },
+                            "statusClock": { "type": "boolean" },
+                            "statusLoad": { "type": "boolean" },
+                            "statusCmd": { "type": "boolean" },
+                            "closeConfirm": { "type": "boolean" },
+                            "fetchBanner": { "type": "boolean" },
+                            "fetchExtended": { "type": "boolean" },
+                            "fetchRain": { "type": "integer", "minimum": 0, "maximum": 2 },
+                            "hackerRain": { "type": "boolean" },
+                            "hackerScanlines": { "type": "boolean" },
+                            "hackerVignette": { "type": "boolean" },
+                            "hackerWanderband": { "type": "boolean" },
+                            "hackerGlitch": { "type": "boolean" },
+                            "hackerCursorGlow": { "type": "boolean" },
+                            "searchCaseSensitive": { "type": "boolean" },
+                            "broadcast": { "type": "boolean" }
+                        }
+                    }
+                },
+                "required": ["changes"],
+                "additionalProperties": false
+            },
+            "annotations": { "readOnlyHint": false }
         }
     ])
+}
+
+const TERMINAL_BOOL_KEYS: &[&str] = &[
+    "cursorBlink", "copyOnSelect", "pasteGuard", "smartPredictions", "blurBackground",
+    "tabShowIcons", "showStatusBar", "statusCpu", "statusRam", "statusDisk", "statusGpu",
+    "statusClock", "statusLoad", "statusCmd", "closeConfirm", "fetchBanner", "fetchExtended",
+    "hackerRain", "hackerScanlines", "hackerVignette", "hackerWanderband", "hackerGlitch",
+    "hackerCursorGlow", "searchCaseSensitive", "broadcast",
+];
+const TERMINAL_ICONS: &[&str] = &[
+    "terminal", "code", "rocket", "server", "database", "globe", "folder", "git-branch",
+    "package", "settings", "star", "sparkles", "shield", "cloud", "cpu", "activity",
+    "wrench", "play", "layers", "zap", "bookmark", "search", "key-round", "file-text", "none",
+];
+
+fn user_config_home() -> PathBuf {
+    if let Ok(x) = std::env::var("XDG_CONFIG_HOME") {
+        if !x.trim().is_empty() {
+            return PathBuf::from(x);
+        }
+    }
+    if let Ok(h) = std::env::var("HOME") {
+        if !h.trim().is_empty() {
+            return PathBuf::from(h).join(".config");
+        }
+    }
+    PathBuf::from("/tmp/.config")
+}
+
+fn terminal_conf_path() -> PathBuf {
+    user_config_home().join("finn/finn-terminal.conf")
+}
+
+fn strip_conf_comment(value: &str) -> &str {
+    let mut prev_ws = false;
+    for (i, ch) in value.char_indices() {
+        if (ch == '#' || ch == ';') && (i == 0 || prev_ws) {
+            return value[..i].trim_end();
+        }
+        prev_ws = ch.is_whitespace();
+    }
+    value.trim_end()
+}
+
+fn scalar_json(v: &str) -> Value {
+    let lower = v.to_ascii_lowercase();
+    if lower == "true" { return json!(true); }
+    if lower == "false" { return json!(false); }
+    if let Ok(i) = v.parse::<i64>() { return json!(i); }
+    if let Ok(f) = v.parse::<f64>() {
+        if f.is_finite() { return json!(f); }
+    }
+    json!(v)
+}
+
+fn parse_conf_values(text: &str) -> BTreeMap<String, Value> {
+    let mut map = BTreeMap::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') || line.starts_with('[') {
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else { continue };
+        let value = strip_conf_comment(v.trim()).trim().trim_matches('"').trim_matches('\'');
+        map.insert(k.trim().to_owned(), scalar_json(value));
+    }
+    map
+}
+
+fn json_bool(v: &Value) -> Option<bool> {
+    match v {
+        Value::Bool(b) => Some(*b),
+        Value::String(s) => match s.to_ascii_lowercase().as_str() {
+            "true" | "1" | "yes" | "on" => Some(true),
+            "false" | "0" | "no" | "off" => Some(false),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn json_int(v: &Value) -> Option<i64> {
+    match v {
+        Value::Number(n) => n.as_i64().or_else(|| n.as_f64().filter(|f| f.fract() == 0.0).map(|f| f as i64)),
+        Value::String(s) => s.trim().parse::<i64>().ok(),
+        _ => None,
+    }
+}
+
+fn json_f64(v: &Value) -> Option<f64> {
+    match v {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => s.trim().parse::<f64>().ok(),
+        _ => None,
+    }
+}
+
+fn validate_terminal_change(key: &str, value: &Value) -> Result<String, String> {
+    if TERMINAL_BOOL_KEYS.contains(&key) {
+        return json_bool(value).map(|b| b.to_string()).ok_or_else(|| format!("'{key}' expects true or false"));
+    }
+    match key {
+        "colorScheme" => {
+            let n = json_int(value).ok_or("'colorScheme' expects an integer")?;
+            if !(0..=255).contains(&n) { return Err("'colorScheme' must be between 0 and 255".into()); }
+            Ok(n.to_string())
+        }
+        "fontFamily" => {
+            let s = value.as_str().ok_or("'fontFamily' expects a string")?.trim();
+            if s.is_empty() || s.chars().count() > 80 || s.chars().any(char::is_control) || s.contains('"') || s.contains('\'') {
+                return Err("'fontFamily' must be a non-empty font name without quotes or control characters".into());
+            }
+            Ok(s.to_owned())
+        }
+        "fontSize" => {
+            let n = json_int(value).ok_or("'fontSize' expects an integer")?;
+            if !(10..=28).contains(&n) { return Err("'fontSize' must be between 10 and 28".into()); }
+            Ok(n.to_string())
+        }
+        "scrollbackLimit" => {
+            let n = json_int(value).ok_or("'scrollbackLimit' expects an integer")?;
+            if !(500..=50_000).contains(&n) { return Err("'scrollbackLimit' must be between 500 and 50000".into()); }
+            Ok(n.to_string())
+        }
+        "background" => {
+            let s = value.as_str().ok_or("'background' expects 'blurred' or 'black'")?.to_ascii_lowercase();
+            if s != "blurred" && s != "black" { return Err("'background' must be 'blurred' or 'black'".into()); }
+            Ok(s)
+        }
+        "transparency" => {
+            let n = json_f64(value).ok_or("'transparency' expects a number between 0 and 100")?;
+            if !n.is_finite() || !(0.0..=100.0).contains(&n) { return Err("'transparency' must be between 0 and 100".into()); }
+            let s = format!("{n:.1}");
+            Ok(s.trim_end_matches('0').trim_end_matches('.').to_owned())
+        }
+        "tabPosition" => {
+            let s = value.as_str().ok_or("'tabPosition' expects 'horizontal' or 'vertical'")?.to_ascii_lowercase();
+            if s != "horizontal" && s != "vertical" { return Err("'tabPosition' must be 'horizontal' or 'vertical'".into()); }
+            Ok(s)
+        }
+        "tabIcon" => {
+            let s = value.as_str().ok_or("'tabIcon' expects an icon name")?.to_ascii_lowercase();
+            if !TERMINAL_ICONS.contains(&s.as_str()) { return Err(format!("Unknown tab icon '{s}'")); }
+            Ok(s)
+        }
+        "fetchRain" => {
+            let n = json_int(value).ok_or("'fetchRain' expects 0, 1 or 2")?;
+            if !(0..=2).contains(&n) { return Err("'fetchRain' must be 0, 1 or 2".into()); }
+            Ok(n.to_string())
+        }
+        other => Err(format!("Unknown terminal config key '{other}'")),
+    }
+}
+
+fn update_conf_text(existing: &str, changes: &BTreeMap<String, String>) -> String {
+    let mut lines: Vec<String> = if existing.trim().is_empty() {
+        vec![
+            "# FinnOS Terminal configuration".into(),
+            "# Updated by finn-mcp. Comments and unknown keys are preserved.".into(),
+            String::new(),
+        ]
+    } else {
+        existing.lines().map(str::to_owned).collect()
+    };
+    for (key, value) in changes {
+        let mut replaced = false;
+        for line in lines.iter_mut() {
+            let trimmed = line.trim_start();
+            if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') || trimmed.starts_with('[') {
+                continue;
+            }
+            if let Some((k, _)) = trimmed.split_once('=') {
+                if k.trim() == key {
+                    let indent = &line[..line.len() - trimmed.len()];
+                    *line = format!("{indent}{key}={value}");
+                    replaced = true;
+                    break;
+                }
+            }
+        }
+        if !replaced {
+            if !lines.is_empty() && !lines.last().map(|l| l.trim().is_empty()).unwrap_or(true) {
+                lines.push(String::new());
+            }
+            lines.push(format!("{key}={value}"));
+        }
+    }
+    let mut out = lines.join("\n");
+    if !out.ends_with('\n') { out.push('\n'); }
+    out
+}
+
+fn read_terminal_config() -> Result<Value, String> {
+    let path = terminal_conf_path();
+    let exists = path.is_file();
+    let text = fs::read_to_string(&path).unwrap_or_default();
+    let config = parse_conf_values(&text);
+    let payload = json!({
+        "path": path.to_string_lossy(),
+        "exists": exists,
+        "config": config,
+        "text": text,
+    });
+    Ok(json!([text_content(payload.to_string())]))
+}
+
+fn update_terminal_config(args: &Value) -> Result<Value, String> {
+    let obj = args
+        .get("changes")
+        .and_then(|v| v.as_object())
+        .filter(|o| !o.is_empty())
+        .ok_or("Missing changes object")?;
+    let mut normalized: BTreeMap<String, String> = BTreeMap::new();
+    for (key, value) in obj {
+        normalized.insert(key.clone(), validate_terminal_change(key, value)?);
+    }
+    let path = terminal_conf_path();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Cannot create config directory: {e}"))?;
+    }
+    let existing = fs::read_to_string(&path).unwrap_or_default();
+    let updated = update_conf_text(&existing, &normalized);
+    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    fs::write(&tmp, &updated).map_err(|e| format!("Cannot write config: {e}"))?;
+    fs::rename(&tmp, &path).map_err(|e| format!("Cannot replace config: {e}"))?;
+    let payload = json!({
+        "path": path.to_string_lossy(),
+        "updated": normalized,
+        "config": parse_conf_values(&updated),
+        "note": "The running FinnOS Terminal reloads this file automatically.",
+    });
+    Ok(json!([text_content(payload.to_string())]))
 }
 
 fn encode_bgra_jpeg(bgra: &[u8], w: u32, h: u32, max_width: u32) -> Result<(Vec<u8>, u32, u32), String> {
@@ -246,6 +540,93 @@ fn parse_chord(chord: &str) -> Result<(i32, i32), String> {
     Err(format!("Unknown key '{key}'"))
 }
 
+fn reject_extra_args(args: &Value, allowed: &[&str]) -> Result<(), String> {
+    if let Some(obj) = args.as_object() {
+        for key in obj.keys() {
+            if !allowed.contains(&key.as_str()) {
+                return Err(format!("Unexpected argument {key}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_tool_call(name: &str, args: &Value) -> Result<(), String> {
+    match name {
+        "system_snapshot" | "desktop_state" | "list_apps" | "terminal_config_read" => {
+            reject_extra_args(args, &[])?;
+        }
+        "screenshot" | "desktop_actions" => {
+            let allowed: &[&str] = if name == "screenshot" { &["maxWidth"] } else { &["steps", "screenshot", "maxWidth"] };
+            reject_extra_args(args, allowed)?;
+            if let Some(w) = args.get("maxWidth") {
+                let Some(n) = w.as_i64() else { return Err("Invalid maxWidth".into()) };
+                if !(320..=8192).contains(&n) { return Err("Invalid maxWidth".into()); }
+            }
+            if name == "desktop_actions" {
+                let steps = args.get("steps").and_then(|v| v.as_array())
+                    .filter(|s| !s.is_empty() && s.len() <= 64)
+                    .ok_or("Invalid steps batch")?;
+                let mut total_wait = 0i64;
+                for step in steps {
+                    let act = step.get("action").and_then(|v| v.as_str()).unwrap_or("");
+                    match act {
+                        "pointer" => {
+                            let x = step.get("x").and_then(|v| v.as_i64()).ok_or("Invalid pointer x")?;
+                            let y = step.get("y").and_then(|v| v.as_i64()).ok_or("Invalid pointer y")?;
+                            if !(0..=32767).contains(&x) || !(0..=32767).contains(&y) { return Err("Invalid pointer position".into()); }
+                            if let Some(b) = step.get("button") {
+                                let ok = matches!(b.as_str(), Some("left" | "right" | "middle"));
+                                if !ok { return Err("Invalid button".into()); }
+                            }
+                            if let Some(sc) = step.get("scroll") {
+                                let Some(n) = sc.as_i64() else { return Err("Invalid scroll".into()) };
+                                if !(-50..=50).contains(&n) { return Err("Invalid scroll".into()); }
+                            }
+                        }
+                        "focus" => {
+                            let id = step.get("id").and_then(|v| v.as_i64()).ok_or("Invalid focus id")?;
+                            if id < 1 { return Err("Invalid focus id".into()); }
+                        }
+                        "key" => {
+                            let chord = step.get("chord").and_then(|v| v.as_str()).filter(|s| !s.is_empty() && s.len() <= 512)
+                                .ok_or("Invalid chord")?;
+                            parse_chord(chord)?;
+                        }
+                        "type" => {
+                            let text = step.get("text").and_then(|v| v.as_str()).filter(|s| !s.is_empty() && s.len() <= 512)
+                                .ok_or("Invalid text")?;
+                            for ch in text.chars() {
+                                ascii_us_evdev(ch).ok_or_else(|| format!("Unsupported character '{ch}'"))?;
+                            }
+                        }
+                        "wait" => {
+                            let ms = step.get("ms").and_then(|v| v.as_i64()).ok_or("Invalid wait")?;
+                            if !(1..=2000).contains(&ms) { return Err("Invalid wait".into()); }
+                            total_wait += ms;
+                            if total_wait > 5000 { return Err("Batch exceeds 5000ms total wait".into()); }
+                        }
+                        other => return Err(format!("Unknown action '{other}'")),
+                    }
+                }
+            }
+        }
+        "launch_app" => {
+            reject_extra_args(args, &["id"])?;
+            let _ = args.get("id").and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty() && s.len() <= 512 && !s.chars().any(char::is_control))
+                .ok_or("Invalid app ID")?;
+        }
+        "terminal_config_update" => {
+            reject_extra_args(args, &["changes"])?;
+            let _ = args.get("changes").and_then(|v| v.as_object()).filter(|o| !o.is_empty())
+                .ok_or("Missing changes object")?;
+        }
+        other => return Err(format!("Unknown tool '{other}'")),
+    }
+    Ok(())
+}
+
 struct Server {
     desktop: Option<DesktopClient>,
     initialized: bool,
@@ -293,6 +674,7 @@ impl Server {
     }
 
     fn call_tool(&mut self, name: &str, args: &Value) -> Result<Value, String> {
+        validate_tool_call(name, args)?;
         let max_width = args
             .get("maxWidth")
             .and_then(|v| v.as_u64())
@@ -424,6 +806,8 @@ impl Server {
                 }
                 Ok(json!([text_content("Actions delivered")]))
             }
+            "terminal_config_read" => read_terminal_config(),
+            "terminal_config_update" => update_terminal_config(args),
             other => Err(format!("Unknown tool '{other}'")),
         }
     }
@@ -460,6 +844,13 @@ impl Server {
             "tools/call" => {
                 let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
                 let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+                const KNOWN_TOOLS: &[&str] = &[
+                    "system_snapshot", "desktop_state", "screenshot", "list_apps", "launch_app",
+                    "desktop_actions", "terminal_config_read", "terminal_config_update",
+                ];
+                if !KNOWN_TOOLS.contains(&name) {
+                    return Some(fail(id, -32602, "Unknown tool"));
+                }
                 match self.call_tool(name, &args) {
                     Ok(content) => json!({ "content": content }),
                     Err(e) => json!({ "isError": true, "content": [text_content(e)] }),
@@ -525,7 +916,7 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        for expected in ["desktop_state", "screenshot", "list_apps", "launch_app", "desktop_actions"] {
+        for expected in ["desktop_state", "screenshot", "list_apps", "launch_app", "desktop_actions", "terminal_config_read", "terminal_config_update"] {
             assert!(names.contains(&expected), "missing tool {expected}");
         }
     }
@@ -536,5 +927,37 @@ mod tests {
         assert_eq!(parse_chord("Enter").unwrap(), (28, 0));
         assert_eq!(parse_chord("Shift+F5").unwrap(), (63, 1));
         assert!(parse_chord("Bogus+A").is_err());
+    }
+
+    #[test]
+    fn terminal_config_update_preserves_comments() {
+        let existing = "# keep me\n[General]\nfontSize=13 # inline note\n# trailing\ntabIcon=terminal\n";
+        let mut changes = BTreeMap::new();
+        changes.insert("fontSize".to_string(), "16".to_string());
+        changes.insert("transparency".to_string(), "0".to_string());
+        let out = update_conf_text(existing, &changes);
+        assert!(out.contains("# keep me"));
+        assert!(out.contains("# inline note") == false);
+        assert!(out.contains("# trailing"));
+        assert!(out.contains("fontSize=16"));
+        assert!(out.contains("transparency=0"));
+        let parsed = parse_conf_values(&out);
+        assert_eq!(parsed.get("fontSize"), Some(&json!(16)));
+        assert_eq!(parsed.get("transparency"), Some(&json!(0)));
+    }
+
+    #[test]
+    fn terminal_config_validation_covers_types_and_ranges() {
+        assert_eq!(validate_terminal_change("fontSize", &json!(18)).unwrap(), "18");
+        assert!(validate_terminal_change("fontSize", &json!(99)).is_err());
+        assert_eq!(validate_terminal_change("cursorBlink", &json!(false)).unwrap(), "false");
+        assert!(validate_terminal_change("cursorBlink", &json!("maybe")).is_err());
+        assert_eq!(validate_terminal_change("background", &json!("BLURRED")).unwrap(), "blurred");
+        assert_eq!(validate_terminal_change("transparency", &json!(25)).unwrap(), "25");
+        assert_eq!(validate_terminal_change("transparency", &json!(12.5)).unwrap(), "12.5");
+        assert!(validate_terminal_change("transparency", &json!(101)).is_err());
+        assert_eq!(validate_terminal_change("tabIcon", &json!("rocket")).unwrap(), "rocket");
+        assert!(validate_terminal_change("tabIcon", &json!("bogus")).is_err());
+        assert!(validate_terminal_change("unknownKey", &json!(1)).is_err());
     }
 }

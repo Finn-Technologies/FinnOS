@@ -44,7 +44,8 @@ class DesktopServerTest(unittest.TestCase):
         self.assertEqual(replies[2]["result"]["protocolVersion"], "2025-11-25")
         tools = replies[3]["result"]["tools"]
         self.assertEqual({t["name"] for t in tools}, {
-            "system_snapshot", "desktop_state", "screenshot", "list_apps", "launch_app", "desktop_actions"})
+            "system_snapshot", "desktop_state", "screenshot", "list_apps", "launch_app", "desktop_actions",
+            "terminal_config_read", "terminal_config_update"})
         self.assertEqual(replies[4]["error"]["code"], -32602)
         self.assertEqual(replies[5]["id"], "last")
 
@@ -74,6 +75,56 @@ class DesktopServerTest(unittest.TestCase):
             self.assertRegex(reply["result"]["content"][0]["text"],
                              "Invalid|Unknown key|Batch exceeds|Unsupported character")
 
+
+    def test_terminal_config_read_and_update_preserve_comments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            conf = Path(tmp) / "finn" / "finn-terminal.conf"
+            conf.parent.mkdir(parents=True)
+            conf.write_text("# user comment\nfontSize=13\nbackground=black\n", encoding="utf-8")
+            env = os.environ.copy()
+            env["XDG_CONFIG_HOME"] = tmp
+            messages = [
+                INIT,
+                call("terminal_config_read"),
+                call("terminal_config_update", changes={
+                    "fontSize": 18,
+                    "transparency": 0,
+                    "background": "blurred",
+                    "tabPosition": "vertical",
+                }),
+                call("terminal_config_read"),
+            ]
+            result = subprocess.run(
+                [SERVER], text=True, input="\n".join(json.dumps(m) for m in messages) + "\n",
+                capture_output=True, check=True, timeout=5, env=env,
+            )
+            replies = [json.loads(line) for line in result.stdout.splitlines()]
+            self.assertEqual(len(replies), 4)
+            read_initial = json.loads(replies[1]["result"]["content"][0]["text"])
+            self.assertEqual(read_initial["config"]["fontSize"], 13)
+            self.assertFalse(replies[2]["result"].get("isError", False))
+            updated = conf.read_text(encoding="utf-8")
+            self.assertIn("# user comment", updated)
+            self.assertIn("fontSize=18", updated)
+            self.assertIn("transparency=0", updated)
+            self.assertIn("background=blurred", updated)
+            self.assertIn("tabPosition=vertical", updated)
+            read_final = json.loads(replies[3]["result"]["content"][0]["text"])
+            self.assertEqual(read_final["config"]["fontSize"], 18)
+            self.assertEqual(read_final["config"]["transparency"], 0)
+
+    def test_terminal_config_rejects_unknown_keys(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = os.environ.copy()
+            env["XDG_CONFIG_HOME"] = tmp
+            result = subprocess.run(
+                [SERVER], text=True,
+                input=json.dumps(INIT) + "\n" + json.dumps(call("terminal_config_update", changes={"bogus": 1})) + "\n",
+                capture_output=True, check=True, timeout=5, env=env,
+            )
+            replies = [json.loads(line) for line in result.stdout.splitlines()]
+            self.assertTrue(replies[1]["result"]["isError"])
+            self.assertIn("Unknown terminal config key", replies[1]["result"]["content"][0]["text"])
 
 class KeyboardTest(unittest.TestCase):
     def test_layout_changes_and_unavailable_characters(self):

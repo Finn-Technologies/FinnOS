@@ -119,6 +119,8 @@ Supported MCP protocol versions: `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024
 | `list_apps` | Yes | `{}` | Returns installed catalogue apps `[{id, name}]` from `finn-session`. |
 | `launch_app` | No | `{id: string (1..512)}` | Launches an installed app asynchronously via `finn-session`. Poll `desktop_state` for the new window before acting. |
 | `desktop_actions` | No | `{steps: Step[1..64], screenshot?: bool, maxWidth?: 320..8192}` | Executes an ordered batch of input actions in output coordinates and optionally returns a final screenshot. |
+| `terminal_config_read` | Yes | `{}` | Reads `~/.config/finn/finn-terminal.conf` and returns `{path, exists, config, text}` with typed values and raw comments. |
+| `terminal_config_update` | No | `{changes: {key: value, ...}}` | Validates and updates `~/.config/finn/finn-terminal.conf` in place, preserving comments and unknown keys; the running terminal reloads automatically. Supports appearance, background/transparency, fonts, tabs, status bar, Fetch, Hacker effects and behaviour keys. |
 
 ### `desktop_actions` Step Types
 - `{"action": "focus", "id": <window_id>}` — focuses a window, restores it if minimized, and switches to its desktop.
