@@ -1,19 +1,20 @@
 [Unit]
 Description=FinnOS Boot Health Verification and OTA Slot Commit
 Documentation=man:finn-update(1)
-# Runs after the compositor and session broker start so a broken update that
-# crashes into finn-failure.service never commits the trial A/B slot.
+# A greeter can wait indefinitely. Start the deadline only when the broker
+# is allowed to run, and keep the slot uncommitted until it is healthy.
 After=finn-comp.service finn-session.service
-Wants=finn-comp.service finn-session.service
+Wants=finn-comp.service
 ConditionPathExists=/usr/local/bin/finn-update
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+ExecCondition=/usr/local/libexec/finn-login-auth --may-start-session
 ExecStart=/usr/local/bin/finn-update health-check --wait 60 --commit --json
 StandardOutput=journal
 StandardError=journal
 NoNewPrivileges=yes
 
 [Install]
-WantedBy=graphical.target
+WantedBy=finn-session.service

@@ -16,7 +16,8 @@ FinnOS ships an Ed25519-signed A/B slot updater (`finn-update` in `src/ota/finn-
   - **BIOS / GRUB (`GrubBootBackend`):** Uses `grubenv` with `ota/grub-ab.cfg` (installed to `/usr/share/finn/ota/grub-ab.cfg`).
 - **Systemd Units:**
   - `finn-update-check.timer` / `.service`: checks for updates 5 minutes after boot and every 6 hours (gated on `/etc/finn/ota/pubkey.pem`).
-  - `finn-boot-health.service`: runs `finn-update health-check --wait 60 --commit --json` after boot to commit a healthy new slot; if boot fails `3` times, the bootloader rolls back automatically.
+  - `finn-boot-health.service` follows the session broker and uses its first-setup and login condition. Time at the greeter leaves a trial slot pending. When the broker is allowed to start, `finn-update health-check --wait 60 --commit --json` requires the version file, compositor, broker and Wayland socket before committing a trial. An unhealthy or untested slot still consumes a boot attempt. The bootloader rolls back when the trial budget runs out.
+  - When upgrading a previously enabled unit in place, run `systemctl reenable finn-boot-health.service` after installing the new file to move its enablement link from `graphical.target.wants` to `finn-session.service.wants`. A fresh installation enables it during provisioning.
 
 ---
 

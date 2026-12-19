@@ -820,15 +820,41 @@ class BootBackendsAndUnitsTest(unittest.TestCase):
             )
             self.assertTrue(ok.healthy)
 
-            # Missing finn-comp -> unhealthy
-            bad = run_health_check(
-                version_path=ver,
-                wayland_socket=sock,
-                service_probe=lambda u: u != "finn-comp.service",
-                socket_probe=os.path.exists,
-            )
-            self.assertFalse(bad.healthy)
-            self.assertFalse(bad.checks["unit:finn-comp.service"])
+            for missing in ("finn-comp.service", "finn-session.service"):
+                with self.subTest(missing=missing):
+                    bad = run_health_check(
+                        version_path=ver,
+                        wayland_socket=sock,
+                        service_probe=lambda u: u != missing,
+                        socket_probe=os.path.exists,
+                    )
+                    self.assertFalse(bad.healthy)
+                    self.assertFalse(bad.checks["unit:" + missing])
+
+    def test_boot_health_waits_for_the_same_login_gate_as_the_broker(self):
+        base = Path(ROOT) / "base"
+        health = (base / "finn-boot-health.service").read_text().splitlines()
+        broker = (base / "finn-session.service").read_text().splitlines()
+        gate = "ExecCondition=/usr/local/libexec/finn-login-auth --may-start-session"
+        self.assertIn(gate, broker)
+        self.assertIn(gate, health)
+        self.assertIn("After=finn-comp.service finn-session.service", health)
+        self.assertIn("RemainAfterExit=yes", health)
+        self.assertIn("ExecStart=/usr/local/bin/finn-update health-check --wait 60 --commit --json", health)
+        self.assertEqual([line for line in health if line.startswith("WantedBy=")],
+                         ["WantedBy=finn-session.service"])
+
+    @unittest.skipUnless(shutil.which("systemctl"), "requires systemctl for offline enablement")
+    def test_boot_health_is_pulled_in_on_login_in_a_fresh_root(self):
+        with tempfile.TemporaryDirectory() as root:
+            units = Path(root) / "etc/systemd/system"
+            units.mkdir(parents=True)
+            for name in ("finn-session.service", "finn-boot-health.service"):
+                shutil.copyfile(Path(ROOT) / "base" / name, units / name)
+            subprocess.run(["systemctl", "--root", root, "--no-reload", "enable",
+                            "finn-boot-health.service"], check=True, capture_output=True)
+            self.assertTrue((units / "finn-session.service.wants/finn-boot-health.service").is_symlink())
+            self.assertFalse((units / "graphical.target.wants/finn-boot-health.service").is_symlink())
 
     def test_systemd_units_and_grub_config_exist_and_wire_health_commit(self):
         with open(os.path.join(ROOT, "base", "finn-update-check.service"), encoding="utf-8") as f:

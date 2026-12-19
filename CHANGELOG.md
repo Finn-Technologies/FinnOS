@@ -7,6 +7,7 @@ All notable user-visible changes to FinnOS are recorded here. For granular commi
 ## [0.0.3] — Current
 
 ### Highlights
+- The boot health check waits for setup or sign-in before starting its 60-second deadline. Time spent at the greeter leaves a trial update pending.
 - Fresh offline installations keep NetworkManager in charge at first boot. This prevents a second network service waiting two minutes for links it does not manage.
 - The background update check creates its state directory on a fresh installation before entering its sandbox.
 - First setup starts the new account's background services, including the session bus and audio, and retires the temporary account's background manager.
