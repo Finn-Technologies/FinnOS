@@ -20,6 +20,12 @@ For the optional x86_64 Secure Boot profile, also run the
 | `python3 -m unittest discover -s tests -p test_arm64_picker.py` | Forces the fallback COFF linker and checks the ARM64 EFI picker framebuffer before the kernel starts. This cannot verify physical input devices. | Yes (AArch64 QEMU and EDK2) |
 | `vm/test-boot.sh finnos.iso` | Boots an `x86_64` ISO under QEMU and waits for systemd userspace on `ttyS0` | Yes (QEMU) |
 
+With `bsdtar` installed, run
+`FINNOS_ISO=finnos.iso python3 -m unittest tests.test_x86_boot.InitramfsTest`
+on the x86_64 ISO. Both vendor payloads must be present in the first
+uncompressed archive. On hardware, inspect `journalctl -k -b -g microcode`
+for the running revision. An up-to-date processor may need no early update.
+
 For a standard ISO with graphical Recovery, run
 `FINNOS_ISO=finnos.iso FINN_REQUIRE_LIVE_RECOVERY=1 python3 -m unittest tests.test_x86_boot.QemuBootTest`.
 Check both the serial installer prompt and the tty1 startup message, then

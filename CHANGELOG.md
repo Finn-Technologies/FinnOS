@@ -7,6 +7,7 @@ All notable user-visible changes to FinnOS are recorded here. For granular commi
 ## [0.0.3] — Current
 
 ### Highlights
+- x86_64 installers and installed systems now include Intel and AMD processor updates in the early boot image, including on owner-signed media.
 - Signing out of a second, short-lived session no longer takes down the desktop's audio, session bus and application launcher.
 - The boot health check waits for setup or sign-in before starting its 60-second deadline. Time spent at the greeter leaves a trial update pending.
 - Fresh offline installations keep NetworkManager in charge at first boot. This prevents a second network service waiting two minutes for links it does not manage.

@@ -112,6 +112,25 @@ class BaseImageTest(unittest.TestCase):
         with open(fallback, "r", encoding="utf-8") as handle:
             self.assertIn("intel-ucode amd-ucode", handle.read())
 
+    def test_early_microcode_is_portable_across_x86_build_hosts(self):
+        for profile in ("airootfs", "installed"):
+            config = Path(ROOT, "base", profile, "etc", "mkinitcpio.conf")
+            for machine in ("x86_64", "aarch64"):
+                with self.subTest(profile=profile, machine=machine):
+                    hooks = subprocess.check_output([
+                        "bash", "-ec",
+                        'machine=$1; uname() { echo "$machine"; }; '
+                        'source "$2"; printf "%s\\n" "${HOOKS[@]}"',
+                        "profile", machine, config,
+                    ], text=True).splitlines()
+                    self.assertIn("plymouth", hooks)
+                    if machine == "aarch64":
+                        self.assertNotIn("microcode", hooks)
+                    else:
+                        self.assertEqual(hooks.count("microcode"), 1)
+                        if "autodetect" in hooks:
+                            self.assertLess(hooks.index("microcode"), hooks.index("autodetect"))
+
     def test_x86_64_release_manifest_includes_gui_runtime_and_wine(self):
         manifest = os.path.join(ROOT, "base", "packages.x86_64")
         with open(manifest, "r", encoding="utf-8") as handle:

@@ -1,8 +1,9 @@
 """ISO target-architecture and QEMU boot checks.
 
-The tests in this file are in two layers:
+The tests in this file are in three layers:
 
   * the profile tests, which need nothing but the tree and a fake mkarchiso;
+  * the early initramfs check, which uses bsdtar on a built x86_64 ISO;
   * the QEMU tests, which are skipped unless FINNOS_ISO names a built
     image. The boot-to-installer test runs on every ISO build; the full
     install test is opt-in through FINNOS_FULL_INSTALL=1 because it
@@ -27,6 +28,27 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ISO = os.environ.get("FINNOS_ISO", "")
 QEMU = shutil.which("qemu-system-x86_64")
 XORRISO = shutil.which("xorriso")
+BSDTAR = shutil.which("bsdtar")
+
+
+@unittest.skipUnless(ISO and BSDTAR, "set FINNOS_ISO and install bsdtar")
+class InitramfsTest(unittest.TestCase):
+    def test_early_cpu_updates(self):
+        # Boot entries and signed images use one initramfs. A vendor image
+        # elsewhere on the disc cannot reach the kernel's early loader.
+        with tempfile.TemporaryFile(buffering=0) as initrd:
+            subprocess.run([BSDTAR, "-xOf", ISO, "finn/boot/x86_64/initramfs-linux.img"],
+                           check=True, stdout=initrd)
+            initrd.seek(0)
+            self.assertEqual(initrd.read(6), b"070701")
+            for vendor in ("GenuineIntel", "AuthenticAMD"):
+                with self.subTest(vendor=vendor):
+                    initrd.seek(0)
+                    result = subprocess.run(
+                        [BSDTAR, "-xOf", "-", f"kernel/x86/microcode/{vendor}.bin"],
+                        stdin=initrd, capture_output=True)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertTrue(result.stdout)
 
 
 class X86BootBuildTest(unittest.TestCase):
