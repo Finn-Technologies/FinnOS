@@ -280,7 +280,7 @@ fn terminal_conf_path() -> PathBuf {
 fn strip_conf_comment(value: &str) -> &str {
     let mut prev_ws = false;
     for (i, ch) in value.char_indices() {
-        if (ch == '#' || ch == ';') && (i == 0 || prev_ws) {
+        if (ch == '#' || ch == ';') && i > 0 && prev_ws {
             return value[..i].trim_end();
         }
         prev_ws = ch.is_whitespace();
@@ -1055,6 +1055,9 @@ mod tests {
         let parsed = parse_conf_values(&out);
         assert_eq!(parsed.get("fontSize"), Some(&json!(16)));
         assert_eq!(parsed.get("transparency"), Some(&json!(0)));
+        let hex = parse_conf_values("customBg=#101820 # note\nrainColor=#ff5500\n");
+        assert_eq!(hex.get("customBg"), Some(&json!("#101820")));
+        assert_eq!(hex.get("rainColor"), Some(&json!("#ff5500")));
     }
 
     #[test]
