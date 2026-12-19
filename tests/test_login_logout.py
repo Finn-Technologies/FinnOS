@@ -46,7 +46,9 @@ USER_HOME=/home/$1
 failure=$2
 FINN_OOBE_NO_RESTART=$3
 login_auth() { echo "login $*"; [[ $failure != login ]]; }
+id() { [[ "$*" = "-u $USERNAME_VAL" && $failure != uid ]] && echo 1042; }
 systemctl() { echo "$*"; [[ $failure != "$1" ]]; }
+loginctl() { echo "$*"; [[ $failure != linger ]]; }
 systemd-run() { echo "queue $*" >&3; [[ $failure != queue ]]; }
 rm() { echo "remove $*"; }
 """
@@ -61,6 +63,8 @@ rm() { echo "remove $*"; }
         self.assertEqual(result.returncode, 0, result.stderr)
         lines = result.stdout.splitlines()
         self.assertEqual(lines[:2], ["login --login-user ada --no-restart", "daemon-reload"])
+        self.assertEqual(lines[2], "start user@1042.service")
+        self.assertEqual(lines[3], "disable-linger finn")
         queued = [line for line in lines if line.startswith("queue ")]
         self.assertEqual(len(queued), 1)
         self.assertIn("--timer-property=AccuracySec=", queued[0])
@@ -69,7 +73,7 @@ rm() { echo "remove $*"; }
         self.assertEqual(lines[-1], "ready")
 
     def test_oobe_does_not_seal_a_failed_handoff(self):
-        for step in ("login", "daemon-reload", "queue"):
+        for step in ("login", "daemon-reload", "uid", "start", "linger", "queue"):
             with self.subTest(step=step):
                 result = self.run_handoff(failure=step)
                 self.assertNotEqual(result.returncode, 0)
@@ -84,6 +88,7 @@ rm() { echo "remove $*"; }
                 result = self.run_handoff(user=user, no_restart=no_restart)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertNotIn("queue ", result.stdout)
+                self.assertNotIn("disable-linger", result.stdout)
                 self.assertIn("ready", result.stdout)
 
     def test_oobe_writes_no_dropin_of_its_own(self):

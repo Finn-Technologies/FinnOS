@@ -41,7 +41,10 @@ On a fresh installed disk, choose a username other than `finn` during
 first-boot setup. Before rebooting, open Terminal and compare `id -un`,
 `cat /var/lib/finn/primary_user`, and the first line of `/run/finn/login-user`.
 All three must name the new account. Check `systemctl show -p User -p NeedDaemonReload finn-session finn-shell finn-wallpaper`
-for the same user and `NeedDaemonReload=no` on each service. Verify that
+for the same user and `NeedDaemonReload=no` on each service. Check that
+`systemctl is-active "user@$(id -u).service"` prints `active`, the session
+bus exists in `$XDG_RUNTIME_DIR`, and `wpctl status` can reach PipeWire.
+The temporary account should have no entry in `/var/lib/systemd/linger`. Verify that
 the new account can lock, unlock and sign in after a restart. The handoff
 tests use service doubles to check reload order and setup retry on failure.
 
