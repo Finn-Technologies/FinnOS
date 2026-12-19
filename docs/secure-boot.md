@@ -72,7 +72,10 @@ a filesystem will leave the old bootloader in place.
 5. Wait for the live system check. In Recovery, open Terminal and run
    `bootctl status --no-pager` to check Secure Boot, then
    `lsblk -o NAME,SIZE,MODEL,TRAN,MOUNTPOINTS` to confirm disk identity.
-   You can shut down here without installing.
+   You can shut down here without installing. Recovery shows the device
+   path and capacity before the model. The active medium and read-only
+   drives are unavailable as targets. In Disk Utility, check the path
+   on each confirmation before changing a partition or partition table.
 6. **Only for a planned clean install after verifying backups**, choose
    **Install FinnOS** → **Erase disk · Single system**. On a current signed
    USB this is the only install mode. Confirm the exact internal disk and

@@ -1,5 +1,113 @@
 #include <QtTest/QTest>
+#include <QApplication>
 #include <QTemporaryDir>
+#include <cstdio>
+
+// Only synthetic disks and stub tools are visible to this window. Never run a disk helper on the host.
+static int checkDiskChoices() {
+    QTemporaryDir bin;
+    if (!bin.isValid()) return 50;
+    auto tool = [&](const QString& name, const QByteArray& body) {
+        QFile file(bin.filePath(name));
+        return file.open(QIODevice::WriteOnly) && file.write("#!/bin/sh\n" + body) > 0 &&
+            file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    };
+    const auto marker = bin.filePath("called");
+    for (const auto* name : {"bash", "sgdisk", "mkfs.ext4", "swapoff", "umount"}) {
+        if (!tool(name, "echo called >> \"" + marker.toUtf8() + "\"\nexit 1\n")) return 51;
+    }
+    if (!tool("lsblk", R"(printf '%s\n' '{"blockdevices":[
+        {"name":"testa","type":"disk","model":"Same","size":51539607552,"pttype":"gpt",
+         "children":[{"name":"testa1","type":"part","fstype":"ext4","size":4294967296}]},
+        {"name":"testb","type":"disk","model":"Same","size":2147483648,
+         "children":[{"name":"testb1","type":"part","mountpoint":"/run/archiso/bootmnt"}]},
+        {"name":"testc","type":"disk","ro":true,"model":"Same","size":2147483648,
+         "children":[{"name":"testc1","type":"part","fstype":"ext4"}]}]}'
+)")) return 52;
+    const auto path = qgetenv("PATH");
+    qputenv("PATH", bin.path().toUtf8());
+    RecoveryWindow window(false);
+    window.resize(1280, 800);
+    window.show();
+    window.openPage("disks");
+    QTest::qWait(80);
+    auto* pages = window.findChild<FinnPageStack*>();
+    if (!pages || pages->currentIndex() != RecoveryWindow::PageDiskUtility) return 53;
+    auto findAction = [&](const QString& action) -> QuietLink* {
+        for (auto* link : pages->currentWidget()->findChildren<QuietLink*>())
+            if (link->accessibleName() == action) return link;
+        return nullptr;
+    };
+    for (const auto* action : {"New GPT", "New MBR", "Delete", "Format", "Create & Format", "+512M EFI"}) {
+        if (QString::fromLatin1(action) == "Create & Format") {
+            auto* create = findAction("New");
+            if (!create) return 54;
+            create->click();
+        }
+        auto* button = findAction(QString::fromLatin1(action));
+        if (!button || !button->isEnabled() || !button->isVisible()) return 54;
+        bool prompted = false;
+        QTimer::singleShot(0, &window, [&] {
+            if (auto* dialog = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+                for (auto* label : dialog->findChildren<QLabel*>())
+                    prompted |= label->text().contains(QStringLiteral("/dev/testa"));
+                prompted &= dialog->defaultButton() == dialog->button(QMessageBox::Cancel);
+                if (QString::fromLatin1(action) == "Delete") dialog->button(QMessageBox::Cancel)->click();
+                else QTest::keyClick(dialog, Qt::Key_Escape);
+            }
+        });
+        button->click();
+        QTest::qWait(40);
+        if (!prompted || QFileInfo::exists(marker)) {
+            std::fprintf(stderr, "%s prompt=%d helper=%d\n", action, prompted, QFileInfo::exists(marker));
+            return 55;
+        }
+    }
+    // An explicit confirmation can reach the stub, which fails. Controls must recover afterward.
+    auto* format = findAction("Format");
+    QTimer::singleShot(0, &window, [] {
+        if (auto* dialog = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+            for (auto* button : dialog->buttons()) {
+                if (dialog->buttonRole(button) == QMessageBox::DestructiveRole) {
+                    button->click();
+                    return;
+                }
+            }
+            dialog->reject();
+        }
+    });
+    format->click();
+    if (format->isEnabled() || !QTest::qWaitFor([&] {
+            return QFileInfo::exists(marker) && format->isEnabled();
+        }, 3000)) return 62;
+    window.openPage("drive");
+    QTest::qWait(60);
+    const auto rows = pages->currentWidget()->findChildren<OobeOptionRow*>();
+    if (rows.size() != 3 || !rows[0]->isSelected() || !rows[0]->isEnabled() ||
+        !rows[0]->accessibleName().contains("/dev/testa") || !rows[0]->accessibleName().contains("48") ||
+        rows[1]->isEnabled() || !rows[1]->accessibleName().contains("Live media") ||
+        rows[2]->isEnabled() || !rows[2]->accessibleName().contains("Read-only")) return 56;
+    window.openPage("reinstall");
+    QTest::qWait(60);
+    const auto partitions = pages->currentWidget()->findChildren<OobeOptionRow*>();
+    if (partitions.size() != 1 || !partitions.first()->accessibleName().contains("/dev/testa1")) return 57;
+    if (!tool("lsblk", R"(printf '%s\n' '{"blockdevices":[{"name":"testc","type":"disk","ro":true}]}'
+)")) return 58;
+    RecoveryWindow blocked(true);
+    blocked.show();
+    blocked.openPage("drive");
+    QTest::qWait(60);
+    auto* blocked_pages = blocked.findChild<FinnPageStack*>();
+    if (!blocked_pages || blocked_pages->currentIndex() != RecoveryWindow::PageInstallTarget) return 59;
+    QTest::keyClick(&blocked, Qt::Key_Return);
+    if (blocked_pages->currentIndex() != RecoveryWindow::PageInstallTarget) return 60;
+    blocked.openPage("disks");
+    for (auto* button : blocked_pages->currentWidget()->findChildren<QuietLink*>()) {
+        if (button->isVisible() && button->accessibleName() != "Refresh" && button->isEnabled()) return 61;
+    }
+    qputenv("PATH", path);
+    return 0;
+}
 
 int main(int argc, char** argv) {
     QTemporaryDir home;
@@ -46,6 +154,7 @@ int main(int argc, char** argv) {
     if (signed_install_cmdline("finn.install") ||
         signed_install_cmdline("finn.secure=live-old") ||
         !signed_install_cmdline("quiet finn.secure=live finn.install")) return 40;
+    if (int error = checkDiskChoices()) return error;
     {
         RecoveryWindow signed_window(true);
         signed_window.resize(1366, 768);
@@ -87,13 +196,13 @@ int main(int argc, char** argv) {
     if (!next || !next->isVisible()) return 2;
     const auto at = next->mapTo(&window, next->rect().center());
     QTest::mouseMove(window.windowHandle(), at);
-    QTest::qWait(600);
     const auto& theme = FinnThemeManager::instance().tokens();
     const auto frame = finn::comp::build_pointer_frame(finn::comp::PointerShape::Pointer);
     const double scale = theme.cursor_size / finn::comp::kPointerCanonicalSize;
+    const auto expected_pointer = finn::comp::render_pointer_shape_image(
+        finn::comp::PointerShape::Pointer, theme.cursor_size, theme.dark);
+    if (!QTest::qWaitFor([&] { return pointer.grab().toImage() == expected_pointer; }, 2000)) return 4;
     if (pointer.pos() != at - QPoint(qRound(frame.hot_x * scale), qRound(frame.hot_y * scale))) return 3;
-    if (pointer.grab().toImage() != finn::comp::render_pointer_shape_image(
-            finn::comp::PointerShape::Pointer, theme.cursor_size, theme.dark)) return 4;
 
     QTest::mouseClick(window.windowHandle(), Qt::LeftButton, Qt::NoModifier, at);
     if (stack->currentIndex() != RecoveryWindow::PageInstallMode) return 5;

@@ -23,12 +23,15 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLocale>
+#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QProcess>
+#include <QPushButton>
 #include <QRegularExpression>
 #include <QResizeEvent>
 #include <QScreen>
@@ -1158,14 +1161,25 @@ std::vector<DiskInfo> probe_system_disks() {
     return disks;
 }
 
+bool writable_disk(const DiskInfo& disk) {
+    return !disk.path.empty() && !disk.is_live_medium && !disk.read_only;
+}
+
+QString drive_label(const DiskInfo& disk) {
+    // The right edge can be elided. Keep the device and capacity ahead of duplicate model names.
+    QStringList parts{QString::fromStdString(disk.path)};
+    if (disk.size_bytes) parts << QLocale::c().formattedDataSize(disk.size_bytes, 1, QLocale::DataSizeIecFormat);
+    if (disk.is_live_medium) parts << QStringLiteral("Live media");
+    else if (disk.read_only) parts << QStringLiteral("Read-only");
+    if (!disk.model.empty()) parts << QString::fromStdString(disk.model);
+    return parts.join(QStringLiteral(" · "));
+}
+
 int first_installable_disk_index(const std::vector<DiskInfo>& disks) {
     for (int i = 0; i < static_cast<int>(disks.size()); ++i) {
-        if (!disks[static_cast<std::size_t>(i)].is_live_medium &&
-            !disks[static_cast<std::size_t>(i)].read_only) {
-            return i;
-        }
+        if (writable_disk(disks[static_cast<std::size_t>(i)])) return i;
     }
-    return 0;
+    return -1;
 }
 
 enum class ListPlacement { Standard, Centered };
@@ -1560,6 +1574,11 @@ private:
         page_motion_.start();
     }
 
+    bool writableDiskAt(int i) const {
+        return i >= 0 && static_cast<std::size_t>(i) < disks_.size() &&
+               writable_disk(disks_[static_cast<std::size_t>(i)]);
+    }
+
     void updateChrome() {
         if (!nav_back_ || !nav_next_ || !shared_nav_box_) return;
         const int idx = stack_->currentIndex();
@@ -1571,9 +1590,7 @@ private:
         nav_next_->setVisible(!is_prog && !is_done && idx != PageDiskUtility &&
                               idx != PageLogs && idx != PageKeyboard && idx != PageNetwork);
         if (idx == PageInstallTarget) {
-            const bool has_valid = !disks_.empty() &&
-                !disks_[static_cast<std::size_t>(selected_disk_idx_)].is_live_medium;
-            nav_next_->setEnabled(has_valid);
+            nav_next_->setEnabled(writableDiskAt(selected_disk_idx_));
         } else if (idx == PageInstallReview) {
             const bool needs_confirm =
                 (selected_mode_ == InstallMode::CleanErase ||
@@ -1588,6 +1605,7 @@ private:
 
     void goBack() {
         const int idx = stack_->currentIndex();
+        if (idx == PageDiskUtility && du_busy_) return;
         if (idx == PageKeyboard || idx == PageNetwork) { goTo(PageHub); return; }
         if (idx == PageDiskUtility && du_return_to_target_) {
             du_return_to_target_ = false;
@@ -1801,7 +1819,7 @@ private:
     }
 
     void updateResizeLabel() {
-        if (disks_.empty() || !resize_label_) return;
+        if (!writableDiskAt(selected_disk_idx_) || !resize_label_) return;
         const auto& d = disks_[static_cast<std::size_t>(selected_disk_idx_)];
         const PartitionInfo* best = find_best_shrinkable_partition(d);
         if (!best) return;
@@ -1823,8 +1841,12 @@ private:
         }
         target_rows_.clear();
         target_part_paths_.clear();
+        selected_partition_path_.clear();
+        target_bar_->hide();
+        target_note_lbl_->hide();
 
         if (disks_.empty()) {
+            selected_disk_idx_ = -1;
             auto* empty = new QLabel(QStringLiteral("No internal drives found."), target_list_host_);
             empty->setFont(oobe_font(15, QFont::Normal));
             target_list_lay_->addWidget(empty);
@@ -1839,10 +1861,11 @@ private:
              selected_mode_ == InstallMode::ReinstallPreserveData);
 
         if (pick_partition) {
+            selected_disk_idx_ = -1;
             int row_idx = 0;
             for (int di = 0; di < static_cast<int>(disks_.size()); ++di) {
                 const auto& d = disks_[static_cast<std::size_t>(di)];
-                if (d.is_live_medium) continue;
+                if (!writable_disk(d)) continue;
                 for (const auto& part : d.partitions) {
                     if (part.is_esp || part.is_bios_boot || part.is_extended || part.is_recovery_part) continue;
                     const int idx = row_idx++;
@@ -1873,16 +1896,13 @@ private:
                 target_list_lay_->addWidget(empty);
             }
         } else {
-            selected_partition_path_.clear();
-            if (selected_disk_idx_ >= static_cast<int>(disks_.size()) ||
-                disks_[static_cast<std::size_t>(selected_disk_idx_)].is_live_medium) {
+            if (!writableDiskAt(selected_disk_idx_)) {
                 selected_disk_idx_ = first_installable_disk_index(disks_);
             }
             for (int i = 0; i < static_cast<int>(disks_.size()); ++i) {
                 const auto& d = disks_[static_cast<std::size_t>(i)];
-                const QString label = QString::fromStdString(d.model.empty() ? d.path : d.model);
-                auto* row = new OobeOptionRow(label, i == selected_disk_idx_, target_list_host_);
-                row->setEnabled(!d.is_live_medium && !d.read_only);
+                auto* row = new OobeOptionRow(drive_label(d), i == selected_disk_idx_, target_list_host_);
+                row->setEnabled(writable_disk(d));
                 connect(row, &OobeOptionRow::clicked, this, [this, i]() {
                     selected_disk_idx_ = i;
                     for (int j = 0; j < static_cast<int>(target_rows_.size()); ++j) {
@@ -1900,9 +1920,14 @@ private:
     }
 
     void syncTargetDetails() {
-        if (disks_.empty()) return;
+        if (!writableDiskAt(selected_disk_idx_)) {
+            clean_opts_host_->hide();
+            resize_host_->hide();
+            return;
+        }
         const auto& d = disks_[static_cast<std::size_t>(selected_disk_idx_)];
         target_bar_->setDisk(d);
+        target_bar_->show();
 
         const bool is_clean = (selected_mode_ == InstallMode::CleanErase ||
                                selected_mode_ == InstallMode::CleanEraseAB);
@@ -2156,10 +2181,8 @@ private:
 
     void startInstall() {
         if (!current_plan_.valid || current_plan_.finn_install_args.empty()) return;
-        if (!disks_.empty() && selected_disk_idx_ >= 0 &&
-            selected_disk_idx_ < static_cast<int>(disks_.size())) {
-            unmountDiskPartitions(disks_[static_cast<std::size_t>(selected_disk_idx_)]);
-        }
+        if (!writableDiskAt(selected_disk_idx_)) return;
+        unmountDiskPartitions(disks_[static_cast<std::size_t>(selected_disk_idx_)]);
         goTo(PageInstallProgress);
         install_log_->clear();
         install_log_->setVisible(false);
@@ -2296,7 +2319,7 @@ private:
         act_row1->setSpacing(6);
         auto* b_new = new QuietLink(QStringLiteral("New"), false, host);
         auto* b_del = new QuietLink(QStringLiteral("Delete"), true, host);
-        auto* b_fmt = new QuietLink(QStringLiteral("Format"), false, host);
+        auto* b_fmt = new QuietLink(QStringLiteral("Format"), true, host);
         auto* b_chk = new QuietLink(QStringLiteral("First Aid"), false, host);
         auto* b_ref = new QuietLink(QStringLiteral("Refresh"), false, host);
         connect(b_new, &QAbstractButton::clicked, this, [this]() {
@@ -2324,6 +2347,8 @@ private:
         act_row2->setSpacing(6);
         auto* b_gpt = new QuietLink(QStringLiteral("New GPT"), true, host);
         auto* b_mbr = new QuietLink(QStringLiteral("New MBR"), true, host);
+        du_drive_actions_ = {b_new, b_gpt, b_mbr};
+        du_partition_actions_ = {b_del, b_fmt, b_chk};
         connect(b_gpt, &QAbstractButton::clicked, this, [this]() { wipeDiskTable(PartitionTableKind::GPT); });
         connect(b_mbr, &QAbstractButton::clicked, this, [this]() { wipeDiskTable(PartitionTableKind::MBR); });
         act_row2->addWidget(b_gpt);
@@ -2364,10 +2389,12 @@ private:
         });
         auto* b_efi = new QuietLink(QStringLiteral("+512M EFI"), false, du_create_panel_);
         connect(b_efi, &QAbstractButton::clicked, this, [this]() {
-            if (disks_.empty()) return;
+            if (!writableDiskAt(du_selected_disk_)) return;
             const auto& d = disks_[static_cast<std::size_t>(du_selected_disk_)];
             const auto plan = plan_disk_create_partition(d, 0, false, "efi");
             if (!plan.valid) { du_status_->setText(QString::fromStdString(plan.error)); return; }
+            if (!confirmDiskChange(QStringLiteral("Create and format a 512 MiB EFI partition on %1?")
+                                       .arg(drive_label(d)), QStringLiteral("Create partition"))) return;
             unmountDiskPartitions(d);
             du_create_panel_->setVisible(false);
             QStringList args;
@@ -2401,7 +2428,7 @@ private:
     }
 
     void updateNewPartitionSliderBounds() {
-        if (disks_.empty() || !du_new_size_slider_) return;
+        if (!writableDiskAt(du_selected_disk_) || !du_new_size_slider_) return;
         const auto& d = disks_[static_cast<std::size_t>(du_selected_disk_)];
         std::uint64_t used = 0;
         for (const auto& p : d.partitions) if (!p.is_extended) used += p.size_bytes;
@@ -2421,23 +2448,19 @@ private:
         du_disk_rows_.clear();
         du_part_rows_.clear();
         du_parts_.clear();
-
-        if (disks_.empty()) {
-            auto* l = new QLabel(QStringLiteral("No disks detected."), du_list_host_);
-            l->setFont(oobe_font(15, QFont::Normal));
-            du_list_lay_->addWidget(l);
-            return;
-        }
-        if (du_selected_disk_ >= static_cast<int>(disks_.size()) ||
-            disks_[static_cast<std::size_t>(du_selected_disk_)].is_live_medium) {
+        du_create_panel_->hide();
+        if (!writableDiskAt(du_selected_disk_)) {
             du_selected_disk_ = first_installable_disk_index(disks_);
         }
+        const bool editable = writableDiskAt(du_selected_disk_);
+        du_bar_->setVisible(editable);
+        for (auto* action : du_drive_actions_) action->setEnabled(editable);
+        for (auto* action : du_partition_actions_) action->setEnabled(false);
 
         for (int di = 0; di < static_cast<int>(disks_.size()); ++di) {
             const auto& d = disks_[static_cast<std::size_t>(di)];
-            const QString lbl = QString::fromStdString(d.model.empty() ? d.path : (d.model + " (" + d.name + ")"));
-            auto* row = new OobeOptionRow(lbl, di == du_selected_disk_, du_disk_host_);
-            row->setEnabled(!d.is_live_medium && !d.read_only);
+            auto* row = new OobeOptionRow(drive_label(d), di == du_selected_disk_, du_disk_host_);
+            row->setEnabled(writable_disk(d));
             connect(row, &OobeOptionRow::clicked, this, [this, di]() {
                 du_selected_disk_ = di;
                 du_selected_part_ = 0;
@@ -2447,7 +2470,14 @@ private:
             du_disk_lay_->addWidget(row);
         }
 
+        if (!editable) {
+            auto* l = new QLabel(QStringLiteral("No writable drives detected."), du_list_host_);
+            l->setFont(oobe_font(15, QFont::Normal));
+            du_list_lay_->addWidget(l);
+            return;
+        }
         const auto& sel_disk = disks_[static_cast<std::size_t>(du_selected_disk_)];
+        for (auto* action : du_partition_actions_) action->setEnabled(!sel_disk.partitions.empty());
         du_bar_->setDisk(sel_disk);
         if (du_selected_part_ >= static_cast<int>(sel_disk.partitions.size())) du_selected_part_ = 0;
 
@@ -2480,12 +2510,36 @@ private:
         updateNewPartitionSliderBounds();
     }
 
+    bool confirmDiskChange(const QString& message, const QString& action) {
+        QMessageBox dialog(QMessageBox::Warning, QStringLiteral("Disk Utility"), {},
+                           QMessageBox::Cancel, this);
+        dialog.setTextFormat(Qt::PlainText);
+        dialog.setText(message);
+        auto* confirm = dialog.addButton(action, QMessageBox::DestructiveRole);
+        dialog.setDefaultButton(QMessageBox::Cancel);
+        dialog.setEscapeButton(QMessageBox::Cancel);
+        if (pointer_overlay_) {
+            pointer_overlay_->hide();
+            new FinnPointerOverlay(&dialog);
+        }
+        dialog.exec();
+        if (pointer_overlay_) pointer_overlay_->show();
+        return dialog.clickedButton() == confirm;
+    }
+
     void unmountDiskPartitions(const DiskInfo& d) {
-        if (d.is_live_medium) return;
+        if (!writable_disk(d)) return;
         for (const auto& p : d.partitions) {
             QProcess::execute(QStringLiteral("swapoff"), {QString::fromStdString(p.path)});
             QProcess::execute(QStringLiteral("umount"), {QStringLiteral("-f"), QString::fromStdString(p.path)});
         }
+    }
+
+    void setDiskBusy(bool busy) {
+        // Refreshing or leaving during a write would allow another action on stale partitions.
+        du_busy_ = busy;
+        du_disk_host_->parentWidget()->setEnabled(!busy);
+        nav_back_->setEnabled(!busy);
     }
 
     void runDiskCommand(const QString& program, const QStringList& args, const QString& ok_msg) {
@@ -2494,8 +2548,15 @@ private:
             return;
         }
         du_status_->setText(QStringLiteral("Running %1...").arg(program));
+        setDiskBusy(true);
         auto* proc = new QProcess(this);
         proc->setProcessChannelMode(QProcess::MergedChannels);
+        connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError error) {
+            if (error != QProcess::FailedToStart) return;
+            setDiskBusy(false);
+            du_status_->setText(proc->errorString());
+            proc->deleteLater();
+        });
         connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
                 this, [this, proc, ok_msg](int code, QProcess::ExitStatus st) {
                     const QString out = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
@@ -2503,9 +2564,6 @@ private:
                     if (st == QProcess::NormalExit && code == 0) {
                         QProcess::execute(QStringLiteral("partprobe"), {});
                         QProcess::execute(QStringLiteral("udevadm"), {QStringLiteral("settle"), QStringLiteral("--timeout=5")});
-                        disks_ = probe_system_disks();
-                        detected_oses_ = detect_oses(disks_);
-                        refreshDiskUtility();
                         du_status_->setText(ok_msg);
                     } else {
                         const QString last_line = out.section(QLatin1Char('\n'), -1).trimmed();
@@ -2513,18 +2571,23 @@ private:
                             ? QStringLiteral("Operation failed (exit %1).").arg(code)
                             : last_line);
                     }
+                    ensureDisksFresh(true);
+                    refreshDiskUtility();
+                    setDiskBusy(false);
                 });
         proc->start(program, args);
     }
 
     void createNewPartition() {
-        if (disks_.empty()) return;
+        if (!writableDiskAt(du_selected_disk_)) return;
         const auto& d = disks_[static_cast<std::size_t>(du_selected_disk_)];
         const bool use_all = (du_new_size_gib_ >= du_new_size_slider_->maximum());
         const auto plan = plan_disk_create_partition(
             d, static_cast<std::uint64_t>(std::max(1, du_new_size_gib_)),
             use_all, du_new_fs_.toStdString());
         if (!plan.valid) { du_status_->setText(QString::fromStdString(plan.error)); return; }
+        if (!confirmDiskChange(QStringLiteral("Create and format a new %1 partition on %2?")
+                                   .arg(du_new_fs_, drive_label(d)), QStringLiteral("Create partition"))) return;
         unmountDiskPartitions(d);
         du_create_panel_->setVisible(false);
         QStringList args;
@@ -2533,6 +2596,7 @@ private:
     }
 
     void deleteSelectedPartition() {
+        if (!writableDiskAt(du_selected_disk_)) return;
         if (du_parts_.empty() || du_selected_part_ >= static_cast<int>(du_parts_.size())) {
             du_status_->setText(QStringLiteral("Select a partition to delete."));
             return;
@@ -2541,6 +2605,8 @@ private:
         const auto& part = du_parts_[static_cast<std::size_t>(du_selected_part_)];
         const auto plan = plan_disk_delete_partition(d, part);
         if (!plan.valid) { du_status_->setText(QString::fromStdString(plan.error)); return; }
+        if (!confirmDiskChange(QStringLiteral("Delete %1? The data on this partition will be lost.")
+                                   .arg(QString::fromStdString(part.path)), QStringLiteral("Delete partition"))) return;
         QProcess::execute(QStringLiteral("swapoff"), {QString::fromStdString(part.path)});
         QProcess::execute(QStringLiteral("umount"), {QStringLiteral("-f"), QString::fromStdString(part.path)});
         QStringList args;
@@ -2549,10 +2615,13 @@ private:
     }
 
     void wipeDiskTable(PartitionTableKind kind) {
-        if (disks_.empty()) return;
+        if (!writableDiskAt(du_selected_disk_)) return;
         const auto& d = disks_[static_cast<std::size_t>(du_selected_disk_)];
         const auto plan = (kind == PartitionTableKind::MBR) ? plan_disk_wipe_mbr(d) : plan_disk_wipe_gpt(d);
         if (!plan.valid) { du_status_->setText(QString::fromStdString(plan.error)); return; }
+        const auto table = kind == PartitionTableKind::MBR ? QStringLiteral("MBR") : QStringLiteral("GPT");
+        if (!confirmDiskChange(QStringLiteral("Create a new %1 table on %2? This erases all partitions on the drive.")
+                                   .arg(table, drive_label(d)), QStringLiteral("Erase drive"))) return;
         unmountDiskPartitions(d);
         QStringList args;
         for (const auto& a : plan.args) args << QString::fromStdString(a);
@@ -2560,19 +2629,21 @@ private:
     }
 
     void runDiskAction(DiskOpKind kind) {
+        if (!writableDiskAt(du_selected_disk_)) return;
         if (du_parts_.empty() || du_selected_part_ >= static_cast<int>(du_parts_.size())) {
             du_status_->setText(QStringLiteral("Select a partition first."));
             return;
         }
-        const auto& d = disks_[static_cast<std::size_t>(du_selected_disk_)];
-        if (d.is_live_medium) { du_status_->setText(QStringLiteral("Cannot modify the active Live Media.")); return; }
         const auto& part = du_parts_[static_cast<std::size_t>(du_selected_part_)];
-        QProcess::execute(QStringLiteral("swapoff"), {QString::fromStdString(part.path)});
-        QProcess::execute(QStringLiteral("umount"), {QStringLiteral("-f"), QString::fromStdString(part.path)});
         PartitionInfo clean_part = part;
         clean_part.mountpoint.clear();
         const auto plan = plan_disk_op(kind, clean_part);
         if (!plan.valid) { du_status_->setText(QString::fromStdString(plan.error)); return; }
+        if (kind == DiskOpKind::FormatExt4 &&
+            !confirmDiskChange(QStringLiteral("Format %1 as ext4? This erases all data on the partition.")
+                                   .arg(QString::fromStdString(part.path)), QStringLiteral("Format"))) return;
+        QProcess::execute(QStringLiteral("swapoff"), {QString::fromStdString(part.path)});
+        QProcess::execute(QStringLiteral("umount"), {QStringLiteral("-f"), QString::fromStdString(part.path)});
         QStringList args;
         for (const auto& a : plan.args) args << QString::fromStdString(a);
         runDiskCommand(QString::fromStdString(plan.program), args, QString::fromStdString(plan.summary));
@@ -3098,6 +3169,7 @@ private:
     QLabel* complete_sub_ = nullptr;
 
     bool du_return_to_target_ = false;
+    bool du_busy_ = false;
     int du_selected_disk_ = 0;
     int du_selected_part_ = 0;
     int du_new_size_gib_ = 32;
@@ -3109,6 +3181,8 @@ private:
     QVBoxLayout* du_list_lay_ = nullptr;
     std::vector<OobeOptionRow*> du_part_rows_;
     std::vector<PartitionInfo> du_parts_;
+    std::vector<QuietLink*> du_drive_actions_;
+    std::vector<QuietLink*> du_partition_actions_;
     SlimPartitionBar* du_bar_ = nullptr;
     QWidget* du_create_panel_ = nullptr;
     QLabel* du_new_size_lbl_ = nullptr;

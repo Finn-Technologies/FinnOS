@@ -26,6 +26,12 @@ Check both the serial installer prompt and the tty1 startup message, then
 interact with Recovery to verify rendering and input. With `FINNOS_FULL_INSTALL=1`,
 the separate `QemuFullInstallTest` checks unattended installs and disk-only boots.
 
+The offscreen Recovery UI test uses duplicate drive names and isolated stub
+tools. It checks that canceling a disk change runs no helper, a confirmed
+operation reaches the stub, controls recover from failure, and a read-only
+disk cannot advance to installation review. In a disposable VM, compare
+the paths and capacities with `lsblk` before selecting any target.
+
 The x86_64 OVMF test waits up to 20 seconds for the graphical picker to
 render before sending keys. It checks the selected entry and EFI variables
 on the serial port. This exercises the generic bootloader. Test the
