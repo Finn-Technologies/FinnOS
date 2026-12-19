@@ -16,6 +16,9 @@ pub const PIN_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox=
 
 pub fn theme_icon(id: &'static str, svg: &'static [u8], size: i32) -> DrawingArea {
     let area = DrawingArea::new();
+    // A replacement icon with its own GDK window can intercept clicks in
+    // the middle of an already mapped button, especially Reload and Stop.
+    area.set_has_window(false);
     area.set_size_request(size, size);
     area.set_halign(gtk::Align::Center);
     area.set_valign(gtk::Align::Center);

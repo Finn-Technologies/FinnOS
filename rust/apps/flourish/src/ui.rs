@@ -65,7 +65,20 @@ struct UiHandles {
     status_label: Label,
 }
 
+#[cfg(feature = "browser")]
+impl UiHandles {
+    // WebKit can emit load notifications before a navigation call returns.
+    // Release the state borrow before those callbacks update the tab.
+    fn active_view(&self) -> Option<WebView> {
+        self.state.borrow().active().map(|tab| tab.view.clone())
+    }
+}
+
 pub fn build_window() -> GlassWindow {
+    make_window().0
+}
+
+fn make_window() -> (GlassWindow, UiHandles) {
     let gw = GlassWindow::new("Flourish", 1020, 660, 12.0);
     let state = Rc::new(RefCell::new(BrowserState {
         next_id: 1,
@@ -253,23 +266,23 @@ pub fn build_window() -> GlassWindow {
     {
         let ui_b = ui.clone();
         back_btn.connect_clicked(move |_| {
-            if let Some(tab) = ui_b.state.borrow().active() {
-                tab.view.go_back();
+            if let Some(view) = ui_b.active_view() {
+                view.go_back();
             }
         });
         let ui_f = ui.clone();
         forward_btn.connect_clicked(move |_| {
-            if let Some(tab) = ui_f.state.borrow().active() {
-                tab.view.go_forward();
+            if let Some(view) = ui_f.active_view() {
+                view.go_forward();
             }
         });
         let ui_r = ui.clone();
         reload_btn.connect_clicked(move |_| {
-            if let Some(tab) = ui_r.state.borrow().active() {
-                if tab.view.is_loading() {
-                    tab.view.stop_loading();
+            if let Some(view) = ui_r.active_view() {
+                if view.is_loading() {
+                    view.stop_loading();
                 } else {
-                    tab.view.reload();
+                    view.reload();
                 }
             }
         });
@@ -277,7 +290,40 @@ pub fn build_window() -> GlassWindow {
 
     // Open initial tab.
     create_tab(&ui, ABOUT_BLANK);
-    gw
+    (gw, ui)
+}
+
+#[cfg(all(test, feature = "browser"))]
+#[test]
+#[ignore = "requires a GTK display and WebKit web process"]
+fn navigation_allows_synchronous_webkit_callbacks() {
+    use std::time::{Duration, Instant};
+
+    gtk::init().unwrap();
+    finn_ui::theme();
+    let (window, ui) = make_window();
+    window.show_all();
+    let view = ui.active_view().unwrap();
+    let started = Rc::new(std::cell::Cell::new(false));
+    let observed = started.clone();
+    view.connect_is_loading_notify(move |view| {
+        if view.is_loading() {
+            observed.set(true);
+        }
+    });
+    ui.omnibox.set_text(ABOUT_BLANK);
+    ui.omnibox.emit_activate();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !started.get() || view.is_loading() {
+        assert!(Instant::now() < deadline, "WebKit did not finish navigation");
+        gtk::glib::MainContext::default().iteration(false);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(view.uri().as_deref(), Some(ABOUT_BLANK));
+    assert!(!ui.state.borrow().active().unwrap().loading);
+    assert!(view.allocated_height() > window.window().allocated_height() / 2);
+    assert!(!ui.reload_btn.child().unwrap().has_window());
+    window.window().close();
 }
 
 fn small_icon_btn(tooltip: &str, id: &'static str, svg: &'static [u8]) -> Button {
@@ -368,12 +414,10 @@ fn create_tab(ui: &UiHandles, initial_url: &str) {
         });
 
         let frame = GlassCard::with_radius(10.0);
-        frame.add(&wv);
+        // WebKit's minimum height can be a single pixel before the first load.
+        frame.widget().pack_start(&wv, true, true, 0);
         ui.stack.add_named(frame.widget(), &page_name);
         frame.widget().show_all();
-        if initial_url != ABOUT_BLANK {
-            wv.load_uri(initial_url);
-        }
         wv
     };
 
@@ -400,6 +444,12 @@ fn create_tab(ui: &UiHandles, initial_url: &str) {
         st.active_id = id;
     }
     ui.stack.set_visible_child_name(&page_name);
+    #[cfg(feature = "browser")]
+    if initial_url != ABOUT_BLANK {
+        if let Some(view) = ui.active_view() {
+            view.load_uri(initial_url);
+        }
+    }
     render(ui);
 }
 
@@ -456,7 +506,7 @@ fn build_stub_stage(current_url: &str) -> Box {
 }
 
 fn navigate_active(ui: &UiHandles, target: &str) {
-    let active_id = {
+    {
         let mut st = ui.state.borrow_mut();
         let Some(tab) = st.active_mut() else {
             return;
@@ -464,14 +514,15 @@ fn navigate_active(ui: &UiHandles, target: &str) {
         tab.url = target.to_owned();
         tab.title = url::display_host(target);
         tab.error = None;
-        #[cfg(feature = "browser")]
-        tab.view.load_uri(target);
-        tab.id
-    };
+    }
 
+    #[cfg(feature = "browser")]
+    if let Some(view) = ui.active_view() {
+        view.load_uri(target);
+    }
     #[cfg(not(feature = "browser"))]
     {
-        let page_name = format!("tab-{active_id}");
+        let page_name = format!("tab-{}", ui.state.borrow().active_id);
         if let Some(old) = ui.stack.child_by_name(&page_name) {
             ui.stack.remove(&old);
         }
@@ -480,9 +531,6 @@ fn navigate_active(ui: &UiHandles, target: &str) {
         next.show_all();
         ui.stack.set_visible_child_name(&page_name);
     }
-    #[cfg(feature = "browser")]
-    let _ = active_id;
-
     render(ui);
 }
 
