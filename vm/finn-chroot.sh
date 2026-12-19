@@ -193,7 +193,10 @@ if [ "$REPAIR_ONLY" != 1 ]; then
     get /etc/polkit-1/rules.d/50-finn-power.rules base/airootfs/etc/polkit-1/rules.d/50-finn-power.rules
     chmod 0644 /etc/polkit-1/rules.d/50-finn-power.rules 2>/dev/null || true
     systemctl enable NetworkManager 2>/dev/null || true
-    systemctl enable cups.socket cups.path avahi-daemon.service
+    # Older offline images predate the print services.
+    if [ -e /usr/lib/systemd/system/cups.socket ]; then
+        systemctl enable cups.socket cups.path avahi-daemon.service
+    fi
     systemctl enable seatd 2>/dev/null || true
     systemctl enable systemd-timesyncd 2>/dev/null || true
     systemctl enable bluetooth 2>/dev/null ||
@@ -430,6 +433,29 @@ else
     SHELL_STATE=installed
 fi
 
+finish_install() {
+    post
+    echo
+    if [ "$SHELL_STATE" != installed ]; then
+        echo "FINN_CHROOT_FAILED: the compositor is not installed; the machine boots to a login console"
+        exit 1
+    fi
+    credentials
+    echo "FINN_CHROOT_COMPLETE"
+}
+
+# The signed UKI already contains its kernel, initramfs and root UUID.
+# A bootctl or GRUB install here would replace shim with an unsigned loader.
+if [ -n "${FINN_SECURE_ROOT_UUID:-}" ]; then
+    step "signed UEFI system"
+    [ "$ROOTUUID" = "$FINN_SECURE_ROOT_UUID" ] && [ -s /boot/EFI/BOOT/BOOTX64.EFI ] &&
+        [ -s /boot/EFI/BOOT/grubx64.efi ] && [ -s /boot/EFI/BOOT/mmx64.efi ] ||
+        { echo "error: incomplete signed boot files" >&2; exit 1; }
+    echo "BOOTLOADER=shim-uki"
+    finish_install
+    exit 0
+fi
+
 # ── Initramfs + Universal Dual-Boot Bootloader Setup ─────────────────────────
 step "initramfs + bootloader"
 t2_args=""
@@ -643,11 +669,4 @@ else
     exit 1
 fi
 
-post
-echo
-if [ "$SHELL_STATE" != installed ]; then
-    echo "FINN_CHROOT_FAILED: the compositor is not installed; the machine boots to a login console"
-    exit 1
-fi
-credentials
-echo "FINN_CHROOT_COMPLETE"
+finish_install

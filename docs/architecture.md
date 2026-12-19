@@ -122,7 +122,7 @@ These gaps are intentional, documented truths of the current `0.0.3` codebase:
   - Single active graphical user at a time (no fast user switching).
 - **Security & sandboxing:**
   - User applications currently run unsandboxed as the signed-in user (`linux_sandbox` is environment-only).
-  - No Secure Boot signing, `dm-verity`, or TPM2 measured/verified boot.
+  - [Owner-signed Secure Boot](secure-boot.md) is experimental on x86_64 UEFI with a separate USB builder and a clean GPT install. The default ISO remains unsigned. There is no `dm-verity` or TPM2 attestation.
   - No live public `repo.finnos.org` host yet (`finnos-keyring` uses placeholder keys until release hosting is provisioned).
 - **Accessibility, telephony, i18n & AI:**
   - `color_filter`, `sticky_keys`, `filter_keys`, `orca` screen reader, and `ModemManager`/cellular telephony are not implemented.

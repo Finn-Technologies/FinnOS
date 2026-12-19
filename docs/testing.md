@@ -6,6 +6,9 @@ A compositor, shell, or app change that compiles is not proven to work. Run the 
 
 ## 1. Automated Suites
 
+For the optional x86_64 Secure Boot profile, also run the
+[enforcement and disk boot checks](secure-boot.md#verification-checklist).
+
 | Command | Scope | Runs Without Display? |
 | :--- | :--- | :---: |
 | `make lint` | `git diff --check`, `ui/_tokens.fui` → `src/ui/generated_tokens.hpp` freshness, zero app IDs in `src/comp`, `tools/check-branding.sh`, `tools/check-app-alternatives.py`, Python bytecode compile check | Yes (macOS & Linux) |

@@ -1,0 +1,41 @@
+#!/usr/bin/ash
+# The manifest and this hook are inside the signed UKI. Never trust a
+# replacement checksum supplied by the removable filesystem.
+finn_stop() {
+    plymouth quit 2>/dev/null || :
+    echo "FinnOS: $1. Boot stopped." >/dev/console
+    echo "<3>FinnOS: $1. Boot stopped." >/dev/kmsg
+    sleep 15
+    poweroff -f
+    while :; do sleep 60; done
+}
+
+launch_interactive_shell() {
+    finn_stop "Unable to mount the verified live image"
+}
+
+run_hook() {
+    [ "$mount_handler" = archiso_mount_handler ] || finn_stop "Unexpected live mount handler"
+    mount_handler=finn_secure_mount
+}
+
+finn_secure_mount() {
+    local boot=/run/archiso/bootmnt
+    _mnt_dev "$archisodevice" "$boot" -r "nodev,nosuid,noexec"
+    plymouth display-message --text="Checking FinnOS USB..." 2>/dev/null || :
+    echo '<5>FinnOS: checking live image' >/dev/kmsg
+    (cd "$boot" && sha256sum -c /finn-secure/manifest) ||
+        finn_stop "USB verification failed"
+    echo '<5>FinnOS: live image verified' >/dev/kmsg
+    archiso_mount_handler "$1" || finn_stop "Live system unavailable"
+
+    # Keep the install backend in lockstep with the signed payload even
+    # when the source ISO predates the Secure Boot installer.
+    for script in finn-install.sh finn-chroot.sh finn-secure-boot.sh; do
+        install -m755 "/finn-secure/$script" "$1/opt/finnos/vm/$script" ||
+            finn_stop "Failed to stage the installation tools"
+    done
+    mkdir -p /run/finn-secure &&
+        cp /finn-secure/root.uuid /finn-secure/manifest /run/finn-secure/ ||
+        finn_stop "Missing installation metadata"
+}

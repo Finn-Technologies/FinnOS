@@ -18,6 +18,7 @@ an isolated fake-tool + real-filesystem harness (no root, no internet):
 """
 
 import hashlib
+from pathlib import Path
 import re
 import os
 import stat
@@ -373,7 +374,7 @@ printf 'FAKE_KERNEL' > "$dst/boot/vmlinuz-linux"
             else:
                 self._write_tool(simple, f'echo "{simple} $*" >> "{st}/calls.log"\nexit 0')
 
-    def run(self, extra_args, *, uefi=True):
+    def run(self, extra_args, *, uefi=True, installer=INSTALLER):
         env = os.environ.copy()
         env["PATH"] = self.bin_dir + os.pathsep + env.get("PATH", "")
         env["FINN_TARGET_MNT"] = self.mnt_dir
@@ -386,7 +387,7 @@ printf 'FAKE_KERNEL' > "$dst/boot/vmlinuz-linux"
         env["FINN_ALLOW_FILE_DISK"] = "1"
         env["FINN_SKIP_PKG_VERIFY"] = "1"
         return subprocess.run(
-            [INSTALLER] + extra_args,
+            [installer] + extra_args,
             env=env,
             text=True,
             capture_output=True,
@@ -405,6 +406,65 @@ printf 'FAKE_KERNEL' > "$dst/boot/vmlinuz-linux"
 
 
 class RecoveryInstallerEndToEndTest(unittest.TestCase):
+
+    def test_owner_signed_clean_install_uses_verified_uki_and_private_esp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = _InstallerHarness(tmp)
+            # Relocate the signed runtime data in a test copy only. Production
+            # must never accept an alternate manifest through the environment.
+            metadata = Path(h.state_dir)
+            installer = metadata / "finn-install.sh"
+            installer.write_text(Path(INSTALLER).read_text().replace("/run/finn-secure", str(metadata)))
+            installer.chmod(0o755)
+            (metadata / "finn-secure-boot.sh").symlink_to(Path(ROOT) / "vm/finn-secure-boot.sh")
+            uuid = "11111111-2222-3333-4444-555555555555"
+            (metadata / "root.uuid").write_text(uuid + "\n")
+            variables = Path(h.sys_efi) / "efivars"
+            variables.mkdir()
+            (variables / "SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c").write_bytes(
+                b"\x07\0\0\0\x01")
+            h._write_tool("uname", "echo x86_64")
+            h._write_tool("efibootmgr", f'echo "efibootmgr $*" >> "{h.calls_log}"')
+            if os.uname().sysname == "Darwin":
+                h._write_tool("sha256sum", 'exec shasum -a 256 "$@"')
+                h._write_tool("install", """
+if [ "$1" = -Dm644 ]; then mkdir -p "$(dirname "$3")"; shift; fi
+exec /usr/bin/install "$@"
+""")
+            manifest = []
+            for name in ("EFI/BOOT/BOOTX64.EFI", "EFI/BOOT/mmx64.efi", "finn/installed.efi",
+                         "finn/boot/x86_64/vmlinuz-linux"):
+                path = Path(h.bootmnt) / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(name.encode())
+                manifest.append(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {name}\n")
+            (metadata / "manifest").write_text("".join(manifest))
+            args = ["--disk", h.disk, "--mode", "clean", "--table", "gpt",
+                    "--offline-only", "--image", h.airootfs, "--firmware", "uefi", "--yes"]
+            # Older Recovery builds default to A/B on hard disks. Reject
+            # that selection and changed media before even wiping signatures.
+            blocked = h.run(args + ["--ab-slots"], installer=installer)
+            self.assertNotEqual(blocked.returncode, 0)
+            self.assertIn("single-system", blocked.stdout + blocked.stderr)
+            payload = Path(h.bootmnt) / "finn/installed.efi"
+            original = payload.read_bytes()
+            payload.write_bytes(b"changed")
+            blocked = h.run(args, installer=installer)
+            self.assertNotEqual(blocked.returncode, 0)
+            self.assertIn("USB verification failed", blocked.stdout + blocked.stderr)
+            self.assertNotIn("wipefs", h.calls())
+            self.assertFalse(h.sfdisk_spec())
+            payload.write_bytes(original)
+            res = h.run(args + ["--compact"], installer=installer)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("shim-uki", res.stdout)
+            self.assertIn(",1024M,U", h.sfdisk_spec())
+            self.assertIn(f"mkfs.ext4 -F -U {uuid}", h.calls())
+            self.assertIn(f"mount -o umask=0077 {h.disk}p1", h.calls())
+            self.assertIn(f"efibootmgr --create --disk {h.disk} --part 1", h.calls())
+            self.assertNotIn("NETWORK_CALL_FORBIDDEN", h.calls())
+            self.assertEqual((Path(h.mnt_dir) / "boot/EFI/BOOT/grubx64.efi").read_bytes(),
+                             b"finn/installed.efi")
 
     def test_t2_media_refuses_generic_slots_and_bios_before_partitioning(self):
         for options, message in ((["--ab-slots"], "single system slot"),

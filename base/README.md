@@ -6,6 +6,10 @@
 
 ## 1. Key Files
 
+For an x86_64 machine with Secure Boot enabled, see the
+[owner-signed USB builder](../docs/secure-boot.md) in `base/mkfinnsecure`.
+It produces a separate raw USB image for a clean UEFI installation.
+
 - **`mkfinniso` & `profiledef.sh`:** Builds bootable `x86_64` (BIOS + UEFI) and `aarch64` (UEFI, with a 16 MiB FAT16 El Torito helper) ISOs (`iso_label='FINNOS'`, `install_dir='finn'`, squashfs `xz`). Supports `native` (`mkarchiso`), `assemble` (`xorriso` + `mksquashfs`), and `--check` (parity validation).
 - **`setup.sh [x86_64|aarch64]`:** Provisions a pacman-based Linux root into FinnOS: removes competing stacks (`xorg-server`, `gtk4`, `gtkmm3`, `qt5-base`), configures `pacman.conf` with clean fallback when `repo.finnos.org` is offline, installs `packages.<arch>`, stages `/etc/finn/ota/pubkey.pem`, and enables systemd units only when their binaries exist.
 - **`airootfs/` vs. `installed/`:** `airootfs/` is the live medium overlay; `installed/` holds the branding (`/etc/issue`, `/etc/motd`) copied onto installed machines. Never mix them.

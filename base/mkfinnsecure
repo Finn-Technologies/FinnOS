@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""Build a per-owner x86_64 UEFI USB image from a verified FinnOS ISO."""
+
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import uuid
+
+BASE = Path(__file__).resolve().parent
+MIB = 1024 * 1024
+KERNEL = "finn/boot/x86_64/vmlinuz-linux"
+INITRD = "finn/boot/x86_64/initramfs-linux.img"
+ROOT = "finn/x86_64/airootfs.sfs"
+BOOT = "EFI/BOOT"
+# Paired shim and MokManager binaries, pinned against the signed trixie
+# Packages index. Updating either requires retesting the pair with Secure Boot.
+PACKAGES = (
+    ("shim-signed", "1.51~1+deb13u1+16.1-2~deb13u1", "shimx64", "BOOTX64.EFI",
+     "3c802fa303c0e6bf126adee74028d1042e3120360d159c2c05181dc9b2f61005"),
+    ("shim-helpers-amd64-signed", "1+16.1+2~deb13u1", "mmx64", "mmx64.efi",
+     "7e950d75d5a40ecc0a99f727452ce35780b47a04d9a2cc3b1ff7c2bb316c033e"),
+)
+
+
+def run(*args, **kwargs):
+    return subprocess.run(args, check=True, **kwargs)
+
+
+def digest(path, algorithm="sha256"):
+    value = hashlib.new(algorithm)
+    with path.open("rb") as stream:
+        while block := stream.read(MIB):
+            value.update(block)
+    return value.hexdigest()
+
+
+def verify(path, expected):
+    if not path.is_file() or digest(path) != expected.lower():
+        raise ValueError(f"Missing or incorrect SHA-256 for {path.name}")
+
+
+def extract(path, member, destination):
+    with destination.open("xb") as output:
+        run("bsdtar", "-xOf", path, member, stdout=output)
+    if not destination.stat().st_size:
+        raise ValueError(f"Empty input file {member}")
+
+
+def loaders(work, packages, files):
+    for name, version, source, target, expected in PACKAGES:
+        filename = f"{name}_{version}_amd64.deb"
+        package = (packages or work) / filename
+        if packages is None:
+            url = f"https://deb.debian.org/debian/pool/main/s/{name}/{filename}"
+            run("curl", "--proto", "=https", "-fsSL", "--retry", "2", "-o", package, url)
+        verify(package, expected)
+        archive = work / (name + ".tar")
+        extract(package, "data.tar.*", archive)
+        binary = work / target
+        extract(archive, f"./usr/lib/shim/{source}.efi.signed", binary)
+        files[f"{BOOT}/{target}"] = binary
+        notice = work / (name + ".txt")
+        extract(archive, f"./usr/share/doc/{name}/copyright", notice)
+        files[f"licenses/{notice.name}"] = notice
+
+
+def signing_pair(work, private, key, cert):
+    if key is None:
+        key, cert = private / "owner.key", work / "owner.pem"
+        run("openssl", "req", "-quiet", "-new", "-newkey", "rsa:3072", "-nodes",
+            "-x509", "-sha256", "-days", "3650", "-subj", "/CN=FinnOS local boot/",
+            "-addext", "basicConstraints=critical,CA:FALSE",
+            "-addext", "keyUsage=critical,digitalSignature",
+            "-addext", "extendedKeyUsage=codeSigning", "-keyout", key, "-out", cert)
+    if key.stat().st_mode & 0o077:
+        raise ValueError("Use a private key readable only by its owner")
+    run("openssl", "x509", "-in", cert, "-outform", "DER", "-out", work / "FINNOS.CER")
+    return key, cert
+
+
+def live_overlay(work, config, root_uuid, files):
+    stage = work / "stage"
+    payload = stage / "finn-secure"
+    payload.mkdir(parents=True)
+    (stage / "hooks").mkdir()
+    # Appending one cpio preserves the original early microcode and compressed initrd.
+    (stage / "config").write_text(config + '\nHOOKS="$HOOKS finnsecure"\n')
+    hook = stage / "hooks/finnsecure"
+    shutil.copyfile(BASE / "secure-boot/live-hook", hook)
+    hook.chmod(0o755)
+    for script in ("finn-install.sh", "finn-chroot.sh", "finn-secure-boot.sh"):
+        shutil.copyfile(BASE.parent / "vm" / script, payload / script)
+    (payload / "root.uuid").write_text(root_uuid + "\n")
+    (payload / "manifest").write_text("".join(
+        f"{digest(path)}  {name}\n" for name, path in sorted(files.items())))
+    overlay = work / "live.cpio"
+    with overlay.open("xb") as out:
+        names = [str(p.relative_to(stage)) for p in sorted(stage.rglob("*"))]
+        run("cpio", "--quiet", "-o", "-H", "newc", "--owner=0:0", cwd=stage,
+            stdout=out, input=("\n".join(names) + "\n").encode())
+    return overlay
+
+
+def sign(work, keys, name, cmdline, overlay=None):
+    key, cert = keys
+    dest = work / (name + ".efi")
+    # Sign the complete UKI. A separately trusted bare kernel could be
+    # detached and supplied with an unrelated external initramfs.
+    run("ukify", "build", "--config=/dev/null", "--efi-arch=x64",
+        "--stub", work / "stub.efi", "--linux", work / "vmlinuz",
+        "--initrd", work / "initrd", *(["--initrd", overlay] if overlay else []),
+        "--os-release=@" + str(work / "os-release"), "--cmdline", cmdline,
+        "--no-sign-kernel", "--signtool=sbsign", "--secureboot-private-key", key,
+        "--secureboot-certificate", cert, "--output", dest)
+    run("sbverify", "--cert", cert, dest)
+    return dest
+
+
+def write_image(work, files, output):
+    size = sum(p.stat().st_size for p in files.values())
+    if any(p.stat().st_size >= 2**32 for p in files.values()):
+        raise ValueError("A payload exceeds the FAT32 file size limit")
+    # Leave room for the FATs, alignment, both GPT headers and cluster slack.
+    sectors = (size // MIB + 128) * 2048
+    image = work / "usb.img"
+    with image.open("xb") as stream:
+        stream.truncate((sectors + 4096) * 512)
+    run("sfdisk", "--quiet", image,
+        input=f'label: gpt\nstart=2048,size={sectors},type=U,name="FINNOS"\n'.encode())
+    fat = str(image) + "@@1048576"
+    run("mformat", "-i", fat, "-F", "-v", "FINNOS", "-H", "2048", "-T", str(sectors), "::")
+    for folder in sorted({p for name in files for p in Path(name).parents if p != Path(".")}):
+        run("mmd", "-i", fat, "::" + str(folder))
+    for name, path in files.items():
+        run("mcopy", "-i", fat, path, "::" + name)
+    # Never truncate an existing file, symlink or device.
+    os.link(image, output)
+
+
+def build(args, work):
+    files = {}
+    verify(args.iso, args.sha256)
+    loaders(work, args.packages, files)
+    for member, name in [(KERNEL, "vmlinuz"), (INITRD, "initrd"), (ROOT, "airootfs.sfs")]:
+        extract(args.iso, member, work / name)
+    files[KERNEL] = work / "vmlinuz"
+    files[ROOT] = work / "airootfs.sfs"
+    sidecar = work / "airootfs.sha512"
+    sidecar.write_text(f"{digest(files[ROOT], 'sha512')}  airootfs.sfs\n")
+    files[ROOT.removesuffix(".sfs") + ".sha512"] = sidecar
+    for member, name in [("usr/lib/systemd/boot/efi/linuxx64.efi.stub", "stub.efi"),
+                         ("etc/os-release", "os-release")]:
+        with (work / name).open("xb") as out:
+            run("unsquashfs", "-cat", files[ROOT], member, stdout=out)
+    if "ID=finnos" not in (work / "os-release").read_text().splitlines():
+        raise ValueError("Expected a FinnOS x86_64 image")
+    init = work / "init"
+    init.mkdir()
+    run("lsinitcpio", "--cpio", "-x", work / "initrd", cwd=init)
+    config = (init / "config").read_text()
+    if not all((init / p).exists() for p in ("hooks/archiso", "usr/bin/sha256sum")) or \
+            "archiso_mount_handler" not in (init / "hooks/archiso").read_text():
+        raise ValueError("Unsupported live initramfs")
+    shutil.rmtree(init)
+    root_uuid = str(uuid.uuid4())
+    common = "console=tty0 quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles"
+    with tempfile.TemporaryDirectory(dir="/dev/shm") as private:
+        keys = signing_pair(work, Path(private), args.key, args.cert)
+        files["FINNOS.CER"] = work / "FINNOS.CER"
+        files["finn/installed.efi"] = sign(work, keys, "installed",
+            f"root=UUID={root_uuid} rw disablehooks=memdisk,archiso,archiso_loop_mnt {common}")
+        overlay = live_overlay(work, config, root_uuid, files)
+        files[f"{BOOT}/grubx64.efi"] = sign(work, keys, "live",
+            "archisobasedir=finn archisolabel=FINNOS copytoram=n cow_spacesize=25% "
+            f"systemd.firstboot=off {common} finn.secure=live finn.install", overlay)
+    write_image(work, files, args.output)
+    print(f"{digest(args.output)}  {args.output.name}")
+    for algorithm in ("-sha256", "-sha1"):
+        run("openssl", "x509", "-inform", "DER", "-in", files["FINNOS.CER"],
+            "-noout", "-fingerprint", algorithm)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--iso", type=Path, required=True)
+    parser.add_argument("--sha256", required=True, help="Trusted SHA-256 of the input ISO")
+    parser.add_argument("--output", type=Path, required=True, help="New raw USB image file")
+    parser.add_argument("--packages", type=Path, help="Directory with both pinned shim packages for offline use")
+    parser.add_argument("--key", type=Path, help="Existing private PEM key (default is a one-build key in RAM)")
+    parser.add_argument("--cert", type=Path, help="Corresponding PEM code signing certificate")
+    args = parser.parse_args()
+    if not re.fullmatch("[a-fA-F0-9]{64}", args.sha256):
+        parser.error("Expected a 64-digit SHA-256")
+    if bool(args.key) != bool(args.cert):
+        parser.error("Supply --key and --cert together")
+    if os.path.lexists(args.output) or args.output.suffix != ".img":
+        parser.error("--output must name a new .img file")
+    if os.geteuid() == 0:
+        parser.error("Build as an unprivileged user")
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(dir=args.output.absolute().parent) as temp:
+        build(args, Path(temp))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        sys.exit(f"mkfinnsecure: {exc}")

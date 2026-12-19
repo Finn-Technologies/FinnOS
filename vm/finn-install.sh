@@ -242,6 +242,14 @@ if [ -z "$FIRMWARE_ARG" ]; then
 fi
 [ "$FIRMWARE_ARG" = "uefi" ] || [ "$FIRMWARE_ARG" = "bios" ] || die "invalid --firmware: $FIRMWARE_ARG"
 
+SECURE_ROOT_UUID=""
+if grep -Eq '(^| )finn\.secure=live( |$)' /proc/cmdline || [ -e /run/finn-secure/manifest ]; then
+    # Only the signed initramfs stages these files. Do not fall back to
+    # ordinary boot entries when any part of the signed media is missing.
+    source "$(dirname "$0")/finn-secure-boot.sh"
+    secure_preflight /run/finn-secure
+fi
+
 if [ -z "$DISK_ARG" ]; then
     echo "No disk was named. Disks on this machine:"
     lsblk -dno NAME,SIZE,TYPE,MODEL 2>/dev/null | sed 's#^#  /dev/#' || true
@@ -601,7 +609,9 @@ if [ "$COMPACT" = 0 ] && disk_is_low_storage_tier; then
     echo "lower storage tier: eMMC, SD, or USB flash"
 fi
 # A/B keeps its 1024 MiB EFI partition. Compact only shrinks the single-system ESP.
-if [ "$COMPACT" = 1 ] && [ "$AB_SLOTS" = 0 ]; then
+if [ -n "$SECURE_ROOT_UUID" ]; then
+    ESP_MIB=1024
+elif [ "$COMPACT" = 1 ] && [ "$AB_SLOTS" = 0 ]; then
     ESP_MIB=256
 fi
 
@@ -1281,6 +1291,8 @@ else
         mkfs.ext4 -F -L FINNOS_DATA "$DATA_PART" || die "mkfs.ext4 failed on $DATA_PART"
         [ "$(blkid -s TYPE -o value "$SLOT_B")" = "ext4" ] || die "$SLOT_B is not ext4"
         [ "$(blkid -s TYPE -o value "$DATA_PART")" = "ext4" ] || die "$DATA_PART is not ext4"
+    elif [ -n "$SECURE_ROOT_UUID" ]; then
+        mkfs.ext4 -F -U "$SECURE_ROOT_UUID" -L finnos "$ROOT" || die "failed to format the signed system root"
     else
         mkfs.ext4 -F -L finnos "$ROOT" || die "mkfs.ext4 failed on $ROOT"
     fi
@@ -1296,7 +1308,13 @@ else
     mkdir -p "$MNT/boot"
     if [ -n "$ESP" ]; then
         mkdir -p "${MNT}${ESP_MOUNT_REL}"
-        mount "$ESP" "${MNT}${ESP_MOUNT_REL}" || die "could not mount $ESP at ${MNT}${ESP_MOUNT_REL}"
+        # genfstab carries these options into the installed system. Only
+        # root should have access to the boot loader's random seed.
+        esp_args=("$ESP" "${MNT}${ESP_MOUNT_REL}")
+        if [ -n "$SECURE_ROOT_UUID" ]; then
+            esp_args=(-o umask=0077 "${esp_args[@]}")
+        fi
+        mount "${esp_args[@]}" || die "could not mount $ESP at ${MNT}${ESP_MOUNT_REL}"
         [ "$(findmnt -no SOURCE -T "${MNT}${ESP_MOUNT_REL}")" = "$ESP" ] || die "$ESP is not mounted at ${MNT}${ESP_MOUNT_REL}"
     fi
     [ "$(findmnt -no SOURCE -T "$MNT")" = "$ROOT" ] || die "$ROOT is not what is mounted at $MNT"
@@ -1437,6 +1455,7 @@ if [ -n "$OFFLINE_IMAGE_KIND" ]; then
     # Strip live-ISO-only hooks/units so normal boot starts the FinnOS desktop & OOBE.
     rm -f "$MNT/root/.zprofile" "$MNT/root/.bash_profile" "$MNT/root/.hushlogin"
     rm -rf "$MNT/etc/systemd/system/getty@tty1.service.d"
+    rm -f "$MNT"/etc/systemd/system/serial-getty@{ttyS0,ttyAMA0}.service.d/autologin.conf
     rm -f "$MNT/etc/systemd/system/multi-user.target.wants/pacman-init.service" \
           "$MNT/etc/systemd/system/pacman-init.service" \
           "$MNT/etc/systemd/system/etc-pacman.d-gnupg.mount" \
@@ -1560,6 +1579,12 @@ export FINN_HOSTNAME="${HOSTNAME_ARG:-${FINN_HOSTNAME:-finnos}}"
 export FINN_TIMEZONE="${TIMEZONE_ARG:-${FINN_TIMEZONE:-UTC}}"
 export FINN_AB_SLOTS="$AB_SLOTS"
 export FINN_SERIAL="$SERIAL"
+export FINN_SECURE_ROOT_UUID="$SECURE_ROOT_UUID"
+if [ -n "$SECURE_ROOT_UUID" ]; then
+    [ "$ROOTUUID" = "$SECURE_ROOT_UUID" ] && [ "$ESP" = "${PART}1" ] && [ "$ESP_MOUNT_REL" = /boot ] ||
+        die "unexpected Secure Boot target layout"
+    secure_stage "$LIVE_BOOTMNT" "$MNT/boot"
+fi
 
 arch-chroot "$MNT" /root/finn-chroot.sh ||
     die "the machine could not be configured; see the chroot log above"
@@ -1610,7 +1635,12 @@ if [ "${FINN_SKIP_PKG_VERIFY:-0}" != 1 ]; then
 fi
 
 bootentry=""
-if [ -f "$MNT/boot/grub/grub.cfg" ] &&
+if [ -n "$SECURE_ROOT_UUID" ]; then
+    secure_verify /run/finn-secure/manifest "$MNT/boot"
+    efibootmgr --create --disk "$DISK" --part 1 --label FinnOS --loader '\EFI\BOOT\BOOTX64.EFI' ||
+        die "firmware refused to register FinnOS. The signed removable boot path is on the ESP."
+    bootentry=shim-uki
+elif [ -f "$MNT/boot/grub/grub.cfg" ] &&
    { grep -q "root=UUID=$ROOTUUID" "$MNT/boot/grub/grub.cfg" || grep -q "root=PARTLABEL=FINNOS_A" "$MNT/boot/grub/grub.cfg"; }; then
     bootentry=grub
 elif compgen -G "$MNT/boot/loader/entries/*.conf" >/dev/null &&
