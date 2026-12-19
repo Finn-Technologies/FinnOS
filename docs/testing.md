@@ -37,6 +37,14 @@ render before sending keys. It checks the selected entry and EFI variables
 on the serial port. This exercises the generic bootloader. Test the
 [owner-signed USB](secure-boot.md) separately with Secure Boot enabled.
 
+On a fresh installed disk, choose a username other than `finn` during
+first-boot setup. Before rebooting, open Terminal and compare `id -un`,
+`cat /var/lib/finn/primary_user`, and the first line of `/run/finn/login-user`.
+All three must name the new account. Check `systemctl show -p User -p NeedDaemonReload finn-session finn-shell finn-wallpaper`
+for the same user and `NeedDaemonReload=no` on each service. Verify that
+the new account can lock, unlock and sign in after a restart. The handoff
+tests use service doubles to check reload order and setup retry on failure.
+
 On Linux, `make test-unit` also runs the [DeepSystem tests](deepsystem.md#host-verification)
 when CMake and Python 3 are installed and `pkg-config` can find Qt 6 Test,
 Network and Widgets. Qt Quick Test adds an offscreen transcript check.

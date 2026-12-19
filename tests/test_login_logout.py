@@ -1,10 +1,8 @@
-"""Static scans for logout and the OOBE handoff through finn-login-auth.
+"""Logout and first-boot handoff through finn-login-auth."""
 
-The OOBE handoff block sits inside the helper's root-only branch, so its
-contract is checked by reading the script: one drop-in writer, no linger, and a
-failed handoff that stops before the completion marker.
-"""
-
+import shutil
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -33,6 +31,60 @@ class LogoutVerbTest(unittest.TestCase):
 
 
 class OobeHandoffTest(unittest.TestCase):
+    def run_handoff(self, user="ada", failure="", no_restart=False):
+        # Exercise the privileged branch without creating accounts or touching
+        # the host manager. Only shell builtins and these doubles are available.
+        helper = (ROOT / "tools/finn-oobe-apply").read_text()
+        login = "/usr/local/libexec/finn-login-auth"
+        begin = helper.index("    if ! " + login + " --login-user")
+        handoff = helper[begin:helper.index("\nelse\n", begin)].replace(login, "login_auth")
+        script = r"""
+set -euo pipefail
+exec 3>&1
+USERNAME_VAL=$1
+USER_HOME=/home/$1
+failure=$2
+FINN_OOBE_NO_RESTART=$3
+login_auth() { echo "login $*"; [[ $failure != login ]]; }
+systemctl() { echo "$*"; [[ $failure != "$1" ]]; }
+systemd-run() { echo "queue $*" >&3; [[ $failure != queue ]]; }
+rm() { echo "remove $*"; }
+"""
+        with tempfile.TemporaryDirectory() as path:
+            return subprocess.run(
+                [shutil.which("bash"), "-c", script + handoff + "\necho ready",
+                 "handoff", user, failure, str(int(no_restart))],
+                text=True, capture_output=True, env={"PATH": path}, timeout=5)
+
+    def test_oobe_reloads_the_new_user_before_queueing_services(self):
+        result = self.run_handoff()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertEqual(lines[:2], ["login --login-user ada --no-restart", "daemon-reload"])
+        queued = [line for line in lines if line.startswith("queue ")]
+        self.assertEqual(len(queued), 1)
+        self.assertIn("--timer-property=AccuracySec=", queued[0])
+        self.assertIn("systemctl restart finn-session.service finn-shell.service finn-wallpaper.service",
+                      queued[0])
+        self.assertEqual(lines[-1], "ready")
+
+    def test_oobe_does_not_seal_a_failed_handoff(self):
+        for step in ("login", "daemon-reload", "queue"):
+            with self.subTest(step=step):
+                result = self.run_handoff(failure=step)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("ready", result.stdout)
+                self.assertIn("remove -f /home/ada/.config/finn/oobe_complete", result.stdout)
+                if step != "queue":
+                    self.assertNotIn("queue ", result.stdout)
+
+    def test_oobe_skips_unnecessary_and_suppressed_restarts(self):
+        for user, no_restart in (("finn", False), ("ada", True)):
+            with self.subTest(user=user):
+                result = self.run_handoff(user=user, no_restart=no_restart)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn("queue ", result.stdout)
+                self.assertIn("ready", result.stdout)
 
     def test_oobe_writes_no_dropin_of_its_own(self):
         helper = (ROOT / "tools/finn-oobe-apply").read_text()

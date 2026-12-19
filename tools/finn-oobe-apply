@@ -275,29 +275,31 @@ UDEOF
     if [ "$USERNAME_VAL" != "finn" ]; then
         passwd -l finn >/dev/null 2>&1 || true
     fi
-    if ! /usr/local/libexec/finn-login-auth --login-user "$USERNAME_VAL" --no-restart; then
+    # --no-restart leaves the manager's cached User= and runtime directory
+    # unchanged. Restarting with those cached units reopens the bootstrap session.
+    if ! /usr/local/libexec/finn-login-auth --login-user "$USERNAME_VAL" --no-restart ||
+       ! systemctl daemon-reload; then
         echo "finn-oobe-apply: could not prepare the session for $USERNAME_VAL; OOBE will run again next boot" >&2
-        # The system marker is written at the end of this script, so leaving it
-        # unwritten makes OOBE run again. The per-user marker was written above
-        # and would suppress it, so it goes too: a failed handoff must not strand
-        # a machine with no session and no OOBE.
+        # Either completion marker would suppress the next setup attempt.
         if [ -n "$USER_HOME" ]; then
             rm -f "$USER_HOME/.config/finn/oobe_complete"
         fi
         exit 1
     fi
 
-    if [ "$USERNAME_VAL" != "finn" ]; then
-        # Hand off the live session from temporary `finn` to the newly created
-        # user right after finn-oobe exits so Lock Screen, apps, and home
-        # directory belong to the real user immediately (not the just-locked
-        # `finn` account). A `finn` primary needs no restart.
-        if [ "${FINN_OOBE_NO_RESTART:-0}" != "1" ] && command -v systemd-run >/dev/null 2>&1; then
-            systemctl stop finn-oobe-handoff.timer finn-oobe-handoff.service >/dev/null 2>&1 || true
-            systemctl reset-failed finn-oobe-handoff.timer finn-oobe-handoff.service >/dev/null 2>&1 || true
-            systemd-run --unit=finn-oobe-handoff --on-active=1s \
-                systemctl restart finn-session.service finn-shell.service finn-wallpaper.service \
-                >/dev/null 2>&1 || true
+    if [ "$USERNAME_VAL" != "finn" ] && [ "${FINN_OOBE_NO_RESTART:-0}" != "1" ]; then
+        # Keep the restart outside our session cgroup. The default timer
+        # coalescing window can leave the old account on screen for a minute.
+        systemctl stop finn-oobe-handoff.timer finn-oobe-handoff.service >/dev/null 2>&1 || true
+        systemctl reset-failed finn-oobe-handoff.timer finn-oobe-handoff.service >/dev/null 2>&1 || true
+        if ! systemd-run --unit=finn-oobe-handoff --on-active=1s \
+                --timer-property=AccuracySec=100ms \
+                systemctl restart finn-session.service finn-shell.service finn-wallpaper.service; then
+            echo "finn-oobe-apply: could not schedule the new user session" >&2
+            if [ -n "$USER_HOME" ]; then
+                rm -f "$USER_HOME/.config/finn/oobe_complete"
+            fi
+            exit 1
         fi
     fi
 else
