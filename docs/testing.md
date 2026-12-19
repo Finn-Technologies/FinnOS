@@ -20,6 +20,12 @@ For the optional x86_64 Secure Boot profile, also run the
 | `python3 -m unittest discover -s tests -p test_arm64_picker.py` | Forces the fallback COFF linker and checks the ARM64 EFI picker framebuffer before the kernel starts. This cannot verify physical input devices. | Yes (AArch64 QEMU and EDK2) |
 | `vm/test-boot.sh finnos.iso` | Boots an `x86_64` ISO under QEMU and waits for systemd userspace on `ttyS0` | Yes (QEMU) |
 
+For a standard ISO with graphical Recovery, run
+`FINNOS_ISO=finnos.iso FINN_REQUIRE_LIVE_RECOVERY=1 python3 -m unittest tests.test_x86_boot.QemuBootTest`.
+Check both the serial installer prompt and the tty1 startup message, then
+interact with Recovery to verify rendering and input. With `FINNOS_FULL_INSTALL=1`,
+the separate `QemuFullInstallTest` checks unattended installs and disk-only boots.
+
 The x86_64 OVMF test waits up to 20 seconds for the graphical picker to
 render before sending keys. It checks the selected entry and EFI variables
 on the serial port. This exercises the generic bootloader. Test the

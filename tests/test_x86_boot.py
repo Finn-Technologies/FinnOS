@@ -370,13 +370,14 @@ def wait_for_serial(path, needle, timeout, process=None):
 
 
 def wait_for_installer(server, serial, timeout, process=None):
-    """Wait for either proof that finn-install started.
+    """Require the live installer to actually answer on the serial port.
 
     An install entry that names a disk posts its log, and the first post
     that says the payload was found is the whole chain. The default entry
     names no disk, so the installer asks for one; that question is on the
     serial console, and seeing it is the same proof without requiring a
-    post that a no-disk install never makes.
+    post that a no-disk install never makes. The tty1 Recovery startup
+    message alone can appear even when the serial login is broken.
     """
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -384,7 +385,10 @@ def wait_for_installer(server, serial, timeout, process=None):
             if "payload found in the live root" in body:
                 return True
         text = serial_text(serial)
-        if "Disk to install onto" in text or "FinnOS Recovery Mode" in text:
+        if "Disk to install onto" in text and (
+            os.environ.get("FINN_REQUIRE_LIVE_RECOVERY") != "1"
+            or "FinnOS Recovery Mode: starting recovery-mode" in text
+        ):
             return True
         if process is not None and process.poll() is not None:
             return False
@@ -602,6 +606,7 @@ class QemuFullInstallTest(unittest.TestCase):
             self.assertIn("FINN_CHROOT_COMPLETE", combined)
             self.assertIn("HARDWARE=", combined)
             self.assertNotIn("FINN_INSTALL_FAILED", combined)
+            self.assertEqual(serial_out.count("FINN_INSTALL_COMPLETE"), 1)
 
             # The install wrote a disk; booting it is the other half of the
             # claim. The ISO is detached so a disk that does not boot cannot

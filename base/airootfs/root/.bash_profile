@@ -1,7 +1,8 @@
 # Booted with the "Install FinnOS" or "FinnOS Recovery" entry.
 if grep -qE '(^| )finn\.(install|recovery)($| )' /proc/cmdline 2>/dev/null; then
   # Unattended installs (finn.disk=...) or serial-only logins stay on the CLI.
-  if grep -q 'finn\.disk=' /proc/cmdline 2>/dev/null || [ "$(tty 2>/dev/null)" = "/dev/ttyS0" ]; then
+  if grep -qE '(^| )finn\.disk=' /proc/cmdline 2>/dev/null ||
+     tty 2>/dev/null | grep -qxE '/dev/ttyS0|/dev/ttyAMA0'; then
     echo
     echo "FinnOS: starting the installer in 3 seconds."
     echo "Press Ctrl-C to stay in the live shell."

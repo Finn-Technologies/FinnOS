@@ -19,6 +19,8 @@ It produces a separate raw USB image for a clean UEFI installation.
 
 ## 2. Rules & Checks
 
+On standard installation media the graphical session uses tty1. The live serial console (ttyS0 on x86_64, ttyAMA0 on aarch64) logs in as root and starts the command-line installer. Treat access to that console as physical access. A boot with `finn.disk=` runs the unattended installer on tty1 alone. The installed system removes the live login overrides.
+
 For Intel MacBooks with a T2 chip, see the [signed T2 build instructions](../docs/apple-t2.md#build-the-image). The optional `--t2` profile requires a native x86_64 builder and a signed package repository.
 
 - **Unit parity:** Every systemd unit in `base/` must match its copy in `base/airootfs/etc/systemd/system/` byte-for-byte. Run `base/mkfinniso --check` after editing any unit.

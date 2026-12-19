@@ -2,6 +2,7 @@
 
 import os
 import re
+import shlex
 import stat
 import struct
 import subprocess
@@ -276,6 +277,22 @@ class BaseImageTest(unittest.TestCase):
             script = handle.read()
         self.assertNotIn("< <(", script)
         self.assertNotIn("> >(", script)
+
+    def test_live_serial_login_uses_the_inherited_port(self):
+        root = Path(ROOT) / "base" / "airootfs"
+        for port in ("ttyS0", "ttyAMA0"):
+            with self.subTest(port=port):
+                unit = root / "etc/systemd/system" / f"serial-getty@{port}.service.d"
+                dropin = (unit / "autologin.conf").read_text()
+                lines = [line for line in dropin.splitlines() if line.startswith("ExecStart=")]
+                self.assertEqual(len(lines), 2)
+                self.assertEqual(lines[0], "ExecStart=")
+                args = shlex.split(lines[1].replace("$TERM", "vt220"))
+                self.assertEqual(args[-3:], ["115200", "-", "vt220"])
+                self.assertEqual(args[args.index("--autologin") + 1], "root")
+                self.assertIn("ConditionKernelCommandLine=!finn.disk", dropin.splitlines())
+                for shell in (".bash_profile", ".zprofile"):
+                    self.assertIn(f"/dev/{port}", (root / "root" / shell).read_text())
 
     def test_live_medium_populates_the_keyring_before_the_installer(self):
         """The live root is read-only and has no keyring of its own. The

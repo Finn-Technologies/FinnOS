@@ -7,6 +7,7 @@ All notable user-visible changes to FinnOS are recorded here. For granular commi
 ## [0.0.3] — Current
 
 ### Highlights
+- Standard installation media restore the live serial installer on ttyS0 and ttyAMA0. Unattended installs start once on tty1.
 - Owner-signed Recovery shows the supported single-system GPT installation, its 1 GiB EFI partition and the signed UEFI boot path. Keep the signed USB for diagnostics.
 - Recovery applies Turkish Q and other keyboard layouts to text fields and Terminal. Use Ctrl+Alt+K from the hub to choose a layout and Ctrl+Alt+T to toggle Terminal. Exiting the shell starts a fresh session.
 - Recovery and the live installer keep touchpads, mice and pointing sticks available to Qt on standard and owner-signed media.

@@ -126,6 +126,10 @@ class _InstallerHarness:
                 f.write("#!/bin/sh\nexit 0\n")
             os.chmod(bp, 0o755)
         # Live-ISO markers that installer MUST strip on installed root.
+        for port in ("ttyS0", "ttyAMA0"):
+            unit = Path(root_dir) / "etc/systemd/system" / f"serial-getty@{port}.service.d"
+            unit.mkdir(parents=True, exist_ok=True)
+            (unit / "autologin.conf").write_text("live\n")
         for frel in ("root/.zprofile", "root/.bash_profile", "etc/machine-id",
                      "var/lib/finn/oobe_complete"):
             with open(os.path.join(root_dir, frel), "w", encoding="utf-8") as f:
@@ -407,6 +411,28 @@ printf 'FAKE_KERNEL' > "$dst/boot/vmlinuz-linux"
 
 class RecoveryInstallerEndToEndTest(unittest.TestCase):
 
+    def test_serial_console_receives_each_line_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = _InstallerHarness(tmp)
+            cmdline = Path(tmp) / "cmdline"
+            cmdline.write_text("finn.install console=ttyS0,115200 console=tty0\n")
+            serial = Path(tmp) / "serial"
+            serial.touch()
+            script = Path(tmp) / "installer"
+            source = Path(INSTALLER).read_text().replace("/proc/cmdline", str(cmdline))
+            if not Path("/proc/self/fd/1").exists():
+                source = source.replace("/proc/self/fd/1", "/dev/fd/1")
+            # Direct serial login shares the output pipe. Graphical login has a separate port.
+            for port in ("/dev/fd/1", str(serial)):
+                with self.subTest(port=port):
+                    script.write_text(source.replace("/dev/ttyS0", port))
+                    script.chmod(0o755)
+                    result = h.run(["--help"], installer=str(script))
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.count("usage: finn-install"), 1)
+                    self.assertEqual(result.stdout, Path(h.log_file).read_text())
+                    self.assertEqual(serial.read_text(), "" if port == "/dev/fd/1" else result.stdout)
+
     def test_owner_signed_clean_install_uses_verified_uki_and_private_esp(self):
         with tempfile.TemporaryDirectory() as tmp:
             h = _InstallerHarness(tmp)
@@ -536,6 +562,9 @@ exec /usr/bin/install "$@"
             self.assertFalse(os.path.exists(os.path.join(h.mnt_dir, "var/lib/finn/oobe_complete")))
             # Live hooks MUST be stripped.
             self.assertFalse(os.path.exists(os.path.join(h.mnt_dir, "root/.zprofile")))
+            for port in ("ttyS0", "ttyAMA0"):
+                unit = Path(h.mnt_dir) / "etc/systemd/system" / f"serial-getty@{port}.service.d"
+                self.assertFalse((unit / "autologin.conf").exists())
 
     def test_keyboard_variant_and_rejection_before_writes(self):
         with tempfile.TemporaryDirectory() as tmp:

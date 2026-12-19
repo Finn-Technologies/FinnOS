@@ -65,7 +65,8 @@ LOG_TEE=""
 if LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/finn-install.XXXXXX")" &&
    mkfifo -m 600 "$LOG_DIR/log" &&
    exec 3<>"$LOG_DIR/log"; then
-    if [ "$SERIAL" = 1 ]; then
+    # A serial login already writes to this port. Keep FINN_SERIAL for the installed boot entry.
+    if [ "$SERIAL" = 1 ] && ! [ /dev/ttyS0 -ef /proc/self/fd/1 ]; then
         tee "$LOG" /dev/ttyS0 <"$LOG_DIR/log" 3>&- &
     else
         tee "$LOG" <"$LOG_DIR/log" 3>&- &
