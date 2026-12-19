@@ -45,6 +45,11 @@ for the same user and `NeedDaemonReload=no` on each service. Verify that
 the new account can lock, unlock and sign in after a restart. The handoff
 tests use service doubles to check reload order and setup retry on failure.
 
+For Turkish Q, select Turkish again during setup if the region suggests a
+different layout. Confirm `kb_layout=tr` in `/var/lib/finn/settings` and
+`KEYMAP=trq` in `/etc/vconsole.conf` after the first boot. The console
+name should appear in `localectl list-keymaps`.
+
 On Linux, `make test-unit` also runs the [DeepSystem tests](deepsystem.md#host-verification)
 when CMake and Python 3 are installed and `pkg-config` can find Qt 6 Test,
 Network and Widgets. Qt Quick Test adds an offscreen transcript check.

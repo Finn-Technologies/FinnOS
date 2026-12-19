@@ -13,6 +13,23 @@ HELPER = os.path.join(ROOT, "tools", "finn-oobe-apply")
 
 class OobeApplyHelperTest(unittest.TestCase):
 
+    def test_first_boot_keeps_turkish_q_console_and_xkb_names_separate(self):
+        self.assertNotEqual(os.geteuid(), 0, "Test roots require an unprivileged account")
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "etc"))
+            console = os.path.join(tmp, "etc", "vconsole.conf")
+            with open(console, "w", encoding="utf-8") as f:
+                f.write("KEYMAP=trq\n")
+            res = subprocess.run(
+                [HELPER], input="kb_layout=tr\nusername=ada\n", text=True,
+                env=dict(os.environ, FINN_OOBE_TEST_ROOT=tmp), capture_output=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            with open(console, encoding="utf-8") as f:
+                self.assertEqual(f.read(), "KEYMAP=trq\n")
+            with open(os.path.join(tmp, "var", "lib", "finn", "settings"), encoding="utf-8") as f:
+                self.assertIn("kb_layout=tr\n", f.readlines())
+
     def test_helper_exists_and_is_executable(self):
         self.assertTrue(os.path.isfile(HELPER))
         self.assertTrue(os.stat(HELPER).st_mode & stat.S_IXUSR)

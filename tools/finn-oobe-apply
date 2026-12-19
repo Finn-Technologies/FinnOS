@@ -153,7 +153,12 @@ if [ -n "$TIMEZONE" ]; then
 fi
 
 # 4. Configure keyboard layout & shared /var/lib/finn/settings.
-printf 'KEYMAP=%s\n' "$KB_LAYOUT" > "$(rpath /etc/vconsole.conf)"
+# The console keymap for Turkish Q has a different name from the XKB layout.
+CONSOLE_MAP="$KB_LAYOUT"
+if [ "$KB_LAYOUT" = tr ] && [ -z "$KB_VARIANT" ]; then
+    CONSOLE_MAP=trq
+fi
+printf 'KEYMAP=%s\n' "$CONSOLE_MAP" > "$(rpath /etc/vconsole.conf)"
 SYS_SETTINGS="$(rpath /var/lib/finn/settings)"
 {
     if [ -f "$SYS_SETTINGS" ]; then

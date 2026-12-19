@@ -7,6 +7,7 @@ All notable user-visible changes to FinnOS are recorded here. For granular commi
 ## [0.0.3] — Current
 
 ### Highlights
+- Choosing Turkish Q during first setup keeps the Turkish Q console map selected by the installer.
 - First-boot setup reloads the new account's session configuration before restarting the desktop. If the reload or restart request fails, setup remains available for another attempt.
 - Recovery identifies drives by device path and capacity. Disk Utility asks before changing partitions or formatting data and keeps the live medium and read-only drives out of the writable choices.
 - Standard installation media restore the live serial installer on ttyS0 and ttyAMA0. Unattended installs start once on tty1.
