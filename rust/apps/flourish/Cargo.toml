@@ -2,7 +2,7 @@
 name = "finn-flourish"
 version = "0.1.0"
 edition = "2021"
-description = "Arc-inspired vertical-tab frosted glass browser for FinnOS"
+description = "FinnOS browser with horizontal tabs and optional WebKitGTK rendering"
 license = "MIT"
 publish = false
 

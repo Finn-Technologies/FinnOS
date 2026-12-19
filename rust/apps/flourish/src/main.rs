@@ -1,4 +1,5 @@
 mod icons;
+mod tabs;
 mod ui;
 mod url;
 
