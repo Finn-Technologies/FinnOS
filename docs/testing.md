@@ -20,6 +20,11 @@ For the optional x86_64 Secure Boot profile, also run the
 | `python3 -m unittest discover -s tests -p test_arm64_picker.py` | Forces the fallback COFF linker and checks the ARM64 EFI picker framebuffer before the kernel starts. This cannot verify physical input devices. | Yes (AArch64 QEMU and EDK2) |
 | `vm/test-boot.sh finnos.iso` | Boots an `x86_64` ISO under QEMU and waits for systemd userspace on `ttyS0` | Yes (QEMU) |
 
+The x86_64 OVMF test waits up to 20 seconds for the graphical picker to
+render before sending keys. It checks the selected entry and EFI variables
+on the serial port. This exercises the generic bootloader. Test the
+[owner-signed USB](secure-boot.md) separately with Secure Boot enabled.
+
 On Linux, `make test-unit` also runs the [DeepSystem tests](deepsystem.md#host-verification)
 when CMake and Python 3 are installed and `pkg-config` can find Qt 6 Test,
 Network and Widgets. Qt Quick Test adds an offscreen transcript check.

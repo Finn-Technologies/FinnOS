@@ -44,18 +44,20 @@ def find_edk2_x64():
     return None
 
 
-def qmp_cmd(sock, cmd, args=None):
-    payload = {"execute": cmd}
+def qmp_cmd(sock, reader, cmd, args=None):
+    payload = {"execute": cmd, "id": cmd}
     if args is not None:
         payload["arguments"] = args
     sock.sendall((json.dumps(payload) + "\n").encode("utf-8"))
-    data = b""
-    while b"\n" not in data:
-        chunk = sock.recv(4096)
-        if not chunk:
-            break
-        data += chunk
-    return data.decode("utf-8", "replace")
+    # Firmware mode changes can emit events while a screendump is in flight.
+    # Only the command reply guarantees that QEMU finished writing the file.
+    while True:
+        reply = json.loads(reader.readline())
+        if "event" in reply:
+            continue
+        if reply.get("id") != cmd or "return" not in reply:
+            raise AssertionError(f"Unexpected QMP reply to {cmd}: {reply}")
+        return reply["return"]
 
 
 @unittest.skipUnless(QEMU and find_edk2_x64(), "requires qemu-system-x86_64 and EDK2 OVMF")
@@ -124,27 +126,35 @@ class UefiBootloaderQemuHarnessTest(unittest.TestCase):
                 self.assertTrue(os.path.exists(qmp_sock_path), "QMP socket did not appear")
 
                 sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                self.addCleanup(sock.close)
                 sock.settimeout(5.0)
                 sock.connect(qmp_sock_path)
                 # Read QMP greeting & enter command mode
-                sock.recv(4096)
-                qmp_cmd(sock, "qmp_capabilities")
+                reader = sock.makefile("rb")
+                self.addCleanup(reader.close)
+                self.assertIn("QMP", json.loads(reader.readline()))
+                qmp_cmd(sock, reader, "qmp_capabilities")
 
-                # Wait for OVMF + finn-bootx64.efi to render the GOP Startup Manager
-                time.sleep(4.0)
-                qmp_cmd(sock, "screendump", {"filename": screendump_ppm})
-                time.sleep(0.4)
-                self.assertTrue(os.path.isfile(screendump_ppm), "QMP screendump failed")
-                with open(screendump_ppm, "rb") as pf:
-                    ppm_data = pf.read()
-                self.assertTrue(ppm_data.startswith(b"P6"), "screendump is not a valid P6 PPM")
-                # Verify framebuffer contains rendered FinnOS blue accent pixels (#7AB8FF / #007BFF)
-                self.assertIn(b"\x7a\xb8\xff", ppm_data, "GOP Startup Manager did not render FinnOS accent mark/cards")
+                # TCG firmware startup varies with host load. Wait for the picker
+                # itself so a black firmware frame cannot race the screenshot.
+                deadline = time.monotonic() + 20
+                accent = b"\x7a\xb8\xff"
+                while True:
+                    qmp_cmd(sock, reader, "screendump", {"filename": screendump_ppm})
+                    self.assertTrue(os.path.isfile(screendump_ppm), "QMP screendump failed")
+                    with open(screendump_ppm, "rb") as pf:
+                        ppm_data = pf.read()
+                    self.assertTrue(ppm_data.startswith(b"P6"), "screendump is not a valid P6 PPM")
+                    if accent in ppm_data or time.monotonic() >= deadline:
+                        break
+                    time.sleep(0.25)
+                self.assertIn(accent, ppm_data, "GOP Startup Manager did not render FinnOS accent mark/cards")
 
                 # Navigate right (FinnOS -> Windows) and press Enter to chainload bootmgfw.efi
-                qmp_cmd(sock, "send-key", {"keys": [{"type": "qcode", "data": "right"}]})
+                qmp_cmd(sock, reader, "send-key", {"keys": [{"type": "qcode", "data": "right"}]})
                 time.sleep(0.3)
-                qmp_cmd(sock, "send-key", {"keys": [{"type": "qcode", "data": "ret"}]})
+                qmp_cmd(sock, reader, "send-key", {"keys": [{"type": "qcode", "data": "ret"}]})
+                reader.close()
                 sock.close()
 
                 # Wait for QEMU to exit after test-stubx64.efi prints EFI vars and shuts down
