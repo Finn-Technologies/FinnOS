@@ -7,6 +7,7 @@ All notable user-visible changes to FinnOS are recorded here. For granular commi
 ## [0.0.3] — Current
 
 ### Highlights
+- The background update check creates its state directory on a fresh installation before entering its sandbox.
 - First setup starts the new account's background services, including the session bus and audio, and retires the temporary account's background manager.
 - Choosing Turkish Q during first setup keeps the Turkish Q console map selected by the installer.
 - First-boot setup reloads the new account's session configuration before restarting the desktop. If the reload or restart request fails, setup remains available for another attempt.

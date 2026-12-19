@@ -451,6 +451,16 @@ class BaseImageTest(unittest.TestCase):
             self.assertIn("Nice=10", unit, rel)
             self.assertIn("IOSchedulingClass=idle", unit, rel)
 
+    def test_update_check_creates_its_state_on_a_fresh_system(self):
+        base = Path(ROOT) / "base"
+        unit = (base / "finn-update-check.service").read_text()
+        self.assertEqual(unit, (base / "airootfs/etc/systemd/system/finn-update-check.service").read_text())
+        directives = unit.splitlines()
+        self.assertIn("StateDirectory=finn/ota", directives)
+        self.assertIn("ProtectSystem=strict", directives)
+        self.assertIn("NoNewPrivileges=yes", directives)
+        self.assertIn("ConditionPathExists=/etc/finn/ota/pubkey.pem", directives)
+
     def test_the_catalogue_has_no_first_party_app_without_a_view(self):
         """A native entry is an app the shell draws. An entry whose view and
         launcher do not exist can only be shown as unavailable, so it does

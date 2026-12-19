@@ -19,4 +19,5 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectHome=yes
 ProtectSystem=strict
+StateDirectory=finn/ota
 ReadWritePaths=/var/lib/finn/ota
