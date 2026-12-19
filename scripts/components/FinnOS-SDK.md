@@ -1,23 +1,35 @@
 # FinnOS SDK for Rust
 
-Install Rust, pkg-config, GTK 3 development files and the GdkPixbuf SVG loader.
-Run `cargo run --locked -p finn-ui --example hello` on a graphical desktop.
-The [example](rust/ui/examples/hello.rs) builds a native window using pages,
-sidebar, cards, rows, text entry, switch and button components.
+Pure-Rust, zero-subprocess UI SDK, session client, system telemetry, and recovery library for [FinnOS](https://github.com/Finn-Technologies/FinnOS).
 
-Add the following under `[dependencies]` in your Cargo.toml and commit Cargo.lock.
+## Workspace Crates
 
-```toml
-finn-ui = { git = "https://github.com/Finn-Technologies/FinnOS-SDK" }
+| Crate | Path | Role |
+| --- | --- | --- |
+| `finn-ui` | `rust/ui` | Glass widgets (`GlassWindow`, `GlassSidebar`, `GlassHeroCard`, `GlassCard`, `GlassRowGroup`, `GlassSwitch`, `GlassSlider`, `NotificationCard`, `WindowControlsPill`, `BlurPublisher`), 60fps spring physics, pure-Rust `resvg`/`image` media decoding (zero `glycin`/`bwrap` subprocesses), Figma tokens, and live theme watching |
+| `finn-session-client` | `rust/session` | Session broker client (`list`, `launch`, `power`) and `finn-session-rs` binary |
+| `finn-system` | `rust/system` | Hardware, display/EDID, backlight, battery, loadavg, account, and login protocol helpers |
+| `finn-recovery` | `rust/recovery` | Pure-Rust read-only disk inventory (`lsblk` JSON parser), OS detection, and SHA-512 verification |
+
+## Requirements
+
+Install Rust, `pkg-config`, and GTK 3 development files. SVG and raster images are rasterized in-process with `resvg`, `usvg`, `tiny-skia`, and `image` — no `gdk-pixbuf` SVG loader or `glycin` subprocess is required.
+
+```sh
+cargo test --locked --workspace
+cargo run --locked -p finn-ui --example hello
 ```
 
-Import `finn_ui::gtk` and `finn_ui::components::*`. Use `cargo doc --workspace --no-deps`
-to browse the API. Run `cargo test --locked --workspace` for headless tests.
-The session client needs a running FinnOS session for app launch and power requests.
-This SDK is a development preview. The [OS](https://github.com/Finn-Technologies/FinnOS)
-provides the integrated Qt SDK and app packaging tools.
+## Using in Downstream Crates
 
-Use `finn_ui::app_icon_at("files.svg", 32)` for a dock icon. Supported sizes
-are 24, 32, 40, 42 and 64 pixels. The helper returns `None` if the size or
-registry filename is unknown. To check all registry icons on a graphical
-desktop run `cargo test -p finn-ui --example hello -- --ignored`.
+Pin to a specific commit SHA from `components.lock` in [FinnOS](https://github.com/Finn-Technologies/FinnOS):
+
+```toml
+[dependencies]
+finn-ui = { git = "https://github.com/Finn-Technologies/FinnOS-SDK", rev = "<COMMIT_SHA>" }
+finn-session-client = { git = "https://github.com/Finn-Technologies/FinnOS-SDK", rev = "<COMMIT_SHA>" }
+finn-system = { git = "https://github.com/Finn-Technologies/FinnOS-SDK", rev = "<COMMIT_SHA>" }
+finn-recovery = { git = "https://github.com/Finn-Technologies/FinnOS-SDK", rev = "<COMMIT_SHA>" }
+```
+
+Use `finn_ui::media::{render_svg_bytes, render_svg_file, load_image_file, load_image_bytes}` for in-process media decoding, `finn_ui::app_icon_at("files.svg", 32)` for padded registry icons (`24`, `32`, `40`, `42`, `64`), and `finn_ui::tile_icon("files.svg", 64)` (or `32`) for unpadded launcher/dock tile artwork.

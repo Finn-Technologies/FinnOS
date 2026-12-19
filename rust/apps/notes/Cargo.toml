@@ -1,0 +1,11 @@
+[package]
+name = "finn-notes"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "FinnOS Notes — frosted glass note editor with guarded atomic saves"
+
+[dependencies]
+gtk = "0.18"
+finn-ui = { path = "../../ui" }
+finn-session-client = { path = "../../session" }

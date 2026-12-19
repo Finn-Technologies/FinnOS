@@ -3,6 +3,9 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod blur;
+pub mod spring;
+
 use core::num::NonZeroU64;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]

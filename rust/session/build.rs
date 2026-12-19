@@ -6,6 +6,7 @@ fn main() {
         "kSessionDirectory",
         "kSessionSocket",
         "kCataloguePath",
+        "kInstalledPath",
         "kIconDir",
     ] {
         let marker = format!(" {key} = ");

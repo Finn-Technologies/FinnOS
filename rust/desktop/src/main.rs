@@ -7,6 +7,7 @@ mod files;
 mod flourish;
 mod monitor;
 mod notes;
+mod overlay;
 mod recovery;
 mod setup;
 mod shell;
@@ -41,7 +42,7 @@ fn main() {
     if let Some((name, page)) = app {
         win.set_title(name);
         win.set_default_size(if id == "calculator" { 400 } else { 800 }, 500);
-        let root = Box::new(Vertical, 10);
+        let root = Box::new(Vertical, 12);
         style(&root, "panel");
         style(&root, "application");
         let bar = window_bar(&win);
@@ -49,7 +50,7 @@ fn main() {
         style(&row, "app-header");
         let icon = if id == "recovery" { "installer" } else { &id };
         if let Some(image) = finn_ui::app_icon_at(&format!("{icon}.svg"), 24) {
-            image.set_margin_end(9);
+            image.set_margin_end(8);
             row.pack_start(&image, false, false, 0);
         }
         let title = label(name);
@@ -65,13 +66,21 @@ fn main() {
     } else {
         win.set_default_size(1280, 832);
         // The compositor keeps fullscreen surfaces above newly launched clients.
-        if id == "desktop" {
+        if id == "shell" {
+            let screen = gtk::prelude::WidgetExt::screen(&win).expect("No screen");
+            win.set_visual(Some(
+                &screen.rgba_visual().expect("Shell needs transparency"),
+            ));
+            win.set_app_paintable(true);
+            style(&win, "shell-overlay");
+            win.fullscreen();
+        } else if id == "desktop" {
             win.maximize()
         } else {
             win.fullscreen()
         }
         win.set_title(&format!("FinnOS • {id} preview"));
-        if id != "desktop" {
+        if id != "desktop" && id != "shell" {
             win.connect_key_press_event(|win, event| {
                 if event.keyval() == gtk::gdk::keys::constants::Escape {
                     win.close();

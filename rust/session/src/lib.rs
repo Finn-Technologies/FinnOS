@@ -8,7 +8,11 @@ use std::{
     time::Duration,
 };
 
+#[cfg(unix)]
+pub mod broker;
+
 pub const CATALOGUE: &str = env!("kCataloguePath");
+pub const INSTALLED: &str = env!("kInstalledPath");
 pub const ICON_DIR: &str = env!("kIconDir");
 
 #[derive(Debug, Clone, PartialEq, Eq)]

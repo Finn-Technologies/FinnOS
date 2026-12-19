@@ -3,3 +3,14 @@ name = "finn-session-client"
 version = "0.0.4"
 edition = "2021"
 publish = false
+
+[[bin]]
+name = "finn-session-client"
+path = "src/main.rs"
+
+[[bin]]
+name = "finn-session-rs"
+path = "src/bin/finn-session-rs.rs"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"

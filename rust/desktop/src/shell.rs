@@ -220,7 +220,7 @@ fn batteries(root: &std::path::Path) -> Option<String> {
     (!rows.is_empty()).then(|| rows.join("\n"))
 }
 
-fn device_status(row: &Box) {
+fn device_status(row: &Box, flyout: &gtk::Revealer) {
     let controls = Box::new(Horizontal, 0);
     row.pack_start(&controls, true, true, 0);
     let panel = Box::new(Vertical, 8);
@@ -230,12 +230,12 @@ fn device_status(row: &Box) {
     popover.add(&panel);
     panel.show();
     let mut items = Vec::new();
-    for (asset, name) in [
-        ("Volume02", "Audio"),
-        ("Wifi", "Wi-Fi"),
-        ("battery", "Battery"),
+    for (asset, active, name) in [
+        ("Volume02", "open-180", "Audio"),
+        ("Wifi", "open-178", "Wi-Fi"),
+        ("battery", "open-175", "Battery"),
     ] {
-        let button = dock_button(symbol(asset), name);
+        let button = switching_icon(asset, active, name, flyout);
         controls.pack_start(&button, true, true, 0);
         let title = finn_ui::label(name);
         style(&title, "heading");
@@ -452,7 +452,24 @@ fn dock_button(image: Image, name: &str) -> Button {
     b.set_tooltip_text(Some(name));
     b
 }
-fn desktop(stage: &Overlay) {
+fn switching_icon(normal: &str, active: &str, name: &str, panel: &gtk::Revealer) -> Button {
+    let a = symbol(normal);
+    let b = symbol(active);
+    let image = Image::from_pixbuf(a.pixbuf().as_ref());
+    let button = dock_button(image.clone(), name);
+    panel.connect_reveal_child_notify(move |p| {
+        image.set_from_pixbuf(
+            if p.reveals_child() {
+                b.pixbuf()
+            } else {
+                a.pixbuf()
+            }
+            .as_ref(),
+        )
+    });
+    button
+}
+fn desktop(stage: &Overlay, overlay: bool) {
     let dock = Box::new(Horizontal, 15);
     dock.set_halign(Align::Center);
     dock.set_valign(Align::End);
@@ -466,25 +483,42 @@ fn desktop(stage: &Overlay) {
         row
     };
     let apps = group(254);
+    apps.set_homogeneous(true);
     let menu = group(130);
+    menu.set_homogeneous(true);
     let devices = group(130);
     let date = group(154);
-    date.pack_start(&clock("%a %-d %b  %H:%M", "heading"), true, true, 0);
+    let clock_button = Button::new();
+    style(&clock_button, "home");
+    clock_button.add(&clock("%a %-d %b  %H:%M", "heading"));
+    clock_button.set_tooltip_text(Some("Calendar"));
+    let calendar = gtk::Popover::new(Some(&clock_button));
+    calendar.set_position(gtk::PositionType::Top);
+    let month = gtk::Calendar::new();
+    calendar.set_border_width(12);
+    month.show();
+    calendar.add(&month);
+    clock_button.connect_clicked(move |_| calendar.popup());
+    date.pack_start(&clock_button, true, true, 0);
     let status = Label::new(None);
     status.set_halign(Align::Center);
     status.set_valign(Align::End);
     status.set_margin_bottom(77);
     stage.add_overlay(&status);
     let flyout = gtk::Revealer::new();
+    if overlay {
+        crate::overlay::install(&dock, &flyout);
+    }
+    stage.set_overlay_pass_through(&status, true);
     for (id, file) in [
+        ("terminal", "terminal.svg"),
         ("files", "files.svg"),
+        ("settings", "settings-app.svg"),
+        ("store", "store.svg"),
         ("notes", "notes.svg"),
         ("calculator", "calculator.svg"),
-        ("monitor", "monitor.svg"),
-        ("archive", "archive.svg"),
-        ("terminal", "terminal.svg"),
     ] {
-        let image = finn_ui::app_icon_at(file, 32).expect("missing dock icon");
+        let image = finn_ui::tile_icon(file, 32).expect("missing dock icon");
         let b = dock_button(image, id);
         let message = status.clone();
         let panel = flyout.downgrade();
@@ -523,6 +557,9 @@ fn desktop(stage: &Overlay) {
                 dock.style_context().remove_class("launcher-open");
             }
         }
+        if overlay {
+            return;
+        }
         if let Some(win) = panel.toplevel().and_downcast::<gtk::Window>() {
             if shown {
                 win.fullscreen();
@@ -548,16 +585,39 @@ fn desktop(stage: &Overlay) {
             });
         }
     });
-    flyout.add(&launcher);
+    let wallpaper = gtk::DrawingArea::new();
+    let pix = gtk::gdk_pixbuf::Pixbuf::from_read(std::io::Cursor::new(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/apps.png"
+    ))))
+    .unwrap();
+    wallpaper.connect_draw(move |area, c| {
+        let (w, h) = (
+            area.allocated_width() as f64,
+            area.allocated_height() as f64,
+        );
+        let (iw, ih) = (pix.width() as f64, pix.height() as f64);
+        let scale = (w / iw).max(h / ih);
+        c.translate((w - iw * scale) / 2., (h - ih * scale) / 2.);
+        c.scale(scale, scale);
+        c.set_source_pixbuf(&pix, 0., 0.);
+        c.source().set_extend(gtk::cairo::Extend::Pad);
+        let _ = c.paint();
+        glib::Propagation::Stop
+    });
+    let content = Overlay::new();
+    content.add(&wallpaper);
+    content.add_overlay(&launcher);
+    flyout.add(&content);
     stage.add_overlay(&flyout);
-    for (asset, name) in [
-        ("Search01", "Search"),
-        ("Home", "Applications"),
-        ("ViewOpenWindows", "Windows"),
+    for (asset, active, name) in [
+        ("Search01", "open-194", "Search"),
+        ("Home", "open-189", "Applications"),
+        ("ViewOpenWindows", "open-186", "Windows"),
     ] {
-        let button = dock_button(symbol(asset), name);
+        let button = switching_icon(asset, active, name, &flyout);
         if name == "Windows" {
-            button.set_sensitive(false)
+            crate::overlay::overview(&button, &flyout);
         } else {
             let reveal = flyout.clone();
             let entry = search.clone();
@@ -570,16 +630,20 @@ fn desktop(stage: &Overlay) {
         }
         menu.pack_start(&button, true, true, 0);
     }
-    device_status(&devices);
+    device_status(&devices, &flyout);
     stage.add_overlay(&dock);
 }
 pub fn screen(id: &str) -> Overlay {
     let stage = Overlay::new();
     match id {
+        "shell" => {
+            stage.add(&gtk::DrawingArea::new());
+            desktop(&stage, true);
+        }
         "desktop" | "lock-preview" | "wallpaper" => {
             stage.add(&wallpaper(id == "lock-preview"));
             if id == "desktop" {
-                desktop(&stage)
+                desktop(&stage, false)
             } else if id == "lock-preview" {
                 lock(&stage)
             }

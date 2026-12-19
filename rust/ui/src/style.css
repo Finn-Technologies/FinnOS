@@ -64,3 +64,17 @@ stacksidebar.sidebar row:hover {background:alpha(@ink_light,.06);}
 stacksidebar.sidebar row:selected {background:alpha(@accent_light,.16);}
 .app-body entry image.left {margin-right:6px;}
 .app-body entry image.right {margin-left:6px;}
+window.shell-overlay {background:transparent;box-shadow:none;border:none;}
+.island button.home {padding:0;border-radius:9px;transition:background @hover_in ease-out;}
+.island button.home:active {background:alpha(@ink_light,.17);}
+.launcher-open .island button.home:hover {background:rgba(255,255,255,.16);}
+.start-menu button.launch-tile {transition:background @hover_in ease-out;}
+.start-menu button.launch-tile:focus {box-shadow:inset 0 0 0 1px rgba(255,255,255,.6);}
+window.glass-window, .glass-window {background:transparent;box-shadow:none;border:none;border-radius:@r_lgpx;}
+.glass-sidebar, .glass-card, .glass-hero-card, .glass-row-group, .glass-window-controls {background:transparent;box-shadow:none;border:none;}
+.glass-sidebar label, .glass-card label, .glass-hero-card label, .glass-row-group label {color:@ink_light;}
+.glass-card .caption, .glass-row-group .caption, .glass-hero-card .caption {color:@mute_light;}
+.notif-title {font-size:16px;color:@ink_light;}
+.notif-body {font-size:14px;color:alpha(@ink_light,.70);}
+.notif-time {font-size:14px;color:alpha(@ink_light,.70);}
+.glass-search {border-radius:100px;background:alpha(@tile_light,.70);border:1px solid alpha(@ink_light,.10);min-height:30px;}

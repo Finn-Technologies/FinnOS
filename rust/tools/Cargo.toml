@@ -1,0 +1,46 @@
+[package]
+name = "finn-tools-rs"
+version = "0.0.4-dev"
+edition = "2021"
+publish = false
+
+[dependencies]
+finn-session-client = { path = "../session" }
+finn-system = { path = "../system" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libloading = "0.9"
+libc = "0.2"
+sha2 = "0.10"
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+base64 = "0.22"
+resvg = "0.45"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+
+[[bin]]
+name = "finn-mcp"
+path = "src/bin/finn-mcp.rs"
+
+[[bin]]
+name = "finn-open"
+path = "src/bin/finn-open.rs"
+
+[[bin]]
+name = "finn-display"
+path = "src/bin/finn-display.rs"
+
+[[bin]]
+name = "finn-accounts"
+path = "src/bin/finn-accounts.rs"
+
+[[bin]]
+name = "finn-cursors"
+path = "src/bin/finn-cursors.rs"
+
+[[bin]]
+name = "finn-login-auth"
+path = "src/bin/finn-login-auth.rs"
+
+[[bin]]
+name = "finn-update"
+path = "src/bin/finn-update.rs"

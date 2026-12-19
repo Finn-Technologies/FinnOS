@@ -3,6 +3,8 @@
 extern crate alloc;
 use alloc::{string::String, vec::Vec};
 
+pub mod splash;
+
 #[derive(Debug, Default)]
 pub struct Entry {
     pub id: String,

@@ -1,8 +1,11 @@
 //! Native FinnOS windows, controls, live theme preferences and session-backed launcher.
 pub use gtk;
 pub mod components;
+pub mod glass;
 pub mod launcher;
+pub mod media;
 pub mod preferences;
+pub mod spring;
 use gtk::{
     gdk_pixbuf::{Colorspace, Pixbuf},
     prelude::*,
@@ -47,18 +50,23 @@ pub fn motion() -> u32 {
         .unwrap()
 }
 fn stylesheet(pref: &Preferences) -> String {
-    let mut css = include_str!("style.css").to_owned();
+    let mut css = concat!(include_str!("style.css"), "\n", include_str!("apps.css")).to_owned();
     for key in [
         "tile_light",
         "bone_light",
         "ink_light",
         "mute_light",
+        "hair_light",
+        "hair_soft_light",
+        "glass_light",
+        "nav_sel_light",
         "hero_tint_light",
         "sound_badge_light",
         "accent_light",
         "wp_blue",
         "r_lg",
         "r_sm",
+        "r_xl",
         "r_nav",
         "hover_in",
     ] {
@@ -71,7 +79,6 @@ fn stylesheet(pref: &Preferences) -> String {
         };
         css = css.replace(&format!("@{key}"), value);
     }
-    css.push_str(include_str!("apps.css"));
     css
 }
 pub fn theme() {
@@ -86,6 +93,7 @@ pub fn theme() {
             .expect("Invalid FinnUI style");
     }
     let mut current = Preferences::load();
+    preferences::set_snapshot(&current);
     apply(&provider, &current);
     gtk::StyleContext::add_provider_for_screen(
         &gtk::gdk::Screen::default().unwrap(),
@@ -97,6 +105,7 @@ pub fn theme() {
         let next = Preferences::load();
         if current != next {
             apply(&apply_provider, &next);
+            preferences::notify_changed(&next);
             current = next;
         }
         gtk::glib::ControlFlow::Continue
@@ -126,6 +135,9 @@ pub fn symbol(name: &str) -> Image {
     include!(concat!(env!("OUT_DIR"), "/symbols.rs"))
 }
 pub const SYSTEM_SETTINGS: &str = env!("kSettingsPath");
+pub const WINDOWS: &str = env!("kWindowListFile");
+pub const WINDOW_COMMAND: &str = env!("kWindowCommandFile");
+pub const BLUR_RECTS: &str = env!("kBlurRectsFile");
 pub const STATE_DIR: &str = env!("kCompositorStateDir");
 pub fn app_icon(name: &str) -> Option<Image> {
     app_icon_at(name, 42)
@@ -138,6 +150,10 @@ pub fn large_app_icon(name: &str) -> Option<Image> {
 /// Unknown names and unsupported sizes return None.
 pub fn app_icon_at(name: &str, size: i32) -> Option<Image> {
     include!(concat!(env!("OUT_DIR"), "/icons.rs"))
+}
+/// Use the actual tile footprint for dock and launcher slots, excluding export gutters.
+pub fn tile_icon(name: &str, size: i32) -> Option<Image> {
+    include!(concat!(env!("OUT_DIR"), "/tiles.rs"))
 }
 pub fn window_bar(win: &gtk::Window) -> gtk::EventBox {
     use gtk::{Box, Button, Orientation::Horizontal};

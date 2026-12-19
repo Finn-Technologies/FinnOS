@@ -7,6 +7,12 @@ publish = false
 [dependencies]
 gtk = "0.18"
 finn-session-client = { path = "../session" }
+resvg = { version = "0.51", default-features = false, features = ["svgz", "raster-images"] }
+usvg = { version = "0.51", default-features = false, features = ["svgz"] }
+tiny-skia = "0.12"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 
 [build-dependencies]
-gdk-pixbuf="0.18"
+resvg = { version = "0.51", default-features = false, features = ["svgz", "raster-images"] }
+usvg = { version = "0.51", default-features = false, features = ["svgz"] }
+tiny-skia = "0.12"

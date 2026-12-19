@@ -3538,6 +3538,39 @@ void fast_box_blur_pass(QImage& img, int rad) {
     }
 }
 
+// Fixed-point saturation boost (256 = 1.0x) on premultiplied ARGB32 pixels.
+// Clamping each channel to [0, alpha] keeps premultiplied alpha valid while
+// keeping translucent frosted glass luminous instead of washing toward grey.
+void apply_backdrop_saturation(QImage& img, int factor_fp) {
+    const int w = img.width();
+    const int h = img.height();
+    if (w <= 0 || h <= 0 || factor_fp == 256) return;
+    for (int y = 0; y < h; ++y) {
+        QRgb* row = reinterpret_cast<QRgb*>(img.scanLine(y));
+        for (int x = 0; x < w; ++x) {
+            const QRgb c = row[x];
+            const int a = qAlpha(c);
+            const int r = qRed(c);
+            const int g = qGreen(c);
+            const int b = qBlue(c);
+            const int luma = (77 * r + 150 * g + 29 * b) >> 8;
+            const int nr = std::clamp(luma + (((r - luma) * factor_fp) >> 8), 0, a);
+            const int ng = std::clamp(luma + (((g - luma) * factor_fp) >> 8), 0, a);
+            const int nb = std::clamp(luma + (((b - luma) * factor_fp) >> 8), 0, a);
+            row[x] = qRgba(nr, ng, nb, a);
+        }
+    }
+}
+
+// Three quarter-res box passes of radius 4 approximate a Gaussian with
+// sigma = sqrt(20) ~= 4.47 sampled px (~17.9 screen px, matching Figma
+// blur_glass = 35). Callers supply kBackdropMarginPx = 12 context on crops.
+void blur_frosted_quarter(QImage& img) {
+    fast_box_blur_pass(img, 4);
+    fast_box_blur_pass(img, 4);
+    fast_box_blur_pass(img, 4);
+}
+
 }  // namespace
 
 bool CompositorServer::reloadWallpaperQuarter() {
@@ -3577,12 +3610,12 @@ bool CompositorServer::reloadWallpaperQuarter() {
         const int oy = std::max(0, (scaled.height() - qsz.height()) / 2);
         qimg = scaled.copy(ox, oy, qsz.width(), qsz.height());
     }
-    // Pre-blur the quarter-res wallpaper once so wallpaper-only glass surfaces
-    // (dock pills, bottom-most windows, popovers over desktop) skip per-frame
-    // blurring entirely.
+    // Pre-blur and subtly saturate the quarter-res wallpaper once so
+    // wallpaper-only glass surfaces (dock pills, bottom-most windows, popovers
+    // over desktop) skip per-frame blurring entirely and match dynamic crops.
     QImage blurred = qimg.copy();
-    fast_box_blur_pass(blurred, 2);
-    fast_box_blur_pass(blurred, 2);
+    blur_frosted_quarter(blurred);
+    apply_backdrop_saturation(blurred, 312);
 
     wallpaper_quarter_ = std::move(qimg);
     wallpaper_quarter_blurred_ = std::move(blurred);
@@ -4047,12 +4080,12 @@ QImage CompositorServer::sampleBlurredBackdrop(quint64 excludeWindowId,
     }
     cp.end();
 
-    // Three quarter-resolution passes with a modest radius give frosted
-    // overlays a broader backdrop while keeping each pass cheap.
-    fast_box_blur_pass(crop, 3);
-    fast_box_blur_pass(crop, 3);
-    fast_box_blur_pass(crop, 3);
+    // Three quarter-resolution passes of radius 4 match Figma blur_glass = 35
+    // (with kBackdropMarginPx = 12 avoiding clamped edge artifacts). Boost
+    // saturation only on the cropped result so margin pixels cost nothing.
+    blur_frosted_quarter(crop);
     QImage result = crop.copy(kBackdropMarginPx, kBackdropMarginPx, geom.width, geom.height);
+    apply_backdrop_saturation(result, 312);
     if (backdrop_cache_.size() > 64) backdrop_cache_.clear();
     backdrop_cache_.insert(cache_key, result);
     return result;

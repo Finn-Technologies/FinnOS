@@ -1,0 +1,21 @@
+[package]
+name = "finn-flourish"
+version = "0.1.0"
+edition = "2021"
+description = "Arc-inspired vertical-tab frosted glass browser for FinnOS"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "finn-flourish"
+path = "src/main.rs"
+
+[dependencies]
+gtk = "0.18"
+finn-ui = { path = "../../ui" }
+finn-session-client = { path = "../../session" }
+webkit2gtk = { version = "2.0.1", optional = true }
+
+[features]
+default = []
+browser = ["dep:webkit2gtk"]

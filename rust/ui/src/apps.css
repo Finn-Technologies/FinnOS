@@ -1,41 +1,59 @@
 .panel.application {
-  padding: 10px 18px 18px;
+  padding: 12px 16px 16px;
   border: none;
 }
 .application .app-header {
   padding-bottom: 8px;
-  border-bottom: 1px solid alpha(@theme_fg_color, .10);
+  border-bottom: 1px solid alpha(@ink_light, .10);
 }
 .application .app-header .heading { font-weight: 600; }
 .application .app-header .tools { margin-right: 0; }
 .app-body button {
   min-height: 30px;
   padding: 1px 12px;
-  border: 1px solid alpha(@theme_fg_color, .10);
+  border: 1px solid alpha(@ink_light, .10);
   border-radius: 10px;
   box-shadow: none;
   text-shadow: none;
 }
-.app-body button:not(.suggested-action) { background: alpha(@theme_fg_color, .045); }
-.app-body button:not(.suggested-action):hover { background: alpha(@theme_fg_color, .09); }
-.app-body button:not(.suggested-action):active { background: alpha(@theme_fg_color, .16); }
+.app-body button:not(.suggested-action) { background: alpha(@ink_light, .045); }
+.app-body button:not(.suggested-action):hover { background: alpha(@ink_light, .09); }
+.app-body button:not(.suggested-action):active { background: alpha(@ink_light, .16); }
 .app-body button:disabled { opacity: .48; }
 .app-body entry { min-height: 32px; border-radius: 10px; padding: 0 10px; }
-.app-body entry:focus { border-color: @theme_selected_bg_color; }
+.app-body entry:focus { border-color: @accent_light; }
 .app-body > scrolledwindow, .app-body .media-stage {
   border-radius: 12px;
-  border: 1px solid alpha(@theme_fg_color, .11);
-  background: alpha(@theme_fg_color, .025);
+  border: 1px solid alpha(@ink_light, .11);
+  background: alpha(@ink_light, .025);
 }
-.app-body > progressbar text { color: @theme_fg_color; font-weight: 500; }
+.app-body > progressbar text { color: @ink_light; font-weight: 500; }
 .app-body > progressbar trough, .app-body > progressbar progress { min-height: 6px; border-radius: 5px; }
 .app-body .processes { -GtkTreeView-vertical-separator: 10; }
 .app-body .processes header button { border-radius: 0; }
 .app-body textview.monospace text { font-family: monospace; }
-.app-body .catalogue-row { padding: 8px 12px; border-bottom: 1px solid alpha(@theme_fg_color,.07); }
+.app-body .catalogue-row { padding: 8px 12px; border-bottom: 1px solid alpha(@ink_light,.07); }
 .app-body .catalogue-row button { min-width: 62px; }
 .app-body.calculator entry { min-height: 52px; font-size: 26px; padding: 0 14px; }
 .app-body.calculator button { padding: 0; border-radius: 12px; }
 .app-body.calculator button label { font-size: 17px; }
 .app-body.calculator button.function label { font-size: 14px; font-weight: 600; }
-.app-body.calculator button.operator { background: alpha(@theme_selected_bg_color, .13); }
+.app-body.calculator button.operator { background: alpha(@accent_light, .13); }
+.application .app-header .heading {font-size:17px;}
+.application .app-header .tools {background:alpha(@ink_light,.045);border-radius:14px;}
+.application .tools button {border-radius:14px;}
+.app-body button:focus, .app-body entry:focus {box-shadow:0 0 0 2px alpha(@accent_light,.30);}
+.app-body button.suggested-action:hover {background:shade(@accent_light,1.08);}
+.app-body button.suggested-action:active {background:shade(@accent_light,.88);}
+.app-body .catalogue-row:last-child {border-bottom:none;}
+.app-body .processes header button {background:alpha(@ink_light,.06);}
+.app-body.calculator button.operator:hover {background:alpha(@accent_light,.26);}
+.app-body.calculator button.operator:active {background:alpha(@accent_light,.36);}
+.app-body.monitor .card {padding:8px 14px;min-height:44px;}
+.app-body.monitor progressbar text {font-size:15px;font-weight:600;}
+.app-body.monitor progressbar trough {margin-top:6px;border-radius:4px;}
+.app-body.notes textview text {font-size:16px;background:@tile_light;color:@ink_light;}
+.app-body.notes textview {padding:8px;}
+.app-body .media-stage {background:@tile_light;}
+.glass-window .app-header {padding:10px 14px 8px;border-bottom:none;}
+.glass-window .glass-row-group label {font-size:12px;}

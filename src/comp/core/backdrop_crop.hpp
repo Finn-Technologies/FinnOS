@@ -25,7 +25,10 @@ namespace finn::comp {
 // Sampled pixels per screen pixel, and the blur context kept on each side of
 // the crop so the box blur has real neighbours at the surface's edges.
 inline constexpr double kBackdropScale = 0.25;
-inline constexpr int kBackdropMarginPx = 6;
+// Three quarter-res box passes of radius 4 reach 3 * 4 = 12 sampled pixels on
+// each side; keeping that full margin prevents border clamping from darkening
+// or flattening frosted glass edges.
+inline constexpr int kBackdropMarginPx = 12;
 
 struct BackdropCrop {
     // Sampled-pixel index of the crop origin: the whole sampled pixel at or

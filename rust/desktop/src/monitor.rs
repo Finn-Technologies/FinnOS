@@ -70,13 +70,18 @@ pub fn page() -> gtk::Box {
     let root = gtk::Box::new(gtk::Orientation::Vertical, 12);
     let cpu = gtk::ProgressBar::new();
     let ram = gtk::ProgressBar::new();
+    let metrics = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    metrics.set_homogeneous(true);
+    root.pack_start(&metrics, false, false, 0);
     for bar in [&cpu, &ram] {
         bar.set_show_text(true);
         bar.set_text(Some("Sampling…"));
-        root.pack_start(bar, false, false, 0);
+        let card = finn_ui::components::card();
+        bar.set_valign(gtk::Align::Center);
+        card.pack_start(bar, true, true, 0);
+        metrics.pack_start(&card, true, true, 0);
     }
-    let search = gtk::Entry::new();
-    search.set_placeholder_text(Some("Filter processes by name or PID"));
+    let search = finn_ui::components::search("Filter processes by name or PID");
     root.pack_start(&search, false, false, 0);
     let store = gtk::ListStore::new(&[
         String::static_type(),

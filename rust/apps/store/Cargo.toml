@@ -1,0 +1,16 @@
+[package]
+name = "finn-store"
+version = "0.1.0"
+edition = "2021"
+description = "Software catalogue, native app launcher, and per-user Flatpak manager for FinnOS"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "finn-store"
+path = "src/main.rs"
+
+[dependencies]
+gtk = "0.18"
+finn-ui = { path = "../../ui" }
+finn-session-client = { path = "../../session" }

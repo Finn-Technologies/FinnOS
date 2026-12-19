@@ -1,0 +1,11 @@
+[package]
+name = "finn-viewer"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "FinnOS Viewer — pure-Rust frosted glass image viewer"
+
+[dependencies]
+gtk = "0.18"
+finn-ui = { path = "../../ui" }
+finn-session-client = { path = "../../session" }
