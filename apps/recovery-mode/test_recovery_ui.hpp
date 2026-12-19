@@ -1,8 +1,48 @@
 #include <QtTest/QTest>
+#include <QTemporaryDir>
 
 int main(int argc, char** argv) {
+    QTemporaryDir home;
+    if (!home.isValid()) return 100;
+    qputenv("HOME", home.path().toUtf8());
+    qputenv("FINN_SETTINGS_PATH", home.filePath("settings").toUtf8());
+    qputenv("SHELL", "/bin/sh");
     qputenv("QT_QPA_PLATFORM", "offscreen");
     FinnApplication app(argc, argv, QStringLiteral("recovery-mode"));
+#ifdef __linux__
+    {
+        LiveXkbKeymapFilter filter;
+        QLineEdit edit;
+        edit.installEventFilter(&filter);
+        auto type = [&](int key, unsigned scan, const QString& text,
+                        Qt::KeyboardModifiers mods = {}, QEvent::Type event = QEvent::KeyPress) {
+            QKeyEvent input(event, key, mods, scan, 0, 0, text);
+            QCoreApplication::sendEvent(&edit, &input);
+        };
+        // Qt libinput and evdev both deliver XKB scan codes, even on linuxfb.
+        if (!filter.setLayout("tr", "")) return 20;
+        type(Qt::Key_I, 31, "i");
+        type(Qt::Key_Apostrophe, 48, "'");
+        type(Qt::Key_BracketLeft, 34, "[");
+        type(Qt::Key_Ampersand, 16, "&", Qt::ShiftModifier);
+        type(Qt::Key_Alt, 108, "");
+        type(Qt::Key_Less, 94, "<", Qt::AltModifier);
+        type(Qt::Key_Alt, 108, "", {}, QEvent::KeyRelease);
+        if (edit.text() != QStringLiteral("ıiğ/|")) {
+            qWarning() << "Turkish Q mapping:" << edit.text();
+            return 21;
+        }
+        if (filter.setLayout("missing_layout", "")) return 22;
+        type(Qt::Key_I, 31, "i");
+        if (!edit.text().endsWith(QStringLiteral("ı"))) return 23;
+        if (!filter.setLayout("de", "")) return 24;
+        type(Qt::Key_Y, 29, "y");
+        if (!filter.setLayout("us", "")) return 25;
+        type(Qt::Key_Y, 29, "y");
+        QTest::keyClick(&edit, Qt::Key_Backspace);
+        if (edit.text() != QStringLiteral("ıiğ/|ız")) return 26;
+    }
+#endif
     RecoveryWindow window;
     window.resize(1280, 832);
     window.show();
@@ -70,5 +110,45 @@ int main(int argc, char** argv) {
         const auto center = choice->mapTo(&window, choice->rect().center());
         if (window.childAt(center) != choice) return 14;
     }
+#ifdef __linux__
+    // Go from the hub to the chooser, then to a real PTY without a mouse.
+    QTest::keyClick(&window, Qt::Key_K, Qt::ControlModifier | Qt::AltModifier);
+    if (stack->currentIndex() != RecoveryWindow::PageKeyboard) return 30;
+    auto* search = stack->currentWidget()->findChild<QLineEdit*>();
+    if (!search || !search->hasFocus()) return 31;
+    QTest::keyClicks(search, "tr");
+    QTest::keyClick(search, Qt::Key_Return);
+    QKeyEvent physical(QEvent::KeyPress, Qt::Key_I, {}, 31, 0, 0, "i");
+    QCoreApplication::sendEvent(search, &physical);
+    if (search->text() != QStringLiteral("trı")) return 32;
+    QTest::keyClick(search, Qt::Key_Escape);
+    if (stack->currentIndex() != RecoveryWindow::PageHub) return 33;
+    QTest::keyClick(&window, Qt::Key_T, Qt::ControlModifier | Qt::AltModifier);
+    auto* term = window.findChild<FinnTerminalWidget*>();
+    if (!term || !term->isVisible() || !term->running()) return 34;
+    term->sendText("printf '%s' '");
+    const auto type = [term](int key, unsigned scan, const QString& text,
+                             Qt::KeyboardModifiers mods = {}) {
+        QKeyEvent input(QEvent::KeyPress, key, mods, scan, 0, 0, text);
+        QCoreApplication::sendEvent(term, &input);
+    };
+    type(Qt::Key_I, 31, "i");
+    type(Qt::Key_Ampersand, 16, "&", Qt::ShiftModifier);
+    type(Qt::Key_Less, 94, "<", Qt::GroupSwitchModifier);
+    term->sendText("' > result\n");
+    if (!QTest::qWaitFor([&] {
+        QFile file(home.filePath("result"));
+        return file.open(QIODevice::ReadOnly) && file.readAll() == QStringLiteral("ı/|").toUtf8();
+    }, 4000)) return 35;
+    QTest::keyClick(term, Qt::Key_T, Qt::ControlModifier | Qt::AltModifier);
+    if (term->isVisible()) return 36;
+    int exit_code = -1;
+    const auto connection = QObject::connect(term, &FinnTerminalWidget::shellExited, &window,
+                                             [&](int code) { exit_code = code; });
+    term->sendText("exit 17\n");
+    if (!QTest::qWaitFor([&] { return exit_code == 17; }, 3000)) return 37;
+    QObject::disconnect(connection);
+    if (!QTest::qWaitFor([&] { return term->running(); }, 3000)) return 38;
+#endif
     return 0;
 }

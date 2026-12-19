@@ -34,6 +34,7 @@ DISK=""
 DISK_ARG=""
 HOSTNAME_ARG=""
 TIMEZONE_ARG=""
+KEYBOARD_ARG=""
 INSTALL_MODE="clean"
 TABLE_KIND="gpt"
 FIRMWARE_ARG=""
@@ -161,6 +162,7 @@ usage: finn-install --disk <device> [options]
   --create-recovery-part     create FINNOS_RECOVERY partition with offline image
   --hostname <name>          optional CLI override (default: finnos; set in OOBE)
   --timezone <tz>            optional CLI override (default: UTC; set in OOBE)
+  --keyboard <layout[:variant]>  XKB selection for first setup on a fresh installation
   --ab-slots                 partition for OTA A/B slots (FINNOS_A/B/DATA)
   --compact                  lower-tier layout: 8 GB minimum, 256 MiB EFI, one system copy
   --yes                      unattended: do not prompt for confirmation
@@ -203,6 +205,11 @@ while [ $# -gt 0 ]; do
         --hostname=*)       HOSTNAME_ARG="${1#*=}"; shift ;;
         --timezone)         [ $# -ge 2 ] || die "--timezone needs a zone"; TIMEZONE_ARG="$2"; shift 2 ;;
         --timezone=*)       TIMEZONE_ARG="${1#*=}"; shift ;;
+        --keyboard)
+            [ $# -ge 2 ] && [[ "$2" =~ ^[a-z0-9][a-z0-9_-]{0,15}(:[A-Za-z0-9_-]{1,24})?$ ]] ||
+                die "invalid --keyboard (expected layout or layout:variant)"
+            KEYBOARD_ARG="$2"
+            shift 2 ;;
         --ab-slots)         AB_SLOTS=1; shift ;;
         --compact)          COMPACT=1; shift ;;
         --yes|-y)           ASSUME_YES=1; shift ;;
@@ -1547,6 +1554,20 @@ post
 
 # ── Step 7: Configure Installed System & Bootloader inside chroot ────────────
 step "[7/8] CHROOT & BOOTLOADER"
+# Seed first setup from an explicit live choice. Existing accounts keep
+# their settings on reinstall and repair.
+if [ -n "$KEYBOARD_ARG" ] && [ "$INSTALL_MODE" != reinstall ] && [ "$INSTALL_MODE" != repair-boot ]; then
+    mkdir -p "$MNT/var/lib/finn"
+    settings="$MNT/var/lib/finn/settings"
+    {
+        if [ -f "$settings" ]; then sed '/^kb_layout=/d; /^kb_variant=/d' "$settings"; fi
+        printf 'kb_layout=%s\n' "${KEYBOARD_ARG%%:*}"
+        if [[ "$KEYBOARD_ARG" == *:* ]]; then printf 'kb_variant=%s\n' "${KEYBOARD_ARG#*:}"; fi
+    } > "$settings.tmp"
+    chmod 644 "$settings.tmp"
+    mv "$settings.tmp" "$settings"
+    if [ "$KEYBOARD_ARG" = tr ]; then printf 'KEYMAP=trq\n' > "$MNT/etc/vconsole.conf"; fi
+fi
 if [ -f /etc/pacman.d/finnos-mirrorlist ]; then
     install -Dm644 /etc/pacman.d/finnos-mirrorlist "$MNT/etc/pacman.d/finnos-mirrorlist"
 fi

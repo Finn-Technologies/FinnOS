@@ -455,9 +455,11 @@ exec /usr/bin/install "$@"
             self.assertNotIn("wipefs", h.calls())
             self.assertFalse(h.sfdisk_spec())
             payload.write_bytes(original)
-            res = h.run(args + ["--compact"], installer=installer)
+            res = h.run(args + ["--compact", "--keyboard", "tr"], installer=installer)
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
             self.assertIn("shim-uki", res.stdout)
+            self.assertIn("kb_layout=tr", (Path(h.mnt_dir) / "var/lib/finn/settings").read_text().splitlines())
+            self.assertEqual((Path(h.mnt_dir) / "etc/vconsole.conf").read_text(), "KEYMAP=trq\n")
             self.assertIn(",1024M,U", h.sfdisk_spec())
             self.assertIn(f"mkfs.ext4 -F -U {uuid}", h.calls())
             self.assertIn(f"mount -o umask=0077 {h.disk}p1", h.calls())
@@ -519,6 +521,22 @@ exec /usr/bin/install "$@"
             self.assertFalse(os.path.exists(os.path.join(h.mnt_dir, "var/lib/finn/oobe_complete")))
             # Live hooks MUST be stripped.
             self.assertFalse(os.path.exists(os.path.join(h.mnt_dir, "root/.zprofile")))
+
+    def test_keyboard_variant_and_rejection_before_writes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = _InstallerHarness(tmp)
+            args = ["--disk", h.disk, "--mode", "clean", "--table", "gpt",
+                    "--offline-only", "--firmware", "uefi", "--yes", "--keyboard"]
+            for bad in ["", "../tr", "us:bad:more", "tr\ndark=1", "tr:"]:
+                res = h.run(args + [bad])
+                self.assertNotEqual(res.returncode, 0)
+                self.assertIn("invalid --keyboard", res.stdout + res.stderr)
+                self.assertFalse(h.sfdisk_spec())
+            res = h.run(args + ["us:dvorak"])
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            settings = (Path(h.mnt_dir) / "var/lib/finn/settings").read_text().splitlines()
+            self.assertIn("kb_layout=us", settings)
+            self.assertIn("kb_variant=dvorak", settings)
 
     def test_compact_8gb_emmc_uses_256m_esp(self):
         with tempfile.TemporaryDirectory() as tmp:

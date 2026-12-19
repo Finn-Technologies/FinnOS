@@ -7,6 +7,7 @@ All notable user-visible changes to FinnOS are recorded here. For granular commi
 ## [0.0.3] — Current
 
 ### Highlights
+- Recovery applies Turkish Q and other keyboard layouts to text fields and Terminal. Use Ctrl+Alt+K from the hub to choose a layout and Ctrl+Alt+T to toggle Terminal. Exiting the shell starts a fresh session.
 - Recovery and the live installer keep touchpads, mice and pointing sticks available to Qt on standard and owner-signed media.
 - **[Intel T2 MacBooks](docs/apple-t2.md)** have an experimental x86_64 installer profile with early keyboard and trackpad drivers, model-specific audio profiles and a local Wi-Fi and Bluetooth firmware importer. Physical testing is pending.
 - **MCP Desktop Automation (`finn-mcp`):** Native JSON-RPC 2.0 stdio MCP server backed by the `finn_desktop_v1` Wayland extension (`desktop_state`, `screenshot`, `list_apps`, `launch_app`, `desktop_actions`) for both native FinnOS and remote SSH VM workflows.

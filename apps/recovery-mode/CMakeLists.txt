@@ -10,6 +10,11 @@ endif()
 set(CMAKE_AUTOMOC ON)
 find_package(Qt6 REQUIRED COMPONENTS DBus Network Concurrent)
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(RECOVERY_XKB REQUIRED IMPORTED_TARGET xkbcommon)
+endif()
+
 set(recovery_sources
     main.cpp
     ../../src/common/pointer_painter.cpp
@@ -25,7 +30,10 @@ function(configure_recovery target)
     target_include_directories(${target} PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/../../src
     )
-    target_link_libraries(${target} PRIVATE FinnSDK::FinnUI Qt6::DBus Qt6::Network Qt6::Concurrent ${CMAKE_DL_LIBS})
+    target_link_libraries(${target} PRIVATE FinnSDK::FinnUI Qt6::DBus Qt6::Network Qt6::Concurrent)
+    if(TARGET PkgConfig::RECOVERY_XKB)
+        target_link_libraries(${target} PRIVATE PkgConfig::RECOVERY_XKB)
+    endif()
     if(UNIX AND NOT APPLE)
         target_link_libraries(${target} PRIVATE util)
     endif()

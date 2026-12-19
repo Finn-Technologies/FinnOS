@@ -1,7 +1,3 @@
-// World keyboard layout loader (all XKB layouts from /usr/share/X11/xkb/rules/base.lst
-// with a complete built-in fallback table) + live libxkbcommon evdev keymap translator
-// so every keyboard layout in the world works immediately on linuxfb, eglfs, and Wayland.
-
 #ifndef FINN_RECOVERY_WORLD_KEYBOARDS_HPP
 #define FINN_RECOVERY_WORLD_KEYBOARDS_HPP
 
@@ -18,7 +14,9 @@
 #include <vector>
 
 #ifdef __linux__
-#include <dlfcn.h>
+#include <linux/input-event-codes.h>
+#include <memory>
+#include <xkbcommon/xkbcommon.h>
 #endif
 
 namespace finn::recovery {
@@ -80,7 +78,7 @@ inline std::vector<WorldKeyboardLayout> load_world_keyboard_layouts() {
                 {},
                 console_keymap_for_xkb(code),
                 code.toUpper(),
-                desc,
+                code == QLatin1String("tr") ? QStringLiteral("Turkish Q (Türkçe)") : desc,
             });
         }
         if (!out.empty()) break;
@@ -127,7 +125,7 @@ inline std::vector<WorldKeyboardLayout> load_world_keyboard_layouts() {
             {"al", "", "Albanian (Shqip)"},
             {"mk", "", "Macedonian"},
             {"gr", "", "Greek (Ελληνικά)"},
-            {"tr", "", "Turkish (Türkçe)"},
+            {"tr", "", "Turkish Q (Türkçe)"},
             {"ru", "", "Russian (Русский)"},
             {"ua", "", "Ukrainian (Українська)"},
             {"by", "", "Belarusian"},
@@ -175,8 +173,9 @@ inline std::vector<WorldKeyboardLayout> load_world_keyboard_layouts() {
     } else {
         // Put English (US) at the very top, then sort the rest alphabetically.
         std::stable_sort(out.begin(), out.end(), [](const WorldKeyboardLayout& a, const WorldKeyboardLayout& b) {
-            if (a.xkb_layout == QLatin1String("us") && a.xkb_variant.isEmpty()) return true;
-            if (b.xkb_layout == QLatin1String("us") && b.xkb_variant.isEmpty()) return false;
+            const bool a_us = a.xkb_layout == QLatin1String("us") && a.xkb_variant.isEmpty();
+            const bool b_us = b.xkb_layout == QLatin1String("us") && b.xkb_variant.isEmpty();
+            if (a_us != b_us) return a_us;
             return a.display_name.compare(b.display_name, Qt::CaseInsensitive) < 0;
         });
         // Add popular US variants right after US.
@@ -191,168 +190,99 @@ inline std::vector<WorldKeyboardLayout> load_world_keyboard_layouts() {
     return out;
 }
 
-// Live in-process libxkbcommon keymap translator for Qt linuxfb/eglfs.
-// On linuxfb, Qt's evdevkeyboard plugin does not reload its keymap when `loadkeys`
-// runs; this filter dynamically loads libxkbcommon.so.0 (already in the live ISO)
-// and translates physical hardware scan codes into the active world layout in real time.
+// loadkeys changes virtual consoles. Qt keeps its original keymap on linuxfb
+// and eglfs, so Recovery must translate physical key presses in the same process.
 class LiveXkbKeymapFilter final : public QObject {
 public:
-    explicit LiveXkbKeymapFilter(QObject* parent = nullptr) : QObject(parent) {
-#ifdef __linux__
-        lib_ = ::dlopen("libxkbcommon.so.0", RTLD_LAZY);
-        if (lib_) {
-            fn_ctx_new_ = reinterpret_cast<FnCtxNew>(::dlsym(lib_, "xkb_context_new"));
-            fn_ctx_unref_ = reinterpret_cast<FnCtxUnref>(::dlsym(lib_, "xkb_context_unref"));
-            fn_km_names_ = reinterpret_cast<FnKmNames>(::dlsym(lib_, "xkb_keymap_new_from_names"));
-            fn_km_unref_ = reinterpret_cast<FnKmUnref>(::dlsym(lib_, "xkb_keymap_unref"));
-            fn_st_new_ = reinterpret_cast<FnStNew>(::dlsym(lib_, "xkb_state_new"));
-            fn_st_unref_ = reinterpret_cast<FnStUnref>(::dlsym(lib_, "xkb_state_unref"));
-            fn_st_update_mask_ = reinterpret_cast<FnStUpdateMask>(::dlsym(lib_, "xkb_state_update_mask"));
-            fn_st_key_utf8_ = reinterpret_cast<FnStKeyUtf8>(::dlsym(lib_, "xkb_state_key_get_utf8"));
-            fn_km_mod_idx_ = reinterpret_cast<FnKmModIdx>(::dlsym(lib_, "xkb_keymap_mod_get_index"));
-            if (fn_ctx_new_) ctx_ = fn_ctx_new_(0);
-        }
-#endif
-    }
-
-    ~LiveXkbKeymapFilter() override {
-#ifdef __linux__
-        if (state_ && fn_st_unref_) fn_st_unref_(state_);
-        if (keymap_ && fn_km_unref_) fn_km_unref_(keymap_);
-        if (ctx_ && fn_ctx_unref_) fn_ctx_unref_(ctx_);
-        if (lib_) ::dlclose(lib_);
-#endif
-    }
+    using QObject::QObject;
 
     bool setLayout(const QString& layout, const QString& variant) {
-        active_ = !(layout == QLatin1String("us") && variant.isEmpty());
 #ifdef __linux__
-        if (!ctx_ || !fn_km_names_ || !fn_st_new_) return false;
-        const QByteArray lay_b = layout.toUtf8();
-        const QByteArray var_b = variant.toUtf8();
-        XkbRuleNames names{nullptr, nullptr, lay_b.constData(),
-                           var_b.isEmpty() ? nullptr : var_b.constData(), nullptr};
-        void* km = fn_km_names_(ctx_, &names, 0);
-        if (!km) return false;
-        void* st = fn_st_new_(km);
-        if (!st) {
-            fn_km_unref_(km);
-            return false;
-        }
-        if (state_ && fn_st_unref_) fn_st_unref_(state_);
-        if (keymap_ && fn_km_unref_) fn_km_unref_(keymap_);
-        keymap_ = km;
-        state_ = st;
-        if (fn_km_mod_idx_) {
-            shift_mod_ = fn_km_mod_idx_(keymap_, "Shift");
-            caps_mod_ = fn_km_mod_idx_(keymap_, "Lock");
-            altgr_mod_ = fn_km_mod_idx_(keymap_, "Mod5");
-        }
+        if (!context_) return false;
+        const auto code = layout.toUtf8();
+        const auto option = variant.toUtf8();
+        const xkb_rule_names names{nullptr, nullptr, code.constData(), option.constData(), ""};
+        std::unique_ptr<xkb_keymap, decltype(&xkb_keymap_unref)> keymap(
+            xkb_keymap_new_from_names(context_.get(), &names, XKB_KEYMAP_COMPILE_NO_FLAGS),
+            xkb_keymap_unref);
+        if (!keymap) return false;
+        auto* next = xkb_state_new(keymap.get());
+        if (!next) return false;
+        state_.reset(next);
+        shift_ = modifierMask(keymap.get(), XKB_MOD_NAME_SHIFT);
+        caps_ = modifierMask(keymap.get(), XKB_MOD_NAME_CAPS);
+        altgr_ = modifierMask(keymap.get(), "Mod5");
         return true;
 #else
-        (void)layout;
-        (void)variant;
-        return false;
+        return layout == QLatin1String("us") && variant.isEmpty();
 #endif
     }
 
 protected:
-    bool eventFilter(QObject* obj, QEvent* ev) override {
+    bool eventFilter(QObject* obj, QEvent* event) override {
 #ifdef __linux__
-        if (!active_ || !state_ || !fn_st_key_utf8_ || in_dispatch_) {
-            return QObject::eventFilter(obj, ev);
+        // Key events visit both the window and its widget. Translate once.
+        if (!obj->isWidgetType() ||
+            (event->type() != QEvent::KeyPress && event->type() != QEvent::KeyRelease)) return false;
+        auto* key = static_cast<QKeyEvent*>(event);
+        const auto scan = key->nativeScanCode();
+        if (!scan) return false;
+        const bool down = event->type() == QEvent::KeyPress;
+        // On an initially US keyboard Qt calls the right Alt key ordinary Alt.
+        if (scan == KEY_RIGHTALT + 8) {
+            right_alt_ = down;
+            return false;
         }
-        if (ev->type() != QEvent::KeyPress) {
-            return QObject::eventFilter(obj, ev);
-        }
-        auto* ke = static_cast<QKeyEvent*>(ev);
-        const auto mods = ke->modifiers();
-        // Never intercept Ctrl/Meta shortcuts or non-hardware synthetic events.
-        if (mods & (Qt::ControlModifier | Qt::MetaModifier)) {
-            return QObject::eventFilter(obj, ev);
-        }
-        const std::uint32_t scan = ke->nativeScanCode();
-        if (scan == 0) return QObject::eventFilter(obj, ev);
-        // Ignore control/navigation keys (Enter, Backspace, Tab, Arrows, Escape, F-keys).
-        const int k = ke->key();
-        if (k == Qt::Key_Return || k == Qt::Key_Enter || k == Qt::Key_Backspace ||
-            k == Qt::Key_Tab || k == Qt::Key_Backtab || k == Qt::Key_Escape ||
-            (k >= Qt::Key_Home && k <= Qt::Key_PageDown) ||
-            (k >= Qt::Key_F1 && k <= Qt::Key_F35)) {
-            return QObject::eventFilter(obj, ev);
-        }
-
-        std::uint32_t depressed = 0;
-        if ((mods & Qt::ShiftModifier) && shift_mod_ < 32) depressed |= (1u << shift_mod_);
-        if ((mods & Qt::GroupSwitchModifier) && altgr_mod_ < 32) depressed |= (1u << altgr_mod_);
-        if (fn_st_update_mask_) {
-            fn_st_update_mask_(state_, depressed, 0, 0, 0, 0, 0);
-        }
-
-        // Qt evdevkeyboard reports Linux evdev keycodes (or X11 keycodes = evdev + 8).
-        // Evdev keycodes for main typing keys are < 128; xkbcommon expects evdev + 8.
-        const std::uint32_t xkb_code = (scan < 8) ? (scan + 8) : (scan < 248 ? scan + 8 : scan);
-        char buf[32] = {};
-        const int n = fn_st_key_utf8_(state_, xkb_code, buf, sizeof(buf));
-        if (n > 0) {
-            const QString mapped = QString::fromUtf8(buf, n);
-            if (!mapped.isEmpty() && mapped != ke->text() && mapped[0].isPrint()) {
-                in_dispatch_ = true;
-                QKeyEvent synthetic(QEvent::KeyPress, mapped[0].unicode(), mods, mapped,
-                                    ke->isAutoRepeat(), static_cast<ushort>(ke->count()));
-                QCoreApplication::sendEvent(obj, &synthetic);
-                in_dispatch_ = false;
-                return true;
+        if (key->key() == Qt::Key_CapsLock) {
+            if (!key->isAutoRepeat()) {
+                if (down && !caps_down_) caps_locked_ = !caps_locked_;
+                caps_down_ = down;
             }
+            return false;
         }
+        if (!state_ || !down) return false;
+        auto mods = key->modifiers();
+        if (mods & (Qt::ControlModifier | Qt::MetaModifier | Qt::KeypadModifier)) return false;
+        const bool group = right_alt_ || mods.testFlag(Qt::GroupSwitchModifier);
+        if (mods.testFlag(Qt::AltModifier) && !group) return false;
+        const auto depressed = (mods.testFlag(Qt::ShiftModifier) ? shift_ : 0u) |
+                               (group ? altgr_ : 0u);
+        xkb_state_update_mask(state_.get(), depressed, 0, caps_locked_ ? caps_ : 0u, 0, 0, 0);
+
+        // Both Qt input backends already added the evdev-to-XKB offset.
+        char utf8[32]{};
+        const int n = xkb_state_key_get_utf8(state_.get(), scan, utf8, sizeof(utf8));
+        if (n <= 0 || n >= static_cast<int>(sizeof(utf8))) return false;
+        const auto text = QString::fromUtf8(utf8, n);
+        if (text.isEmpty() || !text.front().isPrint()) return false;
+        if (group) mods &= ~(Qt::AltModifier | Qt::GroupSwitchModifier);
+        if (text == key->text() && mods == key->modifiers()) return false;
+        QKeyEvent mapped(QEvent::KeyPress, text.front().toUpper().unicode(), mods, text,
+                         key->isAutoRepeat(), static_cast<ushort>(key->count()));
+        QCoreApplication::sendEvent(obj, &mapped);
+        return true;
 #else
-        (void)obj;
-        (void)ev;
+        return QObject::eventFilter(obj, event);
 #endif
-        return QObject::eventFilter(obj, ev);
     }
 
 private:
-    bool active_ = false;
 #ifdef __linux__
-    struct XkbRuleNames {
-        const char* rules;
-        const char* model;
-        const char* layout;
-        const char* variant;
-        const char* options;
-    };
-    using FnCtxNew = void* (*)(int);
-    using FnCtxUnref = void (*)(void*);
-    using FnKmNames = void* (*)(void*, const XkbRuleNames*, int);
-    using FnKmUnref = void (*)(void*);
-    using FnStNew = void* (*)(void*);
-    using FnStUnref = void (*)(void*);
-    using FnStUpdateMask = std::uint32_t (*)(void*, std::uint32_t, std::uint32_t, std::uint32_t,
-                                             std::uint32_t, std::uint32_t, std::uint32_t);
-    using FnStKeyUtf8 = int (*)(void*, std::uint32_t, char*, std::size_t);
-    using FnKmModIdx = std::uint32_t (*)(void*, const char*);
+    static xkb_mod_mask_t modifierMask(xkb_keymap* keymap, const char* name) {
+        const auto index = xkb_keymap_mod_get_index(keymap, name);
+        return index < 32 ? 1u << index : 0;
+    }
 
-    void* lib_ = nullptr;
-    void* ctx_ = nullptr;
-    void* keymap_ = nullptr;
-    void* state_ = nullptr;
-    FnCtxNew fn_ctx_new_ = nullptr;
-    FnCtxUnref fn_ctx_unref_ = nullptr;
-    FnKmNames fn_km_names_ = nullptr;
-    FnKmUnref fn_km_unref_ = nullptr;
-    FnStNew fn_st_new_ = nullptr;
-    FnStUnref fn_st_unref_ = nullptr;
-    FnStUpdateMask fn_st_update_mask_ = nullptr;
-    FnStKeyUtf8 fn_st_key_utf8_ = nullptr;
-    FnKmModIdx fn_km_mod_idx_ = nullptr;
-    std::uint32_t shift_mod_ = 0;
-    std::uint32_t caps_mod_ = 1;
-    std::uint32_t altgr_mod_ = 7;
-    bool in_dispatch_ = false;
+    std::unique_ptr<xkb_context, decltype(&xkb_context_unref)> context_{
+        xkb_context_new(XKB_CONTEXT_NO_FLAGS), xkb_context_unref};
+    std::unique_ptr<xkb_state, decltype(&xkb_state_unref)> state_{nullptr, xkb_state_unref};
+    xkb_mod_mask_t shift_ = 0, caps_ = 0, altgr_ = 0;
+    bool right_alt_ = false;
+    bool caps_down_ = false;
+    bool caps_locked_ = false;
 #endif
 };
 
 }  // namespace finn::recovery
 
-#endif  // FINN_RECOVERY_WORLD_KEYBOARDS_HPP
+#endif

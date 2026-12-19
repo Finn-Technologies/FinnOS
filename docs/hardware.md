@@ -38,6 +38,22 @@ In a Linux development VM, run
 input event and a recent `udevadm`. This tests the rules with synthetic device
 classifications and boot flags. Also test motion and clicking on the live image.
 
+### Typing in Recovery
+
+From the hub, press **Ctrl+Alt+K**, enter `tr`, then press **Return**. Check
+for **Active layout · Turkish Q (Türkçe)**. Press **Esc** to return to the hub.
+**Ctrl+Alt+T** opens or hides Terminal, even when Terminal has focus. On
+Turkish Q, use **Shift+7** for `/` and **AltGr+<** for `|` on the ISO key
+next to left Shift. The search field can also be used to check typing.
+To return to US English, clear the search field and enter `us`.
+
+The choice applies immediately to Recovery and the installer. A fresh install
+seeds the system keyboard settings from an explicit selection and sets the
+Turkish console keymap to `trq` for `tr`. The CLI equivalent is
+`finn-install --keyboard tr` with the usual disk and install options.
+Confirm the layout again in first setup, where region selection can change it.
+Repair and reinstall leave existing keyboard settings alone.
+
 ## 2. Storage Requirements (`src/recovery`)
 
 - **Standard desktop install:** `12 GiB` minimum disk (`512 MiB` EFI System Partition).

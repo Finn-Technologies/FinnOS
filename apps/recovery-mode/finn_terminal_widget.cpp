@@ -15,6 +15,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QResizeEvent>
+#include <QTimer>
 #include <QWheelEvent>
 #include <algorithm>
 #include <cerrno>
@@ -135,7 +136,7 @@ void FinnTerminalWidget::resizeEvent(QResizeEvent* event) {
 }
 
 void FinnTerminalWidget::startShell(const QString& workdir) {
-    if (pty_fd_ >= 0) return;
+    if (pty_fd_ >= 0 || child_pid_ > 0) return;
 
     struct winsize ws {};
     ws.ws_col = static_cast<unsigned short>(cols_);
@@ -192,7 +193,9 @@ void FinnTerminalWidget::readFromPty() {
         const ssize_t n = ::read(pty_fd_, buf, sizeof(buf));
         if (n > 0) {
             feedBytes(QByteArray(buf, static_cast<int>(n)));
-        } else if (n == 0) {
+        } else if (n == 0 || (n < 0 && errno == EIO)) {
+            // Linux reports EIO on the master after the last slave closes.
+            // A live notifier on that descriptor spins and prevents a new shell.
             if (notifier_) {
                 notifier_->setEnabled(false);
                 notifier_->deleteLater();
@@ -200,19 +203,28 @@ void FinnTerminalWidget::readFromPty() {
             }
             ::close(pty_fd_);
             pty_fd_ = -1;
-            int status = 0;
-            if (child_pid_ > 0) {
-                ::waitpid(child_pid_, &status, WNOHANG);
-                child_pid_ = -1;
-            }
             emit runningChanged(false);
-            emit shellExited(WIFEXITED(status) ? WEXITSTATUS(status) : 0);
+            reapShell();
             break;
         } else {
             break;
         }
     }
     update();
+}
+
+void FinnTerminalWidget::reapShell() {
+    if (child_pid_ <= 0) return;
+    int status = 0;
+    const auto pid = ::waitpid(child_pid_, &status, WNOHANG);
+    // Hangup can precede child exit. Keep the PID until waitpid reaps it,
+    // without blocking input in the rest of Recovery.
+    if (pid == 0 || (pid < 0 && errno == EINTR)) {
+        QTimer::singleShot(25, this, &FinnTerminalWidget::reapShell);
+        return;
+    }
+    child_pid_ = -1;
+    emit shellExited(pid > 0 && WIFEXITED(status) ? WEXITSTATUS(status) : -1);
 }
 
 void FinnTerminalWidget::writePty(const QByteArray& bytes) {

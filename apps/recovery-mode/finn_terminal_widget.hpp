@@ -60,6 +60,7 @@ private:
     void updateMetrics();
     void resizeGrid(int new_cols, int new_rows);
     void readFromPty();
+    void reapShell();
     void feedBytes(const QByteArray& data);
     void putChar(QChar ch);
     void handleCsi(char final_ch, const QString& params, bool priv);

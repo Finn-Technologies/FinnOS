@@ -34,6 +34,7 @@
 #include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QShortcut>
 #include <QSlider>
 #include <QStandardPaths>
 #include "common/pointer_painter.hpp"
@@ -1300,6 +1301,14 @@ public:
             core->installEventFilter(xkb_filter_);
         }
 
+        auto* terminal_shortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+T")), this);
+        connect(terminal_shortcut, &QShortcut::activated, this, &RecoveryWindow::toggleTerminalWindow);
+        auto* keyboard_shortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+K")), this);
+        connect(keyboard_shortcut, &QShortcut::activated, this, [this] {
+            if (stack_->currentIndex() == PageHub && (!terminal_win_ || !terminal_win_->isVisible()))
+                goTo(PageKeyboard);
+        });
+
         // A fresh install erases the disk into an A/B layout by default: the
         // rollback slots are what the OTA updater needs to undo a bad boot.
         // eMMC, SD, and USB flash default to one system copy. A/B on those
@@ -1415,11 +1424,6 @@ protected:
     }
 
     void keyPressEvent(QKeyEvent* e) override {
-        if ((e->modifiers() & (Qt::ControlModifier | Qt::AltModifier)) == (Qt::ControlModifier | Qt::AltModifier) &&
-            e->key() == Qt::Key_T) {
-            toggleTerminalWindow();
-            return;
-        }
         if (e->key() == Qt::Key_Escape) {
             if (terminal_win_ && terminal_win_->isVisible()) { terminal_win_->hide(); return; }
             if (stack_->currentIndex() != PageHub && stack_->currentIndex() != PageInstallProgress) goBack();
@@ -1499,14 +1503,19 @@ private:
 
     void applyKeyboardLayout(int idx) {
         if (idx < 0 || idx >= static_cast<int>(world_kb_layouts_.size())) return;
-        kb_idx_ = idx;
         const auto& kb = world_kb_layouts_[static_cast<std::size_t>(idx)];
+        if (!xkb_filter_->setLayout(kb.xkb_layout, kb.xkb_variant)) {
+            kb_status_->setText(tr("Could not load %1. Your layout is unchanged.").arg(kb.display_name));
+            return;
+        }
+        kb_idx_ = idx;
+        keyboard_selected_ = true;
+        kb_status_->setText(tr("Active layout · %1").arg(kb.display_name));
         for (const auto& pair : kb_rows_) pair.second->setSelected(pair.first == idx);
-        QProcess::startDetached(QStringLiteral("loadkeys"), {kb.loadkeys_name});
-        QProcess::startDetached(QStringLiteral("localectl"),
-                                {QStringLiteral("--no-convert"), QStringLiteral("set-keymap"), kb.loadkeys_name});
-        FinnThemeManager::instance().setKeyboardLayout(kb.xkb_layout, kb.xkb_variant);
-        if (xkb_filter_) xkb_filter_->setLayout(kb.xkb_layout, kb.xkb_variant);
+        const auto platform = QGuiApplication::platformName();
+        if (platform == QLatin1String("linuxfb") || platform == QLatin1String("eglfs")) {
+            QProcess::startDetached(QStringLiteral("loadkeys"), {kb.loadkeys_name});
+        }
     }
 
     void goTo(Page p, bool animate = true) {
@@ -1517,6 +1526,10 @@ private:
         page_motion_.stop();
         if (auto* old = stack_->currentWidget()) old->move(0, 0);
         stack_->setCurrentIndex(idx);
+        if (p == PageKeyboard) {
+            kb_search_->setFocus(Qt::OtherFocusReason);
+            kb_search_->selectAll();
+        }
         updateChrome();
         auto* page = stack_->currentWidget();
         page->move(0, 0);
@@ -2125,6 +2138,13 @@ private:
         QStringList args;
         for (const auto& a : current_plan_.finn_install_args) {
             args << QString::fromStdString(a);
+        }
+        // Keep the live choice local to Recovery unless provisioning a new system.
+        if (keyboard_selected_ && selected_mode_ != InstallMode::ReinstallPreserveData) {
+            const auto& kb = world_kb_layouts_[static_cast<std::size_t>(kb_idx_)];
+            QString name = kb.xkb_layout;
+            if (!kb.xkb_variant.isEmpty()) name += QLatin1Char(':') + kb.xkb_variant;
+            args << QStringLiteral("--keyboard") << name;
         }
         connect(proc, &QProcess::readyReadStandardOutput, this, [this, proc]() {
             const QString chunk = QString::fromUtf8(proc->readAllStandardOutput());
@@ -2795,8 +2815,24 @@ private:
         col->setSpacing(10);
 
         auto* search = new OobeInputField(QStringLiteral("Search keyboard layouts (it, de, jp...)"), false, host);
-        connect(search->lineEdit(), &QLineEdit::textChanged, this, &RecoveryWindow::rebuildKeyboardList);
+        kb_search_ = search->lineEdit();
+        connect(kb_search_, &QLineEdit::textChanged, this, &RecoveryWindow::rebuildKeyboardList);
+        connect(kb_search_, &QLineEdit::returnPressed, this, [this] {
+            for (const auto& entry : kb_rows_) {
+                const auto index = entry.first;
+                const auto& kb = world_kb_layouts_[static_cast<std::size_t>(index)];
+                if (kb_rows_.size() == 1 || !kb.code_badge.compare(kb_search_->text().trimmed(), Qt::CaseInsensitive)) {
+                    applyKeyboardLayout(index);
+                    return;
+                }
+            }
+        });
         col->addWidget(search);
+        kb_status_ = new QLabel(host);
+        kb_status_->setFont(oobe_font(12, QFont::Normal));
+        kb_status_->setText(tr("Enter a layout code and press Return. Esc goes back."));
+        kb_status_->setWordWrap(true);
+        col->addWidget(kb_status_);
 
         kb_prog_list_ = new OobeProgressiveList(host);
         col->addWidget(kb_prog_list_, 1);
@@ -2970,6 +3006,9 @@ private:
     RecoveryTerminalWindow* terminal_win_ = nullptr;
 
     int kb_idx_ = 0;
+    bool keyboard_selected_ = false;
+    QLineEdit* kb_search_ = nullptr;
+    QLabel* kb_status_ = nullptr;
     std::vector<WorldKeyboardLayout> world_kb_layouts_;
     LiveXkbKeymapFilter* xkb_filter_ = nullptr;
     OobeProgressiveList* kb_prog_list_ = nullptr;
