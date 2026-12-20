@@ -2,6 +2,7 @@
 #include "session/client.hpp"
 #include "system/sys_files.hpp"
 #include <QFileDialog>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -20,7 +21,7 @@ QStringList Agent::recommendations() const {
 
 Agent::Agent(QString mcp) : desktop(std::move(mcp)) {
     QSettings s("FinnOS", "DeepSystem");
-    name = s.value("name", "DeepSystem").toString();
+    name = s.value("name", "FinnIntelligence").toString();
     personality = s.value("personality", "Thoughtful, practical and concise.").toString();
     avatar = s.value("avatar", "").toString();
     model = s.value("model", recommendations().first()).toString();
@@ -165,19 +166,65 @@ static QJsonArray recentHistory(const QVariantList& messages, qsizetype remainin
     return history;
 }
 
+void Agent::act(const QString& action, const QString& text) {
+    static const QHash<QString, QString> instructions{
+        {"proofread", QStringLiteral("Proofread the text the user sends: correct spelling, grammar and punctuation, "
+            "keep its meaning, language and tone. Reply with only the corrected text.")},
+        {"rewrite", QStringLiteral("Rewrite the text the user sends so it reads clearly and naturally. "
+            "Keep its meaning, language and tone. Reply with only the rewritten text.")},
+        {"friendly", QStringLiteral("Rewrite the text the user sends in a warm, friendly tone. "
+            "Keep its language and meaning. Reply with only the rewritten text.")},
+        {"professional", QStringLiteral("Rewrite the text the user sends in a polished, professional tone. "
+            "Keep its language and meaning. Reply with only the rewritten text.")},
+        {"concise", QStringLiteral("Rewrite the text the user sends to be as concise as possible without losing key points. "
+            "Keep its language. Reply with only the shortened text.")},
+        {"shorten", QStringLiteral("Rewrite the text the user sends to be as concise as possible without losing key points. "
+            "Keep its language. Reply with only the shortened text.")},
+        {"summary", QStringLiteral("Summarize the text the user sends briefly in its own language. "
+            "Reply with only the summary.")},
+        {"summarize", QStringLiteral("Summarize the text the user sends briefly in its own language. "
+            "Reply with only the summary.")},
+        {"keypoints", QStringLiteral("Extract the key points of the text the user sends as a short bulleted list, "
+            "one point per line starting with \"- \". Keep its language. Reply with only the list.")},
+        {"table", QStringLiteral("Convert the text the user sends into a compact Markdown table. "
+            "Keep its language. Reply with only the Markdown table.")},
+        {"list", QStringLiteral("Convert the text the user sends into a clear list, one item per line starting with \"- \". "
+            "Keep its language. Reply with only the list.")},
+        {"translate", QStringLiteral("Translate the text the user sends into English. If it is already "
+            "English, translate it into German. Reply with only the translation.")},
+    };
+    const QString key = action.trimmed().toLower();
+    const QString body = text.trimmed();
+    if (busy || body.isEmpty()) return;
+    const auto found = instructions.constFind(key);
+    if (found == instructions.constEnd()) return finish(tr("Unknown writing action."));
+    actionInstruction = found.value();
+    send(body);
+    actionInstruction.clear();
+}
+
+void Agent::change(const QString& instruction, const QString& text) {
+    const QString body = text.trimmed();
+    const QString rule = instruction.trimmed();
+    if (busy || body.isEmpty() || rule.isEmpty()) return;
+    actionInstruction = rule + QStringLiteral(" Keep the text's language unless the change request asks for another language. Reply with only the changed text.");
+    send(body);
+    actionInstruction.clear();
+}
+
 void Agent::send(QString text) {
     text = text.trimmed();
     if (busy || text.isEmpty()) return;
     if (text.size() > 8000) return finish(tr("Please shorten your message to 8,000 characters."));
-    if (text == "/snapshot") return snapshot();
-    if (text.startsWith("/theme ") || text.startsWith("/motion ")) {
+    if (actionInstruction.isEmpty() && text == "/snapshot") return snapshot();
+    if (actionInstruction.isEmpty() && (text.startsWith("/theme ") || text.startsWith("/motion "))) {
         const auto choice = text.mid(1).toLower();
         if (!preferences.contains(choice)) return finish(tr("Use /theme dark, /theme light, /motion reduced or /motion full"));
         messages.append(QVariantMap{{"role", "user"}, {"content", text}});
         messages.append(QVariantMap{{"role","assistant"}, {"offline",true}, {"preference",choice}});
         return finish({});
     }
-    if (text.startsWith("/open ") || text.startsWith("/calc ")) {
+    if (actionInstruction.isEmpty() && (text.startsWith("/open ") || text.startsWith("/calc "))) {
         const auto argument = text.mid(6).trimmed();
         QVariantMap row{{"role", "assistant"}, {"offline", true}};
         if (text.startsWith("/open ")) {
@@ -209,14 +256,20 @@ void Agent::send(QString text) {
     if (!conversationSource.isEmpty() && source != conversationSource) clear();
     conversationSource = source;
     auto history = recentHistory(messages, 10000 - text.size());
-    history.prepend(QJsonObject{{"role", "system"}, {"content", "You are " + name + ". " + personality +
-        "\nYou can suggest opening one FinnOS app by ending with a separate line OPEN:ID. "
+    QString system = "You are " + name + ". " + personality;
+    if (!actionInstruction.isEmpty())
+        system += "\n" + actionInstruction
+            + "\nAlways write the reply in the language of the text the user sends, even when this instruction is English. "
+              "Only change language when the task is a translation or the user explicitly asks for another language.";
+    system += "\nYou can suggest opening one FinnOS app by ending with a separate line OPEN:ID. "
         "Available IDs: " + apps.join(", ") + ". You can also propose one preference with SET: followed by one of "
-        + preferences.join(", ") + ". Never claim it happened. The user must confirm."}});
+        + preferences.join(", ") + ". Never claim it happened. The user must confirm.";
+    history.prepend(QJsonObject{{"role", "system"}, {"content", system}});
     history.append(QJsonObject{{"role", "user"}, {"content", text}});
     messages.append(QVariantMap{{"role", "user"}, {"content", text}});
     payload = QJsonDocument(QJsonObject{{"messages", history}, {"model", base.isEmpty() ? "local" : model},
                                         {"max_tokens", 512}, {"stream", true}}).toJson(QJsonDocument::Compact);
+    actionInstruction.clear();
     status = base.isEmpty() ? tr("Preparing CoreAI…") : tr("Contacting %1…").arg(url.host());
     busy = true;
     deadline.start(180000);

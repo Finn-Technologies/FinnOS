@@ -59,6 +59,24 @@ when you send your next message.
   and Viewer can include the current non-sensitive text selection. Notes
   also provides **Ask DeepSystem** on its selection menu. Nothing is sent
   until you submit the draft.
+- Turquoise is the intelligence accent, used for the DeepSystem mark and the
+  writing bubble; primary actions use the normal FinnOS accent blue.
+- Right-click on selected text in an editable field, Notes, Terminal, Viewer,
+  the DeepSystem input or a browser text field. Editable text gets one
+  highlighted **Deep System** entry that opens the compact glass writing bubble:
+  **Describe your change**, **Proofread**, **Rewrite** (Friendly, Professional,
+  Concise), **Summary**, **Key Points**, **Table**, **List**, **Translate** and
+  **Ask DeepSystem**. Copy and Replace act on the full result; Replace applies
+  inline only while the source selection is unchanged, otherwise the result is
+  copied with a notice. Long results scroll inside a bounded area with a fade.
+  Password fields never show these entries, and nothing runs on empty text.
+- Read-only text (web page content, PDF, terminal, chat answers) has **Ask
+  DeepSystem** and **Summarize** directly in the context menu; both open the
+  same bubble in its read-only layout and can carry the text and answer into
+  the DeepSystem app.
+- In Notes a selection is used when present, otherwise the whole note. The
+  **Writing tools** toolbar bar always acts on the whole note and runs the
+  chosen action directly in the bubble.
 - **Settings → DeepSystem** opens your profile, local models or provider setup.
 - `/theme dark`, `/theme light`, `/motion reduced` and `/motion full`
   offer preference changes. Only clicking the named button applies a change.

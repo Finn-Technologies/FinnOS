@@ -148,6 +148,21 @@ Item {
                             pages.goToPage(Number(text) - 1)
                             pages.forceActiveFocus()
                         }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            acceptedButtons: Qt.RightButton
+                            onPressed: function(mouse) {
+                                mouse.accepted = true
+                                var w = root.Window.window
+                                if (!w || typeof w.textContextMenuItems !== "function") return
+                                pageNumber.forceActiveFocus()
+                                w.showContextMenuFor(this, mouse.x, mouse.y,
+                                    w.textContextMenuItems(pageNumber), function(act) {
+                                        w.handleTextContextAction(act, pageNumber)
+                                    })
+                            }
+                        }
                     }
                 }
 
@@ -485,16 +500,39 @@ Item {
                     }
                 }
 
-                PdfMultiPageView {
-                    id: pages
-                    visible: root.ready
+                Item {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    document: pdf
-                    searchString: search.text
-                    onSelectedTextChanged: if (selectedText.length > 0) forceActiveFocus()
-                    onWidthChanged: Qt.callLater(root.applyFit)
-                    onHeightChanged: Qt.callLater(root.applyFit)
+
+                    PdfMultiPageView {
+                        id: pages
+                        anchors.fill: parent
+                        visible: root.ready
+                        document: pdf
+                        searchString: search.text
+                        onSelectedTextChanged: if (selectedText.length > 0) forceActiveFocus()
+                        onWidthChanged: Qt.callLater(root.applyFit)
+                        onHeightChanged: Qt.callLater(root.applyFit)
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        acceptedButtons: Qt.RightButton
+                        enabled: root.ready
+                        onPressed: function(mouse) {
+                            mouse.accepted = true
+                            var selection = pages.selectedText || ""
+                            if (selection.trim().length === 0) return
+                            var w = root.Window.window
+                            if (!w || typeof w.assistantReadOnlyMenuItems !== "function") return
+                            var items = w.assistantReadOnlyMenuItems(selection)
+                            items.push({ id: "pdf_copy", label: qsTranslate("FinnOS", "Copy"), shortcut: "Ctrl+C" })
+                            w.showContextMenuFor(pages, mouse.x, mouse.y, items, function(act) {
+                                if (typeof w.handleReadOnlyAssistantAction === "function" && w.handleReadOnlyAssistantAction(act, selection)) return
+                                if (act === "pdf_copy") ViewerCtrl.copyPdfSelection(selection)
+                            })
+                        }
+                    }
                 }
             }
 

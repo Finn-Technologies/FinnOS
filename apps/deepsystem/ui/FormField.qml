@@ -35,22 +35,12 @@ Item {
     }
 
     function openContextMenu(targetInput, localX, localY) {
-        if (!root.hostWindow || typeof root.hostWindow.showContextMenuFor !== "function") return
+        if (!root.hostWindow || typeof root.hostWindow.textContextMenuItems !== "function") return
         targetInput.forceActiveFocus()
-        var hasSel = targetInput.selectedText.length > 0
-        var items = [
-            { id: "cut", label: "Cut", shortcut: "Ctrl+X", enabled: hasSel && !root.readOnly },
-            { id: "copy", label: "Copy", shortcut: "Ctrl+C", enabled: hasSel },
-            { id: "paste", label: "Paste", shortcut: "Ctrl+V", enabled: targetInput.canPaste && !root.readOnly },
-            { separator: true },
-            { id: "select_all", label: "Select All", shortcut: "Ctrl+A", enabled: targetInput.text.length > 0 }
-        ]
-        root.hostWindow.showContextMenuFor(targetInput, localX, localY, items, function(act) {
-            if (act === "cut") targetInput.cut()
-            else if (act === "copy") targetInput.copy()
-            else if (act === "paste") targetInput.paste()
-            else if (act === "select_all") targetInput.selectAll()
-        })
+        root.hostWindow.showContextMenuFor(targetInput, localX, localY,
+            root.hostWindow.textContextMenuItems(targetInput, undefined, !root.secret), function(act) {
+                root.hostWindow.handleTextContextAction(act, targetInput)
+            })
     }
 
     onTextChanged: {

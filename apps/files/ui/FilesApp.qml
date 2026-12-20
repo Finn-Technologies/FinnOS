@@ -487,6 +487,19 @@ FinnApplicationWindow {
                             else FilesCtrl.renameSelected(text)
                             win.inlinePromptMode = ""
                         }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            acceptedButtons: Qt.RightButton
+                            onPressed: function(mouse) {
+                                mouse.accepted = true
+                                promptField.forceActiveFocus()
+                                win.showContextMenuFor(this, mouse.x, mouse.y,
+                                    win.textContextMenuItems(promptField), function(act) {
+                                        win.handleTextContextAction(act, promptField)
+                                    })
+                            }
+                        }
                     }
                 }
 

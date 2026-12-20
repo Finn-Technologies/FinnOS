@@ -7,6 +7,7 @@
 
 #include <QApplication>
 #include <QGuiApplication>
+#include <QNetworkAccessManager>
 #include <QQmlApplicationEngine>
 #include <QString>
 #include <QUrl>
@@ -18,9 +19,29 @@ namespace finn::ui::qml {
 class AssistantBridge final : public QObject {
     Q_OBJECT
 public:
-    using QObject::QObject;
+    explicit AssistantBridge(QObject* parent = nullptr);
     Q_INVOKABLE bool open(const QString& page, const QString& draft = {});
+    Q_INVOKABLE bool openAction(const QString& action, const QString& draft);
+    Q_INVOKABLE bool openChange(const QString& instruction, const QString& draft);
+    // Runs a single Ask/Summarize request for the small popup and emits
+    // quickFinished/quickFailed with the matching request id. Never streams.
+    Q_INVOKABLE int quickAction(const QString& action, const QString& text,
+                                const QString& question = {});
+    // Snapshots the window behind a popover and returns a blurred, bubble-shaped
+    // image URL for the frosted-glass backdrop ("" when unavailable).
+    Q_INVOKABLE void captureBackdrop(QObject* window);
+    Q_INVOKABLE QString backdropFor(double x, double y, double w, double h,
+                                    const QString& tailSide, double tailX, double tailY,
+                                    double radius, double blur);
     Q_INVOKABLE bool available() const;
+
+signals:
+    void quickFinished(int id, const QString& answer);
+    void quickFailed(int id, const QString& message);
+
+private:
+    QNetworkAccessManager* network_ = nullptr;
+    int next_quick_id_ = 0;
 };
 
 struct LaunchOptions {

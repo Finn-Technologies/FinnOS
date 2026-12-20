@@ -1223,6 +1223,166 @@ QPixmap FinnIconProvider::requestPixmap(const QString& id, QSize* size,
 
 // ---- Engine Registration ----
 
+// ---- Backdrop blur for in-window popovers (writing bubble) ----
+
+namespace {
+
+QImage g_backdrop_frame;
+qreal g_backdrop_dpr = 1.0;
+QImage g_backdrop_out;
+QString g_backdrop_serial;
+int g_backdrop_counter = 0;
+
+void backdrop_blur_pass(QImage& img, int radius, bool horizontal) {
+    const int w = img.width();
+    const int h = img.height();
+    if (w < 3 || h < 3 || radius < 1) return;
+    const QImage src = img;
+    const long span = radius * 2 + 1;
+    if (horizontal) {
+        for (int y = 0; y < h; ++y) {
+            const QRgb* in = reinterpret_cast<const QRgb*>(src.constScanLine(y));
+            QRgb* out = reinterpret_cast<QRgb*>(img.scanLine(y));
+            long r = 0, g = 0, b = 0;
+            for (int i = -radius; i <= radius; ++i) {
+                const QRgb p = in[std::clamp(i, 0, w - 1)];
+                r += qRed(p); g += qGreen(p); b += qBlue(p);
+            }
+            for (int x = 0; x < w; ++x) {
+                out[x] = qRgb(int(r / span), int(g / span), int(b / span));
+                const QRgb po = in[std::clamp(x - radius, 0, w - 1)];
+                const QRgb pi = in[std::clamp(x + radius + 1, 0, w - 1)];
+                r += qRed(pi) - qRed(po);
+                g += qGreen(pi) - qGreen(po);
+                b += qBlue(pi) - qBlue(po);
+            }
+        }
+    } else {
+        for (int x = 0; x < w; ++x) {
+            long r = 0, g = 0, b = 0;
+            for (int i = -radius; i <= radius; ++i) {
+                const QRgb p = src.pixel(x, std::clamp(i, 0, h - 1));
+                r += qRed(p); g += qGreen(p); b += qBlue(p);
+            }
+            for (int y = 0; y < h; ++y) {
+                img.setPixel(x, y, qRgb(int(r / span), int(g / span), int(b / span)));
+                const QRgb po = src.pixel(x, std::clamp(y - radius, 0, h - 1));
+                const QRgb pi = src.pixel(x, std::clamp(y + radius + 1, 0, h - 1));
+                r += qRed(pi) - qRed(po);
+                g += qGreen(pi) - qGreen(po);
+                b += qBlue(pi) - qBlue(po);
+            }
+        }
+    }
+}
+
+QPainterPath backdrop_bubble_path(qreal w, qreal h, qreal r,
+                                  const QString& side, qreal tx, qreal ty) {
+    const qreal half = 8.0;
+    const qreal depth = 10.0;
+    const qreal kv = 0.5522847498;
+    const qreal c = r * (1.0 - kv);
+    QPainterPath p;
+    p.moveTo(r, 0.0);
+    if (side == QLatin1String("top")) {
+        p.lineTo(tx - half, 0.0);
+        p.lineTo(tx, -depth);
+        p.lineTo(tx + half, 0.0);
+    }
+    p.lineTo(w - r, 0.0);
+    p.cubicTo(w - c, 0.0, w, c, w, r);
+    if (side == QLatin1String("right")) {
+        p.lineTo(w, ty - half);
+        p.lineTo(w + depth, ty);
+        p.lineTo(w, ty + half);
+    }
+    p.lineTo(w, h - r);
+    p.cubicTo(w, h - c, w - c, h, w - r, h);
+    if (side == QLatin1String("bottom")) {
+        p.lineTo(tx + half, h);
+        p.lineTo(tx, h + depth);
+        p.lineTo(tx - half, h);
+    }
+    p.lineTo(r, h);
+    p.cubicTo(c, h, 0.0, h - c, 0.0, h - r);
+    if (side == QLatin1String("left")) {
+        p.lineTo(0.0, ty + half);
+        p.lineTo(-depth, ty);
+        p.lineTo(0.0, ty - half);
+    }
+    p.lineTo(0.0, r);
+    p.cubicTo(0.0, c, c, 0.0, r, 0.0);
+    p.closeSubpath();
+    return p;
+}
+
+}  // namespace
+
+void capture_window_backdrop(QQuickWindow* window) {
+    if (!window || window->width() <= 0 || window->height() <= 0) return;
+    const QImage frame = window->grabWindow();
+    if (frame.isNull() || frame.width() <= 0 || frame.height() <= 0) return;
+    g_backdrop_frame = frame.convertToFormat(QImage::Format_RGB32);
+    g_backdrop_dpr = double(frame.width()) / double(window->width());
+    if (g_backdrop_dpr <= 0.0) g_backdrop_dpr = 1.0;
+}
+
+QString render_backdrop_image(qreal x, qreal y, qreal w, qreal h,
+                              const QString& tail_side, qreal tail_x, qreal tail_y,
+                              qreal radius, qreal blur) {
+    if (g_backdrop_frame.isNull() || w <= 1.0 || h <= 1.0) return {};
+    const qreal dpr = g_backdrop_dpr <= 0.0 ? 1.0 : g_backdrop_dpr;
+    const qreal margin = 12.0;
+    const int ow = std::max(2, int(std::lround((w + margin * 2.0) * dpr)));
+    const int oh = std::max(2, int(std::lround((h + margin * 2.0) * dpr)));
+
+    QImage crop(ow, oh, QImage::Format_RGB32);
+    crop.fill(QColor(255, 255, 255));
+    {
+        QPainter p(&crop);
+        p.drawImage(QPointF(-(x - margin) * dpr, -(y - margin) * dpr), g_backdrop_frame);
+    }
+
+    // Downsample, three box-blur passes at half resolution, upsample.
+    const int sw = std::max(2, ow / 2);
+    const int sh = std::max(2, oh / 2);
+    QImage small = crop.scaled(sw, sh, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                       .convertToFormat(QImage::Format_RGB32);
+    const int rad = std::clamp(int(std::lround(blur * dpr * 0.5)), 1, 48);
+    for (int pass = 0; pass < 3; ++pass) {
+        backdrop_blur_pass(small, rad, true);
+        backdrop_blur_pass(small, rad, false);
+    }
+    const QImage blurred = small.scaled(ow, oh, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+
+    // Mask to the bubble silhouette (rounded rect + tail).
+    QImage out(ow, oh, QImage::Format_ARGB32_Premultiplied);
+    out.fill(Qt::transparent);
+    {
+        QPainter p(&out);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+        QTransform t;
+        t.translate(margin * dpr, margin * dpr);
+        t.scale(dpr, dpr);
+        p.setClipPath(t.map(backdrop_bubble_path(w, h, radius, tail_side, tail_x, tail_y)));
+        p.drawImage(0, 0, blurred);
+    }
+    g_backdrop_out = out;
+    g_backdrop_serial = QString::number(++g_backdrop_counter);
+    return QStringLiteral("image://finn-backdrop/") + g_backdrop_serial;
+}
+
+FinnBackdropProvider::FinnBackdropProvider()
+    : QQuickImageProvider(QQuickImageProvider::Image) {}
+
+QImage FinnBackdropProvider::requestImage(const QString& id, QSize* size,
+                                          const QSize&) {
+    if (id != g_backdrop_serial || g_backdrop_out.isNull()) return QImage();
+    if (size) *size = g_backdrop_out.size();
+    return g_backdrop_out;
+}
+
 FinnThemeBridge* register_finn_qml_engine(QQmlEngine* engine) {
     if (!engine) return nullptr;
 
@@ -1237,6 +1397,7 @@ FinnThemeBridge* register_finn_qml_engine(QQmlEngine* engine) {
 
     auto* theme = new FinnThemeBridge(engine);
     engine->addImageProvider(QStringLiteral("finn-icon"), new FinnIconProvider());
+    engine->addImageProvider(QStringLiteral("finn-backdrop"), new FinnBackdropProvider());
     engine->rootContext()->setContextProperty(QStringLiteral("FinnTheme"), theme);
     engine->addImportPath(QStringLiteral("qrc:/"));
     engine->addImportPath(QStringLiteral("qrc:/qt/qml"));

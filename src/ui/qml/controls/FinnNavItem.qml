@@ -6,6 +6,7 @@ Item {
     id: root
     property string label: ""
     property string iconName: ""
+    property color accentColor: FinnTheme.accent
     property color badgeColor: FinnTheme.accent
     property color iconTint: "transparent"
     property bool useBadgeCircle: true
@@ -32,11 +33,11 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: root.mobileMode ? 10 : FinnTheme.radiusMd
-        border.color: root.activeFocus ? FinnTheme.accent : "transparent"
+        border.color: root.activeFocus ? root.accentColor : "transparent"
         border.width: root.activeFocus ? (root.tvMode ? 3.0 : 1.5) : 0
         color: {
             if (root.selected) {
-                return FinnTheme.withAlpha(FinnTheme.accent, FinnTheme.dark ? 0.22 : 0.11)
+                return FinnTheme.withAlpha(root.accentColor, FinnTheme.dark ? 0.22 : 0.11)
             }
             if (ma.containsPress) return FinnTheme.surfacePressed
             if (ma.containsMouse) return FinnTheme.surfaceHover
@@ -55,7 +56,7 @@ Item {
         width: 3
         height: 18
         radius: 1.5
-        color: FinnTheme.accent
+        color: root.accentColor
         anchors.left: parent.left
         anchors.verticalCenter: parent.verticalCenter
     }

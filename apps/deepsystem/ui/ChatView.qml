@@ -8,7 +8,7 @@ import FinnUI 1.0
 Item {
     id: root
     property var hostWindow: null
-    property string agentName: "DeepSystem"
+    property string agentName: "FinnIntelligence"
     property string agentAvatar: ""
     property string endpoint: ""
     property string modelPath: ""
@@ -17,6 +17,7 @@ Item {
     property var messages: []
     property bool isMobile: false
     property bool isTv: false
+    readonly property bool hasInitialAction: typeof InitialAction !== "undefined" && String(InitialAction).length > 0
 
     signal focusRequested(int windowId)
     signal sendRequested(string text)
@@ -25,7 +26,7 @@ Item {
     signal openSettingsRequested(string sectionId)
     signal copyToastRequested(string text)
 
-    readonly property string displayName: (agentName || "").trim().length > 0 ? agentName.trim() : "DeepSystem"
+    readonly property string displayName: (agentName || "").trim().length > 0 ? agentName.trim() : "FinnIntelligence"
     readonly property bool isLocalMode: (endpoint || "").trim().length === 0
     readonly property bool localModelMissing: isLocalMode && (modelPath || "").trim().length === 0
     readonly property real columnMaxWidth: isTv ? 960 : 760
@@ -297,6 +298,22 @@ Item {
                                     selectedTextColor: FinnTheme.ink
                                     font.family: FinnTheme.fontFamily
                                     font.pixelSize: root.isTv ? 18 : 13
+
+                                    // Read-only message text: Ask/Summarize on right-click.
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        acceptedButtons: Qt.RightButton
+                                        onPressed: function(mouse) {
+                                            mouse.accepted = true
+                                            var w = root.hostWindow
+                                            if (!w || typeof w.textContextMenuItems !== "function") return
+                                            userText.forceActiveFocus()
+                                            w.showContextMenuFor(this, mouse.x, mouse.y,
+                                                w.textContextMenuItems(userText), function(act) {
+                                                    w.handleTextContextAction(act, userText)
+                                                })
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -318,6 +335,7 @@ Item {
                                 spacing: 8
 
                                 TextEdit {
+                                    id: assistantTextEdit
                                     visible: msgRow.content.length > 0
                                     width: parent.width
                                     text: msgRow.content
@@ -330,6 +348,22 @@ Item {
                                     selectedTextColor: FinnTheme.ink
                                     font.family: FinnTheme.fontFamily
                                     font.pixelSize: root.isTv ? 18 : 14
+
+                                    // Read-only answer text: Ask/Summarize on right-click.
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        acceptedButtons: Qt.RightButton
+                                        onPressed: function(mouse) {
+                                            mouse.accepted = true
+                                            var w = root.hostWindow
+                                            if (!w || typeof w.textContextMenuItems !== "function") return
+                                            assistantTextEdit.forceActiveFocus()
+                                            w.showContextMenuFor(this, mouse.x, mouse.y,
+                                                w.textContextMenuItems(assistantTextEdit), function(act) {
+                                                    w.handleTextContextAction(act, assistantTextEdit)
+                                                })
+                                        }
+                                    }
                                 }
                                 Repeater {
                                     model: msgRow.windows
@@ -489,7 +523,7 @@ Item {
 
                             TextEdit {
                                 id: composerInput
-                                text: InitialDraft
+                                text: root.hasInitialAction ? "" : InitialDraft
                                 textFormat: TextEdit.PlainText
                                 Component.onCompleted: cursorPosition = length
                                 width: composerFlick.width
@@ -540,21 +574,12 @@ Item {
                                     acceptedButtons: Qt.RightButton
                                     onPressed: (mouse) => {
                                         mouse.accepted = true
-                                        if (!root.hostWindow || typeof root.hostWindow.showContextMenuFor !== "function") return
+                                        if (!root.hostWindow || typeof root.hostWindow.textContextMenuItems !== "function") return
                                         composerInput.forceActiveFocus()
-                                        var hasSel = composerInput.selectedText.length > 0
-                                        root.hostWindow.showContextMenuFor(composerInput, mouse.x, mouse.y, [
-                                            { id: "cut", label: "Cut", shortcut: "Ctrl+X", enabled: hasSel },
-                                            { id: "copy", label: "Copy", shortcut: "Ctrl+C", enabled: hasSel },
-                                            { id: "paste", label: "Paste", shortcut: "Ctrl+V", enabled: composerInput.canPaste },
-                                            { separator: true },
-                                            { id: "select_all", label: "Select All", shortcut: "Ctrl+A", enabled: composerInput.text.length > 0 }
-                                        ], function(act) {
-                                            if (act === "cut") composerInput.cut()
-                                            else if (act === "copy") composerInput.copy()
-                                            else if (act === "paste") composerInput.paste()
-                                            else if (act === "select_all") composerInput.selectAll()
-                                        })
+                                        root.hostWindow.showContextMenuFor(composerInput, mouse.x, mouse.y,
+                                            root.hostWindow.textContextMenuItems(composerInput), function(act) {
+                                                root.hostWindow.handleTextContextAction(act, composerInput)
+                                            })
                                     }
                                 }
                             }

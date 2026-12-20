@@ -24,12 +24,21 @@ int main(int argc, char** argv) {
                                   QStringLiteral("DeepSystem"),
                                   QStringLiteral("1.0.0"));
 
+    const QStringList arguments = QCoreApplication::arguments();
     QString draft;
-    if (QCoreApplication::arguments().contains("--draft-stdin")) {
+    if (arguments.contains("--draft-stdin")) {
         QFile input;
         if (input.open(stdin, QIODevice::ReadOnly)) draft = QString::fromUtf8(input.read(32768)).left(7600);
     }
+    QString action;
+    const int actionIndex = arguments.indexOf("--action");
+    if (actionIndex >= 0 && actionIndex + 1 < arguments.size())
+        action = arguments.at(actionIndex + 1).trimmed().toLower();
+    const QString instruction =
+        QString::fromUtf8(qgetenv("FINN_DEEPSYSTEM_INSTRUCTION")).trimmed().left(600);
     app.setContextProperty("InitialDraft", draft);
+    app.setContextProperty("InitialAction", action);
+    app.setContextProperty("InitialInstruction", instruction);
     Agent agent;
     app.setContextProperty(QStringLiteral("agent"), &agent);
 

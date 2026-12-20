@@ -217,6 +217,7 @@ Item {
                     readonly property bool isSep: modelData.separator === true
                     readonly property bool isEnabled: modelData.enabled !== false
                     readonly property bool isDanger: modelData.danger === true
+                    readonly property bool isIntel: modelData.intelligence === true
 
                     width: menuCol.width
                     height: isSep ? 9 : 30
@@ -239,10 +240,16 @@ Item {
                         visible: !rowWrap.isSep
                         anchors.fill: parent
                         radius: FinnTheme.radiusSm
-                        borderWidth: 0
                         specularRim: false
                         color: {
                             if (!rowWrap.isEnabled) return "transparent"
+                            if (rowWrap.isIntel) {
+                                if (rowMa.pressed) return FinnTheme.withAlpha(FinnTheme.intelligence, 0.30)
+                                if (rowMa.containsMouse
+                                        || (root.keyboardNav && root.opened && index === root.selectedIndex))
+                                    return FinnTheme.withAlpha(FinnTheme.intelligence, 0.20)
+                                return FinnTheme.withAlpha(FinnTheme.intelligence, FinnTheme.dark ? 0.14 : 0.10)
+                            }
                             if (rowMa.pressed) {
                                 return rowWrap.isDanger
                                     ? FinnTheme.withAlpha(FinnTheme.danger, 0.18)
@@ -258,6 +265,8 @@ Item {
                             }
                             return "transparent"
                         }
+                        borderColor: rowWrap.isIntel ? FinnTheme.withAlpha(FinnTheme.intelligence, 0.28) : "transparent"
+                        borderWidth: rowWrap.isIntel ? 0.75 : 0
 
                         Row {
                             id: rowContent
@@ -275,6 +284,7 @@ Item {
                                 tint: {
                                     if (!rowWrap.isEnabled) return FinnTheme.mute
                                     if (rowWrap.isDanger) return FinnTheme.danger
+                                    if (rowWrap.isIntel) return FinnTheme.intelligence
                                     return FinnTheme.dim
                                 }
                                 anchors.verticalCenter: parent.verticalCenter
@@ -285,10 +295,12 @@ Item {
                                 color: {
                                     if (!rowWrap.isEnabled) return FinnTheme.mute
                                     if (rowWrap.isDanger) return FinnTheme.danger
+                                    if (rowWrap.isIntel) return FinnTheme.intelligence
                                     return FinnTheme.ink
                                 }
                                 font.family: FinnTheme.fontFamily
                                 font.pixelSize: 13
+                                font.weight: rowWrap.isIntel ? Font.Medium : Font.Normal
                                 elide: Text.ElideRight
                                 anchors.verticalCenter: parent.verticalCenter
                             }

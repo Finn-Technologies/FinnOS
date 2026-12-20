@@ -20,6 +20,7 @@ Window {
 
     property string appTitle: "FinnOS App"
     property string pageTitle: ""
+    property string pageIcon: ""
     property bool splitChrome: true
     property bool showSidebarSectionDividers: false
     property var navItems: [] // [{ id, label, icon, badgeColor, section }]
@@ -30,6 +31,7 @@ Window {
     property bool fullBleedContent: false
     property real customSidebarWidth: 0
     property real sidebarWidthOverride: 0
+    property color accentColor: FinnTheme.accent
     property color windowContentColor: FinnTheme.dark ? FinnTheme.bone : "#FFFFFF"
     property color windowSidebarTint: FinnTheme.dark
         ? FinnTheme.withAlpha(FinnTheme.tile, 0.72)
@@ -66,8 +68,18 @@ Window {
     }
 
     property var _contextMenuCallback: null
+    property point lastContextPoint: Qt.point(width / 2, 80)
+    property var activeWritingInput: null
+    property string activeWritingText: ""
+    property bool activeWritingEditable: true
+    property bool activeWritingFromSelection: false
 
     function showContextMenu(x, y, items, callback) {
+        // Snapshot the window before the menu and bubble cover it, so the
+        // writing/reading bubble can blur the real content behind it.
+        if (typeof FinnAssistant !== "undefined" && FinnAssistant.captureBackdrop)
+            FinnAssistant.captureBackdrop(root)
+        lastContextPoint = Qt.point(x, y)
         _contextMenuCallback = callback || null
         contextMenu.openAt(x, y, items)
     }
@@ -79,6 +91,187 @@ Window {
 
     function closeContextMenu() {
         contextMenu.close()
+    }
+
+    // FinnIntelligence writing tools. Right-click on selected text opens one
+    // compact glass bubble (FinnIntelligenceBubble) in the Apple rhythm:
+    // editable text gets Proofread/Rewrite/tones/formats/Translate/Ask and can
+    // Replace inline; read-only text gets Ask and Summarize directly in the
+    // menu and opens the bubble in its read-only layout.
+    function assistantAvailable() {
+        return typeof FinnAssistant !== "undefined" && FinnAssistant.available()
+    }
+
+    function assistantTextSelected(targetInput) {
+        if (!targetInput || targetInput.selectedText === undefined || targetInput.selectedText === null) return ""
+        return String(targetInput.selectedText)
+    }
+
+    function assistantWritingEntry(text) {
+        if (!assistantAvailable()) return []
+        if (String(text || "").trim().length === 0) return []
+        return [
+            { id: "assistant_open", label: qsTranslate("FinnOS", "FinnIntelligence"), icon: "deepsystem", intelligence: true },
+            { separator: true }
+        ]
+    }
+
+    // Read-only text opens the Reading Bubble: summarize first, then follow-up
+    // questions. Same highlighted entry as editable text.
+    function assistantReadOnlyMenuItems(text) {
+        if (!assistantAvailable()) return []
+        if (String(text || "").trim().length === 0) return []
+        return [
+            { id: "assistant_read", label: qsTranslate("FinnOS", "FinnIntelligence"), icon: "deepsystem", intelligence: true },
+            { separator: true }
+        ]
+    }
+
+    // Legacy alias: read-only hosts still get only Ask and Summarize.
+    function assistantTextMenuItems(text) {
+        return assistantReadOnlyMenuItems(text)
+    }
+
+    function copyPlainText(text) {
+        clipboardProxy.text = String(text || "")
+        clipboardProxy.selectAll()
+        clipboardProxy.copy()
+        clipboardProxy.deselect()
+    }
+
+    function openAssistantBubble(mode, text, editableFlag, targetInput, fromSelection) {
+        var body = String(text || "")
+        if (body.trim().length === 0) {
+            showToast(qsTranslate("FinnOS", "Nothing to write"), "info")
+            return
+        }
+        if (!assistantAvailable()) {
+            showToast(qsTranslate("FinnOS", "FinnIntelligence unavailable"), "error")
+            return
+        }
+        activeWritingInput = targetInput || null
+        activeWritingText = body
+        activeWritingEditable = editableFlag !== false
+        activeWritingFromSelection = fromSelection === true
+        writingBubble.openAt(lastContextPoint.x, lastContextPoint.y, body, activeWritingEditable, mode || "tools")
+    }
+
+    // Notes toolbar strip: run one action on the whole note right away.
+    function openAssistantAction(actionId, label, text, editableFlag) {
+        var body = String(text || "")
+        if (body.trim().length === 0) {
+            showToast(qsTranslate("FinnOS", "Nothing to write"), "info")
+            return
+        }
+        if (!assistantAvailable()) {
+            showToast(qsTranslate("FinnOS", "FinnIntelligence unavailable"), "error")
+            return
+        }
+        if (typeof FinnAssistant !== "undefined" && FinnAssistant.captureBackdrop)
+            FinnAssistant.captureBackdrop(root)
+        activeWritingInput = null
+        activeWritingText = body
+        activeWritingEditable = editableFlag !== false
+        activeWritingFromSelection = false
+        writingBubble.openActionAt(actionId, label, Math.round(root.width * 0.5), 96, body, activeWritingEditable)
+    }
+
+    function openAssistantTools(targetInput, text, editableFlag) {
+        openAssistantBubble("tools", text, editableFlag !== false, targetInput, false)
+    }
+
+    function handleAssistantTextAction(act, selectionText, targetInput, editableFlag, fromSelection) {
+        if (typeof act !== "string" || act.indexOf("assistant_") !== 0) return false
+        var text = String(selectionText || "")
+        if (text.trim().length === 0) return true
+        if (act === "assistant_open" || act === "assistant_read") {
+            if (editableFlag === true)
+                openAssistantBubble("tools", text, true, targetInput, fromSelection)
+            else
+                openAssistantBubble("read", text, false, targetInput, false)
+            return true
+        }
+        // Legacy ids (ask/summarize) and follow-up entry both open the Reading
+        // Bubble, which summarizes first.
+        if (act === "assistant_ask" || act === "assistant_summarize") {
+            openAssistantBubble("read", text, false, targetInput, false)
+            return true
+        }
+        return false
+    }
+
+    function handleReadOnlyAssistantAction(act, text) {
+        if (act !== "assistant_read" && act !== "assistant_ask"
+                && act !== "assistant_summarize" && act !== "assistant_open") return false
+        return handleAssistantTextAction(act, text, null, false, false)
+    }
+
+    function textContextMenuItems(targetInput, selectionText, allowAssistant, overrideText) {
+        var selected = (selectionText !== undefined && selectionText !== null)
+            ? String(selectionText) : assistantTextSelected(targetInput)
+        var full = (targetInput && targetInput.text !== undefined && targetInput.text !== null)
+            ? String(targetInput.text) : ""
+        var text = (overrideText !== undefined && overrideText !== null)
+            ? String(overrideText) : (selected.length > 0 ? selected : full)
+        var sensitive = targetInput && targetInput.echoMode !== undefined && targetInput.echoMode !== TextInput.Normal
+        var editable = !targetInput || targetInput.readOnly !== true
+        var hasSel = selected.length > 0
+        var items = []
+        if (allowAssistant !== false && !sensitive) {
+            items = editable ? assistantWritingEntry(text) : assistantReadOnlyMenuItems(text)
+        }
+        if (targetInput) {
+            items.push({ id: "cut", label: qsTranslate("FinnOS", "Cut"), shortcut: "Ctrl+X", enabled: hasSel && !targetInput.readOnly })
+            items.push({ id: "copy", label: qsTranslate("FinnOS", "Copy"), shortcut: "Ctrl+C", enabled: hasSel })
+            items.push({ id: "paste", label: qsTranslate("FinnOS", "Paste"), shortcut: "Ctrl+V", enabled: targetInput.canPaste && !targetInput.readOnly })
+            items.push({ separator: true })
+            items.push({ id: "select_all", label: qsTranslate("FinnOS", "Select All"), shortcut: "Ctrl+A", enabled: full.length > 0 })
+        }
+        return items
+    }
+
+    function handleTextContextAction(act, targetInput, selectionText, overrideText) {
+        var selected = (selectionText !== undefined && selectionText !== null)
+            ? String(selectionText) : assistantTextSelected(targetInput)
+        var full = (targetInput && targetInput.text !== undefined && targetInput.text !== null)
+            ? String(targetInput.text) : ""
+        var text = (overrideText !== undefined && overrideText !== null)
+            ? String(overrideText) : (selected.length > 0 ? selected : full)
+        var editable = !targetInput || targetInput.readOnly !== true
+        if (handleAssistantTextAction(act, text, targetInput, editable, selected.length > 0)) return true
+        if (!targetInput) return false
+        if (act === "cut") targetInput.cut()
+        else if (act === "copy") targetInput.copy()
+        else if (act === "paste") targetInput.paste()
+        else if (act === "select_all") targetInput.selectAll()
+        else return false
+        return true
+    }
+
+    // Replace inline only when the source selection is still unchanged.
+    // Everything else copies the full result and says so honestly.
+    function applyAssistantResult(resultText) {
+        var out = String(resultText || "")
+        var input = activeWritingInput
+        if (input && activeWritingEditable) {
+            var liveSel = (input.selectedText !== undefined && input.selectedText !== null)
+                ? String(input.selectedText) : ""
+            if (activeWritingFromSelection && liveSel.length > 0 && liveSel === activeWritingText) {
+                var start = input.selectionStart
+                var end = input.selectionEnd
+                input.remove(start, end)
+                input.insert(start, out)
+                input.selectionStart = start
+                input.selectionEnd = start + out.length
+                return
+            }
+            if (!activeWritingFromSelection && String(input.text) === activeWritingText) {
+                input.text = out
+                return
+            }
+        }
+        copyPlainText(out)
+        showToast(qsTranslate("FinnOS", "Selection changed — copied the result instead."), "info")
     }
 
     function selectNav(id) {
@@ -287,6 +480,7 @@ Window {
                                     width: parent.width
                                     label: itemData.label
                                     iconName: itemData.icon || "info"
+                                    accentColor: itemData.accentColor !== undefined ? itemData.accentColor : root.accentColor
                                     badgeColor: itemData.badgeColor || FinnTheme.accent
                                     iconTint: itemData.iconTint !== undefined ? itemData.iconTint : "transparent"
                                     useBadgeCircle: itemData.badgeColor !== undefined
@@ -385,8 +579,9 @@ Window {
 
                 readonly property real naturalActionsWidth: Math.ceil(headerActionRow.implicitWidth)
                 readonly property bool hasActions: naturalActionsWidth > 0
+                readonly property real titleIconOffset: root.pageIcon.length > 0 ? (root.isMobile ? 26 : 29) : 0
                 readonly property real titleStart: backButton.visible ? backButton.width + 8 : 0
-                readonly property bool stacked: hasActions && width < titleStart + 128 + naturalActionsWidth
+                readonly property bool stacked: hasActions && width < titleStart + titleIconOffset + 128 + naturalActionsWidth
                 readonly property real actionsHeight: hasActions ? Math.max(28, headerActionRow.implicitHeight) : 0
                 readonly property real titleRowHeight: Math.max(
                     root.isTv ? 38 : (root.isMobile ? 34 : 32),
@@ -405,8 +600,17 @@ Window {
                     onClicked: root.mobileDetailOpen = false
                 }
 
-                Text {
+                FinnIcon {
+                    visible: root.pageIcon.length > 0
                     x: headerRow.titleStart
+                    y: Math.round((headerRow.titleRowHeight - height) / 2)
+                    name: root.pageIcon
+                    size: root.isMobile ? 20 : 22
+                    tint: root.accentColor
+                }
+
+                Text {
+                    x: headerRow.titleStart + headerRow.titleIconOffset
                     height: headerRow.titleRowHeight
                     width: Math.max(0, headerRow.width - x - (!headerRow.stacked && headerRow.hasActions
                         ? headerActionScroll.width + 16
@@ -520,7 +724,7 @@ Window {
                                     anchors.fill: parent
                                     radius: 13
                                     color: isSel
-                                        ? FinnTheme.withAlpha(FinnTheme.accent, FinnTheme.dark ? 0.22 : 0.12)
+                                        ? FinnTheme.withAlpha(root.accentColor, FinnTheme.dark ? 0.22 : 0.12)
                                         : "transparent"
                                     Behavior on color {
                                         enabled: !FinnTheme.reducedMotion
@@ -577,6 +781,25 @@ Window {
             anchors.bottom: mobileBottomBar.visible ? mobileBottomBar.top : parent.bottom
             anchors.bottomMargin: 16
             z: 50
+        }
+
+        // ---- FinnIntelligence writing bubble ----
+        FinnIntelligenceBubble {
+            id: writingBubble
+            onApplyRequested: function(resultText) {
+                root.applyAssistantResult(resultText)
+            }
+            onOpenAppRequested: function(draft) {
+                if (typeof FinnAssistant === "undefined" || !FinnAssistant.open("chat", draft))
+                    root.showToast(qsTranslate("FinnOS", "FinnIntelligence unavailable"), "error")
+            }
+        }
+
+        TextEdit {
+            id: clipboardProxy
+            visible: false
+            width: 0
+            height: 0
         }
 
         // ---- In-Window Context Menu ----

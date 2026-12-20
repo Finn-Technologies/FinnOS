@@ -24,6 +24,7 @@
 #include "ui/finn/tokens.hpp"
 
 class QQmlEngine;
+class QQuickWindow;
 
 namespace finn::ui::qml {
 
@@ -80,6 +81,10 @@ class FinnThemeBridge final : public QObject {
     Q_PROPERTY(QColor success READ success NOTIFY changed)
     Q_PROPERTY(QColor eyeTint READ eyeTint NOTIFY changed)
     Q_PROPERTY(QColor warning READ warning NOTIFY changed)
+    // Intelligence (AI) accent: turquoise, always distinct from the user accent.
+    Q_PROPERTY(QColor intelligence READ intelligence NOTIFY changed)
+    Q_PROPERTY(QColor intelligenceBright READ intelligenceBright NOTIFY changed)
+    Q_PROPERTY(QColor intelligenceDeep READ intelligenceDeep NOTIFY changed)
 
     // Radii, spacing, blur, elevation, motion tokens from generated_tokens.hpp
     Q_PROPERTY(double radiusXs READ radiusXs CONSTANT)
@@ -179,6 +184,9 @@ public:
     QColor success() const { return tokens_.success; }
     QColor eyeTint() const { return tokens_.eye_tint; }
     QColor warning() const { return tokens_.warning; }
+    QColor intelligence() const { return tokens_.dark ? QColor(0x2d, 0xdd, 0xcf) : QColor(0x0d, 0x94, 0x88); }
+    QColor intelligenceBright() const { return tokens_.dark ? QColor(0x7c, 0xf5, 0xe7) : QColor(0x14, 0xb8, 0xa6); }
+    QColor intelligenceDeep() const { return tokens_.dark ? QColor(0x0e, 0x6f, 0x68) : QColor(0x0a, 0x5f, 0x59); }
 
     double radiusXs() const { return finn::ui::radii::r_xs; }
     double radiusNav() const { return finn::ui::radii::r_nav; }
@@ -431,6 +439,23 @@ public:
     QPixmap requestPixmap(const QString& id, QSize* size,
                           const QSize& requestedSize) override;
 };
+
+// Image provider for the blurred window backdrop behind in-window popovers
+// (image://finn-backdrop/<serial>).
+class FinnBackdropProvider final : public QQuickImageProvider {
+public:
+    FinnBackdropProvider();
+    QImage requestImage(const QString& id, QSize* size,
+                        const QSize& requestedSize) override;
+};
+
+// Captures the current window content once (call before a popover is shown).
+void capture_window_backdrop(QQuickWindow* window);
+// Crops, blurs and masks the captured frame to the bubble shape (rounded rect
+// plus tail) and returns an image://finn-backdrop/<serial> URL ("" on failure).
+QString render_backdrop_image(qreal x, qreal y, qreal w, qreal h,
+                              const QString& tail_side, qreal tail_x, qreal tail_y,
+                              qreal radius, qreal blur);
 
 // Registers all FinnUI C++ types, singletons, and image://finn-icon onto an engine.
 FinnThemeBridge* register_finn_qml_engine(QQmlEngine* engine);

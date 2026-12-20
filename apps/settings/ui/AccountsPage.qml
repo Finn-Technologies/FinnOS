@@ -862,6 +862,21 @@ Column {
                             elide: Text.ElideRight
                             visible: parent.text.length === 0
                         }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            acceptedButtons: Qt.RightButton
+                            onPressed: function(mouse) {
+                                mouse.accepted = true
+                                addFullName.forceActiveFocus()
+                                var w = accountsPage.Window.window
+                                if (!w || typeof w.textContextMenuItems !== "function") return
+                                w.showContextMenuFor(this, mouse.x, mouse.y,
+                                    w.textContextMenuItems(addFullName), function(act) {
+                                        w.handleTextContextAction(act, addFullName)
+                                    })
+                            }
+                        }
                     }
                 }
 
@@ -924,6 +939,21 @@ Column {
                             font: parent.font
                             elide: Text.ElideRight
                             visible: parent.text.length === 0
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            acceptedButtons: Qt.RightButton
+                            onPressed: function(mouse) {
+                                mouse.accepted = true
+                                addUsername.forceActiveFocus()
+                                var w = accountsPage.Window.window
+                                if (!w || typeof w.textContextMenuItems !== "function") return
+                                w.showContextMenuFor(this, mouse.x, mouse.y,
+                                    w.textContextMenuItems(addUsername), function(act) {
+                                        w.handleTextContextAction(act, addUsername)
+                                    })
+                            }
                         }
                     }
                 }
@@ -1130,6 +1160,21 @@ Column {
                     font.family: FinnTheme.monoFontFamily
                     font.pixelSize: 11
                     onTextChanged: accountsPage.previewRows = SettingsCtrl.parseAccountRows(text)
+
+                    MouseArea {
+                        anchors.fill: parent
+                        acceptedButtons: Qt.RightButton
+                        onPressed: function(mouse) {
+                            mouse.accepted = true
+                            manyText.forceActiveFocus()
+                            var w = accountsPage.Window.window
+                            if (!w || typeof w.textContextMenuItems !== "function") return
+                            w.showContextMenuFor(this, mouse.x, mouse.y,
+                                w.textContextMenuItems(manyText), function(act) {
+                                    w.handleTextContextAction(act, manyText)
+                                })
+                        }
+                    }
                 }
 
                 Text {

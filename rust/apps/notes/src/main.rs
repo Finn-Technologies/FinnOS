@@ -8,9 +8,9 @@ use finn_ui::{
     gtk::{
         self, gdk, glib, prelude::*, Align, Box, Button, FileChooserAction, FileChooserDialog,
         FileFilter, Label, ListBox, ListBoxRow, Orientation, PolicyType, ResponseType,
-        ScrolledWindow, SearchEntry, SelectionMode, TextBuffer, TextView, Window,
+        Overlay, ScrolledWindow, SearchEntry, SelectionMode, TextBuffer, TextView, Window,
     },
-    style,
+    intelligence, style,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -411,6 +411,8 @@ fn build_ui(cli_file: Option<PathBuf>) -> GlassWindow {
     theme::install(&win);
 
     let root = Box::new(Orientation::Horizontal, 0);
+    let root_overlay = Overlay::new();
+    root_overlay.add(&root);
 
     // 240px frosted sidebar
     let sidebar = GlassSidebar::new(240);
@@ -479,6 +481,13 @@ fn build_ui(cli_file: Option<PathBuf>) -> GlassWindow {
 
     let spacer = Box::new(Orientation::Horizontal, 0);
     header.pack_start(&spacer, true, true, 0);
+
+    let ai_btn = Button::new();
+    ai_btn.set_tooltip_text(Some("FinnIntelligence"));
+    ai_btn.set_focus_on_click(false);
+    ai_btn.add(&intelligence::orb_widget(18));
+    style(&ai_btn, "notes-ai-btn");
+    header.pack_start(&ai_btn, false, false, 0);
 
     let open_btn = Button::with_label("Open");
     open_btn.set_focus_on_click(false);
@@ -550,6 +559,123 @@ fn build_ui(cli_file: Option<PathBuf>) -> GlassWindow {
     view.set_pixels_below_lines(2);
     style(&view, "notes-editor");
     let buffer = view.buffer().expect("TextView buffer");
+
+    // FinnIntelligence button: opens the Writing Tools panel for the whole note.
+    let writing = intelligence::WritingTools::new(&view, &root_overlay);
+    {
+        let writing_button = writing.clone();
+        let button_ref = ai_btn.clone();
+        ai_btn.connect_clicked(move |_| writing_button.show_for_button(&button_ref));
+    }
+    // Right-click menu aligned with the Qt apps: a glass card with the
+    // highlighted FinnIntelligence entry, then the standard edit rows.
+    let text_menu = gtk::Popover::new(Some(&view));
+    style(&text_menu, "ds-ctx");
+    let menu_col = Box::new(Orientation::Vertical, 2);
+    let menu_row = |text: &str| {
+        let btn = Button::new();
+        btn.set_relief(gtk::ReliefStyle::None);
+        style(&btn, "ds-ctx-row");
+        let label = Label::new(Some(text));
+        label.set_xalign(0.0);
+        btn.add(&label);
+        btn
+    };
+    let ds_btn = Button::new();
+    ds_btn.set_relief(gtk::ReliefStyle::None);
+    style(&ds_btn, "ds-ctx-row");
+    style(&ds_btn, "ds-ctx-intel");
+    let ds_inner = Box::new(Orientation::Horizontal, 8);
+    ds_inner.add(&intelligence::orb_widget(16));
+    let ds_label = Label::new(Some("FinnIntelligence"));
+    ds_label.set_xalign(0.0);
+    ds_inner.add(&ds_label);
+    ds_btn.add(&ds_inner);
+    menu_col.pack_start(&ds_btn, false, false, 0);
+    let sep = gtk::Separator::new(Orientation::Horizontal);
+    style(&sep, "ds-ctx-sep");
+    menu_col.pack_start(&sep, false, false, 0);
+    let cut_btn = menu_row("Cut");
+    let copy_btn = menu_row("Copy");
+    let paste_btn = menu_row("Paste");
+    let all_btn = menu_row("Select All");
+    for row in [&cut_btn, &copy_btn, &paste_btn, &all_btn] {
+        menu_col.pack_start(row, false, false, 0);
+    }
+    text_menu.add(&menu_col);
+
+    let last_click: Rc<Cell<(i32, i32)>> = Rc::new(Cell::new((8, 8)));
+    {
+        let writing_menu = writing.clone();
+        let popover = text_menu.clone();
+        let anchor = last_click.clone();
+        ds_btn.connect_clicked(move |_| {
+            popover.popdown();
+            let (x, y) = anchor.get();
+            writing_menu.show_for_point(x, y);
+        });
+    }
+    {
+        let popover = text_menu.clone();
+        let view_c = view.clone();
+        cut_btn.connect_clicked(move |_| {
+            popover.popdown();
+            view_c.emit_cut_clipboard();
+        });
+    }
+    {
+        let popover = text_menu.clone();
+        let view_c = view.clone();
+        copy_btn.connect_clicked(move |_| {
+            popover.popdown();
+            view_c.emit_copy_clipboard();
+        });
+    }
+    {
+        let popover = text_menu.clone();
+        let view_c = view.clone();
+        paste_btn.connect_clicked(move |_| {
+            popover.popdown();
+            view_c.emit_paste_clipboard();
+        });
+    }
+    {
+        let popover = text_menu.clone();
+        let buffer_c = buffer.clone();
+        all_btn.connect_clicked(move |_| {
+            popover.popdown();
+            buffer_c.select_range(&buffer_c.start_iter(), &buffer_c.end_iter());
+        });
+    }
+    {
+        // Right-click opens the menu at the pointer; FinnIntelligence then opens the
+        // writing bubble for the selection (or the whole note).
+        let overlay_ref = root_overlay.clone();
+        let popover = text_menu.clone();
+        let anchor = last_click.clone();
+        let cut = cut_btn.clone();
+        let copy = copy_btn.clone();
+        view.add_events(gdk::EventMask::BUTTON_PRESS_MASK);
+        view.connect_button_press_event(move |view, ev| {
+            if ev.button() == 3 {
+                let (lx, ly) = (ev.position().0 as i32, ev.position().1 as i32);
+                let (x, y) = view
+                    .translate_coordinates(&overlay_ref, lx, ly)
+                    .unwrap_or((lx, ly));
+                anchor.set((x, y));
+                let has_sel = view
+                    .buffer()
+                    .map(|b| b.selection_bounds().is_some())
+                    .unwrap_or(false);
+                cut.set_sensitive(has_sel);
+                copy.set_sensitive(has_sel);
+                popover.set_pointing_to(&gdk::Rectangle::new(lx, ly, 1, 1));
+                popover.popup();
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+    }
     editor_scroll.add(&view);
     pane.pack_start(&editor_scroll, true, true, 0);
 
@@ -565,7 +691,7 @@ fn build_ui(cli_file: Option<PathBuf>) -> GlassWindow {
     pane.pack_end(&footer, false, false, 0);
 
     root.pack_start(&pane, true, true, 0);
-    glass.set_child(&root);
+    glass.set_child(&root_overlay);
 
     let dir = notes_dir();
     if let Some(ref d) = dir {

@@ -21,6 +21,7 @@ class FinnTerminalView : public QQuickPaintedItem {
     Q_PROPERTY(bool running READ running NOTIFY runningChanged)
     Q_PROPERTY(int fontSize READ fontSize WRITE setFontSize NOTIFY fontSizeChanged)
     Q_PROPERTY(bool hasSelection READ hasSelection NOTIFY selectionChanged)
+    Q_PROPERTY(QString selectedText READ selectedText NOTIFY selectionChanged)
 
 public:
     explicit FinnTerminalView(QQuickItem* parent = nullptr);
@@ -31,6 +32,7 @@ public:
     int fontSize() const { return font_size_; }
     void setFontSize(int px);
     bool hasSelection() const;
+    QString selectedText() const;
 
     void paint(QPainter* painter) override;
 
@@ -114,7 +116,6 @@ private:
     void cellAtPoint(const QPointF& pt, int& out_vrow, int& out_col) const;
     void normalizedSelection(int& r0, int& c0, int& r1, int& c1) const;
     const QVector<Cell>* virtualRow(int vrow) const;
-    QString selectedText() const;
 };
 
 }  // namespace finn::apps

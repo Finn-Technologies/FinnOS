@@ -1,20 +1,21 @@
 import QtQuick
 import FinnUI 1.0
 
-// DeepSystem — Native Qt 6 / FinnUI Adaptive AI Workspace.
+// FinnIntelligence — Native Qt 6 / FinnUI Adaptive AI Workspace.
 // Adapts automatically across Desktop (250px glass sidebar), Tablet (64px rail),
 // Mobile (56dp bottom navigation bar), and TV (10-foot overscan-safe layout).
 FinnApplicationWindow {
     id: win
     width: FinnLaunchWidth > 0 ? FinnLaunchWidth : 960
     height: FinnLaunchHeight > 0 ? FinnLaunchHeight : 640
-    appTitle: "DeepSystem"
+    appTitle: "FinnIntelligence"
+    accentColor: FinnTheme.intelligence
     pageTitle: {
         if (activeNavId === "chat") return "Chat"
         if (activeNavId === "profile") return "Profile"
         if (activeNavId === "providers") return "Providers"
         if (activeNavId === "models") return "Models"
-        return "DeepSystem"
+        return "FinnIntelligence"
     }
     showSidebarSearch: false
     showSidebarSectionDividers: true
@@ -23,10 +24,10 @@ FinnApplicationWindow {
     mobileDetailOpen: true
 
     navItems: [
-        { id: "chat",      label: "Chat",      icon: "deepsystem", section: "workspace" },
-        { id: "profile",   label: "Profile",   icon: "user",      section: "settings", sectionLabel: "Settings" },
-        { id: "providers", label: "Providers", icon: "globe",     section: "settings" },
-        { id: "models",    label: "Models",    icon: "cpu",       section: "settings" }
+        { id: "chat",      label: "Chat",      icon: "deepsystem", section: "workspace", accentColor: FinnTheme.intelligence },
+        { id: "profile",   label: "Profile",   icon: "user",      section: "settings", sectionLabel: "Settings", accentColor: FinnTheme.intelligence },
+        { id: "providers", label: "Providers", icon: "globe",     section: "settings", accentColor: FinnTheme.intelligence },
+        { id: "models",    label: "Models",    icon: "cpu",       section: "settings", accentColor: FinnTheme.intelligence }
     ]
 
     // Local draft properties prevent per-keystroke endpoint mutations from
@@ -85,9 +86,20 @@ FinnApplicationWindow {
         }
     }
 
+    readonly property bool hasInitialAction: typeof InitialAction !== "undefined" && String(InitialAction).length > 0
+
     Component.onCompleted: {
         syncDraftsFromAgent()
-        if (["models", "providers", "profile"].indexOf(FinnLaunchOpenPanel) >= 0)
+        if (hasInitialAction) {
+            Qt.callLater(function() {
+                const instruction = typeof InitialInstruction !== "undefined" ? String(InitialInstruction || "") : ""
+                if (String(InitialAction) === "custom" && instruction.length > 0)
+                    agent.change(instruction, String(InitialDraft || ""))
+                else
+                    agent.act(String(InitialAction), String(InitialDraft || ""))
+                chatView.focusComposer()
+            })
+        } else if (["models", "providers", "profile"].indexOf(FinnLaunchOpenPanel) >= 0)
             selectNav(FinnLaunchOpenPanel)
         else Qt.callLater(chatView.focusComposer)
     }

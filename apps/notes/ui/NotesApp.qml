@@ -26,6 +26,20 @@ FinnApplicationWindow {
     property string pendingNoteId: ""
     property bool allowClose: false
     property bool confirmDelete: false
+    property bool showWritingTools: false
+    // FinnIntelligence tools in Notes act on the whole note, never only on a selection.
+    readonly property bool hasWritingText: noteEdit.text.trim().length > 0
+    readonly property bool hasWritingSelection: hasWritingText
+    readonly property var writingActions: [
+        { id: "proofread", label: qsTranslate("FinnOS", "Proofread") },
+        { id: "rewrite", label: qsTranslate("FinnOS", "Rewrite") },
+        { id: "concise", label: qsTranslate("FinnOS", "Concise") },
+        { id: "summary", label: qsTranslate("FinnOS", "Summary") },
+        { id: "keypoints", label: qsTranslate("FinnOS", "Key Points") },
+        { id: "table", label: qsTranslate("FinnOS", "Table") },
+        { id: "list", label: qsTranslate("FinnOS", "List") },
+        { id: "translate", label: qsTranslate("FinnOS", "Translate") }
+    ]
 
     // Read NotesCtrl.activeContent in the binding expression so QML re-evaluates
     // whenever activeChanged fires, while delegating matching to C++.
@@ -169,26 +183,20 @@ FinnApplicationWindow {
         }
     }
 
-    function openTextContextMenu(targetInput, sourceItem, localX, localY) {
+    function openTextContextMenu(targetInput, sourceItem, localX, localY, overrideText) {
         targetInput.forceActiveFocus()
-        var hasSel = targetInput.selectedText.length > 0
-        win.showContextMenuFor(sourceItem, localX, localY, [
-            { id: "ask", label: "Ask DeepSystem", shortcut: "Ctrl+Shift+Space", enabled: hasSel },
-            { separator: true },
-            { id: "cut", label: qsTranslate("FinnOS", "Cut"), shortcut: "Ctrl+X", enabled: hasSel },
-            { id: "copy", label: qsTranslate("FinnOS", "Copy"), shortcut: "Ctrl+C", enabled: hasSel },
-            { id: "paste", label: qsTranslate("FinnOS", "Paste"), shortcut: "Ctrl+V", enabled: targetInput.canPaste },
-            { separator: true },
-            { id: "select_all", label: qsTranslate("FinnOS", "Select All"), shortcut: "Ctrl+A", enabled: targetInput.text.length > 0 }
-        ], function(act) {
-            if (act === "ask") {
-                if (!FinnAssistant.open("chat", targetInput.selectedText))
-                    win.showToast("DeepSystem unavailable", "error")
-            } else if (act === "cut") targetInput.cut()
-            else if (act === "copy") targetInput.copy()
-            else if (act === "paste") targetInput.paste()
-            else if (act === "select_all") targetInput.selectAll()
-        })
+        win.showContextMenuFor(sourceItem, localX, localY,
+            win.textContextMenuItems(targetInput, undefined, true, overrideText), function(act) {
+                win.handleTextContextAction(act, targetInput, undefined, overrideText)
+            })
+    }
+
+    function runWritingAction(action) {
+        var whole = noteEdit.text
+        var label = action
+        for (var i = 0; i < win.writingActions.length; ++i)
+            if (win.writingActions[i].id === action) label = win.writingActions[i].label
+        win.openAssistantAction(action, label, whole, true)
     }
 
     function replaceAllMatches() {
@@ -209,6 +217,21 @@ FinnApplicationWindow {
     }
 
     headerActions: [
+        FinnIconButton {
+            iconName: "deepsystem"
+            tooltipText: qsTranslate("FinnOS", "FinnIntelligence")
+            Accessible.name: tooltipText
+            iconColor: win.showWritingTools ? FinnTheme.intelligence : FinnTheme.ink
+            active: win.showWritingTools
+            enabled: !win.previewMode
+            onClicked: {
+                if (!win.showWritingTools && !win.hasWritingText) {
+                    win.showToast(qsTranslate("FinnOS", "Nothing to write"), "info")
+                    return
+                }
+                win.showWritingTools = !win.showWritingTools
+            }
+        },
         FinnIconButton {
             id: printButton
             iconName: "printer"
@@ -477,13 +500,92 @@ FinnApplicationWindow {
             }
         }
 
+        // Writing Tools Strip — acts on the whole note, turquoise intelligence accent
+        FinnSquircle {
+            id: writingToolsBar
+            visible: win.showWritingTools
+            width: parent.width
+            height: writingToolsFlow.childrenRect.height + 12
+            radius: FinnTheme.radiusMd
+            color: FinnTheme.surfaceCanvas
+            borderColor: FinnTheme.withAlpha(FinnTheme.intelligence, 0.35)
+            borderWidth: 0.8
+
+            Flow {
+                id: writingToolsFlow
+                x: 12
+                y: 6
+                width: parent.width - 24
+                spacing: 8
+
+                Item {
+                    width: writingToolsLabel.implicitWidth + 22
+                    height: 28
+
+                    FinnIcon {
+                        id: writingToolsIcon
+                        name: "deepsystem"
+                        size: 15
+                        tint: FinnTheme.intelligence
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+
+                    Text {
+                        id: writingToolsLabel
+                        anchors.left: writingToolsIcon.right
+                        anchors.leftMargin: 6
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTranslate("FinnOS", "FinnIntelligence")
+                        color: FinnTheme.intelligence
+                        font.family: FinnTheme.fontFamily
+                        font.pixelSize: 12
+                        font.weight: Font.Medium
+                    }
+                }
+
+                Repeater {
+                    model: win.writingActions
+
+                    delegate: FinnButton {
+                        required property var modelData
+                        text: modelData.label
+                        variant: "secondary"
+                        implicitHeight: 28
+                        enabled: win.hasWritingText
+                        onClicked: win.runWritingAction(modelData.id)
+                    }
+                }
+
+                Text {
+                    visible: !win.hasWritingText
+                    height: 28
+                    verticalAlignment: Text.AlignVCenter
+                    text: qsTranslate("FinnOS", "Nothing to write")
+                    color: FinnTheme.mute
+                    font.family: FinnTheme.fontFamily
+                    font.pixelSize: 12
+                }
+
+                FinnIconButton {
+                    iconName: "x"
+                    buttonSize: 24
+                    iconSize: 12
+                    radius: FinnTheme.radiusSm
+                    iconColor: FinnTheme.mute
+                    tooltipText: qsTranslate("FinnOS", "Close")
+                    onClicked: win.showWritingTools = false
+                }
+            }
+        }
+
         Item {
             width: parent.width
             height: Math.max(0,
                 parent.height - 30
                 - (unsavedBar.visible ? unsavedBar.height + parent.spacing : 0)
                 - (deleteConfirmBar.visible ? deleteConfirmBar.height + parent.spacing : 0)
-                - (findBar.visible ? findBar.height + parent.spacing : 0))
+                - (findBar.visible ? findBar.height + parent.spacing : 0)
+                - (writingToolsBar.visible ? writingToolsBar.height + parent.spacing : 0))
 
             Flickable {
                 id: noteFlick

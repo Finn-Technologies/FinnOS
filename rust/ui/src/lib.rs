@@ -2,6 +2,7 @@
 pub use gtk;
 pub mod components;
 pub mod glass;
+pub mod intelligence;
 pub mod launcher;
 pub mod media;
 pub mod preferences;
@@ -79,6 +80,7 @@ fn stylesheet(pref: &Preferences) -> String {
         };
         css = css.replace(&format!("@{key}"), value);
     }
+    css.push_str(&intelligence::theme_css(pref.dark));
     css
 }
 pub fn theme() {

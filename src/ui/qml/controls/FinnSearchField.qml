@@ -126,6 +126,13 @@ Item {
                         input.forceActiveFocus()
                         var w = root.Window.window
                         if (!w || typeof w.showContextMenuFor !== "function") return
+                        if (typeof w.textContextMenuItems === "function") {
+                            w.showContextMenuFor(this, mouse.x, mouse.y,
+                                w.textContextMenuItems(input), function(act) {
+                                    w.handleTextContextAction(act, input)
+                                })
+                            return
+                        }
                         var hasSel = input.selectedText.length > 0
                         w.showContextMenuFor(this, mouse.x, mouse.y, [
                             { id: "cut", label: qsTranslate("FinnOS", "Cut"), shortcut: "Ctrl+X", enabled: hasSel },

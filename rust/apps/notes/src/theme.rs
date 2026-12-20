@@ -33,6 +33,18 @@ fn build_css(pref: &preferences::Preferences) -> String {
     box-shadow: none;
 }}
 .notes-icon-btn:hover {{ background: rgba(255, 255, 255, 0.16); }}
+.notes-ai-btn {{
+    background: rgba(45, 212, 191, 0.12);
+    color: #5EEAD4;
+    border: 1px solid rgba(45, 212, 191, 0.26);
+    border-radius: 9px;
+    min-width: 30px;
+    min-height: 28px;
+    padding: 0;
+    box-shadow: none;
+}}
+.notes-ai-btn:hover {{ background: rgba(45, 212, 191, 0.20); border-color: rgba(45, 212, 191, 0.42); }}
+.notes-ai-btn:active {{ background: rgba(45, 212, 191, 0.28); }}
 .notes-list, .notes-list row {{ background: transparent; }}
 .notes-list row {{ border-radius: 8px; margin: 2px 0; padding: 0; }}
 .notes-card {{
@@ -117,6 +129,33 @@ fn build_css(pref: &preferences::Preferences) -> String {
     padding: 5px 14px;
 }}
 .notes-footer label {{ font-size: 12px; color: #9BA4B5; }}
+popover.ds-ctx, popover.ds-ctx.background {{
+    background-color: rgba(23, 27, 36, 0.96);
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    border-radius: 8px;
+    padding: 6px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
+}}
+popover.ds-ctx > contents {{ background-color: transparent; padding: 0; }}
+.ds-ctx-row {{
+    background: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    text-shadow: none;
+    padding: 0 10px;
+    min-height: 30px;
+    border-radius: 6px;
+}}
+.ds-ctx-row:hover {{ background-color: rgba(255, 255, 255, 0.08); }}
+.ds-ctx-row label {{ color: #F5F7FA; font-size: 13px; }}
+.ds-ctx-intel {{
+    background-color: rgba(45, 221, 207, 0.14);
+    border: 1px solid rgba(45, 221, 207, 0.30);
+}}
+.ds-ctx-intel:hover {{ background-color: rgba(45, 221, 207, 0.22); }}
+.ds-ctx-intel label {{ color: #2DDDCF; font-size: 13px; font-weight: 500; }}
+.ds-ctx-sep {{ background-color: rgba(255, 255, 255, 0.08); min-height: 1px; margin: 4px 8px; }}
 "#
         )
     } else {
@@ -145,6 +184,18 @@ fn build_css(pref: &preferences::Preferences) -> String {
     box-shadow: none;
 }}
 .notes-icon-btn:hover {{ background: rgba(0, 0, 0, 0.07); }}
+.notes-ai-btn {{
+    background: rgba(13, 148, 136, 0.10);
+    color: #0B5F59;
+    border: 1px solid rgba(13, 148, 136, 0.24);
+    border-radius: 9px;
+    min-width: 30px;
+    min-height: 28px;
+    padding: 0;
+    box-shadow: none;
+}}
+.notes-ai-btn:hover {{ background: rgba(13, 148, 136, 0.18); border-color: rgba(13, 148, 136, 0.38); }}
+.notes-ai-btn:active {{ background: rgba(13, 148, 136, 0.26); }}
 .notes-list, .notes-list row {{ background: transparent; }}
 .notes-list row {{ border-radius: 8px; margin: 2px 0; padding: 0; }}
 .notes-card {{
@@ -229,6 +280,33 @@ fn build_css(pref: &preferences::Preferences) -> String {
     padding: 5px 14px;
 }}
 .notes-footer label {{ font-size: 12px; color: #5B6472; }}
+popover.ds-ctx, popover.ds-ctx.background {{
+    background-color: rgba(251, 251, 253, 0.96);
+    border: 1px solid rgba(0, 0, 0, 0.08);
+    border-radius: 8px;
+    padding: 6px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+}}
+popover.ds-ctx > contents {{ background-color: transparent; padding: 0; }}
+.ds-ctx-row {{
+    background: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    text-shadow: none;
+    padding: 0 10px;
+    min-height: 30px;
+    border-radius: 6px;
+}}
+.ds-ctx-row:hover {{ background-color: rgba(15, 20, 26, 0.06); }}
+.ds-ctx-row label {{ color: #0F141A; font-size: 13px; }}
+.ds-ctx-intel {{
+    background-color: rgba(13, 148, 136, 0.10);
+    border: 1px solid rgba(13, 148, 136, 0.28);
+}}
+.ds-ctx-intel:hover {{ background-color: rgba(13, 148, 136, 0.18); }}
+.ds-ctx-intel label {{ color: #0D9488; font-size: 13px; font-weight: 500; }}
+.ds-ctx-sep {{ background-color: rgba(0, 0, 0, 0.06); min-height: 1px; margin: 4px 8px; }}
 "#
         )
     }

@@ -194,7 +194,7 @@ FinnApplicationWindow {
         items.push({ id: "language", label: qsTranslate("FinnOS", "Language & Keyboard"), icon: "language-skill", section: "system" })
         items.push({ id: "mouse", label: qsTranslate("FinnOS", "Mouse & Touchpad"), icon: "mouse", section: "system" })
         items.push({ id: "users", label: qsTranslate("FinnOS", "Users"), icon: "user", useAvatar: true, section: "system" })
-        items.push({ id: "deepsystem", label: "DeepSystem", icon: "deepsystem", section: "system" })
+        items.push({ id: "deepsystem", label: "FinnIntelligence", icon: "deepsystem", section: "system" })
         items.push({ id: "appearance", label: qsTranslate("FinnOS", "Appearance"), icon: "swatch-book", section: "system" })
         items.push({ id: "displays", label: qsTranslate("FinnOS", "Display"), icon: "sun-dim", section: "system" })
         items.push({ id: "sound", label: qsTranslate("FinnOS", "Sound"), icon: SettingsCtrl.volumeIcon, section: "system" })
@@ -283,7 +283,7 @@ FinnApplicationWindow {
                                 text: "Open"
                                 onClicked: {
                                     if (!FinnAssistant.open(modelData.page))
-                                        win.showToast("DeepSystem unavailable", "error")
+                                        win.showToast("FinnIntelligence unavailable", "error")
                                 }
                             }
                         }
@@ -3340,6 +3340,19 @@ FinnApplicationWindow {
                                     font.family: FinnTheme.fontFamily
                                     font.pixelSize: 12
                                     clip: true
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        acceptedButtons: Qt.RightButton
+                                        onPressed: function(mouse) {
+                                            mouse.accepted = true
+                                            kbTestInput.forceActiveFocus()
+                                            win.showContextMenuFor(this, mouse.x, mouse.y,
+                                                win.textContextMenuItems(kbTestInput), function(act) {
+                                                    win.handleTextContextAction(act, kbTestInput)
+                                                })
+                                        }
+                                    }
                                 }
                             }
                         }

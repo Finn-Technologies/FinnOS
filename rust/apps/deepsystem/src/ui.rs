@@ -10,7 +10,7 @@ use finn_ui::{
     glass::{rounded_rect_path, GlassCard, GlassHeroCard, GlassSidebar, GlassWindow, WindowControlsPill},
     gtk, preferences, style,
 };
-use gtk::{gdk, prelude::*, Align, Box, Button, Entry, Label, Orientation::*, ScrolledWindow, TextView};
+use gtk::{gdk, prelude::*, Align, Box, Button, Entry, Label, Orientation::*, Overlay, ScrolledWindow, TextView};
 use std::{
     cell::RefCell,
     rc::Rc,
@@ -66,7 +66,7 @@ struct UiHandles {
 }
 
 pub fn build_window() -> GlassWindow {
-    let gw = GlassWindow::new("DeepSystem", 880, 560, 12.0);
+    let gw = GlassWindow::new("FinnIntelligence", 880, 560, 12.0);
     let state = Rc::new(RefCell::new(AppState {
         store: ChatStore::new(),
         port: DEFAULT_PORT,
@@ -76,6 +76,8 @@ pub fn build_window() -> GlassWindow {
     }));
 
     let root = Box::new(Horizontal, 0);
+    let root_overlay = Overlay::new();
+    root_overlay.add(&root);
 
     // 230px frosted glass sidebar.
     let sidebar = GlassSidebar::new(230);
@@ -91,7 +93,7 @@ pub fn build_window() -> GlassWindow {
     } else {
         brand.add(&icons::theme_icon("ds-spark", icons::SPARK_SVG, 18));
     }
-    let brand_lbl = finn_ui::label("DeepSystem");
+    let brand_lbl = finn_ui::label("FinnIntelligence");
     style(&brand_lbl, "heading");
     brand.add(&brand_lbl);
     GlassWindow::attach_drag_handle(gw.window(), &brand);
@@ -196,6 +198,26 @@ pub fn build_window() -> GlassWindow {
     input_view.set_tooltip_text(Some("Message local model (Ctrl+Enter to send)"));
     input_scroll.add(&input_view);
 
+    // Right-click writing tools on the composer text (Proofread, Rewrite,
+    // tones, Summary/Key Points/Table/List, Translate, Ask, custom change).
+    let writing = finn_ui::intelligence::WritingTools::new(&input_view, &root_overlay);
+    {
+        let writing_menu = writing.clone();
+        let overlay_ref = root_overlay.clone();
+        input_view.add_events(gdk::EventMask::BUTTON_PRESS_MASK);
+        input_view.connect_button_press_event(move |view, ev| {
+            if ev.button() == 3 {
+                let (lx, ly) = (ev.position().0 as i32, ev.position().1 as i32);
+                let (x, y) = view
+                    .translate_coordinates(&overlay_ref, lx, ly)
+                    .unwrap_or((lx, ly));
+                writing_menu.show_for_point(x, y);
+                return gtk::glib::Propagation::Stop;
+            }
+            gtk::glib::Propagation::Proceed
+        });
+    }
+
     let btn_col = Box::new(Horizontal, 6);
     btn_col.set_valign(Align::End);
 
@@ -226,7 +248,7 @@ pub fn build_window() -> GlassWindow {
 
     root.pack_start(sidebar.widget(), false, false, 0);
     root.pack_start(&main_col, true, true, 0);
-    gw.set_child(&root);
+    gw.set_child(&root_overlay);
 
     let ui = UiHandles {
         state,
@@ -537,7 +559,7 @@ fn render(ui: &UiHandles) {
         let headline = finn_ui::label("Connect to your own loopback server");
         style(&headline, "heading");
         let detail = finn_ui::label(
-            "DeepSystem ships no model weights and never starts inference automatically. Start an OpenAI-compatible server on http://127.0.0.1:<port>, click Check in the sidebar, and send a prompt.",
+            "FinnIntelligence ships no model weights and never starts inference automatically. Start an OpenAI-compatible server on http://127.0.0.1:<port>, click Check in the sidebar, and send a prompt.",
         );
         detail.set_line_wrap(true);
         style(&detail, "caption");

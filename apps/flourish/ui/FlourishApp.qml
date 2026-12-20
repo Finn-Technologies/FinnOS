@@ -73,6 +73,58 @@ FinnApplicationWindow {
         Qt.callLater(syncCurrentView)
     }
 
+    function openFieldContextMenu(targetInput, sourceItem, localX, localY) {
+        if (!targetInput) return
+        targetInput.forceActiveFocus()
+        win.showContextMenuFor(sourceItem, localX, localY,
+            win.textContextMenuItems(targetInput), function(act) {
+                win.handleTextContextAction(act, targetInput)
+            })
+    }
+
+    // Web page text: editable fields get the Deep System writing panel;
+    // read-only page text gets only Ask and Summarize, both opening the
+    // small blurred popup instead of the DeepSystem app window.
+    function runWebAction(view, act) {
+        if (!view) return false
+        if (act === "web_cut") view.triggerWebAction(WebEngineView.Cut)
+        else if (act === "web_copy") view.triggerWebAction(WebEngineView.Copy)
+        else if (act === "web_paste") view.triggerWebAction(WebEngineView.Paste)
+        else if (act === "web_selectall") view.triggerWebAction(WebEngineView.SelectAll)
+        else return false
+        return true
+    }
+
+    function openWebContextMenu(view, request) {
+        var text = String(request.selectedText || "")
+        if (text.trim().length === 0) return
+        request.accepted = true
+        var items = []
+        if (request.isContentEditable) {
+            items = win.assistantWritingEntry(text)
+            var flags = request.editFlags
+            var canCut = (flags & ContextMenuRequest.CanCut) !== 0
+            var canCopy = (flags & ContextMenuRequest.CanCopy) !== 0
+            var canPaste = (flags & ContextMenuRequest.CanPaste) !== 0
+            var canSelectAll = (flags & ContextMenuRequest.CanSelectAll) !== 0
+            items = items.concat([
+                { id: "web_cut", label: qsTranslate("FinnOS", "Cut"), shortcut: "Ctrl+X", enabled: canCut },
+                { id: "web_copy", label: qsTranslate("FinnOS", "Copy"), shortcut: "Ctrl+C", enabled: canCopy },
+                { id: "web_paste", label: qsTranslate("FinnOS", "Paste"), shortcut: "Ctrl+V", enabled: canPaste },
+                { separator: true },
+                { id: "web_selectall", label: qsTranslate("FinnOS", "Select All"), shortcut: "Ctrl+A", enabled: canSelectAll }
+            ])
+        } else {
+            items = win.assistantReadOnlyMenuItems(text)
+            items.push({ id: "web_copy", label: qsTranslate("FinnOS", "Copy"), shortcut: "Ctrl+C" })
+        }
+        win.showContextMenuFor(view, request.position.x, request.position.y, items, function(act) {
+            if (win.handleTextContextAction(act, null, text)) return
+            if (win.handleReadOnlyAssistantAction(act, text)) return
+            win.runWebAction(view, act)
+        })
+    }
+
     onActiveTabIdxChanged: syncCurrentView()
 
     function normalizeUrl(raw) {
@@ -263,6 +315,15 @@ FinnApplicationWindow {
                                 Keys.onEscapePressed: {
                                     if (win.currentView) text = win.currentView.url.toString()
                                     focus = false
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    acceptedButtons: Qt.RightButton
+                                    onPressed: function(mouse) {
+                                        mouse.accepted = true
+                                        win.openFieldContextMenu(urlInput, this, mouse.x, mouse.y)
+                                    }
                                 }
                             }
 
@@ -625,6 +686,9 @@ FinnApplicationWindow {
                             delegate: WebEngineView {
                                 id: tabWebView
                                 onPrintRequested: if (visible) win.printPage(tabWebView)
+                                onContextMenuRequested: function(request) {
+                                    win.openWebContextMenu(tabWebView, request)
+                                }
                                 anchors.fill: parent
                                 visible: index === win.activeTabIdx
                                 profile: browserProfile
@@ -697,6 +761,9 @@ FinnApplicationWindow {
                             WebEngineView {
                                 id: splitWebView
                                 onPrintRequested: if (visible) win.printPage(splitWebView)
+                                onContextMenuRequested: function(request) {
+                                    win.openWebContextMenu(splitWebView, request)
+                                }
                                 anchors.fill: parent
                                 anchors.leftMargin: 1
                                 profile: browserProfile
@@ -748,6 +815,15 @@ FinnApplicationWindow {
                             Keys.onEscapePressed: {
                                 win.showFindBar = false
                                 if (win.currentView) win.currentView.findText("")
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                acceptedButtons: Qt.RightButton
+                                onPressed: function(mouse) {
+                                    mouse.accepted = true
+                                    win.openFieldContextMenu(findInput, this, mouse.x, mouse.y)
+                                }
                             }
 
                             Text {
@@ -992,6 +1068,15 @@ FinnApplicationWindow {
                                         text = ""
                                     }
 
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        acceptedButtons: Qt.RightButton
+                                        onPressed: function(mouse) {
+                                            mouse.accepted = true
+                                            win.openFieldContextMenu(extUrlInput, this, mouse.x, mouse.y)
+                                        }
+                                    }
+
                                     Text {
                                         visible: parent.text.length === 0
                                         anchors.verticalCenter: parent.verticalCenter
@@ -1231,6 +1316,15 @@ FinnApplicationWindow {
                             win.openTab(text, "")
                         }
                         Keys.onEscapePressed: win.showCommandBar = false
+
+                        MouseArea {
+                            anchors.fill: parent
+                            acceptedButtons: Qt.RightButton
+                            onPressed: function(mouse) {
+                                mouse.accepted = true
+                                win.openFieldContextMenu(cmdInput, this, mouse.x, mouse.y)
+                            }
+                        }
 
                         Text {
                             visible: parent.text.length === 0

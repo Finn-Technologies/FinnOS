@@ -9,7 +9,7 @@ endif()
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Svg)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Svg Network)
 find_package(Qt6 COMPONENTS Qml Quick QuickControls2 QUIET)
 find_package(LayerShellQt QUIET)
 
@@ -90,6 +90,7 @@ if(Qt6Qml_FOUND AND Qt6Quick_FOUND)
         qml/controls/FinnEmptyState.qml
         qml/controls/FinnToast.qml
         qml/controls/FinnContextMenu.qml
+        qml/controls/FinnIntelligenceBubble.qml
         qml/controls/FinnApplicationWindow.qml
     )
     foreach(_qml ${FINN_QML_CONTROLS})
@@ -132,6 +133,7 @@ if(Qt6Qml_FOUND AND Qt6Quick_FOUND)
             Qt6::Qml
             Qt6::Quick
     )
+    target_link_libraries(finnui_qml PUBLIC Qt6::Network)
     if(Qt6QuickControls2_FOUND)
         target_link_libraries(finnui_qml PUBLIC Qt6::QuickControls2)
     endif()

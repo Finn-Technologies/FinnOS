@@ -38,5 +38,20 @@ Rectangle {
             font: parent.font
             visible: parent.text.length === 0
         }
+
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.RightButton
+            onPressed: function(mouse) {
+                mouse.accepted = true
+                var w = root.Window.window
+                if (!w || typeof w.textContextMenuItems !== "function") return
+                input.forceActiveFocus()
+                w.showContextMenuFor(input, this, mouse.x, mouse.y,
+                    w.textContextMenuItems(input), function(act) {
+                        w.handleTextContextAction(act, input)
+                    })
+            }
+        }
     }
 }

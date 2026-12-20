@@ -64,7 +64,7 @@ Flickable {
                     FormField {
                         width: parent.width
                         text: root.draftName
-                        placeholder: "DeepSystem"
+                        placeholder: "FinnIntelligence"
                         tvMode: root.isTv
                         hostWindow: root.hostWindow
                         onEdited: (val) => root.nameEdited(val)
@@ -94,7 +94,7 @@ Flickable {
 
                         readonly property var glyphChoices: [
                             { value: "DS", label: "Monogram" },
-                            { value: "", label: "DeepSystem" }
+                            { value: "", label: "FinnIntelligence" }
                         ]
 
                         Repeater {

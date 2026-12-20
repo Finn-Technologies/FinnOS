@@ -32,7 +32,8 @@ FinnApplicationWindow {
     }
 
     function openTermContextMenu(termItem, localX, localY) {
-        win.showContextMenuFor(termItem, localX, localY, [
+        var selection = termItem.selectedText || ""
+        var items = win.assistantReadOnlyMenuItems(selection).concat([
             { id: "copy", label: qsTranslate("FinnOS", "Copy"), shortcut: "Ctrl+Shift+C", enabled: termItem.hasSelection },
             { id: "paste", label: qsTranslate("FinnOS", "Paste"), shortcut: "Ctrl+Shift+V" },
             { id: "select_all", label: qsTranslate("FinnOS", "Select All") },
@@ -41,7 +42,9 @@ FinnApplicationWindow {
             { id: "split", label: win.splitView ? qsTranslate("FinnOS", "Close Split") : qsTranslate("FinnOS", "Split Pane"), shortcut: "Ctrl+Shift+D" },
             { separator: true },
             { id: "clear", label: qsTranslate("FinnOS", "Clear"), shortcut: "Ctrl+Shift+K" }
-        ], function(act) {
+        ])
+        win.showContextMenuFor(termItem, localX, localY, items, function(act) {
+            if (win.handleReadOnlyAssistantAction(act, selection)) return
             if (act === "copy") termItem.copySelection()
             else if (act === "paste") termItem.pasteClipboard()
             else if (act === "select_all") termItem.selectAll()

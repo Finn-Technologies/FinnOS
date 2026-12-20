@@ -1,7 +1,7 @@
 @PACKAGE_INIT@
 
 include(CMakeFindDependencyMacro)
-find_dependency(Qt6 REQUIRED COMPONENTS Core Gui Widgets Svg)
+find_dependency(Qt6 REQUIRED COMPONENTS Core Gui Widgets Svg Network)
 find_dependency(Qt6 COMPONENTS Qml Quick QuickControls2 QUIET)
 find_dependency(LayerShellQt QUIET)
 

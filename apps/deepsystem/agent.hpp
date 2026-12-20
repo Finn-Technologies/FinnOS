@@ -22,6 +22,8 @@ class Agent : public QObject {
 public:
     explicit Agent(QString mcp = QString::fromLatin1(finn::kMcpBinary));
     Q_INVOKABLE void send(QString text);
+    Q_INVOKABLE void act(const QString& action, const QString& text);
+    Q_INVOKABLE void change(const QString& instruction, const QString& text);
     Q_INVOKABLE void stop();
     Q_INVOKABLE void clear();
     Q_INVOKABLE void save();
@@ -40,6 +42,7 @@ private:
     void finish(QString message);
     QString name, personality, avatar, base, model, apiKey, modelPath, status;
     QString conversationSource;
+    QString actionInstruction;
     bool busy = false;
     QVariantList messages;
     void consumeStream(QNetworkReply* reply);

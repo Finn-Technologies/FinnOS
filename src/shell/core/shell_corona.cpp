@@ -444,7 +444,7 @@ QVariantList AppCatalogModel::searchQuery(const QString& query) const {
     const bool direct = q.startsWith('?');
     if (direct) out.clear();
     if (out.size() == 8) out.removeLast();
-    appendAction(QStringLiteral("ask"), QCoreApplication::translate("FinnOS", "Ask DeepSystem"),
+    appendAction(QStringLiteral("ask"), QCoreApplication::translate("FinnOS", "Ask FinnIntelligence"),
                  QString(), QStringLiteral("deepsystem"), direct ? q.mid(1).trimmed() : q);
     if (direct) return out;
 

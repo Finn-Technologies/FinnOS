@@ -8,9 +8,11 @@ class Test : public QObject {
     QTemporaryDir home;
 
     static void exchange(Agent& agent, QTcpServer& server, const QString& prompt,
-                         const QString& answer, QJsonArray& messages) {
+                         const QString& answer, QJsonArray& messages,
+                         const QString& action = {}, QString* system = nullptr) {
         const auto key = agent.property("apiKey").toByteArray();
-        agent.send(prompt);
+        if (action.isEmpty()) agent.send(prompt);
+        else QVERIFY(QMetaObject::invokeMethod(&agent, "act", Q_ARG(QString, action), Q_ARG(QString, prompt)));
         QTRY_VERIFY(server.hasPendingConnections());
         auto socket = server.nextPendingConnection();
         QTRY_VERIFY(socket->canReadLine());
@@ -33,6 +35,7 @@ class Test : public QObject {
         const auto body = QJsonDocument::fromJson(socket->read(length)).object();
         messages = body["messages"].toArray();
         QCOMPARE(messages.at(0).toObject()["role"].toString(), "system");
+        if (system) *system = messages.at(0).toObject()["content"].toString();
         messages.removeFirst();
         const QJsonObject message{{"content", answer}};
         const QJsonObject reply{{"choices", QJsonArray{QJsonObject{{"message", message}}}}};
@@ -165,6 +168,36 @@ private slots:
         exchange(a, server, "New model", "Hello", messages);
         QCOMPARE(messages.size(), 1);
         QCOMPARE(a.property("messages").toList().size(), 2);
+    }
+    void writingAction() {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        Agent a;
+        a.setEndpoint("http://127.0.0.1:" + QString::number(server.serverPort()) + "/v1");
+        QJsonArray messages;
+        QString system;
+        exchange(a, server, "/open notes", "Notes", messages, "rewrite", &system);
+        QVERIFY(system.contains("Rewrite the text"));
+        QCOMPARE(messages.size(), 1);
+        QCOMPARE(messages.at(0).toObject()["content"].toString(), "/open notes");
+        const auto transcript = a.property("messages").toList();
+        QCOMPARE(transcript.size(), 2);
+        QCOMPARE(transcript.at(0).toMap()["role"].toString(), "user");
+        QCOMPARE(transcript.at(1).toMap()["content"].toString(), "Notes");
+        exchange(a, server, "Shorter", "Short", messages);
+        QCOMPARE(messages.size(), 3);
+        QCOMPARE(messages.at(2).toObject()["content"].toString(), "Shorter");
+        exchange(a, server, "Whole note", "Friendlier note", messages, "friendly", &system);
+        QVERIFY(system.contains("warm, friendly tone"));
+        QCOMPARE(messages.last().toObject()["content"].toString(), "Whole note");
+        exchange(a, server, "Whole note", "|- a\n|- b", messages, "keypoints", &system);
+        QVERIFY(system.contains("bulleted list"));
+        exchange(a, server, "Whole note", "| a | b |", messages, "table", &system);
+        QVERIFY(system.contains("Markdown table"));
+        exchange(a, server, "Guten Morgen", "Good morning", messages, "translate", &system);
+        QVERIFY(system.contains("Translate the text"));
+        exchange(a, server, "Whole note", "Kurz", messages, "concise", &system);
+        QVERIFY(system.contains("as concise as possible"));
     }
     void inference() {
         if (!qEnvironmentVariableIsSet("FINN_TEST_GGUF")) QSKIP("Set FINN_TEST_GGUF");

@@ -610,6 +610,7 @@ dependencies = [
  "gtk",
  "image",
  "resvg 0.51.0",
+ "serde_json",
  "tiny-skia 0.12.0",
  "usvg 0.51.0",
 ]

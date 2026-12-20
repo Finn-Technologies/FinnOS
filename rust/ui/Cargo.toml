@@ -11,6 +11,7 @@ resvg = { version = "0.51", default-features = false, features = ["svgz", "raste
 usvg = { version = "0.51", default-features = false, features = ["svgz"] }
 tiny-skia = "0.12"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+serde_json = "1"
 
 [build-dependencies]
 resvg = { version = "0.51", default-features = false, features = ["svgz", "raster-images"] }

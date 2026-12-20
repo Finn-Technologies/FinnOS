@@ -4,7 +4,7 @@ import FinnUI 1.0
 Item {
     id: root
     property string avatar: ""
-    property string fallbackName: "DeepSystem"
+    property string fallbackName: "FinnIntelligence"
     property int size: 36
 
     implicitWidth: size
