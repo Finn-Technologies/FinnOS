@@ -166,20 +166,26 @@ if [ "$REPAIR_ONLY" != 1 ]; then
         else
             useradd -m -g finn -s /bin/bash finn
         fi
-        PW="${FINN_PASSWORD:-}"
-        if [ -z "$PW" ]; then
-            PW="$(head -c 12 /dev/urandom | base64 | tr -d '\n')"
+        if [ "${FINN_MANAGED:-0}" = 1 ]; then
+            # The profile sets the per-device password over stdin after the
+            # installed services have passed their checks.
+            passwd -l finn
+        else
+            PW="${FINN_PASSWORD:-}"
+            if [ -z "$PW" ]; then
+                PW="$(head -c 12 /dev/urandom | base64 | tr -d '\n')"
+            fi
+            case "$PW" in
+                *:*|*$'\n'*) echo "error: the password may not contain ':' or a newline" >&2; exit 1 ;;
+            esac
+            printf 'finn:%s\n' "$PW" | chpasswd
         fi
-        case "$PW" in
-            *:*|*$'\n'*) echo "error: the password may not contain ':' or a newline" >&2; exit 1 ;;
-        esac
-        printf 'finn:%s\n' "$PW" | chpasswd
         passwd -l root
     fi
     rm -f /etc/sudoers.d/wheel /etc/sudoers.d/finn
     printf '%%wheel ALL=(ALL:ALL) ALL\n' > /etc/sudoers.d/10-wheel
     chmod 0440 /etc/sudoers.d/10-wheel
-    if [ ! -f /var/lib/finn/oobe_complete ]; then
+    if [ ! -f /var/lib/finn/oobe_complete ] && [ "${FINN_MANAGED:-0}" != 1 ]; then
         printf 'finn ALL=(root) NOPASSWD: /usr/local/libexec/finn-oobe-apply\n' > /etc/sudoers.d/finn-oobe
         chmod 0440 /etc/sudoers.d/finn-oobe
     fi

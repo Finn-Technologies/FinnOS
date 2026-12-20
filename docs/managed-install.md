@@ -1,0 +1,78 @@
+# Managed installations
+
+A lab can reuse one offline FinnOS image and one UTF-8 profile. Give each PC its own hostname, disk selection and administrator password. After setup the greeter asks for a login. The local administrator is `finn`. Give students separate standard accounts.
+
+## Prepare a profile
+
+Keep the profile and password files on private storage outside the source tree and OS image. Both must be regular files owned by the user running the installer, normally root, with permissions `0600` or `0400`. Keep the password file separate for each machine. Use a single line of 12–256 UTF-8 bytes without a colon. The installer reads a private snapshot, passes the password through standard input and removes the temporary files on exit.
+
+The following example uses fictional network names and credentials. Replace them before use. Only `[desktop]` is required. Omit sections for services the site does not use. Values occupy one line. Leading and trailing spaces are trimmed.
+
+```ini
+[desktop]
+locale=de_DE.UTF-8
+keyboard=de
+browser=flourish.desktop
+
+[settings]
+dark=0
+high_contrast=0
+reduced_motion=1
+screen_zoom_enabled=0
+tap_to_click=1
+accent=#25599A
+text_scale=1.1
+
+[wifi]
+ssid=Newsroom
+psk=replace-with-site-passphrase
+
+[printers]
+Editorial=ipps://print.example.edu/ipp/print
+
+[smb Layout]
+server=files.example.edu
+path=Layout
+access=rw
+username=site-layout
+password=replace-with-site-credential
+
+[nfs Photos]
+server=files.example.edu
+path=exports/photos
+access=ro
+```
+
+- The supported locales are `de_DE.UTF-8`, `de_AT.UTF-8`, `de_CH.UTF-8`, `en_GB.UTF-8`, `en_US.UTF-8` and `tr_TR.UTF-8`. Choose `de`, `ch`, `gb`, `us` or `tr` for the keyboard. Use an installed desktop entry that handles HTTPS. The installer sets the XDG defaults for HTTP, HTTPS, HTML and XHTML and keeps other file associations.
+- Boolean settings accept `0` or `1`. Text scale ranges from 0.75 to 2.5. The accent uses six hexadecimal digits.
+- Wi-Fi uses WPA Personal. The connection is system-wide. NetworkManager reads the root-only keyfile at boot. Enterprise authentication requires a site-specific connection.
+- Give each driverless printer a unique queue name. Use an IPP or IPPS URI without credentials. At boot, the local CUPS scheduler configures unshared queues. A failed setup remains pending for the next boot. Once the printer is reachable, run `sudo systemctl restart finn-setup-printers.service` and check `lpstat -v`.
+- Each share mounts on access below `/mnt`. In Files, open **Filesystem → mnt → Layout** or **Photos**. Mounted volumes appear under Locations. Choose `ro` or `rw` for each share. Use letters, digits, underscores, dots and hyphens for path components. NFS paths are relative to the NFSv4 root. NFS uses the server's Unix identity mapping and permissions.
+- SMB requires SMB 3.1.1 encryption. Use a dedicated server account for each share. Its credentials are stored under `/etc/finn/smb` with mode `0600`. The mount is private to the local `finn` account. Avoid using a personal account for a machine credential. Per-student SMB sign-in and server browsing are outside this profile.
+
+## Check the medium
+
+From the live console, check the profile against the mounted offline filesystem. This does not partition a disk.
+
+```sh
+python3 -I /opt/finnos/vm/finn-provision.py check /run/site/newsroom.ini /run/site/desk-01.pass \
+    --image /run/archiso/airootfs --source /opt/finnos
+```
+
+SMB needs `cifs-utils`, and NFS needs `nfs-utils`. When the image lacks either, prepare a directory of signed packages and their dependencies on an up-to-date staging PC with the same architecture and package versions as the image. For example, in a matching environment with a populated package database, use `pacman -Sw --cachedir /run/site/packages cifs-utils nfs-utils`. Include the detached `.sig` files. Use a dedicated directory containing only the packages intended for every target. Add `--packages /run/site/packages` to the check and `--profile-packages /run/site/packages` to the installer. Verification uses the live system's package trust store and a temporary copy of the image's installed package database. The local transaction has no remote mirrors. If a required dependency or signature fails verification, setup stops before partitioning.
+
+## Install each PC
+
+**Clean installation erases the selected disk.** Back up existing data and verify the device name, size and model on each machine. Set `TARGET_DISK` to the selected whole device. Use a different password file and hostname for every PC. The profile cannot supply the disk or confirmation.
+
+```sh
+lsblk -d -o NAME,SIZE,MODEL,SERIAL
+finn-install --mode clean --disk "${TARGET_DISK:?choose the verified target disk}" --yes \
+    --offline-only --hostname desk-01 --timezone Europe/Berlin \
+    --profile /run/site/newsroom.ini --admin-password-file /run/site/desk-01.pass \
+    --profile-packages /run/site/packages
+```
+
+Omit the last option if the image already contains the dependencies. Use the mounted live root for package validation. Raw archive installs with no unpacked root can check the target's files only after extraction. Existing reinstall, repair and dual-boot modes reject managed setup. Without a profile the normal first-boot assistant runs.
+
+Check for `FINN_INSTALL_COMPLETE`, then boot the installed disk, sign in and verify Wi-Fi, the printer list, browser associations and access to each share on the site network. Remove private media after use. A successful offline install establishes configuration only. It cannot verify the site's credentials or connectivity.
