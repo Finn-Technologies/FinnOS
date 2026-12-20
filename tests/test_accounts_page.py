@@ -718,7 +718,6 @@ class AccountsPageTest(unittest.TestCase):
         self.assertEqual(self.prop("accountCount"), 2)
         self.assertEqual(self.prop("otherAccountCount"), 1)
         self.assertIs(self.prop("hasOtherAccounts"), True)
-        self.assertTrue(self.texts("Users"), "the page header title is missing")
         self.assertTrue(self.texts("Signed in as"), "the signed-in card has no label")
         self.assertTrue(self.texts("Accounts"), "the list section has no label")
 
@@ -766,10 +765,14 @@ class AccountsPageTest(unittest.TestCase):
         self.assertTrue(all(child.property("height") == 28 for child in swatches),
                         "an avatar swatch has no 28 px touch target")
 
-    def test_window_chrome_does_not_repeat_the_users_title(self):
+    def test_the_users_title_lives_only_in_the_window_chrome(self):
         source = (ROOT / "apps/settings/ui/SettingsApp.qml").read_text()
-        self.assertIn('pageTitle: activeNavId === "users" ? ""', source,
-                      "the window chrome repeats the Users page header")
+        self.assertIn("pageTitle: {", source)
+        self.assertIn("if (entry.id === key) return entry.label", source,
+                      "the window chrome no longer names the page from navItems")
+        page = (ROOT / "apps/settings/ui/AccountsPage.qml").read_text()
+        self.assertNotIn('qsTranslate("FinnOS", "Users")', page,
+                         "the Users page repeats the window chrome title")
 
     def test_opening_a_detail_panel_asks_the_page_to_reveal_it(self):
         page = (ROOT / "apps/settings/ui/AccountsPage.qml").read_text()
