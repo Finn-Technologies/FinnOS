@@ -23,6 +23,12 @@ def extracted(path):
 
 
 class SchoolMediaTest(unittest.TestCase):
+    def test_arm_media_supplies_the_package_builder_key(self):
+        manifest = (ROOT / "base/packages.aarch64").read_text()
+        self.assertEqual(manifest.splitlines().count("archlinuxarm-keyring"), 1)
+        for suffix in (".gpg", "-trusted", "-revoked"):
+            self.assertTrue(extracted("usr/share/pacman/keyrings/archlinuxarm" + suffix))
+
     def test_managed_shares_have_offline_mount_helpers_on_both_architectures(self):
         for arch in ("aarch64", "x86_64"):
             lines = (ROOT / "base" / f"packages.{arch}").read_text().splitlines()

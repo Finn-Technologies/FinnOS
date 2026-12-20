@@ -41,6 +41,11 @@ carry over to the target. Package service data keeps its own owner.
 The [directory enrollment tool](../docs/directory-login.md) and its PAM
 template have a root-controlled copy in `/usr/local/libexec/finn-school/`.
 
+The ARM64 image includes the public keyring for its package builders.
+Offline installation initializes trust on the destination disk. Each
+machine keeps its own local key. See [package sources](../docs/repo.md)
+to enable the optional FinnOS channel.
+
 Both generic ISO profiles carry the SMB and NFS mount helpers. A
 [managed installation](../docs/managed-install.md) can configure shares
 offline. The helpers need no local file server or preconfigured credentials

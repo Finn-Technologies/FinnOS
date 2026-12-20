@@ -4,6 +4,15 @@
 
 ## Configure a workstation
 
+Fresh offline installations create a local package keyring on each PC and populate it from the public keys shipped with the system. The temporary keyring on the installer stays on the installer. Enabling FinnOS Packages still requires an administrator to verify and trust the channel certificate.
+
+On older installations with a missing or empty `/etc/pacman.d/gnupg`, initialize the system keyring before adding the channel. Keep an existing keyring intact.
+
+```sh
+sudo pacman-key --gpgdir /etc/pacman.d/gnupg --init &&
+    sudo pacman-key --gpgdir /etc/pacman.d/gnupg --populate
+```
+
 Confirm the signing fingerprint with your administrator before enabling a new package source. The primary fingerprint for this channel is `BEFD1EFBB48A1952F20992477B27BB360BD76CA3`. [Installation instructions](https://github.com/Finn-Technologies/FinnOS-Packages#verify-the-signing-key) cover downloading the public certificate, selecting this fingerprint and establishing local trust.
 
 Back up `/etc/pacman.conf`. Pika Backup requires GTK 4. To use `finnos-editorial`, remove only `gtk4` from `IgnorePkg` in `[options]`. To keep the German guides, add this line after the other `NoExtract` entries in `[options]`.

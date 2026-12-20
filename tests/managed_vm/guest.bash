@@ -66,6 +66,17 @@ mkdir "$target"
 mount -o ro,noload /dev/vda3 "$target"
 mount -o ro /dev/vda1 "$target/boot"
 check_root "$target"
+ring=/etc/pacman.d/gnupg
+test -s "$target$ring/pubring.gpg"
+test -s "$target$ring/trustdb.gpg"
+if [ "$(uname -m)" = aarch64 ]; then
+    test -s "$target/usr/share/pacman/keyrings/archlinuxarm.gpg"
+    test -s "$target/usr/share/pacman/keyrings/archlinuxarm-trusted"
+fi
+key=$(find "$target$ring/private-keys-v1.d" -type f -name '*.key' -size +0 -print -quit)
+test -n "$key"
+test ! -e "${key#"$target"}"
+test ! -e "$target/etc/systemd/system/etc-pacman.d-gnupg.mount"
 test -s "$target/boot/EFI/BOOT/BOOTAA64.EFI"
 grep -q 'console=ttyAMA0,115200' "$target"/boot/loader/entries/*.conf
 test "$(cat "$target/etc/hostname")" = desk-01

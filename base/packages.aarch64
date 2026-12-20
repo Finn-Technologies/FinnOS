@@ -16,6 +16,8 @@
 # headers and installs its stack in /etc/pam.d, so a missing pam is a broken
 # login screen, not a smaller image.
 base
+# The base package alone omits the public certificate for ARM packages.
+archlinuxarm-keyring
 systemd
 systemd-sysvcompat
 pam

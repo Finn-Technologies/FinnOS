@@ -75,6 +75,25 @@ get() {
     fi
 }
 
+initialize_package_keys() (
+    ring=$1
+    if [ -L "$ring" ]; then
+        echo "error: refusing a symlink for the package keyring" >&2
+        exit 1
+    fi
+    [ ! -s "$ring/pubring.gpg" ] || exit 0
+
+    # The live keyring is on tmpfs. Each installed PC needs its own
+    # local signing key and the public keys shipped with the image.
+    # Give pacman-key the directory explicitly so it can bootstrap
+    # before pacman-conf tries to resolve a missing GPGDir.
+    trap 'gpgconf --homedir "$ring" --kill all || true' EXIT
+    pacman-key --gpgdir "$ring" --init
+    pacman-key --gpgdir "$ring" --populate
+    test -s "$ring/pubring.gpg"
+    test -s "$ring/trustdb.gpg"
+)
+
 : "${ROOTUUID:?the installer must pass ROOTUUID}"
 : "${FINN_DISK:?the installer must pass FINN_DISK}"
 echo "ROOTUUID=$ROOTUUID"
@@ -142,6 +161,11 @@ if [ "$REPAIR_ONLY" != 1 ]; then
             { echo "error: [multilib] was not applied to /etc/pacman.conf" >&2; exit 1; }
     fi
     printf '127.0.0.1 localhost\n::1 localhost\n127.0.1.1 %s.localdomain %s\n' "$HOST_NAME" "$HOST_NAME" > /etc/hosts
+
+    if [ "$OFFLINE" = 1 ]; then
+        step "package keyring"
+        initialize_package_keys /etc/pacman.d/gnupg
+    fi
 
     step "accounts"
     mkdir -p /etc/sudoers.d
