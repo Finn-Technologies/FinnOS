@@ -92,6 +92,7 @@ pub fn build(
     on_close: impl Fn() + 'static,
     on_hw_update: impl Fn(hardware::Snapshot) + 'static,
     on_status: impl Fn(String) + 'static,
+    on_share: impl Fn() + 'static,
 ) -> ControlCenterSurface {
     let card = EventBox::new();
     card.set_no_show_all(true);
@@ -489,6 +490,34 @@ pub fn build(
         glib::Propagation::Stop
     });
 
+    let share_btn = DrawingArea::new();
+    share_btn.set_size_request(32, 32);
+    share_btn.set_valign(Align::Center);
+    share_btn.set_tooltip_text(Some("Handshake"));
+    share_btn.add_events(gdk::EventMask::BUTTON_PRESS_MASK | gdk::EventMask::BUTTON_RELEASE_MASK);
+    share_btn.connect_draw(|w, cr| {
+        let dark = assets::is_dark();
+        assets::paint_svg_tinted(
+            cr,
+            w.upcast_ref(),
+            "cc-share",
+            assets::SVG_HANDSHAKE,
+            5.0,
+            5.0,
+            22,
+            assets::icon_tint(dark, true),
+        );
+        glib::Propagation::Proceed
+    });
+    share_btn.connect_button_press_event(|_, _| glib::Propagation::Stop);
+    let share_cb = move || on_share();
+    share_btn.connect_button_release_event(move |_, ev| {
+        if ev.button() == 1 {
+            share_cb();
+        }
+        glib::Propagation::Stop
+    });
+
     let settings_btn = DrawingArea::new();
     settings_btn.set_size_request(32, 32);
     settings_btn.set_valign(Align::Center);
@@ -525,8 +554,10 @@ pub fn build(
         glib::Propagation::Stop
     });
     preferences::repaint_on_change(&edit_btn);
+    preferences::repaint_on_change(&share_btn);
     preferences::repaint_on_change(&settings_btn);
     toolbar.pack_end(&settings_btn, false, false, 0);
+    toolbar.pack_end(&share_btn, false, false, 0);
     toolbar.pack_end(&edit_btn, false, false, 0);
     root.pack_end(&toolbar, false, false, 0);
 

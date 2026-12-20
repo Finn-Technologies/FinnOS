@@ -4,6 +4,7 @@ use std::{
     ffi::CString,
     io,
     os::unix::io::RawFd,
+    path::PathBuf,
     ptr,
 };
 
@@ -14,6 +15,10 @@ pub struct PtySession {
 
 impl PtySession {
     pub fn spawn(cols: u16, rows: u16) -> io::Result<Self> {
+        Self::spawn_in(cols, rows, None, "FinnOS")
+    }
+
+    pub fn spawn_in(cols: u16, rows: u16, workdir: Option<PathBuf>, theme: &str) -> io::Result<Self> {
         let mut master: RawFd = -1;
         let mut slave: RawFd = -1;
         let mut ws = libc::winsize {
@@ -36,6 +41,11 @@ impl PtySession {
         let shell_c = CString::new(shell.clone()).unwrap_or_else(|_| CString::new("/bin/sh").unwrap());
         let term_c = CString::new("TERM=xterm-256color").unwrap();
         let colorterm_c = CString::new("COLORTERM=truecolor").unwrap();
+        let theme_c = CString::new(format!("FINN_TERM_THEME={theme}")).ok();
+        let argv_shell = format!("-{}", shell.rsplit('/').next().unwrap_or("sh"));
+        let arg0_c = CString::new(argv_shell).unwrap_or_else(|_| CString::new("sh").unwrap());
+        let work_c = workdir
+            .and_then(|p| CString::new(p.to_string_lossy().as_bytes().to_vec()).ok());
 
         let pid = unsafe { libc::fork() };
         if pid < 0 {
@@ -59,7 +69,13 @@ impl PtySession {
                 }
                 libc::putenv(term_c.as_ptr() as *mut libc::c_char);
                 libc::putenv(colorterm_c.as_ptr() as *mut libc::c_char);
-                let argv = [shell_c.as_ptr(), ptr::null()];
+                if let Some(ref tc) = theme_c {
+                    libc::putenv(tc.as_ptr() as *mut libc::c_char);
+                }
+                if let Some(ref wc) = work_c {
+                    libc::chdir(wc.as_ptr());
+                }
+                let argv = [arg0_c.as_ptr(), ptr::null()];
                 libc::execvp(shell_c.as_ptr(), argv.as_ptr());
                 libc::_exit(127);
             }
@@ -79,12 +95,16 @@ impl PtySession {
         })
     }
 
+    pub fn cwd(&self) -> Option<PathBuf> {
+        std::fs::read_link(format!("/proc/{}/cwd", self.child_pid)).ok()
+    }
+
     pub fn read_available(&self, buf: &mut [u8]) -> io::Result<Option<usize>> {
         let n = unsafe { libc::read(self.master_fd, buf.as_mut_ptr() as *mut _, buf.len()) };
         if n > 0 {
             Ok(Some(n as usize))
         } else if n == 0 {
-            Ok(Some(0)) // EOF
+            Ok(Some(0))
         } else {
             let err = io::Error::last_os_error();
             if err.kind() == io::ErrorKind::WouldBlock || err.raw_os_error() == Some(libc::EIO) {
@@ -100,6 +120,8 @@ impl PtySession {
             let n = unsafe { libc::write(self.master_fd, data.as_ptr() as *const _, data.len()) };
             if n > 0 {
                 data = &data[n as usize..];
+            } else if n < 0 && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+                continue;
             } else {
                 break;
             }
@@ -118,10 +140,19 @@ impl PtySession {
         }
     }
 
-    pub fn try_reap(&self) -> bool {
+    pub fn try_reap(&self) -> Option<i32> {
         let mut status: libc::c_int = 0;
         let rc = unsafe { libc::waitpid(self.child_pid, &mut status, libc::WNOHANG) };
-        rc == self.child_pid
+        if rc == self.child_pid {
+            // WIFEXITED / WEXITSTATUS
+            if status & 0x7f == 0 {
+                Some((status >> 8) & 0xff)
+            } else {
+                Some(128 + (status & 0x7f))
+            }
+        } else {
+            None
+        }
     }
 }
 

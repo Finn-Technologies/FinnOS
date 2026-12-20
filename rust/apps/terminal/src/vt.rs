@@ -1,8 +1,13 @@
-//! Pure-Rust VT100/ANSI terminal state machine, scrollback buffer, and color palette.
+//! Pure-Rust VT100/ANSI terminal state machine, scrollback buffer, and parser.
+//!
+//! Ported and extended from the FinnOS terminal model: complete CSI handling
+//! (ED/ECH/ICH/DCH/IL/DL/DECSTBM/DECSC/DECRC), 16/256/24-bit colour,
+//! deferred wrap, stateful UTF-8, alternate screen, bracketed paste,
+//! scrollback limit, OSC 10/11 colour queries and OSC 52 clipboard writes.
 
 use std::collections::VecDeque;
 
-const MAX_SCROLLBACK: usize = 2000;
+pub const DEFAULT_SCROLLBACK: usize = 5000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Color {
@@ -58,9 +63,12 @@ impl Default for Cell {
 enum ParserState {
     Ground,
     Escape,
+    EscapeIntermediate,
     Csi,
     Osc,
     OscEsc,
+    Apc,
+    ApcEsc,
 }
 
 pub struct TerminalGrid {
@@ -69,6 +77,7 @@ pub struct TerminalGrid {
     cells: Vec<Vec<Cell>>,
     alt_cells: Option<Vec<Vec<Cell>>>,
     scrollback: VecDeque<Vec<Cell>>,
+    pub scrollback_limit: usize,
     pub scroll_offset: usize,
     pub cursor_x: usize,
     pub cursor_y: usize,
@@ -76,6 +85,8 @@ pub struct TerminalGrid {
     alt_saved_cursor: (usize, usize, Style),
     pub cursor_visible: bool,
     pub app_cursor_keys: bool,
+    pub bracketed_paste: bool,
+    pub autowrap: bool,
     scroll_top: usize,
     scroll_bottom: usize,
     cur_style: Style,
@@ -83,8 +94,36 @@ pub struct TerminalGrid {
     csi_buf: String,
     osc_buf: String,
     utf8_buf: Vec<u8>,
+    wrap_pending: bool,
     pub title: String,
     pub dirty: bool,
+    pub clear_count: u64,
+    pending_color_query: Option<u8>,
+    pending_clipboard: Option<String>,
+}
+
+fn resize_matrix(cells: &[Vec<Cell>], old_cols: usize, old_rows: usize, new_cols: usize, new_rows: usize) -> Vec<Vec<Cell>> {
+    let mut next = vec![vec![Cell::default(); new_cols]; new_rows];
+    let copy_rows = old_rows.min(cells.len()).min(new_rows);
+    let row_offset = old_rows.saturating_sub(new_rows);
+    for y in 0..copy_rows {
+        let src_y = y + row_offset;
+        let Some(src) = cells.get(src_y) else { continue };
+        let copy_cols = old_cols.min(new_cols).min(src.len());
+        if copy_cols > 0 {
+            next[y][..copy_cols].copy_from_slice(&src[..copy_cols]);
+        }
+    }
+    next
+}
+
+fn normalize_matrix(mut cells: Vec<Vec<Cell>>, cols: usize, rows: usize) -> Vec<Vec<Cell>> {
+    cells.resize_with(rows, || vec![Cell::default(); cols]);
+    for row in &mut cells {
+        if row.len() < cols { row.resize(cols, Cell::default()); }
+        else { row.truncate(cols); }
+    }
+    cells
 }
 
 impl TerminalGrid {
@@ -97,6 +136,7 @@ impl TerminalGrid {
             cells: vec![vec![Cell::default(); c]; r],
             alt_cells: None,
             scrollback: VecDeque::new(),
+            scrollback_limit: DEFAULT_SCROLLBACK,
             scroll_offset: 0,
             cursor_x: 0,
             cursor_y: 0,
@@ -104,6 +144,8 @@ impl TerminalGrid {
             alt_saved_cursor: (0, 0, Style::default()),
             cursor_visible: true,
             app_cursor_keys: false,
+            bracketed_paste: false,
+            autowrap: true,
             scroll_top: 0,
             scroll_bottom: r - 1,
             cur_style: Style::default(),
@@ -111,9 +153,22 @@ impl TerminalGrid {
             csi_buf: String::new(),
             osc_buf: String::new(),
             utf8_buf: Vec::new(),
+            wrap_pending: false,
             title: "Terminal".into(),
             dirty: true,
+            clear_count: 0,
+            pending_color_query: None,
+            pending_clipboard: None,
         }
+    }
+
+    pub fn set_scrollback_limit(&mut self, limit: usize) {
+        self.scrollback_limit = limit.clamp(500, 50_000);
+        while self.scrollback.len() > self.scrollback_limit {
+            self.scrollback.pop_front();
+            self.scroll_offset = self.scroll_offset.saturating_sub(1);
+        }
+        self.dirty = true;
     }
 
     pub fn resize(&mut self, new_cols: usize, new_rows: usize) {
@@ -122,14 +177,13 @@ impl TerminalGrid {
         if c == self.cols && r == self.rows {
             return;
         }
-        let mut next = vec![vec![Cell::default(); c]; r];
-        let copy_rows = self.rows.min(r);
-        let copy_cols = self.cols.min(c);
-        let row_offset = self.rows.saturating_sub(r);
-        for y in 0..copy_rows {
-            let src_y = y + row_offset;
-            next[y][..copy_cols].copy_from_slice(&self.cells[src_y][..copy_cols]);
+        let old_cols = self.cols;
+        let old_rows = self.rows;
+        let next = resize_matrix(&self.cells, old_cols, old_rows, c, r);
+        if let Some(alt) = self.alt_cells.as_mut() {
+            *alt = resize_matrix(alt, old_cols, old_rows, c, r);
         }
+        let row_offset = self.rows.saturating_sub(r);
         self.cells = next;
         self.cols = c;
         self.rows = r;
@@ -137,18 +191,95 @@ impl TerminalGrid {
         self.cursor_y = self.cursor_y.saturating_sub(row_offset).min(r - 1);
         self.scroll_top = 0;
         self.scroll_bottom = r - 1;
+        self.wrap_pending = false;
         self.scroll_offset = self.scroll_offset.min(self.scrollback.len());
         self.dirty = true;
     }
 
-    #[cfg(test)]
     pub fn scrollback_len(&self) -> usize {
         self.scrollback.len()
+    }
+
+    pub fn alt_screen_active(&self) -> bool {
+        self.alt_cells.is_some()
+    }
+
+    pub fn scrollback_line(&self, idx: usize) -> Option<&[Cell]> {
+        self.scrollback.get(idx).map(Vec::as_slice)
+    }
+
+    pub fn row(&self, y: usize) -> &[Cell] {
+        self.cells
+            .get(y)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    /// Total virtual lines: scrollback followed by the live screen.
+    pub fn total_lines(&self) -> usize {
+        self.scrollback.len() + self.rows
+    }
+
+    /// Absolute virtual row (ignores current scroll offset).
+    pub fn virtual_row(&self, abs: usize) -> Option<&[Cell]> {
+        let sb = self.scrollback.len();
+        if abs < sb {
+            self.scrollback.get(abs).map(Vec::as_slice)
+        } else {
+            self.cells.get(abs - sb).map(Vec::as_slice)
+        }
+    }
+
+    /// Returns the row visible at viewport line `vy` (`0..self.rows`).
+    pub fn visible_row(&self, vy: usize) -> &[Cell] {
+        let sb_len = self.scrollback.len();
+        let start = sb_len.saturating_sub(self.scroll_offset);
+        self.virtual_row(start + vy).unwrap_or(&[])
+    }
+
+    pub fn line_text(&self, abs: usize) -> String {
+        self.virtual_row(abs)
+            .map(|row| row.iter().map(|c| if c.ch == '\0' { ' ' } else { c.ch }).collect())
+            .unwrap_or_default()
+    }
+
+    /// Exports the current visible screen as trimmed plain text.
+    pub fn screen_text(&self) -> String {
+        let mut lines = Vec::with_capacity(self.rows);
+        for y in 0..self.rows {
+            let s: String = self.visible_row(y).iter().map(|c| c.ch).collect();
+            lines.push(s.trim_end().to_owned());
+        }
+        while lines.last().is_some_and(|l| l.is_empty()) {
+            lines.pop();
+        }
+        lines.join("\n")
+    }
+
+    /// Exports scrollback + screen as trimmed plain text.
+    pub fn all_text(&self) -> String {
+        let mut lines = Vec::with_capacity(self.total_lines());
+        for abs in 0..self.total_lines() {
+            let s = self.line_text(abs);
+            lines.push(s.trim_end().to_owned());
+        }
+        while lines.last().is_some_and(|l| l.is_empty()) {
+            lines.pop();
+        }
+        lines.join("\n")
     }
 
     pub fn scroll_by(&mut self, delta_lines: isize) {
         let max = self.scrollback.len() as isize;
         let next = (self.scroll_offset as isize + delta_lines).clamp(0, max) as usize;
+        if next != self.scroll_offset {
+            self.scroll_offset = next;
+            self.dirty = true;
+        }
+    }
+
+    pub fn set_scroll_offset(&mut self, offset: usize) {
+        let next = offset.min(self.scrollback.len());
         if next != self.scroll_offset {
             self.scroll_offset = next;
             self.dirty = true;
@@ -162,33 +293,39 @@ impl TerminalGrid {
         }
     }
 
-    /// Returns the row slice visible at viewport line `vy` (`0..self.rows`).
-    pub fn visible_row(&self, vy: usize) -> &[Cell] {
-        let sb_len = self.scrollback.len();
-        let start = sb_len.saturating_sub(self.scroll_offset);
-        let abs = start + vy;
-        if abs < sb_len {
-            &self.scrollback[abs]
-        } else {
-            let row_idx = abs - sb_len;
-            self.cells
-                .get(row_idx)
-                .map(Vec::as_slice)
-                .unwrap_or(&[])
-        }
+    pub fn clear_screen(&mut self) {
+        let blank = vec![vec![Cell::default(); self.cols]; self.rows];
+        self.cells = blank;
+        self.cursor_x = 0;
+        self.cursor_y = 0;
+        self.saved_cursor = (0, 0, Style::default());
+        self.cur_style = Style::default();
+        self.scroll_top = 0;
+        self.scroll_bottom = self.rows - 1;
+        self.wrap_pending = false;
+        self.dirty = true;
     }
 
-    /// Exports the current visible screen as trimmed plain text (for Copy).
-    pub fn screen_text(&self) -> String {
-        let mut lines = Vec::with_capacity(self.rows);
-        for y in 0..self.rows {
-            let s: String = self.visible_row(y).iter().map(|c| c.ch).collect();
-            lines.push(s.trim_end().to_owned());
+    pub fn clear_scrollback(&mut self) {
+        self.scrollback.clear();
+        self.scroll_offset = 0;
+        self.dirty = true;
+    }
+
+    pub fn take_color_query(&mut self) -> Option<u8> {
+        self.pending_color_query.take()
+    }
+
+    pub fn take_clipboard_write(&mut self) -> Option<String> {
+        self.pending_clipboard.take()
+    }
+
+    pub fn take_title(&mut self) -> Option<String> {
+        if self.dirty {
+            Some(self.title.clone())
+        } else {
+            None
         }
-        while lines.last().is_some_and(|l| l.is_empty()) {
-            lines.pop();
-        }
-        lines.join("\n")
     }
 
     pub fn feed_bytes(&mut self, bytes: &[u8]) {
@@ -220,18 +357,23 @@ impl TerminalGrid {
         match self.state {
             ParserState::Ground => match b {
                 0x1b => self.state = ParserState::Escape,
-                b'\r' => self.cursor_x = 0,
+                b'\r' => {
+                    self.cursor_x = 0;
+                    self.wrap_pending = false;
+                }
                 b'\n' | 0x0b | 0x0c => self.line_feed(),
                 0x08 => {
+                    self.wrap_pending = false;
                     if self.cursor_x > 0 {
                         self.cursor_x -= 1;
                     }
                 }
                 b'\t' => {
+                    self.wrap_pending = false;
                     let next = ((self.cursor_x / 8) + 1) * 8;
                     self.cursor_x = next.min(self.cols - 1);
                 }
-                0x07 => {} // BEL ignored cleanly
+                0x07 => {}
                 0x20..=0x7e => self.put_char(b as char),
                 _ => {}
             },
@@ -244,15 +386,18 @@ impl TerminalGrid {
                     self.osc_buf.clear();
                     self.state = ParserState::Osc;
                 }
+                b'P' | b'_' | b'^' => {
+                    self.state = ParserState::Apc;
+                }
+                b'(' | b')' | b'*' | b'+' | b'#' | b'%' => {
+                    self.state = ParserState::EscapeIntermediate;
+                }
                 b'7' => {
-                    self.saved_cursor = (self.cursor_x, self.cursor_y, self.cur_style);
+                    self.save_cursor();
                     self.state = ParserState::Ground;
                 }
                 b'8' => {
-                    let (x, y, st) = self.saved_cursor;
-                    self.cursor_x = x.min(self.cols - 1);
-                    self.cursor_y = y.min(self.rows - 1);
-                    self.cur_style = st;
+                    self.restore_cursor();
                     self.state = ParserState::Ground;
                 }
                 b'M' => {
@@ -270,20 +415,21 @@ impl TerminalGrid {
                 }
                 b'c' => {
                     let (c, r) = (self.cols, self.rows);
+                    let limit = self.scrollback_limit;
                     *self = Self::new(c, r);
-                }
-                b'(' | b')' | b'*' | b'+' => {
-                    // Charset selection sequences; consume safely back to ground on next byte.
-                    self.state = ParserState::Ground;
+                    self.scrollback_limit = limit;
                 }
                 _ => self.state = ParserState::Ground,
             },
+            ParserState::EscapeIntermediate => {
+                self.state = ParserState::Ground;
+            }
             ParserState::Csi => {
                 if (0x40..=0x7e).contains(&b) {
                     let seq = std::mem::take(&mut self.csi_buf);
                     self.handle_csi(&seq, b as char);
                     self.state = ParserState::Ground;
-                } else if self.csi_buf.len() < 128 {
+                } else if self.csi_buf.len() < 256 {
                     self.csi_buf.push(b as char);
                 }
             }
@@ -294,7 +440,7 @@ impl TerminalGrid {
                     self.state = ParserState::Ground;
                 }
                 0x1b => self.state = ParserState::OscEsc,
-                _ if self.osc_buf.len() < 512 => self.osc_buf.push(b as char),
+                _ if self.osc_buf.len() < 8192 => self.osc_buf.push(b as char),
                 _ => {}
             },
             ParserState::OscEsc => {
@@ -304,10 +450,39 @@ impl TerminalGrid {
                 }
                 self.state = ParserState::Ground;
             }
+            ParserState::Apc => {
+                if b == 0x1b {
+                    self.state = ParserState::ApcEsc;
+                }
+            }
+            ParserState::ApcEsc => {
+                self.state = if b == b'\\' {
+                    ParserState::Ground
+                } else {
+                    ParserState::Apc
+                };
+            }
         }
     }
 
+    fn save_cursor(&mut self) {
+        self.saved_cursor = (self.cursor_x, self.cursor_y, self.cur_style);
+    }
+
+    fn restore_cursor(&mut self) {
+        let (x, y, st) = self.saved_cursor;
+        self.cursor_x = x.min(self.cols - 1);
+        self.cursor_y = y.min(self.rows - 1);
+        self.cur_style = st;
+        self.wrap_pending = false;
+    }
+
     fn put_char(&mut self, ch: char) {
+        if self.wrap_pending {
+            self.cursor_x = 0;
+            self.line_feed();
+            self.wrap_pending = false;
+        }
         if self.cursor_x >= self.cols {
             self.cursor_x = 0;
             self.line_feed();
@@ -320,10 +495,18 @@ impl TerminalGrid {
             cell.ch = ch;
             cell.style = self.cur_style;
         }
-        self.cursor_x += 1;
+        if self.cursor_x + 1 >= self.cols {
+            if self.autowrap {
+                self.wrap_pending = true;
+            }
+            self.cursor_x = self.cols - 1;
+        } else {
+            self.cursor_x += 1;
+        }
     }
 
     fn line_feed(&mut self) {
+        self.wrap_pending = false;
         if self.cursor_y == self.scroll_bottom {
             self.scroll_up(1);
         } else if self.cursor_y + 1 < self.rows {
@@ -332,6 +515,7 @@ impl TerminalGrid {
     }
 
     fn reverse_index(&mut self) {
+        self.wrap_pending = false;
         if self.cursor_y == self.scroll_top {
             self.scroll_down(1);
         } else if self.cursor_y > 0 {
@@ -349,7 +533,7 @@ impl TerminalGrid {
         for _ in 0..count {
             let line = self.cells.remove(top);
             if self.alt_cells.is_none() && top == 0 {
-                if self.scrollback.len() >= MAX_SCROLLBACK {
+                while self.scrollback.len() >= self.scrollback_limit {
                     self.scrollback.pop_front();
                 }
                 self.scrollback.push_back(line);
@@ -373,12 +557,29 @@ impl TerminalGrid {
             self.cells.insert(top, vec![Cell::default(); self.cols]);
         }
     }
-
     fn handle_osc(&mut self, seq: &str) {
-        if let Some((code, val)) = seq.split_once(';') {
-            if matches!(code, "0" | "2") && !val.trim().is_empty() {
+        let (code, val) = seq.split_once(';').unwrap_or((seq, ""));
+        match code {
+            "0" | "2" if !val.trim().is_empty() => {
                 self.title = val.trim().to_owned();
             }
+            "10" | "11" if val.trim() == "?" => {
+                self.pending_color_query = Some(code.parse().unwrap_or(11));
+            }
+            "52" => {
+                // OSC 52;c;<base64> — write clipboard (ignore read queries "?").
+                let payload = val.split_once(';').map(|(_, p)| p).unwrap_or(val);
+                if payload != "?" {
+                    if let Some(decoded) = decode_base64(payload.trim()) {
+                        if let Ok(text) = String::from_utf8(decoded) {
+                            if !text.is_empty() {
+                                self.pending_clipboard = Some(text);
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -387,7 +588,7 @@ impl TerminalGrid {
             return Vec::new();
         }
         raw.split(';')
-            .map(|p| p.parse::<usize>().unwrap_or(0))
+            .map(|p| p.trim_matches(|c: char| !c.is_ascii_digit()).parse::<usize>().unwrap_or(0))
             .collect()
     }
 
@@ -398,25 +599,10 @@ impl TerminalGrid {
             for p in params {
                 match p {
                     1 => self.app_cursor_keys = enable,
+                    7 => self.autowrap = enable,
                     25 => self.cursor_visible = enable,
-                    1049 | 47 | 1047 => {
-                        if enable && self.alt_cells.is_none() {
-                            self.alt_saved_cursor = (self.cursor_x, self.cursor_y, self.cur_style);
-                            let blank = vec![vec![Cell::default(); self.cols]; self.rows];
-                            let prev = std::mem::replace(&mut self.cells, blank);
-                            self.alt_cells = Some(prev);
-                            self.cursor_x = 0;
-                            self.cursor_y = 0;
-                        } else if !enable {
-                            if let Some(main) = self.alt_cells.take() {
-                                self.cells = main;
-                                let (x, y, st) = self.alt_saved_cursor;
-                                self.cursor_x = x.min(self.cols - 1);
-                                self.cursor_y = y.min(self.rows - 1);
-                                self.cur_style = st;
-                            }
-                        }
-                    }
+                    47 | 1047 | 1049 => self.set_alt_screen(enable),
+                    2004 => self.bracketed_paste = enable,
                     _ => {}
                 }
             }
@@ -426,6 +612,7 @@ impl TerminalGrid {
         let params = Self::parse_params(raw);
         let p0 = params.first().copied().unwrap_or(0);
         let n1 = if p0 == 0 { 1 } else { p0 };
+        self.wrap_pending = false;
 
         match final_ch {
             'A' => self.cursor_y = self.cursor_y.saturating_sub(n1),
@@ -465,6 +652,7 @@ impl TerminalGrid {
                     for y in 0..self.rows {
                         self.clear_line_range(y, 0, self.cols);
                     }
+                    self.clear_count = self.clear_count.wrapping_add(1);
                     if p0 == 3 {
                         self.scrollback.clear();
                         self.scroll_offset = 0;
@@ -531,15 +719,32 @@ impl TerminalGrid {
                 self.cursor_x = 0;
                 self.cursor_y = 0;
             }
-            's' => self.saved_cursor = (self.cursor_x, self.cursor_y, self.cur_style),
-            'u' => {
-                let (x, y, st) = self.saved_cursor;
+            's' => self.save_cursor(),
+            'u' => self.restore_cursor(),
+            'm' => self.apply_sgr(&params),
+            _ => {}
+        }
+    }
+
+    fn set_alt_screen(&mut self, enable: bool) {
+        if enable && self.alt_cells.is_none() {
+            self.alt_saved_cursor = (self.cursor_x, self.cursor_y, self.cur_style);
+            let blank = vec![vec![Cell::default(); self.cols]; self.rows];
+            let prev = std::mem::replace(&mut self.cells, blank);
+            self.alt_cells = Some(prev);
+            self.cursor_x = 0;
+            self.cursor_y = 0;
+            self.scroll_offset = 0;
+            self.wrap_pending = false;
+        } else if !enable {
+            if let Some(main) = self.alt_cells.take() {
+                self.cells = normalize_matrix(main, self.cols, self.rows);
+                let (x, y, st) = self.alt_saved_cursor;
                 self.cursor_x = x.min(self.cols - 1);
                 self.cursor_y = y.min(self.rows - 1);
                 self.cur_style = st;
+                self.wrap_pending = false;
             }
-            'm' => self.apply_sgr(&params),
-            _ => {}
         }
     }
 
@@ -620,89 +825,33 @@ impl TerminalGrid {
     }
 }
 
-/// Resolves a terminal `Color` to normalized `(r, g, b)` matching FinnOS dark/light glass themes.
-pub fn resolve_rgb(color: Color, is_fg: bool, dark: bool) -> (f64, f64, f64) {
-    match color {
-        Color::DefaultFg => {
-            if dark {
-                (0.92, 0.94, 0.97)
-            } else {
-                (0.08, 0.10, 0.14)
-            }
-        }
-        Color::DefaultBg => {
-            if dark {
-                (0.07, 0.08, 0.11)
-            } else {
-                (0.97, 0.98, 0.99)
-            }
-        }
-        Color::Rgb(r, g, b) => (f64::from(r) / 255.0, f64::from(g) / 255.0, f64::from(b) / 255.0),
-        Color::Ansi(idx) => {
-            let (r, g, b) = ansi_256_rgb(idx, dark, is_fg);
-            (f64::from(r) / 255.0, f64::from(g) / 255.0, f64::from(b) / 255.0)
-        }
+fn b64_val(c: u8) -> Option<u8> {
+    match c {
+        b'A'..=b'Z' => Some(c - b'A'),
+        b'a'..=b'z' => Some(c - b'a' + 26),
+        b'0'..=b'9' => Some(c - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
     }
 }
 
-fn ansi_256_rgb(idx: u8, dark: bool, _is_fg: bool) -> (u8, u8, u8) {
-    const DARK_16: [(u8, u8, u8); 16] = [
-        (30, 34, 42),
-        (239, 83, 80),
-        (102, 187, 106),
-        (255, 202, 40),
-        (66, 165, 245),
-        (171, 71, 188),
-        (38, 198, 218),
-        (220, 224, 232),
-        (110, 118, 132),
-        (255, 112, 107),
-        (129, 212, 133),
-        (255, 220, 102),
-        (100, 188, 255),
-        (206, 118, 222),
-        (96, 224, 240),
-        (255, 255, 255),
-    ];
-    const LIGHT_16: [(u8, u8, u8); 16] = [
-        (24, 28, 36),
-        (211, 47, 47),
-        (46, 125, 50),
-        (180, 120, 0),
-        (0, 102, 219),
-        (123, 31, 162),
-        (0, 131, 143),
-        (190, 196, 206),
-        (110, 118, 132),
-        (229, 57, 53),
-        (56, 142, 60),
-        (210, 145, 0),
-        (25, 118, 210),
-        (156, 39, 176),
-        (0, 151, 167),
-        (250, 250, 252),
-    ];
-    match idx {
-        0..=15 => {
-            if dark {
-                DARK_16[idx as usize]
-            } else {
-                LIGHT_16[idx as usize]
-            }
-        }
-        16..=231 => {
-            let n = idx - 16;
-            let ri = n / 36;
-            let gi = (n % 36) / 6;
-            let bi = n % 6;
-            let chan = |v: u8| if v == 0 { 0 } else { 55 + v * 40 };
-            (chan(ri), chan(gi), chan(bi))
-        }
-        _ => {
-            let gray = 8 + (idx - 232) * 10;
-            (gray, gray, gray)
+pub fn decode_base64(input: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut acc: u32 = 0;
+    let mut bits = 0;
+    for &b in input.as_bytes() {
+        if b == b'=' { break; }
+        if b.is_ascii_whitespace() { continue; }
+        let v = b64_val(b)?;
+        acc = (acc << 6) | u32::from(v);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((acc >> bits) & 0xff) as u8);
         }
     }
+    Some(out)
 }
 
 #[cfg(test)]
@@ -759,5 +908,74 @@ mod tests {
         g.feed_bytes(&bytes[..1]);
         g.feed_bytes(&bytes[1..]);
         assert_eq!(g.visible_row(0)[0].ch, 'é');
+    }
+
+    #[test]
+    fn deferred_wrap_keeps_last_column() {
+        let mut g = TerminalGrid::new(5, 3);
+        g.feed_bytes(b"abcdef");
+        assert_eq!(g.line_text(0), "abcde");
+        assert_eq!(g.line_text(1).trim_end(), "f");
+        assert_eq!(g.cursor_y, 1);
+        assert_eq!(g.cursor_x, 1);
+    }
+
+    #[test]
+    fn bracketed_paste_and_color_queries() {
+        let mut g = TerminalGrid::new(20, 4);
+        g.feed_bytes(b"\x1b[?2004h\x1b]11;?\x07");
+        assert!(g.bracketed_paste);
+        assert_eq!(g.take_color_query(), Some(11));
+        g.feed_bytes(b"\x1b]52;c;aGVsbG8=\x07");
+        assert_eq!(g.take_clipboard_write().as_deref(), Some("hello"));
+    }
+
+    #[test]
+    fn scrollback_limit_is_respected() {
+        let mut g = TerminalGrid::new(10, 2);
+        g.set_scrollback_limit(500);
+        for i in 0..510 {
+            g.feed_bytes(format!("{i}\r\n").as_bytes());
+        }
+        assert_eq!(g.scrollback_len(), 500);
+        assert_eq!(g.line_text(0).trim_end(), "9");
+    }
+
+    #[test]
+    fn clear_screen_and_scrollback() {
+        let mut g = TerminalGrid::new(10, 2);
+        g.feed_bytes(b"one\r\ntwo\r\nthree");
+        g.clear_screen();
+        assert_eq!(g.screen_text(), "");
+        g.clear_scrollback();
+        assert_eq!(g.scrollback_len(), 0);
+    }
+
+    #[test]
+    fn virtual_rows_span_scrollback_and_screen() {
+        let mut g = TerminalGrid::new(10, 2);
+        g.feed_bytes(b"a\r\nb\r\nc\r\nd");
+        assert_eq!(g.scrollback_len(), 2);
+        assert_eq!(g.line_text(0).trim_end(), "a");
+        assert_eq!(g.line_text(2).trim_end(), "c");
+    }
+
+    #[test]
+    fn resize_keeps_alt_screen_consistent() {
+        let mut g = TerminalGrid::new(10, 5);
+        g.feed_bytes(b"main");
+        g.feed_bytes(b"\x1b[?1049h");
+        g.feed_bytes(b"alt");
+        g.resize(20, 10);
+        g.feed_bytes(b"\x1b[?1049l");
+        assert_eq!(g.cols, 20);
+        assert_eq!(g.rows, 10);
+        assert_eq!(g.cells.len(), 10);
+        assert!(g.cells.iter().all(|row| row.len() == 20));
+        g.feed_bytes(b"\x1b[?1049h");
+        g.resize(8, 4);
+        g.feed_bytes(b"\x1b[?1049l");
+        assert_eq!(g.cells.len(), 4);
+        assert!(g.cells.iter().all(|row| row.len() == 8));
     }
 }

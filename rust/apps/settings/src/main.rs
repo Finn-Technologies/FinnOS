@@ -25,6 +25,7 @@ const NAV_ITEMS: &[NavItem] = &[
     NavItem { id: "wifi", label: "Wi-Fi", heading: "Wi-Fi", badge_rgb: (0x00, 0x7B, 0xFF), icon_svg: icons::WIFI, group: 0 },
     NavItem { id: "bluetooth", label: "Bluetooth", heading: "Bluetooth", badge_rgb: (0x00, 0x7B, 0xFF), icon_svg: icons::BLUETOOTH, group: 0 },
     NavItem { id: "network", label: "Network", heading: "Network", badge_rgb: (0x00, 0x7B, 0xFF), icon_svg: icons::GLOBE, group: 0 },
+    NavItem { id: "handshake", label: "Handshake", heading: "Handshake", badge_rgb: (0x00, 0x66, 0xDB), icon_svg: icons::HANDSHAKE, group: 0 },
     NavItem { id: "general", label: "General", heading: "General", badge_rgb: (0xAE, 0xAE, 0xAE), icon_svg: icons::COG, group: 1 },
     NavItem { id: "appearance", label: "Appearance", heading: "Appearance", badge_rgb: (0x00, 0x00, 0x00), icon_svg: icons::SWATCH, group: 1 },
     NavItem { id: "display", label: "Display", heading: "Display", badge_rgb: (0x00, 0x7B, 0xFF), icon_svg: icons::SUN, group: 1 },
@@ -214,6 +215,7 @@ fn build_ui(app: &gtk::Application, initial_page: &str) {
     stack.add_named(&pages::wifi_page(), "wifi");
     stack.add_named(&pages::bluetooth_page(), "bluetooth");
     stack.add_named(&pages::network_page(), "network");
+    stack.add_named(&pages::handshake_page(), "handshake");
     stack.add_named(&pages::general_page(), "general");
     stack.add_named(&pages::appearance_page(), "appearance");
     stack.add_named(&pages::display_page(), "display");
@@ -231,6 +233,36 @@ fn build_ui(app: &gtk::Application, initial_page: &str) {
     hdr_row.set_margin_top(10);
     hdr_row.set_margin_bottom(8);
 
+    let page_icon = DrawingArea::new();
+    page_icon.set_size_request(22, 22);
+    page_icon.set_valign(Align::Center);
+    page_icon.connect_draw(|w, cr| {
+        let scale = w.scale_factor().max(1);
+        let a = preferences::accent_rgba();
+        if let Some(pb) = media::render_svg_bytes_tinted_cached(
+            "settings-handshake-header",
+            icons::HANDSHAKE,
+            22,
+            22,
+            scale,
+            (
+                (a.0 * 255.0).round().clamp(0.0, 255.0) as u8,
+                (a.1 * 255.0).round().clamp(0.0, 255.0) as u8,
+                (a.2 * 255.0).round().clamp(0.0, 255.0) as u8,
+                255,
+            ),
+        ) {
+            cr.save().ok();
+            cr.scale(1.0 / f64::from(scale), 1.0 / f64::from(scale));
+            cr.set_source_pixbuf(&pb, 0.0, 0.0);
+            let _ = cr.paint();
+            cr.restore().ok();
+        }
+        glib::Propagation::Proceed
+    });
+    preferences::repaint_on_change(&page_icon);
+    page_icon.set_visible(default_id == "handshake");
+
     let page_title = Label::new(None);
     page_title.set_xalign(0.0);
     let init_heading = NAV_ITEMS
@@ -240,6 +272,7 @@ fn build_ui(app: &gtk::Application, initial_page: &str) {
         .unwrap_or("About this device");
     page_title.set_markup(&format!("<span size='large'>{init_heading}</span>"));
     let controls = WindowControlsPill::new(glass_win.window());
+    hdr_row.pack_start(&page_icon, false, false, 0);
     hdr_row.pack_start(&page_title, true, true, 0);
     hdr_row.pack_end(controls.widget(), false, false, 0);
     content_hdr.add(&hdr_row);
@@ -296,12 +329,15 @@ fn build_ui(app: &gtk::Application, initial_page: &str) {
         let sel = selected.clone();
         let st = stack.clone();
         let ttl = page_title.clone();
+        let icon = page_icon.clone();
         let all = row_widgets.clone();
         eb.connect_button_release_event(move |_, ev| {
             if ev.button() == 1 {
                 *sel.borrow_mut() = item.id;
                 st.set_visible_child_name(item.id);
                 ttl.set_markup(&format!("<span size='large'>{}</span>", item.heading));
+                icon.set_visible(item.id == "handshake");
+                icon.queue_draw();
                 for r in all.borrow().iter() {
                     r.queue_draw();
                 }

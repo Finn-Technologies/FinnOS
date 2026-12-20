@@ -8,7 +8,7 @@ use std::{
 pub const MIN_ZOOM: f64 = 0.05;
 pub const MAX_ZOOM: f64 = 16.0;
 
-pub const SUPPORTED_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "gif", "svg", "svgz"];
+pub const SUPPORTED_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff", "svg", "svgz"];
 
 /// Returns true if the filename extension is decoded natively by `finn_ui::media`.
 pub fn is_supported_image(path: &Path) -> bool {
@@ -18,7 +18,8 @@ pub fn is_supported_image(path: &Path) -> bool {
         .is_some_and(|ext| SUPPORTED_EXTENSIONS.contains(&ext.as_str()))
 }
 
-/// Returns true when `path` looks like a PDF file (reported honestly as unsupported).
+/// Returns true when `path` looks like a PDF file.
+#[allow(dead_code)]
 pub fn is_pdf(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
@@ -181,6 +182,8 @@ mod tests {
         assert!(is_pdf(&pdf));
         assert!(is_supported_image(&c));
         assert!(!is_supported_image(&pdf));
+        assert!(is_supported_image(Path::new("scan.BMP")));
+        assert!(is_supported_image(Path::new("page.tiff")));
 
         let (list, idx) = collect_neighbors(&b);
         assert_eq!(list, vec![a, b, c]);

@@ -8,7 +8,7 @@ use finn_ui::{
     spring::{Spring, SpringController},
 };
 use gtk::{gdk, glib, prelude::*, Align, Box, DrawingArea, EventBox, Label, Orientation, Widget};
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, process::{Command, Stdio}, rc::Rc};
 
 #[derive(Clone)]
 pub struct FlyoutCard {
@@ -42,6 +42,10 @@ impl FlyoutCard {
 }
 
 fn wrap_frosted_flyout(width: i32, height: i32, margin_start: i32) -> (EventBox, Box, Rc<Cell<bool>>, Rc<Cell<f64>>, SpringController) {
+    wrap_frosted_flyout_at(width, height, margin_start, 74)
+}
+
+fn wrap_frosted_flyout_at(width: i32, height: i32, margin_start: i32, margin_bottom: i32) -> (EventBox, Box, Rc<Cell<bool>>, Rc<Cell<f64>>, SpringController) {
     let card = EventBox::new();
     card.set_no_show_all(true);
     card.set_visible(false);
@@ -49,7 +53,7 @@ fn wrap_frosted_flyout(width: i32, height: i32, margin_start: i32) -> (EventBox,
     card.set_size_request(width, height);
     card.set_halign(Align::Center);
     card.set_valign(Align::End);
-    card.set_margin_bottom(74);
+    card.set_margin_bottom(margin_bottom);
     if margin_start >= 0 {
         card.set_margin_start(margin_start);
     } else {
@@ -94,7 +98,7 @@ fn wrap_frosted_flyout(width: i32, height: i32, margin_start: i32) -> (EventBox,
         }
         if let Some(w) = weak_card.upgrade() {
             let offset = (1.0 - c) * 14.0;
-            w.set_margin_bottom((74.0 - offset).round() as i32);
+            w.set_margin_bottom((f64::from(margin_bottom) - offset).round() as i32);
             if !open_anim.get() && c <= 0.01 {
                 w.set_visible(false);
             }
@@ -102,6 +106,262 @@ fn wrap_frosted_flyout(width: i32, height: i32, margin_start: i32) -> (EventBox,
     });
 
     (card, content, open, progress, spring)
+}
+
+fn handshake_row(
+    icon_id: &'static str,
+    svg: &'static [u8],
+    label: &'static str,
+    args: &'static [&'static str],
+    accent: bool,
+    close: Rc<dyn Fn()>,
+    status: Rc<dyn Fn(String)>,
+) -> EventBox {
+    let eb = EventBox::new();
+    eb.set_visible_window(false);
+    eb.set_size_request(216, 42);
+    let row = Box::new(Orientation::Horizontal, 10);
+    row.set_margin_start(8);
+    row.set_margin_end(10);
+    row.set_size_request(216, 42);
+
+    let tile = DrawingArea::new();
+    tile.set_size_request(30, 30);
+    tile.set_valign(Align::Center);
+    tile.connect_draw(move |w, cr| {
+        let dark = assets::is_dark();
+        let accent_rgba = preferences::accent_rgba();
+        rounded_rect_path(cr, 0.5, 0.5, 29.0, 29.0, 9.0);
+        if accent {
+            cr.set_source_rgba(accent_rgba.0, accent_rgba.1, accent_rgba.2, if dark { 0.24 } else { 0.13 });
+            let _ = cr.fill_preserve();
+            cr.set_line_width(1.0);
+            cr.set_source_rgba(accent_rgba.0, accent_rgba.1, accent_rgba.2, if dark { 0.34 } else { 0.20 });
+            let _ = cr.stroke();
+        } else {
+            if dark {
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.08);
+            } else {
+                cr.set_source_rgba(0.0, 0.0, 0.0, 0.05);
+            }
+            let _ = cr.fill();
+        }
+        let tint = if accent {
+            let a = preferences::accent_rgba();
+            (
+                (a.0 * 255.0).round().clamp(0.0, 255.0) as u8,
+                (a.1 * 255.0).round().clamp(0.0, 255.0) as u8,
+                (a.2 * 255.0).round().clamp(0.0, 255.0) as u8,
+                255,
+            )
+        } else {
+            assets::icon_tint(dark, true)
+        };
+        assets::paint_svg_tinted(cr, w.upcast_ref(), icon_id, svg, 7.0, 7.0, 16, tint);
+        glib::Propagation::Proceed
+    });
+    preferences::repaint_on_change(&tile);
+
+    let text = Label::new(Some(label));
+    text.set_xalign(0.0);
+    text.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    text.style_context().add_class("shell-cc-title");
+    let apply = {
+        let t = text.clone();
+        move |dark: bool| {
+            let (on, off) = if dark {
+                ("shell-dark", "shell-light")
+            } else {
+                ("shell-light", "shell-dark")
+            };
+            t.style_context().add_class(on);
+            t.style_context().remove_class(off);
+        }
+    };
+    apply(assets::is_dark());
+    preferences::subscribe_widget(&text, move |_, p| apply(p.dark));
+
+    row.pack_start(&tile, false, false, 0);
+    row.pack_start(&text, true, true, 0);
+    eb.add(&row);
+    eb.add_events(gdk::EventMask::BUTTON_PRESS_MASK | gdk::EventMask::BUTTON_RELEASE_MASK);
+    eb.connect_button_press_event(|_, _| glib::Propagation::Stop);
+    eb.connect_button_release_event(move |_, ev| {
+        if ev.button() == 1 {
+            close();
+            match Command::new("finn-share-ui")
+                .args(args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+            {
+                Ok(_) => {}
+                Err(_) => status("Handshake is not installed".into()),
+            }
+        }
+        glib::Propagation::Stop
+    });
+    eb
+}
+
+/// Handshake launcher flyout anchored above the Control Center toolbar.
+pub fn build_share_menu(
+    on_close: impl Fn() + 'static,
+    on_status: impl Fn(String) + 'static,
+) -> FlyoutCard {
+    let (card, inner, open, _progress, spring) = wrap_frosted_flyout_at(252, 252, 332, 384);
+    let close_cb: Rc<dyn Fn()> = Rc::new(on_close);
+    let status_cb: Rc<dyn Fn(String)> = Rc::new(on_status);
+
+    let header = Box::new(Orientation::Horizontal, 10);
+    header.set_margin_bottom(4);
+    header.set_size_request(-1, 40);
+
+    let mark = DrawingArea::new();
+    mark.set_size_request(28, 28);
+    mark.set_valign(Align::Center);
+    mark.connect_draw(|w, cr| {
+        let dark = assets::is_dark();
+        let a = preferences::accent_rgba();
+        rounded_rect_path(cr, 0.5, 0.5, 27.0, 27.0, 9.0);
+        cr.set_source_rgba(a.0, a.1, a.2, if dark { 0.22 } else { 0.12 });
+        let _ = cr.fill();
+        assets::paint_svg_tinted(
+            cr,
+            w.upcast_ref(),
+            "share-menu-mark",
+            assets::SVG_HANDSHAKE,
+            6.0,
+            6.0,
+            16,
+            (
+                (a.0 * 255.0).round().clamp(0.0, 255.0) as u8,
+                (a.1 * 255.0).round().clamp(0.0, 255.0) as u8,
+                (a.2 * 255.0).round().clamp(0.0, 255.0) as u8,
+                255,
+            ),
+        );
+        glib::Propagation::Proceed
+    });
+    preferences::repaint_on_change(&mark);
+
+    let title = Label::new(Some("Handshake"));
+    title.set_xalign(0.0);
+    title.style_context().add_class("shell-flyout-title");
+    let apply_title = {
+        let t = title.clone();
+        move |dark: bool| {
+            let (on, off) = if dark {
+                ("shell-dark", "shell-light")
+            } else {
+                ("shell-light", "shell-dark")
+            };
+            t.style_context().add_class(on);
+            t.style_context().remove_class(off);
+        }
+    };
+    apply_title(assets::is_dark());
+    preferences::subscribe_widget(&title, move |_, p| apply_title(p.dark));
+    header.pack_start(&mark, false, false, 0);
+    header.pack_start(&title, true, true, 0);
+    inner.pack_start(&header, false, false, 0);
+
+    let sep = DrawingArea::new();
+    sep.set_size_request(-1, 1);
+    sep.connect_draw(|w, cr| {
+        let width = f64::from(w.allocated_width());
+        if assets::is_dark() {
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.12);
+        } else {
+            cr.set_source_rgba(0.0, 0.0, 0.0, 0.08);
+        }
+        cr.rectangle(0.0, 0.0, width, 1.0);
+        let _ = cr.fill();
+        glib::Propagation::Proceed
+    });
+    preferences::repaint_on_change(&sep);
+    inner.pack_start(&sep, false, false, 0);
+
+    inner.pack_start(
+        &handshake_row(
+            "share-files",
+            assets::SVG_FOLDER_PLUS,
+            "Send files",
+            &["--share"],
+            true,
+            close_cb.clone(),
+            status_cb.clone(),
+        ),
+        false,
+        false,
+        0,
+    );
+    inner.pack_start(
+        &handshake_row(
+            "share-show",
+            assets::SVG_GRID,
+            "Show code",
+            &["--pair-show"],
+            false,
+            close_cb.clone(),
+            status_cb.clone(),
+        ),
+        false,
+        false,
+        0,
+    );
+    inner.pack_start(
+        &handshake_row(
+            "share-enter",
+            assets::SVG_KEYBOARD,
+            "Enter code",
+            &["--pair-enter"],
+            false,
+            close_cb.clone(),
+            status_cb.clone(),
+        ),
+        false,
+        false,
+        0,
+    );
+    let sep2 = DrawingArea::new();
+    sep2.set_size_request(-1, 1);
+    sep2.connect_draw(|w, cr| {
+        let width = f64::from(w.allocated_width());
+        if assets::is_dark() {
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.12);
+        } else {
+            cr.set_source_rgba(0.0, 0.0, 0.0, 0.08);
+        }
+        cr.rectangle(0.0, 0.0, width, 1.0);
+        let _ = cr.fill();
+        glib::Propagation::Proceed
+    });
+    preferences::repaint_on_change(&sep2);
+    inner.pack_start(&sep2, false, false, 0);
+    inner.pack_start(
+        &handshake_row(
+            "share-open",
+            assets::SVG_HANDSHAKE,
+            "Open Handshake",
+            &[],
+            false,
+            close_cb,
+            status_cb,
+        ),
+        false,
+        false,
+        0,
+    );
+
+    let on_open: Rc<dyn Fn()> = Rc::new(|| {});
+    FlyoutCard {
+        card,
+        open,
+        spring,
+        on_open,
+    }
 }
 
 /// Custom frosted glass Calendar card anchored above the Time dock pill.

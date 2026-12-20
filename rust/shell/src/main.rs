@@ -291,6 +291,7 @@ fn build_shell_stage(win: &Window, overlay_mode: bool) -> Overlay {
         let ss = show_status.clone();
         move |m| ss(m)
     });
+    let cc_share_switch = trigger_switch.clone();
     let cc_surf = control_center::build(
         close_all.clone(),
         {
@@ -301,13 +302,17 @@ fn build_shell_stage(win: &Window, overlay_mode: bool) -> Overlay {
             let ss = show_status.clone();
             move |m| ss(m)
         },
+        move || cc_share_switch(ActiveSurface::Share),
     );
     let search_surf = search::build(close_all.clone(), {
         let ss = show_status.clone();
         move |m| ss(m)
     });
     let calendar_surf = flyouts::build_calendar();
-    let windows_surf = flyouts::build_window_switcher(close_all.clone(), move |m| show_status(m));
+    let windows_status = show_status.clone();
+    let windows_surf = flyouts::build_window_switcher(close_all.clone(), move |m| windows_status(m));
+    let share_status = show_status.clone();
+    let share_surf = flyouts::build_share_menu(close_all.clone(), move |m| share_status(m));
     let notif_surf = notifications::build({
         let slot = sync_masks_slot.clone();
         move || {
@@ -323,6 +328,7 @@ fn build_shell_stage(win: &Window, overlay_mode: bool) -> Overlay {
     stage.add_overlay(&search_surf.root);
     stage.add_overlay(&calendar_surf.card);
     stage.add_overlay(&windows_surf.card);
+    stage.add_overlay(&share_surf.card);
     stage.add_overlay(&notif_surf.root);
     stage.add_overlay(&status_lbl);
     stage.set_overlay_pass_through(&status_lbl, true);
@@ -337,6 +343,7 @@ fn build_shell_stage(win: &Window, overlay_mode: bool) -> Overlay {
         let search_s = search_surf.clone();
         let cal_s = calendar_surf.clone();
         let win_s = windows_surf.clone();
+        let share_s = share_surf.clone();
         let notif_s = notif_surf.clone();
         let pub_ref = publisher.clone();
         Rc::new(move || {
@@ -396,6 +403,11 @@ fn build_shell_stage(win: &Window, overlay_mode: bool) -> Overlay {
                         rects.push(br);
                     }
                 }
+                ActiveSurface::Share => {
+                    if let Some(br) = widget_blur_rect(&w, share_s.blur_widget(), 12) {
+                        rects.push(br);
+                    }
+                }
                 ActiveSurface::Apps => {
                     for pill in launcher_s.top_pills() {
                         if let Some(br) = widget_blur_rect(&w, pill, 22) {
@@ -424,6 +436,7 @@ fn build_shell_stage(win: &Window, overlay_mode: bool) -> Overlay {
         let search_s = search_surf.clone();
         let cal_s = calendar_surf.clone();
         let win_s = windows_surf.clone();
+        let share_s = share_surf.clone();
         let catcher_w = catcher.clone();
         let sync = sync_masks.clone();
         Rc::new(move |requested: ActiveSurface| {
@@ -442,6 +455,7 @@ fn build_shell_stage(win: &Window, overlay_mode: bool) -> Overlay {
             search_s.set_open(next == ActiveSurface::Search);
             cal_s.set_open(next == ActiveSurface::Calendar);
             win_s.set_open(next == ActiveSurface::Windows);
+            share_s.set_open(next == ActiveSurface::Share);
 
             if overlay_mode && next == ActiveSurface::None && cur != ActiveSurface::None {
                 let _ = state::send_window_cmd(&format!("yield-focus {}", std::process::id()));

@@ -11,6 +11,7 @@ use gtk::{glib, prelude::*, Align, Box, Button, DrawingArea, EventBox, Label, Or
 use std::{
     cell::Cell,
     path::Path,
+    process::{Command, Stdio},
     rc::Rc,
     sync::mpsc::{channel, RecvTimeoutError},
     time::Duration,
@@ -707,6 +708,185 @@ pub fn network_page() -> gtk::Widget {
         root.pack_start(ip_group.widget(), false, false, 0);
     }
 
+    scrolled(&root).upcast()
+}
+
+fn handshake_socket_path() -> std::path::PathBuf {
+    if let Ok(explicit) = std::env::var("FINNSHARE_SOCKET") {
+        if !explicit.trim().is_empty() {
+            return std::path::PathBuf::from(explicit);
+        }
+    }
+    let runtime = std::env::var("XDG_RUNTIME_DIR")
+        .unwrap_or_else(|_| format!("/run/user/{}", unsafe { libc::getuid() }));
+    Path::new(&runtime).join("finnshare").join("finnshared.sock")
+}
+
+fn handshake_config_path() -> std::path::PathBuf {
+    let base = std::env::var("XDG_CONFIG_HOME").ok()
+        .filter(|v| !v.trim().is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            let home = std::env::var("HOME").unwrap_or_else(|_| "/home/finn".into());
+            Path::new(&home).join(".config")
+        });
+    base.join("finnshare").join("config.toml")
+}
+
+fn read_handshake_facts() -> (String, String, bool, bool) {
+    let host = system_info::read_hostname().unwrap_or_else(|| "This device".into());
+    let mut alias = host.clone();
+    let mut download = std::env::var("HOME")
+        .map(|h| format!("{h}/Downloads/finnshare"))
+        .unwrap_or_else(|_| "~/Downloads/finnshare".into());
+    let mut enabled = true;
+    if let Ok(text) = std::fs::read_to_string(handshake_config_path()) {
+        let mut section = String::new();
+        for raw in text.lines() {
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if line.starts_with('[') && line.ends_with(']') {
+                section = line[1..line.len() - 1].trim().to_string();
+                continue;
+            }
+            if let Some((key, value)) = line.split_once('=') {
+                let key = key.trim();
+                let val = value.trim();
+                if section.is_empty() {
+                    if key == "alias" && !val.is_empty() {
+                        alias = val.trim_matches('"').to_string();
+                    } else if key == "download_dir" && !val.is_empty() {
+                        download = val.trim_matches('"').replace("~", &std::env::var("HOME").unwrap_or_default());
+                    } else if key == "enabled" {
+                        enabled = val != "false";
+                    }
+                }
+            }
+        }
+    }
+    (alias, download, handshake_socket_path().exists(), enabled)
+}
+
+fn set_handshake_enabled(enabled: bool) {
+    let _ = Command::new("finnshare")
+        .args(["settings", "--enabled", if enabled { "on" } else { "off" }])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+}
+
+fn launch_handshake(args: &'static [&'static str]) -> Result<(), String> {
+    Command::new("finn-share-ui")
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|_| "Handshake is not installed".to_string())
+}
+
+/// Handshake integration page matching the Qt Settings page: device banner,
+/// live service status and quick actions backed by the real app binary.
+pub fn handshake_page() -> gtk::Widget {
+    let root = Box::new(Orientation::Vertical, 12);
+    let container = Box::new(Orientation::Vertical, 10);
+
+    let rebuild = {
+        let box_ref = container.clone();
+        move || {
+            for c in box_ref.children() {
+                box_ref.remove(&c);
+            }
+            let (alias, download, running, enabled) = read_handshake_facts();
+
+            let banner = GlassCard::new();
+            banner.widget().set_margin_top(0);
+            let row = Box::new(Orientation::Horizontal, 12);
+            row.set_margin_start(14);
+            row.set_margin_end(14);
+            row.set_margin_top(12);
+            row.set_margin_bottom(12);
+
+            let text = Box::new(Orientation::Vertical, 3);
+            text.set_valign(Align::Center);
+            let name = Label::new(Some(&alias));
+            name.set_xalign(0.0);
+            let status = caption(if running {
+                "Sharing is on · Visible to devices nearby"
+            } else {
+                "Service not running"
+            });
+            let note = caption("Quick Share, AirDrop, LocalSend and AirPlay");
+            text.pack_start(&name, false, false, 0);
+            text.pack_start(&status, false, false, 0);
+            text.pack_start(&note, false, false, 0);
+
+            let share = Button::with_label("Share files");
+            share.set_valign(Align::Center);
+            share.connect_clicked(|_| {
+                let _ = launch_handshake(&["--share"]);
+            });
+
+            row.pack_start(&text, true, true, 0);
+            row.pack_end(&share, false, false, 0);
+            banner.add(&row);
+            box_ref.pack_start(banner.widget(), false, false, 0);
+
+            let facts = GlassRowGroup::new();
+            let sharing_row = Box::new(Orientation::Horizontal, 10);
+            sharing_row.set_height_request(24);
+            let sharing_lbl = Label::new(Some("Nearby sharing"));
+            sharing_lbl.set_xalign(0.0);
+            let sharing_sw = GlassSwitch::new(enabled);
+            sharing_sw.on_changed(move |on| set_handshake_enabled(on));
+            sharing_row.pack_start(&sharing_lbl, true, true, 0);
+            sharing_row.pack_end(sharing_sw.widget(), false, false, 0);
+            facts.add_row(&sharing_row);
+            facts.add_row(&key_value_row(
+                "Service",
+                if running { "Running" } else { "Not running" },
+            ));
+            facts.add_row(&key_value_row("Device name", &alias));
+            facts.add_row(&key_value_row("Download folder", &download));
+            box_ref.pack_start(facts.widget(), false, false, 0);
+
+            let actions = GlassRowGroup::new();
+            let pair_show = Button::with_label("Show pairing code");
+            pair_show.connect_clicked(|_| {
+                let _ = launch_handshake(&["--pair-show"]);
+            });
+            let pair_enter = Button::with_label("Enter pairing code");
+            pair_enter.connect_clicked(|_| {
+                let _ = launch_handshake(&["--pair-enter"]);
+            });
+            let airplay = Button::with_label("Open AirPlay");
+            airplay.connect_clicked(|_| {
+                let _ = launch_handshake(&["--airplay"]);
+            });
+            let action_row = Box::new(Orientation::Horizontal, 8);
+            action_row.set_height_request(32);
+            action_row.pack_start(&pair_show, false, false, 0);
+            action_row.pack_start(&pair_enter, false, false, 0);
+            action_row.pack_start(&airplay, false, false, 0);
+            actions.add_row(&action_row);
+            box_ref.pack_start(actions.widget(), false, false, 0);
+
+            box_ref.show_all();
+        }
+    };
+
+    let refresh = Button::with_label("Refresh");
+    refresh.set_halign(Align::Start);
+    let r_cb = rebuild.clone();
+    refresh.connect_clicked(move |_| r_cb());
+    rebuild();
+
+    root.pack_start(&container, false, false, 0);
+    root.pack_start(&refresh, false, false, 0);
     scrolled(&root).upcast()
 }
 

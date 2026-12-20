@@ -415,9 +415,11 @@ pub fn read_wifi_state() -> (Result<bool, String>, Vec<(bool, String, String)>) 
 }
 
 pub fn read_bluetooth_state() -> Result<(bool, Vec<String>), String> {
-    let show = run_cmd("bluetoothctl", &["show"])?;
+    // bluetoothctl blocks forever when bluetoothd is not running; bound it so
+    // the Settings window still starts on machines without a Bluetooth stack.
+    let show = run_cmd("timeout", &["-s", "KILL", "2", "bluetoothctl", "show"])?;
     let powered = show.lines().any(|l| l.trim() == "Powered: yes");
-    let devices = run_cmd("bluetoothctl", &["devices"])
+    let devices = run_cmd("timeout", &["-s", "KILL", "2", "bluetoothctl", "devices"])
         .unwrap_or_default()
         .lines()
         .map(str::trim)

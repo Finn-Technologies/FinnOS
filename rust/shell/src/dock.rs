@@ -40,6 +40,7 @@ pub enum ActiveSurface {
     ControlCenter,
     Calendar,
     Windows,
+    Share,
 }
 
 #[derive(Clone)]
