@@ -116,6 +116,8 @@ class X86BootBuildTest(unittest.TestCase):
             env = os.environ.copy()
             env["PATH"] = tools + os.pathsep + env.get("PATH", "")
             env["FINN_CAPTURE"] = capture
+            env["FINN_SKIP_LIVE_SUITE"] = "1"
+            env["FINN_REQUIRE_LIVE_RECOVERY"] = "0"
             env["FINN_SKIP_HOMEBREW"] = "1"
 
             for target_arch in ("x86_64", "aarch64"):
@@ -141,6 +143,7 @@ class X86BootBuildTest(unittest.TestCase):
                     )
                     with open(capture, "r", encoding="utf-8") as handle:
                         profile = handle.read()
+                    self.assertIn("Live suite skipped (FINN_SKIP_LIVE_SUITE=1)", result.stdout)
                     self.assertIn("arch={}".format(target_arch), profile)
                     self.assertIn("pacman_conf=pacman.conf", profile)
                     self.assertIn("archiso=present", profile)
@@ -225,6 +228,8 @@ class X86BootBuildTest(unittest.TestCase):
             env = os.environ.copy()
             env["PATH"] = tools + os.pathsep + env.get("PATH", "")
             env["FINN_CAPTURE"] = capture
+            env["FINN_SKIP_LIVE_SUITE"] = "1"
+            env["FINN_REQUIRE_LIVE_RECOVERY"] = "0"
             env["FINN_HOMEBREW_SRC"] = fake_brew
             env["FINN_REQUIRE_HOMEBREW"] = "1"
             output = os.path.join(temp, "finnos-x86_64.iso")

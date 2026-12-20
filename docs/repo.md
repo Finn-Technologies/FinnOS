@@ -1,30 +1,50 @@
-# First-Party Package Repository (`[finnos]`)
+# First-party package repository
 
-FinnOS defines a signed first-party pacman repository (`[finnos]`) ahead of upstream `[core]` and `[extra]` in `base/pacman.conf` with `SigLevel = Required` and mirrorlist template `repo/finnos-mirrorlist` (`https://repo.finnos.org/$repo/os/$arch`).
+[FinnOS Packages](https://github.com/Finn-Technologies/FinnOS-Packages) publishes signed pacman packages for x86_64 and aarch64. It is opt-in. A/B system images have their own [OTA release process](ota.md) and signing key.
 
-For A/B OS image updates delivered alongside pacman packages, see [OTA updates](ota.md).
+## Configure a workstation
 
----
+Confirm the signing fingerprint with your administrator before enabling a new package source. The primary fingerprint for this channel is `BEFD1EFBB48A1952F20992477B27BB360BD76CA3`. [Installation instructions](https://github.com/Finn-Technologies/FinnOS-Packages#verify-the-signing-key) cover downloading the public certificate, selecting this fingerprint and establishing local trust.
 
-## 1. Current Hosting Status
+Back up `/etc/pacman.conf`. Pika Backup requires GTK 4. To use `finnos-editorial`, remove only `gtk4` from `IgnorePkg` in `[options]`. To keep the German guides, add this line after the other `NoExtract` entries in `[options]`.
 
-`https://repo.finnos.org/$repo/os/$arch` is a **placeholder URL** until public release hosting is provisioned:
-- `base/setup.sh`, `vm/finn-install.sh`, and `vm/finn-chroot.sh` install `/etc/pacman.d/finnos-mirrorlist` and automatically fall back cleanly when `repo.finnos.org` is offline or unprovisioned.
-- `base/pkgbuilds/finnos-keyring` packages the keyring (`finnos.gpg`, `finnos-trusted`, `finnos-revoked`) and mirrorlist; its shipped key material is a placeholder until production signing keys are generated outside the repo.
-
----
-
-## 2. Key Custody & Publishing (`repo/`)
-
-All repository signing keys must live **outside** the git repository (`repo/gen-signing-key.sh` refuses any `--key-dir` inside the tree):
-
-```sh
-# Generate an offline repository signing key outside the repo
-repo/gen-signing-key.sh --key-dir /secure/path/finnos-repo-keys
-
-# Sign packages, update the repo database (repo-add --verify --sign), and sync
-repo/publish.sh --arch x86_64 --gpg-key <KEY_ID> --repo-dir /srv/repo \
-    --rsync deploy@repo.finnos.org:/srv/repo/ path/to/*.pkg.tar.zst
+```ini
+NoExtract = !usr/share/doc/finnos-editorial/USAGE.md !usr/share/doc/finnos-accessibility/USAGE.md
 ```
 
-Pass `--dry-run` to either script to validate paths and commands without mutating keys or remotes. See [repo/README.md](../repo/README.md) for script flags and `finnos-keyring` rebuild steps.
+Use one active section for the repository. Preserve the base package sources. The [configuration preview](https://github.com/Finn-Technologies/FinnOS-Packages#configure-pacman) shows the proposed edits for a standard installation.
+
+```ini
+[finnos]
+SigLevel = Required TrustedOnly
+Server = https://raw.githubusercontent.com/Finn-Technologies/FinnOS-Packages/main/$repo/os/$arch
+```
+
+The default image template still points to `repo.finnos.org`, a reserved host. The setup scripts disable that section when it is unreachable. The optional channel above works independently. The empty keyring in `base/pkgbuilds/finnos-keyring` belongs to the reserved host. The public channel provides a separate `finnos-packages-keyring` package.
+
+After configuring trust, install the desired packages with a full system update. Review the transaction first.
+
+```sh
+sudo pacman -Syu --needed finnos-editorial finnos-accessibility
+```
+
+- `finnos-editorial` selects Pika Backup, GNOME Keyring, KeePassXC, Xwayland, SMB and NFS clients. The [managed install profile](managed-install.md) configures site shares. Open **Pika Backup** to choose a destination. Use a separate drive for recovery from disk failure. Keep the encryption password accessible away from that drive. The desktop keyring can need a separate unlock after sign-in.
+- `finnos-accessibility` installs the **Screen Reader** launcher, Orca, Speech Dispatcher and eSpeak NG. Use `orca --setup` for preferences. Speech depends on each application's accessible labels and focus events.
+- The packages include German instructions under `/usr/share/doc/finnos-editorial` and `/usr/share/doc/finnos-accessibility`. Their dependencies come from the workstation's configured repositories. The full set needs network access or a prepared offline package cache.
+
+## Publish a signed repository
+
+Use a dedicated signing home outside both source and publication trees. For a new channel, create a protected key with `repo/gen-signing-key.sh --key-dir /secure/path/finnos-repo-keys`. Back up the key and revocation certificate securely. Distribute the fingerprint independently. Use the channel's existing key for routine releases. The `--no-passphrase` switch is for disposable test keys only.
+
+Run on Linux with GnuPG, pacman repository tools supporting `--include-sigs`, bsdtar, flock and GNU coreutils with atomic directory exchange support. Use one dedicated staging directory per channel.
+
+```sh
+repo/publish.sh --arch x86_64 \
+    --gnupghome /secure/path/finnos-repo-keys/gnupg \
+    --gpg-key "${FINGERPRINT:?specify the full signing fingerprint}" \
+    --repo-dir /srv/repo packages/*.pkg.tar.zst
+```
+
+The publisher checks names, architecture, package metadata, existing signatures and both indexes. It signs packages, embeds their signatures, verifies the rebuilt database and file list, then swaps the staged architecture into place. An existing package filename must retain identical bytes. Increase the package release number for any change. An invalid previous signature requires recovery from a verified copy.
+
+Repeat for aarch64. For static Git hosting, copy the generated `finnos/` tree with links dereferenced so the short database names serve actual bytes. Verify the published endpoint using a clean pacman database. The public repository includes a `verify.sh` script. For a dedicated rsync mirror, `--rsync` mirrors the entire staged repository and removes obsolete destination files. Review `--dry-run` before using it.

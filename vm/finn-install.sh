@@ -35,6 +35,10 @@ DISK_ARG=""
 HOSTNAME_ARG=""
 TIMEZONE_ARG=""
 KEYBOARD_ARG=""
+PROFILE=""
+ADMIN_FILE=""
+PROFILE_PACKAGES=""
+PROFILE_DIR=""
 INSTALL_MODE="clean"
 TABLE_KIND="gpt"
 FIRMWARE_ARG=""
@@ -54,11 +58,16 @@ COMPACT=0
 ESP_MIB=512
 ASSUME_YES=0
 
-# Mirror output to serial console when the kernel cmdline explicitly enabled ttyS0.
+# The live kernel must explicitly request the port before we mirror logs
+# or enable it in the installed boot entry.
 SERIAL=0
-if grep -qw 'console=ttyS0' /proc/cmdline 2>/dev/null && [ -w /dev/ttyS0 ]; then
-    SERIAL=1
+SERIAL_PORT=""
+if grep -Eq '(^|[[:space:]])console=ttyAMA0(,|[[:space:]]|$)' /proc/cmdline 2>/dev/null && [ -w /dev/ttyAMA0 ]; then
+    SERIAL_PORT=/dev/ttyAMA0
+elif grep -Eq '(^|[[:space:]])console=ttyS0(,|[[:space:]]|$)' /proc/cmdline 2>/dev/null && [ -w /dev/ttyS0 ]; then
+    SERIAL_PORT=/dev/ttyS0
 fi
+[ -z "$SERIAL_PORT" ] || SERIAL=1
 LOG_DIR=""
 LOG_TEE=""
 : >"$LOG"
@@ -66,8 +75,8 @@ if LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/finn-install.XXXXXX")" &&
    mkfifo -m 600 "$LOG_DIR/log" &&
    exec 3<>"$LOG_DIR/log"; then
     # A serial login already writes to this port. Keep FINN_SERIAL for the installed boot entry.
-    if [ "$SERIAL" = 1 ] && ! [ /dev/ttyS0 -ef /proc/self/fd/1 ]; then
-        tee "$LOG" /dev/ttyS0 <"$LOG_DIR/log" 3>&- &
+    if [ "$SERIAL" = 1 ] && ! [ "$SERIAL_PORT" -ef /proc/self/fd/1 ]; then
+        tee "$LOG" "$SERIAL_PORT" <"$LOG_DIR/log" 3>&- &
     else
         tee "$LOG" <"$LOG_DIR/log" 3>&- &
     fi
@@ -123,6 +132,9 @@ stop_log() {
 
 failed() {
     local rc=$?
+    if [ -n "$PROFILE_DIR" ]; then
+        rm -rf "$PROFILE_DIR"
+    fi
     cleanup_temp_mounts
     if [ "$rc" -ne 0 ]; then
         echo "FINN_INSTALL_FAILED: step \"$STEP\" exited $rc"
@@ -164,6 +176,9 @@ usage: finn-install --disk <device> [options]
   --hostname <name>          optional CLI override (default: finnos; set in OOBE)
   --timezone <tz>            optional CLI override (default: UTC; set in OOBE)
   --keyboard <layout[:variant]>  XKB selection for first setup on a fresh installation
+  --profile <file>           offline managed setup (clean mode, explicit --disk and --yes)
+  --admin-password-file <file>  private per-machine password for the managed finn account
+  --profile-packages <dir>   optional offline directory of signed packages and dependencies
   --ab-slots                 partition for OTA A/B slots (FINNOS_A/B/DATA)
   --compact                  lower-tier layout: 8 GB minimum, 256 MiB EFI, one system copy
   --yes                      unattended: do not prompt for confirmation
@@ -200,6 +215,13 @@ while [ $# -gt 0 ]; do
         --image)            [ $# -ge 2 ] || die "--image needs a path"; IMAGE_ARG="$2"; shift 2 ;;
         --image=*)          IMAGE_ARG="${1#*=}"; shift ;;
         --offline-only)     OFFLINE_ONLY=1; shift ;;
+        --profile)          [ -n "${2:-}" ] && [ -z "$PROFILE" ] || die "expected one --profile file"; PROFILE="$2"; shift 2 ;;
+        --admin-password-file)
+            [ -n "${2:-}" ] && [ -z "$ADMIN_FILE" ] || die "expected one --admin-password-file"
+            ADMIN_FILE="$2"; shift 2 ;;
+        --profile-packages)
+            [ -n "${2:-}" ] && [ -z "$PROFILE_PACKAGES" ] || die "expected one --profile-packages directory"
+            PROFILE_PACKAGES="$2"; shift 2 ;;
         --need-bios-boot)   NEED_BIOS_BOOT=1; shift ;;
         --create-recovery-part) CREATE_RECOVERY_PART=1; shift ;;
         --hostname)         [ $# -ge 2 ] || die "--hostname needs a value"; HOSTNAME_ARG="$2"; shift 2 ;;
@@ -218,6 +240,19 @@ while [ $# -gt 0 ]; do
         *)                  usage >&2; die "unknown argument: $1" ;;
     esac
 done
+
+# A profile never chooses a disk or grants consent, including via boot parameters.
+if [ -n "$PROFILE$ADMIN_FILE$PROFILE_PACKAGES" ]; then
+    OFFLINE_ONLY=1
+    [ -n "$PROFILE" ] && [ -n "$ADMIN_FILE" ] ||
+        die "--profile and --admin-password-file are required together"
+    [ "$INSTALL_MODE" = clean ] && [ -n "$DISK_ARG" ] && [ "$ASSUME_YES" = 1 ] ||
+        die "managed setup requires clean mode, an explicit --disk and --yes"
+    [ -z "${FINN_PASSWORD:-}" ] || die "managed setup uses only --admin-password-file"
+    [ -z "$KEYBOARD_ARG" ] || die "set the keyboard in the managed profile"
+    PROVISION="$(dirname "$0")/finn-provision.py"
+    [ -f "$PROVISION" ] || die "managed setup helper is missing from this medium"
+fi
 
 # Unattended kernel command-line parameters (used by automated QEMU/CI installs).
 for word in $(cat /proc/cmdline 2>/dev/null || true); do
@@ -504,6 +539,15 @@ else
     fi
 fi
 post
+
+if [ -n "$PROFILE" ]; then
+    # Keep a checked snapshot outside the installed filesystem. The source
+    # volume may be removed or changed while the disk image is copied.
+    PROFILE_DIR="$(mktemp -d "${TMPDIR:-/run}/finn-profile.XXXXXXXX")"
+    python3 -I "$PROVISION" prepare "$PROFILE" "$ADMIN_FILE" "$PROFILE_DIR/input" \
+        --image "$OFFLINE_ROOT" --source "$SRC" --packages "$PROFILE_PACKAGES" ||
+        die "managed setup preflight failed"
+fi
 
 # ── Step 1: Host prerequisite check (strictly offline when image is present) ─
 step "[1/8] PREREQS"
@@ -1564,6 +1608,10 @@ post
 
 # ── Step 7: Configure Installed System & Bootloader inside chroot ────────────
 step "[7/8] CHROOT & BOOTLOADER"
+if [ -n "$PROFILE_PACKAGES" ]; then
+    python3 -I "$PROVISION" install-packages "$PROFILE_DIR" "$MNT" ||
+        die "managed package installation failed"
+fi
 # Seed first setup from an explicit live choice. Existing accounts keep
 # their settings on reinstall and repair.
 if [ -n "$KEYBOARD_ARG" ] && [ "$INSTALL_MODE" != reinstall ] && [ "$INSTALL_MODE" != repair-boot ]; then
@@ -1606,6 +1654,10 @@ export FINN_ESP_MOUNT="$ESP_MOUNT_REL"
 export FINN_OFFLINE="$([ -n "$OFFLINE_IMAGE_KIND" ] || [ "$OFFLINE_ONLY" = 1 ] && echo 1 || echo 0)"
 export FINN_REINSTALL="$([ "$INSTALL_MODE" = "reinstall" ] && echo 1 || echo 0)"
 export FINN_PASSWORD="${FINN_PASSWORD:-}"
+export FINN_MANAGED=0
+if [ -n "$PROFILE" ]; then
+    export FINN_MANAGED=1
+fi
 export FINN_HOSTNAME="${HOSTNAME_ARG:-${FINN_HOSTNAME:-finnos}}"
 export FINN_TIMEZONE="${TIMEZONE_ARG:-${FINN_TIMEZONE:-UTC}}"
 export FINN_AB_SLOTS="$AB_SLOTS"
@@ -1619,6 +1671,16 @@ fi
 
 arch-chroot "$MNT" /root/finn-chroot.sh ||
     die "the machine could not be configured; see the chroot log above"
+if [ -n "$PROFILE" ]; then
+    step "MANAGED SETUP"
+    mkdir -p "$MNT/usr/local/libexec"
+    install -m755 "$PROVISION" "$MNT/usr/local/libexec/finn-provision"
+    arch-chroot "$MNT" /usr/bin/python3 -I /usr/local/libexec/finn-provision apply < "$PROFILE_DIR/input" ||
+        die "managed setup failed"
+    [ -s "$MNT/var/lib/finn/oobe_complete" ] && [ ! -e "$MNT/etc/sudoers.d/finn-oobe" ] ||
+        die "managed setup did not finish"
+    rm -f "$PROFILE_DIR/input"
+fi
 post
 
 # ── Step 8: Verify Installed System Integrity on Disk ────────────────────────

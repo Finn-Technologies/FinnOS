@@ -465,6 +465,30 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/mkfinniso.XXXXXX")"
 chmod 0755 "$WORK"
 trap 'chmod -R u+rwX "$WORK" 2>/dev/null || true; rm -rf "$WORK" 2>/dev/null || true' EXIT
 
+# A build account's numeric UID can belong to a different user on the
+# installed machine. Only overlay entries should inherit the builder process's
+# identity. A recursive chown would also reset package-owned service data.
+stage_overlay() {
+  local dest="$1" admin="$1/usr/local/libexec/finn-school" path
+  mkdir -p "$dest"
+  tar -C "$HERE/airootfs" -cf - . |
+    (umask 022; tar --no-same-owner --no-same-permissions -C "$dest" -xf -)
+
+  # The installed development checkout belongs to the local administrator.
+  # Keep the privileged enrolment tool and its PAM template outside it.
+  install -d -m755 "$admin"
+  install -m644 "$ROOT/vm/finn-directory.py" "$ROOT/vm/finn-login-directory.pam" "$admin/"
+  if [ "$EUID" = 0 ] && [ "$(uname -s)" = Linux ]; then
+    for path in . etc etc/systemd etc/systemd/system root usr usr/local usr/local/bin \
+                usr/local/libexec usr/local/libexec/finn-school; do
+      [ -d "$dest/$path" ] && [ ! -L "$dest/$path" ] &&
+        [ "$(stat -c '%u:%g' "$dest/$path")" = 0:0 ] &&
+        [ -z "$(find "$dest/$path" -maxdepth 0 -perm /022 -print)" ] ||
+        die "unsafe ownership or permissions on the staged /$path"
+    done
+  fi
+}
+
 # The sources are part of the medium: the installer copies them onto the
 # machine, and the machine builds the compositor from them there. Build
 # output and captures are not sources.
@@ -472,9 +496,13 @@ stage_sources() {
   local dest="$1"
   say "staging the sources into $dest"
   mkdir -p "$dest"
+  # Captures and the screenshot index are for repository browsing. They
+  # can be large and local captures may also contain personal data.
   tar -C "$ROOT" -cf - \
       --exclude='.git' --exclude='./rust/target' --exclude='./rust/*/target' \
-      --exclude='.cache' \
+      --exclude='.cache' --exclude='.captures' --exclude='__pycache__' \
+      --exclude='./docs/*/*.png' --exclude='./docs/system-map.html' \
+      --exclude='*.dSYM' \
       --exclude='./build' \
       --exclude='*.o' \
       --exclude='*.a' \
@@ -484,7 +512,7 @@ stage_sources() {
       --exclude='firmware-renamed.tar' \
       --exclude='apple-firmware-*.pkg.tar.*' \
       --exclude='*.ppm' \
-      . | tar -C "$dest" -xf -
+      . | (umask 022; tar --no-same-owner --no-same-permissions -C "$dest" -xf -)
   # A checkout on a machine that does not keep the executable bit (Windows,
   # some archive tools) leaves the installer flat, and then the install
   # entry boots a disc whose installer cannot run. A file that starts with
@@ -506,6 +534,13 @@ stage_sources() {
 #      with zero chroot compilation on the target machine.
 stage_live_recovery() {
   local dest="$1"
+  # Profile tests use a stub image builder even on a full Qt build host.
+  if [ "${FINN_SKIP_LIVE_SUITE:-0}" = 1 ]; then
+    [ "${FINN_REQUIRE_LIVE_RECOVERY:-0}" != 1 ] ||
+      die "FINN_SKIP_LIVE_SUITE conflicts with FINN_REQUIRE_LIVE_RECOVERY"
+    say "Live suite skipped (FINN_SKIP_LIVE_SUITE=1)"
+    return 0
+  fi
   local have_qt=0
   local have_full_qt=0
   if [ "$ARCH" = "$(uname -m)" ] && command -v cmake >/dev/null 2>&1 &&
@@ -696,7 +731,7 @@ build_native_aarch64() {
   # replace it with a real file so both /etc/os-release and /usr/lib/os-release
   # carry FinnOS identity cleanly.
   rm -f "$live/etc/os-release"
-  cp -a "$HERE/airootfs/." "$live/"
+  stage_overlay "$live"
   chmod 0400 "$live/etc/shadow" "$live/etc/gshadow" 2>/dev/null || true
   chmod 0750 "$live/root" "$live/etc/sudoers.d" 2>/dev/null || true
   chmod 0755 "$live/usr/local/bin/finn-install" 2>/dev/null || true
@@ -892,7 +927,7 @@ build_native() {
       printf '%s\n' 'syslinux' >> "$profile_packages"
     cat "$HERE/pacman.multilib.conf" >> "$profile/pacman.conf"
   fi
-  cp -a "$HERE/airootfs" "$profile/airootfs"
+  stage_overlay "$profile/airootfs"
   stage_boot_menus "$profile"
   stage_sources "$profile/airootfs/opt/finnos"
   stage_ota_trust_key "$profile/airootfs"
@@ -977,7 +1012,7 @@ build_assemble() {
   local iso="$WORK/iso"
   local live="$WORK/live"
   mkdir -p "$iso/finn/$ARCH" "$iso/finn/boot/$ARCH" "$iso/boot/syslinux" "$iso/loader/entries"
-  cp -a "$HERE/airootfs/." "$live/"
+  stage_overlay "$live"
   stage_sources "$live/opt/finnos"
   stage_ota_trust_key "$live"
   stage_homebrew "$live"

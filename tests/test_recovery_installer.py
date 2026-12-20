@@ -415,7 +415,6 @@ class RecoveryInstallerEndToEndTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             h = _InstallerHarness(tmp)
             cmdline = Path(tmp) / "cmdline"
-            cmdline.write_text("finn.install console=ttyS0,115200 console=tty0\n")
             serial = Path(tmp) / "serial"
             serial.touch()
             script = Path(tmp) / "installer"
@@ -423,15 +422,23 @@ class RecoveryInstallerEndToEndTest(unittest.TestCase):
             if not Path("/proc/self/fd/1").exists():
                 source = source.replace("/proc/self/fd/1", "/dev/fd/1")
             # Direct serial login shares the output pipe. Graphical login has a separate port.
-            for port in ("/dev/fd/1", str(serial)):
-                with self.subTest(port=port):
-                    script.write_text(source.replace("/dev/ttyS0", port))
-                    script.chmod(0o755)
-                    result = h.run(["--help"], installer=str(script))
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(result.stdout.count("usage: finn-install"), 1)
-                    self.assertEqual(result.stdout, Path(h.log_file).read_text())
-                    self.assertEqual(serial.read_text(), "" if port == "/dev/fd/1" else result.stdout)
+            for console in ("ttyS0", "ttyAMA0"):
+                for port in ("/dev/fd/1", str(serial)):
+                    with self.subTest(console=console, port=port):
+                        cmdline.write_text(f"finn.install console={console},115200 console=tty0\n")
+                        serial.write_text("")
+                        script.write_text(source.replace("/dev/" + console, port))
+                        script.chmod(0o755)
+                        result = h.run(["--help"], installer=str(script))
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(result.stdout.count("usage: finn-install"), 1)
+                        self.assertEqual(result.stdout, Path(h.log_file).read_text())
+                        self.assertEqual(serial.read_text(), "" if port == "/dev/fd/1" else result.stdout)
+            cmdline.write_text("console=ttyAMA01 console=tty0\n")
+            serial.write_text("")
+            result = h.run(["--help"], installer=str(script))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(serial.read_text(), "")
 
     def test_owner_signed_clean_install_uses_verified_uki_and_private_esp(self):
         with tempfile.TemporaryDirectory() as tmp:

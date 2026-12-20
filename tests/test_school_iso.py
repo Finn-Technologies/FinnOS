@@ -1,0 +1,127 @@
+"""Check the school media profile without downloading or installing packages."""
+
+from fnmatch import fnmatchcase
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def extracted(path):
+    included = True
+    for line in (ROOT / "base/pacman.conf").read_text().splitlines():
+        if line.startswith("NoExtract"):
+            for pattern in line.split("=", 1)[1].split():
+                if fnmatchcase(path, pattern.lstrip("!")):
+                    included = pattern.startswith("!")
+    return included
+
+
+class SchoolMediaTest(unittest.TestCase):
+    def test_managed_shares_have_offline_mount_helpers_on_both_architectures(self):
+        for arch in ("aarch64", "x86_64"):
+            lines = (ROOT / "base" / f"packages.{arch}").read_text().splitlines()
+            packages = [line.partition("#")[0].strip() for line in lines]
+            for package in ("cifs-utils", "nfs-utils"):
+                self.assertEqual(packages.count(package), 1, (arch, package))
+
+    def test_checkout_owner_does_not_control_the_installed_root(self):
+        script = (ROOT / "base/mkfinniso").read_text()
+        start = script.index("stage_overlay() {")
+        functions = script[start:script.index("\n}", script.index("stage_sources() {")) + 2]
+        with tempfile.TemporaryDirectory() as temp:
+            source, dest = Path(temp) / "checkout", Path(temp) / "live"
+            overlay = source / "base/airootfs"
+            for path in ("etc/systemd/system", "usr/local/bin", "root"):
+                (overlay / path).mkdir(parents=True)
+            (overlay / "etc").chmod(0o777)
+            (overlay / "usr/local/bin/program").write_text("#!/bin/sh\n")
+            (overlay / "etc/systemd/system/link").symlink_to("/usr/lib/systemd/system/test.service")
+            (source / "vm").mkdir()
+            for name in ("finn-directory.py", "finn-login-directory.pam"):
+                (source / "vm" / name).write_text(name)
+            data = dest / "usr/lib/service"
+            data.mkdir(parents=True)
+            # On native builders exercise both a foreign checkout and a service
+            # identity that must survive staging. Other hosts still check modes.
+            if os.geteuid() == 0 and sys.platform == "linux":
+                for entry in [source, *source.rglob("*")]:
+                    os.chown(entry, 1001, 1001, follow_symlinks=False)
+                os.chown(data, 80, 80)
+            before = data.stat()
+            subprocess.run(["bash", "-euc", 'set -o pipefail\nROOT=$1\nHERE=$1/base\n'
+                            'say() { :; }\ndie() { echo "$*"; exit 9; }\n' + functions +
+                            '\nstage_overlay "$2"\nstage_sources "$2/opt/finnos"',
+                            "stage", source, dest], check=True)
+            self.assertEqual((data.stat().st_uid, data.stat().st_gid), (before.st_uid, before.st_gid))
+            self.assertTrue((dest / "etc/systemd/system/link").is_symlink())
+            for entry in [dest, *dest.rglob("*")]:
+                if entry == data:
+                    continue
+                meta = entry.lstat()
+                self.assertEqual(meta.st_uid, os.geteuid(), entry)
+                if os.geteuid() == 0 and sys.platform == "linux":
+                    self.assertEqual(meta.st_gid, 0, entry)
+                if not entry.is_symlink():
+                    self.assertFalse(meta.st_mode & 0o022, entry)
+            for name in ("finn-directory.py", "finn-login-directory.pam"):
+                path = dest / "usr/local/libexec/finn-school" / name
+                self.assertEqual(path.read_text(), name)
+                self.assertEqual(path.stat().st_mode & 0o777, 0o644)
+
+    def test_translations_survive_package_filtering(self):
+        for locale in ("de", "tr"):
+            self.assertTrue(extracted(f"usr/share/locale/{locale}/LC_MESSAGES/coreutils.mo"))
+            self.assertTrue(extracted(f"usr/share/qt6/translations/qtbase_{locale}.qm"))
+        for location in ("resources", "translations"):
+            for locale in ("de", "tr", "en-US", "it"):
+                path = f"usr/share/qt6/{location}/qtwebengine_locales/{locale}.pak"
+                self.assertTrue(extracted(path), path)
+
+    def test_bytecode_filter_preserves_source_and_sourceless_modules(self):
+        for prefix in ("usr/lib/python3.14", "usr/lib/python3.14/site-packages/example"):
+            self.assertTrue(extracted(prefix + "/module.py"))
+            self.assertTrue(extracted(prefix + "/module.pyc"))
+            for suffix in ("", ".opt-1", ".opt-2"):
+                self.assertFalse(extracted(prefix + f"/__pycache__/module.cpython-314{suffix}.pyc"))
+
+    def test_required_live_recovery_cannot_be_skipped(self):
+        script = (ROOT / "base/mkfinniso").read_text()
+        start = script.index("stage_live_recovery() {")
+        function = script[start:script.index("\n}", start) + 2]
+        result = subprocess.run([
+            "bash", "-euc", 'die() { echo "$*"; exit 9; }\n' + function +
+            '\nFINN_REQUIRE_LIVE_RECOVERY=1 FINN_SKIP_LIVE_SUITE=1 stage_live_recovery unused'
+        ], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 9)
+        self.assertIn("conflicts", result.stdout)
+
+    def test_source_payload_preserves_artwork_and_drops_local_captures(self):
+        script = (ROOT / "base/mkfinniso").read_text()
+        start = script.index("stage_sources() {")
+        function = script[start:script.index("\n}", start) + 2]
+        keep = ["assets/wallpaper/field.png", "src/ui/i18n/de.json", "vm/finn-install.sh",
+                "docs/networking.md", "base/airootfs/usr/share/plymouth/themes/finnos/mark.png"]
+        omit = [".captures/student/desktop.png", "docs/network-settings/dialog.png",
+                "docs/system-map.html", "tests/__pycache__/test.cpython-314.pyc",
+                "tests/unit/test.dSYM/Contents/Resources/data"]
+        with tempfile.TemporaryDirectory() as temp:
+            source, dest = Path(temp) / "source", Path(temp) / "dest"
+            for path in keep + omit:
+                (source / path).parent.mkdir(parents=True, exist_ok=True)
+                (source / path).write_text("sample")
+            subprocess.run(["bash", "-euc", 'ROOT=$1\nsay() { :; }\n' + function +
+                            '\nstage_sources "$2"', "stage", source, dest], check=True)
+            for path in keep:
+                self.assertEqual((dest / path).read_text(), "sample")
+            for path in omit:
+                self.assertFalse((dest / path).exists(), path)
+
+
+if __name__ == "__main__":
+    unittest.main()

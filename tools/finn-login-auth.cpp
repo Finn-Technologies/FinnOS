@@ -22,6 +22,7 @@
 
 #include "common/paths.hpp"
 #include "system/accounts.hpp"
+#include "system/directory_login.hpp"
 #include "system/login_session.hpp"
 
 #include <fcntl.h>
@@ -97,6 +98,7 @@ constexpr auto kPasswordChangeTtl = std::chrono::minutes(10);
 constexpr const char* kUnknownAccountKey = "\x1unknown";
 
 constexpr const char* kLoginServiceName = "finn-login-auth";
+constexpr const char* kDirectoryServiceName = "finn-login-directory";
 constexpr const char* kSessionUnit = "finn-session.service";
 constexpr const char* kGreeterUnit = "finn-greeter.service";
 constexpr const char* kSessionBaseUnit = "finn-session";
@@ -450,9 +452,15 @@ std::optional<LoginUser> read_marker(const LoginPaths& paths) {
 // dropin_body interpolates gid, home and shell into a root-owned unit file, and
 // parse_marker supplies none of them; feeding a marker here would write
 // Group=0 and an empty WorkingDirectory.
-bool write_login_files(const LoginPaths& paths, const LoginUser& user, std::string* error) {
-    const std::string body = finn::sys::dropin_body(user);
+bool write_login_files(const LoginPaths& paths, const LoginUser& user, std::string* error,
+                       const std::string& session_cache = {}) {
     for (const char* service : kDropinServices) {
+        std::string body = finn::sys::dropin_body(user);
+        if (!session_cache.empty() && std::string_view(service) == kSessionBaseUnit) {
+            // ExecStopPost runs under the account's own UID, including when
+            // login and logout are handled by different broker processes.
+            body += "ExecStopPost=-/usr/bin/kdestroy -c " + session_cache + "\n";
+        }
         const std::string directory =
             paths.systemd_dir + "/" + std::string(service) + ".service.d";
         if (!ensure_directory(directory, 0755, error)) return false;
@@ -513,6 +521,12 @@ bool run_start_plan(const LoginUser& user) {
             return false;
         }
     }
+    // Only the user manager may provision the runtime. A root-created
+    // directory can hide a failed launch and has no session bus.
+    if (!finn::sys::session_runtime_ready(AccountPaths{}, user.uid)) {
+        log_note("session runtime unavailable for " + log_field(user.username));
+        return false;
+    }
     return true;
 }
 
@@ -551,6 +565,90 @@ const Account* find_account(const AccountList& list, std::string_view username) 
     }
     return nullptr;
 }
+
+std::vector<finn::sys::DirectoryUser> directory_users(const AccountList& local) {
+    // LIST must still work when the school network or SSSD is offline.
+    // Only the selected identity is looked up when authenticating.
+    const char* roster = std::getenv("FINN_DIRECTORY_ACCOUNTS");
+    if (!roster || !local.admin_known) return {};
+    auto entries = finn::sys::directory_roster(roster);
+    const AccountPaths paths;
+    const auto passwd = read_file(paths.passwd, 4 * 1024 * 1024);
+    const auto groups = read_file(paths.group, 4 * 1024 * 1024);
+    if (!passwd || !groups) return {};
+    std::erase_if(entries, [&](const auto& user) {
+        const auto name = user.name + ":";
+        const auto gid = ":" + std::to_string(user.gid) + ":";
+        return local.used_uids.contains(user.uid) || passwd->starts_with(name) ||
+               passwd->find("\n" + name) != std::string::npos || groups->find(gid) != std::string::npos;
+    });
+    return entries;
+}
+
+std::optional<Account> directory_account(const finn::sys::DirectoryUser& user) {
+    const auto* entry = ::getpwnam(user.name.c_str());
+    if (!entry || !entry->pw_name || !entry->pw_dir || !entry->pw_shell) return std::nullopt;
+    Account result;
+    result.username = entry->pw_name;
+    result.uid = entry->pw_uid;
+    result.gid = entry->pw_gid;
+    result.home = entry->pw_dir;
+    result.shell = entry->pw_shell;
+    if (!finn::sys::directory_identity_matches(user, result)) return std::nullopt;
+    const auto* reverse = ::getpwuid(user.uid);
+    if (!reverse || !reverse->pw_name || user.name != reverse->pw_name) return std::nullopt;
+    struct stat st{};
+    if (::lstat(result.home.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) ||
+        st.st_uid != user.uid || (st.st_mode & 0777) != 0700) return std::nullopt;
+    return result;
+}
+
+// KCM is per-user and can outlive a desktop. Never destroy a credential
+// collection or a cache that was already present before this PAM login.
+class LoginTicket {
+public:
+    explicit LoginTicket(const Account& user) : user_(user) {}
+
+    void before_authentication() {
+        const char* enabled = std::getenv("FINN_DIRECTORY_KCM");
+        if (!enabled || std::string_view(enabled) != "1") return;
+        const auto before = command({"/usr/bin/klist", "-l"});
+        empty_ = before.reaped && WIFEXITED(before.status) && WEXITSTATUS(before.status) == 1 &&
+                 before.err.empty() && before.out == finn::sys::kKcmHeadings;
+    }
+
+    void after_authentication(pam_handle_t* pam) {
+        if (!empty_) return;
+        const char* cache = pam_getenv(pam, "KRB5CCNAME");
+        if (!cache || std::string_view(cache) != "KCM:") return;
+        const auto after = command({"/usr/bin/klist", "-l"});
+        if (after.ok() && after.err.empty() && after.out.size() < kMaxProcessOutput)
+            name_ = finn::sys::session_cache(after.out, user_);
+    }
+
+    const std::string& name() const { return name_; }
+    void handed_off() { name_.clear(); }
+
+    ~LoginTicket() {
+        // Authentication may have issued a ticket before the access
+        // policy refused login or the desktop failed to start.
+        if (!name_.empty()) command({"/usr/bin/kdestroy", "-c", name_});
+    }
+
+private:
+    ProcessResult command(const std::vector<std::string>& tool) const {
+        std::vector<std::string> args = {
+            "/usr/bin/timeout", "2s", "/usr/bin/setpriv",
+            "--reuid=" + std::to_string(user_.uid), "--regid=" + std::to_string(user_.gid),
+            "--clear-groups", "--no-new-privs", "/usr/bin/env", "-i", "LC_ALL=C", "KRB5CCNAME=KCM:"};
+        args.insert(args.end(), tool.begin(), tool.end());
+        return run_process(args);
+    }
+
+    const Account& user_;
+    bool empty_ = false;
+    std::string name_;
+};
 
 bool avatar_value_valid(std::string_view value) {
     if (value.empty() || value.size() > 24) return false;
@@ -734,6 +832,11 @@ public:
     }
 
     pam_handle_t* handle() const { return handle_; }
+    bool authenticates(const std::string& requested) const {
+        const void* name = nullptr;
+        return pam_get_item(handle_, PAM_USER, &name) == PAM_SUCCESS && name &&
+               requested == static_cast<const char*>(name);
+    }
     void set_phase(PromptPhase phase) { conversation_.conversation.phase = phase; }
 
     int authenticate() { return pam_authenticate(handle_, 0); }
@@ -1179,10 +1282,18 @@ private:
         for (const Account& account : list.accounts) {
             if (finn::sys::account_offered_to_greeter(account)) offered.push_back(&account);
         }
+        const auto directory = directory_users(list);
         std::string body = finn::sys::reply_line(
-            Reply::Count, static_cast<int>(offered.size()));
+            Reply::Count, static_cast<int>(offered.size() + directory.size()));
         for (const Account* account : offered) {
             body += finn::sys::account_line(*account, avatar_for(*account));
+        }
+        for (const auto& user : directory) {
+            Account row;
+            row.username = user.name;
+            row.full_name = user.name;
+            row.uid = user.uid;
+            body += finn::sys::account_line(row, "blue");
         }
         send_all(fd, body);
         log_line({}, "LIST", reply_kind(Reply::Count));
@@ -1214,7 +1325,7 @@ private:
     // caller must stop: the reply has already gone out. The account is copied
     // out because the list that produced it does not outlive this call.
     bool resolve_for_login(int fd, const std::string& username, std::string_view verb,
-                           Account* account) {
+                           Account* account, bool* directory = nullptr) {
         const AccountList list = load_accounts();
         if (!list.error.empty()) {
             reject_unresolved(fd, username, verb, true);
@@ -1222,6 +1333,17 @@ private:
         }
         const Account* found = find_account(list, username);
         if (found == nullptr) {
+            if (directory) {
+                for (const auto& user : directory_users(list)) {
+                    if (user.name != username) continue;
+                    if (auto identity = directory_account(user)) {
+                        *account = std::move(*identity);
+                        *directory = true;
+                        return true;
+                    }
+                    break;
+                }
+            }
             reject_unresolved(fd, username, verb, false);
             return false;
         }
@@ -1269,7 +1391,8 @@ private:
         }
 
         Account account;
-        if (!resolve_for_login(fd, username, "AUTH", &account)) return;
+        bool directory = false;
+        if (!resolve_for_login(fd, username, "AUTH", &account, &directory)) return;
 
         if (password.empty()) {
             note_failure(username);
@@ -1285,13 +1408,17 @@ private:
         wipe_secret(password);
 
         PamSession pam;
-        if (!pam.begin(kLoginServiceName, username, &credentials.value)) {
+        if (!pam.begin(directory ? kDirectoryServiceName : kLoginServiceName, username,
+                       &credentials.value)) {
             pam.close(PAM_SYSTEM_ERR);
             log_line(username, "AUTH", reply_kind(Reply::Unavailable));
             send_reply(fd, Reply::Unavailable);
             return;
         }
+        LoginTicket ticket(account);
+        if (directory) ticket.before_authentication();
         const int authenticated = pam.authenticate();
+        if (directory) ticket.after_authentication(pam.handle());
         if (authenticated != PAM_SUCCESS) {
             pam.close(authenticated);
             note_failure(username);
@@ -1300,7 +1427,7 @@ private:
             return;
         }
         const int accounted = pam.account();
-        if (accounted == PAM_NEW_AUTHTOK_REQD) {
+        if (accounted == PAM_NEW_AUTHTOK_REQD && !directory) {
             pam.close(accounted);
             pending_change_[username] = steady::now();
             // The password was right; the account needs a new one. Counting a
@@ -1309,7 +1436,7 @@ private:
             send_reply(fd, Reply::PasswordChangeRequired);
             return;
         }
-        if (accounted != PAM_SUCCESS) {
+        if (accounted != PAM_SUCCESS || !pam.authenticates(username)) {
             pam.close(accounted);
             note_failure(username);
             log_line(username, "AUTH", reply_kind(Reply::AuthFailed));
@@ -1318,8 +1445,23 @@ private:
         }
         pam.close(accounted);
 
+        if (directory) {
+            // NSS and the local account database can change while a remote
+            // provider is authenticating. Recheck before writing root units.
+            Account confirmed;
+            bool still_directory = false;
+            if (!resolve_for_login(fd, username, "AUTH", &confirmed, &still_directory)) return;
+            if (!still_directory || confirmed.uid != account.uid || confirmed.gid != account.gid ||
+                confirmed.home != account.home || confirmed.shell != account.shell) {
+                send_reply(fd, Reply::AuthFailed);
+                return;
+            }
+        }
         const struct passwd* entry = ::getpwnam(username.c_str());
-        if (entry == nullptr || entry->pw_uid != account.uid) {
+        if (entry == nullptr || entry->pw_uid != account.uid ||
+            (directory && (entry->pw_gid != account.gid || !entry->pw_dir ||
+                           account.home != entry->pw_dir || !entry->pw_shell ||
+                           account.shell != entry->pw_shell))) {
             log_note("no passwd entry for " + log_field(username) + " after PAM succeeded");
             log_line(username, "AUTH", reply_kind(Reply::SessionStartFailed));
             send_reply(fd, Reply::SessionStartFailed);
@@ -1332,20 +1474,8 @@ private:
         user.home = entry->pw_dir != nullptr ? entry->pw_dir : "";
         user.shell = entry->pw_shell != nullptr ? entry->pw_shell : "";
 
-        // systemd's user-runtime-dir@ creates this itself, but the session
-        // plan starts before the unit settles; the same workaround OOBE uses.
-        const std::string runtime_dir = AccountPaths{}.run_dir + "/user/" +
-                                        std::to_string(user.uid);
-        if (::mkdir(runtime_dir.c_str(), 0700) != 0 && errno != EEXIST) {
-            log_note("cannot create " + runtime_dir + ": " + std::strerror(errno));
-        }
-        if (::chmod(runtime_dir.c_str(), 0700) != 0 ||
-            ::chown(runtime_dir.c_str(), user.uid, user.gid) != 0) {
-            log_note("cannot set the owner of " + runtime_dir);
-        }
-
         std::string error;
-        if (!write_login_files(paths_, user, &error)) {
+        if (!write_login_files(paths_, user, &error, ticket.name())) {
             log_note(error);
             fail_login(fd, username);
             return;
@@ -1355,6 +1485,7 @@ private:
             return;
         }
 
+        ticket.handed_off();
         // The reply goes first: stopping the greeter closes the socket this
         // reply is written to.
         log_line(username, "AUTH", reply_kind(Reply::LoggedIn));
@@ -1550,16 +1681,6 @@ int cmd_login_user(const LoginPaths& paths, const std::string& username, bool li
     user.gid = entry->pw_gid;
     user.home = entry->pw_dir != nullptr ? entry->pw_dir : "";
     user.shell = entry->pw_shell != nullptr ? entry->pw_shell : "";
-
-    const std::string runtime_dir = AccountPaths{}.run_dir + "/user/" +
-                                    std::to_string(user.uid);
-    if (::mkdir(runtime_dir.c_str(), 0700) != 0 && errno != EEXIST) {
-        log_note("cannot create " + runtime_dir + ": " + std::strerror(errno));
-    }
-    ::chmod(runtime_dir.c_str(), 0700);
-    if (::chown(runtime_dir.c_str(), user.uid, user.gid) != 0) {
-        log_note("cannot chown " + runtime_dir + ": " + std::strerror(errno));
-    }
 
     std::string error;
     if (!write_login_files(paths, user, &error)) {

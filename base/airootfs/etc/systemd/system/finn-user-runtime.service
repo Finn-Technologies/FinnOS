@@ -4,11 +4,14 @@ Description=Keep the signed-in user's runtime available to the desktop
 ConditionPathExists=/run/finn/login-user
 ConditionPathExists=/etc/systemd/system/finn-user-runtime.service.d/10-login-user.conf
 BindsTo=finn-session.service
-After=finn-session.service
+# pam_systemd must reopen the user bus before the broker exports its
+# activation environment, even if logind is still closing the old login.
+Before=finn-session.service
 PartOf=finn-session.service
 
 [Service]
 Type=exec
+TimeoutStartSec=8s
 # Only this process enters the logind scope. Putting PAMName on the
 # broker would move apps out of the cgroup that stops them on logout.
 User=finn

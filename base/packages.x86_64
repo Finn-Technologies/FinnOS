@@ -146,6 +146,10 @@ curl
 aria2
 7zip
 
+# Managed offline profiles can connect to school file servers on first use.
+cifs-utils
+nfs-utils
+
 # Virtualization guest tools (VMware Tools, VirtualBox Guest Additions, QEMU
 # Guest Agent). Each service carries systemd ConditionVirtualization= or a
 # virtio-serial device bind, so bare-metal machines pay zero runtime cost.
