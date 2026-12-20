@@ -113,6 +113,26 @@ class DesktopServerTest(unittest.TestCase):
             self.assertEqual(read_final["config"]["fontSize"], 18)
             self.assertEqual(read_final["config"]["transparency"], 0)
 
+    def test_terminal_config_update_keeps_indent_with_trailing_space(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            conf = Path(tmp) / "finn" / "finn-terminal.conf"
+            conf.parent.mkdir(parents=True)
+            conf.write_text("  fontSize=13  \n\tbackground=black\t\n", encoding="utf-8")
+            env = os.environ.copy()
+            env["XDG_CONFIG_HOME"] = tmp
+            result = subprocess.run(
+                [SERVER], text=True,
+                input="\n".join(json.dumps(m) for m in (
+                    INIT,
+                    call("terminal_config_update", changes={"fontSize": 16, "background": "blurred"}),
+                )) + "\n",
+                capture_output=True, check=True, timeout=5, env=env,
+            )
+            replies = [json.loads(line) for line in result.stdout.splitlines()]
+            self.assertFalse(replies[1]["result"].get("isError", False))
+            self.assertEqual(conf.read_text(encoding="utf-8").splitlines(),
+                             ["  fontSize=16", "\tbackground=blurred"])
+
     def test_terminal_config_rejects_unknown_keys(self):
         with tempfile.TemporaryDirectory() as tmp:
             env = os.environ.copy()

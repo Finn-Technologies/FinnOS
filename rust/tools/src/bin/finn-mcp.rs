@@ -485,7 +485,7 @@ fn update_conf_text(existing: &str, changes: &BTreeMap<String, String>) -> Strin
             }
             if let Some((k, _)) = trimmed.split_once('=') {
                 if k.trim() == key {
-                    let indent = &line[..line.len() - trimmed.len()];
+                    let indent = &line[..line.len() - line.trim_start().len()];
                     *line = format!("{indent}{key}={value}");
                     replaced = true;
                     break;
@@ -1058,6 +1058,15 @@ mod tests {
         let hex = parse_conf_values("customBg=#101820 # note\nrainColor=#ff5500\n");
         assert_eq!(hex.get("customBg"), Some(&json!("#101820")));
         assert_eq!(hex.get("rainColor"), Some(&json!("#ff5500")));
+    }
+
+    #[test]
+    fn terminal_config_update_keeps_indent_with_trailing_space() {
+        let mut changes = BTreeMap::new();
+        changes.insert("fontSize".to_string(), "16".to_string());
+        changes.insert("background".to_string(), "blurred".to_string());
+        let out = update_conf_text("  fontSize=13  \n\tbackground=black\t\n", &changes);
+        assert_eq!(out, "  fontSize=16\n\tbackground=blurred\n");
     }
 
     #[test]

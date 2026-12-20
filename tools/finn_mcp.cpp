@@ -410,7 +410,9 @@ QString updateConfText(const QString& existing, const QMap<QString, QString>& ch
                 continue;
             const int separator = trimmed.indexOf('=');
             if (separator < 0 || trimmed.left(separator).trimmed() != it.key()) continue;
-            line = line.left(line.size() - trimmed.size()) + it.key() + '=' + it.value();
+            int indent = 0;
+            while (indent < line.size() && line.at(indent).isSpace()) ++indent;
+            line = line.left(indent) + it.key() + '=' + it.value();
             replaced = true;
             break;
         }
