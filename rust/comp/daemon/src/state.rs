@@ -55,6 +55,7 @@ pub struct ManagedWindow {
     pub owner_pid: u32,
     pub target_rect: Rect,
     pub motion: WindowMotion,
+    pub frame: Option<crate::shm::Frame>,
     pub input_region: Option<Vec<Rect>>,
 }
 
@@ -179,6 +180,7 @@ impl CompositorState {
             owner_pid,
             target_rect: rect,
             motion,
+            frame: None,
             input_region: None,
         });
         self.bump_backdrop();
@@ -554,38 +556,18 @@ impl CompositorState {
             } else {
                 win.animated_rect()
             };
-            let fill = if self.dark_theme {
-                if win.focused {
-                    pack_argb(235, 36, 40, 48)
-                } else {
-                    pack_argb(215, 28, 31, 38)
-                }
-            } else if win.focused {
-                pack_argb(238, 248, 250, 252)
-            } else {
-                pack_argb(218, 238, 241, 246)
-            };
+            let Some(image) = &win.frame else { continue };
+            let opacity = (win.motion.opacity.value.clamp(0.0, 1.0) * 255.0).round() as u32;
             let x0 = r.x.max(0) as usize;
             let y0 = r.y.max(0) as usize;
             let x1 = r.x.saturating_add(r.width as i32).clamp(0, w as i32) as usize;
             let y1 = r.y.saturating_add(r.height as i32).clamp(0, h as i32) as usize;
-            let a = (((fill >> 24) & 0xff) as f64 * win.motion.opacity.value.clamp(0.0, 1.0)) as u32;
-            let inv = 255 - a;
-            let sr = (fill >> 16) & 0xff;
-            let sg = (fill >> 8) & 0xff;
-            let sb = fill & 0xff;
             for py in y0..y1 {
+                let sy = (py as i64 - r.y as i64) as usize * image.height / r.height as usize;
                 for px in x0..x1 {
-                    let dst = frame[py * w + px];
-                    let dr = (dst >> 16) & 0xff;
-                    let dg = (dst >> 8) & 0xff;
-                    let db = dst & 0xff;
-                    frame[py * w + px] = pack_argb(
-                        255,
-                        ((sr * a + dr * inv) / 255) as u8,
-                        ((sg * a + dg * inv) / 255) as u8,
-                        ((sb * a + db * inv) / 255) as u8,
-                    );
+                    let sx = (px as i64 - r.x as i64) as usize * image.width / r.width as usize;
+                    let dst = &mut frame[py * w + px];
+                    *dst = image.blend(sx, sy, *dst, opacity);
                 }
             }
         }

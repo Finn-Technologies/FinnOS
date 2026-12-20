@@ -159,8 +159,8 @@ enum ObjKind {
     Surface { window_id: Option<u64> },
     Region,
     Shm,
-    ShmPool,
-    Buffer,
+    ShmPool(std::sync::Arc<fs::File>, u64),
+    Buffer(crate::shm::Buffer),
     Seat,
     Output,
     XdgWmBase,
@@ -179,6 +179,7 @@ struct ClientConn {
     rx_buf: Vec<u8>,
     rx_fds: Vec<OwnedFd>,
     objects: HashMap<u32, ObjKind>,
+    pending: HashMap<u32, u32>,
     serial: u32,
     dead: bool,
 }
@@ -194,6 +195,7 @@ impl ClientConn {
             peer_pid,
             rx_buf: Vec::new(),
             rx_fds: Vec::new(),
+            pending: HashMap::new(),
             objects,
             serial: 1,
             dead: false,
@@ -373,7 +375,7 @@ fn send_with_fds(fd: RawFd, data: &[u8], fds: &[RawFd]) -> io::Result<()> {
     Ok(())
 }
 
-fn create_memfd_rgb32(pixels: &[u32]) -> io::Result<OwnedFd> {
+pub(crate) fn create_memfd_rgb32(pixels: &[u32]) -> io::Result<OwnedFd> {
     let name = c"finn-frame";
     let raw = unsafe { libc::memfd_create(name.as_ptr(), libc::MFD_CLOEXEC) };
     if raw < 0 {
@@ -506,18 +508,33 @@ fn dispatch_message(
             _ => {}
         },
         ObjKind::Shm if opcode == 0 => {
-            if let Some(pool_id) = r.u32() {
-                if !conn.rx_fds.is_empty() {
-                    let _ = conn.rx_fds.remove(0); // drop unused shm fd cleanly
-                }
-                conn.objects.insert(pool_id, ObjKind::ShmPool);
+            let (Some(pool), Some(size)) = (r.u32(), r.i32()) else {
+                return conn.send_error(obj_id, 2, "invalid pool request");
+            };
+            if conn.rx_fds.is_empty() || size <= 0 {
+                return conn.send_error(obj_id, 2, "invalid pool descriptor or size");
             }
+            let file = fs::File::from(conn.rx_fds.remove(0));
+            if !file.metadata().is_ok_and(|m| m.is_file() && m.len() >= size as u64) {
+                return conn.send_error(obj_id, 2, "pool backing file too small");
+            }
+            conn.objects.insert(pool, ObjKind::ShmPool(file.into(), size as u64));
         }
-        ObjKind::ShmPool => match opcode {
+        ObjKind::ShmPool(file, size) => match opcode {
             0 => {
-                if let Some(buf_id) = r.u32() {
-                    conn.objects.insert(buf_id, ObjKind::Buffer);
+                let Some(id) = r.u32() else { return conn.send_error(obj_id, 1, "missing buffer id") };
+                let fields = std::array::from_fn(|_| r.i32().unwrap_or(-1));
+                let Some(buffer) = crate::shm::Buffer::new(file, size, fields) else {
+                    return conn.send_error(obj_id, 1, "invalid buffer geometry or format");
+                };
+                conn.objects.insert(id, ObjKind::Buffer(buffer));
+            }
+            2 => {
+                let new = r.i32().unwrap_or(0).max(0) as u64;
+                if new <= size || !file.metadata().is_ok_and(|m| m.len() >= new) {
+                    return conn.send_error(obj_id, 2, "invalid pool growth");
                 }
+                conn.objects.insert(obj_id, ObjKind::ShmPool(file, new));
             }
             1 => {
                 conn.objects.remove(&obj_id);
@@ -525,12 +542,21 @@ fn dispatch_message(
             }
             _ => {}
         },
-        ObjKind::Buffer | ObjKind::Region if opcode == 0 => {
+        ObjKind::Buffer(_) | ObjKind::Region if opcode == 0 => {
+            conn.pending.retain(|_, id| *id != obj_id);
             conn.objects.remove(&obj_id);
             conn.send_delete_id(obj_id);
         }
         ObjKind::Surface { window_id } => match opcode {
+            1 => {
+                let Some(id) = r.u32() else { return conn.send_error(obj_id, 0, "missing buffer") };
+                if id != 0 && !matches!(conn.objects.get(&id), Some(ObjKind::Buffer(_))) {
+                    return conn.send_error(obj_id, 0, "unknown buffer");
+                }
+                conn.pending.insert(obj_id, id);
+            }
             0 => {
+                conn.pending.remove(&obj_id);
                 if let Some(wid) = window_id {
                     state.close_window(wid);
                     let _ = state.write_windows_tsv();
@@ -545,6 +571,23 @@ fn dispatch_message(
                 }
             }
             6 => {
+                if let Some(id) = conn.pending.remove(&obj_id) {
+                    let image = match conn.objects.get(&id) {
+                        Some(ObjKind::Buffer(buffer)) => {
+                            let Ok(image) = buffer.snapshot() else {
+                                return conn.send_error(obj_id, 2, "unreadable shared buffer");
+                            };
+                            conn.send(WireBuf::new(id, 0).finish(), &[]);
+                            Some(image)
+                        }
+                        _ => None,
+                    };
+                    if let Some(win) = window_id.and_then(|wid| state.find_window_mut(wid)) {
+                        win.mapped = image.is_some();
+                        win.frame = image;
+                    }
+                    let _ = state.write_windows_tsv();
+                }
                 state.bump_backdrop();
             }
             _ => {}
@@ -942,6 +985,14 @@ pub fn run_server(
                 process_client(c, state, blur_cache);
             }
         }
+        for client in clients.iter().filter(|c| c.dead) {
+            for object in client.objects.values() {
+                if let ObjKind::Surface { window_id: Some(id) } = object {
+                    state.close_window(*id);
+                }
+            }
+            let _ = state.write_windows_tsv();
+        }
         clients.retain(|c| !c.dead);
 
         let mut changed = false;
@@ -1069,6 +1120,7 @@ mod tests {
         // 2. Bind wl_compositor (3), xdg_wm_base (4), finn_desktop_v1 (5)
         for (name, iface, ver, new_id) in [
             (GLOBAL_COMPOSITOR, "wl_compositor", 5, 3),
+            (GLOBAL_SHM, "wl_shm", 1, 7),
             (GLOBAL_XDG_WM_BASE, "xdg_wm_base", 2, 4),
             (GLOBAL_FINN_DESKTOP, "finn_desktop_v1", 1, 5),
             (GLOBAL_LAYER_SHELL, "zwlr_layer_shell_v1", 4, 6),
@@ -1111,6 +1163,26 @@ mod tests {
         gls.string("overlay-panel");
         send_with_fds(fd, &gls.finish(), &[]).unwrap();
 
+        // A padded XRGB buffer survives pool destruction and is copied on commit.
+        let source = create_memfd_rgb32(&[0, 0x123456, 0, 0xabcdef]).unwrap();
+        let mut pool = WireBuf::new(7, 0);
+        pool.u32(30);
+        pool.i32(16);
+        send_with_fds(fd, &pool.finish(), &[source.as_raw_fd()]).unwrap();
+        drop(source);
+        let mut buf = WireBuf::new(30, 0);
+        for value in [31, 4, 1, 2, 8, 1] {
+            buf.i32(value);
+        }
+        send_with_fds(fd, &buf.finish(), &[]).unwrap();
+        send_with_fds(fd, &WireBuf::new(30, 1).finish(), &[]).unwrap();
+        let mut attach = WireBuf::new(20, 1);
+        attach.u32(31);
+        attach.i32(0);
+        attach.i32(0);
+        send_with_fds(fd, &attach.finish(), &[]).unwrap();
+        send_with_fds(fd, &WireBuf::new(20, 6).finish(), &[]).unwrap();
+
         // Drain the configure messages sent above, then query finn_desktop_v1 OP_STATE.
         let mut st_req = WireBuf::new(5, 0);
         st_req.u32(OP_STATE);
@@ -1130,6 +1202,9 @@ mod tests {
             rr.string() == Some("org.example.sample") && rr.string() == Some("Example Surface")
         }));
 
+        assert!(msgs.iter().any(|(obj, op, _)| (*obj, *op) == (31, 0)));
+        send_with_fds(fd, &WireBuf::new(31, 0).finish(), &[]).unwrap();
+
         // 5. Capture a real memfd RGB32 frame over SCM_RIGHTS.
         let mut cap_req = WireBuf::new(5, 0);
         cap_req.u32(OP_CAPTURE);
@@ -1144,6 +1219,8 @@ mod tests {
         let mut pixels = Vec::new();
         frame_file.read_to_end(&mut pixels).unwrap();
         assert_eq!(pixels.len(), 320 * 200 * 4);
+        assert_eq!(&pixels[..4], &0xff123456u32.to_le_bytes());
+        assert_eq!(&pixels[pixels.len() - 4..], &0xffabcdefu32.to_le_bytes());
         assert!(cap_msgs.iter().any(|(o, op, p)| {
             *o == 5 && *op == 3 && WireReader::new(p).string() == Some("")
         }));
