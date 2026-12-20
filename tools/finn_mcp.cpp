@@ -7,12 +7,18 @@
 
 #include <QBuffer>
 #include <QCoreApplication>
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSaveFile>
 #include <QThread>
+#include <algorithm>
+#include <cmath>
+#include <optional>
 #include <wayland-client.h>
 #include <unistd.h>
 #include <climits>
@@ -166,6 +172,294 @@ const Object actions{{"pointer", schema({{"x", coordinate},
                      {"type", schema({{"text", stringSchema}}, {"text"})},
                      {"wait", schema({{"ms", number(1, 2000)}}, {"ms"})}};
 
+// --- FinnOS Terminal configuration (same file format as the Rust finn-mcp) ---
+
+[[noreturn]] void fail(const QString& reason) { throw Error(reason.toStdString()); }
+
+QString terminalConfPath() {
+    QString home = qEnvironmentVariable("XDG_CONFIG_HOME");
+    if (home.trimmed().isEmpty()) {
+        const QString user = qEnvironmentVariable("HOME");
+        home = user.trimmed().isEmpty() ? QStringLiteral("/tmp/.config")
+                                        : QDir(user).filePath(".config");
+    }
+    return QDir(home).filePath("finn/finn-terminal.conf");
+}
+
+QString stripConfComment(const QString& value) {
+    bool previousSpace = false;
+    for (int i = 0; i < value.size(); ++i) {
+        const QChar ch = value.at(i);
+        if ((ch == '#' || ch == ';') && i > 0 && previousSpace) return value.left(i).trimmed();
+        previousSpace = ch.isSpace();
+    }
+    return value.trimmed();
+}
+
+QString trimQuote(QString value, QChar quote) {
+    while (value.startsWith(quote)) value.remove(0, 1);
+    while (value.endsWith(quote)) value.chop(1);
+    return value;
+}
+
+bool isControl(QChar ch) { return ch.category() == QChar::Other_Control; }
+
+QJsonValue scalarValue(const QString& raw) {
+    const QString lower = raw.toLower();
+    if (lower == "true") return true;
+    if (lower == "false") return false;
+    bool ok = false;
+    const qlonglong integer = raw.toLongLong(&ok);
+    if (ok) return static_cast<double>(integer);
+    const double number = raw.toDouble(&ok);
+    if (ok && std::isfinite(number)) return number;
+    return raw;
+}
+
+Object parseConfValues(const QString& text) {
+    Object values;
+    for (const QString& raw : text.split('\n')) {
+        const QString line = raw.trimmed();
+        if (line.isEmpty() || line.startsWith('#') || line.startsWith(';') || line.startsWith('[')) continue;
+        const int separator = line.indexOf('=');
+        if (separator < 0) continue;
+        QString value = stripConfComment(line.mid(separator + 1).trimmed()).trimmed();
+        value = trimQuote(trimQuote(value, '"'), '\'');
+        values.insert(line.left(separator).trimmed(), scalarValue(value));
+    }
+    return values;
+}
+
+std::optional<bool> boolValue(const QJsonValue& value) {
+    if (value.isBool()) return value.toBool();
+    if (value.isString()) {
+        const QString text = value.toString().toLower();
+        if (text == "true" || text == "1" || text == "yes" || text == "on") return true;
+        if (text == "false" || text == "0" || text == "no" || text == "off") return false;
+    }
+    return std::nullopt;
+}
+
+std::optional<qlonglong> intValue(const QJsonValue& value) {
+    if (value.isDouble()) {
+        const double number = value.toDouble();
+        if (std::isfinite(number) && std::floor(number) == number) return qlonglong(number);
+        return std::nullopt;
+    }
+    if (value.isString()) {
+        bool ok = false;
+        const qlonglong number = value.toString().trimmed().toLongLong(&ok);
+        if (ok) return number;
+    }
+    return std::nullopt;
+}
+
+std::optional<double> numberValue(const QJsonValue& value) {
+    if (value.isDouble()) return value.toDouble();
+    if (value.isString()) {
+        bool ok = false;
+        const double number = value.toString().trimmed().toDouble(&ok);
+        if (ok) return number;
+    }
+    return std::nullopt;
+}
+
+bool validHex(const QString& text) {
+    if (text.size() != 7 || !text.startsWith('#')) return false;
+    for (const QChar ch : text.mid(1))
+        if (!ch.isDigit() && !(ch.toLower() >= 'a' && ch.toLower() <= 'f')) return false;
+    return true;
+}
+
+QString bounded(const QJsonValue& value, const QString& key, double low, double high, int digits) {
+    const auto number = numberValue(value);
+    if (!number || !std::isfinite(*number) || *number < low || *number > high)
+        fail("'" + key + "' must be between " + QString::number(low) + " and " + QString::number(high));
+    return QString::number(*number, 'f', digits);
+}
+
+QString validateTerminalChange(const QString& key, const QJsonValue& value) {
+    static const QStringList boolKeys{
+        "cursorBlink", "copyOnSelect", "pasteGuard", "smartPredictions", "blurBackground",
+        "tabShowIcons", "showStatusBar", "statusCpu", "statusRam", "statusDisk", "statusGpu",
+        "statusClock", "statusLoad", "statusCmd", "closeConfirm", "fetchBanner", "fetchExtended",
+        "hackerRain", "hackerScanlines", "hackerVignette", "hackerWanderband", "hackerGlitch",
+        "hackerCursorGlow", "searchCaseSensitive", "broadcast", "showScrollbar",
+        "fetchSysinfoAlways", "contrastGuard", "rainAllThemes", "effectsAllThemes", "customTheme"};
+    static const QStringList icons{
+        "terminal", "code", "rocket", "server", "database", "globe", "folder", "git-branch",
+        "package", "settings", "star", "sparkles", "shield", "cloud", "cpu", "activity",
+        "wrench", "play", "layers", "zap", "bookmark", "search", "key-round", "file-text", "none"};
+    if (boolKeys.contains(key)) {
+        const auto flag = boolValue(value);
+        if (!flag) fail("'" + key + "' expects true or false");
+        return *flag ? "true" : "false";
+    }
+    const auto integer = [&](long long low, long long high) {
+        const auto number = intValue(value);
+        if (!number) fail("'" + key + "' expects an integer");
+        if (*number < low || *number > high)
+            fail("'" + key + "' must be between " + QString::number(low) + " and " + QString::number(high));
+        return QString::number(*number);
+    };
+    const auto choice = [&](const QStringList& allowed, const QString& expected) {
+        const QString text = value.isString() ? value.toString().toLower() : QString();
+        if (!allowed.contains(text)) fail("'" + key + "' must be " + expected);
+        return text;
+    };
+    if (key == "colorScheme") return integer(0, 255);
+    if (key == "fontSize") return integer(10, 28);
+    if (key == "scrollbackLimit") return integer(500, 50000);
+    if (key == "fetchRain") return integer(0, 2);
+    if (key == "rainDensity") return integer(1, 12);
+    if (key == "glitchInterval") return integer(5, 200);
+    if (key == "fontFamily") {
+        const QString text = value.isString() ? value.toString().trimmed() : QString();
+        if (text.isEmpty() || text.size() > 80 || text.contains('"') || text.contains('\'') ||
+            std::any_of(text.begin(), text.end(), isControl))
+            fail("'fontFamily' must be a non-empty font name without quotes or control characters");
+        return text;
+    }
+    if (key == "background") return choice({"blurred", "black"}, "'blurred' or 'black'");
+    if (key == "tabPosition") return choice({"horizontal", "vertical"}, "'horizontal' or 'vertical'");
+    if (key == "cursorStyle") return choice({"block", "underline", "bar"}, "block, underline or bar");
+    if (key == "tabIcon") {
+        const QString text = value.isString() ? value.toString().toLower() : QString();
+        if (!icons.contains(text)) fail("Unknown tab icon '" + text + "'");
+        return text;
+    }
+    if (key == "rainFont") {
+        if (!value.isString()) fail("'rainFont' expects a string");
+        const QString text = value.toString().trimmed();
+        if (text.size() > 80 || text.contains('\n') || std::any_of(text.begin(), text.end(), isControl))
+            fail("'rainFont' expects a string");
+        return text;
+    }
+    if (key == "rainGlyphs") {
+        if (!value.isString()) fail("'rainGlyphs' expects a string");
+        const QString text = value.toString();
+        if (text.size() > 256 || text.contains('\n') || text.contains('\r') || text.contains(QChar::Null))
+            fail("'rainGlyphs' expects a string");
+        return text;
+    }
+    static const QStringList hexKeys{"cursorColor", "selectionColor", "rainColor", "rainHeadColor",
+                                      "customBg", "customPanel", "customLine", "customInk", "customDim",
+                                      "customAccent"};
+    if (hexKeys.contains(key)) {
+        if (!value.isString()) fail("'" + key + "' must be #rrggbb or empty");
+        const QString text = value.toString().trimmed();
+        if (!text.isEmpty() && !validHex(text)) fail("'" + key + "' must be #rrggbb or empty");
+        return text;
+    }
+    static const QStringList paletteKeys{"customNormal", "customBright", "customPalette", "customSwatch"};
+    if (paletteKeys.contains(key)) {
+        if (!value.isString()) fail("'" + key + "' expects comma-separated #rrggbb colours");
+        const QString text = value.toString().trimmed();
+        if (text.isEmpty()) return text;
+        const QStringList parts = text.split(',');
+        const int expected = key == "customSwatch" ? 4 : 8;
+        bool valid = parts.size() == expected;
+        QStringList clean;
+        for (const QString& part : parts) {
+            valid = valid && validHex(part.trimmed());
+            clean.append(part.trimmed());
+        }
+        if (!valid)
+            fail("'" + key + "' must contain " + QString::number(expected) + " comma-separated #rrggbb colours");
+        return clean.join(',');
+    }
+    if (key == "transparency") {
+        QString text = bounded(value, key, 0.0, 100.0, 1);
+        while (text.endsWith('0')) text.chop(1);
+        if (text.endsWith('.')) text.chop(1);
+        return text;
+    }
+    struct Range {
+        const char* key;
+        double low, high;
+        int digits;
+    };
+    static const Range ranges[] = {
+        {"paddingX", 0.0, 80.0, 0}, {"lineHeight", 1.0, 2.4, 2}, {"dimOpacity", 0.2, 1.0, 2},
+        {"cursorOpacity", 0.1, 1.0, 2}, {"selectionOpacity", 0.05, 1.0, 2},
+        {"scrollSpeed", 0.2, 4.0, 2}, {"splitRatio", 0.15, 0.85, 2},
+        {"rainFontSize", 6.0, 32.0, 1}, {"rainSpeed", 0.1, 6.0, 2}, {"rainOpacity", 0.05, 1.0, 2},
+        {"scanlineSpacing", 2.0, 24.0, 1}, {"scanlineOpacity", 0.0, 0.4, 3},
+        {"vignetteStrength", 0.0, 1.0, 2}, {"wanderbandSpeed", 0.1, 4.0, 2},
+        {"wanderbandOpacity", 0.0, 0.35, 3}, {"cursorGlowRadius", 4.0, 60.0, 1},
+        {"cursorGlowOpacity", 0.0, 1.0, 2}};
+    for (const auto& range : ranges)
+        if (key == range.key) return bounded(value, key, range.low, range.high, range.digits);
+    fail("Unknown terminal config key '" + key + "'");
+}
+
+QString updateConfText(const QString& existing, const QMap<QString, QString>& changes) {
+    QStringList lines;
+    if (existing.trimmed().isEmpty()) {
+        lines = {"# FinnOS Terminal configuration",
+                 "# Updated by finn-mcp. Comments and unknown keys are preserved.", ""};
+    } else {
+        lines = existing.split('\n');
+        if (!lines.isEmpty() && lines.last().isEmpty()) lines.removeLast();
+    }
+    for (auto it = changes.begin(); it != changes.end(); ++it) {
+        bool replaced = false;
+        for (auto& line : lines) {
+            const QString trimmed = line.trimmed();
+            if (trimmed.isEmpty() || trimmed.startsWith('#') || trimmed.startsWith(';') || trimmed.startsWith('['))
+                continue;
+            const int separator = trimmed.indexOf('=');
+            if (separator < 0 || trimmed.left(separator).trimmed() != it.key()) continue;
+            line = line.left(line.size() - trimmed.size()) + it.key() + '=' + it.value();
+            replaced = true;
+            break;
+        }
+        if (!replaced) {
+            if (!lines.isEmpty() && !lines.last().trimmed().isEmpty()) lines.append(QString());
+            lines.append(it.key() + '=' + it.value());
+        }
+    }
+    QString text = lines.join('\n');
+    if (!text.endsWith('\n')) text += '\n';
+    return text;
+}
+
+Object terminalConfigRead() {
+    const QString path = terminalConfPath();
+    QFile file(path);
+    const bool exists = file.exists();
+    QString text;
+    if (exists && file.open(QIODevice::ReadOnly)) text = QString::fromUtf8(file.readAll());
+    return Object{{"path", path}, {"exists", exists}, {"config", parseConfValues(text)}, {"text", text}};
+}
+
+Object terminalConfigUpdate(const Object& changes) {
+    if (changes.isEmpty()) fail("Missing changes object");
+    QMap<QString, QString> normalized;
+    for (auto it = changes.begin(); it != changes.end(); ++it)
+        normalized.insert(it.key(), validateTerminalChange(it.key(), it.value()));
+    const QString path = terminalConfPath();
+    if (!QDir().mkpath(QFileInfo(path).absolutePath())) fail("Cannot create config directory");
+    QString existing;
+    QFile file(path);
+    if (file.exists()) {
+        if (!file.open(QIODevice::ReadOnly)) fail("Cannot read config");
+        existing = QString::fromUtf8(file.readAll());
+        file.close();
+    }
+    const QString updated = updateConfText(existing, normalized);
+    const QByteArray bytes = updated.toUtf8();
+    QSaveFile output(path);
+    if (!output.open(QIODevice::WriteOnly) || output.write(bytes) != bytes.size() || !output.commit())
+        fail("Cannot write config");
+    Object applied;
+    for (auto it = normalized.begin(); it != normalized.end(); ++it) applied.insert(it.key(), it.value());
+    return Object{{"path", path},
+                  {"updated", applied},
+                  {"config", parseConfValues(updated)},
+                  {"note", "The running FinnOS Terminal reloads this file automatically."}};
+}
+
 Array tools() {
     Array choices;
     for (auto it = actions.begin(); it != actions.end(); ++it) {
@@ -197,7 +491,17 @@ Array tools() {
             "to see the result.",
             schema({{"steps", steps}, {"screenshot", Object{{"type", "boolean"}}}, {"maxWidth", widthSchema}},
                    {"steps"}),
-            false)};
+            false),
+        tool("terminal_config_read",
+             "Read the user's FinnOS Terminal config (~/.config/finn/finn-terminal.conf): path, typed config "
+             "values and raw commented text.",
+             schema({})),
+        tool("terminal_config_update",
+             "Update keys in ~/.config/finn/finn-terminal.conf in place, preserving comments. The running FinnOS "
+             "Terminal reloads automatically.",
+             schema({{"changes", Object{{"type", "object"}, {"minProperties", 1}, {"additionalProperties", true}}}},
+                    {"changes"}),
+             false)};
 }
 
 // Validate the entire batch before delivering any input.
@@ -207,6 +511,9 @@ void validate(const QJsonValue& value, const Object& spec) {
     if (type == "object" && value.isObject()) {
         auto obj = value.toObject();
         const auto props = spec["properties"].toObject();
+        if (spec.contains("minProperties") && obj.size() < spec["minProperties"].toInt())
+            throw Error("Invalid argument type, value or range");
+        if (props.isEmpty() && spec["additionalProperties"].toBool()) return;
         for (const auto& k : spec["required"].toArray())
             if (!obj.contains(k.toString())) throw Error("Missing " + k.toString().toStdString());
         for (auto it = obj.begin(); it != obj.end(); ++it) {
@@ -307,6 +614,9 @@ QList<Step> plan(const Array& steps) {
 }
 
 Array call(Desktop& desktop, QString name, Object args) {
+    if (name == "terminal_config_read") return {text(compact(terminalConfigRead()))};
+    if (name == "terminal_config_update")
+        return {text(compact(terminalConfigUpdate(args["changes"].toObject())))};
     int width = args["maxWidth"].toInt(1280);
     if (name == "screenshot") return desktop.screenshot(width);
     if (name == "desktop_state") {
