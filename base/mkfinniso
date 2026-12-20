@@ -661,16 +661,14 @@ stage_boot_menus() {
   if [ "$ARCH" = 'x86_64' ]; then
     mkdir -p "$profile/syslinux"
     cp -a "$HERE/boot/syslinux/." "$profile/syslinux/"
-  fi
-  if [ "$ARCH" != 'x86_64' ]; then
-    # The menus name the kernel directory and serial console, which differ
-    # between x86_64 and aarch64. GRUB reads the arch from $finn_arch; the
-    # systemd-boot entries are written out.
+  else
+    # The installer mirrors its log to the console on the kernel command
+    # line. GRUB detects the kernel directory, but still needs the ARM UART.
     sed -i.bak \
         -e 's#/finn/boot/x86_64#/finn/boot/aarch64#g' \
         -e 's#console=ttyS0,115200#console=ttyAMA0,115200#g' \
-        "$profile"/efiboot/loader/entries/*.conf
-    rm -f "$profile"/efiboot/loader/entries/*.bak
+        "$profile"/efiboot/loader/entries/*.conf "$profile/grub/grub.cfg"
+    rm -f "$profile"/efiboot/loader/entries/*.bak "$profile/grub/grub.cfg.bak"
   fi
 }
 

@@ -23,6 +23,24 @@ def extracted(path):
 
 
 class SchoolMediaTest(unittest.TestCase):
+    def test_boot_menus_select_the_installers_serial_console(self):
+        script = (ROOT / "base/mkfinniso").read_text()
+        start = script.index("stage_boot_menus() {")
+        function = script[start:script.index("\n}", start) + 2]
+        for arch, console in (("aarch64", "ttyAMA0"), ("x86_64", "ttyS0")):
+            with self.subTest(arch=arch), tempfile.TemporaryDirectory() as temp:
+                profile = Path(temp)
+                subprocess.run(["bash", "-euc", 'HERE=$1 ARCH=$2\n' + function +
+                                '\nstage_boot_menus "$3"', "stage", ROOT / "base", arch, profile],
+                               check=True)
+                entries = list((profile / "efiboot/loader/entries").glob("*.conf"))
+                self.assertTrue(entries)
+                for entry in [profile / "grub/grub.cfg", *entries]:
+                    ports = [word for word in entry.read_text().split()
+                             if word.startswith("console=") and ",115200" in word]
+                    self.assertEqual(ports, [f"console={console},115200"], entry.name)
+                self.assertFalse(list(profile.rglob("*.bak")))
+
     def test_arm_media_supplies_the_package_builder_key(self):
         manifest = (ROOT / "base/packages.aarch64").read_text()
         self.assertEqual(manifest.splitlines().count("archlinuxarm-keyring"), 1)
