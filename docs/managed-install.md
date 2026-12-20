@@ -48,10 +48,25 @@ access=ro
 - Boolean settings accept `0` or `1`. Text scale ranges from 0.75 to 2.5. The accent uses six hexadecimal digits.
 - Set `screen_reader=1` to start [Orca at login](screen-reader.md). Include `orca`, `at-spi2-core`, `speech-dispatcher`, `espeak-ng` and their dependencies in the installed image or the signed offline bundle.
 - Wi-Fi uses WPA Personal. The connection is system-wide. NetworkManager reads the root-only keyfile at boot. Enterprise authentication requires a site-specific connection.
-- Give each driverless printer a unique queue name. Use an IPP or IPPS URI without credentials. At boot, the local CUPS scheduler configures unshared queues. A failed setup remains pending for the next boot. Once the printer is reachable, run `sudo systemctl restart finn-setup-printers.service` and check `lpstat -v`.
+- Give each driverless printer a unique queue name. Use an IPP or IPPS URI without credentials. At boot, the local CUPS scheduler configures unshared queues. If one printer is offline, setup continues with the others. The system retries pending queues when a network or VPN connects, a DHCP lease changes or the PC restarts. If a printer comes online without a network change, run `sudo systemctl restart finn-setup-printers.service`. Check the queue with `lpstat -v` and print a test page.
 - NetworkManager queues the configured mounts in the background when a connection or VPN comes up or a DHCP lease changes. An offline file listing never initiates a mount. In Files, open **Filesystem → mnt → Layout** or **Photos**. Connected volumes appear under Locations. An unmounted directory is reserved for root so a student cannot accidentally save work there.
 - Choose `ro` or `rw` for each share. Use letters, digits, underscores, dots and hyphens for path components. NFS paths are relative to the NFSv4 root. NFS uses the server's Unix identity mapping and permissions.
-- SMB requires SMB 3.1.1 encryption. Use a dedicated server account for each share. Its credentials are stored under `/etc/finn/smb` with mode `0600`. The mount is private to the local `finn` account. Avoid using a personal account for a machine credential. Per-student SMB sign-in and server browsing are outside this profile.
+- SMB requires SMB 3.1.1 encryption. Use a dedicated server account for each share. Its credentials are stored under `/etc/finn/smb` with mode `0600`. By default only the local administrator `finn` and root can use the mount. Per-student SMB sign-in and server browsing are outside this profile.
+
+## Give selected students access to a shared folder
+
+For a common working folder, add `local_group=finn-share-news` to the corresponding SMB section before installation. Setup creates an empty local group. Use the prefix `finn-share-` followed by a lowercase letter and up to 20 more lowercase letters, digits, hyphens or underscores. A name that already exists is rejected. Reusing a name across sections in the same profile gives the group access to each of those shares.
+
+After installation, create separate standard accounts. As an administrator, add a student on each PC where they need access. For example, to grant access to the local account `lisa`, run the following.
+
+```sh
+sudo gpasswd -a lisa finn-share-news
+id lisa
+```
+
+Have the student sign out and back in, then open **Files → Filesystem → mnt → Layout**. Test that an account outside the group cannot open the folder. Use `access=ro` for a read-only folder. To remove access, run `sudo gpasswd -d lisa finn-share-news` and end the student's sessions. Existing processes keep their group membership until they exit. Remove memberships before deleting or reusing account names. Keep the group's numeric ID reserved while the mount is configured.
+
+All members use the same server identity. Restrict it to the intended folder on the server. Use a separate identity for private work or when the server needs to record individual activity. Directory enrollment and NFS permissions are independent of the local SMB group. See [mount.cifs](https://man7.org/linux/man-pages/man8/mount.cifs.8.html) for the client permission model.
 
 ## Check the medium
 

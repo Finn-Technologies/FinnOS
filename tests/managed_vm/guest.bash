@@ -38,6 +38,8 @@ with Path("newsroom.ini").open("a") as config:
     config.write("psk=" + secrets.token_urlsafe(24) + "\n")
     config.write("[smb Layout]\nserver=files.example.test\npath=Layout\naccess=rw\nusername=site\n")
     config.write("password=" + secrets.token_urlsafe(24) + "\n")
+    config.write("[smb News]\nserver=files.example.test\npath=News\naccess=rw\nusername=team\n")
+    config.write("local_group=finn-share-news\npassword=" + secrets.token_urlsafe(24) + "\n")
 Path("admin").write_text(secrets.token_urlsafe(24) + "\n")
 PY
 
@@ -94,12 +96,18 @@ test ! -e "$target/etc/sudoers.d/finn-oobe"
 test -s "$target/var/lib/finn/oobe_complete"
 test "$(stat -c '%u:%g:%a' "$target/etc/NetworkManager/system-connections/finn-wifi.nmconnection")" = 0:0:600
 test "$(stat -c '%u:%g:%a' "$target/etc/finn/smb/Layout.credentials")" = 0:0:600
+test "$(stat -c '%u:%g:%a' "$target/etc/finn/smb/News.credentials")" = 0:0:600
 test -x "$target/usr/bin/mount.cifs"
 test -x "$target/usr/bin/mount.nfs"
 grep -Eq '^//files\.example\.test/Layout /mnt/Layout cifs rw,noauto,.*seal,' "$target/etc/fstab"
+grep -Eq '^//files\.example\.test/Layout .*file_mode=0600,dir_mode=0700 ' "$target/etc/fstab"
+gid=$(awk -F: '$1=="finn-share-news" && $4=="" { print $3 }' "$target/etc/group")
+test "$gid" -gt 0 && test "$gid" -lt 1000
+grep -Eq "^//files\.example\.test/News /mnt/News cifs rw,noauto,.*seal,.*gid=$gid,.*file_mode=0660,dir_mode=0770 " "$target/etc/fstab"
 grep -Eq '^files\.example\.test:/exports/photos /mnt/Photos nfs ro,noauto,.*vers=4,' "$target/etc/fstab"
 awk '/password=|x-systemd\.automount/ {exit 1}' "$target/etc/fstab"
 test "$(stat -c '%u:%g:%a' "$target/etc/NetworkManager/dispatcher.d/70-finn-shares")" = 0:0:755
+test "$(stat -c '%u:%g:%a' "$target/etc/NetworkManager/dispatcher.d/70-finn-printers")" = 0:0:755
 test "$(stat -c '%u:%g:%a' "$target/mnt/Photos")" = 0:0:700
 test -z "$(find /run -maxdepth 1 -name 'finn-profile.*' -print)"
 umount "$target/boot"

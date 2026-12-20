@@ -1,5 +1,6 @@
 """Managed profile validation, on-disk results and real installer ordering."""
 
+import grp
 import importlib.util
 import os
 from pathlib import Path
@@ -172,13 +173,55 @@ class ManagedInstall(unittest.TestCase):
 
     def test_printer_setup_reports_failure_and_never_builds_a_shell_command(self):
         queues = provision.parse(PROFILE.encode())["printers"]
-        with patch.object(provision.subprocess, "run") as run:
+        pending = private(self.root / "printers.conf", f"Newsroom={queues['Newsroom']}\n")
+        with patch.object(provision, "PRINTERS", pending), patch.object(provision.subprocess, "run") as run:
             run.side_effect = subprocess.CalledProcessError(1, "lpadmin")
             with self.assertRaises(subprocess.CalledProcessError):
-                provision.install_queues(queues)
+                provision.install_queues()
             run.assert_called_once_with(["lpadmin", "-h", "/run/cups/cups.sock", "-p", "Newsroom",
                                          "-E", "-v", queues["Newsroom"], "-m", "everywhere",
                                          "-o", "printer-is-shared=false"], check=True, timeout=60)
+            self.assertEqual(pending.read_text(), f"Newsroom={queues['Newsroom']}\n")
+
+    def test_unavailable_printer_does_not_block_the_other_queues(self):
+        offline = "Offline=ipp://first.example.edu/ipp/print\n"
+        ready = "Ready=ipps://second.example.edu/ipp/print\n"
+        pending = private(self.root / "printers.conf", offline + ready)
+        with patch.object(provision, "PRINTERS", pending), patch.object(provision.subprocess, "run") as run:
+            run.side_effect = [subprocess.TimeoutExpired("lpadmin", 60), None, None]
+            with self.assertRaises(subprocess.TimeoutExpired):
+                provision.install_queues()
+            self.assertEqual(pending.read_text(), offline)
+            provision.install_queues()
+            self.assertFalse(pending.exists())
+            self.assertEqual([call.args[0][4] for call in run.call_args_list], ["Offline", "Ready", "Offline"])
+
+    def test_pending_printer_retry_needs_an_active_nonloopback_network(self):
+        config = provision.parse((PROFILE.split("[wifi]")[0] + "[printers]\nNews=ipp://p.test/print\n").encode())
+        image = self.root / "image"
+        populate(image)
+        provision.check_image(image, config)
+        (image / "usr/lib/systemd/system/NetworkManager-dispatcher.service").unlink()
+        with self.assertRaisesRegex(provision.ProfileError, "NetworkManager-dispatcher"):
+            provision.check_image(image, config)
+        pending = self.root / "printers.conf"
+        with patch.object(provision, "PRINTERS", pending):
+            provision.printer_dispatcher(image)
+            with self.assertRaisesRegex(provision.ProfileError, "dispatcher"):
+                provision.printer_dispatcher(image)
+        hook = image / "etc/NetworkManager/dispatcher.d/70-finn-printers"
+        self.assertEqual(hook.stat().st_mode & 0o777, 0o755)
+        script = hook.read_text().replace("/usr/bin/systemctl", "printf '%s\\n'")
+        for waiting in (False, True):
+            if waiting:
+                pending.touch()
+            for interface, event in [("lo", "up"), ("eth0", "down"), ("eth0", "up"),
+                                     ("tun0", "vpn-up"), ("eth0", "dhcp4-change")]:
+                result = subprocess.run(["sh", "-c", script, "hook", interface, event],
+                                        text=True, check=True, capture_output=True)
+                retry = waiting and interface != "lo" and event != "down"
+                args = ["--no-block", "start", provision.PRINTER_UNIT] if retry else []
+                self.assertEqual(result.stdout.splitlines(), args)
 
     def test_shares_preserve_local_mounts_and_keep_credentials_private(self):
         config = provision.parse((PROFILE + SHARES).encode())
@@ -198,6 +241,7 @@ class ManagedInstall(unittest.TestCase):
         self.assertEqual(text.count(",noauto,_netdev,nofail,nosuid,nodev,noexec,"), 2)
         self.assertNotIn("x-systemd.automount", text)
         self.assertIn("vers=3.1.1,seal", text)
+        self.assertIn("file_mode=0600,dir_mode=0700", text)
         for name in ("Photos", "Editorial"):
             self.assertEqual((image / "mnt" / name).stat().st_mode & 0o777, 0o700)
         self.check_secrets(text)
@@ -206,6 +250,48 @@ class ManagedInstall(unittest.TestCase):
         self.assertEqual(creds.stat().st_mode & 0o777, 0o600)
         with self.assertRaisesRegex(provision.ProfileError, "mount point"):
             provision.configure_shares(image, config, pwd.getpwuid(os.getuid()))
+
+    def test_smb_group_is_dedicated_empty_and_reused_only_within_one_install(self):
+        group = "finn-share-editors"
+        share = SHARES.split("[nfs")[0] + f"local_group={group}\n"
+        second = share.replace("Editorial", "Design").replace("path=Shared", "path=Design")
+        cfg = provision.parse((PROFILE + share + second).encode())
+        image = self.root / "image"
+        populate(image)
+        (image / "etc").mkdir()
+        (image / "etc/fstab").touch()
+        db = image / "etc/group"
+        db.write_text("root:x:0:\n")
+        with self.assertRaisesRegex(provision.ProfileError, "groupadd"):
+            provision.check_image(image, cfg, {"cifs-utils"})
+        (image / "usr/bin/groupadd").touch()
+        provision.check_image(image, cfg, {"cifs-utils"})
+        db.write_text(f"{group}:x:831:someone\n")
+        with self.assertRaisesRegex(provision.ProfileError, "group"):
+            provision.check_image(image, cfg, {"cifs-utils"})
+        db.write_text("root:x:0:\n")
+        record = grp.struct_group((group, "x", 831, []))
+        with patch.object(provision.subprocess, "run") as run, patch.object(
+                provision.grp, "getgrnam", return_value=record):
+            provision.configure_shares(image, cfg, pwd.getpwuid(os.getuid()))
+        run.assert_called_once_with(["groupadd", "--system", group], check=True)
+        rows = (image / "etc/fstab").read_text().splitlines()
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            self.assertIn("gid=831,", row)
+            self.assertIn("file_mode=0660,dir_mode=0770", row)
+            for flag in ("forceuid", "forcegid", "nounix", "seal", "nodev", "nosuid", "noexec"):
+                self.assertIn(flag, row.split()[3].split(","))
+            self.assertNotIn("noperm", row)
+            self.check_secrets(row)
+
+    def test_share_group_rejects_privileged_names_and_nfs(self):
+        for name in ("", "root", "wheel", "finn", "users", "finn-share-", "finn-share-1",
+                     "finn-share-x,noperm", "finn-share-" + "x" * 22, "../finn-share-office"):
+            with self.subTest(name=name), self.assertRaises(provision.ProfileError):
+                provision.parse((PROFILE + SHARES.replace("[nfs", f"local_group={name}\n[nfs")).encode())
+        with self.assertRaises(provision.ProfileError):
+            provision.parse((PROFILE + SHARES + "local_group=finn-share-news\n").encode())
 
     def test_share_dispatcher_queues_only_the_managed_paths_on_network_events(self):
         image = self.root / "offline"

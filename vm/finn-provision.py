@@ -3,6 +3,7 @@
 
 import argparse
 import configparser
+import grp
 import io
 import os
 from pathlib import Path
@@ -77,6 +78,10 @@ def shares(config):
         keys = {"server", "path", "access"}
         if protocol == "smb":
             keys.update({"username", "password"})
+            if "local_group" in share:
+                if not re.fullmatch(r"finn-share-[a-z][a-z0-9_-]{0,20}", share["local_group"]):
+                    raise ProfileError("expected a dedicated local group such as finn-share-news")
+                keys.add("local_group")
         if set(share) != keys or share["access"] not in ("ro", "rw"):
             raise ProfileError("invalid share keys or access mode")
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}", share["server"]):
@@ -147,6 +152,28 @@ def network_profile(wifi):
             "[ipv4]\nmethod=auto\n\n[ipv6]\nmethod=auto\n")
 
 
+def dispatcher_path(root, purpose):
+    path = root / f"etc/NetworkManager/dispatcher.d/70-finn-{purpose}"
+    if path.exists() or path.is_symlink():
+        raise ProfileError(f"the {purpose} dispatcher already exists")
+    return path
+
+
+def write_dispatcher(path, units, pending=None):
+    condition = f"[ -f {shlex.quote(str(pending))} ] || exit 0\n" if pending else ""
+    write(path, """#!/bin/sh
+case "$2" in
+    up|vpn-up|dhcp4-change|dhcp6-change) ;;
+    *) exit 0 ;;
+esac
+[ "$1" != lo ] || exit 0
+""" + condition + "exec /usr/bin/systemctl --no-block start " + shlex.join(units) + "\n", 0o755)
+
+
+def share_groups(mounts):
+    return {share["local_group"] for _, _, share in mounts if "local_group" in share}
+
+
 def configure_shares(root, config, user):
     mounts = list(shares(config))
     if not mounts:
@@ -160,9 +187,15 @@ def configure_shares(root, config, user):
         directory = root / target[1:]
         if target in used or directory.is_symlink() or directory.exists():
             raise ProfileError("the requested mount point already exists")
-    dispatcher = root / "etc/NetworkManager/dispatcher.d/70-finn-shares"
-    if dispatcher.exists() or dispatcher.is_symlink():
-        raise ProfileError("the share dispatcher already exists")
+    dispatcher = dispatcher_path(root, "shares")
+    groups = {}
+    for name in sorted(share_groups(mounts)):
+        # Never adopt an existing group with members or unrelated privileges.
+        subprocess.run(["groupadd", "--system", name], check=True)
+        entry = grp.getgrnam(name)
+        if entry.gr_name != name or entry.gr_mem or not 0 < entry.gr_gid < 1000:
+            raise ProfileError("expected a fresh, empty local system group")
+        groups[name] = entry.gr_gid
     lines = []
     for (protocol, name, share), target in zip(mounts, targets):
         # Refuse local writes to a disconnected share's backing directory.
@@ -173,24 +206,23 @@ def configure_shares(root, config, user):
             secret = f"/etc/finn/smb/{name}.credentials"
             write(root / secret[1:], f"username={share['username']}\npassword={share['password']}\n", 0o600)
             source = f"//{share['server']}/{share['path']}"
-            options += (f",vers=3.1.1,seal,credentials={secret},uid={user.pw_uid},gid={user.pw_gid},"
-                        "file_mode=0600,dir_mode=0700")
+            # Keep the local allow-list effective even on POSIX-capable servers.
+            group = share.get("local_group")
+            gid = groups[group] if group else user.pw_gid
+            options += (f",vers=3.1.1,seal,credentials={secret},uid={user.pw_uid},gid={gid},"
+                        "nounix,forceuid,forcegid")
+            options += ",file_mode=0660,dir_mode=0770" if group else ",file_mode=0600,dir_mode=0700"
             filesystem = "cifs"
         else:
             source = f"{share['server']}:/{share['path']}"
             options += ",vers=4,proto=tcp"
             filesystem = "nfs"
         lines.append(f"{source} {target} {filesystem} {options} 0 0\n")
-    write(fstab, current.rstrip("\n") + "\n" + "".join(lines))
+    separator = "" if not current or current.endswith("\n") else "\n"
+    write(fstab, current + separator + "".join(lines))
     # Enumerating volumes in Files activates autofs, blocking the UI on
     # unreachable servers. Queue mounts when NetworkManager has a connection.
-    write(dispatcher, """#!/bin/sh
-case "$2" in
-    up|vpn-up|dhcp4-change|dhcp6-change) ;;
-    *) exit 0 ;;
-esac
-[ "$1" != lo ] || exit 0
-exec /usr/bin/systemctl --no-block start """ + shlex.join(targets) + "\n", 0o755)
+    write_dispatcher(dispatcher, targets)
 
 
 def configure_desktop(root, config, user):
@@ -233,17 +265,39 @@ def configure_desktop(root, config, user):
               network_profile(config["wifi"]), 0o600)
 
 
-def install_queues(queues):
+def save_queues(queues):
+    write(PRINTERS, "".join(f"{k}={v}\n" for k, v in queues.items()))
+
+
+def install_queues():
+    queues = dict(row.split("=", 1) for row in PRINTERS.read_text().splitlines())
     check_printers(queues)
+    pending = dict(queues)
+    failure = None
     for name, uri in queues.items():
-        subprocess.run(["lpadmin", "-h", "/run/cups/cups.sock", "-p", name, "-E", "-v", uri,
-                        "-m", "everywhere", "-o", "printer-is-shared=false"], check=True, timeout=60)
+        try:
+            subprocess.run(["lpadmin", "-h", "/run/cups/cups.sock", "-p", name, "-E", "-v", uri,
+                            "-m", "everywhere", "-o", "printer-is-shared=false"], check=True, timeout=60)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            failure = error
+            continue
+        # Keep completed printers out of future retries, even if setup is interrupted.
+        del pending[name]
+        if pending:
+            save_queues(pending)
+    if failure:
+        raise failure
+    PRINTERS.unlink()
+
+
+def printer_dispatcher(root):
+    write_dispatcher(dispatcher_path(root, "printers"), [PRINTER_UNIT], PRINTERS)
 
 
 def stage_printers(queues):
-    # Driverless discovery requires a live printer. A failed queue remains
-    # pending for the next boot or an explicit restart by the operator.
-    write(PRINTERS, "".join(f"{k}={v}\n" for k, v in queues.items()))
+    # A machine may have booted offline before driverless discovery can run.
+    printer_dispatcher(Path("/"))
+    save_queues(queues)
     # A fresh machine ID causes systemd to reapply the default disable-all
     # preset even when the installer enabled the unit successfully.
     write(Path("/etc/systemd/system-preset/49-finn-managed.preset"), f"enable {PRINTER_UNIT}\n")
@@ -304,12 +358,20 @@ def prepare_packages(directory, image, staging):
 def check_image(root, config, packages=()):
     required = ["usr/bin/python3", "usr/bin/locale-gen", "usr/bin/chpasswd",
                 "usr/local/bin/finn-greeter", "usr/local/libexec/finn-login-auth"]
-    if "wifi" in config or any(shares(config)):
+    mounts = list(shares(config))
+    printers = config.has_section("printers") and config["printers"]
+    if "wifi" in config or mounts or printers:
         required.append("usr/lib/systemd/system/NetworkManager.service")
-    if any(shares(config)):
+    if mounts or printers:
         required += ["usr/lib/systemd/system/NetworkManager-dispatcher.service", "usr/bin/systemctl"]
-    if config.has_section("printers") and config["printers"]:
+    if printers:
+        dispatcher_path(root, "printers")
         required += ["usr/bin/lpadmin", "usr/lib/systemd/system/cups.service"]
+    if mounts:
+        dispatcher_path(root, "shares")
+    groups = share_groups(mounts)
+    if groups:
+        required += ["usr/bin/groupadd", "etc/group"]
     if config.get("settings", "screen_reader", fallback="0") == "1":
         for package, path in (("orca", "usr/bin/orca"),
                               ("at-spi2-core", "usr/share/dbus-1/services/org.a11y.Bus.service"),
@@ -317,7 +379,7 @@ def check_image(root, config, packages=()):
                               ("espeak-ng", "usr/bin/espeak-ng")):
             if package not in packages:
                 required.append(path)
-    for protocol, _, _ in shares(config):
+    for protocol, _, _ in mounts:
         if protocol == "smb" and "cifs-utils" not in packages:
             required.append("usr/bin/mount.cifs")
         if protocol == "nfs" and "nfs-utils" not in packages:
@@ -325,6 +387,8 @@ def check_image(root, config, packages=()):
     for path in required:
         if not (root / path).is_file():
             raise ProfileError(f"installation image is missing {path}")
+    if groups and any(row.partition(":")[0] in groups for row in (root / "etc/group").read_text().splitlines()):
+        raise ProfileError("a requested share group already exists in the image")
     browser = config["desktop"]["browser"]
     for prefix in ("usr/local", "usr"):
         entry = root / prefix / "share/applications" / browser
@@ -346,9 +410,10 @@ def apply(config, password):
         if not (Path("/etc/systemd/system/graphical.target.wants") / (unit + ".service")).exists():
             raise ProfileError("the installed image requires the login service and greeter")
     check_image(Path("/"), config)
-    if "wifi" in config or any(shares(config)):
+    printers = config.has_section("printers") and config["printers"]
+    if "wifi" in config or any(shares(config)) or printers:
         subprocess.run(["systemctl", "enable", "NetworkManager.service"], check=True)
-    if config.has_section("printers") and config["printers"]:
+    if printers:
         stage_printers(config["printers"])
     locale = config["desktop"]["locale"]
     write(Path("/etc/locale.gen"), "".join(f"{loc} UTF-8\n" for loc in sorted({"en_US.UTF-8", locale})))
@@ -391,9 +456,7 @@ def main():
         password = password_bytes(sys.stdin.buffer.readline(258))
         apply(parse(sys.stdin.buffer.read(MAX_PROFILE + 1)), password)
     elif args.action == "printers":
-        queues = dict(row.split("=", 1) for row in PRINTERS.read_text().splitlines())
-        install_queues(queues)
-        PRINTERS.unlink()
+        install_queues()
     else:
         data = private_file(args.profile, MAX_PROFILE)
         password = password_bytes(private_file(args.password_file, 257))
