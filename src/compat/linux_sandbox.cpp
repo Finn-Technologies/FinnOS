@@ -163,7 +163,8 @@ LinuxLaunchEnv build_linux_launch_env(const LinuxSandboxOptions& options) {
         plan.overrides.emplace_back("QT_QPA_PLATFORM", "wayland;xcb");
         plan.overrides.emplace_back("QT_QPA_PLATFORMTHEME", "finn");
         plan.overrides.emplace_back("QT_STYLE_OVERRIDE", "finn");
-        plan.overrides.emplace_back("GTK_THEME", options.dark_theme ? "FinnOS:dark" : "FinnOS");
+        // Forcing GTK_THEME replaces libadwaita's base styles and makes Pika's
+        // dialogs transparent. The session already writes GTK settings and CSS.
         plan.overrides.emplace_back("GSETTINGS_BACKEND", "keyfile");
         plan.overrides.emplace_back("XDG_CURRENT_DESKTOP", "FinnOS");
         plan.overrides.emplace_back("XDG_SESSION_TYPE", "wayland");

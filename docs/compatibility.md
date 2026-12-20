@@ -11,6 +11,10 @@ FinnOS discovers and launches applications from five ecosystems through `finn-se
 - **App Alternatives:** `assets/app-alternatives.tsv` (510 entries, verified by `tools/check-app-alternatives.py` in `make lint`) maps popular non-native apps to native FinnOS, Linux, or web alternatives in `Store`.
 - **Current limit:** `linux_sandbox` is environment-only; full namespace/seccomp sandboxing is not yet implemented.
 
+### GTK applications
+
+The session writes GTK settings, CSS and the color preference for the signed-in user. Native, Flatpak and D-Bus launches leave the [GTK theme override](https://docs.gtk.org/gtk4/running.html#gtk_theme) unset unless explicitly configured. A forced override can leave libadwaita dialogs transparent. To check Pika Backup, open a light document behind it and start the backup setup. The choices for a new or existing repository should be readable on an opaque background.
+
 ### X11 applications
 
 After login, the session broker reserves a local display and supplies `DISPLAY` and `XAUTHORITY` to launched programs and D-Bus activation. The first X11 connection starts Xwayland as that user. X11 windows share a resizable Wayland window. The server exits with its last client, and the next connection starts it again. Native Wayland applications can run without opening an X server. Flatpak applications still require X11 access in their own permissions.

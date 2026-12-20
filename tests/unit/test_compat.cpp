@@ -642,6 +642,18 @@ bool test_linux_env_isolation() {
     CHECK(has_wayland);
     CHECK(has_display);
 
+    for (const bool dark : {false, true}) {
+        options.dark_theme = dark;
+        const auto gtk = build_linux_launch_env(options);
+        const auto defaults = apply_linux_launch_env({}, gtk);
+        CHECK(std::none_of(defaults.begin(), defaults.end(), [](const auto& entry) {
+            return entry.starts_with("GTK_THEME=");
+        }));
+        CHECK(std::count(defaults.begin(), defaults.end(), "GSETTINGS_BACKEND=keyfile") == 1);
+        const auto custom = apply_linux_launch_env({{"GTK_THEME", "Adwaita"}}, gtk);
+        CHECK(std::count(custom.begin(), custom.end(), "GTK_THEME=Adwaita") == 1);
+    }
+
     const std::vector<std::pair<std::string, std::string>> inherited = {
         {"LD_PRELOAD", "/tmp/evil.so"}, {"QT_PLUGIN_PATH", "/tmp/plugins"},
         {"LANG", "C"}, {"HOME", "/home/finn"},

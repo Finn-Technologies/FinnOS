@@ -970,7 +970,7 @@ void ensure_user_directories() {
 // Export Wayland, desktop, theme, and scale variables into systemd --user and
 // the session D-Bus activation environment so xdg-desktop-portal (and its GTK
 // backend for OpenURI / FileChooser) can connect to finn-comp and launch apps.
-void sync_dbus_activation_env(bool dark_theme, double display_scale) {
+void sync_dbus_activation_env(double display_scale) {
     if (!finn::compat::executable_exists("dbus-update-activation-environment")) return;
     char sbuf[32];
     std::snprintf(sbuf, sizeof(sbuf), "%.4g", display_scale);
@@ -988,7 +988,6 @@ void sync_dbus_activation_env(bool dark_theme, double display_scale) {
         "GDK_BACKEND=wayland,x11",
         "GDK_SCALE=1",
         std::string("GDK_DPI_SCALE=") + sbuf,
-        std::string("GTK_THEME=") + (dark_theme ? "FinnOS:dark" : "FinnOS"),
     };
     // D-Bus merges activation variables. Clear any previous login's
     // values explicitly when the display is no longer available.
@@ -1043,7 +1042,6 @@ bool spawn_argv(const std::vector<std::string>& argv,
 
     const auto settings = finn::sys::load_merged_settings();
     const double display_scale = effective_display_scale(settings);
-    sync_gtk_theme_config(settings.dark, display_scale);
 
     // Build the child environment through the shared, headless-testable
     // builder: third-party apps get the FinnOS theme and display variables,
@@ -1056,6 +1054,7 @@ bool spawn_argv(const std::vector<std::string>& argv,
     sandbox.qt_uses_wayland_scale = qt_uses_wayland_scale;
     sandbox.wayland_display = finn::kWaylandPath;
     sandbox.xdisplay = read_xdisplay();
+    sync_gtk_theme_config(sandbox.dark_theme, sandbox.display_scale);
     auto launch_env = finn::compat::build_linux_launch_env(sandbox);
     if (settings.screen_reader) {
         launch_env.overrides.emplace_back("QT_LINUX_ACCESSIBILITY_ALWAYS_ON", "1");
@@ -1094,7 +1093,6 @@ bool spawn_argv(const std::vector<std::string>& argv,
         std::vector<std::string> fp_flags = {
             std::string("--env=WAYLAND_DISPLAY=") + finn::kWaylandPath,
             "--filesystem=/run/finn:ro",
-            std::string("--env=GTK_THEME=") + (settings.dark ? "FinnOS:dark" : "FinnOS"),
             "--env=GSETTINGS_BACKEND=keyfile",
             "--env=GDK_SCALE=1",
             std::string("--env=GDK_DPI_SCALE=") + sbuf,
@@ -1950,7 +1948,7 @@ int main(int argc, char** argv) {
         const auto init_settings = finn::sys::load_merged_settings();
         const double init_scale = effective_display_scale(init_settings);
         sync_gtk_theme_config(init_settings.dark, init_scale);
-        sync_dbus_activation_env(init_settings.dark, init_scale);
+        sync_dbus_activation_env(init_scale);
     }
 
     while (!g_quit) {
@@ -1960,7 +1958,7 @@ int main(int argc, char** argv) {
             checked_login = true;
             activated = !xwayland.display().empty();
             const auto settings = finn::sys::load_merged_settings();
-            sync_dbus_activation_env(settings.dark, effective_display_scale(settings));
+            sync_dbus_activation_env(effective_display_scale(settings));
         }
         refresh_screen_reader(checked_login);
         // Blocking accept() only reaped children when the next client
@@ -1980,7 +1978,7 @@ int main(int argc, char** argv) {
             ::unsetenv("DISPLAY");
             ::unsetenv("XAUTHORITY");
             const auto settings = finn::sys::load_merged_settings();
-            sync_dbus_activation_env(settings.dark, effective_display_scale(settings));
+            sync_dbus_activation_env(effective_display_scale(settings));
         }
         if (!(fds[0].revents & POLLIN)) continue;
         const int client_fd = ::accept(server_fd, nullptr, nullptr);
