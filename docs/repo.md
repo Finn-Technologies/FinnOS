@@ -6,6 +6,10 @@
 
 Fresh offline installations create a local package keyring on each PC and populate it from the public keys shipped with the system. The temporary keyring on the installer stays on the installer. Enabling FinnOS Packages still requires an administrator to verify and trust the channel certificate.
 
+On a fresh offline x86_64 installation, an unmodified base mirror list can contain only commented examples. In that case the installer enables up to two HTTPS entries from its worldwide section. It makes no network request. This step skips active or edited lists, reinstalls and ARM systems. It leaves the first-party channel opt-in.
+
+Run `pacman-conf --repo core Server` and `pacman-conf --repo extra Server` before installing packages. On x86_64 also check `pacman-conf --repo multilib Server`. If a list is empty, select an approved HTTPS server for the machine's architecture in `/etc/pacman.d/mirrorlist` and repeat the checks. The signed FinnOS packages depend on these base repositories.
+
 On older installations with a missing or empty `/etc/pacman.d/gnupg`, initialize the system keyring before adding the channel. Keep an existing keyring intact.
 
 ```sh

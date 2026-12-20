@@ -1,4 +1,4 @@
-"""Exercise the offline chroot's keyring setup without touching host trust."""
+"""Exercise the offline chroot's package setup without touching host trust."""
 
 from pathlib import Path
 import subprocess
@@ -72,4 +72,68 @@ failure=$2
     def test_offline_configuration_only(self):
         base = SCRIPT[SCRIPT.index('if [ "$REPAIR_ONLY" != 1 ]'):SCRIPT.index('    step "accounts"')]
         self.assertIn('if [ "$OFFLINE" = 1 ]; then\n        step "package keyring"\n'
-                      '        initialize_package_keys /etc/pacman.d/gnupg\n    fi', base)
+                      '        initialize_package_keys /etc/pacman.d/gnupg\n'
+                      '        enable_base_mirrors /etc/pacman.d/mirrorlist\n    fi', base)
+
+
+class InstalledMirrorsTest(unittest.TestCase):
+    template = """## Worldwide
+#Server = http://plain.example.test/$repo/os/$arch
+#Server = https://one.example.test/$repo/os/$arch
+#Server = https://two.example.test/path/$repo/os/$arch
+#Server = https://unused.example.test/$repo/os/$arch
+
+## Local
+#Server = https://local.example.test/$repo/os/$arch
+"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.file = Path(tmp.name) / "mirrorlist"
+        self.file.write_text(self.template)
+
+    def configure(self, state="unmodified", offline="1", reinstall="0", arch="x86_64"):
+        script = r"""
+set -euo pipefail
+pacman() {
+    test "$*" = "--color never -Qii pacman-mirrorlist" && test "$LC_ALL" = C || exit 90
+    test "$state" != unknown || return 1
+    printf 'Backup Files    : %s [%s]\n' "$target" "$state"
+}
+target=$1 state=$2 OFFLINE=$3 REINSTALL=$4 CHROOT_ARCH=$5
+"""
+        subprocess.run(["bash", "-c", script + KEYRING + '\nenable_base_mirrors "$target"',
+                        "test", self.file, state, offline, reinstall, arch], check=True, capture_output=True)
+        self.assertFalse(list(self.file.parent.glob("mirrorlist.*")))
+
+    def test_select_two_shipped_https_servers_only_once(self):
+        self.configure()
+        expected = self.template.replace("#Server = https", "Server = https", 2)
+        self.assertEqual(self.file.read_text(), expected)
+        self.assertEqual(self.file.stat().st_mode & 0o777, 0o644)
+        self.configure()
+        self.assertEqual(self.file.read_text(), expected)
+
+    def test_leave_other_installations_and_local_policy_alone(self):
+        for options in ({"state": "modified"}, {"state": "unknown"}, {"offline": "0"},
+                        {"arch": "aarch64"}, {"reinstall": "1"}):
+            with self.subTest(options=options):
+                self.configure(**options)
+                self.assertEqual(self.file.read_text(), self.template)
+        for text in (" Server = https://site.example.test/$repo/os/$arch\n" + self.template,
+                     self.template.replace("Worldwide", "Regional"), "# No servers\n"):
+            self.file.write_text(text)
+            self.configure()
+            self.assertEqual(self.file.read_text(), text)
+
+    def test_missing_and_redirected_lists(self):
+        self.file.unlink()
+        self.configure()
+        self.assertFalse(self.file.exists())
+        target = self.file.parent / "private"
+        target.write_text(self.template)
+        self.file.symlink_to(target)
+        self.configure()
+        self.assertTrue(self.file.is_symlink())
+        self.assertEqual(target.read_text(), self.template)

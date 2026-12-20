@@ -94,6 +94,37 @@ initialize_package_keys() (
     test -s "$ring/trustdb.gpg"
 )
 
+enable_base_mirrors() (
+    list=$1
+    [ "$OFFLINE" = 1 ] && [ "$REINSTALL" = 0 ] && [ "$CHROOT_ARCH" = x86_64 ] || exit 0
+    [ -f "$list" ] && [ ! -L "$list" ] || exit 0
+    if grep -qE '^[[:space:]]*Server[[:space:]]*=' "$list"; then exit 0; fi
+
+    # The stock list can ship entirely commented out. A local administrator
+    # may also have disabled every server deliberately.
+    if ! LC_ALL=C pacman --color never -Qii pacman-mirrorlist |
+            grep -F -- "$list [unmodified]" >/dev/null; then
+        echo "note: check base package mirrors in $list"
+        exit 0
+    fi
+    tmp=$(mktemp "$list.XXXXXX")
+    trap 'rm -f -- "$tmp"' EXIT
+    awk '
+        /^## / { worldwide = ($0 == "## Worldwide") }
+        worldwide && enabled < 2 && /^#Server = https:\/\/[A-Za-z0-9.-]+(\/[A-Za-z0-9_.~-]+)*\/\$repo\/os\/\$arch$/ {
+            sub(/^#/, "")
+            ++enabled
+        }
+        { print }
+    ' "$list" >"$tmp"
+    if ! grep -q '^Server = https://' "$tmp"; then
+        echo "note: check base package mirrors in $list"
+        exit 0
+    fi
+    chmod 0644 "$tmp"
+    mv -f -- "$tmp" "$list"
+)
+
 : "${ROOTUUID:?the installer must pass ROOTUUID}"
 : "${FINN_DISK:?the installer must pass FINN_DISK}"
 echo "ROOTUUID=$ROOTUUID"
@@ -165,6 +196,7 @@ if [ "$REPAIR_ONLY" != 1 ]; then
     if [ "$OFFLINE" = 1 ]; then
         step "package keyring"
         initialize_package_keys /etc/pacman.d/gnupg
+        enable_base_mirrors /etc/pacman.d/mirrorlist
     fi
 
     step "accounts"
