@@ -14,6 +14,10 @@ test -z "$signatures"
 umask 077
 mkdir /run/site
 cd /run/site
+echo QA_NEED_PASSWORD
+IFS= read -rs password
+printf '%s\n' "$password" >admin
+unset password
 cat >newsroom.ini <<'PROFILE'
 [desktop]
 locale=de_DE.UTF-8
@@ -40,7 +44,6 @@ with Path("newsroom.ini").open("a") as config:
     config.write("password=" + secrets.token_urlsafe(24) + "\n")
     config.write("[smb News]\nserver=files.example.test\npath=News\naccess=rw\nusername=team\n")
     config.write("local_group=finn-share-news\npassword=" + secrets.token_urlsafe(24) + "\n")
-Path("admin").write_text(secrets.token_urlsafe(24) + "\n")
 PY
 
 check_root() {
@@ -89,6 +92,8 @@ grep -Fxq 'x-scheme-handler/https=flourish.desktop;' "$target/etc/xdg/mimeapps.l
 grep -Fxq 'Editorial=ipps://print.example.test/ipp/print' "$target/etc/finn/printers.conf"
 grep -Fxq 'kb_layout=de' "$target/var/lib/finn/settings"
 grep -Fxq 'reduced_motion=1' "$target/home/finn/.config/finn/settings"
+test "$(stat -c '%u:%g:%a' "$target/etc/skel/.config/finn/settings")" = 0:0:600
+printf '%s\n' reduced_motion=1 text_scale=1.1 kb_layout=de | cmp - "$target/etc/skel/.config/finn/settings"
 test -L "$target/etc/systemd/system/graphical.target.wants/finn-greeter.service"
 test -L "$target/etc/systemd/system/multi-user.target.wants/finn-setup-printers.service"
 test ! -e "$target/etc/systemd/system/serial-getty@ttyAMA0.service.d/autologin.conf"

@@ -225,10 +225,29 @@ def configure_shares(root, config, user):
     write_dispatcher(dispatcher, targets)
 
 
+def home_template(root, config):
+    # useradd copies this template into new local homes. Keep machine state,
+    # private credentials and the administrator's personal settings out of it.
+    skeleton = root / "etc/skel/.config/finn"
+    for folder in (root / "etc", skeleton.parent.parent, skeleton.parent, skeleton):
+        if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
+            raise ProfileError("unsafe managed home template")
+    settings = dict(config["settings"]) if "settings" in config else {}
+    settings.update(kb_layout=config["desktop"]["keyboard"], kb_variant="")
+    defaults = "".join(f"{key}={value}\n" for key, value in settings.items() if value)
+    template = skeleton / "settings"
+    if template.is_symlink() or (template.exists() and (
+            not template.is_file() or template.stat().st_size > MAX_PROFILE
+            or template.read_bytes() != defaults.encode())):
+        raise ProfileError("a different desktop template already exists")
+    return template, defaults, settings.keys()
+
+
 def configure_desktop(root, config, user):
     desktop = config["desktop"]
     layout = desktop["keyboard"]
     locale = desktop["locale"]
+    template, preset, keys = home_template(root, config)
     home = root / "home/finn"
     preferences = home / ".config/finn"
     for folder in (home, preferences.parent, preferences):
@@ -237,12 +256,10 @@ def configure_desktop(root, config, user):
         folder.mkdir(exist_ok=True)
         os.chown(folder, user.pw_uid, user.pw_gid)
     system = root / "var/lib/finn/settings"
-    settings = dict(config["settings"]) if "settings" in config else {}
-    settings.update(kb_layout=layout, kb_variant="")
     old = system.read_text().splitlines() if system.exists() else []
-    merged = [line for line in old if line.partition("=")[0].strip() not in settings]
-    merged.extend(f"{key}={value}" for key, value in settings.items() if value)
-    text = "\n".join(merged) + "\n"
+    merged = [line for line in old if line.partition("=")[0].strip() not in keys]
+    text = "".join(line + "\n" for line in merged) + preset
+    write(template, preset, 0o600)
     write(system, text)
     write(preferences / "settings", text, user=user)
     write(preferences / "locale.conf", f"LANG={locale}\n", user=user)
@@ -356,6 +373,7 @@ def prepare_packages(directory, image, staging):
 
 
 def check_image(root, config, packages=()):
+    home_template(root, config)
     required = ["usr/bin/python3", "usr/bin/locale-gen", "usr/bin/chpasswd",
                 "usr/local/bin/finn-greeter", "usr/local/libexec/finn-login-auth"]
     mounts = list(shares(config))

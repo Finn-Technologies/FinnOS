@@ -5,6 +5,7 @@ from contextlib import contextmanager
 import os
 from pathlib import Path
 import platform
+import secrets
 import select
 import shutil
 import subprocess
@@ -80,6 +81,47 @@ def boot(work, live):
                     vm.wait()
 
 
+def check_new_accounts(disk, password):
+    # Keep credentials off the command line and out of test failures.
+    disk.send("finn")
+    disk.expect(b": ", 30)
+    disk.send(password)
+    disk.send("stty -echo; exec env PS1='qa''> ' TERM=dumb HISTFILE=/dev/null "
+              "/bin/bash --noprofile --norc -i")
+    disk.expect(b"qa> ", 60)
+    disk.send("umask 077; cat >accounts.bash <<'ACCOUNTS'")
+    for line in r"""
+trap 'echo "QA_FAILED_$LINENO"' ERR
+umask 077
+cd "$(mktemp -d -p /run)"
+tool=/usr/local/libexec/finn-accounts
+touch empty
+"$tool" create --username anna --full-name Anna --password-file "$PWD/empty" --role standard --avatar-color green >/dev/null
+printf 'Leo\tleo\tstandard\n' >class.tsv
+"$tool" import --file "$PWD/class.tsv" >/dev/null
+for name in anna leo; do
+    file=/home/$name/.config/finn/settings
+    test "$(stat -c %U "$file")" = "$name"
+    test "$(stat -c %a "$file")" = 600
+    grep -Fxq kb_layout=de "$file"
+    grep -Fxq reduced_motion=1 "$file"
+    grep -Fxq text_scale=1.1 "$file"
+done
+grep -Fxq avatar_color=green /home/anna/.config/finn/settings
+grep -Fxq avatar_color=blue /home/leo/.config/finn/settings
+echo QA_ACCOUNTS_OK
+ACCOUNTS
+""".strip().splitlines():
+        disk.send(line)
+    disk.expect(b"qa> ", 30)
+    disk.send("sudo -S -p QA_SUDO bash -e accounts.bash")
+    disk.expect(b"QA_SUDO", 20)
+    disk.send(password)
+    result = disk.expect(b"qa> ", 60)
+    if b"QA_ACCOUNTS_OK" not in result:
+        raise AssertionError("new local accounts did not inherit the managed profile")
+
+
 class ManagedVM(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("FINN_MANAGED_ARM_ISO"), "requires an ARM64 installer ISO")
     def test_offline_install_and_boot(self):
@@ -112,6 +154,9 @@ class ManagedVM(unittest.TestCase):
                 live.send("PAYLOAD")
                 live.expect(b"qa> ", 20)
                 live.send("bash /run/qa.bash")
+                live.expect(b"QA_NEED_PASSWORD", 30)
+                password = secrets.token_hex(16)
+                live.send(password)
                 live.expect(b"QA_PREFLIGHT_OK", 60)
                 result = live.expect(b"QA_INSTALLED", 900)
                 for marker in (b"FINN_INSTALL_COMPLETE", b"SHELL=prebuilt-installed", b"SERIAL=console"):
@@ -121,6 +166,7 @@ class ManagedVM(unittest.TestCase):
             # The installed ESP and disk must boot without the ISO or an injected kernel.
             with boot(work, False) as disk:
                 disk.expect(b"desk-01 login: ", 180)
+                check_new_accounts(disk, password)
 
 
 if __name__ == "__main__":

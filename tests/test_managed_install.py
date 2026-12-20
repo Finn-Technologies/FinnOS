@@ -170,6 +170,39 @@ class ManagedInstall(unittest.TestCase):
         self.assertIn("ssid=78;101;119;115;59;53;", connection.read_text())
         self.assertIn("psk=test-passphrase%#", connection.read_text())
         self.check_secrets(settings.read_text() + mime.read_text())
+        template = self.root / "etc/skel/.config/finn/settings"
+        self.assertEqual(template.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(template.read_text().splitlines(), [
+            "dark=1", "reduced_motion=1", "accent=#334455", "text_scale=1.25", "kb_layout=de"])
+        self.check_secrets(template.read_text())
+
+    def test_new_homes_get_only_the_explicit_desktop_defaults(self):
+        config = provision.parse((PROFILE.split("[settings]")[0] + SHARES).encode())
+        (self.root / "home").mkdir()
+        system = self.root / "var/lib/finn/settings"
+        system.parent.mkdir(parents=True)
+        system.write_text("dark=1\nwallpaper=/home/finn/only.jpg\nkb_variant=intl\n")
+        provision.configure_desktop(self.root, config, pwd.getpwuid(os.getuid()))
+        self.assertEqual((self.root / "etc/skel/.config/finn/settings").read_text(), "kb_layout=de\n")
+        self.assertIn("wallpaper=/home/finn/only.jpg", system.read_text())
+
+    def test_preflight_keeps_existing_templates_and_refuses_links(self):
+        image = self.root / "image"
+        populate(image)
+        template = image / "etc/skel/.config/finn/settings"
+        template.parent.mkdir(parents=True)
+        template.write_text("dark=0\n")
+        self.assertNotEqual(self.check("--image", image).returncode, 0)
+        self.assertEqual(template.read_text(), "dark=0\n")
+        template.unlink()
+        template.symlink_to(self.password)
+        self.assertNotEqual(self.check("--image", image).returncode, 0)
+        template.unlink()
+        template.parent.rmdir()
+        template.parent.symlink_to(self.root)
+        self.assertNotEqual(self.check("--image", image).returncode, 0)
+        self.assertEqual(self.password.read_text(), PASSWORD + "\n")
+        self.assertFalse((self.root / "settings").exists())
 
     def test_printer_setup_reports_failure_and_never_builds_a_shell_command(self):
         queues = provision.parse(PROFILE.encode())["printers"]

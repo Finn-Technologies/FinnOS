@@ -433,17 +433,40 @@ bool ensure_wheel_sudoers(const AccountPaths& paths, std::string& warning,
 }
 
 bool write_at(int dir_fd, const std::string& name, const fs::path& display_path,
-              std::string_view content, uid_t uid, gid_t gid, std::string& error) {
-    const int fd = ::openat(dir_fd, name.c_str(),
-                            O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
+              std::string content, uid_t uid, gid_t gid, std::string& error) {
+    constexpr int flags = O_WRONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK | O_NOCTTY;
+    int fd = ::openat(dir_fd, name.c_str(), flags | O_CREAT | O_EXCL, 0600);
+    const bool created = fd >= 0;
+    if (!created && errno == EEXIST) {
+        fd = ::openat(dir_fd, name.c_str(), flags | O_APPEND);
+    }
     if (fd < 0) {
         error = "cannot write " + display_path.string() + ": " + std::strerror(errno);
         return false;
     }
-    if (::fchown(fd, uid, gid) != 0) {
+    if (created && ::fchown(fd, uid, gid) != 0) {
         error = "cannot chown " + display_path.string() + ": " + std::strerror(errno);
         ::close(fd);
         return false;
+    }
+    if (!created) {
+        // A pre-existing home can contain links or special files. Check the
+        // open inode before a privileged write and never change its owner.
+        struct stat st {};
+        if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != uid || st.st_nlink != 1) {
+            error = "unsafe account file " + display_path.string();
+            ::close(fd);
+            return false;
+        }
+        if (name == "settings") {
+            // useradd -m may have copied a managed profile. The final avatar
+            // wins even if the last line of a custom template lacked a newline.
+            if (st.st_size > 0) content.insert(0, 1, '\n');
+        } else if (::ftruncate(fd, 0) != 0) {
+            error = "cannot reset " + display_path.string() + ": " + std::strerror(errno);
+            ::close(fd);
+            return false;
+        }
     }
     std::size_t written = 0;
     while (written < content.size()) {
@@ -885,6 +908,13 @@ int cmd_create(const std::vector<std::string>& args) {
         return kFailure;
     }
 
+    // Leave the password locked until the home is safe and ready for sign-in.
+    if (!write_home_markers(username, avatar_color, error)) {
+        run_process(finn::sys::rollback_delete_argv(username, home_preexisted), {});
+        emit_result_header();
+        emit_result_row(username, {}, false, error);
+        return kFailure;
+    }
     const ProcessResult password_set = set_password(username, planned.password);
     if (!password_set.ok()) {
         // An account created without its password is unusable; remove it
@@ -897,11 +927,6 @@ int cmd_create(const std::vector<std::string>& args) {
         return kFailure;
     }
 
-    if (!write_home_markers(username, avatar_color, error)) {
-        emit_result_header();
-        emit_result_row(username, planned.password, false, error);
-        return kFailure;
-    }
     emit_result_header();
     emit_result_row(username, planned.password, true, {});
     return kOk;
@@ -1094,15 +1119,15 @@ int cmd_import(const std::vector<std::string>& args) {
             break;
         }
         created.push_back({rows[i].username, home_preexisted});
+        if (!write_home_markers(rows[i].username, "blue", error)) {
+            failed_index = i;
+            failure = error;
+            break;
+        }
         const ProcessResult password_set = set_password(rows[i].username, rows[i].password);
         if (!password_set.ok()) {
             failed_index = i;
             failure = process_error({"chpasswd"}, password_set);
-            break;
-        }
-        if (!write_home_markers(rows[i].username, "blue", error)) {
-            failed_index = i;
-            failure = error;
             break;
         }
     }
