@@ -41,6 +41,11 @@ carry over to the target. Package service data keeps its own owner.
 The [directory enrollment tool](../docs/directory-login.md) and its PAM
 template have a root-controlled copy in `/usr/local/libexec/finn-school/`.
 
+Both generic ISO profiles carry the SMB and NFS mount helpers. A
+[managed installation](../docs/managed-install.md) can configure shares
+offline. The helpers need no local file server or preconfigured credentials
+in the image.
+
 Profile tests set `FINN_SKIP_LIVE_SUITE=1` while using a stub image builder.
 This skips compilation even when the host has Qt. Leave it unset for real
 media. The builder rejects it with `FINN_REQUIRE_LIVE_RECOVERY=1`.

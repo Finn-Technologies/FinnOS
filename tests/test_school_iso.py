@@ -23,6 +23,13 @@ def extracted(path):
 
 
 class SchoolMediaTest(unittest.TestCase):
+    def test_managed_shares_have_offline_mount_helpers_on_both_architectures(self):
+        for arch in ("aarch64", "x86_64"):
+            lines = (ROOT / "base" / f"packages.{arch}").read_text().splitlines()
+            packages = [line.partition("#")[0].strip() for line in lines]
+            for package in ("cifs-utils", "nfs-utils"):
+                self.assertEqual(packages.count(package), 1, (arch, package))
+
     def test_checkout_owner_does_not_control_the_installed_root(self):
         script = (ROOT / "base/mkfinniso").read_text()
         start = script.index("stage_overlay() {")
