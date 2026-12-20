@@ -835,14 +835,17 @@ def select_backend(
     state_dir: str,
     version_path: str = "/usr/share/finn/version",
     boot_dir: str = "/boot",
+    slot_a: str = DEFAULT_SLOT_A,
+    slot_b: str = DEFAULT_SLOT_B,
 ) -> BootBackend:
     if backend_name == "fake":
         cur_ver = _read_version_file(version_path) or "0.2.0"
         return FakeBootBackend(state_dir=state_dir, initial_version=cur_ver)
     if backend_name == "systemd-boot":
-        return SystemdBootBackend(boot_dir=boot_dir, version_path=version_path, state_dir=state_dir)
+        return SystemdBootBackend(boot_dir=boot_dir, version_path=version_path, state_dir=state_dir,
+                                  slot_a=slot_a, slot_b=slot_b)
     if backend_name == "grub":
-        return GrubBootBackend(boot_dir=boot_dir, version_path=version_path)
+        return GrubBootBackend(boot_dir=boot_dir, version_path=version_path, slot_a=slot_a, slot_b=slot_b)
     if backend_name == "auto":
         if os.path.isdir(os.path.join(boot_dir, "loader", "entries")) and (
             os.path.isdir("/sys/firmware/efi/efivars")
@@ -851,6 +854,7 @@ def select_backend(
                 for f in os.listdir(os.path.join(boot_dir, "loader", "entries"))
             )
         ):
-            return SystemdBootBackend(boot_dir=boot_dir, version_path=version_path, state_dir=state_dir)
-        return GrubBootBackend(boot_dir=boot_dir, version_path=version_path)
+            return SystemdBootBackend(boot_dir=boot_dir, version_path=version_path, state_dir=state_dir,
+                                      slot_a=slot_a, slot_b=slot_b)
+        return GrubBootBackend(boot_dir=boot_dir, version_path=version_path, slot_a=slot_a, slot_b=slot_b)
     raise BackendError(f"unknown backend: {backend_name!r}")

@@ -1091,7 +1091,11 @@ class BootBackendsAndUnitsTest(unittest.TestCase):
             state_dir = os.path.join(d, "state")
             cfg_path = os.path.join(d, "ota.conf")
             with open(cfg_path, "w", encoding="utf-8") as f:
-                f.write("arch=x86_64\n")
+                # Name slot devices that cannot exist so an A/B machine running
+                # this test still sees a single-slot installation.
+                f.write("arch=x86_64\n"
+                        f"slot_a_device={d}/missing-a\n"
+                        f"slot_b_device={d}/missing-b\n")
             rc, st = run_cli(
                 [
                     "--config", cfg_path,

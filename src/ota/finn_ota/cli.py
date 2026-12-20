@@ -545,6 +545,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             state_dir=cfg.state_dir,
             version_path=cfg.version_path,
             boot_dir=args.boot_dir,
+            slot_a=cfg.slot_a_device,
+            slot_b=cfg.slot_b_device,
         )
 
         if args.command == "status":

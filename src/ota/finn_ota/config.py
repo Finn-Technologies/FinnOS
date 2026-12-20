@@ -53,6 +53,8 @@ class OtaConfig:
     state_dir: str = DEFAULT_STATE_DIR
     version_path: str = DEFAULT_VERSION_PATH
     machine_id_path: str = "/etc/machine-id"
+    slot_a_device: str = "/dev/disk/by-partlabel/FINNOS_A"
+    slot_b_device: str = "/dev/disk/by-partlabel/FINNOS_B"
     arch: str = ""
     backend: str = "auto"
     boot_tries: int = DEFAULT_TRIES
