@@ -510,6 +510,13 @@ stage_sources() {
 #      with zero chroot compilation on the target machine.
 stage_live_recovery() {
   local dest="$1"
+  # Profile tests use a stub image builder even on a full Qt build host.
+  if [ "${FINN_SKIP_LIVE_SUITE:-0}" = 1 ]; then
+    [ "${FINN_REQUIRE_LIVE_RECOVERY:-0}" != 1 ] ||
+      die "FINN_SKIP_LIVE_SUITE conflicts with FINN_REQUIRE_LIVE_RECOVERY"
+    say "Live suite skipped (FINN_SKIP_LIVE_SUITE=1)"
+    return 0
+  fi
   local have_qt=0
   local have_full_qt=0
   if [ "$ARCH" = "$(uname -m)" ] && command -v cmake >/dev/null 2>&1 &&

@@ -37,6 +37,17 @@ class SchoolMediaTest(unittest.TestCase):
             for suffix in ("", ".opt-1", ".opt-2"):
                 self.assertFalse(extracted(prefix + f"/__pycache__/module.cpython-314{suffix}.pyc"))
 
+    def test_required_live_recovery_cannot_be_skipped(self):
+        script = (ROOT / "base/mkfinniso").read_text()
+        start = script.index("stage_live_recovery() {")
+        function = script[start:script.index("\n}", start) + 2]
+        result = subprocess.run([
+            "bash", "-euc", 'die() { echo "$*"; exit 9; }\n' + function +
+            '\nFINN_REQUIRE_LIVE_RECOVERY=1 FINN_SKIP_LIVE_SUITE=1 stage_live_recovery unused'
+        ], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 9)
+        self.assertIn("conflicts", result.stdout)
+
     def test_source_payload_preserves_artwork_and_drops_local_captures(self):
         script = (ROOT / "base/mkfinniso").read_text()
         start = script.index("stage_sources() {")

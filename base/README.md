@@ -35,6 +35,10 @@ and documentation PNGs. Product artwork and drivers stay on the image.
 The package profile omits Python bytecode caches. Python loads the source
 and can regenerate the cache where it has write access.
 
+Profile tests set `FINN_SKIP_LIVE_SUITE=1` while using a stub image builder.
+This skips compilation even when the host has Qt. Leave it unset for real
+media. The builder rejects it with `FINN_REQUIRE_LIVE_RECOVERY=1`.
+
 On standard installation media the graphical session uses tty1. The live serial console (ttyS0 on x86_64, ttyAMA0 on aarch64) logs in as root and starts the command-line installer. Treat access to that console as physical access. A boot with `finn.disk=` runs the unattended installer on tty1 alone. The installed system removes the live login overrides.
 
 For Intel MacBooks with a T2 chip, see the [signed T2 build instructions](../docs/apple-t2.md#build-the-image). The optional `--t2` profile requires a native x86_64 builder and a signed package repository.

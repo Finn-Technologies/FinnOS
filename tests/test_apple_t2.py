@@ -106,6 +106,7 @@ class T2Test(unittest.TestCase):
         stub("lsinitcpio", "printf 'usr/lib/modules/test/%s.ko.zst\\n' " + MODULES)
         env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"],
                    CAPTURE=str(self.root), FINN_SKIP_HOMEBREW="1",
+                   FINN_SKIP_LIVE_SUITE="1", FINN_REQUIRE_LIVE_RECOVERY="0",
                    FINN_REPO_URL="file:///test/finnos/os/x86_64")
         result = subprocess.run([BUILDER, "--t2", "--arch=x86_64", self.root / "test.iso"],
                                 env=env, capture_output=True, text=True)
