@@ -49,7 +49,8 @@ access=ro
 - Set `screen_reader=1` to start [Orca at login](screen-reader.md). Include `orca`, `at-spi2-core`, `speech-dispatcher`, `espeak-ng` and their dependencies in the installed image or the signed offline bundle.
 - Wi-Fi uses WPA Personal. The connection is system-wide. NetworkManager reads the root-only keyfile at boot. Enterprise authentication requires a site-specific connection.
 - Give each driverless printer a unique queue name. Use an IPP or IPPS URI without credentials. At boot, the local CUPS scheduler configures unshared queues. A failed setup remains pending for the next boot. Once the printer is reachable, run `sudo systemctl restart finn-setup-printers.service` and check `lpstat -v`.
-- Each share mounts on access below `/mnt`. In Files, open **Filesystem → mnt → Layout** or **Photos**. Mounted volumes appear under Locations. Choose `ro` or `rw` for each share. Use letters, digits, underscores, dots and hyphens for path components. NFS paths are relative to the NFSv4 root. NFS uses the server's Unix identity mapping and permissions.
+- NetworkManager queues the configured mounts in the background when a connection or VPN comes up or a DHCP lease changes. An offline file listing never initiates a mount. In Files, open **Filesystem → mnt → Layout** or **Photos**. Connected volumes appear under Locations. An unmounted directory is reserved for root so a student cannot accidentally save work there.
+- Choose `ro` or `rw` for each share. Use letters, digits, underscores, dots and hyphens for path components. NFS paths are relative to the NFSv4 root. NFS uses the server's Unix identity mapping and permissions.
 - SMB requires SMB 3.1.1 encryption. Use a dedicated server account for each share. Its credentials are stored under `/etc/finn/smb` with mode `0600`. The mount is private to the local `finn` account. Avoid using a personal account for a machine credential. Per-student SMB sign-in and server browsing are outside this profile.
 
 ## Check the medium
@@ -79,6 +80,8 @@ finn-install --mode clean --disk "${TARGET_DISK:?choose the verified target disk
 Use the mounted live root for package validation. Raw archive installs with no unpacked root can check the target's files only after extraction. Existing reinstall, repair and dual-boot modes reject managed setup. Without a profile the normal first-boot assistant runs.
 
 Check for `FINN_INSTALL_COMPLETE`, then boot the installed disk, sign in and verify Wi-Fi, the printer list, browser associations and access to each share on the site network. Remove private media after use. A successful offline install establishes configuration only. It cannot verify the site's credentials or connectivity.
+
+If the server comes back after a failed connection, an administrator can retry with `sudo systemctl start /mnt/Layout /mnt/Photos` and check `systemctl status /mnt/Layout /mnt/Photos`. Substitute the configured paths. The hook at `/etc/NetworkManager/dispatcher.d/70-finn-shares` starts only those mount units. Disconnecting an active file server can still interrupt work or make an open file wait for the network. Close files before disconnecting.
 
 ## Repeat the ARM64 installation check
 

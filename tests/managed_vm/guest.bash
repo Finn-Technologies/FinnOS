@@ -85,9 +85,11 @@ test "$(stat -c '%u:%g:%a' "$target/etc/NetworkManager/system-connections/finn-w
 test "$(stat -c '%u:%g:%a' "$target/etc/finn/smb/Layout.credentials")" = 0:0:600
 test -x "$target/usr/bin/mount.cifs"
 test -x "$target/usr/bin/mount.nfs"
-grep -Eq '^//files\.example\.test/Layout /mnt/Layout cifs rw,.*x-systemd\.automount,.*seal,' "$target/etc/fstab"
-grep -Eq '^files\.example\.test:/exports/photos /mnt/Photos nfs ro,.*x-systemd\.automount,.*vers=4,' "$target/etc/fstab"
-awk '/password=/ {exit 1}' "$target/etc/fstab"
+grep -Eq '^//files\.example\.test/Layout /mnt/Layout cifs rw,noauto,.*seal,' "$target/etc/fstab"
+grep -Eq '^files\.example\.test:/exports/photos /mnt/Photos nfs ro,noauto,.*vers=4,' "$target/etc/fstab"
+awk '/password=|x-systemd\.automount/ {exit 1}' "$target/etc/fstab"
+test "$(stat -c '%u:%g:%a' "$target/etc/NetworkManager/dispatcher.d/70-finn-shares")" = 0:0:755
+test "$(stat -c '%u:%g:%a' "$target/mnt/Photos")" = 0:0:700
 test -z "$(find /run -maxdepth 1 -name 'finn-profile.*' -print)"
 umount "$target/boot"
 umount "$target"

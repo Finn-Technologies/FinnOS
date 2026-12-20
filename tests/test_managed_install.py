@@ -62,7 +62,8 @@ def private(path, text):
 def populate(image):
     for path in ("usr/local/bin/finn-greeter", "usr/local/libexec/finn-login-auth",
                  "usr/bin/python3", "usr/bin/locale-gen", "usr/bin/chpasswd", "usr/bin/lpadmin",
-                 "usr/lib/systemd/system/NetworkManager.service", "usr/lib/systemd/system/cups.service"):
+                 "usr/lib/systemd/system/NetworkManager.service", "usr/lib/systemd/system/cups.service",
+                 "usr/lib/systemd/system/NetworkManager-dispatcher.service", "usr/bin/systemctl"):
         (image / path).parent.mkdir(parents=True, exist_ok=True)
         (image / path).touch()
     browser = image / "usr/local/share/applications/flourish.desktop"
@@ -194,14 +195,55 @@ class ManagedInstall(unittest.TestCase):
         self.assertTrue(text.startswith("UUID=example / ext4 defaults 0 1\n"))
         self.assertIn("//files.example.edu/Shared /mnt/Editorial cifs rw,", text)
         self.assertIn("files.example.edu:/exports/photos /mnt/Photos nfs ro,", text)
-        self.assertEqual(text.count("x-systemd.automount"), 2)
+        self.assertEqual(text.count(",noauto,_netdev,nofail,nosuid,nodev,noexec,"), 2)
+        self.assertNotIn("x-systemd.automount", text)
         self.assertIn("vers=3.1.1,seal", text)
+        for name in ("Photos", "Editorial"):
+            self.assertEqual((image / "mnt" / name).stat().st_mode & 0o777, 0o700)
         self.check_secrets(text)
         creds = image / "etc/finn/smb/Editorial.credentials"
         self.assertIn("password=test-passphrase", creds.read_text())
         self.assertEqual(creds.stat().st_mode & 0o777, 0o600)
         with self.assertRaisesRegex(provision.ProfileError, "mount point"):
             provision.configure_shares(image, config, pwd.getpwuid(os.getuid()))
+
+    def test_share_dispatcher_queues_only_the_managed_paths_on_network_events(self):
+        image = self.root / "offline"
+        populate(image)
+        config = provision.parse((PROFILE.split("[wifi]")[0] + SHARES.replace(
+            "Editorial", "Editor-A")).encode())
+        dispatcher_service = image / "usr/lib/systemd/system/NetworkManager-dispatcher.service"
+        dispatcher_service.unlink()
+        with self.assertRaisesRegex(provision.ProfileError, "NetworkManager-dispatcher"):
+            provision.check_image(image, config, {"cifs-utils", "nfs-utils"})
+        fstab = image / "etc/fstab"
+        fstab.parent.mkdir()
+        fstab.write_text("local /mnt/Other ext4 noauto 0 0\n")
+        dispatcher = image / "etc/NetworkManager/dispatcher.d/70-finn-shares"
+        dispatcher.parent.mkdir(parents=True)
+        dispatcher.write_text("existing")
+        with self.assertRaisesRegex(provision.ProfileError, "dispatcher"):
+            provision.configure_shares(image, config, pwd.getpwuid(os.getuid()))
+        self.assertEqual(dispatcher.read_text(), "existing")
+        self.assertFalse((image / "mnt/Photos").exists())
+        dispatcher.unlink()
+        provision.configure_shares(image, config, pwd.getpwuid(os.getuid()))
+        self.assertEqual(dispatcher.stat().st_mode & 0o777, 0o755)
+        script = dispatcher.read_text()
+        self.check_secrets(script)
+        self.assertNotIn("files.example.edu", script)
+        self.assertNotIn("/mnt/Other", script)
+        # Capture arguments without invoking the host service manager.
+        script = script.replace("/usr/bin/systemctl", "printf '%s\\n'")
+        for dev, action in (("en0", "up"), ("vpn0", "vpn-up"), ("en0", "dhcp4-change"),
+                            ("en0", "dhcp6-change"), ("lo", "up"), ("en0", "down"),
+                            ("en0", "pre-up"), ("vpn0", "vpn-down")):
+            with self.subTest(dev=dev, action=action):
+                result = subprocess.run(["sh", "-c", script, "dispatcher", dev, action],
+                                        text=True, check=True, capture_output=True)
+                activate = dev != "lo" and action in ("up", "vpn-up", "dhcp4-change", "dhcp6-change")
+                expected = ["--no-block", "start", "/mnt/Editor-A", "/mnt/Photos"] if activate else []
+                self.assertEqual(result.stdout.splitlines(), expected)
 
     def test_shares_reject_mount_and_option_injection(self):
         for old, new in (("rw", "rw,suid"), ("Editorial", "../tmp"), ("exports/photos", "../archive"),

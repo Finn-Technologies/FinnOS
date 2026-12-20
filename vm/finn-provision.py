@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import pwd
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -154,17 +155,20 @@ def configure_shares(root, config, user):
     current = fstab.read_text()
     used = {fields[1] for row in current.splitlines() if not row.lstrip().startswith("#")
             and len(fields := row.split()) > 1}
-    lines = []
-    for protocol, name, share in mounts:
-        target = f"/mnt/{name}"
+    targets = [f"/mnt/{name}" for _, name, _ in mounts]
+    for target in targets:
         directory = root / target[1:]
         if target in used or directory.is_symlink() or directory.exists():
             raise ProfileError("the requested mount point already exists")
-        directory.mkdir(parents=True, mode=0o755)
-        # Files enumerates ready volumes below /mnt. Automount keeps a
-        # disconnected server out of the boot path.
-        options = (f"{share['access']},_netdev,nofail,nosuid,nodev,noexec,"
-                   "x-systemd.automount,x-systemd.mount-timeout=15s,x-systemd.idle-timeout=5min")
+    dispatcher = root / "etc/NetworkManager/dispatcher.d/70-finn-shares"
+    if dispatcher.exists() or dispatcher.is_symlink():
+        raise ProfileError("the share dispatcher already exists")
+    lines = []
+    for (protocol, name, share), target in zip(mounts, targets):
+        # Refuse local writes to a disconnected share's backing directory.
+        (root / target[1:]).mkdir(parents=True, mode=0o700)
+        options = (f"{share['access']},noauto,_netdev,nofail,nosuid,nodev,noexec,"
+                   "x-systemd.mount-timeout=15s")
         if protocol == "smb":
             secret = f"/etc/finn/smb/{name}.credentials"
             write(root / secret[1:], f"username={share['username']}\npassword={share['password']}\n", 0o600)
@@ -178,6 +182,15 @@ def configure_shares(root, config, user):
             filesystem = "nfs"
         lines.append(f"{source} {target} {filesystem} {options} 0 0\n")
     write(fstab, current.rstrip("\n") + "\n" + "".join(lines))
+    # Enumerating volumes in Files activates autofs, blocking the UI on
+    # unreachable servers. Queue mounts when NetworkManager has a connection.
+    write(dispatcher, """#!/bin/sh
+case "$2" in
+    up|vpn-up|dhcp4-change|dhcp6-change) ;;
+    *) exit 0 ;;
+esac
+[ "$1" != lo ] || exit 0
+exec /usr/bin/systemctl --no-block start """ + shlex.join(targets) + "\n", 0o755)
 
 
 def configure_desktop(root, config, user):
@@ -291,8 +304,10 @@ def prepare_packages(directory, image, staging):
 def check_image(root, config, packages=()):
     required = ["usr/bin/python3", "usr/bin/locale-gen", "usr/bin/chpasswd",
                 "usr/local/bin/finn-greeter", "usr/local/libexec/finn-login-auth"]
-    if "wifi" in config:
+    if "wifi" in config or any(shares(config)):
         required.append("usr/lib/systemd/system/NetworkManager.service")
+    if any(shares(config)):
+        required += ["usr/lib/systemd/system/NetworkManager-dispatcher.service", "usr/bin/systemctl"]
     if config.has_section("printers") and config["printers"]:
         required += ["usr/bin/lpadmin", "usr/lib/systemd/system/cups.service"]
     if config.get("settings", "screen_reader", fallback="0") == "1":
@@ -331,7 +346,7 @@ def apply(config, password):
         if not (Path("/etc/systemd/system/graphical.target.wants") / (unit + ".service")).exists():
             raise ProfileError("the installed image requires the login service and greeter")
     check_image(Path("/"), config)
-    if "wifi" in config:
+    if "wifi" in config or any(shares(config)):
         subprocess.run(["systemctl", "enable", "NetworkManager.service"], check=True)
     if config.has_section("printers") and config["printers"]:
         stage_printers(config["printers"])
