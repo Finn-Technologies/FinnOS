@@ -75,6 +75,10 @@ class ManagedInstall(unittest.TestCase):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
         self.root = Path(work.name)
+        # The test installer has no root privileges to stage profiles in /run.
+        environment = patch.dict(os.environ, TMPDIR=str(self.root))
+        environment.start()
+        self.addCleanup(environment.stop)
         self.profile = private(self.root / "school.ini", PROFILE)
         self.password = private(self.root / "admin", PASSWORD + "\n")
 
@@ -234,6 +238,8 @@ class ManagedInstall(unittest.TestCase):
         result = h.run(target + options)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("preflight failed", result.stdout + result.stderr)
+        self.assertEqual(list(self.root.glob("finn-profile.*")), [])
+        self.check_secrets(result.stdout + result.stderr)
         self.check_secrets(Path(h.log_file).read_text())
         self.assertNotIn("wipefs", h.calls())
         self.assertFalse(h.sfdisk_spec())
@@ -256,8 +262,7 @@ if [[ "$2" = /usr/bin/python3 ]]; then
 fi'''))
         args = ["--disk", h.disk, "--yes", "--profile", str(self.profile),
                 "--admin-password-file", str(self.password)]
-        with patch.dict(os.environ, TMPDIR=str(self.root)):
-            result = h.run(args)
+        result = h.run(args)
         self.check_secrets(result.stdout + result.stderr + h.calls() + Path(h.log_file).read_text())
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("FINN_INSTALL_COMPLETE", result.stdout)
