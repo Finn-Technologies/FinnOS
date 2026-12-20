@@ -27,6 +27,14 @@ hardware detection so the build host cannot narrow the selection. The signed
 Recovery and installed kernel images each embed the live initramfs. The
 kernel selects any matching update at boot. The aarch64 profiles skip this hook.
 
+The image retains German and Turkish gettext, Qt and WebEngine resources
+when supplied by the packages. Qt uses the embedded FinnOS catalogs for
+desktop strings. To keep both boot paths within the release asset limit,
+the source archive omits local captures, build caches, the screenshot index
+and documentation PNGs. Product artwork and drivers stay on the image.
+The package profile omits Python bytecode caches. Python loads the source
+and can regenerate the cache where it has write access.
+
 On standard installation media the graphical session uses tty1. The live serial console (ttyS0 on x86_64, ttyAMA0 on aarch64) logs in as root and starts the command-line installer. Treat access to that console as physical access. A boot with `finn.disk=` runs the unattended installer on tty1 alone. The installed system removes the live login overrides.
 
 For Intel MacBooks with a T2 chip, see the [signed T2 build instructions](../docs/apple-t2.md#build-the-image). The optional `--t2` profile requires a native x86_64 builder and a signed package repository.
