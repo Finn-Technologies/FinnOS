@@ -1,0 +1,94 @@
+# Sent to the private live console by test_managed_vm.py.
+set -Eeuo pipefail
+trap 'echo "QA_FAILED_$LINENO"' ERR
+grep -Fqw 'finn.test_disk=disposable' /proc/cmdline
+test -d /sys/firmware/efi
+test "$(cat /sys/block/vda/size)" = 54525952
+test "$(cat /sys/block/vda/ro)" = 0
+test ! -e /dev/vda1
+test "$(cat /sys/block/vdb/ro)" = 1
+test "$(findmnt -no SOURCE /run/archiso/bootmnt)" = /dev/vdb1
+signatures=$(wipefs --no-act --output TYPE --noheadings /dev/vda)
+test -z "$signatures"
+
+umask 077
+mkdir /run/site
+cd /run/site
+cat >newsroom.ini <<'PROFILE'
+[desktop]
+locale=de_DE.UTF-8
+keyboard=de
+browser=flourish.desktop
+[settings]
+reduced_motion=1
+text_scale=1.1
+[printers]
+Editorial=ipps://print.example.test/ipp/print
+[nfs Photos]
+server=files.example.test
+path=exports/photos
+access=ro
+[wifi]
+ssid=School-Lab
+PROFILE
+python3 -I - <<'PY'
+from pathlib import Path
+import secrets
+with Path("newsroom.ini").open("a") as config:
+    config.write("psk=" + secrets.token_urlsafe(24) + "\n")
+    config.write("[smb Layout]\nserver=files.example.test\npath=Layout\naccess=rw\nusername=site\n")
+    config.write("password=" + secrets.token_urlsafe(24) + "\n")
+Path("admin").write_text(secrets.token_urlsafe(24) + "\n")
+PY
+
+check_root() {
+    local prefix=$1 path
+    for path in . etc etc/pam.d etc/systemd/system root usr usr/local usr/local/bin \
+                usr/local/libexec usr/local/libexec/finn-login-auth usr/local/libexec/finn-school \
+                usr/local/libexec/finn-school/finn-directory.py \
+                usr/local/libexec/finn-school/finn-login-directory.pam; do
+        test "$(stat -c '%u:%g' "$prefix/$path")" = 0:0
+        test -z "$(find "$prefix/$path" -maxdepth 0 -perm /022 -print)"
+    done
+}
+
+check_root /run/archiso/airootfs
+python3 -I /opt/finnos/vm/finn-provision.py check /run/site/newsroom.ini /run/site/admin \
+    --image /run/archiso/airootfs --source /opt/finnos
+echo QA_PREFLIGHT_OK
+umask 022
+/usr/local/bin/finn-install --mode clean --disk /dev/vda --yes --offline-only \
+    --hostname desk-01 --timezone Europe/Berlin \
+    --profile /run/site/newsroom.ini --admin-password-file /run/site/admin
+
+target=/run/qa-target
+mkdir "$target"
+mount -o ro,noload /dev/vda3 "$target"
+mount -o ro /dev/vda1 "$target/boot"
+check_root "$target"
+test -s "$target/boot/EFI/BOOT/BOOTAA64.EFI"
+grep -q 'console=ttyAMA0,115200' "$target"/boot/loader/entries/*.conf
+test "$(cat "$target/etc/hostname")" = desk-01
+grep -Fxq 'LANG=de_DE.UTF-8' "$target/etc/locale.conf"
+chroot "$target" locale -a | grep -Fxi 'de_DE.utf8'
+grep -Fxq 'KEYMAP=de' "$target/etc/vconsole.conf"
+grep -Fxq 'x-scheme-handler/https=flourish.desktop;' "$target/etc/xdg/mimeapps.list"
+grep -Fxq 'Editorial=ipps://print.example.test/ipp/print' "$target/etc/finn/printers.conf"
+grep -Fxq 'kb_layout=de' "$target/var/lib/finn/settings"
+grep -Fxq 'reduced_motion=1' "$target/home/finn/.config/finn/settings"
+test -L "$target/etc/systemd/system/graphical.target.wants/finn-greeter.service"
+test -L "$target/etc/systemd/system/multi-user.target.wants/finn-setup-printers.service"
+test ! -e "$target/etc/systemd/system/serial-getty@ttyAMA0.service.d/autologin.conf"
+test ! -e "$target/etc/sudoers.d/finn-oobe"
+test -s "$target/var/lib/finn/oobe_complete"
+test "$(stat -c '%u:%g:%a' "$target/etc/NetworkManager/system-connections/finn-wifi.nmconnection")" = 0:0:600
+test "$(stat -c '%u:%g:%a' "$target/etc/finn/smb/Layout.credentials")" = 0:0:600
+test -x "$target/usr/bin/mount.cifs"
+test -x "$target/usr/bin/mount.nfs"
+grep -Eq '^//files\.example\.test/Layout /mnt/Layout cifs rw,.*x-systemd\.automount,.*seal,' "$target/etc/fstab"
+grep -Eq '^files\.example\.test:/exports/photos /mnt/Photos nfs ro,.*x-systemd\.automount,.*vers=4,' "$target/etc/fstab"
+awk '/password=/ {exit 1}' "$target/etc/fstab"
+test -z "$(find /run -maxdepth 1 -name 'finn-profile.*' -print)"
+umount "$target/boot"
+umount "$target"
+echo QA_INSTALLED

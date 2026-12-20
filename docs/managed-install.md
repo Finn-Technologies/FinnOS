@@ -61,7 +61,9 @@ python3 -I /opt/finnos/vm/finn-provision.py check /run/site/newsroom.ini /run/si
     --image /run/archiso/airootfs --source /opt/finnos
 ```
 
-SMB needs `cifs-utils`, and NFS needs `nfs-utils`. When the image lacks either, prepare a directory of signed packages and their dependencies on an up-to-date staging PC with the same architecture and package versions as the image. For example, in a matching environment with a populated package database, use `pacman -Sw --cachedir /run/site/packages cifs-utils nfs-utils`. Include the detached `.sig` files. Use a dedicated directory containing only the packages intended for every target. Add `--packages /run/site/packages` to the check and `--profile-packages /run/site/packages` to the installer. Verification uses the live system's package trust store and a temporary copy of the image's installed package database. The local transaction has no remote mirrors. If a required dependency or signature fails verification, setup stops before partitioning.
+The generic x86_64 and ARM64 media include `cifs-utils` for SMB and `nfs-utils` for NFS. On older or custom media, check for `/usr/bin/mount.cifs` and `/usr/bin/mount.nfs` in the mounted image.
+
+When the image lacks either, prepare a directory of signed packages and their dependencies on an up-to-date staging PC with the same architecture and package versions as the image. For example, in a matching environment with a populated package database, use `pacman -Sw --cachedir /run/site/packages cifs-utils nfs-utils`. Include the detached `.sig` files. Use a dedicated directory containing only the packages intended for every target. Add `--packages /run/site/packages` to the check and `--profile-packages /run/site/packages` to the installer. Verification uses the live system's package trust store and a temporary copy of the image's installed package database. The local transaction has no remote mirrors. If a required dependency or signature fails verification, setup stops before partitioning.
 
 ## Install each PC
 
@@ -71,10 +73,19 @@ SMB needs `cifs-utils`, and NFS needs `nfs-utils`. When the image lacks either, 
 lsblk -d -o NAME,SIZE,MODEL,SERIAL
 finn-install --mode clean --disk "${TARGET_DISK:?choose the verified target disk}" --yes \
     --offline-only --hostname desk-01 --timezone Europe/Berlin \
-    --profile /run/site/newsroom.ini --admin-password-file /run/site/desk-01.pass \
-    --profile-packages /run/site/packages
+    --profile /run/site/newsroom.ini --admin-password-file /run/site/desk-01.pass
 ```
 
-Omit the last option if the image already contains the dependencies. Use the mounted live root for package validation. Raw archive installs with no unpacked root can check the target's files only after extraction. Existing reinstall, repair and dual-boot modes reject managed setup. Without a profile the normal first-boot assistant runs.
+Use the mounted live root for package validation. Raw archive installs with no unpacked root can check the target's files only after extraction. Existing reinstall, repair and dual-boot modes reject managed setup. Without a profile the normal first-boot assistant runs.
 
 Check for `FINN_INSTALL_COMPLETE`, then boot the installed disk, sign in and verify Wi-Fi, the printer list, browser associations and access to each share on the site network. Remove private media after use. A successful offline install establishes configuration only. It cannot verify the site's credentials or connectivity.
+
+## Repeat the ARM64 installation check
+
+On an ARM64 host with QEMU, hardware acceleration, `bsdtar` and the QEMU EDK II firmware, run the following from the checkout. Use a verified ISO. On Linux, set `FINN_ARM_FIRMWARE` to the directory containing `edk2-aarch64-code.fd` and `edk2-arm-vars.fd`. The default on Apple Silicon is `/opt/homebrew/share/qemu`.
+
+```sh
+FINN_MANAGED_ARM_ISO=/path/to/finnos-aarch64.iso python3 -B tests/test_managed_vm.py -v
+```
+
+The test creates a private sparse 26 GiB disk, copies the firmware variables, disables networking and attaches the ISO read-only. It generates temporary passwords inside the VM, checks the live image, installs the German profile and inspects the result before booting from the disk alone. It checks boot to the serial login prompt and deletes the test disk on exit. Reserve at least 8 GiB of free space for temporary files. Physical device drivers, sign-in, printing and connections to real servers need separate checks.
