@@ -969,6 +969,81 @@ bool test_bplist_pe_icon_and_finnapp_lifecycle() {
     return true;
 }
 
+bool test_finnapp_archive_install() {
+    using namespace finn::compat;
+    const TempDir dir;
+
+    // Build a finnapp-v1 archive the same shape finn-sdk writes.
+    const std::filesystem::path payload = dir.path("payload");
+    std::filesystem::create_directories(payload / "bin");
+    std::filesystem::create_directories(payload / "share" / "icons");
+    std::filesystem::create_directories(payload / "share" / "finn" / "apps" / "pica");
+    {
+        std::ofstream bin(payload / "bin" / "finn-pica");
+        bin << "#!/bin/sh\necho finn-pica 0.1.0\n";
+        std::ofstream icon(payload / "share" / "icons" / "pica.svg");
+        icon << "<svg xmlns=\"http://www.w3.org/2000/svg\"/>\n";
+        std::ofstream lic(payload / "share" / "finn" / "apps" / "pica" / "LICENSE");
+        lic << "MIT\n";
+    }
+    const std::filesystem::path src = dir.path("src");
+    std::filesystem::create_directories(src);
+    {
+        std::ofstream mf(src / "manifest.json");
+        mf << R"({"schema_version":1,"id":"pica","name":"Pica","version":"0.1.0",)"
+           << R"("summary":"WordPress writing app for editorial teams","executable":"finn-pica",)"
+           << R"("icon":"pica.svg","category":"Productivity","package":{"format":"finnapp-v1",)"
+           << R"("arch":"x86_64","payload":"payload.tar.zst","signed":true}})";
+        std::ofstream sig(src / "manifest.sig");
+        sig << "signature-bytes";
+    }
+    CHECK(std::system(("tar -cf " + dir.path("payload.tar") + " -C " + payload.string() + " .").c_str()) == 0);
+    CHECK(std::system(("zstd -q -f " + dir.path("payload.tar") + " -o " + dir.path("payload.tar.zst")).c_str()) == 0);
+    CHECK(std::system(("cp " + dir.path("payload.tar.zst") + " " + src.string() + "/payload.tar.zst").c_str()) == 0);
+    const std::string archive = dir.path("pica-0.1.0-x86_64.finnapp");
+    CHECK(std::system(("tar -cf " + archive + " -C " + src.string() +
+                       " manifest.json manifest.sig payload.tar.zst").c_str()) == 0);
+
+    CHECK(is_finnapp_archive(archive));
+    CHECK(!is_finnapp_bundle(archive));
+    const std::string fake = dir.write("fake.finnapp", "not a tar archive");
+    CHECK(!is_finnapp_archive(fake));
+
+    const auto meta = inspect_finnapp_archive(archive);
+    CHECK(meta.valid);
+    CHECK(meta.id == "pica");
+    CHECK(meta.name == "Pica");
+    CHECK(meta.version == "0.1.0");
+    CHECK(meta.exec_rel == "finn-pica");
+    CHECK(meta.icon_rel == "pica.svg");
+    CHECK(meta.category == "Productivity");
+    CHECK(meta.note.find("WordPress") != std::string::npos);
+
+    const std::string apps_root = dir.path("apps");
+    const std::string desk_dir = dir.path("desktop");
+    const auto result = install_finnapp_archive(archive, apps_root, desk_dir);
+    CHECK(result.ok);
+    CHECK(result.meta.id == "pica");
+    CHECK(std::filesystem::is_regular_file(result.install_dir + "/finn-pica"));
+    CHECK(std::filesystem::is_regular_file(result.install_dir + "/pica.svg"));
+    CHECK(std::filesystem::is_regular_file(result.install_dir + "/manifest.conf"));
+    CHECK(::access((result.install_dir + "/finn-pica").c_str(), X_OK) == 0);
+    CHECK(std::filesystem::is_regular_file(result.manifest_path));
+    CHECK(std::filesystem::is_regular_file(result.desktop_path));
+    {
+        std::ifstream mf(result.manifest_path);
+        std::stringstream text;
+        text << mf.rdbuf();
+        CHECK(text.str().find("pica|Pica|") == 0);
+    }
+    std::string uerr;
+    CHECK(uninstall_finnapp("pica", apps_root, desk_dir, &uerr));
+    CHECK(!std::filesystem::exists(result.install_dir));
+    CHECK(!std::filesystem::exists(result.manifest_path));
+    CHECK(!std::filesystem::exists(result.desktop_path));
+    return true;
+}
+
 }  // namespace
 
 int main() {
@@ -991,6 +1066,7 @@ int main() {
     ok &= test_windows_installer_plans();
     ok &= test_windows_uninstall_discovery();
     ok &= test_bplist_pe_icon_and_finnapp_lifecycle();
+    ok &= test_finnapp_archive_install();
     if (!ok) return 1;
     std::puts("test_compat: ok");
     return 0;

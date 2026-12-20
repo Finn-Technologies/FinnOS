@@ -182,6 +182,31 @@ bool test_curated_catalog_ecosystems() {
     CHECK(n_fp >= 6);
     CHECK(n_and == 0);
     CHECK(n_win == 0);
+
+    // Verified third-party entry: Pica by VOX ICARI, pinned to one release archive.
+    const finn::store::StoreAppItem* pica = nullptr;
+    for (const auto& a : cat) {
+        if (a.id == "pica") pica = &a;
+    }
+    CHECK(pica != nullptr);
+    CHECK(pica->ecosystem == finn::store::StoreEcosystem::Native);
+    CHECK(pica->developer == "VOX ICARI");
+    CHECK(pica->verified);
+    CHECK(pica->verified_source == "VOX ICARI");
+    CHECK(pica->curated);
+    CHECK(pica->icon == "pica");
+    CHECK(pica->version == "0.1.1");
+    CHECK(!pica->download_url.empty());
+    CHECK(pica->download_url.rfind(
+              "https://github.com/oskar26/pica/releases/download/v0.1.1/", 0) == 0);
+    CHECK(pica->download_url.size() > 8 &&
+          pica->download_url.substr(pica->download_url.size() - 8) == ".finnapp");
+    CHECK(pica->sha256.size() == 64);
+    for (char c : pica->sha256) {
+        CHECK((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'));
+    }
+    CHECK(pica->size_label.find("MB") != std::string::npos);
+    CHECK(!pica->screenshots.empty());
     return true;
 }
 

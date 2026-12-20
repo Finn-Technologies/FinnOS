@@ -220,6 +220,7 @@ private:
     void fetchWingetCollection(const QString& collection);
     void queryWinget(const QString& query);
     void installWingetApp(const finn::store::StoreAppItem& item);
+    void installNativeDownload(const finn::store::StoreAppItem& item);
     void fetchWingetYamlForVersion(const QString& appId, const QString& wgid,
                                    const QString& name, const QString& relDir,
                                    const QString& version, const QString& runner,

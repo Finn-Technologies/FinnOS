@@ -39,6 +39,17 @@ FinnAppInstallResult install_finnapp(const std::string& bundle_path,
                                      const std::string& apps_root = {},
                                      const std::string& desktop_dir = {});
 
+// finnapp-v1 archive: one USTAR tar holding manifest.json, manifest.sig and
+// payload.tar.zst (bin/<exe>, share/icons/<icon>, share/finn/apps/<id>/*).
+// The Store pins the archive SHA-256 in the curated catalogue; the archive
+// itself is unpacked here into a legacy directory bundle and installed with
+// install_finnapp().
+bool is_finnapp_archive(const std::string& path);
+FinnAppMeta inspect_finnapp_archive(const std::string& archive_path);
+FinnAppInstallResult install_finnapp_archive(const std::string& archive_path,
+                                             const std::string& apps_root = {},
+                                             const std::string& desktop_dir = {});
+
 bool uninstall_finnapp(const std::string& app_id,
                        const std::string& apps_root = {},
                        const std::string& desktop_dir = {},

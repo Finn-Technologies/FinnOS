@@ -180,6 +180,38 @@ std::vector<StoreAppItem> build_curated_catalog() {
         out.push_back(std::move(a));
     }
 
+    // ── Verified third-party app ─────────────────────────────────────────────
+    // Pica by VOX ICARI. The catalogue pins the exact release archive: the
+    // Store downloads it, checks this SHA-256 and installs the finnapp-v1
+    // bundle into the user's home directory. Shipping a new release means a
+    // new entry here, so every update passes FinnOS review.
+    {
+        StoreAppItem a;
+        a.id = "pica";
+        a.session_app_id = "pica";
+        a.name = "Pica";
+        a.subtitle = "WordPress writing app for editorial teams";
+        a.description = "Writes articles in WordPress blocks, keeps drafts on this computer and hands posts in for review. Blocks stay untouched when they are not edited; published posts open read-only. This version edits block text as plain text and has no media library or export yet.";
+        a.developer = "VOX ICARI";
+        a.version = "0.1.1";
+        a.category = "Productivity";
+        a.ecosystem = StoreEcosystem::Native;
+        a.icon = "pica";
+        a.verified = true;
+        a.verified_source = "VOX ICARI";
+        a.curated = true;
+        a.accent_hex = "#7546d7";
+        a.size_label = "2.3 MB";
+        a.permissions = {"Wayland", "Network", "Home Directory"};
+        a.download_url = "https://github.com/oskar26/pica/releases/download/v0.1.1/pica-0.1.1-x86_64.finnapp";
+        a.sha256 = "852a6fa7eb66f76f4e2b0724fc29b93c1f668fa7e79874570305128694ce8c28";
+        a.screenshots = {
+            "https://raw.githubusercontent.com/oskar26/pica/main/docs/screenshots/pica-editor.png",
+            "https://raw.githubusercontent.com/oskar26/pica/main/docs/screenshots/pica-details.png",
+        };
+        out.push_back(std::move(a));
+    }
+
     // ── Linux (Flatpak / Flathub) ────────────────────────────────────────────
     auto add_fp = [&](const char* fpid, const char* name, const char* sub, const char* dev,
                       const char* cat, const char* vsrc,

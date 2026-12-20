@@ -1904,8 +1904,20 @@ void StoreController::installApp(const QString& appId) {
     }
 
     if (item->ecosystem == StoreEcosystem::Native) {
+        if (!item->download_url.empty()) {
+            installNativeDownload(*item);
+            return;
+        }
         if (finn::compat::is_finnapp_bundle(item->install_ref)) {
             const auto res = finn::compat::install_finnapp(item->install_ref);
+            if (res.ok) {
+                emit toastRequested(QStringLiteral("Installed %1").arg(qstr(item->name)), QStringLiteral("success"));
+                reload();
+            } else {
+                emit toastRequested(qstr(res.error), QStringLiteral("error"));
+            }
+        } else if (finn::compat::is_finnapp_archive(item->install_ref)) {
+            const auto res = finn::compat::install_finnapp_archive(item->install_ref);
             if (res.ok) {
                 emit toastRequested(QStringLiteral("Installed %1").arg(qstr(item->name)), QStringLiteral("success"));
                 reload();
@@ -1917,6 +1929,74 @@ void StoreController::installApp(const QString& appId) {
                                 QStringLiteral("info"));
         }
     }
+}
+
+// Curated native third-party app: the catalogue pins the release archive
+// SHA-256, so a changed download is rejected before anything is unpacked.
+void StoreController::installNativeDownload(const finn::store::StoreAppItem& item) {
+    const QString appId = qstr(item.id);
+    const QString name = qstr(item.name);
+    const QString url = qstr(item.download_url);
+    const QString expected_sha = qstr(item.sha256).toLower();
+    if (url.isEmpty()) {
+        failTask(appId, QCoreApplication::translate("FinnOS", "No download address for %1").arg(name));
+        return;
+    }
+    if (expected_sha.size() != 64) {
+        failTask(appId, QCoreApplication::translate(
+                            "FinnOS", "The catalogue has no valid checksum for %1, refusing to install").arg(name));
+        return;
+    }
+    QString filename = QFileInfo(QUrl(url).path()).fileName();
+    if (filename.isEmpty()) filename = appId + QStringLiteral(".finnapp");
+    const QString dest_dir = QDir::homePath() + QStringLiteral("/.cache/finn-store/native");
+    const QString dest = QDir(dest_dir).filePath(filename);
+
+    const auto verify = [](const QString& path, const QString& sha) {
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly)) return false;
+        QCryptographicHash hasher(QCryptographicHash::Sha256);
+        hasher.addData(&file);
+        return QString::fromLatin1(hasher.result().toHex()) == sha;
+    };
+    const auto install_from = [this, appId, name, dest]() {
+        setTaskState(appId, 0.82, QCoreApplication::translate("FinnOS", "Installing"));
+        const auto res = finn::compat::install_finnapp_archive(dest.toStdString());
+        if (!res.ok) {
+            failTask(appId, qstr(res.error));
+            return;
+        }
+        clearTaskState(appId);
+        emit toastRequested(QStringLiteral("Installed %1").arg(name), QStringLiteral("success"));
+        reload();
+    };
+
+    if (QFileInfo::exists(dest) && verify(dest, expected_sha)) {
+        install_from();
+        return;
+    }
+    setTaskState(appId, 0.02, QCoreApplication::translate("FinnOS", "Downloading"));
+    downloadFileFast(appId, url, dest, 0.05, 0.65,
+                     [this, appId, name, dest, expected_sha, verify, install_from](
+                         bool ok, const QString& err) {
+                         if (!ok) {
+                             clearTaskState(appId);
+                             emit toastRequested(
+                                 QStringLiteral("Download failed: %1").arg(err),
+                                 QStringLiteral("error"));
+                             return;
+                         }
+                         setTaskState(appId, 0.72, QCoreApplication::translate("FinnOS", "Verifying SHA-256..."));
+                         if (!verify(dest, expected_sha)) {
+                             clearTaskState(appId);
+                             emit toastRequested(
+                                 QStringLiteral("SHA-256 checksum mismatch for %1, aborted").arg(name),
+                                 QStringLiteral("error"));
+                             QFile::remove(dest);
+                             return;
+                         }
+                         install_from();
+                     });
 }
 
 void StoreController::installFDroidAndroidApp(const StoreAppItem& item) {

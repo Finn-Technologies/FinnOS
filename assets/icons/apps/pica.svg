@@ -1,0 +1,73 @@
+<svg width="256" height="256" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <g clip-path="url(#clip_pica)">
+    <path d="M0 25.6C0 16.64 0 12.16 1.744 8.736C3.278 5.725 5.725 3.278 8.736 1.744C12.16 0 16.64 0 25.6 0H38.4C47.36 0 51.84 0 55.264 1.744C58.275 3.278 60.722 5.725 62.256 8.736C64 12.16 64 16.64 64 25.6V38.4C64 47.36 64 51.84 62.256 55.264C60.722 58.275 58.275 60.722 55.264 62.256C51.84 64 47.36 64 38.4 64H25.6C16.64 64 12.16 64 8.736 62.256C5.725 60.722 3.278 58.275 1.744 55.264C0 51.84 0 47.36 0 38.4V25.6Z" fill="url(#bg_pica)"/>
+    <path d="M0 25.6C0 16.64 0 12.16 1.744 8.736C3.278 5.725 5.725 3.278 8.736 1.744C12.16 0 16.64 0 25.6 0H38.4C47.36 0 51.84 0 55.264 1.744C58.275 3.278 60.722 5.725 62.256 8.736C64 12.16 64 16.64 64 25.6V38.4C64 47.36 64 51.84 62.256 55.264C60.722 58.275 58.275 60.722 55.264 62.256C51.84 64 47.36 64 38.4 64H25.6C16.64 64 12.16 64 8.736 62.256C5.725 60.722 3.278 58.275 1.744 55.264C0 51.84 0 47.36 0 38.4V25.6Z" fill="url(#sheen_pica)" fill-opacity="0.22"/>
+    <rect x="1" y="1" width="62" height="62" rx="14.6" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1.2"/>
+    <rect x="1.4" y="1.4" width="61.2" height="61.2" rx="14.2" stroke="url(#inner_pica)" stroke-width="2.4"/>
+    <g filter="url(#sh_pica)" opacity="0.62">
+      <rect x="13.7" y="12.7" width="28" height="36" rx="2.6" fill="#03070D"/>
+      <path d="M0 0C2.9 -4.6 5 -7.8 5 -11L5 -18.4C5 -20 3.9 -21.2 2.3 -21.2L-2.3 -21.2C-3.9 -21.2 -5 -20 -5 -18.4L-5 -11C-5 -7.8 -2.9 -4.6 0 0Z" fill="#03070D" transform="translate(38.4 46.4) rotate(34)"/>
+    </g>
+    <rect x="13.7" y="12.7" width="28" height="36" rx="2.6" fill="url(#back_pica)"/>
+    <rect x="13.7" y="12.7" width="28" height="36" rx="2.6" stroke="#B7AC93" stroke-opacity="0.5" stroke-width="0.6"/>
+    <path d="M11.5 13.1C11.5 11.6 12.7 10.4 14.2 10.4H33.6L39.5 16.3V44.1C39.5 45.6 38.3 46.8 36.8 46.8H14.2C12.7 46.8 11.5 45.6 11.5 44.1V13.1Z" fill="url(#paper_pica)"/>
+    <path d="M33.6 10.4L39.5 16.3H34.5C34 16.3 33.6 15.9 33.6 15.4V10.4Z" fill="url(#fold_pica)"/>
+    <path d="M33.6 10.4L39.5 16.3" stroke="#FFFFFF" stroke-opacity="0.5" stroke-width="0.6"/>
+    <rect x="15.4" y="16.4" width="12.2" height="3" rx="1.5" fill="url(#accent_pica)"/>
+    <rect x="15.4" y="22.1" width="19.9" height="1.6" rx="0.8" fill="#AEA38B"/>
+    <rect x="15.4" y="26.1" width="16.4" height="1.6" rx="0.8" fill="#C0B69F"/>
+    <rect x="15.4" y="30.1" width="18.4" height="1.6" rx="0.8" fill="#C0B69F"/>
+    <rect x="15.4" y="34.1" width="11.6" height="1.6" rx="0.8" fill="#C0B69F"/>
+    <rect x="15.4" y="38.9" width="8.6" height="4.8" rx="1" fill="#C0B69F" fill-opacity="0.45"/>
+    <rect x="26.2" y="38.9" width="9.1" height="1.5" rx="0.75" fill="#C0B69F" fill-opacity="0.7"/>
+    <rect x="26.2" y="42.2" width="7" height="1.5" rx="0.75" fill="#C0B69F" fill-opacity="0.7"/>
+    <g transform="translate(38.2 44.6) rotate(34)">
+      <path d="M0 0C2.9 -4.6 5 -7.8 5 -11L5 -18.4C5 -20 3.9 -21.2 2.3 -21.2L-2.3 -21.2C-3.9 -21.2 -5 -20 -5 -18.4L-5 -11C-5 -7.8 -2.9 -4.6 0 0Z" fill="url(#nib_pica)"/>
+      <path d="M-4.05 -10.4L-4 -18.2" stroke="#FFFFFF" stroke-opacity="0.34" stroke-width="1.2" stroke-linecap="round"/>
+      <rect x="-0.55" y="-15.2" width="1.1" height="15.2" rx="0.55" fill="#1A2431"/>
+      <circle cx="0" cy="-14" r="1.8" fill="#1A2431"/>
+    </g>
+  </g>
+  <defs>
+    <clipPath id="clip_pica">
+      <path d="M0 25.6C0 16.64 0 12.16 1.744 8.736C3.278 5.725 5.725 3.278 8.736 1.744C12.16 0 16.64 0 25.6 0H38.4C47.36 0 51.84 0 55.264 1.744C58.275 3.278 60.722 5.725 62.256 8.736C64 12.16 64 16.64 64 25.6V38.4C64 47.36 64 51.84 62.256 55.264C60.722 58.275 58.275 60.722 55.264 62.256C51.84 64 47.36 64 38.4 64H25.6C16.64 64 12.16 64 8.736 62.256C5.725 60.722 3.278 58.275 1.744 55.264C0 51.84 0 47.36 0 38.4V25.6Z"/>
+    </clipPath>
+    <linearGradient id="bg_pica" x1="32" y1="0" x2="32" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2C3A4D"/>
+      <stop offset="55%" stop-color="#192738"/>
+      <stop offset="100%" stop-color="#0D1725"/>
+    </linearGradient>
+    <linearGradient id="sheen_pica" x1="32" y1="0" x2="32" y2="26" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="inner_pica" x1="32" y1="18" x2="32" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.55"/>
+    </linearGradient>
+    <filter id="sh_pica" x="-12" y="-8" width="88" height="88" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="2.6"/>
+    </filter>
+    <linearGradient id="back_pica" x1="27" y1="12" x2="27" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E7DFCB"/>
+      <stop offset="100%" stop-color="#CBC1A9"/>
+    </linearGradient>
+    <linearGradient id="paper_pica" x1="28" y1="12" x2="28" y2="50" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFDF5"/>
+      <stop offset="100%" stop-color="#F0E8D6"/>
+    </linearGradient>
+    <linearGradient id="fold_pica" x1="34.9" y1="12.5" x2="41.5" y2="19.1" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#D5CAB0"/>
+      <stop offset="100%" stop-color="#BFB397"/>
+    </linearGradient>
+    <linearGradient id="accent_pica" x1="23.4" y1="19.4" x2="23.4" y2="22.2" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F07A61"/>
+      <stop offset="100%" stop-color="#D2543E"/>
+    </linearGradient>
+    <linearGradient id="nib_pica" x1="-4" y1="-21" x2="4" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F4927A"/>
+      <stop offset="45%" stop-color="#E4664E"/>
+      <stop offset="100%" stop-color="#A83C2C"/>
+    </linearGradient>
+  </defs>
+</svg>
