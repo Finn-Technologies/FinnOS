@@ -112,6 +112,19 @@ fi
 EXPORT_DIR_ABS="$(canonical_path "$EXPORT_DIR")"
 
 GNUPGHOME_DIR="$KEY_DIR_ABS/gnupg"
+[ ! -L "$GNUPGHOME_DIR" ] || die "refusing a symlinked signing home"
+for value in "$KEY_NAME" "$KEY_EMAIL" "$KEY_EXPIRE"; do
+    case "$value" in
+        ""|*$'\n'*|*$'\r'*) die "signing identity and expiry must be nonempty single lines" ;;
+    esac
+done
+case "$EXPORT_DIR_ABS/" in
+    "$KEY_DIR_ABS/"|"$GNUPGHOME_DIR/"*) die "keep the public export separate from private state" ;;
+esac
+for file in finnos.gpg finnos.asc finnos-trusted; do
+    [ ! -e "$EXPORT_DIR_ABS/$file" ] && [ ! -L "$EXPORT_DIR_ABS/$file" ] ||
+        die "refusing to replace an existing public export: $file"
+done
 
 if [ "$DRY_RUN" = 1 ]; then
     echo "[dry-run] repo root:   $REPO_ROOT_ABS"
@@ -147,10 +160,11 @@ trap 'rm -f "$PARAM_FILE"' EXIT
 } > "$PARAM_FILE"
 
 echo "==> generating Ed25519 signing key in $GNUPGHOME_DIR"
-gpg --batch --generate-key "$PARAM_FILE"
-
-FPR="$(gpg --with-colons --list-secret-keys "$KEY_EMAIL" | awk -F: '/^fpr:/ { print $10; exit }')"
-[ -n "$FPR" ] || die "could not read fingerprint of generated key"
+# Multiple certificates can use the same mail address. Export only the
+# fingerprint reported by this invocation.
+FPR="$(gpg --batch --status-fd 1 --generate-key "$PARAM_FILE" |
+    awk '$1=="[GNUPG:]" && $2=="KEY_CREATED" { print $4 }')"
+[[ "$FPR" =~ ^[[:xdigit:]]{40,64}$ ]] || die "could not read fingerprint of generated key"
 
 echo "==> exporting public keyring to $EXPORT_DIR_ABS"
 gpg --armor --export "$FPR" > "$EXPORT_DIR_ABS/finnos.asc"
