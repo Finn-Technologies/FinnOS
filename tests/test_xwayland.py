@@ -31,7 +31,7 @@ class XwaylandTests(unittest.TestCase):
                             "-lXau", "-o", bin_path], cwd=ROOT, check=True)
             (Path(tmp) / "Xwayland").symlink_to(bin_path)
             subprocess.run([bin_path, tmp], env={**os.environ, "PATH": tmp},
-                           timeout=18, check=True)
+                           timeout=60, check=True)
 
 
 if __name__ == "__main__":

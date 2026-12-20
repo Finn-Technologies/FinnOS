@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #include <cassert>
+#include <csignal>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
@@ -35,9 +36,10 @@ int child(int argc, char** argv) {
         return 0;
     }
     if (mode == "timeout") {
-        ::sleep(10);
+        ::sleep(60);
         return 1;
     }
+    if (mode == "slow") ::sleep(6);
     FILE* fp = std::fopen(argv[9], "rb");
     assert(fp);
     Xauth* auth = XauReadAuth(fp);
@@ -110,11 +112,11 @@ int main(int argc, char** argv) {
             assert(other.prepare(runtime) && other.display() != x.display());
             assert(other.authority() != cookie);
         }
-        for (const std::string mode : {"abstract", "local"}) {
+        for (const std::string mode : {"abstract", "slow", "local"}) {
             ::setenv("TEST_MODE", mode.c_str(), 1);
             assert(!x.ready());
             const int fd = connect_client(socket, mode == "abstract");
-            for (int i = 0; i < 10 && !x.ready(); ++i) dispatch(x);
+            for (int i = 0; i < 60 && !x.ready() && !x.display().empty(); ++i) dispatch(x);
             assert(x.ready());
             x.reaped(-1, 0);
             assert(x.ready());
@@ -135,8 +137,14 @@ int main(int argc, char** argv) {
         cookie = x.authority();
         socket = "/tmp/.X11-unix/X" + x.display().substr(1);
         const int fd = connect_client(socket, false);
-        for (int i = 0; i < 32 && !x.display().empty(); ++i) dispatch(x);
+        for (int i = 0; i < 180 && !x.display().empty(); ++i) dispatch(x);
         assert(!x.ready() && x.display().empty());
+        if (mode == "timeout") {
+            int status;
+            const auto pid = ::wait(&status);
+            assert(pid > 0 && WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL);
+            x.reaped(pid, status);
+        }
         assert(::access(cookie.c_str(), F_OK) < 0 && ::access(socket.c_str(), F_OK) < 0);
         ::close(fd);
     }

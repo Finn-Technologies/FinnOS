@@ -169,7 +169,9 @@ bool Xwayland::start() {
     child_ = pid;
     notification_ = pipe[0];
     reply_.clear();
-    deadline_ = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    // Initialising software rendering on older machines can take several
+    // seconds. The session broker keeps serving requests during this wait.
+    deadline_ = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     return true;
 }
 

@@ -21,7 +21,7 @@ After login, the session broker reserves a local display and supplies `DISPLAY` 
 
 The broker links against libXau and uses the image's `xorg-xwayland`, the system's sticky `/tmp/.X11-unix` directory and the user's private runtime directory. Each login gets a fresh local authorization cookie. TCP listening is disabled. Clients on one X display share X11's trust model. Use `FINN_DISABLE_XWAYLAND=1` in the session service to disable automatic activation. The broker leaves an externally supplied display alone.
 
-In `COMPAT.STATUS`, `xwayland_activation=1` means the broker has reserved the display. `xwayland=1` means its server confirmed startup. The status query never starts the server. If startup fails, the broker disconnects waiting clients and logs the cause to `journalctl -u finn-session`. Resolve the error and sign in again. Verify with an X11 client such as `xdpyinfo` from a terminal launched in the session.
+In `COMPAT.STATUS`, `xwayland_activation=1` means the broker has reserved the display. `xwayland=1` means its server confirmed startup. The status query never starts the server. The broker allows up to 30 seconds for Xwayland to confirm startup while continuing to handle other requests. If startup fails, the broker disconnects waiting clients and logs the cause to `journalctl -u finn-session`. Resolve the error and sign in again. Verify with an X11 client such as `xdpyinfo` from a terminal launched in the session.
 
 ---
 
