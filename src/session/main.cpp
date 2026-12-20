@@ -15,6 +15,7 @@
 #include "compat/macos_runner.hpp"
 #include "compat/ohos_runner.hpp"
 #include "compat/wine_runner.hpp"
+#include "compat/xwayland.hpp"
 #include "session/app_registry.hpp"
 #include "session/client.hpp"
 #include "system/sys_files.hpp"
@@ -53,6 +54,7 @@ namespace fs = std::filesystem;
 namespace {
 
 volatile sig_atomic_t g_quit = 0;
+finn::compat::Xwayland xwayland;
 
 void handle_signal(int) { g_quit = 1; }
 
@@ -176,7 +178,9 @@ std::vector<std::string> wrap_terminal_if_needed(bool terminal,
 }
 
 void reap_children() {
-    while (waitpid(-1, nullptr, WNOHANG) > 0) {
+    int status;
+    for (pid_t pid; (pid = waitpid(-1, &status, WNOHANG)) > 0;) {
+        xwayland.reaped(pid, status);
     }
 }
 
@@ -231,6 +235,7 @@ std::vector<std::string> split_command_line(std::string_view text) {
 }
 
 std::string read_xdisplay() {
+    if (!xwayland.display().empty()) return xwayland.display();
     std::ifstream in(finn::kXwaylandDisplayFile);
     std::string line;
     if (std::getline(in, line)) {
@@ -262,6 +267,30 @@ std::string current_username() {
     const struct passwd* entry = ::getpwuid(::getuid());
     if (entry == nullptr || entry->pw_name == nullptr) return {};
     return entry->pw_name;
+}
+
+bool prepare_xwayland() {
+    const char* runtime = std::getenv("XDG_RUNTIME_DIR");
+    const char* disabled = std::getenv("FINN_DISABLE_XWAYLAND");
+    if (!runtime || ::geteuid() == 0 || (disabled && std::string_view(disabled) == "1") ||
+        !read_xdisplay().empty()) return true;
+
+    // The provisioning session can outlive first setup. Wait for the
+    // login service to identify the user before accepting X11 clients.
+    std::ifstream marker(finn::kLoginMarkerPath);
+    std::string username;
+    uid_t uid;
+    if (!std::getline(marker, username) || !(marker >> uid) ||
+        uid != ::getuid() || username != current_username()) return false;
+    if (!finn::compat::executable_exists("Xwayland")) {
+        std::fputs("finn-session: Xwayland is not installed\n", stderr);
+    } else if (xwayland.prepare(runtime)) {
+        ::setenv("DISPLAY", xwayland.display().c_str(), 1);
+        ::setenv("XAUTHORITY", xwayland.authority().c_str(), 1);
+    } else {
+        std::fputs("finn-session: cannot reserve a private X11 display\n", stderr);
+    }
+    return true;
 }
 
 // finn-login-auth watches the state directory and is the only reader. Write the
@@ -952,6 +981,12 @@ void sync_dbus_activation_env(bool dark_theme, double display_scale) {
         std::string("GDK_DPI_SCALE=") + sbuf,
         std::string("GTK_THEME=") + (dark_theme ? "FinnOS:dark" : "FinnOS"),
     };
+    // D-Bus merges activation variables. Clear any previous login's
+    // values explicitly when the display is no longer available.
+    for (const char* key : {"DISPLAY", "XAUTHORITY"}) {
+        const char* value = std::getenv(key);
+        argv.emplace_back(std::string(key) + "=" + (value ? value : ""));
+    }
     std::vector<char*> argv_ptrs;
     argv_ptrs.reserve(argv.size() + 1);
     for (std::string& a : argv) argv_ptrs.push_back(a.data());
@@ -1496,7 +1531,6 @@ bool check_peer_cred(int client_fd) {
 std::string build_compat_reply() {
     const auto wine = finn::compat::probe_wine_runtime();
     const std::string xdisp = read_xdisplay();
-    const bool has_xwayland = wine.xwayland_available || !xdisp.empty();
     const bool has_flatpak = finn::compat::executable_exists("flatpak");
     const bool has_fuse = finn::compat::appimage_fuse_runtime_available();
     const auto launch_env = finn::compat::build_linux_launch_env({});
@@ -1505,7 +1539,8 @@ std::string build_compat_reply() {
     // same as a prefix being initialised, and callers disable launch controls on
     // the honest answer rather than on an assumed default.
     return "OK arch=" + wine.host_arch + "|wayland=" + finn::kWaylandPath +
-           "|display=" + xdisp + "|xwayland=" + (has_xwayland ? "1" : "0") +
+           "|display=" + xdisp + "|xwayland=" + (xwayland.ready() ? "1" : "0") +
+           "|xwayland_activation=" + (xwayland.display().empty() ? "0" : "1") +
            "|wine=" + (wine.ready ? "1" : "0") +
            "|flatpak=" + (has_flatpak ? "1" : "0") +
            "|finn_win=" + (wine.finn_win_installed ? "1" : "0") +
@@ -1830,6 +1865,8 @@ int main(int argc, char** argv) {
     }
     std::fprintf(stderr, "finn-session: listening on %s\n", sock_path.c_str());
 
+    bool checked_login = prepare_xwayland();
+    bool activated = !xwayland.display().empty();
     // Ensure default XDG user directories, GTK3/GTK4 theme, DPI config, and
     // D-Bus/systemd portal activation environment exist at session startup.
     {
@@ -1842,19 +1879,32 @@ int main(int argc, char** argv) {
 
     while (!g_quit) {
         reap_children();
+        if (!checked_login && prepare_xwayland()) {
+            checked_login = true;
+            activated = !xwayland.display().empty();
+            const auto settings = finn::sys::load_merged_settings();
+            sync_dbus_activation_env(settings.dark, effective_display_scale(settings));
+        }
         // Blocking accept() only reaped children when the next client
         // connected, so an exited app stayed a zombie until another launch.
         // Poll with a short timeout instead; a SIGCHLD handler would also
         // interrupt socket I/O inside handle_client().
-        struct pollfd pfd{};
-        pfd.fd = server_fd;
-        pfd.events = POLLIN;
-        const int ready = ::poll(&pfd, 1, 500);
+        pollfd fds[3]{{server_fd, POLLIN, 0}, {}, {}};
+        xwayland.watch(fds[1], fds[2]);
+        const int ready = ::poll(fds, 3, 500);
         if (ready < 0) {
             if (errno == EINTR) continue;
             break;
         }
-        if (ready == 0) continue;
+        xwayland.dispatch(fds[1].revents, fds[2].revents);
+        if (activated && xwayland.display().empty()) {
+            activated = false;
+            ::unsetenv("DISPLAY");
+            ::unsetenv("XAUTHORITY");
+            const auto settings = finn::sys::load_merged_settings();
+            sync_dbus_activation_env(settings.dark, effective_display_scale(settings));
+        }
+        if (!(fds[0].revents & POLLIN)) continue;
         const int client_fd = ::accept(server_fd, nullptr, nullptr);
         if (client_fd < 0) {
             if (errno == EINTR) continue;

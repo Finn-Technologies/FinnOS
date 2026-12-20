@@ -11,6 +11,14 @@ FinnOS discovers and launches applications from five ecosystems through `finn-se
 - **App Alternatives:** `assets/app-alternatives.tsv` (510 entries, verified by `tools/check-app-alternatives.py` in `make lint`) maps popular non-native apps to native FinnOS, Linux, or web alternatives in `Store`.
 - **Current limit:** `linux_sandbox` is environment-only; full namespace/seccomp sandboxing is not yet implemented.
 
+### X11 applications
+
+After login, the session broker reserves a local display and supplies `DISPLAY` and `XAUTHORITY` to launched programs and D-Bus activation. The first X11 connection starts Xwayland as that user. X11 windows share a resizable Wayland window. The server exits with its last client, and the next connection starts it again. Native Wayland applications can run without opening an X server. Flatpak applications still require X11 access in their own permissions.
+
+The broker links against libXau and uses the image's `xorg-xwayland`, the system's sticky `/tmp/.X11-unix` directory and the user's private runtime directory. Each login gets a fresh local authorization cookie. TCP listening is disabled. Clients on one X display share X11's trust model. Use `FINN_DISABLE_XWAYLAND=1` in the session service to disable automatic activation. The broker leaves an externally supplied display alone.
+
+In `COMPAT.STATUS`, `xwayland_activation=1` means the broker has reserved the display. `xwayland=1` means its server confirmed startup. The status query never starts the server. If startup fails, the broker disconnects waiting clients and logs the cause to `journalctl -u finn-session`. Resolve the error and sign in again. Verify with an X11 client such as `xdpyinfo` from a terminal launched in the session.
+
 ---
 
 ## 2. Windows Apps (`tools/finn-win`, `src/compat`)
