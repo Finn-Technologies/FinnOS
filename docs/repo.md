@@ -6,7 +6,13 @@
 
 Confirm the signing fingerprint with your administrator before enabling a new package source. The primary fingerprint for this channel is `BEFD1EFBB48A1952F20992477B27BB360BD76CA3`. [Installation instructions](https://github.com/Finn-Technologies/FinnOS-Packages#verify-the-signing-key) cover downloading the public certificate, selecting this fingerprint and establishing local trust.
 
-Use one active section for this repository in `/etc/pacman.conf`. Preserve the base package sources.
+Back up `/etc/pacman.conf`. Pika Backup requires GTK 4. To use `finnos-editorial`, remove only `gtk4` from `IgnorePkg` in `[options]`. To keep the German guides, add this line after the other `NoExtract` entries in `[options]`.
+
+```ini
+NoExtract = !usr/share/doc/finnos-editorial/USAGE.md !usr/share/doc/finnos-accessibility/USAGE.md
+```
+
+Use one active section for the repository. Preserve the base package sources. The [configuration preview](https://github.com/Finn-Technologies/FinnOS-Packages#configure-pacman) shows the proposed edits for a standard installation.
 
 ```ini
 [finnos]
