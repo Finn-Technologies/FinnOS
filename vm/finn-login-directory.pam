@@ -1,0 +1,6 @@
+#%PAM-1.0
+# The school manages password changes and account validity.
+auth      required  pam_sss.so
+account   required  pam_sss.so
+password  required  pam_deny.so
+session   required  pam_deny.so

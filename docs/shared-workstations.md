@@ -7,3 +7,5 @@ The login service starts the existing background PAM session before the desktop 
 Install the matching `finn-login-auth` binary and `finn-user-runtime.service` together. First boot continues to use the provisioning account until setup writes the new user's login marker and service configuration. No account needs lingering enabled for desktop login.
 
 For a failed sign-in, inspect `journalctl -b -u finn-login-auth -u finn-user-runtime -u finn-session`. For an active account, check `loginctl show-user USER -p State -p Linger` and `systemctl show finn-user-runtime finn-session finn-shell finn-wallpaper -p User`. All four services should name the same account. See the [two-account VM test](testing.md) for a repeatable check.
+
+For the opt-in SSSD roster, Kerberos tickets and the directory lock-screen limitation, see [School accounts](directory-login.md).
