@@ -45,6 +45,8 @@ Default target is `FINN_HOST=finn@10.211.55.6` (`FINN_REMOTE=~/finnos`):
 
 ## 2. Offline Installer (`finn-install.sh`, `finn-chroot.sh`)
 
+With an explicit `console=ttyS0,115200` on x86_64 or `console=ttyAMA0,115200` on ARM64, the installer mirrors progress once to the writable serial port and carries the console into the installed boot entry. The live image permits root access through that port. Keep it private. The installed serial console requires a login.
+
 Installs FinnOS from the live squashfs or `FINNOS_RECOVERY` partition without requiring network access. Supports `clean`, `dualboot-resize`, `dualboot-free`, `partition`, `reinstall`, `repair-boot`, and `--ab-slots` (`FINNOS_A`, `FINNOS_B`, `FINNOS_DATA`), configuring UEFI (`finn-boot` / systemd-boot or GRUB) and BIOS GRUB plus `os-prober` dual-boot entries.
 
 For unattended clean installs across multiple computers, see [Managed installations](../docs/managed-install.md). A reusable profile sets the locale, keyboard, Wi-Fi, driverless printers, SMB and NFS mounts, browser associations and desktop preferences. Each computer gets a separate administrator password.

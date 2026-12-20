@@ -35,6 +35,12 @@ and documentation PNGs. Product artwork and drivers stay on the image.
 The package profile omits Python bytecode caches. Python loads the source
 and can regenerate the cache where it has write access.
 
+Native builds stage the system overlay and the source archive under the
+builder process identity (root). File owners from the checkout do not
+carry over to the target. Package service data keeps its own owner.
+The [directory enrollment tool](../docs/directory-login.md) and its PAM
+template have a root-controlled copy in `/usr/local/libexec/finn-school/`.
+
 Profile tests set `FINN_SKIP_LIVE_SUITE=1` while using a stub image builder.
 This skips compilation even when the host has Qt. Leave it unset for real
 media. The builder rejects it with `FINN_REQUIRE_LIVE_RECOVERY=1`.

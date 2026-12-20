@@ -1,8 +1,10 @@
 """Check the school media profile without downloading or installing packages."""
 
 from fnmatch import fnmatchcase
+import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -21,6 +23,50 @@ def extracted(path):
 
 
 class SchoolMediaTest(unittest.TestCase):
+    def test_checkout_owner_does_not_control_the_installed_root(self):
+        script = (ROOT / "base/mkfinniso").read_text()
+        start = script.index("stage_overlay() {")
+        functions = script[start:script.index("\n}", script.index("stage_sources() {")) + 2]
+        with tempfile.TemporaryDirectory() as temp:
+            source, dest = Path(temp) / "checkout", Path(temp) / "live"
+            overlay = source / "base/airootfs"
+            for path in ("etc/systemd/system", "usr/local/bin", "root"):
+                (overlay / path).mkdir(parents=True)
+            (overlay / "etc").chmod(0o777)
+            (overlay / "usr/local/bin/program").write_text("#!/bin/sh\n")
+            (overlay / "etc/systemd/system/link").symlink_to("/usr/lib/systemd/system/test.service")
+            (source / "vm").mkdir()
+            for name in ("finn-directory.py", "finn-login-directory.pam"):
+                (source / "vm" / name).write_text(name)
+            data = dest / "usr/lib/service"
+            data.mkdir(parents=True)
+            # On native builders exercise both a foreign checkout and a service
+            # identity that must survive staging. Other hosts still check modes.
+            if os.geteuid() == 0 and sys.platform == "linux":
+                for entry in [source, *source.rglob("*")]:
+                    os.chown(entry, 1001, 1001, follow_symlinks=False)
+                os.chown(data, 80, 80)
+            before = data.stat()
+            subprocess.run(["bash", "-euc", 'set -o pipefail\nROOT=$1\nHERE=$1/base\n'
+                            'say() { :; }\ndie() { echo "$*"; exit 9; }\n' + functions +
+                            '\nstage_overlay "$2"\nstage_sources "$2/opt/finnos"',
+                            "stage", source, dest], check=True)
+            self.assertEqual((data.stat().st_uid, data.stat().st_gid), (before.st_uid, before.st_gid))
+            self.assertTrue((dest / "etc/systemd/system/link").is_symlink())
+            for entry in [dest, *dest.rglob("*")]:
+                if entry == data:
+                    continue
+                meta = entry.lstat()
+                self.assertEqual(meta.st_uid, os.geteuid(), entry)
+                if os.geteuid() == 0 and sys.platform == "linux":
+                    self.assertEqual(meta.st_gid, 0, entry)
+                if not entry.is_symlink():
+                    self.assertFalse(meta.st_mode & 0o022, entry)
+            for name in ("finn-directory.py", "finn-login-directory.pam"):
+                path = dest / "usr/local/libexec/finn-school" / name
+                self.assertEqual(path.read_text(), name)
+                self.assertEqual(path.stat().st_mode & 0o777, 0o644)
+
     def test_translations_survive_package_filtering(self):
         for locale in ("de", "tr"):
             self.assertTrue(extracted(f"usr/share/locale/{locale}/LC_MESSAGES/coreutils.mo"))

@@ -58,11 +58,16 @@ COMPACT=0
 ESP_MIB=512
 ASSUME_YES=0
 
-# Mirror output to serial console when the kernel cmdline explicitly enabled ttyS0.
+# The live kernel must explicitly request the port before we mirror logs
+# or enable it in the installed boot entry.
 SERIAL=0
-if grep -qw 'console=ttyS0' /proc/cmdline 2>/dev/null && [ -w /dev/ttyS0 ]; then
-    SERIAL=1
+SERIAL_PORT=""
+if grep -Eq '(^|[[:space:]])console=ttyAMA0(,|[[:space:]]|$)' /proc/cmdline 2>/dev/null && [ -w /dev/ttyAMA0 ]; then
+    SERIAL_PORT=/dev/ttyAMA0
+elif grep -Eq '(^|[[:space:]])console=ttyS0(,|[[:space:]]|$)' /proc/cmdline 2>/dev/null && [ -w /dev/ttyS0 ]; then
+    SERIAL_PORT=/dev/ttyS0
 fi
+[ -z "$SERIAL_PORT" ] || SERIAL=1
 LOG_DIR=""
 LOG_TEE=""
 : >"$LOG"
@@ -70,8 +75,8 @@ if LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/finn-install.XXXXXX")" &&
    mkfifo -m 600 "$LOG_DIR/log" &&
    exec 3<>"$LOG_DIR/log"; then
     # A serial login already writes to this port. Keep FINN_SERIAL for the installed boot entry.
-    if [ "$SERIAL" = 1 ] && ! [ /dev/ttyS0 -ef /proc/self/fd/1 ]; then
-        tee "$LOG" /dev/ttyS0 <"$LOG_DIR/log" 3>&- &
+    if [ "$SERIAL" = 1 ] && ! [ "$SERIAL_PORT" -ef /proc/self/fd/1 ]; then
+        tee "$LOG" "$SERIAL_PORT" <"$LOG_DIR/log" 3>&- &
     else
         tee "$LOG" <"$LOG_DIR/log" 3>&- &
     fi

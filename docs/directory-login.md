@@ -16,15 +16,15 @@ Enable `sss` for the passwd and group databases in NSS while retaining local loo
 
 ## Enroll a roster
 
-Use a trusted, root-controlled copy of `vm/finn-directory.py` and `vm/finn-login-directory.pam` together. Check the source and its parent directories before running it as root. Do not run a student-writable copy. The PAM template must be a regular root-owned file with no group or other write permission.
+The school image installs `finn-directory.py` and `finn-login-directory.pam` together under `/usr/local/libexec/finn-school/`. On older installations, have an administrator install both files from a verified matching revision of `vm/` into that root-owned directory with mode `0644`. Check the source and its parent directories before running it as root. Do not run a student-writable copy. The PAM template must be a regular root-owned file with no group or other write permission.
 
 Each roster holds 1 to 128 unique short names of at most 32 characters. Start with a lowercase ASCII letter or underscore and use only lowercase letters, digits, underscores and hyphens. The primary UID and GID must be in 3000–59999 or 65536–2147483647, with no local name, UID or primary GID collision. Use a private directory at `/home/NAME` owned by the student with mode `0700`, and one of `/bin/bash`, `/bin/sh` or `/bin/zsh`. The tool can create missing homes. It refuses to change ownership of existing homes.
 
-Sign out first. From an administrator console in the trusted checkout, run the following with the complete roster of students assigned to this PC.
+Sign out first. From an administrator console, run the following with the complete roster of students assigned to this PC.
 
 ```sh
-sudo python3 -I vm/finn-directory.py check --create-homes lisa mark
-sudo python3 -I vm/finn-directory.py enable --create-homes lisa mark
+sudo python3 -I /usr/local/libexec/finn-school/finn-directory.py check --create-homes lisa mark
+sudo python3 -I /usr/local/libexec/finn-school/finn-directory.py enable --create-homes lisa mark
 ```
 
 The check reads current identities and reports missing homes. Enabling replaces the roster, installs a separate PAM stack at `/etc/pam.d/finn-login-directory`, records the pinned IDs in a systemd drop-in and refreshes the greeter. Keep `--create-homes` off if another service provisions private homes. Run the same commands with `--session-kcm` for the KCM configuration described above. Repeat on each enrolled workstation. Remove access at the provider when a student leaves.
@@ -41,4 +41,4 @@ The greeter can display the enrolled names without contacting the network. At si
 
 With `--session-kcm`, a new, uniquely identifiable SSSD KCM cache is removed as its owner when the desktop broker stops. The login service also attempts cleanup if account policy or startup prevents a session. It only targets a single numeric cache belonging to the requested UID and principal when the collection was empty before authentication. Existing, ambiguous or unrecognized collections and other cache backends stay under the provider's lifetime policy. This is best-effort cleanup. Configure appropriate ticket lifetimes and verify the school's own cache configuration.
 
-To remove the roster while the machine is at the greeter, run `sudo python3 -I vm/finn-directory.py disable`. The tool preserves student homes, SSSD configuration, domain membership and the local PAM stack. Review data retention separately.
+To remove the roster while the machine is at the greeter, run `sudo python3 -I /usr/local/libexec/finn-school/finn-directory.py disable`. The tool preserves student homes, SSSD configuration, domain membership and the local PAM stack. Review data retention separately.
