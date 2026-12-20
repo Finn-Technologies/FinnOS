@@ -53,7 +53,7 @@ class LoginUnitTest(unittest.TestCase):
         self.assertIn("Wants=finn-user-runtime.service", broker)
         self.assertFalse(any(line.startswith("PAMName=") for line in broker))
         runtime = self.unit("finn-user-runtime.service").splitlines()
-        for line in ("BindsTo=finn-session.service", "After=finn-session.service",
+        for line in ("BindsTo=finn-session.service", "Before=finn-session.service",
                      "PartOf=finn-session.service", "ConditionPathExists=/run/finn/login-user",
                      "ConditionPathExists=/etc/systemd/system/finn-user-runtime.service.d/10-login-user.conf",
                      "PAMName=system-login", "Environment=XDG_SESSION_CLASS=background",

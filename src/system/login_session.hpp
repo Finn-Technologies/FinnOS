@@ -57,6 +57,7 @@ MarkerAction reconcile_marker(const SessionFacts&);
 // user manager is up; every other answer, including an empty one, means no
 // session to keep.
 bool logind_state_is_active(std::string_view);
+bool session_runtime_ready(const AccountPaths&, uid_t);
 
 std::string dropin_body(const LoginUser&);
 std::string marker_body(const LoginUser&);

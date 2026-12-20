@@ -513,6 +513,12 @@ bool run_start_plan(const LoginUser& user) {
             return false;
         }
     }
+    // Only the user manager may provision the runtime. A root-created
+    // directory can hide a failed launch and has no session bus.
+    if (!finn::sys::session_runtime_ready(AccountPaths{}, user.uid)) {
+        log_note("session runtime unavailable for " + log_field(user.username));
+        return false;
+    }
     return true;
 }
 
@@ -1332,18 +1338,6 @@ private:
         user.home = entry->pw_dir != nullptr ? entry->pw_dir : "";
         user.shell = entry->pw_shell != nullptr ? entry->pw_shell : "";
 
-        // systemd's user-runtime-dir@ creates this itself, but the session
-        // plan starts before the unit settles; the same workaround OOBE uses.
-        const std::string runtime_dir = AccountPaths{}.run_dir + "/user/" +
-                                        std::to_string(user.uid);
-        if (::mkdir(runtime_dir.c_str(), 0700) != 0 && errno != EEXIST) {
-            log_note("cannot create " + runtime_dir + ": " + std::strerror(errno));
-        }
-        if (::chmod(runtime_dir.c_str(), 0700) != 0 ||
-            ::chown(runtime_dir.c_str(), user.uid, user.gid) != 0) {
-            log_note("cannot set the owner of " + runtime_dir);
-        }
-
         std::string error;
         if (!write_login_files(paths_, user, &error)) {
             log_note(error);
@@ -1550,16 +1544,6 @@ int cmd_login_user(const LoginPaths& paths, const std::string& username, bool li
     user.gid = entry->pw_gid;
     user.home = entry->pw_dir != nullptr ? entry->pw_dir : "";
     user.shell = entry->pw_shell != nullptr ? entry->pw_shell : "";
-
-    const std::string runtime_dir = AccountPaths{}.run_dir + "/user/" +
-                                    std::to_string(user.uid);
-    if (::mkdir(runtime_dir.c_str(), 0700) != 0 && errno != EEXIST) {
-        log_note("cannot create " + runtime_dir + ": " + std::strerror(errno));
-    }
-    ::chmod(runtime_dir.c_str(), 0700);
-    if (::chown(runtime_dir.c_str(), user.uid, user.gid) != 0) {
-        log_note("cannot chown " + runtime_dir + ": " + std::strerror(errno));
-    }
 
     std::string error;
     if (!write_login_files(paths, user, &error)) {

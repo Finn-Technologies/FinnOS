@@ -1,12 +1,16 @@
 #include "system/login_session.hpp"
 
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/time.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -122,13 +126,56 @@ bool test_plans_clear_the_lock_and_leave_the_greeter_to_the_handler() {
     const auto start = finn::sys::session_start_plan(
         LoginUser{"anna", 1001, 1001, "/home/anna", "/bin/bash"});
     CHECK((start.front() == std::vector<std::string>{helper, "--clear-lock-state"}));
+    CHECK(start.size() == 5);
+    CHECK((start[1] == std::vector<std::string>{"systemctl", "daemon-reload"}));
+    CHECK((start[2] == std::vector<std::string>{"systemctl", "restart",
+                                                "finn-user-runtime", "finn-session"}));
+    CHECK((start[3] == std::vector<std::string>{"systemctl", "is-active", "--quiet",
+                                                "user@1001.service"}));
     // The handler replies before it stops the greeter, so the stop is not in the plan.
     CHECK((start.back() == std::vector<std::string>{"systemctl", "restart",
-                                                   "finn-session", "finn-shell",
-                                                   "finn-wallpaper"}));
+                                                   "finn-shell", "finn-wallpaper"}));
     const auto stop = finn::sys::session_stop_plan("anna", 1001);
     CHECK((stop[2] == std::vector<std::string>{"loginctl", "terminate-user", "anna"}));
     CHECK((stop.back() == std::vector<std::string>{helper, "--clear-lock-state"}));
+    return true;
+}
+
+bool test_runtime_requires_private_directory_and_owned_bus() {
+    using finn::sys::session_runtime_ready;
+    char name[] = "/tmp/finn-login-XXXXXX";
+    CHECK(::mkdtemp(name));
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() { std::filesystem::remove_all(path); }
+    } cleanup{name};
+    finn::sys::AccountPaths paths;
+    paths.run_dir = name;
+    const uid_t uid = ::getuid();
+    const auto dir = paths.run_dir + "/user/" + std::to_string(uid);
+    const auto bus = dir + "/bus";
+    CHECK(!session_runtime_ready(paths, uid));
+    CHECK(std::filesystem::create_directories(dir));
+    CHECK(::chmod(dir.c_str(), 0700) == 0);
+    CHECK(!session_runtime_ready(paths, uid));
+    sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    CHECK(bus.size() < sizeof(address.sun_path));
+    std::snprintf(address.sun_path, sizeof(address.sun_path), "%s", bus.c_str());
+    const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    CHECK(fd >= 0 && ::bind(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
+    CHECK(session_runtime_ready(paths, uid));
+    CHECK(::chmod(dir.c_str(), 0755) == 0);
+    CHECK(!session_runtime_ready(paths, uid));
+    CHECK(::chmod(dir.c_str(), 0700) == 0);
+    std::filesystem::rename(bus, dir + "/other");
+    std::filesystem::create_symlink("other", bus);
+    CHECK(!session_runtime_ready(paths, uid));
+    std::filesystem::rename(dir, dir + "-old");
+    std::filesystem::rename(dir + "-old/other", dir + "-old/bus");
+    std::filesystem::create_directory_symlink(dir + "-old", dir);
+    CHECK(!session_runtime_ready(paths, uid));
+    ::close(fd);
     return true;
 }
 
@@ -470,6 +517,7 @@ int main() {
     if (!test_peer_check_covers_supplementary_groups()) return 1;
     if (!test_framing_rows_and_prompts()) return 1;
     if (!test_plans_clear_the_lock_and_leave_the_greeter_to_the_handler()) return 1;
+    if (!test_runtime_requires_private_directory_and_owned_bus()) return 1;
     if (!test_reconcile_marker()) return 1;
     if (!test_reconcile_sees_a_live_session()) return 1;
     if (!test_failure_limiter()) return 1;

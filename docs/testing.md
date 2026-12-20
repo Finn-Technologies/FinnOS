@@ -64,6 +64,13 @@ From a separate administrative account, verify the app exited, the old
 runtime directory disappeared and `finn-user-runtime.service` is inactive
 at the greeter.
 
+For [shared workstations](shared-workstations.md), run
+`sudo env FINN_TEST_SHARED_LOGIN=1 python3 tests/test_session_restart.py -v`
+from an administrative SSH session on a disposable VM showing the greeter.
+The test creates two temporary accounts, signs in immediately after logout,
+alternates accounts, checks the desktop services and removes both accounts.
+It requires the login binary and the matching runtime unit from this revision.
+
 For Turkish Q, select Turkish again during setup if the region suggests a
 different layout. Confirm `kb_layout=tr` in `/var/lib/finn/settings` and
 `KEYMAP=trq` in `/etc/vconsole.conf` after the first boot. The console

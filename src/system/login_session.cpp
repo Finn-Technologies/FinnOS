@@ -13,6 +13,8 @@
 #include <utility>
 #include <vector>
 
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace finn::sys {
@@ -176,6 +178,18 @@ bool logind_state_is_active(std::string_view text) {
     // Exact after trimming: `State=online` and an empty answer both mean the
     // user manager has no session that could own the display.
     return trimmed(text) == "State=active";
+}
+
+bool session_runtime_ready(const AccountPaths& paths, uid_t uid) {
+    const auto dir = paths.run_dir + "/user/" + std::to_string(uid);
+    const int fd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return false;
+    struct stat st{};
+    const bool ok = ::fstat(fd, &st) == 0 && st.st_uid == uid && (st.st_mode & 0777) == 0700 &&
+                    ::fstatat(fd, "bus", &st, AT_SYMLINK_NOFOLLOW) == 0 &&
+                    S_ISSOCK(st.st_mode) && st.st_uid == uid;
+    ::close(fd);
+    return ok;
 }
 
 bool may_start_session(bool oobe_complete, bool login_active) {
@@ -535,14 +549,14 @@ void FailureLimiter::prune(std::chrono::steady_clock::time_point now) {
 
 std::vector<std::vector<std::string>> session_start_plan(const LoginUser& user) {
     const std::string uid = std::to_string(user.uid);
-    // Clearing the lock is first: the compositor is unlocked before the shell
-    // appears, and the restart at the end points the three units at this user.
+    // Starting user@ directly can race the previous login's pending stop.
+    // The background PAM session tells logind this is a new login first.
     return {
         {finn::kLoginAuthBinPath, "--clear-lock-state"},
         {"systemctl", "daemon-reload"},
-        {"systemctl", "start", "user-runtime-dir@" + uid + ".service"},
-        {"systemctl", "start", "user@" + uid + ".service"},
-        {"systemctl", "restart", "finn-session", "finn-shell", "finn-wallpaper"},
+        {"systemctl", "restart", "finn-user-runtime", "finn-session"},
+        {"systemctl", "is-active", "--quiet", "user@" + uid + ".service"},
+        {"systemctl", "restart", "finn-shell", "finn-wallpaper"},
     };
 }
 
