@@ -1,4 +1,5 @@
 mod blur_cache;
+mod shm;
 mod state;
 mod wayland;
 

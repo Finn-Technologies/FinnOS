@@ -22,6 +22,10 @@ This directory contains two Rust crates with zero app IDs:
      `xdg_wm_base`, `zwlr_layer_shell_v1`, and `finn_desktop_v1` (matching
      `src/protocol/finn-desktop-v1.xml`, including `memfd_create` RGB32
      frame capture and `/run/finn/login-user` authorization checks).
+   - Copies committed ARGB8888 and XRGB8888 shared-memory buffers before
+     sending `wl_buffer.release`. The headless renderer scales the copied pixels
+     to the animated window rectangle. Buffer transforms, damage tracking and
+     hardware scanout remain unsupported.
    - Reads `/run/finn/state/blur-rects.tsv` and `/run/finn/state/window-cmd`
      (plus `session-lock`/`unlock`), writes `/run/finn/state/windows.tsv`
      atomically.
