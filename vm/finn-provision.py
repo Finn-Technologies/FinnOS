@@ -23,7 +23,8 @@ class ProfileError(Exception):
 
 LOCALES = {"de_DE.UTF-8", "de_AT.UTF-8", "de_CH.UTF-8", "en_US.UTF-8", "en_GB.UTF-8", "tr_TR.UTF-8"}
 CONSOLE = {"de": "de", "us": "us", "gb": "uk", "tr": "trq", "ch": "de_CH-latin1"}
-BOOL_SETTINGS = {"dark", "reduced_motion", "high_contrast", "screen_zoom_enabled", "tap_to_click"}
+BOOL_SETTINGS = {"dark", "reduced_motion", "high_contrast", "screen_zoom_enabled", "tap_to_click",
+                 "screen_reader"}
 MAX_PROFILE = 65536
 PRINTERS = Path("/etc/finn/printers.conf")
 PRINTER_UNIT = "finn-setup-printers.service"
@@ -294,6 +295,13 @@ def check_image(root, config, packages=()):
         required.append("usr/lib/systemd/system/NetworkManager.service")
     if config.has_section("printers") and config["printers"]:
         required += ["usr/bin/lpadmin", "usr/lib/systemd/system/cups.service"]
+    if config.get("settings", "screen_reader", fallback="0") == "1":
+        for package, path in (("orca", "usr/bin/orca"),
+                              ("at-spi2-core", "usr/share/dbus-1/services/org.a11y.Bus.service"),
+                              ("speech-dispatcher", "usr/bin/speech-dispatcher"),
+                              ("espeak-ng", "usr/bin/espeak-ng")):
+            if package not in packages:
+                required.append(path)
     for protocol, _, _ in shares(config):
         if protocol == "smb" and "cifs-utils" not in packages:
             required.append("usr/bin/mount.cifs")

@@ -18,6 +18,7 @@ browser=flourish.desktop
 dark=0
 high_contrast=0
 reduced_motion=1
+screen_reader=0
 screen_zoom_enabled=0
 tap_to_click=1
 accent=#25599A
@@ -45,6 +46,7 @@ access=ro
 
 - The supported locales are `de_DE.UTF-8`, `de_AT.UTF-8`, `de_CH.UTF-8`, `en_GB.UTF-8`, `en_US.UTF-8` and `tr_TR.UTF-8`. Choose `de`, `ch`, `gb`, `us` or `tr` for the keyboard. Use an installed desktop entry that handles HTTPS. The installer sets the XDG defaults for HTTP, HTTPS, HTML and XHTML and keeps other file associations.
 - Boolean settings accept `0` or `1`. Text scale ranges from 0.75 to 2.5. The accent uses six hexadecimal digits.
+- Set `screen_reader=1` to start [Orca at login](screen-reader.md). Include `orca`, `at-spi2-core`, `speech-dispatcher`, `espeak-ng` and their dependencies in the installed image or the signed offline bundle.
 - Wi-Fi uses WPA Personal. The connection is system-wide. NetworkManager reads the root-only keyfile at boot. Enterprise authentication requires a site-specific connection.
 - Give each driverless printer a unique queue name. Use an IPP or IPPS URI without credentials. At boot, the local CUPS scheduler configures unshared queues. A failed setup remains pending for the next boot. Once the printer is reachable, run `sudo systemctl restart finn-setup-printers.service` and check `lpstat -v`.
 - Each share mounts on access below `/mnt`. In Files, open **Filesystem → mnt → Layout** or **Photos**. Mounted volumes appear under Locations. Choose `ro` or `rw` for each share. Use letters, digits, underscores, dots and hyphens for path components. NFS paths are relative to the NFSv4 root. NFS uses the server's Unix identity mapping and permissions.

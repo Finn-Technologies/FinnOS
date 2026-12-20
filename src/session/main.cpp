@@ -18,6 +18,7 @@
 #include "compat/xwayland.hpp"
 #include "session/app_registry.hpp"
 #include "session/client.hpp"
+#include "session/screen_reader.hpp"
 #include "system/sys_files.hpp"
 
 #include <errno.h>
@@ -55,6 +56,8 @@ namespace {
 
 volatile sig_atomic_t g_quit = 0;
 finn::compat::Xwayland xwayland;
+finn::ScreenReader screen_reader;
+finn::ReaderSpeech reader_speech;
 
 void handle_signal(int) { g_quit = 1; }
 
@@ -181,6 +184,9 @@ void reap_children() {
     int status;
     for (pid_t pid; (pid = waitpid(-1, &status, WNOHANG)) > 0;) {
         xwayland.reaped(pid, status);
+        const auto now = finn::ScreenReader::Clock::now();
+        if (screen_reader.reaped(pid, status, now)) reader_speech.stop(now);
+        reader_speech.reaped(pid);
     }
 }
 
@@ -269,19 +275,23 @@ std::string current_username() {
     return entry->pw_name;
 }
 
-bool prepare_xwayland() {
-    const char* runtime = std::getenv("XDG_RUNTIME_DIR");
-    const char* disabled = std::getenv("FINN_DISABLE_XWAYLAND");
-    if (!runtime || ::geteuid() == 0 || (disabled && std::string_view(disabled) == "1") ||
-        !read_xdisplay().empty()) return true;
-
+bool login_is_active() {
+    if (::geteuid() == 0) return false;
     // The provisioning session can outlive first setup. Wait for the
-    // login service to identify the user before accepting X11 clients.
+    // login service to identify the user before starting login services.
     std::ifstream marker(finn::kLoginMarkerPath);
     std::string username;
     uid_t uid;
-    if (!std::getline(marker, username) || !(marker >> uid) ||
-        uid != ::getuid() || username != current_username()) return false;
+    return std::getline(marker, username) && (marker >> uid) &&
+           uid == ::getuid() && username == current_username();
+}
+
+void prepare_xwayland() {
+    const char* runtime = std::getenv("XDG_RUNTIME_DIR");
+    const char* disabled = std::getenv("FINN_DISABLE_XWAYLAND");
+    if (!runtime || ::geteuid() == 0 || (disabled && std::string_view(disabled) == "1") ||
+        !read_xdisplay().empty()) return;
+
     if (!finn::compat::executable_exists("Xwayland")) {
         std::fputs("finn-session: Xwayland is not installed\n", stderr);
     } else if (xwayland.prepare(runtime)) {
@@ -290,7 +300,6 @@ bool prepare_xwayland() {
     } else {
         std::fputs("finn-session: cannot reserve a private X11 display\n", stderr);
     }
-    return true;
 }
 
 // finn-login-auth watches the state directory and is the only reader. Write the
@@ -1022,7 +1031,7 @@ void sync_dbus_activation_env(bool dark_theme, double display_scale) {
 
 bool spawn_argv(const std::vector<std::string>& argv,
                 const std::vector<std::pair<std::string, std::string>>& extra_env,
-                std::string* error, bool qt_uses_wayland_scale = false) {
+                std::string* error, bool qt_uses_wayland_scale = false, pid_t* child = nullptr) {
     if (argv.empty()) {
         if (error) *error = "empty launch command";
         return false;
@@ -1048,6 +1057,10 @@ bool spawn_argv(const std::vector<std::string>& argv,
     sandbox.wayland_display = finn::kWaylandPath;
     sandbox.xdisplay = read_xdisplay();
     auto launch_env = finn::compat::build_linux_launch_env(sandbox);
+    if (settings.screen_reader) {
+        launch_env.overrides.emplace_back("QT_LINUX_ACCESSIBILITY_ALWAYS_ON", "1");
+        launch_env.overrides.emplace_back("GTK_A11Y", "atspi");
+    }
     const auto locale = finn::sys::configured_locale();
     if (!locale.empty()) {
         launch_env.overrides.emplace_back("LANG", locale);
@@ -1234,6 +1247,15 @@ bool spawn_argv(const std::vector<std::string>& argv,
     }
     std::vector<std::string> env_storage =
         finn::compat::apply_linux_launch_env(inherited, launch_env);
+    if (!xwayland.display().empty() && fs::path(argv.front()).filename() == "orca") {
+        // Orca probes X11 even on Wayland, keeping an empty X window open
+        // for the whole login. AT-SPI and speech both work on Wayland.
+        std::erase_if(env_storage, [](const std::string& entry) {
+            return entry.starts_with("DISPLAY=") || entry.starts_with("XAUTHORITY=") ||
+                   entry.starts_with("GDK_BACKEND=");
+        });
+        env_storage.emplace_back("GDK_BACKEND=wayland");
+    }
 
     std::vector<char*> argv_ptrs;
     argv_ptrs.reserve(effective_argv.size() + 1);
@@ -1257,7 +1279,60 @@ bool spawn_argv(const std::vector<std::string>& argv,
         if (error) *error = std::string("spawn failed: ") + std::strerror(rc);
         return false;
     }
+    if (child) *child = pid;
     return true;
+}
+
+void refresh_screen_reader(bool signed_in) {
+    using Clock = finn::ScreenReader::Clock;
+    const auto now = Clock::now();
+    static Clock::time_point next_check;
+    static fs::file_time_type previous_user, previous_system;
+    static bool enabled = false;
+    if (!signed_in) {
+        enabled = false;
+        next_check = {};
+    } else if (now >= next_check) {
+        // Check both locations because saving per-user settings can also
+        // replace the file atomically or switch away from system defaults.
+        std::error_code ec;
+        auto user = fs::last_write_time(finn::sys::user_settings_path(), ec);
+        auto system = fs::last_write_time(finn::kSettingsPath, ec);
+        if (next_check == Clock::time_point{} || user != previous_user || system != previous_system) {
+            enabled = finn::sys::load_merged_settings().screen_reader;
+            previous_user = user;
+            previous_system = system;
+        }
+        next_check = now + std::chrono::seconds(1);
+    }
+    reader_speech.tick(now);
+    if (!enabled && !screen_reader.running()) reader_speech.stop(now);
+    screen_reader.update(enabled, now, [now] {
+        std::vector<std::pair<std::string, std::string>> speech_env;
+        const char* runtime = std::getenv("XDG_RUNTIME_DIR");
+        if (runtime && !std::getenv("SPEECHD_ADDRESS") && !std::getenv("SPEECHD_SOCKET") &&
+            finn::compat::executable_exists("orca") && finn::compat::executable_exists("speech-dispatcher")) {
+            const bool ready = reader_speech.prepare(runtime, now, [](const std::string& dir) {
+                pid_t pid = -1;
+                std::string error;
+                if (!spawn_argv({"speech-dispatcher", "-s", "-c", "unix_socket",
+                                 "-S", dir + "/speech.sock", "-P", dir + "/pid",
+                                 "-L", dir, "-t", "10"}, {}, &error, false, &pid))
+                    std::fprintf(stderr, "finn-session: speech service unavailable: %s\n", error.c_str());
+                return pid;
+            });
+            if (!ready) return pid_t{0};
+            if (auto address = reader_speech.address(); !address.empty())
+                speech_env.emplace_back("SPEECHD_ADDRESS", address);
+        }
+        pid_t child = -1;
+        std::string error;
+        if (!spawn_argv({"orca"}, speech_env, &error, false, &child)) {
+            reader_speech.stop(now);
+            std::fprintf(stderr, "finn-session: screen reader unavailable: %s\n", error.c_str());
+        }
+        return child;
+    });
 }
 
 bool spawn_app(const finn::App& app, std::string_view arg, std::string* error) {
@@ -1865,7 +1940,8 @@ int main(int argc, char** argv) {
     }
     std::fprintf(stderr, "finn-session: listening on %s\n", sock_path.c_str());
 
-    bool checked_login = prepare_xwayland();
+    bool checked_login = login_is_active();
+    if (checked_login) prepare_xwayland();
     bool activated = !xwayland.display().empty();
     // Ensure default XDG user directories, GTK3/GTK4 theme, DPI config, and
     // D-Bus/systemd portal activation environment exist at session startup.
@@ -1879,12 +1955,14 @@ int main(int argc, char** argv) {
 
     while (!g_quit) {
         reap_children();
-        if (!checked_login && prepare_xwayland()) {
+        if (!checked_login && login_is_active()) {
+            prepare_xwayland();
             checked_login = true;
             activated = !xwayland.display().empty();
             const auto settings = finn::sys::load_merged_settings();
             sync_dbus_activation_env(settings.dark, effective_display_scale(settings));
         }
+        refresh_screen_reader(checked_login);
         // Blocking accept() only reaped children when the next client
         // connected, so an exited app stayed a zombie until another launch.
         // Poll with a short timeout instead; a SIGCHLD handler would also
@@ -1918,5 +1996,23 @@ int main(int argc, char** argv) {
 
     ::close(server_fd);
     ::unlink(sock_path.c_str());
+    // A broker restart can leave the user's runtime directory in place.
+    // Reap the private backend so its sockets and logs are removed too.
+    using Clock = finn::ScreenReader::Clock;
+    refresh_screen_reader(false);
+    reader_speech.stop(Clock::now());
+    const auto grace = Clock::now() + std::chrono::seconds(1);
+    bool forced = false;
+    while (screen_reader.running() || reader_speech.running()) {
+        const auto now = Clock::now();
+        if (now >= grace + std::chrono::seconds(1)) break;
+        if (!forced && now >= grace) {
+            screen_reader.force_stop();
+            reader_speech.force_stop();
+            forced = true;
+        }
+        ::poll(nullptr, 0, 20);
+        reap_children();
+    }
     return 0;
 }

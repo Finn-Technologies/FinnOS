@@ -126,6 +126,19 @@ class ManagedInstall(unittest.TestCase):
         (image / "usr/local/share/applications/flourish.desktop").write_text("Name=Missing\n")
         self.assertNotEqual(self.check("--image", image).returncode, 0)
 
+    def test_requested_reader_requires_the_speech_stack(self):
+        image = self.root / "image"
+        populate(image)
+        text = PROFILE.replace("dark=1", "dark=1\nscreen_reader=1")
+        self.profile.write_text(text)
+        self.assertNotEqual(self.check("--image", image).returncode, 0)
+        config = provision.parse(text.encode())
+        with self.assertRaisesRegex(provision.ProfileError, "speech-dispatcher"):
+            provision.check_image(image, config, {"orca", "at-spi2-core"})
+        provision.check_image(image, config, {"orca", "at-spi2-core", "speech-dispatcher", "espeak-ng"})
+        self.profile.write_text(text.replace("screen_reader=1", "screen_reader=0"))
+        self.assertEqual(self.check("--image", image).returncode, 0)
+
     def test_preferences_merge_and_private_connection(self):
         config = provision.parse(PROFILE.encode())
         settings = self.root / "var/lib/finn/settings"
