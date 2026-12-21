@@ -38,3 +38,11 @@ jobs:
         run: bash tests/apklayer-fixture.sh
       - name: Boot disposable FinnOS with its own VKMS kernel and verify a mapped Android window
         run: bash tests/apklayer-vm.sh
+      - name: Save actual FinnOS screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: finnos-package-screenshots
+          path: finn-evidence/*.png
+          if-no-files-found: warn
+          retention-days: 7

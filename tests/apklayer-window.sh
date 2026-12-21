@@ -19,7 +19,19 @@ apklayer install /tmp/finn-smoke.apk || { tail -60 "$HOME/.local/state/apklayer/
 finn-open android:org.finnos.windowsmoke
 for i in {1..600}; do
     if awk -F '\t' '$2 ~ /^(apklayer-)?org[.]finnos[.]windowsmoke$/ && $6 > 0 && $7 > 0 {print; found=1} END {exit !found}' /run/finn/state/windows.tsv; then
-        exit 0
+        sleep 5
+        /opt/apklayer-capture packaged-apk-window
+        finn-store --tab installed --search 'FinnOS Window Smoke' &
+        for _ in {1..80}; do
+            if awk -F '	' '$2 ~ /^(finn-)?store$/ && $6 > 0 && $7 > 0 {found=1} END {exit !found}' /run/finn/state/windows.tsv; then
+                sleep 5
+                /opt/apklayer-capture store-installed-library
+                exit 0
+            fi
+            sleep 1
+        done
+        tail -n 25 /run/finn/state/windows.tsv
+        exit 1
     fi
     sleep 1
 done
