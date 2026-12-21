@@ -41,6 +41,12 @@ carry over to the target. Package service data keeps its own owner.
 The [directory enrollment tool](../docs/directory-login.md) and its PAM
 template have a root-controlled copy in `/usr/local/libexec/finn-school/`.
 
+The native ARM64 build generates the live console locale after applying
+the overlay and checks that it uses UTF-8. To test a German PC keyboard
+in the live text console, run `loadkeys -u de-latin1`, type `yzäöüß@€`
+and clear the line with Ctrl+U. The installed system uses the language
+and keyboard layout from its own configuration.
+
 The ARM64 image includes the public keyring for its package builders.
 Offline installation initializes trust on the destination disk. Each
 machine keeps its own local key. See [package sources](../docs/repo.md)

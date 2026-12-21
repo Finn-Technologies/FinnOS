@@ -23,6 +23,39 @@ def extracted(path):
 
 
 class SchoolMediaTest(unittest.TestCase):
+    def test_arm_console_requires_the_configured_utf8_locale(self):
+        script = (ROOT / "base/mkfinniso").read_text()
+        start = script.index("generate_live_locale() {")
+        function = script[start:script.index("\n}", start) + 2]
+        build = script[script.index("build_native_aarch64() {"):]
+        call = build.index('generate_live_locale "$live"')
+        self.assertLess(build.index('stage_overlay "$live"'), call)
+        self.assertLess(call, build.index('arch-chroot "$live" mkinitcpio'))
+        live = ROOT / "base/airootfs"
+        lang = (live / "etc/locale.conf").read_text().strip().removeprefix("LANG=")
+        self.assertIn(lang + " UTF-8", (live / "etc/locale.gen").read_text().splitlines())
+        stub = r"""
+die() { echo "$1" >&2; exit 1; }
+arch-chroot() {
+    test "$1" = "$root" || exit 91
+    shift
+    case "$*" in
+        "env LC_ALL=C locale-gen") echo generated; return "$generation" ;;
+        "env LC_ALL=$expected_lang locale charmap") echo "$result_encoding" ;;
+        *) exit 92 ;;
+    esac
+}
+root=$1 expected_lang=$2 generation=$3 result_encoding=$4
+"""
+        for status, encoding, ok in ((0, "UTF-8", True), (1, "UTF-8", False),
+                                     (0, "ANSI_X3.4-1968", False)):
+            with self.subTest(status=status, encoding=encoding):
+                result = subprocess.run(["bash", "-euc", stub + function + '\ngenerate_live_locale "$root"',
+                                         "test", live, lang, str(status), encoding],
+                                        text=True, capture_output=True)
+                self.assertEqual(result.stdout.strip(), "generated")
+                self.assertEqual(result.returncode, 0 if ok else 1, result.stderr)
+
     def test_boot_menus_select_the_installers_serial_console(self):
         script = (ROOT / "base/mkfinniso").read_text()
         start = script.index("stage_boot_menus() {")

@@ -672,6 +672,17 @@ stage_boot_menus() {
   fi
 }
 
+generate_live_locale() {
+  local live="$1" lang encoding
+  # The ARM overlay arrives after the package hooks. Without the requested
+  # locale the live shell treats multi-byte keyboard input as invalid bytes.
+  lang="$(sed -n 's/^LANG=//p' "$live/etc/locale.conf")"
+  [ -n "$lang" ] || die "missing LANG in the live locale configuration"
+  arch-chroot "$live" env LC_ALL=C locale-gen
+  encoding="$(arch-chroot "$live" env LC_ALL="$lang" locale charmap)"
+  [ "$encoding" = UTF-8 ] || die "live locale $lang does not provide UTF-8"
+}
+
 # Native ARM64 ISO builder: Arch Linux ARM does not package archiso (mkarchiso),
 # but ships mkinitcpio-archiso, arch-install-scripts (pacstrap), squashfs-tools,
 # dosfstools, mtools, and libisoburn (xorriso). Build the exact same /finn/aarch64
@@ -730,6 +741,7 @@ build_native_aarch64() {
   # carry FinnOS identity cleanly.
   rm -f "$live/etc/os-release"
   stage_overlay "$live"
+  generate_live_locale "$live"
   chmod 0400 "$live/etc/shadow" "$live/etc/gshadow" 2>/dev/null || true
   chmod 0750 "$live/root" "$live/etc/sudoers.d" 2>/dev/null || true
   chmod 0755 "$live/usr/local/bin/finn-install" 2>/dev/null || true
