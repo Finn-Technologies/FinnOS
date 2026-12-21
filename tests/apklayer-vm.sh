@@ -21,6 +21,7 @@ docker run --name finn-window -v "$RUNNER_TEMP/clients:/clients:ro" -v "$PWD:/sr
   cp /clients/*.apk /opt/clients/
   cp tests/apps-test.py /opt/
   cp tests/apklayer-window.sh /opt/
+  install -m755 tests/apklayer-capture.sh /opt/apklayer-capture
   install -m755 tests/apklayer-init.sh /opt/apklayer-init
   cd /
   pacman -Sw --noconfirm linux
@@ -56,5 +57,17 @@ launcher=()
 accel=(-accel tcg -cpu max)
 if [[ -w /dev/kvm ]]; then accel=(-accel kvm -cpu host); fi
 echo "Guest acceleration: ${accel[*]}"
-timeout 55m "${launcher[@]}" qemu-system-x86_64 "${accel[@]}" -m 5G -smp 3 -display none -vga none -nic user,model=virtio-net-pci -no-reboot -serial stdio -kernel linux -initrd initrd -drive file=guest.img,format=raw,if=virtio -append "root=/dev/vda rw console=ttyS0 init=/opt/apklayer-init panic=1" | tee console.log
+guest_rc=0
+timeout 55m "${launcher[@]}" qemu-system-x86_64 "${accel[@]}" -m 5G -smp 3 -display none -vga none -nic user,model=virtio-net-pci -no-reboot -serial stdio -kernel linux -initrd initrd -drive file=guest.img,format=raw,if=virtio -append "root=/dev/vda rw console=ttyS0 init=/opt/apklayer-init panic=1" | tee console.log || guest_rc=$?
+mkdir -p finn-evidence
+if sudo mount -o ro,noload,loop guest.img rootfs; then
+  trap 'sudo umount rootfs' EXIT
+  if sudo test -d rootfs/home/finn/finn-evidence; then
+    sudo find rootfs/home/finn/finn-evidence -maxdepth 1 -type f -name '*.png' -exec cp -- {} finn-evidence/ \;
+  fi
+  sudo chown -R "$(id -u):$(id -g)" finn-evidence
+  sudo umount rootfs
+  trap - EXIT
+fi
+test "$guest_rc" -eq 0
 grep -q '^FINN_STORE_PROBES_COMPLETED' console.log

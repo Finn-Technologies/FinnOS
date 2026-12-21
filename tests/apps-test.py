@@ -33,7 +33,9 @@ def tap(label):
     return False
 
 def rendered(target):
-    shot='/tmp/'+target+'.png'
+    shot=str(Path.home()/'finn-evidence'/(pkg+'-'+target+'-app.png'))
+    Path(shot).parent.mkdir(exist_ok=True)
+    Path(shot).unlink(missing_ok=True)
     ok,_=cmd('apklayer','screenshot',target,shot)
     if not ok: return False
     with Image.open(shot) as im:
@@ -50,6 +52,8 @@ def window(target,seconds):
             if len(f)>=7 and f[1] in [target,'apklayer-'+target] and int(f[5])>0 and int(f[6])>0:
                 print('MAPPED',target,f[0],f[5:7])
                 time.sleep(8)
+                captured,_=cmd('/opt/apklayer-capture',pkg+'-'+target+'-desktop',timeout=18)
+                print('DESKTOP_CAPTURE',pkg,target,captured)
                 print('RENDER',target,rendered(target))
                 return True
         time.sleep(3)
@@ -86,6 +90,7 @@ def probe():
         time.sleep(80)
     labels=screen()
     print('CATALOG_FRAME',pkg,rendered(pkg))
+    print('CATALOG_DESKTOP',pkg,cmd('/opt/apklayer-capture',pkg+'-catalog',timeout=18)[0])
     if not any(tap(label) for label in ['Search','Search apps','Search for apps','Search Apps']):
         print('NO_SEARCH_CONTROL',pkg)
         return
@@ -100,6 +105,9 @@ def probe():
     if not any(t.startswith('Fossify Calculator') for t in labels) or 'Install' not in labels:
         print('NO_CONFIRMED_INSTALL_CONTROL',pkg)
         return
+    if cmd('apklayer','info','org.fossify.math')[0]:
+        print('PREEXISTING_CHILD',pkg)
+        return
     if not tap('Install'): return
     time.sleep(50)
     screen()
@@ -107,6 +115,7 @@ def probe():
     if cmd('apklayer','info',target)[0] and cmd('finn-session','--launch','android:'+target)[0]:
         print('STORE_CHILD',pkg,window(target,180))
         cmd('apklayer','stop',target)
+        print('REMOVE_CHILD',pkg,cmd('apklayer','uninstall',target)[0])
     else: print('NO_INSTALLED_CHILD',pkg)
 
 for pkg in ['org.fdroid.fdroid','com.aurora.store','org.localsend.localsend_app']:
