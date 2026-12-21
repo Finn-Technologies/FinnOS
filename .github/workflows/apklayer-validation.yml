@@ -49,3 +49,33 @@ jobs:
           test -x /tmp/finn-stage/usr/local/bin/finn-open
           test ! -e /tmp/finn-stage/usr/local/bin/finn-android
           /tmp/finn-stage/usr/local/bin/finn-open --help
+  window:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify our test-only APK
+        run: bash tests/apklayer-fixture.sh
+      - name: Allocate a virtual graphics device on this disposable runner
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+          sudo modprobe vkms
+          ls -l /dev/dri
+      - name: Install and launch under FinnOS with software rendering
+        run: |
+          docker run --rm --device=/dev/dri -v "$PWD:/src:ro" archlinux:base-devel bash -euc '
+            pacman -Syu --noconfirm --needed git cmake ninja wayland wayland-protocols libxkbcommon freetype2 fontconfig libdrm libinput mesa seatd grim qt6-base qt6-wayland qt6-svg qt6-tools qt6-webengine libcups qpdf qt6-declarative layer-shell-qt xorg-xwayland ttf-dejavu ghostscript python curl dbus
+            cp -a /src /tmp/finn
+            cd /tmp/finn
+            make -j2
+            make install
+            ldconfig
+            printf "y\n" | /usr/local/bin/finn-apklayer-setup --host
+            useradd -m -G video finn
+            install -d -m700 -o finn /tmp/finn-runtime /run/finn /run/finn/state
+            cp finn-smoke.apk /tmp/
+            runuser -u finn -- dbus-run-session -- bash /src/tests/apklayer-window.sh
+          '
