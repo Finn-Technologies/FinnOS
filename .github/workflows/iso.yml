@@ -110,7 +110,7 @@ jobs:
             -e FINN_REQUIRE_HOMEBREW=1 \
             -v "$PWD:/build" -w /build archlinux:latest \
             bash -c 'pacman-key --init && pacman-key --populate && \
-              pacman -Sy --noconfirm archiso base-devel cmake ninja pkgconf \
+              pacman -Sy --noconfirm archiso base-devel cmake ninja pkgconf rust \
                 git curl \
                 qt6-base qt6-svg qt6-wayland qt6-declarative qt6-shadertools \
                 qt6-tools qt6-webengine libcups qpdf layer-shell-qt libinput wayland \
@@ -380,7 +380,7 @@ jobs:
               pacman-key --populate archlinuxarm
               pacman -Syu --noconfirm --needed \
                 arch-install-scripts squashfs-tools libisoburn dosfstools mtools grub \
-                base-devel cmake ninja pkgconf git curl \
+                base-devel cmake ninja pkgconf rust git curl \
                 qt6-base qt6-svg qt6-wayland qt6-declarative qt6-shadertools \
                 qt6-tools qt6-webengine libcups qpdf layer-shell-qt libinput wayland \
                 wayland-protocols
