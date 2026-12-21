@@ -1,0 +1,70 @@
+name: FinnOS apklayer validation
+on:
+  push:
+    branches: [validation/apklayer-arm]
+permissions:
+  contents: read
+jobs:
+  parity:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exercise both openers through a local session socket
+        run: |
+          rustc --version
+          python3 -m unittest discover -s tests -p test_apklayer_open.py -v
+      - name: Stage the default Rust cursor themes
+        run: |
+          cargo fetch --locked --manifest-path rust/Cargo.toml
+          make cursor-themes CURSOR_BACKEND=rust DESTDIR="$RUNNER_TEMP/stage"
+          test -s "$RUNNER_TEMP/stage/usr/share/icons/finn-light/cursors/left_ptr"
+          test -s "$RUNNER_TEMP/stage/usr/share/icons/finn-dark/cursors/watch"
+      - name: Android registry and runtime tests
+        run: |
+          make android
+          make -C tests/unit -j2 test_app_registry test_store
+          tests/unit/test_app_registry
+          tests/unit/test_store
+      - name: Test the Rust workspace
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev
+          cargo test --locked --manifest-path rust/Cargo.toml --workspace
+  arm-host:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - name: Bootstrap an isolated Arch ARM build root over HTTPS
+        run: |
+          curl --fail --location --retry 2 --proto '=https' --proto-redir '=https' https://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz -o rootfs.tar.gz
+          docker import rootfs.tar.gz arch-arm:validation
+      - uses: actions/checkout@v4
+        with:
+          repository: erfanoabdi/apklayer
+          ref: 1cbea634a38259daefa1998e42593fc7b5450f05
+          path: src
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: erfanoabdi/apklayer
+          ref: 05997396414f7fb39ff3adf6ca49a25e49c9dcc4
+          path: prebuilts
+          persist-credentials: false
+      - name: Build the matching native Arch ARM CLI without publishing it
+        run: |
+          docker run --rm -v "$PWD/src:/work/src" -v "$PWD/prebuilts:/work/prebuilts" -w /work arch-arm:validation bash -euc '
+            pacman-key --init
+            pacman-key --populate archlinuxarm
+            pacman -Syu --noconfirm git
+            bash src/tools/release/arch-pkg.sh 0.5.22 prebuilts out
+            pacman -U --noconfirm out/apklayer-0.5.22-1-aarch64.pkg.tar.zst
+            apklayer --version
+            sha256sum out/*.pkg.tar.zst
+          '
