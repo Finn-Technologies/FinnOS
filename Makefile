@@ -3,6 +3,7 @@ CXX       ?= c++
 PREFIX    ?= /usr/local
 DESTDIR   ?=
 VM        ?= finn@10.211.55.6
+CURSOR_BACKEND ?= auto
 CMAKE_FLAGS ?= -DCMAKE_BUILD_TYPE=Release -DQT_NO_PRIVATE_MODULE_WARNING=ON
 
 .PHONY: all configure ui qtplugin compositor session boot darwin ohos android shell apps tools \
@@ -132,8 +133,7 @@ install: all install-udev-rules
 	install -m644 assets/models/*.glb $(DESTDIR)/usr/share/finn/models/
 	install -d $(DESTDIR)/usr/share/finn/pointers
 	install -m644 assets/pointers/*.svg $(DESTDIR)/usr/share/finn/pointers/
-	install -d $(DESTDIR)/usr/share/icons
-	QT_QPA_PLATFORM=offscreen $(BUILD_DIR)/tools/finn-cursors assets/pointers $(DESTDIR)/usr/share/icons
+	$(MAKE) cursor-themes
 	install -d $(DESTDIR)/usr/share/finn/wallpaper
 	rm -f $(DESTDIR)/usr/share/finn/wallpaper/setup.webp
 	install -m644 assets/wallpaper/default.webp \
@@ -278,3 +278,19 @@ APP ?= desktop
 rust-preview:
 	cargo build --manifest-path rust/Cargo.toml --locked --workspace
 	rust/target/debug/finn-desktop-rs "$(APP)"
+
+# Native image builders can use a pre-fetched, locked Cargo workspace offline.
+# Keep the Qt generator available on fresh builders and recovery-only images.
+.PHONY: cursor-themes
+cursor-themes:
+	install -d "$(DESTDIR)/usr/share/icons"
+	@case "$(CURSOR_BACKEND)" in auto|rust|qt) ;; *) echo "Use CURSOR_BACKEND=auto, rust or qt" >&2; exit 2;; esac; \
+	if [ "$(CURSOR_BACKEND)" != qt ] && command -v cargo >/dev/null && \
+	   cargo run --offline --locked --manifest-path rust/Cargo.toml -p finn-tools-rs \
+	     --bin finn-cursors -- assets/pointers "$(DESTDIR)/usr/share/icons"; then \
+	    echo "Generated cursor themes with Rust"; \
+	elif [ "$(CURSOR_BACKEND)" = rust ]; then \
+	    echo "Rust cursor generation failed" >&2; exit 1; \
+	else \
+	    QT_QPA_PLATFORM=offscreen "$(BUILD_DIR)/tools/finn-cursors" assets/pointers "$(DESTDIR)/usr/share/icons"; \
+	fi

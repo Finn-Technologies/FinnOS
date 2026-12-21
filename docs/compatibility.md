@@ -108,6 +108,14 @@ has been verified on FinnOS hardware.
 
 ### Rust transition
 
+Full `make install` builds prefer the Rust cursor generator when Cargo and
+the locked dependencies are cached. `make cursor-themes DESTDIR=/tmp/stage`
+tests that path without installing the desktop. Set `CURSOR_BACKEND=rust` to
+require Rust or `CURSOR_BACKEND=qt` to use the Qt fallback. The standalone
+Qt utility and recovery-only builder remain available. The Rust display
+tool uses different arguments, the accounts tool only plans mutations, and
+the update verifier does not implement the full OTA updater.
+
 The Rust finn-open now delegates to APP.OPEN like the C++ tool. Build with
 `-DFINN_RUST_OPEN=ON` on native Linux with rustc. C++ remains the default
 pending the socket parity test and a live Store launch. The Rust session
