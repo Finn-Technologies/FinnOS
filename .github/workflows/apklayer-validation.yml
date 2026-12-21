@@ -1,0 +1,51 @@
+name: FinnOS apklayer validation
+on:
+  push:
+    branches: [validation/apklayer]
+permissions:
+  contents: read
+jobs:
+  parity:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exercise both openers through a local session socket
+        run: |
+          rustc --version
+          python3 -m unittest discover -s tests -p test_apklayer_open.py -v
+      - name: Android registry and runtime tests
+        run: |
+          make android
+          make -C tests/unit -j2 test_app_registry test_store
+          tests/unit/test_app_registry
+          tests/unit/test_store
+      - name: Test the Rust workspace
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev
+          cargo test --locked --manifest-path rust/Cargo.toml --workspace
+  arch-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    container: archlinux:base-devel
+    steps:
+      - run: pacman -Syu --noconfirm --needed git
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build native FinnOS and stage the optional Android setup tool
+        run: |
+          pacman -S --noconfirm --needed cmake ninja wayland wayland-protocols libxkbcommon freetype2 fontconfig libdrm libinput mesa seatd grim qt6-base qt6-wayland qt6-svg qt6-tools qt6-webengine libcups qpdf qt6-declarative layer-shell-qt xorg-xwayland ttf-dejavu ghostscript python rust
+          make -j2 CMAKE_FLAGS="-DCMAKE_BUILD_TYPE=Release -DFINN_RUST_OPEN=ON"
+          make install DESTDIR=/tmp/finn-stage
+          test -x /tmp/finn-stage/usr/local/bin/finn-apklayer-setup
+          test -x /tmp/finn-stage/usr/local/bin/finn-open
+          test ! -e /tmp/finn-stage/usr/local/bin/finn-android
+          /tmp/finn-stage/usr/local/bin/finn-open --help
