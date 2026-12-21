@@ -11,7 +11,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: addcb8a15941ba5823a890daae6f75a680fa006d
           persist-credentials: false
       - name: Verify integrated revisions and check both companion workspaces
         run: |
@@ -25,6 +24,8 @@ jobs:
             test "$(git -C "$RUNNER_TEMP/$repo" rev-parse HEAD)" = "$rev"
             cargo check --workspace --locked --manifest-path "$RUNNER_TEMP/$repo/Cargo.toml"
           done
+          cargo test --workspace --locked --manifest-path "$RUNNER_TEMP/FinnOS-SDK/Cargo.toml" -p finn-session-client
+          python3 -m unittest -v tests.test_apklayer_open tests.test_store_ui
           grep -F "$(awk '$1=="FinnOS-SDK" {print $2}' components.lock)" "$RUNNER_TEMP/Finn-System-UI/rust/shell/Cargo.toml"
   window:
     runs-on: ubuntu-24.04

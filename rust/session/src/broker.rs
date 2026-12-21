@@ -468,6 +468,47 @@ pub fn dispatch_line(
         }
         return out;
     }
+    if let Some(target) = line.strip_prefix("APP.OPEN ") {
+        if target.is_empty() || target.chars().any(char::is_control) {
+            return vec!["ERR invalid open target".to_owned()];
+        }
+        let lower = target.to_ascii_lowercase();
+        let launch = if apps.iter().any(|app| app.id == target && app.installed) {
+            format!("APP.LAUNCH {target}")
+        } else {
+            if [".apk", ".xapk", ".apkm", ".apks"]
+                .iter()
+                .any(|ext| lower.ends_with(*ext))
+            {
+                return vec![
+                    "ERR APK installation requires the full FinnOS desktop session".to_owned(),
+                ];
+            }
+            let handler = if lower.starts_with("http://") || lower.starts_with("https://") {
+                "browser"
+            } else if [".txt", ".md"].iter().any(|ext| lower.ends_with(*ext)) {
+                "notes"
+            } else if [".png", ".jpg", ".jpeg", ".webp", ".svg"]
+                .iter()
+                .any(|ext| lower.ends_with(*ext))
+            {
+                "viewer"
+            } else if [".zip", ".tar", ".gz", ".zst", ".xz"]
+                .iter()
+                .any(|ext| lower.ends_with(*ext))
+            {
+                "archive"
+            } else {
+                "files"
+            };
+            format!("APP.LAUNCH {handler}\t{target}")
+        };
+        let mut reply = dispatch_line(&launch, apps, launcher, power_runner);
+        if reply.first().map(String::as_str) == Some("OK launched") {
+            reply[0] = "OK opened".to_owned();
+        }
+        return reply;
+    }
     if let Some(payload) = line.strip_prefix("APP.LAUNCH ") {
         let (id, arg) = match payload.split_once('\t') {
             Some((id, rest)) => (id, if rest.is_empty() { None } else { Some(rest) }),
@@ -813,14 +854,41 @@ mod tests {
     }
 
     #[test]
+    fn opens_preview_targets_with_the_registry_without_installing_apks() {
+        let dir = temp_dir("open-targets");
+        let (reg, inst) = write_fixture(
+            &dir,
+            "notes|Notes|notes.svg|/bin/true|Text\nbrowser|Browser|b.svg|/bin/true|Web\n",
+            Some("notes\nbrowser\n"),
+        );
+        let apps = load_apps(&reg, &inst).unwrap();
+        let calls = std::cell::RefCell::new(Vec::new());
+        let launch = |app: &BrokerApp, arg: Option<&str>| {
+            calls.borrow_mut().push((app.id.clone(), arg.map(str::to_owned)));
+            Ok(())
+        };
+        let open = |line: &str| dispatch_line(line, &apps, &launch, &|_| Ok(()));
+        assert_eq!(open("APP.OPEN notes"), vec!["OK opened"]);
+        assert_eq!(open("APP.OPEN /tmp/Note file.md"), vec!["OK opened"]);
+        assert_eq!(open("APP.OPEN https://example.org/"), vec!["OK opened"]);
+        assert!(open("APP.OPEN /tmp/unsigned.APK")[0].starts_with("ERR APK installation"));
+        assert_eq!(calls.borrow().len(), 3);
+        assert!(calls.borrow()[0].1.is_none());
+        assert_eq!(calls.borrow()[1].1.as_deref(), Some("/tmp/Note file.md"));
+        assert_eq!(calls.borrow()[2].0, "browser");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn real_unix_stream_list_and_launch_and_rejections() {
         let dir = temp_dir("roundtrip");
         let sock = dir.join("session.sock");
         let (reg, inst) = write_fixture(
             &dir,
             "alpha | Alpha | alpha.svg | /usr/bin/env -- alpha | First app\n\
-             beta | Beta | beta.svg | /usr/bin/env beta | Second app | flatpak\n",
-            Some("# comment\nalpha\n"),
+             beta | Beta | beta.svg | /usr/bin/env beta | Second app | flatpak\n\
+             notes | Notes | notes.svg | /usr/bin/env notes | Text app\n",
+            Some("# comment\nalpha\nnotes\n"),
         );
 
         let guard = bind_socket(&sock).unwrap();
@@ -849,8 +917,8 @@ mod tests {
                     Err(Error::other("polkit denied"))
                 }
             };
-            // Serve 11 requests from test client below.
-            for _ in 0..11 {
+            // Serve 14 requests from test client below.
+            for _ in 0..14 {
                 loop {
                     match guard.listener().accept() {
                         Ok((stream, _)) => {
@@ -879,7 +947,7 @@ mod tests {
         // 1. APP.LIST parses cleanly through client snapshot()
         let list_reply = send_all(b"APP.LIST\n");
         let apps = crate::snapshot(list_reply.as_bytes()).unwrap();
-        assert_eq!(apps.len(), 2);
+        assert_eq!(apps.len(), 3);
         assert!(apps[0].installed);
         assert!(!apps[1].installed);
         assert_eq!(apps[1].source, "flatpak");
@@ -903,11 +971,18 @@ mod tests {
         assert!(send_all(b"APP.LIST").starts_with("ERR unterminated"));
         assert!(send_all(b"APP.LAUNCH a\0b\n").starts_with("ERR request contains"));
         assert_eq!(send_all(b"NOPE\n"), "ERR unknown command\n");
+        assert_eq!(send_all(b"APP.OPEN alpha\n"), "OK opened\n");
+        assert_eq!(send_all(b"APP.OPEN /tmp/notes file.txt\n"), "OK opened\n");
+        assert!(send_all(b"APP.OPEN /tmp/file.apk\n").starts_with("ERR APK installation"));
 
         server.join().unwrap();
         assert_eq!(
             *launched.lock().unwrap(),
-            vec![("alpha".to_owned(), Some("foo; touch /tmp/never".to_owned()))]
+            vec![
+                ("alpha".to_owned(), Some("foo; touch /tmp/never".to_owned())),
+                ("alpha".to_owned(), None),
+                ("notes".to_owned(), Some("/tmp/notes file.txt".to_owned())),
+            ]
         );
         assert_eq!(
             *power_calls.lock().unwrap(),

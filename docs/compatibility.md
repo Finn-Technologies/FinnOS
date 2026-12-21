@@ -97,6 +97,7 @@ Open a trusted universal APK in Files or use `finn-open "/path/My App.apk"`.
 Confirm in Store, then select the installed app in the launcher. Store also
 supports removal. For diagnosis use `apklayer list`, `apklayer run PACKAGE`
 and `apklayer logs PACKAGE`. Split bundles are unsupported by this flow.
+Installed apklayer apps also appear under Store → Installed.
 Existing ~/.local/share/finn/android data is untouched and not imported.
 
 Verify two apps concurrently in the signed-in Wayland session. Check two
@@ -120,6 +121,7 @@ Native Linux builds with rustc 1.74+ default to Rust finn-open. Both
 implementations passed APP.OPEN socket parity on x86_64 and ARM64.
 Use `-DFINN_RUST_OPEN=OFF` to select C++ explicitly. Cross builds and
 hosts without a suitable compiler use C++ by default. The Rust session
-broker lacks APP.OPEN and XDG/runtime discovery. The Rust compositor and
+broker opens ordinary files, URLs and installed IDs, but APK installation
+and runtime discovery require the production broker. The Rust compositor and
 GTK preview apps have no verified end-to-end Store, window and shell parity.
 The production session, compositor, apps and privileged tools stay unchanged.

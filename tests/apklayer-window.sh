@@ -16,15 +16,7 @@ trap 'tail -n 12 "$HOME"/.local/state/apklayer/default/*.log 2>/dev/null || true
 FINN_APKLAYER_CACHE=/opt/cache finn-apklayer-setup
 test -s "$HOME/.local/share/apklayer/setup-done"
 apklayer install /tmp/finn-smoke.apk || { tail -60 "$HOME/.local/state/apklayer/default/convert.log"; exit 1; }
-python3 - <<'PY'
-import socket
-s = socket.socket(socket.AF_UNIX)
-s.settimeout(15)
-s.connect('/tmp/finn-runtime/finn/session.sock')
-s.sendall(b'APP.LAUNCH android:org.finnos.windowsmoke\n')
-answer = s.makefile('rb').readline()
-assert answer == b'OK launched\n', answer
-PY
+finn-open android:org.finnos.windowsmoke
 for i in {1..600}; do
     if awk -F '\t' '$2 ~ /^(apklayer-)?org[.]finnos[.]windowsmoke$/ && $6 > 0 && $7 > 0 {print; found=1} END {exit !found}' /run/finn/state/windows.tsv; then
         exit 0
