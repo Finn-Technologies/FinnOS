@@ -26,8 +26,12 @@ docker run --name finn-window -v "$PWD:/src:ro" archlinux:base-devel bash -euc '
   mkinitcpio -c /tmp/test.conf -k "$k" -g /boot/test.img
   rm -rf /tmp/finn /var/cache/pacman/pkg/*
   install -d -m700 -o finn /tmp/finn-runtime
-  runuser -u finn -- env XDG_RUNTIME_DIR=/tmp/finn-runtime dbus-run-session -- /usr/local/bin/finn-apklayer-setup || { tail -60 /home/finn/.local/state/apklayer/default/convert.log; exit 1; }
-  test -s /home/finn/.local/share/apklayer/setup-done
+  mkdir -p /opt/cache
+  curl --fail -L https://github.com/erfanoabdi/apklayer/releases/download/v0.5.22/apklayer-runtime-x86_64-0.5.21.tar.zst -o /opt/cache/apklayer-runtime-x86_64-0.5.21.tar.zst
+  # Precompute the JDK image natively. Android services require the guest display.
+  if ! runuser -u finn -- env XDG_RUNTIME_DIR=/tmp/finn-runtime FINN_APKLAYER_CACHE=/opt/cache dbus-run-session -- /usr/local/bin/finn-apklayer-setup; then
+    test -s /home/finn/.local/share/apklayer/runtime/current/runtime.json
+  fi
 '
 docker cp finn-window:/boot/linux linux
 docker cp finn-window:/boot/test.img initrd

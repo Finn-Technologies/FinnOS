@@ -12,6 +12,8 @@ test -S "$WAYLAND_DISPLAY"
 export QT_QPA_PLATFORM=wayland
 finn-session &
 export JAVA_TOOL_OPTIONS='-XX:TieredStopAtLevel=1 -XX:UseAVX=0'
+trap 'tail -n 12 "$HOME"/.local/state/apklayer/default/*.log 2>/dev/null || true; kill "$comp" 2>/dev/null || true' EXIT
+FINN_APKLAYER_CACHE=/opt/cache finn-apklayer-setup
 test -s "$HOME/.local/share/apklayer/setup-done"
 apklayer install /tmp/finn-smoke.apk || { tail -60 "$HOME/.local/state/apklayer/default/convert.log"; exit 1; }
 python3 - <<'PY'
