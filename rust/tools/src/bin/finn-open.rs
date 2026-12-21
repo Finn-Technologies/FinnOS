@@ -19,7 +19,7 @@ fn socket() -> io::Result<PathBuf> {
 
 fn dispatch(target: &std::ffi::OsStr) -> io::Result<()> {
     let bytes = target.as_bytes();
-    if bytes.is_empty() || bytes.iter().any(|b| b.is_ascii_control()) {
+    if bytes.is_empty() || bytes.iter().any(|&b| b.is_ascii_control() && b != b'\t') {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid target"));
     }
     let mut stream = UnixStream::connect(socket()?)?;
