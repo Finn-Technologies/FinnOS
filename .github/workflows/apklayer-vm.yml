@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 0157979c40dd8f049ac84536b35b8c51f34955e7
+          ref: 13e3bc2ad952aae1aab1a732b5728e7b988898d4
           persist-credentials: false
       - name: Verify integrated revisions and check both companion workspaces
         run: |

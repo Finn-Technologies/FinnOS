@@ -102,6 +102,13 @@ package() {
     cd "\$srcdir/finnos-runtime"
     make install DESTDIR="\$pkgdir" PREFIX=/usr/local
 
+    # Arch's default-cursors owns the global alias. FinnOS sessions select
+    # finn-light or finn-dark explicitly. Only drop the staged alias.
+    rm -f "\$pkgdir/usr/share/icons/default/index.theme"
+    rmdir --ignore-fail-on-non-empty "\$pkgdir/usr/share/icons/default"
+    test -s "\$pkgdir/usr/share/icons/finn-light/cursors/left_ptr"
+    test -s "\$pkgdir/usr/share/icons/finn-dark/cursors/left_ptr"
+
     install -Dm644 VERSION "\$pkgdir/usr/share/finn/version"
 
     install -Dm644 base/airootfs/etc/systemd/system/finn-comp.service \\
