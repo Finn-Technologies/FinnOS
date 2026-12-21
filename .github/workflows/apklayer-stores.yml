@@ -1,0 +1,18 @@
+name: FinnOS apklayer validation
+on:
+  push:
+    branches: [validation/apklayer-stores]
+permissions:
+  contents: read
+jobs:
+  window:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify F-Droid repository APK digests and signing certificates
+        run: bash tests/apklayer-fixture.sh
+      - name: Test F-Droid, Aurora Store and LocalSend in a networked disposable guest
+        run: bash tests/apklayer-vm.sh
