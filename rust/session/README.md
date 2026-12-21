@@ -35,7 +35,8 @@ Security & lifecycle guarantees:
 - Verifies `SO_PEERCRED` peer UID strictly equals `geteuid()` on every connection
   before reading request bytes (no root authority, rejects other users).
 - Speaks the line-oriented IPC protocol matching `src/session`: `PING`,
-  `APP.LIST`, `APP.LAUNCH <id>[\t<arg>]`, and `POWER.ACTION suspend|poweroff|reboot`.
+  `APP.LIST`, `APP.LAUNCH <id>[\t<arg>]`, `APP.OPEN <target>` for ordinary
+  files, links and installed IDs, and `POWER.ACTION suspend|poweroff|reboot`.
 - Spawns installed registry executables directly via `Command` + `setsid()` with
   zero shell invocation, and rejects malformed, NUL-bearing, CR-bearing,
   unterminated, or oversized (>64 KiB) frames.
@@ -45,5 +46,5 @@ Security & lifecycle guarantees:
 
 The C++ `finn-session` remains the source of additional compatibility verbs not
 yet ported to `finn-session-rs` (`COMPAT.STATUS`, `COMPAT.PROBE`, `WIN.RUN`,
-`APP.OPEN`, `APP.UNINSTALL`, `LOGOUT`, and `.desktop`/Flatpak/AppImage/runtime
-discovery).
+`APP.UNINSTALL`, `LOGOUT`, and `.desktop`/Flatpak/AppImage/runtime discovery).
+APK installation via `APP.OPEN` requires the full desktop broker.

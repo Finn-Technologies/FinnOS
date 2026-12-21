@@ -12,6 +12,14 @@ test -S "$WAYLAND_DISPLAY"
 export QT_QPA_PLATFORM=wayland
 finn-session &
 export JAVA_TOOL_OPTIONS='-XX:TieredStopAtLevel=1 -XX:UseAVX=0'
-FINN_APKLAYER_CACHE=/opt/cache finn-apklayer-setup
+export FINN_APKLAYER_CACHE=/opt/cache
+if ! finn-apklayer-setup; then
+    tail -n 40 "$HOME"/.local/state/apklayer/default/convert.log 2>/dev/null || true
+    echo RETRY_APKLAYER_SETUP
+    if ! finn-apklayer-setup; then
+        tail -n 80 "$HOME"/.local/state/apklayer/default/convert.log 2>/dev/null || true
+        exit 1
+    fi
+fi
 test -s "$HOME/.local/share/apklayer/setup-done"
 python3 -u /opt/apps-test.py
