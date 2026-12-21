@@ -19,7 +19,9 @@ jobs:
           curl -fsSL --retry 2 "$root.sig" -o rootfs.sig
           curl -fsSL --retry 2 "$root" -o rootfs.tar.gz
           gpgv --keyring "$PWD/alarm.gpg" rootfs.sig rootfs.tar.gz
-          docker import rootfs.tar.gz arch-arm:validation
+          sudo apt-get update
+          sudo apt-get install -y podman
+          podman import rootfs.tar.gz localhost/arch-arm:validation
       - uses: actions/checkout@v4
         with:
           repository: erfanoabdi/apklayer
@@ -34,7 +36,7 @@ jobs:
           persist-credentials: false
       - name: Build the matching native Arch ARM CLI without publishing it
         run: |
-          docker run --rm -v "$PWD/src:/work/src" -v "$PWD/prebuilts:/work/prebuilts" -w /work arch-arm:validation bash -euc '
+          podman run --rm -v "$PWD/src:/work/src" -v "$PWD/prebuilts:/work/prebuilts" -w /work localhost/arch-arm:validation bash -euc '
             pacman-key --init
             pacman-key --populate archlinuxarm
             pacman -Syu --noconfirm git
