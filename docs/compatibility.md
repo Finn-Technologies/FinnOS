@@ -88,10 +88,27 @@ Upstream is AGPL-3.0-or-later with separately licensed third-party components.
 See [source, notices and redistribution terms](https://github.com/erfanoabdi/apklayer/tree/v0.5.22).
 FinnOS does not embed those binaries in its MIT source distribution.
 
-ARM64 needs an independently built and installed aarch64 Arch package from
-the same upstream tag (arch/PKGBUILD, version 0.5.22-1). The release supplies
-the ARM64 runtime but no matching Arch host. Run only the user step afterward.
-ARM64 apps run natively there and via upstream translation on x86_64.
+### ARM64 prerequisites
+
+There is no stock ARM64 host installer for this release. The published ARM64
+download is the runtime only. Both setup modes reject kernels with page sizes
+other than 4096 bytes before downloading anything. Check with `getconf PAGESIZE`.
+On a 16 KiB ARM64 development guest, native Android services failed to load.
+
+On a 4 KiB system, use a trusted aarch64 build of the upstream
+[Arch package](https://github.com/erfanoabdi/apklayer/blob/v0.5.22/arch/PKGBUILD)
+installed through pacman (apklayer 0.5.22-1). Run only the desktop-user step.
+The helper checks the package version and ownership of the executable.
+It does not install a foreign package or change device permissions.
+
+The signed-in session must have read/write access to a DRM device. The
+selected driver also needs to allocate GBM buffers. Some virtual GPUs expose a
+render node but cannot allocate these buffers with software rendering.
+If setup fails, inspect `apklayer gpus` and the instance's `allocator.log` under
+`~/.local/state/apklayer/`. Use a supported GPU or a software device such as
+vkms. A working desktop alone does not establish Android graphics support.
+
+### Installing apps
 
 Open a trusted universal APK in Files or use `finn-open "/path/My App.apk"`.
 Confirm in Store, then select the installed app in the launcher. Store also
@@ -106,6 +123,12 @@ launcher refresh. apklayer-shell creates per-app xdg-shell windows. finn-comp
 provides xdg-shell and viewporter. DMA-BUF import depends on the Qt graphics
 backend and GPU. Upstream also has a shared-memory copy path. Neither path
 has been verified on FinnOS hardware.
+
+With upstream 0.5.22, an Android confirmation dialog can hide its buttons
+behind the Android navigation bar on desktops with server-side decorations.
+This affects the upstream desktop dialog layout. If a prompt is clipped,
+maximize it to inspect the requested action. Dismiss it if the controls are
+unclear. The native Store package confirmation is separate.
 
 ### Rust transition
 
