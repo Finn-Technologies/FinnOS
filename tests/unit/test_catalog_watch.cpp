@@ -91,7 +91,7 @@ bool test_nonexistent_root_resolves_to_existing_dir() {
 }
 
 // A file target that exists must resolve to itself, not its parent directory:
-// /var/lib/finn/installed, windows.conf and the OHOS/Android registries are
+// /var/lib/finn/installed, windows.conf and the OHOS registry are
 // edited in place, and a directory watch does not fire for in-place edits.
 bool test_existing_file_is_returned_unchanged() {
     const TempDir dir;

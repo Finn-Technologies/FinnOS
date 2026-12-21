@@ -1,7 +1,7 @@
 // Aurora Store-style Google Play FDFE backend for Finn Store.
 // Supports anonymous dispenser token acquisition, Protobuf-encoded FDFE
 // search/details/delivery parsing (including base + split APK download URLs),
-// and finn-android handoff. Pure C++20 parsers with zero Qt dependency.
+// and apklayer handoff. Pure C++20 parsers with zero Qt dependency.
 
 #ifndef FINN_STORE_AURORA_PLAY_PROVIDER_HPP
 #define FINN_STORE_AURORA_PLAY_PROVIDER_HPP

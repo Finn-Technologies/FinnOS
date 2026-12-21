@@ -36,7 +36,7 @@ FinnOS is a modular Qt 6 / Wayland desktop operating system designed around stri
 
 ### Session Broker (`src/session` → `finn-session`)
 - Runs as the **signed-in user** (no root privileges) on `$XDG_RUNTIME_DIR/finn/session.sock` (`0600`), authenticates callers with `SO_PEERCRED`, and launches programs via `posix_spawnp`.
-- Aggregates installed applications from `assets/apps.registry` (`/usr/share/finn/apps.registry`), `/var/lib/finn/installed`, `.desktop` files, Flatpak, AppImages (`~/Applications`, `~/.local/share/finn/appimages`, `/opt`), Homebrew (`/home/linuxbrew/.linuxbrew`), Windows/Wine, macOS (`finn-darwin`), OpenHarmony (`finn-ohos`), and Android (`finn-android`), with a 250 ms stat cache.
+- Aggregates installed applications from `assets/apps.registry` (`/usr/share/finn/apps.registry`), `/var/lib/finn/installed`, `.desktop` files, Flatpak, AppImages (`~/Applications`, `~/.local/share/finn/appimages`, `/opt`), Homebrew (`/home/linuxbrew/.linuxbrew`), Windows/Wine, macOS (`finn-darwin`), OpenHarmony (`finn-ohos`), and Android (`apklayer`), with a 250 ms stat cache.
 - Syncs GTK 3/4 theme settings, dconf window-button layout, Chromium `custom_chrome_frame`, and D-Bus activation environment.
 - **Line-oriented protocol (4096-byte line cap):**
   - `PING` → `OK pong`
@@ -93,7 +93,7 @@ All paths shared by two or more modules live in `src/common/paths.hpp`:
 | `/usr/share/finn/apps.registry` | `0644` | Shipped first-party app catalogue |
 | `/var/lib/finn/{installed,settings,oobe_complete,primary_user}` | system state | Installed app IDs, system defaults, OOBE & primary user markers |
 | `~/.config/finn/{settings,locale.conf,oobe_complete}` | user config | Live-watched user theme/settings and locale |
-| `~/.local/share/finn/{wine,macos,ohos,android,apps,wallpapers}` | user data | Compatibility prefixes and user app data |
+| `~/.local/share/finn/{wine,macos,ohos,apps,wallpapers}` | user data | Compatibility prefixes and user app data |
 
 Design tokens live in `ui/_tokens.fui` and compile to `src/ui/generated_tokens.hpp` via `tools/tokens.py`.
 

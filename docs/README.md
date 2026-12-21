@@ -13,7 +13,7 @@ Open the HTML file locally from a checkout. Rebuild its index with `python3 scri
 | [apps-and-sdk.md](apps-and-sdk.md) | 12 registry apps + 4 system apps, `FinnUI 1.0` controls, `ui/_tokens.fui` design tokens, `finn-sdk` CLI |
 | [deepsystem.md](deepsystem.md) | DeepSystem and CoreAI: local models, API providers, no shipped weights, nothing starts at login |
 | [editor-math.md](editor-math.md) | Notes data safety (atomic saves, no-clobber renames) and Calculator math semantics |
-| [compatibility.md](compatibility.md) | Linux, Windows (`finn-win`), macOS (`finn-darwin`), OpenHarmony (`finn-ohos`), and Android (`finn-android`) runtimes |
+| [compatibility.md](compatibility.md) | Linux, Windows (`finn-win`), macOS (`finn-darwin`), OpenHarmony (`finn-ohos`), and Android (`apklayer`) runtimes |
 | [hardware.md](hardware.md) | Supported architectures, verified VMs, storage floors, Apple Wi-Fi licensing, and unverified hardware |
 | [apple-silicon.md](apple-silicon.md) | Apple Silicon M1–M6 AArch64 image, 16 KiB pages, Aurora Silicon and Asahi Linux building blocks |
 | [macbook-support.md](macbook-support.md) | Pre-Apple Silicon Intel MacBook profiles, Force Touch quirks and the `finn-macbook-setup` helper |

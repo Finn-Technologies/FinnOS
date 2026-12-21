@@ -50,10 +50,9 @@ shell|finn-shell · desktop, tablet, phone and TV interfaces
 system|Accounts, login, display modes, networking, Bluetooth, audio and guest tools
 ui|FinnUI · controls, animations, translations and SDK exports
 qtplugin|Qt platform theme and widget style
-compat|Linux desktop entries, Flatpak, AppImage and Windows bridges via finn-win
+compat|Linux desktop entries, Flatpak, AppImage and Windows via finn-win and Android via apklayer
 darwin|finn-darwin · Mach-O, Objective-C, Foundation and AppKit
 ohos|finn-ohos · OpenHarmony packages, Panda VM and ArkUI
-android|finn-android · APK, binary XML and DEX
 recovery|Recovery and dual-boot planning
 ota|finn-update · signed A/B updates, resume and deltas""".splitlines():
     key, role = line.split('|')

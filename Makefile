@@ -14,7 +14,7 @@ all: session configure
 configure: $(BUILD_DIR)/CMakeCache.txt
 
 $(BUILD_DIR)/CMakeCache.txt: CMakeLists.txt src/comp/CMakeLists.txt src/ui/CMakeLists.txt \
-		src/qtplugin/CMakeLists.txt src/shell/CMakeLists.txt src/android/CMakeLists.txt \
+		src/qtplugin/CMakeLists.txt src/shell/CMakeLists.txt \
 		apps/CMakeLists.txt tools/CMakeLists.txt
 	cmake -S . -B $(BUILD_DIR) -G Ninja -DCMAKE_INSTALL_PREFIX=$(PREFIX) $(CMAKE_FLAGS)
 
@@ -40,7 +40,9 @@ ohos:
 	$(MAKE) -C src/ohos
 
 android:
-	$(MAKE) -C src/android
+	bash -n scripts/finn-apklayer-setup
+	$(MAKE) -C tests/unit test_android
+	./tests/unit/test_android
 
 shell: configure
 	cmake --build $(BUILD_DIR) --target finn-shell
@@ -229,7 +231,6 @@ install: all install-udev-rules
 	ln -sf $(PREFIX)/bin/finn-emulator $(DESTDIR)/usr/bin/finn-emulator
 	ln -sf $(PREFIX)/bin/finn-darwin $(DESTDIR)/usr/bin/finn-darwin
 	ln -sf $(PREFIX)/bin/finn-ohos $(DESTDIR)/usr/bin/finn-ohos
-	ln -sf $(PREFIX)/bin/finn-android $(DESTDIR)/usr/bin/finn-android
 	@if [ -z "$(DESTDIR)" ] && [ -w /etc/ld.so.conf.d ]; then \
 		printf '%s\n' "$(PREFIX)/lib" > /etc/ld.so.conf.d/finn.conf; \
 		ldconfig 2>/dev/null || true; \
@@ -244,7 +245,6 @@ clean:
 	$(MAKE) -C src/session clean
 	$(MAKE) -C src/darwin clean
 	$(MAKE) -C src/ohos clean
-	$(MAKE) -C src/android clean
 	$(MAKE) -C tests/unit clean
 	rm -rf tests/__pycache__ tools/__pycache__
 

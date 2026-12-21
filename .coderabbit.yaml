@@ -101,7 +101,7 @@ reviews:
         plausible value. Check that boot/OTA changes state honestly when
         hardware or verification is unavailable, and that verification
         (SHA-512, Ed25519 signatures) is never skipped silently.
-    - path: "src/{compat,darwin,ohos,android}/**"
+    - path: "src/{compat,darwin,ohos}/**"
       instructions: |
         Clean-room compatibility runtimes. Check that behaviour is implemented
         cleanly rather than stubbed to look working, that unsupported files

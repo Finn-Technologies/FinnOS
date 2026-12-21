@@ -126,8 +126,6 @@ inline constexpr const char* kUserMacosAppsRel = ".local/share/finn/macos/Applic
 inline constexpr const char* kUserMacosIconsRel = ".local/share/finn/macos/icons";
 inline constexpr const char* kUserOhosRootRel = ".local/share/finn/ohos";
 inline constexpr const char* kUserOhosRegistryRel = ".local/share/finn/ohos/registry.conf";
-inline constexpr const char* kUserAndroidRootRel = ".local/share/finn/android";
-inline constexpr const char* kUserAndroidRegistryRel = ".local/share/finn/android/registry.conf";
 inline constexpr const char* kRecentAppsRel = ".local/state/finn/recent-apps";
 // The default Wine prefix is shared by finn-win, finn-session and Finn Files.
 // It is the directory finn-win actually initialises (drive_c/system.reg live
@@ -144,7 +142,6 @@ inline constexpr const char* kFinnUpdateBin = "/usr/local/bin/finn-update";
 inline constexpr const char* kFinnGuestToolsBin = "/usr/local/bin/finn-guest-tools";
 inline constexpr const char* kFinnDarwinBin = "/usr/local/bin/finn-darwin";
 inline constexpr const char* kFinnOhosBin = "/usr/local/bin/finn-ohos";
-inline constexpr const char* kFinnAndroidBin = "/usr/local/bin/finn-android";
 inline constexpr const char* kHomebrewPrefix = "/home/linuxbrew/.linuxbrew";
 inline constexpr const char* kHomebrewShareDir = "/home/linuxbrew/.linuxbrew/share";
 inline constexpr const char* kHomebrewDesktopDir = "/home/linuxbrew/.linuxbrew/share/applications";

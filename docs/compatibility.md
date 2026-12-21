@@ -1,6 +1,6 @@
 # Multi-Platform Compatibility Runtimes
 
-FinnOS discovers and launches applications from five ecosystems through `finn-session` (`src/session`) and shared helpers in `src/compat`, plus three clean-room native runtimes (`finn-darwin`, `finn-ohos`, `finn-android`). Every runtime reports its exact capabilities and gaps honestly via `<tool> status` and `<tool> diagnose`.
+FinnOS discovers and launches applications from five ecosystems through `finn-session` (`src/session`) and shared helpers in `src/compat`, plus two clean-room runtimes (`finn-darwin` and `finn-ohos`) and optional apklayer.
 
 ---
 
@@ -62,9 +62,55 @@ Clean-room OpenHarmony 6.1 LTS (API 23) runtime for `.hap`, `.hsp`, and `.app` p
 
 ---
 
-## 5. Android Apps (`src/android` → `finn-android`)
+## 5. Android apps with apklayer
 
-Clean-room Android 17 APK runtime and installer (`~/.local/share/finn/android`) with no container, no Waydroid, and no binder kernel module:
-- **Implemented:** Native zlib APK reader, binary AXML manifest/layout parser, `resources.arsc`, APK signature verification, Dalvik DEX VM, host-ABI JNI loader, built-in microG provider (`Gms`/`Gsf`), and Qt 6 / Wayland UI bridge.
-- **CLI:** `finn-android <status | self-test | diagnose <apk> | install <local.apk> | uninstall <pkg> | list | run <target> [--headless] | microg [ensure|status|trust <pkg>]>`
-- **Current limits:** Host-ABI native `.so` libraries only (no cross-ABI translation), local `.apk` files only (remote URLs are rejected), and unmodelled framework APIs return safe defaults that are counted in diagnostic reports.
+**Install only APKs you trust as much as a Linux program.** By default apps can
+access your files and network as your user. Android permissions do not provide
+a host security boundary. Upstream sandbox mode is experimental and opt-in.
+
+Full FinnOS images and runtime packages install the setup helper via CMake.
+No boot job installs software. On a writable x86_64 Arch installation run
+
+```sh
+sudo /usr/local/bin/finn-apklayer-setup --host
+finn-apklayer-setup
+apklayer setup --check
+```
+
+The first command installs the pinned host with pacman (including JDK 25).
+Run the second command as the signed-in user. It passes a local runtime to
+`apklayer setup --bundle`, using userspace binder without GApps or microG.
+The helper checks SHA-256 from the [0.5.22 release](https://github.com/erfanoabdi/apklayer/releases/tag/v0.5.22)
+for the host and CPU-specific 0.5.21 runtime. Set FINN_APKLAYER_CACHE to a
+directory containing those exact filenames for offline staging. Pacman also
+needs its dependencies cached. Existing upstream instances are reused.
+Upstream is AGPL-3.0-or-later with separately licensed third-party components.
+See [source, notices and redistribution terms](https://github.com/erfanoabdi/apklayer/tree/v0.5.22).
+FinnOS does not embed those binaries in its MIT source distribution.
+
+ARM64 needs an independently built and installed aarch64 Arch package from
+the same upstream tag (arch/PKGBUILD, version 0.5.22-1). The release supplies
+the ARM64 runtime but no matching Arch host. Run only the user step afterward.
+ARM64 apps run natively there and via upstream translation on x86_64.
+
+Open a trusted universal APK in Files or use `finn-open "/path/My App.apk"`.
+Confirm in Store, then select the installed app in the launcher. Store also
+supports removal. For diagnosis use `apklayer list`, `apklayer run PACKAGE`
+and `apklayer logs PACKAGE`. Split bundles are unsupported by this flow.
+Existing ~/.local/share/finn/android data is untouched and not imported.
+
+Verify two apps concurrently in the signed-in Wayland session. Check two
+independent toplevels, focus, resize and close, then remove one and check
+launcher refresh. apklayer-shell creates per-app xdg-shell windows. finn-comp
+provides xdg-shell and viewporter. DMA-BUF import depends on the Qt graphics
+backend and GPU. Upstream also has a shared-memory copy path. Neither path
+has been verified on FinnOS hardware.
+
+### Rust transition
+
+The Rust finn-open now delegates to APP.OPEN like the C++ tool. Build with
+`-DFINN_RUST_OPEN=ON` on native Linux with rustc. C++ remains the default
+pending the socket parity test and a live Store launch. The Rust session
+broker lacks APP.OPEN and XDG/runtime discovery. The Rust compositor and
+GTK preview apps have no verified end-to-end Store, window and shell parity.
+The production session, compositor, apps and privileged tools stay unchanged.

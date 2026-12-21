@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Explicit setup only. Never invoke from login, boot or image assembly.
+set -euo pipefail
+version=0.5.22
+base=https://github.com/erfanoabdi/apklayer/releases/download/v$version
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+fetch() {
+    file=$tmp/$1
+    if [[ -n ${FINN_APKLAYER_CACHE:-} ]]; then
+        cp -- "$FINN_APKLAYER_CACHE/$1" "$file"
+    else
+        curl --fail --location --proto '=https' --proto-redir '=https' "$base/$1" -o "$file"
+    fi
+    printf '%s  %s\n' "$2" "$file" | sha256sum --check -
+}
+
+case $(uname -m) in
+    x86_64)
+        cpu=x86_64
+        digest=7d13028ea8df6a9c32126fe22bc0d7a2c05996373e0f18d989c184a6a342772a ;;
+    aarch64|arm64)
+        cpu=arm64
+        digest=970998ada5c96140093b04d4adfe7815d9b20f7a924346661e54d775e8126e9c ;;
+    *) echo "Unsupported apklayer CPU" >&2; exit 1 ;;
+esac
+if [[ ${1:-} == --host ]]; then
+    if [[ $cpu != x86_64 ]]; then
+        echo "Build the upstream v$version Arch package for aarch64 first. No published ARM64 Arch binary." >&2
+        exit 1
+    fi
+    fetch "apklayer-$version-1-x86_64.pkg.tar.zst" 32e3ad36a06464f3e654804b81e34e13e7ec8b821ed9cc19d77f24a0737e67ca
+    pacman -U "$file"
+    exit
+fi
+if (( EUID == 0 || $# != 0 )); then
+    echo "Use --host as administrator or no arguments as the desktop user." >&2
+    exit 2
+fi
+if [[ ! -x /usr/bin/apklayer ]] || [[ $(pacman -Q apklayer) != "apklayer $version-1" ]]; then
+    echo "Install apklayer $version-1 first with sudo finn-apklayer-setup --host (x86_64)." >&2
+    exit 1
+fi
+fetch "apklayer-runtime-$cpu-0.5.21.tar.zst" "$digest"
+/usr/bin/apklayer setup --bundle "$file"
