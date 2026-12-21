@@ -16,7 +16,7 @@ docker run --name finn-window -v "$PWD:/src:ro" archlinux:base-devel bash -euc '
   printf "/usr/local/lib\n" >/etc/ld.so.conf.d/finn.conf
   ldconfig
   printf "y\n" | /usr/local/bin/finn-apklayer-setup --host
-  useradd -m -G video finn
+  useradd -m -g finn -G video finn
   cp finn-smoke.apk /tmp/
   cp tests/apklayer-window.sh /opt/
   install -m755 tests/apklayer-init.sh /opt/apklayer-init
