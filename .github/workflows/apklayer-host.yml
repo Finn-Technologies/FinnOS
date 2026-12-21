@@ -1,0 +1,45 @@
+name: FinnOS apklayer validation
+on:
+  push:
+    branches: [validation/apklayer-host]
+permissions:
+  contents: read
+jobs:
+  arm-host:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - name: Bootstrap an isolated Arch ARM build root with a pinned Arch Linux ARM release signature
+        run: |
+          key=68B3537F39A313B3E574D06777193F152BDBE6A6
+          export GNUPGHOME=$(mktemp -d)
+          curl -fsSL "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x$key" | gpg --batch --import
+          gpg --export "$key" > alarm.gpg
+          root=http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz
+          curl -fsSL --retry 2 "$root.sig" -o rootfs.sig
+          curl -fsSL --retry 2 "$root" -o rootfs.tar.gz
+          gpgv --keyring "$PWD/alarm.gpg" rootfs.sig rootfs.tar.gz
+          docker import rootfs.tar.gz arch-arm:validation
+      - uses: actions/checkout@v4
+        with:
+          repository: erfanoabdi/apklayer
+          ref: 1cbea634a38259daefa1998e42593fc7b5450f05
+          path: src
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: erfanoabdi/apklayer
+          ref: 05997396414f7fb39ff3adf6ca49a25e49c9dcc4
+          path: prebuilts
+          persist-credentials: false
+      - name: Build the matching native Arch ARM CLI without publishing it
+        run: |
+          docker run --rm -v "$PWD/src:/work/src" -v "$PWD/prebuilts:/work/prebuilts" -w /work arch-arm:validation bash -euc '
+            pacman-key --init
+            pacman-key --populate archlinuxarm
+            pacman -Syu --noconfirm git
+            bash src/tools/release/arch-pkg.sh 0.5.22 prebuilts out
+            pacman -U --noconfirm out/apklayer-0.5.22-1-aarch64.pkg.tar.zst
+            apklayer --version
+            sha256sum out/*.pkg.tar.zst
+          '
