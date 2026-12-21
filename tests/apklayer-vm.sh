@@ -46,10 +46,6 @@ trap - EXIT
 docker rm finn-window
 launcher=()
 accel=(-accel tcg -cpu max)
-if [[ -c /dev/kvm && ! -w /dev/kvm && $(stat -c %G /dev/kvm) == kvm ]]; then
-  launcher=(sudo -u "$USER" -g kvm)
-  accel=(-accel kvm -cpu host)
-fi
 if [[ -w /dev/kvm ]]; then accel=(-accel kvm -cpu host); fi
 echo "Guest acceleration: ${accel[*]}"
 timeout 20m "${launcher[@]}" qemu-system-x86_64 "${accel[@]}" -m 5G -smp 3 -display none -vga none -nic none -no-reboot -serial stdio -kernel linux -initrd initrd -drive file=guest.img,format=raw,if=virtio -append "root=/dev/vda rw console=ttyS0 init=/opt/apklayer-init panic=1" | tee console.log
