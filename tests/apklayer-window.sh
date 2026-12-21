@@ -11,7 +11,7 @@ for i in {1..60}; do [[ -S $WAYLAND_DISPLAY ]] && break; sleep 1; done
 test -S "$WAYLAND_DISPLAY"
 export QT_QPA_PLATFORM=wayland
 finn-session &
-export JAVA_TOOL_OPTIONS='-XX:TieredStopAtLevel=1 -XX:UseAVX=0'
+export JAVA_TOOL_OPTIONS='-Xint -XX:+UseSerialGC -XX:ActiveProcessorCount=2 -XX:UseAVX=0'
 export FINN_APKLAYER_CACHE=/opt/cache
 if ! finn-apklayer-setup; then
     tail -n 40 "$HOME"/.local/state/apklayer/default/convert.log 2>/dev/null || true

@@ -58,7 +58,7 @@ def window(target,seconds):
 
 def probe():
     apk=next(Path('/opt/clients').glob(pkg+'_*.apk'))
-    ok,_=cmd('apklayer','install',str(apk),timeout=400)
+    ok,_=cmd('apklayer','install',str(apk),timeout=780)
     print('INSTALL',pkg,ok)
     if not ok: return
     time.sleep(3)
