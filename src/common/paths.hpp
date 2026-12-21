@@ -205,6 +205,17 @@ inline bool should_run_oobe_on_boot(std::string_view cmdline,
     return true;
 }
 
+/// XDG Base Directory paths must be absolute; ignore relative overrides.
+inline std::string user_data_home() {
+    if (const char* data = std::getenv("XDG_DATA_HOME"); data && data[0] == '/') {
+        return data;
+    }
+    if (const char* home = std::getenv("HOME"); home && *home) {
+        return std::string(home) + "/.local/share";
+    }
+    return {};
+}
+
 /// Directories searched for AppImages. Shared by the session registry and the
 /// registry cache so the set of scanned directories cannot drift.
 inline std::vector<std::string> default_appimage_dirs() {

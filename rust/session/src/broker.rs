@@ -469,14 +469,15 @@ pub fn dispatch_line(
         return out;
     }
     if let Some(target) = line.strip_prefix("APP.OPEN ") {
-        if target.is_empty() || target.chars().any(char::is_control) {
+        if target.is_empty() || target.chars().any(|c| c != '\t' && c.is_control()) {
             return vec!["ERR invalid open target".to_owned()];
         }
         let lower = target.to_ascii_lowercase();
         let launch = if apps.iter().any(|app| app.id == target && app.installed) {
             format!("APP.LAUNCH {target}")
         } else {
-            if [".apk", ".xapk", ".apkm", ".apks"]
+            let web_url = lower.starts_with("http://") || lower.starts_with("https://");
+            if !web_url && [".apk", ".xapk", ".apkm", ".apks"]
                 .iter()
                 .any(|ext| lower.ends_with(*ext))
             {
@@ -484,7 +485,7 @@ pub fn dispatch_line(
                     "ERR APK installation requires the full FinnOS desktop session".to_owned(),
                 ];
             }
-            let handler = if lower.starts_with("http://") || lower.starts_with("https://") {
+            let handler = if web_url {
                 "browser"
             } else if [".txt", ".md"].iter().any(|ext| lower.ends_with(*ext)) {
                 "notes"
@@ -516,7 +517,7 @@ pub fn dispatch_line(
         };
         if id.trim().is_empty()
             || id.chars().any(char::is_control)
-            || arg.is_some_and(|a| a.chars().any(char::is_control))
+            || arg.is_some_and(|a| a.chars().any(|c| c != '\t' && c.is_control()))
         {
             return vec!["ERR invalid launch id or argument".to_owned()];
         }
@@ -870,12 +871,16 @@ mod tests {
         let open = |line: &str| dispatch_line(line, &apps, &launch, &|_| Ok(()));
         assert_eq!(open("APP.OPEN notes"), vec!["OK opened"]);
         assert_eq!(open("APP.OPEN /tmp/Note file.md"), vec!["OK opened"]);
-        assert_eq!(open("APP.OPEN https://example.org/"), vec!["OK opened"]);
+        assert_eq!(open("APP.OPEN https://example.org/app.APK"), vec!["OK opened"]);
+        assert_eq!(open("APP.OPEN /tmp/Note\tfile.md"), vec!["OK opened"]);
+        assert!(open("APP.OPEN /tmp/file\r.md")[0].starts_with("ERR invalid"));
         assert!(open("APP.OPEN /tmp/unsigned.APK")[0].starts_with("ERR APK installation"));
-        assert_eq!(calls.borrow().len(), 3);
+        assert_eq!(calls.borrow().len(), 4);
         assert!(calls.borrow()[0].1.is_none());
         assert_eq!(calls.borrow()[1].1.as_deref(), Some("/tmp/Note file.md"));
         assert_eq!(calls.borrow()[2].0, "browser");
+        assert_eq!(calls.borrow()[2].1.as_deref(), Some("https://example.org/app.APK"));
+        assert_eq!(calls.borrow()[3].1.as_deref(), Some("/tmp/Note\tfile.md"));
         let _ = fs::remove_dir_all(&dir);
     }
 

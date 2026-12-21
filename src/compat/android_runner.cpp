@@ -1,7 +1,7 @@
 #include "compat/android_runner.hpp"
 #include "compat/desktop_entry.hpp"
 
-#include <cstdlib>
+#include "common/paths.hpp"
 #include <unistd.h>
 
 namespace finn::compat {
@@ -15,10 +15,8 @@ bool is_apk_package_path(const std::string& path) {
 
 AndroidRuntimeStatus probe_android_runtime() {
     AndroidRuntimeStatus st;
-    const char* data = std::getenv("XDG_DATA_HOME");
-    const char* home = std::getenv("HOME");
-    std::string root = data && *data ? data : std::string(home ? home : "") + "/.local/share";
-    st.ready = access(st.bin.c_str(), X_OK) == 0 &&
+    const auto root = finn::user_data_home();
+    st.ready = !root.empty() && access(st.bin.c_str(), X_OK) == 0 &&
                access((root + "/apklayer/runtime/current/runtime.json").c_str(), R_OK) == 0 &&
                access((root + "/apklayer/setup-done").c_str(), R_OK) == 0;
     st.summary = st.ready ? "apklayer • Only install trusted apps. APKs run with your user privileges."

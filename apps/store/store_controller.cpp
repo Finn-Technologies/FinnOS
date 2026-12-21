@@ -572,6 +572,7 @@ void StoreController::rebuildCatalog() {
     for (const auto& previous : all_items_) {
         const QString id = qstr(previous.id);
         if (id != selected_app_id_ && !tasks_.contains(id)) continue;
+        if (previous.ecosystem == StoreEcosystem::Android) continue;
         if (!by_id.try_emplace(previous.id, merged.size()).second) continue;
         merged.push_back(previous);
         merged.back().installed = false;
@@ -739,9 +740,9 @@ void StoreController::rebuildFiltered() {
     scored.reserve(all_items_.size());
 
     for (const auto& a : all_items_) {
-        const bool android_in_library = a.ecosystem == StoreEcosystem::Android && a.installed &&
-                                        (active_tab_ == QLatin1String("installed") ||
-                                         (browsing && has_query));
+        const bool android_in_library = a.ecosystem == StoreEcosystem::Android &&
+            finn::store::show_android_library_item(a.installed,
+                active_tab_ == QLatin1String("installed"), browsing, has_query);
         if (a.ecosystem != StoreEcosystem::Native && a.ecosystem != StoreEcosystem::Flatpak &&
             !android_in_library) {
             continue;
@@ -920,6 +921,8 @@ void StoreController::refreshSelectedDetail() {
     if (const auto* item = findItem(selected_app_id_)) {
         selected_app_ = itemToMap(*item, true);
         emit selectedAppChanged();
+    } else {
+        closeAppDetail();
     }
 }
 
@@ -1898,7 +1901,8 @@ void StoreController::installApp(const QString& appId) {
     }
 
     if (item->ecosystem == StoreEcosystem::Android) {
-        installFDroidAndroidApp(*item);
+        // A launcher ID is not a trusted acquisition source; APKs go
+        // through the explicit local-package confirmation instead.
         return;
     }
 

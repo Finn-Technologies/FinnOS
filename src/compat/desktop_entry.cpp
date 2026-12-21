@@ -367,8 +367,10 @@ std::vector<std::string> expand_desktop_action_exec(const DesktopEntry& entry,
 
 std::vector<std::pair<std::string, std::string>> default_desktop_dirs() {
     std::vector<std::pair<std::string, std::string>> dirs;
+    if (const auto data_home = finn::user_data_home(); !data_home.empty()) {
+        dirs.emplace_back(data_home + "/applications", "desktop");
+    }
     if (const char* home = std::getenv("HOME"); home && *home) {
-        dirs.emplace_back(std::string(home) + "/.local/share/applications", "desktop");
         dirs.emplace_back(std::string(home) + "/.local/share/flatpak/exports/share/applications",
                           "flatpak");
     }

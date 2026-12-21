@@ -127,8 +127,12 @@ has been verified on FinnOS hardware.
 With upstream 0.5.22, an Android confirmation dialog can hide its buttons
 behind the Android navigation bar on desktops with server-side decorations.
 This affects the upstream desktop dialog layout. If a prompt is clipped,
-maximize it to inspect the requested action. Dismiss it if the controls are
+maximise it to inspect the requested action. Dismiss it if the controls are
 unclear. The native Store package confirmation is separate.
+
+Store lists local Android launchers (including with an absolute
+`XDG_DATA_HOME` override). Removing an app dismisses its Store details.
+Store does not resolve a local launcher ID into a remote Android install.
 
 ### Rust transition
 
@@ -144,7 +148,7 @@ Native Linux builds with rustc 1.74+ default to Rust finn-open. Both
 implementations passed APP.OPEN socket parity on x86_64 and ARM64.
 Use `-DFINN_RUST_OPEN=OFF` to select C++ explicitly. Cross builds and
 hosts without a suitable compiler use C++ by default. The Rust session
-broker opens ordinary files, URLs and installed IDs, but APK installation
+broker opens ordinary files, HTTP(S) URLs (including APK links) and installed IDs, but APK installation
 and runtime discovery require the production broker. The Rust compositor and
 GTK preview apps have no verified end-to-end Store, window and shell parity.
 The production session, compositor, apps and privileged tools stay unchanged.
