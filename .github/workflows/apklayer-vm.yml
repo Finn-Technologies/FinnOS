@@ -1,0 +1,18 @@
+name: FinnOS apklayer validation
+on:
+  push:
+    branches: [validation/apklayer-vm]
+permissions:
+  contents: read
+jobs:
+  window:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify our test-only APK
+        run: bash tests/apklayer-fixture.sh
+      - name: Boot disposable FinnOS with its own VKMS kernel and verify a mapped Android window
+        run: bash tests/apklayer-vm.sh

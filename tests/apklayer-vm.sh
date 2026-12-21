@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+set -euo pipefail
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends qemu-system-x86
+docker run --name finn-window -v "$PWD:/src:ro" archlinux:base-devel bash -euc '
+  pacman -Syu --noconfirm --needed git cmake ninja wayland wayland-protocols libxkbcommon freetype2 fontconfig libdrm libinput mesa seatd grim qt6-base qt6-wayland qt6-svg qt6-tools qt6-webengine libcups qpdf qt6-declarative layer-shell-qt xorg-xwayland ttf-dejavu ghostscript python curl dbus rust mkinitcpio kmod
+  cp -a /src /tmp/finn
+  cd /tmp/finn
+  make -j2 CMAKE_FLAGS="-DCMAKE_BUILD_TYPE=Release -DFINN_RUST_OPEN=ON"
+  make install
+  ldconfig
+  printf "y\n" | /usr/local/bin/finn-apklayer-setup --host
+  useradd -m -G video finn
+  cp finn-smoke.apk /tmp/
+  cp tests/apklayer-window.sh /opt/
+  install -m755 tests/apklayer-init.sh /opt/apklayer-init
+  cd /
+  pacman -Sw --noconfirm linux
+  systemd-machine-id-setup
+  bsdtar -xf /var/cache/pacman/pkg/linux-[0-9]*-x86_64.pkg.tar.zst usr/lib/modules/
+  k=$(basename "$(dirname "$(find /usr/lib/modules -name vmlinuz | head -1)")")
+  depmod "$k"
+  cp "/usr/lib/modules/$k/vmlinuz" /boot/linux
+  echo "MODULES=(virtio_pci virtio_blk ext4)" >/tmp/test.conf
+  echo "HOOKS=(base udev block filesystems)" >>/tmp/test.conf
+  mkinitcpio -c /tmp/test.conf -k "$k" -g /boot/test.img
+  rm -rf /tmp/finn /var/cache/pacman/pkg/*
+  mkdir -p /opt/cache
+  curl --fail -L https://github.com/erfanoabdi/apklayer/releases/download/v0.5.22/apklayer-runtime-x86_64-0.5.21.tar.zst -o /opt/cache/apklayer-runtime-x86_64-0.5.21.tar.zst
+'
+docker cp finn-window:/boot/linux linux
+docker cp finn-window:/boot/test.img initrd
+truncate -s 18G guest.img
+mkfs.ext4 -q guest.img
+mkdir rootfs
+sudo mount -o loop guest.img rootfs
+trap 'sudo umount rootfs' EXIT
+docker export finn-window | sudo tar -x --numeric-owner -C rootfs
+sudo umount rootfs
+trap - EXIT
+docker rm finn-window
+accel=(-accel tcg -cpu max)
+if [[ -w /dev/kvm ]]; then accel=(-accel kvm -cpu host); fi
+timeout 20m qemu-system-x86_64 "${accel[@]}" -m 5G -smp 3 -display none -vga none -nic none -no-reboot -serial stdio -kernel linux -initrd initrd -drive file=guest.img,format=raw,if=virtio -append "root=/dev/vda rw console=ttyS0 init=/opt/apklayer-init panic=1" | tee console.log
+grep -q '^FINN_WINDOW_TEST_PASSED' console.log
