@@ -577,12 +577,15 @@ void StoreController::rebuildCatalog() {
         merged.back().installed = false;
     }
 
-    // Reconcile with real installed FinnOS & Linux apps from AppRegistry
+    // Reconcile installed apklayer launchers without enabling remote Android catalogues.
     for (const auto& inst : reg.apps()) {
         const StoreEcosystem eco = map_app_source(inst);
-        if (eco != StoreEcosystem::Native && eco != StoreEcosystem::Flatpak) continue;
+        const bool installed_android = eco == StoreEcosystem::Android && inst.installed;
+        if (eco != StoreEcosystem::Native && eco != StoreEcosystem::Flatpak &&
+            !installed_android) continue;
         bool matched = false;
         for (auto& item : merged) {
+            if (installed_android && item.ecosystem != StoreEcosystem::Android) continue;
             const bool id_match = (item.id == inst.id || item.session_app_id == inst.id ||
                                    ("flatpak:" + item.install_ref) == inst.id ||
                                    item.install_ref == inst.command);
@@ -736,7 +739,11 @@ void StoreController::rebuildFiltered() {
     scored.reserve(all_items_.size());
 
     for (const auto& a : all_items_) {
-        if (a.ecosystem != StoreEcosystem::Native && a.ecosystem != StoreEcosystem::Flatpak) {
+        const bool android_in_library = a.ecosystem == StoreEcosystem::Android && a.installed &&
+                                        (active_tab_ == QLatin1String("installed") ||
+                                         (browsing && has_query));
+        if (a.ecosystem != StoreEcosystem::Native && a.ecosystem != StoreEcosystem::Flatpak &&
+            !android_in_library) {
             continue;
         }
         bool tab_ok = true;

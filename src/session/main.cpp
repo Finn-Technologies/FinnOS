@@ -1454,6 +1454,10 @@ bool open_path_or_url(const finn::AppRegistry& reg, std::string_view target,
         if (error) *error = "empty target";
         return false;
     }
+    // A bare registry ID is a launch target, not a path for the system handler.
+    if (const finn::App* app = reg.find(t); app && app->installed && target == t) {
+        return spawn_app(*app, {}, error);
+    }
     if (t.rfind("http://", 0) == 0 || t.rfind("https://", 0) == 0) {
         // Launch first installed Linux browser (.desktop Internet app) or xdg-open.
         if (const finn::App* browser = reg.browser()) return spawn_app(*browser, t, error);
