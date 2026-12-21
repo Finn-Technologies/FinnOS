@@ -3,7 +3,7 @@ set -euo pipefail
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends qemu-system-x86
 docker run --name finn-window -v "$PWD:/src:ro" archlinux:base-devel bash -euc '
-  pacman -Syu --noconfirm --needed git cmake ninja wayland wayland-protocols libxkbcommon freetype2 fontconfig libdrm libinput mesa seatd grim qt6-base qt6-wayland qt6-svg qt6-tools qt6-webengine libcups qpdf qt6-declarative layer-shell-qt xorg-xwayland ttf-dejavu ghostscript python curl dbus rust mkinitcpio kmod
+  pacman -Syu --noconfirm --needed git cmake ninja wayland wayland-protocols libxkbcommon freetype2 fontconfig libdrm libinput mesa seatd grim qt6-base qt6-wayland qt6-svg qt6-tools qt6-webengine libcups qpdf qt6-declarative layer-shell-qt xorg-xwayland ttf-dejavu ghostscript python curl dbus rust desktop-file-utils qt6-imageformats mkinitcpio kmod
   cp -a /src /tmp/finn
   cd /tmp/finn
   make -j2 CMAKE_FLAGS="-DCMAKE_BUILD_TYPE=Release -DFINN_RUST_OPEN=ON"
@@ -25,8 +25,9 @@ docker run --name finn-window -v "$PWD:/src:ro" archlinux:base-devel bash -euc '
   echo "HOOKS=(base udev block filesystems)" >>/tmp/test.conf
   mkinitcpio -c /tmp/test.conf -k "$k" -g /boot/test.img
   rm -rf /tmp/finn /var/cache/pacman/pkg/*
-  mkdir -p /opt/cache
-  curl --fail -L https://github.com/erfanoabdi/apklayer/releases/download/v0.5.22/apklayer-runtime-x86_64-0.5.21.tar.zst -o /opt/cache/apklayer-runtime-x86_64-0.5.21.tar.zst
+  install -d -m700 -o finn /tmp/finn-runtime
+  runuser -u finn -- env XDG_RUNTIME_DIR=/tmp/finn-runtime dbus-run-session -- /usr/local/bin/finn-apklayer-setup || { tail -60 /home/finn/.local/state/apklayer/default/convert.log; exit 1; }
+  test -s /home/finn/.local/share/apklayer/setup-done
 '
 docker cp finn-window:/boot/linux linux
 docker cp finn-window:/boot/test.img initrd
@@ -39,7 +40,13 @@ docker export finn-window | sudo tar -x --numeric-owner -C rootfs
 sudo umount rootfs
 trap - EXIT
 docker rm finn-window
+launcher=()
 accel=(-accel tcg -cpu max)
+if [[ -c /dev/kvm && ! -w /dev/kvm && $(stat -c %G /dev/kvm) == kvm ]]; then
+  launcher=(sudo -u "$USER" -g kvm)
+  accel=(-accel kvm -cpu host)
+fi
 if [[ -w /dev/kvm ]]; then accel=(-accel kvm -cpu host); fi
-timeout 20m qemu-system-x86_64 "${accel[@]}" -m 5G -smp 3 -display none -vga none -nic none -no-reboot -serial stdio -kernel linux -initrd initrd -drive file=guest.img,format=raw,if=virtio -append "root=/dev/vda rw console=ttyS0 init=/opt/apklayer-init panic=1" | tee console.log
+echo "Guest acceleration: ${accel[*]}"
+timeout 20m "${launcher[@]}" qemu-system-x86_64 "${accel[@]}" -m 5G -smp 3 -display none -vga none -nic none -no-reboot -serial stdio -kernel linux -initrd initrd -drive file=guest.img,format=raw,if=virtio -append "root=/dev/vda rw console=ttyS0 init=/opt/apklayer-init panic=1" | tee console.log
 grep -q '^FINN_WINDOW_TEST_PASSED' console.log

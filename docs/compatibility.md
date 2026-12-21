@@ -116,9 +116,10 @@ Qt utility and recovery-only builder remain available. The Rust display
 tool uses different arguments, the accounts tool only plans mutations, and
 the update verifier does not implement the full OTA updater.
 
-The Rust finn-open now delegates to APP.OPEN like the C++ tool. Build with
-`-DFINN_RUST_OPEN=ON` on native Linux with rustc. C++ remains the default
-pending the socket parity test and a live Store launch. The Rust session
+Native Linux builds with rustc 1.74+ default to Rust finn-open. Both
+implementations passed APP.OPEN socket parity on x86_64 and ARM64.
+Use `-DFINN_RUST_OPEN=OFF` to select C++ explicitly. Cross builds and
+hosts without a suitable compiler use C++ by default. The Rust session
 broker lacks APP.OPEN and XDG/runtime discovery. The Rust compositor and
 GTK preview apps have no verified end-to-end Store, window and shell parity.
 The production session, compositor, apps and privileged tools stay unchanged.

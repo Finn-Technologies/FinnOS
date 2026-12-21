@@ -11,8 +11,9 @@ for i in {1..60}; do [[ -S $WAYLAND_DISPLAY ]] && break; sleep 1; done
 test -S "$WAYLAND_DISPLAY"
 export QT_QPA_PLATFORM=wayland
 finn-session &
-FINN_APKLAYER_CACHE=/opt/cache finn-apklayer-setup
-apklayer install /tmp/finn-smoke.apk
+export JAVA_TOOL_OPTIONS='-XX:TieredStopAtLevel=1 -XX:UseAVX=0'
+test -s "$HOME/.local/share/apklayer/setup-done"
+apklayer install /tmp/finn-smoke.apk || { tail -60 "$HOME/.local/state/apklayer/default/convert.log"; exit 1; }
 python3 - <<'PY'
 import socket
 s = socket.socket(socket.AF_UNIX)
