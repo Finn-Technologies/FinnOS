@@ -8,7 +8,8 @@ verify() {
     curl --fail --location --retry 2 --proto '=https' --proto-redir '=https' "https://f-droid.org/repo/$f" -o "$f"
     echo "$sha  $f" | sha256sum -c -
     "$tools/apksigner" verify --print-certs "$f" > "$name.cert"
-    grep -Fx "Signer #1 certificate SHA-256 digest: $signer" "$name.cert"
+    grep -i 'SHA-256' "$name.cert" || cat "$name.cert"
+    grep -i 'certificate SHA-256 digest:' "$name.cert" | grep -iF "$signer"
     "$tools/aapt" dump badging "$f" | sed -n '1p'
 }
 verify org.fdroid.fdroid_2000053 dac55a0d17b1edf7e7286b48cfbd70c7c52fbb32a00af062c68830a437c47959 43238d512c1e5eb2d6569f4a3afbf5523418b82e0a3ed1552770abb9a9c9ccab
