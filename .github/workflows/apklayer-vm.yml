@@ -1,0 +1,39 @@
+name: FinnOS apklayer validation
+on:
+  push:
+    branches: [validation/apklayer-package]
+permissions:
+  contents: read
+jobs:
+  companions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 0157979c40dd8f049ac84536b35b8c51f34955e7
+          persist-credentials: false
+      - name: Verify integrated revisions and check both companion workspaces
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev
+          for repo in FinnOS-SDK Finn-System-UI; do
+            rev=$(awk -v repo="$repo" '$1 == repo {print $2}' components.lock)
+            git init "$RUNNER_TEMP/$repo"
+            git -C "$RUNNER_TEMP/$repo" fetch --depth 1 "https://github.com/Finn-Technologies/$repo.git" "$rev"
+            git -C "$RUNNER_TEMP/$repo" checkout --detach "$rev"
+            test "$(git -C "$RUNNER_TEMP/$repo" rev-parse HEAD)" = "$rev"
+            cargo check --workspace --locked --manifest-path "$RUNNER_TEMP/$repo/Cargo.toml"
+          done
+          grep -F "$(awk '$1=="FinnOS-SDK" {print $2}' components.lock)" "$RUNNER_TEMP/Finn-System-UI/rust/shell/Cargo.toml"
+  window:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify our test-only APK
+        run: bash tests/apklayer-fixture.sh
+      - name: Boot disposable FinnOS with its own VKMS kernel and verify a mapped Android window
+        run: bash tests/apklayer-vm.sh
