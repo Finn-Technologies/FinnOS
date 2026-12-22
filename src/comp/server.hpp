@@ -390,7 +390,7 @@ private:
     bool eye_care_ = false;
     bool tap_to_click_ = true;
     QSet<libinput_device*> touchpads_;
-    bool natural_scroll_ = false;
+    bool natural_scroll_ = true;
     std::string kb_layout_ = "us";
     std::string kb_variant_;
     std::uint64_t last_activity_msec_ = 0;

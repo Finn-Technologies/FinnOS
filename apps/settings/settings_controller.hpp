@@ -789,7 +789,7 @@ private:
     double scroll_speed_ = 1.0;
     bool speaker_guard_unverified_ = false;
     void checkSpeakerGuard();
-    bool natural_scroll_ = false;
+    bool natural_scroll_ = true;
     // Trailing-edge debounce for slider drags: the setters update the
     // in-memory values (and the UI) on every move, but the settings file
     // writes land once the drag settles instead of on every pointer-move.

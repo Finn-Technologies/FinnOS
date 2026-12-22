@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string_view>
 
 namespace finn::input {
 
@@ -32,6 +33,23 @@ inline int apply_scroll_angle(int angle, double speed, bool natural) {
     const double direction = natural ? -1.0 : 1.0;
     return static_cast<int>(
         std::lround(angle * direction * clamp_scroll_speed(speed)));
+}
+
+// UTM delivers both host trackpad gestures and wheel ticks on a QEMU pointer.
+inline bool qemu_pointer(std::string_view name) {
+    return name.starts_with("QEMU ") &&
+           (name.ends_with("USB Tablet") || name.ends_with("USB Mouse"));
+}
+
+enum class ScrollSource { Tuned, Touchpad, VirtualPointer, Wheel };
+
+inline int forwarded_angle(int angle, ScrollSource source, double wheel_speed,
+                           double finger_speed, bool natural, bool inverted) {
+    if (source == ScrollSource::Tuned) return angle;
+    if (source == ScrollSource::Touchpad)
+        return apply_scroll_angle(angle, finger_speed, natural != inverted);
+    return apply_scroll_angle(angle, wheel_speed,
+                              source == ScrollSource::VirtualPointer && natural != inverted);
 }
 
 }  // namespace finn::input

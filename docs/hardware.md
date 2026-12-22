@@ -2,6 +2,8 @@
 
 FinnOS targets 64-bit **`x86_64`** and **`aarch64`** systems. 32-bit architectures (`i686`, `armv7h`) are unsupported.
 
+Trackpad scrolling follows finger movement by default. Turn off **Natural scrolling** in Settings to reverse it. Existing `natural_scroll=0` preferences remain off. Physical mouse wheels keep their usual direction. In UTM, QEMU USB tablet and mouse devices carry both host trackpad and wheel input, so the toggle affects both.
+
 ---
 
 ## 1. Reference & Verified Targets

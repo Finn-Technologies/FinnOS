@@ -886,7 +886,20 @@ bool test_pointer_tuning() {
         if (angle % 12 != 0) return false;
         total += angle;
     }
-    return total == 120;
+    if (total != 120) return false;
+    if (!qemu_pointer("QEMU QEMU USB Tablet") || !qemu_pointer("QEMU QEMU USB Mouse") ||
+        qemu_pointer("USB Mouse")) return false;
+    for (int angle : {-120, 120}) {
+        if (forwarded_angle(angle, ScrollSource::VirtualPointer, 1, 2, true, false) != -angle)
+            return false;
+        if (forwarded_angle(angle, ScrollSource::VirtualPointer, 1, 2, false, false) != angle)
+            return false;
+    }
+    if (forwarded_angle(total, ScrollSource::Tuned, 2, 0.5, true, false) != 120) return false;
+    if (forwarded_angle(-120, ScrollSource::Wheel, 1, 2, true, false) != -120) return false;
+    if (forwarded_angle(-120, ScrollSource::Touchpad, 2, 1, true, false) != 120) return false;
+    if (forwarded_angle(120, ScrollSource::Touchpad, 2, 1, true, true) != 120) return false;
+    return forwarded_angle(-120, ScrollSource::Touchpad, 2, 1, false, false) == -120;
 }
 
 int main() {

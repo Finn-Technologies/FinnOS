@@ -2604,10 +2604,22 @@ bool CompositorServer::eventFilter(QObject* watched, QEvent* event) {
                                     dy = we->pixelDelta().y() * 8;
                                     dx = we->pixelDelta().x() * 8;
                                 }
-                                dy = finn::input::apply_scroll_angle(
-                                    dy, scroll_speed_, natural_scroll_);
-                                dx = finn::input::apply_scroll_angle(
-                                    dx, scroll_speed_, natural_scroll_);
+                                // Our libinput events already include speed and direction.
+                                using finn::input::ScrollSource;
+                                auto source = ScrollSource::Wheel;
+                                if (we->source() == Qt::MouseEventSynthesizedByApplication)
+                                    source = ScrollSource::Tuned;
+                                else if (we->device()->type() == QInputDevice::DeviceType::TouchPad)
+                                    source = ScrollSource::Touchpad;
+                                else if (finn::input::qemu_pointer(we->device()->name().toStdString()))
+                                    source = ScrollSource::VirtualPointer;
+                                const auto forward = [&](int angle) {
+                                    return finn::input::forwarded_angle(
+                                        angle, source, scroll_speed_, finger_speed_,
+                                        natural_scroll_, we->inverted());
+                                };
+                                dy = forward(dy);
+                                dx = forward(dx);
                                 if (dy != 0) seat->sendMouseWheelEvent(Qt::Vertical, dy);
                                 if (dx != 0) seat->sendMouseWheelEvent(Qt::Horizontal, dx);
                                 we->accept();
@@ -3329,42 +3341,40 @@ void CompositorServer::handleLibinputEvents() {
                                                        FingerScroll& finger) {
                         if (!libinput_event_pointer_has_axis(p, axis)) return 0;
                         if (type == LIBINPUT_EVENT_POINTER_SCROLL_WHEEL) {
-                            return finn::input::apply_scroll_angle(
+                            auto* device = libinput_event_get_device(
+                                libinput_event_pointer_get_base_event(p));
+                            const char* name = libinput_device_get_name(device);
+                            using finn::input::ScrollSource;
+                            const auto source = name && finn::input::qemu_pointer(name)
+                                ? ScrollSource::VirtualPointer : ScrollSource::Wheel;
+                            return finn::input::forwarded_angle(
                                 -static_cast<int>(std::lround(
                                     libinput_event_pointer_get_scroll_value_v120(p, axis))),
-                                scroll_speed_, natural_scroll_);
+                                source, scroll_speed_, finger_speed_, natural_scroll_, false);
                         }
                         return finger.take(
                             libinput_event_pointer_get_scroll_value(p, axis),
                             type == LIBINPUT_EVENT_POINTER_SCROLL_FINGER ? finger_speed_ : scroll_speed_,
-                            natural_scroll_);
+                            type == LIBINPUT_EVENT_POINTER_SCROLL_FINGER && natural_scroll_);
                     };
                     const QPoint angle_delta(
                         angle(LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL, finger_scroll_x_),
                         angle(LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL, finger_scroll_y_));
                     if (!angle_delta.isNull()) {
                         const QPointF global = output_window_->position() + at;
-#ifdef FINN_HAVE_GUI_PRIVATE
-#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+#if defined(FINN_HAVE_GUI_PRIVATE) && QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
                         QWindowSystemInterface::handleWheelEvent(
-                            output_window_, at, global, QPoint(),
-                            angle_delta,
-                            QGuiApplication::queryKeyboardModifiers());
-#else
-                        QWindowSystemInterface::handleWheelEvent(
-                            output_window_, at, global,
-                            angle_delta, QPoint(),
-                            QGuiApplication::queryKeyboardModifiers(),
-                            Qt::Vertical);
-#endif
+                            output_window_, at, global, QPoint(), angle_delta,
+                            QGuiApplication::queryKeyboardModifiers(), Qt::NoScrollPhase,
+                            Qt::MouseEventSynthesizedByApplication);
 #else
                         QCoreApplication::postEvent(
                             output_window_,
-                            new QWheelEvent(at, global, QPoint(),
-                                            angle_delta,
+                            new QWheelEvent(at, global, QPoint(), angle_delta,
                                             libinput_buttons_,
                                             QGuiApplication::queryKeyboardModifiers(),
-                                            Qt::NoScrollPhase, false));
+                                            Qt::NoScrollPhase, false,
+                                            Qt::MouseEventSynthesizedByApplication));
 #endif
                     }
                 }

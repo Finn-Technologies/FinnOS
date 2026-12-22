@@ -129,6 +129,8 @@ bool test_settings_roundtrip() {
     CHECK(clamped.pointer_speed == 1.0);
     CHECK(clamped.scroll_speed == 1.0);
     CHECK(clamped.natural_scroll);
+    CHECK(finn::sys::parse_settings("").natural_scroll);
+    CHECK(!finn::sys::parse_settings("natural_scroll=0\n").natural_scroll);
     CHECK(finn::sys::parse_settings("dark=1\n").pointer_speed == 1.0);
     return true;
 }
