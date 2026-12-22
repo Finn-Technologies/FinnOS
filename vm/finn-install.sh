@@ -109,6 +109,7 @@ STEP="arguments"
 die() { echo "error: $*" >&2; exit 1; }
 
 CLEANUP_MOUNTS=()
+MOUNTED_ISO=0
 cleanup_temp_mounts() {
     local idx
     for (( idx=${#CLEANUP_MOUNTS[@]}-1; idx>=0; idx-- )); do
@@ -116,6 +117,10 @@ cleanup_temp_mounts() {
         rmdir "${CLEANUP_MOUNTS[$idx]}" 2>/dev/null || true
     done
     CLEANUP_MOUNTS=()
+    if [ "$MOUNTED_ISO" = 1 ]; then
+        umount "$ISO_MNT" 2>/dev/null || echo "warning: could not unmount $ISO_MNT"
+        MOUNTED_ISO=0
+    fi
 }
 
 stop_log() {
@@ -608,14 +613,18 @@ elif [ -n "$OFFLINE_ROOT" ] && [ -f "$OFFLINE_ROOT/opt/finnos/vm/finn-chroot.sh"
     echo "payload found in offline image: $SRC"
 else
     mkdir -p "$ISO_MNT"
-    for dev in $(blkid -o device -t LABEL=FINNOS 2>/dev/null || true); do
-        mount "$dev" "$ISO_MNT" && break
-    done
+    if ! mountpoint -q "$ISO_MNT"; then
+        for dev in $(blkid -o device -t LABEL=FINNOS 2>/dev/null || true); do
+            if mount -o ro "$dev" "$ISO_MNT"; then
+                MOUNTED_ISO=1
+                break
+            fi
+        done
+    fi
     if mountpoint -q "$ISO_MNT" 2>/dev/null && [ -f "$ISO_MNT/vm/finn-chroot.sh" ]; then
         SRC="$ISO_MNT"
         echo "install disc found on $ISO_MNT"
     else
-        umount "$ISO_MNT" 2>/dev/null || true
         if [ "$OFFLINE_ONLY" = 1 ] && [ -z "$OFFLINE_IMAGE_KIND" ] && [ "$INSTALL_MODE" != "repair-boot" ]; then
             die "offline source tree (/opt/finnos) is missing"
         fi
@@ -804,56 +813,70 @@ case "$DISK" in
     *)      PART="$DISK" ;;
 esac
 
-disk_of() {
-    local dev="$1" parent dev_dir
-    dev="$(readlink -f "$dev" 2>/dev/null || printf '%s' "$dev")"
-    dev_dir="$(dirname "$dev")"
-    parent="$(lsblk -no PKNAME "$dev" 2>/dev/null | head -n1 || true)"
-    printf '%s/%s\n' "$dev_dir" "${parent:-$(basename "$dev")}"
+# The device mounted at / can be a Btrfs subvolume inside several
+# device-mapper layers. Check every ancestor, including all RAID legs.
+protect_install_sources() {
+    local mnt src ancestors dev
+    for mnt in / /boot /boot/efi "$LIVE_BOOTMNT" "$LIVE_AIROOTFS" "$RECOVERY_MNT" \
+               "$OFFLINE_IMAGE_FILE" "$OFFLINE_ROOT" "$OFFLINE_KERNEL" "$OFFLINE_SFS_PATH" \
+               "$SRC" "$PROFILE_PACKAGES"; do
+        [ -n "$mnt" ] && [ -e "$mnt" ] || continue
+        src="$(findmnt -no SOURCE -T "$mnt")" || die "cannot identify the source of $mnt"
+        src="${src%%\[*}"
+        case "$src" in
+            /dev/*) ;;
+            /*) [ "${FINN_ALLOW_FILE_DISK:-0}" = 1 ] || continue ;;
+            *) continue ;;
+        esac
+        ancestors="$(lsblk -srno PATH "$src")" || die "cannot determine which disk backs $mnt"
+        [ -n "$ancestors" ] || die "cannot determine which disk backs $mnt"
+        while IFS= read -r dev; do
+            if [ "$dev" = "$DISK" ] || [ "$dev" -ef "$DISK" ]; then
+                die "$DISK backs $mnt ($src); refusing to modify the active live/recovery medium"
+            fi
+        done <<< "$ancestors"
+    done
 }
 
-umount -R "$MNT" 2>/dev/null || true
-
-# Protect the running OS, live USB, and active recovery partition from EVER being erased.
-for mnt in / /boot /boot/efi "$LIVE_BOOTMNT" "$LIVE_AIROOTFS" "$RECOVERY_MNT"; do
-    [ -d "$mnt" ] || continue
-    src="$(findmnt -no SOURCE -T "$mnt" 2>/dev/null || true)"
-    case "$src" in
-        /dev/*) ;;
-        /*) [ "${FINN_ALLOW_FILE_DISK:-0}" = 1 ] || continue ;;
-        *) continue ;;
-    esac
-    if [ "$(disk_of "$src")" = "$DISK" ]; then
-        die "$DISK backs $mnt ($src); refusing to modify the active live/recovery medium"
-    fi
-done
-
-# Unmount any leftover target-disk mounts or swap cleanly when --yes is passed,
-# or refuse interactively if a partition on DISK is busy.
-swaps="$(swapon --show=NAME --noheadings 2>/dev/null || true)"
-while read -r name type; do
-    [ -n "$name" ] || continue
-    [ "/dev/$name" = "$DISK" ] && continue
-    target="$(findmnt -rno TARGET -S "/dev/$name" 2>/dev/null || true)"
-    if [ -n "$target" ]; then
-        if [ "$ASSUME_YES" = 1 ]; then
-            echo "unmounting target partition /dev/$name from $target"
-            umount -R "$target" 2>/dev/null || umount -f "/dev/$name" 2>/dev/null ||
-                die "/dev/$name on $DISK is mounted at $target and could not be unmounted"
-        else
-            die "/dev/$name on $DISK is mounted at $target; unmount it first"
+# --yes confirms the selected layout. It cannot authorize evicting unrelated
+# mounts under /mnt, disabling swap or writing through an active mapping.
+check_target_idle() {
+    local mounts target swaps swap tree node type ro mounted found_disk=0 found_target=0
+    local selected="${ROOT_PART_ARG:-$RESIZE_PART_ARG}"
+    MNT="$(readlink -f "$MNT")" || die "cannot resolve the installation mount point"
+    [ -n "$MNT" ] && [ "$MNT" != / ] || die "invalid installation mount point"
+    mounts="$(findmnt -lno TARGET)" || die "cannot inspect existing mounts"
+    while IFS= read -r target; do
+        case "$target" in
+            "$MNT"|"$MNT"/*) die "$target is already mounted. Unmount it before installation." ;;
+        esac
+    done <<< "$mounts"
+    swaps="$(swapon --raw --show=NAME --noheadings)" || die "cannot check active swap"
+    tree="$(lsblk -rno PATH,TYPE,RO,MOUNTPOINTS "$DISK")" || die "cannot inspect $DISK"
+    while read -r node type ro mounted; do
+        [ -n "$node" ] || continue
+        if [ "$node" -ef "$DISK" ]; then
+            found_disk=1
+        elif [ "$type" != part ]; then
+            die "$node is an active mapping on $DISK. Close it before installation."
+        elif [ -n "$selected" ] && [ "$node" -ef "$selected" ]; then
+            found_target=1
         fi
+        [ "$ro" = 0 ] || die "$node is read-only or its write status is unknown"
+        while IFS= read -r swap; do
+            [ -z "$swap" ] || [ ! "$swap" -ef "$node" ] || die "$node is active swap. Disable it first."
+        done <<< "$swaps"
+        [ -z "$mounted" ] || die "$node is mounted at $mounted. Unmount it first."
+    done <<< "$tree"
+    [ "$found_disk" = 1 ] || die "cannot inspect the disk layout for $DISK"
+    if [ -n "$selected" ]; then
+        is_dev_node "$selected" && [ "$found_target" = 1 ] ||
+            die "$selected is not a partition on $DISK"
     fi
-    case " $(echo "$swaps") " in
-        *" /dev/$name "*)
-            if [ "$ASSUME_YES" = 1 ]; then
-                swapoff "/dev/$name" 2>/dev/null || die "/dev/$name on $DISK is active swap and could not be disabled"
-            else
-                die "/dev/$name on $DISK is in use as swap; swapoff it first"
-            fi
-            ;;
-    esac
-done <<< "$(lsblk -lno NAME,TYPE "$DISK" 2>/dev/null | tail -n +2)"
+}
+
+protect_install_sources
+check_target_idle
 
 if [ "$ASSUME_YES" != 1 ]; then
     echo
@@ -865,6 +888,9 @@ if [ "$ASSUME_YES" != 1 ]; then
     if [ "$confirm" != "$DISK" ] && [ "$confirm" != "$DISK_ARG" ]; then
         die "not confirmed; nothing was written"
     fi
+    # A disk can be mounted while the confirmation prompt is open.
+    protect_install_sources
+    check_target_idle
 fi
 
 # Helpers for safe, overlap-free GPT & MBR partition creation.
@@ -1350,11 +1376,12 @@ elif [ "$INSTALL_MODE" = "partition" ] || [ "$INSTALL_MODE" = "reinstall" ]; the
 
 elif [ "$INSTALL_MODE" = clean ]; then
     # ── Clean Whole-Disk Erase (GPT default or explicit MBR) ─────────────────
-    while read -r name; do
-        [ -n "$name" ] || continue
-        is_dev_node "/dev/$name" || continue
-        wipefs -a "/dev/$name" 2>/dev/null || true
-    done <<< "$(lsblk -lno NAME "$DISK" 2>/dev/null | tail -n +2)"
+    old_parts="$(snapshot_parts)" || die "cannot list partitions on $DISK"
+    while IFS= read -r part; do
+        [ -n "$part" ] || continue
+        is_dev_node "$part" || die "$part disappeared from $DISK"
+        wipefs -a "$part" || die "wipefs failed on $part"
+    done <<< "$old_parts"
     wipefs -a "$DISK" || die "wipefs failed on $DISK"
 
     # Determine whether to allocate a local FINNOS_RECOVERY partition (default 4096 MiB if requested & room).

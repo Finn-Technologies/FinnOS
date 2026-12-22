@@ -179,12 +179,26 @@ if [[ "$args" == *"-no PARTN"* ]]; then
     echo "$n"
     exit 0
 fi
-if [[ "$args" == *"-no PKNAME"* ]]; then
+if [[ "$args" == *"-srno PATH"* ]]; then
     target="${{@: -1}}"
-    if [[ "$target" == "{live_disk}"* ]]; then
-        basename "{live_disk}"
+    echo "$target"
+    if [[ "$target" == "/dev/mapper/live" ]]; then
+        echo "/dev/mapper/luks"
+        echo "{disk}p1"
+        echo "{disk}"
+    elif [[ "$target" == "{live_disk}"* ]]; then
+        echo "{live_disk}"
     else
-        basename "{disk}"
+        echo "{disk}"
+    fi
+    exit 0
+fi
+if [[ "$args" == *"-rno PATH,TYPE,RO,MOUNTPOINTS"* ]]; then
+    if [ -f "{st}/block-tree" ]; then
+        cat "{st}/block-tree"
+    else
+        echo "{disk} disk 0"
+        awk -F'|' '{{print $1 " part 0"}}' "{st}/parts.txt"
     fi
     exit 0
 fi
@@ -311,6 +325,11 @@ exit 0
 echo "findmnt $*" >> "{st}/calls.log"
 args="$*"
 target="${{@: -1}}"
+if [[ "$args" == *"-lno TARGET"* ]]; then
+    echo /
+    cut -d'|' -f1 "{st}/mounts.txt"
+    exit 0
+fi
 if [[ "$args" == *"-no SOURCE -T"* ]]; then
     if [ "$target" = "{self.bootmnt}" ] || [ "$target" = "{self.airootfs}" ]; then
         echo "{live_disk}1"
@@ -355,7 +374,7 @@ fi
 echo "FINN_CHROOT_COMPLETE"
 """)
 
-        for simple in ("wipefs", "sgdisk", "partprobe", "udevadm", "swapon",
+        for simple in ("wipefs", "sgdisk", "partprobe", "udevadm", "swapon", "sync",
                        "swapoff", "ntfsfix", "ntfsresize", "e2fsck", "resize2fs",
                        "btrfs", "mountpoint", "unsquashfs"):
             if simple == "unsquashfs":
@@ -448,6 +467,54 @@ class RecoveryInstallerEndToEndTest(unittest.TestCase):
             h = _InstallerHarness(tmp, disk_bytes=0)
             self.assert_no_disk_writes(h, h.run(["--disk", h.disk, "--yes", "--offline-only"]),
                                        "capacity")
+
+    def test_storage_preflight_never_evicts_active_devices(self):
+        for state, message in (
+            ("nested-live", "active live/recovery medium"),
+            ("occupied-mnt", "already mounted"),
+            ("mounted-disk", "mounted at"),
+            ("mounted-part", "mounted at"),
+            ("swap", "active swap"),
+            ("read-only", "read-only"),
+            ("mapping", "active mapping"),
+            ("missing-tree", "inspect"),
+        ):
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as tmp:
+                h = _InstallerHarness(tmp, existing_parts=[{"name": "nvme0n1p1"}])
+                part = h.disk + "p1"
+                tree = Path(h.state_dir) / "block-tree"
+                if state == "nested-live":
+                    Path(h.mounts_file).write_text("/|/dev/mapper/live[/@]\n")
+                elif state == "occupied-mnt":
+                    Path(h.mounts_file).write_text(f"{h.mnt_dir}/backup|/dev/sdc1\n")
+                elif state == "mounted-disk":
+                    tree.write_text(f"{h.disk} disk 0 /srv\n")
+                elif state == "mounted-part":
+                    tree.write_text(f"{h.disk} disk 0\n{part} part 0 /home\n")
+                elif state == "swap":
+                    h._write_tool("swapon", f"printf '%s\\n' /dev/zram0 {part} /dev/zram1")
+                elif state == "read-only":
+                    tree.write_text(f"{h.disk} disk 1\n")
+                elif state == "mapping":
+                    tree.write_text(f"{h.disk} disk 0\n{part} part 0\n/dev/dm-2 crypt 0\n")
+                elif state == "missing-tree":
+                    tree.touch()
+                result = h.run(["--disk", h.disk, "--yes", "--offline-only"])
+                self.assert_no_disk_writes(h, result, message)
+                self.assertNotIn("umount ", h.calls())
+
+    def test_selected_root_and_resize_targets_must_belong_to_disk(self):
+        for mode in ("partition", "reinstall", "repair-boot", "dualboot-resize"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                h = _InstallerHarness(tmp, existing_parts=[{"name": "nvme0n1p1"}])
+                other = Path(h.dev_dir) / "sdc1"
+                other.touch()
+                options = (["--resize-part", str(other), "--resize-mb", "16000"]
+                           if mode == "dualboot-resize" else ["--root-part", str(other)])
+                result = h.run(["--disk", h.disk, "--mode", mode, "--firmware", "bios",
+                                "--yes", "--offline-only", *options])
+                self.assert_no_disk_writes(h, result, "partition on")
+                self.assertNotIn("umount ", h.calls())
 
     def test_missing_or_ambiguous_new_partition_is_never_formatted(self):
         for new, removed in ((0, False), (2, False), (1, True)):

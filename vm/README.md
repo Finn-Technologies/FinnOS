@@ -53,4 +53,6 @@ Installs FinnOS from the live squashfs or `FINNOS_RECOVERY` partition without re
 
 For each partition added to an existing table, the installer waits for device discovery and requires exactly one new partition with the previous entries still present. If discovery is ambiguous, it stops before formatting. The partition table may already have changed. Inspect `lsblk` and the partition boundaries before retrying.
 
+Run from separate media. Unmount all filesystems on the target disk, close active mappings, and disable swap on it before starting. Keep the installation mount point (normally `/mnt`) and its subdirectories free of mounts. The installer checks these conditions with or without `--yes` and leaves existing mounts and swap alone. Both `--root-part` and `--resize-part` must identify a partition on the selected disk.
+
 For unattended clean installs across multiple computers, see [Managed installations](../docs/managed-install.md). A reusable profile sets the locale, keyboard, Wi-Fi, driverless printers, SMB and NFS mounts, browser associations and desktop preferences. Each computer gets a separate administrator password.
