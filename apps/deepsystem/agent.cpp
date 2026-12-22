@@ -10,7 +10,7 @@
 #include <QNetworkProxy>
 #include <QSettings>
 
-static const QStringList apps{"settings", "files", "notes", "calculator", "monitor", "store", "archive", "viewer", "capture", "flourish", "terminal"};
+static const QStringList apps{"settings", "files", "notes", "calculator", "monitor", "store", "archive", "viewer", "capture", "elaris", "terminal"};
 
 static const QStringList preferences{"theme dark", "theme light", "motion reduced", "motion full"};
 

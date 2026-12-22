@@ -82,7 +82,7 @@ private:
 
     void watchDesktopLocale(const QString& display_name);
 
-    // A widget application: Store and Flourish open QFileDialog, and Qt aborts
+    // A widget application: Store opens QFileDialog, and Qt aborts
     // if a widget is created without one.
     QApplication app_;
     QQmlApplicationEngine engine_;

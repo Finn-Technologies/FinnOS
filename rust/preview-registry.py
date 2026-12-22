@@ -6,7 +6,6 @@ from pathlib import Path
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="Absolute binary directory in the guest")
-    parser.add_argument("--browser", action="store_true", help="Include the optional WebKit build")
     args = parser.parse_args()
     directory = args.directory
     if not directory.is_absolute() or any(
@@ -19,7 +18,8 @@ def main():
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         app, name, icon, _, note = map(str.strip, line.split("|"))
-        if app == "flourish" and not args.browser:
+        if app == "elaris":
+            print(line)
             continue
         if app == "settings":
             command = str(directory / "finn-settings-rs")

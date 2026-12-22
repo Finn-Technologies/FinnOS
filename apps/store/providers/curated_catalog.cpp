@@ -31,25 +31,24 @@ std::vector<StoreAppItem> build_curated_catalog() {
     }
     {
         StoreAppItem a;
-        a.id = "flourish";
-        a.session_app_id = "flourish";
-        a.name = "Flourish";
-        a.subtitle = "Fluid web browser with sidebar spaces, downloads & extensions";
-        a.description = "Modern multi-tab browser built for FinnOS with smooth spring transitions, split view, built-in downloads manager, and Chrome extension support.";
-        a.developer = "FinnOS";
-        a.version = "1.0.0";
+        a.id = "elaris";
+        a.session_app_id = "elaris";
+        a.name = "Elaris";
+        a.subtitle = "Web browser";
+        a.description = "Browse the web with the Ladybird engine.";
+        a.developer = "Oblique";
+        a.version = "0.1.0";
         a.category = "Internet";
         a.ecosystem = StoreEcosystem::Native;
-        a.icon = "flourish";
+        a.icon = "elaris";
 
-        a.verified = true;
-        a.verified_source = "FinnOS";
+        a.verified = false;
         a.curated = true;
         a.featured_hero = true;
         a.editorial_tag = "FEATURED";
         a.accent_hex = "#0A84FF";
         a.permissions = {"Wayland", "Network", "Downloads"};
-        a.install_ref = "flourish";
+        a.install_ref = "elaris";
         out.push_back(std::move(a));
     }
     {

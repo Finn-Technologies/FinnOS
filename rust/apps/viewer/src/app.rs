@@ -1,4 +1,4 @@
-//! Viewer application: one frosted glass window with the Finn-Viewer layout
+//! Viewer application: one frosted glass window with the Viewer layout
 //! (floating top bar, edge-to-edge stage, bottom HUD pill, Info card) extended
 //! with a glass page/gallery rail and a PDF tools panel. Documents are rendered
 //! by the existing Rust engine daemon; CraftLibs stay in that backend.

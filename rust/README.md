@@ -1,6 +1,6 @@
 # FinnOS Rust Workspace
 
-This workspace hosts the pure-Rust UI SDK (`finn-ui`), session client (`finn-session-client`), system/recovery crates (`finn-system`, `finn-recovery`), 1:1 Figma glass shell (`finn-shell-rs`), and all 12 standalone redesigned system applications. Each component and app is also published as its own repository under [Finn-Technologies](https://github.com/Finn-Technologies) — see [docs/repositories.md](../docs/repositories.md) for the full 16-repo map and `components.lock` pinning model.
+This workspace hosts the pure-Rust UI SDK (`finn-ui`), session client (`finn-session-client`), system/recovery crates (`finn-system`, `finn-recovery`), 1:1 Figma glass shell (`finn-shell-rs`), and all 11 standalone redesigned system applications. Each component and app is also published as its own repository under [Finn-Technologies](https://github.com/Finn-Technologies) — see [docs/repositories.md](../docs/repositories.md) for the full 15-repo map and `components.lock` pinning model.
 
 ![Dark iridescent desktop with 4-pill blurred dock](../docs/rust-preview/desktop.jpg)
 
@@ -17,7 +17,7 @@ cargo build --manifest-path rust/Cargo.toml --locked --release --workspace
 cargo test --manifest-path rust/Cargo.toml --locked --workspace
 ```
 
-The optional `browser` feature in `finn-flourish` (and legacy `finn-desktop-rs`) requires WebKitGTK 4.1. Default workspace members for plain Cargo commands are the [boot inspector](boot/README.md), [scene library](comp/README.md), and [session client](session/README.md), which build without GTK. The ISO, installer, and VM source archives exclude Cargo build output.
+Default workspace members for plain Cargo commands are the [boot inspector](boot/README.md), [scene library](comp/README.md), and [session client](session/README.md), which build without GTK. The ISO, installer, and VM source archives exclude Cargo build output.
 
 ## Shell Screens (`finn-shell-rs`)
 
@@ -37,24 +37,23 @@ The [design file](https://www.figma.com/design/mcYHWcWRQEKwbXC7H6wFhb/FinnOS---A
 
 Additional historical captures in `docs/rust-preview/`: [country.jpg](../docs/rust-preview/country.jpg), [dark.jpg](../docs/rust-preview/dark.jpg), [devices.jpg](../docs/rust-preview/devices.jpg), [language.jpg](../docs/rust-preview/language.jpg), [qt-launcher.jpg](../docs/rust-preview/qt-launcher.jpg), and [recovery.jpg](../docs/rust-preview/recovery.jpg).
 
-## Standalone System Applications (12)
+## Standalone System Applications (11)
 
-Each app is a standalone crate under `rust/apps/<id>` and published as its own repository under `Finn-Technologies`. All 12 render pure-Rust icons/media via `finn_ui::media` (zero `glycin` subprocesses) and subscribe to live dark/light, accent, and reduced-motion changes.
+Each app is a standalone crate under `rust/apps/<id>` and published as its own repository under `Finn-Technologies`. All 11 render pure-Rust icons/media via `finn_ui::media` (zero `glycin` subprocesses) and subscribe to live dark/light, accent, and reduced-motion changes.
 
 | App | Repo | Preview | Implemented Behavior & Limits |
 | --- | --- | --- | --- |
-| Settings | `Finn-Settings` | [about.jpg](../docs/rust-preview/about.jpg), [sound.jpg](../docs/rust-preview/sound.jpg) | `800×500` `GlassWindow` matching Figma `20:64` (About) and `71:54` (Sound); live `wpctl` volume/mute, Appearance dark/accent/reduced-motion/wallpaper, Display/Wi-Fi/BT/Network/General live telemetry |
-| Files | `Finn-Files` | [files.jpg](../docs/rust-preview/files.jpg) | `920×580` `GlassWindow`, `220px` sidebar, breadcrumbs, Grid/List toggle, vector folder SVG icons, create/rename/duplicate/delete, `statvfs` free space |
-| Terminal | `Finn-Terminal` | [terminal.jpg](../docs/rust-preview/terminal.jpg) | `820×520` translucent `GlassWindow`, pure-Rust `libc::openpty` + VT100/ANSI/truecolor renderer (zero `libvte`), tabs, scrollback, zoom, clipboard |
-| Monitor | `Finn-Monitor` | [monitor.jpg](../docs/rust-preview/monitor.jpg) | `860×540` `GlassWindow`, 1s `/proc` sampling, smooth Cairo spline/area graphs, sortable/searchable process list, confirmed `SIGTERM` (`PID > 1`) |
-| Notes | `Finn-Notes` | [notes.jpg](../docs/rust-preview/notes.jpg) | `860×540` `GlassWindow`, atomic version-checked saves (`FileVersion` + guards), unsaved/conflict prompts, search, export, word/char counter |
-| Calculator | `Finn-Calculator` | [calculator.jpg](../docs/rust-preview/calculator.jpg) | `380×540` (expands to `560×540` Scientific), recursive-descent parser, spring-animated tactile keys, history drawer |
-| Viewer | `Finn-Viewer` | [viewer.jpg](../docs/rust-preview/viewer.jpg) | `900×600` `GlassWindow`, pure-Rust image decoding (`finn_ui::media`), spring zoom, drag pan, rotate, sibling nav; PDF remains in the Qt app |
-| Archive | `Finn-Archive` | [archive.jpg](../docs/rust-preview/archive.jpg) | `820×520` `GlassWindow`, pure-Rust `flate2`/`tar`/`zip` (deflate only), zip-slip/symlink/overwrite guards |
-| Store | `Finn-Store` | [store.jpg](../docs/rust-preview/store.jpg) | `920×580` `GlassWindow`, live `finn-session-client` catalogue/launch, confirmed per-user Flatpak install/uninstall |
-| Capture | `Finn-Capture` | [capture.jpg](../docs/rust-preview/capture.jpg) | Compact `620×152` floating toolbar (expands to `620×480` preview), delayed 3s/5s grabs via `finn_desktop_v1` `OP_CAPTURE`, save PNG, copy, open in Viewer |
-| DeepSystem | `Finn-DeepSystem` | [deepsystem.jpg](../docs/rust-preview/deepsystem.jpg) | `880×560` `GlassWindow`, opt-in loopback-only (`127.0.0.1:<port>`) HTTP/1.1 chat client; zero weights, zero automatic inference |
-| Flourish | `Finn-Flourish` | [flourish.jpg](../docs/rust-preview/flourish.jpg) | `1020×660` vertical-tab `GlassWindow`, URL allow-list validator; real WebKitGTK 4.1 behind `--features browser` |
+| Settings | `Settings` | [about.jpg](../docs/rust-preview/about.jpg), [sound.jpg](../docs/rust-preview/sound.jpg) | `800×500` `GlassWindow` matching Figma `20:64` (About) and `71:54` (Sound); live `wpctl` volume/mute, Appearance dark/accent/reduced-motion/wallpaper, Display/Wi-Fi/BT/Network/General live telemetry |
+| Files | `Files` | [files.jpg](../docs/rust-preview/files.jpg) | `920×580` `GlassWindow`, `220px` sidebar, breadcrumbs, Grid/List toggle, vector folder SVG icons, create/rename/duplicate/delete, `statvfs` free space |
+| Terminal | `Console` | [terminal.jpg](../docs/rust-preview/terminal.jpg) | `820×520` translucent `GlassWindow`, pure-Rust `libc::openpty` + VT100/ANSI/truecolor renderer (zero `libvte`), tabs, scrollback, zoom, clipboard |
+| Monitor | `Monitor` | [monitor.jpg](../docs/rust-preview/monitor.jpg) | `860×540` `GlassWindow`, 1s `/proc` sampling, smooth Cairo spline/area graphs, sortable/searchable process list, confirmed `SIGTERM` (`PID > 1`) |
+| Notes | `Notes` | [notes.jpg](../docs/rust-preview/notes.jpg) | `860×540` `GlassWindow`, atomic version-checked saves (`FileVersion` + guards), unsaved/conflict prompts, search, export, word/char counter |
+| Calculator | `Calculator` | [calculator.jpg](../docs/rust-preview/calculator.jpg) | `380×540` (expands to `560×540` Scientific), recursive-descent parser, spring-animated tactile keys, history drawer |
+| Viewer | `Viewer` | [viewer.jpg](../docs/rust-preview/viewer.jpg) | `900×600` `GlassWindow`, pure-Rust image decoding (`finn_ui::media`), spring zoom, drag pan, rotate, sibling nav; PDF remains in the Qt app |
+| Archive | `Archive` | [archive.jpg](../docs/rust-preview/archive.jpg) | `820×520` `GlassWindow`, pure-Rust `flate2`/`tar`/`zip` (deflate only), zip-slip/symlink/overwrite guards |
+| Store | `Store` | [store.jpg](../docs/rust-preview/store.jpg) | `920×580` `GlassWindow`, live `finn-session-client` catalogue/launch, confirmed per-user Flatpak install/uninstall |
+| Capture | `Capture` | [capture.jpg](../docs/rust-preview/capture.jpg) | Compact `620×152` floating toolbar (expands to `620×480` preview), delayed 3s/5s grabs via `finn_desktop_v1` `OP_CAPTURE`, save PNG, copy, open in Viewer |
+| DeepSystem | `DeepSystem` | [deepsystem.jpg](../docs/rust-preview/deepsystem.jpg) | `880×560` `GlassWindow`, opt-in loopback-only (`127.0.0.1:<port>`) HTTP/1.1 chat client; zero weights, zero automatic inference |
 
 ## Verified ARM64 VM Footprint
 
@@ -75,4 +74,18 @@ Idle RSS after closing test apps: `finn-session` 4.6 MB, `finn-comp` 211.4 MB, `
 
 ## Verification and Release Limits
 
-All 22 preview JPEGs were captured from the live `FinnOS-Rust` ARM64 QEMU/KVM VM via `shot`. All 14 transferred binaries (`finn-shell-rs`, `finn-session-rs`, and the 12 standalone apps) resolved every shared library cleanly (`0` missing `.so` files, including `libwebkit2gtk-4.1.so.0` for `finn-flourish --features browser`). The guest had no Wi-Fi, Bluetooth, audio sink, or battery hardware, so Control Center, dock pill 3, and Sound/Wi-Fi Settings honestly display `Unavailable` / dimmed indicators. `eye_schedule` was disabled during capture to match Figma colors. The only guest log line was headless VM `IBUS-WARNING: Unable to load /var/lib/dbus/machine-id`. Production firmware boot, compositor, greeter, security boundaries, and installer remain authoritative.
+Production firmware boot, compositor, greeter, security boundaries, and installer remain authoritative.
+
+## What the default install runs
+
+The top-level Makefile and base service units still select the native C++
+session, Qt compositor, shell, greeter and applications. The cursor asset
+generator tries Rust offline in auto mode and falls back to Qt. Building
+the Cargo workspace alone does not switch services or registry commands.
+
+The Rust workspace includes the compositor core and daemon, session client
+and broker, shell, UI library, desktop preview, Settings preview, eleven
+standalone apps, printing, system, recovery and compatibility libraries,
+and tools for MCP, opening files, display, accounts, cursors, login and
+updates. Boot is an entry inspector. The shipping UEFI loader remains in
+src/boot. Elaris is an external Linux distribution of the browser.

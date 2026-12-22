@@ -12,7 +12,7 @@ notices, see [NOTICE](NOTICE).
 ## Display, Compositor & UI Stack
 - **Wayland** & **wayland-protocols** — Freedesktop / Wayland project
 - **wlroots** — wlroots contributors (the compositor foundation for `finn-comp`)
-- **Qt 6** — The Qt Company and Qt contributors (`QtCore`, `QtGui`, `QtWidgets`, `QtSvg`, `QtDBus`, `QtNetwork`, `QtWebEngine`)
+- **Qt 6** — The Qt Company and Qt contributors (`QtCore`, `QtGui`, `QtWidgets`, `QtSvg`, `QtDBus`, `QtNetwork`)
 - **LayerShellQt** — KDE contributors
 - **Mesa**, **libdrm**, **libinput**, **seatd**, **libxkbcommon**, **pixman**, **Xwayland**
 - **FreeType**, **Fontconfig**, **libwebp**

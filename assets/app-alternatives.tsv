@@ -268,7 +268,7 @@ Obsidian-[0-9.]+\.exe	native	md.obsidian.Obsidian	Obsidian	Obsidian	Official Lin
 Evernote-latest\.exe	web	https://www.evernote.com	Evernote	Evernote	Evernote has no Linux client; the web app covers notes and search.	https://evernote.com/download
 Joplin-Setup-[0-9.]+\.exe	native	net.cozic.joplin_desktop	Joplin	Joplin	Official Linux build on Flathub; notes are stored locally or in Nextcloud/Dropbox.	https://joplinapp.org/download/
 pdf24-creator-[0-9.]+(-x(64|86))?\.(msi|exe)	alternative	com.github.jeromerobert.pdfarranger	PDF24 Creator	PDF Arranger	PDF Arranger merges, splits and sorts; conversion and OCR are missing.	https://community.chocolatey.org/packages/pdf24
-CuteWriter(32)?\.exe	skip		CutePDF Writer	Not needed	In Viewer, Files, Notes or Flourish, press Ctrl+P and choose Save as PDF.	https://www.cutepdf.com/products/cutepdf/writer.asp
+CuteWriter(32)?\.exe	skip		CutePDF Writer	Not needed	In Viewer, Files, or Notes, press Ctrl+P and choose Save as PDF.	https://www.cutepdf.com/products/cutepdf/writer.asp
 gs[0-9]+w(32|64)\.exe	skip		Ghostscript	Not needed	Pure command line: on Linux install as the ghostscript package (pacman), no desktop replacement needed.	https://github.com/ArtifexSoftware/ghostpdl-downloads/releases
 Trello-Setup-[0-9.]+\.exe	web	https://trello.com	Trello	Trello	The Windows app comes from the Microsoft Store; Trello runs in the browser without installation, also as a PWA.	https://trello.com/download
 AsanaSetup\.exe	web	https://app.asana.com	Asana	Asana	Asana runs in the browser; there is no Linux desktop app.	https://asana.com/download
@@ -501,7 +501,7 @@ Apache_OpenOffice_[0-9.]+_Win_x86_install[-_A-Za-z0-9]+\.exe	alternative	org.lib
 Notion[ -]Setup[ -][0-9.]+\.exe	web	https://www.notion.com	Notion	Notion	Notion runs entirely in the browser; the desktop app is just a shell.	https://www.notion.com/desktop
 Evernote-[0-9.]+\.exe	web	https://www.evernote.com	Evernote	Evernote	Evernote has no Linux client; the web app covers notes and search.	https://evernote.com/download
 pdf24-creator-[0-9.]+\.exe	alternative	com.github.jeromerobert.pdfarranger	PDF24 Creator	PDF Arranger	PDF Arranger merges, splits and sorts; conversion and OCR are missing.	https://community.chocolatey.org/packages/pdf24
-CutePDFWriterSetup\.exe	skip		CutePDF Writer	Not needed	In Viewer, Files, Notes or Flourish, press Ctrl+P and choose Save as PDF.	https://www.cutepdf.com/products/cutepdf/writer.asp
+CutePDFWriterSetup\.exe	skip		CutePDF Writer	Not needed	In Viewer, Files, or Notes, press Ctrl+P and choose Save as PDF.	https://www.cutepdf.com/products/cutepdf/writer.asp
 TodoistSetup\.exe	native	com.todoist.Todoist	Todoist	Todoist	Official Flatpak from Doist.	https://todoist.com/downloads
 OBS-Studio-[0-9.]+-Windows-(x64|x86|arm64)-Installer\.exe	native	com.obsproject.Studio	OBS Studio	OBS Studio	Same app including scenes, sources, scene switching and plugins.	https://obsproject.com/download
 shotcut-win(64|_ARM)-[0-9.]+\.exe	native	org.shotcut.Shotcut	Shotcut	Shotcut	Same app; same interface, filters and MLT engine.	https://shotcut.org/download/

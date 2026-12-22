@@ -1197,7 +1197,7 @@ QPixmap FinnIconProvider::requestPixmap(const QString& id, QSize* size,
         name == QLatin1String("notes") || name == QLatin1String("store") ||
         name == QLatin1String("viewer") || name == QLatin1String("monitor") ||
         name == QLatin1String("calculator") || name == QLatin1String("archive") ||
-        name == QLatin1String("capture") || name == QLatin1String("flourish") ||
+        name == QLatin1String("capture") || name == QLatin1String("elaris") ||
         name == QLatin1String("settings-app") || name == QLatin1String("browser") ||
         name == QLatin1String("android") || name == QLatin1String("darwin") ||
         name == QLatin1String("ohos") || name == QLatin1String("windows") ||

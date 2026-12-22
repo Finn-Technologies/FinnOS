@@ -19,7 +19,6 @@ members = [
     "apps/capture",
     "apps/deepsystem",
     "apps/files",
-    "apps/flourish",
     "apps/monitor",
     "apps/notes",
     "apps/settings",

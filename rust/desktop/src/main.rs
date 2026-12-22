@@ -3,8 +3,6 @@ mod calculator;
 mod capture;
 mod deepsystem;
 mod files;
-#[cfg(feature = "browser")]
-mod flourish;
 mod monitor;
 mod notes;
 mod overlay;
@@ -30,8 +28,6 @@ fn main() {
         "viewer" => Some(("Viewer", viewer::page)),
         "archive" => Some(("Archive", archive::page)),
         "monitor" => Some(("Monitor", monitor::page)),
-        #[cfg(feature = "browser")]
-        "flourish" => Some(("Flourish", flourish::page)),
         "store" => Some(("Store", store::page)),
         "capture" => Some(("Capture", capture::page)),
         "deepsystem" => Some(("DeepSystem", deepsystem::page)),

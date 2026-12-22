@@ -265,7 +265,7 @@ class BaseImageTest(unittest.TestCase):
             "calculator",
             "archive",
             "capture",
-            "flourish",
+            "elaris",
         }
         self.assertTrue(expected.issubset(catalogue))
 
@@ -517,7 +517,7 @@ class BaseImageTest(unittest.TestCase):
                 "calculator",
                 "archive",
                 "capture",
-                "flourish",
+                "elaris",
             },
         )
 

@@ -99,7 +99,7 @@ For full MCP schemas, coordinate scaling, batch limits, and VM setup details, se
 | `src/compat/android_runner.cpp` | apklayer desktop integration |
 | `src/common` | `paths.hpp` (shared paths/IPC names) and `liquid_glass.hpp` (CPU SDF glass renderer) |
 | `src/protocol` | Custom Wayland protocol XML (`finn-desktop-v1.xml`) |
-| `apps/` | 12 registry apps (`deepsystem`, `settings`, `files`, `terminal`, `notes`, `store`, `viewer`, `monitor`, `calculator`, `archive`, `capture`, `flourish`) + 4 system apps (`greeter`, `oobe`, `recovery-mode`, `wallpaper`) |
+| `apps/` | 12 registry apps (`deepsystem`, `settings`, `files`, `terminal`, `notes`, `store`, `viewer`, `monitor`, `calculator`, `archive`, `capture`, `elaris`) + 4 system apps (`greeter`, `oobe`, `recovery-mode`, `wallpaper`) |
 | `tools/` | `finn-mcp`, `finn-sdk`, `finn-emulator`, `finn-win`, `finn-display`, `finn-open`, `finn-cursors`, `finn-accounts`, `finn-login-auth`, `finn-guest-tools`, `finn-apple-wifi`, `finn-wifi-join`, `finn-proxy`, `finn-vpn`, `finn-growfs`, `finn-oobe-apply`, `tokens.py`, `check-branding.sh` |
 | `ui/_tokens.fui` | Single source of truth for palette, spacing, radii, typography, and motion tokens |
 | `assets/` | `apps.registry`, `app-alternatives.tsv`, fonts (`Fixel Display`), icons, pointers, 3D models, wallpapers, MIME/GTK themes |

@@ -134,3 +134,35 @@ Supported MCP protocol versions: `2025-11-25`, `2025-06-18`, `2025-03-26`, `2024
   `x_out = round(x_img * width / imageWidth)`, `y_out = round(y_img * height / imageHeight)`.
 - **Batch validation & limits:** Max `64` steps, max `512` chars per string, max `1024` expanded actions (including individual typed characters), max `5000 ms` total explicit wait. The entire batch is validated before any input is delivered. Clicks pause `25 ms` before the next action; an optional trailing screenshot waits `50 ms` for repaint unless the final step was an explicit `wait`.
 - **Current limitations:** No accessibility tree, no pointer drag gesture, and no arbitrary Unicode/IME text injection. Leave physical modifier keys and Caps Lock off during automation.
+
+## Graphics on UTM
+
+Shut down the guest before changing the virtual display. For ARM64 QEMU
+guests, select the accelerated VirtIO RAM framebuffer (virtio-ramfb-gl).
+The non-GL device exposes a display without accelerated rendering.
+Keep the EGLFS compositor path when the virtual GPU advertises VirGL.
+
+Check each API independently inside the guest with the mesa-utils and
+vulkan-tools diagnostics installed.
+
+    journalctl -k -b | grep -E 'virgl|virtio_gpu'
+    eglinfo -B
+    vulkaninfo --summary
+
+VirGL handles OpenGL. Vulkan needs host Venus support, blob resources,
+host-visible memory and the guest vulkan-virtio driver. A render node alone
+does not establish acceleration. llvmpipe and lavapipe are CPU renderers.
+A browser may reject a virtual GPU even when the guest reports acceleration.
+
+If GBM reports VirGL but Wayland reports llvmpipe, check whether Qt offers
+DMA-BUF. On a VirGL guest with EGL_EXT_image_dma_buf_import_modifiers and
+Qt's linux-dmabuf-v1 compositor plugin, use `sudo systemctl edit finn-comp`
+to add this guest-specific override.
+
+    [Service]
+    Environment=QT_WAYLAND_CLIENT_BUFFER_INTEGRATION=linux-dmabuf-v1
+
+Save work and reboot. From a signed-in desktop, check the Wayland section
+of `eglinfo -B` for VirGL and run `vkcube --wsi wayland --c 60` to verify
+presentation on Venus. If the display fails, remove the override over SSH,
+run `sudo systemctl daemon-reload` and reboot.

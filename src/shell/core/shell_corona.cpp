@@ -117,7 +117,7 @@ QString category_for_app(const finn::App& app) {
     if (id == QLatin1String("terminal")) return QStringLiteral("Development");
     if (id == QLatin1String("notes") || id == QLatin1String("calculator")) return QStringLiteral("Productivity");
     if (id == QLatin1String("viewer") || id == QLatin1String("capture")) return QStringLiteral("Media");
-    if (id == QLatin1String("store") || id == QLatin1String("flourish")) return QStringLiteral("Internet");
+    if (id == QLatin1String("store") || id == QLatin1String("elaris")) return QStringLiteral("Internet");
     return QStringLiteral("Other");
 }
 

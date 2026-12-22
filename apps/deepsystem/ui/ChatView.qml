@@ -57,7 +57,7 @@ Item {
             "calculator": { title: "Calculator", icon: "calculator",   appIcon: true },
             "archive":    { title: "Archive",    icon: "archive",      appIcon: true },
             "capture":    { title: "Capture",    icon: "capture",      appIcon: true },
-            "flourish":   { title: "Flourish",   icon: "flourish",     appIcon: true }
+            "elaris":   { title: "Elaris",   icon: "elaris",     appIcon: true }
         }
         if (known[key]) return known[key]
         var label = key.length > 0 ? (key.charAt(0).toUpperCase() + key.slice(1)) : "App"

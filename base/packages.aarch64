@@ -59,7 +59,15 @@ qt6-imageformats
 qt6-tools
 qt6-declarative
 qt6-shadertools
-qt6-webengine
+ca-certificates
+vulkan-icd-loader
+vulkan-virtio
+vulkan-swrast
+libx11
+libxcursor
+libxi
+libxrandr
+libxkbcommon-x11
 layer-shell-qt
 xorg-xwayland
 xdg-desktop-portal

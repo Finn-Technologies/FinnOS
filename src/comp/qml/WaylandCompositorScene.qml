@@ -88,47 +88,32 @@ Window {
             scale: winScale
             transformOrigin: Item.Center
 
-            // Detect clients that draw their own transparent CSD shadow margins via
-            // xdg_surface.set_window_geometry (e.g. GTK4/libadwaita) so we never
-            // render a frosted backdrop rectangle behind transparent shadow padding.
-            // Check only non-zero origin offsets (x/y > 0) so transient 1-frame
-            // buffer-vs-geometry size deltas during interactive resize never hide
-            // the live behind-window blur.
             readonly property rect xdgGeomRaw: xdgWindowGeometry
-            // xdg_surface.set_window_geometry is in surface-local
-            // (destination) coordinates per the xdg-shell spec, NOT buffer
-            // coordinates. Dividing it by the buffer/destination ratio
-            // (as an earlier change here did) over-stretches the surface at
-            // any scale other than 1 and crops the right/bottom edges.
-            readonly property rect xdgGeom: xdgGeomRaw
-            readonly property bool hasCsdShadowMargin: xdgGeom.width > 0 && xdgGeom.height > 0 &&
-                (xdgGeom.x > 0 || xdgGeom.y > 0)
+            readonly property bool floating: !fullscreen && !maximized
+            readonly property real frameRadius: floating ? outputWindow.appWindowRadius : 0
 
-            // Real-time behind-window backdrop blur: rendered ONLY for windows whose
-            // committed buffer actually has translucent interior glass (or SSD chrome),
-            // clipped to their exact content inset and measured physical corner radius
-            // so opaque apps (e.g. Prism Launcher, third-party apps) and HiDPI rounded
-            // corners never show a blurred halo or corner ring.
+            // The surface transform below already removes the client's shadow
+            // margins. Project only remaining transparent insets into frame space.
             CompositorBackdrop {
+                enabled: false
                 visible: !fullscreen && (wantsBackdropBlur || serverDecorated)
-                x: serverDecorated ? 0 : Math.max(backdropInsetLeft, winDelegate.hasCsdShadowMargin ? winDelegate.xdgGeom.x : 0)
-                y: serverDecorated ? 0 : Math.max(backdropInsetTop, winDelegate.hasCsdShadowMargin ? winDelegate.xdgGeom.y : 0)
-                width: serverDecorated
-                    ? parent.width
-                    : Math.max(0, (winDelegate.hasCsdShadowMargin ? Math.min(parent.width, winDelegate.xdgGeom.x + winDelegate.xdgGeom.width) : parent.width) - x - backdropInsetRight)
-                height: serverDecorated
-                    ? parent.height
-                    : Math.max(0, (winDelegate.hasCsdShadowMargin ? Math.min(parent.height, winDelegate.xdgGeom.y + winDelegate.xdgGeom.height) : parent.height) - y - backdropInsetBottom)
+                readonly property rect geom: winDelegate.xdgGeomRaw
+                readonly property real rightPad: surfaceItem.hasGeom
+                    ? Math.max(0, surfaceItem.width - geom.x - geom.width) : 0
+                readonly property real bottomPad: surfaceItem.hasGeom
+                    ? Math.max(0, surfaceItem.height - geom.y - geom.height) : 0
+                x: serverDecorated ? 0 : Math.max(0, backdropInsetLeft - (surfaceItem.hasGeom ? geom.x : 0)) * surfaceItem.geoScaleX
+                y: serverDecorated ? 0 : Math.max(0, backdropInsetTop - (surfaceItem.hasGeom ? geom.y : 0)) * surfaceItem.geoScaleY
+                width: serverDecorated ? parent.width
+                    : Math.max(0, parent.width - x - Math.max(0, backdropInsetRight - rightPad) * surfaceItem.geoScaleX)
+                height: serverDecorated ? parent.height
+                    : Math.max(0, parent.height - y - Math.max(0, backdropInsetBottom - bottomPad) * surfaceItem.geoScaleY)
                 z: -2
                 server: FinnComp
                 windowId: model.windowId
                 screenX: winDelegate.x + x
                 screenY: winDelegate.y + y
-                radius: maximized ? 0 : (serverDecorated
-                    ? outputWindow.appWindowRadius
-                    : (winDelegate.hasCsdShadowMargin
-                        ? (backdropRadius > 0.5 ? backdropRadius : outputWindow.appWindowRadius)
-                        : Math.max(outputWindow.appWindowRadius, backdropRadius)))
+                radius: maximized ? 0 : Math.max(winDelegate.frameRadius, serverDecorated ? 0 : backdropRadius)
                 backdropVersion: FinnComp.backdropVersion
             }
 
@@ -136,7 +121,7 @@ Window {
             // padding is cancelled by a -14px margin so the cutout body matches the
             // window rect exactly; otherwise the halo sits detached from the edge.
             FinnSquircle {
-                visible: !fullscreen && !maximized && (serverDecorated || !winDelegate.hasCsdShadowMargin)
+                visible: winDelegate.floating
                 anchors.fill: parent
                 anchors.margins: -14
                 z: -3
@@ -153,23 +138,7 @@ Window {
                 }
             }
 
-            // SSD chrome matching FinnApplicationWindow: subtle 0.75dp hairline border,
-            // frosted bone headerbar, and FinnWindowControls pill ([maximize][minimize][close]).
-            // shadow: false keeps the painted squircle flush with winDelegate bounds (zero 6px
-            // shadow inset), matching CompositorBackdrop and RoundedClip pixel-for-pixel.
-            FinnSquircle {
-                visible: serverDecorated && !fullscreen
-                anchors.fill: parent
-                radius: maximized ? 0 : outputWindow.appWindowRadius
-                color: FinnTheme.withAlpha(FinnTheme.bone, focused ? 0.92 : 0.86)
-                borderColor: focused
-                    ? (FinnTheme.dark ? "#24FFFFFF" : "#18000000")
-                    : FinnTheme.hairSoft
-                borderWidth: 0.75 * outputWindow.uiScale
-                specularRim: !maximized && focused
-                shadow: false
-            }
-
+            // A second opaque fill under the title bar would hide the live blur.
             Item {
                 visible: serverDecorated && !fullscreen
                 anchors.top: parent.top
@@ -184,7 +153,7 @@ Window {
                     topRightRadius: maximized ? 0 : outputWindow.appWindowRadius
                     bottomLeftRadius: 0
                     bottomRightRadius: 0
-                    color: FinnTheme.withAlpha(FinnTheme.bone, focused ? (FinnTheme.dark ? 0.84 : 0.86) : (FinnTheme.dark ? 0.76 : 0.80))
+                    color: FinnTheme.withAlpha(FinnTheme.bone, focused ? 0.72 : 0.80)
                     borderWidth: 0
                     specularRim: false
                     shadow: false
@@ -231,13 +200,14 @@ Window {
                 Item {
                     id: ssdControlsWrap
                     anchors.right: parent.right
-                    anchors.rightMargin: Math.round(6 * outputWindow.uiScale)
+                    anchors.rightMargin: Math.round(10 * outputWindow.uiScale)
                     anchors.verticalCenter: parent.verticalCenter
-                    width: Math.round(88 * outputWindow.uiScale)
-                    height: Math.round(28 * outputWindow.uiScale)
+                    width: Math.round(ssdControls.implicitWidth * outputWindow.uiScale)
+                    height: Math.round(ssdControls.implicitHeight * outputWindow.uiScale)
                     opacity: focused ? 1.0 : 0.74
 
                     FinnWindowControls {
+                        id: ssdControls
                         anchors.centerIn: parent
                         scale: outputWindow.uiScale
                         maximized: model.maximized || model.fullscreen
@@ -274,9 +244,7 @@ Window {
             // (outputWindow.appWindowRadius) on all app windows uniformly.
             RoundedClip {
                 anchors.fill: parent
-                radius: (!fullscreen && !maximized && zIndex < 4000 &&
-                         (serverDecorated || !winDelegate.hasCsdShadowMargin))
-                    ? outputWindow.appWindowRadius : 0
+                radius: winDelegate.frameRadius
 
                 // Live Wayland client surface buffer rendered directly via WaylandQuickItem
                 ClientSurfaceItem {
@@ -323,20 +291,12 @@ Window {
                 }
             }
 
-            // Software-renderer fallback corner mask: applies the exact Start Menu /
-            // Taskbar superellipse corner radius to every non-fullscreen app window
-            // (including GTK4 CSD windows inside their xdgGeom bounds).
-            // enabled:false is load-bearing: wheel events are delivered only
-            // to the topmost item at the pointer, so this purely visual
-            // overlay would otherwise swallow mouse-wheel scrolling for the
-            // client surface below it.
+            // The clip node does not enclose every Wayland child node.
+            // Cover only the four outside corners in final frame coordinates.
             CompositorBackdrop {
                 enabled: false
-                visible: FinnComp.softwareRenderer && !fullscreen && !maximized && zIndex < 4000
-                x: (!serverDecorated && winDelegate.hasCsdShadowMargin) ? winDelegate.xdgGeom.x : 0
-                y: (!serverDecorated && winDelegate.hasCsdShadowMargin) ? winDelegate.xdgGeom.y : 0
-                width: (!serverDecorated && winDelegate.hasCsdShadowMargin) ? winDelegate.xdgGeom.width : parent.width
-                height: (!serverDecorated && winDelegate.hasCsdShadowMargin) ? winDelegate.xdgGeom.height : parent.height
+                visible: winDelegate.floating
+                anchors.fill: parent
                 z: 5
                 server: FinnComp
                 windowId: model.windowId
@@ -347,12 +307,12 @@ Window {
                 backdropVersion: FinnComp.backdropVersion
             }
 
-            // Crisp hairline border overlay on top of clipped SSD surface so all 4
+            // Crisp hairline border overlay on the clipped surface so all 4
             // rounded corners share the exact FinnApplicationWindow rim.
             // enabled:false for the same wheel-delivery reason as the mask above.
             FinnSquircle {
                 enabled: false
-                visible: serverDecorated && !fullscreen && !maximized
+                visible: winDelegate.floating
                 anchors.fill: parent
                 z: 6
                 radius: outputWindow.appWindowRadius

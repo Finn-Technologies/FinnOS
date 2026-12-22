@@ -2,10 +2,10 @@
 
 ---
 
-## 1. First-Party Applications
+## 1. Applications
 
 ### Registry Applications (`assets/apps.registry`)
-Every registry app uses its registered display name (see [NAMING.md](../NAMING.md)) and installs under `/usr/local/bin/finn-<id>`:
+Every registry app uses its registered display name (see [NAMING.md](../NAMING.md)). Except for Elaris, registry apps install under `/usr/local/bin/finn-<id>`:
 
 | ID | Display Name | Binary | Purpose |
 | :--- | :--- | :--- | :--- |
@@ -20,7 +20,7 @@ Every registry app uses its registered display name (see [NAMING.md](../NAMING.m
 | `calculator` | Calculator | `finn-calculator` | Standard and scientific calculator |
 | `archive` | Archive | `finn-archive` | Zip and tar archive manager |
 | `capture` | Capture | `finn-capture` | Screen capture and screenshot utility |
-| `flourish` | Flourish | `finn-flourish` | Chromium/QtWebEngine web browser (built when `Qt6WebEngineQuick` is present) |
+| `elaris` | Elaris | `elaris` | External Ladybird-based browser |
 
 ### System Applications (Non-Registry)
 - **`finn-greeter`** (`apps/greeter`) — login screen running as `greeter:greeter` against `finn-login-auth`.
@@ -30,7 +30,7 @@ Every registry app uses its registered display name (see [NAMING.md](../NAMING.m
 
 ### Printing
 
-Use **Ctrl+P** or the printer button in Viewer, Notes and Flourish. In Files,
+Use **Ctrl+P** or the printer button in Viewer and Notes. In Files,
 select a PDF, image, plain text or Markdown file and press **Ctrl+P** or
 right-click and choose **Print…**. Viewer also accepts `finn-viewer --open print issue.pdf`.
 Opening the sheet never submits a job.
@@ -40,8 +40,6 @@ Opening the sheet never submits a job.
   Protected PDFs cannot be printed. Files accepts UTF-8 text up to 8 MiB.
 - Notes includes unsaved edits. Switch to Markdown preview to print formatted
   text. Printing skips remote and local Markdown image links.
-- Flourish uses the active page’s print stylesheet. A page calling
-  `window.print()` opens the same confirmation sheet.
 
 Choose all pages, the current page or an ascending range such as `1–3, 5, 8`.
 Use the arrows to proof the selected pages. The preview sits beside the
@@ -163,3 +161,31 @@ Use the Files tile as the outline reference for registry icons. Keep the
 four-unit transparent margin. The graphical SDK test compares the rendered
 silhouettes at every supported size. Use `FinnAvatar` in Qt to keep profile
 artwork inside its circular mask even on SVG backends without clip paths.
+
+### Elaris
+
+The FinnOS launcher keeps Elaris window controls visible with
+`ELARIS_LINUX_TITLEBAR=always` unless the caller overrides it. Leave
+decorations on Auto. The system frame in Elaris 0.1.0 triggered a Wayland
+shared-memory buffer error on ARM64. Floating windows use the compositor's
+rounded clip, while maximized windows fill the available area.
+
+The default HTTP, HTTPS, HTML and XHTML handler is elaris.desktop. The
+registry launches /usr/local/bin/elaris. Keep the upstream libexec, lib and
+resource directories together with the executable. The native renderer is
+a separate process.
+
+The install step retrieves [Elaris 0.1.0](https://github.com/obliqueco/elaris/releases/tag/v0.1.0)
+for aarch64 or x86_64. For an offline build, pass ELARIS_ARCHIVE with the
+absolute path of the matching Linux tar.gz to make install. Both paths check
+the pinned SHA-256 before extraction. A missing or mismatched archive stops
+installation. Review upstream license and source distribution requirements
+before publishing images.
+
+On a signed-in guest, launch Elaris from the dock and run
+`xdg-open https://www.elarisbrowser.com/`. Check navigation, text input,
+scrolling, downloads and relaunch. Guest testing is pending.
+
+The session broker delegates web links and unhandled file types to GIO.
+Calling the FinnOS xdg-open wrapper from the broker would send the same
+request back to finn-open. Elaris manages its own caption buttons by default.

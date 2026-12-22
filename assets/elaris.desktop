@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Elaris
+GenericName=Web Browser
+Exec=/usr/local/bin/elaris %U
+TryExec=/usr/local/bin/elaris
+Icon=/usr/share/finn/icons/elaris.svg
+Terminal=false
+Categories=Network;WebBrowser;
+MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;

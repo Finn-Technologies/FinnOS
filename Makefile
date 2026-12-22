@@ -120,6 +120,7 @@ install: all install-udev-rules
 		$(DESTDIR)/etc/polkit-1/rules.d/50-finn-media.rules
 	$(MAKE) -C src/session install PREFIX=$(PREFIX) DESTDIR=$(DESTDIR)
 	DESTDIR=$(DESTDIR) cmake --install $(BUILD_DIR) --prefix $(PREFIX)
+	./scripts/install-elaris.sh "$(DESTDIR)$(PREFIX)"
 	install -d $(DESTDIR)/usr/share/finn
 	install -m644 assets/apps.registry $(DESTDIR)/usr/share/finn/apps.registry
 	install -m644 assets/app-alternatives.tsv $(DESTDIR)/usr/share/finn/app-alternatives.tsv
@@ -168,7 +169,7 @@ install: all install-udev-rules
 	install -d $(DESTDIR)$(PREFIX)/libexec
 	install -m755 tools/finn-oobe-apply $(DESTDIR)$(PREFIX)/libexec/finn-oobe-apply
 	install -d $(DESTDIR)$(PREFIX)/share/applications $(DESTDIR)/usr/share/applications $(DESTDIR)/etc/xdg
-	for d in finn-files.desktop finn-viewer.desktop finn-notes.desktop finn-archive.desktop \
+	for d in elaris.desktop finn-files.desktop finn-viewer.desktop finn-notes.desktop finn-archive.desktop \
 	         finn-win.desktop finn-flatpak.desktop finn-darwin.desktop finn-ohos.desktop finn-android.desktop; do \
 		install -m644 "assets/$$d" "$(DESTDIR)$(PREFIX)/share/applications/$$d"; \
 		install -m644 "assets/$$d" "$(DESTDIR)/usr/share/applications/$$d"; \
@@ -265,7 +266,7 @@ rust-apps:
 	cargo build --manifest-path rust/Cargo.toml --release \
 		-p finn-settings -p finn-files -p finn-terminal -p finn-monitor \
 		-p finn-notes -p finn-calculator -p finn-viewer -p finn-archive \
-		-p finn-store -p finn-capture -p finn-deepsystem -p finn-flourish
+		-p finn-store -p finn-capture -p finn-deepsystem
 
 rust-tools:
 	cargo build --manifest-path rust/Cargo.toml --release -p finn-tools-rs -p finn-session-client -p finn-comp-rs

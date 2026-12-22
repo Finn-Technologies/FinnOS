@@ -32,10 +32,11 @@ Window {
     property real customSidebarWidth: 0
     property real sidebarWidthOverride: 0
     property color accentColor: FinnTheme.accent
-    property color windowContentColor: FinnTheme.dark ? FinnTheme.bone : "#FFFFFF"
+    property color windowContentColor: FinnTheme.withAlpha(FinnTheme.dark ? FinnTheme.bone : "#FFFFFF",
+        isEdgeToEdge ? 1 : (FinnTheme.dark ? 0.86 : 0.90))
     property color windowSidebarTint: FinnTheme.dark
-        ? FinnTheme.withAlpha(FinnTheme.tile, 0.72)
-        : FinnTheme.withAlpha(FinnTheme.surfaceCanvas, 0.90)
+        ? FinnTheme.withAlpha(FinnTheme.tile, 0.64)
+        : FinnTheme.withAlpha(FinnTheme.surfaceCanvas, 0.74)
 
     default property alias pageContent: contentArea.data
     property alias headerActions: headerActionRow.data

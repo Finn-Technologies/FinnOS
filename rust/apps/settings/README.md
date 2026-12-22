@@ -15,4 +15,4 @@ cargo test -p finn-settings
 cargo build --release -p finn-settings
 ```
 
-Designed to live standalone as `Finn-Settings` (path deps point to `../../ui`, `../../session`, `../../system` inside the monorepo).
+Designed to live standalone as `Settings` (path deps point to `../../ui`, `../../session`, `../../system` inside the monorepo).

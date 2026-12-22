@@ -109,7 +109,7 @@ pub fn classify(id: &str, category_hint: &str, note: &str) -> Category {
     match id_l.as_str() {
         "terminal" | "sdk" | "code" => Category::Developer,
         "viewer" | "capture" | "photos" | "camera" | "music" => Category::Media,
-        "notes" | "calculator" | "files" | "flourish" | "deepsystem" => Category::Productivity,
+        "notes" | "calculator" | "files" | "elaris" | "deepsystem" => Category::Productivity,
         "settings" | "monitor" | "archive" | "store" => Category::System,
         _ if note_l.contains("terminal") || note_l.contains("developer") || note_l.contains("compiler") => {
             Category::Developer

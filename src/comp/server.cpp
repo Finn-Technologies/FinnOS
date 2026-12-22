@@ -566,7 +566,7 @@ bool CompositorServer::start(QQmlApplicationEngine* engine,
         xdg_decoration_->setParent(wayland_compositor_);
         // A client may paint a caption, custom controls or no frame at all.
         // Only xdg-decoration can hand ownership to the compositor.
-        xdg_decoration_->setPreferredMode(QWaylandXdgToplevel::ClientSideDecoration);
+        xdg_decoration_->setPreferredMode(QWaylandXdgToplevel::ServerSideDecoration);
         // Deliberately do not advertise zwp_text_input_manager_v3: FinnOS
         // has no input-method server, and with the manager present Qt
         // routes key events through the (absent) IM for clients that

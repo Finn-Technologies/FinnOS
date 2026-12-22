@@ -1,4 +1,4 @@
-//! Finn-Viewer: frosted glass document and image viewer built on FinnUI and
+//! Viewer: frosted glass document and image viewer built on FinnUI and
 //! the existing Rust document engine (PdfCraft, WordCraft, DeckCraft,
 //! craft-xlsx, craft-ods).
 

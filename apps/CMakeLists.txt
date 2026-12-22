@@ -21,8 +21,3 @@ add_subdirectory(oobe)
 # The login surface is not one of the registry's apps: it runs before any
 # session exists, as its own system unit and its own account.
 add_subdirectory(greeter)
-
-find_package(Qt6 COMPONENTS WebEngineQuick QUIET)
-if(Qt6WebEngineQuick_FOUND)
-    add_subdirectory(flourish)
-endif()

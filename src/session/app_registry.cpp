@@ -329,7 +329,7 @@ bool is_hidden_system_desktop_entry(std::string_view desktop_id) {
         "nvim",
         "xterm",
         "uxterm",
-        "flourish",
+        "elaris",
     };
     for (const char* name : kHidden) {
         if (low == name) return true;

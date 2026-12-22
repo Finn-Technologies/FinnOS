@@ -88,7 +88,8 @@ depends=('glibc' 'systemd-libs' 'freetype2' 'fontconfig' 'libwebp'
          'libdrm' 'libinput' 'libxkbcommon' 'wayland' 'mesa' 'libglvnd' 'seatd'
          'pipewire' 'pipewire-pulse' 'wireplumber' 'udiskie'
          'libcups' 'cups' 'cups-filters' 'ghostscript' 'avahi' 'ipp-usb' 'qpdf'
-         'qt6-base' 'qt6-wayland' 'qt6-svg' 'qt6-webengine' 'layer-shell-qt' 'xorg-xwayland')
+         'ca-certificates' 'vulkan-icd-loader' 'vulkan-swrast' 'libx11' 'libxcursor' 'libxi' 'libxrandr' 'libxkbcommon-x11'
+         'qt6-base' 'qt6-wayland' 'qt6-svg' 'layer-shell-qt' 'xorg-xwayland')
 makedepends=('base-devel' 'cmake' 'ninja' 'rust' 'pkgconf' 'wayland' 'wayland-protocols'
              'qt6-tools' 'qt6-declarative')
 options=(!strip)

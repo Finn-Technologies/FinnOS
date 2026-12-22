@@ -20,7 +20,6 @@
 /apps/monitor/finn-monitor
 /apps/recovery-mode/recovery-mode
 /apps/oobe/finn-oobe
-/apps/flourish/finn-flourish
 /sdk/template/finn-counter
 /tests/unit/test_app_registry
 /tests/unit/test_app_suggest

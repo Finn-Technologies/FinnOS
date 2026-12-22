@@ -12,7 +12,7 @@ The following example uses fictional network names and credentials. Replace them
 [desktop]
 locale=de_DE.UTF-8
 keyboard=de
-browser=flourish.desktop
+browser=elaris.desktop
 
 [settings]
 dark=0

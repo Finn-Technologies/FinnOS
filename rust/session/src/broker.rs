@@ -486,7 +486,7 @@ pub fn dispatch_line(
                 ];
             }
             let handler = if web_url {
-                "browser"
+                "elaris"
             } else if [".txt", ".md"].iter().any(|ext| lower.ends_with(*ext)) {
                 "notes"
             } else if [".png", ".jpg", ".jpeg", ".webp", ".svg"]
@@ -859,8 +859,8 @@ mod tests {
         let dir = temp_dir("open-targets");
         let (reg, inst) = write_fixture(
             &dir,
-            "notes|Notes|notes.svg|/bin/true|Text\nbrowser|Browser|b.svg|/bin/true|Web\n",
-            Some("notes\nbrowser\n"),
+            "notes|Notes|notes.svg|/bin/true|Text\nelaris|Elaris|elaris.svg|/bin/true|Web\n",
+            Some("notes\nelaris\n"),
         );
         let apps = load_apps(&reg, &inst).unwrap();
         let calls = std::cell::RefCell::new(Vec::new());
@@ -878,7 +878,7 @@ mod tests {
         assert_eq!(calls.borrow().len(), 4);
         assert!(calls.borrow()[0].1.is_none());
         assert_eq!(calls.borrow()[1].1.as_deref(), Some("/tmp/Note file.md"));
-        assert_eq!(calls.borrow()[2].0, "browser");
+        assert_eq!(calls.borrow()[2].0, "elaris");
         assert_eq!(calls.borrow()[2].1.as_deref(), Some("https://example.org/app.APK"));
         assert_eq!(calls.borrow()[3].1.as_deref(), Some("/tmp/Note\tfile.md"));
         let _ = fs::remove_dir_all(&dir);

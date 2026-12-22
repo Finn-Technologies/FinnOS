@@ -41,7 +41,7 @@ See <a href="compatibility.md">runtime limits</a> and <a href="testing.md">verif
 <a href="../apps/calculator"><b>Calculator</b> <span>calculator · Standard and scientific calculator · /usr/local/bin/finn-calculator · calculator.svg</span> <small>apps/calculator</small></a>
 <a href="../apps/archive"><b>Archive</b> <span>archive · Archive manager for zip and tar · /usr/local/bin/finn-archive · archive.svg</span> <small>apps/archive</small></a>
 <a href="../apps/capture"><b>Capture</b> <span>capture · Screen capture and screenshots · /usr/local/bin/finn-capture · capture.svg</span> <small>apps/capture</small></a>
-<a href="../apps/flourish"><b>Flourish</b> <span>flourish · Arc-inspired Chromium web browser · /usr/local/bin/finn-flourish · flourish.svg</span> <small>apps/flourish</small></a>
+<a href="../assets/elaris.desktop"><b>Elaris</b> <span>elaris · Ladybird-based web browser · /usr/local/bin/elaris · elaris.svg</span> <small>assets/elaris.desktop</small></a>
 </details>
 <details><summary>System apps · 4</summary>
 <a href="../apps/greeter"><b>finn-greeter</b> <span>Sign-in</span> <small>apps/greeter</small></a>
@@ -65,7 +65,7 @@ See <a href="compatibility.md">runtime limits</a> and <a href="testing.md">verif
 <a href="../src/recovery"><b>recovery</b> <span>Recovery and dual-boot planning</span> <small>src/recovery</small></a>
 <a href="../src/ota"><b>ota</b> <span>finn-update · signed A/B updates, resume and deltas</span> <small>src/ota</small></a>
 </details>
-<details><summary>Build targets · 43</summary>
+<details><summary>Build targets · 42</summary>
 <a href="../src/boot/Makefile"><b>finn-bootx64.efi</b> <span>UEFI bootloader</span> <small>src/boot/Makefile</small></a>
 <a href="../src/boot/Makefile"><b>finn-bootaa64.efi</b> <span>UEFI bootloader</span> <small>src/boot/Makefile</small></a>
 <a href="../src/session/Makefile"><b>finn-session</b> <span>Session broker</span> <small>src/session/Makefile</small></a>
@@ -75,7 +75,6 @@ See <a href="compatibility.md">runtime limits</a> and <a href="testing.md">verif
 <a href="../apps/capture/CMakeLists.txt"><b>finn-capture</b> <span>executable</span> <small>apps/capture/CMakeLists.txt</small></a>
 <a href="../apps/deepsystem/CMakeLists.txt"><b>finn-deepsystem</b> <span>executable</span> <small>apps/deepsystem/CMakeLists.txt</small></a>
 <a href="../apps/files/CMakeLists.txt"><b>finn-files</b> <span>executable</span> <small>apps/files/CMakeLists.txt</small></a>
-<a href="../apps/flourish/CMakeLists.txt"><b>finn-flourish</b> <span>executable</span> <small>apps/flourish/CMakeLists.txt</small></a>
 <a href="../apps/greeter/CMakeLists.txt"><b>finn-greeter</b> <span>executable</span> <small>apps/greeter/CMakeLists.txt</small></a>
 <a href="../apps/monitor/CMakeLists.txt"><b>finn-monitor</b> <span>executable</span> <small>apps/monitor/CMakeLists.txt</small></a>
 <a href="../apps/notes/CMakeLists.txt"><b>finn-notes</b> <span>executable</span> <small>apps/notes/CMakeLists.txt</small></a>
@@ -136,7 +135,7 @@ See <a href="compatibility.md">runtime limits</a> and <a href="testing.md">verif
 <a href="../tools/finn-win"><b>finn-win</b> <span>Script</span> <small>tools/finn-win</small></a>
 <a href="../tools/finn-xdg-open"><b>finn-xdg-open</b> <span>Script</span> <small>tools/finn-xdg-open</small></a>
 </details>
-<details><summary>Documents · 55</summary>
+<details><summary>Documents · 54</summary>
 <a href="../AGENTS.md"><b>AGENTS.md — AI Agent Guide for FinnOS</b> <span>1. Environment Detection &amp; OS Interaction (MCP First) · 2. Non-Negotiable Engineering Rules · 3. Repository Layout · 4. Essential Commands · Build (on Linux / FinnOS VM) · Verify (host-runnable without a display) · VM Dev Loop (from macOS / Windows / Linux host) · 5. Documentation Map</span> <small>AGENTS.md</small></a>
 <a href="../CHANGELOG.md"><b>Changelog</b> <span>[0.0.3] — Current</span> <small>CHANGELOG.md</small></a>
 <a href="../CONTRIBUTING.md"><b>Contributing to FinnOS</b> <span>Before You Change Code · Development Loop · Pull Request &amp; Commit Hygiene</span> <small>CONTRIBUTING.md</small></a>
@@ -165,20 +164,19 @@ See <a href="compatibility.md">runtime limits</a> and <a href="testing.md">verif
 <a href="../docs/networking.md"><b>Networking, Wi-Fi, Proxy &amp; VPN</b> <span>1. Wi-Fi &amp; Hidden / Enterprise Networks (tools/finn-wifi-join) · Hidden WPA2/WPA3 personal network (prompts for password on stdin) · WPA3-Enterprise (EAP-TLS) dry run · 2. System Proxy (tools/finn-proxy) · 3. VPN &amp; WireGuard (tools/finn-vpn) · 4. Network Drivers &amp; Apple Broadcom Wi-Fi</span> <small>docs/networking.md</small></a>
 <a href="../docs/ota.md"><b>A/B Over-the-Air (OTA) Updates</b> <span>1. Architecture &amp; State · 2. CLI Reference (finn-update) · 3. Release Publishing &amp; Verification (ota/)</span> <small>docs/ota.md</small></a>
 <a href="../docs/repo.md"><b>First-party package repository</b> <span>Configure a workstation · Publish a signed repository</span> <small>docs/repo.md</small></a>
-<a href="../docs/repositories.md"><b>Repository Architecture</b> <span>All 16 Repositories · How components.lock Links Everything · Verified ARM64 VM Footprint · Desktop · Exporting Snapshots · After committing and pushing FinnOS-SDK, pass its 40-char SHA:</span> <small>docs/repositories.md</small></a>
+<a href="../docs/repositories.md"><b>Repository Architecture</b> <span>All 15 Repositories · How components.lock Links Everything · Verified ARM64 VM Footprint · Desktop · Exporting Snapshots · After committing and pushing FinnOS-SDK, pass its 40-char SHA:</span> <small>docs/repositories.md</small></a>
 <a href="../docs/screen-reader.md"><b>Screen reader</b> <span></span> <small>docs/screen-reader.md</small></a>
 <a href="../docs/secure-boot.md"><b>Secure Boot on x86_64</b> <span>Before you start · Build the USB image · First startup · What is verified · Verification checklist</span> <small>docs/secure-boot.md</small></a>
 <a href="../docs/shared-workstations.md"><b>Signing in on a shared workstation</b> <span></span> <small>docs/shared-workstations.md</small></a>
 <a href="../docs/shell-polish.md"><b>Shell Search &amp; Quick Settings Polish</b> <span>1. Bugs Fixed · 2. Keyboard Navigation · 3. Accessibility Improvements · 4. Layout &amp; Visual Polish · 5. Local Verification</span> <small>docs/shell-polish.md</small></a>
 <a href="../docs/testing.md"><b>Testing &amp; Verification</b> <span>1. Automated Suites · 2. Live Desktop Verification (finn-mcp) · 3. Known Verification Gaps</span> <small>docs/testing.md</small></a>
 <a href="../repo/README.md"><b>FinnOS package publishing</b> <span></span> <small>repo/README.md</small></a>
-<a href="../rust/README.md"><b>FinnOS Rust Workspace</b> <span>Build and Run · Shell Screens (finn-shell-rs) · Standalone System Applications (12) · Verified ARM64 VM Footprint · Verification and Release Limits</span> <small>rust/README.md</small></a>
+<a href="../rust/README.md"><b>FinnOS Rust Workspace</b> <span>Build and Run · Shell Screens (finn-shell-rs) · Standalone System Applications (11) · Verified ARM64 VM Footprint · Verification and Release Limits · What the default install runs</span> <small>rust/README.md</small></a>
 <a href="../rust/apps/archive/README.md"><b>Archive (`finn-archive`)</b> <span>Features · Build &amp; Test</span> <small>rust/apps/archive/README.md</small></a>
 <a href="../rust/apps/calculator/README.md"><b>Calculator (`finn-calculator`)</b> <span>Features · Build &amp; Test</span> <small>rust/apps/calculator/README.md</small></a>
 <a href="../rust/apps/capture/README.md"><b>Finn Capture</b> <span>Features · Standalone Build</span> <small>rust/apps/capture/README.md</small></a>
 <a href="../rust/apps/deepsystem/README.md"><b>Finn DeepSystem</b> <span>Principles · Features · Standalone Build</span> <small>rust/apps/deepsystem/README.md</small></a>
 <a href="../rust/apps/files/README.md"><b>Files (`finn-files`)</b> <span>Features · Build &amp; Test</span> <small>rust/apps/files/README.md</small></a>
-<a href="../rust/apps/flourish/README.md"><b>Flourish</b> <span>Tabs and navigation · Build and test</span> <small>rust/apps/flourish/README.md</small></a>
 <a href="../rust/apps/monitor/README.md"><b>Monitor (`finn-monitor`)</b> <span>Features · Build &amp; Test</span> <small>rust/apps/monitor/README.md</small></a>
 <a href="../rust/apps/notes/README.md"><b>Notes (`finn-notes`)</b> <span>Features · Build &amp; Test</span> <small>rust/apps/notes/README.md</small></a>
 <a href="../rust/apps/settings/README.md"><b>Settings (`finn-settings`)</b> <span>Pages · Build &amp; Test</span> <small>rust/apps/settings/README.md</small></a>
@@ -213,9 +211,9 @@ See <a href="compatibility.md">runtime limits</a> and <a href="testing.md">verif
 <a href="../base/finn-wallpaper.service"><b>finn-wallpaper.service</b> <span>FinnOS wallpaper (finn-wallpaper)</span> <small>base/finn-wallpaper.service</small></a>
 </details>
 <details><summary>Image profiles · 3</summary>
-<a href="../base/packages.aarch64"><b>aarch64</b> <span>97 entries · Open package list</span> <small>base/packages.aarch64</small></a>
-<a href="../base/packages.apple-silicon"><b>apple-silicon</b> <span>122 entries · Open package list</span> <small>base/packages.apple-silicon</small></a>
-<a href="../base/packages.x86_64"><b>x86_64</b> <span>111 entries · Open package list</span> <small>base/packages.x86_64</small></a>
+<a href="../base/packages.aarch64"><b>aarch64</b> <span>104 entries · Open package list</span> <small>base/packages.aarch64</small></a>
+<a href="../base/packages.apple-silicon"><b>apple-silicon</b> <span>129 entries · Open package list</span> <small>base/packages.apple-silicon</small></a>
+<a href="../base/packages.x86_64"><b>x86_64</b> <span>118 entries · Open package list</span> <small>base/packages.x86_64</small></a>
 </details>
 <details><summary>Shared constants · 70</summary>
 <a href="../src/common/paths.hpp"><b>kDrmClassPath</b> <span>/sys/class/drm</span> <small>src/common/paths.hpp</small></a>
@@ -289,7 +287,7 @@ See <a href="compatibility.md">runtime limits</a> and <a href="testing.md">verif
 <a href="../src/common/paths.hpp"><b>kHomebrewIconsDir</b> <span>/home/linuxbrew/.linuxbrew/share/icons</span> <small>src/common/paths.hpp</small></a>
 <a href="../src/common/paths.hpp"><b>kHomebrewPixmapsDir</b> <span>/home/linuxbrew/.linuxbrew/share/pixmaps</span> <small>src/common/paths.hpp</small></a>
 </details>
-<details><summary>Files · 1344</summary>
+<details><summary>Files · 1330</summary>
 <a href="../.coderabbit.yaml"><b>.coderabbit.yaml</b> <span></span> <small>.coderabbit.yaml</small></a>
 <a href="../.editorconfig"><b>.editorconfig</b> <span></span> <small>.editorconfig</small></a>
 <a href="../.gitattributes"><b>.gitattributes</b> <span></span> <small>.gitattributes</small></a>
@@ -350,13 +348,6 @@ See <a href="compatibility.md">runtime limits</a> and <a href="testing.md">verif
 <a href="../apps/files/files_controller.hpp"><b>files_controller.hpp</b> <span></span> <small>apps/files/files_controller.hpp</small></a>
 <a href="../apps/files/main.cpp"><b>main.cpp</b> <span></span> <small>apps/files/main.cpp</small></a>
 <a href="../apps/files/ui/FilesApp.qml"><b>FilesApp.qml</b> <span></span> <small>apps/files/ui/FilesApp.qml</small></a>
-<a href="../apps/flourish/CMakeLists.txt"><b>CMakeLists.txt</b> <span></span> <small>apps/flourish/CMakeLists.txt</small></a>
-<a href="../apps/flourish/Makefile"><b>Makefile</b> <span></span> <small>apps/flourish/Makefile</small></a>
-<a href="../apps/flourish/flourish.desktop"><b>flourish.desktop</b> <span></span> <small>apps/flourish/flourish.desktop</small></a>
-<a href="../apps/flourish/flourish_controller.cpp"><b>flourish_controller.cpp</b> <span></span> <small>apps/flourish/flourish_controller.cpp</small></a>
-<a href="../apps/flourish/flourish_controller.hpp"><b>flourish_controller.hpp</b> <span></span> <small>apps/flourish/flourish_controller.hpp</small></a>
-<a href="../apps/flourish/main.cpp"><b>main.cpp</b> <span></span> <small>apps/flourish/main.cpp</small></a>
-<a href="../apps/flourish/ui/FlourishApp.qml"><b>FlourishApp.qml</b> <span></span> <small>apps/flourish/ui/FlourishApp.qml</small></a>
 <a href="../apps/greeter/CMakeLists.txt"><b>CMakeLists.txt</b> <span></span> <small>apps/greeter/CMakeLists.txt</small></a>
 <a href="../apps/greeter/greeter_controller.cpp"><b>greeter_controller.cpp</b> <span></span> <small>apps/greeter/greeter_controller.cpp</small></a>
 <a href="../apps/greeter/greeter_controller.hpp"><b>greeter_controller.hpp</b> <span></span> <small>apps/greeter/greeter_controller.hpp</small></a>
@@ -436,6 +427,7 @@ See <a href="compatibility.md">runtime limits</a> and <a href="testing.md">verif
 <a href="../apps/wallpaper/main.cpp"><b>main.cpp</b> <span></span> <small>apps/wallpaper/main.cpp</small></a>
 <a href="../assets/app-alternatives.tsv"><b>app-alternatives.tsv</b> <span></span> <small>assets/app-alternatives.tsv</small></a>
 <a href="../assets/apps.registry"><b>apps.registry</b> <span></span> <small>assets/apps.registry</small></a>
+<a href="../assets/elaris.desktop"><b>elaris.desktop</b> <span></span> <small>assets/elaris.desktop</small></a>
 <a href="../assets/finn-android.desktop"><b>finn-android.desktop</b> <span></span> <small>assets/finn-android.desktop</small></a>
 <a href="../assets/finn-archive.desktop"><b>finn-archive.desktop</b> <span></span> <small>assets/finn-archive.desktop</small></a>
 <a href="../assets/finn-darwin.desktop"><b>finn-darwin.desktop</b> <span></span> <small>assets/finn-darwin.desktop</small></a>
@@ -463,8 +455,8 @@ See <a href="compatibility.md">runtime limits</a> and <a href="testing.md">verif
 <a href="../assets/icons/apps/chevron-left.svg"><b>chevron-left.svg</b> <span></span> <small>assets/icons/apps/chevron-left.svg</small></a>
 <a href="../assets/icons/apps/darwin.svg"><b>darwin.svg</b> <span></span> <small>assets/icons/apps/darwin.svg</small></a>
 <a href="../assets/icons/apps/deepsystem.svg"><b>deepsystem.svg</b> <span></span> <small>assets/icons/apps/deepsystem.svg</small></a>
+<a href="../assets/icons/apps/elaris.svg"><b>elaris.svg</b> <span></span> <small>assets/icons/apps/elaris.svg</small></a>
 <a href="../assets/icons/apps/files.svg"><b>files.svg</b> <span></span> <small>assets/icons/apps/files.svg</small></a>
-<a href="../assets/icons/apps/flourish.svg"><b>flourish.svg</b> <span></span> <small>assets/icons/apps/flourish.svg</small></a>
 <a href="../assets/icons/apps/installer.svg"><b>installer.svg</b> <span></span> <small>assets/icons/apps/installer.svg</small></a>
 <a href="../assets/icons/apps/library.svg"><b>library.svg</b> <span></span> <small>assets/icons/apps/library.svg</small></a>
 <a href="../assets/icons/apps/linux-app.svg"><b>linux-app.svg</b> <span></span> <small>assets/icons/apps/linux-app.svg</small></a>
@@ -811,7 +803,6 @@ See <a href="compatibility.md">runtime limits</a> and <a href="testing.md">verif
 <a href="../docs/rust-preview/desktop.jpg"><b>desktop.jpg</b> <span></span> <small>docs/rust-preview/desktop.jpg</small></a>
 <a href="../docs/rust-preview/devices.jpg"><b>devices.jpg</b> <span></span> <small>docs/rust-preview/devices.jpg</small></a>
 <a href="../docs/rust-preview/files.jpg"><b>files.jpg</b> <span></span> <small>docs/rust-preview/files.jpg</small></a>
-<a href="../docs/rust-preview/flourish.jpg"><b>flourish.jpg</b> <span></span> <small>docs/rust-preview/flourish.jpg</small></a>
 <a href="../docs/rust-preview/language.jpg"><b>language.jpg</b> <span></span> <small>docs/rust-preview/language.jpg</small></a>
 <a href="../docs/rust-preview/lock-preview.jpg"><b>lock-preview.jpg</b> <span></span> <small>docs/rust-preview/lock-preview.jpg</small></a>
 <a href="../docs/rust-preview/monitor.jpg"><b>monitor.jpg</b> <span></span> <small>docs/rust-preview/monitor.jpg</small></a>
@@ -899,14 +890,6 @@ See <a href="compatibility.md">runtime limits</a> and <a href="testing.md">verif
 <a href="../rust/apps/files/src/fs_ops.rs"><b>fs_ops.rs</b> <span></span> <small>rust/apps/files/src/fs_ops.rs</small></a>
 <a href="../rust/apps/files/src/icons.rs"><b>icons.rs</b> <span></span> <small>rust/apps/files/src/icons.rs</small></a>
 <a href="../rust/apps/files/src/main.rs"><b>main.rs</b> <span></span> <small>rust/apps/files/src/main.rs</small></a>
-<a href="../rust/apps/flourish/Cargo.toml"><b>Cargo.toml</b> <span></span> <small>rust/apps/flourish/Cargo.toml</small></a>
-<a href="../rust/apps/flourish/README.md"><b>README.md</b> <span></span> <small>rust/apps/flourish/README.md</small></a>
-<a href="../rust/apps/flourish/src/icons.rs"><b>icons.rs</b> <span></span> <small>rust/apps/flourish/src/icons.rs</small></a>
-<a href="../rust/apps/flourish/src/main.rs"><b>main.rs</b> <span></span> <small>rust/apps/flourish/src/main.rs</small></a>
-<a href="../rust/apps/flourish/src/tabs.css"><b>tabs.css</b> <span></span> <small>rust/apps/flourish/src/tabs.css</small></a>
-<a href="../rust/apps/flourish/src/tabs.rs"><b>tabs.rs</b> <span></span> <small>rust/apps/flourish/src/tabs.rs</small></a>
-<a href="../rust/apps/flourish/src/ui.rs"><b>ui.rs</b> <span></span> <small>rust/apps/flourish/src/ui.rs</small></a>
-<a href="../rust/apps/flourish/src/url.rs"><b>url.rs</b> <span></span> <small>rust/apps/flourish/src/url.rs</small></a>
 <a href="../rust/apps/monitor/Cargo.toml"><b>Cargo.toml</b> <span></span> <small>rust/apps/monitor/Cargo.toml</small></a>
 <a href="../rust/apps/monitor/README.md"><b>README.md</b> <span></span> <small>rust/apps/monitor/README.md</small></a>
 <a href="../rust/apps/monitor/src/graph.rs"><b>graph.rs</b> <span></span> <small>rust/apps/monitor/src/graph.rs</small></a>
@@ -996,7 +979,6 @@ See <a href="compatibility.md">runtime limits</a> and <a href="testing.md">verif
 <a href="../rust/desktop/src/capture.rs"><b>capture.rs</b> <span></span> <small>rust/desktop/src/capture.rs</small></a>
 <a href="../rust/desktop/src/deepsystem.rs"><b>deepsystem.rs</b> <span></span> <small>rust/desktop/src/deepsystem.rs</small></a>
 <a href="../rust/desktop/src/files.rs"><b>files.rs</b> <span></span> <small>rust/desktop/src/files.rs</small></a>
-<a href="../rust/desktop/src/flourish.rs"><b>flourish.rs</b> <span></span> <small>rust/desktop/src/flourish.rs</small></a>
 <a href="../rust/desktop/src/main.rs"><b>main.rs</b> <span></span> <small>rust/desktop/src/main.rs</small></a>
 <a href="../rust/desktop/src/monitor.rs"><b>monitor.rs</b> <span></span> <small>rust/desktop/src/monitor.rs</small></a>
 <a href="../rust/desktop/src/notes.rs"><b>notes.rs</b> <span></span> <small>rust/desktop/src/notes.rs</small></a>
@@ -1137,6 +1119,7 @@ See <a href="compatibility.md">runtime limits</a> and <a href="testing.md">verif
 <a href="../scripts/components/hardware.mk"><b>hardware.mk</b> <span></span> <small>scripts/components/hardware.mk</small></a>
 <a href="../scripts/export-components.py"><b>export-components.py</b> <span></span> <small>scripts/export-components.py</small></a>
 <a href="../scripts/finn-apklayer-setup"><b>finn-apklayer-setup</b> <span></span> <small>scripts/finn-apklayer-setup</small></a>
+<a href="../scripts/install-elaris.sh"><b>install-elaris.sh</b> <span></span> <small>scripts/install-elaris.sh</small></a>
 <a href="../scripts/install-hangover-arm64.sh"><b>install-hangover-arm64.sh</b> <span></span> <small>scripts/install-hangover-arm64.sh</small></a>
 <a href="../scripts/install-homebrew.sh"><b>install-homebrew.sh</b> <span></span> <small>scripts/install-homebrew.sh</small></a>
 <a href="../scripts/lint.sh"><b>lint.sh</b> <span></span> <small>scripts/lint.sh</small></a>
@@ -1486,6 +1469,7 @@ See <a href="compatibility.md">runtime limits</a> and <a href="testing.md">verif
 <a href="../tests/test_accounts.py"><b>test_accounts.py</b> <span></span> <small>tests/test_accounts.py</small></a>
 <a href="../tests/test_accounts_page.py"><b>test_accounts_page.py</b> <span></span> <small>tests/test_accounts_page.py</small></a>
 <a href="../tests/test_apklayer_open.py"><b>test_apklayer_open.py</b> <span></span> <small>tests/test_apklayer_open.py</small></a>
+<a href="../tests/test_apklayer_setup.py"><b>test_apklayer_setup.py</b> <span></span> <small>tests/test_apklayer_setup.py</small></a>
 <a href="../tests/test_apple_silicon.py"><b>test_apple_silicon.py</b> <span></span> <small>tests/test_apple_silicon.py</small></a>
 <a href="../tests/test_apple_t2.py"><b>test_apple_t2.py</b> <span></span> <small>tests/test_apple_t2.py</small></a>
 <a href="../tests/test_apple_wifi.py"><b>test_apple_wifi.py</b> <span></span> <small>tests/test_apple_wifi.py</small></a>
@@ -1499,9 +1483,9 @@ See <a href="compatibility.md">runtime limits</a> and <a href="testing.md">verif
 <a href="../tests/test_directory_login.py"><b>test_directory_login.py</b> <span></span> <small>tests/test_directory_login.py</small></a>
 <a href="../tests/test_downloadable_apps.py"><b>test_downloadable_apps.py</b> <span></span> <small>tests/test_downloadable_apps.py</small></a>
 <a href="../tests/test_editor_math.py"><b>test_editor_math.py</b> <span></span> <small>tests/test_editor_math.py</small></a>
+<a href="../tests/test_elaris.py"><b>test_elaris.py</b> <span></span> <small>tests/test_elaris.py</small></a>
 <a href="../tests/test_finn_proxy.py"><b>test_finn_proxy.py</b> <span></span> <small>tests/test_finn_proxy.py</small></a>
 <a href="../tests/test_finn_vpn.py"><b>test_finn_vpn.py</b> <span></span> <small>tests/test_finn_vpn.py</small></a>
-<a href="../tests/test_flourish.py"><b>test_flourish.py</b> <span></span> <small>tests/test_flourish.py</small></a>
 <a href="../tests/test_greeter_strings.py"><b>test_greeter_strings.py</b> <span></span> <small>tests/test_greeter_strings.py</small></a>
 <a href="../tests/test_greeter_ui.py"><b>test_greeter_ui.py</b> <span></span> <small>tests/test_greeter_ui.py</small></a>
 <a href="../tests/test_greeter_wiring.py"><b>test_greeter_wiring.py</b> <span></span> <small>tests/test_greeter_wiring.py</small></a>

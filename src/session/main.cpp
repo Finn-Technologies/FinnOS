@@ -1459,9 +1459,8 @@ bool open_path_or_url(const finn::AppRegistry& reg, std::string_view target,
         return spawn_app(*app, {}, error);
     }
     if (t.rfind("http://", 0) == 0 || t.rfind("https://", 0) == 0) {
-        // Launch first installed Linux browser (.desktop Internet app) or xdg-open.
-        if (const finn::App* browser = reg.browser()) return spawn_app(*browser, t, error);
-        return spawn_argv({"xdg-open", t}, {}, error);
+        // The desktop xdg-open wrapper delegates back to this broker.
+        return spawn_argv({"gio", "open", "--", t}, {}, error);
     }
 
     std::error_code ec;
@@ -1569,9 +1568,6 @@ bool open_path_or_url(const finn::AppRegistry& reg, std::string_view target,
         if (error) *error = "no PDF reader is installed";
         return false;
     }
-    if (ends_with_ci(t, ".html") || ends_with_ci(t, ".htm")) {
-        if (const finn::App* browser = reg.browser()) return spawn_app(*browser, t, error);
-    }
     if (ends_with_ci(t, ".desktop")) {
         const auto entry = finn::compat::parse_desktop_file(t, "desktop", false);
         if (entry.has_value()) {
@@ -1581,7 +1577,7 @@ bool open_path_or_url(const finn::AppRegistry& reg, std::string_view target,
             return spawn_argv(argv, {}, error);
         }
     }
-    return spawn_argv({"xdg-open", t}, {}, error);
+    return spawn_argv({"gio", "open", "--", t}, {}, error);
 }
 
 bool check_peer_cred(int client_fd) {

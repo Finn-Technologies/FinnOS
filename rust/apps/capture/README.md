@@ -13,7 +13,7 @@ Compact floating frosted `GlassWindow` screenshot utility for FinnOS.
 
 ## Standalone Build
 
-Exportable as `Finn-Capture` by updating the `finn-ui` and `finn-session-client` paths in `Cargo.toml`:
+Exportable as `Capture` by updating the `finn-ui` and `finn-session-client` paths in `Cargo.toml`:
 
 ```sh
 cargo test -p finn-capture

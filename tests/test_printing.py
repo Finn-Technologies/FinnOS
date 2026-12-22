@@ -21,7 +21,7 @@ SESSION_PLUGINS = {
 class PrintingTest(unittest.TestCase):
     def test_print_stack_on_installed_and_live_images(self):
         required = {"cups", "libcups", "cups-filters", "avahi", "ipp-usb", "qpdf",
-                    "ghostscript", "qt6-webengine", "qt6-svg"}
+                    "ghostscript", "qt6-svg"}
         for arch in ("x86_64", "aarch64", "apple-silicon"):
             packages = set((ROOT / f"base/packages.{arch}").read_text().splitlines())
             self.assertFalse(required - packages, arch)
@@ -38,12 +38,11 @@ class PrintingTest(unittest.TestCase):
                       (ROOT / "assets/finnos-portals.conf").read_text())
 
     def test_shortcut_and_actions_use_the_shared_sheet(self):
-        for app in ("viewer", "notes", "flourish", "files"):
+        for app in ("viewer", "notes", "files"):
             qml = (ROOT / f"apps/{app}/ui/{app.title()}App.qml").read_text()
             self.assertIn("PrintSheet {", qml, app)
             self.assertIn("StandardKey.Print", qml, app)
             self.assertIn('qsTranslate("FinnOS", "Print…")', qml, app)
-        self.assertIn("onPrintRequested:", (ROOT / "apps/flourish/ui/FlourishApp.qml").read_text())
         files = (ROOT / "apps/files/ui/FilesApp.qml").read_text()
         self.assertIn('id: "print", label: qsTranslate("FinnOS", "Print…")', files)
         self.assertIn('act === "print"', files)

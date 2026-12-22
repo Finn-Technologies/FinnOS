@@ -128,3 +128,16 @@ These gaps are intentional, documented truths of the current `0.0.3` codebase:
   - `color_filter`, `sticky_keys`, `filter_keys`, `orca` screen reader, and `ModemManager`/cellular telephony are not implemented.
   - Localization covers English, Turkish (`tr.json`), and partial German (`de.json`).
   - [DeepSystem](deepsystem.md) starts CoreAI on demand. No model weights are bundled.
+
+### Floating window frames
+
+Floating Wayland windows use the shared large corner radius. The compositor
+clips the frame after translating client shadow margins into the visible
+window geometry. Maximized and fullscreen clients keep square edges.
+Clients negotiating server decorations get a 44 dp header with the same
+8 dp vertical and 10 dp right inset used by FinnUI window controls. Clients
+that supply their own decorations retain their controls and input regions.
+
+A single translucent header tint reveals the live compositor backdrop.
+FinnUI uses translucent desktop surfaces and a lighter sidebar tint. Opaque
+client content, including web pages, keeps its original opacity.

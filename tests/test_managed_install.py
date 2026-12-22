@@ -24,7 +24,7 @@ spec.loader.exec_module(provision)
 PROFILE = """[desktop]
 locale=de_DE.UTF-8
 keyboard=de
-browser=flourish.desktop
+browser=elaris.desktop
 
 [settings]
 dark=1
@@ -67,7 +67,7 @@ def populate(image):
                  "usr/lib/systemd/system/NetworkManager-dispatcher.service", "usr/bin/systemctl"):
         (image / path).parent.mkdir(parents=True, exist_ok=True)
         (image / path).touch()
-    browser = image / "usr/local/share/applications/flourish.desktop"
+    browser = image / "usr/local/share/applications/elaris.desktop"
     browser.parent.mkdir(parents=True)
     browser.write_text("[Desktop Entry]\nMimeType=x-scheme-handler/https;\n")
 
@@ -99,7 +99,7 @@ class ManagedInstall(unittest.TestCase):
         self.assertEqual(self.check().returncode, 0)
         for original, invalid in (("dark=1", "dark=1\ndark=0"), ("de_DE.UTF-8", "no_such_locale"),
                                   ("keyboard=de", "keyboard=de\n  admin=1"), ("News;5", "ß" * 17),
-                                  ("flourish.desktop", "../../app.desktop"), ("dark=1", "run=command"),
+                                  ("elaris.desktop", "../../app.desktop"), ("dark=1", "run=command"),
                                   ("Newsroom=", "-o="), ("Newsroom=", "a b="),
                                   ("ipps://", "file://"), ("ipps://", "ipp://user:secret@"),
                                   (":631/", ":99999/"), ("text_scale=1.25", "text_scale=nan"),
@@ -129,7 +129,7 @@ class ManagedInstall(unittest.TestCase):
         self.assertNotEqual(self.check("--image", image).returncode, 0)
         self.profile.write_text(PROFILE.split("[printers]")[0])
         self.assertEqual(self.check("--image", image).returncode, 0)
-        (image / "usr/local/share/applications/flourish.desktop").write_text("Name=Missing\n")
+        (image / "usr/local/share/applications/elaris.desktop").write_text("Name=Missing\n")
         self.assertNotEqual(self.check("--image", image).returncode, 0)
 
     def test_requested_reader_requires_the_speech_stack(self):
@@ -164,7 +164,7 @@ class ManagedInstall(unittest.TestCase):
         self.assertIn("scale=1.5\n", settings.read_text())
         self.assertEqual(settings.read_text().count("dark="), 1)
         self.assertIn("application/pdf=finn-viewer.desktop", mime.read_text())
-        self.assertIn("x-scheme-handler/https=flourish.desktop;", mime.read_text())
+        self.assertIn("x-scheme-handler/https=elaris.desktop;", mime.read_text())
         connection = self.root / "etc/NetworkManager/system-connections/finn-wifi.nmconnection"
         self.assertEqual(connection.stat().st_mode & 0o777, 0o600)
         self.assertIn("ssid=78;101;119;115;59;53;", connection.read_text())

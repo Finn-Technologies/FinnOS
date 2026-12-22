@@ -24,4 +24,4 @@ monitor | Monitor | monitor.svg | /usr/local/bin/finn-monitor | System activity 
 calculator | Calculator | calculator.svg | /usr/local/bin/finn-calculator | Standard and scientific calculator
 archive | Archive | archive.svg | /usr/local/bin/finn-archive | Archive manager for zip and tar
 capture | Capture | capture.svg | /usr/local/bin/finn-capture | Screen capture and screenshots
-flourish | Flourish | flourish.svg | /usr/local/bin/finn-flourish | Arc-inspired Chromium web browser
+elaris | Elaris | elaris.svg | /usr/local/bin/elaris | Ladybird-based web browser

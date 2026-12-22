@@ -1,8 +1,8 @@
 # Repository Architecture
 
 FinnOS builds the integrated source directly in this checkout, including on offline image builders.
-Every core component and all 12 system applications are also exported as standalone public repositories under **[Finn-Technologies](https://github.com/Finn-Technologies)**.
-[components.lock](../components.lock) pins the exact published 40-character commit SHA for all 15 downstream repositories.
+Every core component and all 11 system applications are also exported as standalone public repositories under **[Finn-Technologies](https://github.com/Finn-Technologies)**.
+[components.lock](../components.lock) pins the exact published 40-character commit SHA for all 14 downstream repositories.
 Changes made in a component or app repository must be reviewed and brought back here before the next export — there is no automatic synchronization.
 
 ```mermaid
@@ -10,7 +10,7 @@ flowchart TD
     SDK["FinnOS-SDK<br/>(finn-ui, finn-session-client, finn-system, finn-recovery)"]
     HW["Finn-Hardware<br/>(profiles, helpers, hardware.rs)"]
     UI["Finn-System-UI<br/>(finn-shell-rs, finn-desktop-rs, finn-settings-rs, Qt shell)"]
-    APPS["12 Standalone System Apps<br/>(Finn-Settings, Finn-Files, Finn-Terminal, ...)"]
+    APPS["11 Standalone System Apps<br/>(Settings, Files, Console, ...)"]
     OS["FinnOS (Monorepo)<br/>Integrates all sources & pins components.lock"]
 
     SDK --> UI
@@ -21,7 +21,7 @@ flowchart TD
     SDK --> OS
 ```
 
-## All 16 Repositories
+## All 15 Repositories
 
 ### Integration & Core Components (4)
 
@@ -32,33 +32,32 @@ flowchart TD
 | [Finn-Hardware](https://github.com/Finn-Technologies/Finn-Hardware) | Apple Silicon & Intel MacBook profiles, guest helpers, systemd units, image recipes, `rust/system/src/hardware.rs` | `make test` |
 | [Finn-System-UI](https://github.com/Finn-Technologies/Finn-System-UI) | `finn-shell-rs`, `finn-desktop-rs`, `finn-settings-rs`, Qt shell sources (`src/shell`), shell SVG icons, wallpaper assets | `cargo check --workspace` |
 
-### Standalone System Applications (12)
+### Standalone System Applications (11)
 
 Each app repository contains a standalone Cargo workspace (`rust/apps/<id>`) whose `finn-ui`, `finn-session-client`, `finn-system`, and `finn-recovery` dependencies are pinned to the exact `FinnOS-SDK` commit SHA in `components.lock`.
 
 | Repository | Crate / Source Path | SDK Dependencies | Check |
 | --- | --- | --- | --- |
-| [Finn-Settings](https://github.com/Finn-Technologies/Finn-Settings) | `rust/apps/settings` | `finn-ui`, `finn-session-client`, `finn-system` | `cargo check --workspace` |
-| [Finn-Files](https://github.com/Finn-Technologies/Finn-Files) | `rust/apps/files` | `finn-ui`, `finn-session-client` | `cargo check --workspace` |
-| [Finn-Terminal](https://github.com/Finn-Technologies/Finn-Terminal) | `rust/apps/terminal` | `finn-ui`, `finn-session-client` | `cargo check --workspace` |
-| [Finn-DeepSystem](https://github.com/Finn-Technologies/Finn-DeepSystem) | `rust/apps/deepsystem` | `finn-ui`, `finn-session-client` | `cargo check --workspace` |
-| [Finn-Notes](https://github.com/Finn-Technologies/Finn-Notes) | `rust/apps/notes` | `finn-ui`, `finn-session-client` | `cargo check --workspace` |
-| [Finn-Store](https://github.com/Finn-Technologies/Finn-Store) | `rust/apps/store` | `finn-ui`, `finn-session-client` | `cargo check --workspace` |
-| [Finn-Viewer](https://github.com/Finn-Technologies/Finn-Viewer) | `rust/apps/viewer` | `finn-ui`, `finn-session-client` | `cargo check --workspace` |
-| [Finn-Monitor](https://github.com/Finn-Technologies/Finn-Monitor) | `rust/apps/monitor` | `finn-ui`, `finn-session-client`, `finn-system` | `cargo check --workspace` |
-| [Finn-Calculator](https://github.com/Finn-Technologies/Finn-Calculator) | `rust/apps/calculator` | `finn-ui`, `finn-session-client` | `cargo check --workspace` |
-| [Finn-Archive](https://github.com/Finn-Technologies/Finn-Archive) | `rust/apps/archive` | `finn-ui`, `finn-session-client` | `cargo check --workspace` |
-| [Finn-Capture](https://github.com/Finn-Technologies/Finn-Capture) | `rust/apps/capture` | `finn-ui`, `finn-session-client` | `cargo check --workspace` |
-| [Finn-Flourish](https://github.com/Finn-Technologies/Finn-Flourish) | `rust/apps/flourish` | `finn-ui`, `finn-session-client` (optional `browser` feature for WebKitGTK 4.1) | `cargo check --workspace` |
+| [Settings](https://github.com/Finn-Technologies/Settings) | `rust/apps/settings` | `finn-ui`, `finn-session-client`, `finn-system` | `cargo check --workspace` |
+| [Files](https://github.com/Finn-Technologies/Files) | `rust/apps/files` | `finn-ui`, `finn-session-client` | `cargo check --workspace` |
+| [Console](https://github.com/Finn-Technologies/Console) | `rust/apps/terminal` | `finn-ui`, `finn-session-client` | `cargo check --workspace` |
+| [DeepSystem](https://github.com/Finn-Technologies/DeepSystem) | `rust/apps/deepsystem` | `finn-ui`, `finn-session-client` | `cargo check --workspace` |
+| [Notes](https://github.com/Finn-Technologies/Notes) | `rust/apps/notes` | `finn-ui`, `finn-session-client` | `cargo check --workspace` |
+| [Store](https://github.com/Finn-Technologies/Store) | `rust/apps/store` | `finn-ui`, `finn-session-client` | `cargo check --workspace` |
+| [Viewer](https://github.com/Finn-Technologies/Viewer) | `rust/apps/viewer` | `finn-ui`, `finn-session-client` | `cargo check --workspace` |
+| [Monitor](https://github.com/Finn-Technologies/Monitor) | `rust/apps/monitor` | `finn-ui`, `finn-session-client`, `finn-system` | `cargo check --workspace` |
+| [Calculator](https://github.com/Finn-Technologies/Calculator) | `rust/apps/calculator` | `finn-ui`, `finn-session-client` | `cargo check --workspace` |
+| [Archive](https://github.com/Finn-Technologies/Archive) | `rust/apps/archive` | `finn-ui`, `finn-session-client` | `cargo check --workspace` |
+| [Capture](https://github.com/Finn-Technologies/Capture) | `rust/apps/capture` | `finn-ui`, `finn-session-client` | `cargo check --workspace` |
 
 ## How `components.lock` Links Everything
 
 `components.lock` stores one `<RepoName> <40-char-sha>` line per exported repository:
 
 - `FinnOS-SDK` is exported and pushed first.
-- `Finn-System-UI` and all 12 `Finn-<App>` repositories are exported with `--sdk-rev <SDK_REV>`, which rewrites internal path dependencies to `{ git = "https://github.com/Finn-Technologies/FinnOS-SDK", rev = "<SDK_REV>" }`, updates `Cargo.lock`, and verifies `cargo check --workspace`.
+- `Finn-System-UI` and all 11 app repositories are exported with `--sdk-rev <SDK_REV>`, which rewrites internal path dependencies to `{ git = "https://github.com/Finn-Technologies/FinnOS-SDK", rev = "<SDK_REV>" }`, updates `Cargo.lock`, and verifies `cargo check --workspace`.
 - `Finn-Hardware` is exported independently and verified with `make test`.
-- `FinnOS` commits all 15 exact commit hashes in `components.lock`.
+- `FinnOS` commits all 14 exact commit hashes in `components.lock`.
 
 ## Verified ARM64 VM Footprint
 
@@ -94,9 +93,9 @@ python3 scripts/export-components.py Finn-Hardware "$out/Finn-Hardware"
 # After committing and pushing FinnOS-SDK, pass its 40-char SHA:
 sdk_rev="<40-char-sdk-sha>"
 python3 scripts/export-components.py Finn-System-UI "$out/Finn-System-UI" --sdk-rev "$sdk_rev"
-for repo in Finn-Settings Finn-Files Finn-Terminal Finn-DeepSystem Finn-Notes \
-            Finn-Store Finn-Viewer Finn-Monitor Finn-Calculator Finn-Archive \
-            Finn-Capture Finn-Flourish; do
+for repo in Settings Files Console DeepSystem Notes \
+            Store Viewer Monitor Calculator Archive \
+            Capture; do
     python3 scripts/export-components.py "$repo" "$out/$repo" --sdk-rev "$sdk_rev"
 done
 ```

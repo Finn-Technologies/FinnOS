@@ -431,7 +431,7 @@ void FinnWindow::updateFrameMask() {
     // Use the same smooth-corner path the frame paints, so child widgets can
     // never paint square pixels over a circular (mis)match at the corners.
     frame_root_->setMask(QRegion(
-        finn_rounded_path(rf, kRadiusLg).toFillPolygon().toPolygon()));
+        finn_rounded_path(rf, radii::r_lg).toFillPolygon().toPolygon()));
 }
 
 void FinnWindow::positionToast() {
@@ -592,7 +592,7 @@ void FinnWindow::paintEvent(QPaintEvent*) {
     const QRectF fr = QRectF(frame_root_->geometry());
     const bool edge_to_edge =
         isMaximized() || isFullScreen() || form_factor_ == FinnFormFactor::Phone;
-    const qreal rad = edge_to_edge ? 0.0 : kRadiusLg;
+    const qreal rad = edge_to_edge ? 0.0 : radii::r_lg;
 
     if (!edge_to_edge) {
         const qreal dpr = devicePixelRatioF();

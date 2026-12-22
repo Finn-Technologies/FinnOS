@@ -35,9 +35,9 @@ UEFI / BIOS (finn-boot / GRUB)
 ## First-Party Applications
 
 Twelve registry applications ship in `assets/apps.registry`:
-`Settings`, `Files`, `Terminal`, `DeepSystem`, `Notes`, `Store`, `Viewer`, `Monitor`, `Calculator`, `Archive`, `Capture`, and `Flourish` (Chromium/QtWebEngine browser).
+`Settings`, `Files`, `Terminal`, `DeepSystem`, `Notes`, `Store`, `Viewer`, `Monitor`, `Calculator`, `Archive`, `Capture`, and `Elaris` (Ladybird-based browser).
 
-Press **Ctrl+P** in Viewer, Files, Notes or Flourish to [preview, print or save a PDF](docs/apps-and-sdk.md#printing).
+Press **Ctrl+P** in Viewer, Files, or Notes to [preview, print or save a PDF](docs/apps-and-sdk.md#printing).
 In Files, right-click a document, choose **Print…** and select a nearby printer.
 
 Four non-registry system applications support the OS lifecycle:

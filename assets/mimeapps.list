@@ -1,4 +1,8 @@
 [Default Applications]
+x-scheme-handler/http=elaris.desktop;
+x-scheme-handler/https=elaris.desktop;
+text/html=elaris.desktop;
+application/xhtml+xml=elaris.desktop;
 application/pdf=finn-viewer.desktop
 inode/directory=finn-files.desktop
 image/png=finn-viewer.desktop

@@ -86,8 +86,8 @@ bool test_viewport_geometry() {
     CHECK(ws.commit_surface_size(second, 680, 400));
     CHECK(ws.commit_surface_size(second, 1020, 600));
     const auto* scaled = ws.find_window(second);
-    CHECK(scaled->target_geometry.x == 130 && scaled->target_geometry.y == 72);
-    CHECK(scaled->target_geometry.height == 636);
+    CHECK(scaled->target_geometry.x == 130 && scaled->target_geometry.y == 68);
+    CHECK(scaled->target_geometry.height == 644);
     ws.snap_window(second, finn::comp::SnapEdge::Left);
     CHECK(!ws.commit_surface_size(second, 992, 744));
     return true;
@@ -138,13 +138,13 @@ bool test_decoration_inset() {
     CHECK(window.content_inset(1.0) == 0);
     CHECK(window.content_inset(1.5) == 0);
     window.server_decorated = true;
-    CHECK(window.content_inset(1.0) == 36);
-    CHECK(window.content_inset(1.25) == 45);
-    CHECK(window.content_inset(1.5) == 54);
+    CHECK(window.content_inset(1.0) == 44);
+    CHECK(window.content_inset(1.25) == 55);
+    CHECK(window.content_inset(1.5) == 66);
     window.fullscreen = true;
     CHECK(window.content_inset(1.5) == 0);
     window.fullscreen = false;
-    CHECK(window.content_inset(2.0) == 72);
+    CHECK(window.content_inset(2.0) == 88);
     window.server_decorated = false;
     CHECK(window.content_inset(2.0) == 0);
     return true;

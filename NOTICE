@@ -166,7 +166,6 @@ The FinnOS C++20 userland (`finn-comp`, `finn-session`, `libfinnui`, `finnplatfo
 | Component | Used by | License (standard upstream SPDX) |
 |---|---|---|
 | **Qt6** (`qt6-base`, `qt6-wayland`, `qt6-svg`, `qt6-imageformats`, `qt6-tools`, `qt6-declarative`) | `libfinnui`, `src/qtplugin`, `finn-shell`, `apps/*`, `tools/finn-cursors` | `LGPL-3.0-only` OR `GPL-2.0-or-later` OR `GPL-3.0-only` |
-| **Qt6 WebEngine** (`qt6-webengine`, embeds Chromium/Blink/V8/FFmpeg) | `apps/flourish` (`CMakeLists.txt` optional in `apps/CMakeLists.txt`) | `LGPL-3.0-only` / `GPL-3.0-only` + Chromium third-party licenses (`BSD-3-Clause`, `MIT`, `MPL-2.0`, etc.) |
 | **LayerShellQt** (`layer-shell-qt`) | `libfinnui`, `finn-shell`, `finn-wallpaper` | `LGPL-3.0-or-later` AND `BSD-3-Clause` |
 | **wlroots 0.20** (`wlroots-0.20`) | `finn-comp` | `MIT` |
 | **Wayland** (`wayland-server`, `wayland-client`, `wayland-protocols`, `wayland-scanner`) | `finn-comp`, `finn-shell`, Qt6 Wayland | `MIT` |
@@ -293,3 +292,6 @@ LGPL-licensed binaries (including the Linux kernel, GRUB, Syslinux, Plymouth,
 pacman, systemd, Qt6, and GNU toolchain components), complete corresponding
 source code and build recipes must accompany the release or be provided upon
 written request in accordance with the applicable GPL/LGPL terms.
+
+Elaris 0.1.0 and its application icon come from https://github.com/obliqueco/elaris/tree/v0.1.0
+(GPL-3.0, with upstream third-party notices). The Linux archive includes the Ladybird engine.

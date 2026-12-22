@@ -678,7 +678,7 @@ pub fn build(
                             "monitor",
                             "archive",
                             "capture",
-                            "flourish",
+                            "elaris",
                         ];
                         list.sort_by_key(|a| {
                             (

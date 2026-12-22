@@ -3733,7 +3733,7 @@ QString formatIsoTimestamp(const QString& iso) {
 QString releaseIcon(const QString& heading) {
     // Match whole app names so "profiles" and "restore" stay system changes.
     static const QRegularExpression app(
-        QStringLiteral(R"(\b(files|terminal|notes|store|viewer|monitor|calculator|archive|capture|flourish)\b)"),
+        QStringLiteral(R"(\b(files|terminal|notes|store|viewer|monitor|calculator|archive|capture|elaris)\b)"),
         QRegularExpression::CaseInsensitiveOption);
     const auto match = app.match(heading);
     return match.hasMatch() ? match.captured(1).toLower() : QStringLiteral("settings-app");
@@ -3785,7 +3785,7 @@ QVariantList parseReleaseNoteSections(const QString& notes) {
         }
         if (!item.isEmpty()) {
             static const QRegularExpression prefix(
-                QStringLiteral(R"(^\*{0,2}(system|settings|files|terminal|notes|store|viewer|monitor|calculator|archive|capture|flourish)\*{0,2}\s*[:–—]\s*\*{0,2}\s*)"),
+                QStringLiteral(R"(^\*{0,2}(system|settings|files|terminal|notes|store|viewer|monitor|calculator|archive|capture|elaris)\*{0,2}\s*[:–—]\s*\*{0,2}\s*)"),
                 QRegularExpression::CaseInsensitiveOption);
             const auto match = prefix.match(item);
             if (match.hasMatch()) {

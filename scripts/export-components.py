@@ -12,18 +12,17 @@ os.chdir(Path(__file__).resolve().parents[1])
 SDK_URL = "https://github.com/Finn-Technologies/FinnOS-SDK"
 
 APPS = {
-    "Finn-Settings": "settings",
-    "Finn-Files": "files",
-    "Finn-Terminal": "terminal",
-    "Finn-DeepSystem": "deepsystem",
-    "Finn-Notes": "notes",
-    "Finn-Store": "store",
-    "Finn-Viewer": "viewer",
-    "Finn-Monitor": "monitor",
-    "Finn-Calculator": "calculator",
-    "Finn-Archive": "archive",
-    "Finn-Capture": "capture",
-    "Finn-Flourish": "flourish",
+    "Settings": "settings",
+    "Files": "files",
+    "Console": "terminal",
+    "DeepSystem": "deepsystem",
+    "Notes": "notes",
+    "Store": "store",
+    "Viewer": "viewer",
+    "Monitor": "monitor",
+    "Calculator": "calculator",
+    "Archive": "archive",
+    "Capture": "capture",
 }
 
 SOURCES = {

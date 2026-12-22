@@ -36,7 +36,8 @@ add('Names', 'finn_desktop_v1', 'Wayland desktop control protocol',
 for line in Path('assets/apps.registry').read_text().splitlines():
     if line.strip() and not line.startswith('#'):
         key, name, icon, cmd, note, *_ = map(str.strip, line.split('|'))
-        add('Registry apps', name, f'{key} · {note} · {cmd} · {icon}', f'apps/{key}')
+        add('Registry apps', name, f'{key} · {note} · {cmd} · {icon}',
+            'assets/elaris.desktop' if key == 'elaris' else f'apps/{key}')
 for key, role in [('greeter', 'Sign-in'), ('oobe', 'First setup'),
                   ('recovery-mode', 'Recovery and installation'), ('wallpaper', 'Background')]:
     add('System apps', key if key == 'recovery-mode' else 'finn-' + key, role, 'apps/' + key)

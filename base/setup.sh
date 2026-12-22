@@ -356,7 +356,7 @@ cp "$ROOT"/assets/icons/shell/*.svg "$ROOT"/assets/icons/apps/*.svg /usr/share/f
 cp "$ROOT"/assets/models/*.glb /usr/share/finn/models/
 install -m644 "$ROOT/assets/apps.registry" /usr/share/finn/apps.registry
 install -m644 "$ROOT/assets/app-alternatives.tsv" /usr/share/finn/app-alternatives.tsv
-printf 'settings\nfiles\nterminal\nnotes\nstore\nviewer\nmonitor\ncalculator\narchive\ncapture\ndeepsystem\nflourish\n' > /var/lib/finn/installed
+printf 'settings\nfiles\nterminal\nnotes\nstore\nviewer\nmonitor\ncalculator\narchive\ncapture\ndeepsystem\nelaris\n' > /var/lib/finn/installed
 printf '/usr/local/lib\n' > /etc/ld.so.conf.d/finn.conf
 ldconfig 2>/dev/null || true
 fc-cache -f >/dev/null

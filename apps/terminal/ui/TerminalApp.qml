@@ -14,7 +14,7 @@ FinnApplicationWindow {
     navItems: []
     showSidebarSearch: false
     fullBleedContent: true
-    windowContentColor: FinnTheme.withAlpha(FinnTheme.bone, FinnTheme.dark ? 0.80 : 0.95)
+    windowContentColor: FinnTheme.withAlpha(FinnTheme.bone, FinnTheme.dark ? 0.76 : 0.85)
 
     property int nextTabId: 2
     property int activeTabIndex: 0

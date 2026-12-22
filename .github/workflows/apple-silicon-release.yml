@@ -141,7 +141,7 @@ jobs:
                 bc bison cpio dtc flex gnutls libelf openssl-3 pahole perl python-gobject \
                 python-pyelftools python-setuptools rust rust-src swig xz \
                 qt6-base qt6-svg qt6-wayland qt6-declarative qt6-shadertools \
-                qt6-tools qt6-webengine libcups qpdf layer-shell-qt libinput wayland \
+                qt6-tools libcups qpdf layer-shell-qt libinput wayland \
                 wayland-protocols
 
               # Keep source builds outside the image and run makepkg without root.

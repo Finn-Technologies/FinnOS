@@ -93,7 +93,7 @@ struct WindowNode {
     finn::ui::SpringAnimator spring_scale{finn::ui::springs::kWindow, 1.0};
 
     static int titlebar_height(double scale) noexcept {
-        return static_cast<int>(std::lround(36.0 * scale));
+        return static_cast<int>(std::lround(44.0 * scale));
     }
 
     int content_inset(double scale) const noexcept {

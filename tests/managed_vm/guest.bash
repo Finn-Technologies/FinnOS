@@ -22,7 +22,7 @@ cat >newsroom.ini <<'PROFILE'
 [desktop]
 locale=de_DE.UTF-8
 keyboard=de
-browser=flourish.desktop
+browser=elaris.desktop
 [settings]
 reduced_motion=1
 text_scale=1.1
@@ -88,7 +88,7 @@ test "$(cat "$target/etc/hostname")" = desk-01
 grep -Fxq 'LANG=de_DE.UTF-8' "$target/etc/locale.conf"
 chroot "$target" locale -a | grep -Fxi 'de_DE.utf8'
 grep -Fxq 'KEYMAP=de' "$target/etc/vconsole.conf"
-grep -Fxq 'x-scheme-handler/https=flourish.desktop;' "$target/etc/xdg/mimeapps.list"
+grep -Fxq 'x-scheme-handler/https=elaris.desktop;' "$target/etc/xdg/mimeapps.list"
 grep -Fxq 'Editorial=ipps://print.example.test/ipp/print' "$target/etc/finn/printers.conf"
 grep -Fxq 'kb_layout=de' "$target/var/lib/finn/settings"
 grep -Fxq 'reduced_motion=1' "$target/home/finn/.config/finn/settings"

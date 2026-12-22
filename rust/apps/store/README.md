@@ -14,7 +14,7 @@ Standalone GTK 3 + FinnOS-SDK (`finn-ui`) software catalogue and Flatpak manager
 
 ## Standalone Build
 
-Exportable as `Finn-Store` by updating the `finn-ui` and `finn-session-client` paths in `Cargo.toml`:
+Exportable as `Store` by updating the `finn-ui` and `finn-session-client` paths in `Cargo.toml`:
 
 ```sh
 cargo test -p finn-store

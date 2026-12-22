@@ -19,7 +19,7 @@ Opt-in local AI chat client for FinnOS built with GTK 3 and FinnOS-SDK (`finn-ui
 
 ## Standalone Build
 
-Exportable as `Finn-DeepSystem` by updating the `finn-ui` and `finn-session-client` paths in `Cargo.toml`:
+Exportable as `DeepSystem` by updating the `finn-ui` and `finn-session-client` paths in `Cargo.toml`:
 
 ```sh
 cargo test -p finn-deepsystem
