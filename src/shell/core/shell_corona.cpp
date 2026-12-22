@@ -572,7 +572,7 @@ ShellCorona::ShellCorona(QObject* parent)
                     macos_status_raw_.clear();
                     pollMacosStatus();
                 }
-                updateInputRegion();
+                emit dockDockedChanged();
             });
     connect(notif_model_, &NotificationListModel::countChanged, this,
             &ShellCorona::updateInputRegion);
@@ -652,6 +652,13 @@ double ShellCorona::outputScaleRatio() const {
     return 1.0;
 }
 
+double ShellCorona::dockedBarHeight() const {
+    const int width = compositor_out_w_ > 0 ? compositor_out_w_
+                                            : (shell_window_ ? shell_window_->width() : 0);
+    return dock_reserved_height(width, finn::ui::FinnThemeManager::instance().tokens().scale,
+                                outputScaleRatio());
+}
+
 void ShellCorona::publishBlurRects() {
     if (!shell_window_ || !waylandSession()) return;
     const int w = std::max(1, shell_window_->width());
@@ -702,9 +709,7 @@ void ShellCorona::publishBlurRects() {
 
     const DockAnimatedBar bar = dock_animated_bar(w, h, dock_x, dock_total_w, dock_progress_);
     const double float_margin = std::round(20.0 * ui_scale);
-    const double docked_scale = std::min<double>(
-        raw_scale, std::max<double>(0.5 / sy, (static_cast<double>(w) - 24.0 / sx) / 713.0));
-    const double docked_h = std::max(28.0 / sy, 52.0 * docked_scale);
+    const double docked_h = dockedBarHeight();
     const double float_h = 44.0 * ui_scale;
     const double fused_h = float_h + (docked_h - float_h) * bar.expand_t;
     const double fused_bottom = (static_cast<double>(h) - float_margin) + float_margin * bar.expand_t;
@@ -903,7 +908,7 @@ void ShellCorona::updateInputRegion() {
                            static_cast<double>(dock_total_w - base_total_w) / 2.0));
     const bool docked = dockDocked();
     const int float_margin = scaled(20);
-    const int dock_surface_h = scaled(dock_surface_height(docked));
+    const int dock_surface_h = docked ? static_cast<int>(std::ceil(dockedBarHeight())) : kDockH;
     const int dock_bar_y = std::max(0, h - dock_surface_h);
     const int dock_y = docked ? std::max(0, h - (dock_surface_h + kDockH) / 2)
                               : std::max(0, (h - float_margin) - kDockH);
@@ -921,7 +926,7 @@ void ShellCorona::updateInputRegion() {
     }
     QRegion reg;
     if (docked) {
-        reg |= QRect(0, std::max(0, dock_bar_y - 8), w, dock_surface_h + 8);
+        reg |= QRect(0, dock_bar_y, w, dock_surface_h);
     } else {
         reg |= QRect(std::max(0, dock_x - 8), std::max(0, dock_y - 8),
                      dock_total_w + 16, kDockH + 16);
@@ -1656,7 +1661,8 @@ bool ShellCorona::dockDocked() const {
     const int out_h = (compositor_out_h_ > 0) ? compositor_out_h_ : shell_h;
     const double cur_scale = std::clamp(
         static_cast<double>(finn::ui::FinnThemeManager::instance().tokens().scale), 0.75, 3.0);
-    const int float_dock_top = out_h - static_cast<int>(std::lround(64.0 * cur_scale));
+    const int float_dock_top = out_h - static_cast<int>(std::lround(
+        std::max(64.0 * cur_scale, dockedBarHeight() * sy)));
     std::vector<DockWindowRect> rects;
     rects.reserve(open_windows_.size());
     for (const auto& w : open_windows_) {
@@ -1758,11 +1764,13 @@ void ShellCorona::pollOpenWindows() {
     }
     if (!same) {
         const bool was_docked = dockDocked();
+        const double old_bar_height = dockedBarHeight();
         compositor_out_w_ = next_out_w;
         compositor_out_h_ = next_out_h;
         open_windows_ = std::move(next);
         emit windowsChanged();
-        if (dockDocked() != was_docked) emit dockDockedChanged();
+        if (dockDocked() != was_docked || dockedBarHeight() != old_bar_height)
+            emit dockDockedChanged();
     }
     pollMacosMenu();
     pollMacosStatus();

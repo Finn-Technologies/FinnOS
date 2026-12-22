@@ -29,6 +29,25 @@ using finn::shell::kDockHeightPx;
 using finn::shell::kDockRestMarginPx;
 using finn::shell::taskbar_docked;
 
+bool test_workspace_reservation() {
+    using finn::shell::dock_reserved_height;
+    CHECK(dock_reserved_height(1280, 0.75, 1.0) == 52);
+    CHECK(dock_reserved_height(1280, 1.0, 1.0) == 52);
+    CHECK(dock_reserved_height(1280, 1.25, 1.0) == 65);
+    CHECK(dock_reserved_height(2560, 2.0, 2.0) == 52);
+    CHECK(dock_reserved_height(320, 0.75, 1.0) == 28);
+    for (int width : {640, 1024, 1280, 1920, 2560}) {
+        for (double scale : {0.75, 1.0, 1.25, 1.5, 2.0, 3.0}) {
+            for (double ratio : {0.75, 1.0, 1.25, 2.0}) {
+                const int reserved = finn::comp::compute_docked_bar_height(width, std::max(1.0, scale));
+                const double top = 800.0 / ratio - dock_reserved_height(width, scale, ratio);
+                CHECK(std::lround(top * ratio) == 800 - reserved);
+            }
+        }
+    }
+    return true;
+}
+
 bool test_empty_and_distant_windows() {
     const std::vector<DockWindowRect> none;
     CHECK(!taskbar_docked(none, 832));
@@ -246,6 +265,7 @@ int main() {
     ok &= test_touching_window_docks_the_taskbar();
     ok &= test_one_docked_window_is_enough();
     ok &= test_docked_bar_geometry();
+    ok &= test_workspace_reservation();
     ok &= test_liquid_transition_continuity();
     ok &= test_left_only_dock_expansion();
     ok &= test_compositor_point_follows_the_shell_scale();

@@ -7,6 +7,8 @@
 #ifndef FINN_SHELL_DOCK_RULE_HPP
 #define FINN_SHELL_DOCK_RULE_HPP
 
+#include "comp/core/workspace_model.hpp"
+
 #include <algorithm>
 
 namespace finn::shell {
@@ -36,6 +38,13 @@ inline constexpr int kDockAppTileSpacingPx = 2;
 inline constexpr int kDockAppSepWidthPx = 11;
 inline constexpr int kDockAppsBaseWidthPx = 254;
 inline constexpr int kDockEdgeMarginPx = 12;
+
+// WorkspaceModel reserves the greater of the wl_output scale (one on the
+// desktop) and the UI scale. Convert its rounded pixel height only once.
+inline double dock_reserved_height(int output_width, double ui_scale, double output_ratio) {
+    const int pixels = finn::comp::compute_docked_bar_height(output_width, std::max(1.0, ui_scale));
+    return pixels / (output_ratio > 0.0 ? output_ratio : 1.0);
+}
 
 inline int dock_apps_pill_width(int item_count, bool has_separator) {
     if (item_count <= 0) return 60;

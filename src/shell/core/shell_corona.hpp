@@ -180,6 +180,7 @@ class ShellCorona final : public QObject {
     // True when a window reaches the taskbar: the dock then slides down to the
     // bottom edge and its glass surfaces unify into one full-width bar.
     Q_PROPERTY(bool dockDocked READ dockDocked NOTIFY dockDockedChanged)
+    Q_PROPERTY(double dockedBarHeight READ dockedBarHeight NOTIFY dockDockedChanged)
     Q_PROPERTY(bool oobeActive READ oobeActive NOTIFY oobeActiveChanged)
 
     // Display notch / safe-area insets (false/0 on non-notched displays)
@@ -261,6 +262,7 @@ public:
     QVariantList openWindows() const;
     QVariantList dockItems() const;
     bool dockDocked() const;
+    double dockedBarHeight() const;
 
     bool macosMenuVisible() const { return macos_menu_visible_; }
     QString macosMenuAppName() const { return macos_menu_app_name_; }

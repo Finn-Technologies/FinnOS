@@ -167,11 +167,7 @@ Item {
         readonly property real restLeft: dock.x + (dock.width - scaledW) / 2.0
         readonly property real restRight: restLeft + scaledW
         readonly property real floatMargin: Math.round(20 * root.uiScale)
-        // Exact match with finn::comp::compute_docked_bar_height(width, scale)
-        // so maximized windows stop at the exact top edge of the docked bar at
-        // every display scale, regardless of how many icons are on the dock.
-        readonly property real dockedBarScale: Math.min(root.effectiveScale, Math.max(0.5 / root.windowScale, (root.width - 24 / root.windowScale) / 713.0))
-        readonly property real dockedBarHeight: Math.max(28 / root.windowScale, 52 * dockedBarScale)
+        readonly property real dockedBarHeight: ShellCorona.dockedBarHeight
         readonly property real floatingBarHeight: 44 * root.uiScale
         readonly property real barHeight: floatingBarHeight + (dockedBarHeight - floatingBarHeight) * dock.expandT
         readonly property real barBottom: (parent.height - floatMargin) + floatMargin * dock.expandT
