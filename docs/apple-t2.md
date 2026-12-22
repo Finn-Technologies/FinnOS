@@ -58,6 +58,31 @@ sudo finn-t2-firmware ~/Downloads/firmware.tar --install --accept-license
 
 The helper reads a local archive, checks the detected MacBook and selects files for its radio family. It refuses conflicting files and never reloads active drivers. Restart, then test Wi-Fi association and Bluetooth pairing. Changes made only in a live session disappear at reboot. Use 5 GHz Wi-Fi if Bluetooth audio breaks up on 2.4 GHz.
 
+## Capture a hardware report
+
+Run `finn-macbook-setup report --redact` directly on the Mac. The command detects the model, prints to the terminal, and makes no network request. To keep a private copy, redirect the output to a new file in your home directory. Review the contents before sharing. Keep raw kernel messages and the firmware archive private.
+
+The report lists driver states, missing boot options, the numeric kernel version, Apple input IDs and device classes, T2 audio profiles and counts of matching firmware files. A Bluetooth pair needs both files for the same variant. Zero pairs calls for another export. A positive count alone cannot confirm which variant the hardware requests. `finn-t2-firmware --status` prints the radio counts separately.
+
+The report counts kernel error lines by driver. Access restrictions can hide the kernel log. An unavailable suspend job means that the system has no retained result to report. The job result and kernel counters do not measure how well the display, input and network recovered. Record those observations separately.
+
+### MacBookAir9,1 test record
+
+Use a copy of this table with the report. Record the image revision, live or installed session, then enter pass, failure or untested for each check. An external peripheral cannot verify the built-in device.
+
+| Check | Observation needed | Physical result |
+| --- | --- | --- |
+| Early input | Type with the internal keyboard in Recovery and after an update | Untested |
+| Trackpad | Move, click, scroll and type with a palm near the surface | Untested |
+| Display | Check brightness adjustment and reconnect an external screen | Untested |
+| Lid | Authenticate after reopening on battery and AC, then check docked behavior | Untested |
+| Audio | Check jack routing and play back a short microphone recording | Untested |
+| Wi-Fi and Bluetooth | Connect, pair and reconnect after reboot | Untested |
+| Camera | Preview locally without uploading a recording | Untested |
+| Manual suspend | Record resume time and recheck input, display and radios if attempted | Untested |
+
+The [USB touchpad rule](../base/airootfs/etc/libinput/local-overrides.quirks) matches Apple vendor `05ac`, USB and a touchpad classification. The report checks those selectors against the input and udev records. A match leaves the actual pressure response to be tested. [Upstream](https://wiki.t2linux.org/state/) lists limits on palm rejection and Force Touch. FinnOS has no T2 Force Click or haptic driver.
+
 ## Build the image
 
 Use a clean checkout on a native x86_64 Linux builder with the usual [ISO prerequisites](../base/README.md), a C++20 compiler and libsystemd development files for the lid monitor. The packages and repository database must be signed by a key the builder already trusts. Keep signing keys and artifacts outside the checkout.
@@ -120,4 +145,4 @@ The [7.3.8.arch1-2 binary](https://github.com/NoaHimesaka1873/linux-t2-arch/rele
 
 Host tests cover the model profiles, staged boot menus, initramfs checks and synthetic firmware imports. In x86_64 QEMU, a diagnostic image with a reduced package set booted from a virtual USB drive. The installed system’s normal and Recovery entries also booted the T2 kernel through both FinnOS’s EFI loader and systemd-boot. These checks used a diagnostic process and the `MacBookAir9,1` model identifier. QEMU lacks the physical T2 controller, so the virtual USB driver deferred initialization.
 
-Keyboard, trackpad, camera, audio routing, Wi-Fi, Bluetooth and suspend/resume still need physical testing. Touch ID on Intel Macs is outside this profile. See the [upstream hardware matrix](https://wiki.t2linux.org/state/).
+An isolated x86_64 guest rebuilt and reinstalled the pinned kernel and rejected an image lacking `hid-magicmouse`. The lid monitor was exercised with synthetic events on a private bus. These checks leave the physical test record above open. This profile has no support for T2 Touch ID, AVE video encoding, automatic hybrid graphics switching or hibernation.

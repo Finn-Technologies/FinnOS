@@ -1,5 +1,6 @@
 """Intel T2 media, offline MacBook setup and local t2linux firmware imports."""
 
+import contextlib
 import io
 import json
 import os
@@ -60,6 +61,12 @@ class T2Test(unittest.TestCase):
             result = subprocess.run([HELPER, "t2-boot", "--check"], input=files, text=True, capture_output=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(missing, result.stderr)
+
+    def test_unrecognized_dmi_text_is_encoded_as_one_json_string(self):
+        text = 'Unknown "board"\t\\Model\n123\x01'
+        result = json.loads(subprocess.check_output([HELPER, "detect", "--model", text, "--json"]))
+        self.assertEqual(result["model"], text)
+        self.assertFalse(result["supported_intel_macbook"])
 
     def test_t2_lid_policy_is_scoped_and_reversible(self):
         policy = self.root / LID
@@ -129,6 +136,7 @@ class T2Test(unittest.TestCase):
             test -x usr/local/bin/finn-t2-firmware
             test -x usr/local/bin/finn-macbook-setup
             test -x usr/local/libexec/finn-t2-lid
+            test -s usr/share/finn/t2/report.py
             test -s usr/lib/systemd/system/finn-t2-lid.service
             grep -qx HandleLidSwitch=lock etc/systemd/logind.conf.d/70-finn-t2.conf
             grep -qx t2bce_audio usr/lib/modules-load.d/finn-t2.conf
@@ -362,6 +370,68 @@ class T2UpdateTest(unittest.TestCase):
             self.assertEqual(res.returncode == 0, ok, res.stderr)
 
 
+class T2ReportTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.report = runpy.run_path(str(ROOT / "base/apple-t2/report.py"))["report"]
+
+    def put(self, name, value):
+        dest = self.root / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(value)
+
+    def test_report_requires_redaction_and_the_detected_machine(self):
+        for args in ([], ["--model", AIR, "--redact"], ["--redact", "--full"]):
+            res = subprocess.run([HELPER, "report", *args], capture_output=True, check=False)
+            self.assertNotEqual(res.returncode, 0)
+            self.assertFalse(res.stdout)
+
+    def test_report_omits_device_names_kernel_suffix_and_log_contents(self):
+        private = "TestSerial123 12:34:56:78:9a:bc 00000000-0000-4321-1234-0123456789ab"
+        self.put("proc/sys/kernel/osrelease", "7.3.8-" + private)
+        self.put("proc/cmdline", "pci=noaer root=UUID=" + private)
+        self.put("proc/asound/cards", "[AppleT2x2] " + private)
+        self.put("proc/bus/input/devices",
+                 f"I: Bus=0003 Vendor=05ac Product=027b Version=0001\nN: Name={private}\n"
+                 "H: Handlers=mouse0 event6\n\n"
+                 "I: Bus=0003 Vendor=abcd Product=1000 Version=0002\nH: Handlers=event7\n")
+        self.put("sys/class/input/event6/dev", "13:70")
+        self.put("run/udev/data/c13:70", "E:ID_INPUT_TOUCHPAD=1\nE:ID_SERIAL=" + private)
+        self.put("sys/power/suspend_stats/success", "2")
+        self.put("sys/power/suspend_stats/fail", private)
+
+        def run(command, *_args):
+            if command == "systemctl":
+                return "ExecMainStartTimestampMonotonic=1\nExecMainExitTimestampMonotonic=5\nResult=exit-code"
+            self.assertEqual(command, "dmesg")
+            return f"brcmfmac error {private}\nT2BCE {private}"
+
+        with contextlib.redirect_stdout(io.StringIO()) as stream:
+            self.report(self.root, run)
+        text = stream.getvalue()
+        for expected in ("7.3.8", "pci=noaer", "AppleT2x2", "05ac:027b, touchpad", "USB touchpad",
+                         "success count: 2", "fail count: unavailable", "job: exit-code",
+                         "brcmfmac: 1", "t2bce: 1"):
+            self.assertIn(expected, text)
+        for word in [*private.split(), "abcd", "ID_SERIAL", "root=UUID", "event6"]:
+            self.assertNotIn(word, text)
+
+    def test_unavailable_evidence_never_looks_like_a_successful_suspend(self):
+        def inactive(command, *_args):
+            if command == "systemctl":
+                return "Result=success\nExecMainStartTimestampMonotonic=0\nExecMainExitTimestampMonotonic=0"
+            return None
+
+        with contextlib.redirect_stdout(io.StringIO()) as stream:
+            self.report(self.root, inactive)
+        text = stream.getvalue()
+        for field in ("Kernel version", "Apple input list", "T2 audio profile",
+                      "Last completed systemd suspend job", "Kernel error log"):
+            self.assertIn(field + ": unavailable", text)
+
+
 class T2FirmwareTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -397,6 +467,22 @@ class T2FirmwareTest(unittest.TestCase):
         self.assertEqual(self.api["install"](selected, self.dest), 4)
         self.assertEqual(self.api["install"](selected, self.dest), 0)
         self.assertEqual((self.dest / alias).read_bytes(), b"demo")
+
+    def test_status_ignores_backups_empty_files_and_unrelated_calibration(self):
+        self.dest.mkdir()
+        other = "brcmbt4377b3-apple,other.ptb"
+        for filename in (WIFI + ".bak", BT + ".zst", other, BT[:-4] + ".ptb.bak"):
+            (self.dest / filename).write_bytes(b"test")
+        (self.dest / WIFI).touch()
+        for expected in (0, 1):
+            if expected:
+                (self.dest / WIFI).write_bytes(b"test")
+                (self.dest / (BT[:-4] + ".ptb.xz")).write_bytes(b"test")
+            with contextlib.redirect_stdout(io.StringIO()) as stream:
+                self.api["installed_status"](self.profile, self.dest)
+            lines = stream.getvalue().splitlines()
+            self.assertEqual([line.rsplit(": ", 1)[-1] for line in lines], [str(expected)] * 2)
+            self.assertNotIn("formosa", stream.getvalue())
 
     def test_expected_names_need_no_archive_and_follow_the_model(self):
         for model in (AIR, "MacBookPro16,3", "MacBookAir8,2"):

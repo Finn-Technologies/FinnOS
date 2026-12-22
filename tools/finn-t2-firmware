@@ -35,6 +35,30 @@ def show_expectations(profile):
     print("The radio selects the variant. Preview firmware.tar to see the exact names.")
 
 
+def bluetooth_pairs(names):
+    return sum(name[:-4] + ".ptb" in names for name in names
+               if name.startswith("brcmbt") and name.endswith(".bin"))
+
+
+def installed_status(profile, directory):
+    prefixes = radio_prefixes(profile)
+    names = set()
+    try:
+        for path in directory.iterdir():
+            if not path.name.startswith(prefixes):
+                continue
+            name = re.sub(r"\.(xz|zst)$", "", path.name)
+            if (WIFI.fullmatch(name) or BLUETOOTH.fullmatch(name)) and path.is_file() and path.stat().st_size:
+                names.add(name)
+    except FileNotFoundError:
+        if directory.exists():
+            raise
+    wifi = sum(name.startswith("brcmfmac") and name.endswith(".bin") for name in names)
+    print(f"Apple Wi-Fi firmware binaries for this family: {wifi}")
+    if profile["bluetooth_driver"] == "hci_bcm4377":
+        print(f"BCM4377 Bluetooth .bin and .ptb pairs for the same variant: {bluetooth_pairs(names)}")
+
+
 def select_files(archive, profile):
     """Resolve deduplicated files inside the archive without unpacking paths."""
     if archive.is_symlink() or not archive.is_file() or archive.stat().st_size > MAX_BYTES:
@@ -99,16 +123,18 @@ def install(files, directory):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path, nargs="?", help="firmware.tar exported on your own Intel Mac")
-    parser.add_argument("--expect", action="store_true", help="list expected filenames without an archive")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--expect", action="store_true", help="list expected filenames without an archive")
+    mode.add_argument("--status", action="store_true", help="count matching files in the firmware directory")
     parser.add_argument("--model", help="preview a specific Intel T2 MacBook, e.g. MacBookAir9,1")
     parser.add_argument("--install", action="store_true", help="install on the detected MacBook")
     parser.add_argument("--accept-license", action="store_true",
                         help="confirm you have permission to use these Apple/Broadcom files locally")
     args = parser.parse_args()
-    if args.expect and (args.archive or args.install or args.accept_license):
-        parser.error("--expect is a preview without an archive or installation options")
-    if not args.expect and not args.archive:
-        parser.error("provide firmware.tar or use --expect")
+    if (args.expect or args.status) and (args.archive or args.install or args.accept_license):
+        parser.error("--expect and --status take no archive or installation options")
+    if not (args.expect or args.status or args.archive):
+        parser.error("provide firmware.tar or use --expect or --status")
     if args.install and (args.model is not None or not args.accept_license or os.geteuid() != 0):
         parser.error("install as root with --accept-license on the target Mac, without --model")
     try:
@@ -125,6 +151,9 @@ def main():
         if args.expect:
             show_expectations(profile)
             return
+        if args.status:
+            installed_status(profile, Path("/usr/lib/firmware/brcm"))
+            return
         model = profile["model"]
         files = select_files(args.archive, profile)
         print(f"{model} • {len(files)} radio files selected")
@@ -132,8 +161,7 @@ def main():
             for name in sorted(files):
                 print(f"  {name}")
         if profile["bluetooth_driver"] == "hci_bcm4377":
-            if not any(name[:-4] + ".ptb" in files for name in files
-                       if name.startswith("brcmbt") and name.endswith(".bin")):
+            if not bluetooth_pairs(files):
                 print("BCM4377 Bluetooth needs both .bin and .ptb for the same variant. "
                       "Export from macOS Monterey or later.")
         if args.install:

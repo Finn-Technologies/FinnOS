@@ -30,6 +30,7 @@ usage() {
     cat <<'EOF'
 Usage: finn-macbook-setup detect [--json] [--model MODEL]
        finn-macbook-setup status [--model MODEL]
+       finn-macbook-setup report --redact
        finn-macbook-setup t2-boot --modules|--params|--check|--check-packages|--check-live
        finn-macbook-setup apply [--dry-run] [--model MODEL] [--root DIR]
        finn-macbook-setup apply-runtime [--dry-run] [--model MODEL]
@@ -40,6 +41,7 @@ Configure Intel MacBook (2008-2020) hardware support on FinnOS, including
 
   detect          Identify the Intel MacBook model and required driver stack.
   status          Show live status of kernel drivers, Touch Bar, audio, and fans.
+  report          Summarize local Intel T2 evidence without identifiers or raw logs.
   t2-boot         Show boot requirements, check a listing or verify installed T2 boot files.
   apply           Write model-specific input, audio, lid and fan settings.
   apply-runtime   Apply boot-time ACPI wakeup quirks (called by systemd on Apple HW).
@@ -252,8 +254,11 @@ cmd_detect() {
         [ "$ACPI_WAKEUP_FIX" = 1 ] && wake_b="true"
         [ "$NEEDS_MBPFAN" = 1 ] && fan_b="true"
         [ "$NEEDS_TINY_DFR" = 1 ] && dfr_b="true"
+        # DMI product strings are arbitrary even when the model is unsupported.
+        local encoded
+        encoded="$(python3 -I -c 'import json, sys; print(json.dumps(sys.argv[1]))' "$model")"
         printf '{\n'
-        printf '  "model": "%s",\n' "$model"
+        printf '  "model": %s,\n' "$encoded"
         printf '  "supported_intel_macbook": %s,\n' "$sup_b"
         printf '  "family": "%s",\n' "$FAMILY"
         printf '  "generation": "%s",\n' "$GENERATION"
@@ -491,7 +496,30 @@ module_state() {
     fi
 }
 
+helper_directory() {
+    local self
+    self="$(readlink -f "$0")" || return 1
+    dirname "$self"
+}
+
+cmd_report() {
+    [ "$#" -eq 1 ] && [ "$1" = --redact ] || die "use report --redact on the target T2 MacBook"
+    local directory report model
+    directory="$(helper_directory)"
+    report="$directory/../base/apple-t2/report.py"
+    [ -f "$report" ] || report="/usr/share/finn/t2/report.py"
+    [ -f "$report" ] || die "T2 report support is missing from this image"
+    model="$(read_dmi_model)"
+    classify_model "$model"
+    [ "$GENERATION" = t2-2018-2020 ] || die "no supported Intel T2 MacBook detected"
+    printf 'FinnOS Intel T2 hardware report (redacted)\n'
+    cmd_status redacted --model "$model"
+    python3 -I "$report"
+}
+
 cmd_status() {
+    local detail="$1"
+    shift
     local model=""
     while [ $# -gt 0 ]; do
         case "$1" in
@@ -510,8 +538,11 @@ cmd_status() {
     fi
     printf 'Input module (%s): %s\n' "$INPUT_DRIVER" "$(module_state "${INPUT_DRIVER//-/_}")"
     if [ "$GENERATION" = t2-2018-2020 ]; then
-        local mod param cmdline="" radio='43[56]*'
-        printf 'Running kernel: %s\n' "$(uname -r)"
+        local mod param cmdline="" directory
+        directory="$(helper_directory)"
+        if [ "$detail" = full ]; then
+            printf 'Running kernel: %s\n' "$(uname -r)"
+        fi
         for mod in t2bce_dma t2bce_core hid_apple hid_magicmouse t2bce_audio brcmfmac; do
             printf '%s: %s\n' "$mod" "$(module_state "$mod")"
         done
@@ -524,22 +555,14 @@ cmd_status() {
                 esac
             done
         fi
-        if ! grep -E 'AppleT2x[0-9]+' /proc/asound/cards 2>/dev/null; then
+        if [ "$detail" = full ] && ! grep -E 'AppleT2x[0-9]+' /proc/asound/cards 2>/dev/null; then
             printf 'No model-specific Apple T2 audio card detected.\n'
         fi
         if [ "$BLUETOOTH_DRIVER" = hci_bcm4377 ]; then
-            radio=4377b3
             printf '%s: %s\n' "$BLUETOOTH_DRIVER" "$(module_state "$BLUETOOTH_DRIVER")"
-            local ext
-            for ext in bin ptb; do
-                if ! compgen -G "/usr/lib/firmware/brcm/brcmbt4377b3-apple,*.$ext*" >/dev/null; then
-                    printf 'BCM4377 Bluetooth .%s file missing. See finn-t2-firmware --help.\n' "$ext"
-                fi
-            done
         fi
-        if ! compgen -G "/usr/lib/firmware/brcm/brcmfmac${radio}-pcie.apple*.bin*" >/dev/null; then
-            printf 'Apple Wi-Fi firmware missing. See finn-t2-firmware --help.\n'
-        fi
+        python3 -I "$directory/finn-t2-firmware" --status --model "$model" 2>/dev/null ||
+            printf 'Radio firmware status unavailable.\n'
     fi
     if [ "$HAS_TOUCHBAR" = 1 ]; then
         local dfr_state="not installed"
@@ -671,7 +694,8 @@ case "$subcmd" in
                 (check_t2_live) || die "T2 boot check failed. Do not reboot. Repair the boot files first." ;;
             *) die "t2-boot expects --modules, --params, --check, --check-live or --check-packages" ;;
         esac ;;
-    status) cmd_status "$@" ;;
+    status) cmd_status full "$@" ;;
+    report) cmd_report "$@" ;;
     apply) cmd_apply "$@" ;;
     apply-runtime) cmd_apply_runtime "$@" ;;
     revert) cmd_revert "$@" ;;
