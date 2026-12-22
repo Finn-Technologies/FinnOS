@@ -21,9 +21,20 @@ Test actual typing, pointer movement and clicking before choosing an install tar
 
 ## Wi-Fi and Bluetooth
 
-The 2020 Air uses BCM4377. The in-kernel `brcmfmac` driver needs firmware from macOS. Use **Method 2** in the [t2linux firmware guide](https://wiki.t2linux.org/guides/wifi-bluetooth/) on the same Mac to prepare `firmware.tar`. Use macOS Monterey or later for Bluetooth. The [Bluetooth driver](https://github.com/torvalds/linux/blob/master/drivers/bluetooth/hci_bcm4377.c) needs both the `.bin` firmware and the `.ptb` calibration data. Keep the archive private and outside the checkout.
+Keep macOS available on the same Mac for firmware export and recovery. The 2020 Air uses BCM4377. The in-kernel `brcmfmac` driver needs Wi-Fi firmware from macOS. For Bluetooth on this Air and on `MacBookPro15,4` and `MacBookPro16,3`, use macOS Monterey or later. The [Bluetooth driver](https://github.com/torvalds/linux/blob/master/drivers/bluetooth/hci_bcm4377.c) uses a `.bin` and a `.ptb` with the same variant name.
 
-Copy the file to the installed system and preview it first. To install, confirm that the applicable terms permit local use on this Mac.
+On macOS, follow **Method 2** in the [t2linux firmware guide](https://wiki.t2linux.org/guides/wifi-bluetooth/). Download the [export script](https://wiki.t2linux.org/tools/firmware.sh) to Downloads and inspect it first. Check that you have Python 3 and move any earlier `firmware.tar` out of the way. Run the reviewed script as your own account.
+
+```sh
+cd "$HOME/Downloads"
+python3 --version
+bash ./firmware.sh create_archive
+tar -tf firmware.tar
+```
+
+Copy only `firmware.tar` to the installed system using private storage. Keep it out of the source tree, ISO and diagnostic reports. To see filename patterns before exporting, run `finn-t2-firmware --model MacBookAir9,1 --expect` on FinnOS. The radio selects the board and antenna variant. The archive preview lists the exact matching filenames for its family.
+
+Preview the file first. If the Bluetooth pair is missing, Wi-Fi can still be installed separately. To install, confirm that the applicable terms permit local use on this Mac.
 
 ```sh
 finn-t2-firmware ~/Downloads/firmware.tar

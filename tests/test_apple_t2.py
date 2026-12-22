@@ -172,6 +172,41 @@ class T2FirmwareTest(unittest.TestCase):
         self.assertEqual(self.api["install"](selected, self.dest), 0)
         self.assertEqual((self.dest / alias).read_bytes(), b"demo")
 
+    def test_expected_names_need_no_archive_and_follow_the_model(self):
+        for model in (AIR, "MacBookPro16,3", "MacBookAir8,2"):
+            output = subprocess.check_output([FIRMWARE, "--expect", "--model", model],
+                                             cwd=self.root, text=True)
+            self.assertIn(model, output)
+            if model == "MacBookAir8,2":
+                self.assertIn("brcmfmac4364b3-pcie.apple", output)
+                self.assertNotIn("4377", output)
+            else:
+                self.assertIn("brcmfmac4377b3-pcie.apple", output)
+                self.assertIn("brcmbt4377b3-apple,", output)
+                self.assertIn(".ptb", output)
+                self.assertNotIn("4364", output)
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_expected_names_are_preview_only(self):
+        for args in (["--expect", "--install", "--accept-license"],
+                     ["--expect", "--model", "MacBookAir10,1"],
+                     ["--model", AIR]):
+            res = subprocess.run([FIRMWARE, *args], cwd=self.root, capture_output=True, text=True)
+            self.assertNotEqual(res.returncode, 0)
+            self.assertNotIn("Traceback", res.stderr)
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_bluetooth_calibration_must_match_its_binary(self):
+        other = "brcmfmac4364b3-pcie.apple,other.bin"
+        self.pack([(WIFI, b"wifi"), (BT, b"bt"), ("brcmbt4377b3-apple,other.ptb", b"ptb"),
+                   (other, b"not for this chip")])
+        output = subprocess.check_output([FIRMWARE, self.archive, "--model", AIR], text=True)
+        self.assertIn("both .bin and .ptb", output)
+        self.assertIn(BT, output)
+        self.assertIn(WIFI, output)
+        self.assertNotIn(other, output)
+        self.assertEqual(list(self.root.iterdir()), [self.archive])
+
     def test_no_writes_from_model_override_or_missing_consent(self):
         for args in ([], ["--model", AIR, "--accept-license"]):
             result = subprocess.run([FIRMWARE, self.archive, "--install", *args],
