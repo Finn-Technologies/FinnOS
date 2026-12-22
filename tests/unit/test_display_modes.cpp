@@ -56,6 +56,12 @@ void set_timing(std::vector<std::uint8_t>& edid, std::size_t offset, int pixel_c
     edid[offset + 17] = interlaced ? 0x80 : 0x00;
 }
 
+void checksum_block(std::vector<std::uint8_t>& edid, std::size_t start) {
+    std::uint8_t sum = 0;
+    for (std::size_t i = start; i < start + 127; ++i) sum += edid[i];
+    edid[start + 127] = static_cast<std::uint8_t>(0 - sum);
+}
+
 std::vector<std::uint8_t> make_edid() {
     std::vector<std::uint8_t> edid(256, 0);
     edid[0] = 0x00;
@@ -76,13 +82,15 @@ std::vector<std::uint8_t> make_edid() {
     set_timing(edid, 54, 14850, 1920, 280, 1080, 45);             // 1920x1080@60
     set_timing(edid, 72, 14850, 1280, 370, 720, 30);              // 1280x720@120
 
-    // CTA-861 extension: VIC 93 (3840x2160@30) and a 2560x1440@144 timing.
+    // CTA-861 extension: VIC 93 (3840x2160@24) and a 2560x1440@144 timing.
     edid[128] = 0x02;
     edid[129] = 3;
     edid[130] = 30;
     edid[132] = 0x41;
     edid[133] = 93;
     set_timing(edid, 128 + 30, 58008, 2560, 160, 1440, 41);
+    checksum_block(edid, 0);
+    checksum_block(edid, 128);
     return edid;
 }
 
@@ -112,8 +120,39 @@ bool test_edid_parsing() {
     edid_no_dbc[130] = 4;  // d = 4: zero data blocks, DTDs start at offset 4
     edid_no_dbc[132] = 0x41;  // looks like a video data block header if misread
     edid_no_dbc[133] = 16;    // VIC 16 (1920x1080@60)
+    checksum_block(edid_no_dbc, 128);
     const auto modes_no_dbc = finn::sys::parse_edid(edid_no_dbc.data(), edid_no_dbc.size());
     CHECK(!has_mode(modes_no_dbc, 3840, 2160, 24));
+    return true;
+}
+
+bool test_cta_modes_and_integrity() {
+    auto edid = make_edid();
+    edid[132] = 0x48;
+    const std::uint8_t codes[] = {11, 12, 14, 15, 19, 41, 47, 0xDD};
+    for (std::size_t i = 0; i < sizeof(codes); ++i) edid[133 + i] = codes[i];
+    checksum_block(edid, 128);
+    const auto modes = finn::sys::parse_edid(edid.data(), edid.size());
+    CHECK(!has_mode(modes, 1152, 864, 75));
+    CHECK(!has_mode(modes, 1280, 720, 30));
+    CHECK(!has_mode(modes, 1920, 1080, 120));
+    CHECK(has_mode(modes, 1440, 480, 60));
+    CHECK(has_mode(modes, 1280, 720, 50));
+    CHECK(has_mode(modes, 1280, 720, 100));
+    CHECK(!has_mode(modes, 3840, 2160, 24));  // VIC 221 must not alias 93.
+
+    edid[133] = 0x80 | 19;
+    checksum_block(edid, 128);
+    CHECK(has_mode(finn::sys::parse_edid(edid.data(), edid.size()), 1280, 720, 50, true));
+    edid[133] = 93;
+    const auto damaged = finn::sys::parse_edid(edid.data(), edid.size());
+    CHECK(!has_mode(damaged, 3840, 2160, 24));
+    CHECK(has_mode(damaged, 1920, 1080, 60, true));
+    edid[130] = 200;
+    checksum_block(edid, 128);
+    CHECK(!has_mode(finn::sys::parse_edid(edid.data(), edid.size()), 3840, 2160, 24));
+    edid[20] ^= 1;
+    CHECK(finn::sys::parse_edid(edid.data(), edid.size()).empty());
     return true;
 }
 
@@ -208,6 +247,7 @@ bool test_honest_fallbacks() {
 
 int main() {
     if (!test_edid_parsing()) return 1;
+    if (!test_cta_modes_and_integrity()) return 1;
     if (!test_probe_and_intersection()) return 1;
     if (!test_honest_fallbacks()) return 1;
     std::puts("display modes: all tests passed");

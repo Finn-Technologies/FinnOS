@@ -12,6 +12,11 @@ A reported rate can be selected with `--set 1920x1200@60`. Omitting the rate
 lets Qt choose it. The tool currently selects a single connected output.
 Unreported custom timings require separate administrator authorization.
 
+The mode list starts with sizes reported by DRM. FinnOS reads preferred
+timings and refresh rates from EDID blocks with valid checksums. A bad
+extension cannot add a rate. If the base block is damaged, the kernel's
+mode list remains available and the rate can be left on automatic.
+
 ## How a mode is saved
 
 The installer and base setup provide a sudoers rule for the `finn` group

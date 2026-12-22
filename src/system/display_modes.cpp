@@ -1,7 +1,6 @@
 #include "system/display_modes.hpp"
 
 #include <algorithm>
-#include <array>
 #include <charconv>
 #include <cmath>
 #include <filesystem>
@@ -73,27 +72,36 @@ void parse_detailed_timing(const std::uint8_t* block, std::size_t offset, bool n
 }
 
 struct VicTiming {
+    int code;
     int width;
     int height;
-    int refresh_mhz;
+    int refresh_hz;
 };
 
-// CTA-861 video identification codes that add rates beyond the base block's
-// standard and detailed timings. Interlaced codes are deliberately absent.
-constexpr std::array<VicTiming, 25> kVicTimings{{
-    {640, 480, 60},    {720, 480, 60},    {1280, 720, 60},   {1152, 864, 75},
-    {1280, 720, 50},   {1280, 720, 30},   {1280, 720, 25},   {1920, 1080, 60},
-    {720, 576, 50},    {1920, 1080, 50},  {1920, 1080, 24},  {1920, 1080, 25},
-    {1920, 1080, 30},  {1920, 1080, 120}, {1920, 1080, 100}, {2560, 1080, 50},
-    {2560, 1080, 60},  {3840, 2160, 24},  {3840, 2160, 25},  {3840, 2160, 30},
-    {3840, 2160, 50},  {3840, 2160, 60},  {4096, 2160, 50},  {5120, 2160, 50},
-    {5120, 2160, 60},
-}};
+// CTA-861 progressive timings. Keep each VIC next to its timing so a gap
+// in the numbering cannot shift the rates for the remaining entries.
+constexpr VicTiming kVicTimings[] = {
+    {1, 640, 480, 60},     {2, 720, 480, 60},     {3, 720, 480, 60},
+    {4, 1280, 720, 60},    {12, 2880, 240, 60},   {13, 2880, 240, 60},
+    {14, 1440, 480, 60},   {15, 1440, 480, 60},   {16, 1920, 1080, 60},
+    {17, 720, 576, 50},    {18, 720, 576, 50},    {19, 1280, 720, 50},
+    {31, 1920, 1080, 50},  {32, 1920, 1080, 24},  {33, 1920, 1080, 25},
+    {34, 1920, 1080, 30},  {41, 1280, 720, 100},  {47, 1280, 720, 120},
+    {60, 1280, 720, 24},   {61, 1280, 720, 25},   {62, 1280, 720, 30},
+    {63, 1920, 1080, 120}, {64, 1920, 1080, 100}, {86, 2560, 1080, 24},
+    {87, 2560, 1080, 25},  {88, 2560, 1080, 30},  {89, 2560, 1080, 50},
+    {90, 2560, 1080, 60},  {93, 3840, 2160, 24},  {94, 3840, 2160, 25},
+    {95, 3840, 2160, 30},  {96, 3840, 2160, 50},  {97, 3840, 2160, 60},
+    {98, 4096, 2160, 24},  {99, 4096, 2160, 25},  {100, 4096, 2160, 30},
+    {101, 4096, 2160, 50}, {102, 4096, 2160, 60}, {125, 5120, 2160, 50},
+    {126, 5120, 2160, 60},
+};
 
-constexpr std::array<int, 25> kVicCodes{{
-    1, 2, 4, 11, 12, 14, 15, 16, 17, 31, 32, 33, 34, 63, 64, 89,
-    90, 93, 94, 95, 96, 97, 101, 125, 126,
-}};
+bool valid_checksum(const std::uint8_t* block) {
+    std::uint8_t sum = 0;
+    for (std::size_t i = 0; i < kEdidBlockSize; ++i) sum += block[i];
+    return sum == 0;
+}
 
 void parse_cta_video_block(const std::uint8_t* block, std::size_t block_offset,
                            std::size_t data_end, std::vector<DisplayMode>& modes) {
@@ -107,13 +115,14 @@ void parse_cta_video_block(const std::uint8_t* block, std::size_t block_offset,
         if (length == 0 || pos + static_cast<std::size_t>(length) > limit) return;
         if (tag == 2) {
             for (int i = 0; i < length; ++i) {
-                const int vic = block[block_offset + pos + static_cast<std::size_t>(i)] & 0x7F;
-                for (std::size_t j = 0; j < kVicCodes.size(); ++j) {
-                    if (kVicCodes[j] == vic) {
-                        const auto& t = kVicTimings[j];
-                        add_mode(modes, t.width, t.height, t.refresh_mhz, false, true);
-                        break;
-                    }
+                const int svd = block[block_offset + pos + static_cast<std::size_t>(i)];
+                // Only VICs 1–64 have a separate native flag in bit 7.
+                const bool native = svd >= 129 && svd <= 192;
+                const int vic = native ? svd & 0x7F : svd;
+                for (const auto& t : kVicTimings) {
+                    if (t.code != vic) continue;
+                    add_mode(modes, t.width, t.height, t.refresh_hz, native, true);
+                    break;
                 }
             }
         }
@@ -164,7 +173,7 @@ std::string read_text(const fs::path& path) {
 
 std::vector<DisplayMode> parse_edid(const std::uint8_t* bytes, std::size_t size) {
     std::vector<DisplayMode> modes;
-    if (!bytes || size < kEdidBlockSize) return modes;
+    if (!bytes || size < kEdidBlockSize || !valid_checksum(bytes)) return modes;
     if (bytes[0] != 0x00 || bytes[1] != 0xFF || bytes[2] != 0xFF || bytes[3] != 0xFF ||
         bytes[4] != 0xFF || bytes[5] != 0xFF || bytes[6] != 0xFF || bytes[7] != 0x00) {
         return modes;
@@ -194,10 +203,11 @@ std::vector<DisplayMode> parse_edid(const std::uint8_t* bytes, std::size_t size)
     for (std::size_t index = 1; index <= extension_count; ++index) {
         const std::size_t base = index * kEdidBlockSize;
         if (base + kEdidBlockSize > size) break;
-        if (bytes[base] != 0x02) continue;  // CTA-861 extension
+        if (bytes[base] != 0x02 || !valid_checksum(bytes + base)) continue;
         const std::size_t timing_offset = bytes[base + 2];
-        if (timing_offset >= 4 && timing_offset + 18 <= kEdidBlockSize) {
-            for (std::size_t offset = timing_offset; offset + 18 <= kEdidBlockSize; offset += 18) {
+        if (timing_offset < 4 || timing_offset >= kEdidBlockSize) continue;
+        if (timing_offset + 18 < kEdidBlockSize) {
+            for (std::size_t offset = timing_offset; offset + 18 < kEdidBlockSize; offset += 18) {
                 if (bytes[base + offset] == 0 && bytes[base + offset + 1] == 0) break;
                 parse_detailed_timing(bytes + base, offset, false, modes);
             }
