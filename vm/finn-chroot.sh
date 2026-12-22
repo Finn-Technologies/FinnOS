@@ -536,8 +536,16 @@ if [ -f /usr/share/finn/t2/linux-t2.preset ]; then
         exit 1
     fi
     install -Dm644 /usr/share/finn/t2/linux-t2.preset /etc/mkinitcpio.d/linux-t2.preset
+    # Older recovery images can still repair their original preset. A new
+    # payload carries these hooks under /usr so a reinstall restores them too.
+    if [ -f /usr/share/finn/t2/95-finn-t2-input ]; then
+        /usr/local/bin/finn-macbook-setup t2-boot --preflight </dev/null
+        install -Dm755 /usr/share/finn/t2/95-finn-t2-input /etc/initcpio/post/95-finn-t2-input
+        install -d -m755 /etc/pacman.d/hooks
+        install -m644 /usr/share/finn/t2/{00,99}-finn-t2-boot.hook /etc/pacman.d/hooks/
+    fi
     # A separate recovery drive may have supplied its own generic kernel.
-    t2_kernel="$(pacman -Qlq linux-t2 | awk '/^\/usr\/lib\/modules\/[^/]+\/vmlinuz$/')"
+    t2_kernel="$(pacman -Qlq linux-t2 | awk '/^\/usr\/lib\/modules\/[^\/]+\/vmlinuz$/')"
     [ -f "$t2_kernel" ] || { echo "error: missing or ambiguous T2 kernel" >&2; exit 1; }
     install -m644 "$t2_kernel" /boot/vmlinuz-linux
     t2_args=" $(/usr/local/bin/finn-macbook-setup t2-boot --params)"

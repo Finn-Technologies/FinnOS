@@ -1,0 +1,5 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Other presets may target a rescue image or a different kernel.
+[[ ${2:-} == /boot/initramfs-linux.img || ${2:-} -ef /boot/initramfs-linux.img ]] || exit 0
+exec /usr/local/bin/finn-macbook-setup t2-boot --check-live

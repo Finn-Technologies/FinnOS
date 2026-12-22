@@ -29,7 +29,7 @@ usage() {
     cat <<'EOF'
 Usage: finn-macbook-setup detect [--json] [--model MODEL]
        finn-macbook-setup status [--model MODEL]
-       finn-macbook-setup t2-boot --modules|--params|--check|--check-packages
+       finn-macbook-setup t2-boot --modules|--params|--check|--check-packages|--check-live
        finn-macbook-setup apply [--dry-run] [--model MODEL] [--root DIR]
        finn-macbook-setup apply-runtime [--dry-run] [--model MODEL]
        finn-macbook-setup revert [--root DIR]
@@ -39,7 +39,7 @@ Configure Intel MacBook (2008-2020) hardware support on FinnOS, including
 
   detect          Identify the Intel MacBook model and required driver stack.
   status          Show live status of kernel drivers, Touch Bar, audio, and fans.
-  t2-boot         Print early modules or command line, or check lsinitcpio or pacman -Qq output.
+  t2-boot         Show boot requirements, check a listing or verify installed T2 boot files.
   apply           Write modprobe, modules-load, udev, tiny-dfr, and mbpfan configs.
   apply-runtime   Apply boot-time ACPI wakeup quirks (called by systemd on Apple HW).
   revert          Remove FinnOS MacBook override configs.
@@ -548,6 +548,61 @@ cmd_revert() {
     note "Removed FinnOS MacBook override configs under ${root:-/}."
 }
 
+check_t2_modules() {
+    # A stale image can contain all five drivers for the previous kernel.
+    # Use the newly installed package's release, even before the first reboot.
+    local files module version="${1:-}"
+    files="$(cat)" || return 1
+    if [ -n "$version" ]; then
+        files="$(awk -v dir="usr/lib/modules/$version/" '{ sub(/^\.?\//, "") }
+            index($0, dir) == 1' <<< "$files")" || return 1
+    fi
+    for module in $T2_MODULES; do
+        grep -Eq "/$module\.ko(\.(zst|xz|gz))?$" <<< "$files" ||
+            die "initramfs is missing $module${version:+ for $version}"
+    done
+}
+
+check_t2_packages() {
+    local packages package
+    packages="$(cat)" || return 1
+    for package in linux-t2 apple-t2-audio-config; do
+        grep -Fxq "$package" <<< "$packages" || die "missing T2 package $package"
+    done
+    if grep -Fxq linux <<< "$packages"; then
+        die "linux and linux-t2 cannot share the same boot files"
+    fi
+}
+
+check_t2_target() {
+    local expected mounted
+    [ -s /etc/fstab ] || die "cannot check the boot mount without /etc/fstab"
+    if awk '$1 !~ /^#/ && $2 == "/boot" { found=1 } END { exit !found }' /etc/fstab; then
+        expected="$(findmnt --fstab --evaluate -n -o SOURCE -M /boot)" ||
+            die "cannot identify the configured /boot partition"
+        mounted="$(findmnt -n -o SOURCE -M /boot)" || die "mount /boot before updating"
+        [ -n "$expected" ] && [ "$mounted" -ef "$expected" ] ||
+            die "the mounted /boot partition differs from /etc/fstab"
+    fi
+    [ ! -e /etc/mkinitcpio.d/linux.preset ] || die "stock linux preset conflicts with linux-t2"
+    cmp -s /usr/share/finn/t2/linux-t2.preset /etc/mkinitcpio.d/linux-t2.preset ||
+        die "the installed T2 boot preset is missing or changed"
+}
+
+check_t2_live() {
+    local kernel version
+    check_t2_target
+    pacman -Qq | check_t2_packages || die "check the T2 packages"
+    version="$(pacman -Qlq linux-t2 | awk -F/ '/^\/usr\/lib\/modules\/[^\/]+\/vmlinuz$/ {print $5}')" ||
+        die "cannot read the linux-t2 package file list"
+    kernel="/usr/lib/modules/$version/vmlinuz"
+    [ -n "$version" ] && [ -s "$kernel" ] || die "missing or ambiguous linux-t2 kernel"
+    cmp -s "$kernel" /boot/vmlinuz-linux || die "boot kernel differs from installed linux-t2"
+    lsinitcpio /boot/initramfs-linux.img | check_t2_modules "$version" ||
+        die "cannot verify the T2 initramfs for $version"
+    printf 'Verified T2 boot kernel and early input modules for %s\n' "$version"
+}
+
 [ $# -gt 0 ] || { usage; exit 2; }
 subcmd="$1"
 shift
@@ -558,21 +613,18 @@ case "$subcmd" in
         case "$*" in
             --modules) echo "$T2_MODULES" ;;
             --params) echo "$T2_PARAMS" ;;
-            --check-packages)
-                packages="$(cat)"
-                for package in linux-t2 apple-t2-audio-config; do
-                    grep -Fxq "$package" <<< "$packages" || die "missing T2 package $package"
-                done
-                if grep -Fxq linux <<< "$packages"; then
-                    die "linux and linux-t2 cannot share the same boot files"
-                fi ;;
-            --check)
-                files="$(cat)"
-                for module in $T2_MODULES; do
-                    grep -Eq "/$module\.ko(\.(zst|xz|gz))?$" <<< "$files" ||
-                        die "initramfs is missing $module"
-                done ;;
-            *) die "t2-boot expects --modules, --params, --check or --check-packages" ;;
+            --check-packages) check_t2_packages ;;
+            --check) check_t2_modules ;;
+            --preflight)
+                # ALPM supplies package names via NeedsTargets before changing files.
+                targets="$(cat)"
+                if grep -Fxq linux <<< "$targets"; then
+                    die "stock linux would overwrite the T2 boot files"
+                fi
+                check_t2_target ;;
+            --check-live)
+                (check_t2_live) || die "T2 boot check failed. Do not reboot. Repair the boot files first." ;;
+            *) die "t2-boot expects --modules, --params, --check, --check-live or --check-packages" ;;
         esac ;;
     status) cmd_status "$@" ;;
     apply) cmd_apply "$@" ;;

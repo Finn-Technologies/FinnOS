@@ -1,0 +1,14 @@
+[Trigger]
+Type = Package
+Operation = Install
+Operation = Upgrade
+Target = linux
+Target = linux-t2
+Target = mkinitcpio
+
+[Action]
+Description = Checking the T2 boot partition and kernel preset
+When = PreTransaction
+Exec = /usr/local/bin/finn-macbook-setup t2-boot --preflight
+NeedsTargets
+AbortOnFail

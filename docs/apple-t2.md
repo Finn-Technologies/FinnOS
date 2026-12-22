@@ -64,6 +64,39 @@ sudo FINN_REPO_URL=file:///srv/finn-t2/finnos/os/x86_64 \
 
 The T2 profile uses the native builder. Both the media build and the offline installer check the resulting initramfs for the early T2 modules. The build repository URL is local to the builder. Provision the signed repository separately for installed system updates.
 
+## Update a single-slot installation
+
+Ask the image builder for the signed repository containing `linux-t2` and `apple-t2-audio-config` and its public certificate. The [editorial package channel](repo.md) does not supply the T2 kernel. Check the base mirrors and initialize a missing system keyring as described in that guide. Confirm the **builder's** full signing fingerprint through an independent channel before trusting it. Stop if the certificate differs.
+
+For a certificate saved as `t2-builder.asc`, inspect the primary fingerprint and set `T2_FINGERPRINT` to the independently verified value before running the remaining commands.
+
+```sh
+gpg --show-keys --with-fingerprint t2-builder.asc
+sudo pacman-key --add t2-builder.asc
+sudo pacman-key --finger "${T2_FINGERPRINT:?set the verified primary fingerprint}"
+sudo pacman-key --lsign-key "${T2_FINGERPRINT:?set the verified primary fingerprint}"
+```
+
+Back up `/etc/pacman.conf`. For a local copy of the repository tree built above, use the following section before the base repositories. For a hosted copy, use the builder's HTTPS URL. Keep just one section per database name. If an existing channel also uses `[finnos]`, ask the builder for a distinct signed database or a combined repository before proceeding.
+
+```ini
+[finnos]
+SigLevel = Required TrustedOnly
+Server = file:///srv/finn-t2/$repo/os/$arch
+```
+
+Save a backup and keep working T2 media nearby. Check the current installation, review the transaction, then check the result before restarting.
+
+```sh
+sudo finn-macbook-setup t2-boot --check-live
+sudo pacman -Syu
+sudo finn-macbook-setup t2-boot --check-live
+```
+
+New T2 installations check the configured boot mount and preset before kernel transactions and refuse a competing stock kernel. An initramfs post hook (`man mkinitcpio`) checks the primary initramfs on rebuild. A package hook (`man alpm-hooks`) also runs after kernel and image builder updates. The check compares the packaged kernel to the boot copy and looks for all five early input drivers under the newly installed kernel release. It works before that kernel is running. These hooks report failures after a write and cannot roll back a transaction.
+
+**If a check fails, keep the machine running.** Confirm the mount against `/etc/fstab` and review the reported package or preset. Repair the package from the trusted repository, rebuild with `sudo mkinitcpio -p linux-t2` and rerun the check. If the installed keyboard is already unavailable, boot the T2 live shell with external input, identify the FinnOS root with `lsblk -f` and mount it at `/mnt`. Read `/mnt/etc/fstab`, mount any separate boot partition at the corresponding path below `/mnt`, then run `arch-chroot /mnt`. Use the same repair steps there as root. Leave the macOS partitions untouched. Restart only after the check succeeds.
+
 ### Tested kernel provenance
 
 The [7.3.8.arch1-2 binary](https://github.com/NoaHimesaka1873/linux-t2-arch/releases/tag/v7.3.8.arch1) used for verification had SHA-256 `d91949c8ba278253468552ec119cbfefad8a3bb86bf54e5495d661d9eb2d1997`. Its `.BUILDINFO` recipe hash matched the [revision 2 packaging files](https://github.com/NoaHimesaka1873/linux-t2-arch/tree/36a011a4d7cc12dd2f9cabcb48e4e255a6d8b515) with [this patch set](https://github.com/t2linux/linux-t2-patches/tree/b0de84161e5e39c1eaa8b32d63c6fe82f97e9db0). For another version, match the recipe hash again before archiving the corresponding sources. The release tag alone can point to an earlier package revision.

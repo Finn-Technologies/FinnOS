@@ -1,0 +1,11 @@
+[Trigger]
+Type = Package
+Operation = Install
+Operation = Upgrade
+Target = linux-t2
+Target = mkinitcpio
+
+[Action]
+Description = Verifying T2 boot files after the kernel transaction
+When = PostTransaction
+Exec = /usr/local/bin/finn-macbook-setup t2-boot --check-live

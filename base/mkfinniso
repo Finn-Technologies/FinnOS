@@ -433,6 +433,10 @@ EOF
     [ -x "$ROOT/tools/finn-macbook-setup" ] && bash -n "$ROOT/tools/finn-macbook-setup" ||
       problem "the Intel MacBook setup helper is missing or invalid"
     [ -x "$ROOT/tools/finn-t2-firmware" ] || problem "the local T2 firmware importer is missing"
+    [ -s "$HERE/apple-t2/00-finn-t2-boot.hook" ] &&
+      [ -s "$HERE/apple-t2/99-finn-t2-boot.hook" ] &&
+      [ -s "$HERE/apple-t2/95-finn-t2-input" ] && bash -n "$HERE/apple-t2/95-finn-t2-input" ||
+      problem "the installed T2 update guards are missing or invalid"
     [ -f "$HERE/pkgbuilds/apple-t2-audio-config/PKGBUILD" ] || problem "the T2 audio recipe is missing"
     grep -qx 'ALL_config="/etc/mkinitcpio.conf"' "$HERE/airootfs/etc/mkinitcpio.d/linux.preset" ||
       problem "the T2 profile cannot wrap the live initramfs configuration"
@@ -873,6 +877,9 @@ stage_t2() {
   bash "$helper" t2-boot --check-packages < "$profile/packages.x86_64"
   mkdir -p "$live/usr/share/finn/t2" "$live/usr/lib/modules-load.d" "$live/usr/local/bin"
   install -m755 "$helper" "$ROOT/tools/finn-t2-firmware" "$live/usr/local/bin/"
+  # Activate only after installation. The live root has no installed /boot.
+  install -m644 "$HERE/apple-t2/"{00-finn-t2-boot.hook,99-finn-t2-boot.hook,95-finn-t2-input} \
+    "$live/usr/share/finn/t2/"
   printf 't2bce_vhci\nt2bce_audio\n' > "$live/usr/lib/modules-load.d/finn-t2.conf"
   # The installer replaces /etc/mkinitcpio.conf. Wrap it so both initramfs
   # builds retain their own hooks and the early keyboard dependencies.

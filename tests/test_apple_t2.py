@@ -123,6 +123,9 @@ class T2Test(unittest.TestCase):
         self.assertIn('/boot/vmlinuz-linux"', preset)
         self.assertIn('/usr/share/finn/t2/mkinitcpio.conf"', preset)
         wrapper = (self.root / "t2/mkinitcpio.conf").read_text()
+        for name in ("00-finn-t2-boot.hook", "99-finn-t2-boot.hook", "95-finn-t2-input"):
+            self.assertEqual((self.root / "t2" / name).read_bytes(),
+                             (ROOT / "base/apple-t2" / name).read_bytes())
         for config in ("airootfs", "installed"):
             source = ROOT / "base" / config / "etc/mkinitcpio.conf"
             script = wrapper.replace("/etc/mkinitcpio.conf", str(source)) + 'echo "${MODULES[*]} ${HOOKS[*]}"'
@@ -134,6 +137,106 @@ class T2Test(unittest.TestCase):
                             ("efiboot/loader/entries/02-finnos-live.conf", 1),
                             ("syslinux/syslinux.cfg", 2), ("grub/grub.cfg", 1)):
             self.assertEqual((self.root / menu).read_text().count(PARAMS), count, menu)
+
+
+class T2UpdateTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self.helper = self.bin / HELPER.name
+        # Keep the production helper's path and tool search immutable for root.
+        script = HELPER.read_text().replace('export PATH="', f'export PATH="{self.bin}:')
+        for path in ("/etc/fstab", "/etc/mkinitcpio.d/", "/usr/share/finn/t2/",
+                     "/usr/lib/modules/$version/vmlinuz", "/boot/vmlinuz-linux",
+                     "/boot/initramfs-linux.img"):
+            script = script.replace(path, str(self.root) + path)
+        self.helper.write_text(script)
+        self.helper.chmod(0o755)
+        self.put("etc/fstab", "UUID=boot /boot vfat defaults 0 0\n")
+        self.put("etc/mkinitcpio.d/linux-t2.preset", "t2")
+        self.put("usr/share/finn/t2/linux-t2.preset", "t2")
+        self.put("usr/lib/modules/7.3-t2/vmlinuz", "kernel")
+        self.put("boot/vmlinuz-linux", "kernel")
+        self.put("device", "esp")
+        self.put("other", "different disk")
+        self.image = self.put("boot/initramfs-linux.img", "".join(
+            f"usr/lib/modules/7.3-t2/kernel/input/{name}.ko.zst\n" for name in MODULES.split()))
+        self.tool("pacman", """
+            case "$*" in
+                -Qq) printf '%s\\n' linux-t2 apple-t2-audio-config ;;
+                '-Qlq linux-t2') echo /usr/lib/modules/7.3-t2/vmlinuz ;;
+                *) exit 2 ;;
+            esac
+        """)
+        self.tool("lsinitcpio", 'cat "$1"')
+        self.tool("findmnt", 'echo "$PWD/device"')
+
+    def put(self, path, text):
+        dest = self.root / path
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(text)
+        return dest
+
+    def tool(self, name, script):
+        self.put("bin/" + name, "#!/bin/bash\nset -eu\n" + script).chmod(0o755)
+
+    def check(self, expected=None, preflight=None):
+        action = "--preflight" if preflight is not None else "--check-live"
+        res = subprocess.run([self.helper, "t2-boot", action], input=preflight, text=True,
+                             cwd=self.root, capture_output=True)
+        if expected:
+            self.assertNotEqual(res.returncode, 0, res.stdout)
+            self.assertIn(expected, res.stderr)
+            if preflight is None:
+                self.assertIn("Do not reboot", res.stderr)
+        else:
+            self.assertEqual(res.returncode, 0, res.stderr)
+            if preflight is None:
+                self.assertIn("7.3-t2", res.stdout)
+
+    def test_check_the_new_kernel_before_boot(self):
+        self.check()
+        self.put("boot/vmlinuz-linux", "old")
+        self.check("differs from installed")
+        self.put("boot/vmlinuz-linux", "kernel")
+        self.image.write_text(self.image.read_text().replace("7.3-t2", "7.2-t2"))
+        self.check("missing t2bce_dma for 7.3-t2")
+
+    def test_failed_image_reader_cannot_pass_with_partial_output(self):
+        self.tool("lsinitcpio", 'cat "$1"; exit 1')
+        self.check("cannot verify")
+
+    def test_preflight_protects_the_preset_and_separate_boot_mount(self):
+        self.check(preflight="linux-t2\n")
+        self.check("overwrite", preflight="linux\nlinux-t2\n")
+        self.tool("findmnt", 'if [ "$1" = --fstab ]; then echo "$PWD/device"; else exit 1; fi')
+        self.check("mount /boot", preflight="linux-t2")
+        self.tool("findmnt", 'if [ "$1" = --fstab ]; then echo "$PWD/device"; else echo "$PWD/other"; fi')
+        self.check("mounted /boot partition differs")
+        self.put("etc/fstab", "UUID=esp /boot/efi vfat defaults 0 0\n")
+        self.check()
+        self.put("etc/mkinitcpio.d/linux.preset", "stock")
+        self.check("conflicts", preflight="mkinitcpio")
+        (self.root / "etc/mkinitcpio.d/linux.preset").unlink()
+        self.put("etc/mkinitcpio.d/linux-t2.preset", "other")
+        self.check("preset is missing or changed")
+
+    def test_post_hook_only_checks_the_primary_image(self):
+        hook = (ROOT / "base/apple-t2/95-finn-t2-input").read_text()
+        hook = hook.replace("/usr/local/bin/finn-macbook-setup", str(self.helper))
+        hook = hook.replace("/boot/initramfs-linux.img", str(self.image))
+        self.image.write_text("")
+        alias = self.root / "primary.img"
+        alias.symlink_to(self.image)
+        for path, ok in ((self.root / "rescue.img", True), (alias, False), (self.image, False)):
+            if path == self.image:
+                self.image.unlink()
+            res = subprocess.run(["bash", "-c", hook, "post", "kernel", path],
+                                 cwd=self.root, capture_output=True, text=True)
+            self.assertEqual(res.returncode == 0, ok, res.stderr)
 
 
 class T2FirmwareTest(unittest.TestCase):
