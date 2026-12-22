@@ -241,6 +241,8 @@ if [ "$REPAIR_ONLY" != 1 ]; then
     rm -f /etc/sudoers.d/wheel /etc/sudoers.d/finn
     printf '%%wheel ALL=(ALL:ALL) ALL\n' > /etc/sudoers.d/10-wheel
     chmod 0440 /etc/sudoers.d/10-wheel
+    printf '%%finn ALL=(root) NOPASSWD: /usr/local/bin/finn-display --commit-reported\n' > /etc/sudoers.d/finn-display
+    chmod 0440 /etc/sudoers.d/finn-display
     if [ ! -f /var/lib/finn/oobe_complete ] && [ "${FINN_MANAGED:-0}" != 1 ]; then
         printf 'finn ALL=(root) NOPASSWD: /usr/local/libexec/finn-oobe-apply\n' > /etc/sudoers.d/finn-oobe
         chmod 0440 /etc/sudoers.d/finn-oobe

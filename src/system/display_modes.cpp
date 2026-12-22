@@ -4,7 +4,6 @@
 #include <array>
 #include <charconv>
 #include <cmath>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -293,18 +292,6 @@ DisplayModeProbe probe_display_modes(const std::string& drm_root) {
         const auto edid_modes = parse_edid(edid.data(), edid.size());
         probe.edid_present = !edid_modes.empty();
         probe.modes = intersect_modes(drm_modes, edid_modes);
-        const auto state = split_lines(read_text("/run/finn/state/windows.tsv"));
-        if (!state.empty() && state.front().rfind("#OUT\t", 0) == 0) {
-            const auto first = state.front().find('\t');
-            const auto second = state.front().find('\t', first + 1);
-            if (first != std::string::npos && second != std::string::npos) {
-                const int cw = std::atoi(state.front().substr(first + 1, second - first - 1).c_str());
-                const int ch = std::atoi(state.front().substr(second + 1).c_str());
-                for (auto& mode : probe.modes) {
-                    if (mode.width == cw && mode.height == ch) mode.edid_reported = true;
-                }
-            }
-        }
         probe.connector = name.substr(dash + 1);
         probe.device = "/dev/dri/" + name.substr(0, dash);
         probe.hardware_detected = true;
@@ -312,6 +299,14 @@ DisplayModeProbe probe_display_modes(const std::string& drm_root) {
         break;  // finn-comp currently composites a single output
     }
     return probe;
+}
+
+bool supports_mode(const DisplayModeProbe& probe, const DisplayMode& requested) {
+    if (!probe.hardware_detected || probe.connector.empty() || probe.device.empty()) return false;
+    return std::any_of(probe.modes.begin(), probe.modes.end(), [&](const DisplayMode& mode) {
+        return mode.width == requested.width && mode.height == requested.height &&
+               (requested.refresh_mhz == 0 || requested.refresh_mhz == mode.refresh_mhz);
+    });
 }
 
 std::string qt_connector_name(const std::string& connector) {

@@ -164,6 +164,8 @@ install -d -m755 /etc/sudoers.d
 rm -f /etc/sudoers.d/wheel /etc/sudoers.d/finn
 printf '%%wheel ALL=(ALL:ALL) ALL\n' > /etc/sudoers.d/10-wheel
 chmod 0440 /etc/sudoers.d/10-wheel
+printf '%%finn ALL=(root) NOPASSWD: /usr/local/bin/finn-display --commit-reported\n' > /etc/sudoers.d/finn-display
+chmod 0440 /etc/sudoers.d/finn-display
 if [ "${FINN_DEV_VM:-0}" = "1" ]; then
     printf 'finn ALL=(ALL:ALL) NOPASSWD: ALL\n' > /etc/sudoers.d/20-finn-dev
     chmod 0440 /etc/sudoers.d/20-finn-dev

@@ -1955,7 +1955,7 @@ FinnApplicationWindow {
 
                             Text {
                                 visible: SettingsCtrl.displaySwitching
-                                text: qsTranslate("FinnOS", "Applying display mode...")
+                                text: qsTranslate("FinnOS", "Saving display mode…")
                                 color: FinnTheme.accent
                                 font.family: FinnTheme.fontFamily
                                 font.pixelSize: 12
@@ -2056,10 +2056,11 @@ FinnApplicationWindow {
                         Text {
                             width: parent.width
                             wrapMode: Text.Wrap
-                            text: SettingsCtrl.displayModesAvailable
-                                ? qsTranslate("FinnOS", "Native-aspect resolutions supported by this display and GPU.")
-                                : qsTranslate("FinnOS", "This graphics device reports no switchable modes.")
-                            color: FinnTheme.mute
+                            text: SettingsCtrl.displayModeNotice ||
+                                  (SettingsCtrl.displayModesAvailable
+                                      ? qsTranslate("FinnOS", "Resolution and refresh rate changes take effect after a restart.")
+                                      : qsTranslate("FinnOS", "This graphics device reports no switchable modes."))
+                            color: SettingsCtrl.displayModeNotice ? FinnTheme.ink : FinnTheme.mute
                             font.family: FinnTheme.fontFamily
                             font.pixelSize: 11
                         }

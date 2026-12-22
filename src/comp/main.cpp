@@ -5,6 +5,7 @@
 #include "ui/qml/finn_qml_app.hpp"
 
 #include <QCursor>
+#include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QJsonArray>
@@ -42,16 +43,32 @@ int main(int argc, char** argv) {
             }
         }
     }
-    // Wire persisted KMS display mode (resolution + refresh rate) written by
-    // finn-display into Qt's eglfs_kms backend before QGuiApplication starts.
-    if (QFileInfo::exists(QString::fromLatin1(finn::kDisplayConfigPath))) {
-        if (qEnvironmentVariableIsEmpty("QT_QPA_EGLFS_KMS_CONFIG")) {
-            qputenv("QT_QPA_EGLFS_KMS_CONFIG", finn::kDisplayConfigPath);
+    // Some EGLFS backends watch this file. A rejected live modeset can
+    // resize Qt's screen while DRM still scans out the old framebuffer.
+    // Keep the startup copy alive until the application shuts down.
+    QTemporaryFile startup_config;
+    QFile persisted(QString::fromLatin1(finn::kDisplayConfigPath));
+    if (persisted.exists()) {
+        QByteArray path;
+        if (persisted.open(QIODevice::ReadOnly)) {
+            const auto contents = persisted.readAll();
+            if (persisted.error() == QFileDevice::NoError && !contents.isEmpty() &&
+                startup_config.open() && startup_config.write(contents) == contents.size() &&
+                startup_config.flush()) {
+                path = QFile::encodeName(startup_config.fileName());
+            }
+            persisted.close();
         }
-        if (qEnvironmentVariableIsEmpty("QT_QPA_KMS_CONFIG")) {
-            qputenv("QT_QPA_KMS_CONFIG", finn::kDisplayConfigPath);
+        if (path.isEmpty()) {
+            std::fputs("finn-comp: could not load saved display configuration\n", stderr);
         }
-        if (qEnvironmentVariableIsEmpty("QT_QPA_EGLFS_ALWAYS_SET_MODE")) {
+        for (const char* key : {"QT_QPA_EGLFS_KMS_CONFIG", "QT_QPA_KMS_CONFIG"}) {
+            const auto override_path = qgetenv(key);
+            if (!override_path.isEmpty() && override_path != finn::kDisplayConfigPath) continue;
+            if (path.isEmpty()) qunsetenv(key);
+            else qputenv(key, path);
+        }
+        if (!path.isEmpty() && qEnvironmentVariableIsEmpty("QT_QPA_EGLFS_ALWAYS_SET_MODE")) {
             qputenv("QT_QPA_EGLFS_ALWAYS_SET_MODE", "1");
         }
     }

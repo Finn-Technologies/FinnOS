@@ -136,6 +136,12 @@ bool test_probe_and_intersection() {
     CHECK(probe.edid_present);
     CHECK(probe.connector == "HDMI-A-1");
     CHECK(probe.device == "/dev/dri/card0");
+    CHECK(finn::sys::supports_mode(probe, {1920, 1080, 60}));
+    CHECK(finn::sys::supports_mode(probe, {1920, 1080, 0}));
+    CHECK(finn::sys::supports_mode(probe, {800, 600, 0}));
+    CHECK(!finn::sys::supports_mode(probe, {800, 600, 60}));
+    CHECK(!finn::sys::supports_mode(probe, {1920, 1080, 239}));
+    CHECK(!finn::sys::supports_mode(probe, {2560, 1440, 144}));
 
     CHECK(has_mode(probe.modes, 1920, 1080, 60, true));
     CHECK(has_mode(probe.modes, 1280, 720, 120));
@@ -188,6 +194,10 @@ bool test_honest_fallbacks() {
     CHECK(!finn::sys::parse_mode_string("10x10", parsed));
     CHECK(finn::sys::parse_mode_string("3840x2160@240", parsed));
     CHECK(!finn::sys::parse_mode_string("1920x1080@600", parsed));
+    for (const auto* text : {"1920x1200@60\n", "1920x1200@60@75", "1920x1200\tdevice", "-1x900",
+                             "4294967296x1200", "1920x1200.0", "1920x1200@", "1920x1200@0"}) {
+        CHECK(!finn::sys::parse_mode_string(text, parsed));
+    }
     CHECK(finn::sys::qt_connector_name("Virtual-1") == "Virtual1");
     CHECK(finn::sys::qt_connector_name("HDMI-A-1") == "HDMI1");
     CHECK(finn::sys::qt_connector_name("DVI-I-2") == "DVI2");

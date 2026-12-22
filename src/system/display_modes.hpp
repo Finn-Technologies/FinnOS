@@ -38,6 +38,7 @@ DisplayModeProbe probe_display_modes(const std::string& drm_root = finn::kDrmCla
 std::string qt_connector_name(const std::string& connector);
 std::string format_mode(const DisplayMode& mode);
 bool parse_mode_string(const std::string& text, DisplayMode& out);
+bool supports_mode(const DisplayModeProbe& probe, const DisplayMode& requested);
 
 }  // namespace finn::sys
 

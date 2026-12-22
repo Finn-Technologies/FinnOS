@@ -20,6 +20,7 @@
 #include <QGuiApplication>
 #include <QHostAddress>
 #include <QImageReader>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocale>
@@ -660,45 +661,23 @@ SettingsController::SettingsController(QObject* parent)
             });
 
     connect(&display_process_, &QProcess::finished, this,
-            [this](int exit_code, QProcess::ExitStatus) {
+            [this](int exit_code, QProcess::ExitStatus status) {
                 const QString message =
                     QString::fromUtf8(display_process_.readAllStandardError()).trimmed();
-                const QString requested = pending_resolution_;
-                const int requested_hz = pending_refresh_hz_;
                 display_switching_ = false;
-                if (exit_code != 0) {
+                probeDisplayModes();
+                if (status != QProcess::NormalExit || exit_code != 0) {
                     emit toastRequested(
-                        QCoreApplication::translate("FinnOS", "Could not switch display mode: %1")
+                        QCoreApplication::translate("FinnOS", "Could not save the display mode. %1")
                             .arg(message.isEmpty() ? QStringLiteral("finn-display failed") : message),
                         QStringLiteral("warning"));
-                    probeDisplayModes();
                     return;
                 }
                 emit toastRequested(
-                    QCoreApplication::translate("FinnOS", "Applying %1 @ %2 Hz...")
-                        .arg(requested)
-                        .arg(requested_hz > 0 ? QString::number(requested_hz)
-                                              : QCoreApplication::translate("FinnOS", "auto")),
-                    QStringLiteral("info"));
-                QTimer::singleShot(2200, this, [this, requested, requested_hz]() {
-                    probeDisplayModes();
-                    const bool matches = current_resolution_ == requested &&
-                                         (requested_hz == 0 || current_refresh_rate_ == requested_hz);
-                    emit toastRequested(
-                        matches ? QCoreApplication::translate("FinnOS", "Display mode applied: %1 @ %2 Hz")
-                                      .arg(current_resolution_)
-                                      .arg(current_refresh_rate_ > 0
-                                               ? QString::number(current_refresh_rate_)
-                                               : QCoreApplication::translate("FinnOS", "auto"))
-                                : QCoreApplication::translate(
-                                      "FinnOS",
-                                      "Display mode request was not confirmed; the compositor reports %1 @ %2 Hz")
-                                      .arg(current_resolution_)
-                                      .arg(current_refresh_rate_ > 0
-                                               ? QString::number(current_refresh_rate_)
-                                               : QCoreApplication::translate("FinnOS", "unknown")),
-                        matches ? QStringLiteral("success") : QStringLiteral("warning"));
-                });
+                    display_mode_notice_.isEmpty()
+                        ? QCoreApplication::translate("FinnOS", "Display mode saved.")
+                        : display_mode_notice_,
+                    QStringLiteral("success"));
             });
 
     connect(&finn::ui::FinnThemeManager::instance(),
@@ -3354,13 +3333,37 @@ void SettingsController::probeDisplayModes() {
             }
         }
     }
-    if (current_resolution_.isEmpty() && !available_resolutions_.isEmpty()) {
-        current_resolution_ = available_resolutions_.first();
+    // Let a user cancel a pending switch by choosing the current mode again,
+    // including when the EDID omitted a kernel-advertised resolution.
+    if (!current_resolution_.isEmpty() && !available_resolutions_.contains(current_resolution_)) {
+        finn::sys::DisplayMode live;
+        if (finn::sys::parse_mode_string(current_resolution_.toStdString(), live) &&
+            finn::sys::supports_mode(probe, live)) {
+            available_resolutions_.prepend(current_resolution_);
+        }
     }
-    if (live_hz > 0 && !current_resolution_.isEmpty()) {
-        QList<int>& rates = resolution_refresh_rates_[current_resolution_];
-        if (!rates.contains(live_hz)) rates.append(live_hz);
-        std::sort(rates.begin(), rates.end());
+    // The running Wayland output stays authoritative until the next boot.
+    display_mode_notice_.clear();
+    QFile config(QString::fromLatin1(finn::kDisplayConfigPath));
+    if (config.open(QIODevice::ReadOnly)) {
+        const auto kms = QJsonDocument::fromJson(config.readAll()).object();
+        const auto connector = QString::fromStdString(finn::sys::qt_connector_name(probe.connector));
+        for (const auto& entry : kms.value("outputs").toArray()) {
+            const auto output = entry.toObject();
+            if (output.value("name") != connector) continue;
+            const auto mode = output.value("mode").toString();
+            finn::sys::DisplayMode saved;
+            if (!finn::sys::parse_mode_string(mode.toStdString(), saved) ||
+                !finn::sys::supports_mode(probe, saved)) break;
+            if (mode.section('@', 0, 0) != current_resolution_ ||
+                (saved.refresh_mhz && saved.refresh_mhz != live_hz)) {
+                auto label = QStringLiteral("%1 × %2").arg(saved.width).arg(saved.height);
+                if (saved.refresh_mhz) label += QStringLiteral(" · %1 Hz").arg(saved.refresh_mhz);
+                display_mode_notice_ =
+                    QCoreApplication::translate("FinnOS", "Restart FinnOS to use %1.").arg(label);
+            }
+            break;
+        }
     }
 
     current_refresh_rate_ = live_hz;
@@ -3408,16 +3411,8 @@ void SettingsController::applyCustomDisplayMode(int width, int height, int refre
     }
 
     const QString res = QStringLiteral("%1x%2").arg(width).arg(height);
-    pending_resolution_ = res;
-    pending_refresh_hz_ = refreshRate;
     display_switching_ = true;
     emit displayChanged();
-    emit toastRequested(
-        QCoreApplication::translate("FinnOS", "Requesting custom mode %1 @ %2 Hz...")
-            .arg(res)
-            .arg(refreshRate),
-        QStringLiteral("info"));
-
     QString bin = QStandardPaths::findExecutable(QStringLiteral("finn-display"));
     if (bin.isEmpty()) bin = QStringLiteral("/usr/local/bin/finn-display");
     // Async start: blocking the UI thread in waitForStarted froze Settings
@@ -3456,21 +3451,12 @@ void SettingsController::applyDisplayMode(const QString& resolution, int refresh
         return;
     }
 
-    pending_resolution_ = res;
-    pending_refresh_hz_ = refreshRate;
     display_switching_ = true;
     emit displayChanged();
 
     const QString mode_arg = refreshRate > 0
                                  ? QStringLiteral("%1@%2").arg(res).arg(refreshRate)
                                  : res;
-    emit toastRequested(
-        QCoreApplication::translate("FinnOS", "Switching display to %1 @ %2 Hz...")
-            .arg(res)
-            .arg(refreshRate > 0 ? QString::number(refreshRate)
-                                 : QCoreApplication::translate("FinnOS", "auto")),
-        QStringLiteral("info"));
-
     QString bin = QStandardPaths::findExecutable(QStringLiteral("finn-display"));
     if (bin.isEmpty()) bin = QStringLiteral("/usr/local/bin/finn-display");
     display_process_.start(bin, {QStringLiteral("--set"), mode_arg});

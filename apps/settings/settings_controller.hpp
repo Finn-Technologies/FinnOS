@@ -40,6 +40,7 @@ class SettingsController : public QObject {
     Q_PROPERTY(QString storagePrimary READ storagePrimary NOTIFY localeDetailsChanged)
     Q_PROPERTY(QString storageSuffix READ storageSuffix NOTIFY localeDetailsChanged)
     Q_PROPERTY(QString displaySummary READ displaySummary NOTIFY displayChanged)
+    Q_PROPERTY(QString displayModeNotice READ displayModeNotice NOTIFY displayChanged)
     Q_PROPERTY(QString currentResolution READ currentResolution NOTIFY displayChanged)
     Q_PROPERTY(QStringList availableResolutions READ availableResolutions NOTIFY displayChanged)
     Q_PROPERTY(int currentRefreshRate READ currentRefreshRate NOTIFY displayChanged)
@@ -254,6 +255,7 @@ public:
     QString storagePrimary() const { return disk_primary_; }
     QString storageSuffix() const { return disk_suffix_; }
     QString displaySummary() const { return display_summary_; }
+    QString displayModeNotice() const { return display_mode_notice_; }
     QString currentResolution() const { return current_resolution_; }
     QStringList availableResolutions() const { return available_resolutions_; }
     int currentRefreshRate() const { return current_refresh_rate_; }
@@ -740,8 +742,7 @@ private:
     QString native_resolution_;
     bool display_switching_ = false;
     bool display_modes_available_ = false;
-    QString pending_resolution_;
-    int pending_refresh_hz_ = 0;
+    QString display_mode_notice_;
     QString current_user_;
     QString hostname_;
 

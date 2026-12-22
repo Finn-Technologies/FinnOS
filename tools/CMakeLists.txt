@@ -44,8 +44,11 @@ endif()
 add_executable(finn-display
     finn_display.cpp
     ../src/system/display_modes.cpp
+    ../src/system/login_session.cpp
+    ../src/system/accounts.cpp
 )
 target_include_directories(finn-display PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_link_libraries(finn-display PRIVATE Qt6::Core)
 
 add_executable(finn-accounts
     finn-accounts.cpp
