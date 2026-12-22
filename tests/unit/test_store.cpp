@@ -29,6 +29,17 @@ namespace {
         }                                                                         \
     } while (0)
 
+bool test_android_library_visibility() {
+    using finn::store::show_android_library_item;
+    CHECK(show_android_library_item(true, true, false, false));
+    CHECK(!show_android_library_item(true, false, true, false));
+    CHECK(show_android_library_item(true, false, true, true));
+    CHECK(!show_android_library_item(true, false, false, true));
+    CHECK(!show_android_library_item(false, true, false, false));
+    CHECK(!show_android_library_item(false, false, true, true));
+    return true;
+}
+
 bool test_protobuf_and_aurora_play() {
     using namespace finn::store;
     // 1. Dispenser JSON parsing
@@ -353,6 +364,7 @@ bool test_store_reviews_parser() {
 
 int main() {
     bool ok = true;
+    ok &= test_android_library_visibility();
     ok &= test_protobuf_and_aurora_play();
     ok &= test_flathub_and_winget_parsers();
     ok &= test_curated_catalog_ecosystems();

@@ -8,6 +8,8 @@ FinnOS is a desktop Linux operating system built around a custom Qt 6 Wayland co
 
 ---
 
+[Set up Android apps with apklayer](docs/compatibility.md#5-android-apps-with-apklayer) · trusted APKs only.
+
 ## Core Architecture at a Glance
 
 [Component repositories](docs/repositories.md) · [Rust preview and VM screenshots](rust/README.md) · [FinnOS SDK](https://github.com/Finn-Technologies/FinnOS-SDK)

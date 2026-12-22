@@ -89,7 +89,7 @@ depends=('glibc' 'systemd-libs' 'freetype2' 'fontconfig' 'libwebp'
          'pipewire' 'pipewire-pulse' 'wireplumber' 'udiskie'
          'libcups' 'cups' 'cups-filters' 'ghostscript' 'avahi' 'ipp-usb' 'qpdf'
          'qt6-base' 'qt6-wayland' 'qt6-svg' 'qt6-webengine' 'layer-shell-qt' 'xorg-xwayland')
-makedepends=('base-devel' 'cmake' 'ninja' 'pkgconf' 'wayland' 'wayland-protocols'
+makedepends=('base-devel' 'cmake' 'ninja' 'rust' 'pkgconf' 'wayland' 'wayland-protocols'
              'qt6-tools' 'qt6-declarative')
 options=(!strip)
 
@@ -101,6 +101,13 @@ build() {
 package() {
     cd "\$srcdir/finnos-runtime"
     make install DESTDIR="\$pkgdir" PREFIX=/usr/local
+
+    # Arch's default-cursors owns the global alias. FinnOS sessions select
+    # finn-light or finn-dark explicitly. Only drop the staged alias.
+    rm -f "\$pkgdir/usr/share/icons/default/index.theme"
+    rmdir --ignore-fail-on-non-empty "\$pkgdir/usr/share/icons/default"
+    test -s "\$pkgdir/usr/share/icons/finn-light/cursors/left_ptr"
+    test -s "\$pkgdir/usr/share/icons/finn-dark/cursors/left_ptr"
 
     install -Dm644 VERSION "\$pkgdir/usr/share/finn/version"
 

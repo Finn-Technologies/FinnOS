@@ -58,15 +58,7 @@ OHOS_SRCS     = ../../src/ohos/zip_reader.cpp \
                 ../../src/ohos/ohos_installer.cpp \
                 ../../src/compat/ohos_runner.cpp \
                 ../../src/compat/desktop_entry.cpp
-ANDROID_SRCS  = ../../src/android/zip_reader.cpp ../../src/android/android_format.cpp \
-                ../../src/android/apk_format.cpp ../../src/android/dex_runtime.cpp \
-                ../../src/android/art_bridge.cpp ../../src/android/ui_bridge.cpp \
-                ../../src/android/android_installer.cpp \
-                ../../src/android/apk_signature.cpp ../../src/android/dex_vm.cpp \
-                ../../src/android/framework.cpp ../../src/android/framework_android.cpp \
-                ../../src/android/microg_provider.cpp ../../src/android/jni_bridge.cpp \
-                ../../src/compat/android_runner.cpp \
-                ../../src/compat/desktop_entry.cpp
+ANDROID_SRCS  = ../../src/compat/android_runner.cpp ../../src/compat/desktop_entry.cpp
 BINS          = test_app_registry test_animation test_spring test_compositor \
                 test_display_modes test_session_client test_search test_compat test_windows_modules \
                 test_darwin test_ohos test_android test_sys_files test_oobe \
@@ -244,7 +236,7 @@ test_ohos: test_ohos.cpp $(OHOS_SRCS)
 
 test_android: test_android.cpp $(ANDROID_SRCS)
 	$(CXX) $(CXXFLAGS) $(SAN) -I../../src -o $@ test_android.cpp \
-		$(ANDROID_SRCS) -lz -lpthread -ldl
+		$(ANDROID_SRCS)
 
 test_sys_files: test_sys_files.cpp ../../src/system/sys_files.cpp \
 		../../src/system/sys_files.hpp ../../src/system/guest_tools.cpp \

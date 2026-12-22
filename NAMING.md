@@ -32,7 +32,7 @@ Their corresponding app IDs in `assets/apps.registry` are lowercase single words
 
 ## 3. Binaries, Libraries & Packages
 
-- **Binaries:** lowercase, hyphen-separated with `finn-` prefix (e.g., `finn-comp`, `finn-session`, `finn-shell`, `finn-mcp`, `finn-update`, `finn-sdk`, `finn-darwin`, `finn-ohos`, `finn-android`, `finn-greeter`, `finn-oobe`, `finn-settings`). Exception: `recovery-mode`.
+- **Binaries:** lowercase, hyphen-separated with `finn-` prefix (e.g., `finn-comp`, `finn-session`, `finn-shell`, `finn-mcp`, `finn-update`, `finn-sdk`, `finn-darwin`, `finn-ohos`, `finn-apklayer-setup`, `finn-greeter`, `finn-oobe`, `finn-settings`). Exception: `recovery-mode`.
 - **Libraries:** `libfinnui`, `libfinnui_qml`, `libfinnplatformtheme.so`, `libfinnstyle.so`, `libfinn_wl_clamp.so`.
 - **Systemd units:** `finn-<role>.service` / `.timer` (e.g., `finn-comp.service`, `finn-update-check.timer`).
 - **Repository & branding:** `https://github.com/Finn-Technologies/FinnOS` (`ID=finnos`, `PRETTY_NAME="FinnOS"`). Never leak upstream distribution names into user-visible strings or docs (`tools/check-branding.sh` enforces this).

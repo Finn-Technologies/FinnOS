@@ -88,6 +88,12 @@ struct StoreAppItem {
     std::vector<StoreReview> reviews;  // Provider-reported reviews (empty when none reported)
 };
 
+// apklayer launchers are a local library, not a source for remote installs.
+inline bool show_android_library_item(bool installed, bool installed_tab,
+                                      bool browsing, bool searching) {
+    return installed && (installed_tab || (browsing && searching));
+}
+
 struct LocalPackagePreview {
     bool valid = false;
     std::string path;

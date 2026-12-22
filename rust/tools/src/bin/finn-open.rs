@@ -1,62 +1,52 @@
-//! Unified CLI opener routing targets through `finn-session-client`.
-
+//! Route every target through the signed-in FinnOS broker, including APKs.
 use std::env;
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::os::unix::{ffi::OsStrExt, fs::MetadataExt, net::UnixStream};
+use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Duration;
+
+fn socket() -> io::Result<PathBuf> {
+    if let Some(path) = env::var_os("FINN_SESSION_SOCK").filter(|p| !p.is_empty()) {
+        return Ok(path.into());
+    }
+    if let Some(dir) = env::var_os("XDG_RUNTIME_DIR").filter(|p| !p.is_empty()) {
+        return Ok(PathBuf::from(dir).join("finn/session.sock"));
+    }
+    let uid = std::fs::metadata("/proc/self")?.uid();
+    Ok(format!("/tmp/finn-session-{uid}.sock").into())
+}
+
+fn dispatch(target: &std::ffi::OsStr) -> io::Result<()> {
+    let bytes = target.as_bytes();
+    if bytes.is_empty() || bytes.iter().any(|&b| b.is_ascii_control() && b != b'\t') {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid target"));
+    }
+    let mut stream = UnixStream::connect(socket()?)?;
+    let timeout = Some(Duration::from_secs(10));
+    stream.set_read_timeout(timeout)?;
+    stream.set_write_timeout(timeout)?;
+    stream.write_all(&[b"APP.OPEN ", bytes, b"\n"].concat())?;
+    let mut reply = String::new();
+    BufReader::new(stream).take(65536).read_line(&mut reply)?;
+    match reply.as_str() {
+        "OK opened\n" => Ok(()),
+        _ if reply.starts_with("ERR ") => Err(io::Error::other(reply[4..].trim_end().to_owned())),
+        _ => Err(io::Error::other("unexpected APP.OPEN reply")),
+    }
+}
 
 fn main() -> ExitCode {
-    let args: Vec<String> = env::args().skip(1).collect();
-    if args.is_empty() {
-        println!("Usage: finn-open <app-id | file | url>");
-        return ExitCode::from(2);
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    if args.is_empty() || args[0] == "--help" || args[0] == "-h" {
+        println!("Usage: finn-open <file | url | desktop-id>");
+        return ExitCode::from(if args.is_empty() { 2 } else { 0 });
     }
-    if matches!(args[0].as_str(), "--help" | "-h") {
-        println!("Usage: finn-open <app-id | file | url>");
-        return ExitCode::SUCCESS;
-    }
-
-    for target in &args {
-        if let Err(err) = dispatch(target) {
+    for target in args {
+        if let Err(err) = dispatch(&target) {
             eprintln!("finn-open: {err}");
-            return ExitCode::from(1);
+            return ExitCode::FAILURE;
         }
     }
     ExitCode::SUCCESS
-}
-
-fn dispatch(target: &str) -> Result<(), String> {
-    if target.is_empty() || target.chars().any(char::is_control) {
-        return Err("invalid target".into());
-    }
-    // Check if target matches an installed app ID directly.
-    if let Ok(apps) = finn_session_client::list() {
-        if apps.iter().any(|a| a.installed && a.id == target) {
-            return finn_session_client::launch(target, None)
-                .map_err(|e| format!("failed to launch {target}: {e}"));
-        }
-    }
-    // Route URLs / paths to the matching registry handler via the session broker.
-    let lower = target.to_ascii_lowercase();
-    let app_id = if lower.starts_with("http://") || lower.starts_with("https://") {
-        "browser"
-    } else if lower.ends_with(".txt") || lower.ends_with(".md") {
-        "notes"
-    } else if lower.ends_with(".png")
-        || lower.ends_with(".jpg")
-        || lower.ends_with(".jpeg")
-        || lower.ends_with(".webp")
-        || lower.ends_with(".svg")
-    {
-        "viewer"
-    } else if lower.ends_with(".zip")
-        || lower.ends_with(".tar")
-        || lower.ends_with(".gz")
-        || lower.ends_with(".zst")
-        || lower.ends_with(".xz")
-    {
-        "archive"
-    } else {
-        "files"
-    };
-    finn_session_client::launch(app_id, Some(target))
-        .map_err(|e| format!("failed to open {target:?} via {app_id}: {e}"))
 }

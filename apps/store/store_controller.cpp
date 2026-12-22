@@ -112,9 +112,6 @@ StoreEcosystem map_app_source(const finn::App& app) {
                 cmd.find(".exe") != std::string::npos) {
                 return StoreEcosystem::Windows;
             }
-            if (cmd.find("finn-android") != std::string::npos) {
-                return StoreEcosystem::Android;
-            }
             return StoreEcosystem::Flatpak;
         }
         default:                        return StoreEcosystem::Native;
@@ -575,17 +572,21 @@ void StoreController::rebuildCatalog() {
     for (const auto& previous : all_items_) {
         const QString id = qstr(previous.id);
         if (id != selected_app_id_ && !tasks_.contains(id)) continue;
+        if (previous.ecosystem == StoreEcosystem::Android) continue;
         if (!by_id.try_emplace(previous.id, merged.size()).second) continue;
         merged.push_back(previous);
         merged.back().installed = false;
     }
 
-    // Reconcile with real installed FinnOS & Linux apps from AppRegistry
+    // Reconcile installed apklayer launchers without enabling remote Android catalogues.
     for (const auto& inst : reg.apps()) {
         const StoreEcosystem eco = map_app_source(inst);
-        if (eco != StoreEcosystem::Native && eco != StoreEcosystem::Flatpak) continue;
+        const bool installed_android = eco == StoreEcosystem::Android && inst.installed;
+        if (eco != StoreEcosystem::Native && eco != StoreEcosystem::Flatpak &&
+            !installed_android) continue;
         bool matched = false;
         for (auto& item : merged) {
+            if (installed_android && item.ecosystem != StoreEcosystem::Android) continue;
             const bool id_match = (item.id == inst.id || item.session_app_id == inst.id ||
                                    ("flatpak:" + item.install_ref) == inst.id ||
                                    item.install_ref == inst.command);
@@ -739,7 +740,11 @@ void StoreController::rebuildFiltered() {
     scored.reserve(all_items_.size());
 
     for (const auto& a : all_items_) {
-        if (a.ecosystem != StoreEcosystem::Native && a.ecosystem != StoreEcosystem::Flatpak) {
+        const bool android_in_library = a.ecosystem == StoreEcosystem::Android &&
+            finn::store::show_android_library_item(a.installed,
+                active_tab_ == QLatin1String("installed"), browsing, has_query);
+        if (a.ecosystem != StoreEcosystem::Native && a.ecosystem != StoreEcosystem::Flatpak &&
+            !android_in_library) {
             continue;
         }
         bool tab_ok = true;
@@ -916,6 +921,8 @@ void StoreController::refreshSelectedDetail() {
     if (const auto* item = findItem(selected_app_id_)) {
         selected_app_ = itemToMap(*item, true);
         emit selectedAppChanged();
+    } else {
+        closeAppDetail();
     }
 }
 
@@ -1697,7 +1704,7 @@ void StoreController::queryAndroidFDroid(const QString& query) {
             item.verified = true;
             item.verified_source = "F-Droid";
             item.accent_hex = "#10b981";
-            item.permissions = {"Android Runtime (finn-android)", "APK Package"};
+            item.permissions = {"Android Runtime (apklayer)", "APK Package"};
 
             if (!is_default_icon) with_icons.push_back(std::move(item));
             else fallback_icons.push_back(std::move(item));
@@ -1894,7 +1901,8 @@ void StoreController::installApp(const QString& appId) {
     }
 
     if (item->ecosystem == StoreEcosystem::Android) {
-        installFDroidAndroidApp(*item);
+        // A launcher ID is not a trusted acquisition source; APKs go
+        // through the explicit local-package confirmation instead.
         return;
     }
 
@@ -1921,7 +1929,7 @@ void StoreController::installApp(const QString& appId) {
 
 void StoreController::installFDroidAndroidApp(const StoreAppItem& item) {
     const auto rt = finn::compat::probe_android_runtime();
-    if (!rt.finn_android_installed) {
+    if (!rt.ready) {
         emit toastRequested(qstr(rt.summary), QStringLiteral("warning"));
         return;
     }
@@ -1969,7 +1977,7 @@ void StoreController::installFDroidAndroidApp(const StoreAppItem& item) {
                                  return;
                              }
                              setTaskState(appId, 0.88, QStringLiteral("Installing APK..."));
-                             runProcessInstall(appId, qstr(rt.finn_android_bin),
+                             runProcessInstall(appId, qstr(rt.bin),
                                                {QStringLiteral("install"), apk_path},
                                                QStringLiteral("Installed %1").arg(name));
                          });
@@ -1978,7 +1986,7 @@ void StoreController::installFDroidAndroidApp(const StoreAppItem& item) {
 
 void StoreController::installAuroraAndroidApp(const StoreAppItem& item) {
     const auto rt = finn::compat::probe_android_runtime();
-    if (!rt.finn_android_installed) {
+    if (!rt.ready) {
         emit toastRequested(qstr(rt.summary), QStringLiteral("warning"));
         return;
     }
@@ -1991,7 +1999,7 @@ void StoreController::installAuroraAndroidApp(const StoreAppItem& item) {
         if (!ok) {
             clearTaskState(appId);
             emit toastRequested(
-                QStringLiteral("Aurora anonymous auth unavailable (%1). You can still sideload local .apk/.xapk files.")
+                QStringLiteral("Aurora anonymous auth unavailable (%1). You can still sideload a trusted APK.")
                     .arg(qstr(aurora_session_.error)),
                 QStringLiteral("warning"));
             return;
@@ -2027,7 +2035,12 @@ void StoreController::installAuroraAndroidApp(const StoreAppItem& item) {
                 return;
             }
 
-            // Download base.apk (and splits if present) then invoke finn-android install
+            if (!bundle.splits.empty()) {
+                clearTaskState(appId);
+                emit toastRequested(QStringLiteral("Select a single universal APK instead of split APKs"),
+                                    QStringLiteral("error"));
+                return;
+            }
             const QString stage = QDir::temp().filePath(QStringLiteral("finn-aurora-") + pkg);
             QDir().mkpath(stage);
             const QString base_path = stage + QStringLiteral("/base.apk");
@@ -2049,7 +2062,7 @@ void StoreController::installAuroraAndroidApp(const StoreAppItem& item) {
                                                          QStringLiteral("error"));
                                      return;
                                  }
-                                 runProcessInstall(appId, qstr(rt.finn_android_bin),
+                                 runProcessInstall(appId, qstr(rt.bin),
                                                    {QStringLiteral("install"), base_path},
                                                    QStringLiteral("Installed %1").arg(name));
                              },
@@ -2318,8 +2331,8 @@ void StoreController::launchApp(const QString& appId) {
                                      {QStringLiteral("run"), qstr(item->install_ref)});
     } else if (item->ecosystem == StoreEcosystem::Android) {
         const auto rt = finn::compat::probe_android_runtime();
-        if (rt.finn_android_installed) {
-            ok = QProcess::startDetached(qstr(rt.finn_android_bin),
+        if (rt.ready) {
+            ok = QProcess::startDetached(qstr(rt.bin),
                                          {QStringLiteral("run"), qstr(item->install_ref)});
         }
     } else if (item->ecosystem == StoreEcosystem::Windows) {
@@ -2371,8 +2384,8 @@ void StoreController::uninstallApp(const QString& appId) {
     }
     if (item->ecosystem == StoreEcosystem::Android) {
         const auto rt = finn::compat::probe_android_runtime();
-        if (rt.finn_android_installed) {
-            runProcessInstall(appId, qstr(rt.finn_android_bin),
+        if (rt.ready) {
+            runProcessInstall(appId, qstr(rt.bin),
                               {QStringLiteral("uninstall"), qstr(item->install_ref)},
                               QStringLiteral("Removed %1").arg(qstr(item->name)), {},
                               QStringLiteral("Removing"));
@@ -2513,14 +2526,15 @@ void StoreController::inspectLocalPackage(const QString& path) {
                ends_with_ci(fi.fileName(), ".xapk") || ends_with_ci(fi.fileName(), ".apkm") ||
                ends_with_ci(fi.fileName(), ".apks")) {
         const auto rt = finn::compat::probe_android_runtime();
-        pv.valid = true;
+        pv.valid = finn::compat::is_apk_package_path(p);
+        if (!pv.valid) pv.error = "Select a single universal APK";
         pv.format_label = ends_with_ci(fi.fileName(), ".apk")
                               ? "Android Package (.apk)"
                               : "Android Split Bundle (.xapk/.apkm)";
         pv.ecosystem = StoreEcosystem::Android;
         pv.app_name = fi.completeBaseName().toStdString();
-        pv.summary = "Installs into FinnOS's clean-room finn-android runtime";
-        pv.runtime_ready = rt.finn_android_installed;
+        pv.summary = "Only install trusted APKs. Apps run as your Linux user and may access your files.";
+        pv.runtime_ready = rt.ready;
         pv.runtime_note = rt.summary;
     } else if (ends_with_ci(fi.fileName(), ".exe") || ends_with_ci(fi.fileName(), ".msi")) {
         // Not installable through Store, by design: a local Windows installer
@@ -2810,11 +2824,11 @@ void StoreController::confirmInstallLocalPackage() {
     }
     if (local_preview_.ecosystem == StoreEcosystem::Android) {
         const auto rt = finn::compat::probe_android_runtime();
-        if (!rt.finn_android_installed) {
+        if (!rt.ready) {
             emit toastRequested(qstr(rt.summary), QStringLiteral("warning"));
             return;
         }
-        runProcessInstall(qp, qstr(rt.finn_android_bin), {QStringLiteral("install"), qp},
+        runProcessInstall(qp, qstr(rt.bin), {QStringLiteral("install"), qp},
                           QStringLiteral("Installed %1").arg(name));
         return;
     }

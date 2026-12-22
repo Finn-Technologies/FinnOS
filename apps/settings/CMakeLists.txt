@@ -21,7 +21,6 @@ qt_add_executable(finn-settings
     ../../src/system/display_modes.hpp
     ../../src/system/guest_tools.cpp
     ../../src/system/guest_tools.hpp
-    ../../src/compat/android_runner.cpp
     ../../src/compat/desktop_entry.cpp
     ../../src/compat/wine_runner.cpp
     ../../src/compat/wine_prefix.cpp

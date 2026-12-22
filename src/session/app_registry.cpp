@@ -263,7 +263,6 @@ AppRegistry AppRegistry::load_all(const std::string& catalogue_path,
     reg.merge_windows_entries();
     reg.merge_macos_entries();
     reg.merge_ohos_entries();
-    reg.merge_android_entries();
     return reg;
 }
 
@@ -360,6 +359,13 @@ void AppRegistry::merge_desktop_entries(bool check_try_exec) {
         app.mime_types = d.mime_types;
         app.terminal = d.terminal;
         app.source = (d.source == "flatpak") ? AppSource::kFlatpak : AppSource::kDesktop;
+        if (auto pkg = compat::apklayer_package(d.desktop_id, d.exec); !pkg.empty()) {
+            app.id = "android:" + pkg;
+            if (find(app.id)) continue;
+            app.source = AppSource::kAndroid;
+            app.category = "Android";
+            app.command = pkg;
+        }
         app.installed = true;
         apps_.push_back(std::move(app));
     }
@@ -568,26 +574,6 @@ void AppRegistry::merge_ohos_entries(const std::string& ohos_registry_path) {
                           std::to_string(e.target_api_version) + ")");
         app.category = "OpenHarmony";
         app.source = AppSource::kOhos;
-        app.installed = true;
-        apps_.push_back(std::move(app));
-    }
-}
-
-void AppRegistry::merge_android_entries(const std::string& android_registry_path) {
-    const auto entries = compat::discover_android_apps(android_registry_path);
-    for (const auto& e : entries) {
-        if (find(e.id) != nullptr) continue;
-        App app;
-        app.id = e.id;
-        app.name = e.name;
-        app.icon = e.icon_path.empty() ? "android.svg" : e.icon_path;
-        app.command = e.package_name;
-        app.note = e.version_name.empty()
-                       ? "Android app via finn-android (clean-room runtime)"
-                       : ("Android v" + e.version_name + " (targetSdk " +
-                          std::to_string(e.target_sdk) + ")");
-        app.category = "Android";
-        app.source = AppSource::kAndroid;
         app.installed = true;
         apps_.push_back(std::move(app));
     }

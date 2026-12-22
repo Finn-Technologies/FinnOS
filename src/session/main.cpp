@@ -120,9 +120,6 @@ private:
             // invisible until some unrelated watched file happens to change.
             targets.push_back(std::string(home) + "/" + finn::kUserMacosAppsRel);
             targets.push_back(std::string(home) + "/" + finn::kUserOhosRegistryRel);
-            // APK installs change the Android registry; watch it so an app
-            // installed while the session is running appears without restart.
-            targets.push_back(std::string(home) + "/" + finn::kUserAndroidRegistryRel);
             // A Windows app installed into the default prefix creates Uninstall
             // keys and executables that load_all() discovers. Watching the
             // prefix + system.reg/user.reg makes them appear without restart.
@@ -1382,12 +1379,12 @@ bool spawn_app(const finn::App& app, std::string_view arg, std::string* error) {
     }
 
     if (app.source == finn::AppSource::kAndroid) {
-        const auto plan = finn::compat::build_android_launch_plan(app.command);
-        if (!plan.ok) {
-            if (error) *error = plan.error;
+        const auto rt = finn::compat::probe_android_runtime();
+        if (!rt.ready) {
+            if (error) *error = rt.summary;
             return false;
         }
-        auto argv = plan.argv;
+        std::vector<std::string> argv{rt.bin, arg.empty() ? "run" : "open", app.command};
         if (!arg.empty()) argv.emplace_back(arg);
         if (!spawn_argv(argv, {}, error)) return false;
         finn::sys::record_recent_app(app.id);
@@ -1457,6 +1454,10 @@ bool open_path_or_url(const finn::AppRegistry& reg, std::string_view target,
         if (error) *error = "empty target";
         return false;
     }
+    // A bare registry ID is a launch target, not a path for the system handler.
+    if (const finn::App* app = reg.find(t); app && app->installed && target == t) {
+        return spawn_app(*app, {}, error);
+    }
     if (t.rfind("http://", 0) == 0 || t.rfind("https://", 0) == 0) {
         // Launch first installed Linux browser (.desktop Internet app) or xdg-open.
         if (const finn::App* browser = reg.browser()) return spawn_app(*browser, t, error);
@@ -1522,12 +1523,8 @@ bool open_path_or_url(const finn::AppRegistry& reg, std::string_view target,
             return spawn_argv({store->command, "--install", t}, {}, error);
         }
         if (finn::compat::is_apk_package_path(t)) {
-            const auto plan = finn::compat::build_android_install_plan(t);
-            if (!plan.ok) {
-                if (error) *error = plan.error;
-                return false;
-            }
-            return spawn_argv(plan.argv, {}, error);
+            if (error) *error = "Finn Store is required to confirm APK installation";
+            return false;
         }
     }
     if (ends_with_ci(t, ".exe") || ends_with_ci(t, ".msi")) {
@@ -1622,7 +1619,6 @@ std::string build_compat_reply() {
            "|appimage=1|appimage_fuse=" + (has_fuse ? "1" : "0") +
            "|linux_sandbox=env-only|linux_theme=finn" +
            "|android=" + (android.ready ? "1" : "0") +
-           "|android_api=" + std::to_string(android.target_api_level) +
            "|launch_env=" + sanitize(launch_env.diagnostics) +
            "|wine_summary=" + sanitize(wine.summary) +
            "|android_summary=" + sanitize(android.summary) + "\n";
@@ -1802,8 +1798,8 @@ void handle_client(int fd) {
         bool ok = false;
         if (app->source == finn::AppSource::kAndroid) {
             const auto rt = finn::compat::probe_android_runtime();
-            ok = rt.finn_android_installed &&
-                 spawn_argv({rt.finn_android_bin, "uninstall", app->command}, {}, &err);
+            ok = rt.ready &&
+                 spawn_argv({rt.bin, "uninstall", app->command}, {}, &err);
         } else if (app->source == finn::AppSource::kMacos) {
             const auto rt = finn::compat::probe_macos_runtime();
             ok = rt.finn_darwin_installed &&

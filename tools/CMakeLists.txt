@@ -7,14 +7,39 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 endif()
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Svg)
+include(GNUInstallDirs)
 
-add_executable(finn-open
-    finn_open.cpp
-    ../src/session/client.cpp
-)
-target_include_directories(finn-open PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/../src
-)
+set(finn_rust_open_default OFF)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING)
+    find_program(FINN_RUSTC rustc)
+    if(FINN_RUSTC)
+        execute_process(COMMAND "${FINN_RUSTC}" --version
+                        OUTPUT_VARIABLE rust_version ERROR_QUIET)
+        if(rust_version MATCHES "^rustc ([0-9]+[.][0-9]+[.][0-9]+)" AND
+           CMAKE_MATCH_1 VERSION_GREATER_EQUAL "1.74.0")
+            set(finn_rust_open_default ON)
+        endif()
+    endif()
+endif()
+option(FINN_RUST_OPEN "Use Rust finn-open on native Linux" ${finn_rust_open_default})
+if(FINN_RUST_OPEN)
+    if(CMAKE_CROSSCOMPILING OR NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        message(FATAL_ERROR "Rust finn-open requires a native Linux build")
+    endif()
+    find_program(FINN_RUSTC rustc REQUIRED)
+    set(open_src "${CMAKE_CURRENT_SOURCE_DIR}/../rust/tools/src/bin/finn-open.rs")
+    set(open_bin "${CMAKE_CURRENT_BINARY_DIR}/rust/finn-open")
+    add_custom_command(OUTPUT "${open_bin}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/rust"
+        COMMAND "${FINN_RUSTC}" --edition 2021 -O "${open_src}" -o "${open_bin}"
+        DEPENDS "${open_src}" VERBATIM)
+    add_custom_target(finn-open ALL DEPENDS "${open_bin}")
+    install(PROGRAMS "${open_bin}" DESTINATION "${CMAKE_INSTALL_BINDIR}")
+else()
+    add_executable(finn-open finn_open.cpp ../src/session/client.cpp)
+    target_include_directories(finn-open PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    install(TARGETS finn-open RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+endif()
 
 add_executable(finn-display
     finn_display.cpp
@@ -37,7 +62,6 @@ target_link_libraries(finn-cursors PRIVATE
     Qt6::Svg
 )
 
-include(GNUInstallDirs)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     enable_language(C)
@@ -67,7 +91,7 @@ else()
     message(STATUS "pam not found: finn-login-auth is not built on this host")
 endif()
 
-install(TARGETS finn-open finn-cursors finn-display RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+install(TARGETS finn-cursors finn-display RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 install(TARGETS finn-accounts RUNTIME DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
 install(FILES ../base/apple-silicon/mkinitcpio-apple-silicon.conf ../base/apple-silicon/mesa-agx-env.sh
         DESTINATION "${CMAKE_INSTALL_DATADIR}/finn")

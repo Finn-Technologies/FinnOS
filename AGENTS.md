@@ -96,7 +96,7 @@ For full MCP schemas, coordinate scaling, batch limits, and VM setup details, se
 | `src/compat` | Linux (`.desktop`/Flatpak/AppImage/ELF/sandbox), Windows (PE/MSI/Wine/`wl_clamp`), runtime bridges |
 | `src/darwin` | `finn-darwin`: clean-room 64-bit Mach-O loader, ObjC/Foundation/AppKit-on-Qt6 runtime |
 | `src/ohos` | `finn-ohos`: clean-room OpenHarmony 6.1 LTS (`.hap`/`.hsp`/`.app`, Panda VM, ArkUI-on-Qt6, NAPI) |
-| `src/android` | `finn-android`: clean-room Android 17 APK/AXML/DEX runtime & microG provider |
+| `src/compat/android_runner.cpp` | apklayer desktop integration |
 | `src/common` | `paths.hpp` (shared paths/IPC names) and `liquid_glass.hpp` (CPU SDF glass renderer) |
 | `src/protocol` | Custom Wayland protocol XML (`finn-desktop-v1.xml`) |
 | `apps/` | 12 registry apps (`deepsystem`, `settings`, `files`, `terminal`, `notes`, `store`, `viewer`, `monitor`, `calculator`, `archive`, `capture`, `flourish`) + 4 system apps (`greeter`, `oobe`, `recovery-mode`, `wallpaper`) |
@@ -120,7 +120,7 @@ make                 # Full build: session, compositor, Qt6 plugins, FinnUI, she
 make boot            # UEFI bootloader (finn-bootx64.efi, finn-bootaa64.efi)
 make darwin          # finn-darwin macOS compatibility runtime
 make ohos            # finn-ohos OpenHarmony compatibility runtime
-make android         # finn-android Android compatibility runtime
+make android         # check the apklayer adapter
 make login-auth      # PAM login daemon (requires libpam)
 
 # Verify (host-runnable without a display)

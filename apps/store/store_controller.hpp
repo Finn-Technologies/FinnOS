@@ -1,6 +1,6 @@
 // C++20 Qt6 StoreController for the rewritten macOS App Store-inspired Finn Store.
 // Integrates clearly separated Native FinnOS, Linux (Flatpak / Flathub API v2),
-// Android (Aurora Play FDFE Protobuf -> finn-android), and Windows (winget-pkgs
+// Android (Aurora Play FDFE Protobuf -> apklayer), and Windows (winget-pkgs
 // -> finn-win) catalogs, live async downloads/installs/updates, and --install
 // local package sideloading.
 

@@ -19,7 +19,7 @@ namespace finn::shell {
 // Returns the nearest existing path at or above `path`, or an empty string
 // when nothing in the chain exists (or the root is reached). A directory or
 // file that exists already is returned unchanged: file targets (the
-// installed list, windows.conf, the OHOS/Android registries, Wine .reg
+// installed list, windows.conf, the OHOS registry, Wine .reg
 // files) must stay file watches, because a parent-directory watch does not
 // fire for an in-place edit. A missing path falls back to its nearest
 // existing ancestor directory.

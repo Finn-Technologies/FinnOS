@@ -245,6 +245,13 @@ bool test_windows_uninstall_and_args_are_merged() {
         out << "win:portable|Portable Tool|/opt/portable.exe||--flag \"two words\"\n";
     }
 
+    const auto apps = std::filesystem::path(home) / ".local/share/applications";
+    std::filesystem::create_directories(apps);
+    std::ofstream(apps / "apklayer-org.example.notes.desktop")
+        << "[Desktop Entry]\nType=Application\nName=Notes APK\n"
+           "Exec=/usr/lib/apklayer/cli/apklayer run org.example.notes\n"
+           "Categories=X-Apklayer-App;\n";
+
     const char* old_home = std::getenv("HOME");
     const std::string saved_home = old_home ? old_home : "";
     ::setenv("HOME", home.c_str(), 1);
@@ -252,6 +259,10 @@ bool test_windows_uninstall_and_args_are_merged() {
     if (saved_home.empty()) ::unsetenv("HOME");
     else ::setenv("HOME", saved_home.c_str(), 1);
 
+    const auto* apk = reg.find("android:org.example.notes");
+    CHECK(apk && apk->installed && apk->source == finn::AppSource::kAndroid);
+    CHECK(apk->command == "org.example.notes");
+    CHECK(!reg.find("linux:apklayer-org.example.notes"));
     const finn::App* discovered = reg.find("win:finn-app");
     CHECK(discovered != nullptr);
     CHECK(discovered->command == exe.string());

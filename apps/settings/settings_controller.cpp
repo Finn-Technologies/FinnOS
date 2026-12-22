@@ -5,7 +5,6 @@
 #include <FinnSDK/FinnSDK.hpp>
 #include "common/paths.hpp"
 #include "common/pointer_tuning.hpp"
-#include "compat/android_runner.hpp"
 #include "compat/wine_runner.hpp"
 #include "session/client.hpp"
 #include "system/display_modes.hpp"
@@ -1043,8 +1042,8 @@ void SettingsController::probeCompatRuntimes() {
         m.insert(QStringLiteral("description"), QString::fromStdString(wine_rt.summary));
         compat_runtimes_.append(m);
     }
-    add_probe(QStringLiteral("Finn Android Runtime"), QStringLiteral("Android"),
-              QStringLiteral("finn-android"), QStringLiteral("Native APK / DEX application runner"));
+    add_probe(QStringLiteral("apklayer"), QStringLiteral("Android"),
+              QStringLiteral("apklayer"), QStringLiteral("Android apps in Wayland windows"));
     add_probe(QStringLiteral("Finn Darwin Runtime"), QStringLiteral("macOS"),
               QStringLiteral("finn-darwin"), QStringLiteral("Mach-O / SwiftUI / AppKit compatibility layer"));
     add_probe(QStringLiteral("Finn OpenHarmony Runtime"), QStringLiteral("HarmonyOS"),
