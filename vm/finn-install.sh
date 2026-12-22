@@ -498,14 +498,35 @@ t2_payload() {
         *) return 1 ;;
     esac
 }
-if [ -f /usr/share/finn/t2/linux-t2.preset ] &&
-   [ "$INSTALL_MODE" != repair-boot ] && ! t2_payload; then
-    die "The Intel T2 installer requires the offline T2 image."
+# A generic recovery stick can boot on a T2 Mac with external input. Detect
+# the machine using the live system's classifier, never the selected archive.
+t2_machine() {
+    local helper
+    for helper in "$(dirname "$(readlink -f "$0")")/../tools/finn-macbook-setup" \
+            /opt/finnos/tools/finn-macbook-setup /usr/local/bin/finn-macbook-setup; do
+        if [ -f "$helper" ]; then
+            bash "$helper" t2-boot --is-t2
+            return
+        fi
+    done
+    if grep -q '^Apple' /sys/class/dmi/id/sys_vendor 2>/dev/null; then
+        die "Cannot identify this Mac without finn-macbook-setup. Use current installation media."
+    fi
+    return 1
+}
+T2_PROFILE=0
+if [ -f /usr/share/finn/t2/linux-t2.preset ] || t2_machine; then
+    T2_PROFILE=1
+    if [ "$INSTALL_MODE" != repair-boot ] && ! t2_payload; then
+        die "The Intel T2 installer requires the offline T2 image."
+    fi
+elif t2_payload; then
+    T2_PROFILE=1
 fi
-if { [ "$AB_SLOTS" = 1 ] || [ "$FIRMWARE_ARG" != uefi ]; } &&
-   { [ -f /usr/share/finn/t2/linux-t2.preset ] || t2_payload; }; then
+if [ "$T2_PROFILE" = 1 ]; then
     [ "$AB_SLOTS" = 0 ] || die "Intel T2 installation requires a single system slot. Generic A/B updates omit T2 drivers."
-    die "Boot the Intel T2 installer in UEFI mode."
+    [ "$FIRMWARE_ARG" = uefi ] || die "Boot the Intel T2 installer in UEFI mode."
+    [ "$ESP_ACTION" != format-esp ] || die "Refusing to format an existing EFI partition on an Intel T2 Mac."
 fi
 if [ -n "$OFFLINE_IMAGE_KIND" ]; then
     echo "offline OS image ready ($OFFLINE_IMAGE_KIND): ${OFFLINE_ROOT:-$OFFLINE_IMAGE_FILE} (kernel: ${OFFLINE_KERNEL:-in-root})"
@@ -633,6 +654,36 @@ case "$DISK_TYPE" in
     disk|loop|mpath|raid*) ;;
     *) die "$DISK is not a whole disk (type: ${DISK_TYPE:-unknown})" ;;
 esac
+
+if [ "$T2_PROFILE" = 1 ]; then
+    # A locked APFS container may have no recognized filesystem. The GPT
+    # type still identifies the macOS volume needed for firmware and Recovery.
+    case "$INSTALL_MODE" in
+        clean) t2_target="$DISK" ;;
+        partition|reinstall|repair-boot) t2_target="$ROOT_PART_ARG" ;;
+        dualboot-resize) t2_target="$RESIZE_PART_ARG" ;;
+        dualboot-free) t2_target="" ;;
+        *) die "unknown Intel T2 installation mode" ;;
+    esac
+    if [ -n "$t2_target" ]; then
+        t2_types="$(lsblk -rno FSTYPE,PARTTYPE "$t2_target")" || die "cannot check for APFS on $t2_target"
+        if grep -Eiq '(^|[[:space:]])(apfs|7c3457ef-0000-11aa-aa11-00306543ecac)([[:space:]]|$)' <<< "$t2_types"; then
+            die "Keep the macOS APFS container. Choose unallocated space, a prepared partition or a separate disk."
+        fi
+    fi
+    if [ -n "$ESP_PART_ARG" ]; then
+        [ "$(blkid -s TYPE -o value "$ESP_PART_ARG")" = vfat ] ||
+            die "An existing T2 EFI partition must already be FAT. Check --esp-part."
+        case "$INSTALL_MODE" in
+            dualboot-*|partition)
+                echo "T2 dual boot: keeping the EFI partition at /boot/efi and the kernel on the FinnOS root"
+                ESP_ACTION=share-boot-efi ;;
+        esac
+    fi
+    if [ "$INSTALL_MODE" = repair-boot ] && { [ -z "$SRC" ] || [ ! -f "$SRC/vm/finn-chroot.sh" ]; }; then
+        die "T2 boot repair requires the full installer to restore the keyboard drivers and boot options."
+    fi
+fi
 
 # eMMC/SD, and USB flash under 64 GiB. A USB hard disk reports rota=1.
 # Missing rota is not treated as flash.
@@ -900,6 +951,13 @@ if [ "$INSTALL_MODE" = "repair-boot" ]; then
     step "[2/4] MOUNT FOR BOOTLOADER REPAIR"
     mkdir -p "$MNT"
     mount "$ROOT_PART_ARG" "$MNT" || die "could not mount $ROOT_PART_ARG"
+    if [ "$T2_PROFILE" = 1 ] && [ ! -f "$MNT/usr/share/finn/t2/linux-t2.preset" ]; then
+        die "This root lacks the Intel T2 boot profile. Check --root-part before repair."
+    fi
+    if [ -f "$MNT/usr/share/finn/t2/linux-t2.preset" ] &&
+       { [ -z "$SRC" ] || [ ! -f "$SRC/vm/finn-chroot.sh" ]; }; then
+        die "The generic boot repair fallback cannot restore an Intel T2 boot entry."
+    fi
     mkdir -p "$MNT/boot"
     if [ -n "$ESP" ]; then
         is_dev_node "$ESP" || die "ESP partition $ESP is not a block device"

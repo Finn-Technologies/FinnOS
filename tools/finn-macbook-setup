@@ -675,10 +675,12 @@ case "$subcmd" in
             exit 0
         fi
         case "$*" in
-            --lid-enabled)
+            --is-t2|--lid-enabled)
                 classify_model "$(read_dmi_model)"
-                [ "$GENERATION" = t2-2018-2020 ] && [ -f "$T2_LID" ] && [ ! -L "$T2_LID" ] &&
-                    t2_lid_policy | cmp -s - "$T2_LID" ;;
+                [ "$GENERATION" = t2-2018-2020 ] || exit 1
+                if [ "$1" = --lid-enabled ]; then
+                    [ -f "$T2_LID" ] && [ ! -L "$T2_LID" ] && t2_lid_policy | cmp -s - "$T2_LID"
+                fi ;;
             --modules) echo "$T2_MODULES" ;;
             --params) echo "$T2_PARAMS" ;;
             --check-packages) check_t2_packages ;;

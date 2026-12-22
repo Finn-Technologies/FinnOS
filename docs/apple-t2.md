@@ -4,6 +4,18 @@ The 2020 Intel MacBook Air (`MacBookAir9,1`) uses the experimental **x86_64 T2**
 
 A regular PC image can identify the Air and still lack its built-in keyboard and trackpad. Those devices connect through the T2 chip. The optional image includes the [t2linux kernel](https://wiki.t2linux.org/guides/postinstall/) and loads the virtual USB controller, `hid-apple` keyboard driver and [patched `hid-magicmouse` trackpad driver](https://github.com/t2linux/linux-t2-patches) before the installer needs input. The same drivers and kernel options carry through to the installed system and Recovery.
 
+**Keep macOS on the Mac.** It supplies the wireless firmware, Disk Utility and a recovery route. Make a verified backup on another disk. Export the [radio firmware](#wi-fi-and-bluetooth) before changing partitions.
+
+## Prepare a dual boot
+
+1. Review [Apple's Startup Security Utility](https://support.apple.com/en-us/102522) and the [T2 preinstallation guide](https://wiki.t2linux.org/guides/preinstall/). Booting this experimental medium requires **No Security** and **Allow booting from external or removable media** in macOS Recovery. These settings reduce startup protection. Record the original policy and keep any firmware password accessible. The [owner-signed PC image](secure-boot.md) excludes T2 machines.
+2. In macOS Disk Utility, show all devices and select the physical disk. Create a **partition** for FinnOS, keeping the existing APFS container and EFI partition. An extra APFS volume shares container space and cannot serve as the target. Use a disposable exFAT partition with a distinctive label or leave unallocated space. Stop if Disk Utility cannot make room. A separate blank drive is another option.
+3. Hold **Option** at startup and select **EFI Boot**. If it is missing, check the startup policy, image checksum and USB connection. Try a direct connection or another narrow stick that leaves the adjacent port accessible.
+4. In the live shell run `lsblk -o PATH,SIZE,MODEL,FSTYPE,PARTTYPE,LABEL`. Match the target by size and label. Choose **partition** for the prepared exFAT target (its contents will be erased), or **dualboot-free** for unallocated space. The installer cannot shrink APFS. Check that the selected EFI partition belongs to that same disk. Keep it formatted as FAT and select **share-boot-efi** when reusing it.
+5. Confirm that the plan retains macOS. On a new T2 dual boot with an existing ESP, the installer mounts it at `/boot/efi` and keeps the kernel on the FinnOS partition. This also accommodates a Mac ESP smaller than 300 MiB. Boot both systems separately via the startup picker before relying on the installation.
+
+The installer checks the model and selected payload before writing a partition table. It rejects a generic image on a detected T2 Mac, whole-disk erasure of a detected APFS container, APFS as a system target and reformatting an existing T2 EFI partition. Keep external input available during boot repair and use current T2 media.
+
 ## Try the live system first
 
 1. Back up the Mac, keep macOS available for firmware export and review the [t2linux startup policy and external boot prerequisites](https://wiki.t2linux.org/guides/preinstall/). FinnOS makes no changes to the Mac's startup security policy.
@@ -33,6 +45,22 @@ systemd-analyze cat-config systemd/logind.conf
 ```
 
 `finn-macbook-setup apply --dry-run` previews the model-specific files. `sudo finn-macbook-setup apply` also writes the lid policy on a T2 Mac. The helper alone cannot add the installed desktop service to an older image. `sudo finn-macbook-setup revert` removes the generated MacBook overrides and leaves an edited lid file intact. Restart after applying or reverting. Removing the policy can restore automatic suspend.
+
+## Power, Thunderbolt and audio
+
+FinnOS leaves T2 fan curves and SMC power limits to the platform. It installs no T2 fan controller. Keep vents clear and stop a sustained test if the machine becomes unusually hot. Power-saving utilities cannot enforce the missing SMC limits.
+
+For a Thunderbolt issue, first capture a baseline report. If GRUB offers menu editing, select **FinnOS live shell**, press **e**, append `pcie_ports=native` to the `linux` line and boot with **Ctrl+X** for a single trial. Reboot without the edit afterwards. Avoid combining it with `pcie_ports=compat`. The [kernel parameter reference](https://www.kernel.org/doc/html/latest/admin-guide/kernel-parameters.html) warns that forcing native PCIe services can conflict with firmware. Leave `pci=noaer` off for normal use. It disables PCIe Advanced Error Reporting and can hide the very errors needed to diagnose a slow resume. Neither option is a verified fix for this Air.
+
+The [T2 audio profiles](https://wiki.t2linux.org/guides/audio-config/) provide routing. They supply no model-specific speaker protection or microphone processing. **Keep the internal speakers muted for initial testing.** A safe maximum playback level has not been established. Use an external audio device for playback. The internal microphone can be quiet even when the correct profile is selected.
+
+As the signed-in user, run `wpctl status`. Find the built-in microphone under **Sources** and substitute its numeric ID below. Note the original level, record a short sample, then increase the input one step and compare. The [WirePlumber limit](https://pipewire.pages.freedesktop.org/wireplumber/man/wpctl.html) here caps the **microphone** at 100%. Reduce the level if the sample clips. Leave output gain unchanged.
+
+```sh
+wpctl get-volume "${MIC_ID:?set the microphone source ID}"
+wpctl set-volume --limit 1.0 "${MIC_ID:?set the microphone source ID}" 5%+
+wpctl get-volume "${MIC_ID:?set the microphone source ID}"
+```
 
 ## Wi-Fi and Bluetooth
 
