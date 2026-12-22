@@ -544,6 +544,11 @@ if [ -f /usr/share/finn/t2/linux-t2.preset ]; then
         install -d -m755 /etc/pacman.d/hooks
         install -m644 /usr/share/finn/t2/{00,99}-finn-t2-boot.hook /etc/pacman.d/hooks/
     fi
+    if [ -f /usr/lib/systemd/system/finn-t2-lid.service ]; then
+        [ -x /usr/local/libexec/finn-t2-lid ] || { echo "error: missing T2 lid monitor" >&2; exit 1; }
+        /usr/local/bin/finn-macbook-setup t2-boot --install-lid /
+        systemctl enable finn-t2-lid.service
+    fi
     # A separate recovery drive may have supplied its own generic kernel.
     t2_kernel="$(pacman -Qlq linux-t2 | awk '/^\/usr\/lib\/modules\/[^\/]+\/vmlinuz$/')"
     [ -f "$t2_kernel" ] || { echo "error: missing or ambiguous T2 kernel" >&2; exit 1; }

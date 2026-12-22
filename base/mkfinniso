@@ -437,6 +437,8 @@ EOF
       [ -s "$HERE/apple-t2/99-finn-t2-boot.hook" ] &&
       [ -s "$HERE/apple-t2/95-finn-t2-input" ] && bash -n "$HERE/apple-t2/95-finn-t2-input" ||
       problem "the installed T2 update guards are missing or invalid"
+    [ -s "$HERE/apple-t2/finn-t2-lid.cpp" ] && [ -s "$HERE/apple-t2/finn-t2-lid.service" ] ||
+      problem "the T2 lid monitor is missing"
     [ -f "$HERE/pkgbuilds/apple-t2-audio-config/PKGBUILD" ] || problem "the T2 audio recipe is missing"
     grep -qx 'ALL_config="/etc/mkinitcpio.conf"' "$HERE/airootfs/etc/mkinitcpio.d/linux.preset" ||
       problem "the T2 profile cannot wrap the live initramfs configuration"
@@ -877,6 +879,12 @@ stage_t2() {
   bash "$helper" t2-boot --check-packages < "$profile/packages.x86_64"
   mkdir -p "$live/usr/share/finn/t2" "$live/usr/lib/modules-load.d" "$live/usr/local/bin"
   install -m755 "$helper" "$ROOT/tools/finn-t2-firmware" "$live/usr/local/bin/"
+  bash "$helper" t2-boot --install-lid "$live"
+  mkdir -p "$live/usr/local/libexec" "$live/usr/lib/systemd/system"
+  install -m644 "$HERE/apple-t2/finn-t2-lid.service" "$live/usr/lib/systemd/system/"
+  "${CXX:-c++}" -std=c++20 -O2 -I"$ROOT/src" "$HERE/apple-t2/finn-t2-lid.cpp" \
+    -lsystemd -o "$live/usr/local/libexec/finn-t2-lid" ||
+    die "the T2 lid monitor requires a C++20 compiler and libsystemd development files"
   # Activate only after installation. The live root has no installed /boot.
   install -m644 "$HERE/apple-t2/"{00-finn-t2-boot.hook,99-finn-t2-boot.hook,95-finn-t2-input} \
     "$live/usr/share/finn/t2/"

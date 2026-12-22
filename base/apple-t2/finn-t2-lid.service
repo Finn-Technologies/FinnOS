@@ -1,0 +1,21 @@
+[Unit]
+Description=Lock the signed-in FinnOS desktop on T2 lid close
+After=systemd-logind.service finn-session.service
+PartOf=finn-session.service
+
+[Service]
+ExecCondition=/usr/local/bin/finn-macbook-setup t2-boot --lid-enabled
+ExecStart=/usr/local/libexec/finn-t2-lid
+Restart=on-failure
+RestartSec=3
+DynamicUser=yes
+SupplementaryGroups=finn
+NoNewPrivileges=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/run/finn/state
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=finn-session.service

@@ -19,6 +19,21 @@ cat /proc/asound/cards
 
 Test actual typing, pointer movement and clicking before choosing an install target. Use a single system slot. Generic A/B images lack the T2 kernel. Keep the signed T2 package source available for kernel updates. Installing the stock `linux` package alongside this profile would give two packages the same boot filenames.
 
+## Closing the lid
+
+New T2 images configure [logind](https://www.freedesktop.org/software/systemd/man/latest/logind.conf.html) to request a lock on battery or external power, ignore a docked lid and leave idle suspend off. The computer stays awake and can still draw power and produce heat. **Shut down before putting it in a bag.** [Suspend and resume remain experimental](https://wiki.t2linux.org/state/) and can require a forced shutdown. Save your work before any sleep test.
+
+On an installed T2 desktop, `finn-t2-lid.service` relays an undocked lid close to the signed-in shell. It ignores a dock or multiple connected displays. Opening the lid never requests an unlock. The live root console has no desktop lock screen. Keep the live machine attended.
+
+After signing in on the installed machine, check the service and effective policy. Save your work, disconnect the dock and external screens, close the lid, then reopen it. Verify that the lock screen requires authentication. Repeat on AC power. Record any failure before relying on the lock.
+
+```sh
+systemctl status finn-t2-lid.service
+systemd-analyze cat-config systemd/logind.conf
+```
+
+`finn-macbook-setup apply --dry-run` previews the model-specific files. `sudo finn-macbook-setup apply` also writes the lid policy on a T2 Mac. The helper alone cannot add the installed desktop service to an older image. `sudo finn-macbook-setup revert` removes the generated MacBook overrides and leaves an edited lid file intact. Restart after applying or reverting. Removing the policy can restore automatic suspend.
+
 ## Wi-Fi and Bluetooth
 
 Keep macOS available on the same Mac for firmware export and recovery. The 2020 Air uses BCM4377. The in-kernel `brcmfmac` driver needs Wi-Fi firmware from macOS. For Bluetooth on this Air and on `MacBookPro15,4` and `MacBookPro16,3`, use macOS Monterey or later. The [Bluetooth driver](https://github.com/torvalds/linux/blob/master/drivers/bluetooth/hci_bcm4377.c) uses a `.bin` and a `.ptb` with the same variant name.
@@ -45,7 +60,7 @@ The helper reads a local archive, checks the detected MacBook and selects files 
 
 ## Build the image
 
-Use a clean checkout on a native x86_64 Linux builder with the usual [ISO prerequisites](../base/README.md). The packages and repository database must be signed by a key the builder already trusts. Keep signing keys and artifacts outside the checkout.
+Use a clean checkout on a native x86_64 Linux builder with the usual [ISO prerequisites](../base/README.md), a C++20 compiler and libsystemd development files for the lid monitor. The packages and repository database must be signed by a key the builder already trusts. Keep signing keys and artifacts outside the checkout.
 
 1. Build or review a current [linux-t2 package](https://github.com/NoaHimesaka1873/linux-t2-arch) with the split `t2bce_dma`, `t2bce_core`, `t2bce_vhci` and `t2bce_audio` modules. Keep the exact kernel sources, configuration, patches and build scripts with any distributed binary. See [NOTICE](../NOTICE).
 2. Build the pinned [MIT audio profiles](https://github.com/kekrby/t2-better-audio) as an ordinary user. The recipe installs the PipeWire mixer profiles, udev rule and license without running the interactive upstream installer.

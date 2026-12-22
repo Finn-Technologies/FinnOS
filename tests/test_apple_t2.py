@@ -5,9 +5,12 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,6 +22,7 @@ MODULES = "t2bce_dma t2bce_core t2bce_vhci hid-apple hid-magicmouse"
 PARAMS = "intel_iommu=on iommu=pt pm_async=off brcmfmac.feature_disable=0x82000"
 WIFI = "brcmfmac4377b3-pcie.apple,fiji.bin"
 BT = "brcmbt4377b3-apple,formosa.bin"
+LID = "etc/systemd/logind.conf.d/70-finn-t2.conf"
 
 
 class T2Test(unittest.TestCase):
@@ -57,6 +61,27 @@ class T2Test(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(missing, result.stderr)
 
+    def test_t2_lid_policy_is_scoped_and_reversible(self):
+        policy = self.root / LID
+        for model in (AIR, "MacBookPro16,2"):
+            apply = [HELPER, "apply", "--root", self.root, "--model", model]
+            preview = subprocess.check_output([*apply, "--dry-run"], text=True)
+            self.assertIn(LID, preview)
+            self.assertFalse(policy.exists())
+            subprocess.check_output(apply)
+            self.assertIn(policy.read_text(), preview)
+            self.assertEqual(policy.read_text().splitlines()[1:], [
+                "[Login]", "HandleLidSwitch=lock", "HandleLidSwitchExternalPower=lock",
+                "HandleLidSwitchDocked=ignore", "IdleAction=ignore"])
+            subprocess.check_output([HELPER, "revert", "--root", self.root])
+            self.assertFalse(policy.exists())
+        subprocess.check_output([HELPER, "apply", "--root", self.root, "--model", "MacBookAir7,2"])
+        self.assertFalse(policy.exists())
+        policy.write_text("[Login]\nHandleLidSwitch=ignore\n")
+        subprocess.check_output(apply)
+        subprocess.check_output([HELPER, "revert", "--root", self.root])
+        self.assertEqual(policy.read_text(), "[Login]\nHandleLidSwitch=ignore\n")
+
     def test_installer_checks_exact_package_names(self):
         # linux-t2 also satisfies a pacman query for linux.
         required = ["linux-t2", "apple-t2-audio-config"]
@@ -85,6 +110,9 @@ class T2Test(unittest.TestCase):
             tool.chmod(0o755)
 
         stub("id", "echo 0")
+        # This test captures the staged profile even on a non-Linux host.
+        # The separate private-bus test compiles and runs the real monitor.
+        stub("stage-cxx", 'while [ "$1" != -o ]; do shift; done; touch "$2"; chmod +x "$2"')
         stub("mkarchiso", """
             while [ "$#" -gt 0 ]; do
                 case "$1" in
@@ -100,12 +128,15 @@ class T2Test(unittest.TestCase):
             cp -R etc/mkinitcpio.d usr/share/finn/t2 "$CAPTURE/"
             test -x usr/local/bin/finn-t2-firmware
             test -x usr/local/bin/finn-macbook-setup
+            test -x usr/local/libexec/finn-t2-lid
+            test -s usr/lib/systemd/system/finn-t2-lid.service
+            grep -qx HandleLidSwitch=lock etc/systemd/logind.conf.d/70-finn-t2.conf
             grep -qx t2bce_audio usr/lib/modules-load.d/finn-t2.conf
             touch "$out/test.iso"
         """)
         stub("lsinitcpio", "printf 'usr/lib/modules/test/%s.ko.zst\\n' " + MODULES)
         env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"],
-                   CAPTURE=str(self.root), FINN_SKIP_HOMEBREW="1",
+                   CAPTURE=str(self.root), CXX="stage-cxx", FINN_SKIP_HOMEBREW="1",
                    FINN_SKIP_LIVE_SUITE="1", FINN_REQUIRE_LIVE_RECOVERY="0",
                    FINN_REPO_URL="file:///test/finnos/os/x86_64")
         result = subprocess.run([BUILDER, "--t2", "--arch=x86_64", self.root / "test.iso"],
@@ -137,6 +168,98 @@ class T2Test(unittest.TestCase):
                             ("efiboot/loader/entries/02-finnos-live.conf", 1),
                             ("syslinux/syslinux.cfg", 2), ("grub/grub.cfg", 1)):
             self.assertEqual((self.root / menu).read_text().count(PARAMS), count, menu)
+
+
+def exercise_lid_monitor(root):
+    from gi.repository import Gio, GLib
+
+    props = {"LidClosed": False, "Docked": False}
+    queries = []
+    manager = "org.freedesktop.login1.Manager"
+    obj = "/org/freedesktop/login1"
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+    xml = f"""<node><interface name="{manager}">
+        <property name="LidClosed" type="b" access="read"/>
+        <property name="Docked" type="b" access="read"/>
+        </interface></node>"""
+
+    def get_property(_bus, _sender, _obj, _iface, name):
+        queries.append(name)
+        return GLib.Variant("b", props[name])
+
+    bus.register_object(obj, Gio.DBusNodeInfo.new_for_xml(xml).interfaces[0], None, get_property, None)
+    Gio.bus_own_name_on_connection(bus, "org.freedesktop.login1", Gio.BusNameOwnerFlags.NONE,
+                                   lambda *_: queries.append("ready"), None)
+
+    def wait(predicate):
+        deadline = time.monotonic() + 5
+        while not predicate():
+            if time.monotonic() >= deadline:
+                raise AssertionError(f"lid monitor timed out after {queries}")
+            GLib.MainContext.default().iteration(False)
+            time.sleep(0.005)
+
+    def signal(closed):
+        data = {"Other": GLib.Variant("s", "ignored"), "LidClosed": GLib.Variant("b", closed)}
+        bus.emit_signal(None, obj, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+                        GLib.Variant("(sa{sv}as)", (manager, data, [])))
+        bus.flush_sync(None)
+
+    wait(lambda: "ready" in queries)
+    request = root / "request"
+    (root / "login").touch()
+    env = dict(os.environ, DBUS_SYSTEM_BUS_ADDRESS=os.environ["DBUS_SESSION_BUS_ADDRESS"])
+    with subprocess.Popen([root / "monitor"], env=env) as monitor:
+        try:
+            wait(lambda: "LidClosed" in queries)
+            props["Docked"] = True
+            signal(True)
+            wait(lambda: queries.count("Docked") == 1)
+            props["Docked"] = False
+            for name in ["card0-eDP-1", "card0-DP-1"]:
+                (root / "drm" / name).mkdir(parents=True)
+                (root / "drm" / name / "status").write_text("connected\n")
+            signal(True)
+            wait(lambda: queries.count("Docked") == 2)
+            # A second dock query proves that the multi-display close ran.
+            props["Docked"] = True
+            signal(True)
+            wait(lambda: queries.count("Docked") == 3)
+            assert not request.exists()
+            props["Docked"] = False
+            (root / "drm/card0-DP-1/status").write_text("disconnected\n")
+            signal(True)
+            signal(False)
+            wait(request.exists)
+            assert monitor.poll() is None and request.stat().st_size == 0
+        finally:
+            monitor.terminate()
+
+
+class T2LidTest(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "linux" and shutil.which("dbus-run-session") and
+                         shutil.which("c++") and shutil.which("pkg-config"), "needs Linux D-Bus tools")
+    def test_real_monitor_on_private_bus(self):
+        if subprocess.call(["pkg-config", "--exists", "libsystemd"]):
+            self.skipTest("needs libsystemd development files")
+        try:
+            __import__("gi.repository.Gio")
+        except ImportError:
+            self.skipTest("needs PyGObject")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "common").mkdir()
+            header = (ROOT / "src/common/paths.hpp").read_text()
+            for var, file in (("kLoginMarkerPath", "login"), ("kLockRequestPath", "request"),
+                              ("kDrmClassPath", "drm")):
+                path = header.split(var + ' = "', 1)[1].split('"', 1)[0]
+                header = header.replace('"' + path + '"', '"' + str(root / file) + '"')
+            (root / "common/paths.hpp").write_text(header)
+            subprocess.run(["c++", "-std=c++20", "-Wall", "-Wextra", "-Werror", "-I", root,
+                            ROOT / "base/apple-t2/finn-t2-lid.cpp", "-lsystemd",
+                            "-o", root / "monitor"], check=True)
+            subprocess.run(["dbus-run-session", "--", sys.executable, __file__, "--exercise-lid", root],
+                           check=True, timeout=25)
 
 
 class T2UpdateTest(unittest.TestCase):
@@ -354,4 +477,7 @@ class T2FirmwareTest(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    if len(sys.argv) == 3 and sys.argv[1] == "--exercise-lid":
+        exercise_lid_monitor(Path(sys.argv[2]))
+    else:
+        unittest.main()
