@@ -51,4 +51,6 @@ Installs FinnOS from the live squashfs or `FINNOS_RECOVERY` partition without re
 
 **Omitting `--mode` selects `clean` and erases the chosen disk.** Specify the mode explicitly in scripts. The installer rejects duplicate storage fields, unknown modes, mismatched partition options and incomplete free-space ranges. Provide sizes and offsets in whole positive decimal MiB. Use `--ab-slots` only with a clean GPT installation. Recovery and the command-line installer both require a known disk capacity before erasure.
 
+For each partition added to an existing table, the installer waits for device discovery and requires exactly one new partition with the previous entries still present. If discovery is ambiguous, it stops before formatting. The partition table may already have changed. Inspect `lsblk` and the partition boundaries before retrying.
+
 For unattended clean installs across multiple computers, see [Managed installations](../docs/managed-install.md). A reusable profile sets the locale, keyboard, Wi-Fi, driverless printers, SMB and NFS mounts, browser associations and desktop preferences. Each computer gets a separate administrator password.

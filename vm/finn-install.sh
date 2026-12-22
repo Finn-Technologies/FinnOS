@@ -875,18 +875,18 @@ refresh_disk_nodes() {
 }
 
 snapshot_parts() {
-    local out_file="$1"
-    lsblk -lno PATH,TYPE "$DISK" 2>/dev/null | awk '$2=="part"{print $1}' | sort > "$out_file"
+    lsblk -lno PATH,TYPE "$DISK" | awk '$2=="part"{print $1}' | LC_ALL=C sort -u
 }
 
-find_new_part() {
-    local before="$1" after="$2" newp=""
-    snapshot_parts "$after"
-    newp="$(comm -13 "$before" "$after" | head -n1 || true)"
-    if [ -z "$newp" ] || ! is_dev_node "$newp"; then
-        newp="$(lsblk -lno PATH,TYPE "$DISK" 2>/dev/null | awk '$2=="part"{p=$1} END{print p}')"
-    fi
-    printf '%s\n' "$newp"
+unique_new_part() {
+    local before="$1" after="$2" added removed
+    # An unchanged list can mean that the kernel has not reread the new
+    # partition table. The last visible partition may contain the user's OS.
+    added="$(LC_ALL=C comm -13 <(printf '%s\n' "$before") <(printf '%s\n' "$after"))" || return 1
+    removed="$(LC_ALL=C comm -23 <(printf '%s\n' "$before") <(printf '%s\n' "$after"))" || return 1
+    [ -z "$removed" ] && [ -n "$added" ] && [[ "$added" != *$'\n'* ]] && is_dev_node "$added" ||
+        return 1
+    printf '%s\n' "$added"
 }
 
 # Create a partition strictly inside [start_mb, end_mb] on GPT or MBR.
@@ -897,9 +897,7 @@ CREATED_PART=""
 create_part_in_range() {
     local pt_type="$1" name="$2" fs_hint="$3" s_mb="$4" e_mb="$5" role="$6"
     local before after newp pnum
-    before="$(mktemp "${TMPDIR:-/tmp}/finn-pb.XXXXXX")"
-    after="$(mktemp "${TMPDIR:-/tmp}/finn-pa.XXXXXX")"
-    snapshot_parts "$before"
+    before="$(snapshot_parts)" || die "cannot list partitions on $DISK"
 
     if [ "$pt_type" = "dos" ] || [ "$pt_type" = "mbr" ] || [ "$pt_type" = "msdos" ]; then
         local prim_count ext_num part_kind
@@ -908,41 +906,43 @@ create_part_in_range() {
         if [ -n "$ext_num" ]; then
             part_kind="logical"
         elif [ "$prim_count" -ge 4 ]; then
-            rm -f "$before" "$after"
             die "MBR disk $DISK already has 4 primary partitions with no extended partition"
         elif [ "$prim_count" -eq 3 ] && [ "$role" != "esp" ]; then
             # Create extended partition filling the gap, then logical inside it (+1 MiB EBR gap).
             parted -s "$DISK" unit MiB mkpart extended "${s_mb}MiB" "${e_mb}MiB" ||
-                { rm -f "$before" "$after"; die "parted mkpart extended failed on $DISK"; }
+                die "parted mkpart extended failed on $DISK"
             refresh_disk_nodes
-            snapshot_parts "$before"
+            after="$(snapshot_parts)" || die "cannot list partitions on $DISK"
+            unique_new_part "$before" "$after" >/dev/null ||
+                die "could not identify the new partition for the MBR extended container on $DISK"
+            before="$after"
             s_mb=$((s_mb + 1))
             part_kind="logical"
         else
             part_kind="primary"
         fi
         parted -s "$DISK" unit MiB mkpart "$part_kind" "$fs_hint" "${s_mb}MiB" "${e_mb}MiB" ||
-            { rm -f "$before" "$after"; die "parted mkpart ($part_kind $fs_hint ${s_mb}-${e_mb}MiB) failed on $DISK"; }
+            die "parted mkpart ($part_kind $fs_hint ${s_mb}-${e_mb}MiB) failed on $DISK"
     else
         # GPT: fix moved backup header first so parted never fails on cloned/resized disks.
         command -v sgdisk >/dev/null 2>&1 && sgdisk -e "$DISK" >/dev/null 2>&1 || true
         parted -s "$DISK" unit MiB mkpart "$name" "$fs_hint" "${s_mb}MiB" "${e_mb}MiB" ||
-            { rm -f "$before" "$after"; die "parted mkpart ($name $fs_hint ${s_mb}-${e_mb}MiB) failed on $DISK"; }
+            die "parted mkpart ($name $fs_hint ${s_mb}-${e_mb}MiB) failed on $DISK"
     fi
 
     refresh_disk_nodes
-    newp="$(find_new_part "$before" "$after")"
-    rm -f "$before" "$after"
-    is_dev_node "$newp" || die "new partition node did not appear on $DISK"
-    pnum="$(lsblk -no PARTN "$newp" 2>/dev/null | tr -d '[:space:]')"
-    if [ -z "$pnum" ]; then
-        pnum="$(printf '%s' "$newp" | sed -E 's/.*[^0-9]([0-9]+)$/\1/')"
-    fi
+    after="$(snapshot_parts)" || die "cannot list partitions on $DISK"
+    newp="$(unique_new_part "$before" "$after")" ||
+        die "could not identify exactly one new partition on $DISK. Refusing to format."
+    pnum="$(lsblk -no PARTN "$newp")" || die "could not identify the partition number for $newp"
+    [[ "$pnum" =~ ^[1-9][0-9]*$ ]] || die "invalid partition number for $newp"
 
-    if [ "$role" = "esp" ] && [ -n "$pnum" ]; then
-        parted -s "$DISK" set "$pnum" esp on 2>/dev/null || parted -s "$DISK" set "$pnum" boot on 2>/dev/null || true
-    elif [ "$role" = "bios_boot" ] && [ -n "$pnum" ]; then
-        parted -s "$DISK" set "$pnum" bios_grub on 2>/dev/null || true
+    if [ "$role" = "esp" ]; then
+        parted -s "$DISK" set "$pnum" esp on || die "cannot mark $newp as the EFI system partition"
+        refresh_disk_nodes
+    elif [ "$role" = "bios_boot" ]; then
+        parted -s "$DISK" set "$pnum" bios_grub on || die "cannot mark $newp as BIOS Boot"
+        refresh_disk_nodes
     fi
     CREATED_PART="$newp"
 }
@@ -1448,8 +1448,7 @@ elif [ "$INSTALL_MODE" = clean ]; then
         [ "$ok" = 1 ] && break
         sleep 1
     done
-    is_dev_node "$ROOT" || die "root partition $ROOT did not appear on $DISK"
-    [ -z "$ESP" ] || is_dev_node "$ESP" || die "ESP partition $ESP did not appear on $DISK"
+    [ "$ok" = 1 ] || die "the full partition layout did not appear on $DISK. Refusing to format."
     lsblk "$DISK" || true
     post
 

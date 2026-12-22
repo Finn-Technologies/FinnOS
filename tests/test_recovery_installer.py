@@ -250,6 +250,9 @@ done <<< "$body"
         self._write_tool("parted", f"""
 echo "parted $*" >> "{st}/calls.log"
 args="$*"
+if [[ "$args" == *" set "* ]] && [ -e "{st}/reject-flags" ]; then
+    exit 1
+fi
 if [[ "$args" == *"print free"* ]]; then
     cat "{st}/parted_free.txt"
     exit 0
@@ -445,6 +448,43 @@ class RecoveryInstallerEndToEndTest(unittest.TestCase):
             h = _InstallerHarness(tmp, disk_bytes=0)
             self.assert_no_disk_writes(h, h.run(["--disk", h.disk, "--yes", "--offline-only"]),
                                        "capacity")
+
+    def test_missing_or_ambiguous_new_partition_is_never_formatted(self):
+        for new, removed in ((0, False), (2, False), (1, True)):
+            with self.subTest(new=new, removed=removed), tempfile.TemporaryDirectory() as tmp:
+                h = _InstallerHarness(tmp, existing_parts=[
+                    {"name": "nvme0n1p1", "partn": 1, "fstype": "ntfs", "size": 10 * 1024**3},
+                ], parted_free="BYT;\n1:12000MiB:40000MiB:28000MiB:free;\n")
+                changes = [f': > "{h.parts_file}"'] if removed else []
+                for n in range(2, 2 + new):
+                    changes += [f'touch "{h.disk}p{n}"',
+                                f'echo "{h.disk}p{n}|nvme0n1p{n}|raw|16777216|{n}" >> "{h.parts_file}"']
+                h._write_tool("parted", f"""
+echo "parted $*" >> "{h.calls_log}"
+case "$*" in
+    *"print free"*) cat "{h.parted_free_file}" ;;
+    *mkpart*) {chr(10).join(changes) or ':'} ;;
+esac
+""")
+                result = h.run(["--disk", h.disk, "--mode", "dualboot-free", "--firmware", "uefi",
+                                "--free-start-mb", "12000", "--free-end-mb", "40000",
+                                "--esp-action", "create-esp", "--offline-only", "--yes"])
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("new partition", result.stdout + result.stderr)
+                self.assertIn("mkpart", h.calls())
+                self.assertNotRegex(h.calls(), r"mkfs\.| set [0-9]|arch-chroot")
+
+    def test_failed_esp_flag_stops_before_formatting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = _InstallerHarness(tmp, parted_free="BYT;\n1:1MiB:40000MiB:39999MiB:free;\n")
+            (Path(h.state_dir) / "reject-flags").touch()
+            result = h.run(["--disk", h.disk, "--mode", "dualboot-free", "--firmware", "uefi",
+                            "--free-start-mb", "1", "--free-end-mb", "40000",
+                            "--esp-action", "create-esp", "--offline-only", "--yes"])
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("cannot mark", result.stderr + result.stdout)
+            self.assertIn("set 1 esp on", h.calls())
+            self.assertNotRegex(h.calls(), r"mkfs\.|arch-chroot")
 
     def test_serial_console_receives_each_line_once(self):
         with tempfile.TemporaryDirectory() as tmp:
