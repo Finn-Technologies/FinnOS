@@ -188,32 +188,41 @@ There is no default disk, and finn-install never guesses one.
 EOF
 }
 
+# A second target or a missing value can change which disk a caller intended
+# to erase. Accept both option spellings, but only one value for each field.
+storage_options=" "
 while [ $# -gt 0 ]; do
+    option="${1%%=*}"
+    case "$option" in
+        --disk|--mode|--table|--firmware|--esp-action|--root-part|--esp-part|--resize-part|\
+        --resize-mb|--free-start-mb|--free-end-mb|--image)
+            case "$storage_options" in *" $option "*) die "duplicate $option" ;; esac
+            storage_options+="$option "
+            if [ "$1" = "$option" ]; then
+                shift
+                value="${1:-}"
+            else
+                value="${1#*=}"
+            fi
+            case "$value" in ""|--*) die "$option needs a value" ;; esac
+            case "$option" in
+                --disk)          DISK_ARG="$value" ;;
+                --mode)          INSTALL_MODE="$value" ;;
+                --table)         TABLE_KIND="$value" ;;
+                --firmware)      FIRMWARE_ARG="$value" ;;
+                --esp-action)    ESP_ACTION="$value" ;;
+                --root-part)     ROOT_PART_ARG="$value" ;;
+                --esp-part)      ESP_PART_ARG="$value" ;;
+                --resize-part)   RESIZE_PART_ARG="$value" ;;
+                --resize-mb)     RESIZE_MB_ARG="$value" ;;
+                --free-start-mb) FREE_START_MB="$value" ;;
+                --free-end-mb)   FREE_END_MB="$value" ;;
+                --image)         IMAGE_ARG="$value" ;;
+            esac
+            shift
+            continue ;;
+    esac
     case "$1" in
-        --disk)             [ $# -ge 2 ] || die "--disk needs a device"; DISK_ARG="$2"; shift 2 ;;
-        --disk=*)           DISK_ARG="${1#*=}"; shift ;;
-        --mode)             [ $# -ge 2 ] || die "--mode needs a value"; INSTALL_MODE="$2"; shift 2 ;;
-        --mode=*)           INSTALL_MODE="${1#*=}"; shift ;;
-        --table)            [ $# -ge 2 ] || die "--table needs gpt or mbr"; TABLE_KIND="$2"; shift 2 ;;
-        --table=*)          TABLE_KIND="${1#*=}"; shift ;;
-        --firmware)         [ $# -ge 2 ] || die "--firmware needs uefi or bios"; FIRMWARE_ARG="$2"; shift 2 ;;
-        --firmware=*)       FIRMWARE_ARG="${1#*=}"; shift ;;
-        --esp-action)       [ $# -ge 2 ] || die "--esp-action needs a value"; ESP_ACTION="$2"; shift 2 ;;
-        --esp-action=*)     ESP_ACTION="${1#*=}"; shift ;;
-        --root-part)        [ $# -ge 2 ] || die "--root-part needs a partition"; ROOT_PART_ARG="$2"; shift 2 ;;
-        --root-part=*)      ROOT_PART_ARG="${1#*=}"; shift ;;
-        --esp-part)         [ $# -ge 2 ] || die "--esp-part needs a partition"; ESP_PART_ARG="$2"; shift 2 ;;
-        --esp-part=*)       ESP_PART_ARG="${1#*=}"; shift ;;
-        --resize-part)      [ $# -ge 2 ] || die "--resize-part needs a partition"; RESIZE_PART_ARG="$2"; shift 2 ;;
-        --resize-part=*)    RESIZE_PART_ARG="${1#*=}"; shift ;;
-        --resize-mb)        [ $# -ge 2 ] || die "--resize-mb needs MiB"; RESIZE_MB_ARG="$2"; shift 2 ;;
-        --resize-mb=*)      RESIZE_MB_ARG="${1#*=}"; shift ;;
-        --free-start-mb)    [ $# -ge 2 ] || die "--free-start-mb needs MiB"; FREE_START_MB="$2"; shift 2 ;;
-        --free-start-mb=*)  FREE_START_MB="${1#*=}"; shift ;;
-        --free-end-mb)      [ $# -ge 2 ] || die "--free-end-mb needs MiB"; FREE_END_MB="$2"; shift 2 ;;
-        --free-end-mb=*)    FREE_END_MB="${1#*=}"; shift ;;
-        --image)            [ $# -ge 2 ] || die "--image needs a path"; IMAGE_ARG="$2"; shift 2 ;;
-        --image=*)          IMAGE_ARG="${1#*=}"; shift ;;
         --offline-only)     OFFLINE_ONLY=1; shift ;;
         --profile)          [ -n "${2:-}" ] && [ -z "$PROFILE" ] || die "expected one --profile file"; PROFILE="$2"; shift 2 ;;
         --admin-password-file)
@@ -284,6 +293,59 @@ if [ -z "$FIRMWARE_ARG" ]; then
     fi
 fi
 [ "$FIRMWARE_ARG" = "uefi" ] || [ "$FIRMWARE_ARG" = "bios" ] || die "invalid --firmware: $FIRMWARE_ARG"
+
+case "$INSTALL_MODE" in
+    clean|dualboot-free|dualboot-resize|partition|reinstall|repair-boot) ;;
+    *) die "invalid --mode: $INSTALL_MODE" ;;
+esac
+case "$TABLE_KIND" in gpt|mbr) ;; *) die "invalid --table: $TABLE_KIND" ;; esac
+if [ "$AB_SLOTS" = 1 ]; then
+    [ "$INSTALL_MODE" = clean ] && [ "$TABLE_KIND" = gpt ] ||
+        die "--ab-slots requires --mode clean and --table gpt"
+fi
+[ "$INSTALL_MODE" = clean ] || [ "$CREATE_RECOVERY_PART" = 0 ] ||
+    die "--create-recovery-part requires --mode clean"
+case "$ESP_ACTION" in
+    auto|none) ;;
+    share-boot|share-boot-efi|format-esp)
+        [ -n "$ESP_PART_ARG" ] || die "--esp-action $ESP_ACTION requires --esp-part" ;;
+    create-esp|split-esp)
+        [ -z "$ESP_PART_ARG" ] || die "--esp-action $ESP_ACTION conflicts with --esp-part"
+        [ "$ESP_ACTION" != split-esp ] || [ "$INSTALL_MODE" = partition ] ||
+            die "--esp-action split-esp requires --mode partition" ;;
+    new-table) [ "$INSTALL_MODE" = clean ] || die "--esp-action new-table requires --mode clean" ;;
+    *) die "invalid --esp-action: $ESP_ACTION" ;;
+esac
+if [ "$INSTALL_MODE" = clean ]; then
+    [ -z "$ESP_PART_ARG" ] || die "--esp-part cannot be reused during a clean install"
+    case "$ESP_ACTION" in auto|none|new-table) ;; *) die "invalid --esp-action for clean install" ;; esac
+fi
+if [ "$FIRMWARE_ARG" = bios ]; then
+    [ -z "$ESP_PART_ARG" ] || die "--esp-part requires UEFI"
+    case "$ESP_ACTION" in auto|none|new-table) ;; *) die "--esp-action $ESP_ACTION requires UEFI" ;; esac
+fi
+case "$INSTALL_MODE" in
+    partition|reinstall|repair-boot) [ -n "$ROOT_PART_ARG" ] || die "--root-part is required for $INSTALL_MODE" ;;
+    *) [ -z "$ROOT_PART_ARG" ] || die "--root-part conflicts with --mode $INSTALL_MODE" ;;
+esac
+
+# Bash arithmetic accepts expressions and octal literals. Disk coordinates
+# must be decimal MiB values representable as signed 64-bit byte offsets.
+valid_mib() {
+    [[ "$1" =~ ^[1-9][0-9]{0,12}$ ]] && [ "$1" -le 8796093022207 ]
+}
+if [ "$INSTALL_MODE" = dualboot-resize ]; then
+    [ -n "$RESIZE_PART_ARG" ] || die "--resize-part is required for dualboot-resize"
+    valid_mib "$RESIZE_MB_ARG" || die "--resize-mb requires a positive decimal size in MiB"
+elif [ -n "$RESIZE_PART_ARG$RESIZE_MB_ARG" ]; then
+    die "--resize-part and --resize-mb require --mode dualboot-resize"
+fi
+if [ -n "$FREE_START_MB$FREE_END_MB" ]; then
+    [ "$INSTALL_MODE" = dualboot-free ] || die "--free-start-mb and --free-end-mb require --mode dualboot-free"
+    valid_mib "$FREE_START_MB" && valid_mib "$FREE_END_MB" ||
+        die "--free-start-mb and --free-end-mb require two positive decimal values in MiB"
+    [ "$FREE_START_MB" -lt "$FREE_END_MB" ] || die "--free-end-mb must exceed --free-start-mb"
+fi
 
 SECURE_ROOT_UUID=""
 if grep -Eq '(^| )finn\.secure=live( |$)' /proc/cmdline || [ -e /run/finn-secure/manifest ]; then
@@ -711,6 +773,24 @@ if [ "$COMPACT" = 0 ] && disk_is_low_storage_tier; then
     COMPACT=1
     echo "lower storage tier: eMMC, SD, or USB flash"
 fi
+if [ "$INSTALL_MODE" = clean ]; then
+    DISK_BYTES="$(lsblk -bno SIZE -d "$DISK" 2>/dev/null | head -n1 || true)"
+    [ -n "$DISK_BYTES" ] || DISK_BYTES="$(blockdev --getsize64 "$DISK" 2>/dev/null || echo 0)"
+    [[ "$DISK_BYTES" =~ ^[1-9][0-9]{0,18}$ ]] && [ "$DISK_BYTES" -gt 0 ] ||
+        die "Cannot determine disk capacity for $DISK. Refusing to erase."
+    DISK_MIB=$((DISK_BYTES / 1024 / 1024))
+    if [ "$AB_SLOTS" = 1 ]; then
+        [ "$DISK_BYTES" -ge $((14 * 1024 * 1024 * 1024)) ] ||
+            die "A/B OTA slots require at least 14 GiB of storage (got ${DISK_MIB} MiB)."
+    elif [ "$COMPACT" = 1 ]; then
+        [ "$DISK_BYTES" -ge 8000000000 ] ||
+            die "This eMMC, SD, or USB flash drive is smaller than the 8 GB minimum (got ${DISK_MIB} MiB)."
+    else
+        [ "$DISK_BYTES" -ge $((12 * 1024 * 1024 * 1024)) ] ||
+            die "Target disk is smaller than the 12 GiB minimum for FinnOS (got ${DISK_MIB} MiB)."
+    fi
+fi
+
 # A/B keeps its 1024 MiB EFI partition. Compact only shrinks the single-system ESP.
 if [ -n "$SECURE_ROOT_UUID" ]; then
     ESP_MIB=1024
@@ -1268,25 +1348,8 @@ elif [ "$INSTALL_MODE" = "partition" ] || [ "$INSTALL_MODE" = "reinstall" ]; the
     fi
     findmnt -o TARGET,SOURCE,FSTYPE "$MNT"
 
-else
+elif [ "$INSTALL_MODE" = clean ]; then
     # ── Clean Whole-Disk Erase (GPT default or explicit MBR) ─────────────────
-    DISK_BYTES="$(lsblk -bno SIZE -d "$DISK" 2>/dev/null | head -n1 || true)"
-    [ -n "$DISK_BYTES" ] || DISK_BYTES="$(blockdev --getsize64 "$DISK" 2>/dev/null || echo 0)"
-    DISK_MIB=$((DISK_BYTES / 1024 / 1024))
-    # Unknown size (0) is not a disk we can judge. A known disk is refused
-    # before wipefs so a too-small target is left untouched.
-    if [ "${DISK_BYTES:-0}" -gt 0 ]; then
-        if [ "$AB_SLOTS" = 1 ]; then
-            [ "$DISK_BYTES" -ge $((14 * 1024 * 1024 * 1024)) ] ||
-                die "A/B OTA slots require at least 14 GiB of storage (got ${DISK_MIB} MiB)."
-        elif [ "$COMPACT" = 1 ]; then
-            [ "$DISK_BYTES" -ge 8000000000 ] ||
-                die "This eMMC, SD, or USB flash drive is smaller than the 8 GB minimum (got ${DISK_MIB} MiB)."
-        else
-            [ "$DISK_BYTES" -ge $((12 * 1024 * 1024 * 1024)) ] ||
-                die "Target disk is smaller than the 12 GiB minimum for FinnOS (got ${DISK_MIB} MiB)."
-        fi
-    fi
     while read -r name; do
         [ -n "$name" ] || continue
         is_dev_node "/dev/$name" || continue
@@ -1434,9 +1497,11 @@ else
         [ "$(findmnt -no SOURCE -T "$MNT/data")" = "$DATA_PART" ] || die "$DATA_PART is not mounted at $MNT/data"
         findmnt -o TARGET,SOURCE,FSTYPE "$MNT/data"
     fi
-    findmnt -o TARGET,SOURCE,FSTYPE /mnt
-    [ -n "$ESP" ] && findmnt -o TARGET,SOURCE,FSTYPE /mnt/boot 2>/dev/null || findmnt -o TARGET,SOURCE,FSTYPE "${MNT}${ESP_MOUNT_REL}" 2>/dev/null || true
+    findmnt -o TARGET,SOURCE,FSTYPE "$MNT"
+    [ -z "$ESP" ] || findmnt -o TARGET,SOURCE,FSTYPE "${MNT}${ESP_MOUNT_REL}" || true
     post
+else
+    die "No storage plan for --mode $INSTALL_MODE"
 fi
 
 # ── Step 5: Deploy FinnOS OS Image Offline (Zero Internet!) ──────────────────

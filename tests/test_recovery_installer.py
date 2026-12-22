@@ -411,6 +411,41 @@ printf 'FAKE_KERNEL' > "$dst/boot/vmlinuz-linux"
 
 class RecoveryInstallerEndToEndTest(unittest.TestCase):
 
+    def assert_no_disk_writes(self, h, result, message):
+        self.assertNotEqual(result.returncode, 0, result.stdout[-1000:])
+        self.assertIn(message, result.stderr + result.stdout)
+        self.assertFalse(h.sfdisk_spec())
+        self.assertNotRegex(h.calls(), r"wipefs -a|mkfs\.| mkpart | resizepart | rm [0-9]|ntfsfix|"
+                           r"ntfsresize|resize2fs|btrfs filesystem resize|swapoff|arch-chroot|sgdisk -e")
+
+    def test_invalid_storage_request_never_becomes_clean_install(self):
+        for args, message in (
+            (["--mode", "dual-boot-free"], "--mode"),
+            (["--mode="], "--mode"),
+            (["--mode", "repair-boot", "--mode=clean"], "--mode"),
+            (["--table", "unknown"], "--table"),
+            (["--ab-slots", "--table=mbr"], "--ab-slots"),
+            (["--esp-action", "erase-esp"], "--esp-action"),
+            (["--esp-action", "format-esp"], "--esp"),
+            (["--root-part", "named-partition"], "--root-part"),
+            (["--mode", "partition", "--root-part", "named-partition", "--ab-slots"], "--ab-slots"),
+            (["--mode", "dualboot-free", "--free-start-mb=100"], "--free"),
+            (["--mode", "dualboot-free", "--free-start-mb", "100+5", "--free-end-mb=30000"], "MiB"),
+            (["--mode", "dualboot-free", "--free-start-mb", "100", "--free-end-mb=99"], "--free"),
+            (["--mode", "dualboot-resize", "--resize-part", "disk", "--resize-mb=-1"], "MiB"),
+            (["--image="], "--image"),
+        ):
+            with self.subTest(args=args), tempfile.TemporaryDirectory() as tmp:
+                h = _InstallerHarness(tmp)
+                result = h.run(["--disk", h.disk, "--yes", "--offline-only", *args])
+                self.assert_no_disk_writes(h, result, message)
+
+    def test_clean_requires_known_capacity_before_erasure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = _InstallerHarness(tmp, disk_bytes=0)
+            self.assert_no_disk_writes(h, h.run(["--disk", h.disk, "--yes", "--offline-only"]),
+                                       "capacity")
+
     def test_serial_console_receives_each_line_once(self):
         with tempfile.TemporaryDirectory() as tmp:
             h = _InstallerHarness(tmp)

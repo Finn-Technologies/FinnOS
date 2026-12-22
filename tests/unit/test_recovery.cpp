@@ -291,6 +291,14 @@ void test_clean_erase_gpt_mbr_ab_and_offline_only() {
     assert(mbr_plan.esp_action == EspAction::None);
     assert(has_arg(mbr_plan.finn_install_args, "mbr"));
     assert(has_arg(mbr_plan.finn_install_args, "bios"));
+
+    auto unknown_size = disks;
+    unknown_size[1].size_bytes = 0;
+    for (const auto& request : {mbr_req, ab_req}) {
+        const auto plan = plan_install(request, unknown_size);
+        assert(!plan.valid && plan.finn_install_args.empty());
+        assert(plan.error.find("capacity") != std::string::npos);
+    }
 }
 
 void test_windows11_100m_esp_and_missing_efi_auto_remediation() {

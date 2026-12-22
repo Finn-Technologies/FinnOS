@@ -1285,14 +1285,17 @@ InstallPlan plan_install(const InstallRequest& req,
             const bool low = is_low_storage_tier(*disk);
             const char* esp_label = env.owner_signed_live ? "1024 MiB" : low ? "256 MiB" : "512 MiB";
             const std::uint64_t min_disk = low ? kMinLowTierDiskBytes : kMinFinnRootBytes;
-            if (disk->size_bytes > 0 && disk->size_bytes < min_disk) {
+            if (disk->size_bytes == 0) {
+                plan.error = "Cannot determine disk capacity for " + disk->path + ". Refusing to erase.";
+                return plan;
+            }
+            if (disk->size_bytes < min_disk) {
                 plan.error = low
                     ? "Target disk is smaller than the 8 GB minimum for eMMC, SD, and USB flash."
                     : "Target disk is smaller than the 12 GiB minimum for FinnOS.";
                 return plan;
             }
-            if (req.mode == InstallMode::CleanEraseAB &&
-                disk->size_bytes > 0 && disk->size_bytes < kMinAbDiskBytes) {
+            if (req.mode == InstallMode::CleanEraseAB && disk->size_bytes < kMinAbDiskBytes) {
                 plan.error = "A/B OTA slots require at least 14 GiB of storage.";
                 return plan;
             }
@@ -1307,8 +1310,7 @@ InstallPlan plan_install(const InstallRequest& req,
                            : PartitionTableKind::GPT);
 
             const bool make_recovery =
-                req.create_recovery_partition &&
-                (disk->size_bytes == 0 || disk->size_bytes >= kMinDiskForRecoveryPartBytes);
+                req.create_recovery_partition && disk->size_bytes >= kMinDiskForRecoveryPartBytes;
 
             plan.valid = true;
             plan.target_table = table;
