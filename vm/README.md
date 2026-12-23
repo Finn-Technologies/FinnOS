@@ -43,6 +43,10 @@ Default target is `FINN_HOST=finn@10.211.55.6` (`FINN_REMOTE=~/finnos`):
   `FINN_REMOTE='~/FinnOS dev' vm/deploy.sh --no-restart`. If the guest package
   database is locked, deployment stops before syncing. Wait for its package
   operation to finish and retry.
+  A restart uses the signed-in account for audio and checks each required
+  service separately. It checks the greeter on a signed-out machine and the
+  desktop during first-run setup or an active login. A login marker that no
+  longer matches its account stops the restart.
 - `vm/restart-compositor.sh` — restarts `finn-comp` on the VM.
 - `vm/shot.sh [out.png]` — captures the desktop via `grim` (fallback: `/run/finn/state/capture-request`).
 - `vm/test-boot.sh [finnos.iso] [seconds]` — boots an `x86_64` ISO under QEMU and waits for systemd on `ttyS0`.

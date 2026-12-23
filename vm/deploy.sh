@@ -137,7 +137,7 @@ rsh "$HOST" "
     $SUDO usermod -aG audio finn 2>/dev/null || true
     $SUDO loginctl enable-linger finn 2>/dev/null || true
     $SUDO systemctl --global enable pipewire.socket pipewire-pulse.socket wireplumber.service 2>/dev/null || true
-    $SUDO -u finn flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo 2>/dev/null || true
+    $SUDO runuser -u finn -- flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo 2>/dev/null || true
     BREW_USER=\$(cat /var/lib/finn/primary_user 2>/dev/null | tr -d '[:space:]')
     [ -n \"\$BREW_USER\" ] && id -u \"\$BREW_USER\" >/dev/null 2>&1 || BREW_USER=finn
     if getent group audio >/dev/null; then
@@ -230,47 +230,85 @@ rsh "$HOST" "cd $REMOTE && \
              $SUDO systemctl set-default graphical.target"
 
 if [ "$RESTART" = "1" ]; then
-    # Three states, three restarts. A live login restarts the broker and the
-    # shell; a completed OOBE with nobody logged in restarts the compositor and
-    # the greeter; before OOBE the provisioning session is what draws, and the
-    # greeter correctly skips itself. In the live-login branch the session units
-    # restart FIRST: a login service starting while the broker is down reads the
-    # marker as a crash and would log the user out.
     echo "==> restarting the session"
-    rsh "$HOST" "PRIMARY_USER=\$(cat /var/lib/finn/primary_user 2>/dev/null | tr -d '[:space:]'); \
-                 [ -n \"\$PRIMARY_USER\" ] && id -u \"\$PRIMARY_USER\" >/dev/null 2>&1 || PRIMARY_USER=finn; \
-                 PRIMARY_UID=\$(id -u \"\$PRIMARY_USER\"); \
-                 $SUDO usermod -aG audio \"\$PRIMARY_USER\" 2>/dev/null || true; \
-                 AUDIO_GID=\$(getent group audio | cut -d: -f3); \
-                 MANAGER_PID=\$(systemctl show -p MainPID --value \"user@\${PRIMARY_UID}.service\"); \
-                 if [ -n \"\$AUDIO_GID\" ] && [ \"\${MANAGER_PID:-0}\" -gt 0 ] && \
-                    [ -r \"/proc/\$MANAGER_PID/status\" ] && \
-                    ! grep -Eq \"^Groups:.*[[:space:]]\${AUDIO_GID}([[:space:]]|\$)\" \"/proc/\$MANAGER_PID/status\"; then \
-                     $SUDO systemctl restart \"user@\${PRIMARY_UID}.service\"; \
-                 fi; \
-                 $SUDO systemctl start seatd \"user@\${PRIMARY_UID}.service\" && \
-                 $SUDO -u \"\$PRIMARY_USER\" XDG_RUNTIME_DIR=\"/run/user/\${PRIMARY_UID}\" DBUS_SESSION_BUS_ADDRESS=\"unix:path=/run/user/\${PRIMARY_UID}/bus\" systemctl --user restart pipewire.socket pipewire-pulse.socket pipewire.service pipewire-pulse.service wireplumber.service 2>/dev/null || true && \
-                 $SUDO systemctl stop getty@tty1.service finn-failure.service 2>/dev/null || true && \
-                 if [ -e /run/finn/login-user ]; then \
-                     $SUDO systemctl reset-failed finn-comp finn-session finn-shell finn-wallpaper finn-login-auth 2>/dev/null || true; \
-                     $SUDO systemctl restart finn-session finn-shell finn-wallpaper && \
-                     $SUDO systemctl restart finn-login-auth && \
-                     systemctl is-active finn-session finn-shell finn-wallpaper finn-login-auth; \
-                 elif [ -e /var/lib/finn/oobe_complete ]; then \
-                     $SUDO systemctl reset-failed finn-comp finn-greeter finn-login-auth 2>/dev/null || true; \
-                     $SUDO systemctl restart finn-login-auth && \
-                     $SUDO systemctl restart finn-comp && sleep 2 && \
-                     $SUDO systemctl restart finn-greeter && sleep 1 && \
-                     systemctl is-active finn-comp finn-greeter finn-login-auth; \
-                 else \
-                     $SUDO systemctl reset-failed finn-comp finn-session finn-shell finn-wallpaper finn-login-auth 2>/dev/null || true; \
-                     $SUDO systemctl restart finn-login-auth && \
-                     $SUDO systemctl restart finn-comp && sleep 2 && \
-                     $SUDO systemctl restart finn-session finn-shell finn-wallpaper && sleep 1 && \
-                     systemctl is-active finn-comp finn-session finn-shell finn-wallpaper; \
-                 fi; st=\$?; \
-                 $SUDO journalctl -u finn-comp -n 8 --no-pager -o cat; \
-                 exit \$st"
+    rsh "$HOST" "$SUDO bash -se -o pipefail" <<'RESTART'
+trap 'journalctl -u finn-comp -n 8 --no-pager -o cat || true' EXIT
+
+# The signed-in account can differ from the first account created by OOBE.
+if [ -e /run/finn/login-user ]; then
+    if ! { IFS= read -r account && IFS= read -r marker_uid &&
+           ! IFS= read -r extra && [ -z "$extra" ]; } < /run/finn/login-user ||
+       [ -z "$account" ] || ! uid=$(id -u -- "$account") ||
+       [ "$uid" = 0 ] || [ "$uid" != "$marker_uid" ]; then
+        echo "error: cannot resolve the active FinnOS login" >&2
+        exit 1
+    fi
+    state=logged_in
+else
+    account=$(cat /var/lib/finn/primary_user 2>/dev/null || true)
+    if [ -z "$account" ] || ! uid=$(id -u -- "$account") || [ "$uid" = 0 ]; then
+        account=finn
+        uid=$(id -u finn)
+    fi
+    state=provisioning
+    if [ -f /var/lib/finn/oobe_complete ]; then state=greeter; fi
+fi
+
+# Recreate a running user manager only if it predates audio group membership.
+if audio_gid=$(getent group audio | cut -d: -f3) && [ -n "$audio_gid" ]; then
+    usermod -aG audio -- "$account" 2>/dev/null || true
+    manager=$(systemctl show -p MainPID --value "user@$uid.service")
+    if [ "${manager:-0}" -gt 0 ] && [ -r "/proc/$manager/status" ] &&
+       ! grep -Eq "^Groups:.*[[:space:]]${audio_gid}([[:space:]]|$)" "/proc/$manager/status"; then
+        systemctl restart "user@$uid.service"
+    fi
+fi
+systemctl start seatd "user@$uid.service"
+runuser -u "$account" -- env XDG_RUNTIME_DIR="/run/user/$uid" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+    systemctl --user restart pipewire.socket pipewire-pulse.socket \
+        pipewire.service pipewire-pulse.service wireplumber.service ||
+    echo "warning: could not restart audio for $account" >&2
+systemctl stop getty@tty1.service finn-failure.service 2>/dev/null || true
+
+units=(seatd finn-comp finn-login-auth)
+if [ "$state" = greeter ]; then
+    units+=(finn-greeter)
+else
+    units+=(finn-session finn-shell finn-wallpaper)
+fi
+systemctl reset-failed "${units[@]}" 2>/dev/null || true
+if [ "$state" = logged_in ]; then
+    # Starting login-auth with the broker down would clear the login marker.
+    systemctl restart finn-session finn-shell finn-wallpaper
+    systemctl restart finn-login-auth
+else
+    if [ -e /run/finn/login-user ]; then
+        echo "error: a login started during deployment, retry the restart" >&2
+        exit 1
+    fi
+    # Setup may have finished since the previous start. Stop clients of
+    # the old display before replacing it in either signed-out state.
+    systemctl stop finn-greeter finn-shell finn-wallpaper finn-session
+    systemctl restart finn-login-auth
+    systemctl restart finn-comp
+    sleep 2
+    if [ "$state" = greeter ]; then
+        systemctl restart finn-greeter
+    else
+        systemctl restart finn-session finn-shell finn-wallpaper
+    fi
+fi
+
+# is-active with several names succeeds when any one unit is active.
+sleep 1
+for unit in "${units[@]}"; do
+    if ! systemctl is-active --quiet "$unit"; then
+        echo "error: $unit is inactive after deployment" >&2
+        exit 1
+    fi
+done
+RESTART
 fi
 
 echo "==> done"

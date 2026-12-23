@@ -90,8 +90,8 @@ class DeployTest(unittest.TestCase):
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("FINN_")}
         self.env.update(PATH=f"{self.work}:{os.environ['PATH']}", HOME=str(self.home),
                         FINN_HOST="test-guest", CALLS=str(self.calls))
-        # Only the unprivileged archive transfer runs. Parse the other remote
-        # commands so quoting errors fail even without an SSH server.
+        # Capture the restart script for a separate process with a stub PATH.
+        # Only the unprivileged archive transfer runs during this SSH mock.
         script(self.work / "ssh", r"""
 [[ "$1" = test-guest ]]
 printf '%s\n' "$2" >> "$CALLS"
@@ -101,6 +101,7 @@ case "$2" in
     *db.lck*) [[ "$2" = 'test ! -e /var/lib/pacman/db.lck' && ! -e "$HOME/db.lck" ]] ;;
     'mkdir -p '*tar*) cd "$HOME"; bash -ec "$2" ;;
     'bash -e -o pipefail -s') bash -n ;;
+    *'bash -se -o pipefail') cat > "$HOME/restart"; bash -n "$HOME/restart" ;;
 esac
 """)
 
@@ -122,6 +123,71 @@ esac
         result = self.deploy("--no-restar")
         self.assertEqual(result.returncode, 2)
         self.assertFalse(self.calls.exists())
+
+    def restart(self, *, login="", provisioned=True, inactive="", failed_start=False, root=False):
+        result = self.deploy(ROOT_LOGIN=str(int(root)))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        code = (self.home / "restart").read_text()
+        code = code.replace("/run/finn/login-user", '"$HOME/login"')
+        code = code.replace("/var/lib/finn/", '"$HOME"/')
+        (self.home / "primary_user").write_text("owner\n")
+        if login:
+            (self.home / "login").write_text(login)
+        if provisioned:
+            (self.home / "oobe_complete").touch()
+        commands = self.home / "bin"
+        commands.mkdir()
+        script(commands / "id", 'case "$*" in *guest) echo 1007 ;; *owner) echo 1001 ;; *) exit 1 ;; esac')
+        script(commands / "cat", 'while IFS= read -r line; do echo "$line"; done < "$1"')
+        script(commands / "runuser", 'echo "as $*"')
+        for name in ("cut", "sleep", "journalctl", "getent"):
+            script(commands / name, "exit 0")
+        script(commands / "systemctl", """
+echo "$*"
+case "$1" in
+    start) [[ "$FAIL_START" = 0 ]] ;;
+    is-active) [[ "$#" = 3 && "$2" = --quiet && "$3" != "$INACTIVE" ]] ;;
+esac
+""")
+        return subprocess.run(["/bin/bash", "-se", "-o", "pipefail"], input=code,
+                              env={"PATH": str(commands), "HOME": str(self.home), "INACTIVE": inactive,
+                                   "FAIL_START": str(int(failed_start))}, text=True, check=False,
+                              timeout=10, capture_output=True)
+
+    def test_signed_in_restart_uses_the_login_account_and_retains_its_broker(self):
+        result = self.restart(login="guest\n1007\n", root=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("as -u guest -- env XDG_RUNTIME_DIR=/run/user/1007", result.stdout)
+        self.assertLess(result.stdout.index("restart finn-session"), result.stdout.index("restart finn-login-auth"))
+        self.assertNotIn("restart finn-comp", result.stdout)
+        self.assertNotIn("finn-greeter", result.stdout)
+
+    def test_stale_login_marker_stops_before_service_changes(self):
+        result = self.restart(login="guest\n1001\n")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("start seatd", result.stdout)
+
+    def test_greeter_failure_is_visible_when_the_compositor_is_active(self):
+        result = self.restart(inactive="finn-greeter")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("finn-greeter", result.stderr)
+        self.assertIn("is-active --quiet finn-comp", result.stdout)
+        self.assertNotIn("restart finn-session", result.stdout)
+        self.assertLess(result.stdout.index("stop finn-greeter"), result.stdout.index("restart finn-comp"))
+
+    def test_provisioning_checks_the_desktop_without_the_greeter(self):
+        result = self.restart(provisioned=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for name in ("seatd", "finn-comp", "finn-session", "finn-shell", "finn-wallpaper", "finn-login-auth"):
+            self.assertIn(f"is-active --quiet {name}", result.stdout)
+        self.assertNotIn("is-active --quiet finn-greeter", result.stdout)
+        self.assertNotIn("restart finn-greeter", result.stdout)
+        self.assertLess(result.stdout.index("stop finn-greeter"), result.stdout.index("restart finn-comp"))
+
+    def test_seat_start_failure_cannot_be_masked_by_optional_audio(self):
+        result = self.restart(failed_start=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("restart finn-comp", result.stdout)
 
     def test_deploy_streams_sources_only_and_quotes_guest_paths(self):
         keep = ("file with spaces", "tests/unit/test_new.cpp", "rust/tools/src/main.rs")
