@@ -149,40 +149,33 @@ int bls_parse_boot_count(const char *filename, int *tries_left, int *tries_done)
     return 1;
 }
 
+static char *append_decimal(char *out, uint32_t value) {
+    if (value >= 10) out = append_decimal(out, value / 10);
+    *out++ = (char)('0' + value % 10);
+    return out;
+}
+
 int bls_format_decremented_filename(const char *filename, char *out, size_t out_cap) {
     int left = 0, done = 0;
     if (!bls_parse_boot_count(filename, &left, &done)) return 0;
-    if (left <= 0) return 0;
+    if (left <= 0 || done == INT32_MAX) return 0;
     size_t len = str_len(filename);
     size_t stem_end = len - 5;
     size_t plus = stem_end;
     for (size_t i = stem_end; i > 0; --i) {
         if (filename[i - 1] == '+') { plus = i - 1; break; }
     }
-    left -= 1;
-    done += 1;
-
-    size_t pos = 0;
-    if (plus + 20 >= out_cap) return 0;
-    for (size_t i = 0; i < plus; ++i) out[pos++] = filename[i];
-    out[pos++] = '+';
-
-    char tmp[16];
-    int n = 0;
-    int v = left;
-    if (v == 0) tmp[n++] = '0';
-    else { while (v > 0 && n < 15) { tmp[n++] = (char)('0' + (v % 10)); v /= 10; } }
-    for (int k = n - 1; k >= 0; --k) out[pos++] = tmp[k];
-    out[pos++] = '-';
-    n = 0;
-    v = done;
-    if (v == 0) tmp[n++] = '0';
-    else { while (v > 0 && n < 15) { tmp[n++] = (char)('0' + (v % 10)); v /= 10; } }
-    for (int k = n - 1; k >= 0; --k) out[pos++] = tmp[k];
-
-    const char *ext = ".conf";
-    for (int k = 0; k < 5 && pos + 1 < out_cap; ++k) out[pos++] = ext[k];
-    out[pos] = '\0';
+    char suffix[sizeof("+2147483647-2147483647.conf")];
+    char *p = suffix;
+    *p++ = '+';
+    p = append_decimal(p, (uint32_t)left - 1);
+    *p++ = '-';
+    p = append_decimal(p, (uint32_t)done + 1);
+    size_t suffix_len = (size_t)(p - suffix) + 5;
+    if (plus >= out_cap || suffix_len >= out_cap - plus) return 0;
+    str_copy(p, 6, ".conf", 5);
+    str_copy(out, out_cap, filename, plus);
+    str_copy(out + plus, out_cap - plus, suffix, suffix_len);
     return 1;
 }
 

@@ -19,6 +19,7 @@ payload receives the real systemd Boot Loader Interface EFI variables
 
 import json
 import os
+from pathlib import Path
 import shutil
 import socket
 import subprocess
@@ -62,6 +63,37 @@ def qmp_cmd(sock, reader, cmd, args=None):
 
 @unittest.skipUnless(QEMU and find_edk2_x64(), "requires qemu-system-x86_64 and EDK2 OVMF")
 class UefiBootloaderQemuHarnessTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("qemu-img"), "requires qemu-img for a writable ESP")
+    def test_trial_rename_and_fallback_survive_a_second_boot(self):
+        boot = Path(ROOT) / "src/boot"
+        subprocess.run(["make", "-C", str(boot), "finn-bootx64.efi", "test-stubx64.efi"],
+                       check=True, stdout=subprocess.DEVNULL)
+        with tempfile.TemporaryDirectory(prefix="finn-trial-") as tmp:
+            work = Path(tmp)
+            esp = work / "esp"
+            (esp / "EFI/BOOT").mkdir(parents=True)
+            (esp / "loader/entries").mkdir(parents=True)
+            shutil.copyfile(boot / "finn-bootx64.efi", esp / "EFI/BOOT/BOOTX64.EFI")
+            shutil.copyfile(boot / "test-stubx64.efi", esp / "payload.efi")
+            (esp / "loader/loader.conf").write_text(
+                "default finnos-*.conf\ntimeout 0\nauto-firmware no\n")
+            for name in ("finnos-a+1.conf", "finnos-b.conf"):
+                (esp / "loader/entries" / name).write_text(
+                    f"title FinnOS\nlinux /payload.efi\noptions slot={name}\n")
+            # A real FAT image preserves firmware renames across both runs.
+            disk = work / "esp.raw"
+            subprocess.run(["qemu-img", "convert", "-O", "raw", f"fat:{esp}", str(disk)], check=True)
+            for expected in ("finnos-a+1.conf", "finnos-b.conf"):
+                proc = subprocess.run([
+                    QEMU, "-machine", "q35", "-m", "512",
+                    "-drive", f"if=pflash,format=raw,readonly=on,file={find_edk2_x64()}",
+                    "-drive", f"format=raw,file={disk}", "-display", "none", "-serial", "stdio",
+                    "-monitor", "none", "-net", "none", "-no-reboot",
+                ], timeout=30, check=True, capture_output=True)
+                serial = proc.stdout.decode(errors="replace")
+                self.assertIn(f"LoaderEntrySelected={expected}", serial, serial[-1200:])
+                self.assertIn(f"LoadOptions=slot={expected}", serial, serial[-1200:])
+            self.assertIn("finnos-a+0-1.conf", serial)
 
     def test_gop_graphical_boot_picker_and_systemd_efi_vars_in_ovmf(self):
         # 1. Build finn-bootx64.efi and test-stubx64.efi from source

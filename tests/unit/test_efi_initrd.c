@@ -172,12 +172,66 @@ static void test_boot_preferences(void) {
     assert(boot_selection(&cfg, entries, 3) == 1);
     preferences[2].value = L"removed.conf";
     assert(boot_selection(&cfg, entries, 3) == 0);
+    entries[0].has_boot_count = 1;
+    assert(boot_selection(&cfg, entries, 3) == 1);
+    entries[1].has_boot_count = 1;
+    entries[2].kind = ENTRY_KIND_FIRMWARE_SETUP;
+    assert(boot_selection(&cfg, entries, 3) == 0 && cfg.timeout_sec == -1);
     gRT = NULL;
+}
+
+static int write_failure;
+
+static EFI_STATUS EFIAPI open_counter(EFI_FILE_PROTOCOL *root, EFI_FILE_PROTOCOL **file,
+                                      const CHAR16 *path, UINT64 mode, UINT64 attr) {
+    assert(mode == (EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE) && !attr);
+    const CHAR16 expected[] = L"\\loader\\entries\\finnos-a+1.conf";
+    assert(!memcmp(path, expected, sizeof(expected)));
+    if (write_failure == 1) return EFI_LOAD_ERROR;
+    *file = root;
+    ++open_files;
+    return EFI_SUCCESS;
+}
+
+static EFI_STATUS EFIAPI rename_counter(EFI_FILE_PROTOCOL *file, const EFI_GUID *type,
+                                        UINTN size, void *buf) {
+    const CHAR16 expected[] = L"finnos-a+0-1.conf";
+    const EFI_FILE_INFO *info = buf;
+    assert(type == &gEfiFileInfoGuid && file && info->Size == size);
+    assert(size == offsetof(EFI_FILE_INFO, FileName) + sizeof(expected));
+    assert(!memcmp(info->FileName, expected, sizeof(expected)));
+    return write_failure == 2 ? EFI_LOAD_ERROR : EFI_SUCCESS;
+}
+
+static EFI_STATUS EFIAPI flush_counter(EFI_FILE_PROTOCOL *file) {
+    assert(file);
+    return write_failure == 3 ? EFI_LOAD_ERROR : EFI_SUCCESS;
+}
+
+static void test_counted_boot(void) {
+    EFI_FILE_PROTOCOL root = {.Open = open_counter, .Close = close_file, .GetInfo = file_info,
+                              .SetInfo = rename_counter, .Flush = flush_counter};
+    for (write_failure = 0; write_failure <= 3; ++write_failure) {
+        BootEntry entry = {.id = "finnos-a+1.conf", .has_boot_count = 1, .tries_left = 1};
+        if (write_failure) {
+            assert(boot_selected_entry(NULL, &root, &entry) == EFI_LOAD_ERROR);
+        } else {
+            assert(record_boot_attempt(&root, &entry));
+        }
+        if (write_failure == 1 || write_failure == 2) {
+            assert(entry.tries_left == 1 && !strcmp(entry.id, "finnos-a+1.conf"));
+        } else {
+            assert(!entry.tries_left && entry.tries_done == 1);
+            assert(!strcmp(entry.id, "finnos-a+0-1.conf"));
+        }
+        assert(!open_files);
+    }
 }
 
 int main(void) {
     test_firmware_identity();
     test_boot_preferences();
+    test_counted_boot();
     EFI_FILE_PROTOCOL root = {.Open = open_file, .Close = close_file,
                               .Read = read_data, .GetInfo = file_info};
     EFI_BOOT_SERVICES services = {.AllocatePool = allocate, .FreePool = release,

@@ -93,6 +93,15 @@ void test_loader_conf_and_bls() {
     char dec[64];
     assert(bls_format_decremented_filename("finnos-a+3-0.conf", dec, sizeof(dec)) == 1);
     assert(std::string(dec) == "finnos-a+2-1.conf");
+    assert(!bls_format_decremented_filename("a+0.conf", dec, sizeof(dec)));
+    assert(!bls_format_decremented_filename("a+1-2147483647.conf", dec, sizeof(dec)));
+    assert(!bls_format_decremented_filename("a+1.conf", dec, sizeof("a+0-1.conf") - 1));
+    assert(bls_format_decremented_filename("a+1.conf", dec, sizeof("a+0-1.conf")));
+    assert(std::string(dec) == "a+0-1.conf");
+    const std::string large = "a+2147483647-2147483646.conf";
+    assert(!bls_format_decremented_filename(large.c_str(), dec, large.size()));
+    assert(bls_format_decremented_filename(large.c_str(), dec, large.size() + 1));
+    assert(std::string(dec) == "a+2147483646-2147483647.conf");
 }
 
 void test_uki_pe_and_sorting() {

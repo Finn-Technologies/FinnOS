@@ -53,6 +53,13 @@ persistent settings and `loader.conf`. A one-shot zero waits for input.
 A persistent zero hides the menu unless a key is pressed at startup.
 An override that firmware refuses to clear is ignored.
 
+The x86_64 trial test boots the same writable FAT image twice. The last
+attempt renames `finnos-a+1.conf` to `finnos-a+0-1.conf`. On the next boot
+the loader skips the exhausted entry and selects B. Explicit EFI choices
+and manual selection can still retry an exhausted entry. A failed counter
+write stops the trial before loading its kernel. FinnOS leaves slot
+confirmation to `finn-boot-health.service` after login.
+
 On a fresh installed disk, choose a username other than `finn` during
 first-boot setup. Before rebooting, open Terminal and compare `id -un`,
 `cat /var/lib/finn/primary_user`, and the first line of `/run/finn/login-user`.

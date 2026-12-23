@@ -145,8 +145,15 @@ static int boot_selection(BootLoaderConfig *cfg, const BootEntry *entries, int c
         for (int i = 0; i < count; ++i)
             if (str_eq_ci(value, entries[i].id)) return i;
     }
-    for (int i = 0; i < count; ++i)
+    int fallback = -1;
+    for (int i = 0; i < count; ++i) {
+        if (entries[i].has_boot_count && !entries[i].tries_left) continue;
         if (bls_glob_match(cfg->default_pattern, entries[i].id)) return i;
+        if (fallback < 0 && entries[i].kind != ENTRY_KIND_FIRMWARE_SETUP) fallback = i;
+    }
+    if (fallback >= 0) return fallback;
+    /* Leave exhausted entries available for an explicit manual retry. */
+    cfg->timeout_sec = -1;
     return 0;
 }
 
@@ -158,12 +165,6 @@ static int interrupt_hidden_menu(void) {
         gBS->Stall(10000);
     }
     return 0;
-}
-
-static char *append_decimal(char *out, UINT32 value) {
-    if (value >= 10) out = append_decimal(out, value / 10);
-    *out++ = (char)('0' + value % 10);
-    return out;
 }
 
 static void firmware_type(UINT32 revision, char out[20]) {
@@ -446,9 +447,43 @@ typedef struct {
 } InitrdDevicePath;
 #pragma pack(pop)
 
+static int record_boot_attempt(EFI_FILE_PROTOCOL *root, BootEntry *entry) {
+    if (!entry->has_boot_count || !entry->tries_left) return 1;
+    char next[FINN_BOOT_MAX_STR];
+    if (!bls_format_decremented_filename(entry->id, next, sizeof(next))) return 0;
+
+    const char prefix[] = "\\loader\\entries\\";
+    CHAR16 path[sizeof(prefix) - 1 + FINN_BOOT_MAX_STR];
+    ascii_to_u16(prefix, path, sizeof(prefix));
+    ascii_to_u16(entry->id, path + sizeof(prefix) - 1, FINN_BOOT_MAX_STR);
+    EFI_FILE_PROTOCOL *file = NULL;
+    if (EFI_ERROR(root->Open(root, &file, path, EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0)) ||
+        !file) return 0;
+
+    /* FileName has variable length. sizeof(EFI_FILE_INFO) includes tail padding. */
+    const size_t offset = offsetof(EFI_FILE_INFO, FileName);
+    _Alignas(EFI_FILE_INFO) uint8_t buf[offsetof(EFI_FILE_INFO, FileName) +
+                                        FINN_BOOT_MAX_STR * sizeof(CHAR16)];
+    UINTN size = sizeof(buf);
+    EFI_STATUS status = file->GetInfo(file, &gEfiFileInfoGuid, &size, buf);
+    int saved = 0;
+    if (!EFI_ERROR(status) && size >= offset && size <= sizeof(buf)) {
+        EFI_FILE_INFO *info = (EFI_FILE_INFO *)buf;
+        ascii_to_u16(next, (CHAR16 *)(buf + offset), FINN_BOOT_MAX_STR);
+        info->Size = offset + (str_len(next) + 1) * sizeof(CHAR16);
+        if (!EFI_ERROR(file->SetInfo(file, &gEfiFileInfoGuid, info->Size, info))) {
+            str_copy(entry->id, sizeof(entry->id), next, str_len(next));
+            --entry->tries_left;
+            ++entry->tries_done;
+            saved = !EFI_ERROR(file->Flush(file));
+        }
+    }
+    return !EFI_ERROR(file->Close(file)) && saved;
+}
+
 static EFI_STATUS boot_selected_entry(EFI_HANDLE image_handle,
                                       EFI_FILE_PROTOCOL *esp_root,
-                                      const BootEntry *entry) {
+                                      BootEntry *entry) {
     /* Publish LoaderEntrySelected before handoff */
     set_loader_var_ascii(L"LoaderEntrySelected", entry->id);
 
@@ -461,29 +496,9 @@ static EFI_STATUS boot_selected_entry(EFI_HANDLE image_handle,
         return EFI_SUCCESS;
     }
 
-    /* Decrement boot-counting filename (+<left>-<done>.conf) before StartImage */
-    if (entry->has_boot_count && entry->tries_left > 0) {
-        char next_name[FINN_BOOT_MAX_STR];
-        if (bls_format_decremented_filename(entry->id, next_name, sizeof(next_name))) {
-            CHAR16 old_path[FINN_BOOT_MAX_STR];
-            char full_old[FINN_BOOT_MAX_STR];
-            str_copy(full_old, sizeof(full_old), "\\loader\\entries\\", 16);
-            str_copy(full_old + 16, sizeof(full_old) - 16, entry->id, str_len(entry->id));
-            ascii_to_u16(full_old, old_path, FINN_BOOT_MAX_STR);
-            EFI_FILE_PROTOCOL *ef = NULL;
-            if (!EFI_ERROR(esp_root->Open(esp_root, &ef, old_path,
-                                          EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0)) && ef) {
-                uint8_t info_buf[512];
-                UINTN info_sz = sizeof(info_buf);
-                if (!EFI_ERROR(ef->GetInfo(ef, &gEfiFileInfoGuid, &info_sz, info_buf))) {
-                    EFI_FILE_INFO *fi = (EFI_FILE_INFO *)info_buf;
-                    ascii_to_u16(next_name, fi->FileName, 128);
-                    fi->Size = sizeof(EFI_FILE_INFO) + (u16_len(fi->FileName) + 1) * sizeof(CHAR16);
-                    ef->SetInfo(ef, &gEfiFileInfoGuid, (UINTN)fi->Size, fi);
-                }
-                ef->Close(ef);
-            }
-        }
+    if (!record_boot_attempt(esp_root, entry)) {
+        con_puts("FinnOS could not save the boot attempt. Check the EFI partition.\n");
+        return EFI_LOAD_ERROR;
     }
 
     const char *target_path = (entry->kind == ENTRY_KIND_BLS_LINUX) ? entry->linux_path : entry->efi_path;
