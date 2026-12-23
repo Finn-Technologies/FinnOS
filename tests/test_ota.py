@@ -7,6 +7,7 @@ import http.server
 import json
 import os
 import shutil
+import socket
 import socketserver
 import stat
 import subprocess
@@ -845,7 +846,7 @@ class BootBackendsAndUnitsTest(unittest.TestCase):
             )
             self.assertEqual(gb_single.get_status().layout, "single")
 
-    def test_health_check_requires_compositor_session_and_wayland(self):
+    def test_health_check_requires_the_desktop_and_a_listening_wayland_socket(self):
         with tempfile.TemporaryDirectory() as d:
             ver = os.path.join(d, "version")
             sock = os.path.join(d, "wayland-0")
@@ -854,24 +855,35 @@ class BootBackendsAndUnitsTest(unittest.TestCase):
             with open(sock, "w", encoding="utf-8") as f:
                 f.write("")
 
-            ok = run_health_check(
-                version_path=ver,
-                wayland_socket=sock,
-                service_probe=lambda u: True,
-                socket_probe=os.path.exists,
-            )
-            self.assertTrue(ok.healthy)
+            def probe(missing=None):
+                return run_health_check(version_path=ver, wayland_socket=sock, service_probe=lambda u: u != missing)
 
-            for missing in ("finn-comp.service", "finn-session.service"):
-                with self.subTest(missing=missing):
-                    bad = run_health_check(
-                        version_path=ver,
-                        wayland_socket=sock,
-                        service_probe=lambda u: u != missing,
-                        socket_probe=os.path.exists,
-                    )
-                    self.assertFalse(bad.healthy)
-                    self.assertFalse(bad.checks["unit:" + missing])
+            self.assertFalse(probe().healthy)
+            os.unlink(sock)
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+                server.bind(sock)
+                self.assertFalse(probe().healthy)
+                server.listen(8)
+                self.assertTrue(probe().healthy)
+                for missing in ("finn-comp.service", "finn-session.service", "finn-shell.service"):
+                    with self.subTest(missing=missing):
+                        bad = probe(missing)
+                        self.assertFalse(bad.healthy)
+                        self.assertFalse(bad.checks["unit:" + missing])
+            self.assertFalse(probe().checks["wayland_socket"])
+
+    def test_health_rejects_unreadable_or_invalid_versions(self):
+        with tempfile.TemporaryDirectory() as d:
+            version = Path(d) / "version"
+            for raw in (b"", b"  \n", b"0.0.", b"0.3.0\n0.4.0", b"\xff"):
+                with self.subTest(raw=raw):
+                    version.write_bytes(raw)
+                    result = run_health_check(version_path=str(version), skip_systemd=True)
+                    self.assertFalse(result.healthy)
+                    self.assertFalse(result.checks["version_file"])
+            for raw in (b"0.0.1A\n", b"0.0.4-qa.8\n"):
+                version.write_bytes(raw)
+                self.assertTrue(run_health_check(version_path=str(version), skip_systemd=True).healthy)
 
     def test_boot_health_waits_for_the_same_login_gate_as_the_broker(self):
         base = Path(ROOT) / "base"

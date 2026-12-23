@@ -194,7 +194,7 @@ from finn_ota import cli  # noqa: E402
 from finn_ota.backend import BackendError, GrubBootBackend, SystemdBootBackend, _write_slot_image  # noqa: E402
 from finn_ota.config import OtaConfig  # noqa: E402
 from finn_ota.download import sha256_file  # noqa: E402
-from finn_ota.health import run_health_check  # noqa: E402
+from finn_ota.health import DEFAULT_WAYLAND_SOCKET, REQUIRED_SERVICES, run_health_check  # noqa: E402
 
 def extract_version_from_ext4(img_file: str) -> str:
     proc = subprocess.run(
@@ -248,12 +248,11 @@ def reset_slot_images() -> None:
             os.fsync(dst.fileno())
 
 # Determine if live systemd session is available in Lima VM for health-check
-use_live_systemd = (
-    subprocess.run(["systemctl", "is-active", "--quiet", "finn-comp.service"]).returncode == 0
-    and subprocess.run(["systemctl", "is-active", "--quiet", "finn-session.service"]).returncode == 0
-    and os.path.exists("/run/finn/wayland-0")
-)
-print(f"==> health-check systemd probe mode: {'live finn-comp+finn-session+wayland-0' if use_live_systemd else 'skip_systemd (no live session)'}")
+use_live_systemd = all(
+    subprocess.run(["systemctl", "is-active", "--quiet", unit]).returncode == 0
+    for unit in REQUIRED_SERVICES
+) and os.path.exists(DEFAULT_WAYLAND_SOCKET)
+print(f"==> health-check systemd probe mode: {'live desktop and display' if use_live_systemd else 'skip_systemd (no live session)'}")
 
 # --- Backend 1: SystemdBootBackend ---
 reset_slot_images()

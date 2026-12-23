@@ -31,7 +31,7 @@ from .config import (
 )
 from .delta import DeltaError, materialise_slot_image
 from .download import DownloadError, download_artifact, fetch_bytes
-from .health import run_health_check
+from .health import DEFAULT_WAYLAND_SOCKET, run_health_check
 from .manifest import (
     ManifestError,
     VerificationError,
@@ -524,10 +524,10 @@ def build_parser() -> argparse.ArgumentParser:
     rb = sub.add_parser("rollback", parents=[common_sub], help="revert boot selection to previous good slot")
     rb.add_argument("--reason", default="", help="optional rollback reason")
 
-    hc = sub.add_parser("health-check", parents=[common_sub], help="verify compositor+session health and optionally commit")
+    hc = sub.add_parser("health-check", parents=[common_sub], help="verify desktop health and optionally commit")
     hc.add_argument("--wait", type=float, default=0.0, help="seconds to wait for services/socket")
-    hc.add_argument("--wayland-socket", default="/run/finn/wayland-0")
-    hc.add_argument("--skip-systemd", action="store_true", help="skip systemd/wayland probes (test mode)")
+    hc.add_argument("--wayland-socket", default=DEFAULT_WAYLAND_SOCKET)
+    hc.add_argument("--skip-systemd", action="store_true", help="test only the version (commit requires fake backend)")
     hc.add_argument("--commit", action="store_true", help="commit booted A/B slot if healthy")
 
     cfg_cmd = sub.add_parser("config", parents=[common_sub], help="show or update OTA configuration")
@@ -676,6 +676,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             return EXIT_OK
 
         if args.command == "health-check":
+            if args.skip_systemd and args.commit and backend.name != "fake":
+                raise PolicyError("health-check --commit requires the desktop probes on installed systems")
             hc = run_health_check(
                 version_path=cfg.version_path,
                 wayland_socket=args.wayland_socket,

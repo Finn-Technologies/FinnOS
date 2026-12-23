@@ -1,22 +1,24 @@
 """Boot health verification for FinnOS OTA slot commitment.
 
-Verifies that the booted system is genuinely healthy (version file readable,
-finn-comp.service and finn-session.service active, and Wayland display socket
-/run/finn/wayland-0 present) before finn-boot-health.service commits a pending
-A/B slot.
+Check the installed version, desktop services and display listener before
+finn-boot-health.service commits a pending A/B slot.
 """
 
 from __future__ import annotations
 
 import os
+import socket
+import stat
 import subprocess
 import time
 from dataclasses import dataclass
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, Optional
+
+from .version import SemVer
 
 
 DEFAULT_WAYLAND_SOCKET = "/run/finn/wayland-0"
-REQUIRED_SERVICES = ("finn-comp.service", "finn-session.service")
+REQUIRED_SERVICES = ("finn-comp.service", "finn-session.service", "finn-shell.service")
 
 
 @dataclass
@@ -40,8 +42,28 @@ def _default_is_service_active(unit: str) -> bool:
         return False
 
 
-def _default_socket_exists(path: str) -> bool:
-    return os.path.exists(path)
+def _display_listening(path: str) -> bool:
+    # A crashed compositor can leave a socket inode behind while restarting.
+    try:
+        if not stat.S_ISSOCK(os.stat(path).st_mode):
+            return False
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(0.5)
+            client.connect(path)
+        return True
+    except OSError:
+        return False
+
+
+def _valid_version(path: str) -> bool:
+    try:
+        if not os.path.isfile(path):
+            return False
+        with open(path, encoding="utf-8") as version:
+            SemVer.parse(version.read())
+        return True
+    except (OSError, ValueError):
+        return False
 
 
 def run_health_check(
@@ -57,7 +79,7 @@ def run_health_check(
 ) -> HealthCheckResult:
     """Evaluate boot health checks, optionally polling up to wait_seconds."""
     svc_check = service_probe or _default_is_service_active
-    sock_check = socket_probe or _default_socket_exists
+    sock_check = socket_probe or _display_listening
 
     start = time.monotonic()
     deadline = start + max(0.0, wait_seconds)
@@ -66,9 +88,9 @@ def run_health_check(
         checks: Dict[str, bool] = {}
         details: Dict[str, str] = {}
 
-        version_ok = os.path.isfile(version_path) and os.path.getsize(version_path) > 0
+        version_ok = _valid_version(version_path)
         checks["version_file"] = version_ok
-        details["version_file"] = version_path if version_ok else f"missing or empty: {version_path}"
+        details["version_file"] = version_path if version_ok else f"invalid or unreadable: {version_path}"
 
         if not skip_systemd:
             for unit in services:
@@ -78,7 +100,7 @@ def run_health_check(
 
             sock_ok = sock_check(wayland_socket)
             checks["wayland_socket"] = sock_ok
-            details["wayland_socket"] = wayland_socket if sock_ok else f"missing: {wayland_socket}"
+            details["wayland_socket"] = wayland_socket if sock_ok else f"cannot connect: {wayland_socket}"
 
         if all(checks.values()):
             return HealthCheckResult(

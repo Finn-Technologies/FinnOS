@@ -345,6 +345,19 @@ class StagingTest(SlotFixture):
 
 
 class UpdateTargetTest(SlotFixture):
+    def test_health_test_mode_cannot_confirm_real_slots(self):
+        for writer in (self.efi, self.grub):
+            with (
+                self.subTest(backend=writer.name),
+                patch.object(cli, "load_config", return_value=self.config),
+                patch.object(cli, "select_backend", return_value=writer),
+                patch.object(writer, "commit_booted_slot") as commit,
+                patch("sys.stdout", new_callable=io.StringIO),
+            ):
+                result = cli.main(["health-check", "--skip-systemd", "--commit", "--json"])
+                self.assertEqual(result, cli.EXIT_POLICY)
+                commit.assert_not_called()
+
     def check_refused_before_download(self, writer, tries=None):
         with patch.object(cli, "_do_download") as download, self.assertRaises(cli.PolicyError):
             cli._do_apply(self.config, writer, argparse.Namespace(tries=tries))
