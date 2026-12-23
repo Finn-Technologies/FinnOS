@@ -20,7 +20,7 @@ pkgdesc='The FinnOS compositor, app runtime, session and shell'
 arch=('x86_64' 'aarch64')
 url='https://finnos.org'
 license=('MIT')
-depends=('glibc' 'systemd-libs' 'libdrm' 'libinput' 'libxkbcommon'
+depends=('glibc' 'systemd-libs' 'pam' 'pambase' 'libdrm' 'libinput' 'libxkbcommon'
          'wayland' 'freetype2' 'fontconfig' 'python-fonttools' 'libwebp' 'mesa' 'libglvnd' 'seatd' 'udiskie'
          'qt6-base' 'qt6-wayland' 'qt6-svg' 'qt6-declarative' 'qt6-webengine' 'qt6-imageformats'
          'layer-shell-qt' 'xorg-xwayland' 'libcups' 'qpdf')
@@ -36,10 +36,24 @@ build() {
 package() {
   make -C "$_src" install DESTDIR="$pkgdir" PREFIX=/usr/local
 
+  # default-cursors owns the system alias. FinnOS selects its own theme at login.
+  rm -f "$pkgdir/usr/share/icons/default/index.theme"
+  rmdir --ignore-fail-on-non-empty "$pkgdir/usr/share/icons/default"
+  test -s "$pkgdir/usr/share/icons/finn-light/cursors/left_ptr"
+  test -s "$pkgdir/usr/share/icons/finn-dark/cursors/left_ptr"
+
   install -Dm644 "$_src/base/finn-comp.service" \
     "$pkgdir/usr/lib/systemd/system/finn-comp.service"
   install -Dm644 "$_src/base/finn-session.service" \
     "$pkgdir/usr/lib/systemd/system/finn-session.service"
+  local unit program
+  for unit in finn-user-runtime.service finn-login-auth.service finn-greeter.service finn-recovery.service; do
+    install -Dm644 "$_src/base/$unit" "$pkgdir/usr/lib/systemd/system/$unit"
+  done
+  install -Dm644 "$_src/base/airootfs/etc/pam.d/finn-login-auth" "$pkgdir/usr/lib/pam.d/finn-login-auth"
+  for program in bin/finn-greeter bin/recovery-mode libexec/finn-login-auth; do
+    test -x "$pkgdir/usr/local/$program"
+  done
   install -Dm644 "$_src/base/finn-shell.service" \
     "$pkgdir/usr/lib/systemd/system/finn-shell.service"
   install -Dm644 "$_src/base/finn-wallpaper.service" \

@@ -62,6 +62,31 @@ class RuntimeReleaseTest(unittest.TestCase):
                 packages = set(re.findall(r"'([^']+)'", depends.group(1)))
                 self.assertFalse({"qt6-webengine", "qt6-declarative", "qt6-svg", "libcups", "qpdf"} - packages)
 
+    def test_login_and_recovery_packages_include_their_service_dependencies(self):
+        units = {"finn-greeter.service", "finn-recovery.service", "finn-session.service"}
+        for name in tuple(units):
+            service = self.read("base", name)
+            for line in re.findall(r"^(?:Wants|Requires)=(.*)$", service, re.MULTILINE):
+                units.update(unit for unit in line.split() if unit.startswith("finn-"))
+        for script in ("scripts/build-runtime-pkg.sh", "base/pkgbuilds/finnos-compose/PKGBUILD"):
+            with self.subTest(script=script):
+                body = self.read(script)
+                for unit in units:
+                    self.assertIn(unit, body)
+                self.assertIn("usr/lib/pam.d/finn-login-auth", body)
+                self.assertIn("'pam'", body)
+                self.assertIn("'pambase'", body)
+                for path in ("bin/finn-greeter", "libexec/finn-login-auth", "bin/recovery-mode"):
+                    self.assertIn(path, body)
+
+    def test_runtime_packages_leave_the_system_cursor_alias_to_its_owner(self):
+        for script in ("scripts/build-runtime-pkg.sh", "base/pkgbuilds/finnos-compose/PKGBUILD"):
+            with self.subTest(script=script):
+                body = self.read(script)
+                self.assertRegex(body, r"rm -f [^\n]*pkgdir/usr/share/icons/default/index\.theme")
+                for theme in ("finn-light", "finn-dark"):
+                    self.assertIn(f"/usr/share/icons/{theme}/cursors/left_ptr", body)
+
     def test_workflow_publishes_the_same_asset_the_frontend_looks_for(self):
         body = self.read(".github", "workflows", "runtime.yml")
         self.assertIn("finnos-runtime-${version}-${arch}.pkg.tar.zst", body)

@@ -19,6 +19,13 @@ It produces a separate raw USB image for a clean UEFI installation.
 
 ---
 
+Both runtime packages ship the session, user runtime, login, greeter and
+Recovery units under `/usr/lib/systemd/system`. The default login policy
+lives in `/usr/lib/pam.d/finn-login-auth`. Existing unit and authentication
+overrides in `/etc` take priority. Packaging leaves service enablement to
+the installer. Both packages install `finn-light` and `finn-dark` and leave
+the global cursor alias to `default-cursors`.
+
 Viewer and print previews require Qt PDF. The `qt6-webengine` package supplies
 both `Qt6Pdf` and `Qt6PdfQuick`, including the development files used during
 configuration. Keep it on build machines and installed images when changing

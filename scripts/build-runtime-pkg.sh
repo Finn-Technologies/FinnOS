@@ -84,7 +84,7 @@ url="https://github.com/Finn-Technologies/FinnOS"
 license=('MIT')
 source=('finnos-runtime.tar.gz')
 sha256sums=('SKIP')
-depends=('glibc' 'systemd-libs' 'freetype2' 'fontconfig' 'libwebp'
+depends=('glibc' 'systemd-libs' 'pam' 'pambase' 'freetype2' 'fontconfig' 'libwebp'
          'libdrm' 'libinput' 'libxkbcommon' 'wayland' 'mesa' 'libglvnd' 'seatd'
          'pipewire' 'pipewire-pulse' 'wireplumber' 'udiskie'
          'libcups' 'cups' 'cups-filters' 'ghostscript' 'avahi' 'ipp-usb' 'qpdf'
@@ -117,6 +117,14 @@ package() {
         "\$pkgdir/usr/lib/systemd/system/finn-comp.service"
     install -Dm644 base/airootfs/etc/systemd/system/finn-session.service \\
         "\$pkgdir/usr/lib/systemd/system/finn-session.service"
+    for unit in finn-user-runtime.service finn-login-auth.service finn-greeter.service finn-recovery.service; do
+        install -Dm644 "base/airootfs/etc/systemd/system/\$unit" "\$pkgdir/usr/lib/systemd/system/\$unit"
+    done
+    # The installer and local administrators can override the vendor PAM stack in /etc.
+    install -Dm644 base/airootfs/etc/pam.d/finn-login-auth "\$pkgdir/usr/lib/pam.d/finn-login-auth"
+    for program in bin/finn-greeter bin/recovery-mode libexec/finn-login-auth; do
+        test -x "\$pkgdir/usr/local/\$program"
+    done
     # On upgrades the base installer does not run. Start the socket and
     # discovery with the desktop without making login depend on a printer.
     local wants="\$pkgdir/usr/lib/systemd/system/finn-session.service.wants"
