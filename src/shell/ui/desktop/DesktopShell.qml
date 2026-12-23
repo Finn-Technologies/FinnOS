@@ -66,6 +66,7 @@ Item {
             ])
         }
         function onPanelChanged() {
+            if (ShellCorona.activePanel !== "dock-menu") dock.contextAppId = ""
             if (ShellCorona.activePanel !== "desktop-menu" && desktopContextMenu.opened) {
                 desktopContextMenu.close()
             }
@@ -190,6 +191,7 @@ Item {
     // unifiedTaskbar.barCenterY at every scale and expandT (floating or docked).
     DesktopDock {
         id: dock
+        glassTop: unifiedTaskbar.y
         scale: root.uiScale
         transformOrigin: Item.Center
         x: Math.max(12, root.dockRightEdge - width)

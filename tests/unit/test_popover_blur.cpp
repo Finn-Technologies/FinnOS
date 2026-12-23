@@ -47,4 +47,40 @@ int main(int argc, char** argv) {
     assert(results.refresh() && results.opacity == 0.4);
     panel.setVisible(false);
     assert(results.refresh() && results.opacity == 0);
+
+    // Dock delegates share their parent's transform. During a fast icon
+    // crossing both the old preview and the next tooltip can be visible.
+    QQuickItem dock;
+    dock.setTransformOrigin(QQuickItem::TopLeft);
+    dock.setScale(0.75);
+    dock.setPosition({475, 646});
+    QQuickItem tip(&dock);
+    tip.setPosition({120, 85});
+    tip.setSize({46, 28});
+    tip.setVisible(false);
+    std::vector<finn::shell::PopoverBlur> hovers{{&tip, &tip, 8, {}}};
+    {
+        QQuickItem preview(&dock);
+        preview.setSize({205, 148});
+        hovers.push_back({&preview, &preview, 12, {}});
+        assert(refresh_blurs(hovers));
+        assert(hovers[0].opacity == 0);
+        assert(hovers[1].bounds == QRectF(475, 646, 153.75, 111));
+        assert(hovers[1].scaled_radius == 9);
+        assert(!refresh_blurs(hovers));
+        tip.setVisible(true);
+        preview.setOpacity(0.3);
+        assert(refresh_blurs(hovers));
+        assert(hovers[0].bounds == QRectF(565, 709.75, 34.5, 21));
+        assert(hovers[1].opacity == preview.opacity());
+        dock.setScale(1);
+        dock.setY(625);
+        assert(refresh_blurs(hovers));
+        assert(hovers[1].bounds == QRectF(475, 625, 205, 148));
+        assert(hovers[0].bounds == QRectF(595, 710, 46, 28));
+    }
+    assert(refresh_blurs(hovers) && hovers.size() == 1);
+    dock.setVisible(false);
+    assert(refresh_blurs(hovers) && hovers.front().opacity == 0);
+    assert(!refresh_blurs(hovers));
 }

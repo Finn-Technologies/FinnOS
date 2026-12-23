@@ -602,6 +602,11 @@ void ShellCorona::registerPopoverBlur(QQuickItem* panel, QQuickItem* surface, qr
     popover_blurs_.push_back({panel, surface, radius, {}});
 }
 
+void ShellCorona::registerDockHover(QQuickItem* surface, qreal radius) {
+    if (!surface || !waylandSession()) return;
+    hover_blurs_.push_back({surface, surface, radius, {}});
+}
+
 void ShellCorona::attachWindow(QQuickWindow* window) {
     shell_window_ = window;
     if (!shell_window_) return;
@@ -609,13 +614,9 @@ void ShellCorona::attachWindow(QQuickWindow* window) {
     // Spring signals can precede the corresponding QML transforms. Sample once
     // per frame after bindings settle, including resizes with a stationary spring.
     connect(window, &QQuickWindow::afterAnimating, this, [this]() {
-        bool changed = std::erase_if(popover_blurs_, [](const auto& blur) {
-            return !blur.panel || !blur.surface;
-        }) != 0;
-        for (auto& blur : popover_blurs_) {
-            if (blur.refresh()) changed = true;
-        }
-        if (changed) publishBlurRects();
+        const bool panels_changed = refresh_blurs(popover_blurs_);
+        if (refresh_blurs(hover_blurs_)) updateInputRegion();
+        else if (panels_changed) publishBlurRects();
     });
     connect(shell_window_, &QWindow::widthChanged, this, &ShellCorona::refreshDisplayInsets);
     connect(shell_window_, &QWindow::heightChanged, this, &ShellCorona::refreshDisplayInsets);
@@ -724,8 +725,9 @@ void ShellCorona::publishBlurRects() {
         if (rw <= 0.5 || rh <= 0.5) return;
         const int px = static_cast<int>(std::lround(rx * sx));
         const int py = static_cast<int>(std::lround(ry * sy));
-        const int pw = static_cast<int>(std::lround(rw * sx));
-        const int ph = static_cast<int>(std::lround(rh * sy));
+        const int pw = static_cast<int>(std::lround((rx + rw) * sx)) - px;
+        const int ph = static_cast<int>(std::lround((ry + rh) * sy)) - py;
+        if (pw <= 0 || ph <= 0) return;
         const int pr = static_cast<int>(std::lround(rr * sy));
         out += QByteArray::number(px) + '\t' + QByteArray::number(py) + '\t' +
                QByteArray::number(pw) + '\t' + QByteArray::number(ph) + '\t' +
@@ -785,11 +787,11 @@ void ShellCorona::publishBlurRects() {
             }
         }
 
-        // 4. Dock hover app-name bubble (only when no popover is open)
-        if (active_panel_.isEmpty() && hover_blur_rect_.width() > 1.0 && hover_blur_rect_.height() > 1.0) {
-            addRect(hover_blur_rect_.x(), hover_blur_rect_.y(),
-                    hover_blur_rect_.width(), hover_blur_rect_.height(),
-                    hover_blur_radius_);
+        // A preview may still be fading as the next tile opens.
+        for (const auto& blur : hover_blurs_) {
+            if (blur.opacity <= 0) continue;
+            addRect(blur.bounds.x(), blur.bounds.y(), blur.bounds.width(), blur.bounds.height(),
+                    blur.scaled_radius, blur.opacity);
         }
     }
     const QString dir = QString::fromLatin1(finn::kCompositorStateDir);
@@ -937,14 +939,11 @@ void ShellCorona::updateInputRegion() {
     // Include the active dock hover tooltip/window-preview strip (plus a vertical
     // bridge down to the dock) so the pointer can glide smoothly into the preview
     // cards and click to restore or close windows without losing Wayland focus.
-    if (hover_blur_rect_.width() > 1.0 && hover_blur_rect_.height() > 1.0) {
-        const int hx = std::max(0, static_cast<int>(std::floor(hover_blur_rect_.x())) - 4);
-        const int hy = std::max(0, static_cast<int>(std::floor(hover_blur_rect_.y())) - 4);
-        const int hw = static_cast<int>(std::ceil(hover_blur_rect_.width())) + 8;
-        const int hbottom = std::max(
-            static_cast<int>(std::ceil(hover_blur_rect_.bottom())) + 16,
-            dock_y + 4);
-        reg |= QRect(hx, hy, hw, std::max(1, hbottom - hy));
+    for (const auto& blur : hover_blurs_) {
+        if (blur.opacity <= 0) continue;
+        auto bridge = blur.bounds.toAlignedRect().adjusted(-4, -4, 4, 0);
+        bridge.setBottom(std::max(bridge.bottom(), dock_y + 4));
+        reg |= bridge.intersected(QRect(0, 0, w, h));
     }
     // macOS global menu bar strip (and its open dropdown band): without
     // these rects the mask would pass every top-bar click to the app.
@@ -2370,23 +2369,6 @@ bool ShellCorona::copyToClipboard(const QString& text) {
         return true;
     }
     return false;
-}
-
-void ShellCorona::setHoverBlurRect(double x, double y, double w, double h, double radius) {
-    const QRectF next(x, y, w, h);
-    if (hover_blur_rect_ == next && qFuzzyCompare(hover_blur_radius_ + 1.0, radius + 1.0)) {
-        return;
-    }
-    hover_blur_rect_ = next;
-    hover_blur_radius_ = radius;
-    updateInputRegion();
-}
-
-void ShellCorona::clearHoverBlurRect() {
-    if (hover_blur_rect_.isEmpty()) return;
-    hover_blur_rect_ = QRectF();
-    hover_blur_radius_ = 0.0;
-    updateInputRegion();
 }
 
 void ShellCorona::launchApp(const QString& appId) {

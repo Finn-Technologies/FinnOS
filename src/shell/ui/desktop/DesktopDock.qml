@@ -10,7 +10,7 @@ Row {
     height: 44
 
     readonly property var dockList: ShellCorona.dockItems
-    property var hoveredTile: null
+    required property real glassTop
     property string contextAppId: ""
     property int pinnedCount: {
         let count = 0
@@ -20,11 +20,34 @@ Row {
         return count
     }
 
+    // A tile's children can paint beyond the 44 px row, but Qt may skip
+    // those children when hit-testing the preview above it. Keep the same
+    // lifetime as the delegate and give the popup a desktop visual parent.
+    component DockPopup: FinnGlassPanel {
+        id: popup
+        required property Item dock
+        required property real centerX
+        parent: dock.parent
+        readonly property real available: parent ? Math.max(1, parent.width - 24) : width
+        scale: Math.min(dock.scale, available / Math.max(1, width))
+        transformOrigin: Item.Bottom
+        x: Math.max(12 + width * scale / 2,
+                    Math.min(12 + available - width * scale / 2, centerX)) - width / 2
+        y: dock.glassTop - 10 * dock.scale - height
+        shadow: false
+        backdropBlur: !ShellCorona.waylandSession
+        visible: opacity > 0.01
+        Component.onCompleted: ShellCorona.registerDockHover(popup, radius)
+    }
+
     function closeContextMenu() {
-        if (contextAppId.length > 0) {
-            contextAppId = ""
-            if (!hoveredTile) ShellCorona.clearHoverBlurRect()
-        }
+        contextAppId = ""
+        if (ShellCorona.activePanel === "dock-menu") ShellCorona.closePanels()
+    }
+
+    onDockListChanged: {
+        if (contextAppId.length && !dockList.some(item => item.appId === contextAppId))
+            closeContextMenu()
     }
 
     // Single liquid transition progress (0 = 4 separate floating pills,
@@ -174,6 +197,8 @@ Row {
                         readonly property bool isPinned: modelData.pinned === true
                         readonly property bool ctxOpen: root.contextAppId === modelData.appId
 
+                        readonly property real popupCenter: root.x + root.width / 2 +
+                            (appsPill.x + appsRow.x + slotRow.x + tileWrap.x + width / 2 - root.width / 2) * root.scale
                         property bool hoverOpen: false
                         property bool popupHovered: false
                         property int thumbEpoch: 0
@@ -198,8 +223,6 @@ Row {
                             }
                         }
 
-                        onCtxOpenChanged: Qt.callLater(syncHoverRect)
-
                         Timer {
                             id: liveThumbTimer
                             interval: 700
@@ -219,52 +242,18 @@ Row {
                             }
                         }
 
-                        function syncHoverRect() {
-                            if (ctxOpen) {
-                                root.hoveredTile = tileWrap
-                                const pt = ctxMenu.mapToItem(null, 0, 0)
-                                ShellCorona.setHoverBlurRect(pt.x, pt.y, ctxMenu.width, ctxMenu.height, ctxMenu.radius)
-                            } else if (showPreview) {
-                                root.hoveredTile = tileWrap
-                                const pt = previewPopup.mapToItem(null, 0, 0)
-                                ShellCorona.setHoverBlurRect(pt.x, pt.y, previewPopup.width, previewPopup.height, previewPopup.radius)
-                            } else if (showTooltip) {
-                                root.hoveredTile = tileWrap
-                                const pt = tooltipBubble.mapToItem(null, 0, 0)
-                                ShellCorona.setHoverBlurRect(pt.x, pt.y, tooltipBubble.width, tooltipBubble.height, tooltipBubble.radius)
-                            } else if (root.hoveredTile === tileWrap) {
-                                root.hoveredTile = null
-                                ShellCorona.clearHoverBlurRect()
-                            }
-                        }
-
-                        onShowTooltipChanged: Qt.callLater(syncHoverRect)
-                        onShowPreviewChanged: Qt.callLater(syncHoverRect)
-                        onWinCountChanged: if (showPreview) Qt.callLater(syncHoverRect)
-
-                        Component.onDestruction: {
-                            if (root.hoveredTile === tileWrap) {
-                                root.hoveredTile = null
-                                ShellCorona.clearHoverBlurRect()
-                            }
-                        }
-
                         // Floating app-name bubble (for pinned apps with no open windows)
-                        FinnGlassPanel {
+                        DockPopup {
                             id: tooltipBubble
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            anchors.bottom: parent.top
-                            anchors.bottomMargin: 10
+                            dock: root
+                            centerX: tileWrap.popupCenter
                             width: tooltipText.implicitWidth + 20
                             height: 28
                             radius: FinnTheme.radiusMd
                             fillColor: FinnTheme.dark ? "#D6161922" : "#E6F8FAFC"
                             borderColor: FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.16) : "#1A000000"
                             borderWidth: 0.6
-                            shadow: false
-                            backdropBlur: !ShellCorona.waylandSession
                             z: 50
-                            visible: opacity > 0.01
                             opacity: tileWrap.showTooltip ? 1.0 : 0.0
                             transform: Translate {
                                 y: (FinnTheme.reducedMotion || tileWrap.showTooltip) ? 0 : 4
@@ -297,21 +286,17 @@ Row {
                         }
 
                         // Right-click Dock App Context Menu (Pin/Unpin, Reorder Left/Right, Open, Close)
-                        FinnGlassPanel {
+                        DockPopup {
                             id: ctxMenu
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            anchors.bottom: parent.top
-                            anchors.bottomMargin: 10
+                            dock: root
+                            centerX: tileWrap.popupCenter
                             width: 176
                             height: ctxCol.implicitHeight + 12
                             radius: FinnTheme.radiusLg
                             fillColor: FinnTheme.dark ? "#E4141824" : "#F2F8FAFC"
                             borderColor: FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.16) : "#1A000000"
                             borderWidth: 0.75
-                            shadow: false
-                            backdropBlur: !ShellCorona.waylandSession
                             z: 75
-                            visible: opacity > 0.01
                             opacity: tileWrap.ctxOpen ? 1.0 : 0.0
                             transform: Translate {
                                 y: (FinnTheme.reducedMotion || tileWrap.ctxOpen) ? 0 : 6
@@ -516,35 +501,25 @@ Row {
                         }
 
                         // Window hover preview strip showing live contents of open & minimized windows
-                        FinnGlassPanel {
+                        DockPopup {
                             id: previewPopup
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            anchors.bottom: parent.top
-                            anchors.bottomMargin: 10
+                            dock: root
+                            centerX: tileWrap.popupCenter
                             width: Math.max(132, previewRow.implicitWidth + 16)
                             height: 148
                             radius: FinnTheme.radiusLg
                             fillColor: FinnTheme.dark ? "#D8121722" : "#EBF7FAFE"
                             borderColor: FinnTheme.dark ? FinnTheme.withAlpha("#FFFFFF", 0.16) : "#1A000000"
                             borderWidth: 0.75
-                            shadow: false
-                            backdropBlur: !ShellCorona.waylandSession
                             z: 60
-                            visible: opacity > 0.01
                             opacity: tileWrap.showPreview ? 1.0 : 0.0
-
-                            onXChanged: if (tileWrap.showPreview) Qt.callLater(tileWrap.syncHoverRect)
-                            onYChanged: if (tileWrap.showPreview) Qt.callLater(tileWrap.syncHoverRect)
-                            onWidthChanged: if (tileWrap.showPreview) Qt.callLater(tileWrap.syncHoverRect)
-                            onHeightChanged: if (tileWrap.showPreview) Qt.callLater(tileWrap.syncHoverRect)
 
                             Behavior on opacity {
                                 enabled: !FinnTheme.reducedMotion
                                 NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
                             }
 
-                            // Continuous hover bridge covering the entire popup + 22px down onto the dock icon
-                            // so gliding the cursor diagonally or vertically onto the preview never dismisses it.
+                            // Observe the gap and card without intercepting button clicks.
                             Item {
                                 anchors.left: parent.left
                                 anchors.right: parent.right
@@ -552,7 +527,9 @@ Row {
                                 anchors.bottom: parent.bottom
                                 anchors.leftMargin: -6
                                 anchors.rightMargin: -6
-                                anchors.bottomMargin: -22
+                                anchors.bottomMargin: (previewPopup.y + previewPopup.height -
+                                    root.y - root.height * (1 - root.scale) / 2) / previewPopup.scale
+                                z: 100
                                 HoverHandler {
                                     id: previewHoverHandler
                                     onHoveredChanged: {
@@ -799,7 +776,7 @@ Row {
                                     if (root.contextAppId === modelData.appId) {
                                         root.closeContextMenu()
                                     } else {
-                                        ShellCorona.closePanels()
+                                        ShellCorona.openPanel("dock-menu")
                                         root.contextAppId = modelData.appId
                                     }
                                     return

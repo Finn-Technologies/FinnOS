@@ -4,6 +4,7 @@
 #include <QPointer>
 #include <QQuickItem>
 #include <QRectF>
+#include <vector>
 
 namespace finn::shell {
 
@@ -36,5 +37,16 @@ struct PopoverBlur {
         return true;
     }
 };
+
+// Repeater and Loader can retire a visible surface without a closing frame.
+inline bool refresh_blurs(std::vector<PopoverBlur>& blurs) {
+    bool changed = std::erase_if(blurs, [](const auto& blur) {
+        return !blur.panel || !blur.surface;
+    }) != 0;
+    for (auto& blur : blurs) {
+        if (blur.refresh()) changed = true;
+    }
+    return changed;
+}
 
 }  // namespace finn::shell

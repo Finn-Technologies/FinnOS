@@ -22,3 +22,23 @@ The icon row and floating pills still follow the user's scale.
 
 Run `make -C tests/unit test_shell_dock && tests/unit/test_shell_dock` for
 the display-independent geometry checks.
+
+## Hover previews
+
+Tooltips, window previews and context menus register their glass items with
+the shell. Each frame, the shell maps visible items through their parents'
+transforms. The blur and the input bridge between a preview and its icon
+use these same bounds. A fading item can coexist with its replacement
+until it disappears or its delegate is destroyed.
+
+At 75% and 100%, move across pinned and running apps, enter a preview,
+then leave the taskbar. Repeat on the empty desktop and over a maximized
+window. Only the visible glass should blur the content beneath it. When
+the fade finishes the hover rectangle should disappear. Check the same
+sequence while closing the last window of an unpinned app.
+Right-click a pinned app, then click the desktop or press Escape.
+Both actions should close the context menu and restore input to the app.
+
+With Qt Quick installed, run `make -C tests/unit test_popover_blur`
+and `tests/unit/test_popover_blur` to test the transformed geometry and
+delegate lifetime offscreen.
