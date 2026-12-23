@@ -75,6 +75,32 @@ get() {
     fi
 }
 
+install_update_client() (
+    local source=$1 bin=$2
+    # A prebuilt desktop can come from an older image than the installer's
+    # boot menu. Keep the updater and its Python modules on the same revision.
+    if [ -d "$source" ]; then
+        [ ! -L "$bin/finn_ota" ] && [ ! -L "$bin/finn-update" ] ||
+            { echo "error: unexpected update client link" >&2; exit 1; }
+        mkdir -p "$bin"
+        # Older Bash releases drop function locals before an EXIT trap on failure.
+        stage="$(mktemp -d "$bin/.finn-update.XXXXXXXX")"
+        trap 'rm -rf -- "$stage"' EXIT
+        mkdir "$stage/finn_ota"
+        install -m755 "$source/finn-update" "$stage/"
+        install -m644 "$source"/finn_ota/*.py "$stage/finn_ota/"
+        python3 -I -B "$stage/finn-update" --help >/dev/null
+        install -d -m755 "$bin/finn_ota"
+        install -m644 "$stage"/finn_ota/*.py "$bin/finn_ota/"
+        install -m755 "$stage/finn-update" "$bin/"
+    fi
+    if [ "${FINN_AB_SLOTS:-0}" = 1 ]; then
+        [ -x "$bin/finn-update" ] ||
+            { echo "error: A/B installation requires finn-update" >&2; exit 1; }
+        python3 -I -B "$bin/finn-update" --help >/dev/null
+    fi
+)
+
 initialize_package_keys() (
     ring=$1
     if [ -L "$ring" ]; then
@@ -483,8 +509,10 @@ if [ "$REPAIR_ONLY" != 1 ]; then
         if [ -x /usr/local/bin/recovery-mode ]; then
             systemctl enable finn-recovery.service 2>/dev/null || true
         fi
+        install_update_client "$SRC/src/ota" /usr/local/bin
         if [ -x /usr/local/bin/finn-update ]; then
-            systemctl enable finn-update-check.timer finn-boot-health.service 2>/dev/null || true
+            systemctl enable finn-update-check.timer
+            systemctl reenable finn-boot-health.service
             [ -x /usr/local/libexec/finn-growfs ] && systemctl enable finn-growfs.service 2>/dev/null || true
         fi
         systemctl set-default graphical.target

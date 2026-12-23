@@ -16,6 +16,50 @@ ARCH = os.uname().machine
 OTHER = "aarch64" if ARCH == "x86_64" else "x86_64"
 
 
+class InstalledUpdateClient(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.source = Path(tmp.name) / "source"
+        shutil.copytree(Path(INSTALLER).parents[1] / "src/ota", self.source,
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        self.bin = Path(tmp.name) / "bin"
+        self.package = self.bin / "finn_ota"
+        self.package.mkdir(parents=True)
+        self.old = self.package / "backend.py"
+        self.old.write_text("prior client\n")
+
+    def install(self):
+        body = Path(INSTALLER).with_name("finn-chroot.sh").read_text()
+        install = body[body.index("install_update_client() ("):body.index("initialize_package_keys() (")]
+        return subprocess.run(["bash", "-c", "set -euo pipefail\n" + install
+                               + '\nFINN_AB_SLOTS=1 install_update_client "$1" "$2"', "installer",
+                               self.source, self.bin], text=True, capture_output=True, check=False)
+
+    def test_refreshes_modules_and_launcher_together(self):
+        for _ in range(2):
+            result = self.install()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(os.access(self.bin / "finn-update", os.X_OK))
+            for module in (self.source / "finn_ota").glob("*.py"):
+                self.assertEqual((self.package / module.name).read_bytes(), module.read_bytes())
+            self.assertEqual(list(self.bin.glob(".finn-update.*")), [])
+
+    def test_incomplete_source_cannot_replace_installed_client(self):
+        (self.source / "finn_ota/cli.py").unlink()
+        self.assertNotEqual(self.install().returncode, 0)
+        self.assertEqual(self.old.read_text(), "prior client\n")
+        self.assertEqual(list(self.bin.glob(".finn-update.*")), [])
+        shutil.rmtree(self.source)
+        self.assertNotEqual(self.install().returncode, 0)
+
+    def test_existing_link_is_not_a_destination(self):
+        self.package.rename(self.bin / "other")
+        self.package.symlink_to("other")
+        self.assertNotEqual(self.install().returncode, 0)
+        self.assertEqual(self.old.read_text(), "prior client\n")
+
+
 class ImagePreflight(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()

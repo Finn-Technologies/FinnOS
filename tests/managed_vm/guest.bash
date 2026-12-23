@@ -85,6 +85,12 @@ mount -o ro,noload /dev/vda3 "$target"
 mount -o ro /dev/vda1 "$target/boot"
 if [ "${1:-}" = ab ]; then
     test "$(blkid -s PARTLABEL -o value /dev/vda5)" = FINNOS_DATA
+    test -x "$target/usr/local/bin/finn-update"
+    for file in /opt/finnos/src/ota/finn-update /opt/finnos/src/ota/finn_ota/*.py; do
+        cmp "$file" "$target/usr/local/bin/${file#/opt/finnos/src/ota/}"
+    done
+    test -L "$target/etc/systemd/system/finn-session.service.wants/finn-boot-health.service"
+    test ! -L "$target/etc/systemd/system/graphical.target.wants/finn-boot-health.service"
     grep -Fxq '/data/home /home none bind,x-systemd.requires-mounts-for=/data 0 0' "$target/etc/fstab"
     test ! -e "$target/home/finn"
     mount -o ro,noload /dev/vda5 "$target/data"

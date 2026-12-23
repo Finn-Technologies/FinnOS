@@ -62,6 +62,13 @@ def verify(args):
     for name in ("finn-install.sh", "finn-chroot.sh", "finn-provision.py", "finn-verify-image.py"):
         match(f"opt/finnos/vm/{name}", f"vm/{name}")
     required("opt/finnos/vm/finn-install.sh", executable=True)
+    for file in [source / "src/ota/finn-update", *sorted((source / "src/ota/finn_ota").glob("*.py"))]:
+        installed = file.relative_to(source / "src/ota")
+        match(f"usr/local/bin/{installed}", file.relative_to(source))
+        match(f"opt/finnos/src/ota/{installed}", file.relative_to(source))
+    required("usr/local/bin/finn-update", executable=True)
+    match("etc/systemd/system/finn-boot-health.service", "base/finn-boot-health.service")
+    match("usr/share/finn/ota/grub-ab.cfg", "ota/grub-ab.cfg")
     if (source / "ota/finnos-ota-pubkey.pem").is_file():
         match("etc/finn/ota/pubkey.pem", "ota/finnos-ota-pubkey.pem")
     if os.getenv("FINN_REQUIRE_LIVE_RECOVERY") == "1":

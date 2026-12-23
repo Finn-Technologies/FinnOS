@@ -87,6 +87,12 @@ must also hold an unpacked update. The installer reports the required
 disk size if the selected layout is too small. Leave extra room for user
 files, applications and future updates.
 
+When the installation media includes the updater source, the installer
+refreshes `finn-update` and its modules together even on a prebuilt desktop.
+An A/B installation requires a working command and enables boot health
+checks with the session broker. The next boot reports the active bootloader
+through `finn-update status`.
+
 An offline reinstall keeps the existing machine ID, root shell profiles
 and local console settings. It removes the live image’s automatic login
 overrides. A fresh installation also removes the image’s machine ID so the

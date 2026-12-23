@@ -71,6 +71,12 @@ class BaseImageTest(unittest.TestCase):
             put("usr/lib/modules/test/modules.dep", b"module")
             for name in ("finn-install.sh", "finn-chroot.sh", "finn-provision.py", "finn-verify-image.py"):
                 put(f"opt/finnos/vm/{name}", (root / "vm" / name).read_bytes(), 0o755)
+            ota = root / "src/ota"
+            for source in [ota / "finn-update", *(ota / "finn_ota").glob("*.py")]:
+                for directory in ("usr/local/bin", "opt/finnos/src/ota"):
+                    put(f"{directory}/{source.relative_to(ota)}", source.read_bytes(), 0o755)
+            put("etc/systemd/system/finn-boot-health.service", (root / "base/finn-boot-health.service").read_bytes())
+            put("usr/share/finn/ota/grub-ab.cfg", (root / "ota/grub-ab.cfg").read_bytes())
             for arch, suffix, elf, pe in (("aarch64", "aa64", 183, 0xaa64), ("x86_64", "x64", 62, 0x8664)):
                 with self.subTest(arch=arch):
                     kernel = put("boot/vmlinuz-linux", efi(pe))
@@ -85,6 +91,11 @@ class BaseImageTest(unittest.TestCase):
                     payload.write_bytes(b"old")
                     check("differs from")
                     payload.write_bytes((root / "vm/finn-install.sh").read_bytes())
+                    for directory in ("usr/local/bin", "opt/finnos/src/ota"):
+                        module = live / directory / "finn_ota/backend.py"
+                        module.write_bytes(b"old")
+                        check("differs from")
+                        module.write_bytes((ota / "finn_ota/backend.py").read_bytes())
                     loader.write_bytes(efi(0x8664 if arch == "aarch64" else 0xaa64))
                     check("target-architecture")
                     loader.write_bytes(efi(pe))

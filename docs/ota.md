@@ -41,6 +41,12 @@ arming the trial. A failed write leaves the confirmed slot selected.
 
 ### Preparing an installed slot
 
+When assembling an ISO from a prepared root, refresh both the installed
+`finn-update` and the copy in `/opt/finnos/src/ota`. The build checks both
+against the source tree along with the GRUB menu and boot health unit.
+Mixing revisions can make the desktop and administrator see different
+bootloader state.
+
 Before writing a partition the updater checks that both slot labels, the
 mounted root, the boot partition and the data partition belong to the same
 disk. The new root keeps the slot’s original filesystem UUID so Recovery
