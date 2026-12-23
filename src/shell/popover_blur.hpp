@@ -1,12 +1,48 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "shell/dock_rule.hpp"
+
 #include <QPointer>
 #include <QQuickItem>
 #include <QRectF>
 #include <vector>
 
 namespace finn::shell {
+
+// A width animation can leave the actual app row wider than its enclosing
+// pill. The icon centres must follow the row until both settle.
+struct DockFrame {
+    QPointer<QQuickItem> dock;
+    QPointer<QQuickItem> apps;
+    QRectF bounds;
+    QRectF icons;
+    double progress = 0;
+
+    bool refresh() {
+        const auto mapped = [](const QQuickItem* item) {
+            return item && item->isVisible()
+                ? item->mapRectToScene(QRectF(QPointF(), item->size())) : QRectF();
+        };
+        const QRectF next = mapped(dock);
+        const QRectF row = next.isEmpty() ? QRectF() : mapped(apps);
+        const double p = dock ? dock->property("dockProgress").toDouble() : 0.0;
+        if (next == bounds && icons == row && progress == p) return false;
+        bounds = next;
+        icons = row;
+        progress = p;
+        return true;
+    }
+
+    double scale() const { return bounds.height() / kDockHeightPx; }
+
+    QPointF iconCenter(int index, bool past_separator) const {
+        const double offset = index * (kDockAppTileWidthPx + kDockAppTileSpacingPx)
+                            + (past_separator ? kDockAppSepWidthPx : 0)
+                            + kDockAppTileWidthPx / 2.0;
+        return {icons.left() + offset * scale(), icons.center().y()};
+    }
+};
 
 // Search has two glass surfaces sharing one spring. The Loader can destroy
 // both while switching form factors, including halfway through a fade.

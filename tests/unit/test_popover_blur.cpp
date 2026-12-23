@@ -83,4 +83,36 @@ int main(int argc, char** argv) {
     dock.setVisible(false);
     assert(refresh_blurs(hovers) && hovers.front().opacity == 0);
     assert(!refresh_blurs(hovers));
+
+    finn::shell::DockFrame frame;
+    assert(!frame.refresh());
+    {
+        QQuickItem scene;
+        QQuickItem bar(&scene);
+        bar.setTransformOrigin(QQuickItem::Center);
+        bar.setPosition({326, 752});
+        bar.setSize({671, 44});
+        bar.setScale(0.75);
+        bar.setProperty("dockProgress", 1.0);
+        QQuickItem icons(&bar);
+        icons.setPosition({2, 0});
+        icons.setSize({208, 44});
+        frame.dock = &bar;
+        frame.apps = &icons;
+        assert(frame.refresh() && !frame.refresh());
+        assert(frame.bounds == QRectF(409.875, 757.5, 503.25, 33));
+        assert(frame.progress == 1.0 && frame.scale() == 0.75);
+        assert(frame.iconCenter(4, false) == QPointF(552.375, 774));
+        bar.setScale(1);
+        bar.setProperty("dockProgress", 0.45);
+        icons.setX(-24.5);
+        assert(frame.refresh() && frame.progress == 0.45);
+        assert(frame.iconCenter(4, false) == QPointF(489.5, 774));
+        assert(frame.iconCenter(5, true) == QPointF(542.5, 774));
+        bar.setVisible(false);
+        assert(frame.refresh() && frame.bounds.isEmpty() && frame.icons.isEmpty());
+        bar.setVisible(true);
+        assert(frame.refresh() && !frame.icons.isEmpty());
+    }
+    assert(frame.refresh() && frame.bounds.isEmpty() && frame.icons.isEmpty());
 }

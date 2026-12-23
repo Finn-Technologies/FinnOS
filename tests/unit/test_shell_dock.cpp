@@ -191,6 +191,19 @@ bool test_liquid_transition_continuity() {
     }
     CHECK(std::abs(prev_right - (fuse.x + fuse.width)) < 1e-9);
 
+    for (const double scale : {0.75, 1.25, 1.5, 2.0}) {
+        const double left = 42.375;
+        prev_right = left;
+        for (int i = 0; i < 4; ++i) {
+            double px, pw;
+            dock_animated_pill_span(i, left + (xs[i] - dock_x) * scale,
+                                    ws[i] * scale, fuse.merge_t, px, pw, scale);
+            CHECK(std::abs(px - prev_right) < 1e-9);
+            prev_right = px + pw;
+        }
+        CHECK(std::abs(prev_right - (left + dock_total_w * scale)) < 1e-9);
+    }
+
     // Mid-expansion: strictly between resting capsule and full-width docked bar.
     const DockAnimatedBar mid = dock_animated_bar(screen_w, screen_h, dock_x, dock_total_w, 0.71);
     CHECK(mid.fused);

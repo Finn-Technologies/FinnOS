@@ -23,6 +23,21 @@ The icon row and floating pills still follow the user's scale.
 Run `make -C tests/unit test_shell_dock && tests/unit/test_shell_dock` for
 the display-independent geometry checks.
 
+## Moving windows and icons
+
+The shell samples the transformed taskbar row and its app icons after Qt
+updates the frame. The glass, input region and minimize targets use these
+coordinates while a window moves or a new icon stretches the row. The
+compositor receives window IDs and icon centres in `dock-targets.tsv`.
+
+Restore Settings and drag it across the bottom of the display. Check that
+the area under the bar follows the window edge, including when the window
+changes sides without leaving the bar. Move it above the bar and close it.
+Check the floating pills against the wallpaper. Open an unpinned app and
+check that its minimize target lands on the correct side of the separator.
+At 200% on 1280 × 800, the clock and all four floating surfaces should
+remain fully visible with at least 12 output pixels on either side.
+
 ## Hover previews
 
 Tooltips, window previews and context menus register their glass items with

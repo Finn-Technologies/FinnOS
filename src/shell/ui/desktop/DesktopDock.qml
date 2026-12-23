@@ -69,8 +69,7 @@ Row {
         NumberAnimation { duration: 300; easing.type: Easing.OutQuint }
     }
 
-    onDockProgressChanged: ShellCorona.setDockProgress(dockProgress)
-    Component.onCompleted: ShellCorona.setDockProgress(dockProgress)
+    Component.onCompleted: ShellCorona.trackDock(root, appsRow)
 
     // Stage A (0..0.42): pills stretch across the 15px gaps until they kiss.
     // Surface-tension handoff (0.32..0.42): unified capsule takes over seamlessly.

@@ -94,8 +94,8 @@ struct DockAnimatedBar {
 // compositor blur and glass visuals stay in 1:1 pixel lockstep on every frame.
 inline DockAnimatedBar dock_animated_bar(int screen_width,
                                          int screen_height,
-                                         int dock_x,
-                                         int dock_total_w,
+                                         double dock_x,
+                                         double dock_total_w,
                                          double progress) {
     const double p = std::clamp(progress, 0.0, 1.0);
     const double merge_t = dock_smoothstep(0.0, kDockFuseProgress, p);
@@ -110,8 +110,8 @@ inline DockAnimatedBar dock_animated_bar(int screen_width,
     bar.merge_t = merge_t;
     bar.expand_t = expand_t;
     bar.fused = (p >= kDockFuseProgress);
-    bar.x = static_cast<double>(dock_x) * (1.0 - expand_t);
-    const double rest_right = static_cast<double>(dock_x + dock_total_w);
+    bar.x = dock_x * (1.0 - expand_t);
+    const double rest_right = dock_x + dock_total_w;
     const double right = rest_right + (static_cast<double>(screen_width) - rest_right) * expand_t;
     bar.width = std::max(0.0, right - bar.x);
     bar.y = rest_y + (docked_y - rest_y) * expand_t;
@@ -128,8 +128,9 @@ inline void dock_animated_pill_span(int index,
                                     double base_w,
                                     double merge_t,
                                     double& out_x,
-                                    double& out_w) {
-    const double grow = (static_cast<double>(kDockGapPx) * 0.5) * std::clamp(merge_t, 0.0, 1.0);
+                                    double& out_w,
+                                    double scale = 1.0) {
+    const double grow = kDockGapPx * scale * 0.5 * std::clamp(merge_t, 0.0, 1.0);
     const double left_grow = (index > 0) ? grow : 0.0;
     const double right_grow = (index < 3) ? grow : 0.0;
     out_x = base_x - left_grow;

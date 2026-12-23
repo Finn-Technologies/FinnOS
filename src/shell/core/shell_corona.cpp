@@ -615,7 +615,8 @@ void ShellCorona::attachWindow(QQuickWindow* window) {
     // per frame after bindings settle, including resizes with a stationary spring.
     connect(window, &QQuickWindow::afterAnimating, this, [this]() {
         const bool panels_changed = refresh_blurs(popover_blurs_);
-        if (refresh_blurs(hover_blurs_)) updateInputRegion();
+        const bool dock_changed = dock_frame_.refresh();
+        if (refresh_blurs(hover_blurs_) || dock_changed) updateInputRegion();
         else if (panels_changed) publishBlurRects();
     });
     connect(shell_window_, &QWindow::widthChanged, this, &ShellCorona::refreshDisplayInsets);
@@ -629,11 +630,9 @@ void ShellCorona::attachWindow(QQuickWindow* window) {
     updateInputRegion();
 }
 
-void ShellCorona::setDockProgress(double progress) {
-    const double clamped = std::clamp(progress, 0.0, 1.0);
-    if (std::abs(dock_progress_ - clamped) < 0.0005) return;
-    dock_progress_ = clamped;
-    publishBlurRects();
+void ShellCorona::trackDock(QQuickItem* dock, QQuickItem* apps) {
+    dock_frame_.dock = dock;
+    dock_frame_.apps = apps;
 }
 
 void ShellCorona::setNotificationStackExpandProgress(double progress) {
@@ -671,52 +670,11 @@ void ShellCorona::publishBlurRects() {
                           ? static_cast<double>(compositor_out_h_) / static_cast<double>(h)
                           : 1.0;
 
-    // Compute exact Dock pill rects for real-time compositor blur
-    const QVariantList items = dockItems();
-    const int n_items = static_cast<int>(items.size());
-    bool has_sep = false;
-    for (const QVariant& iv : items) {
-        if (iv.toMap().value(QStringLiteral("separatorBefore")).toBool()) {
-            has_sep = true;
-            break;
-        }
-    }
-    // Convert FinnTheme.scale from output pixels into shell-window logical
-    // pixels (dividing by sy = compositor_out_h / shell_h) so wp_fractional_scale_v1
-    // never double-scales the dock or popovers, even mid-scale-transition.
-    const int base_apps_w = dock_apps_pill_width(n_items, has_sep);
-    const int base_right_w = 130 + kDockGapPx +
-                             (battery_available_ ? 164 : 130) + kDockGapPx + 154;
-    const int base_total_w = base_apps_w + kDockGapPx + base_right_w;
-    const qreal raw_scale =
-        std::clamp(finn::ui::FinnThemeManager::instance().tokens().scale, 0.75, 3.0) / sy;
-    const qreal max_dock_scale = std::max<qreal>(
-        0.5 / sy, static_cast<qreal>(w - 24.0 / sx) / std::max(1, base_total_w));
-    const qreal ui_scale = std::min(raw_scale, max_dock_scale);
-    const auto scaled = [ui_scale](int value) {
-        return static_cast<int>(std::lround(static_cast<qreal>(value) * ui_scale));
-    };
-    const int apps_pill_w = scaled(base_apps_w);
-    const int kHomeW = scaled(130);
-    const int kHwW = scaled(battery_available_ ? 164 : 130);
-    const int kTimeW = scaled(154);
-    const int kGap = scaled(kDockGapPx);
-    const int kDockH = scaled(kDockHeightPx);
-    const int right_group_w = kHomeW + kGap + kHwW + kGap + kTimeW;
-    const int dock_total_w = apps_pill_w + kGap + right_group_w;
-    const int dock_x = dock_layout_x(w, base_apps_w, base_right_w) -
-                       static_cast<int>(std::lround(
-                           static_cast<double>(dock_total_w - base_total_w) / 2.0));
-
-    const DockAnimatedBar bar = dock_animated_bar(w, h, dock_x, dock_total_w, dock_progress_);
-    const double float_margin = std::round(20.0 * ui_scale);
-    const double docked_h = dockedBarHeight();
-    const double float_h = 44.0 * ui_scale;
-    const double fused_h = float_h + (docked_h - float_h) * bar.expand_t;
-    const double fused_bottom = (static_cast<double>(h) - float_margin) + float_margin * bar.expand_t;
-    const double fused_y = std::max(0.0, fused_bottom - fused_h);
-    const double bar_center_y = fused_bottom - fused_h / 2.0;
-    const int dock_y = std::max(0, static_cast<int>(std::lround(bar_center_y - kDockH / 2.0)));
+    const auto& row = dock_frame_.bounds;
+    const double ui_scale = dock_frame_.scale();
+    const auto bar = dock_animated_bar(w, h, row.x(), row.width(), dock_frame_.progress);
+    const double fused_h = row.height() + (dockedBarHeight() - row.height()) * bar.expand_t;
+    const double fused_y = row.center().y() - fused_h / 2.0;
 
     // Publish exact frosted-glass rects matching DesktopShell.qml / popover QML geometry
     // in compositor output coordinates (logical * sx/sy).
@@ -734,28 +692,21 @@ void ShellCorona::publishBlurRects() {
                QByteArray::number(pr) + '\t' + QByteArray::number(opacity, 'f', 3) + '\n';
     };
     if (!locked_ && !oobe_active_) {
-        // 1. Desktop taskbar: pre-fuse (4 pills stretching across gaps) or
-        // fused capsule expanding smoothly to the full-width docked bar.
-        if (bar.fused) {
+        if (!row.isEmpty() && bar.fused) {
             addRect(bar.x, fused_y, bar.width, fused_h, bar.radius * ui_scale);
-        } else {
-            const double pill_xs[4] = {
-                static_cast<double>(dock_x),
-                static_cast<double>(dock_x + apps_pill_w + kGap),
-                static_cast<double>(dock_x + apps_pill_w + kGap + kHomeW + kGap),
-                static_cast<double>(dock_x + apps_pill_w + kGap + kHomeW + kGap + kHwW + kGap),
-            };
-            const double pill_ws[4] = {
-                static_cast<double>(apps_pill_w),
-                static_cast<double>(kHomeW),
-                static_cast<double>(kHwW),
-                static_cast<double>(kTimeW),
-            };
+        } else if (!row.isEmpty()) {
+            // The apps pill is animated independently when a tile is added.
+            const double gap = kDockGapPx * ui_scale;
+            const double nav = 130 * ui_scale;
+            const double hw = (battery_available_ ? 164 : 130) * ui_scale;
+            const double clock = 154 * ui_scale;
+            const double widths[] = {row.width() - nav - hw - clock - 3 * gap, nav, hw, clock};
+            double x = row.x();
             for (int i = 0; i < 4; ++i) {
-                double px = 0.0;
-                double pw = 0.0;
-                dock_animated_pill_span(i, pill_xs[i], pill_ws[i], bar.merge_t, px, pw);
-                addRect(px, dock_y, pw, kDockH, kDockPillRadiusPx * ui_scale);
+                double px = 0.0, pw = 0.0;
+                dock_animated_pill_span(i, x, widths[i], bar.merge_t, px, pw, ui_scale);
+                addRect(px, row.y(), pw, row.height(), kDockPillRadiusPx * ui_scale);
+                x += widths[i] + gap;
             }
         }
 
@@ -766,7 +717,7 @@ void ShellCorona::publishBlurRects() {
                     blur.scaled_radius, blur.opacity);
         }
 
-        // 3. NotificationStack.qml: top-right glass cards. Keep the compositor
+        // NotificationStack.qml: top-right glass cards. Keep the compositor
         // blur mask aligned as the stack opens on hover.
         if (notif_model_ && notif_model_->count() > 0) {
             const int count = notif_model_->count();
@@ -795,70 +746,47 @@ void ShellCorona::publishBlurRects() {
         }
     }
     const QString dir = QString::fromLatin1(finn::kCompositorStateDir);
-    // Compare-before-write, like dock-targets below: publishBlurRects runs
-    // per animation frame, and rewriting + renaming the file every frame
-    // woke the compositor's state watcher (and this shell's own) 60-240x/s
-    // even when the rects had not changed by a single pixel.
-    if (out != blur_rects_raw_) {
-        blur_rects_raw_ = out;
-        const QString dst = dir + QLatin1Char('/') + QString::fromLatin1(finn::kBlurRectsFile);
-        const QString tmp = dst + QStringLiteral(".tmp");
-        QFile f(tmp);
-        if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-            f.write(out);
-            f.close();
-            ::chmod(tmp.toUtf8().constData(), 0644);
-            ::rename(tmp.toUtf8().constData(), dst.toUtf8().constData());
+    // Only a successful rename should suppress retries. Otherwise a failed
+    // clear can leave the previous hover rectangle on screen indefinitely.
+    const auto publish = [&dir](const char* name, const QByteArray& data, QByteArray& previous) {
+        if (!previous.isNull() && data == previous) return;
+        QSaveFile file(dir + QLatin1Char('/') + QString::fromLatin1(name));
+        if (!file.open(QIODevice::WriteOnly) ||
+            !file.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup | QFile::ReadOther) ||
+            file.write(data) != data.size() || !file.commit()) {
+            qWarning("Cannot publish %s: %s", name, qPrintable(file.errorString()));
+            return;
         }
-    }
-
-    // Publish each open/minimized window's taskbar icon center in compositor
-    // output coordinates so finn-comp animates minimize straight into the icon
-    // without ever knowing app IDs.
-    const double row_w =
-        n_items * static_cast<double>(kDockAppTileWidthPx) +
-        std::max(0, n_items - 1) * static_cast<double>(kDockAppTileSpacingPx) +
-        (has_sep ? static_cast<double>(kDockAppSepWidthPx) : 0.0);
-    double cur_x = static_cast<double>(dock_x) + std::max(0.0, (apps_pill_w - row_w) * 0.5);
-    const double icon_cy = (static_cast<double>(dock_y) + 22.0) * sy;
+        previous = data.isNull() ? QByteArray("") : data;
+    };
+    publish(finn::kBlurRectsFile, out, blur_rects_raw_);
 
     // Menu dropdowns float over windows. Only their persistent bar needs
     // space in the desktop work area, in the same units as the dock targets.
     const int menu_bar_h = (macos_menu_visible_ || macos_status_visible_) && !locked_
-        ? std::max(std::max(22, scaled(30)), notchHeight()) : 0;
+        ? std::max({22, qRound(30 * ui_scale), notchHeight()}) : 0;
     const int top_logical = !locked_ ? std::max(menu_bar_h, notchHeight()) : 0;
     const int top = top_logical > 0
         ? static_cast<int>(std::lround(top_logical * sy)) : 0;
     QByteArray targets = "#TOP\t" + QByteArray::number(top) + '\n';
-    for (const QVariant& iv : items) {
-        const QVariantMap im = iv.toMap();
-        if (im.value(QStringLiteral("separatorBefore")).toBool()) {
-            cur_x += static_cast<double>(kDockAppSepWidthPx);
-        }
-        const double icon_cx = (cur_x + static_cast<double>(kDockAppTileWidthPx) * 0.5) * sx;
-        const QVariantList wins = im.value(QStringLiteral("windows")).toList();
-        for (const QVariant& wv : wins) {
-            const QString wid = wv.toMap().value(QStringLiteral("id")).toString();
-            if (!wid.isEmpty()) {
-                targets += wid.toUtf8() + '\t' +
-                           QByteArray::number(static_cast<int>(std::lround(icon_cx))) + '\t' +
-                           QByteArray::number(static_cast<int>(std::lround(icon_cy))) + '\n';
+    if (!dock_frame_.icons.isEmpty()) {
+        int index = 0;
+        bool past_separator = false;
+        const auto items = dockItems();
+        for (const QVariant& iv : items) {
+            const QVariantMap im = iv.toMap();
+            past_separator |= im.value(QStringLiteral("separatorBefore")).toBool();
+            const QPointF center = dock_frame_.iconCenter(index++, past_separator);
+            const QVariantList wins = im.value(QStringLiteral("windows")).toList();
+            for (const QVariant& wv : wins) {
+                const QString wid = wv.toMap().value(QStringLiteral("id")).toString();
+                if (wid.isEmpty()) continue;
+                targets += wid.toUtf8() + '\t' + QByteArray::number(qRound(center.x() * sx)) +
+                           '\t' + QByteArray::number(qRound(center.y() * sy)) + '\n';
             }
         }
-        cur_x += static_cast<double>(kDockAppTileWidthPx + kDockAppTileSpacingPx);
     }
-    if (targets != dock_targets_raw_) {
-        const QString t_dst = dir + QLatin1Char('/') + QString::fromLatin1(finn::kDockTargetsFile);
-        const QString t_tmp = t_dst + QStringLiteral(".tmp");
-        QFile tf(t_tmp);
-        if (tf.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-            tf.write(targets);
-            tf.close();
-            ::chmod(t_tmp.toUtf8().constData(), 0644);
-            if (::rename(t_tmp.toUtf8().constData(), t_dst.toUtf8().constData()) == 0)
-                dock_targets_raw_ = targets;
-        }
-    }
+    publish(finn::kDockTargetsFile, targets, dock_targets_raw_);
 }
 
 void ShellCorona::updateInputRegion() {
@@ -867,54 +795,8 @@ void ShellCorona::updateInputRegion() {
 
     const int w = std::max(1, shell_window_->width());
     const int h = std::max(1, shell_window_->height());
-    const double sx = (compositor_out_w_ > 0)
-                          ? static_cast<double>(compositor_out_w_) / static_cast<double>(w)
-                          : 1.0;
-    const double sy = (compositor_out_h_ > 0)
-                          ? static_cast<double>(compositor_out_h_) / static_cast<double>(h)
-                          : 1.0;
-    const QVariantList items = dockItems();
-    const int n_items = static_cast<int>(items.size());
-    bool has_sep = false;
-    for (const QVariant& iv : items) {
-        if (iv.toMap().value(QStringLiteral("separatorBefore")).toBool()) {
-            has_sep = true;
-            break;
-        }
-    }
-    // Convert FinnTheme.scale from output pixels into shell-window logical
-    // pixels (dividing by sy = compositor_out_h / shell_h) so wp_fractional_scale_v1
-    // never double-scales the dock or popovers, even mid-scale-transition.
-    const int base_apps_w = dock_apps_pill_width(n_items, has_sep);
-    const int base_right_w = 130 + kDockGapPx +
-                             (battery_available_ ? 164 : 130) + kDockGapPx + 154;
-    const int base_total_w = base_apps_w + kDockGapPx + base_right_w;
-    const qreal raw_scale =
-        std::clamp(finn::ui::FinnThemeManager::instance().tokens().scale, 0.75, 3.0) / sy;
-    const qreal max_dock_scale = std::max<qreal>(
-        0.5 / sy, static_cast<qreal>(w - 24.0 / sx) / std::max(1, base_total_w));
-    const qreal ui_scale = std::min(raw_scale, max_dock_scale);
-    const auto scaled = [ui_scale](int value) {
-        return static_cast<int>(std::lround(static_cast<qreal>(value) * ui_scale));
-    };
-    const int apps_pill_w = scaled(base_apps_w);
-    const int kHomeW = scaled(130);
-    const int kHwW = scaled(battery_available_ ? 164 : 130);
-    const int kTimeW = scaled(154);
-    const int kGap = scaled(kDockGapPx);
-    const int kDockH = scaled(kDockHeightPx);
-    const int right_group_w = kHomeW + kGap + kHwW + kGap + kTimeW;
-    const int dock_total_w = apps_pill_w + kGap + right_group_w;
-    const int dock_x = dock_layout_x(w, base_apps_w, base_right_w) -
-                       static_cast<int>(std::lround(
-                           static_cast<double>(dock_total_w - base_total_w) / 2.0));
-    const bool docked = dockDocked();
-    const int float_margin = scaled(20);
-    const int dock_surface_h = docked ? static_cast<int>(std::ceil(dockedBarHeight())) : kDockH;
-    const int dock_bar_y = std::max(0, h - dock_surface_h);
-    const int dock_y = docked ? std::max(0, h - (dock_surface_h + kDockH) / 2)
-                              : std::max(0, (h - float_margin) - kDockH);
-
+    const auto& row = dock_frame_.bounds;
+    const double ui_scale = dock_frame_.scale();
     if (locked_ || !active_panel_.isEmpty()) {
         shell_window_->setMask(QRegion());
         return;
@@ -927,11 +809,10 @@ void ShellCorona::updateInputRegion() {
         return;
     }
     QRegion reg;
-    if (docked) {
-        reg |= QRect(0, dock_bar_y, w, dock_surface_h);
-    } else {
-        reg |= QRect(std::max(0, dock_x - 8), std::max(0, dock_y - 8),
-                     dock_total_w + 16, kDockH + 16);
+    if (!row.isEmpty()) {
+        const auto bar = dock_animated_bar(w, h, row.x(), row.width(), dock_frame_.progress);
+        const double height = row.height() + (dockedBarHeight() - row.height()) * bar.expand_t;
+        reg |= QRectF(bar.x, row.center().y() - height / 2.0, bar.width, height).toAlignedRect();
     }
     if (notif_model_ && notif_model_->count() > 0) {
         reg |= QRect(std::max(0, w - 364), 12, 352, 160);
@@ -942,18 +823,21 @@ void ShellCorona::updateInputRegion() {
     for (const auto& blur : hover_blurs_) {
         if (blur.opacity <= 0) continue;
         auto bridge = blur.bounds.toAlignedRect().adjusted(-4, -4, 4, 0);
-        bridge.setBottom(std::max(bridge.bottom(), dock_y + 4));
+        bridge.setBottom(std::max(bridge.bottom(), qRound(row.top()) + 4));
         reg |= bridge.intersected(QRect(0, 0, w, h));
     }
     // macOS global menu bar strip (and its open dropdown band): without
     // these rects the mask would pass every top-bar click to the app.
     if (macos_menu_visible_ || macos_status_visible_) {
-        const int bar_h = std::max(std::max(22, scaled(30)), notchHeight());
+        const int bar_h = std::max({22, qRound(30 * ui_scale), notchHeight()});
         reg |= QRect(0, 0, w, bar_h);
         if (macos_menu_dropdown_open_) {
-            reg |= QRect(0, bar_h, w, scaled(340));
+            reg |= QRect(0, bar_h, w, qRound(340 * ui_scale));
         }
     }
+    // Qt treats an empty mask as a request for the entire window. During a
+    // Loader switch there may be no visible shell controls for a frame.
+    if (reg.isEmpty()) reg = QRegion(-1, -1, 1, 1);
     shell_window_->setMask(reg);
 }
 

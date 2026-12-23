@@ -287,7 +287,7 @@ public:
     Q_INVOKABLE void registerPopoverBlur(QQuickItem* panel, QQuickItem* surface, qreal radius);
     Q_INVOKABLE bool copyToClipboard(const QString& text);
     Q_INVOKABLE void registerDockHover(QQuickItem* surface, qreal radius);
-    Q_INVOKABLE void setDockProgress(double progress);
+    Q_INVOKABLE void trackDock(QQuickItem* dock, QQuickItem* apps);
     Q_INVOKABLE void setNotificationStackExpandProgress(double progress);
 
     Q_INVOKABLE void launchApp(const QString& appId);
@@ -447,7 +447,7 @@ private:
     bool oobe_active_ = false;
     std::vector<PopoverBlur> hover_blurs_;
     std::vector<PopoverBlur> popover_blurs_;
-    double dock_progress_ = 0.0;
+    DockFrame dock_frame_;
     QByteArray dock_targets_raw_;
     QByteArray blur_rects_raw_;
     QPointer<QQuickWindow> shell_window_;

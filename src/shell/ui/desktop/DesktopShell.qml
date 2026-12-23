@@ -19,9 +19,11 @@ Item {
     readonly property real effectiveScale: FinnTheme.scale / windowScale
     // Clamp dock and popover scales so they never overflow the display width or
     // height even at 250%-300% scale on smaller outputs, and animate smoothly.
-    readonly property real targetDockScale: Math.min(effectiveScale, Math.max(0.5 / windowScale, (width - 24 / windowScale) / Math.max(1, dock.width)))
-    property real uiScale: targetDockScale
-    Behavior on uiScale {
+    readonly property real dockMargin: 12 / windowScale
+    readonly property real dockScaleLimit: Math.max(1, width - 2 * dockMargin) / Math.max(dockBaseTotalW, dock.width)
+    property real animatedDockScale: Math.min(effectiveScale, dockScaleLimit)
+    readonly property real uiScale: Math.min(animatedDockScale, dockScaleLimit)
+    Behavior on animatedDockScale {
         enabled: !FinnTheme.reducedMotion
         NumberAnimation { duration: 240; easing.type: Easing.OutQuint }
     }
@@ -37,7 +39,7 @@ Item {
     readonly property real popoverGap: Math.round(15 * root.uiScale)
     readonly property int dockRightGroupW: 130 + 15 + (ShellCorona.batteryAvailable ? 164 : 130) + 15 + 154
     readonly property int dockBaseTotalW: 254 + 15 + dockRightGroupW
-    readonly property int dockRightEdge: Math.round((width + dockBaseTotalW) / 2)
+    readonly property real dockRightEdge: Math.min(width - dockMargin, Math.round((width + dockBaseTotalW * uiScale) / 2))
 
     // Click outside open popover to dismiss cleanly
     MouseArea {
@@ -194,7 +196,8 @@ Item {
         glassTop: unifiedTaskbar.y
         scale: root.uiScale
         transformOrigin: Item.Center
-        x: Math.max(12, root.dockRightEdge - width)
+        // The anchor and edge margin apply to the transformed row.
+        x: Math.max(root.dockMargin, root.dockRightEdge - width * scale) - width * (1 - scale) / 2
         y: unifiedTaskbar.barCenterY - height / 2.0
         z: 30
     }
