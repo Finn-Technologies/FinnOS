@@ -17,6 +17,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 class BaseImageTest(unittest.TestCase):
 
+    def test_viewer_and_printing_have_qt_pdf_on_clean_install(self):
+        for profile in ("x86_64", "aarch64", "apple-silicon"):
+            with self.subTest(profile=profile):
+                packages = (Path(ROOT) / f"base/packages.{profile}").read_text().splitlines()
+                self.assertEqual(packages.count("qt6-webengine"), 1)
+        self.assertIn("qt6-webengine", (Path(ROOT) / "vm/deploy.sh").read_text().split())
+
     def test_seatd_binds_inside_its_own_runtime_directory(self):
         root = Path(ROOT)
         overlay = root / "base/airootfs/usr/lib"

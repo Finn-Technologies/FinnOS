@@ -77,7 +77,7 @@ mv "$WORK/finnos-runtime.tar.gz" "$BUILD/finnos-runtime.tar.gz"
 cat > "$BUILD/PKGBUILD" <<EOF
 pkgname=finnos-runtime
 pkgver=$VERSION
-pkgrel=1
+pkgrel=2
 pkgdesc="The FinnOS compositor, app runtime, session and shell"
 arch=('$ARCH')
 url="https://github.com/Finn-Technologies/FinnOS"
@@ -89,9 +89,10 @@ depends=('glibc' 'systemd-libs' 'freetype2' 'fontconfig' 'libwebp'
          'pipewire' 'pipewire-pulse' 'wireplumber' 'udiskie'
          'libcups' 'cups' 'cups-filters' 'ghostscript' 'avahi' 'ipp-usb' 'qpdf'
          'ca-certificates' 'vulkan-icd-loader' 'vulkan-swrast' 'libx11' 'libxcursor' 'libxi' 'libxrandr' 'libxkbcommon-x11'
-         'qt6-base' 'qt6-wayland' 'qt6-svg' 'layer-shell-qt' 'xorg-xwayland')
+         'qt6-base' 'qt6-wayland' 'qt6-svg' 'qt6-declarative' 'qt6-webengine'
+         'qt6-imageformats' 'layer-shell-qt' 'xorg-xwayland')
 makedepends=('base-devel' 'cmake' 'ninja' 'rust' 'pkgconf' 'wayland' 'wayland-protocols'
-             'qt6-tools' 'qt6-declarative')
+             'qt6-tools' 'qt6-shadertools')
 options=(!strip)
 
 build() {

@@ -80,6 +80,8 @@ qt6-imageformats
 qt6-tools
 qt6-declarative
 qt6-shadertools
+# Qt PDF and PDF Quick for Viewer and print previews.
+qt6-webengine
 ca-certificates
 vulkan-icd-loader
 vulkan-swrast

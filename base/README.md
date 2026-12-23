@@ -19,6 +19,11 @@ It produces a separate raw USB image for a clean UEFI installation.
 
 ---
 
+Viewer and print previews require Qt PDF. The `qt6-webengine` package supplies
+both `Qt6Pdf` and `Qt6PdfQuick`, including the development files used during
+configuration. Keep it on build machines and installed images when changing
+the default browser.
+
 ## 2. Seat management
 
 The packaged `seatd` service uses a private runtime directory. Its view of `/run` maps to `/run/seatd` on the host. This lets the daemon create its socket with `ProtectSystem=strict` enabled. The `finn-seatd.conf` tmpfiles rule links the standard client path `/run/seatd.sock` to that socket. Keep the service drop-in and the tmpfiles rule together when building an image or a runtime package.

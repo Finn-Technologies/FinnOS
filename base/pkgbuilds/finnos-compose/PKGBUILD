@@ -15,14 +15,16 @@
 
 pkgname=finnos-compose
 pkgver=0.2.0
-pkgrel=2
+pkgrel=3
 pkgdesc='The FinnOS compositor, app runtime, session and shell'
 arch=('x86_64' 'aarch64')
 url='https://finnos.org'
 license=('MIT')
-depends=('glibc' 'wlroots0.20' 'systemd-libs' 'libdrm' 'libinput' 'libxkbcommon'
-         'wayland' 'freetype2' 'fontconfig' 'python-fonttools' 'libwebp' 'mesa' 'libglvnd' 'seatd' 'udiskie')
-makedepends=('base-devel' 'pkgconf' 'wayland')
+depends=('glibc' 'systemd-libs' 'libdrm' 'libinput' 'libxkbcommon'
+         'wayland' 'freetype2' 'fontconfig' 'python-fonttools' 'libwebp' 'mesa' 'libglvnd' 'seatd' 'udiskie'
+         'qt6-base' 'qt6-wayland' 'qt6-svg' 'qt6-declarative' 'qt6-webengine' 'qt6-imageformats'
+         'layer-shell-qt' 'xorg-xwayland' 'libcups' 'qpdf')
+makedepends=('base-devel' 'cmake' 'ninja' 'pkgconf' 'rust' 'wayland-protocols' 'qt6-tools' 'qt6-shadertools')
 options=('!strip')
 
 _src="${FINNOS_SRC:-$(realpath "$startdir/../../..")}"

@@ -236,6 +236,7 @@ libwebp
 alsa-lib
 libdrm
 seatd
+qt6-webengine
 python
 git
 curl

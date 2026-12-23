@@ -53,6 +53,15 @@ class RuntimeReleaseTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertIn(path, body)
 
+    def test_pdf_and_qml_are_runtime_dependencies(self):
+        for script in ("scripts/build-runtime-pkg.sh", "base/pkgbuilds/finnos-compose/PKGBUILD"):
+            with self.subTest(script=script):
+                body = self.read(script)
+                depends = re.search(r"^depends=\(([^)]*)\)", body, re.MULTILINE)
+                self.assertIsNotNone(depends)
+                packages = set(re.findall(r"'([^']+)'", depends.group(1)))
+                self.assertFalse({"qt6-webengine", "qt6-declarative", "qt6-svg", "libcups", "qpdf"} - packages)
+
     def test_workflow_publishes_the_same_asset_the_frontend_looks_for(self):
         body = self.read(".github", "workflows", "runtime.yml")
         self.assertIn("finnos-runtime-${version}-${arch}.pkg.tar.zst", body)
