@@ -73,6 +73,14 @@ Existing installations keep their current mount layout.
 
 **Omitting `--mode` selects `clean` and erases the chosen disk.** Specify the mode explicitly in scripts. The installer rejects duplicate storage fields, unknown modes, mismatched partition options and incomplete free-space ranges. Provide sizes and offsets in whole positive decimal MiB. Use `--ab-slots` only with a clean GPT installation. Recovery and the command-line installer both require a known disk capacity before erasure.
 
+Use `--yes` with an explicit `--disk`. A command with arguments ignores
+boot-time installation choices, including `finn.yes` and `finn.ab`. The
+automatic invocation without arguments accepts one `finn.disk=` target.
+It requests confirmation unless `finn.yes` is also present. With no named
+target the interactive prompt lists unmounted writable disks and omits
+the installer image, optical drives, loop devices and RAM disks. Every
+selection still goes through the storage checks below.
+
 For `dualboot-free`, `--free-start-mb` is inclusive and `--free-end-mb` is exclusive. Both values must fit inside one current free region. Omit both to select the largest suitable gap. Recovery rounds the start up and the end down to whole MiB. The installer checks byte boundaries again with `parted` and reserves space for any required boot partitions before writing.
 
 Back up existing systems before resizing. For `dualboot-resize`, `--resize-mb` is the desired filesystem size. The installer keeps a 4 MiB margin before aligning the partition end. It checks the partition table against the kernel, checks MBR capacity and verifies the resulting space before formatting. NTFS needs a clean Windows shutdown with Fast Startup disabled. The installer tests the exact byte count with `ntfsresize --no-action` and leaves any pending Windows check intact. An ext filesystem check requiring a reboot stops the resize. Btrfs resizing supports single-device volumes only.

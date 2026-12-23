@@ -487,7 +487,15 @@ printf 'FAKE_KERNEL' > "$dst/boot/vmlinuz-linux"
             else:
                 self._write_tool(simple, f'echo "{simple} $*" >> "{st}/calls.log"\nexit 0')
 
-    def run(self, extra_args, *, uefi=True, installer=INSTALLER):
+    def with_boot_options(self, options):
+        cmdline = Path(self.tmp) / "cmdline"
+        cmdline.write_text(options + "\n")
+        installer = Path(self.tmp) / "installer"
+        installer.write_text(Path(INSTALLER).read_text().replace("/proc/cmdline", str(cmdline)))
+        installer.chmod(0o755)
+        return str(installer)
+
+    def run(self, extra_args, *, uefi=True, installer=INSTALLER, stdin=""):
         env = os.environ.copy()
         env["PATH"] = self.bin_dir + os.pathsep + env.get("PATH", "")
         env["FINN_TARGET_MNT"] = self.mnt_dir
@@ -502,6 +510,7 @@ printf 'FAKE_KERNEL' > "$dst/boot/vmlinuz-linux"
         return subprocess.run(
             [installer] + extra_args,
             env=env,
+            input=stdin,
             text=True,
             capture_output=True,
             check=False,
@@ -527,6 +536,61 @@ class RecoveryInstallerEndToEndTest(unittest.TestCase):
         self.assertFalse(h.sfdisk_spec())
         self.assertNotRegex(h.calls(), r"wipefs -a|mkfs\.| mkpart | resizepart | rm [0-9]|ntfsfix|"
                            r"ntfsresize|resize2fs|btrfs filesystem resize|swapoff|arch-chroot|sgdisk -e")
+
+    def test_boot_confirmation_does_not_follow_a_manual_disk_choice(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = _InstallerHarness(tmp)
+            script = h.with_boot_options("finn.install finn.disk=/dev/previous finn.ab finn.yes")
+            result = h.run(["--disk", h.disk, "--offline-only"], installer=script)
+            self.assert_no_disk_writes(h, result, "not confirmed")
+            result = h.run(["--disk", h.disk, "--yes", "--offline-only"], installer=script)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertNotIn("FINNOS_A", h.sfdisk_spec())
+
+    def test_unattended_install_requires_one_named_disk(self):
+        for flags, args in (("finn.yes", []), ("finn.disk=TARGET finn.disk=/dev/other finn.yes", []),
+                            ("finn.disk= finn.yes", []), ("", ["--yes"])):
+            with self.subTest(flags=flags, args=args), tempfile.TemporaryDirectory() as tmp:
+                h = _InstallerHarness(tmp)
+                script = h.with_boot_options("finn.install " + flags.replace("TARGET", h.disk))
+                result = h.run(args, installer=script, stdin=h.disk + "\n")
+                self.assert_no_disk_writes(h, result, "disk")
+                self.assertNotIn("Disk to install onto", result.stdout)
+
+    def test_automatic_boot_can_still_install_ab_to_the_named_disk(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = _InstallerHarness(tmp)
+            script = h.with_boot_options(f"finn.install finn.disk={h.disk} finn.ab finn.yes")
+            result = h.run([], installer=script)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("FINNOS_B", h.sfdisk_spec())
+
+    def test_prompt_omits_read_only_boot_media_mounted_disks_and_memory_devices(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = _InstallerHarness(tmp)
+            h._write_tool("lsblk", """
+case "$*" in
+    *PATH,TYPE,RO,SIZE,MODEL*)
+        echo "/dev/sda disk 0 128G Editor Disk"
+        echo "/dev/sdb disk 1 32G Read only"
+        echo "/dev/sdc disk 0 16G Live USB"
+        echo "/dev/sdd disk 0 16G Mounted"
+        echo "/dev/sr0 rom 1 2G Boot CD"
+        echo "/dev/loop0 loop 0 2G"
+        echo "/dev/zram0 disk 0 2G" ;;
+    *TYPE,RO,MOUNTPOINTS*)
+        echo 'disk 0'
+        if [ "${@: -1}" = /dev/sdd ]; then echo 'part 0 /media'; fi ;;
+    *FSTYPE*)
+        if [ "${@: -1}" = /dev/sdc ]; then echo 'iso9660'; fi ;;
+    *) exit 91 ;;
+esac""")
+            result = h.run([], installer=h.with_boot_options("finn.install"))
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+            self.assertIn("/dev/sda  128G  Editor Disk", result.stdout)
+            for name in ("sdb", "sdc", "sdd", "sr0", "loop0", "zram0"):
+                self.assertNotIn("/dev/" + name, result.stdout)
+            self.assertIn("no disk named", result.stderr + result.stdout)
 
     def test_invalid_storage_request_never_becomes_clean_install(self):
         for args, message in (

@@ -232,7 +232,7 @@ usage: finn-install --disk <device> [options]
   --profile-packages <dir>   optional offline directory of signed packages and dependencies
   --ab-slots                 partition for OTA A/B slots (FINNOS_A/B/DATA)
   --compact                  lower-tier layout: 8 GB minimum, 256 MiB EFI, one system copy
-  --yes                      unattended: do not prompt for confirmation
+  --yes                      unattended install, requires --disk
   -h, --help                 show this help
 
 There is no default disk, and finn-install never guesses one.
@@ -241,6 +241,7 @@ EOF
 
 # A second target or a missing value can change which disk a caller intended
 # to erase. Accept both option spellings, but only one value for each field.
+initial_args=$#
 storage_options=" "
 while [ $# -gt 0 ]; do
     option="${1%%=*}"
@@ -324,15 +325,23 @@ if [ -r /proc/cmdline ]; then
 fi
 # Bash 3 treats an empty array as unset under nounset.
 for word in "${boot_args[@]-}"; do
+    case "$word" in archisolabel=*) LIVE_ISO_LABEL="${word#archisolabel=}" ;; esac
+    # Boot-time consent belongs to the automatic invocation. An explicit
+    # command from Recovery or the live shell makes its own disk choice.
+    [ "$initial_args" = 0 ] || continue
     case "$word" in
-        archisolabel=*)  LIVE_ISO_LABEL="${word#archisolabel=}" ;;
-        finn.disk=*)     [ -n "$DISK_ARG" ] || DISK_ARG="${word#finn.disk=}" ;;
+        finn.disk=*)
+            [ -z "$DISK_ARG" ] && [ -n "${word#finn.disk=}" ] ||
+                die "expected exactly one nonempty finn.disk target"
+            DISK_ARG="${word#finn.disk=}" ;;
         finn.hostname=*) [ -n "$HOSTNAME_ARG" ] || HOSTNAME_ARG="${word#finn.hostname=}" ;;
         finn.timezone=*) [ -n "$TIMEZONE_ARG" ] || TIMEZONE_ARG="${word#finn.timezone=}" ;;
         finn.ab)         AB_SLOTS=1 ;;
         finn.yes)        ASSUME_YES=1 ;;
     esac
 done
+[ "$ASSUME_YES" != 1 ] || [ -n "$DISK_ARG" ] ||
+    die "unattended installation requires an explicit disk target"
 
 if [ -n "$HOSTNAME_ARG" ]; then
     printf '%s' "$HOSTNAME_ARG" | grep -qE '^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$' ||
@@ -425,9 +434,26 @@ if grep -Eq '(^| )finn\.secure=live( |$)' /proc/cmdline || [ -e /run/finn-secure
     secure_preflight /run/finn-secure
 fi
 
+list_install_disks() {
+    local list node kind ro size model tree formats found=0
+    list="$(lsblk -dnpo PATH,TYPE,RO,SIZE,MODEL)" || die "cannot list disks"
+    while read -r node kind ro size model; do
+        [ "$kind" = disk ] && [ "$ro" = 0 ] || continue
+        case "$node" in /dev/zram*|/dev/ram[0-9]*|/dev/fd[0-9]*) continue ;; esac
+        tree="$(lsblk -rno TYPE,RO,MOUNTPOINTS "$node")" || continue
+        awk 'NF != 2 || ($1 != "disk" && $1 != "part") || $2 != "0" {exit 1}' <<< "$tree" || continue
+        # Copy-to-RAM boots may have unmounted the installer USB already.
+        formats="$(lsblk -rno FSTYPE "$node")" || continue
+        grep -qix iso9660 <<< "$formats" && continue
+        printf '  %s  %s  %s\n' "$node" "$size" "$model"
+        found=1
+    done <<< "$list"
+    [ "$found" = 1 ] || echo "No unmounted writable disks detected."
+}
+
 if [ -z "$DISK_ARG" ]; then
-    echo "No disk was named. Disks on this machine:"
-    lsblk -dno NAME,SIZE,TYPE,MODEL 2>/dev/null | sed 's#^#  /dev/#' || true
+    echo "Unmounted writable disks:"
+    list_install_disks
     echo
     while :; do
         printf 'Disk to install onto (e.g. /dev/sda), or Ctrl-C to abort:\n'
