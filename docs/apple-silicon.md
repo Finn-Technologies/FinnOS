@@ -68,6 +68,11 @@ The image builder checks repository package signatures using the distribution’
 
 ## Local firmware
 
+To inspect an existing installation, run `base/apple-silicon/finn-apple-fwextract.sh --status --esp /boot/efi --dest /usr/lib/firmware`.
+The archive and installed files are checked independently. A nonempty archive counts as present.
+The installed check looks for a nonempty file listed in the vendor manifest or under an Apple or Broadcom firmware directory.
+This checks file presence only. Use the installer to validate a package and test the devices on the target Mac.
+
 Use the Mac that will run the image. With Python 3, the macOS developer tools and [the pinned Aurora installer checkout](https://github.com/aurora-silicon/aurora-installer/tree/b66f90d6fb32f4956eff341505799f727dfe1ecc) available locally, run from the FinnOS checkout.
 
 ```sh

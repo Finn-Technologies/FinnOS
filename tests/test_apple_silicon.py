@@ -846,6 +846,60 @@ class AppleSiliconSupportTest(unittest.TestCase):
             self.assertEqual(files["u-boot/" + name], blob)
             self.assertEqual(summary["file_count"], 1)
 
+    def firmware_status(self, root, installed):
+        result = subprocess.run(
+            ["bash", str(FWEXTRACT), "--status", "--esp", str(root / "esp"),
+             "--dest", str(root / "firmware")], text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0 if installed else 1, result.stdout + result.stderr)
+        self.assertIn("firmware_installed=" + ("yes" if installed else "no"), result.stdout.splitlines())
+        return result.stdout
+
+    def test_firmware_status_requires_a_payload(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            archive = root / "esp/vendorfw/firmware.cpio"
+            archive.parent.mkdir(parents=True)
+            self.assertIn("archive=missing", self.firmware_status(root, False))
+            archive.touch()
+            with self.subTest("empty archive"):
+                self.assertIn("archive=empty", self.firmware_status(root, False))
+            payload = root / "firmware/apple/isp.bin"
+            payload.parent.mkdir(parents=True)
+            payload.touch()
+            with self.subTest("empty file"):
+                self.firmware_status(root, False)
+            vendor = root / "firmware/vendor"
+            vendor.mkdir()
+            digest = hashlib.sha256(b"controller").hexdigest()
+            (vendor / ".vendorfw.manifest").write_text(
+                f"FILE ../../esp/vendorfw/firmware.cpio SHA256 {digest}\n"
+                f"FILE asmedia/controller.bin SHA256 {digest}")
+            archive.write_bytes(b"controller")
+            with self.subTest("manifest only"):
+                self.assertIn("archive=present", self.firmware_status(root, False))
+            controller = vendor / "asmedia/controller.bin"
+            controller.parent.mkdir()
+            controller.write_bytes(b"controller")
+            self.firmware_status(root, True)
+            self.assertEqual(archive.read_bytes(), b"controller")
+
+    def test_firmware_status_finds_nested_and_large_installs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            nested = root / "firmware/vendor/apple/audio-tuning/board/data.bin"
+            nested.parent.mkdir(parents=True)
+            nested.write_bytes(b"tuning")
+            with self.subTest("nested vendor files"):
+                self.firmware_status(root, True)
+            nested.unlink()
+            radio = root / "firmware/brcm/radio.bin"
+            radio.parent.mkdir()
+            radio.write_bytes(b"radio")
+            # A full directory used to close grep's input early and fail under pipefail.
+            for i in range(1024):
+                os.link(radio, radio.with_name(f"firmware-variant-{i:04d}.bin"))
+            self.firmware_status(root, True)
+
     def test_executables_and_syntax(self):
         for tool in (SETUP_HELPER, MAC_INSTALLER, MAC_BOOTSTRAP, AUDIT_16K, M1N1_STAGE, FWEXTRACT,
                      ROOT / "tools/finn-apple-firmware", ROOT / "tools/finn-touch-id", ROOT / "tools/finn-touch-id-ready",

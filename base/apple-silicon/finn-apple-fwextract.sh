@@ -89,23 +89,34 @@ command -v asahi-fwextract >/dev/null 2>&1 && HAS_ASAHI_FWEXTRACT=1
 command -v cpio >/dev/null 2>&1 && HAS_CPIO=1
 
 has_installed_firmware() {
-    local root="$1"
-    if [ -s "$root/vendor/.vendorfw.manifest" ]; then
-        return 0
+    local root="$1" dir found kind name rest
+    local manifest="$root/vendor/.vendorfw.manifest"
+    # Converted bundles can contain only a controller outside apple/ and brcm/.
+    if [ -f "$manifest" ] && [ -r "$manifest" ]; then
+        while read -r kind name rest || [ -n "$kind" ]; do
+            [ "$kind" = FILE ] || continue
+            case "/$name/" in *//*|*/../*|*/./*) continue ;; esac
+            if [ -f "$root/vendor/$name" ] && [ -s "$root/vendor/$name" ]; then
+                return 0
+            fi
+        done < "$manifest"
     fi
-    if [ -d "$root/vendor/brcm" ] || [ -d "$root/vendor/apple" ] ||
-       [ -d "$root/brcm" ] || [ -d "$root/apple" ]; then
-        if find "$root" -maxdepth 3 -type f \( -path '*/brcm/*' -o -path '*/apple/*' \) 2>/dev/null | grep -q .; then
+    # End the search in find. A short-lived reader can cause SIGPIPE on large trees.
+    for dir in "$root/vendor/brcm" "$root/vendor/apple" "$root/brcm" "$root/apple"; do
+        [ -d "$dir" ] || continue
+        if found="$(find "$dir" -type f -size +0c ! -name '.*' -print -quit 2>/dev/null)" && [ -n "$found" ]; then
             return 0
         fi
-    fi
+    done
     return 1
 }
 
 if [ "$STATUS_ONLY" -eq 1 ]; then
     echo "esp=${ESP:-not_detected}"
-    if [ -n "$ARCHIVE" ] && [ -f "$ARCHIVE" ]; then
+    if [ -n "$ARCHIVE" ] && [ -f "$ARCHIVE" ] && [ -s "$ARCHIVE" ]; then
         echo "archive=present ($ARCHIVE)"
+    elif [ -n "$ARCHIVE" ] && [ -f "$ARCHIVE" ]; then
+        echo "archive=empty ($ARCHIVE)"
     else
         echo "archive=missing (${ARCHIVE:-vendorfw/firmware.cpio})"
     fi
