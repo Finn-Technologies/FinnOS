@@ -61,6 +61,13 @@ The client regenerates locales and the initramfs in the new root and
 publishes its own kernel and initramfs under `/boot/finnos/<slot>/`.
 File and loop-device simulations use a private boot tree with a seed kernel.
 
+When upgrading from 0.0.3 or earlier, the client keeps the new image's
+[display helper rule](display.md) if the site has no local file of that name.
+An existing `/etc/sudoers.d/finn-display` takes precedence, including an empty
+file. Removing the rule on later releases also keeps it disabled. Managed
+printer setup retains its local service preset. The slot image builder
+removes temporary first-boot and development privileges.
+
 Before replacing the inactive system and again before scheduling a trial,
 the updater checks that the running slot still has its kernel and initramfs.
 UEFI also requires a confirmed boot entry for that slot.

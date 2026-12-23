@@ -47,6 +47,8 @@ class SlotImageTest(unittest.TestCase):
             "etc/systemd/system/serial-getty@ttyS0.service.d/autologin.conf",
             "etc/systemd/system/serial-getty@ttyAMA0.service.d/autologin.conf",
             "etc/systemd/system/multi-user.target.wants/pacman-init.service",
+            "etc/sudoers.d/finn-oobe", "etc/sudoers.d/20-finn-dev",
+            "etc/polkit-1/rules.d/49-finn-oobe.rules", "var/lib/systemd/linger/finn",
             "etc/mkinitcpio.conf.d/archiso.conf", "etc/machine-id", "tmp/.leftover",
         ]
         for relative in live:
@@ -184,6 +186,49 @@ class InstalledStateTest(unittest.TestCase):
         self.assertFalse((self.live / new).is_symlink())
         self.assertFalse((self.target / old).is_symlink())
         self.assertTrue((self.target / new).samefile(updated))
+
+    def test_old_desktop_keeps_the_signed_display_rule_and_local_printer_preset(self):
+        display = "etc/sudoers.d/finn-display"
+        preset = "etc/systemd/system-preset/49-finn-managed.preset"
+        rule = (Path(SRC).parents[1] / "tools/finn-display.sudoers").read_text()
+        self.put(self.live, "usr/share/finn/version", "0.0.3\n")
+        self.put(self.live, "etc/sudoers.d/10-wheel", "site policy\n")
+        self.put(self.live, preset, "enable finn-setup-printers.service\n")
+        self.put(self.target, "usr/local/share/finn/finn-display.sudoers", rule).chmod(0o644)
+        self.put(self.target, "usr/local/bin/finn-display", "release binary").chmod(0o755)
+        self.put(self.target, "etc/sudoers.d/finn-oobe", "first boot only")
+        slot.transfer_settings(self.live, self.target, self.new)
+        self.assertEqual((self.target / display).read_text(), rule)
+        self.assertEqual((self.target / display).stat().st_mode & 0o777, 0o440)
+        self.assertEqual((self.target / preset).read_text(), (self.live / preset).read_text())
+        self.assertEqual((self.target / "etc/sudoers.d/10-wheel").read_text(), "site policy\n")
+        self.assertFalse((self.live / display).exists())
+        self.assertFalse((self.target / "etc/sudoers.d/finn-oobe").exists())
+
+    def test_display_rule_respects_a_local_override_and_later_removal(self):
+        display = "etc/sudoers.d/finn-display"
+        version = self.put(self.live, "usr/share/finn/version", "0.0.3\n")
+        policy = self.put(self.live, display, "# disabled by administrator\n")
+        self.put(self.target, "usr/local/share/finn/finn-display.sudoers", "release rule")
+        slot.transfer_settings(self.live, self.target, self.new)
+        self.assertEqual((self.target / display).read_text(), policy.read_text())
+        policy.unlink()
+        self.put(self.live, "usr/local/share/finn/finn-display.sudoers", "previous release")
+        slot.transfer_settings(self.live, self.target, self.new)
+        self.assertFalse((self.target / display).exists())
+        (self.live / "usr/local/share/finn/finn-display.sudoers").unlink()
+        version.write_text("0.0.4\n")
+        slot.transfer_settings(self.live, self.target, self.new)
+        self.assertFalse((self.target / display).exists())
+
+    def test_display_policy_migration_requires_the_matching_restricted_rule(self):
+        self.put(self.live, "usr/share/finn/version", "0.0.2\n")
+        self.put(self.live, "etc/sudoers.d/10-wheel", "site policy\n")
+        self.put(self.target, "usr/local/share/finn/finn-display.sudoers", "unexpected rule\n")
+        self.put(self.target, "usr/local/bin/finn-display", "release binary").chmod(0o755)
+        with self.assertRaisesRegex(ValueError, "display policy"):
+            slot.transfer_settings(self.live, self.target, self.new)
+        self.assertFalse((self.live / "etc/sudoers.d/finn-display").exists())
 
     def test_disabled_or_masked_health_check_is_not_enabled_by_migration(self):
         unit = Path("etc/systemd/system/finn-boot-health.service")

@@ -83,6 +83,8 @@ def prepare_image(root: Path, kernel: Path, config: Path) -> None:
         "boot/initramfs-linux.img", "boot/initramfs-linux-fallback.img",
         "root/.bash_profile", "root/.zprofile", "root/.hushlogin",
         "etc/issue", "etc/motd", "etc/machine-id", "etc/mkinitcpio.conf.d/archiso.conf",
+        "etc/sudoers.d/finn-oobe", "etc/sudoers.d/20-finn-dev",
+        "etc/polkit-1/rules.d/49-finn-oobe.rules", "var/lib/systemd/linger/finn",
         "etc/systemd/system/pacman-init.service",
         "etc/systemd/system/multi-user.target.wants/pacman-init.service",
         "etc/systemd/system/etc-pacman.d-gnupg.mount",
@@ -184,6 +186,31 @@ def _migrate_boot_health(root: Path) -> None:
     old.unlink()
 
 
+def _migrate_display_policy(source: Path, root: Path) -> None:
+    # The standalone image builder runs this module without a package.
+    from .version import SemVer
+
+    template = "usr/local/share/finn/finn-display.sudoers"
+    policy = _path(root, "etc/sudoers.d/finn-display")
+    version = _path(source, "usr/share/finn/version")
+    # The template marks releases where a missing rule can be a site choice.
+    if (os.path.lexists(policy) or os.path.lexists(_path(source, template))
+            or not os.path.lexists(_path(root, template)) or not version.exists()
+            or SemVer.parse(_required(source, "usr/share/finn/version").read_text()) > SemVer(0, 0, 3)):
+        return
+    binary = _required(root, "usr/local/bin/finn-display")
+    rule = _required(root, template)
+    content = rule.read_bytes()
+    if (not os.access(binary, os.X_OK) or
+            any(p.stat().st_uid != root.stat().st_uid or p.stat().st_mode & 0o022 for p in (binary, rule)) or
+            content != b"%finn ALL=(root) NOPASSWD: /usr/local/bin/finn-display --commit-reported\n"):
+        raise ValueError("unexpected display policy in the update")
+    policy.parent.mkdir(parents=True, exist_ok=True)
+    with policy.open("xb") as out:
+        os.fchmod(out.fileno(), 0o440)
+        out.write(content)
+
+
 def transfer_settings(source: Path, root: Path, root_uuid: str) -> bool:
     """Install machine state while keeping the release's binaries and units."""
     source, root = source.resolve(strict=True), root.resolve(strict=True)
@@ -198,6 +225,7 @@ def transfer_settings(source: Path, root: Path, root_uuid: str) -> bool:
         "etc/locale.conf", "etc/locale.gen", "etc/vconsole.conf", "etc/kernel/entry-token",
         "etc/subuid", "etc/subgid", "etc/sudoers", "etc/sudoers.d", "etc/skel",
         "etc/finn", "etc/NetworkManager", "etc/systemd/network", "etc/xdg/mimeapps.list",
+        "etc/systemd/system-preset/49-finn-managed.preset",
         "etc/ssh", "etc/cups", "etc/pacman.conf", "etc/pacman.d", "etc/default/grub",
         "etc/grub.d", "var/lib/NetworkManager", "var/lib/bluetooth", "var/lib/iwd",
         "var/lib/fprint", "root/.ssh",
@@ -226,6 +254,7 @@ def transfer_settings(source: Path, root: Path, root_uuid: str) -> bool:
                 continue
             _copy(source, root, f"{relative}/{entry.name}")
     _migrate_boot_health(root)
+    _migrate_display_policy(source, root)
     for relative in ("usr/local/libexec/finn-provision", "usr/lib/systemd/system-preset/50-finnos-network.preset"):
         if not _path(root, relative).exists():
             _copy(source, root, relative)
