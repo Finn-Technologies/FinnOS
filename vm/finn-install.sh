@@ -109,9 +109,36 @@ STEP="arguments"
 die() { echo "error: $*" >&2; exit 1; }
 
 CLEANUP_MOUNTS=()
+TARGET_MOUNTS=()
+TARGET_MOUNT_IDS=()
 PROBE_MOUNTED=0
 PRESERVE_DIR=""
 MOUNTED_ISO=0
+
+remember_target_mount() {
+    local id
+    id="$(findmnt -no ID -M "$1")" || die "cannot confirm mount at $1"
+    [[ "$id" =~ ^[1-9][0-9]*$ ]] || die "cannot identify mount at $1"
+    TARGET_MOUNTS+=("$1")
+    TARGET_MOUNT_IDS+=("$id")
+}
+
+# Another process can replace a mount or add one under the installation
+# directory. Release only mounts we made, in reverse order.
+release_target_mounts() {
+    local i path id
+    for (( i=${#TARGET_MOUNTS[@]}-1; i>=0; --i )); do
+        path="${TARGET_MOUNTS[$i]}"
+        id="$(findmnt -no ID -M "$path" 2>/dev/null)" || id=""
+        if [ "$id" != "${TARGET_MOUNT_IDS[$i]}" ]; then
+            echo "warning: mount at $path changed. Inspect it before retrying." >&2
+            return 1
+        fi
+        umount "$path" || return 1
+        unset 'TARGET_MOUNTS[i]' 'TARGET_MOUNT_IDS[i]'
+    done
+}
+
 cleanup_temp_mounts() {
     local idx
     if [ "$PROBE_MOUNTED" = 1 ]; then
@@ -149,6 +176,7 @@ failed() {
     if [ -n "$PRESERVE_DIR" ]; then
         rm -rf "$PRESERVE_DIR"
     fi
+    release_target_mounts || echo "warning: check remaining mounts at $MNT" >&2
     cleanup_temp_mounts
     if [ "$rc" -ne 0 ]; then
         echo "FINN_INSTALL_FAILED: step \"$STEP\" exited $rc"
@@ -1230,6 +1258,7 @@ mount_esp() {
     mkdir -p "$dest"
     # genfstab persists this mask, keeping the boot loader random seed private.
     mount -t vfat -o umask=0077 "$ESP" "$dest" || die "could not mount $ESP at $dest"
+    remember_target_mount "$dest"
     [ "$(findmnt -no SOURCE -T "$dest")" -ef "$ESP" ] || die "$ESP is not mounted at $dest"
 }
 
@@ -1285,6 +1314,7 @@ mount_root() {
     # Device discovery may still report the filesystem that occupied this
     # partition before mkfs. Use the format we created or just probed.
     mount -t "$ROOT_FS" "$1" "$MNT" || die "could not mount $1 at $MNT"
+    remember_target_mount "$MNT"
     source="$(findmnt -no SOURCE -T "$MNT")" || die "cannot verify the root mount"
     [ "${source%%\[*}" -ef "$1" ] || die "unexpected root mount"
     if [ "$INSTALL_MODE" = repair-boot ] || [ "$INSTALL_MODE" = reinstall ]; then
@@ -1377,7 +1407,7 @@ grep -Fq "root=UUID=$ROOTUUID" /boot/grub/grub.cfg
 REPAIR
     fi
     verify_efi_loader
-    umount -R "$MNT"
+    release_target_mounts || die "could not release all repair mounts"
     step "[4/4] REPAIR COMPLETE"
     echo "FINN_BOOT_REPAIR_COMPLETE"
     exit 0
@@ -1750,6 +1780,7 @@ elif [ "$INSTALL_MODE" = clean ]; then
     if [ "$AB_SLOTS" = 1 ]; then
         mkdir -p "$MNT/data"
         mount -t ext4 "$DATA_PART" "$MNT/data" || die "could not mount $DATA_PART at $MNT/data"
+        remember_target_mount "$MNT/data"
         [ "$(findmnt -no SOURCE -T "$MNT/data")" = "$DATA_PART" ] || die "$DATA_PART is not mounted at $MNT/data"
         findmnt -o TARGET,SOURCE,FSTYPE "$MNT/data"
     fi
@@ -2126,7 +2157,7 @@ fi
 if [ -z "$SECURE_ROOT_UUID" ]; then verify_efi_loader; fi
 
 sync
-umount -R "$MNT" || echo "WARN: $MNT is still mounted; unmount it before rebooting"
+release_target_mounts || die "could not release all installation mounts"
 cleanup_temp_mounts
 
 echo "FINN_INSTALL_COMPLETE"

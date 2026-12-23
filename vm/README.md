@@ -65,4 +65,6 @@ For `repair-boot` and `reinstall`, choose the existing ext4 or Btrfs FinnOS root
 
 The bootloader for the requested firmware must install successfully. A clean x86 GPT install can also set up the other firmware path. UEFI installation alongside another system and UEFI repair leave BIOS boot code alone. When firmware registration fails, GRUB only uses the removable path if the fallback filename is free. The installer checks for a nonempty EFI loader for the machine architecture. Boot the disk on the target machine to verify firmware behavior.
 
+On success or failure, the installer releases its target mounts in reverse order. If a mount was replaced or is busy, inspect the reported location before retrying. The installer leaves unrelated mounts alone.
+
 For unattended clean installs across multiple computers, see [Managed installations](../docs/managed-install.md). A reusable profile sets the locale, keyboard, Wi-Fi, driverless printers, SMB and NFS mounts, browser associations and desktop preferences. Each computer gets a separate administrator password.

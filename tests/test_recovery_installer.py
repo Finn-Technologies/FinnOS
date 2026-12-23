@@ -388,6 +388,10 @@ if [[ "$args" == *"-lno TARGET"* ]]; then
     cut -d'|' -f1 "{st}/mounts.txt"
     exit 0
 fi
+if [[ "$args" == *"-no ID -M"* ]]; then
+    awk -F'|' -v d="$target" '$1==d{{id=NR}} END{{if(id)print id;else exit 1}}' "{st}/mounts.txt"
+    exit 0
+fi
 if [[ "$args" == *"-no SOURCE -T"* ]]; then
     if [ "$target" = "{self.bootmnt}" ] || [ "$target" = "{self.airootfs}" ]; then
         echo "{live_disk}1"
@@ -1336,6 +1340,23 @@ exec /usr/bin/install "$@"
             with self.subTest(entry=entry):
                 self.assertIn("finn.install", (base / entry).read_text().split())
         self.assertIn("finn.secure=live finn.install", (base / "mkfinnsecure").read_text())
+
+    def test_failure_releases_only_the_original_target_mounts(self):
+        for replaced in (False, True):
+            with self.subTest(replaced=replaced), tempfile.TemporaryDirectory() as tmp:
+                h = _InstallerHarness(tmp)
+                replace = f'echo "{h.mnt_dir}/boot|/dev/other" >> "{h.mounts_file}"' if replaced else ""
+                h._write_tool("arch-chroot", replace + "\nexit 1")
+                result = h.run(["--disk", h.disk, "--firmware", "uefi", "--offline-only", "--yes"])
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("FINN_INSTALL_COMPLETE", result.stdout)
+                self.assertNotIn("umount -R", h.calls())
+                if replaced:
+                    self.assertIn("mount at " + h.mnt_dir + "/boot changed", result.stdout + result.stderr)
+                    self.assertNotIn("umount " + h.mnt_dir, h.calls())
+                else:
+                    self.assertFalse(Path(h.mounts_file).read_text())
+                    self.assertLess(h.calls().index(f"umount {h.mnt_dir}/boot\n"), h.calls().index(f"umount {h.mnt_dir}\n"))
 
     def test_uefi_install_requires_a_nonempty_loader_for_the_host(self):
         for failure in ("absent", "empty", "other"):
