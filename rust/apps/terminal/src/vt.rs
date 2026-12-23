@@ -845,6 +845,9 @@ impl TerminalGrid {
         let key = gdk_keyval_to_key(keyval)?;
         let mut encoder = Encoder::new().ok()?;
         encoder.set_options_from_terminal(&self.term);
+        if let Ok(flags) = self.term.kitty_keyboard_flags() {
+            encoder.set_kitty_flags(flags);
+        }
         let mut ev = KeyEvent::new().ok()?;
         ev.set_action(Action::Press);
         ev.set_key(key);
@@ -854,6 +857,9 @@ impl TerminalGrid {
         if ctrl { mods |= Mods::CTRL; }
         if super_key { mods |= Mods::SUPER; }
         ev.set_mods(mods);
+        if let Some(c) = text.and_then(|t| t.chars().next()) {
+            ev.set_unshifted_codepoint(c.to_ascii_lowercase());
+        }
         if let Some(t) = text {
             ev.set_utf8(Some(t));
         }
@@ -1177,6 +1183,14 @@ mod tests {
         g.feed_bytes(seq.as_bytes());
         // Ghostty may report the placement only once the image has been placed at the cursor.
         assert!(supports_kitty_graphics());
+    }
+
+    #[test]
+    fn kitty_keyboard_encodes_plain_key() {
+        let mut g = TerminalGrid::new(20, 3);
+        g.feed_bytes(b"\x1b[>8u");
+        let out = g.encode_key(0x61, Some("a"), false, false, false, false).unwrap_or_default();
+        assert_eq!(out, b"\x1b[97u");
     }
 
     #[test]

@@ -583,8 +583,7 @@ fn setup_pane(app: &Rc<RefCell<AppState>>, pane: Rc<RefCell<Pane>>) {
                                     p.progress = progress;
                                     if bell != p.last_bell {
                                         p.last_bell = bell;
-                                        let mut s = app_io.borrow_mut();
-                                        s.notify("Bell", "Terminal bell", "bell");
+                                        crate::ui::notify(&app_io, "Bell", "Terminal bell", "bell");
                                     }
                                     if alt != p.alt_active { p.alt_active = alt; need_resize = true; }
                                     if clear != p.last_clear {
@@ -596,9 +595,8 @@ fn setup_pane(app: &Rc<RefCell<AppState>>, pane: Rc<RefCell<Pane>>) {
                                 if let Some(t) = new_title { if !p.renamed { p.title = t; title_changed = true; } }
                                 for (nt, nb) in notes {
                                     let title = if nt.is_empty() { "Notification".to_owned() } else { nt };
-                                    let mut s = app_io.borrow_mut();
                                     let body = if nb.is_empty() { "Terminal notification".to_owned() } else { nb };
-                                    s.notify(&title, &body, "bell");
+                                    crate::ui::notify(&app_io, &title, &body, "bell");
                                 }
                                 let _ = &scheme;
                             }
