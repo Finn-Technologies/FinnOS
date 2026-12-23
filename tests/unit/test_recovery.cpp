@@ -137,6 +137,26 @@ void test_lsblk_parsing_and_os_detection() {
     assert(has_win && has_mac && has_finn);
 }
 
+void test_live_media_without_a_boot_mount() {
+    const auto json = R"json({"blockdevices":[
+        {"type":"disk","name":"sda","fstype":"iso9660","label":"FINNOS"},
+        {"type":"disk","name":"sdb","children":[
+            {"type":"part","name":"sdb1","fstype":"iso9660","label":"FINNOS"}]},
+        {"type":"disk","name":"sdc","fstype":"ext4","label":"FINNOS"},
+        {"type":"disk","name":"sdd","fstype":"iso9660","label":"OTHER"},
+        {"type":"disk","name":"sde","children":[{"type":"part","name":"sde1","children":[
+            {"type":"crypt","children":[{"type":"lvm","mountpoints":["/mnt/sub","/"]}]}]}]},
+        {"type":"disk","name":"sdf","mountpoint":"/boot/efi"}
+    ]})json";
+    const auto disks = parse_lsblk_json(json, {}, "FINNOS");
+    assert(disks.size() == 6);
+    assert(disks[0].is_live_medium && disks[1].is_live_medium);
+    assert(!disks[2].is_live_medium && !disks[3].is_live_medium);
+    assert(disks[4].is_live_medium && disks[5].is_live_medium);
+    assert(!parse_lsblk_json(json)[0].is_live_medium);
+    assert(parse_lsblk_json(json, "/dev/sdb1")[1].is_live_medium);
+}
+
 void test_probe_os_directory() {
     const fs::path tmp = fs::temp_directory_path() / "finn-recovery-probe-test";
     std::error_code ec;
@@ -1015,6 +1035,7 @@ void test_reinstall_and_bootloader_repair() {
 
 int main() {
     test_lsblk_parsing_and_os_detection();
+    test_live_media_without_a_boot_mount();
     test_probe_os_directory();
     test_sha512_and_offline_image_integrity();
     test_clean_erase_gpt_mbr_ab_and_offline_only();

@@ -311,9 +311,16 @@ if [ -n "$PROFILE$ADMIN_FILE$PROFILE_PACKAGES" ]; then
     [ -f "$PROVISION" ] || die "managed setup helper is missing from this medium"
 fi
 
-# Unattended kernel command-line parameters (used by automated QEMU/CI installs).
-for word in $(cat /proc/cmdline 2>/dev/null || true); do
+# Keep the boot image protected even if early userspace copied it into RAM.
+LIVE_ISO_LABEL=""
+boot_args=()
+if [ -r /proc/cmdline ]; then
+    read -r -a boot_args < /proc/cmdline || :
+fi
+# Bash 3 treats an empty array as unset under nounset.
+for word in "${boot_args[@]-}"; do
     case "$word" in
+        archisolabel=*)  LIVE_ISO_LABEL="${word#archisolabel=}" ;;
         finn.disk=*)     [ -n "$DISK_ARG" ] || DISK_ARG="${word#finn.disk=}" ;;
         finn.hostname=*) [ -n "$HOSTNAME_ARG" ] || HOSTNAME_ARG="${word#finn.hostname=}" ;;
         finn.timezone=*) [ -n "$TIMEZONE_ARG" ] || TIMEZONE_ARG="${word#finn.timezone=}" ;;
@@ -869,7 +876,15 @@ esac
 # The device mounted at / can be a Btrfs subvolume inside several
 # device-mapper layers. Check every ancestor, including all RAID legs.
 protect_install_sources() {
-    local disk="$1" mnt src ancestors dev
+    local disk="$1" mnt src ancestors dev filesystems fs label
+    if [ -n "$LIVE_ISO_LABEL" ]; then
+        filesystems="$(lsblk -nrpo FSTYPE,LABEL "$disk")" || die "cannot check live media on $disk"
+        while read -r fs label; do
+            if [ "$fs" = iso9660 ] && [ "$label" = "$LIVE_ISO_LABEL" ]; then
+                die "$disk contains the boot image; refusing to modify the active live/recovery medium"
+            fi
+        done <<< "$filesystems"
+    fi
     for mnt in / /boot /boot/efi "$LIVE_BOOTMNT" "$LIVE_AIROOTFS" "$RECOVERY_MNT" \
                "$OFFLINE_IMAGE_FILE" "$OFFLINE_ROOT" "$OFFLINE_KERNEL" "$OFFLINE_SFS_PATH" \
                "$SRC" "$PROFILE_PACKAGES"; do

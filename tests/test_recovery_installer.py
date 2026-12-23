@@ -174,6 +174,10 @@ exit 99
         self._write_tool("lsblk", f"""
 echo "lsblk $*" >> "{st}/calls.log"
 args="$*"
+if [[ "$args" == *"-nrpo FSTYPE,LABEL"* ]]; then
+    if [ -f "{st}/filesystems" ]; then cat "{st}/filesystems"; fi
+    exit 0
+fi
 if [[ "$args" == *"-dno TYPE"* ]]; then
     echo "disk"
     exit 0
@@ -1495,6 +1499,25 @@ exec /usr/bin/install "$@"
             self.assertNotEqual(res.returncode, 0)
             self.assertIn("refusing internet download", res.stdout + res.stderr)
             self.assertNotIn("NETWORK_CALL_FORBIDDEN", h.calls())
+
+    def test_live_image_stays_protected_after_copy_to_ram(self):
+        for filesystems, protected in (("iso9660 FINNOS\nvfat FINNOS_EFI", True),
+                                      ("ext4 FINNOS\niso9660 ANOTHER", False)):
+            with self.subTest(filesystems=filesystems), tempfile.TemporaryDirectory() as tmp:
+                h = _InstallerHarness(tmp)
+                cmdline = Path(tmp) / "cmdline"
+                cmdline.write_text("finn.recovery archisolabel=FINNOS copytoram=y\n")
+                script = Path(tmp) / "installer"
+                script.write_text(Path(INSTALLER).read_text().replace("/proc/cmdline", str(cmdline)))
+                script.chmod(0o755)
+                (Path(h.state_dir) / "filesystems").write_text(filesystems + "\n")
+                result = h.run(["--disk", h.disk, "--mode", "clean", "--offline-only", "--yes"],
+                               installer=str(script))
+                if protected:
+                    self.assert_no_disk_writes(h, result, "contains the boot image")
+                else:
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertIn("FINN_INSTALL_COMPLETE", result.stdout)
 
     def test_live_usb_backing_disk_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:

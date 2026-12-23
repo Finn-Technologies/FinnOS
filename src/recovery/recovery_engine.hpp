@@ -250,7 +250,8 @@ std::uint64_t minimum_install_bytes(const DiskInfo& disk) noexcept;
 // 256 MiB EFI on a lower-tier drive, 512 MiB otherwise. A/B still uses 1024 MiB.
 std::uint64_t install_esp_bytes(const DiskInfo& disk) noexcept;
 std::vector<DiskInfo> parse_lsblk_json(std::string_view json,
-                                       std::string_view live_backing_disk = {});
+                                       std::string_view live_backing_disk = {},
+                                       std::string_view live_iso_label = {});
 
 // Parse `parted -ms <disk> unit B print free` to extract unallocated free regions.
 std::vector<FreeRegion> parse_parted_free_regions(std::string_view parted_machine_output);

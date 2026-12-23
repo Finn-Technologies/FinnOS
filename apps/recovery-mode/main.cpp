@@ -1089,42 +1089,24 @@ bool owner_signed_live() {
     return cmdline.open(QIODevice::ReadOnly) && signed_install_cmdline(cmdline.readAll());
 }
 
-// Detect the live USB / ISO / Recovery partition backing disk so we NEVER wipe it.
-std::string detect_live_backing_disk() {
-    static bool cached = false;
-    static std::string cached_disk;
-    if (cached) return cached_disk;
-    cached = true;
-    for (const char* mnt : {"/run/archiso/bootmnt", "/run/archiso/airootfs", "/run/finn/recovery", "/"}) {
-        QProcess p;
-        p.start(QStringLiteral("findmnt"), {QStringLiteral("-no"), QStringLiteral("SOURCE"), QString::fromLatin1(mnt)});
-        if (!p.waitForFinished(1000)) continue;
-        const QString src = QString::fromUtf8(p.readAllStandardOutput()).trimmed();
-        if (!src.startsWith(QStringLiteral("/dev/"))) continue;
-        QProcess p2;
-        p2.start(QStringLiteral("lsblk"), {QStringLiteral("-no"), QStringLiteral("PKNAME"), src});
-        if (p2.waitForFinished(1000)) {
-            const QString pk = QString::fromUtf8(p2.readAllStandardOutput()).trimmed().section(QLatin1Char('\n'), 0, 0);
-            if (!pk.isEmpty()) {
-                cached_disk = ("/dev/" + pk).toStdString();
-                return cached_disk;
-            }
-        }
-        cached_disk = src.toStdString();
-        return cached_disk;
+std::string live_iso_label() {
+    QFile cmdline(QStringLiteral("/proc/cmdline"));
+    if (!cmdline.open(QIODevice::ReadOnly)) return {};
+    const QByteArray prefix("archisolabel=");
+    for (const auto& word : cmdline.readAll().simplified().split(' ')) {
+        if (word.startsWith(prefix)) return word.mid(prefix.size()).toStdString();
     }
-    return cached_disk;
+    return {};
 }
-
 std::vector<DiskInfo> probe_system_disks() {
     QProcess p;
     p.start(QStringLiteral("lsblk"),
             {QStringLiteral("-J"), QStringLiteral("-b"), QStringLiteral("-o"),
-             QStringLiteral("NAME,PATH,PKNAME,SIZE,TYPE,FSTYPE,LABEL,PARTLABEL,UUID,PARTUUID,PARTTYPE,PTTYPE,PTUUID,MOUNTPOINT,MODEL,RO,RM,TRAN,ROTA,FSAVAIL,START")});
+             QStringLiteral("NAME,PATH,PKNAME,SIZE,TYPE,FSTYPE,LABEL,PARTLABEL,UUID,PARTUUID,PARTTYPE,PTTYPE,PTUUID,MOUNTPOINT,MOUNTPOINTS,MODEL,RO,RM,TRAN,ROTA,FSAVAIL,START")});
     if (!p.waitForFinished(2500) || p.exitStatus() != QProcess::NormalExit || p.exitCode() != 0) return {};
     const QByteArray raw = p.readAllStandardOutput();
-    const std::string live = detect_live_backing_disk();
-    auto disks = parse_lsblk_json(std::string_view(raw.constData(), static_cast<std::size_t>(raw.size())), live);
+    auto disks = parse_lsblk_json(std::string_view(raw.constData(), static_cast<std::size_t>(raw.size())),
+                                  {}, live_iso_label());
     for (auto& disk : disks) {
         // A hot-plugged replacement can have the same name, model and size.
         QFile sequence(QStringLiteral("/sys/class/block/%1/diskseq").arg(QString::fromStdString(disk.name)));

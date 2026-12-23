@@ -222,6 +222,28 @@ struct JsonVal {
     }
 };
 
+bool backs_running_system(const JsonVal& dev, std::string_view source, std::string_view iso_label) {
+    if (!source.empty() && (dev.str("name") == source || dev.str("path") == source ||
+                            "/dev/" + dev.str("name") == source)) return true;
+    // After copy-to-RAM the hybrid image can be absent from the mount table.
+    if (!iso_label.empty() && dev.str("fstype") == "iso9660" && dev.str("label") == iso_label) return true;
+    auto is_system_mount = [](std::string_view m) {
+        return m == "/" || m == "/boot" || m == "/boot/efi" || m == "/run/finn/recovery" ||
+               m == "/run/archiso" || m.starts_with("/run/archiso/");
+    };
+    if (is_system_mount(dev.str("mountpoint"))) return true;
+    if (const auto* mounts = dev.field("mountpoints")) {
+        for (const auto& m : mounts->arr)
+            if (is_system_mount(m.s)) return true;
+    }
+    // A root on LVM, dm-crypt or RAID can involve more than one physical disk.
+    if (const auto* children = dev.field("children")) {
+        for (const auto& child : children->arr)
+            if (backs_running_system(child, source, iso_label)) return true;
+    }
+    return false;
+}
+
 struct JsonParser {
     std::string_view src;
     std::size_t i = 0;
@@ -656,7 +678,8 @@ FirmwareMode detect_firmware_mode(std::string_view sys_efi_path) noexcept {
 }
 
 std::vector<DiskInfo> parse_lsblk_json(std::string_view json,
-                                       std::string_view live_backing_disk) {
+                                       std::string_view live_backing_disk,
+                                       std::string_view live_iso_label) {
     std::vector<DiskInfo> disks;
     JsonParser parser{json, 0};
     JsonVal root;
@@ -687,10 +710,7 @@ std::vector<DiskInfo> parse_lsblk_json(std::string_view json,
         d.table_uuid = dev.str("ptuuid");
         d.removable = dev.flag("rm");
         d.read_only = dev.flag("ro");
-        if (!live_backing_disk.empty() &&
-            (d.path == live_backing_disk || d.name == live_backing_disk)) {
-            d.is_live_medium = true;
-        }
+        d.is_live_medium = backs_running_system(dev, live_backing_disk, live_iso_label);
 
         if (const JsonVal* children = dev.field("children");
             children && children->kind == JsonVal::Kind::Array) {
@@ -738,10 +758,6 @@ std::vector<DiskInfo> parse_lsblk_json(std::string_view json,
                 p.parttype = to_lower(ch.str("parttype"));
                 p.mountpoint = ch.str("mountpoint");
                 p.read_only = ch.flag("ro");
-                if (p.mountpoint.rfind("/run/archiso", 0) == 0 ||
-                    p.mountpoint == "/run/finn/recovery") {
-                    d.is_live_medium = true;
-                }
                 classify_partition(p, d.table_kind);
                 // A volume name alone cannot reserve space for GRUB.
                 if (p.parttype == "21686148-6449-6e6f-744e-656564454649") {
