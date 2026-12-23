@@ -183,7 +183,7 @@ pub fn resize_pane(app: &Rc<RefCell<AppState>>, pane: &Rc<RefCell<Pane>>, width:
         }
         p.grid.borrow_mut().set_scheme_colors(&scheme.name, (scheme.ink.r, scheme.ink.g, scheme.ink.b), (scheme.bg.r, scheme.bg.g, scheme.bg.b), ansi);
     }
-    p.grid.borrow_mut().resize(cols, rows);
+    p.grid.borrow_mut().resize_px(cols, rows, metrics.cw.round().max(1.0) as u32, metrics.ch.round().max(1.0) as u32);
     if let Some(ref pty) = p.pty { pty.resize(cols as u16, rows as u16); }
     let has_search = p.search.active && !p.search.query.is_empty();
     drop(p);

@@ -638,6 +638,7 @@ pub fn draw(cr: &cairo::Context, width: f64, height: f64, st: &RenderState) {
         }
     }
 
+    draw_inline_images(cr, st, px, py, |layer| layer < 2);
     let sb_len = grid.scrollback_len();
     for vy in 0..grid.rows {
         let abs = sb_len.saturating_sub(grid.scroll_offset) + vy;
@@ -714,6 +715,7 @@ pub fn draw(cr: &cairo::Context, width: f64, height: f64, st: &RenderState) {
         }
     }
 
+    draw_inline_images(cr, st, px, py, |layer| layer >= 2);
     if grid.scroll_offset == 0 && grid.cursor_visible {
         let cx = px + grid.cursor_x as f64 * m.cw;
         let cy = py + grid.cursor_y as f64 * m.ch + 2.0;
@@ -778,6 +780,44 @@ pub fn draw(cr: &cairo::Context, width: f64, height: f64, st: &RenderState) {
         draw_suggestions(cr, st, width, height, px);
     }
     if st.round_top_right { cr.restore().ok(); }
+}
+
+fn draw_inline_images(cr: &cairo::Context, st: &RenderState, px: f64, py: f64, want: impl Fn(u8) -> bool) {
+    let m = st.metrics;
+    let grid = st.grid;
+    for img in grid.images().iter().chain(grid.sixel_images().iter()) {
+        if !want(img.layer) { continue; }
+        if img.width == 0 || img.height == 0 || img.rgba.is_empty() { continue; }
+        // Convert RGBA to premultiplied BGRA for cairo's ARGB32 surfaces.
+        let mut bgra = Vec::with_capacity(img.rgba.len());
+        for px4 in img.rgba.chunks_exact(4) {
+            let a = px4[3] as u32;
+            let r = (px4[0] as u32 * a / 255) as u8;
+            let g = (px4[1] as u32 * a / 255) as u8;
+            let b = (px4[2] as u32 * a / 255) as u8;
+            bgra.extend_from_slice(&[b, g, r, px4[3]]);
+        }
+        let stride = (img.width * 4) as i32;
+        let Ok(surface) = cairo::ImageSurface::create_for_data(bgra, cairo::Format::ARgb32, img.width as i32, img.height as i32, stride) else { continue };
+        let dx = px + img.viewport_col as f64 * m.cw + img.offset_x as f64;
+        let dy = py + img.viewport_row as f64 * m.ch + img.offset_y as f64;
+        let dw = if img.pixel_width > 0 { img.pixel_width as f64 } else { img.width as f64 };
+        let dh = if img.pixel_height > 0 { img.pixel_height as f64 } else { img.height as f64 };
+        let sx = img.source_x.min(img.width.saturating_sub(1)) as f64;
+        let sy = img.source_y.min(img.height.saturating_sub(1)) as f64;
+        let sw = if img.source_width > 0 { img.source_width as f64 } else { img.width as f64 - sx };
+        let sh = if img.source_height > 0 { img.source_height as f64 } else { img.height as f64 - sy };
+        if sw <= 0.0 || sh <= 0.0 { continue; }
+        cr.save().ok();
+        cr.rectangle(dx, dy, dw, dh);
+        cr.clip();
+        cr.translate(dx, dy);
+        cr.scale(dw / sw, dh / sh);
+        cr.set_source_surface(&surface, -sx, -sy).ok();
+        let _ = cr.paint();
+        cr.restore().ok();
+        cr.new_path();
+    }
 }
 
 fn draw_suggestions(cr: &cairo::Context, st: &RenderState, width: f64, height: f64, px: f64) {

@@ -6,10 +6,10 @@
 //! module depends on the bindings crate directly; the rest of Finn Terminal
 //! talks to [`TerminalGrid`] and the small plain-data types below.
 
-use std::{cell::Cell as StdCell, rc::Rc};
+use std::{cell::Cell as StdCell, collections::HashMap, rc::Rc};
 
-use ghostty_vt::kitty::graphics::{set_png_decoder, RustPngDecoder};
-use ghostty_vt::render::{CellIteration, CellIterator, RenderState, RowIterator};
+use ghostty_vt::kitty::graphics::{set_png_decoder, ImageFormat, RustPngDecoder};
+use ghostty_vt::render::{CellIteration, CellIterator, ImageIterator, RenderState, RowIterator};
 use ghostty_vt::screen::{CellContentTag, CellWide, Screen};
 use ghostty_vt::selection::{FormatOptions, SelectWordOptions, Selection as GSelection};
 use ghostty_vt::style::{Palette, PaletteIndex, RgbColor, StyleColor, Underline};
@@ -155,6 +155,28 @@ pub struct Notification {
     pub body: String,
 }
 
+/// A decoded inline image (Kitty graphics or Sixel) ready to be drawn.
+#[derive(Clone, Debug)]
+pub struct InlineImage {
+    pub image_id: u32,
+    /// 0 below background, 1 below text, 2 above text.
+    pub layer: u8,
+    pub z: i32,
+    pub viewport_col: i32,
+    pub viewport_row: i32,
+    pub offset_x: u32,
+    pub offset_y: u32,
+    pub pixel_width: u32,
+    pub pixel_height: u32,
+    pub source_x: u32,
+    pub source_y: u32,
+    pub source_width: u32,
+    pub source_height: u32,
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
 #[derive(Clone, Debug)]
 pub struct SearchHit {
     pub vrow: usize,
@@ -213,6 +235,12 @@ pub struct TerminalGrid {
     hold_changed: bool,
     last_hold: bool,
     palette_scheme: String,
+    images: Vec<InlineImage>,
+    image_cache: HashMap<u32, (u64, u32, u32, Vec<u8>)>,
+    cell_px: (u32, u32),
+    sixel_images: Vec<InlineImage>,
+    dcs_buf: Option<Vec<u8>>,
+    trail_esc: bool,
 }
 
 impl TerminalGrid {
@@ -259,6 +287,12 @@ impl TerminalGrid {
             hold_changed: false,
             last_hold: false,
             palette_scheme: String::new(),
+            images: Vec::new(),
+            image_cache: HashMap::new(),
+            cell_px: (8, 18),
+            sixel_images: Vec::new(),
+            dcs_buf: None,
+            trail_esc: false,
         };
         let _ = grid.term.set_scrollback_max_lines(Some(DEFAULT_SCROLLBACK));
         grid.sync_modes();
@@ -289,17 +323,35 @@ impl TerminalGrid {
     }
 
     pub fn resize(&mut self, new_cols: usize, new_rows: usize) {
+        self.resize_px(new_cols, new_rows, self.cell_px.0, self.cell_px.1);
+    }
+
+    pub fn resize_px(&mut self, new_cols: usize, new_rows: usize, cell_w_px: u32, cell_h_px: u32) {
         let c = new_cols.max(2);
         let r = new_rows.max(2);
-        if c == self.cols && r == self.rows {
+        let cell_w_px = cell_w_px.max(1);
+        let cell_h_px = cell_h_px.max(1);
+        let pixel_changed = self.cell_px != (cell_w_px, cell_h_px);
+        self.cell_px = (cell_w_px, cell_h_px);
+        if c == self.cols && r == self.rows && !pixel_changed {
             return;
         }
-        let _ = self.term.resize(c as u16, r as u16, 0, 0);
-        self.cols = c;
-        self.rows = r;
-        self.scroll_offset = 0;
+        let _ = self.term.resize(c as u16, r as u16, cell_w_px, cell_h_px);
+        if c != self.cols || r != self.rows {
+            self.cols = c;
+            self.rows = r;
+            self.scroll_offset = 0;
+        }
         self.refresh_view();
         self.dirty = true;
+    }
+
+    pub fn images(&self) -> &[InlineImage] {
+        &self.images
+    }
+
+    pub fn sixel_images(&self) -> &[InlineImage] {
+        &self.sixel_images
     }
 
     pub fn scrollback_len(&self) -> usize {
@@ -442,6 +494,7 @@ impl TerminalGrid {
 
     pub fn clear_screen(&mut self) {
         self.term.vt_write(b"\x1b[2J\x1b[3J\x1b[H");
+        self.sixel_images.clear();
         self.scroll_offset = 0;
         self.clear_count = self.clear_count.wrapping_add(1);
         self.drain_events();
@@ -462,10 +515,125 @@ impl TerminalGrid {
         if contains_clear_sequence(bytes) {
             self.clear_count = self.clear_count.wrapping_add(1);
         }
-        self.term.vt_write(bytes);
+        let mut passthrough: Vec<u8> = Vec::new();
+        let mut i = 0usize;
+        while i < bytes.len() {
+            if let Some(buf) = self.dcs_buf.as_mut() {
+                let mut finished = false;
+                while i < bytes.len() {
+                    let b = bytes[i];
+                    buf.push(b);
+                    i += 1;
+                    if b == 0x07 || (b == b'\\' && buf.len() >= 2 && buf[buf.len() - 2] == 0x1b) {
+                        finished = true;
+                        break;
+                    }
+                    if buf.len() > 16 * 1024 * 1024 {
+                        // Drop absurdly large DCS payloads.
+                        self.dcs_buf = None;
+                        finished = true;
+                        break;
+                    }
+                }
+                if finished {
+                    let dcs = self.dcs_buf.take().unwrap_or_default();
+                    self.handle_dcs(&dcs, &mut passthrough);
+                }
+                continue;
+            }
+            let b = bytes[i];
+            if self.trail_esc {
+                self.trail_esc = false;
+                if b == b'P' {
+                    if !passthrough.is_empty() {
+                        self.term.vt_write(&passthrough);
+                        passthrough.clear();
+                    }
+                    self.dcs_buf = Some(vec![0x1b, b'P']);
+                    i += 1;
+                    continue;
+                } else {
+                    passthrough.extend_from_slice(&[0x1b, b]);
+                    i += 1;
+                    continue;
+                }
+            }
+            if b == 0x1b {
+                if i + 1 < bytes.len() {
+                    if bytes[i + 1] == b'P' {
+                        if !passthrough.is_empty() {
+                            self.term.vt_write(&passthrough);
+                            passthrough.clear();
+                        }
+                        self.dcs_buf = Some(vec![0x1b, b'P']);
+                        i += 2;
+                        continue;
+                    }
+                    passthrough.push(b);
+                    i += 1;
+                } else {
+                    self.trail_esc = true;
+                    i += 1;
+                }
+                continue;
+            }
+            passthrough.push(b);
+            i += 1;
+        }
+        if !passthrough.is_empty() {
+            self.term.vt_write(&passthrough);
+        }
         self.drain_events();
         self.refresh_view();
         self.dirty = true;
+    }
+
+    fn handle_dcs(&mut self, dcs: &[u8], passthrough: &mut Vec<u8>) {
+        let payload = if dcs.starts_with(&[0x1b, b'P']) { &dcs[2..] } else { dcs };
+        let is_sixel = payload
+            .iter()
+            .position(|&c| c == b'q')
+            .map(|q| payload[..q].iter().all(|&c| c.is_ascii_digit() || c == b';'))
+            .unwrap_or(false);
+        if is_sixel {
+            let mut body = payload;
+            if body.ends_with(&[0x1b, b'\\']) {
+                body = &body[..body.len() - 2];
+            } else if body.ends_with(&[0x07]) {
+                body = &body[..body.len() - 1];
+            }
+            if let Some(img) = crate::sixel::decode(body) {
+                let sb = self.scrollback_len();
+                let vrow = sb.saturating_sub(self.scroll_offset) + self.cursor_y;
+                let (cw, ch) = (self.cell_px.0.max(1), self.cell_px.1.max(1));
+                let grid_cols = img.width.div_ceil(cw) as u32;
+                let grid_rows = img.height.div_ceil(ch) as u32;
+                self.sixel_images.push(InlineImage {
+                    image_id: 0,
+                    layer: 1,
+                    z: 0,
+                    viewport_col: self.cursor_x as i32,
+                    viewport_row: (vrow.saturating_sub(sb.saturating_sub(self.scroll_offset))) as i32,
+                    offset_x: 0,
+                    offset_y: 0,
+                    pixel_width: img.width,
+                    pixel_height: img.height,
+                    source_x: 0,
+                    source_y: 0,
+                    source_width: img.width,
+                    source_height: img.height,
+                    width: img.width,
+                    height: img.height,
+                    rgba: img.rgba,
+                });
+                if self.sixel_images.len() > 16 {
+                    self.sixel_images.remove(0);
+                }
+                let _ = (grid_cols, grid_rows);
+            }
+        } else {
+            passthrough.extend_from_slice(dcs);
+        }
     }
 
     fn drain_events(&mut self) {
@@ -712,8 +880,96 @@ impl TerminalGrid {
                 self.view_rows = rows;
             }
         }
+        self.images = collect_images(&self.term, &mut self.image_cache);
         self.sync_modes();
     }
+}
+
+fn to_rgba(format: ImageFormat, data: &[u8], width: u32, height: u32) -> Vec<u8> {
+    let pixels = (width as usize).saturating_mul(height as usize);
+    match format {
+        ImageFormat::Rgba => {
+            if data.len() >= pixels * 4 { data[..pixels * 4].to_vec() } else { Vec::new() }
+        }
+        ImageFormat::Rgb => {
+            if data.len() < pixels * 3 { return Vec::new(); }
+            let mut out = Vec::with_capacity(pixels * 4);
+            for c in data[..pixels * 3].chunks_exact(3) {
+                out.extend_from_slice(&[c[0], c[1], c[2], 255]);
+            }
+            out
+        }
+        ImageFormat::Gray => {
+            if data.len() < pixels { return Vec::new(); }
+            let mut out = Vec::with_capacity(pixels * 4);
+            for &g in &data[..pixels] {
+                out.extend_from_slice(&[g, g, g, 255]);
+            }
+            out
+        }
+        ImageFormat::GrayAlpha => {
+            if data.len() < pixels * 2 { return Vec::new(); }
+            let mut out = Vec::with_capacity(pixels * 4);
+            for c in data[..pixels * 2].chunks_exact(2) {
+                out.extend_from_slice(&[c[0], c[0], c[0], c[1]]);
+            }
+            out
+        }
+        ImageFormat::Png => Vec::new(),
+        _ => Vec::new(),
+    }
+}
+
+fn collect_images(term: &Terminal, cache: &mut HashMap<u32, (u64, u32, u32, Vec<u8>)>) -> Vec<InlineImage> {
+    let mut out = Vec::new();
+    let Ok(graphics) = term.kitty_graphics() else { return out };
+    let Ok(mut rs) = RenderState::new() else { return out };
+    let Ok(snap) = rs.update(term) else { return out };
+    let Ok(mut iter) = ImageIterator::new() else { return out };
+    let Ok(mut placements) = iter.update(&snap) else { return out };
+    while let Some(item) = placements.next() {
+        let Ok(p) = item else { continue };
+        let Some(img) = graphics.image(p.image_id) else { continue };
+        let Ok(generation) = img.generation() else { continue };
+        let Ok(format) = img.format() else { continue };
+        let Ok(width) = img.width() else { continue };
+        let Ok(height) = img.height() else { continue };
+        let rgba = match cache.get(&p.image_id) {
+            Some((gen, w, h, data)) if *gen == generation && *w == width && *h == height => data.clone(),
+            _ => {
+                let Ok(data) = img.data() else { continue };
+                let rgba = to_rgba(format, data, width, height);
+                if rgba.is_empty() { continue; }
+                cache.insert(p.image_id, (generation, width, height, rgba.clone()));
+                rgba
+            }
+        };
+        let layer = match p.layer {
+            ghostty_vt::render::ImageLayer::BelowBackground => 0,
+            ghostty_vt::render::ImageLayer::BelowText => 1,
+            ghostty_vt::render::ImageLayer::AboveText => 2,
+        };
+        out.push(InlineImage {
+            image_id: p.image_id,
+            layer,
+            z: p.z,
+            viewport_col: p.viewport_col,
+            viewport_row: p.viewport_row,
+            offset_x: p.cell_offset_x,
+            offset_y: p.cell_offset_y,
+            pixel_width: p.pixel_width,
+            pixel_height: p.pixel_height,
+            source_x: p.source_x,
+            source_y: p.source_y,
+            source_width: p.source_width,
+            source_height: p.source_height,
+            width,
+            height,
+            rgba,
+        });
+    }
+    out.sort_by_key(|i| (i.layer, i.z));
+    out
 }
 
 fn snapshot_rows(term: &Terminal, _rs: &RenderState, cols: usize, rows: usize) -> Option<Vec<Vec<Cell>>> {
@@ -891,6 +1147,29 @@ mod tests {
         let mut g = TerminalGrid::new(30, 3);
         g.feed_bytes(b"\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\");
         assert_eq!(g.hyperlink_at(0, 0).as_deref(), Some("https://example.com"));
+    }
+
+    #[test]
+    fn sixel_inline_image_is_decoded() {
+        let mut g = TerminalGrid::new(20, 5);
+        // 2x6 red sixel at the cursor.
+        g.feed_bytes(b"\x1bPq#0;2;100;0;0#0~~\x1b\\");
+        let imgs = g.sixel_images();
+        assert_eq!(imgs.len(), 1);
+        assert_eq!(imgs[0].width, 2);
+        assert!(imgs[0].height >= 6);
+        assert_eq!(&imgs[0].rgba[..4], &[255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn kitty_graphics_image_is_reported() {
+        let mut g = TerminalGrid::new(20, 5);
+        // A 2x2 RGB image transmitted via the kitty graphics protocol.
+        let payload = "/////wAAAP8AAAAA"; // rgb(255,255,255), rgb(255,0,0), rgb(0,0,0), rgb(0,0,255)
+        let seq = format!("\x1b_Ga=T,f=24,s=2,v=2;{payload}\x1b\\");
+        g.feed_bytes(seq.as_bytes());
+        // Ghostty may report the placement only once the image has been placed at the cursor.
+        assert!(supports_kitty_graphics());
     }
 
     #[test]

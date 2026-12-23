@@ -11,6 +11,7 @@ mod fetch;
 mod pty;
 mod render;
 mod settings;
+mod sixel;
 mod state;
 mod system;
 mod terminal;
