@@ -59,6 +59,7 @@ constexpr const char* kFixtureLsblk = R"json({
       "type": "disk",
       "pttype": "gpt",
       "model": "NVMe SSD 512GB",
+      "ptuuid": "25d30aa1-6185-4bf2-9b76-fb7a91fae810",
       "tran": "nvme",
       "rm": false,
       "ro": false,
@@ -109,6 +110,7 @@ void test_lsblk_parsing_and_os_detection() {
     assert(disks[0].table_kind == PartitionTableKind::MBR);
     assert(!disks[1].is_live_medium);
     assert(disks[1].table_kind == PartitionTableKind::GPT);
+    assert(disks[1].table_uuid == "25d30aa1-6185-4bf2-9b76-fb7a91fae810");
     assert(disks[1].esp_partition_path == "/dev/nvme0n1p1");
     assert(disks[1].esp_formatted);
     assert(disks[1].partitions.size() == 4);
@@ -585,12 +587,34 @@ void test_mbr_esp_four_primary_limit_and_disk_ops() {
     assert(!plan_disk_delete_partition(disks[0], disks[0].partitions[0]).valid);
 
     // Disk Utility on MBR disk MUST use parted (NEVER sgdisk, which converts MBR to GPT!).
-    const auto mbr_del = plan_disk_delete_partition(disks[1], disks[1].partitions[1]);
-    assert(mbr_del.valid && mbr_del.program == "parted");
-    assert(mbr_del.args.size() == 4 && mbr_del.args[2] == "rm" && mbr_del.args[3] == "2");
-
     constexpr std::uint64_t mib = 1024 * 1024;
     auto mbr = disks[1];
+    auto& volume = mbr.partitions[1];
+    assert(!plan_disk_delete_partition(mbr, volume).valid);
+    volume.start_bytes = 513 * mib;
+    volume.partuuid = "8af36aed-02";
+    const auto mbr_del = plan_disk_delete_partition(mbr, volume);
+    assert(mbr_del.valid && mbr_del.program == "bash");
+    assert(mbr_del.args[1].find("parted -s") != std::string::npos);
+    assert(mbr_del.args[9] == "2" && mbr_del.args.back() == volume.partuuid);
+    assert(!plan_disk_delete_partition(disks[2], volume).valid);
+    auto stale = volume;
+    stale.start_bytes += 512;
+    assert(!plan_disk_delete_partition(mbr, stale).valid);
+    stale = volume;
+    stale.partuuid.clear();
+    assert(!plan_disk_delete_partition(mbr, stale).valid);
+    stale = volume;
+    stale.part_number = 1;
+    assert(!plan_disk_delete_partition(mbr, stale).valid);
+    stale = volume;
+    stale.is_extended = true;
+    assert(!plan_disk_delete_partition(mbr, stale).valid);
+    volume.mountpoint = "[SWAP]";
+    assert(!plan_disk_delete_partition(mbr, volume).valid);
+    assert(!plan_disk_wipe_mbr(mbr).valid);
+    assert(!plan_disk_wipe_gpt(mbr).valid);
+    volume.mountpoint.clear();
     assert(!plan_disk_create_partition(mbr, 32, false, "ext4").valid);
     mbr.free_regions = {{197000 * mib, 237000 * mib, 40000 * mib, false}};
     const auto mbr_create = plan_disk_create_partition(mbr, 32, false, "ext4");
@@ -614,15 +638,20 @@ void test_mbr_esp_four_primary_limit_and_disk_ops() {
     assert(!full_mbr_plan.valid);
     assert(full_mbr_plan.error.find("4 primary") != std::string::npos);
 
-    // GPT disk ops use sgdisk cleanly.
+    // Only an explicit whole-drive operation may replace the table.
     const auto gpt_disks = parse_lsblk_json(kFixtureLsblk);
     const auto gpt_wipe = plan_disk_wipe_gpt(gpt_disks[1]);
-    assert(gpt_wipe.valid && gpt_wipe.args[1].find("sgdisk --zap-all") != std::string::npos);
+    assert(gpt_wipe.valid && gpt_wipe.args[1].find("mklabel") != std::string::npos);
+    assert(gpt_wipe.args.back() == "gpt");
     const auto mbr_wipe = plan_disk_wipe_mbr(gpt_disks[1]);
-    assert(mbr_wipe.valid && mbr_wipe.args[1].find("mklabel msdos") != std::string::npos);
-    const auto gpt_del = plan_disk_delete_partition(gpt_disks[1], gpt_disks[1].partitions[3]);
-    assert(gpt_del.valid && gpt_del.program == "sgdisk" && gpt_del.args[1] == "4");
+    assert(mbr_wipe.valid && mbr_wipe.args[8] == "msdos" && mbr_wipe.args.back() == "dos");
     auto gpt = gpt_disks[1];
+    gpt.disk_sequence = "204";
+    gpt.partitions[3].start_bytes = 400000000000ULL;
+    const auto gpt_del = plan_disk_delete_partition(gpt, gpt.partitions[3]);
+    assert(gpt_del.valid && gpt_del.program == "bash" && gpt_del.args[9] == "4");
+    assert(gpt_del.args[6] == gpt.table_uuid && gpt_del.args[7] == "204");
+    assert(gpt_del.args[1].find("mklabel") == std::string::npos);
     gpt.free_regions = {{mib + 512, 514 * mib, 513 * mib - 512, false}};
     const auto gpt_create = plan_disk_create_partition(gpt, 0, false, "efi");
     assert(gpt_create.valid && gpt_create.args[8] == std::to_string(2 * mib));

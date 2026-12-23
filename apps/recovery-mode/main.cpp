@@ -1135,11 +1135,16 @@ std::vector<DiskInfo> probe_system_disks() {
     QProcess p;
     p.start(QStringLiteral("lsblk"),
             {QStringLiteral("-J"), QStringLiteral("-b"), QStringLiteral("-o"),
-             QStringLiteral("NAME,PATH,PKNAME,SIZE,TYPE,FSTYPE,LABEL,PARTLABEL,UUID,PARTUUID,PARTTYPE,PTTYPE,MOUNTPOINT,MODEL,RO,RM,TRAN,ROTA,FSAVAIL,START")});
-    if (!p.waitForFinished(2500)) return {};
+             QStringLiteral("NAME,PATH,PKNAME,SIZE,TYPE,FSTYPE,LABEL,PARTLABEL,UUID,PARTUUID,PARTTYPE,PTTYPE,PTUUID,MOUNTPOINT,MODEL,RO,RM,TRAN,ROTA,FSAVAIL,START")});
+    if (!p.waitForFinished(2500) || p.exitStatus() != QProcess::NormalExit || p.exitCode() != 0) return {};
     const QByteArray raw = p.readAllStandardOutput();
     const std::string live = detect_live_backing_disk();
     auto disks = parse_lsblk_json(std::string_view(raw.constData(), static_cast<std::size_t>(raw.size())), live);
+    for (auto& disk : disks) {
+        // A hot-plugged replacement can have the same name, model and size.
+        QFile sequence(QStringLiteral("/sys/class/block/%1/diskseq").arg(QString::fromStdString(disk.name)));
+        if (sequence.open(QIODevice::ReadOnly)) disk.disk_sequence = sequence.readLine().trimmed().toStdString();
+    }
 
     // Enrich non-live disks with exact unallocated free regions via parted (for Free Space dual-boot).
     if (!QStandardPaths::findExecutable(QStringLiteral("parted")).isEmpty()) {

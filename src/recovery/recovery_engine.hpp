@@ -232,7 +232,7 @@ struct DiskOpPlan {
 // Detect active firmware mode (/sys/firmware/efi -> UEFI, else LegacyBios).
 FirmwareMode detect_firmware_mode(std::string_view sys_efi_path = "/sys/firmware/efi") noexcept;
 
-// Parse `lsblk -J -b -o NAME,PATH,PKNAME,SIZE,TYPE,FSTYPE,LABEL,PARTLABEL,UUID,PARTUUID,PARTTYPE,PTTYPE,MOUNTPOINT,MODEL,RO,RM,TRAN,ROTA,FSAVAIL,START`.
+// Parse `lsblk -J -b -o NAME,PATH,PKNAME,SIZE,TYPE,FSTYPE,LABEL,PARTLABEL,UUID,PARTUUID,PARTTYPE,PTTYPE,PTUUID,MOUNTPOINT,MODEL,RO,RM,TRAN,ROTA,FSAVAIL,START`.
 
 // eMMC, SD, and non-rotational USB under 64 GiB. USB hard disks stay standard.
 bool is_low_storage_tier(const DiskInfo& disk) noexcept;

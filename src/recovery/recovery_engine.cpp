@@ -2138,93 +2138,6 @@ DiskOpPlan plan_disk_op(DiskOpKind op,
     return plan;
 }
 
-DiskOpPlan plan_disk_wipe_gpt(const DiskInfo& disk) {
-    DiskOpPlan plan;
-    if (disk.path.empty()) {
-        plan.error = "No target disk selected.";
-        return plan;
-    }
-    if (disk.is_live_medium) {
-        plan.error = "Cannot wipe the active Live USB drive (" + disk.path + ").";
-        return plan;
-    }
-    if (disk.read_only) {
-        plan.error = "Target disk " + disk.path + " is read-only.";
-        return plan;
-    }
-    plan.valid = true;
-    plan.program = "bash";
-    plan.args = {
-        "-c",
-        "set -e; DISK=\"$1\"; "
-        "wipefs -a \"$DISK\" 2>/dev/null || true; "
-        "sgdisk --zap-all \"$DISK\"; "
-        "sgdisk -o \"$DISK\"; "
-        "partprobe \"$DISK\" 2>/dev/null || true; "
-        "udevadm settle --timeout=10 2>/dev/null || true",
-        "_",
-        disk.path,
-    };
-    plan.summary = "Created clean GPT table on " + disk.path + ".";
-    return plan;
-}
-
-DiskOpPlan plan_disk_wipe_mbr(const DiskInfo& disk) {
-    DiskOpPlan plan;
-    if (disk.path.empty()) {
-        plan.error = "No target disk selected.";
-        return plan;
-    }
-    if (disk.is_live_medium) {
-        plan.error = "Cannot wipe the active Live USB drive (" + disk.path + ").";
-        return plan;
-    }
-    if (disk.read_only) {
-        plan.error = "Target disk " + disk.path + " is read-only.";
-        return plan;
-    }
-    plan.valid = true;
-    plan.program = "bash";
-    plan.args = {
-        "-c",
-        "set -e; DISK=\"$1\"; "
-        "wipefs -a \"$DISK\" 2>/dev/null || true; "
-        "parted -s \"$DISK\" mklabel msdos; "
-        "partprobe \"$DISK\" 2>/dev/null || true; "
-        "udevadm settle --timeout=10 2>/dev/null || true",
-        "_",
-        disk.path,
-    };
-    plan.summary = "Created clean MBR table on " + disk.path + ".";
-    return plan;
-}
-
-DiskOpPlan plan_disk_delete_partition(const DiskInfo& disk, const PartitionInfo& part) {
-    DiskOpPlan plan;
-    if (disk.is_live_medium) {
-        plan.error = "Cannot modify the active Live USB drive (" + disk.path + ").";
-        return plan;
-    }
-    if (disk.read_only) {
-        plan.error = "Target disk " + disk.path + " is read-only.";
-        return plan;
-    }
-    if (part.path.empty() || part.part_number <= 0 || part.parent_disk.empty()) {
-        plan.error = "Cannot determine partition number.";
-        return plan;
-    }
-    plan.valid = true;
-    if (disk.table_kind == PartitionTableKind::MBR) {
-        // NEVER run sgdisk on an MBR disk (sgdisk converts MBR to GPT!).
-        plan.program = "parted";
-        plan.args = {"-s", part.parent_disk, "rm", std::to_string(part.part_number)};
-    } else {
-        plan.program = "sgdisk";
-        plan.args = {"-d", std::to_string(part.part_number), part.parent_disk};
-    }
-    plan.summary = "Deleted " + part.path + ".";
-    return plan;
-}
 
 namespace {
 
@@ -2293,7 +2206,82 @@ bool prepare_disk_operation(DiskOpPlan& plan, const DiskInfo& disk, bool require
     return true;
 }
 
+bool prepare_partition_operation(DiskOpPlan& plan, const DiskInfo& disk, const PartitionInfo& part) {
+    if (!prepare_disk_operation(plan, disk, true)) return false;
+    const auto selected = std::find_if(disk.partitions.begin(), disk.partitions.end(),
+        [&](const PartitionInfo& p) { return p.path == part.path; });
+    if (selected == disk.partitions.end() || part.path.empty() || part.parent_disk != disk.path ||
+        selected->parent_disk != disk.path || selected->part_number != part.part_number ||
+        part.part_number <= 0 || selected->partuuid != part.partuuid || selected->uuid != part.uuid ||
+        selected->start_bytes != part.start_bytes || selected->size_bytes != part.size_bytes ||
+        !part.start_bytes || part.start_bytes % 512 || !part.size_bytes || part.read_only ||
+        !part.mountpoint.empty() || part.is_extended || selected->is_extended) {
+        plan.error = "Select an unmounted partition on this drive and refresh the layout.";
+        return false;
+    }
+    plan.args[1] += R"disk(
+target=$1
+number=$2
+first=$3
+length=$4
+partuuid=$5
+shift 5
+[ -b "$target" ] || fail "The selected partition is no longer available."
+row=$(lsblk -bdnrpo PKNAME,PARTN,START,SIZE,PARTUUID "$target")
+read -r parent n start size id <<< "$row"
+[ "$parent" = "$disk" ] && [ "$n" = "$number" ] && [ "$start" = "$first" ] &&
+    [ "$size" = "$length" ] && [ "$id" = "$partuuid" ] ||
+    fail "The selected partition changed. Refresh the drive list."
+)disk";
+    plan.args.insert(plan.args.end(), {part.path, std::to_string(part.part_number),
+        std::to_string(part.start_bytes / 512), std::to_string(part.size_bytes), part.partuuid});
+    return true;
+}
+
+DiskOpPlan plan_new_table(const DiskInfo& disk, bool gpt) {
+    DiskOpPlan plan;
+    if (!prepare_disk_operation(plan, disk, false)) return plan;
+    plan.args[1] += R"disk(
+parted -s "$disk" mklabel "$1"
+refresh
+[ "$(blkid -p -s PTTYPE -o value "$disk")" = "$2" ] &&
+    [ "$(lsblk -rnpo PATH "$disk")" = "$disk" ] ||
+    fail "The new partition table could not be verified. Refresh the drive list."
+)disk";
+    plan.args.insert(plan.args.end(), {gpt ? "gpt" : "msdos", gpt ? "gpt" : "dos"});
+    plan.valid = true;
+    plan.summary = std::string("Created an empty ") + (gpt ? "GPT" : "MBR") + " table on " + disk.path + ".";
+    return plan;
+}
+
 }  // namespace
+
+DiskOpPlan plan_disk_wipe_gpt(const DiskInfo& disk) {
+    return plan_new_table(disk, true);
+}
+
+DiskOpPlan plan_disk_wipe_mbr(const DiskInfo& disk) {
+    return plan_new_table(disk, false);
+}
+
+DiskOpPlan plan_disk_delete_partition(const DiskInfo& disk, const PartitionInfo& part) {
+    DiskOpPlan plan;
+    if (!prepare_partition_operation(plan, disk, part)) return plan;
+    plan.args[1] += R"disk(
+sfdisk --verify "$disk"
+parted -s "$disk" rm "$number"
+refresh
+check_media
+lsblk -brno TYPE,START,SIZE "$disk" |
+    awk -v first="$first" -v size="$length" '
+        $1=="part" && $2==first && $3==size { present=1 }
+        END { exit present }
+    ' || fail "The original partition is still visible. Refresh the drive list."
+)disk";
+    plan.valid = true;
+    plan.summary = "Deleted " + part.path + ".";
+    return plan;
+}
 
 DiskOpPlan plan_disk_create_partition(const DiskInfo& disk,
                                       std::uint64_t size_gib,

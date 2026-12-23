@@ -42,6 +42,7 @@ case "$*" in
         if [ "$FAULT" != occupied ]; then echo "1:1048576B:537919487B:536870912B:free;"; fi ;;
     *" mkpart "*) : > created ;;
     *" set "*) [ "$FAULT" != flag ] ;;
+    *" rm 1") : > deleted ;;
     *) exit 2 ;;
 esac""")
         self.tool("lsblk", r"""
@@ -68,6 +69,12 @@ case "$*" in
             if [ "$FAULT" = multiple ]; then echo "${DISK}3 part 3 5000 512 extra"; fi
         fi ;;
     *" PKNAME "*) if [ "$FAULT" = parent ]; then echo other; else echo "$DISK"; fi ;;
+    *" PKNAME,PARTN,START,SIZE,PARTUUID "*)
+        id=old
+        if [ "$FAULT" = reused ]; then id=replacement; fi
+        echo "$DISK 1 2048 536870912 $id" ;;
+    *" TYPE,START,SIZE "*)
+        if [ "$FAULT" = visible ] || [ ! -e deleted ]; then echo 'part 2048 536870912'; fi ;;
     *" PARTTYPE "*) if [ "$FAULT" = wrong-type ]; then echo 0x83; else echo 0xef; fi ;;
     *) exit 2 ;;
 esac""")
@@ -77,15 +84,37 @@ esac""")
         path.write_text('#!/bin/bash\nset -eu\necho "${0##*/} $*" >> calls\n' + command + '\n')
         path.chmod(0o700)
 
-    def create(self, fault="", fs="efi"):
-        script = script_after("constexpr auto kCheckDisk") + script_after("DiskOpPlan plan_disk_create_partition(")
+    def execute(self, fault, body, *args):
+        script = script_after("constexpr auto kCheckDisk") + body
         result = subprocess.run(
             ["/bin/bash", "-c", script, "_", str(self.disk), "1073741824", "gpt",
-             "changed" if fault == "changed" else "original", "", "1048576", "536870912", fs],
+             "changed" if fault == "changed" else "original", "", *args],
             cwd=self.root, env={"DISK": str(self.disk), "PATH": str(self.root), "FAULT": fault},
             capture_output=True, text=True, timeout=10, check=False,
         )
         return result, (self.root / "calls").read_text()
+
+    def create(self, fault="", fs="efi"):
+        return self.execute(fault, script_after("DiskOpPlan plan_disk_create_partition("),
+                            "1048576", "536870912", fs)
+
+    def delete(self, fault):
+        command = script_after("bool prepare_partition_operation(") + script_after("DiskOpPlan plan_disk_delete_partition(")
+        return self.execute(fault, command, f"{self.disk}1", "1", "2048", "536870912", "old")
+
+    def test_partition_number_reuse_does_not_delete_the_replacement(self):
+        result, calls = self.delete("reused")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn(" rm ", calls)
+        self.assertFalse((self.root / "deleted").exists())
+
+    def test_deletion_is_verified(self):
+        result, calls = self.delete("")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"parted -s {self.disk} rm 1", calls)
+        result, _ = self.delete("visible")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("still visible", result.stderr)
 
     def test_no_format_on_uncertain_discovery(self):
         for fault in ("unchanged", "multiple", "disappeared", "shifted", "short", "parent", "flag", "wrong-type"):

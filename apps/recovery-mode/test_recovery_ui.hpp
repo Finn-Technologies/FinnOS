@@ -18,7 +18,8 @@ static int checkDiskChoices() {
     }
     if (!tool("lsblk", R"(printf '%s\n' '{"blockdevices":[
         {"name":"testa","type":"disk","model":"Same","size":51539607552,"pttype":"gpt",
-         "children":[{"name":"testa1","type":"part","fstype":"ext4","size":4294967296}]},
+         "children":[{"name":"testa1","type":"part","fstype":"ext4","start":2048,
+                      "partuuid":"f4d71c7a-cdf8-4374-b649-6dc89a783b05","size":4294967296}]},
         {"name":"testb","type":"disk","model":"Same","size":2147483648,
          "children":[{"name":"testb1","type":"part","mountpoint":"/run/archiso/bootmnt"}]},
         {"name":"testc","type":"disk","ro":true,"model":"Same","size":2147483648,
