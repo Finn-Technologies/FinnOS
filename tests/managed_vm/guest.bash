@@ -7,7 +7,18 @@ test "$(cat /sys/block/vda/size)" = 54525952
 test "$(cat /sys/block/vda/ro)" = 0
 test ! -e /dev/vda1
 test "$(cat /sys/block/vdb/ro)" = 1
-test "$(findmnt -no SOURCE /run/archiso/bootmnt)" = /dev/vdb1
+media=/run/archiso/bootmnt
+if ! mountpoint -q "$media"; then
+    # Copy-to-RAM releases the ISO on guests with enough memory. Keep the
+    # same device and label checks before allowing a disposable install.
+    mountpoint -q /run/archiso/copytoram
+    test "$(blkid -s LABEL -o value /dev/vdb1)" = FINNOS
+    test "$(blkid -s TYPE -o value /dev/vdb1)" = iso9660
+    mkdir -p "$media"
+    mount -t iso9660 -o ro,nodev,nosuid,noexec /dev/vdb1 "$media"
+fi
+test "$(findmnt -no SOURCE -M "$media")" = /dev/vdb1
+test -s "$media/finn/aarch64/airootfs.sfs"
 signatures=$(wipefs --no-act --output TYPE --noheadings /dev/vda)
 test -z "$signatures"
 
@@ -16,7 +27,7 @@ mkdir /run/site
 cd /run/site
 echo QA_NEED_PASSWORD
 IFS= read -rs password
-printf '%s\n' "$password" >admin
+printf '%s\n' "$password" >./admin
 unset password
 cat >newsroom.ini <<'PROFILE'
 [desktop]

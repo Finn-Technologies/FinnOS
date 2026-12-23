@@ -1,10 +1,9 @@
 """Opt-in ARM64 media check. All disk writes are confined to a fresh VM."""
 
 import base64
-from contextlib import contextmanager
 import os
-from pathlib import Path
 import platform
+import re
 import secrets
 import select
 import shutil
@@ -12,6 +11,10 @@ import subprocess
 import tempfile
 import time
 import unittest
+from contextlib import contextmanager
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 
 class Console:
@@ -29,7 +32,18 @@ class Console:
 
     def expect(self, marker, seconds):
         end = time.monotonic() + seconds
-        while marker not in self.pending:
+        while True:
+            # A UART read can end between any two digits of the line number.
+            # Return earlier milestones first, even when a failure shares a read.
+            failure = re.search(rb"QA_FAILED_([0-9]+)[\r\n]", self.pending)
+            pos = self.pending.find(marker)
+            if failure and (pos < 0 or failure.start() < pos):
+                raise AssertionError(f"guest check failed on line {failure[1].decode()}")
+            if pos >= 0:
+                pos += len(marker)
+                matched = self.pending[:pos]
+                del self.pending[:pos]
+                return matched
             remaining = end - time.monotonic()
             if remaining <= 0 or not select.select([self.vm.stdout], [], [], remaining)[0]:
                 raise AssertionError(f"timed out waiting for {marker!r}")
@@ -37,14 +51,17 @@ class Console:
             if not data:
                 raise AssertionError(f"VM stopped before {marker!r}")
             self.pending.extend(data)
-            if b"QA_FAILED_" in self.pending:
-                failure = self.pending.split(b"QA_FAILED_", 1)[1].splitlines()
-                line = failure[0] if failure and failure[0].isdigit() else b"unknown"
-                raise AssertionError(f"guest check failed on line {line.decode()}")
-        pos = self.pending.index(marker) + len(marker)
-        matched = self.pending[:pos]
-        del self.pending[:pos]
-        return matched
+
+
+class ConsoleTest(unittest.TestCase):
+    def test_serial_failure_reports_the_complete_line_number_only(self):
+        for packets in ([b"ready\nQA_FAILED_", b"1", b"23\r\n"], [b"ready\nQA_FAILED_123\n"]):
+            console = Console(SimpleNamespace(stdout=SimpleNamespace(fileno=lambda: 1)))
+            with patch.object(select, "select", return_value=([1], [], [])), \
+                    patch.object(os, "read", side_effect=packets):
+                self.assertEqual(console.expect(b"ready", 1), b"ready")
+                with self.assertRaisesRegex(AssertionError, "^guest check failed on line 123$"):
+                    console.expect(b"done", 1)
 
 
 @contextmanager
@@ -63,9 +80,9 @@ def boot(work, live):
     if live:
         cmd.extend([
             "-kernel", "vmlinuz-linux", "-initrd", "initramfs-linux.img",
-            "-append", "archisobasedir=finn archisolabel=FINNOS cow_spacesize=25% "
-                       "console=ttyAMA0,115200 console=tty0 systemd.firstboot=off quiet "
-                       "plymouth.ignore-serial-consoles finn.test_disk=disposable",
+            "-append", ("archisobasedir=finn archisolabel=FINNOS cow_spacesize=25% "
+                        "console=ttyAMA0,115200 console=tty0 systemd.firstboot=off quiet "
+                        "plymouth.ignore-serial-consoles finn.test_disk=disposable"),
             "-drive", "if=virtio,format=raw,media=cdrom,readonly=on,file=live.iso",
         ])
     with subprocess.Popen(cmd, cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm:

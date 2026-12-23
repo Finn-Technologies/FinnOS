@@ -20,6 +20,12 @@ For the optional x86_64 Secure Boot profile, also run the
 | `python3 -m unittest discover -s tests -p test_arm64_picker.py` | Forces the fallback COFF linker and checks the ARM64 EFI picker framebuffer before the kernel starts. This cannot verify physical input devices. | Yes (AArch64 QEMU and EDK2) |
 | `vm/test-boot.sh finnos.iso` | Boots an `x86_64` ISO under QEMU and waits for systemd userspace on `ttyS0` | Yes (QEMU) |
 
+For the [managed ARM64 install](managed-install.md#repeat-the-arm64-installation-check),
+set `FINN_MANAGED_ARM_ISO` to the image under test. If the live system copied
+itself to RAM and released the ISO, the test verifies the read-only device,
+label and filesystem before remounting the medium. A guest failure reports
+the script line number even when serial reads split the message.
+
 With `bsdtar` installed, run
 `FINNOS_ISO=finnos.iso python3 -m unittest tests.test_x86_boot.InitramfsTest`
 on the x86_64 ISO. Both vendor payloads must be present in the first
