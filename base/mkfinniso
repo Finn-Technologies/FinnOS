@@ -312,7 +312,8 @@ EOF
     if [ -n "$extra_line" ] && [ "$finnos_line" -ge "$extra_line" ]; then
       problem "base/pacman.conf must list [finnos] before [extra]"
     fi
-    if ! sed -n "${finnos_line},$((${core_line:-9999}))p" "$HERE/pacman.conf" | grep -qE '^SigLevel[[:space:]]*=.*Required'; then
+    if ! sed -n "${finnos_line},${core_line:-9999}p" "$HERE/pacman.conf" |
+         grep -E '^SigLevel[[:space:]]*=.*Required' >/dev/null; then
       problem "[finnos] in base/pacman.conf must require signatures (SigLevel = Required)"
     fi
   fi
@@ -945,7 +946,7 @@ build_native() {
     ' "$profile/pacman.conf" > "$profile/pacman.conf.tmp" &&
       mv "$profile/pacman.conf.tmp" "$profile/pacman.conf"
   fi
-  local profile_packages="$profile/$(basename "$PKGS")"
+  local profile_packages="$profile/${PKGS##*/}"
   # The live initramfs uses hooks from mkinitcpio-archiso; archiso supplies
   # the profile tooling, and BIOS-mode x86 media also needs syslinux. These
   # are ISO-only packages, not installed-system packages.
@@ -1013,6 +1014,19 @@ build_native() {
   fi
 }
 
+verify_live_initramfs() {
+  if command -v lsinitcpio >/dev/null 2>&1; then
+    # Drain the entire listing under pipefail. A short read can terminate
+    # lsinitcpio with SIGPIPE, and the loop-mount helper alone cannot boot.
+    lsinitcpio -l "$1" | grep -Ex '(\./|/)?hooks/archiso' >/dev/null ||
+      die "cannot verify the archiso hook in $1. Rebuild it with mkinitcpio -c $HERE/airootfs/etc/mkinitcpio.conf -g $1"
+  elif [ "${FINN_ALLOW_UNVERIFIED_INITRAMFS:-0}" = 1 ]; then
+    warn "lsinitcpio is unavailable. The live boot hook in $1 has not been checked"
+  else
+    die "cannot inspect $1. Install mkinitcpio or set FINN_ALLOW_UNVERIFIED_INITRAMFS=1 to accept unverified media"
+  fi
+}
+
 build_assemble() {
   say "mode: assemble (xorriso and mksquashfs, no archiso)"
   local tool
@@ -1029,16 +1043,7 @@ build_assemble() {
   INITRAMFS="${INITRAMFS:-/boot/initramfs-linux.img}"
   [ -f "$KERNEL" ] || die "no kernel at $KERNEL; pass --kernel=<file>"
   [ -f "$INITRAMFS" ] || die "no initramfs at $INITRAMFS; pass --initramfs=<file>"
-  if command -v lsinitcpio >/dev/null 2>&1; then
-    lsinitcpio -l "$INITRAMFS" 2>/dev/null | grep -q 'hooks/archiso' ||
-      die "$INITRAMFS has no archiso hook; it cannot find the live root. Build one with: mkinitcpio -c $HERE/airootfs/etc/mkinitcpio.conf -g $INITRAMFS"
-  elif [ -f /usr/lib/initcpio/install/archiso ]; then
-    warn "no lsinitcpio to check $INITRAMFS against; assuming it carries the archiso hook"
-  elif [ "${FINN_ALLOW_UNVERIFIED_INITRAMFS:-0}" = 1 ]; then
-    warn "$INITRAMFS has not been checked for the archiso hook, and this machine has none"
-  else
-    die "cannot tell whether $INITRAMFS finds an archiso disc; install mkinitcpio, or set FINN_ALLOW_UNVERIFIED_INITRAMFS=1 to write it anyway"
-  fi
+  verify_live_initramfs "$INITRAMFS"
 
   local iso="$WORK/iso"
   local live="$WORK/live"

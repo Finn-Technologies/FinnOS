@@ -44,6 +44,12 @@ both `Qt6Pdf` and `Qt6PdfQuick`, including the development files used during
 configuration. Keep it on build machines and installed images when changing
 the default browser.
 
+When assembling media with a supplied initramfs, the builder checks the
+archive for the exact `hooks/archiso` entry. A loop-mount helper alone
+cannot locate the live root. If `lsinitcpio` is unavailable, the build stops
+unless the operator explicitly accepts unverified media with
+`FINN_ALLOW_UNVERIFIED_INITRAMFS=1`. A failed inspection still stops the build.
+
 ## 2. Seat management
 
 The packaged `seatd` service uses a private runtime directory. Its view of `/run` maps to `/run/seatd` on the host. This lets the daemon create its socket with `ProtectSystem=strict` enabled. The `finn-seatd.conf` tmpfiles rule links the standard client path `/run/seatd.sock` to that socket. Keep the service drop-in and the tmpfiles rule together when building an image or a runtime package.

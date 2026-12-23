@@ -17,6 +17,37 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 class BaseImageTest(unittest.TestCase):
 
+    def test_assemble_checks_the_exact_live_hook_and_drains_the_listing(self):
+        script = (Path(ROOT) / "base/mkfinniso").read_text()
+        check = re.search(r"^verify_live_initramfs\(\) \{.*?^\}", script, re.S | re.M)
+        self.assertIsNotNone(check)
+        self.assertIn('verify_live_initramfs "$INITRAMFS"', script)
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            tools = work / "tools"
+            tools.mkdir()
+            (tools / "grep").symlink_to(shutil.which("grep"))
+            env = {"PATH": str(tools), "HERE": tmp}
+            source = ('warn() { echo "$1" >&2; }\ndie() { warn "$1"; exit 1; }\n'
+                      + check[0] + '\nverify_live_initramfs "$1"')
+
+            def run(**options):
+                return subprocess.run(["/bin/bash", "-eo", "pipefail", "-c", source, "test", "image"],
+                                      cwd=work, env={**env, **options}, capture_output=True, check=False)
+
+            self.assertNotEqual(run().returncode, 0)
+            self.assertEqual(run(FINN_ALLOW_UNVERIFIED_INITRAMFS="1").returncode, 0)
+            helper = tools / "lsinitcpio"
+            helper.write_text('#!/bin/sh\n/bin/cat "$2" || exit 1\nexit "${STATUS:-0}"\n')
+            helper.chmod(0o755)
+            listing = work / "image"
+            for path in ("hooks/archiso", "./hooks/archiso", "/hooks/archiso"):
+                listing.write_text(path + "\n" + "unrelated\n" * 100000)
+                self.assertEqual(run().returncode, 0, path)
+            self.assertNotEqual(run(STATUS="1").returncode, 0)
+            listing.write_text("hooks/archiso_loop_mnt\nhooks/archiso_pxe_common\nother/hooks/archiso\n")
+            self.assertNotEqual(run().returncode, 0)
+
     def test_viewer_and_printing_have_qt_pdf_on_clean_install(self):
         for profile in ("x86_64", "aarch64", "apple-silicon"):
             with self.subTest(profile=profile):
