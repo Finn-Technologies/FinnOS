@@ -256,6 +256,13 @@ def _stage_system(
     return not simulation
 
 
+def _require_boot_files(boot_dir: str, slot: str) -> None:
+    for name in ("vmlinuz", "initramfs.img"):
+        path = Path(boot_files_dir(boot_dir, slot)) / name
+        if path.is_symlink() or not path.is_file() or not path.stat().st_size:
+            raise BackendError(f"cannot arm slot {slot}: missing or empty {path}")
+
+
 def _replace_text(path: Path, text: str, *, public: bool = False) -> None:
     path.parent.mkdir(exist_ok=True, parents=True)
     if path.is_symlink():
@@ -677,12 +684,6 @@ class SystemdBootBackend(BootBackend):
 
     _TRIAL_MASK = "systemd.mask=systemd-bless-boot.service"
 
-    def _require_boot_files(self, slot: str) -> None:
-        for name in ("vmlinuz", "initramfs.img"):
-            path = Path(boot_files_dir(self.boot_dir, slot)) / name
-            if path.is_symlink() or not path.is_file() or not path.stat().st_size:
-                raise BackendError(f"cannot arm slot {slot}: missing or empty {path}")
-
     def _entry(self, slot: str, running: dict | None, *, trial: bool) -> str:
         options = "quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles"
         if running:
@@ -719,7 +720,7 @@ class SystemdBootBackend(BootBackend):
         if slot not in ("a", "b") or slot == st.booted_slot or not st.slot_committed:
             raise BackendError(f"invalid target slot for trial boot: {slot!r}")
         validate_boot_tries(self.name, tries)
-        self._require_boot_files(slot)
+        _require_boot_files(self.boot_dir, slot)
         entries = self._scan_entries()
         target = Path(self.entries_dir) / f"finnos-{slot}+{tries}.conf"
         contents = self._entry(slot, entries.get(st.booted_slot), trial=True)
@@ -758,7 +759,7 @@ class SystemdBootBackend(BootBackend):
         entry = self._scan_entries().get(slot)
         if not entry or st.pending_slot not in (None, slot):
             raise BackendError("boot the trial slot before committing it")
-        self._require_boot_files(slot)
+        _require_boot_files(self.boot_dir, slot)
         name = f"finnos-{slot}.conf"
         path = Path(entry["path"])
         confirmed = path.with_name(name)
@@ -790,7 +791,7 @@ class SystemdBootBackend(BootBackend):
         target = st.active_slot if st.pending_slot else other_slot(st.booted_slot)
         if not target or target not in entries or entries[target]["tries"] is not None:
             raise BackendError("no confirmed boot entry for rollback")
-        self._require_boot_files(target)
+        _require_boot_files(self.boot_dir, target)
         name = f"finnos-{target}.conf"
         self._run_bootctl("set-oneshot", "")
         self._run_bootctl("set-default", name)
@@ -809,6 +810,10 @@ class GrubBootBackend(BootBackend):
     """GRUB2 grubenv-backed A/B slot backend."""
 
     name = "grub"
+    _PUBLIC_KEYS = frozenset({
+        "finn_active_slot", "finn_pending_slot", "finn_tries_left",
+        "finn_version_a", "finn_version_b", "finn_staged_version_a", "finn_staged_version_b",
+    })
 
     def __init__(
         self,
@@ -839,22 +844,69 @@ class GrubBootBackend(BootBackend):
 
     def _read_grubenv(self) -> Dict[str, str]:
         env: Dict[str, str] = {}
-        if not os.path.isfile(self.grubenv_path):
+        try:
+            contents = Path(self.grubenv_path).read_text(encoding="utf-8", errors="replace")
+        except FileNotFoundError:
             return env
-        with open(self.grubenv_path, "r", encoding="utf-8", errors="replace") as f:
-            for line in f:
-                line = line.rstrip("\n")
-                if not line or line.startswith("#") or "=" not in line:
-                    continue
-                k, v = line.split("=", 1)
-                env[k] = v
+        for line in contents.splitlines():
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            env[k] = v
         return env
 
-    def _write_grubenv_vars(self, updates: Dict[str, str]) -> None:
+    def _public_record(self) -> Path | None:
+        data = shared_data() if os.path.normpath(self.boot_dir) == "/boot" else None
+        return data / ".finn-grub.json" if data else None
+
+    def _status_environment(self, booted: str | None) -> dict[str, str]:
+        try:
+            return self._read_grubenv()
+        except PermissionError:
+            if os.geteuid() == 0:
+                raise
+        # A desktop user cannot read a private ESP. Only an explicit update
+        # action publishes these fields. A boot can consume tries afterwards.
+        path = self._public_record()
+        env = {}
+        if path and not path.is_symlink():
+            with suppress(OSError, ValueError):
+                record = json.loads(path.read_text())
+                if isinstance(record, dict):
+                    env = {k: v for k, v in record.items() if k in self._PUBLIC_KEYS and isinstance(v, str)}
+                    if record.get("boot_id") and record["boot_id"] == _boot_id():
+                        return env
+        if booted:
+            with suppress(OSError):
+                cmdline = Path(self.cmdline_path).read_text()
+                counter = re.search(r"(?:^|\s)finn\.tries_left=([0-2])(?:\s|$)", cmdline)
+                if counter:
+                    env.update(finn_active_slot=other_slot(booted), finn_pending_slot=booted,
+                               finn_tries_left=counter[1])
+                    return env
+        if env.get("finn_pending_slot") == booted and booted:
+            env.pop("finn_tries_left", None)
+        else:
+            env.pop("finn_pending_slot", None)
+        return env
+
+    def _write_grubenv_vars(self, updates: dict[str, str]) -> None:
+        if any(any(c in value for c in "\r\n\0") for value in updates.values()):
+            raise BackendError("invalid GRUB environment value")
+        self._store_grubenv(updates)
+        record = self._public_record()
+        if record:
+            # A cache failure must never undo or misreport a completed change
+            # to the actual boot selection. Only grubenv governs root actions.
+            with suppress(OSError, BackendError):
+                env = {k: v for k, v in self._read_grubenv().items() if k in self._PUBLIC_KEYS}
+                _replace_text(record, json.dumps(dict(env, boot_id=_boot_id())) + "\n", public=True)
+
+    def _store_grubenv(self, updates: dict[str, str]) -> None:
         if shutil.which(self.grub_editenv_bin) or (os.path.isabs(self.grub_editenv_bin) and os.path.isfile(self.grub_editenv_bin)):
             args = [self.grub_editenv_bin, self.grubenv_path, "set"]
             args.extend(f"{k}={v}" for k, v in updates.items())
-            proc = subprocess.run(args, capture_output=True, text=True)
+            proc = subprocess.run(args, capture_output=True, text=True, check=False)
             if proc.returncode != 0:
                 raise BackendError(
                     f"grub-editenv failed: {proc.stderr.strip() or proc.stdout.strip()}"
@@ -870,17 +922,10 @@ class GrubBootBackend(BootBackend):
         if len(raw) > 1024:
             raise BackendError("grubenv block exceeds 1024 bytes")
         padded = raw + b"#" * (1024 - len(raw))
-        os.makedirs(os.path.dirname(self.grubenv_path), exist_ok=True)
-        tmp = self.grubenv_path + ".tmp"
-        with open(tmp, "wb") as f:
-            f.write(padded)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, self.grubenv_path)
+        _replace_text(Path(self.grubenv_path), padded.decode("utf-8"))
 
     def get_status(self) -> SlotStatus:
         ab = self._has_ab_layout()
-        env = self._read_grubenv()
         booted = read_booted_slot_from_cmdline(self.cmdline_path)
         if not ab:
             cur_ver = _read_version_file(self.version_path)
@@ -898,18 +943,21 @@ class GrubBootBackend(BootBackend):
                 notes="Single-partition install detected; A/B slots FINNOS_A/FINNOS_B are not present.",
             )
 
-        active = env.get("finn_active_slot") or "a"
-        if booted is None:
-            booted = active
+        env = self._status_environment(booted)
+        active = env.get("finn_active_slot") or booted or "a"
+        booted = booted or active
         pending = env.get("finn_pending_slot") or None
-        tries_raw = env.get("finn_tries_left", "0")
-        tries = int(tries_raw) if tries_raw.isdigit() else 0
+        if active not in ("a", "b") or pending not in (None, other_slot(active)):
+            raise BackendError("invalid GRUB slot selection")
+        tries_raw = env.get("finn_tries_left") if pending else "0"
+        if tries_raw not in (None, "0", "1", "2", "3"):
+            raise BackendError("invalid GRUB boot count")
+        tries = int(tries_raw) if tries_raw is not None else None
 
-        ver_a = env.get("finn_version_a") or None
-        ver_b = env.get("finn_version_b") or None
-        versions = {"a": ver_a, "b": ver_b}
-        if booted in versions and not versions[booted]:
-            versions[booted] = _read_version_file(self.version_path)
+        versions = {slot: env.get(f"finn_version_{slot}") or None for slot in ("a", "b")}
+        if pending:
+            versions[pending] = env.get(f"finn_staged_version_{pending}") or None
+        versions[booted] = _read_version_file(self.version_path) or versions[booted]
 
         committed = pending != booted
         return SlotStatus(
@@ -930,7 +978,16 @@ class GrubBootBackend(BootBackend):
 
     def stage_image(self, slot: str, image_path: str, version: str) -> None:
         st = self.get_status()
-        if not _stage_system(st, slot, image_path, version, self.boot_dir):
+
+        def retire_version() -> None:
+            # A partially replaced slot can no longer be used for rollback.
+            self._write_grubenv_vars({
+                f"finn_version_{st.booted_slot}": st.slot_versions[st.booted_slot] or "",
+                f"finn_version_{slot}": "",
+                f"finn_staged_version_{slot}": "",
+            })
+
+        if not _stage_system(st, slot, image_path, version, self.boot_dir, retire_version):
             self._stage_slot_boot_files(slot)
         self._write_grubenv_vars({f"finn_staged_version_{slot}": version})
 
@@ -963,23 +1020,29 @@ class GrubBootBackend(BootBackend):
         st = self.get_status()
         if st.layout != "ab":
             raise BackendError("cannot arm A/B boot on single-slot installation")
-        if slot not in ("a", "b") or slot == st.booted_slot:
+        if st.pending_slot or st.active_slot != st.booted_slot or slot != other_slot(st.booted_slot):
             raise BackendError(f"invalid target slot for trial boot: {slot!r}")
         validate_boot_tries(self.name, tries)
+        _require_boot_files(self.boot_dir, slot)
+        _require_boot_files(self.boot_dir, st.booted_slot)
         updates = {
-            "finn_active_slot": st.active_slot or st.booted_slot or "a",
+            "finn_active_slot": st.active_slot,
             "finn_pending_slot": slot,
             "finn_tries_left": str(tries),
             # The slot entries only exist while a trial boot is in flight.
             "finn_show_slots": "1",
         }
+        with suppress(OSError):
+            console = re.search(r"(?:^|\s)console=(ttyS0|ttyAMA0)(?:,|\s|$)", Path(self.cmdline_path).read_text())
+            if console:
+                updates["finn_serial"] = console[1]
         if version is not None:
             updates[f"finn_staged_version_{slot}"] = version
+        # Publish the menu first. A failed refresh must leave the previous
+        # system selected, even if the new root was already written.
+        if os.path.normpath(self.boot_dir) == "/boot" and not install_menu(self.boot_dir):
+            raise BackendError("cannot install the GRUB A/B menu")
         self._write_grubenv_vars(updates)
-        # The menu lives on the ESP and the install-time one is rooted at the
-        # install slot's UUID, so an update has to replace it or the next boot
-        # ignores the slot it just armed.
-        install_menu(self.boot_dir)
 
     def commit_booted_slot(self) -> str:
         st = self.get_status()
@@ -987,18 +1050,21 @@ class GrubBootBackend(BootBackend):
             raise BackendError("cannot commit slot on non-A/B layout")
         env = self._read_grubenv()
         booted = st.booted_slot
+        if (st.pending_slot or st.active_slot) != booted:
+            raise BackendError("boot the selected trial slot before committing it")
+        _require_boot_files(self.boot_dir, booted)
         updates = {
             "finn_active_slot": booted,
             "finn_pending_slot": "",
             "finn_tries_left": "0",
             "finn_show_slots": "0",
         }
-        staged_ver = env.get(f"finn_staged_version_{booted}") or _read_version_file(self.version_path)
+        staged_ver = env.get(f"finn_staged_version_{booted}") if st.pending_slot else None
+        staged_ver = staged_ver or _read_version_file(self.version_path)
         if staged_ver:
             updates[f"finn_version_{booted}"] = staged_ver
             updates[f"finn_staged_version_{booted}"] = ""
         self._write_grubenv_vars(updates)
-        install_menu(self.boot_dir)
         return booted
 
     def rollback(self, reason: str = "") -> str:
@@ -1013,14 +1079,16 @@ class GrubBootBackend(BootBackend):
                 raise BackendError(
                     f"cannot rollback: alternate slot {target!r} has no recorded version"
                 )
-        self._write_grubenv_vars(
-            {
-                "finn_active_slot": target,
-                "finn_pending_slot": "",
-                "finn_tries_left": "0",
-                "finn_show_slots": "0",
-            }
-        )
+        _require_boot_files(self.boot_dir, target)
+        updates = {
+            "finn_active_slot": target,
+            "finn_pending_slot": "",
+            "finn_tries_left": "0",
+            "finn_show_slots": "0",
+        }
+        if st.pending_slot:
+            updates[f"finn_staged_version_{st.pending_slot}"] = ""
+        self._write_grubenv_vars(updates)
         return target
 
 
@@ -1042,10 +1110,15 @@ def select_backend(
         return GrubBootBackend(boot_dir=boot_dir, version_path=version_path, slot_a=slot_a, slot_b=slot_b)
     if backend_name == "auto":
         entries = Path(boot_dir) / "loader/entries"
-        uefi = boot_dir == "/boot" and _loader_value("LoaderInfo").startswith(("finn-boot ", "systemd-boot "))
-        if uefi or (entries.is_dir() and (
-            os.path.isdir("/sys/firmware/efi/efivars") or any(entries.glob("finnos-*.conf"))
-        )):
+        # GPT installs can carry both bootloaders. The BLS files sitting on
+        # the same disk have no effect on a machine booted via the BIOS.
+        if os.path.normpath(boot_dir) == "/boot":
+            uefi = _loader_value("LoaderInfo").startswith(("finn-boot ", "systemd-boot ")) or (
+                os.path.isdir("/sys/firmware/efi/efivars") and entries.is_dir()
+            )
+        else:
+            uefi = entries.is_dir() and any(entries.glob("finnos-*.conf"))
+        if uefi:
             return SystemdBootBackend(boot_dir=boot_dir, version_path=version_path, state_dir=state_dir,
                                       slot_a=slot_a, slot_b=slot_b)
         return GrubBootBackend(boot_dir=boot_dir, version_path=version_path, slot_a=slot_a, slot_b=slot_b)

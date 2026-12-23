@@ -703,20 +703,39 @@ class BootBackendsAndUnitsTest(unittest.TestCase):
             patch.object(bootmenu, "_write") as write,
             patch.object(os, "chmod") as chmod,
             patch.object(os, "stat") as stat_call,
-            patch.object(subprocess, "run") as run,
+            patch.object(bootmenu, "_regenerate", return_value=True) as regenerate,
         ):
             stat_call.return_value.st_mode = 0o755
-            run.return_value.returncode = 0
             self.assertFalse(bootmenu.install_menu(d))
             mounted.return_value = False
             self.assertFalse(bootmenu.install_menu("/boot"))
             write.assert_not_called()
             chmod.assert_not_called()
-            run.assert_not_called()
+            regenerate.assert_not_called()
             mounted.return_value = True
             self.assertTrue(bootmenu.install_menu("/boot"))
             self.assertEqual(write.call_count, 2)
-            run.assert_called_once()
+            regenerate.assert_called_once()
+
+    def test_grub_regeneration_checks_its_output_before_replacing_the_menu(self):
+        from pathlib import Path
+        from finn_ota import bootmenu
+
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            config = root / "grub.cfg"
+            config.write_text("previous")
+            output = root / "generated"
+            builder = root / "grub-mkconfig"
+            builder.write_text('#!/bin/sh\ncat "$(dirname "$0")/generated" > "$2"\n')
+            builder.chmod(0o755)
+            self.assertFalse(bootmenu._regenerate(str(builder), root))
+            output.write_text("menuentry unrelated {}")
+            self.assertFalse(bootmenu._regenerate(str(builder), root))
+            self.assertEqual(config.read_text(), "previous")
+            output.write_text("# header\n" + bootmenu.MENU_CFG + "# footer\n")
+            self.assertTrue(bootmenu._regenerate(str(builder), root))
+            self.assertEqual(config.read_text(), output.read_text())
 
     def test_systemd_boot_backend_and_grub_backend_with_temp_boot(self):
         with tempfile.TemporaryDirectory() as d:

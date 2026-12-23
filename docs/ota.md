@@ -13,7 +13,7 @@ FinnOS ships an Ed25519-signed A/B slot updater (`finn-update` in `src/ota/finn-
   - Public trust key: `/etc/finn/ota/pubkey.pem` (staged from `ota/finnos-ota-pubkey.pem` by `make install`, `base/setup.sh`, `base/mkfinniso`, and `vm/finn-chroot.sh`; `finn-ota-trust-key` installs/rotates it).
 - **Boot Backends:**
   - **UEFI (`SystemdBootBackend`)** uses BLS `+tries` counters. On systemd-boot the installer’s console options carry over and a sorted `finnos-?.conf` default keeps both slots eligible. A trial sorts first until its counter reaches zero. An exact EFI default could otherwise override an exhausted counter. During the trial, `systemd-bless-boot.service` is masked on the kernel command line so only the FinnOS health check or an explicit commit can confirm it. The FinnOS picker follows a stable ID such as `finnos-b.conf` as `finnos-b+2.conf` becomes `finnos-b+1-1.conf`. It also accepts literal filenames for one-shot choices made by earlier updaters.
-  - **BIOS / GRUB (`GrubBootBackend`):** Uses `grubenv` with `ota/grub-ab.cfg` (installed to `/usr/share/finn/ota/grub-ab.cfg`).
+  - **BIOS / GRUB (`GrubBootBackend`)** uses `grubenv` and the menu in `ota/grub-ab.cfg`. A BIOS boot uses this backend even on a disk that also has UEFI entries. The client checks both kernel pairs and the generated menu before selecting a trial. GRUB boots the confirmed slot if it cannot save the decreased counter. Automatic fallback clears the pending selection and hides the extra slot entries.
 - **Systemd Units:**
   - `finn-update-check.timer` / `.service`: checks for updates 5 minutes after boot and every 6 hours (gated on `/etc/finn/ota/pubkey.pem`).
   - `finn-boot-health.service` follows the session broker and uses its first-setup and login condition. Time at the greeter leaves a trial slot pending. When the broker is allowed to start, `finn-update health-check --wait 60 --commit --json` requires the version file, compositor, broker and Wayland socket before committing a trial. An unhealthy or untested slot still consumes a boot attempt. The bootloader rolls back when the trial budget runs out.
@@ -44,10 +44,10 @@ arming the trial. A failed write leaves the confirmed slot selected.
 Before writing a partition the updater checks that both slot labels, the
 mounted root, the boot partition and the data partition belong to the same
 disk. The new root keeps the slot’s original filesystem UUID so Recovery
-can still find it. On UEFI systems a previous boot entry is retired
-after preflight and before changing the contents of its partition.
-The client keeps
-the other entries in `/etc/fstab`, local account IDs, machine identity,
+can still find it. After preflight and before changing the partition,
+the client retires the previous UEFI entry or GRUB version record so a
+partial write cannot be selected for rollback.
+The client keeps the other entries in `/etc/fstab`, local account IDs, machine identity,
 system settings, enabled services and network profiles. An ID conflict or
 a mismatch between the image version and the signed release stops staging.
 The client regenerates locales and the initramfs in the new root and
@@ -55,10 +55,12 @@ publishes its own kernel and initramfs under `/boot/finnos/<slot>/`.
 File and loop-device simulations use a private boot tree with a seed kernel.
 
 The EFI client records slot versions and the current trial in
-`/data/.finn-slots.json`. A signed-in user can check the bootloader and
-remaining attempts using that record and the firmware boot counters while
-the EFI partition stays private. A missing counter during a trial is
-reported as `null`.
+`/data/.finn-slots.json`. GRUB publishes just the version and trial fields
+and boot ID to `/data/.finn-grub.json`. Only the bootloader environment
+controls GRUB updates. A signed-in user can check the bootloader and
+remaining attempts from these records and the firmware counters or the
+GRUB trial’s `finn.tries_left` kernel parameter while the boot partition
+stays private. A missing counter during a trial is reported as `null`.
 
 New installations mount `/data/home` at `/home`. On older installations
 with home directories on the root filesystem, leave enough room on

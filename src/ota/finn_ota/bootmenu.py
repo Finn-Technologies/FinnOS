@@ -17,6 +17,8 @@ import os
 import shutil
 import stat
 import subprocess
+import tempfile
+from pathlib import Path
 from typing import Optional
 
 # One entry, "FinnOS Linux", boots whatever slot is active (or pending, while
@@ -31,45 +33,46 @@ MENU_CFG = """\
 #   finn_tries_left    = 0..3         (remaining trial boot attempts)
 #   finn_show_slots    = 0 | 1        (1 exposes the per-slot entries)
 
-# load_env with no argument reads the environment block GRUB located when it
-# loaded this menu, which is the grubenv next to it. Naming a path here is a
-# trap: $root is "hd0" without parentheses, so ($root)/grub/grubenv expands
-# to the literal string "(hd0)/grub/grubenv" only by luck of quoting, and a
-# form that misses takes every slot variable with it -- the menu then boots
-# slot A no matter what an update armed. save_env is given the same path
-# shape GRUB uses, or omitted.
+# GRUB locates the environment next to the menu. A constructed drive
+# path can miss that block when the firmware changes the disk order.
 load_env
 
-if [ -z "$finn_active_slot" ]; then
+if [ "$finn_active_slot" != "b" ]; then
     set finn_active_slot="a"
 fi
-
 set finn_boot_slot="$finn_active_slot"
+set finnos_trial=""
 
 if [ -n "$finn_pending_slot" ]; then
     if [ "$finn_tries_left" = "3" ]; then
         set finn_tries_left="2"
-        set finn_boot_slot="$finn_pending_slot"
-        save_env finn_tries_left
     elif [ "$finn_tries_left" = "2" ]; then
         set finn_tries_left="1"
-        set finn_boot_slot="$finn_pending_slot"
-        save_env finn_tries_left
     elif [ "$finn_tries_left" = "1" ]; then
         set finn_tries_left="0"
-        set finn_boot_slot="$finn_pending_slot"
-        save_env finn_tries_left
     else
         set finn_pending_slot=""
         set finn_tries_left="0"
-        set finn_boot_slot="$finn_active_slot"
-        save_env finn_pending_slot finn_tries_left
+        set finn_show_slots="0"
+        save_env finn_pending_slot finn_tries_left finn_show_slots
+    fi
+    # If the firmware cannot persist the decrement, another trial could
+    # loop forever. Leave the known-good system selected in that case.
+    if [ "$finn_pending_slot" = "a" -o "$finn_pending_slot" = "b" ]; then
+        if save_env finn_tries_left; then
+            set finn_boot_slot="$finn_pending_slot"
+            set finnos_trial="finn.tries_left=$finn_tries_left"
+        fi
     fi
 fi
 
-# The daily entry. $root is the ESP; each slot's kernel and initramfs live
-# beside this menu under /finnos/<slot>/, because a slot is a root
-# filesystem and holds no kernel of its own.
+set finnos_uart=""
+set finnos_console=""
+if [ "$finn_serial" = "ttyS0" -o "$finn_serial" = "ttyAMA0" ]; then
+    set finnos_uart="console=$finn_serial,115200"
+    set finnos_console="console=tty0"
+fi
+# Each root must boot the kernel and initramfs prepared for its modules.
 if [ "$finn_boot_slot" = "b" ]; then
     set finnos_root_slot="FINNOS_B"
     set finnos_kernel_dir="/finnos/b"
@@ -82,28 +85,21 @@ fi
 
 menuentry "FinnOS Linux" --id finnos-active {
     search --no-floppy --label --set=root FINNOS_EFI
-    linux $finnos_kernel_dir/vmlinuz root=PARTLABEL=$finnos_root_slot rw finn.slot=$finnos_slot_letter quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles loglevel=3
+    linux $finnos_kernel_dir/vmlinuz root=PARTLABEL=$finnos_root_slot rw finn.slot=$finnos_slot_letter quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles loglevel=3 $finnos_uart $finnos_console $finnos_trial
     initrd $finnos_kernel_dir/initramfs.img
 }
 
-# There is deliberately no `set default=` here. The entry above is entry 0 and
-# its root is derived from finn_boot_slot, which is already the trial slot
-# while one is armed, so entry 0 boots the right slot in both cases. Pointing
-# `default` at a per-slot --id looked equivalent and was not: a GRUB that
-# ignores --id matching fell back to entry 0 (harmless), but the intent read
-# as if the trial slot needed a different entry, and it does not.
-
-# Per-slot entries: off unless Recovery Mode asked for them.
+# Entry zero follows finn_boot_slot even on firmware that ignores menu IDs.
 if [ "$finn_show_slots" = "1" ]; then
     menuentry "FinnOS (Slot A)" --id finnos-slot-a {
         search --no-floppy --label --set=root FINNOS_EFI
-        linux /finnos/a/vmlinuz root=PARTLABEL=FINNOS_A rw finn.slot=a quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles loglevel=3
+        linux /finnos/a/vmlinuz root=PARTLABEL=FINNOS_A rw finn.slot=a quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles loglevel=3 $finnos_uart $finnos_console
         initrd /finnos/a/initramfs.img
     }
 
     menuentry "FinnOS (Slot B)" --id finnos-slot-b {
         search --no-floppy --label --set=root FINNOS_EFI
-        linux /finnos/b/vmlinuz root=PARTLABEL=FINNOS_B rw finn.slot=b quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles loglevel=3
+        linux /finnos/b/vmlinuz root=PARTLABEL=FINNOS_B rw finn.slot=b quiet splash vt.global_cursor_default=0 plymouth.ignore-serial-consoles loglevel=3 $finnos_uart $finnos_console
         initrd /finnos/b/initramfs.img
     }
 fi
@@ -116,14 +112,32 @@ cat /usr/share/finn/ota/grub-ab.cfg
 
 
 def _write(path: str, text: str, mode: int) -> None:
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(text)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
-    os.chmod(path, mode)
+    directory = Path(path).parent
+    directory.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=directory) as tmp:
+        file = Path(tmp) / "drop-in"
+        with file.open("x", encoding="utf-8") as f:
+            f.write(text)
+            os.fchmod(f.fileno(), mode)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(file, path)
+
+
+def _regenerate(mkconfig: str, directory: Path) -> bool:
+    # A tool may succeed while omitting our drop-in. Never publish that
+    # output over the last working configuration on the shared ESP.
+    with tempfile.TemporaryDirectory(dir=directory) as tmp:
+        generated = Path(tmp) / "grub.cfg"
+        proc = subprocess.run([mkconfig, "-o", str(generated)], capture_output=True, check=False)
+        if proc.returncode or not generated.is_file():
+            return False
+        with generated.open("rb") as f:
+            if MENU_CFG.strip().encode() not in f.read():
+                return False
+            os.fsync(f.fileno())
+        os.replace(generated, directory / "grub.cfg")
+        return True
 
 
 def install_menu(
@@ -132,12 +146,8 @@ def install_menu(
 ) -> bool:
     """Install this menu and regenerate grub.cfg on the ESP.
 
-    Returns True when grub.cfg was regenerated, False when this machine is not
-    one this can act on (no /etc/grub.d, no grub-mkconfig, not writable).
-    Never raises: an update that has already verified and written a slot must
-    not be reported as failed because the menu could not be refreshed, and a
-    host that is not the installed machine (a test tree, a dev box) must not
-    be modified.
+    The caller may arm a trial only after the installed menu is ready.
+    Never modify system drop-ins when working on a separate test tree.
     """
     # The A/B installer mounts the shared ESP at /boot. Changing the host
     # drop-ins for a separate staging tree would affect its next upgrade.
@@ -168,12 +178,7 @@ def install_menu(
             if mode & stat.S_IXUSR:
                 os.chmod(ten_linux, mode & ~0o111)
 
-        proc = subprocess.run(
-            [mkconfig, "-o", os.path.join(boot_dir, "grub", "grub.cfg")],
-            capture_output=True,
-            text=True,
-        )
-        return proc.returncode == 0
+        return _regenerate(mkconfig, Path(boot_dir) / "grub")
     except OSError:
         return False
 

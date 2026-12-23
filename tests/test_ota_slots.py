@@ -391,6 +391,129 @@ class UpdateTargetTest(SlotFixture):
         self.assertEqual(self.b.read_bytes(), b"update")
 
 
+class GrubTrialTest(SlotFixture):
+    def test_private_esp_status_follows_trial_expiry_or_confirmation(self):
+        record = self.work / "public-status"
+        with (
+            patch.object(self.grub, "_public_record", return_value=record),
+            patch.object(backend, "_boot_id", return_value="first") as boot_id,
+        ):
+            self.grub._write_grubenv_vars({"unrelated": "not-for-status"})
+            self.grub.stage_image("b", str(self.image), "0.3.0")
+            self.grub.mark_bootable_once("b")
+            self.assertNotIn("unrelated", record.read_text())
+            self.assertEqual(record.stat().st_mode & 0o777, 0o644)
+            with (
+                patch.object(self.grub, "_read_grubenv", side_effect=PermissionError),
+                patch.object(os, "geteuid", return_value=1000),
+            ):
+                status = self.grub.get_status()
+                self.assertEqual((status.pending_slot, status.tries_left), ("b", 3))
+                boot_id.return_value = "second"
+                self.cmdline.write_text("finn.slot=b finn.tries_left=2")
+                status = self.grub.get_status()
+                self.assertEqual((status.active_slot, status.pending_slot, status.tries_left), ("a", "b", 2))
+                self.assertFalse(status.slot_committed)
+                self.cmdline.write_text("finn.slot=b")
+                self.assertIsNone(self.grub.get_status().tries_left)
+                self.cmdline.write_text("finn.slot=a")
+                self.assertIsNone(self.grub.get_status().pending_slot)
+                self.assertIsNone(self.grub.get_status().slot_versions["b"])
+            self.cmdline.write_text("finn.slot=b finn.tries_left=2")
+            self.version.write_text("0.3.0")
+            self.grub.commit_booted_slot()
+            with (
+                patch.object(self.grub, "_read_grubenv", side_effect=PermissionError),
+                patch.object(os, "geteuid", return_value=1000) as uid,
+            ):
+                status = self.grub.get_status()
+                self.assertIsNone(status.pending_slot)
+                self.assertEqual(status.active_slot, "b")
+                self.assertEqual(status.slot_versions, {"a": "0.2.0", "b": "0.3.0"})
+                uid.return_value = 0
+                with self.assertRaises(PermissionError):
+                    self.grub.get_status()
+
+    def test_bios_prefers_grub_even_when_disk_can_also_boot_uefi(self):
+        with (
+            patch.object(backend, "_loader_value", return_value=""),
+            patch.object(Path, "is_dir", return_value=True),
+            patch.object(Path, "glob", return_value=iter([self.entry_a])),
+            patch.object(os.path, "isdir", return_value=False),
+        ):
+            self.assertIsInstance(backend.select_backend("auto", str(self.state)), backend.GrubBootBackend)
+        self.assertIsInstance(backend.select_backend("auto", str(self.state), boot_dir=str(self.boot)),
+                              backend.SystemdBootBackend)
+
+    def test_staging_retires_the_old_version_only_when_writing_starts(self):
+        self.grub._write_grubenv_vars({"finn_version_b": "0.1.0"})
+        with self.assertRaises(backend.BackendError):
+            self.grub.stage_image("b", str(self.work / "absent"), "0.3.0")
+        self.assertEqual(self.grub.get_status().slot_versions["b"], "0.1.0")
+        with patch.object(backend, "seed_slot_boot_files", return_value=False), self.assertRaises(backend.BackendError):
+            self.grub.stage_image("b", str(self.image), "0.3.0")
+        self.assertIsNone(self.grub.get_status().slot_versions["b"])
+        with self.assertRaisesRegex(backend.BackendError, "no recorded version"):
+            self.grub.rollback()
+
+    def test_failed_menu_refresh_leaves_no_pending_boot(self):
+        self.grub.stage_image("b", str(self.image), "0.3.0")
+        self.grub.boot_dir = "/boot"
+        with (
+            patch.object(backend, "install_menu", return_value=False) as refresh,
+            patch.object(backend, "boot_files_dir", side_effect=lambda _, s: str(self.boot / "finnos" / s)),
+            self.assertRaisesRegex(backend.BackendError, "menu"),
+        ):
+            self.grub.mark_bootable_once("b")
+        refresh.assert_called_once()
+        self.assertIsNone(self.grub.get_status().pending_slot)
+
+    def test_absent_boot_files_and_invalid_counters_never_arm_a_slot(self):
+        self.grub.stage_image("b", str(self.image), "0.3.0")
+        (self.boot / "finnos/b/initramfs.img").write_bytes(b"")
+        with self.assertRaisesRegex(backend.BackendError, "initramfs"):
+            self.grub.mark_bootable_once("b")
+        self.assertIsNone(self.grub.get_status().pending_slot)
+        self.grub._write_grubenv_vars({"finn_pending_slot": "b", "finn_tries_left": "12"})
+        with self.assertRaisesRegex(backend.BackendError, "boot count"):
+            self.grub.get_status()
+
+    def test_cancel_preserves_the_running_slot_and_rejects_a_stale_commit(self):
+        self.grub.stage_image("b", str(self.image), "0.3.0")
+        self.grub.mark_bootable_once("b")
+        self.assertEqual(self.grub.get_status().slot_versions, {"a": "0.2.0", "b": "0.3.0"})
+        with self.assertRaisesRegex(backend.BackendError, "trial slot"):
+            self.grub.commit_booted_slot()
+        with self.assertRaises(backend.BackendError):
+            self.grub.mark_bootable_once("b")
+        self.cmdline.write_text("finn.slot=b")
+        self.assertEqual(self.grub.rollback(), "a")
+        with self.assertRaises(backend.BackendError):
+            self.grub.commit_booted_slot()
+        self.cmdline.write_text("finn.slot=a")
+        self.assertIsNone(self.grub.get_status().slot_versions["b"])
+        self.assertFalse(self.grub._read_grubenv().get("finn_staged_version_b"))
+        self.assertEqual(self.grub._read_grubenv()["finn_show_slots"], "0")
+
+    def test_last_attempt_commits_and_keeps_the_previous_bootable_version(self):
+        self.cmdline.write_text("finn.slot=a console=ttyS0,115200 console=tty0")
+        self.grub.stage_image("b", str(self.image), "0.3.0")
+        self.grub.mark_bootable_once("b", tries=1)
+        self.assertEqual(self.grub._read_grubenv().get("finn_serial"), "ttyS0")
+        self.grub._write_grubenv_vars({"finn_tries_left": "0"})
+        self.cmdline.write_text("finn.slot=b")
+        self.version.write_text("0.3.0\n")
+        self.assertFalse(self.grub.get_status().slot_committed)
+        self.assertEqual(self.grub.commit_booted_slot(), "b")
+        self.assertEqual(self.grub.get_status().slot_versions, {"a": "0.2.0", "b": "0.3.0"})
+        self.initrd.unlink()
+        with self.assertRaisesRegex(backend.BackendError, "initramfs"):
+            self.grub.rollback()
+        self.assertEqual(self.grub.get_status().active_slot, "b")
+        self.initrd.write_bytes(b"initrd")
+        self.assertEqual(self.grub.rollback(), "a")
+
+
 class TrialEntryTest(SlotFixture):
     def setUp(self):
         super().setUp()
