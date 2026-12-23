@@ -6,6 +6,7 @@ import hashlib
 import os
 import shutil
 import subprocess
+import tempfile
 from typing import IO, Optional
 
 from .download import _CHUNK_SIZE, sha256_file
@@ -22,7 +23,7 @@ def _find_zstd() -> str:
     return zstd_bin
 
 
-def _write_and_hash_stream(src: IO[bytes], tmp_out: str) -> str:
+def _write_and_hash_stream(src: IO[bytes], tmp_out: str, limit: int | None = None) -> str:
     """Copy src to tmp_out in _CHUNK_SIZE blocks, hashing as we go, fsync, return SHA-256.
 
     Streaming decompression output through the writer+hasher avoids writing
@@ -35,6 +36,8 @@ def _write_and_hash_stream(src: IO[bytes], tmp_out: str) -> str:
             chunk = src.read(_CHUNK_SIZE)
             if not chunk:
                 break
+            if limit is not None and dst.tell() + len(chunk) > limit:
+                raise DeltaError(f"uncompressed image exceeds the expected size of {limit} bytes")
             dst.write(chunk)
             hasher.update(chunk)
         dst.flush()
@@ -42,20 +45,22 @@ def _write_and_hash_stream(src: IO[bytes], tmp_out: str) -> str:
     return hasher.hexdigest()
 
 
-def _stream_zstd(cmd: list, tmp_out: str, failure: str) -> str:
-    """Run zstd streaming to stdout (with -q so stderr stays pipe-safe); hash while writing."""
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    assert proc.stdout is not None
-    try:
-        digest = _write_and_hash_stream(proc.stdout, tmp_out)
-    except BaseException:
-        proc.kill()
-        proc.wait()
-        raise
-    stderr = proc.stderr.read().decode("utf-8", "replace") if proc.stderr else ""
-    if proc.wait() != 0:
-        raise DeltaError(f"{failure} (exit {proc.returncode}): {stderr.strip()}")
-    return digest
+def _stream_zstd(cmd: list, tmp_out: str, failure: str, limit: int | None) -> str:
+    # Let the child report an error even while we are reading its stdout.
+    with tempfile.TemporaryFile() as errors, subprocess.Popen(
+        cmd, stdout=subprocess.PIPE, stderr=errors
+    ) as proc:
+        assert proc.stdout is not None
+        try:
+            digest = _write_and_hash_stream(proc.stdout, tmp_out, limit)
+        except BaseException:
+            proc.kill()
+            raise
+        if proc.wait() != 0:
+            errors.seek(0)
+            stderr = errors.read(4096).decode("utf-8", "replace")
+            raise DeltaError(f"{failure} (exit {proc.returncode}): {stderr.strip()}")
+        return digest
 
 
 def materialise_slot_image(
@@ -80,7 +85,7 @@ def materialise_slot_image(
     delta_from = artifact_meta.get("delta_from")
     compression = artifact_meta.get("compression")
     if compression is None:
-        if delta_from is not None or artifact_path.endswith(".zst") or artifact_path.endswith(".zstd-delta"):
+        if delta_from is not None or artifact_path.endswith((".zst", ".zstd-delta")):
             compression = "zstd"
         else:
             compression = "none"
@@ -88,6 +93,7 @@ def materialise_slot_image(
     try:
         # Every branch streams through the writer+hasher, so the SHA-256 below
         # is already computed — no second read pass over the image.
+        expected_usz = artifact_meta.get("uncompressed_size")
         streamed_sha: Optional[str] = None
         if delta_from is not None:
             if not base_slot_path or not os.path.exists(base_slot_path):
@@ -99,6 +105,7 @@ def materialise_slot_image(
                 [zstd_bin, "-d", "-q", "-c", "-f", f"--patch-from={base_slot_path}", artifact_path],
                 tmp_out,
                 "zstd delta patch failed",
+                expected_usz,
             )
         elif compression == "zstd":
             zstd_bin = _find_zstd()
@@ -106,14 +113,14 @@ def materialise_slot_image(
                 [zstd_bin, "-d", "-q", "-c", "-f", artifact_path],
                 tmp_out,
                 "zstd decompression failed",
+                expected_usz,
             )
         elif compression == "none":
             with open(artifact_path, "rb") as src:
-                streamed_sha = _write_and_hash_stream(src, tmp_out)
+                streamed_sha = _write_and_hash_stream(src, tmp_out, expected_usz)
         else:
             raise DeltaError(f"unsupported compression type: {compression!r}")
 
-        expected_usz = artifact_meta.get("uncompressed_size")
         if expected_usz is not None:
             actual_usz = os.path.getsize(tmp_out)
             if actual_usz != expected_usz:

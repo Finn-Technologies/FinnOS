@@ -27,6 +27,13 @@ write until the trial has been committed or the previous system is running
 again after rollback. A final attempt with zero tries left can still be
 confirmed before reboot. The GRUB menu accepts one to three attempts.
 
+Apply, download and boot selection changes take an exclusive lock in
+the update state directory. The client uses the signed uncompressed
+size to choose a private staging directory. If space is tight it can
+unpack on `/data` after checking the FINNOS_DATA partition is mounted
+there. It leaves 64 MiB of headroom, rejects output larger than the
+declared size and removes the temporary directory on exit.
+
 The block writer requests exclusive access, checks the image against the
 partition capacity and verifies the ext4 image before copying. It then
 flushes the device and checks the filesystem and resize results before

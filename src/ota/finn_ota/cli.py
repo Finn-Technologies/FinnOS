@@ -6,11 +6,22 @@ import argparse
 import datetime
 import json
 import os
+import shutil
 import sys
+import tempfile
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
 from typing import Any, Dict, Optional
 
 from . import __version__
-from .backend import BackendError, BootBackend, SlotStatus, select_backend, update_target, validate_boot_tries
+from .backend import (
+    BackendError,
+    BootBackend,
+    SlotStatus,
+    select_backend,
+    update_target,
+    validate_boot_tries,
+)
 from .config import (
     DEFAULT_CONFIG_PATH,
     OtaConfig,
@@ -29,7 +40,13 @@ from .manifest import (
     select_full_artifact,
     verify_manifest,
 )
-from .rollout import compute_rollout_bucket, evaluate_rollout, read_machine_id, validate_channel
+from .rollout import (
+    compute_rollout_bucket,
+    evaluate_rollout,
+    read_machine_id,
+    validate_channel,
+)
+from .slot import shared_data
 from .version import SemVer
 
 EXIT_OK = 0
@@ -66,28 +83,37 @@ def _load_cache(state_dir: str) -> dict:
     if os.path.isfile(p):
         try:
             with open(p, "r", encoding="utf-8") as f:
-                return json.load(f)
+                data = json.load(f)
+                return data if isinstance(data, dict) else {}
         except (OSError, json.JSONDecodeError):
             pass
     return {}
 
 
 def _save_cache(state_dir: str, data: dict) -> None:
+    tmp = None
     try:
         os.makedirs(state_dir, mode=0o755, exist_ok=True)
         p = os.path.join(state_dir, "status_cache.json")
-        tmp = p + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
+        # An interactive check may finish while the timer is using the cache.
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=state_dir, prefix=".status-", delete=False
+        ) as f:
+            tmp = f.name
             json.dump(data, f, indent=2, sort_keys=True)
             f.write("\n")
+            os.fchmod(f.fileno(), 0o644)
             f.flush()
             os.fsync(f.fileno())
-        os.chmod(tmp, 0o644)
         os.replace(tmp, p)
+        tmp = None
     except PermissionError:
         # Read-only status/check runs invoked by the unprivileged desktop user
         # must still return their result even when /var/lib/finn/ota is root-owned.
         return
+    finally:
+        if tmp:
+            Path(tmp).unlink(missing_ok=True)
 
 
 def _status_payload(
@@ -330,6 +356,37 @@ def _do_download(
     return out, manifest, dl.path
 
 
+@contextmanager
+def _writer_lock(state_dir: str):
+    """Serialize cache writes and boot mutations across manual and timer runs."""
+    import fcntl
+
+    os.makedirs(state_dir, mode=0o755, exist_ok=True)
+    fd = os.open(state_dir, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise PolicyError("another update operation is in progress") from exc
+        yield
+    finally:
+        os.close(fd)
+
+
+def _staging_directory(state_dir: str, art: dict) -> tempfile.TemporaryDirectory:
+    # Both the saved download and the raw image must fit at the same time.
+    root = Path(state_dir)
+    root.mkdir(parents=True, exist_ok=True)
+    required = art.get("uncompressed_size") or art.get("size", 0)
+    reserve = 64 * 1024 * 1024
+    if shutil.disk_usage(root).free < required + reserve:
+        data = shared_data()
+        if data is None or shutil.disk_usage(data).free < required + reserve:
+            raise PolicyError(f"insufficient free space to unpack an update of {required} bytes")
+        root = data
+    return tempfile.TemporaryDirectory(dir=root, prefix=".finn-update-")
+
+
 def _do_apply(
     cfg: OtaConfig,
     backend: BootBackend,
@@ -350,31 +407,27 @@ def _do_apply(
     dl_res, manifest, artifact_path = _do_download(cfg, backend, args)
     art = dl_res["artifact"]
     target_ver = dl_res["version"]
-    staging_img = os.path.join(cfg.state_dir, "staging", f"{target_ver}-{st.inactive_slot}.img")
     base_dev = backend.get_slot_device(st.booted_slot)
 
     used_fallback_full = False
-    try:
-        materialise_slot_image(artifact_path, staging_img, art, base_slot_path=base_dev)
-    except DeltaError:
-        if art.get("delta_from") is None:
-            raise
-        # Delta failed to apply against live slot; fall back to full artifact automatically.
-        full_art = select_full_artifact(manifest)
-        full_dest = _staging_artifact_path(cfg.state_dir, target_ver, full_art)
-        dl_full = download_artifact(
-            full_art["url"], full_dest, full_art["sha256"], full_art["size"]
-        )
-        materialise_slot_image(dl_full.path, staging_img, full_art)
-        art = full_art
+    while True:
+        with _staging_directory(cfg.state_dir, art) as work:
+            staging_img = os.path.join(work, "slot.img")
+            try:
+                materialise_slot_image(artifact_path, staging_img, art, base_slot_path=base_dev)
+            except DeltaError:
+                if art.get("delta_from") is None or used_fallback_full:
+                    raise
+            else:
+                backend.stage_image(st.inactive_slot, staging_img, target_ver)
+                break
+        # A delta can mismatch a locally modified slot. Recheck space after
+        # downloading the larger full artifact, before the second attempt.
+        art = select_full_artifact(manifest)
+        dest = _staging_artifact_path(cfg.state_dir, target_ver, art)
+        artifact_path = download_artifact(art["url"], dest, art["sha256"], art["size"]).path
         used_fallback_full = True
-
-    try:
-        backend.stage_image(st.inactive_slot, staging_img, target_ver)
-        backend.mark_bootable_once(st.inactive_slot, tries=tries, version=target_ver)
-    finally:
-        if os.path.exists(staging_img):
-            os.remove(staging_img)
+    backend.mark_bootable_once(st.inactive_slot, tries=tries, version=target_ver)
 
     cache = _load_cache(cfg.state_dir)
     cache["available_update"] = None
@@ -493,7 +546,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Optional[list[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-
+    resources = ExitStack()
     try:
         cfg = load_config(args.config)
         if args.backend:
@@ -545,6 +598,10 @@ def main(argv: Optional[list[str]] = None) -> int:
             )
             return EXIT_OK
 
+        if args.command in ("apply", "download", "commit", "rollback", "simulate-boot") or (
+            args.command == "check" and args.auto and cfg.auto_check and cfg.auto_download
+        ):
+            resources.enter_context(_writer_lock(cfg.state_dir))
         backend = select_backend(
             cfg.backend,
             state_dir=cfg.state_dir,
@@ -625,6 +682,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             )
             committed_slot = None
             if hc.healthy and args.commit:
+                resources.enter_context(_writer_lock(cfg.state_dir))
                 st = backend.get_status()
                 if st.layout == "ab" and not st.slot_committed:
                     committed_slot = backend.commit_booted_slot()
@@ -675,6 +733,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     except (BackendError, DeltaError, ValueError, OSError) as exc:
         _emit({"status": "error", "code": "operational_error", "error": str(exc)}, args.json)
         return EXIT_ERROR
+    finally:
+        resources.close()
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import os
 import shutil
 import subprocess
@@ -10,13 +11,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 SRC = str(Path(__file__).resolve().parents[1] / "src/ota")
 if SRC not in sys.path:
     sys.path.insert(0, SRC)
 
-from finn_ota import backend, cli, slot
+from finn_ota import backend, cli, delta, slot
 from finn_ota.config import OtaConfig
 
 
@@ -151,6 +152,72 @@ class SlotFixture(unittest.TestCase):
         }
         self.efi = backend.SystemdBootBackend(**options, state_dir=str(self.state), bootctl_bin="true")
         self.grub = backend.GrubBootBackend(**options, grub_editenv_bin=str(self.work / "missing"))
+
+
+class StagingTest(SlotFixture):
+    def test_malformed_cache_and_two_overlapping_checks(self):
+        self.state.mkdir()
+        cache = self.state / "status_cache.json"
+        cache.write_text("[]")
+        self.assertEqual(cli._load_cache(self.state), {})
+        other_writer = self.state / "status_cache.json.tmp"
+        other_writer.write_text("incomplete")
+        cli._save_cache(self.state, {"last_check": "complete"})
+        self.assertEqual(other_writer.read_text(), "incomplete")
+        self.assertEqual(cli._load_cache(self.state), {"last_check": "complete"})
+        self.assertEqual(cache.stat().st_mode & 0o777, 0o644)
+
+    def test_unpack_uses_private_space_on_verified_data_and_cleans_on_error(self):
+        data = self.work / "data"
+        data.mkdir()
+        payload = {"artifact": {"uncompressed_size": 6 << 30}, "version": "0.3.0"}
+        sizes = [Mock(free=3 << 30), Mock(free=7 << 30)]
+
+        def unpack(_src, output, _meta, base_slot_path):
+            self.assertEqual(base_slot_path, str(self.a))
+            private = Path(output).parent
+            self.assertEqual(private.parent, data)
+            self.assertEqual(private.stat().st_mode & 0o777, 0o700)
+            Path(output).write_bytes(b"partial")
+            raise delta.DeltaError("truncated download")
+
+        with (
+            patch.object(cli, "_do_download", return_value=(payload, {}, "download")),
+            patch.object(cli, "shared_data", return_value=data),
+            patch.object(shutil, "disk_usage", side_effect=sizes),
+            patch.object(cli, "materialise_slot_image", side_effect=unpack),
+            self.assertRaisesRegex(delta.DeltaError, "truncated"),
+        ):
+            cli._do_apply(self.config, self.efi, argparse.Namespace(tries=1))
+        self.assertEqual(list(data.iterdir()), [])
+        self.assertEqual(self.b.read_bytes(), b"system B")
+
+    def test_low_space_refuses_to_unpack_in_unmounted_data_directory(self):
+        data = self.work / "data"
+        data.mkdir()
+        self.assertIsNone(slot.shared_data(data, self.a))
+        with (
+            patch.object(cli, "shared_data", return_value=None),
+            patch.object(shutil, "disk_usage", return_value=Mock(free=3 << 30)),
+            self.assertRaisesRegex(cli.PolicyError, "free space"),
+        ):
+            cli._staging_directory(self.config.state_dir, {"uncompressed_size": 6 << 30})
+
+    def test_unpack_rejects_overrun_before_writing_a_chunk(self):
+        out = str(self.work / "partial")
+        with self.assertRaisesRegex(delta.DeltaError, "size"):
+            delta._write_and_hash_stream(io.BytesIO(b"too long"), out, 2)
+        self.assertEqual(Path(out).stat().st_size, 0)
+
+    def test_another_writer_cannot_start_and_failure_releases_the_lock(self):
+        with (
+            cli._writer_lock(str(self.state)),
+            self.assertRaisesRegex(cli.PolicyError, "in progress"),
+            cli._writer_lock(str(self.state)),
+        ):
+            self.fail("accepted concurrent update")
+        with cli._writer_lock(str(self.state)):
+            self.assertTrue(self.state.is_dir())
 
 
 class UpdateTargetTest(SlotFixture):

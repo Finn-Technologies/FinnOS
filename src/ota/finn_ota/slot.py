@@ -3,8 +3,22 @@
 from __future__ import annotations
 
 import shutil
+import stat
 import sys
 from pathlib import Path
+
+
+def shared_data(mount: Path = Path("/data"), device: Path = Path("/dev/disk/by-partlabel/FINNOS_DATA")) -> Path | None:
+    """An empty /data directory on the root partition cannot provide extra space."""
+    try:
+        target, part = mount.lstat(), device.stat()
+        if (not stat.S_ISDIR(target.st_mode) or not mount.is_mount() or
+                not stat.S_ISBLK(part.st_mode) or target.st_dev != part.st_rdev or
+                target.st_uid != 0 or target.st_mode & 0o022):
+            return None
+    except OSError:
+        return None
+    return mount
 
 
 def _path(root: Path, relative: str) -> Path:
