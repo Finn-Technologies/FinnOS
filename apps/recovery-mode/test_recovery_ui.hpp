@@ -28,7 +28,55 @@ static bool checkNextContrast() {
     return visible;
 }
 
-// Only synthetic disks and stub tools are visible to this window. Never run a disk helper on the host.
+static int checkGermanRecovery(const QTemporaryDir& bin) {
+    const QLocale en("en_US"), de("de_AT");
+    if (!german_recovery({}, {}, de) || german_recovery({}, "quiet finn.recovery.lang=de-old", en) ||
+        !german_recovery({}, "finn.recovery.lang=en\tfinn.recovery.lang=de quiet", en) ||
+        german_recovery({}, "finn.recovery.lang=en", de) ||
+        !german_recovery("de", "finn.recovery.lang=en", en) ||
+        german_recovery("en", "finn.recovery.lang=de", de)) return 101;
+    QTranslator translator;
+    if (!load_german_recovery(translator)) return 102;
+    RecoveryWindow window(false, bin.filePath("fake-installer"));
+    window.resize(1280, 800);
+    window.show();
+    QTest::qWait(80);
+    auto* pages = window.findChild<FinnPageStack*>();
+    if (!pages || window.accessibleName() != QStringLiteral("FinnOS-Wiederherstellungsmodus")) return 103;
+    auto rows = [&] { return pages->currentWidget()->findChildren<OobeOptionRow*>(); };
+    if (rows().isEmpty() || rows().first()->accessibleName() != "FinnOS installieren" ||
+        !rows().first()->accessibleDescription().contains("System installieren")) return 104;
+    QTest::keyClick(&window, Qt::Key_Return);
+    if (rows().size() != 3 || rows().at(1)->accessibleName() != "Mehrere Systeme") return 105;
+    window.openPage("drive");
+    QTest::qWait(80);
+    const auto disks = rows();
+    if (disks.size() != 3 || !disks[0]->accessibleName().contains("/dev/testa") ||
+        disks[1]->isEnabled() || !disks[1]->accessibleName().contains("Live-Medium") ||
+        disks[2]->isEnabled() || !disks[2]->accessibleName().contains(QStringLiteral("Schreibgeschützt")))
+        return 106;
+    window.openPage("disks");
+    QTest::qWait(80);
+    bool canceled = false;
+    for (auto* link : pages->currentWidget()->findChildren<QuietLink*>()) {
+        if (link->accessibleName() != QStringLiteral("Löschen")) continue;
+        QTimer::singleShot(0, &window, [&] {
+            if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+                auto* cancel = box->button(QMessageBox::Cancel);
+                canceled = cancel && cancel == box->defaultButton() && cancel->text() == "Abbrechen" &&
+                    box->text().contains("/dev/testa1") && box->text().contains("Daten");
+                box->reject();
+            }
+        });
+        link->click();
+        break;
+    }
+    if (!canceled || QFileInfo::exists(bin.filePath("called")) ||
+        QFileInfo::exists(bin.filePath("unrelated"))) return 107;
+    return 0;
+}
+
+// Only synthetic disks and stub tools are visible to these windows. Never run a disk helper on the host.
 static int checkDiskChoices() {
     QTemporaryDir bin;
     if (!bin.isValid()) return 50;
@@ -58,6 +106,7 @@ printf '%s\n' '1:5368709120B:9126805503B:3758096384B:free;' '1:16106127360B:1717
 )")) return 52;
     const auto path = qgetenv("PATH");
     qputenv("PATH", bin.path().toUtf8());
+    if (int error = checkGermanRecovery(bin)) return error;
     RecoveryWindow window(false, bin.filePath("fake-installer"));
     window.resize(1280, 800);
     window.show();

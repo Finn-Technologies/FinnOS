@@ -62,6 +62,14 @@ operation reaches the stub, controls recover from failure, and a read-only
 disk cannot advance to installation review. In a disposable VM, compare
 the paths and capacities with `lsblk` before selecting any target.
 
+The same test loads the embedded German catalog, checks language selection
+and drive labels, and cancels a German deletion warning before reopening
+Recovery in English. `python3 tests/test_recovery_language.py` checks
+placeholders and diagnostic line breaks. With Qt Linguist tools installed
+it also compares the catalog with a fresh extraction in a temporary folder.
+Use `recovery-mode --language de --page install --screenshot install-de.png`
+to inspect the German install options in the VM.
+
 The x86_64 OVMF test starts with a hidden menu and a missing default
 kernel. It waits up to 20 seconds for the picker to reopen, views empty
 kernel options, then selects a working alternative. Both architectures

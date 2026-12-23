@@ -8,7 +8,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 endif()
 
 set(CMAKE_AUTOMOC ON)
-find_package(Qt6 REQUIRED COMPONENTS DBus Network Concurrent)
+find_package(Qt6 REQUIRED COMPONENTS DBus Network Concurrent LinguistTools)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(PkgConfig REQUIRED)
@@ -41,6 +41,7 @@ endfunction()
 
 add_executable(recovery-mode ${recovery_sources})
 configure_recovery(recovery-mode)
+set(recovery_targets recovery-mode)
 
 option(FINN_RECOVERY_TESTS "Build the offscreen recovery navigation test" OFF)
 if(FINN_RECOVERY_TESTS)
@@ -49,7 +50,17 @@ if(FINN_RECOVERY_TESTS)
     configure_recovery(test-recovery-ui)
     target_compile_definitions(test-recovery-ui PRIVATE FINN_RECOVERY_TESTS)
     target_link_libraries(test-recovery-ui PRIVATE Qt6::Test)
+    list(APPEND recovery_targets test-recovery-ui)
 endif()
+
+# The live desktop and its language packs may be unavailable during repairs.
+qt_add_translations(
+    TARGETS ${recovery_targets}
+    SOURCES main.cpp
+    TS_FILES recovery_de.ts
+    RESOURCE_PREFIX "/recovery"
+    LUPDATE_OPTIONS -no-obsolete -locations none
+)
 
 include(GNUInstallDirs)
 install(TARGETS recovery-mode RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")

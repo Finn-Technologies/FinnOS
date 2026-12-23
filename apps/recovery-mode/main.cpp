@@ -46,6 +46,7 @@
 #include <QtConcurrentRun>
 #include <QWindow>
 #include <QTimer>
+#include <QTranslator>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <cmath>
@@ -166,7 +167,7 @@ public:
           filled_default_(filled_by_default) {
         setFixedSize(56, 56);
         setFocusPolicy(Qt::StrongFocus);
-        setAccessibleName(is_back ? QStringLiteral("Back") : QStringLiteral("Next"));
+        setAccessibleName(is_back ? tr("Back") : tr("Next"));
         setCursor(Qt::PointingHandCursor);
         setAttribute(Qt::WA_Hover, true);
         connect(&FinnThemeManager::instance(), &FinnThemeManager::themeChanged,
@@ -865,7 +866,7 @@ public:
         };
 
         auto* btn_int = new MiniTermBtn(QStringLiteral("Ctrl+C"), QColor(217, 119, 6, 180), titlebar_);
-        auto* btn_clr = new MiniTermBtn(QStringLiteral("Clear"), QColor(255, 255, 255, 45), titlebar_);
+        auto* btn_clr = new MiniTermBtn(tr("Clear"), QColor(255, 255, 255, 45), titlebar_);
         auto* btn_cls = new MiniTermBtn(QStringLiteral("\u00D7"), QColor(220, 38, 38, 210), titlebar_);
         tb->addWidget(btn_int);
         tb->addWidget(btn_clr);
@@ -1082,6 +1083,22 @@ bool signed_install_cmdline(const QByteArray& cmdline) {
     return cmdline.simplified().split(' ').contains("finn.secure=live");
 }
 
+bool german_recovery(const QString& requested, const QByteArray& cmdline, const QLocale& system) {
+    if (!requested.isEmpty()) return requested == QLatin1String("de");
+    // The live image may have only an English system locale.
+    bool german = system.language() == QLocale::German;
+    for (const auto& word : cmdline.simplified().split(' ')) {
+        if (word == "finn.recovery.lang=de") german = true;
+        if (word == "finn.recovery.lang=en") german = false;
+    }
+    return german;
+}
+
+bool load_german_recovery(QTranslator& translator) {
+    return translator.load(QStringLiteral(":/recovery/recovery_de.qm")) &&
+           QCoreApplication::installTranslator(&translator);
+}
+
 bool owner_signed_live() {
     // These hints only restrict the choices. The backend independently verifies
     // the firmware state and signed payload before touching a disk.
@@ -1142,8 +1159,8 @@ QString drive_label(const DiskInfo& disk) {
     // The right edge can be elided. Keep the device and capacity ahead of duplicate model names.
     QStringList parts{QString::fromStdString(disk.path)};
     if (disk.size_bytes) parts << QLocale::c().formattedDataSize(disk.size_bytes, 1, QLocale::DataSizeIecFormat);
-    if (disk.is_live_medium) parts << QStringLiteral("Live media");
-    else if (disk.read_only) parts << QStringLiteral("Read-only");
+    if (disk.is_live_medium) parts << QCoreApplication::translate("RecoveryWindow", "Live media");
+    else if (disk.read_only) parts << QCoreApplication::translate("RecoveryWindow", "Read-only");
     if (!disk.model.empty()) parts << QString::fromStdString(disk.model);
     return parts.join(QStringLiteral(" · "));
 }
@@ -1279,7 +1296,7 @@ public:
         setAnchors(AnchorTop | AnchorBottom | AnchorLeft | AnchorRight);
         setExclusiveZone(-1);
         setKeyboardMode(KeyboardMode::Exclusive);
-        setAccessibleName(QStringLiteral("FinnOS Recovery Mode"));
+        setAccessibleName(tr("FinnOS Recovery Mode"));
         auto& services = finn::sys::FinnDesktopServices::instance();
         connect(&services, &finn::sys::FinnDesktopServices::stateUpdated,
                 this, &RecoveryWindow::showNetwork);
@@ -1458,13 +1475,13 @@ private:
 
     void showInstallResult() {
         if (selected_mode_ == InstallMode::RepairBootloader) {
-            complete_title_->setText(QStringLiteral("Startup repaired"));
-            complete_sub_->setText(QStringLiteral("Remove the recovery media and restart to check the repaired system."));
+            complete_title_->setText(tr("Startup repaired"));
+            complete_sub_->setText(tr("Remove the recovery media and restart to check the repaired system."));
         } else {
-            complete_title_->setText(QStringLiteral("FinnOS is installed"));
+            complete_title_->setText(tr("FinnOS is installed"));
             complete_sub_->setText(selected_mode_ == InstallMode::ReinstallPreserveData
-                ? QStringLiteral("Remove the installation media and restart to sign in.")
-                : QStringLiteral("Remove installation media and restart. First-time setup will greet you on boot."));
+                ? tr("Remove the installation media and restart to sign in.")
+                : tr("Remove installation media and restart. First-time setup will greet you on boot."));
         }
         complete_sub_->setMinimumHeight(complete_sub_->heightForWidth(complete_sub_->width()));
     }
@@ -1632,7 +1649,7 @@ private:
     QWidget* buildHubPage() {
         auto* list = new OobeProgressiveList();
         auto* page = create_oobe_split_page(QStringLiteral("boot-mark"),
-                                            QStringLiteral("FinnOS Recovery"), {}, list,
+                                            tr("FinnOS Recovery"), {}, list,
                                             nullptr, nullptr, ListPlacement::Centered);
         list->listLayout()->addStretch();
         auto add = [&](QString name, QString detail, std::function<void()> open) {
@@ -1648,9 +1665,9 @@ private:
             connect(row, &OobeOptionRow::clicked, this, select);
             if (first) select();
         };
-        add("Install FinnOS", host_env_.owner_signed_live
-                ? "Erase a drive and install one owner-signed system."
-                : "Install on a drive or alongside another system.", [this] {
+        add(tr("Install FinnOS"), host_env_.owner_signed_live
+                ? tr("Erase a drive and install one owner-signed system.")
+                : tr("Install on a drive or alongside another system."), [this] {
             if (selected_mode_ == InstallMode::ReinstallPreserveData || selected_mode_ == InstallMode::RepairBootloader) {
                 selected_mode_ = defaultInstallMode();
                 refreshModeRows();
@@ -1658,39 +1675,39 @@ private:
             goTo(PageInstallMode);
         });
         if (!host_env_.owner_signed_live) {
-            add("Reinstall FinnOS", "Replace the system and keep your data.", [this] {
+            add(tr("Reinstall FinnOS"), tr("Replace the system and keep your data."), [this] {
                 selected_mode_ = InstallMode::ReinstallPreserveData;
                 ensureDisksFresh();
                 refreshTargets();
                 goTo(PageInstallTarget);
             });
         }
-        add("Disk Utility", "Inspect drives and manage partitions.", [this] {
+        add(tr("Disk Utility"), tr("Inspect drives and manage partitions."), [this] {
             du_return_to_target_ = false;
             ensureDisksFresh();
             refreshDiskUtility();
             goTo(PageDiskUtility);
         });
         if (!host_env_.owner_signed_live) {
-            add("Repair Startup", "Repair the bootloader on an installed system.",
+            add(tr("Repair Startup"), tr("Repair the bootloader on an installed system."),
                 [this] { goTo(PageBootRepair); });
         }
-        add("System Logs", "Read diagnostics or verify the installation image.", [this] {
+        add(tr("System Logs"), tr("Read diagnostics or verify the installation image."), [this] {
             goTo(PageLogs);
             refreshLogs();
         });
         list->listLayout()->addSpacing(10);
-        add("Terminal", "Open a command prompt.", [this] { toggleTerminalWindow(); });
-        add("Network", "View connections and join Wi-Fi.", [this] {
+        add(tr("Terminal"), tr("Open a command prompt."), [this] { toggleTerminalWindow(); });
+        add(tr("Network"), tr("View connections and join Wi-Fi."), [this] {
             refreshNetwork();
             goTo(PageNetwork);
         });
-        add("Keyboard", "Choose a keyboard layout.", [this] { goTo(PageKeyboard); });
+        add(tr("Keyboard"), tr("Choose a keyboard layout."), [this] { goTo(PageKeyboard); });
         list->listLayout()->addSpacing(10);
-        add("Restart", "Restart this computer.", [] {
+        add(tr("Restart"), tr("Restart this computer."), [] {
             QProcess::startDetached(QStringLiteral("systemctl"), {QStringLiteral("reboot")});
         });
-        add("Shut Down", "Turn off this computer.", [] {
+        add(tr("Shut Down"), tr("Turn off this computer."), [] {
             QProcess::startDetached(QStringLiteral("systemctl"), {QStringLiteral("poweroff")});
         });
         list->listLayout()->addStretch();
@@ -1700,19 +1717,19 @@ private:
     // ── Page 1: Install Mode ─────────────────────────────────────────────────
     QWidget* buildInstallModePage() {
         auto* prog_list = new OobeProgressiveList();
-        const char* opts[] = { "Erase disk · A/B rollback", "Multi boot", "Erase disk · Single system" };
+        const QString opts[] = { tr("Erase disk · A/B rollback"), tr("Multi boot"), tr("Erase disk · Single system") };
         if (host_env_.owner_signed_live) {
             prog_list->listLayout()->addWidget(
-                new OobeOptionRow(QString::fromUtf8(opts[2]), true, prog_list->hostWidget()));
+                new OobeOptionRow(opts[2], true, prog_list->hostWidget()));
             prog_list->listLayout()->addStretch(1);
             return create_oobe_split_page(QStringLiteral("download"),
-                QStringLiteral("Secure Boot installation"),
-                QStringLiteral("This USB supports one system on a GPT disk. Installation erases the entire drive, including Windows. Keep the USB for Recovery."),
+                tr("Secure Boot installation"),
+                tr("This USB supports one system on a GPT disk. Installation erases the entire drive, including Windows. Keep the USB for Recovery."),
                 prog_list);
         }
         for (int i = 0; i < 3; ++i) {
             const bool selected = modeSelected(i);
-            auto* row = new OobeOptionRow(QString::fromUtf8(opts[i]),
+            auto* row = new OobeOptionRow(opts[i],
                                           selected, prog_list->hostWidget());
             connect(row, &OobeOptionRow::clicked, this, [this, i]() {
                 selected_mode_ = i == 0 ? InstallMode::CleanEraseAB
@@ -1725,8 +1742,8 @@ private:
         prog_list->listLayout()->addStretch(1);
 
         return create_oobe_split_page(QStringLiteral("download"),
-                                      QStringLiteral("How should we install?"),
-                                      QStringLiteral("A/B splits space between two systems and data. Single system gives more space to files without A/B rollback."),
+                                      tr("How should we install?"),
+                                      tr("A/B splits space between two systems and data. Single system gives more space to files without A/B rollback."),
                                       prog_list);
     }
 
@@ -1753,7 +1770,7 @@ private:
         auto* cl = new QVBoxLayout(clean_opts_host_);
         cl->setContentsMargins(0, 4, 0, 0);
         cl->setSpacing(6);
-        recovery_part_toggle_row_ = new OobeToggleRow(QStringLiteral("Save offline Recovery partition"),
+        recovery_part_toggle_row_ = new OobeToggleRow(tr("Save offline Recovery partition"),
                                                        create_recovery_part_, clean_opts_host_);
         connect(recovery_part_toggle_row_, &OobeToggleRow::toggled, this, [this](bool on) {
             create_recovery_part_ = on;
@@ -1788,7 +1805,7 @@ private:
         target_note_lbl_->setVisible(false);
         col->addWidget(target_note_lbl_);
 
-        auto* edit_parts = new QuietLink(QStringLiteral("Partition drive..."), false, host);
+        auto* edit_parts = new QuietLink(tr("Partition drive..."), false, host);
         connect(edit_parts, &QAbstractButton::clicked, this, [this]() {
             du_return_to_target_ = true;
             du_selected_disk_ = selected_disk_idx_;
@@ -1800,7 +1817,7 @@ private:
 
         refreshTargets();
         return create_oobe_split_page(QStringLiteral("hard-drive"),
-                                      QStringLiteral("Pick a drive"),
+                                      tr("Pick a drive"),
                                       {}, host, &target_sub_lbl_);
     }
 
@@ -1813,7 +1830,7 @@ private:
         const std::uint64_t freed = static_cast<std::uint64_t>(resize_gib_) * kGiB;
         const std::uint64_t kept = (best->size_bytes > freed) ? (best->size_bytes - freed) : best->min_size_bytes;
         resize_label_->setText(
-            QStringLiteral("Shrink %1: keep %2, give %3 GiB to FinnOS")
+            tr("Shrink %1: keep %2, give %3 GiB to FinnOS")
                 .arg(QString::fromStdString(best->path),
                      QString::fromStdString(format_bytes(kept)))
                 .arg(resize_gib_));
@@ -1833,7 +1850,7 @@ private:
 
         if (disks_.empty()) {
             selected_disk_idx_ = -1;
-            auto* empty = new QLabel(QStringLiteral("No internal drives found."), target_list_host_);
+            auto* empty = new QLabel(tr("No internal drives found."), target_list_host_);
             empty->setFont(oobe_font(15, QFont::Normal));
             target_list_lay_->addWidget(empty);
             resize_host_->setVisible(false);
@@ -1846,7 +1863,7 @@ private:
                                selected_mode_ == InstallMode::RepairBootloader;
         const bool pick_partition = selected_mode_ == InstallMode::TargetPartition || installed;
         if (target_sub_lbl_) {
-            target_sub_lbl_->setText(installed ? QStringLiteral("Select the FinnOS root partition.") : QString());
+            target_sub_lbl_->setText(installed ? tr("Select the FinnOS root partition.") : QString());
             target_sub_lbl_->setVisible(installed);
         }
 
@@ -1883,8 +1900,8 @@ private:
             }
             if (target_rows_.empty()) {
                 auto* empty = new QLabel(
-                    installed ? QStringLiteral("No unmounted ext4 or Btrfs root partitions found.")
-                              : QStringLiteral("No eligible partitions found. Check the drive in Disk Utility."),
+                    installed ? tr("No unmounted ext4 or Btrfs root partitions found.")
+                              : tr("No eligible partitions found. Check the drive in Disk Utility."),
                     target_list_host_);
                 empty->setFont(oobe_font(14, QFont::Normal));
                 empty->setWordWrap(true);
@@ -1946,8 +1963,7 @@ private:
             if (!best) {
                 resize_slider_->setEnabled(false);
                 resize_label_->setText(
-                    QStringLiteral("No shrinkable NTFS/ext4/btrfs partition on %1. "
-                                   "For macOS APFS, shrink in macOS Disk Utility and pick 'Use free space'.")
+                    tr("No shrinkable NTFS/ext4/btrfs partition on %1. For macOS APFS, shrink in macOS Disk Utility and pick 'Use free space'.")
                         .arg(QString::fromStdString(d.path)));
             } else {
                 constexpr std::uint64_t kGiB = 1024ULL * 1024ULL * 1024ULL;
@@ -1967,29 +1983,29 @@ private:
         QStringList notes;
         if (is_dual_free) {
             if (const FreeRegion* gap = find_best_free_region(d, minimum_install_bytes(d))) {
-                notes << QStringLiteral("Found %1 of unallocated space on %2.")
+                notes << tr("Found %1 of unallocated space on %2.")
                              .arg(QString::fromStdString(format_bytes(gap->size_bytes)),
                                   QString::fromStdString(d.path));
             } else {
                 notes << (is_low_storage_tier(d)
-                    ? QStringLiteral("No unallocated space >= 8 GB on %1.").arg(QString::fromStdString(d.path))
-                    : QStringLiteral("No unallocated space >= 12 GiB on %1.").arg(QString::fromStdString(d.path)));
+                    ? tr("No unallocated space >= 8 GB on %1.").arg(QString::fromStdString(d.path))
+                    : tr("No unallocated space >= 12 GiB on %1.").arg(QString::fromStdString(d.path)));
             }
         }
         if (host_env_.owner_signed_live) {
-            notes << QStringLiteral("The signed installer uses a 1 GiB EFI partition and a single system.");
+            notes << tr("The signed installer uses a 1 GiB EFI partition and a single system.");
         } else if (is_low_storage_tier(d) && is_clean) {
             notes << (selected_mode_ == InstallMode::CleanEraseAB
-                ? QStringLiteral("This drive is eMMC, SD, or USB flash. A/B rollback keeps two system copies.")
-                : QStringLiteral("This drive is eMMC, SD, or USB flash. FinnOS uses a 256 MB EFI partition and one system copy."));
+                ? tr("This drive is eMMC, SD, or USB flash. A/B rollback keeps two system copies.")
+                : tr("This drive is eMMC, SD, or USB flash. FinnOS uses a 256 MiB EFI partition and one system copy."));
         }
         if (!is_clean && host_env_.firmware == FirmwareMode::UEFI && d.esp_partition_path.empty()) {
             notes << (is_low_storage_tier(d)
-                ? QStringLiteral("No EFI partition on this drive — Recovery Mode will generate a 256 MB FAT32 EFI partition automatically.")
-                : QStringLiteral("No EFI partition on this drive — Recovery Mode will generate a 512 MB FAT32 EFI partition automatically."));
+                ? tr("No EFI partition on this drive — Recovery Mode will generate a 256 MiB FAT32 EFI partition automatically.")
+                : tr("No EFI partition on this drive — Recovery Mode will generate a 512 MiB FAT32 EFI partition automatically."));
         } else if (!is_clean && host_env_.firmware == FirmwareMode::LegacyBios &&
                    d.table_kind == PartitionTableKind::GPT && !d.has_bios_boot) {
-            notes << QStringLiteral("GPT drive lacks a BIOS Boot partition — Recovery Mode will generate one automatically.");
+            notes << tr("GPT drive lacks a BIOS Boot partition — Recovery Mode will generate one automatically.");
         }
         if (target_note_lbl_) {
             const QString txt = notes.join(QLatin1Char(' '));
@@ -2024,8 +2040,8 @@ private:
 
         col->addStretch(1);
         return create_oobe_split_page(QStringLiteral("shield"),
-                                      QStringLiteral("Review changes"),
-                                      QStringLiteral("Review carefully before proceeding."),
+                                      tr("Review changes"),
+                                      tr("Review carefully before proceeding."),
                                       host);
     }
 
@@ -2081,7 +2097,7 @@ private:
         } else {
             QStringList lines;
             for (const auto& fix : current_plan_.auto_fixes) {
-                lines << QStringLiteral("\u2713 Auto-fix: ") + QString::fromStdString(fix);
+                lines << tr("✓ Auto-fix: ") + QString::fromStdString(fix);
             }
             for (const auto& step : current_plan_.steps) {
                 lines << QStringLiteral("\u2022 ") + QString::fromStdString(step);
@@ -2094,8 +2110,8 @@ private:
             if (needsConfirmation() && review_confirm_lay_) {
                 auto* toggle = new OobeToggleRow(
                     selected_mode_ == InstallMode::RepairBootloader
-                        ? QStringLiteral("Repair startup for %1").arg(QString::fromStdString(req.target_partition))
-                        : QStringLiteral("Erase %1").arg(QString::fromStdString(destructive_target)),
+                        ? tr("Repair startup for %1").arg(QString::fromStdString(req.target_partition))
+                        : tr("Erase %1").arg(QString::fromStdString(destructive_target)),
                     false, review_confirm_host_);
                 connect(toggle, &OobeToggleRow::toggled, this, [this](bool checked) {
                     destructive_confirmed_ = checked;
@@ -2115,7 +2131,7 @@ private:
         col->setContentsMargins(0, 0, 6, 0);
         col->setSpacing(12);
 
-        install_step_lbl_ = new QLabel(QStringLiteral("Verifying offline OS image..."), host);
+        install_step_lbl_ = new QLabel(tr("Verifying offline OS image..."), host);
         install_step_lbl_->setTextFormat(Qt::PlainText);
         install_step_lbl_->setFont(oobe_font(17, QFont::DemiBold, -0.2));
         install_step_lbl_->setWordWrap(true);
@@ -2124,13 +2140,13 @@ private:
         install_bar_ = new OobeProgressBar(host);
         col->addWidget(install_bar_);
 
-        install_detail_lbl_ = new QLabel(QStringLiteral("Installing directly from local media."), host);
+        install_detail_lbl_ = new QLabel(tr("Installing directly from local media."), host);
         install_detail_lbl_->setTextFormat(Qt::PlainText);
         install_detail_lbl_->setFont(oobe_font(13, QFont::Normal));
         install_detail_lbl_->setWordWrap(true);
         col->addWidget(install_detail_lbl_);
 
-        toggle_log_ = new QuietLink(QStringLiteral("Show install log"), false, host);
+        toggle_log_ = new QuietLink(tr("Show install log"), false, host);
         connect(toggle_log_, &QAbstractButton::clicked, this, [this]() {
             setInstallLogVisible(!install_log_->isVisible());
         });
@@ -2147,8 +2163,8 @@ private:
         col->addStretch(1);
 
         return create_oobe_split_page(QStringLiteral("download"),
-                                      QStringLiteral("Applying changes"),
-                                      QStringLiteral("This takes a few minutes."),
+                                      tr("Applying changes"),
+                                      tr("This takes a few minutes."),
                                       host, &install_sub_lbl_);
     }
 
@@ -2161,7 +2177,7 @@ private:
             const QString label = m.captured(3).trimmed();
             if (install_step_lbl_) install_step_lbl_->setText(label);
             if (install_detail_lbl_) {
-                install_detail_lbl_->setText(QStringLiteral("Step %1 of %2").arg(cur).arg(tot));
+                install_detail_lbl_->setText(tr("Step %1 of %2").arg(cur).arg(tot));
             }
             if (install_bar_) install_bar_->setProgress(static_cast<double>(cur) / static_cast<double>(tot));
         }
@@ -2169,7 +2185,7 @@ private:
 
     void setInstallLogVisible(bool visible) {
         install_log_->setVisible(visible);
-        toggle_log_->setLabelText(visible ? QStringLiteral("Hide install log") : QStringLiteral("Show install log"));
+        toggle_log_->setLabelText(visible ? tr("Hide install log") : tr("Show install log"));
     }
 
     void readInstallerOutput(QProcess* proc, bool finished) {
@@ -2193,7 +2209,7 @@ private:
         install_failed_ = true;
         install_bar_->stop();
         install_step_lbl_->setText(selected_mode_ == InstallMode::RepairBootloader
-            ? QStringLiteral("Startup repair did not complete") : QStringLiteral("Installation did not complete"));
+            ? tr("Startup repair did not complete") : tr("Installation did not complete"));
         install_detail_lbl_->setText(install_error_.isEmpty() ? detail : install_error_);
         install_log_->appendPlainText(detail);
         setInstallLogVisible(true);
@@ -2213,8 +2229,7 @@ private:
             detected_oses_ = detect_oses(disks_);
             current_plan_ = {};
             destructive_confirmed_ = false;
-            review_label_->setText(QStringLiteral("The drive or partition layout changed. "
-                                                   "Go back and review the target again."));
+            review_label_->setText(tr("The drive or partition layout changed. Go back and review the target again."));
             review_confirm_host_->hide();
             updateChrome();
             return;
@@ -2225,9 +2240,9 @@ private:
         goTo(PageInstallProgress);
         install_log_->clear();
         setInstallLogVisible(false);
-        install_step_lbl_->setText(QStringLiteral("Starting offline installer..."));
+        install_step_lbl_->setText(tr("Starting offline installer..."));
         install_detail_lbl_->setText(selected_mode_ == InstallMode::RepairBootloader
-            ? QStringLiteral("Checking the selected system.") : QStringLiteral("Verifying local image integrity."));
+            ? tr("Checking the selected system.") : tr("Verifying local image integrity."));
         install_bar_->setIndeterminate();
 
         auto* proc = new QProcess(this);
@@ -2249,7 +2264,7 @@ private:
         });
         connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError error) {
             if (error != QProcess::FailedToStart) return;
-            showInstallFailure(QStringLiteral("Could not start the installer. %1").arg(proc->errorString()));
+            showInstallFailure(tr("Could not start the installer. %1").arg(proc->errorString()));
             proc->deleteLater();
         });
         connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
@@ -2263,12 +2278,11 @@ private:
                         showInstallResult();
                         goTo(PageComplete);
                     } else if (st == QProcess::NormalExit && code == 0) {
-                        showInstallFailure(QStringLiteral("The installer exited without confirming completion. "
-                                                          "Check the log before retrying."));
+                        showInstallFailure(tr("The installer exited without confirming completion. Check the log before retrying."));
                     } else {
                         showInstallFailure(st == QProcess::CrashExit
-                            ? QStringLiteral("The installer stopped unexpectedly.")
-                            : QStringLiteral("Installer exited with code %1.").arg(code));
+                            ? tr("The installer stopped unexpectedly.")
+                            : tr("Installer exited with code %1.").arg(code));
                     }
                 });
         proc->start(installer_, args);
@@ -2290,14 +2304,14 @@ private:
         col->addWidget(complete_icon_lbl_, 0, Qt::AlignHCenter);
         col->addSpacing(24);
 
-        complete_title_ = new QLabel(QStringLiteral("You\u2019re all set"), page);
+        complete_title_ = new QLabel(tr("You’re all set"), page);
         complete_title_->setFont(oobe_font(32, QFont::DemiBold, -0.7));
         complete_title_->setAlignment(Qt::AlignCenter);
         col->addWidget(complete_title_, 0, Qt::AlignHCenter);
         col->addSpacing(10);
 
         complete_sub_ = new QLabel(
-            QStringLiteral("Remove installation media and restart."), page);
+            tr("Remove installation media and restart."), page);
         complete_sub_->setFont(oobe_font(15, QFont::Normal));
         complete_sub_->setAlignment(Qt::AlignCenter);
         complete_sub_->setWordWrap(true);
@@ -2305,14 +2319,14 @@ private:
         col->addWidget(complete_sub_, 0, Qt::AlignHCenter);
         col->addSpacing(36);
 
-        auto* restart_pill = new OobeGetStartedPill(QStringLiteral("Restart now"), page);
+        auto* restart_pill = new OobeGetStartedPill(tr("Restart now"), page);
         connect(restart_pill, &QAbstractButton::clicked, this, []() {
             QProcess::startDetached(QStringLiteral("systemctl"), {QStringLiteral("reboot")});
         });
         col->addWidget(restart_pill, 0, Qt::AlignHCenter);
         col->addSpacing(14);
 
-        auto* back_hub = new QuietLink(QStringLiteral("Back to Recovery"), false, page);
+        auto* back_hub = new QuietLink(tr("Back to Recovery"), false, page);
         connect(back_hub, &QAbstractButton::clicked, this, [this]() { goTo(PageHub); });
         col->addWidget(back_hub, 0, Qt::AlignHCenter);
         col->addStretch(55);
@@ -2361,11 +2375,11 @@ private:
 
         auto* act_row1 = new QHBoxLayout();
         act_row1->setSpacing(6);
-        auto* b_new = new QuietLink(QStringLiteral("New"), false, host);
-        auto* b_del = new QuietLink(QStringLiteral("Delete"), true, host);
-        auto* b_fmt = new QuietLink(QStringLiteral("Format"), true, host);
-        auto* b_chk = new QuietLink(QStringLiteral("First Aid"), false, host);
-        auto* b_ref = new QuietLink(QStringLiteral("Refresh"), false, host);
+        auto* b_new = new QuietLink(tr("New"), false, host);
+        auto* b_del = new QuietLink(tr("Delete"), true, host);
+        auto* b_fmt = new QuietLink(tr("Format"), true, host);
+        auto* b_chk = new QuietLink(tr("First Aid"), false, host);
+        auto* b_ref = new QuietLink(tr("Refresh"), false, host);
         connect(b_new, &QAbstractButton::clicked, this, [this]() {
             du_create_panel_->setVisible(!du_create_panel_->isVisible());
             updateNewPartitionSliderBounds();
@@ -2377,7 +2391,7 @@ private:
             disks_ = probe_system_disks();
             detected_oses_ = detect_oses(disks_);
             refreshDiskUtility();
-            du_status_->setText(QStringLiteral("Refreshed disk table."));
+            du_status_->setText(tr("Refreshed disk table."));
         });
         act_row1->addWidget(b_new);
         act_row1->addWidget(b_del);
@@ -2389,8 +2403,8 @@ private:
 
         auto* act_row2 = new QHBoxLayout();
         act_row2->setSpacing(6);
-        auto* b_gpt = new QuietLink(QStringLiteral("New GPT"), true, host);
-        auto* b_mbr = new QuietLink(QStringLiteral("New MBR"), true, host);
+        auto* b_gpt = new QuietLink(tr("New GPT"), true, host);
+        auto* b_mbr = new QuietLink(tr("New MBR"), true, host);
         du_drive_actions_ = {b_new, b_gpt, b_mbr};
         du_partition_actions_ = {b_del, b_fmt, b_chk};
         connect(b_gpt, &QAbstractButton::clicked, this, [this]() { wipeDiskTable(PartitionTableKind::GPT); });
@@ -2414,29 +2428,29 @@ private:
 
         auto* cp_row = new QHBoxLayout();
         cp_row->setSpacing(8);
-        auto* b_fs = new QuietLink(QStringLiteral("FS: ext4"), false, du_create_panel_);
+        auto* b_fs = new QuietLink(tr("FS: ext4"), false, du_create_panel_);
         connect(b_fs, &QAbstractButton::clicked, this, [this, b_fs]() {
             du_new_fs_ = (du_new_fs_ == QLatin1String("ext4")) ? QStringLiteral("btrfs")
                        : (du_new_fs_ == QLatin1String("btrfs")) ? QStringLiteral("fat32")
                        : QStringLiteral("ext4");
-            b_fs->setLabelText(QStringLiteral("FS: %1").arg(du_new_fs_));
+            b_fs->setLabelText(tr("FS: %1").arg(du_new_fs_));
             updateNewPartitionSliderBounds(false);
         });
-        auto* b_efi = new QuietLink(QStringLiteral("+512M EFI"), false, du_create_panel_);
+        auto* b_efi = new QuietLink(tr("+512M EFI"), false, du_create_panel_);
         du_create_efi_ = b_efi;
         connect(b_efi, &QAbstractButton::clicked, this, [this]() {
             if (!writableDiskAt(du_selected_disk_)) return;
             const auto& d = disks_[static_cast<std::size_t>(du_selected_disk_)];
             const auto plan = plan_disk_create_partition(d, 0, false, "efi");
             if (!plan.valid) { du_status_->setText(QString::fromStdString(plan.error)); return; }
-            if (!confirmDiskChange(QStringLiteral("Create and format a 512 MiB EFI partition on %1?")
-                                       .arg(drive_label(d)), QStringLiteral("Create partition"))) return;
+            if (!confirmDiskChange(tr("Create and format a 512 MiB EFI partition on %1?")
+                                       .arg(drive_label(d)), tr("Create partition"))) return;
             du_create_panel_->setVisible(false);
             QStringList args;
             for (const auto& a : plan.args) args << QString::fromStdString(a);
             runDiskCommand(QString::fromStdString(plan.program), args, QString::fromStdString(plan.summary));
         });
-        auto* b_apply = new QuietLink(QStringLiteral("Create & Format"), false, du_create_panel_);
+        auto* b_apply = new QuietLink(tr("Create & Format"), false, du_create_panel_);
         du_create_apply_ = b_apply;
         connect(b_apply, &QAbstractButton::clicked, this, &RecoveryWindow::createNewPartition);
         cp_row->addWidget(b_fs);
@@ -2459,16 +2473,16 @@ private:
 
         refreshDiskUtility();
         return create_oobe_split_page(QStringLiteral("hard-drive"),
-                                      QStringLiteral("Disks"),
-                                      QStringLiteral("Manage GPT or MBR partitions safely."),
+                                      tr("Disks"),
+                                      tr("Manage GPT or MBR partitions safely."),
                                       host);
     }
 
     void updatePartitionSizeLabel() {
         const int gib = du_new_size_slider_->value();
         du_new_size_lbl_->setText(gib == du_new_size_slider_->maximum()
-            ? QStringLiteral("Largest free region · %1 MiB (%2)").arg(du_max_mib_).arg(du_new_fs_)
-            : QStringLiteral("New partition · %1 GiB (%2)").arg(gib).arg(du_new_fs_));
+            ? tr("Largest free region · %1 MiB (%2)").arg(du_max_mib_).arg(du_new_fs_)
+            : tr("New partition · %1 GiB (%2)").arg(gib).arg(du_new_fs_));
     }
 
     void updateNewPartitionSliderBounds(bool reset = true) {
@@ -2522,7 +2536,7 @@ private:
         }
 
         if (!editable) {
-            auto* l = new QLabel(QStringLiteral("No writable drives detected."), du_list_host_);
+            auto* l = new QLabel(tr("No writable drives detected."), du_list_host_);
             l->setFont(oobe_font(15, QFont::Normal));
             du_list_lay_->addWidget(l);
             return;
@@ -2537,7 +2551,7 @@ private:
             du_parts_.push_back(part);
             QString tag = part.is_esp ? QStringLiteral("EFI")
                         : part.is_bios_boot ? QStringLiteral("BIOS")
-                        : part.is_recovery_part ? QStringLiteral("Recovery")
+                        : part.is_recovery_part ? tr("Recovery")
                         : QString::fromStdString(part.fstype.empty() ? "raw" : part.fstype);
             const QString lbl = QStringLiteral("%1  %2").arg(QString::fromStdString(part.path), tag);
             auto* row = new OobeOptionRow(lbl, pi == du_selected_part_, du_list_host_);
@@ -2553,7 +2567,7 @@ private:
 
         if (du_parts_.empty()) {
             auto* row = new OobeOptionRow(
-                QString::fromStdString(sel_disk.path + "  (unpartitioned)"),
+                tr("%1  (unpartitioned)").arg(QString::fromStdString(sel_disk.path)),
                 true, du_list_host_);
             du_part_rows_.push_back(row);
             du_list_lay_->addWidget(row);
@@ -2562,10 +2576,11 @@ private:
     }
 
     bool confirmDiskChange(const QString& message, const QString& action) {
-        QMessageBox dialog(QMessageBox::Warning, QStringLiteral("Disk Utility"), {},
+        QMessageBox dialog(QMessageBox::Warning, tr("Disk Utility"), {},
                            QMessageBox::Cancel, this);
         dialog.setTextFormat(Qt::PlainText);
         dialog.setText(message);
+        dialog.button(QMessageBox::Cancel)->setText(tr("Cancel"));
         auto* confirm = dialog.addButton(action, QMessageBox::DestructiveRole);
         dialog.setDefaultButton(QMessageBox::Cancel);
         dialog.setEscapeButton(QMessageBox::Cancel);
@@ -2587,10 +2602,10 @@ private:
 
     void runDiskCommand(const QString& program, const QStringList& args, const QString& ok_msg) {
         if (QStandardPaths::findExecutable(program).isEmpty()) {
-            du_status_->setText(QStringLiteral("%1 is not available on this host.").arg(program));
+            du_status_->setText(tr("%1 is not available on this host.").arg(program));
             return;
         }
-        du_status_->setText(QStringLiteral("Running %1...").arg(program));
+        du_status_->setText(tr("Running %1...").arg(program));
         setDiskBusy(true);
         auto* proc = new QProcess(this);
         proc->setProcessChannelMode(QProcess::MergedChannels);
@@ -2609,7 +2624,7 @@ private:
                     } else {
                         const QString last_line = out.section(QLatin1Char('\n'), -1).trimmed();
                         du_status_->setText(last_line.isEmpty()
-                            ? QStringLiteral("Operation failed (exit %1).").arg(code)
+                            ? tr("Operation failed (exit %1).").arg(code)
                             : last_line);
                     }
                     ensureDisksFresh(true);
@@ -2628,9 +2643,9 @@ private:
             d, static_cast<std::uint64_t>(size_gib),
             use_all, du_new_fs_.toStdString());
         if (!plan.valid) { du_status_->setText(QString::fromStdString(plan.error)); return; }
-        if (!confirmDiskChange(QStringLiteral("Create and format a %1 MiB %2 partition on %3?")
+        if (!confirmDiskChange(tr("Create and format a %1 MiB %2 partition on %3?")
                                    .arg(plan.new_partition_bytes / (1024 * 1024)).arg(du_new_fs_, drive_label(d)),
-                               QStringLiteral("Create partition"))) return;
+                               tr("Create partition"))) return;
         du_create_panel_->setVisible(false);
         QStringList args;
         for (const auto& a : plan.args) args << QString::fromStdString(a);
@@ -2640,15 +2655,15 @@ private:
     void deleteSelectedPartition() {
         if (!writableDiskAt(du_selected_disk_)) return;
         if (du_selected_part_ < 0 || du_selected_part_ >= static_cast<int>(du_parts_.size())) {
-            du_status_->setText(QStringLiteral("Select a partition to delete."));
+            du_status_->setText(tr("Select a partition to delete."));
             return;
         }
         const auto& d = disks_[static_cast<std::size_t>(du_selected_disk_)];
         const auto& part = du_parts_[static_cast<std::size_t>(du_selected_part_)];
         const auto plan = plan_disk_delete_partition(d, part);
         if (!plan.valid) { du_status_->setText(QString::fromStdString(plan.error)); return; }
-        if (!confirmDiskChange(QStringLiteral("Delete %1? The data on this partition will be lost.")
-                                   .arg(QString::fromStdString(part.path)), QStringLiteral("Delete partition"))) return;
+        if (!confirmDiskChange(tr("Delete %1? The data on this partition will be lost.")
+                                   .arg(QString::fromStdString(part.path)), tr("Delete partition"))) return;
         QStringList args;
         for (const auto& a : plan.args) args << QString::fromStdString(a);
         runDiskCommand(QString::fromStdString(plan.program), args, QString::fromStdString(plan.summary));
@@ -2660,8 +2675,8 @@ private:
         const auto plan = (kind == PartitionTableKind::MBR) ? plan_disk_wipe_mbr(d) : plan_disk_wipe_gpt(d);
         if (!plan.valid) { du_status_->setText(QString::fromStdString(plan.error)); return; }
         const auto table = kind == PartitionTableKind::MBR ? QStringLiteral("MBR") : QStringLiteral("GPT");
-        if (!confirmDiskChange(QStringLiteral("Create a new %1 table on %2? This erases all partitions on the drive.")
-                                   .arg(table, drive_label(d)), QStringLiteral("Erase drive"))) return;
+        if (!confirmDiskChange(tr("Create a new %1 table on %2? This erases all partitions on the drive.")
+                                   .arg(table, drive_label(d)), tr("Erase drive"))) return;
         QStringList args;
         for (const auto& a : plan.args) args << QString::fromStdString(a);
         runDiskCommand(QString::fromStdString(plan.program), args, QString::fromStdString(plan.summary));
@@ -2670,7 +2685,7 @@ private:
     void runDiskAction(DiskOpKind kind) {
         if (!writableDiskAt(du_selected_disk_)) return;
         if (du_selected_part_ < 0 || du_selected_part_ >= static_cast<int>(du_parts_.size())) {
-            du_status_->setText(QStringLiteral("Select a partition first."));
+            du_status_->setText(tr("Select a partition first."));
             return;
         }
         const auto& part = du_parts_[static_cast<std::size_t>(du_selected_part_)];
@@ -2678,8 +2693,8 @@ private:
         const auto plan = plan_offline_disk_op(kind, disk, part);
         if (!plan.valid) { du_status_->setText(QString::fromStdString(plan.error)); return; }
         if (kind == DiskOpKind::FormatExt4 &&
-            !confirmDiskChange(QStringLiteral("Format %1 as ext4? This erases all data on the partition.")
-                                   .arg(QString::fromStdString(part.path)), QStringLiteral("Format"))) return;
+            !confirmDiskChange(tr("Format %1 as ext4? This erases all data on the partition.")
+                                   .arg(QString::fromStdString(part.path)), tr("Format"))) return;
         QStringList args;
         for (const auto& a : plan.args) args << QString::fromStdString(a);
         runDiskCommand(QString::fromStdString(plan.program), args, QString::fromStdString(plan.summary));
@@ -2694,9 +2709,9 @@ private:
         col->setSpacing(8);
 
         const QStringList opts = {
-            QStringLiteral("Reinstall FinnOS bootloader"),
-            QStringLiteral("Scan for installed systems"),
-            QStringLiteral("Show firmware boot status"),
+            tr("Reinstall FinnOS bootloader"),
+            tr("Scan for installed systems"),
+            tr("Show firmware boot status"),
         };
         for (int i = 0; i < opts.size(); ++i) {
             auto* row = new OobeOptionRow(opts[i], i == 0, host);
@@ -2719,8 +2734,8 @@ private:
         col->addStretch(1);
 
         return create_oobe_split_page(QStringLiteral("shield"),
-                                      QStringLiteral("Repair startup"),
-                                      QStringLiteral("Fixes UEFI, GRUB, missing ESP, and dual-boot entries."),
+                                      tr("Repair startup"),
+                                      tr("Fixes UEFI, GRUB, missing ESP, and dual-boot entries."),
                                       host);
     }
 
@@ -2741,7 +2756,7 @@ private:
                     found << QString::fromStdString(os.partition_path + "  " + os.name);
                 }
             }
-            boot_status_->setText(found.isEmpty() ? QStringLiteral("No recognized system volumes found.")
+            boot_status_->setText(found.isEmpty() ? tr("No recognized system volumes found.")
                                                   : found.join(QLatin1Char('\n')));
             return;
         }
@@ -2750,10 +2765,10 @@ private:
         // must never fall through to a write against the live system's ESP.
         const QString bootctl = QStandardPaths::findExecutable(QStringLiteral("bootctl"));
         if (bootctl.isEmpty()) {
-            boot_status_->setText(QStringLiteral("bootctl is unavailable on this system."));
+            boot_status_->setText(tr("bootctl is unavailable on this system."));
             return;
         }
-        boot_status_->setText(QStringLiteral("Reading firmware boot status…"));
+        boot_status_->setText(tr("Reading firmware boot status…"));
         nav_next_->setEnabled(false);
         auto* proc = new QProcess(this);
         proc->setProcessChannelMode(QProcess::MergedChannels);
@@ -2770,13 +2785,13 @@ private:
                     updateChrome();
                     if (stack_->currentIndex() != PageBootRepair) return;
                     if (status != QProcess::NormalExit || code || output.isEmpty()) {
-                        boot_status_->setText(output.isEmpty() ? QStringLiteral("Firmware status unavailable.")
+                        boot_status_->setText(output.isEmpty() ? tr("Firmware status unavailable.")
                                                                : output.section(QLatin1Char('\n'), -1));
                         return;
                     }
                     boot_status_->clear();
-                    QMessageBox report(QMessageBox::Information, QStringLiteral("Firmware boot status"),
-                                       QStringLiteral("Boot information for the current session."), QMessageBox::Ok, this);
+                    QMessageBox report(QMessageBox::Information, tr("Firmware boot status"),
+                                       tr("Boot information for the current session."), QMessageBox::Ok, this);
                     report.setDetailedText(output);
                     report.exec();
                 });
@@ -2794,11 +2809,11 @@ private:
         auto* tabs = new QHBoxLayout();
         tabs->setSpacing(4);
         const QStringList sources = {
-            QStringLiteral("Summary"),
-            QStringLiteral("Integrity"),
+            tr("Summary"),
+            tr("Integrity"),
             QStringLiteral("dmesg"),
             QStringLiteral("lsblk"),
-            QStringLiteral("Install"),
+            tr("Install"),
         };
         for (int i = 0; i < sources.size(); ++i) {
             auto* b = new QuietLink(sources[i], false, host);
@@ -2820,8 +2835,8 @@ private:
         col->addStretch(1);
 
         return create_oobe_split_page(QStringLiteral("terminal-square"),
-                                      QStringLiteral("System logs"),
-                                      QStringLiteral("Image integrity, storage, kernel & install logs."),
+                                      tr("System logs"),
+                                      tr("Image integrity, storage, kernel & install logs."),
                                       host);
     }
 
@@ -2848,33 +2863,33 @@ private:
                             const std::vector<DetectedOs>& systems) {
         auto run_cap = [](const QString& prog, const QStringList& args) -> QString {
             if (QStandardPaths::findExecutable(prog).isEmpty()) {
-                return QStringLiteral("%1 is not available on this host.").arg(prog);
+                return tr("%1 is not available on this host.").arg(prog);
             }
             QProcess p;
             p.setProcessChannelMode(QProcess::MergedChannels);
             p.start(prog, args);
-            if (!p.waitForFinished(2500)) { p.kill(); return QStringLiteral("%1 timed out.").arg(prog); }
+            if (!p.waitForFinished(2500)) { p.kill(); return tr("%1 timed out.").arg(prog); }
             const QString out = QString::fromUtf8(p.readAllStandardOutput()).trimmed();
-            return out.isEmpty() ? QStringLiteral("(no output)") : out;
+            return out.isEmpty() ? tr("(no output)") : out;
         };
 
         if (source == 1) {
             env.image = discover_offline_image();
             const bool ok = verify_offline_image(env.image);
             QString txt;
-            txt += QStringLiteral("Offline OS Image Integrity Check\n");
+            txt += tr("Offline OS Image Integrity Check\n");
             txt += QStringLiteral("────────────────────────────────\n");
-            txt += QStringLiteral("Firmware: %1\n").arg(
+            txt += tr("Firmware: %1\n").arg(
                 QString::fromUtf8(firmware_mode_label(env.firmware).data(),
                                   static_cast<int>(firmware_mode_label(env.firmware).size())));
-            txt += QStringLiteral("Source:   %1\n").arg(
+            txt += tr("Source:   %1\n").arg(
                 env.image.found ? QString::fromStdString(env.image.source_path)
-                                      : QStringLiteral("(none found)"));
-            txt += QStringLiteral("Checksum: %1\n").arg(
-                env.image.checksum_path.empty() ? QStringLiteral("(no .sha512 sidecar)")
+                                      : tr("(none found)"));
+            txt += tr("Checksum: %1\n").arg(
+                env.image.checksum_path.empty() ? tr("(no .sha512 sidecar)")
                                                       : QString::fromStdString(env.image.checksum_path));
-            txt += QStringLiteral("Status:   %1\n").arg(ok ? QStringLiteral("PASS") : QStringLiteral("FAIL"));
-            txt += QStringLiteral("Detail:   %1\n").arg(QString::fromStdString(env.image.integrity_detail));
+            txt += tr("Status:   %1\n").arg(ok ? tr("PASS") : tr("FAIL"));
+            txt += tr("Detail:   %1\n").arg(QString::fromStdString(env.image.integrity_detail));
             return txt;
         }
         if (source == 2) {
@@ -2888,32 +2903,33 @@ private:
         if (source == 4) {
             QFile f(QStringLiteral("/tmp/finn-install.log"));
             if (!f.exists()) {
-                return QStringLiteral("No /tmp/finn-install.log found yet.");
+                return tr("No /tmp/finn-install.log found yet.");
             } else if (f.open(QIODevice::ReadOnly | QIODevice::Text)) {
                 const QString body = QString::fromUtf8(f.readAll());
-                return body.isEmpty() ? QStringLiteral("Install log is empty.") : body;
+                return body.isEmpty() ? tr("Install log is empty.") : body;
             } else {
-                return QStringLiteral("Could not open /tmp/finn-install.log.");
+                return tr("Could not open /tmp/finn-install.log.");
             }
         }
 
         QString txt = run_cap(QStringLiteral("uname"), {QStringLiteral("-a")});
-        txt += QStringLiteral("\nFirmware: %1\nOffline image: %2\nDetected disks: %3\nDetected OSes: %4\n")
+        txt += tr("\nFirmware: %1\nOffline image: %2\nDetected disks: %3\nDetected OSes: %4\n")
                    .arg(QString::fromUtf8(firmware_mode_label(env.firmware).data(),
                                           static_cast<int>(firmware_mode_label(env.firmware).size())),
                         env.image.found ? QString::fromStdString(env.image.source_path)
-                                              : QStringLiteral("not found"))
+                                              : tr("not found"))
                    .arg(disks.size()).arg(systems.size());
         for (const auto& d : disks) {
             txt += QStringLiteral("  %1 (%2, %3)%4\n")
                        .arg(QString::fromStdString(d.path),
                             QString::fromStdString(format_bytes(d.size_bytes)),
-                            QString::fromUtf8(partition_table_label(d.table_kind).data(),
-                                              static_cast<int>(partition_table_label(d.table_kind).size())),
-                            d.is_live_medium ? QStringLiteral(" [LIVE MEDIA]") : QString());
+                            d.table_kind == PartitionTableKind::None
+                                ? tr("Unpartitioned")
+                                : QString::fromUtf8(partition_table_label(d.table_kind)),
+                            d.is_live_medium ? tr(" [LIVE MEDIA]") : QString());
         }
         for (const auto& os : systems) {
-            txt += QStringLiteral("  OS: %1 — %2\n")
+            txt += tr("  OS: %1 — %2\n")
                        .arg(QString::fromStdString(os.name),
                             QString::fromStdString(os.detail));
         }
@@ -2931,7 +2947,7 @@ private:
         col->setContentsMargins(0, 0, 0, 0);
         col->setSpacing(10);
 
-        auto* search = new OobeInputField(QStringLiteral("Search keyboard layouts (it, de, jp...)"), false, host);
+        auto* search = new OobeInputField(tr("Search keyboard layouts (it, de, jp...)"), false, host);
         kb_search_ = search->lineEdit();
         connect(kb_search_, &QLineEdit::textChanged, this, &RecoveryWindow::rebuildKeyboardList);
         connect(kb_search_, &QLineEdit::returnPressed, this, [this] {
@@ -2957,8 +2973,8 @@ private:
         rebuildKeyboardList({});
         return create_oobe_split_page(
             QStringLiteral("keyboard"),
-            QStringLiteral("How do you type?"),
-            QStringLiteral("%1 world layouts available. Applied live.").arg(world_kb_layouts_.size()),
+            tr("How do you type?"),
+            tr("%1 world layouts available. Applied live.").arg(world_kb_layouts_.size()),
             host);
     }
 
@@ -3001,7 +3017,7 @@ private:
 
         auto* bar = new QHBoxLayout();
         bar->setSpacing(10);
-        auto* rescan = new QuietLink(QStringLiteral("Rescan Wi-Fi"), false, host);
+        auto* rescan = new QuietLink(tr("Rescan Wi-Fi"), false, host);
         connect(rescan, &QAbstractButton::clicked, this, &RecoveryWindow::refreshNetwork);
         net_status_lbl_ = new QLabel(host);
         net_status_lbl_->setFont(oobe_font(12, QFont::Normal));
@@ -3012,15 +3028,15 @@ private:
         col->addLayout(bar);
 
         return create_oobe_split_page(QStringLiteral("wifi-02"),
-                                      QStringLiteral("Where do we connect?"),
-                                      QStringLiteral("Optional — FinnOS installs completely offline."),
+                                      tr("Where do we connect?"),
+                                      tr("Optional — FinnOS installs completely offline."),
                                       host);
     }
 
     QString promptWifiPassphrase(const QString& ssid) {
         const auto& t = FinnThemeManager::instance().tokens();
         QDialog dlg(this);
-        dlg.setWindowTitle(QStringLiteral("Wi-Fi Password"));
+        dlg.setWindowTitle(tr("Wi-Fi Password"));
         dlg.setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
         dlg.setModal(true);
 
@@ -3028,18 +3044,18 @@ private:
         root->setContentsMargins(24, 22, 24, 22);
         root->setSpacing(14);
 
-        auto* title = new QLabel(QStringLiteral("Connect to %1").arg(ssid), &dlg);
+        auto* title = new QLabel(tr("Connect to %1").arg(ssid), &dlg);
         title->setFont(oobe_font(17, QFont::DemiBold, -0.2));
         root->addWidget(title);
 
-        auto* field = new OobeInputField(QStringLiteral("Wi-Fi Password"), true, &dlg);
+        auto* field = new OobeInputField(tr("Wi-Fi Password"), true, &dlg);
         root->addWidget(field);
 
         auto* btn_row = new QHBoxLayout();
         btn_row->setSpacing(10);
         btn_row->addStretch(1);
-        auto* cancel_btn = new QuietLink(QStringLiteral("Cancel"), false, &dlg);
-        auto* join_btn = new QuietLink(QStringLiteral("Connect"), false, &dlg);
+        auto* cancel_btn = new QuietLink(tr("Cancel"), false, &dlg);
+        auto* join_btn = new QuietLink(tr("Connect"), false, &dlg);
         btn_row->addWidget(cancel_btn);
         btn_row->addWidget(join_btn);
         root->addLayout(btn_row);
@@ -3225,6 +3241,7 @@ private:
 int main(int argc, char** argv) {
     QString initial_page;
     QString screenshot_path;
+    QString language;
     bool open_terminal = false;
     for (int i = 1; i < argc; ++i) {
         const QString arg = QString::fromUtf8(argv[i]);
@@ -3232,7 +3249,13 @@ int main(int argc, char** argv) {
             std::puts("recovery-mode 2.0.0");
             return 0;
         }
-        if (arg == QLatin1String("--page") && i + 1 < argc) {
+        if (arg == QLatin1String("--language")) {
+            language = i + 1 < argc ? QString::fromUtf8(argv[++i]) : QString();
+            if (language != QLatin1String("en") && language != QLatin1String("de")) {
+                std::fputs("recovery-mode: --language expects en or de\n", stderr);
+                return 2;
+            }
+        } else if (arg == QLatin1String("--page") && i + 1 < argc) {
             initial_page = QString::fromUtf8(argv[++i]);
         } else if (arg == QLatin1String("--screenshot") && i + 1 < argc) {
             screenshot_path = QString::fromUtf8(argv[++i]);
@@ -3242,6 +3265,12 @@ int main(int argc, char** argv) {
     }
 
     FinnApplication app(argc, argv, QStringLiteral("recovery-mode"));
+    QTranslator translator;
+    QFile cmdline(QStringLiteral("/proc/cmdline"));
+    const auto bootArgs = cmdline.open(QIODevice::ReadOnly) ? cmdline.readAll() : QByteArray();
+    if (german_recovery(language, bootArgs, QLocale::system()) && !load_german_recovery(translator)) {
+        std::fputs("recovery-mode: German catalog unavailable, using English\n", stderr);
+    }
     RecoveryWindow w;
     if (!initial_page.isEmpty()) w.openPage(initial_page);
     const QString plat = QGuiApplication::platformName();
