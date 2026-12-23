@@ -691,14 +691,32 @@ class BootBackendsAndUnitsTest(unittest.TestCase):
         rather than raise out of `finn-update apply`, which has already
         verified and written the slot by then.
         """
-        from finn_ota.bootmenu import install_menu
+        from finn_ota import bootmenu
 
-        with tempfile.TemporaryDirectory() as d:
-            # Must not raise, whatever this host looks like.
-            result = install_menu(d)
-            self.assertIn(result, (True, False))
-        # A directory that is not an ESP must be declined outright.
-        self.assertFalse(install_menu("/nonexistent-boot-dir"))
+        with (
+            tempfile.TemporaryDirectory() as d,
+            patch.object(os, "geteuid", return_value=0),
+            patch.object(os.path, "isdir", return_value=True),
+            patch.object(os.path, "isfile", return_value=True),
+            patch.object(os.path, "ismount", return_value=True) as mounted,
+            patch.object(shutil, "which", return_value="/usr/bin/grub-mkconfig"),
+            patch.object(bootmenu, "_write") as write,
+            patch.object(os, "chmod") as chmod,
+            patch.object(os, "stat") as stat_call,
+            patch.object(subprocess, "run") as run,
+        ):
+            stat_call.return_value.st_mode = 0o755
+            run.return_value.returncode = 0
+            self.assertFalse(bootmenu.install_menu(d))
+            mounted.return_value = False
+            self.assertFalse(bootmenu.install_menu("/boot"))
+            write.assert_not_called()
+            chmod.assert_not_called()
+            run.assert_not_called()
+            mounted.return_value = True
+            self.assertTrue(bootmenu.install_menu("/boot"))
+            self.assertEqual(write.call_count, 2)
+            run.assert_called_once()
 
     def test_systemd_boot_backend_and_grub_backend_with_temp_boot(self):
         with tempfile.TemporaryDirectory() as d:

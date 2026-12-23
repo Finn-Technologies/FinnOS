@@ -139,7 +139,13 @@ def install_menu(
     host that is not the installed machine (a test tree, a dev box) must not
     be modified.
     """
-    if not os.path.isdir("/etc/grub.d") or not os.path.isdir(boot_dir):
+    # The A/B installer mounts the shared ESP at /boot. Changing the host
+    # drop-ins for a separate staging tree would affect its next upgrade.
+    if (os.path.normpath(boot_dir) != "/boot"
+            or not os.path.ismount(boot_dir)
+            or not os.path.isdir("/boot/grub")
+            or not os.path.isfile("/usr/share/finn/version")
+            or not os.path.isdir("/etc/grub.d")):
         return False
     if hasattr(os, "geteuid") and os.geteuid() != 0:
         return False

@@ -30,10 +30,6 @@ WORK="$(mktemp -d /tmp/finn-ota-verify.XXXXXX)"
 LOOP_A=""
 LOOP_B=""
 HTTP_PID=""
-SUDO=""
-if [ "$(id -u)" -ne 0 ] && sudo -n true 2>/dev/null; then
-    SUDO="sudo"
-fi
 
 cleanup() {
     if [ -n "$HTTP_PID" ]; then
@@ -41,10 +37,10 @@ cleanup() {
         wait "$HTTP_PID" 2>/dev/null || true
     fi
     if [ -n "$LOOP_A" ]; then
-        $SUDO losetup -d "$LOOP_A" 2>/dev/null || true
+        losetup -d "$LOOP_A" 2>/dev/null || true
     fi
     if [ -n "$LOOP_B" ]; then
-        $SUDO losetup -d "$LOOP_B" 2>/dev/null || true
+        losetup -d "$LOOP_B" 2>/dev/null || true
     fi
     rm -rf "$WORK"
 }
@@ -101,17 +97,20 @@ mkfs.ext4 -q -F -L FINNOS_B "$SLOT_B_FILE"
 truncate -s 8M "$DATA_FILE"
 mkfs.ext4 -q -F -L FINNOS_DATA "$DATA_FILE"
 
-SLOT_A_DEV="$SLOT_A_FILE"
-SLOT_B_DEV="$SLOT_B_FILE"
 HAS_LOSETUP=0
-if command -v losetup >/dev/null 2>&1 && { [ "$(id -u)" -eq 0 ] || [ -n "$SUDO" ]; }; then
-    LOOP_A="$($SUDO losetup --find --show "$SLOT_A_FILE")"
-    LOOP_B="$($SUDO losetup --find --show "$SLOT_B_FILE")"
-    if [ -n "$SUDO" ]; then
-        $SUDO chmod 666 "$LOOP_A" "$LOOP_B"
-    fi
+if [ "$(id -u)" -eq 0 ] && command -v losetup >/dev/null 2>&1; then
+    command -v dumpe2fs >/dev/null || { echo "error: missing dumpe2fs" >&2; exit 1; }
+    # The file tests replace their slots atomically. Keep the loop devices
+    # on separate inodes and leave the system's device permissions intact.
+    cp "$IMG_020" "$WORK/loop-a.img"
+    truncate -s 24M "$WORK/loop-b.img"
+    mkfs.ext4 -q -F -L FINNOS_B "$WORK/loop-b.img"
+    LOOP_A="$(losetup --find --show "$WORK/loop-a.img")"
+    LOOP_B="$(losetup --find --show "$WORK/loop-b.img")"
     HAS_LOSETUP=1
     echo "==> loop block devices attached: A=$LOOP_A B=$LOOP_B"
+else
+    echo "==> skipping loop devices (run as root with losetup for block-device checks)"
 fi
 
 # 2. Generate Ed25519 keys outside git tree & verify Linux OpenSSL interop.
@@ -168,7 +167,6 @@ export FINN_VERIFY_IMG_040="$IMG_040_BROKEN"
 python3 - <<'PY'
 import argparse
 import hashlib
-import json
 import os
 import shutil
 import subprocess
@@ -524,12 +522,6 @@ if os.environ.get("FINN_VERIFY_HAS_LOSETUP") == "1":
         check=True,
         capture_output=True,
     )
-    with open(img_020, "rb") as src, open(loop_a, "r+b") as dst:
-        shutil.copyfileobj(src, dst)
-        dst.flush()
-        os.fsync(dst.fileno())
-    subprocess.run(["mkfs.ext4", "-q", "-F", "-L", "FINNOS_B", slot_b_file], check=True)
-
     blk_root = os.path.join(work, "blk")
     blk_boot = os.path.join(blk_root, "boot")
     blk_entries = os.path.join(blk_boot, "loader", "entries")
@@ -580,6 +572,10 @@ if os.environ.get("FINN_VERIFY_HAS_LOSETUP") == "1":
     # the block device, so raw image SHA-256 differs from img_030; verify ext4
     # integrity and the installed OS version inside the expanded slot instead.
     check_ext4_fsck(loop_b)
+    info = subprocess.run(["dumpe2fs", "-h", loop_b], check=True, text=True,
+                          capture_output=True, env={**os.environ, "LC_ALL": "C"})
+    geometry = dict(line.split(":", 1) for line in info.stdout.splitlines() if ":" in line)
+    assert int(geometry["Block count"]) * int(geometry["Block size"]) == 24 * 1024 * 1024
     assert extract_version_from_ext4(loop_b) == "0.3.0"
     print(f"[PASS] Block-device streaming ({loop_a} -> {loop_b}): 0.3.0 streamed to loop block device, e2fsck+version verified (used_delta=False fallback)")
 

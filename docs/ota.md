@@ -62,6 +62,6 @@ finn-update simulate-boot              # Dry-run boot-counter state machine (tes
   ```sh
   sudo ota/verify-ab-linux.sh
   ```
-  Tests real ext4 A/B slot switching, zstd delta patching, Ed25519 signature rejection on tampering, and automatic rollback after exhausted boot tries.
+  The script uses temporary ext4 images for both boot backends. It checks delta updates, signature verification and rollback. With root and `losetup` it also writes a separate loop device and checks that the filesystem grows to 24 MiB. An unprivileged run skips that last step. Test boot directories leave the host GRUB configuration untouched.
 
 See [repo.md](repo.md) for the companion `[finnos]` pacman repository.
