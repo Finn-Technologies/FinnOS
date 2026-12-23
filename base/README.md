@@ -26,6 +26,11 @@ overrides in `/etc` take priority. Packaging leaves service enablement to
 the installer. Both packages install `finn-light` and `finn-dark` and leave
 the global cursor alias to `default-cursors`.
 
+The runtime builder copies the current contents of files in the Git index.
+Add new source files to the index before packaging. For a source archive
+without Git metadata, start from a clean export. The builder excludes local
+Rust targets, EFI binaries and common build directories.
+
 Viewer and print previews require Qt PDF. The `qt6-webengine` package supplies
 both `Qt6Pdf` and `Qt6PdfQuick`, including the development files used during
 configuration. Keep it on build machines and installed images when changing

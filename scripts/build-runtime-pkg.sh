@@ -43,29 +43,22 @@ OUT="$(cd "$OUT" && pwd)"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-# makepkg wants a directory it owns. The tree is copied instead of referenced
-# so the package cannot pick up an uncommitted file from somewhere else, and
-# so the build is the same when the checkout is read-only.
+# Keep tracked working-tree edits, but never let a local build or draft turn
+# into a release input. Archives from the build service have no Git metadata.
 BUILD="$WORK/finnos-runtime"
 mkdir -p "$BUILD"
-tar -C "$ROOT" -cf - \
-    --exclude='.git' \
-    --exclude='.cache' \
-    --exclude='dist' \
-    --exclude='*.o' \
-    --exclude='*.a' \
-    --exclude='src/comp/finn-comp' \
-    --exclude='src/comp/build' \
-    --exclude='src/session/finn-session' \
-    --exclude='src/shell/finn-shell' \
-    --exclude='build' \
-    --exclude='tests/unit/test_app_registry' \
-    --exclude='tests/unit/test_animation' \
-    --exclude='tests/unit/test_session_client' \
-    --exclude='tests/unit/test_search' \
-    --exclude='tests/unit/test_compat' \
-    --exclude='tests/unit/test_sys_files' \
-    . | tar -C "$BUILD" -xf -
+if [ -e "$ROOT/.git" ]; then
+    git -C "$ROOT" ls-files --cached -z |
+        tar -C "$ROOT" -cf - --no-recursion --null -T -
+else
+    tar -C "$ROOT" -cf - \
+        --exclude='.cache' --exclude='__pycache__' --exclude='*.dSYM' \
+        --exclude='dist' --exclude='build' --exclude='./rust/target' \
+        --exclude='*.o' --exclude='*.a' --exclude='./src/boot/*.obj' \
+        --exclude='./src/boot/*.efi' --exclude='./src/comp/finn-comp' \
+        --exclude='./src/session/finn-session' --exclude='./src/shell/finn-shell' \
+        .
+fi | tar -C "$BUILD" -xf -
 
 # makepkg builds from its srcdir, not from the directory the PKGBUILD sits
 # in, so the tree goes in as a tarball and is extracted there. A PKGBUILD

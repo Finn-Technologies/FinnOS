@@ -1,14 +1,14 @@
 """The runtime package is the thing the OTA frontend installs.
 
-These checks are static on purpose: they run on the host, without makepkg,
-without Arch, and without a network. They pin the parts of the release that
-must agree with the control plane: the version, the asset name, and the files
-the package has to carry for a running system to be replaceable.
+Host checks cover the source archive, version, asset name and required files.
+The archive test stops at the makepkg boundary and needs no network.
 """
 
 import hashlib
 import os
+from pathlib import Path
 import re
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -27,6 +27,49 @@ class RuntimeReleaseTest(unittest.TestCase):
     def test_version_is_a_pacman_version(self):
         version = self.read("VERSION").strip()
         self.assertRegex(version, r"^[0-9]+(\.[0-9]+)+([A-Z]|([._+~-][0-9A-Za-z]+)*)$")
+
+    @unittest.skipUnless(getattr(os, "getuid", lambda: 0)() and shutil.which("git") and shutil.which("sha256sum"),
+                         "requires a non-root packaging user, git and sha256sum")
+    def test_runtime_sources_exclude_local_files_and_stale_build_outputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "checkout"
+            tools = Path(tmp) / "commands"
+            tools.mkdir()
+            (root / "scripts").mkdir(parents=True)
+            script = root / "scripts/build-runtime-pkg.sh"
+            shutil.copy2(Path(ROOT) / "scripts" / script.name, script)
+            (root / "VERSION").write_text("1.0.0\n")
+            (root / "source file").write_text("tracked\n")
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True, env=env)
+            subprocess.run(["git", "add", "."], cwd=root, check=True, env=env)
+            (root / "source file").write_text("working copy\n")
+            (root / "draft.txt").touch()
+            for stale in ("rust/target/debug/finn-open", "src/boot/finn-bootx64.efi"):
+                path = root / stale
+                path.parent.mkdir(parents=True)
+                path.touch()
+
+            # Inspect the actual source tarball and stop before any compilation.
+            probe = tools / "makepkg"
+            probe.write_text("#!/bin/sh\nset -e\ntar -tzf finnos-runtime.tar.gz\n"
+                             "tar -xOzf finnos-runtime.tar.gz 'finnos-runtime/source file'\nexit 77\n")
+            probe.chmod(0o755)
+            (tools / "fakeroot").symlink_to(probe)
+            (tools / "uname").write_text("#!/bin/sh\necho aarch64\n")
+            (tools / "uname").chmod(0o755)
+            env["PATH"] = f"{tools}:{env['PATH']}"
+            for checkout in (True, False):
+                if not checkout:
+                    (root / ".git").rename(Path(tmp) / "metadata")
+                    (root / "draft.txt").unlink()
+                with self.subTest(checkout=checkout):
+                    result = subprocess.run([str(script)], cwd=root, text=True, capture_output=True, env=env)
+                    self.assertEqual(result.returncode, 77, result.stderr)
+                    self.assertIn("working copy", result.stdout)
+                    self.assertNotIn("draft.txt", result.stdout)
+                    self.assertNotIn("rust/target/", result.stdout)
+                    self.assertNotIn("finn-bootx64.efi", result.stdout)
 
     def test_builder_is_executable_and_names_the_release_asset(self):
         path = os.path.join(ROOT, "scripts", "build-runtime-pkg.sh")
