@@ -2820,6 +2820,14 @@ pub fn handle_key_shortcut(app: &Rc<RefCell<AppState>>, ev: &gdk::EventKey) -> b
         }
         match key {
             k::Tab | k::ISO_Left_Tab => { switch_tab(app, -1); return true; }
+            k::Up | k::KP_Up => {
+                if let Some(p) = app.borrow().active_pane() { terminal::jump_prompt(app, &p, true); }
+                return true;
+            }
+            k::Down | k::KP_Down => {
+                if let Some(p) = app.borrow().active_pane() { terminal::jump_prompt(app, &p, false); }
+                return true;
+            }
             _ => {}
         }
     }

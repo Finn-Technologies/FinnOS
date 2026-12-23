@@ -808,6 +808,13 @@ impl TerminalGrid {
         hits
     }
 
+    pub fn row_is_prompt(&self, vrow: usize) -> bool {
+        let gr = self.term.grid_ref(Point::Screen(PointCoordinate { x: 0, y: vrow as u32 }));
+        let Ok(gr) = gr else { return false };
+        let Ok(row) = gr.row() else { return false };
+        matches!(row.semantic_prompt().ok(), Some(ghostty_vt::screen::RowSemanticPrompt::Prompt))
+    }
+
     pub fn hyperlink_at(&self, vrow: usize, col: usize) -> Option<String> {
         let gr = self
             .term

@@ -73,6 +73,7 @@ pub struct Pane {
     pub alt_active: bool,
     pub last_clear: u64,
     pub progress: Option<(crate::vt::ProgressState, Option<u8>)>,
+    pub last_bell: u64,
     pub input_buffer: String,
     pub suggestions: Vec<String>,
     pub suggestion_sel: usize,
@@ -139,6 +140,7 @@ pub fn new_pane(app: &Rc<RefCell<AppState>>, id: u64) -> Rc<RefCell<Pane>> {
         alt_active: false,
         last_clear: 0,
         progress: None,
+        last_bell: 0,
         input_buffer: String::new(),
         suggestions: Vec::new(),
         suggestion_sel: 0,
@@ -571,8 +573,14 @@ fn setup_pane(app: &Rc<RefCell<AppState>>, pane: Rc<RefCell<Pane>>) {
                                     let progress = g.progress.clone();
                                     render_held = g.render_held();
                                     let _ = g.take_hold_change();
+                                    let bell = g.bell_count;
                                     drop(g);
                                     p.progress = progress;
+                                    if bell != p.last_bell {
+                                        p.last_bell = bell;
+                                        let mut s = app_io.borrow_mut();
+                                        s.notify("Bell", "Terminal bell", "bell");
+                                    }
                                     if alt != p.alt_active { p.alt_active = alt; need_resize = true; }
                                     if clear != p.last_clear {
                                         p.last_clear = clear;
@@ -869,6 +877,35 @@ fn select_word_at(pane: &Rc<RefCell<Pane>>, x: f64, y: f64) {
     let text = selection_text(pane);
     if !text.is_empty() { set_primary_text(&text); }
     pane.borrow().area.queue_draw();
+}
+
+pub fn jump_prompt(_app: &Rc<RefCell<AppState>>, pane: &Rc<RefCell<Pane>>, backward: bool) {
+    let mut p = pane.borrow_mut();
+    let grid = p.grid.borrow();
+    let sb = grid.scrollback_len();
+    let total = grid.total_lines();
+    if total == 0 { return; }
+    let top = sb.saturating_sub(p.scroll_offset);
+    let from = if backward { top.saturating_sub(1) } else { (top + grid.rows).min(total) };
+    let mut found = None;
+    if backward {
+        for r in (0..=from.min(total.saturating_sub(1))).rev() {
+            if grid.row_is_prompt(r) { found = Some(r); break; }
+        }
+    } else {
+        for r in from..total {
+            if grid.row_is_prompt(r) { found = Some(r); break; }
+        }
+    }
+    drop(grid);
+    if let Some(row) = found {
+        let offset = if row < sb { sb - row } else { 0 };
+        p.scroll_offset = offset.min(sb);
+        p.scroll_target = p.scroll_offset;
+        p.scroll_anim = false;
+        p.grid.borrow_mut().set_scroll_offset(p.scroll_offset);
+        p.area.queue_draw();
+    }
 }
 
 pub fn scroll_to_bottom(_app: &Rc<RefCell<AppState>>, pane: &Rc<RefCell<Pane>>) {
