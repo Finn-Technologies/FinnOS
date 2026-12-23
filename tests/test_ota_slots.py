@@ -170,6 +170,37 @@ class InstalledStateTest(unittest.TestCase):
         self.assertFalse((self.target / "var/lib/finn/ota").exists())
         self.assertEqual((self.live / "etc/fstab").read_text(), self.table)
 
+    def test_old_health_check_runs_on_login_only_in_the_updated_slot(self):
+        system = Path("etc/systemd/system")
+        unit = "finn-boot-health.service"
+        old = system / "graphical.target.wants" / unit
+        new = system / "finn-session.service.wants" / unit
+        self.put(self.live, system / unit, "[Install]\nWantedBy=graphical.target\n")
+        updated = self.put(self.target, system / unit, "[Install]\nWantedBy=finn-session.service\n")
+        (self.live / old).parent.mkdir()
+        (self.live / old).symlink_to("/etc/systemd/system/" + unit)
+        slot.transfer_settings(self.live, self.target, self.new)
+        self.assertTrue((self.live / old).is_symlink())
+        self.assertFalse((self.live / new).is_symlink())
+        self.assertFalse((self.target / old).is_symlink())
+        self.assertTrue((self.target / new).samefile(updated))
+
+    def test_disabled_or_masked_health_check_is_not_enabled_by_migration(self):
+        unit = Path("etc/systemd/system/finn-boot-health.service")
+        self.put(self.target, unit, "[Install]\nWantedBy=finn-session.service\n")
+        self.put(self.live, unit, "[Install]\nWantedBy=graphical.target\n")
+        new = self.target / unit.parent / "finn-session.service.wants" / unit.name
+        slot.transfer_settings(self.live, self.target, self.new)
+        self.assertFalse(new.is_symlink())
+        old = self.live / unit.parent / "graphical.target.wants" / unit.name
+        old.parent.mkdir()
+        old.symlink_to("../" + unit.name)
+        (self.live / unit).unlink()
+        (self.live / unit).symlink_to("/dev/null")
+        slot.transfer_settings(self.live, self.target, self.new)
+        self.assertEqual(os.readlink(self.target / unit), "/dev/null")
+        self.assertFalse(new.is_symlink())
+
     def test_shared_home_mount_survives_the_slot_change(self):
         home = "/data/home /home none bind,x-systemd.requires-mounts-for=/data 0 0\n"
         table, shared = slot.installed_fstab(self.table + home, self.new)

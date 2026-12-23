@@ -160,6 +160,27 @@ def _accounts(source: Path, root: Path) -> None:
         _remove(root / (relative + "-"))
 
 
+def _migrate_boot_health(root: Path) -> None:
+    # Releases through 0.0.3 ran this at the greeter. With the login gate
+    # that start is skipped, and the broker must trigger it after sign-in.
+    name = "finn-boot-health.service"
+    system = "etc/systemd/system"
+    old = _path(root, f"{system}/graphical.target.wants/{name}")
+    targets = (f"../{name}", f"/{system}/{name}")
+    if not old.is_symlink() or os.readlink(old) not in targets:
+        return
+    unit = _path(root, f"{system}/{name}")
+    if unit.is_symlink() or not unit.is_file() or "WantedBy=finn-session.service" not in unit.read_text().splitlines():
+        return
+    new = _path(root, f"{system}/finn-session.service.wants/{name}")
+    if new.is_symlink() and os.readlink(new) not in targets:
+        return
+    if not new.is_symlink():
+        new.parent.mkdir(parents=True, exist_ok=True)
+        new.symlink_to(f"../{name}")
+    old.unlink()
+
+
 def transfer_settings(source: Path, root: Path, root_uuid: str) -> bool:
     """Install machine state while keeping the release's binaries and units."""
     source, root = source.resolve(strict=True), root.resolve(strict=True)
@@ -201,6 +222,7 @@ def transfer_settings(source: Path, root: Path, root_uuid: str) -> bool:
             ):
                 continue
             _copy(source, root, f"{relative}/{entry.name}")
+    _migrate_boot_health(root)
     for relative in ("usr/local/libexec/finn-provision", "usr/lib/systemd/system-preset/50-finnos-network.preset"):
         if not _path(root, relative).exists():
             _copy(source, root, relative)
