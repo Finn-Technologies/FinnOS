@@ -2257,6 +2257,23 @@ else
     fstab_tmp="$(mktemp "$MNT/etc/.fstab.XXXXXX")"
     genfstab -U "$MNT" | sed 's/relatime/relatime,lazytime/g' > "$fstab_tmp"
     [ -s "$fstab_tmp" ] || die "genfstab wrote no fstab"
+    if [ "$AB_SLOTS" = 1 ]; then
+        # Generate a stable bind source after genfstab, before the chroot
+        # creates accounts. A slot replacement must never replace user files.
+        [ "$(findmnt -no SOURCE -T "$MNT/data")" = "$DATA_PART" ] &&
+            awk '$1 !~ /^#/ && $2 == "/data" && $3 == "ext4" {n++}
+                 $1 !~ /^#/ && $2 == "/home" {bad=1}
+                 END {exit !(n == 1 && !bad)}' "$fstab_tmp" ||
+            die "The /data partition is missing or the /home mount is ambiguous."
+        [ ! -L "$MNT/home" ] && [ ! -e "$MNT/data/home" ] && [ ! -L "$MNT/data/home" ] ||
+            die "Unexpected /home or /data/home on the new A/B installation."
+        mkdir -p "$MNT/home"
+        mv "$MNT/home" "$MNT/data/home" || die "Could not move the initial home directories to /data."
+        mkdir -m 755 "$MNT/home"
+        mount --bind "$MNT/data/home" "$MNT/home" || die "Could not mount /data/home at /home."
+        remember_target_mount "$MNT/home"
+        echo '/data/home /home none bind,x-systemd.requires-mounts-for=/data 0 0' >> "$fstab_tmp"
+    fi
     chmod 644 "$fstab_tmp"
     mv -f "$fstab_tmp" "$MNT/etc/fstab"
 fi

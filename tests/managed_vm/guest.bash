@@ -73,7 +73,9 @@ python3 -I /opt/finnos/vm/finn-provision.py check /run/site/newsroom.ini /run/si
     --image /run/archiso/airootfs --source /opt/finnos
 echo QA_PREFLIGHT_OK
 umask 022
-/usr/local/bin/finn-install --mode clean --disk /dev/vda --yes --offline-only \
+layout=()
+if [ "${1:-}" = ab ]; then layout+=(--ab-slots); fi
+/usr/local/bin/finn-install --mode clean "${layout[@]}" --disk /dev/vda --yes --offline-only \
     --hostname desk-01 --timezone Europe/Berlin \
     --profile /run/site/newsroom.ini --admin-password-file /run/site/admin
 
@@ -81,6 +83,13 @@ target=/run/qa-target
 mkdir "$target"
 mount -o ro,noload /dev/vda3 "$target"
 mount -o ro /dev/vda1 "$target/boot"
+if [ "${1:-}" = ab ]; then
+    test "$(blkid -s PARTLABEL -o value /dev/vda5)" = FINNOS_DATA
+    grep -Fxq '/data/home /home none bind,x-systemd.requires-mounts-for=/data 0 0' "$target/etc/fstab"
+    test ! -e "$target/home/finn"
+    mount -o ro,noload /dev/vda5 "$target/data"
+    mount --bind "$target/data/home" "$target/home"
+fi
 check_root "$target"
 ring=/etc/pacman.d/gnupg
 test -s "$target$ring/pubring.gpg"
@@ -126,6 +135,10 @@ test "$(stat -c '%u:%g:%a' "$target/etc/NetworkManager/dispatcher.d/70-finn-shar
 test "$(stat -c '%u:%g:%a' "$target/etc/NetworkManager/dispatcher.d/70-finn-printers")" = 0:0:755
 test "$(stat -c '%u:%g:%a' "$target/mnt/Photos")" = 0:0:700
 test -z "$(find /run -maxdepth 1 -name 'finn-profile.*' -print)"
+if [ "${1:-}" = ab ]; then
+    umount "$target/home"
+    umount "$target/data"
+fi
 umount "$target/boot"
 umount "$target"
 echo QA_INSTALLED

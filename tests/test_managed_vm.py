@@ -126,6 +126,12 @@ for name in anna leo; do
 done
 grep -Fxq avatar_color=green /home/anna/.config/finn/settings
 grep -Fxq avatar_color=blue /home/leo/.config/finn/settings
+if grep -Fqw 'finn.slot=a' /proc/cmdline; then
+    mountpoint -q /home
+    test /home/anna -ef /data/home/anna
+    test /home/leo -ef /data/home/leo
+    echo QA_SHARED_HOME
+fi
 echo QA_ACCOUNTS_OK
 ACCOUNTS
 """.strip().splitlines():
@@ -137,6 +143,8 @@ ACCOUNTS
     result = disk.expect(b"qa> ", 60)
     if b"QA_ACCOUNTS_OK" not in result:
         raise AssertionError("new local accounts did not inherit the managed profile")
+    if os.environ.get("FINN_MANAGED_AB") == "1" and b"QA_SHARED_HOME" not in result:
+        raise AssertionError("new accounts were not created on FINNOS_DATA")
 
 
 class ManagedVM(unittest.TestCase):
@@ -170,7 +178,8 @@ class ManagedVM(unittest.TestCase):
                     live.send(payload[i:i + 256])
                 live.send("PAYLOAD")
                 live.expect(b"qa> ", 20)
-                live.send("bash /run/qa.bash")
+                layout = " ab" if os.environ.get("FINN_MANAGED_AB") == "1" else ""
+                live.send("bash /run/qa.bash" + layout)
                 live.expect(b"QA_NEED_PASSWORD", 30)
                 password = secrets.token_hex(16)
                 live.send(password)

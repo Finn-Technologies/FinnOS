@@ -428,6 +428,9 @@ echo "TARGET SOURCE FSTYPE"
         self._write_tool("genfstab", f"""
 echo "genfstab $*" >> "{st}/calls.log"
 echo "UUID=11111111-2222-3333-4444-555555555555 / ext4 rw,relatime 0 1"
+if grep -q '/data|' "{st}/mounts.txt"; then
+    echo "UUID=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee /data ext4 rw,relatime 0 2"
+fi
 """)
         self._write_tool("df", "echo Filesystem; echo 'esp 524288 0 524288 0% /boot'")
 
@@ -928,6 +931,31 @@ exec /usr/bin/install "$@"
             self.assertIn("FINNOS_A", spec)
             self.assertIn("FINNOS_B", spec)
             self.assertIn("FINNOS_DATA", spec)
+            target = Path(h.mnt_dir)
+            table = (target / "etc/fstab").read_text()
+            self.assertEqual(table.count("/data/home /home none bind,x-systemd.requires-mounts-for=/data 0 0"), 1)
+            self.assertTrue((target / "data/home").is_dir())
+            log = h.calls()
+            bind = f"mount --bind {target}/data/home {target}/home"
+            self.assertLess(log.index("genfstab"), log.index(bind))
+            self.assertLess(log.index(bind), log.index("arch-chroot"))
+            self.assertLess(log.index(f"umount {target}/home"), log.index(f"umount {target}/data"))
+
+    def test_ab_install_stops_before_creating_accounts_without_persistent_home(self):
+        for fault in ("unmounted", "bind"):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
+                h = _InstallerHarness(tmp, pttype="gpt", disk_bytes=64 * 1024**3)
+                if fault == "unmounted":
+                    h._write_tool("genfstab", "echo 'UUID=11111111-2222-3333-4444-555555555555 / ext4 rw 0 1'")
+                else:
+                    mount = Path(h.bin_dir) / "mount"
+                    mount.write_text(mount.read_text().replace('src="', 'if [[ $1 == --bind ]]; then exit 1; fi\nsrc="'))
+                result = h.run(["--disk", h.disk, "--mode", "clean", "--ab-slots", "--offline-only",
+                                "--firmware", "uefi", "--yes"])
+                self.assertNotEqual(result.returncode, 0)
+                message = "The /data partition is missing" if fault == "unmounted" else "Could not mount /data/home"
+                self.assertIn(message, result.stdout + result.stderr)
+                self.assertNotIn("arch-chroot", h.calls())
 
     def test_resize_checks_layout_and_capacity_before_touching_a_filesystem(self):
         for fault, message in (

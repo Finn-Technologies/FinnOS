@@ -66,6 +66,11 @@ With an explicit `console=ttyS0,115200` on x86_64 or `console=ttyAMA0,115200` on
 
 Installs FinnOS from the live squashfs or `FINNOS_RECOVERY` partition without requiring network access. Supports `clean`, `dualboot-resize`, `dualboot-free`, `partition`, `reinstall`, `repair-boot`, and `--ab-slots` (`FINNOS_A`, `FINNOS_B`, `FINNOS_DATA`), configuring UEFI (`finn-boot` / systemd-boot or GRUB) and BIOS GRUB plus `os-prober` dual-boot entries.
 
+Fresh A/B installations bind `/data/home` to `/home` before creating
+accounts. Both slots then see the same user files. The installer stops
+if it cannot mount the data partition or the shared home directory.
+Existing installations keep their current mount layout.
+
 **Omitting `--mode` selects `clean` and erases the chosen disk.** Specify the mode explicitly in scripts. The installer rejects duplicate storage fields, unknown modes, mismatched partition options and incomplete free-space ranges. Provide sizes and offsets in whole positive decimal MiB. Use `--ab-slots` only with a clean GPT installation. Recovery and the command-line installer both require a known disk capacity before erasure.
 
 For `dualboot-free`, `--free-start-mb` is inclusive and `--free-end-mb` is exclusive. Both values must fit inside one current free region. Omit both to select the largest suitable gap. Recovery rounds the start up and the end down to whole MiB. The installer checks byte boundaries again with `parted` and reserves space for any required boot partitions before writing.

@@ -25,6 +25,9 @@ set `FINN_MANAGED_ARM_ISO` to the image under test. If the live system copied
 itself to RAM and released the ISO, the test verifies the read-only device,
 label and filesystem before remounting the medium. A guest failure reports
 the script line number even when serial reads split the message.
+Set `FINN_MANAGED_AB=1` for the A/B layout. The test checks the separate
+data partition on disk and confirms new accounts use the shared home
+directory after a disk-only reboot.
 
 With `bsdtar` installed, run
 `FINNOS_ISO=finnos.iso python3 -m unittest tests.test_x86_boot.InitramfsTest`
