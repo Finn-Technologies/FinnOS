@@ -20,6 +20,7 @@ pkgdesc='The FinnOS compositor, app runtime, session and shell'
 arch=('x86_64' 'aarch64')
 url='https://finnos.org'
 license=('MIT')
+conflicts=('finnos-runtime')
 depends=('glibc' 'systemd-libs' 'pam' 'pambase' 'libdrm' 'libinput' 'libxkbcommon'
          'wayland' 'freetype2' 'fontconfig' 'python-fonttools' 'libwebp' 'mesa' 'libglvnd' 'seatd' 'udiskie'
          'qt6-base' 'qt6-wayland' 'qt6-svg' 'qt6-declarative' 'qt6-webengine' 'qt6-imageformats'
@@ -35,6 +36,10 @@ build() {
 
 package() {
   make -C "$_src" install DESTDIR="$pkgdir" PREFIX=/usr/local
+
+  # Staged installs skip the host's ldconfig step in make install.
+  install -d "$pkgdir/etc/ld.so.conf.d"
+  printf '%s\n' /usr/local/lib > "$pkgdir/etc/ld.so.conf.d/finn-runtime.conf"
 
   # default-cursors owns the system alias. FinnOS selects its own theme at login.
   rm -f "$pkgdir/usr/share/icons/default/index.theme"

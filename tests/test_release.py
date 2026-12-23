@@ -96,6 +96,26 @@ class RuntimeReleaseTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertIn(path, body)
 
+    def test_desktop_packages_can_share_a_root_with_the_filesystem(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            recipe = Path(ROOT) / "base/pkgbuilds/finn-filesystem/PKGBUILD"
+            subprocess.run(["bash", "-ec", 'source "$1"; package; printf "%s\\n" "${backup[@]}" > "$2"',
+                            "stage", str(recipe), f"{tmp}/backup"], check=True,
+                           env={**os.environ, "pkgdir": tmp, "startdir": str(recipe.parent)})
+            inventory = "var/lib/finn/installed"
+            self.assertTrue((Path(tmp) / inventory).read_text().strip())
+            self.assertIn(inventory, (Path(tmp) / "backup").read_text().splitlines())
+            for script, alternative in (("scripts/build-runtime-pkg.sh", "finnos-compose"),
+                                        ("base/pkgbuilds/finnos-compose/PKGBUILD", "finnos-runtime")):
+                with self.subTest(script=script):
+                    body = self.read(script)
+                    self.assertIn(f"conflicts=('{alternative}')", body)
+                    for path in ("usr/lib/tmpfiles.d/finn.conf", "usr/lib/sysusers.d/finn.conf",
+                                 "etc/ld.so.conf.d/finn-runtime.conf"):
+                        self.assertFalse((Path(tmp) / path).exists(), path)
+                        self.assertIn(path, body)
+                    self.assertIn("/usr/local/lib", body)
+
     def test_pdf_and_qml_are_runtime_dependencies(self):
         for script in ("scripts/build-runtime-pkg.sh", "base/pkgbuilds/finnos-compose/PKGBUILD"):
             with self.subTest(script=script):

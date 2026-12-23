@@ -26,6 +26,14 @@ overrides in `/etc` take priority. Packaging leaves service enablement to
 the installer. Both packages install `finn-light` and `finn-dark` and leave
 the global cursor alias to `default-cursors`.
 
+Install one desktop package, `finnos-runtime` or `finnos-compose`. Each
+owns the IPC directory rule and its system groups. Both register
+`/usr/local/lib` in `/etc/ld.so.conf.d/finn-runtime.conf` so the loader
+can resolve desktop libraries on a fresh package installation.
+`finn-filesystem` 0.1.0-2 and later can accompany either package.
+It owns the persistent directories and preserves local changes to
+`/var/lib/finn/installed` during upgrades.
+
 The runtime builder copies the current contents of files in the Git index.
 Add new source files to the index before packaging. For a source archive
 without Git metadata, start from a clean export. The builder excludes local

@@ -1,40 +1,20 @@
 # finn-filesystem — the directories FinnOS owns.
 #
-# A package for three directories is not ceremony: /usr/share/finn is where
-# the shell's data lives and /var/lib/finn is where the installed-list
-# lives, and something has to own them so that a
-# removal takes them with it and an upgrade does not depend on a script
-# having run first.
-#
-# The tree it builds from is the checkout this PKGBUILD sits in, because
-# the OS has no tarball to point at yet:
-#
-#   makepkg -f                    from this directory, with the tree above it
-#   FINNOS_SRC=/path/to/finnos makepkg -f
-#
-# It installs to /usr/local like the rest of the OS's own binaries: see
-# finnos-compose/PKGBUILD for why.
+# Keep the persistent app list across upgrades. The desktop package owns
+# the transient IPC directory rule alongside the matching system groups.
 
 pkgname=finn-filesystem
 pkgver=0.1.0
-pkgrel=1
+pkgrel=2
 pkgdesc='The directory skeleton FinnOS owns'
 arch=('x86_64' 'aarch64')
 url='https://finnos.org'
 license=('MIT')
-depends=('systemd')
-
-_src="${FINNOS_SRC:-$(realpath "$startdir/../../..")}"
+backup=('var/lib/finn/installed')
 
 package() {
   install -d "$pkgdir/usr/share/finn/wallpaper"
   install -d "$pkgdir/usr/share/finn/icons"
   install -d "$pkgdir/var/lib/finn"
   printf 'settings\nfiles\nterminal\nnotes\nstore\nviewer\nmonitor\ncalculator\narchive\ncapture\ndeepsystem\nelaris\n' > "$pkgdir/var/lib/finn/installed"
-
-  # /run/finn: the IPC namespace, created by tmpfiles rather than by a
-  # unit's RuntimeDirectory, so that restarting one service does not
-  # unlink the other's socket.
-  install -Dm644 "$_src/base/finn-tmpfiles.conf" \
-    "$pkgdir/usr/lib/tmpfiles.d/finn.conf"
 }

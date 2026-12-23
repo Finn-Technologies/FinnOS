@@ -75,6 +75,7 @@ pkgdesc="The FinnOS compositor, app runtime, session and shell"
 arch=('$ARCH')
 url="https://github.com/Finn-Technologies/FinnOS"
 license=('MIT')
+conflicts=('finnos-compose')
 source=('finnos-runtime.tar.gz')
 sha256sums=('SKIP')
 depends=('glibc' 'systemd-libs' 'pam' 'pambase' 'freetype2' 'fontconfig' 'libwebp'
@@ -96,6 +97,10 @@ build() {
 package() {
     cd "\$srcdir/finnos-runtime"
     make install DESTDIR="\$pkgdir" PREFIX=/usr/local
+
+    # Staged installs skip the host's ldconfig step in make install.
+    install -d "\$pkgdir/etc/ld.so.conf.d"
+    printf '%s\n' /usr/local/lib > "\$pkgdir/etc/ld.so.conf.d/finn-runtime.conf"
 
     # Arch's default-cursors owns the global alias. FinnOS sessions select
     # finn-light or finn-dark explicitly. Only drop the staged alias.
