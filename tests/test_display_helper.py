@@ -26,6 +26,7 @@ class DisplayHelper(unittest.TestCase):
                 self.assertEqual(rule.stat().st_mode & 0o777, 0o440)
                 self.assertEqual(rule.read_text(),
                                  "%finn ALL=(root) NOPASSWD: /usr/local/bin/finn-display --commit-reported\n")
+                self.assertEqual(rule.read_bytes(), (ROOT / "tools/finn-display.sudoers").read_bytes())
                 if shutil.which("visudo"):
                     subprocess.run(["visudo", "-cf", rule], check=True, capture_output=True)
 

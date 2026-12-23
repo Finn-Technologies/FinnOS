@@ -95,6 +95,7 @@ else()
 endif()
 
 install(TARGETS finn-cursors finn-display RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+install(FILES finn-display.sudoers DESTINATION "${CMAKE_INSTALL_DATADIR}/finn")
 install(TARGETS finn-accounts RUNTIME DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
 install(FILES ../base/apple-silicon/mkinitcpio-apple-silicon.conf ../base/apple-silicon/mesa-agx-env.sh
         DESTINATION "${CMAKE_INSTALL_DATADIR}/finn")

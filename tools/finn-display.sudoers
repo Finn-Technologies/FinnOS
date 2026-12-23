@@ -1,0 +1,1 @@
+%finn ALL=(root) NOPASSWD: /usr/local/bin/finn-display --commit-reported

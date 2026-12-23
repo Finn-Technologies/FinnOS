@@ -32,7 +32,9 @@ the requested mode. The system KMS file controls startup.
 Install the helper, Settings, compositor and rule together. Older installations
 that lack the rule need the matching system update. Keep the sudoers file
 owned by root with mode `0440` and verify it with `visudo -cf /etc/sudoers.d/finn-display`.
-General permission to run file utilities as root is unnecessary.
+The runtime also ships an inactive template at
+`/usr/local/share/finn/finn-display.sudoers`. The [A/B updater](ota.md)
+uses it when migrating older installations. A local override takes precedence.
 
 The compositor gives Qt a private copy of the saved file at startup. A
 live change to the file watched by EGLFS can resize Qt's logical screen
