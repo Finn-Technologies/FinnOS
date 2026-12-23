@@ -267,6 +267,10 @@ if [[ "$args" == *"-s PTTYPE"* ]]; then
     exit 0
 fi
 if [[ "$args" == *"-s UUID"* ]]; then
+    if awk -F'|' -v p="${{@: -1}}" '$1==p && $3=="vfat"{{vfat=1}} END{{exit !vfat}}' "{st}/parts.txt"; then
+        echo "A123-BC45"
+        exit 0
+    fi
     echo "11111111-2222-3333-4444-555555555555"
     exit 0
 fi
@@ -487,6 +491,7 @@ printf 'FAKE_KERNEL' > "$dst/boot/vmlinuz-linux"
             text=True,
             capture_output=True,
             check=False,
+            timeout=60,
         )
 
     def calls(self):
@@ -1151,6 +1156,28 @@ exec /usr/bin/install "$@"
             self.assertIn(f"mount -t btrfs {h.disk}p1 {h.mnt_dir}", h.calls())
             self.assertNotIn("mkfs.", h.calls())
             self.assertEqual(kernel.read_bytes(), b"existing")
+            fstab = (Path(h.mnt_dir) / "etc/fstab").read_text()
+            self.assertIn(" / btrfs ", fstab)
+            self.assertNotIn("/boot", fstab)
+
+    def test_unsupported_installed_mounts_fail_before_disk_changes(self):
+        for table in ("UUID=extra /boot ext4 defaults 0 1\n", "symlink", "UUID=esp /boot vfat defaults 0 2\n" * 2,
+                      "UUID=other / btrfs defaults 0 1\n"):
+            with self.subTest(table=table), tempfile.TemporaryDirectory() as tmp:
+                h = _InstallerHarness(tmp, existing_parts=[
+                    {"name": "nvme0n1p1", "partn": 1, "fstype": "ext4", "size": 60 * 1024**3},
+                ], parted_free=_free_range(61 * 1024**3, 62 * 1024**3))
+                etc = Path(h.mnt_dir) / "etc"
+                etc.mkdir()
+                (etc / "os-release").write_text("ID=finnos\n")
+                if table == "symlink":
+                    (etc / "fstab").symlink_to(h.disk)
+                else:
+                    (etc / "fstab").write_text(table)
+                result = h.run(["--disk", h.disk, "--mode", "reinstall", "--root-part", h.disk + "p1",
+                                "--esp-action", "create-esp", "--firmware", "uefi", "--offline-only", "--yes"])
+                self.assert_no_disk_writes(h, result, "/etc/fstab")
+                self.assertEqual(Path(h.mounts_file).read_text(), "")
 
     def test_repair_requires_matching_kernel_before_creating_an_esp(self):
         for case in ("arm", "different-digest", "different-release", "ambiguous", "symlink", "missing"):
@@ -1210,6 +1237,11 @@ exec /usr/bin/install "$@"
             os.makedirs(os.path.join(h.mnt_dir, "etc"), exist_ok=True)
             os.makedirs(os.path.join(h.mnt_dir, "var", "lib", "finn"), exist_ok=True)
             (Path(h.mnt_dir) / "etc/os-release").write_text("ID=finnos\n")
+            fstab = Path(h.mnt_dir) / "etc/fstab"
+            unrelated = ("# user mounts\nLABEL=data  /home ext4 defaults 0 2\n"
+                         "UUID=swap none swap sw 0 0\n//host/share /mnt/docs cifs noauto,credentials=/etc/key 0 0\n")
+            fstab.write_text("UUID=old / ext4 rw,noatime 0 1\nUUID=0000-1111 /boot/efi vfat defaults 0 2\n" + unrelated)
+            fstab.chmod(0o600)
             with open(os.path.join(h.mnt_dir, "home", "ada", "notes.txt"), "w", encoding="utf-8") as f:
                 f.write("keep-my-data\n")
             with open(os.path.join(h.mnt_dir, "etc", "hostname"), "w", encoding="utf-8") as f:
@@ -1226,6 +1258,13 @@ exec /usr/bin/install "$@"
             ])
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
             self.assertNotIn("mkfs.ext4", h.calls())
+            self.assertNotIn("genfstab", h.calls())
+            self.assertIn(unrelated, fstab.read_text())
+            self.assertIn("UUID=11111111-2222-3333-4444-555555555555 / ext4 rw,noatime 0 1", fstab.read_text())
+            self.assertIn("UUID=A123-BC45 /boot vfat defaults,umask=0077 0 2", fstab.read_text())
+            self.assertNotIn("0000-1111", fstab.read_text())
+            self.assertNotIn("credentials=", res.stdout)
+            self.assertEqual(stat.S_IMODE(fstab.stat().st_mode), 0o600)
             with open(os.path.join(h.mnt_dir, "home", "ada", "notes.txt"), "r", encoding="utf-8") as f:
                 self.assertEqual(f.read().strip(), "keep-my-data")
             with open(os.path.join(h.mnt_dir, "etc", "hostname"), "r", encoding="utf-8") as f:
@@ -1293,6 +1332,9 @@ exec /usr/bin/install "$@"
             (modules / "pkgbase").write_text("linux\n")
             (Path(h.mnt_dir) / "etc").mkdir()
             (Path(h.mnt_dir) / "etc/os-release").symlink_to("../usr/lib/os-release")
+            fstab = Path(h.mnt_dir) / "etc/fstab"
+            fstab.write_text("# /boot vfat\nUUID=old /boot vfat rw,fmask=0022,dmask=0022,nodev 0 2\n"
+                             "LABEL=data /mnt/archive ext4 noauto 0 0\n")
             with open(h.disk + "p1", "wb") as blank:
                 blank.truncate(parts[0]["size"])
             res = h.run([
@@ -1308,6 +1350,9 @@ exec /usr/bin/install "$@"
             self.assertLess(h.calls().index("umount " + h.mnt_dir), h.calls().index("mkfs.vfat"))
             self.assertIn("FINN_BOOT_REPAIR_COMPLETE", res.stdout)
             self.assertEqual((Path(h.mnt_dir) / "boot/vmlinuz-linux").read_bytes(), b"installed kernel")
+            self.assertIn("UUID=A123-BC45 /boot/efi vfat rw,nodev,umask=0077 0 2", fstab.read_text())
+            self.assertIn("LABEL=data /mnt/archive ext4 noauto 0 0", fstab.read_text())
+            self.assertNotIn("UUID=old", fstab.read_text())
 
     def test_tampered_offline_image_sha512_rejected_before_touching_disk(self):
         with tempfile.TemporaryDirectory() as tmp:

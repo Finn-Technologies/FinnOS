@@ -1312,6 +1312,51 @@ require_repair_kernel() {
         die "No matching kernel for this FinnOS installation. Use matching recovery media or reinstall while keeping data."
 }
 
+# Only the selected root and its ESP are mounted in Recovery. Regenerating
+# the whole table here loses home, swap, and managed network shares.
+installed_fstab() {
+    local input="$MNT/etc/fstab"
+    [ ! -L "$input" ] || return 1
+    [ -e "$input" ] || input=/dev/null
+    [ "$input" = /dev/null ] || [ -f "$input" ] || return 1
+    awk -v root="UUID=$ROOTUUID" -v fs="$ROOT_FS" -v esp="UUID=$1" \
+        -v dest="$ESP_MOUNT_REL" -v firmware="$FIRMWARE_ARG" '
+        /^[[:space:]]*#/ {print; next}
+        $2 == "/" {
+            if (++roots > 1 || ($3 != fs && $3 != "auto") || NF < 4) exit 1
+            if ($1 != root) $1 = root
+        }
+        $2 ~ /^\/boot(\/efi)?\/?$/ {
+            if (++boots > 1 || firmware != "uefi" || $3 != "vfat" || NF < 4) exit 1
+            n = split($4, options, ",")
+            opts = ""
+            for (i = 1; i <= n; i++)
+                if (options[i] !~ /^(fmask|dmask|umask)=/) opts = opts options[i] ","
+            $1 = esp
+            $2 = dest
+            $4 = opts "umask=0077"
+        }
+        {print}
+        END {
+            if (!roots) print root, "/", fs, "rw,relatime,lazytime 0 1"
+            if (!boots && firmware == "uefi") print esp, dest, "vfat umask=0077 0 2"
+        }
+    ' "$input"
+}
+
+update_installed_fstab() (
+    local target="$MNT/etc/fstab" tmp uuid=""
+    if [ "$FIRMWARE_ARG" = uefi ]; then
+        uuid="$(blkid -p -s UUID -o value "$ESP")"
+        [[ "$uuid" =~ ^[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}$ ]] || die "Invalid EFI filesystem UUID."
+    fi
+    tmp="$(mktemp "$MNT/etc/.fstab.XXXXXX")"
+    trap 'rm -f "$tmp"' EXIT
+    if [ -f "$target" ] && [ ! -L "$target" ]; then cp -p "$target" "$tmp"; fi
+    installed_fstab "$uuid" > "$tmp" || die "Could not update the installed filesystem table."
+    mv -f "$tmp" "$target"
+)
+
 # Read-only mounts can still replay a journal. Inspect the installed system
 # without replaying it, before changing the partition table or any boot files.
 probe_installed_root() {
@@ -1343,6 +1388,8 @@ probe_installed_root() {
     esac
     [ -f "$resolved" ] && grep -Fqx -e 'ID=finnos' -e 'ID="finnos"' -e "ID='finnos'" "$resolved" ||
         die "The selected root does not identify itself as FinnOS."
+    installed_fstab "" >/dev/null ||
+        die "Check /etc/fstab. Recovery supports one system root and one optional UEFI vfat boot mount."
     if [ "$T2_PROFILE" = 1 ] && [ ! -f "$MNT/usr/share/finn/t2/linux-t2.preset" ]; then
         die "This root lacks the Intel T2 boot profile. Check --root-part."
     fi
@@ -1474,6 +1521,7 @@ grep -Fq "root=UUID=$ROOTUUID" /boot/grub/grub.cfg
 REPAIR
     fi
     verify_efi_loader
+    update_installed_fstab
     release_target_mounts || die "could not release all repair mounts"
     step "[4/4] REPAIR COMPLETE"
     echo "FINN_BOOT_REPAIR_COMPLETE"
@@ -2069,18 +2117,19 @@ post
 # ── Step 6: Generate /etc/fstab ──────────────────────────────────────────────
 step "[6/8] FSTAB"
 mkdir -p "$MNT/etc"
-rm -f "$MNT/etc/fstab"
-genfstab -U "$MNT" > "$MNT/etc/fstab"
-[ -s "$MNT/etc/fstab" ] || die "genfstab wrote no fstab"
-# lazytime: timestamp updates (atime/mtime) are flushed with the data writes
-# instead of forcing metadata syncs per operation -- a measurable win for
-# installs/extracts on HDDs, neutral on SSDs. relatime already bounds atime.
-sed 's/relatime/relatime,lazytime/g' "$MNT/etc/fstab" > "$MNT/etc/fstab.tmp" &&
-    mv "$MNT/etc/fstab.tmp" "$MNT/etc/fstab"
 ROOTUUID="$(blkid -p -s UUID -o value "$ROOT" 2>/dev/null || true)"
 [ -n "$ROOTUUID" ] || die "the new root filesystem has no UUID; refusing to write a boot entry"
+if [ "$INSTALL_MODE" = reinstall ]; then
+    update_installed_fstab
+else
+    # Defer timestamp writes to data flushes on the freshly created filesystems.
+    fstab_tmp="$(mktemp "$MNT/etc/.fstab.XXXXXX")"
+    genfstab -U "$MNT" | sed 's/relatime/relatime,lazytime/g' > "$fstab_tmp"
+    [ -s "$fstab_tmp" ] || die "genfstab wrote no fstab"
+    chmod 644 "$fstab_tmp"
+    mv -f "$fstab_tmp" "$MNT/etc/fstab"
+fi
 grep -q "UUID=$ROOTUUID" "$MNT/etc/fstab" || die "the fstab does not name the root UUID $ROOTUUID"
-cat "$MNT/etc/fstab"
 echo "root UUID: $ROOTUUID"
 post
 
