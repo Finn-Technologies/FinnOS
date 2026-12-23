@@ -2187,7 +2187,6 @@ private:
     void startInstall() {
         if (!current_plan_.valid || current_plan_.finn_install_args.empty()) return;
         if (!writableDiskAt(selected_disk_idx_)) return;
-        unmountDiskPartitions(disks_[static_cast<std::size_t>(selected_disk_idx_)]);
         goTo(PageInstallProgress);
         install_log_->clear();
         install_log_->setVisible(false);
@@ -2400,7 +2399,6 @@ private:
             if (!plan.valid) { du_status_->setText(QString::fromStdString(plan.error)); return; }
             if (!confirmDiskChange(QStringLiteral("Create and format a 512 MiB EFI partition on %1?")
                                        .arg(drive_label(d)), QStringLiteral("Create partition"))) return;
-            unmountDiskPartitions(d);
             du_create_panel_->setVisible(false);
             QStringList args;
             for (const auto& a : plan.args) args << QString::fromStdString(a);
@@ -2532,14 +2530,6 @@ private:
         return dialog.clickedButton() == confirm;
     }
 
-    void unmountDiskPartitions(const DiskInfo& d) {
-        if (!writable_disk(d)) return;
-        for (const auto& p : d.partitions) {
-            QProcess::execute(QStringLiteral("swapoff"), {QString::fromStdString(p.path)});
-            QProcess::execute(QStringLiteral("umount"), {QStringLiteral("-f"), QString::fromStdString(p.path)});
-        }
-    }
-
     void setDiskBusy(bool busy) {
         // Refreshing or leaving during a write would allow another action on stale partitions.
         du_busy_ = busy;
@@ -2567,8 +2557,6 @@ private:
                     const QString out = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
                     proc->deleteLater();
                     if (st == QProcess::NormalExit && code == 0) {
-                        QProcess::execute(QStringLiteral("partprobe"), {});
-                        QProcess::execute(QStringLiteral("udevadm"), {QStringLiteral("settle"), QStringLiteral("--timeout=5")});
                         du_status_->setText(ok_msg);
                     } else {
                         const QString last_line = out.section(QLatin1Char('\n'), -1).trimmed();
@@ -2593,7 +2581,6 @@ private:
         if (!plan.valid) { du_status_->setText(QString::fromStdString(plan.error)); return; }
         if (!confirmDiskChange(QStringLiteral("Create and format a new %1 partition on %2?")
                                    .arg(du_new_fs_, drive_label(d)), QStringLiteral("Create partition"))) return;
-        unmountDiskPartitions(d);
         du_create_panel_->setVisible(false);
         QStringList args;
         for (const auto& a : plan.args) args << QString::fromStdString(a);
@@ -2602,7 +2589,7 @@ private:
 
     void deleteSelectedPartition() {
         if (!writableDiskAt(du_selected_disk_)) return;
-        if (du_parts_.empty() || du_selected_part_ >= static_cast<int>(du_parts_.size())) {
+        if (du_selected_part_ < 0 || du_selected_part_ >= static_cast<int>(du_parts_.size())) {
             du_status_->setText(QStringLiteral("Select a partition to delete."));
             return;
         }
@@ -2612,8 +2599,6 @@ private:
         if (!plan.valid) { du_status_->setText(QString::fromStdString(plan.error)); return; }
         if (!confirmDiskChange(QStringLiteral("Delete %1? The data on this partition will be lost.")
                                    .arg(QString::fromStdString(part.path)), QStringLiteral("Delete partition"))) return;
-        QProcess::execute(QStringLiteral("swapoff"), {QString::fromStdString(part.path)});
-        QProcess::execute(QStringLiteral("umount"), {QStringLiteral("-f"), QString::fromStdString(part.path)});
         QStringList args;
         for (const auto& a : plan.args) args << QString::fromStdString(a);
         runDiskCommand(QString::fromStdString(plan.program), args, QString::fromStdString(plan.summary));
@@ -2627,7 +2612,6 @@ private:
         const auto table = kind == PartitionTableKind::MBR ? QStringLiteral("MBR") : QStringLiteral("GPT");
         if (!confirmDiskChange(QStringLiteral("Create a new %1 table on %2? This erases all partitions on the drive.")
                                    .arg(table, drive_label(d)), QStringLiteral("Erase drive"))) return;
-        unmountDiskPartitions(d);
         QStringList args;
         for (const auto& a : plan.args) args << QString::fromStdString(a);
         runDiskCommand(QString::fromStdString(plan.program), args, QString::fromStdString(plan.summary));
@@ -2635,20 +2619,17 @@ private:
 
     void runDiskAction(DiskOpKind kind) {
         if (!writableDiskAt(du_selected_disk_)) return;
-        if (du_parts_.empty() || du_selected_part_ >= static_cast<int>(du_parts_.size())) {
+        if (du_selected_part_ < 0 || du_selected_part_ >= static_cast<int>(du_parts_.size())) {
             du_status_->setText(QStringLiteral("Select a partition first."));
             return;
         }
         const auto& part = du_parts_[static_cast<std::size_t>(du_selected_part_)];
-        PartitionInfo clean_part = part;
-        clean_part.mountpoint.clear();
-        const auto plan = plan_disk_op(kind, clean_part);
+        const auto& disk = disks_[static_cast<std::size_t>(du_selected_disk_)];
+        const auto plan = plan_offline_disk_op(kind, disk, part);
         if (!plan.valid) { du_status_->setText(QString::fromStdString(plan.error)); return; }
         if (kind == DiskOpKind::FormatExt4 &&
             !confirmDiskChange(QStringLiteral("Format %1 as ext4? This erases all data on the partition.")
                                    .arg(QString::fromStdString(part.path)), QStringLiteral("Format"))) return;
-        QProcess::execute(QStringLiteral("swapoff"), {QString::fromStdString(part.path)});
-        QProcess::execute(QStringLiteral("umount"), {QStringLiteral("-f"), QString::fromStdString(part.path)});
         QStringList args;
         for (const auto& a : plan.args) args << QString::fromStdString(a);
         runDiskCommand(QString::fromStdString(plan.program), args, QString::fromStdString(plan.summary));

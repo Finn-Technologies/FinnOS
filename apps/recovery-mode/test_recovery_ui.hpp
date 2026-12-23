@@ -13,8 +13,10 @@ static int checkDiskChoices() {
             file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
     };
     const auto marker = bin.filePath("called");
-    for (const auto* name : {"bash", "sgdisk", "mkfs.ext4", "swapoff", "umount"}) {
-        if (!tool(name, "echo called >> \"" + marker.toUtf8() + "\"\nexit 1\n")) return 51;
+    const auto unrelated = bin.filePath("unrelated");
+    if (!tool("bash", "echo called >> \"" + marker.toUtf8() + "\"\nexit 1\n")) return 51;
+    for (const auto* name : {"sgdisk", "mkfs.ext4", "swapoff", "umount", "partprobe"}) {
+        if (!tool(name, "echo called >> \"" + unrelated.toUtf8() + "\"\nexit 1\n")) return 51;
     }
     if (!tool("lsblk", R"(printf '%s\n' '{"blockdevices":[
         {"name":"testa","type":"disk","model":"Same","size":51539607552,"pttype":"gpt",
@@ -59,7 +61,7 @@ static int checkDiskChoices() {
         });
         button->click();
         QTest::qWait(40);
-        if (!prompted || QFileInfo::exists(marker)) {
+        if (!prompted || QFileInfo::exists(marker) || QFileInfo::exists(unrelated)) {
             std::fprintf(stderr, "%s prompt=%d helper=%d\n", action, prompted, QFileInfo::exists(marker));
             return 55;
         }
@@ -81,6 +83,7 @@ static int checkDiskChoices() {
     if (format->isEnabled() || !QTest::qWaitFor([&] {
             return QFileInfo::exists(marker) && format->isEnabled();
         }, 3000)) return 62;
+    if (QFileInfo::exists(unrelated)) return 63;
     window.openPage("drive");
     QTest::qWait(60);
     const auto rows = pages->currentWidget()->findChildren<OobeOptionRow*>();

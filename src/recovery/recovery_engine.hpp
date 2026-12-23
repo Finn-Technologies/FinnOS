@@ -293,6 +293,9 @@ DiskOpPlan plan_disk_op(DiskOpKind op,
                         std::uint64_t new_size_mb = 0,
                         const std::string& new_label = {});
 
+// Recheck the parent and partition in the same process as the offline operation.
+DiskOpPlan plan_offline_disk_op(DiskOpKind op, const DiskInfo& disk, const PartitionInfo& part);
+
 // Build safe Disk Utility whole-disk / partition-table command plans (GPT & MBR safe).
 // Every plan refuses the active live/recovery medium and read-only disks.
 DiskOpPlan plan_disk_wipe_gpt(const DiskInfo& disk);

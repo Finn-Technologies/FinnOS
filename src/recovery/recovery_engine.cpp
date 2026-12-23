@@ -2001,8 +2001,12 @@ DiskOpPlan plan_disk_op(DiskOpKind op,
                         std::uint64_t new_size_mb,
                         const std::string& new_label) {
     DiskOpPlan plan;
-    if (part.path.empty()) {
-        plan.error = "No partition selected.";
+    if (!part.path.starts_with("/dev/") || part.is_extended) {
+        plan.error = "Select a filesystem partition.";
+        return plan;
+    }
+    if (part.read_only && op != DiskOpKind::FirstAidCheck && op != DiskOpKind::Unmount) {
+        plan.error = part.path + " is read-only.";
         return plan;
     }
     const std::string fs_l = to_lower(part.fstype);
@@ -2011,8 +2015,8 @@ DiskOpPlan plan_disk_op(DiskOpKind op,
         case DiskOpKind::FirstAidCheck:
         case DiskOpKind::FirstAidRepair: {
             const bool repair = (op == DiskOpKind::FirstAidRepair);
-            if (repair && !part.mountpoint.empty()) {
-                plan.error = "Unmount " + part.path + " before running filesystem repair.";
+            if (!part.mountpoint.empty()) {
+                plan.error = "Unmount " + part.path + " before running First Aid.";
                 return plan;
             }
             if (fs_l == "ext4" || fs_l == "ext3" || fs_l == "ext2") {
@@ -2033,11 +2037,14 @@ DiskOpPlan plan_disk_op(DiskOpKind op,
                                    : std::vector<std::string>{"--no-action", part.path};
                 plan.summary = (repair ? "Repair NTFS volume " : "Inspect NTFS volume ") + part.path;
             } else if (fs_l == "btrfs") {
+                if (repair) {
+                    plan.error = "Automatic repair is unavailable for Btrfs. Run a read-only check first.";
+                    return plan;
+                }
                 plan.valid = true;
                 plan.program = "btrfs";
-                plan.args = repair ? std::vector<std::string>{"check", "--repair", part.path}
-                                   : std::vector<std::string>{"check", "--readonly", part.path};
-                plan.summary = (repair ? "Repair btrfs volume " : "Verify btrfs volume ") + part.path;
+                plan.args = {"check", "--readonly", part.path};
+                plan.summary = "Verify Btrfs volume " + part.path;
             } else {
                 plan.error = "First Aid does not support filesystem type '" + part.fstype + "'.";
             }
@@ -2114,18 +2121,22 @@ DiskOpPlan plan_disk_op(DiskOpKind op,
                 plan.error = "Unmount " + part.path + " before resizing.";
                 return plan;
             }
-            if (new_size_mb * kMiB < part.min_size_bytes || new_size_mb * kMiB >= part.size_bytes) {
+            if (!new_size_mb || new_size_mb > part.size_bytes / kMiB ||
+                new_size_mb * kMiB < part.min_size_bytes || new_size_mb * kMiB >= part.size_bytes) {
                 plan.error = "Target resize size is out of safe range.";
+                return plan;
+            }
+            if (fs_l == "btrfs" && !part.mountpoint.starts_with('/')) {
+                plan.error = "Mount the selected Btrfs volume before resizing it.";
                 return plan;
             }
             plan.valid = true;
             if (fs_l == "ntfs") {
                 plan.program = "ntfsresize";
-                plan.args = {"--force", "--size", std::to_string(new_size_mb) + "M", part.path};
+                plan.args = {"--size", std::to_string(new_size_mb * kMiB), part.path};
             } else if (fs_l == "btrfs") {
                 plan.program = "btrfs";
-                plan.args = {"filesystem", "resize", std::to_string(new_size_mb) + "M",
-                             part.mountpoint.empty() ? "/mnt" : part.mountpoint};
+                plan.args = {"filesystem", "resize", std::to_string(new_size_mb) + "M", part.mountpoint};
             } else {
                 plan.program = "resize2fs";
                 plan.args = {part.path, std::to_string(new_size_mb) + "M"};
@@ -2262,6 +2273,31 @@ DiskOpPlan plan_disk_wipe_gpt(const DiskInfo& disk) {
 
 DiskOpPlan plan_disk_wipe_mbr(const DiskInfo& disk) {
     return plan_new_table(disk, false);
+}
+
+DiskOpPlan plan_offline_disk_op(DiskOpKind op, const DiskInfo& disk, const PartitionInfo& part) {
+    DiskOpPlan plan;
+    if (!prepare_partition_operation(plan, disk, part)) return plan;
+    if (op == DiskOpKind::Mount || op == DiskOpKind::Unmount || op == DiskOpKind::Resize) {
+        plan.error = "Choose an offline filesystem check or format operation.";
+        return plan;
+    }
+    const auto command = plan_disk_op(op, part);
+    if (!command.valid) return command;
+    plan.args[1] += R"disk(
+if [ -n "$1" ]; then
+    [ "$(blkid -p -s UUID -o value "$target")" = "$1" ] ||
+        fail "The filesystem changed. Refresh the drive list."
+fi
+shift
+exec "$@"
+)disk";
+    plan.args.push_back(part.uuid);
+    plan.args.push_back(command.program);
+    plan.args.insert(plan.args.end(), command.args.begin(), command.args.end());
+    plan.summary = command.summary;
+    plan.valid = true;
+    return plan;
 }
 
 DiskOpPlan plan_disk_delete_partition(const DiskInfo& disk, const PartitionInfo& part) {

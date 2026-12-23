@@ -33,6 +33,7 @@ class DiskUtilityTest(unittest.TestCase):
 case "$*" in
     *" PTTYPE "*) echo gpt ;;
     *" PTUUID "*) echo original ;;
+    *" UUID "*) echo original-volume ;;
     *" TYPE "*) echo vfat ;;
     *) exit 2 ;;
 esac""")
@@ -115,6 +116,18 @@ esac""")
         result, _ = self.delete("visible")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("still visible", result.stderr)
+
+    def test_offline_operation_rechecks_filesystem_identity(self):
+        command = script_after("bool prepare_partition_operation(") + script_after("DiskOpPlan plan_offline_disk_op(")
+        for uuid in ("replaced-volume", "original-volume"):
+            result, calls = self.execute("", command, f"{self.disk}1", "1", "2048", "536870912", "old",
+                                         uuid, "mkfs.ext4", "-F", f"{self.disk}1")
+            if uuid == "replaced-volume":
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("mkfs.", calls)
+            else:
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"mkfs.ext4 -F {self.disk}1", calls)
 
     def test_no_format_on_uncertain_discovery(self):
         for fault in ("unchanged", "multiple", "disappeared", "shifted", "short", "parent", "flag", "wrong-type"):

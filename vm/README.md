@@ -75,6 +75,8 @@ Disk Utility creates a partition only in an aligned, contiguous free region on a
 
 Deleting a partition requires a matching drive, partition number, extent and partition identifier. A busy drive, active swap, mounted volume or active device mapping blocks partition table changes. Only the explicit whole-drive erase actions create an empty GPT or MBR table.
 
+Unmount volumes and turn off any active swap on the selected disk before starting an installation or offline disk operation. Recovery leaves active mounts and swap alone. The First Aid check reads an unmounted filesystem. Btrfs checks run in read-only mode.
+
 The bootloader for the requested firmware must install successfully. A clean x86 GPT install can also set up the other firmware path. UEFI installation alongside another system and UEFI repair leave BIOS boot code alone. When firmware registration fails, GRUB only uses the removable path if the fallback filename is free. The installer checks for a nonempty EFI loader for the machine architecture. Boot the disk on the target machine to verify firmware behavior.
 
 On success or failure, the installer releases its target mounts in reverse order. If a mount was replaced or is busy, inspect the reported location before retrying. The installer leaves unrelated mounts alone.
