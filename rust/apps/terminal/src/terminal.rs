@@ -500,6 +500,7 @@ fn setup_pane(app: &Rc<RefCell<AppState>>, pane: Rc<RefCell<Pane>>) {
                 let mut eof = false;
                 let mut any_data = false;
                 let mut need_resize = false;
+                let mut render_held = false;
                 {
                     let mut p = pane_io.borrow_mut();
                     loop {
@@ -521,6 +522,8 @@ fn setup_pane(app: &Rc<RefCell<AppState>>, pane: Rc<RefCell<Pane>>) {
                                     let alt = g.alt_screen_active();
                                     let clear = g.clear_count;
                                     let progress = g.progress.clone();
+                                    render_held = g.render_held();
+                                    let _ = g.take_hold_change();
                                     drop(g);
                                     p.progress = progress;
                                     if alt != p.alt_active { p.alt_active = alt; need_resize = true; }
@@ -576,7 +579,7 @@ fn setup_pane(app: &Rc<RefCell<AppState>>, pane: Rc<RefCell<Pane>>) {
                     }
                     return glib::ControlFlow::Break;
                 }
-                if any_data { pane_io.borrow().area.queue_draw(); }
+                if any_data && !render_held { pane_io.borrow().area.queue_draw(); }
                 glib::ControlFlow::Continue
             },
         );
