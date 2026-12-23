@@ -322,21 +322,16 @@ awk -F'|' -v p="$target" 'BEGIN{{OFS="|"}} $1==p{{$3="ext4"}} {{print}}' "{st}/p
 
         self._write_tool("mount", f"""
 echo "mount $*" >> "{st}/calls.log"
-src=""
-dst=""
-for a in "$@"; do
-    case "$a" in -*) continue ;; esac
-    if [ -z "$src" ]; then src="$a"; elif [ -z "$dst" ]; then dst="$a"; fi
-done
-# Handle -o ro / -o ro,loop where second arg is option value
-if [ "$1" = "-o" ]; then src="$3"; dst="$4"; fi
+src="${{@: -2:1}}"
+dst="${{@: -1}}"
 mkdir -p "$dst"
 printf '%s|%s\\n' "$dst" "$src" >> "{st}/mounts.txt"
 """)
 
         self._write_tool("umount", f"""
 echo "umount $*" >> "{st}/calls.log"
-exit 0
+awk -F'|' -v t="${{@: -1}}" '$1!=t' "{st}/mounts.txt" > "{st}/mounts.tmp"
+mv "{st}/mounts.tmp" "{st}/mounts.txt"
 """)
 
         self._write_tool("findmnt", f"""
@@ -670,7 +665,7 @@ exec /usr/bin/install "$@"
             self.assertEqual((Path(h.mnt_dir) / "etc/vconsole.conf").read_text(), "KEYMAP=trq\n")
             self.assertIn(",1024M,U", h.sfdisk_spec())
             self.assertIn(f"mkfs.ext4 -F -U {uuid}", h.calls())
-            self.assertIn(f"mount -o umask=0077 {h.disk}p1", h.calls())
+            self.assertIn(f"mount -t vfat -o umask=0077 {h.disk}p1", h.calls())
             self.assertIn(f"efibootmgr --create --disk {h.disk} --part 1", h.calls())
             self.assertNotIn("NETWORK_CALL_FORBIDDEN", h.calls())
             self.assertEqual((Path(h.mnt_dir) / "boot/EFI/BOOT/grubx64.efi").read_bytes(),
@@ -862,7 +857,7 @@ exec /usr/bin/install "$@"
             self.assertIn("mkpart FinnOS ext4 150105MiB 225381MiB", calls)
             self.assertNotIn("100%", calls)
             # Small 100 MiB Windows ESP MUST be mounted at /boot/efi, NEVER /boot!
-            self.assertIn(f"mount -o umask=0077 {h.disk}p1 {h.mnt_dir}/boot/efi", calls)
+            self.assertIn(f"mount -t vfat -o umask=0077 {h.disk}p1 {h.mnt_dir}/boot/efi", calls)
             self.assertNotIn("NETWORK_CALL_FORBIDDEN", calls)
 
     def test_dualboot_windows10_mbr_3_primaries_bios(self):
@@ -961,6 +956,51 @@ exec /usr/bin/install "$@"
             self.assertIn("bios_grub on", calls)
             self.assertIn("FINN_INSTALL_COMPLETE", res.stdout)
 
+    def test_installed_root_identity_precedes_boot_writes(self):
+        for mode in ("repair-boot", "reinstall"):
+            for fault, message in (("other", "FinnOS"), ("escape", "FinnOS"), ("boot-link", "symlink"),
+                                   ("filesystem", "ext4"), ("no-esp", "UEFI requires")):
+                with self.subTest(mode=mode, fault=fault), tempfile.TemporaryDirectory() as tmp:
+                    h = _InstallerHarness(tmp, existing_parts=[
+                        {"name": "nvme0n1p1", "partn": 1, "fstype": "", "size": 1024**2,
+                         "parttype": "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"},
+                        {"name": "nvme0n1p2", "partn": 2, "fstype": "ntfs" if fault == "filesystem" else "ext4"},
+                    ])
+                    with open(h.disk + "p1", "wb") as blank:
+                        blank.truncate(1024**2)
+                    release = Path(h.mnt_dir) / "etc/os-release"
+                    release.parent.mkdir()
+                    if fault == "escape":
+                        outside = Path(h.tmp) / "outside"
+                        outside.write_text("ID=finnos\n")
+                        release.symlink_to(outside)
+                    else:
+                        release.write_text("ID=other\n" if fault == "other" else "ID=finnos\n")
+                    if fault == "boot-link":
+                        (Path(h.mnt_dir) / "boot").symlink_to(h.tmp)
+                    esp = (["--esp-action", "create-esp"] if fault == "no-esp" else
+                           ["--esp-part", h.disk + "p1", "--esp-action", "format-esp"])
+                    result = h.run(["--disk", h.disk, "--mode", mode, "--root-part", h.disk + "p2",
+                                    *esp, "--firmware", "uefi", "--offline-only", "--yes"])
+                    self.assert_no_disk_writes(h, result, message)
+                    self.assertNotIn(f"mount -t ext4 {h.disk}p2 ", h.calls())
+                    self.assertFalse(Path(h.mounts_file).read_text())
+
+    def test_repair_checks_btrfs_without_replaying_pending_changes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = _InstallerHarness(tmp, existing_parts=[
+                {"name": "nvme0n1p1", "partn": 1, "fstype": "btrfs", "size": 64 * 1024**3},
+            ], pttype="dos")
+            release = Path(h.mnt_dir) / "etc/os-release"
+            release.parent.mkdir()
+            release.write_text("ID='finnos'\n")
+            result = h.run(["--disk", h.disk, "--mode", "repair-boot", "--root-part", h.disk + "p1",
+                            "--firmware", "bios", "--offline-only", "--yes"])
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("mount -t btrfs -o ro,rescue=nologreplay,nosuid,nodev,noexec", h.calls())
+            self.assertIn(f"mount -t btrfs {h.disk}p1 {h.mnt_dir}", h.calls())
+            self.assertNotIn("mkfs.", h.calls())
+
     def test_reinstall_preserves_home_accounts_hostname_and_oobe(self):
         with tempfile.TemporaryDirectory() as tmp:
             parts = [
@@ -975,6 +1015,7 @@ exec /usr/bin/install "$@"
             os.makedirs(os.path.join(h.mnt_dir, "home", "ada"), exist_ok=True)
             os.makedirs(os.path.join(h.mnt_dir, "etc"), exist_ok=True)
             os.makedirs(os.path.join(h.mnt_dir, "var", "lib", "finn"), exist_ok=True)
+            (Path(h.mnt_dir) / "etc/os-release").write_text("ID=finnos\n")
             with open(os.path.join(h.mnt_dir, "home", "ada", "notes.txt"), "w", encoding="utf-8") as f:
                 f.write("keep-my-data\n")
             with open(os.path.join(h.mnt_dir, "etc", "hostname"), "w", encoding="utf-8") as f:
@@ -1048,6 +1089,11 @@ exec /usr/bin/install "$@"
             ]
             h = _InstallerHarness(tmp, pttype="gpt", existing_parts=parts)
             os.makedirs(os.path.join(h.mnt_dir, "root"), exist_ok=True)
+            release = Path(h.mnt_dir) / "usr/lib/os-release"
+            release.parent.mkdir(parents=True)
+            release.write_text('ID="finnos"\n')
+            (Path(h.mnt_dir) / "etc").mkdir()
+            (Path(h.mnt_dir) / "etc/os-release").symlink_to("../usr/lib/os-release")
             with open(h.disk + "p1", "wb") as blank:
                 blank.truncate(parts[0]["size"])
             res = h.run([
@@ -1059,6 +1105,8 @@ exec /usr/bin/install "$@"
             ])
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
             self.assertIn("mkfs.vfat -F32 -n FINNOS_EFI", h.calls())
+            self.assertIn("mount -t ext4 -o ro,noload,nosuid,nodev,noexec", h.calls())
+            self.assertLess(h.calls().index("umount " + h.mnt_dir), h.calls().index("mkfs.vfat"))
             self.assertIn("FINN_BOOT_REPAIR_COMPLETE", res.stdout)
 
     def test_tampered_offline_image_sha512_rejected_before_touching_disk(self):

@@ -109,9 +109,15 @@ STEP="arguments"
 die() { echo "error: $*" >&2; exit 1; }
 
 CLEANUP_MOUNTS=()
+PROBE_MOUNTED=0
+PRESERVE_DIR=""
 MOUNTED_ISO=0
 cleanup_temp_mounts() {
     local idx
+    if [ "$PROBE_MOUNTED" = 1 ]; then
+        umount "$MNT" || echo "warning: could not unmount read-only probe at $MNT"
+        PROBE_MOUNTED=0
+    fi
     for (( idx=${#CLEANUP_MOUNTS[@]}-1; idx>=0; idx-- )); do
         umount "${CLEANUP_MOUNTS[$idx]}" 2>/dev/null || true
         rmdir "${CLEANUP_MOUNTS[$idx]}" 2>/dev/null || true
@@ -139,6 +145,9 @@ failed() {
     local rc=$?
     if [ -n "$PROFILE_DIR" ]; then
         rm -rf "$PROFILE_DIR"
+    fi
+    if [ -n "$PRESERVE_DIR" ]; then
+        rm -rf "$PRESERVE_DIR"
     fi
     cleanup_temp_mounts
     if [ "$rc" -ne 0 ]; then
@@ -1071,6 +1080,7 @@ find_free_gap_mb() {
 ESP=""
 ESP_MOUNT_REL="/boot"
 ROOT=""
+ROOT_FS=ext4
 BIOSBOOT=""
 SLOT_B=""
 DATA_PART=""
@@ -1113,51 +1123,97 @@ mount_esp() {
     local dest="${MNT}${ESP_MOUNT_REL}"
     mkdir -p "$dest"
     # genfstab persists this mask, keeping the boot loader random seed private.
-    mount -o umask=0077 "$ESP" "$dest" || die "could not mount $ESP at $dest"
+    mount -t vfat -o umask=0077 "$ESP" "$dest" || die "could not mount $ESP at $dest"
     [ "$(findmnt -no SOURCE -T "$dest")" -ef "$ESP" ] || die "$ESP is not mounted at $dest"
+}
+
+# Read-only mounts can still replay a journal. Inspect the installed system
+# without replaying it, before changing the partition table or any boot files.
+probe_installed_root() {
+    local opts source release resolved entry
+    ROOT_FS="$(blkid -p -s TYPE -o value "$ROOT_PART_ARG")" || die "cannot probe the installed root"
+    case "$ROOT_FS" in
+        ext4) opts=noload ;;
+        btrfs) opts=rescue=nologreplay ;;
+        *) die "Repair and reinstall require an ext4 or Btrfs FinnOS root." ;;
+    esac
+    ROOTUUID="$(blkid -p -s UUID -o value "$ROOT_PART_ARG")" || die "root partition has no UUID"
+    [[ "$ROOTUUID" =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]] ||
+        die "invalid root UUID"
+    mkdir -p "$MNT"
+    mount -t "$ROOT_FS" -o "ro,$opts,nosuid,nodev,noexec" "$ROOT_PART_ARG" "$MNT" ||
+        die "could not inspect $ROOT_PART_ARG read-only"
+    PROBE_MOUNTED=1
+    source="$(findmnt -no SOURCE -T "$MNT")" || die "cannot verify the mounted root"
+    [ "${source%%\[*}" -ef "$ROOT_PART_ARG" ] || die "unexpected root mount"
+    for entry in etc usr var var/lib root home boot boot/efi; do
+        [ ! -L "$MNT/$entry" ] || die "Refusing to follow a symlink at /$entry on the selected root."
+    done
+    release="$MNT/etc/os-release"
+    if [ ! -e "$release" ] && [ ! -L "$release" ]; then release="$MNT/usr/lib/os-release"; fi
+    resolved="$(readlink -f "$release" 2>/dev/null || true)"
+    case "$resolved" in
+        "$MNT/etc/os-release"|"$MNT/usr/lib/os-release") ;;
+        *) die "Cannot verify FinnOS identity on $ROOT_PART_ARG." ;;
+    esac
+    [ -f "$resolved" ] && grep -Fqx -e 'ID=finnos' -e 'ID="finnos"' -e "ID='finnos'" "$resolved" ||
+        die "The selected root does not identify itself as FinnOS."
+    if [ "$T2_PROFILE" = 1 ] && [ ! -f "$MNT/usr/share/finn/t2/linux-t2.preset" ]; then
+        die "This root lacks the Intel T2 boot profile. Check --root-part."
+    fi
+    if [ -f "$MNT/usr/share/finn/t2/linux-t2.preset" ]; then
+        if [ "$INSTALL_MODE" = reinstall ] && [ "$T2_PROFILE" != 1 ]; then
+            die "An Intel T2 installation requires the T2 image for reinstall."
+        fi
+        if [ -z "$SRC" ] || [ ! -f "$SRC/vm/finn-chroot.sh" ]; then
+            die "The generic boot repair fallback cannot restore an Intel T2 boot entry."
+        fi
+    fi
+    umount "$MNT" || die "could not unmount the root probe"
+    PROBE_MOUNTED=0
+}
+
+mount_root() {
+    local source
+    mkdir -p "$MNT"
+    # Device discovery may still report the filesystem that occupied this
+    # partition before mkfs. Use the format we created or just probed.
+    mount -t "$ROOT_FS" "$1" "$MNT" || die "could not mount $1 at $MNT"
+    source="$(findmnt -no SOURCE -T "$MNT")" || die "cannot verify the root mount"
+    [ "${source%%\[*}" -ef "$1" ] || die "unexpected root mount"
+    if [ "$INSTALL_MODE" = repair-boot ] || [ "$INSTALL_MODE" = reinstall ]; then
+        [ "$(blkid -p -s UUID -o value "$1")" = "$ROOTUUID" ] || die "the selected root changed after inspection"
+    fi
+}
+
+prepare_installed_boot() {
+    probe_installed_root
+    [ "$FIRMWARE_ARG" = uefi ] || return 0
+    if [ -z "$ESP" ]; then
+        find_free_gap_mb "$ESP_MIB"
+        [ -n "$GAP_START_MB" ] || die "UEFI requires an EFI System Partition or free space to create one."
+        echo "Creating a $ESP_MIB MiB EFI System Partition in unallocated space"
+        create_part_in_range "$PT_TYPE" FINNOS_EFI fat32 "$GAP_START_MB" "$((GAP_START_MB + ESP_MIB))" esp
+        ESP="$CREATED_PART"
+        mkfs.vfat -F32 -n FINNOS_EFI "$ESP" || die "mkfs.vfat failed on $ESP"
+    elif [ "$ESP_ACTION" = format-esp ]; then
+        format_blank_esp
+    fi
 }
 
 # ── Mode: Bootloader Repair ──────────────────────────────────────────────────
 if [ "$INSTALL_MODE" = "repair-boot" ]; then
-    is_dev_node "$ROOT_PART_ARG" || die "--root-part is required for repair-boot"
-    PT_TYPE="$(blkid -s PTTYPE -o value "$DISK" 2>/dev/null || echo gpt)"
+    PT_TYPE="$(blkid -s PTTYPE -o value "$DISK")" || die "cannot determine partition table on $DISK"
     ESP="$ESP_PART_ARG"
-
-    # Auto-remediate missing or unformatted ESP on UEFI during Bootloader Repair!
-    if [ "$FIRMWARE_ARG" = "uefi" ]; then
-        if [ "$ESP_ACTION" = "create-esp" ] || [ -z "$ESP" ]; then
-            if [ -z "$ESP" ]; then
-                find_free_gap_mb "$ESP_MIB"
-                if [ -n "$GAP_START_MB" ]; then
-                    echo "auto-remediation: creating ${ESP_MIB} MiB FAT32 EFI System Partition in unallocated space"
-                    create_part_in_range "$PT_TYPE" "FINNOS_EFI" "fat32" "$GAP_START_MB" "$((GAP_START_MB + ESP_MIB))" "esp"
-                    ESP="$CREATED_PART"
-                    mkfs.vfat -F32 -n FINNOS_EFI "$ESP" || die "mkfs.vfat failed on auto-created ESP $ESP"
-                fi
-            fi
-        elif [ "$ESP_ACTION" = "format-esp" ] && [ -n "$ESP" ]; then
-            format_blank_esp
-        fi
-    fi
-
+    prepare_installed_boot
     resolve_esp_mount_policy "$ESP" "$PT_TYPE"
     step "[2/4] MOUNT FOR BOOTLOADER REPAIR"
-    mkdir -p "$MNT"
-    mount "$ROOT_PART_ARG" "$MNT" || die "could not mount $ROOT_PART_ARG"
-    if [ "$T2_PROFILE" = 1 ] && [ ! -f "$MNT/usr/share/finn/t2/linux-t2.preset" ]; then
-        die "This root lacks the Intel T2 boot profile. Check --root-part before repair."
-    fi
-    if [ -f "$MNT/usr/share/finn/t2/linux-t2.preset" ] &&
-       { [ -z "$SRC" ] || [ ! -f "$SRC/vm/finn-chroot.sh" ]; }; then
-        die "The generic boot repair fallback cannot restore an Intel T2 boot entry."
-    fi
+    mount_root "$ROOT_PART_ARG"
     mkdir -p "$MNT/boot"
     if [ -n "$ESP" ]; then
         is_dev_node "$ESP" || die "ESP partition $ESP is not a block device"
         mount_esp
     fi
-    ROOTUUID="$(findmnt -no UUID "$MNT" 2>/dev/null || blkid -s UUID -o value "$ROOT_PART_ARG" 2>/dev/null || true)"
-    [ -n "$ROOTUUID" ] || die "root partition has no UUID"
 
     step "[3/4] REPAIR BOOTLOADER"
     export ROOTUUID
@@ -1248,8 +1304,7 @@ if [ "$INSTALL_MODE" = "dualboot-free" ]; then
     resolve_esp_mount_policy "$ESP" "$PT_TYPE"
 
     step "[4/8] MOUNT"
-    mkdir -p "$MNT"
-    mount "$ROOT" "$MNT" || die "could not mount $ROOT at $MNT"
+    mount_root "$ROOT"
     mkdir -p "$MNT/boot"
     if [ -n "$ESP" ]; then
         mount_esp
@@ -1346,8 +1401,7 @@ elif [ "$INSTALL_MODE" = "dualboot-resize" ]; then
     resolve_esp_mount_policy "$ESP" "$PT_TYPE"
 
     step "[4/8] MOUNT"
-    mkdir -p "$MNT"
-    mount "$ROOT" "$MNT" || die "could not mount $ROOT at $MNT"
+    mount_root "$ROOT"
     mkdir -p "$MNT/boot"
     if [ -n "$ESP" ]; then
         mount_esp
@@ -1426,23 +1480,13 @@ elif [ "$INSTALL_MODE" = "partition" ] || [ "$INSTALL_MODE" = "reinstall" ]; the
         step "[3/8] FORMAT SELECTED PARTITION (PRESERVING OTHER OSES)"
         mkfs.ext4 -F -L finnos "$ROOT" || die "mkfs.ext4 failed on $ROOT"
     else
-        if [ "$FIRMWARE_ARG" = "uefi" ] && [ "$ESP_ACTION" = "format-esp" ] && [ -n "$ESP" ]; then
-            format_blank_esp
-        elif [ "$FIRMWARE_ARG" = "uefi" ] && [ -z "$ESP" ] && [ "$ESP_ACTION" = "create-esp" ]; then
-            find_free_gap_mb "$ESP_MIB"
-            if [ -n "$GAP_START_MB" ]; then
-                create_part_in_range "$PT_TYPE" "FINNOS_EFI" "fat32" "$GAP_START_MB" "$((GAP_START_MB + ESP_MIB))" "esp"
-                ESP="$CREATED_PART"
-                mkfs.vfat -F32 -n FINNOS_EFI "$ESP" || die "mkfs.vfat failed on $ESP"
-            fi
-        fi
+        prepare_installed_boot
         step "[3/8] REINSTALL (PRESERVING USER DATA ON $ROOT)"
     fi
 
     resolve_esp_mount_policy "$ESP" "$PT_TYPE"
     step "[4/8] MOUNT"
-    mkdir -p "$MNT"
-    mount "$ROOT" "$MNT" || die "could not mount $ROOT at $MNT"
+    mount_root "$ROOT"
     mkdir -p "$MNT/boot"
     if [ -n "$ESP" ]; then
         mount_esp
@@ -1578,16 +1622,14 @@ elif [ "$INSTALL_MODE" = clean ]; then
     post
 
     step "[4/8] MOUNT"
-    mkdir -p "$MNT"
-    mount "$ROOT" "$MNT" || die "could not mount $ROOT at $MNT"
+    mount_root "$ROOT"
     mkdir -p "$MNT/boot"
     if [ -n "$ESP" ]; then
         mount_esp
     fi
-    [ "$(findmnt -no SOURCE -T "$MNT")" = "$ROOT" ] || die "$ROOT is not what is mounted at $MNT"
     if [ "$AB_SLOTS" = 1 ]; then
         mkdir -p "$MNT/data"
-        mount "$DATA_PART" "$MNT/data" || die "could not mount $DATA_PART at $MNT/data"
+        mount -t ext4 "$DATA_PART" "$MNT/data" || die "could not mount $DATA_PART at $MNT/data"
         [ "$(findmnt -no SOURCE -T "$MNT/data")" = "$DATA_PART" ] || die "$DATA_PART is not mounted at $MNT/data"
         findmnt -o TARGET,SOURCE,FSTYPE "$MNT/data"
     fi
@@ -1705,6 +1747,7 @@ if [ -n "$OFFLINE_IMAGE_KIND" ]; then
     if [ -n "$PRESERVE_DIR" ] && [ -d "$PRESERVE_DIR" ]; then
         cp -a "$PRESERVE_DIR/." "$MNT/"
         rm -rf "$PRESERVE_DIR"
+        PRESERVE_DIR=""
     fi
 
     mkdir -p "$MNT/boot" "$MNT/dev" "$MNT/proc" "$MNT/sys" "$MNT/run" "$MNT/tmp"
@@ -1816,7 +1859,7 @@ genfstab -U "$MNT" > "$MNT/etc/fstab"
 # installs/extracts on HDDs, neutral on SSDs. relatime already bounds atime.
 sed 's/relatime/relatime,lazytime/g' "$MNT/etc/fstab" > "$MNT/etc/fstab.tmp" &&
     mv "$MNT/etc/fstab.tmp" "$MNT/etc/fstab"
-ROOTUUID="$(findmnt -no UUID "$MNT" 2>/dev/null || blkid -s UUID -o value "$ROOT" 2>/dev/null || true)"
+ROOTUUID="$(blkid -p -s UUID -o value "$ROOT" 2>/dev/null || true)"
 [ -n "$ROOTUUID" ] || die "the new root filesystem has no UUID; refusing to write a boot entry"
 grep -q "UUID=$ROOTUUID" "$MNT/etc/fstab" || die "the fstab does not name the root UUID $ROOTUUID"
 cat "$MNT/etc/fstab"

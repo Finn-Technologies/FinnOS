@@ -78,5 +78,5 @@ fi
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         calls = self.h.calls()
         self.assertIn("mkfs.ext4 -F -L finnos " + self.spare, calls)
-        self.assertIn(f"mount -o umask=0077 {self.esp} {self.h.mnt_dir}/boot/efi", calls)
+        self.assertIn(f"mount -t vfat -o umask=0077 {self.esp} {self.h.mnt_dir}/boot/efi", calls)
         self.assertNotRegex(calls, r"mkfs\.vfat|wipefs| mkpart ")

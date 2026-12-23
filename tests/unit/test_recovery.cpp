@@ -830,6 +830,10 @@ void test_reinstall_and_bootloader_repair() {
     assert(bp.valid);
     assert(has_arg(bp.finn_install_args, "repair-boot"));
     assert(bp.esp_action == EspAction::UseExistingAtBoot);
+    br.target_partition = "/dev/nvme0n1p2";
+    assert(!plan_install(br, disks, uefi_env).valid);
+    br.target_partition = "/dev/nvme0n1p1";
+    assert(!plan_install(br, disks, uefi_env).valid);
 }
 
 }  // namespace

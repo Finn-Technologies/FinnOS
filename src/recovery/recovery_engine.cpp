@@ -1914,6 +1914,11 @@ InstallPlan plan_install(const InstallRequest& req,
                 plan.error = "Cannot repair bootloader on the active live/recovery medium.";
                 return plan;
             }
+            const auto fs = to_lower(part->fstype);
+            if (fs != "ext4" && fs != "btrfs") {
+                plan.error = "Boot repair requires an existing ext4 or Btrfs FinnOS root partition.";
+                return plan;
+            }
             if (disk->read_only || part->read_only || !part->mountpoint.empty() ||
                 part->is_esp || part->is_bios_boot || part->is_recovery_part || part->is_extended) {
                 plan.error = "Select an unmounted, writable FinnOS root partition.";
