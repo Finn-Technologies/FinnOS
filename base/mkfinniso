@@ -3,37 +3,17 @@
 #
 #   base/mkfinniso [out.iso]           build it
 #   base/mkfinniso --check             check the tree, build nothing
-#   base/mkfinniso --mode=assemble     force the xorriso path
+#   base/mkfinniso --mode=assemble --live-root=DIR   use a prepared tree
 #   base/mkfinniso --arch=aarch64      the ARM profile
 #
 # The tree this builds from is the one it sits in: profiledef.sh is the
 # profile, packages.<arch> is what goes on the disc, airootfs is the live
-# root, boot is the three boot menus, and the sources are copied into the
+# overlay, boot is the three boot menus, and the sources are copied into the
 # live root at /opt/finnos so the installer can put them on a machine.
 #
-# There are two ways to write the disc, and which one was used is printed
-# rather than left to be guessed. Both build from this tree alone: no base
-# image is ever downloaded, and there is no remaster path.
-#
-#   native    mkarchiso, from Arch's archiso package. It resolves the
-#             package list against the repositories, runs mkinitcpio with
-#             this profile's hooks, and builds BIOS/syslinux and
-#             UEFI/systemd-boot media. GRUB is configured by the installer.
-#             It needs an Arch machine, root, and a
-#             network. This is the real build.
-#
-#   assemble  xorriso and mksquashfs, for a machine that has neither
-#             archiso nor root. The live root is airootfs plus the sources,
-#             the boot menus come from boot/, and the kernel and initramfs
-#             are supplied by the caller — they have to be a kernel and an
-#             initramfs that know how to find an archiso disc, because
-#             nothing in this tree can build one without archiso. The
-#             script checks that they do, and refuses rather than writing a
-#             disc that stops at the kernel.
-#
-# What neither mode does is invent a shell: the live medium is a console
-# that installs FinnOS, and the compositor is built on the machine the
-# disc is installed on. See base/README.md.
+# Native mode resolves the packages and generates the live initramfs.
+# Assemble mode takes a prepared FinnOS live root with the matching kernel,
+# initramfs and installer. The overlay alone has no init system or shell.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -44,6 +24,7 @@ ARCH=''
 OUT=''
 KERNEL=''
 INITRAMFS=''
+LIVE_ROOT=''
 CHECK_ONLY=0
 T2=0
 # What the finished disc boots from, filled in by whichever build ran, so
@@ -60,8 +41,9 @@ usage: mkfinniso [options] [out.iso]
   --arch=x86_64|aarch64
                       the profile to build (default: this machine)
   --t2                experimental Intel Mac image (native x86_64, signed FINN_REPO_URL)
-  --kernel=<file>     the kernel to put on the disc (assemble only)
-  --initramfs=<file>  the initramfs to put on the disc (assemble only)
+  --live-root=<dir>   complete prepared FinnOS tree (required for assemble)
+  --kernel=<file>     override the prepared kernel (assemble only)
+  --initramfs=<file>  override the prepared live initramfs (assemble only)
   -h, --help          this
 EOF
 }
@@ -72,6 +54,7 @@ while [ $# -gt 0 ]; do
     --t2) T2=1 ;;
     --mode=*) MODE="${1#*=}" ;;
     --arch=*) ARCH="${1#*=}" ;;
+    --live-root=*) LIVE_ROOT="${1#*=}" ;;
     --kernel=*) KERNEL="${1#*=}" ;;
     --initramfs=*) INITRAMFS="${1#*=}" ;;
     -h|--help) usage; exit 0 ;;
@@ -95,11 +78,15 @@ fi
 if [ "$T2" = 1 ]; then
   [ "$ARCH" = x86_64 ] && { [ "$MODE" = native ] || [ "$MODE" = auto ]; } ||
     die "--t2 requires native x86_64 media"
-  [ -z "$KERNEL$INITRAMFS" ] || die "--t2 uses the signed linux-t2 package"
+  [ -z "$KERNEL$INITRAMFS$LIVE_ROOT" ] || die "--t2 uses the signed linux-t2 package"
   MODE=native
   OUT="${OUT:-$ROOT/finnos-x86_64-t2.iso}"
   [ "$CHECK_ONLY" = 1 ] || [ -n "${FINN_REPO_URL:-}" ] ||
     die "--t2 needs FINN_REPO_URL with signed linux-t2 and apple-t2-audio-config packages"
+fi
+if [ -n "$LIVE_ROOT$KERNEL$INITRAMFS" ]; then
+  [ "$MODE" != native ] || die "--live-root, --kernel and --initramfs require assemble mode"
+  [ "$MODE" != auto ] || MODE=assemble
 fi
 
 PKGS="$HERE/packages.$ARCH"
@@ -750,8 +737,12 @@ pack_live_root() (
   # Live kernels only enable a subset of the compressors on the build host.
   # Source the same target profile as mkarchiso without changing our globals.
   export FINN_ARCH="$ARCH"
+  # shellcheck disable=SC2034 # The profile also initializes mkarchiso's permissions map.
   declare -A file_permissions
+  local -a airootfs_image_tool_options
+  # shellcheck source=base/profiledef.sh
   source "$HERE/profiledef.sh"
+  [ "${#airootfs_image_tool_options[@]}" -gt 0 ] || die "missing live compression options"
   mksquashfs "$live" "$target" -noappend "${airootfs_image_tool_options[@]}" \
       -no-progress "$@" >/dev/null
 )
@@ -874,45 +865,79 @@ EOF
 
   say "packing the live ARM64 root"
   pack_live_root "$live" "$iso/finn/$ARCH/airootfs.sfs"
-  (cd "$iso/finn/$ARCH" && sha512sum airootfs.sfs > airootfs.sha512)
+  write_live_iso "$iso" "$live"
+}
 
-  # Stage systemd-boot UEFI menus onto both ISO9660 and the appended FAT32 ESP.
+write_live_iso() {
+  local iso="$1" live="$2" name suffix optical
+  local bios_args=() efi_args=()
+  (cd "$iso/finn/$ARCH" && sha512sum airootfs.sfs > airootfs.sha512)
   local menus="$WORK/menus"
   stage_boot_menus "$menus"
+  mkdir -p "$iso/loader/entries" "$iso/EFI/BOOT" "$iso/boot"
   cp "$menus/efiboot/loader/loader.conf" "$iso/loader/"
   cp "$menus"/efiboot/loader/entries/*.conf "$iso/loader/entries/"
 
-  local bootefi="$live/usr/lib/systemd/boot/efi/systemd-bootaa64.efi"
-  [ -f "$bootefi" ] || die "missing $bootefi in bootstrapped root"
-
-  # Firmware that boots the disc as an ISO9660 CDROM looks for the loader in
-  # this path; the appended FAT32 ESP below serves firmware that boots the
-  # hybrid partition instead.
-  mkdir -p "$iso/EFI/BOOT"
-  cp "$bootefi" "$iso/EFI/BOOT/BOOTAA64.EFI"
+  if [ "$ARCH" = aarch64 ]; then
+    name=BOOTAA64.EFI
+    suffix=aa64
+    optical=boot/arm64-eltorito.img
+    efi_args=(-isohybrid-gpt-basdat)
+  else
+    name=BOOTX64.EFI
+    suffix=x64
+    # Match the native x86 builder. Point El Torito at the FAT partition
+    # already on the disc to keep the ISO under the release asset limit.
+    optical=--interval:appended_partition_2:all::
+    # Use one set of matching BIOS modules. Mixing syslinux versions makes
+    # isolinux fail after firmware has already handed off to the disc.
+    local d
+    for d in "$live/usr/lib/syslinux/bios" /usr/lib/syslinux/bios /usr/share/syslinux; do
+      [ -s "$d/isolinux.bin" ] && [ -s "$d/ldlinux.c32" ] && [ -s "$d/isohdpfx.bin" ] || continue
+      mkdir -p "$iso/boot/isolinux"
+      cp "$d/isolinux.bin" "$d/ldlinux.c32" "$iso/boot/isolinux/"
+      cp "$menus/syslinux/syslinux.cfg" "$iso/boot/isolinux/isolinux.cfg"
+      bios_args=(-isohybrid-mbr "$d/isohdpfx.bin" -partition_cyl_align off
+                 -partition_offset 16 --mbr-force-bootable -b boot/isolinux/isolinux.bin
+                 -c boot/isolinux/boot.cat -no-emul-boot -boot-load-size 4
+                 -boot-info-table -isohybrid-gpt-basdat -eltorito-alt-boot)
+      BOOTS="BIOS (syslinux) and "
+      break
+    done
+    [ "${#bios_args[@]}" -gt 0 ] || warn "missing complete syslinux BIOS files. Building UEFI only"
+  fi
+  local bootefi="$live/usr/lib/systemd/boot/efi/systemd-boot$suffix.efi"
+  [ -s "$bootefi" ] || die "missing $bootefi in live root"
+  cp "$bootefi" "$iso/EFI/BOOT/$name"
 
   # Size the appended FAT32 ESP dynamically to hold systemd-boot + kernel + initramfs.
-  local kern_kb initrd_kb esp_mb
-  kern_kb="$(du -sk "$iso/finn/boot/$ARCH/vmlinuz-linux" | awk '{print $1}')"
-  initrd_kb="$(du -sk "$iso/finn/boot/$ARCH/initramfs-linux.img" | awk '{print $1}')"
-  esp_mb=$(( (kern_kb + initrd_kb + 16384) / 1024 ))
+  local kernel initrd esp_mb
+  kernel="$iso/finn/boot/$ARCH/vmlinuz-linux"
+  initrd="$iso/finn/boot/$ARCH/initramfs-linux.img"
+  esp_mb=$(( ($(wc -c < "$kernel") + $(wc -c < "$initrd") + 1048575) / 1048576 ))
+  # Two FATs with 512-byte clusters take about 1.6% of the volume. Leave
+  # another 5 MiB for the loader, menus, directories and alignment.
+  esp_mb=$(( esp_mb + (esp_mb + 49) / 50 + 5 ))
   [ "$esp_mb" -ge 64 ] || esp_mb=64
 
-  say "creating ${esp_mb} MiB UEFI ARM64 system partition (BOOTAA64.EFI + kernel + initramfs)"
+  say "creating ${esp_mb} MiB UEFI system partition ($name + kernel + initramfs)"
   local efiboot="$WORK/efiboot.img"
   export MTOOLS_SKIP_CHECK=1
   dd if=/dev/zero of="$efiboot" bs=1M count="$esp_mb" status=none
   mkfs.vfat -F32 -n FINNOS_EFI "$efiboot" >/dev/null
   mmd -i "$efiboot" ::/EFI ::/EFI/BOOT ::/loader ::/loader/entries \
                     ::/finn ::/finn/boot "::/finn/boot/$ARCH"
-  mcopy -i "$efiboot" "$bootefi" ::/EFI/BOOT/BOOTAA64.EFI
+  mcopy -i "$efiboot" "$bootefi" "::/EFI/BOOT/$name"
   mcopy -i "$efiboot" "$menus/efiboot/loader/loader.conf" ::/loader/loader.conf
   mcopy -i "$efiboot" "$menus"/efiboot/loader/entries/*.conf ::/loader/entries/
-  mcopy -i "$efiboot" "$iso/finn/boot/$ARCH/vmlinuz-linux" "::/finn/boot/$ARCH/vmlinuz-linux"
-  mcopy -i "$efiboot" "$iso/finn/boot/$ARCH/initramfs-linux.img" "::/finn/boot/$ARCH/initramfs-linux.img"
+  mcopy -i "$efiboot" "$kernel" "$initrd" "::/finn/boot/$ARCH/"
 
-  mkdir -p "$iso/boot"
-  "$HERE/boot/make-arm64-optical" "$menus/grub/grub.cfg" "$iso/boot/arm64-eltorito.img"
+  if [ "$ARCH" = aarch64 ]; then
+    "$HERE/boot/make-arm64-optical" "$menus/grub/grub.cfg" "$iso/$optical" "$live"
+    BOOTS="UEFI (GRUB optical, systemd-boot disk)"
+  else
+    BOOTS+="UEFI (systemd-boot)"
+  fi
 
   say "writing $OUT"
   begin_output
@@ -923,13 +948,13 @@ EOF
       -volid FINNOS \
       -publisher 'Finn Technologies <https://finnos.org>' \
       -appid 'FinnOS Live/Install Medium' \
+      "${bios_args[@]}" \
       -eltorito-platform efi \
-      -e boot/arm64-eltorito.img \
+      -e "$optical" \
       -no-emul-boot \
-      -isohybrid-gpt-basdat \
+      "${efi_args[@]}" \
       -append_partition 2 0xef "$efiboot" \
       -o "$OUTPUT_DIR/image.iso" "$iso" >/dev/null
-  BOOTS="UEFI (GRUB optical, systemd-boot disk)"
 }
 
 stage_t2() {
@@ -1088,121 +1113,28 @@ verify_live_initramfs() {
 }
 
 build_assemble() {
-  say "mode: assemble (xorriso and mksquashfs, no archiso)"
-  local tool
-  for tool in xorriso mksquashfs; do
-    command -v "$tool" >/dev/null 2>&1 ||
-      die "need $tool (xorriso and squashfs-tools); or install archiso and use --mode=native"
-  done
-
-  # Nothing here can turn a kernel into one that finds a squashfs inside a
-  # disc. The archiso hook is what does that, and it arrives with the
-  # archiso package. A kernel from the build machine's /boot alone boots
-  # and stops, so the initramfs is checked for the hook before it is used.
-  KERNEL="${KERNEL:-/boot/vmlinuz-linux}"
-  INITRAMFS="${INITRAMFS:-/boot/initramfs-linux.img}"
-  [ -f "$KERNEL" ] || die "no kernel at $KERNEL; pass --kernel=<file>"
-  [ -f "$INITRAMFS" ] || die "no initramfs at $INITRAMFS; pass --initramfs=<file>"
+  say "mode: assemble (prepared FinnOS live root)"
+  [ -n "$LIVE_ROOT" ] && [ -d "$LIVE_ROOT" ] ||
+    die "assemble mode needs --live-root=<prepared FinnOS tree>. Use --mode=native to build one from packages"
+  local live iso="$WORK/iso" tool
+  live="$(cd "$LIVE_ROOT" && pwd -P)"
+  KERNEL="${KERNEL:-$live/boot/vmlinuz-linux}"
+  INITRAMFS="${INITRAMFS:-$live/boot/initramfs-linux.img}"
+  python3 -I "$HERE/verify-live-root.py" "$ARCH" "$live" "$KERNEL" "$INITRAMFS" "$WORK" "$OUT"
   verify_live_initramfs "$INITRAMFS"
-
-  local iso="$WORK/iso"
-  local live="$WORK/live"
-  mkdir -p "$iso/finn/$ARCH" "$iso/finn/boot/$ARCH" "$iso/boot/syslinux" "$iso/loader/entries"
-  stage_overlay "$live"
-  stage_sources "$live/opt/finnos"
-  stage_ota_trust_key "$live"
-  stage_homebrew "$live"
-  cp "$KERNEL" "$iso/finn/boot/$ARCH/vmlinuz-linux"
-  cp "$INITRAMFS" "$iso/finn/boot/$ARCH/initramfs-linux.img"
-
-  say "packing the live root"
-  pack_live_root "$live" "$iso/finn/$ARCH/airootfs.sfs" -all-root
-  (cd "$iso/finn/$ARCH" && sha512sum airootfs.sfs > airootfs.sha512)
-
-  # The menus are read from the ISO9660 filesystem: syslinux from
-  # /boot/syslinux, systemd-boot from /loader. Both are the tree's own,
-  # staged the same way the native build stages them.
-  local menus="$WORK/menus"
-  stage_boot_menus "$menus"
-  [ -f "$menus/syslinux/syslinux.cfg" ] &&
-    cp "$menus/syslinux/syslinux.cfg" "$iso/boot/syslinux/"
-  cp "$menus/efiboot/loader/loader.conf" "$iso/loader/"
-  cp "$menus"/efiboot/loader/entries/*.conf "$iso/loader/entries/"
-  # GRUB is not written here: its core image is built by archiso, and a
-  # grub.cfg with no core.img behind it is a file nobody reads.
-
-  # syslinux: the boot sector's payload and the modules it loads next. They
-  # are the syslinux package's, found in the places it puts them; a machine
-  # without them gets no BIOS boot and is told so rather than handed a disc
-  # that only boots on UEFI silently.
-  local sxbin='' sxc32='' hdpx=''
-  local d
-  for d in /usr/lib/syslinux/bios /usr/share/syslinux /usr/lib/ISOLINUX; do
-    [ -z "$sxbin" ] && [ -f "$d/isolinux.bin" ] && sxbin="$d/isolinux.bin"
-    [ -z "$sxc32" ] && [ -f "$d/ldlinux.c32" ] && sxc32="$d/ldlinux.c32"
-  done
-  for d in /usr/lib/syslinux/bios /usr/share/syslinux /usr/lib/ISOLINUX; do
-    [ -z "$hdpx" ] && [ -f "$d/isohdpfx.bin" ] && hdpx="$d/isohdpfx.bin"
+  local tools=(xorriso mksquashfs sha512sum mkfs.vfat mmd mcopy)
+  [ "$ARCH" != aarch64 ] || tools+=(grub-mkstandalone)
+  for tool in "${tools[@]}"; do
+    command -v "$tool" >/dev/null 2>&1 || die "assemble mode requires $tool"
   done
 
-  local bios_args=()
-  if [ -n "$sxbin" ] && [ -n "$sxc32" ]; then
-    cp "$sxbin" "$iso/boot/syslinux/isolinux.bin"
-    cp "$sxc32" "$iso/boot/syslinux/ldlinux.c32"
-    for d in /usr/lib/syslinux/bios /usr/share/syslinux; do
-      for f in libcom32.c32 libutil.c32 menu.c32; do
-        [ -f "$d/$f" ] && cp -n "$d/$f" "$iso/boot/syslinux/"
-      done
-    done
-    bios_args=(-b boot/syslinux/isolinux.bin -c boot/syslinux/boot.cat
-               -no-emul-boot -boot-load-size 4 -boot-info-table)
-    [ -n "$hdpx" ] && bios_args+=(-isohybrid-mbr "$hdpx")
-    BOOTS="BIOS (syslinux)"
-  else
-    warn "no isolinux.bin/ldlinux.c32 on this machine: the disc gets no BIOS boot"
-  fi
-
-  # UEFI: systemd-boot on an El Torito FAT image. It reads loader.conf and
-  # the entries from the disc's ISO9660 root, which is why they are above
-  # and not in the image.
-  local efi_args=() bootefi=''
-  # The architecture's own binary first: a machine that has both packages
-  # installed must not get the other architecture's loader.
-  local efis=(systemd-bootx64.efi systemd-bootaa64.efi)
-  [ "$ARCH" = 'aarch64' ] && efis=(systemd-bootaa64.efi systemd-bootx64.efi)
-  for d in /usr/lib/systemd/boot/efi /usr/share/systemd/boot/efi; do
-    for n in "${efis[@]}"; do
-      [ -z "$bootefi" ] && [ -f "$d/$n" ] && bootefi="$d/$n"
-    done
-  done
-  if [ -n "$bootefi" ] && command -v mkfs.vfat >/dev/null 2>&1 && command -v mcopy >/dev/null 2>&1; then
-    export MTOOLS_SKIP_CHECK=1
-    # The firmware looks for one name on the ESP, and it is a different one
-    # on each architecture. systemd-boot's binary is copied to it.
-    local efiname='BOOTX64.EFI'
-    [ "$ARCH" = 'aarch64' ] && efiname='BOOTAA64.EFI'
-    dd if=/dev/zero of="$iso/boot/efi.img" bs=1M count=4 status=none
-    mkfs.vfat -F32 -n FINNOS_EFI "$iso/boot/efi.img" >/dev/null
-    mmd -i "$iso/boot/efi.img" ::/EFI ::/EFI/BOOT
-    mcopy -i "$iso/boot/efi.img" "$bootefi" "::/EFI/BOOT/$efiname"
-    efi_args=(-eltorito-alt-boot -e boot/efi.img -no-emul-boot -isohybrid-gpt-basdat)
-    BOOTS="${BOOTS:+$BOOTS and }UEFI (systemd-boot)"
-    say "UEFI boot: $(basename "$bootefi") as $efiname"
-  else
-    warn "no systemd-boot EFI image, mkfs.vfat or mcopy on this machine: the disc gets no UEFI boot"
-  fi
-
-  [ ${#bios_args[@]} -gt 0 ] || [ ${#efi_args[@]} -gt 0 ] ||
-    die "the disc would have no boot image at all; install syslinux, or systemd + mtools + dosfstools"
-
-  say "writing $OUT"
-  begin_output
-  xorriso -as mkisofs -iso-level 3 -full-iso9660-filenames -joliet \
-      -volid FINNOS -publisher 'Finn Technologies <https://finnos.org>' \
-      -appid 'FinnOS Live/Install Medium' \
-      ${bios_args[@]+"${bios_args[@]}"} \
-      ${efi_args[@]+"${efi_args[@]}"} \
-      -o "$OUTPUT_DIR/image.iso" "$iso" >/dev/null
+  mkdir -p "$iso/finn/$ARCH" "$iso/finn/boot/$ARCH"
+  install -m644 "$KERNEL" "$iso/finn/boot/$ARCH/vmlinuz-linux"
+  install -m644 "$INITRAMFS" "$iso/finn/boot/$ARCH/initramfs-linux.img"
+  # Keep the package service accounts and any private file permissions.
+  say "packing the prepared live root"
+  pack_live_root "$live" "$iso/finn/$ARCH/airootfs.sfs" -one-file-system -exit-on-error
+  write_live_iso "$iso" "$live"
 }
 
 case "$MODE" in

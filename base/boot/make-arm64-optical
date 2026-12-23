@@ -4,9 +4,13 @@
 set -euo pipefail
 menu=$1
 output=$2
+modules=()
+if [ -n "${3:-}" ] && [ -d "$3/usr/lib/grub/arm64-efi" ]; then
+    modules=(-d "$3/usr/lib/grub/arm64-efi")
+fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-grub-mkstandalone -O arm64-efi --locales='' --fonts='' --themes='' \
+grub-mkstandalone -O arm64-efi "${modules[@]}" --locales='' --fonts='' --themes='' \
     --modules='part_gpt part_msdos fat iso9660 search search_label normal linux' \
     -o "$work/BOOTAA64.EFI" "boot/grub/grub.cfg=$menu"
 truncate -s 16M "$output"

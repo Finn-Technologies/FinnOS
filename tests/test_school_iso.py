@@ -1,14 +1,13 @@
 """Check the school media profile without downloading or installing packages."""
 
-from fnmatch import fnmatchcase
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
-
+from fnmatch import fnmatchcase
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -53,7 +52,7 @@ root=$1 expected_lang=$2 generation=$3 result_encoding=$4
             with self.subTest(status=status, encoding=encoding):
                 result = subprocess.run(["bash", "-euc", stub + function + '\ngenerate_live_locale "$root"',
                                          "test", live, lang, str(status), encoding],
-                                        text=True, capture_output=True)
+                                        text=True, capture_output=True, check=False)
                 self.assertEqual(result.stdout.strip(), "generated")
                 self.assertEqual(result.returncode, 0 if ok else 1, result.stderr)
 
@@ -155,7 +154,7 @@ root=$1 expected_lang=$2 generation=$3 result_encoding=$4
         result = subprocess.run([
             "bash", "-euc", 'die() { echo "$*"; exit 9; }\n' + function +
             '\nFINN_REQUIRE_LIVE_RECOVERY=1 FINN_SKIP_LIVE_SUITE=1 stage_live_recovery unused'
-        ], capture_output=True, text=True)
+        ], capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, 9)
         self.assertIn("conflicts", result.stdout)
 

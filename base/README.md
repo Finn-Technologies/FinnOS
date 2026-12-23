@@ -44,6 +44,31 @@ both `Qt6Pdf` and `Qt6PdfQuick`, including the development files used during
 configuration. Keep it on build machines and installed images when changing
 the default browser.
 
+### Assembling a prepared live system
+
+Use `--mode=native` for a fresh build from the package manifests. To package
+an existing FinnOS staging directory, use a separate, fully populated tree
+with its original file owners and permissions. The `base/airootfs` overlay
+contains configuration files and needs an installed system underneath it.
+Keep the output and `TMPDIR` outside the staging directory.
+
+```sh
+sudo base/mkfinniso --mode=assemble --arch=aarch64 \
+  --live-root=/srv/finn/live /srv/finn/installer.iso
+```
+
+Assembly reads `boot/vmlinuz-linux` and `boot/initramfs-linux.img` under the
+prepared root. Supply `--kernel` and `--initramfs` to select a matching pair
+elsewhere. The build host needs Python 3.9+, SquashFS tools, xorriso,
+mtools and dosfstools. ARM64 also needs GRUB with ARM64 modules on the host
+or in the prepared tree. Check that the kernel, modules and initramfs come from the same build.
+Assembly checks the CPU headers, installer scripts, package database and
+pinned OTA key. It preserves the prepared system and its service accounts.
+The disk partition carries systemd-boot, the menu, kernel and initramfs.
+The x86_64 optical entry uses the same partition. ARM64 uses a separate
+16 MiB GRUB image for optical boot. On x86_64 a matching set of syslinux files
+also enables legacy BIOS boot. The builder reports when it writes UEFI only.
+
 When assembling media with a supplied initramfs, the builder checks the
 archive for the exact `hooks/archiso` entry. A loop-mount helper alone
 cannot locate the live root. If `lsinitcpio` is unavailable, the build stops

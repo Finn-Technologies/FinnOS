@@ -2,20 +2,101 @@
 
 import os
 import re
-import shutil
 import shlex
+import shutil
 import stat
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
-
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 class BaseImageTest(unittest.TestCase):
+
+    def test_assemble_requires_a_populated_root_without_replacing_the_previous_iso(self):
+        source = Path(ROOT) / "base"
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "saved.iso"
+            out.write_bytes(b"previous")
+            for args, error in ((["--mode=assemble"], "--live-root"),
+                                ([f"--live-root={source}/airootfs", "--kernel=/dev/null"], "boot file"),
+                                (["--mode=native", f"--live-root={source}"], "require assemble mode")):
+                result = subprocess.run([source / "mkfinniso", *args, out], text=True,
+                                        capture_output=True, check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(error, result.stderr)
+                self.assertEqual(out.read_bytes(), b"previous")
+
+    def test_assemble_checks_target_machine_live_scripts_and_staging_paths(self):
+        root = Path(ROOT)
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            live = work / "test root"
+
+            def put(name, data, mode=0o644):
+                path = live / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+                path.chmod(mode)
+                return path
+
+            def efi(machine):
+                header = bytearray(160)
+                header[:2] = b"MZ"
+                struct.pack_into("<I4sH", header, 60, 64, b"PE\0\0", machine)
+                struct.pack_into("<H", header, 88, 0x20b)
+                struct.pack_into("<H", header, 156, 10)
+                return header
+
+            def check(expected="", output=work / "result.iso", scratch=work):
+                result = subprocess.run([
+                    sys.executable, "-I", root / "base/verify-live-root.py", arch, live,
+                    kernel, initrd, scratch, output,
+                ], text=True, capture_output=True, check=False,
+                   env={**os.environ, "FINN_REQUIRE_LIVE_RECOVERY": "0", "FINN_REQUIRE_HOMEBREW": "0"})
+                self.assertEqual(result.returncode == 0, not expected, result.stderr)
+                self.assertIn(expected, result.stderr)
+
+            initrd = put("boot/initramfs-linux.img", b"initramfs")
+            put("etc/os-release", b"ID=finnos\n")
+            put("usr/bin/arch-chroot", b"#!/bin/bash\n", 0o755)
+            launcher = "usr/local/bin/finn-install"
+            put(launcher, (root / "base/airootfs" / launcher).read_bytes(), 0o755)
+            put("etc/finn/ota/pubkey.pem", (root / "ota/finnos-ota-pubkey.pem").read_bytes())
+            put("var/lib/pacman/local/base/desc", b"base")
+            put("usr/lib/modules/test/modules.dep", b"module")
+            for name in ("finn-install.sh", "finn-chroot.sh", "finn-provision.py"):
+                put(f"opt/finnos/vm/{name}", (root / "vm" / name).read_bytes(), 0o755)
+            for arch, suffix, elf, pe in (("aarch64", "aa64", 183, 0xaa64), ("x86_64", "x64", 62, 0x8664)):
+                with self.subTest(arch=arch):
+                    kernel = put("boot/vmlinuz-linux", efi(pe))
+                    binary = b"\x7fELF\x02\x01" + bytes(12) + struct.pack("<H", elf)
+                    put("usr/bin/bash", binary, 0o755)
+                    init = put("usr/lib/systemd/systemd", binary, 0o755)
+                    loader = put(f"usr/lib/systemd/boot/efi/systemd-boot{suffix}.efi", efi(pe))
+                    check()
+                    check("outside", output=live / "inside.iso")
+                    check("outside", scratch=live / "tmp")
+                    payload = live / "opt/finnos/vm/finn-install.sh"
+                    payload.write_bytes(b"old")
+                    check("differs from")
+                    payload.write_bytes((root / "vm/finn-install.sh").read_bytes())
+                    loader.write_bytes(efi(0x8664 if arch == "aarch64" else 0xaa64))
+                    check("target-architecture")
+                    loader.write_bytes(efi(pe))
+                    kernel.write_bytes(b"truncated")
+                    check("EFI header")
+                    kernel.write_bytes(efi(pe))
+                    init.chmod(0o644)
+                    check("must be executable")
+                    init.unlink()
+                    init.symlink_to(sys.executable)
+                    check("external link")
+                    init.unlink()
 
     def test_only_finished_builds_replace_the_output_image(self):
         script = (Path(ROOT) / "base/mkfinniso").read_text()
@@ -30,7 +111,7 @@ class BaseImageTest(unittest.TestCase):
             out.write_bytes(b"good")
 
             def run(status, data, dest=out):
-                result = subprocess.run(["bash", "-euc", build], cwd=work, capture_output=True,
+                result = subprocess.run(["bash", "-euc", build], cwd=work, capture_output=True, check=False,
                                         env={**os.environ, "TMPDIR": temp, "OUT": dest.name,
                                              "status": status, "data": data})
                 self.assertFalse(list(work.glob("*mkfinniso.*")))
@@ -50,11 +131,12 @@ class BaseImageTest(unittest.TestCase):
             self.assertEqual(out.read_bytes(), b"finished")
 
     def test_live_root_uses_target_profile_compression(self):
-        if subprocess.run(["bash", "-c", "declare -A file_permissions"], capture_output=True).returncode:
+        if subprocess.run(["bash", "-c", "declare -A file_permissions"],
+                          capture_output=True, check=False).returncode:
             self.skipTest("sourcing the build profile needs Bash 4 or above")
         base = Path(ROOT) / "base"
         script = (base / "mkfinniso").read_text()
-        pack = re.search(r"^pack_live_root\(\) \(.*?^\)", script, re.S | re.M)
+        pack = re.search(r"^pack_live_root\(\) \(.*?^\)", script, re.DOTALL | re.MULTILINE)
         self.assertIsNotNone(pack)
         self.assertEqual(script.count('pack_live_root "$live"'), 2)
         source = (pack[0] + '\nmksquashfs() { printf "%s\\n" "$@" >&2; }\n'
@@ -62,7 +144,7 @@ class BaseImageTest(unittest.TestCase):
                   'test "$FINN_ARCH" = unchanged && test -z "${arch+x}"')
         for target, filter_name in (("aarch64", "arm"), ("x86_64", "x86")):
             with self.subTest(target=target):
-                result = subprocess.run(["bash", "-eu", "-c", source], text=True, capture_output=True,
+                result = subprocess.run(["bash", "-eu", "-c", source], text=True, capture_output=True, check=False,
                                         env={"PATH": os.environ["PATH"], "HERE": str(base),
                                              "ARCH": target, "FINN_ARCH": "unchanged"})
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -73,7 +155,7 @@ class BaseImageTest(unittest.TestCase):
 
     def test_assemble_checks_the_exact_live_hook_and_drains_the_listing(self):
         script = (Path(ROOT) / "base/mkfinniso").read_text()
-        check = re.search(r"^verify_live_initramfs\(\) \{.*?^\}", script, re.S | re.M)
+        check = re.search(r"^verify_live_initramfs\(\) \{.*?^\}", script, re.DOTALL | re.MULTILINE)
         self.assertIsNotNone(check)
         self.assertIn('verify_live_initramfs "$INITRAMFS"', script)
         with tempfile.TemporaryDirectory() as tmp:
@@ -242,8 +324,8 @@ class BaseImageTest(unittest.TestCase):
                 with self.subTest(profile=profile, machine=machine):
                     hooks = subprocess.check_output([
                         "bash", "-ec",
-                        'machine=$1; uname() { echo "$machine"; }; '
-                        'source "$2"; printf "%s\\n" "${HOOKS[@]}"',
+                        ('machine=$1; uname() { echo "$machine"; }; '
+                         'source "$2"; printf "%s\\n" "${HOOKS[@]}"'),
                         "profile", machine, config,
                     ], text=True).splitlines()
                     self.assertIn("plymouth", hooks)
@@ -543,7 +625,7 @@ class BaseImageTest(unittest.TestCase):
         airootfs_units = os.path.join(base_dir, "airootfs", "etc", "systemd", "system")
         checked = 0
         for name in sorted(os.listdir(base_dir)):
-            if not name.startswith("finn-") or not (name.endswith(".service") or name.endswith(".timer")):
+            if not name.startswith("finn-") or not name.endswith((".service", ".timer")):
                 continue
             with open(os.path.join(base_dir, name), encoding="utf-8") as f:
                 top = f.read()
