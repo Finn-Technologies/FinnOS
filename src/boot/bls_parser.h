@@ -61,6 +61,7 @@ typedef struct {
 } BootEntry;
 
 void bls_config_init(BootLoaderConfig *cfg);
+void bls_apply_timeout(BootLoaderConfig *cfg, const char *value, int one_shot);
 void bls_parse_loader_conf(const char *text, size_t len, BootLoaderConfig *cfg);
 int  bls_parse_entry_conf(const char *id, const char *text, size_t len, BootEntry *out);
 

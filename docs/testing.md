@@ -47,6 +47,12 @@ identifier when firmware supplies no usable file path. These checks
 exercise the generic bootloader. Test the
 [owner-signed USB](secure-boot.md) separately with Secure Boot enabled.
 
+`test_efi_initrd` checks the picker against simulated EFI settings. The
+one-shot timeout and entry take priority for one boot, followed by the
+persistent settings and `loader.conf`. A one-shot zero waits for input.
+A persistent zero hides the menu unless a key is pressed at startup.
+An override that firmware refuses to clear is ignored.
+
 On a fresh installed disk, choose a username other than `finn` during
 first-boot setup. Before rebooting, open Terminal and compare `id -un`,
 `cat /var/lib/finn/primary_user`, and the first line of `/run/finn/login-user`.

@@ -107,23 +107,57 @@ static void set_loader_var_ascii(const CHAR16 *name, const char *val) {
     set_loader_var_u16(name, buf, EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS);
 }
 
-static int get_loader_var_ascii(const CHAR16 *name, char *out, size_t cap) {
-    if (!gRT || !gRT->GetVariable) return 0;
-    CHAR16 buf[128];
+static int get_loader_var_ascii(const CHAR16 *name, char out[FINN_BOOT_MAX_STR], int one_shot) {
+    CHAR16 buf[FINN_BOOT_MAX_STR];
     UINTN sz = sizeof(buf);
     UINT32 attrs = 0;
     EFI_STATUS st = gRT->GetVariable(name, &gSystemdLoaderGuid, &attrs, &sz, buf);
-    if (EFI_ERROR(st) || sz < sizeof(CHAR16)) return 0;
-    buf[127] = 0;
-    u16_to_ascii(buf, out, cap);
-    return out[0] != '\0';
+    if (EFI_ERROR(st)) return 0;
+    /* Do not turn a failed deletion into a permanent override. */
+    if (one_shot && EFI_ERROR(gRT->SetVariable(name, &gSystemdLoaderGuid, attrs, 0, NULL))) {
+        con_puts("finn-boot: could not clear the one-shot setting\n");
+        return 0;
+    }
+    if (sz < 2 * sizeof(CHAR16) || sz > sizeof(buf) || sz % sizeof(CHAR16)) return 0;
+    size_t len = sz / sizeof(CHAR16) - 1;
+    if (buf[len]) return 0;
+    for (size_t i = 0; i < len; ++i) {
+        if (!buf[i] || buf[i] >= 128) return 0;
+        out[i] = (char)buf[i];
+    }
+    out[len] = '\0';
+    return 1;
 }
 
-static void delete_loader_var(const CHAR16 *name) {
-    if (!gRT || !gRT->SetVariable) return;
-    gRT->SetVariable(name, &gSystemdLoaderGuid,
-                     EFI_VARIABLE_NON_VOLATILE | EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS,
-                     0, NULL);
+static int boot_selection(BootLoaderConfig *cfg, const BootEntry *entries, int count) {
+    char value[FINN_BOOT_MAX_STR];
+    if (get_loader_var_ascii(L"LoaderConfigTimeout", value, 0))
+        bls_apply_timeout(cfg, value, 0);
+    if (get_loader_var_ascii(L"LoaderConfigTimeoutOneShot", value, 1))
+        bls_apply_timeout(cfg, value, 1);
+
+    /* EFI variables name literal entries. Only loader.conf uses glob patterns. */
+    if (get_loader_var_ascii(L"LoaderEntryOneShot", value, 1)) {
+        for (int i = 0; i < count; ++i)
+            if (str_eq_ci(value, entries[i].id)) return i;
+    }
+    if (get_loader_var_ascii(L"LoaderEntryDefault", value, 0)) {
+        for (int i = 0; i < count; ++i)
+            if (str_eq_ci(value, entries[i].id)) return i;
+    }
+    for (int i = 0; i < count; ++i)
+        if (bls_glob_match(cfg->default_pattern, entries[i].id)) return i;
+    return 0;
+}
+
+static int interrupt_hidden_menu(void) {
+    if (!gST->ConIn) return 0;
+    EFI_INPUT_KEY key;
+    for (int i = 0; i < 10; ++i) {
+        if (!EFI_ERROR(gST->ConIn->ReadKeyStroke(gST->ConIn, &key))) return 1;
+        gBS->Stall(10000);
+    }
+    return 0;
 }
 
 static char *append_decimal(char *out, UINT32 value) {
@@ -583,7 +617,9 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
                            EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS);
     }
     {
-        UINT64 features = EFI_LOADER_FEATURE_ENTRY_DEFAULT |
+        UINT64 features = EFI_LOADER_FEATURE_CONFIG_TIMEOUT |
+                          EFI_LOADER_FEATURE_CONFIG_TIMEOUT_ONE_SHOT |
+                          EFI_LOADER_FEATURE_ENTRY_DEFAULT |
                           EFI_LOADER_FEATURE_ENTRY_ONESHOT |
                           EFI_LOADER_FEATURE_SORT_KEY;
         gRT->SetVariable(L"LoaderFeatures", &gSystemdLoaderGuid,
@@ -660,33 +696,8 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
                          pos * sizeof(CHAR16), packed);
     }
 
-    /* 6. Honor LoaderEntryOneShot (consumed immediately!) and LoaderEntryDefault */
-    int selected = 0;
-    char oneshot[FINN_BOOT_MAX_STR];
-    if (get_loader_var_ascii(L"LoaderEntryOneShot", oneshot, sizeof(oneshot))) {
-        delete_loader_var(L"LoaderEntryOneShot");
-        for (int i = 0; i < entry_count; ++i) {
-            if (bls_glob_match(oneshot, entries[i].id)) {
-                return boot_selected_entry(ImageHandle, esp_root, &entries[i]);
-            }
-        }
-    }
-
-    char def_var[FINN_BOOT_MAX_STR];
-    const char *def_pat = cfg.default_pattern;
-    if (get_loader_var_ascii(L"LoaderEntryDefault", def_var, sizeof(def_var))) {
-        def_pat = def_var;
-    }
-    if (def_pat && def_pat[0]) {
-        for (int i = 0; i < entry_count; ++i) {
-            if (bls_glob_match(def_pat, entries[i].id)) {
-                selected = i;
-                break;
-            }
-        }
-    }
-
-    if (cfg.timeout_sec == 0) {
+    int selected = boot_selection(&cfg, entries, entry_count);
+    if (cfg.timeout_sec == 0 && !interrupt_hidden_menu()) {
         return boot_selected_entry(ImageHandle, esp_root, &entries[selected]);
     }
 

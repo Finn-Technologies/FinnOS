@@ -54,10 +54,24 @@ static int parse_nonneg_int(const char *s, size_t len, int *out) {
     int v = 0;
     for (size_t i = 0; i < len; ++i) {
         if (s[i] < '0' || s[i] > '9') return 0;
-        v = v * 10 + (s[i] - '0');
+        int digit = s[i] - '0';
+        if (v > (INT32_MAX - digit) / 10) return 0;
+        v = v * 10 + digit;
     }
     *out = v;
     return 1;
+}
+
+void bls_apply_timeout(BootLoaderConfig *cfg, const char *value, int one_shot) {
+    int seconds;
+    if (str_eq_ci(value, "menu-force")) {
+        cfg->timeout_sec = -1;
+    } else if (str_eq_ci(value, "menu-hidden")) {
+        cfg->timeout_sec = 0;
+    } else if (parse_nonneg_int(value, str_len(value), &seconds) && seconds <= INT32_MAX / 1000) {
+        /* A zero one-shot is the OS request to wait indefinitely at the menu. */
+        cfg->timeout_sec = (one_shot && !seconds) ? -1 : seconds;
+    }
 }
 
 void bls_config_init(BootLoaderConfig *cfg) {
@@ -88,20 +102,14 @@ void bls_parse_loader_conf(const char *text, size_t len, BootLoaderConfig *cfg) 
 
         char key[32];
         char val[FINN_BOOT_MAX_STR];
+        if (line_end - v_start >= sizeof(val)) continue;
         str_copy(key, sizeof(key), text + line_start, k_end - line_start);
         str_copy(val, sizeof(val), text + v_start, line_end - v_start);
 
         if (str_eq_ci(key, "default")) {
             str_copy(cfg->default_pattern, sizeof(cfg->default_pattern), val, str_len(val));
         } else if (str_eq_ci(key, "timeout")) {
-            int sec = 0;
-            if (str_eq_ci(val, "menu-force")) {
-                cfg->timeout_sec = -1;
-            } else if (str_eq_ci(val, "menu-hidden")) {
-                cfg->timeout_sec = 0;
-            } else if (parse_nonneg_int(val, str_len(val), &sec)) {
-                cfg->timeout_sec = sec;
-            }
+            bls_apply_timeout(cfg, val, 0);
         } else if (str_eq_ci(key, "editor")) {
             cfg->editor_allowed = !(str_eq_ci(val, "no") || str_eq_ci(val, "0") || str_eq_ci(val, "false"));
         } else if (str_eq_ci(key, "auto-entries")) {

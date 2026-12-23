@@ -105,8 +105,79 @@ static void test_firmware_identity(void) {
     assert(!image_file_path(dp, buf, 16));
 }
 
+static struct {
+    const CHAR16 *name;
+    const CHAR16 *value;
+} preferences[] = {
+    {L"LoaderConfigTimeout", L"15"},
+    {L"LoaderConfigTimeoutOneShot", L"0"},
+    {L"LoaderEntryDefault", L"second.conf"},
+    {L"LoaderEntryOneShot", L"third.conf"}
+};
+static int deny_delete;
+static UINTN short_variable;
+
+static int find_setting(const CHAR16 *name) {
+    for (int i = 0; i < 4; ++i) {
+        if (u16_len(name) == u16_len(preferences[i].name) &&
+            !memcmp(name, preferences[i].name, u16_len(name) * sizeof(CHAR16))) return i;
+    }
+    return -1;
+}
+
+static EFI_STATUS EFIAPI read_setting(const CHAR16 *name, const EFI_GUID *guid,
+                                      UINT32 *attrs, UINTN *size, void *buf) {
+    assert(guid == &gSystemdLoaderGuid);
+    int i = find_setting(name);
+    if (i < 0 || !preferences[i].value) return EFI_NOT_FOUND;
+    UINTN bytes = (u16_len(preferences[i].value) + 1) * sizeof(CHAR16);
+    if (short_variable && i == 3) bytes -= short_variable;
+    assert(bytes <= *size);
+    *attrs = 7;
+    *size = bytes;
+    memcpy(buf, preferences[i].value, bytes);
+    return EFI_SUCCESS;
+}
+
+static EFI_STATUS EFIAPI remove_setting(const CHAR16 *name, const EFI_GUID *guid,
+                                        UINT32 attrs, UINTN size, const void *buf) {
+    assert(guid == &gSystemdLoaderGuid && attrs == 7 && !size && !buf);
+    int i = find_setting(name);
+    assert(i == 1 || i == 3);
+    if (deny_delete) return EFI_LOAD_ERROR;
+    preferences[i].value = NULL;
+    return EFI_SUCCESS;
+}
+
+static void test_boot_preferences(void) {
+    EFI_RUNTIME_SERVICES runtime = {.GetVariable = read_setting, .SetVariable = remove_setting};
+    gRT = &runtime;
+    BootEntry entries[] = {{.id = "first.conf"}, {.id = "second.conf"}, {.id = "third.conf"}};
+    BootLoaderConfig cfg = {.timeout_sec = 3, .default_pattern = "f*.conf"};
+    assert(boot_selection(&cfg, entries, 3) == 2 && cfg.timeout_sec == -1);
+    assert(!preferences[1].value && !preferences[3].value);
+    assert(boot_selection(&cfg, entries, 3) == 1 && cfg.timeout_sec == 15);
+    preferences[1].value = L"4";
+    preferences[3].value = L"first.conf";
+    deny_delete = 1;
+    assert(boot_selection(&cfg, entries, 3) == 1 && cfg.timeout_sec == 15);
+    deny_delete = 0;
+    assert(boot_selection(&cfg, entries, 3) == 0 && cfg.timeout_sec == 4);
+    for (short_variable = 1; short_variable <= 2; ++short_variable) {
+        preferences[3].value = L"third.conf";
+        assert(boot_selection(&cfg, entries, 3) == 1 && !preferences[3].value);
+    }
+    short_variable = 0;
+    preferences[3].value = L"*";
+    assert(boot_selection(&cfg, entries, 3) == 1);
+    preferences[2].value = L"removed.conf";
+    assert(boot_selection(&cfg, entries, 3) == 0);
+    gRT = NULL;
+}
+
 int main(void) {
     test_firmware_identity();
+    test_boot_preferences();
     EFI_FILE_PROTOCOL root = {.Open = open_file, .Close = close_file,
                               .Read = read_data, .GetInfo = file_info};
     EFI_BOOT_SERVICES services = {.AllocatePool = allocate, .FreePool = release,

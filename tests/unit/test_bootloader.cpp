@@ -58,6 +58,23 @@ void test_loader_conf_and_bls() {
     assert(bls_glob_match(cfg.default_pattern, "finnos-a.conf") == 1);
     assert(bls_glob_match(cfg.default_pattern, "ubuntu.conf") == 0);
 
+    for (const char *value : {"-1", "1s", "2147484", "2147483648", "9999999999999999999"}) {
+        bls_apply_timeout(&cfg, value, 0);
+        assert(cfg.timeout_sec == 5);
+    }
+    bls_apply_timeout(&cfg, "0", 0);
+    assert(cfg.timeout_sec == 0);
+    bls_apply_timeout(&cfg, "0", 1);
+    assert(cfg.timeout_sec == -1);
+    bls_apply_timeout(&cfg, "menu-hidden", 1);
+    assert(cfg.timeout_sec == 0);
+    bls_apply_timeout(&cfg, "menu-force", 0);
+    assert(cfg.timeout_sec == -1);
+    bls_apply_timeout(&cfg, "2147483", 1);
+    assert(cfg.timeout_sec == 2147483);
+    assert(!bls_parse_boot_count("finnos+99999999999.conf", nullptr, nullptr));
+    assert(!bls_parse_boot_count("finnos+5-2147483648.conf", nullptr, nullptr));
+
     const char* entry_txt =
         "title FinnOS (A)\n"
         "version 1.0.0\n"
