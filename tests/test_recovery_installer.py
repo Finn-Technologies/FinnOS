@@ -17,6 +17,7 @@ an isolated fake-tool + real-filesystem harness (no root, no internet):
   - Live USB erase protection & recovery systemd unit wiring.
 """
 
+import gzip
 import hashlib
 from pathlib import Path
 import re
@@ -1140,12 +1141,59 @@ exec /usr/bin/install "$@"
             release = Path(h.mnt_dir) / "etc/os-release"
             release.parent.mkdir()
             release.write_text("ID='finnos'\n")
+            kernel = Path(h.mnt_dir) / "boot/vmlinuz-linux"
+            kernel.parent.mkdir()
+            kernel.write_bytes(b"existing")
             result = h.run(["--disk", h.disk, "--mode", "repair-boot", "--root-part", h.disk + "p1",
                             "--firmware", "bios", "--offline-only", "--yes"])
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("mount -t btrfs -o ro,rescue=nologreplay,nosuid,nodev,noexec", h.calls())
             self.assertIn(f"mount -t btrfs {h.disk}p1 {h.mnt_dir}", h.calls())
             self.assertNotIn("mkfs.", h.calls())
+            self.assertEqual(kernel.read_bytes(), b"existing")
+
+    def test_repair_requires_matching_kernel_before_creating_an_esp(self):
+        for case in ("arm", "different-digest", "different-release", "ambiguous", "symlink", "missing"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                h = _InstallerHarness(tmp, existing_parts=[
+                    {"name": "nvme0n1p1", "partn": 1, "fstype": "ext4", "size": 60 * 1024**3},
+                ], parted_free=_free_range(61 * 1024**3, 62 * 1024**3))
+                root = Path(h.mnt_dir)
+                (root / "etc").mkdir()
+                (root / "etc/os-release").write_text("ID=finnos\n")
+                modules = root / "usr/lib/modules/7.3"
+                modules.mkdir(parents=True)
+                (modules / "modules.dep").write_text("module\n")
+                if case in ("arm", "different-digest", "different-release"):
+                    h._write_tool("uname", 'if [ "$1" = -r ]; then echo 7.3; else echo aarch64; fi')
+                    live = Path(h.airootfs)
+                    (live / "boot").mkdir()
+                    (live / "boot/Image").write_bytes(b"package kernel")
+                    version = "7.4" if case == "different-release" else "7.3"
+                    deps = live / "usr/lib/modules" / version / "modules.dep"
+                    deps.parent.mkdir(parents=True)
+                    deps.write_text("module\n")
+                    manifest = root / "var/lib/pacman/local/linux-aarch64-7.3-1/mtree"
+                    manifest.parent.mkdir(parents=True)
+                    digest = hashlib.sha256(b"wrong" if case == "different-digest" else b"package kernel")
+                    manifest.write_bytes(gzip.compress(f"./boot/Image sha256digest={digest.hexdigest()}\n".encode()))
+                elif case == "ambiguous":
+                    (modules / "vmlinuz").write_bytes(b"first")
+                    other = modules.parent / "7.4"
+                    other.mkdir()
+                    (other / "vmlinuz").write_bytes(b"second")
+                    (other / "modules.dep").write_text("module\n")
+                elif case == "symlink":
+                    (modules / "vmlinuz").symlink_to(h.disk)
+                result = h.run(["--disk", h.disk, "--mode", "repair-boot", "--root-part", h.disk + "p1",
+                                "--esp-action", "create-esp", "--firmware", "uefi", "--offline-only", "--yes"])
+                if case == "arm":
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertEqual((root / "boot/vmlinuz-linux").read_bytes(), b"package kernel")
+                else:
+                    self.assert_no_disk_writes(h, result, "No matching kernel")
+                    self.assertFalse((root / "boot/vmlinuz-linux").exists())
+                self.assertEqual(Path(h.mounts_file).read_text(), "")
 
     def test_reinstall_preserves_home_accounts_hostname_and_oobe(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1238,6 +1286,11 @@ exec /usr/bin/install "$@"
             release = Path(h.mnt_dir) / "usr/lib/os-release"
             release.parent.mkdir(parents=True)
             release.write_text('ID="finnos"\n')
+            modules = release.parent / "modules/7.3"
+            modules.mkdir(parents=True)
+            (modules / "vmlinuz").write_bytes(b"installed kernel")
+            (modules / "modules.dep").write_text("module\n")
+            (modules / "pkgbase").write_text("linux\n")
             (Path(h.mnt_dir) / "etc").mkdir()
             (Path(h.mnt_dir) / "etc/os-release").symlink_to("../usr/lib/os-release")
             with open(h.disk + "p1", "wb") as blank:
@@ -1254,6 +1307,7 @@ exec /usr/bin/install "$@"
             self.assertIn("mount -t ext4 -o ro,noload,nosuid,nodev,noexec", h.calls())
             self.assertLess(h.calls().index("umount " + h.mnt_dir), h.calls().index("mkfs.vfat"))
             self.assertIn("FINN_BOOT_REPAIR_COMPLETE", res.stdout)
+            self.assertEqual((Path(h.mnt_dir) / "boot/vmlinuz-linux").read_bytes(), b"installed kernel")
 
     def test_tampered_offline_image_sha512_rejected_before_touching_disk(self):
         with tempfile.TemporaryDirectory() as tmp:

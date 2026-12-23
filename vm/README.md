@@ -63,6 +63,8 @@ For UEFI, select an EFI System Partition (GPT EFI type or MBR `0xef`). A label s
 
 For `repair-boot` and `reinstall`, choose the existing ext4 or Btrfs FinnOS root. Before changing EFI, the installer mounts the root read-only with journal or tree-log replay disabled, checks its UUID and FinnOS identity, and checks the T2 profile when applicable. An unreadable root or missing FinnOS identity stops the operation. UEFI repair requires an existing ESP or sufficient unallocated space for a new one.
 
+If the boot kernel is missing, repair looks for one installed kernel with its matching module tree. On ARM64 it can also restore the package's `Image` after checking its SHA-256 digest against the installed package manifest. A copy from the live system requires matching module releases on both systems. Recovery stops before creating or formatting an EFI partition if it cannot identify a suitable kernel. Intel T2 repair uses the installed T2 package and its own boot checks.
+
 The bootloader for the requested firmware must install successfully. A clean x86 GPT install can also set up the other firmware path. UEFI installation alongside another system and UEFI repair leave BIOS boot code alone. When firmware registration fails, GRUB only uses the removable path if the fallback filename is free. The installer checks for a nonempty EFI loader for the machine architecture. Boot the disk on the target machine to verify firmware behavior.
 
 On success or failure, the installer releases its target mounts in reverse order. If a mount was replaced or is busy, inspect the reported location before retrying. The installer leaves unrelated mounts alone.

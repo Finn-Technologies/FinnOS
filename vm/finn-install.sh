@@ -1262,6 +1262,56 @@ mount_esp() {
     [ "$(findmnt -no SOURCE -T "$dest")" -ef "$ESP" ] || die "$ESP is not mounted at $dest"
 }
 
+# A replacement ESP has no kernel for mkinitcpio. The installed modules
+# own the kernel on x86. On ARM the package owns /boot/Image instead, so
+# require the installed package digest before using any live-media copy.
+repair_kernel_source() {
+    local kernel dir release digest candidate
+    local -a kernels=() manifests=()
+    for kernel in "$MNT"/usr/lib/modules/*/vmlinuz; do
+        dir="${kernel%/*}"
+        [ -f "$kernel" ] && [ -s "$kernel" ] && [ -s "$dir/modules.dep" ] || continue
+        [ "$(readlink -f "$kernel")" = "$kernel" ] || continue
+        if [ -f "$dir/pkgbase" ] && ! grep -Fxq linux "$dir/pkgbase"; then continue; fi
+        kernels+=("$kernel")
+    done
+    if [ "${#kernels[@]}" = 1 ]; then
+        printf '%s\n' "${kernels[0]}"
+        return
+    fi
+    [ "${#kernels[@]}" = 0 ] || return 1
+    case "$ARCH_NOW" in aarch64|arm64) ;; *) return 1 ;; esac
+    for candidate in "$MNT"/var/lib/pacman/local/linux-aarch64-[0-9]*/mtree; do
+        [ -f "$candidate" ] && [ "$(readlink -f "$candidate")" = "$candidate" ] || continue
+        manifests+=("$candidate")
+    done
+    [ "${#manifests[@]}" = 1 ] || return 1
+    digest="$(gzip -dc "${manifests[0]}" | awk '$1=="./boot/Image" {
+        for (i=2;i<=NF;i++) if ($i ~ /^sha256digest=/) print substr($i,14)
+    }')" || return 1
+    [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || return 1
+    release="$(uname -r)"
+    for candidate in "$MNT/boot/Image" "$LIVE_AIROOTFS/boot/Image" "$LIVE_AIROOTFS/boot/vmlinuz-linux"; do
+        [ -f "$candidate" ] && [ -s "$candidate" ] && [ ! -L "$candidate" ] || continue
+        if [ "$candidate" = "$MNT/boot/Image" ]; then
+            [ "$PROBE_MOUNTED" != 1 ] || [ "$ESP_MOUNT_REL" != /boot ] || continue
+        else
+            [ "$OFFLINE_ROOT" -ef "$LIVE_AIROOTFS" ] && [ -s "$LIVE_AIROOTFS/usr/lib/modules/$release/modules.dep" ] &&
+                [ -s "$MNT/usr/lib/modules/$release/modules.dep" ] || continue
+        fi
+        if [ "$(sha256sum < "$candidate" | awk '{print $1}')" = "$digest" ]; then
+            printf '%s\n' "$candidate"
+            return
+        fi
+    done
+    return 1
+}
+
+require_repair_kernel() {
+    REPAIR_KERNEL="$(repair_kernel_source)" ||
+        die "No matching kernel for this FinnOS installation. Use matching recovery media or reinstall while keeping data."
+}
+
 # Read-only mounts can still replay a journal. Inspect the installed system
 # without replaying it, before changing the partition table or any boot files.
 probe_installed_root() {
@@ -1281,7 +1331,7 @@ probe_installed_root() {
     PROBE_MOUNTED=1
     source="$(findmnt -no SOURCE -T "$MNT")" || die "cannot verify the mounted root"
     [ "${source%%\[*}" -ef "$ROOT_PART_ARG" ] || die "unexpected root mount"
-    for entry in etc usr var var/lib root home boot boot/efi; do
+    for entry in etc usr var var/lib root home boot boot/efi boot/vmlinuz-linux; do
         [ ! -L "$MNT/$entry" ] || die "Refusing to follow a symlink at /$entry on the selected root."
     done
     release="$MNT/etc/os-release"
@@ -1303,6 +1353,12 @@ probe_installed_root() {
         if [ -z "$SRC" ] || [ ! -f "$SRC/vm/finn-chroot.sh" ]; then
             die "The generic boot repair fallback cannot restore an Intel T2 boot entry."
         fi
+    elif [ "$INSTALL_MODE" = repair-boot ] && [ "$FIRMWARE_ARG" = uefi ] &&
+         { [ -z "$ESP" ] || [ "$ESP_ACTION" = format-esp ]; }; then
+        # Check the new ESP can actually be populated before creating it.
+        if [ "$ESP_MOUNT_REL" = /boot ] || [ ! -s "$MNT/boot/vmlinuz-linux" ]; then
+            require_repair_kernel
+        fi
     fi
     umount "$MNT" || die "could not unmount the root probe"
     PROBE_MOUNTED=0
@@ -1323,11 +1379,17 @@ mount_root() {
 }
 
 prepare_installed_boot() {
+    if [ "$FIRMWARE_ARG" = uefi ]; then
+        if [ -z "$ESP" ]; then
+            find_free_gap_mb "$ESP_MIB"
+            [ -n "$GAP_START_MB" ] || die "UEFI requires an EFI System Partition or free space to create one."
+        else
+            resolve_esp_mount_policy "$ESP" "$PT_TYPE"
+        fi
+    fi
     probe_installed_root
     [ "$FIRMWARE_ARG" = uefi ] || return 0
     if [ -z "$ESP" ]; then
-        find_free_gap_mb "$ESP_MIB"
-        [ -n "$GAP_START_MB" ] || die "UEFI requires an EFI System Partition or free space to create one."
         echo "Creating a $ESP_MIB MiB EFI System Partition in unallocated space"
         create_part_in_range "$PT_TYPE" FINNOS_EFI fat32 "$GAP_START_MB" "$((GAP_START_MB + ESP_MIB))" esp
         ESP="$CREATED_PART"
@@ -1364,6 +1426,11 @@ if [ "$INSTALL_MODE" = "repair-boot" ]; then
     fi
 
     step "[3/4] REPAIR BOOTLOADER"
+    if [ ! -f "$MNT/usr/share/finn/t2/linux-t2.preset" ] && [ ! -s "$MNT/boot/vmlinuz-linux" ]; then
+        require_repair_kernel
+        echo "Restoring the installed kernel before rebuilding the boot entry"
+        install -m644 "$REPAIR_KERNEL" "$MNT/boot/vmlinuz-linux"
+    fi
     export ROOTUUID
     export FINN_DISK="$DISK"
     export FINN_FIRMWARE="$FIRMWARE_ARG"
