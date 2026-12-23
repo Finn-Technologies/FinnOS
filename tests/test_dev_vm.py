@@ -3,6 +3,7 @@
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -101,6 +102,8 @@ case "$2" in
     *db.lck*) [[ "$2" = 'test ! -e /var/lib/pacman/db.lck' && ! -e "$HOME/db.lck" ]] ;;
     'mkdir -p '*tar*) cd "$HOME"; bash -ec "$2" ;;
     'bash -e -o pipefail -s') bash -n ;;
+    *'-- provision '*) cat > "$HOME/user"; bash -n "$HOME/user" ;;
+    *'make install'*) printf '%s\n' "$2" > "$HOME/install" ;;
     *'bash -se -o pipefail') cat > "$HOME/restart"; bash -n "$HOME/restart" ;;
 esac
 """)
@@ -123,6 +126,41 @@ esac
         result = self.deploy("--no-restar")
         self.assertEqual(result.returncode, 2)
         self.assertFalse(self.calls.exists())
+
+    def test_required_units_and_local_state_survive_redeployment(self):
+        result = self.deploy("--no-restart", FINN_SKIP_HOMEBREW="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.calls.read_text()
+        self.assertIn("bash -se -o pipefail -- provision 1", calls)
+        self.assertIn("systemctl enable finn-login-auth finn-greeter finn-recovery", calls)
+        self.assertIn("/etc/systemd/system/finn-recovery.service", calls)
+        self.assertIn("if [ ! -f /var/lib/finn/installed ]", (self.home / "install").read_text())
+        self.assertNotIn("chgrp -R finn /usr/share/finn /var/lib/finn", calls)
+        user = (self.home / "user").read_text()
+        self.assertNotIn("rm -f /etc/sudoers.d/", user)
+        self.assertNotIn("passwd -d", user)
+        self.assertIn("useradd -m -g finn", user)
+        self.assertIn("runuser -u finn -- flatpak", user)
+
+    @unittest.skipUnless(sys.platform == "linux" and shutil.which("visudo"), "requires guest sudo tools")
+    def test_guest_policy_staging_validates_and_preserves_overrides(self):
+        result = self.deploy("--no-restart")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        user = (self.home / "user").read_text()
+        policy = user.split("install -d -m755 /etc/sudoers.d", 1)[0]
+        for line in user.splitlines():
+            if line.strip().startswith("install_rule "):
+                policy += line.strip().replace("/etc/sudoers.d/", '"$HOME"/') + "\n"
+        rule = self.home / "finn-display"
+        override = self.home / "10-wheel"
+        override.write_text("# existing rule\n")
+        for _ in range(2):
+            subprocess.run(["bash", "-eo", "pipefail", "-c", policy], check=True, cwd=self.home, env=self.env)
+            self.assertEqual(rule.stat().st_mode & 0o777, 0o440)
+            self.assertEqual(rule.read_text(),
+                             "%finn ALL=(root) NOPASSWD: /usr/local/bin/finn-display --commit-reported\n")
+            self.assertEqual(override.read_text(), "# existing rule\n")
+            subprocess.run(["visudo", "-cf", rule], check=True, capture_output=True)
 
     def restart(self, *, login="", provisioned=True, inactive="", failed_start=False, root=False):
         result = self.deploy(ROOT_LOGIN=str(int(root)))

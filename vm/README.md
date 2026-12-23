@@ -47,6 +47,12 @@ Default target is `FINN_HOST=finn@10.211.55.6` (`FINN_REMOTE=~/finnos`):
   service separately. It checks the greeter on a signed-out machine and the
   desktop during first-run setup or an active login. A login marker that no
   longer matches its account stops the restart.
+  Repeated deploys preserve the installed-app list and existing sudoers
+  entries. The developer account starts with a locked password and gets
+  passwordless sudo on creation. Keep this VM private. The display rule
+  permits the `finn` group to commit a reported mode. The login service,
+  greeter and Recovery must all install and enable successfully.
+  Set `FINN_SKIP_HOMEBREW=1` locally to skip the optional Homebrew step.
 - `vm/restart-compositor.sh` — restarts `finn-comp` on the VM.
 - `vm/shot.sh [out.png]` — captures the desktop via `grim` (fallback: `/run/finn/state/capture-request`).
 - `vm/test-boot.sh [finnos.iso] [seconds]` — boots an `x86_64` ISO under QEMU and waits for systemd on `ttyS0`.

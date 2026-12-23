@@ -96,7 +96,7 @@ rsh "$HOST" "
         $SUDO pacman-key --populate
     fi
     $SUDO pacman -S --needed --noconfirm --ignore=systemd --ignore=systemd-libs \
-        base-devel cmake ninja pkgconf wayland wayland-protocols \
+        base-devel cmake ninja pkgconf wayland wayland-protocols pam pambase sudo \
         libxkbcommon freetype2 fontconfig libwebp libdrm libinput mesa seatd \
         grim qt6-base qt6-wayland qt6-svg qt6-imageformats qt6-tools qt6-declarative qt6-webengine \
         ca-certificates vulkan-icd-loader vulkan-virtio vulkan-swrast libx11 libxcursor libxi libxrandr libxkbcommon-x11 qt6-shadertools layer-shell-qt xorg-xwayland ttf-dejavu \
@@ -115,45 +115,44 @@ rsh "$HOST" "
 "
 
 echo "==> preparing the dev user"
-rsh "$HOST" "
-    set -e
-    if ! id -u finn >/dev/null 2>&1; then
-        $SUDO useradd -m -G wheel,input,video,render -s /bin/bash finn
-        if getent group seat >/dev/null; then
-            $SUDO usermod -aG seat finn
-        fi
-        $SUDO passwd -d finn
-        $SUDO install -d -m755 /etc/sudoers.d
-        $SUDO rm -f /etc/sudoers.d/wheel /etc/sudoers.d/finn
-        printf '%%wheel ALL=(ALL:ALL) ALL\n' | $SUDO tee /etc/sudoers.d/10-wheel >/dev/null
-        $SUDO chmod 0440 /etc/sudoers.d/10-wheel
-        echo 'finn ALL=(ALL:ALL) NOPASSWD: ALL' | $SUDO tee /etc/sudoers.d/20-finn-dev >/dev/null
-        $SUDO chmod 0440 /etc/sudoers.d/20-finn-dev
-    fi
-    if [ ! -f /var/lib/finn/oobe_complete ]; then
-        printf 'finn ALL=(root) NOPASSWD: /usr/local/libexec/finn-oobe-apply\n' | $SUDO tee /etc/sudoers.d/finn-oobe >/dev/null
-        $SUDO chmod 0440 /etc/sudoers.d/finn-oobe
-    fi
-    $SUDO usermod -aG audio finn 2>/dev/null || true
-    $SUDO loginctl enable-linger finn 2>/dev/null || true
-    $SUDO systemctl --global enable pipewire.socket pipewire-pulse.socket wireplumber.service 2>/dev/null || true
-    $SUDO runuser -u finn -- flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo 2>/dev/null || true
-    BREW_USER=\$(cat /var/lib/finn/primary_user 2>/dev/null | tr -d '[:space:]')
-    [ -n \"\$BREW_USER\" ] && id -u \"\$BREW_USER\" >/dev/null 2>&1 || BREW_USER=finn
-    if getent group audio >/dev/null; then
-        $SUDO usermod -aG audio \"\$BREW_USER\"
-    fi
-    BREW_GRP=\$(id -gn \"\$BREW_USER\" 2>/dev/null || printf '%s' \"\$BREW_USER\")
-    $SUDO install -Dm644 $REMOTE/base/airootfs/etc/profile.d/homebrew.sh /etc/profile.d/homebrew.sh
-    if [ \"\${FINN_SKIP_HOMEBREW:-0}\" != \"1\" ] && [ -f $REMOTE/scripts/install-homebrew.sh ]; then
-        # The Homebrew owner may be unable to read the SSH user's directory.
-        (
-            BREW_INSTALLER=\$(cd $REMOTE && pwd)/scripts/install-homebrew.sh &&
-                cd / &&
-                $SUDO bash \"\$BREW_INSTALLER\" --owner \"\${BREW_USER}:\${BREW_GRP}\"
-        ) || true
-    fi
-"
+skip_brew=0
+if [ "${FINN_SKIP_HOMEBREW:-0}" = 1 ]; then skip_brew=1; fi
+rsh "$HOST" "cd $REMOTE && $SUDO bash -se -o pipefail -- provision $skip_brew" <<'PROVISION'
+# A reused guest may have locally maintained policies, including under the
+# old names. Leave those rules and any administrator overrides intact.
+install_rule() {
+    if [ -e "$1" ] || [ -L "$1" ]; then return 0; fi
+    printf '%s\n' "$2" | visudo -cf - >/dev/null
+    printf '%s\n' "$2" | install -m0440 /dev/stdin "$1"
+}
+install -d -m755 /etc/sudoers.d
+getent group finn >/dev/null || groupadd finn
+if ! id -u finn >/dev/null 2>&1; then
+    useradd -m -g finn -G wheel,input,video,render -s /bin/bash finn
+    if getent group seat >/dev/null; then usermod -aG seat finn; fi
+    install_rule /etc/sudoers.d/10-wheel '%wheel ALL=(ALL:ALL) ALL'
+    install_rule /etc/sudoers.d/20-finn-dev 'finn ALL=(ALL:ALL) NOPASSWD: ALL'
+fi
+install_rule /etc/sudoers.d/finn-display '%finn ALL=(root) NOPASSWD: /usr/local/bin/finn-display --commit-reported'
+if [ ! -f /var/lib/finn/oobe_complete ]; then
+    install_rule /etc/sudoers.d/finn-oobe 'finn ALL=(root) NOPASSWD: /usr/local/libexec/finn-oobe-apply'
+fi
+usermod -aG audio finn 2>/dev/null || true
+loginctl enable-linger finn 2>/dev/null || true
+systemctl --global enable pipewire.socket pipewire-pulse.socket wireplumber.service 2>/dev/null || true
+runuser -u finn -- flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo 2>/dev/null || true
+
+brew_user=$(cat /var/lib/finn/primary_user 2>/dev/null || true)
+if [ -z "$brew_user" ] || ! id -u -- "$brew_user" >/dev/null 2>&1; then brew_user=finn; fi
+if getent group audio >/dev/null; then usermod -aG audio -- "$brew_user"; fi
+install -Dm644 base/airootfs/etc/profile.d/homebrew.sh /etc/profile.d/homebrew.sh
+if [ "$2" != 1 ] && [ -f scripts/install-homebrew.sh ]; then
+    # The Homebrew owner may be unable to read the SSH user's directory.
+    installer="$PWD/scripts/install-homebrew.sh"
+    (cd / && bash "$installer" --owner "$brew_user:$(id -gn -- "$brew_user")") ||
+        echo "warning: Homebrew installation failed" >&2
+fi
+PROVISION
 
 echo "==> building"
 rsh "$HOST" 'bash -e -o pipefail -s' <<EOF
@@ -169,12 +168,14 @@ rsh "$HOST" "cd $REMOTE && $SUDO make install && \
              if [ -f src/compat/wl_clamp.c ]; then \
                  $SUDO gcc -shared -fPIC -O2 -o /usr/local/lib/libfinn_wl_clamp.so src/compat/wl_clamp.c -ldl -lwayland-client; \
              fi && \
-             $SUDO QT_QPA_PLATFORM=offscreen /usr/local/bin/finn-cursors /usr/share/finn/pointers /usr/share/icons && \
-             $SUDO install -d /var/lib/finn && \
-             printf 'settings\\nfiles\\nterminal\\nnotes\\nstore\\nviewer\\nmonitor\\ncalculator\\narchive\\ncapture\\ndeepsystem\\nelaris\\n' | $SUDO tee /var/lib/finn/installed >/dev/null && \
+             $SUDO install -d /etc/ld.so.conf.d && \
+             if [ ! -f /var/lib/finn/installed ]; then \
+                 $SUDO install -d -g finn /var/lib/finn && \
+                 printf 'settings\\nfiles\\nterminal\\nnotes\\nstore\\nviewer\\nmonitor\\ncalculator\\narchive\\ncapture\\ndeepsystem\\nelaris\\n' | $SUDO install -g finn -m0644 /dev/stdin /var/lib/finn/installed; \
+             fi && \
              printf '/usr/local/lib\\n' | $SUDO tee /etc/ld.so.conf.d/finn.conf >/dev/null && \
              $SUDO ldconfig && \
-             $SUDO chgrp -R finn /usr/share/finn /var/lib/finn"
+             $SUDO chgrp -R finn /usr/share/finn"
 
 echo "==> installing the session units & FinnOS identity"
 rsh "$HOST" "cd $REMOTE && \
@@ -182,7 +183,7 @@ rsh "$HOST" "cd $REMOTE && \
              $SUDO install -Dm644 base/airootfs/etc/os-release /usr/lib/os-release && \
              $SUDO install -Dm644 base/installed/etc/issue /etc/issue && \
              $SUDO install -Dm644 base/installed/etc/motd /etc/motd && \
-             $SUDO hostnamectl set-hostname finnos 2>/dev/null || printf 'finnos\n' | $SUDO tee /etc/hostname >/dev/null && \
+             ( $SUDO hostnamectl set-hostname finnos 2>/dev/null || printf 'finnos\n' | $SUDO tee /etc/hostname >/dev/null ) && \
              $SUDO install -Dm644 base/finn-comp.service /etc/systemd/system/finn-comp.service && \
              $SUDO install -Dm644 base/finn-session.service /etc/systemd/system/finn-session.service && \
              $SUDO install -Dm644 base/finn-user-runtime.service /etc/systemd/system/finn-user-runtime.service && \
@@ -192,6 +193,7 @@ rsh "$HOST" "cd $REMOTE && \
              $SUDO install -Dm644 base/finn-growfs.service /etc/systemd/system/finn-growfs.service && \
              $SUDO install -Dm644 base/finn-login-auth.service /etc/systemd/system/finn-login-auth.service && \
              $SUDO install -Dm644 base/finn-greeter.service /etc/systemd/system/finn-greeter.service && \
+             $SUDO install -Dm644 base/finn-recovery.service /etc/systemd/system/finn-recovery.service && \
              $SUDO install -Dm644 base/airootfs/etc/pam.d/finn-login-auth /etc/pam.d/finn-login-auth && \
              $SUDO install -Dm644 base/finn-tmpfiles.conf /usr/lib/tmpfiles.d/finn.conf && \
              $SUDO install -Dm644 base/airootfs/usr/lib/systemd/system/seatd.service.d/finn-runtime.conf /usr/lib/systemd/system/seatd.service.d/finn-runtime.conf && \
@@ -217,16 +219,10 @@ rsh "$HOST" "cd $REMOTE && \
              $SUDO systemctl daemon-reload && \
              $SUDO systemctl enable --now cups.socket cups.path avahi-daemon.service && \
              $SUDO systemctl enable seatd finn-comp finn-session finn-shell finn-wallpaper getty@tty2.service && \
-             if [ -x /usr/local/libexec/finn-login-auth ]; then \
-                 $SUDO systemctl enable finn-login-auth || echo 'WARN: could not enable finn-login-auth'; \
-             else \
-                 echo 'WARN: finn-login-auth not enabled: /usr/local/libexec/finn-login-auth is missing'; \
-             fi && \
-             if [ -x /usr/local/bin/finn-greeter ]; then \
-                 $SUDO systemctl enable finn-greeter || echo 'WARN: could not enable finn-greeter'; \
-             else \
-                 echo 'WARN: finn-greeter not enabled: /usr/local/bin/finn-greeter is missing'; \
-             fi && \
+             for program in /usr/local/libexec/finn-login-auth /usr/local/bin/finn-greeter /usr/local/bin/recovery-mode; do \
+                 if [ ! -x \"\$program\" ]; then echo \"error: missing \$program\" >&2; exit 1; fi; \
+             done && \
+             $SUDO systemctl enable finn-login-auth finn-greeter finn-recovery && \
              $SUDO systemctl set-default graphical.target"
 
 if [ "$RESTART" = "1" ]; then
