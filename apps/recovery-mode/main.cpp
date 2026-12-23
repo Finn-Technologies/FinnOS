@@ -1305,8 +1305,9 @@ public:
         PageNetwork = 10,
     };
 
-    explicit RecoveryWindow(bool signed_live = owner_signed_live())
-        : FinnLayerWindow(Layer::Overlay, QStringLiteral("recovery-mode")) {
+    explicit RecoveryWindow(bool signed_live = owner_signed_live(),
+                            QString installer = QString::fromUtf8(finn::kFinnInstallBin))
+        : FinnLayerWindow(Layer::Overlay, QStringLiteral("recovery-mode")), installer_(std::move(installer)) {
         setAnchors(AnchorTop | AnchorBottom | AnchorLeft | AnchorRight);
         setExclusiveZone(-1);
         setKeyboardMode(KeyboardMode::Exclusive);
@@ -1451,7 +1452,7 @@ protected:
     void keyPressEvent(QKeyEvent* e) override {
         if (e->key() == Qt::Key_Escape) {
             if (terminal_win_ && terminal_win_->isVisible()) { terminal_win_->hide(); return; }
-            if (stack_->currentIndex() != PageHub && stack_->currentIndex() != PageInstallProgress) goBack();
+            if (stack_->currentIndex() != PageHub) goBack();
             return;
         }
         if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) {
@@ -1602,8 +1603,9 @@ private:
         const bool is_hub = (idx == PageHub);
         const bool is_prog = (idx == PageInstallProgress);
         const bool is_done = (idx == PageComplete);
-        shared_nav_box_->setVisible(!is_prog && !is_done);
-        nav_back_->setVisible(!is_hub && !is_prog && !is_done);
+        const bool can_navigate = (!is_prog || install_failed_) && !is_done;
+        shared_nav_box_->setVisible(can_navigate);
+        nav_back_->setVisible(!is_hub && can_navigate);
         nav_next_->setVisible(!is_prog && !is_done && idx != PageDiskUtility &&
                               idx != PageLogs && idx != PageKeyboard && idx != PageNetwork);
         if (idx == PageInstallTarget) {
@@ -1619,6 +1621,7 @@ private:
     void goBack() {
         const int idx = stack_->currentIndex();
         if (idx == PageDiskUtility && du_busy_) return;
+        if (idx == PageInstallProgress && !install_failed_) return;
         if (idx == PageKeyboard || idx == PageNetwork) { goTo(PageHub); return; }
         if (idx == PageDiskUtility && du_return_to_target_) {
             du_return_to_target_ = false;
@@ -2143,6 +2146,7 @@ private:
         col->setSpacing(12);
 
         install_step_lbl_ = new QLabel(QStringLiteral("Verifying offline OS image..."), host);
+        install_step_lbl_->setTextFormat(Qt::PlainText);
         install_step_lbl_->setFont(oobe_font(17, QFont::DemiBold, -0.2));
         install_step_lbl_->setWordWrap(true);
         col->addWidget(install_step_lbl_);
@@ -2151,19 +2155,19 @@ private:
         col->addWidget(install_bar_);
 
         install_detail_lbl_ = new QLabel(QStringLiteral("Installing directly from local media."), host);
+        install_detail_lbl_->setTextFormat(Qt::PlainText);
         install_detail_lbl_->setFont(oobe_font(13, QFont::Normal));
         install_detail_lbl_->setWordWrap(true);
         col->addWidget(install_detail_lbl_);
 
-        auto* toggle_log = new QuietLink(QStringLiteral("Show install log"), false, host);
-        connect(toggle_log, &QAbstractButton::clicked, this, [this, toggle_log]() {
-            const bool vis = !install_log_->isVisible();
-            install_log_->setVisible(vis);
-            toggle_log->setLabelText(vis ? QStringLiteral("Hide install log") : QStringLiteral("Show install log"));
+        toggle_log_ = new QuietLink(QStringLiteral("Show install log"), false, host);
+        connect(toggle_log_, &QAbstractButton::clicked, this, [this]() {
+            setInstallLogVisible(!install_log_->isVisible());
         });
-        col->addWidget(toggle_log, 0, Qt::AlignLeft);
+        col->addWidget(toggle_log_, 0, Qt::AlignLeft);
 
         install_log_ = new QPlainTextEdit(host);
+        install_log_->setMaximumBlockCount(4000);
         install_log_->setReadOnly(true);
         install_log_->setFrameShape(QFrame::NoFrame);
         install_log_->setFixedHeight(220);
@@ -2193,13 +2197,47 @@ private:
         }
     }
 
+    void setInstallLogVisible(bool visible) {
+        install_log_->setVisible(visible);
+        toggle_log_->setLabelText(visible ? QStringLiteral("Hide install log") : QStringLiteral("Show install log"));
+    }
+
+    void readInstallerOutput(QProcess* proc, bool finished) {
+        // A pipe read can split a progress marker or a UTF-8 character.
+        while (proc->canReadLine() || (finished && proc->bytesAvailable() > 0)) {
+            const auto line = QString::fromUtf8(proc->readLine()).trimmed();
+            if (line.isEmpty()) continue;
+            install_log_->appendPlainText(line);
+            if (install_error_.isEmpty() && line.startsWith(QStringLiteral("error: "))) {
+                install_error_ = line.mid(7);
+            }
+            parseInstallStepLine(line);
+        }
+    }
+
+    void showInstallFailure(const QString& detail) {
+        install_failed_ = true;
+        install_bar_->stop();
+        install_step_lbl_->setText(selected_mode_ == InstallMode::RepairBootloader
+            ? QStringLiteral("Startup repair did not complete") : QStringLiteral("Installation did not complete"));
+        install_detail_lbl_->setText(install_error_.isEmpty() ? detail : install_error_);
+        install_log_->appendPlainText(detail);
+        setInstallLogVisible(true);
+        // A failed attempt may have changed the table before it stopped.
+        disks_.clear();
+        detected_oses_.clear();
+        updateChrome();
+    }
+
     void startInstall() {
         if (!current_plan_.valid || current_plan_.finn_install_args.empty()) return;
         if (needsConfirmation() && !destructive_confirmed_) return;
         if (!writableDiskAt(selected_disk_idx_)) return;
+        install_failed_ = false;
+        install_error_.clear();
         goTo(PageInstallProgress);
         install_log_->clear();
-        install_log_->setVisible(false);
+        setInstallLogVisible(false);
         install_step_lbl_->setText(QStringLiteral("Starting offline installer..."));
         install_detail_lbl_->setText(selected_mode_ == InstallMode::RepairBootloader
             ? QStringLiteral("Checking the selected system.") : QStringLiteral("Verifying local image integrity."));
@@ -2220,31 +2258,28 @@ private:
             args << QStringLiteral("--keyboard") << name;
         }
         connect(proc, &QProcess::readyReadStandardOutput, this, [this, proc]() {
-            const QString chunk = QString::fromUtf8(proc->readAllStandardOutput());
-            for (const QString& ln : chunk.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
-                install_log_->appendPlainText(ln);
-                parseInstallStepLine(ln);
-            }
+            readInstallerOutput(proc, false);
+        });
+        connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError error) {
+            if (error != QProcess::FailedToStart) return;
+            showInstallFailure(QStringLiteral("Could not start the installer. %1").arg(proc->errorString()));
+            proc->deleteLater();
         });
         connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
                 this, [this, proc](int code, QProcess::ExitStatus st) {
+                    readInstallerOutput(proc, true);
                     proc->deleteLater();
                     if (st == QProcess::NormalExit && code == 0) {
                         install_bar_->setProgress(1.0);
                         showInstallResult();
                         goTo(PageComplete);
                     } else {
-                        install_bar_->stop();
-                        install_step_lbl_->setText(selected_mode_ == InstallMode::RepairBootloader
-                            ? QStringLiteral("Startup repair did not complete") : QStringLiteral("Installation did not complete"));
-                        install_detail_lbl_->setText(QStringLiteral("Installer exited with code %1. Review the log below.").arg(code));
-                        install_log_->setVisible(true);
-                        shared_nav_box_->setVisible(true);
-                        nav_back_->setVisible(true);
-                        nav_next_->setVisible(false);
+                        showInstallFailure(st == QProcess::CrashExit
+                            ? QStringLiteral("The installer stopped unexpectedly.")
+                            : QStringLiteral("Installer exited with code %1.").arg(code));
                     }
                 });
-        proc->start(QString::fromUtf8(finn::kFinnInstallBin), args);
+        proc->start(installer_, args);
     }
 
     // ── Page 5: Plain, calm OOBE-matched Completion Screen ───────────────────
@@ -3137,6 +3172,10 @@ private:
     QLabel* install_detail_lbl_ = nullptr;
     QLabel* install_sub_lbl_ = nullptr;
     OobeProgressBar* install_bar_ = nullptr;
+    const QString installer_;
+    bool install_failed_ = false;
+    QString install_error_;
+    QuietLink* toggle_log_ = nullptr;
     QPlainTextEdit* install_log_ = nullptr;
 
     QLabel* complete_icon_lbl_ = nullptr;

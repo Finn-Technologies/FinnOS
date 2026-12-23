@@ -65,6 +65,8 @@ Before sharing an existing ESP the installer checks its contents read-only. When
 
 In Recovery, **Repair startup** offers a read-only scan for recognized volumes and a separate firmware status view. To change startup files, choose **Reinstall FinnOS bootloader**, select a root partition and confirm the review. No repair target is preselected. An unsuccessful scan or invalid plan leaves the live system's EFI partition alone.
 
+If the installer cannot start or stops with an error, Recovery opens the log. Use Back or Escape to return to the main menu and check the disk layout before retrying. An interrupted installation may already have changed the disk. Navigation stays locked while the installer runs.
+
 For `repair-boot` and `reinstall`, choose the existing ext4 or Btrfs FinnOS root. Before changing EFI, the installer mounts the root read-only with journal or tree-log replay disabled, checks its UUID and FinnOS identity, and checks the T2 profile when applicable. An unreadable root or missing FinnOS identity stops the operation. UEFI repair requires an existing ESP or sufficient unallocated space for a new one.
 
 If the boot kernel is missing, repair looks for one installed kernel with its matching module tree. On ARM64 it can also restore the package's `Image` after checking its SHA-256 digest against the installed package manifest. A copy from the live system requires matching module releases on both systems. Recovery stops before creating or formatting an EFI partition if it cannot identify a suitable kernel. Intel T2 repair uses the installed T2 package and its own boot checks.

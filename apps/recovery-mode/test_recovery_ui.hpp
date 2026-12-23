@@ -29,7 +29,7 @@ static int checkDiskChoices() {
 )")) return 52;
     const auto path = qgetenv("PATH");
     qputenv("PATH", bin.path().toUtf8());
-    RecoveryWindow window(false);
+    RecoveryWindow window(false, bin.filePath("fake-installer"));
     window.resize(1280, 800);
     window.show();
     window.openPage("disks");
@@ -120,6 +120,47 @@ static int checkDiskChoices() {
     QTest::keyClick(&window, Qt::Key_Return);
     QTest::qWait(60);
     if (pages->currentIndex() != RecoveryWindow::PageBootRepair || QFileInfo::exists(unrelated)) return 72;
+    auto selectRepair = [&]() -> OobeCircleNavButton* {
+        window.openPage("bootloader");
+        QTest::mouseClick(boot_rows[0], Qt::LeftButton);
+        QTest::keyClick(&window, Qt::Key_Return);
+        QTest::qWait(60);
+        const auto roots = pages->currentWidget()->findChildren<OobeOptionRow*>();
+        if (roots.size() != 1 || roots.first()->isSelected()) return nullptr;
+        QTest::mouseClick(roots.first(), Qt::LeftButton);
+        QTest::keyClick(&window, Qt::Key_Return);
+        QTest::qWait(60);
+        const auto confirm = pages->currentWidget()->findChildren<OobeToggleRow*>();
+        if (confirm.size() != 1 || confirm.first()->toggle()->isChecked()) return nullptr;
+        confirm.first()->toggle()->click();
+        for (auto* button : window.findChildren<OobeCircleNavButton*>()) {
+            if (button->accessibleName() == "Next" && button->isVisible() && button->isEnabled()) return button;
+        }
+        return nullptr;
+    };
+    for (const bool missing : {true, false}) {
+        if (!missing && !tool("fake-installer", R"(printf 'err'
+/bin/sleep 0.15
+printf 'or: Cannot open root\nFINN_INSTALL_FAILED'
+exit 7
+)")) return 73;
+        auto* next = selectRepair();
+        if (!next) return 74;
+        next->click();
+        if (!missing) QTest::keyClick(&window, Qt::Key_Escape);
+        if (pages->currentIndex() != RecoveryWindow::PageInstallProgress) return 75;
+        auto* log = pages->currentWidget()->findChild<QPlainTextEdit*>();
+        if (!log || !QTest::qWaitFor([&] { return log->isVisible(); }, 3000)) return 76;
+        if (!log->toPlainText().contains(missing ? "Could not start" : "FINN_INSTALL_FAILED")) return 77;
+        if (!missing) {
+            bool found = false;
+            for (auto* label : pages->currentWidget()->findChildren<QLabel*>())
+                if (label->isVisible() && label->text() == "Cannot open root") found = true;
+            if (!found) return 78;
+        }
+        QTest::keyClick(&window, Qt::Key_Escape);
+        if (pages->currentIndex() != RecoveryWindow::PageHub) return 79;
+    }
     if (!tool("lsblk", R"(printf '%s\n' '{"blockdevices":[{"name":"testc","type":"disk","ro":true}]}'
 )")) return 58;
     RecoveryWindow blocked(true);
