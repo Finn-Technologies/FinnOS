@@ -367,6 +367,7 @@ fn setup_pane(app: &Rc<RefCell<AppState>>, pane: Rc<RefCell<Pane>>) {
         let pane_f = pane.clone();
         pane.borrow().area.connect_focus_in_event(move |_, _| {
             if let Ok(mut p) = pane_f.try_borrow_mut() { p.has_focus = true; p.cursor_on = true; p.area.queue_draw(); }
+            report_focus(&pane_f, true);
             glib::Propagation::Proceed
         });
     }
@@ -374,6 +375,7 @@ fn setup_pane(app: &Rc<RefCell<AppState>>, pane: Rc<RefCell<Pane>>) {
         let pane_f = pane.clone();
         pane.borrow().area.connect_focus_out_event(move |_, _| {
             if let Ok(mut p) = pane_f.try_borrow_mut() { p.has_focus = false; p.area.queue_draw(); }
+            report_focus(&pane_f, false);
             glib::Propagation::Proceed
         });
     }
@@ -395,6 +397,13 @@ fn setup_pane(app: &Rc<RefCell<AppState>>, pane: Rc<RefCell<Pane>>) {
             }
             let button = ev.button();
             let (x, y) = ev.position();
+            let mods_bits = mouse_mod_bits(ev.state());
+            if matches!(button, 1..=3) {
+                let mb = match button { 1 => 0u8, 2 => 1, _ => 2 };
+                if send_mouse(&app_m, &pane_m, mb, false, true, x, y, mods_bits) {
+                    return glib::Propagation::Stop;
+                }
+            }
             match button {
                 2 => { let pid = pane_m.borrow().id; paste_clipboard(&app_m, pid, true); return glib::Propagation::Stop; }
                 3 => { let pid = pane_m.borrow().id; crate::show_terminal_menu(&app_m, pid, area, x, y); return glib::Propagation::Stop; }
@@ -419,12 +428,26 @@ fn setup_pane(app: &Rc<RefCell<AppState>>, pane: Rc<RefCell<Pane>>) {
         });
     }
     {
+        let app_m = app.clone();
         let pane_m = pane.clone();
         pane.borrow().area.connect_motion_notify_event(move |_, ev| {
+            let (x, y) = ev.position();
+            {
+                let (modes, dragging) = {
+                    let p = pane_m.borrow();
+                    let g = p.grid.borrow();
+                    (g.mouse_modes(), p.selection.dragging)
+                };
+                if modes.any || (modes.button && dragging) {
+                    let mb = if dragging { 0 } else { 3 };
+                    if send_mouse(&app_m, &pane_m, mb, true, true, x, y, mouse_mod_bits(ev.state())) {
+                        return glib::Propagation::Stop;
+                    }
+                }
+            }
             if !pane_m.borrow().selection.dragging || !ev.state().contains(gdk::ModifierType::BUTTON1_MASK) {
                 return glib::Propagation::Proceed;
             }
-            let (x, y) = ev.position();
             if let Some((vr, vc)) = cell_at_point(&pane_m, x, y) {
                 let mut p = pane_m.borrow_mut();
                 if p.selection.end_row != vr || p.selection.end_col != vc {
@@ -438,6 +461,13 @@ fn setup_pane(app: &Rc<RefCell<AppState>>, pane: Rc<RefCell<Pane>>) {
         let app_m = app.clone();
         let pane_m = pane.clone();
         pane.borrow().area.connect_button_release_event(move |_, ev| {
+            let (x, y) = ev.position();
+            if matches!(ev.button(), 1..=3) {
+                let mb = match ev.button() { 1 => 0u8, 2 => 1, _ => 2 };
+                if send_mouse(&app_m, &pane_m, mb, false, false, x, y, mouse_mod_bits(ev.state())) {
+                    return glib::Propagation::Stop;
+                }
+            }
             if ev.button() != 1 { return glib::Propagation::Proceed; }
             let mut p = pane_m.borrow_mut();
             if !p.selection.dragging { return glib::Propagation::Proceed; }
@@ -463,6 +493,23 @@ fn setup_pane(app: &Rc<RefCell<AppState>>, pane: Rc<RefCell<Pane>>) {
         pane.borrow().area.connect_scroll_event(move |a, ev| {
             if ev.state().contains(gdk::ModifierType::CONTROL_MASK) {
                 return glib::Propagation::Stop;
+            }
+            {
+                let (px, py) = (pane_w.borrow().area.allocated_width() as f64 * 0.5, pane_w.borrow().area.allocated_height() as f64 * 0.5);
+                let wheel = match ev.direction() {
+                    gdk::ScrollDirection::Up => Some(64u8),
+                    gdk::ScrollDirection::Down => Some(65u8),
+                    gdk::ScrollDirection::Smooth => {
+                        let (_, dy) = ev.delta();
+                        if dy > 0.5 { Some(65) } else if dy < -0.5 { Some(64) } else { None }
+                    }
+                    _ => None,
+                };
+                if let Some(b) = wheel {
+                    if send_mouse(&app_w, &pane_w, b, false, true, px, py, mouse_mod_bits(ev.state())) {
+                        return glib::Propagation::Stop;
+                    }
+                }
             }
             if pane_w.borrow().grid.borrow().alt_screen_active() { return glib::Propagation::Stop; }
             let ch = pane_w.borrow().metrics.ch.max(1.0);
@@ -642,6 +689,60 @@ fn modifier_code(state: gdk::ModifierType) -> u8 {
 fn modified_csi(fc: char, mods: u8) -> Vec<u8> { format!("\x1b[1;{mods}{fc}").into_bytes() }
 fn tilde_key(code: u8, mods: u8) -> Vec<u8> { if mods == 1 { format!("\x1b[{code}~").into_bytes() } else { format!("\x1b[{code};{mods}~").into_bytes() } }
 fn tilde_or_ss3(ss3: char, mods: u8) -> Vec<u8> { if mods == 1 { format!("\x1bO{ss3}").into_bytes() } else { format!("\x1b[1;{mods}{ss3}").into_bytes() } }
+
+fn mouse_cell(pane: &Rc<RefCell<Pane>>, x: f64, y: f64) -> (u16, u16) {
+    let p = pane.borrow();
+    let m = p.metrics;
+    let cw = m.cw.max(1.0);
+    let ch = m.ch.max(1.0);
+    let col = (((x - p.pad_x) / cw).floor() as i64 + 1).clamp(1, p.grid.borrow().cols as i64) as u16;
+    let row = (((y - p.pad_y) / ch).floor() as i64 + 1).clamp(1, p.grid.borrow().rows as i64) as u16;
+    (col, row)
+}
+
+fn mouse_mod_bits(state: gdk::ModifierType) -> u8 {
+    let mut m = 0u8;
+    if state.contains(gdk::ModifierType::SHIFT_MASK) { m += 4; }
+    if state.contains(gdk::ModifierType::MOD1_MASK) { m += 8; }
+    if state.contains(gdk::ModifierType::CONTROL_MASK) { m += 16; }
+    m
+}
+
+/// Send a mouse event to programs that enabled mouse tracking.
+/// `button`: 0 left, 1 middle, 2 right, 3 release, 64/65 wheel.
+/// `motion`: pointer motion event.
+/// Returns true when the event was consumed by mouse tracking.
+fn send_mouse(app: &Rc<RefCell<AppState>>, pane: &Rc<RefCell<Pane>>, button: u8, motion: bool, press: bool, x: f64, y: f64, mods: u8) -> bool {
+    let (modes, cols, rows) = {
+        let p = pane.borrow();
+        let g = p.grid.borrow();
+        (g.mouse_modes(), g.cols, g.rows)
+    };
+    let tracking = modes.x10 || modes.normal || modes.button || modes.any;
+    if !tracking { return false; }
+    if motion && !(modes.any || (modes.button && button != 3)) { return false; }
+    let (col, row) = mouse_cell(pane, x, y);
+    if col == 0 || row == 0 || col as usize > cols || row as usize > rows { return false; }
+    let code = if motion && button == 3 { 35 + mods } else if motion { 32 + button + mods } else { button + mods };
+    let payload = if modes.sgr {
+        let final_ch = if press || motion { 'M' } else { 'm' };
+        format!("\x1b[<{code};{col};{row}{final_ch}").into_bytes()
+    } else {
+        if !press && !motion && button == 3 && modes.x10 { return true; }
+        let cb = if motion && button == 3 { 35 + mods } else if motion { 32 + button + mods } else if !press { 3 + mods } else { button + mods };
+        vec![0x1b, b'[', b'M', (cb + 32).min(255), (col.min(223) as u8 + 32), (row.min(223) as u8 + 32)]
+    };
+    write_input(app, pane, &payload);
+    let _ = pane.borrow().area.queue_draw();
+    true
+}
+
+fn report_focus(pane: &Rc<RefCell<Pane>>, focused: bool) {
+    let modes = pane.borrow().grid.borrow().mouse_modes();
+    if !modes.focus { return; }
+    let seq: &[u8] = if focused { b"\x1b[I" } else { b"\x1b[O" };
+    if let Some(ref pty) = pane.borrow().pty { pty.write_all(seq); }
+}
 
 pub fn write_input(app: &Rc<RefCell<AppState>>, pane: &Rc<RefCell<Pane>>, bytes: &[u8]) {
     if bytes.is_empty() { return; }
