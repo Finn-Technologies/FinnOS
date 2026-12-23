@@ -660,6 +660,16 @@ esac
             self.assertIn("set 1 esp on", h.calls())
             self.assertNotRegex(h.calls(), r"mkfs\.|arch-chroot")
 
+    def test_recovery_receives_completion_without_log_fifo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = _InstallerHarness(tmp)
+            h._write_tool("mkfifo", "exit 1")
+            result = h.run(["--disk", h.disk, "--mode", "clean", "--yes", "--offline-only"])
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("cannot be mirrored", result.stdout)
+            self.assertEqual(result.stdout.splitlines().count("FINN_INSTALL_COMPLETE"), 1)
+            self.assertIn("FINN_INSTALL_COMPLETE", Path(h.log_file).read_text())
+
     def test_serial_console_receives_each_line_once(self):
         with tempfile.TemporaryDirectory() as tmp:
             h = _InstallerHarness(tmp)

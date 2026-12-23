@@ -2178,6 +2178,10 @@ private:
             const auto line = QString::fromUtf8(proc->readLine()).trimmed();
             if (line.isEmpty()) continue;
             install_log_->appendPlainText(line);
+            if (line == (selected_mode_ == InstallMode::RepairBootloader
+                         ? QStringLiteral("FINN_BOOT_REPAIR_COMPLETE") : QStringLiteral("FINN_INSTALL_COMPLETE"))) {
+                install_completed_ = true;
+            }
             if (install_error_.isEmpty() && line.startsWith(QStringLiteral("error: "))) {
                 install_error_ = line.mid(7);
             }
@@ -2216,6 +2220,7 @@ private:
             return;
         }
         install_failed_ = false;
+        install_completed_ = false;
         install_error_.clear();
         goTo(PageInstallProgress);
         install_log_->clear();
@@ -2251,10 +2256,15 @@ private:
                 this, [this, proc](int code, QProcess::ExitStatus st) {
                     readInstallerOutput(proc, true);
                     proc->deleteLater();
-                    if (st == QProcess::NormalExit && code == 0) {
+                    if (st == QProcess::NormalExit && code == 0 && install_completed_) {
+                        disks_.clear();
+                        detected_oses_.clear();
                         install_bar_->setProgress(1.0);
                         showInstallResult();
                         goTo(PageComplete);
+                    } else if (st == QProcess::NormalExit && code == 0) {
+                        showInstallFailure(QStringLiteral("The installer exited without confirming completion. "
+                                                          "Check the log before retrying."));
                     } else {
                         showInstallFailure(st == QProcess::CrashExit
                             ? QStringLiteral("The installer stopped unexpectedly.")
@@ -3166,6 +3176,7 @@ private:
     OobeProgressBar* install_bar_ = nullptr;
     const QString installer_;
     bool install_failed_ = false;
+    bool install_completed_ = false;
     QString install_error_;
     QuietLink* toggle_log_ = nullptr;
     QPlainTextEdit* install_log_ = nullptr;

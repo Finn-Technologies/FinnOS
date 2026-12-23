@@ -85,11 +85,16 @@ if LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/finn-install.XXXXXX")" &&
     LOG_TEE=$!
     exec >&3 2>&1
 else
-    exec 3>&2
+    exec 3>&1
     exec >>"$LOG" 2>&1
     echo "warning: the installer log cannot be mirrored to this console" >&3
-    exec 3>&-
 fi
+
+report_completion() {
+    echo "$1"
+    # Recovery requires the final marker even when the log FIFO was unavailable.
+    if [ -z "$LOG_TEE" ]; then echo "$1" >&3; fi
+}
 
 # Best-effort CI log posting only when an explicit host capture URL is active
 # and --offline-only was NOT requested.
@@ -1650,7 +1655,7 @@ REPAIR
     update_installed_fstab
     release_target_mounts || die "could not release all repair mounts"
     step "[4/4] REPAIR COMPLETE"
-    echo "FINN_BOOT_REPAIR_COMPLETE"
+    report_completion FINN_BOOT_REPAIR_COMPLETE
     exit 0
 fi
 
@@ -2402,7 +2407,7 @@ sync
 release_target_mounts || die "could not release all installation mounts"
 cleanup_temp_mounts
 
-echo "FINN_INSTALL_COMPLETE"
+report_completion FINN_INSTALL_COMPLETE
 echo "  disk       $DISK"
 echo "  root UUID  $ROOTUUID"
 echo "  boot       $bootentry"

@@ -199,6 +199,22 @@ exit 7
         QTest::keyClick(&window, Qt::Key_Escape);
         if (pages->currentIndex() != RecoveryWindow::PageHub) return 79;
     }
+    for (const auto* marker : {"", "FINN_INSTALL_COMPLETE", "FINN_BOOT_REPAIR_COMPLETE"}) {
+        if (!tool("fake-installer", QByteArray("echo ") + marker + "\nexit 0\n")) return 88;
+        auto* next = selectRepair();
+        if (!next) return 89;
+        next->click();
+        if (QString::fromLatin1(marker) == "FINN_BOOT_REPAIR_COMPLETE") {
+            if (!QTest::qWaitFor([&] { return pages->currentIndex() == RecoveryWindow::PageComplete; }, 2000))
+                return 90;
+        } else {
+            auto* log = pages->widget(RecoveryWindow::PageInstallProgress)->findChild<QPlainTextEdit*>();
+            if (!log || !QTest::qWaitFor([&] {
+                    return log->isVisible() && log->toPlainText().contains("without confirming completion");
+                }, 2000)) return 91;
+        }
+        QTest::keyClick(&window, Qt::Key_Escape);
+    }
     auto* reviewed = selectRepair();
     if (!reviewed || !tool("fake-installer", "echo started > \"" + unrelated.toUtf8() + "\"\n")) return 80;
     if (!tool("lsblk", QByteArray(layout).replace("f4d71c7a", "ad1b9a4e"))) return 81;
