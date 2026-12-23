@@ -185,7 +185,7 @@ usage: finn-install --disk <device> [options]
   --free-end-mb <mib>        unallocated gap end in MiB (dualboot-free)
   --image <path>             local offline OS image (dir, .sfs, or .tar.zst)
   --offline-only             strictly forbid any internet/network fetch
-  --need-bios-boot           auto-create 1 MiB BIOS Boot (ef02) on GPT disk
+  --need-bios-boot           auto-create 2 MiB BIOS Boot (ef02) on GPT disk
   --create-recovery-part     create FINNOS_RECOVERY partition with offline image
   --hostname <name>          optional CLI override (default: finnos; set in OOBE)
   --timezone <tz>            optional CLI override (default: UTC; set in OOBE)
@@ -1005,6 +1005,43 @@ unique_new_part() {
     printf '%s\n' "$added"
 }
 
+mbr_layout() {
+    local entries kind num type
+    local P_START P_END P_FIRST_BYTE P_SIZE
+    MBR_COUNT=0
+    MBR_EXT=0
+    MBR_INSIDE=0
+    entries="$(lsblk -rno TYPE,PARTN,PARTTYPE "$DISK")" || die "Cannot inspect MBR partitions."
+    while read -r kind num type; do
+        [ "$kind" = part ] || continue
+        [[ "$num" =~ ^[1-9][0-9]*$ ]] && [ -n "$type" ] || die "Incomplete MBR partition metadata."
+        [ "$num" -le 4 ] || continue
+        MBR_COUNT=$((MBR_COUNT + 1))
+        case "$type" in
+            0x5|0x05|5|0xf|0x0f|f|0x85|85)
+                MBR_EXT=1
+                partition_bounds "$num"
+                if [ "$1" -ge "$P_START" ] && [ "$2" -le "$P_END" ]; then MBR_INSIDE=1; fi ;;
+        esac
+    done <<< "$entries"
+}
+
+check_mbr_room() {
+    [ "$PT_TYPE" = dos ] || return 0
+    local needed=1 released="${3:-0}"
+    mbr_layout "$1" "$2"
+    if [ "$FIRMWARE_ARG" = uefi ] && [ -z "$ESP_PART_ARG" ]; then needed=2; fi
+    if [ "$MBR_INSIDE" = 1 ]; then
+        [ "$needed" = 1 ] || die "A new EFI partition requires a primary MBR slot."
+    else
+        [ $((4 - MBR_COUNT + released)) -ge "$needed" ] ||
+            die "There are not enough primary MBR slots for the requested layout."
+    fi
+    if [ "$MBR_INSIDE" = 1 ] || { [ "$MBR_EXT" = 0 ] && [ $((MBR_COUNT - released + needed)) -eq 4 ]; }; then
+        [ $(($2 - $1)) -gt "$REQUIRED_MIB" ] || die "No room for the logical partition header."
+    fi
+}
+
 # Create a partition strictly inside [start_mb, end_mb) on GPT or MBR.
 # On MBR, automatically uses an extended + logical container when 3 primary
 # partitions already exist so we never fail on the 4-primary limit.
@@ -1018,14 +1055,15 @@ create_part_in_range() {
     before="$(snapshot_parts)" || die "cannot list partitions on $DISK"
 
     if [ "$pt_type" = "dos" ] || [ "$pt_type" = "mbr" ] || [ "$pt_type" = "msdos" ]; then
-        local prim_count ext_num part_kind
-        prim_count="$(parted -ms "$DISK" unit MiB print 2>/dev/null | awk -F: '$1 ~ /^[1-4]$/ {c++} END{print c+0}')"
-        ext_num="$(parted -ms "$DISK" unit MiB print 2>/dev/null | awk -F: '$1 ~ /^[1-4]$/ && $5=="extended" {print $1; exit}')"
-        if [ -n "$ext_num" ]; then
+        local part_kind
+        mbr_layout "$s_mb" "$e_mb"
+        if [ "$MBR_INSIDE" = 1 ]; then
+            [ "$role" != esp ] || die "Cannot create a logical EFI partition."
+            s_mb=$((s_mb + 1))
             part_kind="logical"
-        elif [ "$prim_count" -ge 4 ]; then
-            die "MBR disk $DISK already has 4 primary partitions with no extended partition"
-        elif [ "$prim_count" -eq 3 ] && [ "$role" != "esp" ]; then
+        elif [ "$MBR_COUNT" -ge 4 ]; then
+            die "MBR disk $DISK has no primary slot for the selected region."
+        elif [ "$MBR_COUNT" -eq 3 ] && [ "$MBR_EXT" = 0 ] && [ "$role" != "esp" ]; then
             # Create extended partition filling the gap, then logical inside it (+1 MiB EBR gap).
             parted -s "$DISK" unit MiB mkpart extended "${s_mb}MiB" "${e_mb}MiB" ||
                 die "parted mkpart extended failed on $DISK"
@@ -1077,6 +1115,36 @@ aligned_region() {
         return 1
     REGION_START=$((first / 1048576 + (first % 1048576 != 0)))
     REGION_END=$((last / 1048576 + (last % 1048576 == 1048575)))
+}
+
+partition_bounds() {
+    local wanted="$1" layout num first last size rest count=0
+    [[ "$wanted" =~ ^[1-9][0-9]*$ ]] || die "Invalid partition number."
+    layout="$(parted -ms "$DISK" unit B print)" || die "Cannot read the partition table on $DISK."
+    while IFS=: read -r num first last size rest; do
+        [ "$num" = "$wanted" ] || continue
+        aligned_region "$first" "$last" "$size" || die "Invalid partition boundaries on $DISK."
+        count=$((count + 1))
+        P_START="$REGION_START"
+        P_END="$REGION_END"
+        P_FIRST_BYTE="${first%B}"
+        P_SIZE="${size%B}"
+    done <<< "$layout"
+    [ "$count" = 1 ] && valid_mib "$P_START" && valid_mib "$P_END" && [ "$P_END" -gt "$P_START" ] ||
+        die "Cannot verify the boundaries of partition $wanted on $DISK."
+}
+
+# The filesystem tool and the partition editor must be looking at the
+# same extent, even when the kernel has not reread a changed table.
+inspect_partition() {
+    local target="$1" sectors bytes
+    PART_NUM="$(lsblk -dnro PARTN "$target")" || die "Cannot identify $target."
+    partition_bounds "$PART_NUM"
+    sectors="$(lsblk -dnro START "$target")" || die "Cannot determine the start of $target."
+    bytes="$(lsblk -dnbo SIZE "$target")" || die "Cannot determine the size of $target."
+    [[ "$sectors" =~ ^[0-9]+$ ]] && [ "$sectors" = "$((P_FIRST_BYTE / 512))" ] &&
+        [ $((P_FIRST_BYTE % 512)) -eq 0 ] && [ "$bytes" = "$P_SIZE" ] ||
+        die "Device and partition table disagree for $target. Refresh the disk layout before retrying."
 }
 
 find_free_gap_mb() {
@@ -1303,6 +1371,7 @@ if [ "$INSTALL_MODE" = "dualboot-free" ]; then
         die "No matching unallocated region of at least $REQUIRED_MIB MiB on $DISK. Refresh the disk layout."
     FREE_START_MB="$GAP_START_MB"
     FREE_END_MB="$GAP_END_MB"
+    check_mbr_room "$FREE_START_MB" "$FREE_END_MB"
     CURSOR_MB="$FREE_START_MB"
     ESP="$ESP_PART_ARG"
 
@@ -1318,7 +1387,7 @@ if [ "$INSTALL_MODE" = "dualboot-free" ]; then
     fi
 
     if [ "$NEED_BIOS_BOOT" = 1 ] && [ "$PT_TYPE" = "gpt" ]; then
-        echo "auto-remediation: creating 1 MiB BIOS Boot (ef02) partition at ${CURSOR_MB}..$((CURSOR_MB + 2)) MiB"
+        echo "auto-remediation: creating 2 MiB BIOS Boot (ef02) partition at ${CURSOR_MB}..$((CURSOR_MB + 2)) MiB"
         create_part_in_range "$PT_TYPE" "BIOS_BOOT" "ext2" "$CURSOR_MB" "$((CURSOR_MB + 2))" "bios_boot"
         BIOSBOOT="$CREATED_PART"
         CURSOR_MB=$((CURSOR_MB + 2))
@@ -1343,60 +1412,70 @@ if [ "$INSTALL_MODE" = "dualboot-free" ]; then
 elif [ "$INSTALL_MODE" = "dualboot-resize" ]; then
     is_dev_node "$RESIZE_PART_ARG" || die "--resize-part is required for dualboot-resize"
     [ -n "$RESIZE_MB_ARG" ] || die "--resize-mb is required for dualboot-resize"
-    PART_NUM="$(lsblk -no PARTN "$RESIZE_PART_ARG" 2>/dev/null | tr -d '[:space:]')"
-    [ -n "$PART_NUM" ] || die "could not determine partition number for $RESIZE_PART_ARG"
+    inspect_partition "$RESIZE_PART_ARG"
+    ORIG_END_MB="$P_END"
+    ORIG_START_BYTE="$P_FIRST_BYTE"
+    # Keep four MiB beyond the requested filesystem size even on an unaligned partition.
+    NEW_END_MB=$((P_START + RESIZE_MB_ARG + 4))
+    required_gap_mb
+    [ $((ORIG_END_MB - NEW_END_MB)) -ge "$REQUIRED_MIB" ] ||
+        die "The requested resize leaves too little space for FinnOS and the required boot partitions."
+    check_mbr_room "$NEW_END_MB" "$ORIG_END_MB"
 
-    # Record EXACT original start & end BEFORE resizing so any trailing partition
-    # (such as Windows Recovery / WinRE after C:) is NEVER overlapped!
-    read -r START_MB ORIG_END_MB <<< "$(parted -ms "$DISK" unit MiB print 2>/dev/null | awk -F: -v n="$PART_NUM" '$1==n {gsub(/MiB/,"",$2); gsub(/MiB/,"",$3); print int($2), int($3)}')"
-    [ -n "$START_MB" ] && [ -n "$ORIG_END_MB" ] || die "could not read boundaries of partition #$PART_NUM on $DISK"
-    # 4 MiB safety cushion after the shrunk filesystem so resizepart never clips trailing blocks.
-    NEW_END_MB=$((START_MB + RESIZE_MB_ARG + 4))
-    [ "$NEW_END_MB" -lt "$ORIG_END_MB" ] || die "requested resize end (${NEW_END_MB} MiB) exceeds original end (${ORIG_END_MB} MiB)"
-
-    step "[2/8] DUAL-BOOT NON-DESTRUCTIVE RESIZE"
-    FS_KIND="$(blkid -s TYPE -o value "$RESIZE_PART_ARG" 2>/dev/null || true)"
+    step "[2/8] CHECK AND SHRINK FILESYSTEM"
+    FS_KIND="$(blkid -p -s TYPE -o value "$RESIZE_PART_ARG")" || die "Cannot determine the filesystem to resize."
+    case "$FS_KIND" in
+        ntfs) [ "$RESIZE_MB_ARG" -ge 20480 ] || die "Keep at least 20 GiB for NTFS." ;;
+        ext4|ext3|ext2|btrfs) [ "$RESIZE_MB_ARG" -ge 8192 ] || die "Keep at least 8 GiB for $FS_KIND." ;;
+    esac
     case "$FS_KIND" in
         ntfs)
             command -v ntfsresize >/dev/null || die "ntfsresize is required to shrink NTFS"
-            ntfsfix -d "$RESIZE_PART_ARG" >/dev/null 2>&1 || true
-            # Dry-run probe first to verify Windows isn't hibernated / Fast Startup locked.
-            ntfsresize --info --force "$RESIZE_PART_ARG" >/dev/null 2>&1 ||
-                die "NTFS volume $RESIZE_PART_ARG is dirty or hibernated; boot Windows and disable Fast Startup first"
-            printf 'y\n' | ntfsresize --force --force --size "${RESIZE_MB_ARG}M" "$RESIZE_PART_ARG" ||
+            # NTFS uses decimal M. Preserve a pending disk check and test
+            # the exact byte size without writing before accepting a shrink.
+            ntfs_bytes=$((RESIZE_MB_ARG * 1048576))
+            ntfsresize --info "$RESIZE_PART_ARG" ||
+                die "NTFS is not ready. Check the volume in Windows and disable Fast Startup first."
+            ntfsresize --no-action --size "$ntfs_bytes" "$RESIZE_PART_ARG" ||
+                die "NTFS cannot shrink to the requested size. No partition changes made."
+            ntfsresize --size "$ntfs_bytes" "$RESIZE_PART_ARG" <<< y ||
                 die "ntfsresize failed on $RESIZE_PART_ARG"
             ;;
         ext4|ext3|ext2)
             rc=0
             e2fsck -f -p "$RESIZE_PART_ARG" || rc=$?
-            [ "$rc" -le 2 ] || die "e2fsck reported uncorrected errors (exit $rc) on $RESIZE_PART_ARG"
+            [ "$rc" -le 1 ] || die "Check or reboot the system before resizing $RESIZE_PART_ARG (e2fsck exit $rc)."
             resize2fs "$RESIZE_PART_ARG" "${RESIZE_MB_ARG}M" || die "resize2fs failed on $RESIZE_PART_ARG"
             ;;
         btrfs)
             command -v btrfs >/dev/null || die "btrfs-progs is required to shrink btrfs"
+            # A device-specific resize is only unambiguous on a single-device volume.
+            BTRFS_INFO="$(LC_ALL=C btrfs filesystem show --raw "$RESIZE_PART_ARG")" ||
+                die "Cannot inspect the Btrfs device set."
+            grep -Eq 'Total devices 1[[:space:]]' <<< "$BTRFS_INFO" ||
+                die "Only single-device Btrfs volumes can be shrunk by the installer."
             TMP_BTRFS="$(mktemp -d "${TMPDIR:-/tmp}/finn-btrfs.XXXXXX")"
-            mount "$RESIZE_PART_ARG" "$TMP_BTRFS" || { rmdir "$TMP_BTRFS" 2>/dev/null || true; die "could not mount $RESIZE_PART_ARG for btrfs resize"; }
-            if ! btrfs filesystem resize "${RESIZE_MB_ARG}M" "$TMP_BTRFS"; then
-                umount "$TMP_BTRFS" 2>/dev/null || true
-                rmdir "$TMP_BTRFS" 2>/dev/null || true
-                die "btrfs filesystem resize failed"
-            fi
+            mount -t btrfs -o nosuid,nodev,noexec "$RESIZE_PART_ARG" "$TMP_BTRFS" ||
+                { rmdir "$TMP_BTRFS"; die "Could not mount $RESIZE_PART_ARG for resize."; }
+            CLEANUP_MOUNTS+=("$TMP_BTRFS")
+            btrfs filesystem resize "${RESIZE_MB_ARG}M" "$TMP_BTRFS" || die "Btrfs filesystem resize failed."
             umount "$TMP_BTRFS" || die "could not unmount $TMP_BTRFS"
-            rmdir "$TMP_BTRFS" 2>/dev/null || true
+            unset "CLEANUP_MOUNTS[$((${#CLEANUP_MOUNTS[@]} - 1))]"
+            rmdir "$TMP_BTRFS"
             ;;
         *)
             die "cannot safely shrink filesystem type '$FS_KIND' on $RESIZE_PART_ARG"
             ;;
     esac
 
-    # Repair moved GPT backup header if present, then shrink partition entry cleanly.
-    if [ "$PT_TYPE" = "gpt" ] && command -v sgdisk >/dev/null 2>&1; then
-        sgdisk -e "$DISK" >/dev/null 2>&1 || true
-    fi
-    printf 'Yes\nYes\n' | parted ---pretend-input-tty "$DISK" unit MiB resizepart "$PART_NUM" "${NEW_END_MB}MiB" ||
+    parted ---pretend-input-tty "$DISK" unit MiB resizepart "$PART_NUM" "${NEW_END_MB}MiB" <<< Yes ||
         die "parted resizepart failed on $DISK partition $PART_NUM"
     refresh_disk_nodes
-
+    inspect_partition "$RESIZE_PART_ARG"
+    [ "$P_FIRST_BYTE" = "$ORIG_START_BYTE" ] && [ "$P_END" -eq "$NEW_END_MB" ] ||
+        die "The resized partition has unexpected boundaries. Inspect $DISK before continuing."
+    find_free_gap_mb "$REQUIRED_MIB" "$NEW_END_MB" "$ORIG_END_MB"
+    [ -n "$GAP_START_MB" ] || die "The expected free region is absent after resize. Inspect $DISK."
     CURSOR_MB="$NEW_END_MB"
     ESP="$ESP_PART_ARG"
 
@@ -1411,9 +1490,9 @@ elif [ "$INSTALL_MODE" = "dualboot-resize" ]; then
         format_blank_esp
     fi
 
-    # Auto-create 1 MiB BIOS Boot partition on GPT under Legacy BIOS if missing.
+    # Auto-create 2 MiB BIOS Boot partition on GPT under Legacy BIOS if missing.
     if [ "$NEED_BIOS_BOOT" = 1 ] && [ "$PT_TYPE" = "gpt" ]; then
-        echo "auto-remediation: creating 1 MiB BIOS Boot (ef02) partition at ${CURSOR_MB}..$((CURSOR_MB + 2)) MiB"
+        echo "auto-remediation: creating 2 MiB BIOS Boot (ef02) partition at ${CURSOR_MB}..$((CURSOR_MB + 2)) MiB"
         create_part_in_range "$PT_TYPE" "BIOS_BOOT" "ext2" "$CURSOR_MB" "$((CURSOR_MB + 2))" "bios_boot"
         BIOSBOOT="$CREATED_PART"
         CURSOR_MB=$((CURSOR_MB + 2))
@@ -1457,17 +1536,13 @@ elif [ "$INSTALL_MODE" = "partition" ] || [ "$INSTALL_MODE" = "reinstall" ]; the
             fi
             if [ "$ESP_ACTION" = "split-esp" ] || [ -z "$ESP" ]; then
                 # Split the target partition into an EFI partition plus the FinnOS root.
-                PART_NUM="$(lsblk -no PARTN "$ROOT" 2>/dev/null | tr -d '[:space:]')"
-                [ -n "$PART_NUM" ] || die "could not determine partition number of $ROOT to split for ESP"
-                read -r P_START P_END <<< "$(parted -ms "$DISK" unit MiB print 2>/dev/null | awk -F: -v n="$PART_NUM" '$1==n {gsub(/MiB/,"",$2); gsub(/MiB/,"",$3); print int($2), int($3)}')"
-                [ -n "$P_START" ] && [ -n "$P_END" ] || die "could not read boundaries of $ROOT"
-                SPLIT_MIN=12800
-                SPLIT_WHY="512 MiB ESP + 12 GiB root"
-                if [ "$COMPACT" = 1 ]; then
-                    SPLIT_MIN=7630
-                    SPLIT_WHY="256 MiB ESP + 8 GB root"
+                inspect_partition "$ROOT"
+                required_gap_mb
+                [ $((P_END - P_START)) -ge "$REQUIRED_MIB" ] || die "$ROOT is too small to split for EFI."
+                if [ "$PT_TYPE" = dos ]; then
+                    [ "$PART_NUM" -le 4 ] || die "Cannot split a logical MBR partition for EFI."
+                    check_mbr_room "$P_START" "$P_END" 1
                 fi
-                [ $((P_END - P_START)) -ge "$SPLIT_MIN" ] || die "$ROOT is too small to split into $SPLIT_WHY"
                 echo "auto-remediation: splitting $ROOT (${P_START}..${P_END} MiB) into ${ESP_MIB} MiB FAT32 ESP + ext4 FinnOS root"
                 parted -s "$DISK" rm "$PART_NUM" || die "failed to replace $ROOT while creating ESP"
                 refresh_disk_nodes
@@ -1484,22 +1559,21 @@ elif [ "$INSTALL_MODE" = "partition" ] || [ "$INSTALL_MODE" = "reinstall" ]; the
         if [ "$NEED_BIOS_BOOT" = 1 ] && [ "$PT_TYPE" = "gpt" ]; then
             find_free_gap_mb 2
             if [ -n "$GAP_START_MB" ]; then
-                echo "auto-remediation: creating 1 MiB BIOS Boot (ef02) partition in free space"
+                echo "auto-remediation: creating 2 MiB BIOS Boot (ef02) partition in free space"
                 create_part_in_range "$PT_TYPE" "BIOS_BOOT" "ext2" "$GAP_START_MB" "$((GAP_START_MB + 2))" "bios_boot"
                 BIOSBOOT="$CREATED_PART"
             else
                 # Carve 2 MiB from the start of the target partition being formatted.
-                PART_NUM="$(lsblk -no PARTN "$ROOT" 2>/dev/null | tr -d '[:space:]')"
-                read -r P_START P_END <<< "$(parted -ms "$DISK" unit MiB print 2>/dev/null | awk -F: -v n="$PART_NUM" '$1==n {gsub(/MiB/,"",$2); gsub(/MiB/,"",$3); print int($2), int($3)}')"
-                if [ -n "$PART_NUM" ] && [ -n "$P_START" ] && [ -n "$P_END" ]; then
-                    echo "auto-remediation: carving 1 MiB BIOS Boot (ef02) partition from $ROOT"
-                    parted -s "$DISK" rm "$PART_NUM" || die "failed to carve BIOS Boot partition"
-                    refresh_disk_nodes
-                    create_part_in_range "$PT_TYPE" "BIOS_BOOT" "ext2" "$P_START" "$((P_START + 2))" "bios_boot"
-                    BIOSBOOT="$CREATED_PART"
-                    create_part_in_range "$PT_TYPE" "FinnOS" "ext4" "$((P_START + 2))" "$P_END" "linux"
-                    ROOT="$CREATED_PART"
-                fi
+                inspect_partition "$ROOT"
+                required_gap_mb
+                [ $((P_END - P_START)) -ge "$REQUIRED_MIB" ] || die "$ROOT is too small to split for BIOS Boot."
+                echo "Creating a 2 MiB BIOS Boot partition from $ROOT"
+                parted -s "$DISK" rm "$PART_NUM" || die "failed to carve BIOS Boot partition"
+                refresh_disk_nodes
+                create_part_in_range "$PT_TYPE" "BIOS_BOOT" "ext2" "$P_START" "$((P_START + 2))" "bios_boot"
+                BIOSBOOT="$CREATED_PART"
+                create_part_in_range "$PT_TYPE" "FinnOS" "ext4" "$((P_START + 2))" "$P_END" "linux"
+                ROOT="$CREATED_PART"
             fi
         fi
 

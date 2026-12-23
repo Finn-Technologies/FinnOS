@@ -33,6 +33,10 @@ INSTALLER = os.path.join(ROOT, "vm", "finn-install.sh")
 MIB = 1024**2
 
 
+def _partition(number, first, limit, details):
+    return f"{number}:{first}B:{limit - 1}B:{limit - first}B:{details};\n"
+
+
 def _free_range(first, limit):
     return f"1:{first}B:{limit - 1}B:{limit - first}B:free;\n"
 
@@ -193,7 +197,18 @@ if [[ "$args" == *"-bno SIZE"* || "$args" == *"-dnbo SIZE"* ]]; then
     echo "${{sz:-{esp_size_bytes}}}"
     exit 0
 fi
-if [[ "$args" == *"-no PARTN"* ]]; then
+if [[ "$args" == *"-rno TYPE,PARTN,PARTTYPE"* ]]; then
+    echo disk
+    awk -F'|' '{{print "part",$5,$6}}' "{st}/parts.txt"
+    exit 0
+fi
+if [[ "$args" == *"-dnro START"* ]]; then
+    target="${{@: -1}}"
+    n=$(awk -F'|' -v p="$target" '$1==p{{print $5; exit}}' "{st}/parts.txt")
+    awk -F: -v n="$n" '$1==n{{printf "%.0f\\n", $2/512; exit}}' "{st}/parted_print.txt"
+    exit 0
+fi
+if [[ "$args" == *"-no PARTN"* || "$args" == *"-dnro PARTN"* ]]; then
     target="${{@: -1}}"
     n=$(awk -F'|' -v p="$target" '$1==p{{print $5; exit}}' "{st}/parts.txt" 2>/dev/null || true)
     if [ -z "$n" ]; then
@@ -298,6 +313,22 @@ if [[ "$args" == *"print"* ]]; then
     cat "{st}/parted_print.txt"
     exit 0
 fi
+if [[ "$args" == *" resizepart "* ]]; then
+    n="${{@: -2:1}}"
+    end="${{@: -1}}"
+    end=$((${{end%MiB}} * 1048576))
+    if [ -e "{st}/skip-resize" ]; then exit 0; fi
+    awk -F: -v n="$n" -v end="$end" 'BEGIN{{OFS=":"}} $1==n{{
+        limit=$3+1; $3=sprintf("%.0fB",end-1); $4=sprintf("%.0fB",end-$2);
+        printf "1:%.0fB:%.0fB:%.0fB:free;\\n",end,limit-1,limit-end > "{st}/parted_free.txt";
+        print $4 > "{st}/new-size"
+    }} {{print}}' "{st}/parted_print.txt" > "{st}/layout.tmp"
+    mv "{st}/layout.tmp" "{st}/parted_print.txt"
+    size=$(tr -d B < "{st}/new-size")
+    awk -F'|' -v n="$n" -v sz="$size" 'BEGIN{{OFS="|"}} $5==n{{$4=sz}} {{print}}' "{st}/parts.txt" > "{st}/parts.tmp"
+    mv "{st}/parts.tmp" "{st}/parts.txt"
+    exit 0
+fi
 if [[ "$args" == *"mkpart"* ]]; then
     # Allocate next partition number and create fake device node
     max_n=$(awk -F'|' 'BEGIN{{m=0}} {{if($5+0>m) m=$5+0}} END{{print m}}' "{st}/parts.txt")
@@ -307,7 +338,16 @@ if [[ "$args" == *"mkpart"* ]]; then
     fi
     pnode="{disk}p${{next_n}}"
     : > "$pnode"
-    echo "$pnode|$(basename "$pnode")|raw|20000000000|$next_n" >> "{st}/parts.txt"
+    type=0x83
+    if [[ "$args" == *"mkpart extended"* ]]; then
+        type=0xf
+        first="${{@: -2:1}}"
+        limit="${{@: -1}}"
+        first=$((${{first%MiB}} * 1048576))
+        limit=$((${{limit%MiB}} * 1048576))
+        echo "$next_n:${{first}}B:$((limit-1))B:$((limit-first))B:::lba;" >> "{st}/parted_print.txt"
+    fi
+    echo "$pnode|$(basename "$pnode")|raw|20000000000|$next_n|$type" >> "{st}/parts.txt"
     exit 0
 fi
 exit 0
@@ -830,6 +870,61 @@ exec /usr/bin/install "$@"
             self.assertIn("FINNOS_B", spec)
             self.assertIn("FINNOS_DATA", spec)
 
+    def test_resize_checks_layout_and_capacity_before_touching_a_filesystem(self):
+        for fault, message in (
+            ("unaligned", "too little space"),
+            ("mismatch", "disagree"),
+            ("min-ntfs", "20 GiB"),
+            ("metadata", "boundaries"),
+            ("mbr-full", "primary MBR slots"),
+        ):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
+                start = MIB + (512 if fault == "unaligned" else 0)
+                size = (24000 + 12288 + 4) * MIB if fault == "unaligned" else 50000 * MIB
+                layout = "BYT;\n" + _partition(1, start, start + size, "ntfs:Windows:")
+                parts = [{"name": "nvme0n1p1", "partn": 1, "fstype": "ntfs", "size": size}]
+                if fault == "mismatch":
+                    parts[0]["size"] += 512
+                if fault == "metadata":
+                    layout = "BYT;\n1:1MiB:50001MiB:50000MiB:ntfs::;\n"
+                if fault == "mbr-full":
+                    parts.extend({"name": f"nvme0n1p{n}", "partn": n, "fstype": "ntfs"} for n in range(2, 5))
+                h = _InstallerHarness(tmp, existing_parts=parts, parted_print=layout, pttype="dos")
+                result = h.run(["--disk", h.disk, "--mode", "dualboot-resize", "--resize-part", h.disk + "p1",
+                                "--resize-mb", "16000" if fault == "min-ntfs" else "24000",
+                                "--firmware", "bios", "--offline-only", "--yes"])
+                self.assert_no_disk_writes(h, result, message)
+
+    def test_resize_stops_on_dirty_ntfs_rehearsal_failure_or_required_reboot(self):
+        for fault, message in (
+            ("dirty", "NTFS is not ready"),
+            ("dry-run", "cannot shrink"),
+            ("reboot", "e2fsck exit 2"),
+            ("unchanged", "unexpected boundaries"),
+            ("multi-device", "single-device"),
+        ):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
+                fs = {"reboot": "ext4", "multi-device": "btrfs"}.get(fault, "ntfs")
+                h = _InstallerHarness(tmp, existing_parts=[
+                    {"name": "nvme0n1p1", "partn": 1, "size": 50000 * MIB, "fstype": fs},
+                ], parted_print="BYT;\n" + _partition(1, MIB, 50001 * MIB, fs + "::"))
+                if fault in ("dirty", "dry-run"):
+                    flag = "--info" if fault == "dirty" else "--no-action"
+                    h._write_tool("ntfsresize", f'echo "ntfsresize $*" >> "{h.calls_log}"\n[ "$1" != {flag} ]')
+                elif fault == "reboot":
+                    h._write_tool("e2fsck", "exit 2")
+                elif fault == "multi-device":
+                    h._write_tool("btrfs", "echo 'Total devices 2 FS bytes used 0'")
+                else:
+                    (Path(h.state_dir) / "skip-resize").touch()
+                result = h.run(["--disk", h.disk, "--mode", "dualboot-resize", "--resize-part", h.disk + "p1",
+                                "--resize-mb", "24000", "--firmware", "uefi", "--offline-only", "--yes"])
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr + result.stdout)
+                self.assertNotRegex(h.calls(), r"ntfsfix|--force|resize2fs| mkpart |mkfs\.|arch-chroot")
+                if fault != "unchanged":
+                    self.assertNotRegex(h.calls(), r" resizepart |ntfsresize --size")
+
     def test_dualboot_windows11_gpt_100m_esp_and_trailing_winre(self):
         with tempfile.TemporaryDirectory() as tmp:
             parts = [
@@ -840,9 +935,9 @@ exec /usr/bin/install "$@"
             parted_print = (
                 "BYT;\n"
                 "/dev/nvme0n1:240000MiB:nvme:512:512:gpt:Win11:;\n"
-                "1:1MiB:101MiB:100MiB:fat32:EFI:boot, esp;\n"
-                "2:101MiB:225381MiB:225280MiB:ntfs:Windows:;\n"
-                "3:225381MiB:226031MiB:650MiB:ntfs:WinRE:hidden, diag;\n"
+                + _partition(1, 1 * MIB, 101 * MIB, "fat32:EFI:boot, esp")
+                + _partition(2, 101 * MIB, 225381 * MIB, "ntfs:Windows:")
+                + _partition(3, 225381 * MIB, 226031 * MIB, "ntfs:WinRE:hidden, diag")
             )
             h = _InstallerHarness(tmp, pttype="gpt", existing_parts=parts,
                                   parted_print=parted_print, esp_size_bytes=100 * 1024**2)
@@ -857,6 +952,10 @@ exec /usr/bin/install "$@"
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
             calls = h.calls()
             self.assertIn("ntfsresize --info", calls)
+            self.assertNotIn("ntfsfix", calls)
+            self.assertNotIn("--force", calls)
+            self.assertIn(f"ntfsresize --no-action --size {150000 * MIB} ", calls)
+            self.assertIn(f"ntfsresize --size {150000 * MIB} ", calls)
             self.assertIn("resizepart 2 150105MiB", calls)
             # CRITICAL: New FinnOS partition MUST end at 225381MiB (NOT 100%), preserving WinRE!
             self.assertIn("mkpart FinnOS ext4 150105MiB 225381MiB", calls)
@@ -875,9 +974,9 @@ exec /usr/bin/install "$@"
             parted_print = (
                 "BYT;\n"
                 "/dev/nvme0n1:240000MiB:sata:512:512:msdos:Win10:;\n"
-                "1:1MiB:101MiB:100MiB:ntfs::boot;\n"
-                "2:101MiB:225381MiB:225280MiB:ntfs::;\n"
-                "3:225381MiB:225881MiB:500MiB:ntfs::diag;\n"
+                + _partition(1, 1 * MIB, 101 * MIB, "ntfs::boot")
+                + _partition(2, 101 * MIB, 225381 * MIB, "ntfs::")
+                + _partition(3, 225381 * MIB, 225881 * MIB, "ntfs::diag")
             )
             h = _InstallerHarness(tmp, pttype="dos", existing_parts=parts, parted_print=parted_print)
             res = h.run([
@@ -948,12 +1047,12 @@ exec /usr/bin/install "$@"
     def test_target_partition_uefi_no_esp_auto_splits_target(self):
         with tempfile.TemporaryDirectory() as tmp:
             parts = [
-                {"name": "nvme0n1p1", "fstype": "ext4", "size": 60 * 1024**3, "partn": 1},
+                {"name": "nvme0n1p1", "fstype": "ext4", "size": 61438 * MIB, "partn": 1},
             ]
             parted_print = (
                 "BYT;\n"
                 "/dev/nvme0n1:61440MiB:nvme:512:512:gpt:Disk:;\n"
-                "1:1MiB:61439MiB:61438MiB:ext4:Data:;\n"
+                + _partition(1, 1 * MIB, 61439 * MIB, "ext4:Data:")
             )
             h = _InstallerHarness(tmp, pttype="gpt", existing_parts=parts, parted_print=parted_print)
             res = h.run([
@@ -973,12 +1072,12 @@ exec /usr/bin/install "$@"
     def test_target_partition_bios_gpt_no_bios_boot_auto_carves(self):
         with tempfile.TemporaryDirectory() as tmp:
             parts = [
-                {"name": "nvme0n1p1", "fstype": "ext4", "size": 60 * 1024**3, "partn": 1},
+                {"name": "nvme0n1p1", "fstype": "ext4", "size": 61438 * MIB, "partn": 1},
             ]
             parted_print = (
                 "BYT;\n"
                 "/dev/nvme0n1:61440MiB:nvme:512:512:gpt:Disk:;\n"
-                "1:1MiB:61439MiB:61438MiB:ext4:Data:;\n"
+                + _partition(1, 1 * MIB, 61439 * MIB, "ext4:Data:")
             )
             h = _InstallerHarness(tmp, pttype="gpt", existing_parts=parts, parted_print=parted_print)
             res = h.run([

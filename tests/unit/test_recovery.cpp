@@ -367,6 +367,17 @@ void test_windows11_100m_esp_and_missing_efi_auto_remediation() {
     assert(win11_plan.bootloader == BootloaderStrategy::GrubUefi);
     assert(has_arg(win11_plan.finn_install_args, "share-boot-efi"));
     assert(!win11_plan.auto_fixes.empty());
+    auto tight = win11_disks;
+    auto& volume = tight[0].partitions[1];
+    constexpr std::uint64_t mib = 1024 * 1024;
+    volume.size_bytes = (160000 + 12288 + 4) * mib;
+    assert(plan_install(db_win11, tight, uefi_env).valid);
+    volume.start_bytes = mib + 512;
+    assert(!plan_install(db_win11, tight, uefi_env).valid);
+    volume.size_bytes += mib;
+    assert(plan_install(db_win11, tight, uefi_env).valid);
+    db_win11.resize_new_size_mb += (1ULL << 44);
+    assert(!plan_install(db_win11, tight, uefi_env).valid);
 
     // GPT disk with NO ESP at all under UEFI:
     constexpr const char* kNoEspGptJson = R"json({
@@ -643,6 +654,9 @@ void test_windows_bios_mbr_3_primary_dualboot_and_bls() {
     assert(plan.valid);
     assert(plan.bootloader == BootloaderStrategy::GrubBios);
     assert(!has_arg(plan.finn_install_args, "--esp-part"));
+    HostEnvironment uefi_env;
+    uefi_env.firmware = FirmwareMode::UEFI;
+    assert(!plan_install(db, disks, uefi_env).valid); // Two new partitions need more than one primary slot.
 
     // BLS & loader.conf generation
     const std::string lc = generate_loader_conf("finnos.conf", 3);

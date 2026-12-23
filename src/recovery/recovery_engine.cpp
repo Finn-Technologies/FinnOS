@@ -495,16 +495,16 @@ bool mbr_can_add_partitions(const DiskInfo& disk,
                             bool inside_existing_extended,
                             std::string* out_error) {
     if (disk.table_kind != PartitionTableKind::MBR) return true;
-    if (inside_existing_extended && disk.has_extended_part) return true;
+    if (inside_existing_extended && disk.has_extended_part) {
+        if (needed_partitions == 1) return true;
+        if (out_error) *out_error = "A new EFI System Partition needs a primary MBR slot.";
+        return false;
+    }
     const int free_primary_slots = std::max(0, 4 - disk.primary_part_count);
     if (needed_partitions <= free_primary_slots) return true;
-    // If at least 1 primary slot is free and no extended partition exists yet,
-    // we can create an extended partition holding any number of logical partitions!
-    if (free_primary_slots >= 1 && !disk.has_extended_part) return true;
     if (out_error) {
-        *out_error = "MBR disk " + disk.path + " already uses all 4 primary partition slots"
-                     " with no extended container. Delete an unused partition in Disk Utility"
-                     " or choose Erase Disk.";
+        *out_error = "MBR disk " + disk.path +
+                     " has too few of its 4 primary slots left for the requested layout.";
     }
     return false;
 }
@@ -1511,7 +1511,7 @@ InstallPlan plan_install(const InstallRequest& req,
                 if (table == PartitionTableKind::GPT && !disk->has_bios_boot) {
                     need_bios_boot = true;
                     ++parts_needed;
-                    plan.auto_fixes.push_back("GPT disk has no BIOS Boot partition — Recovery Mode will automatically create a 1 MiB BIOS Boot (ef02) partition.");
+                    plan.auto_fixes.push_back("GPT disk has no BIOS Boot partition — Recovery Mode will automatically create a 2 MiB BIOS Boot (ef02) partition.");
                 }
             }
 
@@ -1548,7 +1548,7 @@ InstallPlan plan_install(const InstallRequest& req,
                                      " FAT32 EFI System Partition in unallocated space on " + disk->path);
             }
             if (need_bios_boot) {
-                plan.steps.push_back("Create 1 MiB BIOS Boot (ef02) partition on GPT disk " + disk->path);
+                plan.steps.push_back("Create 2 MiB BIOS Boot (ef02) partition on GPT disk " + disk->path);
             }
             plan.steps.push_back("Create and format ext4 FinnOS root partition in unallocated space on " + disk->path);
             if (esp && (esp_act == EspAction::UseExistingAtBoot || esp_act == EspAction::UseExistingAtBootEfi)) {
@@ -1637,10 +1637,14 @@ InstallPlan plan_install(const InstallRequest& req,
                 if (table == PartitionTableKind::GPT && !disk->has_bios_boot) {
                     need_bios_boot = true;
                     ++parts_needed;
-                    plan.auto_fixes.push_back("GPT disk has no BIOS Boot partition — Recovery Mode will automatically generate a 1 MiB BIOS Boot (ef02) partition.");
+                    plan.auto_fixes.push_back("GPT disk has no BIOS Boot partition — Recovery Mode will automatically generate a 2 MiB BIOS Boot (ef02) partition.");
                 }
             }
 
+            if (req.resize_new_size_mb > part->size_bytes / kMiB) {
+                plan.error = "Requested resize exceeds the original partition.";
+                return plan;
+            }
             const std::uint64_t new_bytes = req.resize_new_size_mb * kMiB;
             if (new_bytes < part->min_size_bytes) {
                 plan.error = "Shrunk size must be at least " + format_bytes(part->min_size_bytes) + ".";
@@ -1649,7 +1653,16 @@ InstallPlan plan_install(const InstallRequest& req,
             const std::uint64_t extra_bytes =
                 (esp_act == EspAction::CreateNewEspFromFreeSpace ? install_esp_bytes(*disk) : 0ULL) +
                 (need_bios_boot ? 2ULL * kMiB : 0ULL);
-            const std::uint64_t min_freed = minimum_install_bytes(*disk) + extra_bytes;
+            // The installer keeps four MiB past the filesystem and rounds
+            // both ends inward. A logical MBR partition also needs an EBR.
+            const auto offset = part->start_bytes % kMiB;
+            const auto head = (kMiB - offset) % kMiB;
+            const auto tail = (offset + part->size_bytes % kMiB) % kMiB;
+            const bool logical = table == PartitionTableKind::MBR &&
+                (part->is_logical || (!disk->has_extended_part &&
+                                      disk->primary_part_count + parts_needed == 4));
+            const auto min_freed = minimum_install_bytes(*disk) + extra_bytes + head + tail +
+                                   (logical ? 5ULL : 4ULL) * kMiB;
             if (new_bytes >= part->size_bytes || (part->size_bytes - new_bytes) < min_freed) {
                 plan.error = "Shrinking must free at least " + format_bytes(min_freed) + " for FinnOS.";
                 return plan;
@@ -1688,7 +1701,7 @@ InstallPlan plan_install(const InstallRequest& req,
                                      " FAT32 EFI System Partition in freed space");
             }
             if (need_bios_boot) {
-                plan.steps.push_back("Automatically create 1 MiB BIOS Boot (ef02) partition on " + disk->path);
+                plan.steps.push_back("Automatically create 2 MiB BIOS Boot (ef02) partition on " + disk->path);
             }
             plan.steps.push_back("Create new ext4 FinnOS root partition in the freed space on " + disk->path);
             if (esp && esp_act == EspAction::UseExistingAtBoot) {
@@ -1781,7 +1794,7 @@ InstallPlan plan_install(const InstallRequest& req,
                 if (table == PartitionTableKind::GPT && !disk->has_bios_boot) {
                     need_bios_boot = true;
                     ++extra_parts;
-                    plan.auto_fixes.push_back("GPT disk has no BIOS Boot partition — Recovery Mode will automatically carve a 1 MiB BIOS Boot (ef02) partition.");
+                    plan.auto_fixes.push_back("GPT disk has no BIOS Boot partition — Recovery Mode will automatically carve a 2 MiB BIOS Boot (ef02) partition.");
                 }
             }
 
@@ -1827,7 +1840,7 @@ InstallPlan plan_install(const InstallRequest& req,
                 plan.steps.push_back("Format " + part->path + " as ext4 (label finnos)");
             }
             if (need_bios_boot) {
-                plan.steps.push_back("Automatically create 1 MiB BIOS Boot (ef02) partition on " + disk->path);
+                plan.steps.push_back("Automatically create 2 MiB BIOS Boot (ef02) partition on " + disk->path);
             }
             if (esp && esp_act == EspAction::UseExistingAtBoot) {
                 plan.steps.push_back("Mount existing ESP " + esp->path + " at /mnt/boot without formatting");
