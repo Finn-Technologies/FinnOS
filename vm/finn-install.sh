@@ -921,6 +921,52 @@ elif [ "$COMPACT" = 1 ] && [ "$AB_SLOTS" = 0 ]; then
     ESP_MIB=256
 fi
 
+MIN_ROOT_MIB=12288
+if [ "$COMPACT" = 1 ]; then MIN_ROOT_MIB=7630; fi
+if [ "$IMAGE_MIB" -gt "$MIN_ROOT_MIB" ]; then MIN_ROOT_MIB=$IMAGE_MIB; fi
+
+# Finish sizing before consent and wipefs. A compressed recovery copy,
+# installed system and uncompressed update have different space needs.
+plan_clean_layout() {
+    local sfs_bytes reserved min_slot min_data needed
+    REC_MIB=0
+    if [ "$CREATE_RECOVERY_PART" = 1 ] && [ -n "$OFFLINE_SFS_PATH" ] && [ "$DISK_MIB" -ge 24576 ]; then
+        sfs_bytes="$(stat -c%s "$OFFLINE_SFS_PATH" 2>/dev/null || stat -f%z "$OFFLINE_SFS_PATH")" ||
+            die "Cannot measure the Recovery image."
+        [[ "$sfs_bytes" =~ ^[1-9][0-9]{0,18}$ ]] || die "Invalid Recovery image size."
+        REC_MIB=$((sfs_bytes / 1048576 + 512))
+        if [ "$REC_MIB" -lt 2048 ]; then REC_MIB=2048; fi
+    fi
+    if [ "$AB_SLOTS" = 1 ]; then
+        # The active slot holds the compressed download. The data partition
+        # needs a full raw image, updater headroom and ext4 metadata.
+        min_slot=$((IMAGE_MIB + IMAGE_MIB / 5))
+        if [ "$min_slot" -lt 4096 ]; then min_slot=4096; fi
+        min_data=$((IMAGE_MIB + IMAGE_MIB / 8 + 128))
+        AVAIL_MIB=$((DISK_MIB - 1041 - REC_MIB))
+        needed=$((min_slot * 2 + min_data))
+        [ "$AVAIL_MIB" -ge "$needed" ] ||
+            die "This A/B image and update staging need at least $((needed + 1041 + REC_MIB)) MiB on disk (got $DISK_MIB MiB). Choose a larger disk or a single system."
+        SLOT_MIB=$((AVAIL_MIB * 35 / 100))
+        if [ $((AVAIL_MIB - SLOT_MIB * 2)) -lt "$min_data" ]; then
+            SLOT_MIB=$(((AVAIL_MIB - min_data) / 2))
+        fi
+        DATA_MIB=$((AVAIL_MIB - SLOT_MIB * 2))
+        echo "A/B layout: $SLOT_MIB MiB per slot, at least $DATA_MIB MiB for data."
+    else
+        reserved=8
+        if [ "$TABLE_KIND" = gpt ]; then
+            reserved=$((reserved + ESP_MIB + 1))
+        elif [ "$FIRMWARE_ARG" = uefi ]; then
+            reserved=$((reserved + ESP_MIB))
+        fi
+        ROOT_MIB=$((DISK_MIB - REC_MIB - reserved))
+        [ "$ROOT_MIB" -ge "$IMAGE_MIB" ] ||
+            die "The offline image needs $IMAGE_MIB MiB on the system partition (available $ROOT_MIB MiB)."
+    fi
+}
+if [ "$INSTALL_MODE" = clean ]; then plan_clean_layout; fi
+
 # nvme0n1 -> nvme0n1p1, mmcblk0 -> mmcblk0p1, loop0 -> loop0p1, sda -> sda1, vda -> vda1.
 case "$DISK" in
     *[0-9]) PART="${DISK}p" ;;
@@ -1133,6 +1179,12 @@ check_storage() {
     check_target_idle "$DISK" "${ROOT_PART_ARG:-$RESIZE_PART_ARG}"
     check_data_partition "${ROOT_PART_ARG:-$RESIZE_PART_ARG}"
     check_existing_esp
+    if [ "$INSTALL_MODE" = partition ]; then
+        local bytes
+        bytes="$(lsblk -dnbo SIZE "$ROOT_PART_ARG")" || die "Cannot determine the size of $ROOT_PART_ARG."
+        [[ "$bytes" =~ ^[1-9][0-9]{0,18}$ ]] && [ "$bytes" -ge $((MIN_ROOT_MIB * 1048576)) ] ||
+            die "The selected system partition must be at least $MIN_ROOT_MIB MiB."
+    fi
 }
 
 check_storage
@@ -1370,8 +1422,7 @@ find_free_gap_mb() {
 }
 
 required_gap_mb() {
-    REQUIRED_MIB=12288
-    if [ "$COMPACT" = 1 ]; then REQUIRED_MIB=7630; fi
+    REQUIRED_MIB=$MIN_ROOT_MIB
     if [ "$FIRMWARE_ARG" = uefi ] && [ -z "$ESP_PART_ARG" ]; then
         REQUIRED_MIB=$((REQUIRED_MIB + ESP_MIB))
     fi
@@ -1949,17 +2000,6 @@ elif [ "$INSTALL_MODE" = clean ]; then
     done <<< "$old_parts"
     wipefs -a "$DISK" || die "wipefs failed on $DISK"
 
-    # Determine whether to allocate a local FINNOS_RECOVERY partition (default 4096 MiB if requested & room).
-    REC_MIB=0
-    if [ "$CREATE_RECOVERY_PART" = 1 ] && [ -n "$OFFLINE_SFS_PATH" ] && [ -f "$OFFLINE_SFS_PATH" ] && [ "$DISK_MIB" -ge 24576 ]; then
-        SFS_BYTES="$(stat -c%s "$OFFLINE_SFS_PATH" 2>/dev/null || stat -f%z "$OFFLINE_SFS_PATH" 2>/dev/null || echo 0)"
-        REC_MIB=$(( (SFS_BYTES / 1024 / 1024) + 512 ))
-        [ "$REC_MIB" -lt 2048 ] && REC_MIB=2048
-        if [ $((DISK_MIB - REC_MIB)) -lt 14336 ]; then
-            REC_MIB=0
-        fi
-    fi
-
     if [ "$TABLE_KIND" = "mbr" ] && [ "$AB_SLOTS" = 0 ]; then
         # Clean MBR (DOS) partition table
         if [ "$FIRMWARE_ARG" = "uefi" ]; then
@@ -1968,7 +2008,6 @@ elif [ "$INSTALL_MODE" = clean ]; then
             ESP_MOUNT_REL="/boot/efi"
             if [ "$REC_MIB" -gt 0 ]; then
                 RECOVERY_PART="${PART}3"
-                ROOT_MIB=$((DISK_MIB - ESP_MIB - REC_MIB - 8))
                 printf 'label: dos\nsize=%sM, type=ef\nsize=%sM, type=83, bootable\ntype=83\n' "$ESP_MIB" "$ROOT_MIB" |
                     sfdisk --wipe=always "$DISK" || die "sfdisk failed writing MBR+ESP table on $DISK"
             else
@@ -1981,7 +2020,6 @@ elif [ "$INSTALL_MODE" = clean ]; then
             ROOT="${PART}1"
             if [ "$REC_MIB" -gt 0 ]; then
                 RECOVERY_PART="${PART}2"
-                ROOT_MIB=$((DISK_MIB - REC_MIB - 8))
                 printf 'label: dos\nsize=%sM, type=83, bootable\ntype=83\n' "$ROOT_MIB" |
                     sfdisk --wipe=always "$DISK" || die "sfdisk failed writing MBR table on $DISK"
             else
@@ -1996,12 +2034,8 @@ elif [ "$INSTALL_MODE" = clean ]; then
         SLOT_B="${PART}4"
         DATA_PART="${PART}5"
         ESP_MOUNT_REL="/boot"
-        AVAIL_MIB=$((DISK_MIB - 1041 - REC_MIB))
-        SLOT_MIB=$((AVAIL_MIB * 35 / 100))
-        [ "$SLOT_MIB" -ge 4096 ] || die "$DISK is too small for A/B OTA slots (need >= 14 GiB, got ${DISK_MIB} MiB)"
         if [ "$REC_MIB" -gt 0 ]; then
             RECOVERY_PART="${PART}6"
-            DATA_MIB=$((AVAIL_MIB - SLOT_MIB * 2))
             printf 'label: gpt\nsize=1024M, type=U, name="FINNOS_EFI"\nsize=1M, type=21686148-6449-6E6F-744E-656564454649, name="BIOS_BOOT"\nsize=%sM, type=L, name="FINNOS_A"\nsize=%sM, type=L, name="FINNOS_B"\nsize=%sM, type=L, name="FINNOS_DATA"\ntype=L, name="FINNOS_RECOVERY"\n' \
                 "$SLOT_MIB" "$SLOT_MIB" "$DATA_MIB" |
                 sfdisk --wipe=always "$DISK" || die "sfdisk did not write A/B+Recovery table on $DISK"
@@ -2018,7 +2052,6 @@ elif [ "$INSTALL_MODE" = clean ]; then
         ESP_MOUNT_REL="/boot"
         if [ "$REC_MIB" -gt 0 ]; then
             RECOVERY_PART="${PART}4"
-            ROOT_MIB=$((DISK_MIB - ESP_MIB - 1 - REC_MIB - 8))
             printf 'label: gpt\nsize=%sM, type=U, name="FINNOS_EFI"\nsize=1M, type=21686148-6449-6E6F-744E-656564454649, name="BIOS_BOOT"\nsize=%sM, type=L, name="FINNOS"\ntype=L, name="FINNOS_RECOVERY"\n' "$ESP_MIB" "$ROOT_MIB" |
                 sfdisk --wipe=always "$DISK" || die "sfdisk did not write GPT+Recovery table on $DISK"
         else

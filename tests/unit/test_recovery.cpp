@@ -299,6 +299,7 @@ void test_clean_erase_gpt_mbr_ab_and_offline_only() {
     assert(ab_plan.target_table == PartitionTableKind::GPT);
     assert(ab_plan.bootloader == BootloaderStrategy::HybridUefiAndBios);
     assert(ab_plan.create_recovery_partition);
+    assert(ab_plan.steps.front().find("unpacked update") != std::string::npos);
     assert(has_arg(ab_plan.finn_install_args, "--ab-slots"));
     assert(has_arg(ab_plan.finn_install_args, "--offline-only"));
     assert(has_arg(ab_plan.finn_install_args, "--create-recovery-part"));

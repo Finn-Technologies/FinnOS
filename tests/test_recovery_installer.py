@@ -645,6 +645,52 @@ esac""")
             self.assert_no_disk_writes(h, h.run(["--disk", h.disk, "--yes", "--offline-only"]),
                                        "capacity")
 
+    def test_ab_sizes_the_payload_and_update_before_erasing(self):
+        # Sparse fixtures let the installer see the expanded size without
+        # allocating a multi-gigabyte test image on the host.
+        for gib, recovery, fits in ((14, False, False), (24, True, False),
+                                    (24, False, True), (26, True, True)):
+            with self.subTest(gib=gib, recovery=recovery), tempfile.TemporaryDirectory() as tmp:
+                h = _InstallerHarness(tmp, disk_bytes=gib * 1024**3)
+                with (Path(h.airootfs) / "usr/lib/payload").open("wb") as payload:
+                    payload.truncate(5 * 1024**3)
+                args = ["--disk", h.disk, "--ab-slots", "--offline-only"]
+                if recovery:
+                    args.append("--create-recovery-part")
+                if fits:
+                    result = h.run(args, stdin="no\n")
+                    self.assert_no_disk_writes(h, result, "not confirmed")
+                    match = re.search(r"(\d+) MiB per slot, at least (\d+) MiB for data", result.stdout)
+                    self.assertIsNotNone(match, result.stdout)
+                    slot, data = map(int, match.groups())
+                    self.assertEqual(slot * 2 + data, gib * 1024 - 1041 - (2048 if recovery else 0))
+                    self.assertGreaterEqual(slot, 7700)
+                    self.assertGreaterEqual(data, 7360)
+                else:
+                    self.assert_no_disk_writes(h, h.run(args + ["--yes"]), "update staging")
+
+    def test_single_system_image_must_fit_before_wipe_or_resize(self):
+        for mode in ("clean", "partition", "dualboot-free"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                h = _InstallerHarness(tmp, disk_bytes=32 * 1024**3 if mode != "clean" else 12 * 1024**3,
+                                      existing_parts=[{"name": "nvme0n1p1", "size": 12 * 1024**3}],
+                                      parted_free=_free_range(13 * 1024**3, 26 * 1024**3))
+                with (Path(h.airootfs) / "usr/lib/payload").open("wb") as payload:
+                    payload.truncate(11 * 1024**3)
+                args = ["--disk", h.disk, "--mode", mode, "--offline-only", "--yes"]
+                if mode == "partition":
+                    args += ["--root-part", h.disk + "p1"]
+                self.assert_no_disk_writes(h, h.run(args), "MiB")
+
+    def test_small_existing_root_partition_never_reaches_format(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = _InstallerHarness(tmp, existing_parts=[
+                {"name": "nvme0n1p1", "size": 512 * MIB, "fstype": "vfat"},
+                {"name": "nvme0n1p2", "size": 2 * 1024**3, "partn": 2}])
+            result = h.run(["--disk", h.disk, "--mode", "partition", "--offline-only", "--yes",
+                            "--root-part", h.disk + "p2", "--esp-part", h.disk + "p1"])
+            self.assert_no_disk_writes(h, result, "selected system partition")
+
     def test_hostname_and_time_zone_are_checked_before_erasure(self):
         for options in (
             ["--hostname=desk-01\nother"], ["--hostname="], ["--hostname", "desk-01", "--hostname", "desk-02"],

@@ -1386,7 +1386,7 @@ InstallPlan plan_install(const InstallRequest& req,
                 return plan;
             }
             if (req.mode == InstallMode::CleanEraseAB && disk->size_bytes < kMinAbDiskBytes) {
-                plan.error = "A/B OTA slots require at least 14 GiB of storage.";
+                plan.error = "A/B slots require at least 14 GiB. The selected image may need more space.";
                 return plan;
             }
 
@@ -1435,6 +1435,9 @@ InstallPlan plan_install(const InstallRequest& req,
             plan.warnings.push_back("All existing partitions and data on " + disk->path + " will be permanently erased.");
             plan.warnings.push_back("Language, Wi-Fi, user account, hostname, and appearance will be configured on first boot in OOBE.");
 
+            if (req.mode == InstallMode::CleanEraseAB) {
+                plan.steps.push_back("Check space for both system slots and an unpacked update before erasing the disk");
+            }
             if (env.owner_signed_live) {
                 plan.steps.push_back("Verify the signed USB payload before erasing " + disk->path);
                 plan.steps.push_back("Create GPT with a 1024 MiB FAT32 EFI partition, 1 MiB reserved and an ext4 root");

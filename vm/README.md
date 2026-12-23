@@ -79,6 +79,14 @@ stops installation when a SHA-512 sidecar is present. Choose trusted
 media. Inspecting the contents alone cannot authenticate a source.
 Startup repair uses the installed system and its own kernel checks.
 
+The installer estimates the space needed after extraction and checks it
+before erasing or shrinking a partition. A/B has a 14 GiB layout minimum.
+The actual minimum depends on the image and whether you request a local
+Recovery copy. Each slot reserves room for a download. The data partition
+must also hold an unpacked update. The installer reports the required
+disk size if the selected layout is too small. Leave extra room for user
+files, applications and future updates.
+
 An offline reinstall keeps the existing machine ID, root shell profiles
 and local console settings. It removes the live image’s automatic login
 overrides. A fresh installation also removes the image’s machine ID so the
