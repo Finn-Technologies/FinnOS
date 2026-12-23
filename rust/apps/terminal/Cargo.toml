@@ -9,6 +9,7 @@ name = "finn-terminal"
 path = "src/main.rs"
 
 [dependencies]
+ghostty-vt = { version = "=0.9.0", features = ["png"] }
 gtk = "0.18"
 libc = "0.2.191"
 finn-ui = { path = "../../ui" }
