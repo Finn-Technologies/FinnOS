@@ -15,7 +15,7 @@ static int checkDiskChoices() {
     const auto marker = bin.filePath("called");
     const auto unrelated = bin.filePath("unrelated");
     if (!tool("bash", "echo called >> \"" + marker.toUtf8() + "\"\nexit 1\n")) return 51;
-    for (const auto* name : {"sgdisk", "mkfs.ext4", "swapoff", "umount", "partprobe"}) {
+    for (const auto* name : {"sgdisk", "mkfs.ext4", "swapoff", "umount", "partprobe", "bootctl"}) {
         if (!tool(name, "echo called >> \"" + unrelated.toUtf8() + "\"\nexit 1\n")) return 51;
     }
     if (!tool("lsblk", R"(printf '%s\n' '{"blockdevices":[
@@ -95,6 +95,31 @@ static int checkDiskChoices() {
     QTest::qWait(60);
     const auto partitions = pages->currentWidget()->findChildren<OobeOptionRow*>();
     if (partitions.size() != 1 || !partitions.first()->accessibleName().contains("/dev/testa1")) return 57;
+    window.openPage("bootloader");
+    QTest::keyClick(&window, Qt::Key_Return);
+    QTest::qWait(60);
+    if (pages->currentIndex() != RecoveryWindow::PageInstallTarget) return 64;
+    auto candidates = pages->currentWidget()->findChildren<OobeOptionRow*>();
+    if (candidates.size() != 1 || candidates[0]->isSelected()) return 65;
+    QTest::keyClick(&window, Qt::Key_Return);
+    if (pages->currentIndex() != RecoveryWindow::PageInstallTarget) return 66;
+    QTest::mouseClick(candidates[0], Qt::LeftButton);
+    QTest::keyClick(&window, Qt::Key_Return);
+    QTest::qWait(80);
+    if (pages->currentIndex() != RecoveryWindow::PageInstallReview) return 67;
+    const auto toggles = pages->currentWidget()->findChildren<OobeToggleRow*>();
+    if (toggles.size() != 1 || toggles[0]->toggle()->isChecked()) return 68;
+    QTest::keyClick(&window, Qt::Key_Return);
+    if (pages->currentIndex() != RecoveryWindow::PageInstallReview) return 69;
+    QTest::keyClick(&window, Qt::Key_Escape);
+    QTest::keyClick(&window, Qt::Key_Escape);
+    if (pages->currentIndex() != RecoveryWindow::PageBootRepair) return 70;
+    const auto boot_rows = pages->currentWidget()->findChildren<OobeOptionRow*>();
+    if (boot_rows.size() < 2) return 71;
+    QTest::mouseClick(boot_rows[1], Qt::LeftButton);
+    QTest::keyClick(&window, Qt::Key_Return);
+    QTest::qWait(60);
+    if (pages->currentIndex() != RecoveryWindow::PageBootRepair || QFileInfo::exists(unrelated)) return 72;
     if (!tool("lsblk", R"(printf '%s\n' '{"blockdevices":[{"name":"testc","type":"disk","ro":true}]}'
 )")) return 58;
     RecoveryWindow blocked(true);

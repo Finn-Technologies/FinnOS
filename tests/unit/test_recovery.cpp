@@ -123,6 +123,7 @@ void test_lsblk_parsing_and_os_detection() {
     immutable.replace(immutable.find(ordinary), ordinary.size(), "\"partlabel\": \"FINNOS_A\"");
     const auto ab = parse_lsblk_json(immutable);
     assert(!ab[1].partitions[3].can_shrink);
+    assert(ab[1].partitions[3].is_ab_partition);
     assert(ab[1].partitions[3].os_kind == OsKind::FinnOS);
 
     const auto oses = detect_oses(disks);

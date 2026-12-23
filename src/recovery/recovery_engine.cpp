@@ -385,6 +385,7 @@ void classify_partition(PartitionInfo& p, PartitionTableKind parent_table) {
                pt_l == "0xef" || pt_l == "ef";
 
     // Determine safe offline shrink capability honestly.
+    p.is_ab_partition = is_ab_volume(p);
     if (p.is_esp) {
         p.can_shrink = false;
         p.shrink_reason = "EFI System Partition cannot be shrunk";

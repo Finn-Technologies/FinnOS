@@ -119,6 +119,7 @@ struct PartitionInfo {
     bool is_extended = false;
     bool is_logical = false;
     bool is_recovery_part = false;
+    bool is_ab_partition = false;
     bool can_shrink = false;
     std::string shrink_reason;
     std::uint64_t min_size_bytes = 0;

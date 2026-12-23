@@ -1341,17 +1341,8 @@ public:
                 goTo(PageKeyboard);
         });
 
-        // A fresh install erases the disk into an A/B layout by default: the
-        // rollback slots are what the OTA updater needs to undo a bad boot.
-        // eMMC, SD, and USB flash default to one system copy. A/B on those
-        // drives spends the space on a second copy of the system.
-        selected_mode_ = InstallMode::CleanEraseAB;
+        selected_mode_ = defaultInstallMode();
         create_recovery_part_ = !signed_live;
-        if (signed_live || (selected_disk_idx_ >= 0 &&
-                            selected_disk_idx_ < static_cast<int>(disks_.size()) &&
-                            is_low_storage_tier(disks_[static_cast<std::size_t>(selected_disk_idx_)]))) {
-            selected_mode_ = InstallMode::CleanErase;
-        }
         // Legacy BIOS machines boot from an MBR table; UEFI machines use GPT.
         if (host_env_.firmware == FirmwareMode::LegacyBios) {
             preferred_table_ = PartitionTableKind::MBR;
@@ -1481,6 +1472,15 @@ private:
                mode == InstallMode::DualBootFreeSpace;
     }
 
+    InstallMode defaultInstallMode() const {
+        // Rollback needs two system copies. On flash storage default to one.
+        const int index = writableDiskAt(selected_disk_idx_) ? selected_disk_idx_ : first_installable_disk_index(disks_);
+        if (host_env_.owner_signed_live || (index >= 0 && is_low_storage_tier(disks_[static_cast<std::size_t>(index)]))) {
+            return InstallMode::CleanErase;
+        }
+        return InstallMode::CleanEraseAB;
+    }
+
     bool modeSelected(int row) const {
         if (row == 0) return selected_mode_ == InstallMode::CleanEraseAB;
         if (row == 1) return is_dual_boot_mode(selected_mode_);
@@ -1488,8 +1488,15 @@ private:
     }
 
     void showInstallResult() {
-        complete_title_->setText(QStringLiteral("FinnOS is installed"));
-        complete_sub_->setText(QStringLiteral("Remove installation media and restart. First-time setup will greet you on boot."));
+        if (selected_mode_ == InstallMode::RepairBootloader) {
+            complete_title_->setText(QStringLiteral("Startup repaired"));
+            complete_sub_->setText(QStringLiteral("Remove the recovery media and restart to check the repaired system."));
+        } else {
+            complete_title_->setText(QStringLiteral("FinnOS is installed"));
+            complete_sub_->setText(selected_mode_ == InstallMode::ReinstallPreserveData
+                ? QStringLiteral("Remove the installation media and restart to sign in.")
+                : QStringLiteral("Remove installation media and restart. First-time setup will greet you on boot."));
+        }
         complete_sub_->setMinimumHeight(complete_sub_->heightForWidth(complete_sub_->width()));
     }
 
@@ -1584,6 +1591,11 @@ private:
                writable_disk(disks_[static_cast<std::size_t>(i)]);
     }
 
+    bool needsConfirmation() const {
+        return selected_mode_ == InstallMode::CleanErase || selected_mode_ == InstallMode::CleanEraseAB ||
+               selected_mode_ == InstallMode::TargetPartition || selected_mode_ == InstallMode::RepairBootloader;
+    }
+
     void updateChrome() {
         if (!nav_back_ || !nav_next_ || !shared_nav_box_) return;
         const int idx = stack_->currentIndex();
@@ -1597,11 +1609,7 @@ private:
         if (idx == PageInstallTarget) {
             nav_next_->setEnabled(writableDiskAt(selected_disk_idx_));
         } else if (idx == PageInstallReview) {
-            const bool needs_confirm =
-                (selected_mode_ == InstallMode::CleanErase ||
-                 selected_mode_ == InstallMode::CleanEraseAB ||
-                 selected_mode_ == InstallMode::TargetPartition);
-            nav_next_->setEnabled(current_plan_.valid && (!needs_confirm || destructive_confirmed_));
+            nav_next_->setEnabled(current_plan_.valid && (!needsConfirmation() || destructive_confirmed_));
         } else {
             nav_next_->setEnabled(true);
         }
@@ -1623,7 +1631,8 @@ private:
             idx == PageLogs || idx == PageInstallProgress || idx == PageComplete) {
             goTo(PageHub);
         } else if (idx == PageInstallTarget) {
-            goTo(selected_mode_ == InstallMode::ReinstallPreserveData ? PageHub : PageInstallMode);
+            if (selected_mode_ == InstallMode::RepairBootloader) goTo(PageBootRepair);
+            else goTo(selected_mode_ == InstallMode::ReinstallPreserveData ? PageHub : PageInstallMode);
         } else if (idx == PageInstallReview) {
             goTo(PageInstallTarget);
         }
@@ -1670,8 +1679,8 @@ private:
         add("Install FinnOS", host_env_.owner_signed_live
                 ? "Erase a drive and install one owner-signed system."
                 : "Install on a drive or alongside another system.", [this] {
-            if (selected_mode_ == InstallMode::ReinstallPreserveData) {
-                selected_mode_ = InstallMode::CleanEraseAB;
+            if (selected_mode_ == InstallMode::ReinstallPreserveData || selected_mode_ == InstallMode::RepairBootloader) {
+                selected_mode_ = defaultInstallMode();
                 refreshModeRows();
             }
             goTo(PageInstallMode);
@@ -1861,9 +1870,13 @@ private:
             return;
         }
 
-        const bool pick_partition =
-            (selected_mode_ == InstallMode::TargetPartition ||
-             selected_mode_ == InstallMode::ReinstallPreserveData);
+        const bool installed = selected_mode_ == InstallMode::ReinstallPreserveData ||
+                               selected_mode_ == InstallMode::RepairBootloader;
+        const bool pick_partition = selected_mode_ == InstallMode::TargetPartition || installed;
+        if (target_sub_lbl_) {
+            target_sub_lbl_->setText(installed ? QStringLiteral("Select the FinnOS root partition.") : QString());
+            target_sub_lbl_->setVisible(installed);
+        }
 
         if (pick_partition) {
             selected_disk_idx_ = -1;
@@ -1872,11 +1885,14 @@ private:
                 const auto& d = disks_[static_cast<std::size_t>(di)];
                 if (!writable_disk(d)) continue;
                 for (const auto& part : d.partitions) {
-                    if (part.is_esp || part.is_bios_boot || part.is_extended || part.is_recovery_part) continue;
+                    if (part.is_esp || part.is_bios_boot || part.is_extended || part.is_recovery_part ||
+                        part.is_ab_partition || part.read_only || !part.mountpoint.empty()) continue;
+                    if (installed && part.fstype != "ext4" && part.fstype != "btrfs") continue;
                     const int idx = row_idx++;
-                    const QString lbl = QString::fromStdString(
-                        part.path + (part.fstype.empty() ? "  (raw)" : "  " + part.fstype));
-                    auto* row = new OobeOptionRow(lbl, idx == 0, target_list_host_);
+                    const QString lbl = QString::fromStdString(part.path + "  " + format_bytes(part.size_bytes) +
+                        (part.fstype.empty() ? "  (raw)" : "  " + part.fstype) + "  " + part.label);
+                    const bool selected = idx == 0 && selected_mode_ != InstallMode::RepairBootloader;
+                    auto* row = new OobeOptionRow(lbl, selected, target_list_host_);
                     const std::string ppath = part.path;
                     connect(row, &OobeOptionRow::clicked, this, [this, idx, di, ppath]() {
                         selected_disk_idx_ = di;
@@ -1885,8 +1901,9 @@ private:
                             target_rows_[static_cast<std::size_t>(j)]->setSelected(j == idx);
                         }
                         syncTargetDetails();
+                        updateChrome();
                     });
-                    if (idx == 0) { selected_disk_idx_ = di; selected_partition_path_ = ppath; }
+                    if (selected) { selected_disk_idx_ = di; selected_partition_path_ = ppath; }
                     target_part_paths_.push_back(ppath);
                     target_rows_.push_back(row);
                     target_list_lay_->addWidget(row);
@@ -1894,7 +1911,8 @@ private:
             }
             if (target_rows_.empty()) {
                 auto* empty = new QLabel(
-                    QStringLiteral("No eligible partitions found. Use Partition drive or choose Erase disk."),
+                    installed ? QStringLiteral("No unmounted ext4 or Btrfs root partitions found.")
+                              : QStringLiteral("No eligible partitions found. Check the drive in Disk Utility."),
                     target_list_host_);
                 empty->setFont(oobe_font(14, QFont::Normal));
                 empty->setWordWrap(true);
@@ -2021,6 +2039,7 @@ private:
         col->setSpacing(12);
 
         review_label_ = new QLabel(host);
+        review_label_->setTextFormat(Qt::PlainText);
         review_label_->setFont(oobe_font(14, QFont::Normal));
         review_label_->setWordWrap(true);
         col->addWidget(review_label_);
@@ -2033,7 +2052,7 @@ private:
 
         col->addStretch(1);
         return create_oobe_split_page(QStringLiteral("shield"),
-                                      QStringLiteral("Ready to install?"),
+                                      QStringLiteral("Review changes"),
                                       QStringLiteral("Review carefully before proceeding."),
                                       host);
     }
@@ -2062,16 +2081,8 @@ private:
                     req.resize_new_size_mb = new_bytes / (1024ULL * 1024ULL);
                 }
             } else if (req.mode == InstallMode::TargetPartition ||
-                       req.mode == InstallMode::ReinstallPreserveData) {
+                       req.mode == InstallMode::ReinstallPreserveData || req.mode == InstallMode::RepairBootloader) {
                 req.target_partition = selected_partition_path_;
-                if (req.target_partition.empty()) {
-                    for (const auto& p : d.partitions) {
-                        if (!p.is_esp && !p.is_bios_boot && !p.is_extended) {
-                            req.target_partition = p.path;
-                            break;
-                        }
-                    }
-                }
             }
         }
         return req;
@@ -2107,13 +2118,11 @@ private:
             }
             review_label_->setText(lines.join(QLatin1Char('\n')));
 
-            const bool needs_confirm =
-                (selected_mode_ == InstallMode::CleanErase ||
-                 selected_mode_ == InstallMode::CleanEraseAB ||
-                 selected_mode_ == InstallMode::TargetPartition);
-            if (needs_confirm && review_confirm_lay_) {
+            if (needsConfirmation() && review_confirm_lay_) {
                 auto* toggle = new OobeToggleRow(
-                    QStringLiteral("Erase %1").arg(QString::fromStdString(destructive_target)),
+                    selected_mode_ == InstallMode::RepairBootloader
+                        ? QStringLiteral("Repair startup for %1").arg(QString::fromStdString(req.target_partition))
+                        : QStringLiteral("Erase %1").arg(QString::fromStdString(destructive_target)),
                     false, review_confirm_host_);
                 connect(toggle, &OobeToggleRow::toggled, this, [this](bool checked) {
                     destructive_confirmed_ = checked;
@@ -2164,7 +2173,7 @@ private:
         col->addStretch(1);
 
         return create_oobe_split_page(QStringLiteral("download"),
-                                      QStringLiteral("Installing FinnOS"),
+                                      QStringLiteral("Applying changes"),
                                       QStringLiteral("This takes a few minutes."),
                                       host, &install_sub_lbl_);
     }
@@ -2186,12 +2195,14 @@ private:
 
     void startInstall() {
         if (!current_plan_.valid || current_plan_.finn_install_args.empty()) return;
+        if (needsConfirmation() && !destructive_confirmed_) return;
         if (!writableDiskAt(selected_disk_idx_)) return;
         goTo(PageInstallProgress);
         install_log_->clear();
         install_log_->setVisible(false);
         install_step_lbl_->setText(QStringLiteral("Starting offline installer..."));
-        install_detail_lbl_->setText(QStringLiteral("Verifying local image integrity."));
+        install_detail_lbl_->setText(selected_mode_ == InstallMode::RepairBootloader
+            ? QStringLiteral("Checking the selected system.") : QStringLiteral("Verifying local image integrity."));
         install_bar_->setIndeterminate();
 
         auto* proc = new QProcess(this);
@@ -2201,7 +2212,8 @@ private:
             args << QString::fromStdString(a);
         }
         // Keep the live choice local to Recovery unless provisioning a new system.
-        if (keyboard_selected_ && selected_mode_ != InstallMode::ReinstallPreserveData) {
+        if (keyboard_selected_ && selected_mode_ != InstallMode::ReinstallPreserveData &&
+            selected_mode_ != InstallMode::RepairBootloader) {
             const auto& kb = world_kb_layouts_[static_cast<std::size_t>(kb_idx_)];
             QString name = kb.xkb_layout;
             if (!kb.xkb_variant.isEmpty()) name += QLatin1Char(':') + kb.xkb_variant;
@@ -2223,7 +2235,8 @@ private:
                         goTo(PageComplete);
                     } else {
                         install_bar_->stop();
-                        install_step_lbl_->setText(QStringLiteral("Installation did not complete"));
+                        install_step_lbl_->setText(selected_mode_ == InstallMode::RepairBootloader
+                            ? QStringLiteral("Startup repair did not complete") : QStringLiteral("Installation did not complete"));
                         install_detail_lbl_->setText(QStringLiteral("Installer exited with code %1. Review the log below.").arg(code));
                         install_log_->setVisible(true);
                         shared_nav_box_->setVisible(true);
@@ -2645,8 +2658,8 @@ private:
 
         const QStringList opts = {
             QStringLiteral("Reinstall FinnOS bootloader"),
-            QStringLiteral("Rescan Windows, macOS & Linux"),
-            QStringLiteral("Verify EFI & boot entries"),
+            QStringLiteral("Scan for installed systems"),
+            QStringLiteral("Show firmware boot status"),
         };
         for (int i = 0; i < opts.size(); ++i) {
             auto* row = new OobeOptionRow(opts[i], i == 0, host);
@@ -2661,6 +2674,7 @@ private:
         }
 
         boot_status_ = new QLabel(host);
+        boot_status_->setTextFormat(Qt::PlainText);
         boot_status_->setFont(oobe_font(12, QFont::Normal));
         boot_status_->setWordWrap(true);
         col->addSpacing(8);
@@ -2674,87 +2688,62 @@ private:
     }
 
     void runBootRepair() {
-        disks_ = probe_system_disks();
-        detected_oses_ = detect_oses(disks_);
-
-        if (boot_choice_ == 0 || boot_choice_ == 1) {
-            InstallRequest req;
-            req.mode = InstallMode::RepairBootloader;
-            req.confirmed = true;
-            for (const auto& os : detected_oses_) {
-                if (os.kind == OsKind::FinnOS && !os.partition_path.empty()) {
-                    req.target_partition = os.partition_path;
-                    req.esp_partition = os.esp_path;
-                    break;
-                }
-            }
-            if (req.target_partition.empty()) {
-                for (const auto& d : disks_) {
-                    if (d.is_live_medium) continue;
-                    for (const auto& p : d.partitions) {
-                        if (!p.is_esp && !p.is_bios_boot && !p.is_recovery_part &&
-                            (p.fstype == "ext4" || p.fstype == "btrfs")) {
-                            req.target_partition = p.path;
-                            req.esp_partition = d.esp_partition_path;
-                            break;
-                        }
-                    }
-                    if (!req.target_partition.empty()) break;
-                }
-            }
-
-            const auto plan = plan_install(req, disks_, host_env_);
-            const QString install_bin = QString::fromUtf8(finn::kFinnInstallBin);
-            if (plan.valid && QFileInfo(install_bin).isExecutable()) {
-                boot_status_->setText(QString::fromStdString("Running: " + plan.summary));
-                auto* proc = new QProcess(this);
-                proc->setProcessChannelMode(QProcess::MergedChannels);
-                QStringList args;
-                for (const auto& a : plan.finn_install_args) args << QString::fromStdString(a);
-                connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
-                        this, [this, proc](int code, QProcess::ExitStatus st) {
-                            const QString out = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
-                            proc->deleteLater();
-                            if (st == QProcess::NormalExit && code == 0) {
-                                complete_title_->setText(QStringLiteral("Startup repaired"));
-                                complete_sub_->setText(QStringLiteral("Bootloader and dual-boot entries have been rebuilt."));
-                                goTo(PageComplete);
-                            } else {
-                                const QString tail = out.section(QLatin1Char('\n'), -1).trimmed();
-                                boot_status_->setText(tail.isEmpty()
-                                    ? QStringLiteral("Boot repair failed (exit %1).").arg(code)
-                                    : tail);
-                            }
-                        });
-                proc->start(install_bin, args);
-                return;
-            }
-        }
-
-        const QString bootctl = QStandardPaths::findExecutable(QStringLiteral("bootctl"));
-        if (bootctl.isEmpty()) {
-            boot_status_->setText(QStringLiteral("Neither finn-install nor bootctl is available on this host."));
+        if (host_env_.owner_signed_live) return;
+        if (boot_choice_ == 0) {
+            selected_mode_ = InstallMode::RepairBootloader;
+            ensureDisksFresh(true);
+            refreshTargets();
+            goTo(PageInstallTarget);
             return;
         }
-        QStringList args = {QStringLiteral("status")};
-        if (boot_choice_ == 0) args = {QStringLiteral("install")};
-        else if (boot_choice_ == 1) args = {QStringLiteral("update")};
-        boot_status_->setText(QStringLiteral("Running bootctl..."));
+        if (boot_choice_ == 1) {
+            ensureDisksFresh(true);
+            QStringList found;
+            for (const auto& os : detected_oses_) {
+                if (!os.partition_path.empty()) {
+                    found << QString::fromStdString(os.partition_path + "  " + os.name);
+                }
+            }
+            boot_status_->setText(found.isEmpty() ? QStringLiteral("No recognized system volumes found.")
+                                                  : found.join(QLatin1Char('\n')));
+            return;
+        }
+
+        // The status command describes the running firmware. A failed plan
+        // must never fall through to a write against the live system's ESP.
+        const QString bootctl = QStandardPaths::findExecutable(QStringLiteral("bootctl"));
+        if (bootctl.isEmpty()) {
+            boot_status_->setText(QStringLiteral("bootctl is unavailable on this system."));
+            return;
+        }
+        boot_status_->setText(QStringLiteral("Reading firmware boot status…"));
+        nav_next_->setEnabled(false);
         auto* proc = new QProcess(this);
         proc->setProcessChannelMode(QProcess::MergedChannels);
+        connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError error) {
+            if (error != QProcess::FailedToStart) return;
+            boot_status_->setText(proc->errorString());
+            proc->deleteLater();
+            updateChrome();
+        });
         connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
-                this, [this, proc](int code, QProcess::ExitStatus st) {
-                    const QString out = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
+                this, [this, proc](int code, QProcess::ExitStatus status) {
+                    const auto output = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
                     proc->deleteLater();
-                    if (st == QProcess::NormalExit && code == 0) {
-                        boot_status_->setText(out.isEmpty() ? QStringLiteral("Startup check complete.")
-                                                            : out.section(QLatin1Char('\n'), 0, 0));
-                    } else {
-                        boot_status_->setText(out.isEmpty() ? QStringLiteral("Check failed (exit %1).").arg(code)
-                                                            : out.section(QLatin1Char('\n'), -1));
+                    updateChrome();
+                    if (stack_->currentIndex() != PageBootRepair) return;
+                    if (status != QProcess::NormalExit || code || output.isEmpty()) {
+                        boot_status_->setText(output.isEmpty() ? QStringLiteral("Firmware status unavailable.")
+                                                               : output.section(QLatin1Char('\n'), -1));
+                        return;
                     }
+                    boot_status_->clear();
+                    QMessageBox report(QMessageBox::Information, QStringLiteral("Firmware boot status"),
+                                       QStringLiteral("Boot information for the current session."), QMessageBox::Ok, this);
+                    report.setDetailedText(output);
+                    report.exec();
                 });
-        proc->start(bootctl, args);
+        proc->start(bootctl, {QStringLiteral("--no-pager"), QStringLiteral("status")});
     }
 
     // ── Page 8: System Logs & Offline Image Integrity Verification ───────────

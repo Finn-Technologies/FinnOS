@@ -63,6 +63,8 @@ For UEFI, select an EFI System Partition (GPT EFI type or MBR `0xef`). A label s
 
 Before sharing an existing ESP the installer checks its contents read-only. When the boot files belong to another OS or there is less than 256 MiB free, it uses a separate GRUB directory and keeps the FinnOS kernel on the root filesystem. The ESP needs at least 8 MiB of free space. A boot tree belonging to the selected FinnOS root can stay at `/boot`. Conflicting FinnOS entries and A/B system volumes require separate recovery.
 
+In Recovery, **Repair startup** offers a read-only scan for recognized volumes and a separate firmware status view. To change startup files, choose **Reinstall FinnOS bootloader**, select a root partition and confirm the review. No repair target is preselected. An unsuccessful scan or invalid plan leaves the live system's EFI partition alone.
+
 For `repair-boot` and `reinstall`, choose the existing ext4 or Btrfs FinnOS root. Before changing EFI, the installer mounts the root read-only with journal or tree-log replay disabled, checks its UUID and FinnOS identity, and checks the T2 profile when applicable. An unreadable root or missing FinnOS identity stops the operation. UEFI repair requires an existing ESP or sufficient unallocated space for a new one.
 
 If the boot kernel is missing, repair looks for one installed kernel with its matching module tree. On ARM64 it can also restore the package's `Image` after checking its SHA-256 digest against the installed package manifest. A copy from the live system requires matching module releases on both systems. Recovery stops before creating or formatting an EFI partition if it cannot identify a suitable kernel. Intel T2 repair uses the installed T2 package and its own boot checks.
