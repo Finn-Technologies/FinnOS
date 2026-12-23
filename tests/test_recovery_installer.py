@@ -148,7 +148,8 @@ class _InstallerHarness:
             unit = Path(root_dir) / "etc/systemd/system" / f"serial-getty@{port}.service.d"
             unit.mkdir(parents=True, exist_ok=True)
             (unit / "autologin.conf").write_text("live\n")
-        for frel in ("root/.zprofile", "root/.bash_profile", "etc/machine-id",
+        for frel in ("root/.zprofile", "root/.bash_profile", "root/.hushlogin", "etc/machine-id",
+                     "etc/systemd/system/getty@tty1.service.d/autologin.conf",
                      "var/lib/finn/oobe_complete"):
             with open(os.path.join(root_dir, frel), "w", encoding="utf-8") as f:
                 f.write("live\n")
@@ -904,7 +905,9 @@ exec /usr/bin/install "$@"
                 "disable systemd-networkd-wait-online.service",
             ])
             # Live hooks MUST be stripped.
-            self.assertFalse(os.path.exists(os.path.join(h.mnt_dir, "root/.zprofile")))
+            for name in ("root/.zprofile", "root/.bash_profile", "root/.hushlogin", "etc/machine-id",
+                         "etc/systemd/system/getty@tty1.service.d/autologin.conf"):
+                self.assertFalse((Path(h.mnt_dir) / name).exists(), name)
             for port in ("ttyS0", "ttyAMA0"):
                 unit = Path(h.mnt_dir) / "etc/systemd/system" / f"serial-getty@{port}.service.d"
                 self.assertFalse((unit / "autologin.conf").exists())
@@ -1401,6 +1404,17 @@ exec /usr/bin/install "$@"
             os.makedirs(os.path.join(h.mnt_dir, "home", "ada"), exist_ok=True)
             os.makedirs(os.path.join(h.mnt_dir, "etc"), exist_ok=True)
             os.makedirs(os.path.join(h.mnt_dir, "var", "lib", "finn"), exist_ok=True)
+            preserved = {
+                "etc/machine-id": "56704e8832ce477eb263b4841adb4506\n",
+                "root/.bash_profile": "export LANG=de_DE.UTF-8\n",
+                "root/.zprofile": "umask 027\n",
+                "root/.hushlogin": "",
+                "etc/systemd/system/getty@tty1.service.d/term.conf": "[Service]\nEnvironment=TERM=linux\n",
+            }
+            for name, content in preserved.items():
+                path = Path(h.mnt_dir) / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content)
             (Path(h.mnt_dir) / "etc/os-release").write_text("ID=finnos\n")
             fstab = Path(h.mnt_dir) / "etc/fstab"
             unrelated = ("# user mounts\nLABEL=data  /home ext4 defaults 0 2\n"
@@ -1436,6 +1450,9 @@ exec /usr/bin/install "$@"
                 self.assertEqual(f.read().strip(), "ada-workstation")
             self.assertTrue(os.path.isfile(os.path.join(h.mnt_dir, "var", "lib", "finn", "oobe_complete")))
             self.assertFalse((Path(h.mnt_dir) / "usr/lib/systemd/system-preset/50-finnos-network.preset").exists())
+            for name, content in preserved.items():
+                with self.subTest(name=name):
+                    self.assertEqual((Path(h.mnt_dir) / name).read_text(), content)
 
     def test_root_and_resize_reject_reserved_partitions(self):
         for kind in ("0x05", "0xef", "21686148-6449-6e6f-744e-656564454649", "0x83|FINNOS_RECOVERY",

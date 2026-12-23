@@ -71,6 +71,11 @@ accounts. Both slots then see the same user files. The installer stops
 if it cannot mount the data partition or the shared home directory.
 Existing installations keep their current mount layout.
 
+An offline reinstall keeps the existing machine ID, root shell profiles
+and local console settings. It removes the live image’s automatic login
+overrides. A fresh installation also removes the image’s machine ID so the
+new system creates its own identity on first boot.
+
 **Omitting `--mode` selects `clean` and erases the chosen disk.** Specify the mode explicitly in scripts. The installer rejects duplicate storage fields, unknown modes, mismatched partition options and incomplete free-space ranges. Provide sizes and offsets in whole positive decimal MiB. Use `--ab-slots` only with a clean GPT installation. Recovery and the command-line installer both require a known disk capacity before erasure.
 
 Use `--yes` with an explicit `--disk`. A command with arguments ignores

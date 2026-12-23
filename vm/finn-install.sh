@@ -2068,7 +2068,7 @@ step "[5/8] DEPLOY BASE SYSTEM"
 if [ -n "$OFFLINE_IMAGE_KIND" ]; then
     echo "deploying FinnOS directly from local offline image ($OFFLINE_IMAGE_KIND) — zero internet access"
 
-    # If reinstalling, snapshot user identity & Wi-Fi configs so they are 100% preserved.
+    # Reinstall keeps local accounts and network credentials.
     PRESERVE_DIR=""
     if [ "$INSTALL_MODE" = "reinstall" ]; then
         PRESERVE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/finn-preserve.XXXXXX")"
@@ -2188,15 +2188,16 @@ if [ -n "$OFFLINE_IMAGE_KIND" ]; then
     [ -f "$MNT/boot/vmlinuz-linux" ] || die "kernel vmlinuz-linux missing after offline image deployment"
 
     # Strip live-ISO-only hooks/units so normal boot starts the FinnOS desktop & OOBE.
-    rm -f "$MNT/root/.zprofile" "$MNT/root/.bash_profile" "$MNT/root/.hushlogin"
-    rm -rf "$MNT/etc/systemd/system/getty@tty1.service.d"
+    rm -f "$MNT/etc/systemd/system/getty@tty1.service.d/autologin.conf"
     rm -f "$MNT"/etc/systemd/system/serial-getty@{ttyS0,ttyAMA0}.service.d/autologin.conf
     rm -f "$MNT/etc/systemd/system/multi-user.target.wants/pacman-init.service" \
           "$MNT/etc/systemd/system/pacman-init.service" \
           "$MNT/etc/systemd/system/etc-pacman.d-gnupg.mount" \
-          "$MNT/etc/mkinitcpio.conf.d/archiso.conf" \
-          "$MNT/etc/machine-id"
+          "$MNT/etc/mkinitcpio.conf.d/archiso.conf"
     if [ "$INSTALL_MODE" != "reinstall" ]; then
+        # Reinstall refreshes system packages without copying /root or
+        # /etc from the image. Their existing files belong to this machine.
+        rm -f "$MNT/root/.zprofile" "$MNT/root/.bash_profile" "$MNT/root/.hushlogin" "$MNT/etc/machine-id"
         # Guarantee first-boot OOBE triggers on fresh/dual-boot installs.
         rm -f "$MNT/var/lib/finn/oobe_complete" "$MNT/home/finn/.config/finn/oobe_complete"
         # A missing machine ID makes systemd apply vendor presets at first boot.
