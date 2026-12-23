@@ -51,6 +51,11 @@ an existing FinnOS staging directory, use a separate, fully populated tree
 with its original file owners and permissions. The `base/airootfs` overlay
 contains configuration files and needs an installed system underneath it.
 Keep the output and `TMPDIR` outside the staging directory.
+Stage the whole tree on one filesystem. SquashFS can silently leave a
+mount point empty or skip files with a different device ID. This also
+affects some OverlayFS trees. If assembly reports a skipped path, unmount
+any nested filesystems and copy the prepared system to a single staging
+filesystem with ownership, permissions, links and extended attributes intact.
 
 ```sh
 sudo base/mkfinniso --mode=assemble --arch=aarch64 \

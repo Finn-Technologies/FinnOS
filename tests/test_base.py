@@ -2,6 +2,7 @@
 
 import os
 import re
+import runpy
 import shlex
 import shutil
 import stat
@@ -16,6 +17,26 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 class BaseImageTest(unittest.TestCase):
+
+    def test_assemble_rejects_entries_that_squashfs_would_skip(self):
+        verify = runpy.run_path(str(Path(ROOT) / "base/verify-live-root.py"))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            directory = root / "usr/bin"
+            directory.mkdir(parents=True)
+            binary = directory / "bash"
+            binary.write_bytes(b"payload")
+            device = root.stat().st_dev
+            # OverlayFS can assign a different device to regular files even
+            # when the parent directory is on the expected filesystem.
+            with self.assertRaisesRegex(ValueError, "bash.*one filesystem"):
+                verify["check_packable_tree"](directory, device + 1)
+            with self.assertRaisesRegex(ValueError, "usr.*one filesystem"):
+                verify["check_packable_tree"](root, device + 1)
+            (root / "bin").symlink_to("usr/bin")
+            (root / "dev").symlink_to("/dev")
+            (root / "cycle").symlink_to(".")
+            verify["check_packable_tree"](root, device)
 
     def test_assemble_requires_a_populated_root_without_replacing_the_previous_iso(self):
         source = Path(ROOT) / "base"

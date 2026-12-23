@@ -4,8 +4,26 @@
 import argparse
 import filecmp
 import os
+import stat
 import struct
 from pathlib import Path
+
+
+def check_packable_tree(live, device):
+    # mksquashfs -one-file-system can succeed with empty mount points and
+    # missing files, even with -exit-on-error. OverlayFS can expose different
+    # device IDs for individual files, so checking directories alone misses it.
+    pending = [live]
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                info = entry.stat(follow_symlinks=False)
+                if info.st_dev != device:
+                    raise ValueError(
+                        f"SquashFS would skip {entry.path}. Stage the entire live root on one filesystem."
+                    )
+                if stat.S_ISDIR(info.st_mode):
+                    pending.append(entry.path)
 
 
 def check_efi(path, machine):
@@ -81,6 +99,7 @@ def verify(args):
         raise ValueError("live kernel modules are missing")
     check_efi(required(f"usr/lib/systemd/boot/efi/systemd-boot{suffix}.efi"), pe)
     check_efi(args.kernel, pe)
+    check_packable_tree(live, live.stat().st_dev)
 
 
 if __name__ == "__main__":
