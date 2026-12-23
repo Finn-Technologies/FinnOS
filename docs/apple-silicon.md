@@ -73,6 +73,10 @@ The archive and installed files are checked independently. A nonempty archive co
 The installed check looks for a nonempty file listed in the vendor manifest or under an Apple or Broadcom firmware directory.
 This checks file presence only. Use the installer to validate a package and test the devices on the target Mac.
 
+With `cpio` installed, `--dry-run` lists the entry count without creating the destination.
+Extraction requires a complete listing with at least one entry and relative paths.
+Keep converted packages with `manifest.txt` on the EFI partition for the early boot hook.
+
 Use the Mac that will run the image. With Python 3, the macOS developer tools and [the pinned Aurora installer checkout](https://github.com/aurora-silicon/aurora-installer/tree/b66f90d6fb32f4956eff341505799f727dfe1ecc) available locally, run from the FinnOS checkout.
 
 ```sh

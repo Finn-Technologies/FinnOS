@@ -153,8 +153,7 @@ if [ -f "$ESP/vendorfw/manifest.txt" ] && [ "$DRY_RUN" -eq 0 ]; then
 fi
 
 validate_cpio_paths() {
-    local archive="$1"
-    local entry
+    local entry count=0
     while IFS= read -r entry; do
         [ -n "$entry" ] || continue
         case "$entry" in
@@ -163,16 +162,26 @@ validate_cpio_paths() {
                 return 1
                 ;;
         esac
-    done < <(cpio -t --quiet < "$archive")
+        count=$((count + 1))
+    done
+    [ "$count" -gt 0 ] || return 1
+    printf '%d\n' "$count"
 }
+
+# Process substitution hides a failed listing after the first readable file.
+# Keep both commands in the pipefail check before making the destination.
+if [ "$HAS_CPIO" -eq 1 ]; then
+    count="$(cpio -t --quiet < "$ARCHIVE" | validate_cpio_paths)" || {
+        echo "error: could not verify the firmware archive entries" >&2
+        exit 1
+    }
+fi
 
 if [ "$DRY_RUN" -eq 1 ]; then
     echo "[dry-run] source archive : $ARCHIVE"
     echo "[dry-run] destination    : $DEST"
     if [ "$HAS_CPIO" -eq 1 ]; then
-        validate_cpio_paths "$ARCHIVE"
-        count="$(cpio -t --quiet < "$ARCHIVE" | wc -l | tr -d '[:space:]')"
-        echo "[dry-run] archive entries: $count (paths verified safe)"
+        echo "[dry-run] archive entries: $count"
     elif [ "$HAS_ASAHI_FWEXTRACT" -eq 1 ]; then
         echo "[dry-run] would invoke asahi-fwextract from $ESP into $DEST"
     else
@@ -182,16 +191,18 @@ if [ "$DRY_RUN" -eq 1 ]; then
     exit 0
 fi
 
-mkdir -p "$DEST"
-
 if [ "$HAS_CPIO" -eq 1 ]; then
-    validate_cpio_paths "$ARCHIVE"
+    mkdir -p "$DEST"
     (
-        cd "$DEST"
-        cpio -id --no-absolute-filenames --quiet < "$ARCHIVE"
-    )
+        cd -- "$DEST"
+        case "$(cpio --version 2>/dev/null)" in
+            bsdcpio*) cpio -id --quiet ;;
+            *) cpio -id --no-absolute-filenames --quiet ;;
+        esac
+    ) < "$ARCHIVE"
     echo "extracted Apple vendor firmware from $ARCHIVE into $DEST (via cpio)"
 elif [ "$HAS_ASAHI_FWEXTRACT" -eq 1 ]; then
+    mkdir -p "$DEST"
     asahi-fwextract "$ESP" "$DEST"
     echo "extracted Apple vendor firmware from $ESP into $DEST (via asahi-fwextract)"
 else

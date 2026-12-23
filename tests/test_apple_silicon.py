@@ -900,6 +900,45 @@ class AppleSiliconSupportTest(unittest.TestCase):
                 os.link(radio, radio.with_name(f"firmware-variant-{i:04d}.bin"))
             self.firmware_status(root, True)
 
+    @unittest.skipUnless(shutil.which("cpio"), "archive round trip needs cpio")
+    def test_firmware_archive_is_listed_before_install(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            source = root / "apple/radio.bin"
+            source.parent.mkdir()
+            source.write_bytes(b"synthetic firmware")
+            archive = root / "esp/vendorfw/firmware.cpio"
+            archive.parent.mkdir(parents=True)
+            data = subprocess.run(
+                ["cpio", "-o", "--format=newc"], cwd=root, input=b"apple/radio.bin\n",
+                capture_output=True, check=True).stdout
+            dest = root / "output"
+            cmd = ["bash", str(FWEXTRACT), "--esp", str(root / "esp"), "--dest", str(dest)]
+
+            # The first file is readable even when the end marker is missing.
+            archive.write_bytes(data[:data.index(b"TRAILER!!!")])
+            for flags in (["--dry-run"], []):
+                with self.subTest(flags=flags):
+                    failure = subprocess.run(cmd + flags, capture_output=True)
+                    self.assertNotEqual(failure.returncode, 0)
+                    self.assertFalse(dest.exists())
+
+            archive.write_bytes(data)
+            preview = subprocess.run(cmd + ["--dry-run"], text=True, capture_output=True)
+            self.assertEqual(preview.returncode, 0, preview.stderr)
+            self.assertIn("archive entries: 1", preview.stdout)
+            self.assertFalse(dest.exists())
+            marker = archive.with_name("manifest.txt")
+            marker.write_text("converted")
+            self.assertNotEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
+            self.assertFalse(dest.exists())
+            marker.unlink()
+            install = subprocess.run(
+                ["bash", str(FWEXTRACT), "--esp", "esp", "--dest", "output"],
+                cwd=root, text=True, capture_output=True)
+            self.assertEqual(install.returncode, 0, install.stderr)
+            self.assertEqual((dest / "apple/radio.bin").read_bytes(), source.read_bytes())
+
     def test_executables_and_syntax(self):
         for tool in (SETUP_HELPER, MAC_INSTALLER, MAC_BOOTSTRAP, AUDIT_16K, M1N1_STAGE, FWEXTRACT,
                      ROOT / "tools/finn-apple-firmware", ROOT / "tools/finn-touch-id", ROOT / "tools/finn-touch-id-ready",
