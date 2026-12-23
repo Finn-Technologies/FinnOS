@@ -62,6 +62,20 @@ qt_add_translations(
     LUPDATE_OPTIONS -no-obsolete -locations none
 )
 
+# XKB supplies the layout identifiers at runtime. Keep these entries out of
+# lupdate, which would remove them when scanning the C++ sources.
+qt_add_lrelease(
+    TS_FILES recovery_keyboards_de.ts
+    QM_FILES_OUTPUT_VARIABLE keyboard_catalogs
+)
+foreach(target IN LISTS recovery_targets)
+    qt_add_resources(${target} "${target}_keyboards"
+        PREFIX "/recovery"
+        BASE "${CMAKE_CURRENT_BINARY_DIR}"
+        FILES ${keyboard_catalogs}
+    )
+endforeach()
+
 include(GNUInstallDirs)
 install(TARGETS recovery-mode RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 install(CODE "execute_process(COMMAND \${CMAKE_COMMAND} -E create_symlink recovery-mode \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/finn-recovery\")")

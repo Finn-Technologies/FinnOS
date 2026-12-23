@@ -35,8 +35,8 @@ static int checkGermanRecovery(const QTemporaryDir& bin) {
         german_recovery({}, "finn.recovery.lang=en", de) ||
         !german_recovery("de", "finn.recovery.lang=en", en) ||
         german_recovery("en", "finn.recovery.lang=de", de)) return 101;
-    QTranslator translator;
-    if (!load_german_recovery(translator)) return 102;
+    RecoveryTranslations translator;
+    if (!translator.installGerman() || translator.keyboards.isEmpty()) return 102;
     if (install_step_text("REPAIR BOOTLOADER") != "Bootloader reparieren" ||
         install_step_text("REINSTALL (PRESERVING USER DATA ON /dev/testa1)") !=
             "Neu installieren und Benutzerdaten auf /dev/testa1 erhalten" ||
@@ -119,6 +119,29 @@ static int checkGermanRecovery(const QTemporaryDir& bin) {
         raw.contains("--language") || raw.contains("--keyboard") ||
         !raw.contains("===== [7/8] CHROOT & BOOTLOADER =====") ||
         !raw.contains(QStringLiteral("den Abschluss nicht bestätigt"))) return 119;
+    const WorldKeyboardLayout custom{"de", "private", "de", "DE-PRIVATE", "Private variant"};
+    if (keyboard_name(custom) != custom.display_name) return 120;
+#ifdef __linux__
+    QTest::keyClick(&window, Qt::Key_Escape);
+    window.openPage("keyboard");
+    auto* search = pages->currentWidget()->findChild<QLineEdit*>();
+    if (!search) return 121;
+    auto choose = [&](const QString& query, const QString& expected) {
+        search->setText(query);
+        QTest::keyClick(search, Qt::Key_Return);
+        QTest::qWait(40);
+        for (const auto* row : rows())
+            if (row->isSelected() && row->accessibleName() == expected) return true;
+        return false;
+    };
+    // "Deutsch" also matches the Austrian and Swiss layouts.
+    if (!choose("Deutsch", "Deutsch")) return 122;
+    QKeyEvent physical(QEvent::KeyPress, Qt::Key_Y, {}, 29, 0, 0, "y");
+    QCoreApplication::sendEvent(search, &physical);
+    if (search->text() != "Deutschz") return 123;
+    if (!choose("tr", QStringLiteral("Türkisch Q (Türkçe)")) ||
+        !choose("German", "Deutsch") || !choose("us-intl", "Englisch (USA, international)")) return 124;
+#endif
     return 0;
 }
 

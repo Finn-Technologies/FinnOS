@@ -10,6 +10,7 @@
 #include "world_keyboards.hpp"
 
 #include <QAbstractButton>
+#include <QCollator>
 #include <QDialog>
 #include <QDir>
 #include <QElapsedTimer>
@@ -1095,9 +1096,26 @@ bool german_recovery(const QString& requested, const QByteArray& cmdline, const 
     return german;
 }
 
-bool load_german_recovery(QTranslator& translator) {
-    return translator.load(QStringLiteral(":/recovery/recovery_de.qm")) &&
-           QCoreApplication::installTranslator(&translator);
+struct RecoveryTranslations {
+    QTranslator controls;
+    QTranslator keyboards;
+
+    bool installGerman() {
+        if (!controls.load(QStringLiteral(":/recovery/recovery_de.qm")) ||
+            !QCoreApplication::installTranslator(&controls)) return false;
+        if (!keyboards.load(QStringLiteral(":/recovery/recovery_keyboards_de.qm")) ||
+            !QCoreApplication::installTranslator(&keyboards)) {
+            std::fputs("recovery-mode: German layout names unavailable, using system names\n", stderr);
+        }
+        return true;
+    }
+};
+
+QString keyboard_name(const WorldKeyboardLayout& kb) {
+    QString key = kb.xkb_layout;
+    if (!kb.xkb_variant.isEmpty()) key += QLatin1Char(':') + kb.xkb_variant;
+    const auto name = QCoreApplication::translate("RecoveryKeyboard", key.toUtf8().constData());
+    return name.isEmpty() || name == key ? kb.display_name : name;
 }
 
 constexpr PlanText plan_text{[](const char* context, const char* source) {
@@ -1353,6 +1371,14 @@ public:
         selected_disk_idx_ = first_installable_disk_index(disks_);
         du_selected_disk_ = selected_disk_idx_;
         world_kb_layouts_ = load_world_keyboard_layouts();
+        // Keep the initial US layout and its variants together, then order by the names on screen.
+        QCollator collator;
+        std::stable_sort(world_kb_layouts_.begin(), world_kb_layouts_.end(),
+                         [&collator](const auto& a, const auto& b) {
+            const bool us = a.xkb_layout == QLatin1String("us");
+            if (us != (b.xkb_layout == QLatin1String("us"))) return us;
+            return !us && collator.compare(keyboard_name(a), keyboard_name(b)) < 0;
+        });
         xkb_filter_ = new LiveXkbKeymapFilter(this);
         if (auto* core = QCoreApplication::instance()) {
             core->installEventFilter(xkb_filter_);
@@ -1571,12 +1597,12 @@ private:
         if (idx < 0 || idx >= static_cast<int>(world_kb_layouts_.size())) return;
         const auto& kb = world_kb_layouts_[static_cast<std::size_t>(idx)];
         if (!xkb_filter_->setLayout(kb.xkb_layout, kb.xkb_variant)) {
-            kb_status_->setText(tr("Could not load %1. Your layout is unchanged.").arg(kb.display_name));
+            kb_status_->setText(tr("Could not load %1. Your layout is unchanged.").arg(keyboard_name(kb)));
             return;
         }
         kb_idx_ = idx;
         keyboard_selected_ = true;
-        kb_status_->setText(tr("Active layout · %1").arg(kb.display_name));
+        kb_status_->setText(tr("Active layout · %1").arg(keyboard_name(kb)));
         for (const auto& pair : kb_rows_) pair.second->setSelected(pair.first == idx);
         const auto platform = QGuiApplication::platformName();
         if (platform == QLatin1String("linuxfb") || platform == QLatin1String("eglfs")) {
@@ -3007,10 +3033,13 @@ private:
         kb_search_ = search->lineEdit();
         connect(kb_search_, &QLineEdit::textChanged, this, &RecoveryWindow::rebuildKeyboardList);
         connect(kb_search_, &QLineEdit::returnPressed, this, [this] {
+            const auto query = kb_search_->text().trimmed();
             for (const auto& entry : kb_rows_) {
                 const auto index = entry.first;
                 const auto& kb = world_kb_layouts_[static_cast<std::size_t>(index)];
-                if (kb_rows_.size() == 1 || !kb.code_badge.compare(kb_search_->text().trimmed(), Qt::CaseInsensitive)) {
+                if (kb_rows_.size() == 1 || !kb.code_badge.compare(query, Qt::CaseInsensitive) ||
+                    !keyboard_name(kb).compare(query, Qt::CaseInsensitive) ||
+                    !kb.display_name.compare(query, Qt::CaseInsensitive)) {
                     applyKeyboardLayout(index);
                     return;
                 }
@@ -3036,6 +3065,7 @@ private:
 
     void rebuildKeyboardList(const QString& filter) {
         if (!kb_prog_list_) return;
+        kb_prog_list_->scrollToTop();
         auto* lay = kb_prog_list_->listLayout();
         while (QLayoutItem* it = lay->takeAt(0)) { if (QWidget* w = it->widget()) w->deleteLater(); delete it; }
         kb_rows_.clear();
@@ -3043,13 +3073,15 @@ private:
         const QString q = filter.trimmed();
         for (int i = 0; i < static_cast<int>(world_kb_layouts_.size()); ++i) {
             const auto& kb = world_kb_layouts_[static_cast<std::size_t>(i)];
+            const QString name = keyboard_name(kb);
             if (!q.isEmpty() &&
+                !name.contains(q, Qt::CaseInsensitive) &&
                 !kb.display_name.contains(q, Qt::CaseInsensitive) &&
                 !kb.xkb_layout.contains(q, Qt::CaseInsensitive) &&
                 !kb.code_badge.contains(q, Qt::CaseInsensitive)) {
                 continue;
             }
-            auto* row = new OobeOptionRow(kb.display_name,
+            auto* row = new OobeOptionRow(name,
                                           i == kb_idx_, kb_prog_list_->hostWidget());
             connect(row, &OobeOptionRow::clicked, this, [this, i]() { applyKeyboardLayout(i); });
             kb_rows_.emplace_back(i, row);
@@ -3322,10 +3354,10 @@ int main(int argc, char** argv) {
     }
 
     FinnApplication app(argc, argv, QStringLiteral("recovery-mode"));
-    QTranslator translator;
+    RecoveryTranslations translator;
     QFile cmdline(QStringLiteral("/proc/cmdline"));
     const auto bootArgs = cmdline.open(QIODevice::ReadOnly) ? cmdline.readAll() : QByteArray();
-    if (german_recovery(language, bootArgs, QLocale::system()) && !load_german_recovery(translator)) {
+    if (german_recovery(language, bootArgs, QLocale::system()) && !translator.installGerman()) {
         std::fputs("recovery-mode: German catalog unavailable, using English\n", stderr);
     }
     RecoveryWindow w;

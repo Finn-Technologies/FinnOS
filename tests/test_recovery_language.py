@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ET
 
 RECOVERY = Path(__file__).resolve().parents[1] / "apps" / "recovery-mode"
 GERMAN = RECOVERY / "recovery_de.ts"
+KEYBOARDS = RECOVERY / "recovery_keyboards_de.ts"
 LUPDATE = shutil.which("lupdate6") or shutil.which("lupdate")
 
 
@@ -49,6 +50,22 @@ class RecoveryLanguageTest(unittest.TestCase):
         expected = {label.replace("$ROOT", "%1") for label in steps}
         actual = {label for (context, label), _ in messages(GERMAN) if context == "RecoveryStep"}
         self.assertEqual(expected, actual)
+
+    def test_keyboard_catalog_covers_fallback_layouts(self):
+        labels = {}
+        for (context, key), translation in messages(KEYBOARDS):
+            self.assertEqual(context, "RecoveryKeyboard")
+            self.assertNotIn(key, labels)
+            self.assertIsNone(translation.get("type"))
+            self.assertTrue(translation.text.strip())
+            labels[key] = translation.text
+        header = (RECOVERY / "world_keyboards.hpp").read_text()
+        fallback = re.findall(r'\{"([a-z0-9]+)", "([a-z0-9]*)", "', header)
+        self.assertTrue(fallback)
+        for code, variant in fallback:
+            self.assertIn(f"{code}:{variant}" if variant else code, labels)
+        self.assertEqual(labels["de"], "Deutsch")
+        self.assertIn("Türkçe", labels["tr"])
 
     @unittest.skipUnless(LUPDATE, "Qt Linguist tools unavailable")
     def test_catalog_matches_source(self):
